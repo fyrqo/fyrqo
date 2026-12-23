@@ -348,6 +348,9 @@ pub struct ClientManifest {
     /// Changes whenever client code changes; the router reloads fully across builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
+    /// What the keys of the response cache start with. Changes whenever anything of the build does, so no build answers with another's copies.
+    #[serde(rename = "cacheId", default, skip_serializing_if = "Option::is_none")]
+    pub cache_id: Option<String>,
     /// Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loading: Option<String>,

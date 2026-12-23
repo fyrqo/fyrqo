@@ -258,6 +258,10 @@ export interface PluginHost {
    * plugins' rules. The answer of a `before` that answered, else `undefined`.
    */
   enter(ctx: HookRequestContext, rules: RouteRules): Promise<Response | undefined>
+  /** Adds each plugin's `derive` values to a context its hooks don't run for: the render `revalidate` shares. */
+  derive(ctx: HookRequestContext): Promise<void>
+  /** Whether a plugin's `before` runs for a route with these rules, which may refuse a request. */
+  guards(rules: RouteRules): boolean
   /**
    * Runs the `after` hooks of the plugins that entered this request, last first, on its answer. A throw goes through
    * `thrown`, as a thrown error does: the error page.
@@ -309,6 +313,12 @@ export function pluginHost(
       }
       return undefined
     },
+    async derive(ctx) {
+      for (const plugin of plugins)
+        if (plugin.derive) addDerived(ctx, plugin.name, await plugin.derive(ctx))
+    },
+    guards: (rules) =>
+      plugins.some((p) => p.before !== undefined && rules.plugins?.[p.name] !== null),
     async leave(ctx, response, thrown) {
       const mine = entered.get(ctx) ?? []
       let current = response

@@ -192,14 +192,19 @@ async function runGuards(
   return undefined
 }
 
-/** An endpoint's answer, with the `cache` of its rules when the handler set no `Cache-Control`. */
+/**
+ * An endpoint's answer, with the `cache` of its rules when neither the handler nor a hook gave a `Cache-Control`.
+ * `set`: the headers they set through `ctx`, which the caller puts on the answer.
+ */
 async function answerEndpoint(
   mod: EndpointModule,
   ctx: RequestContext,
+  set: Headers,
   cache: string | undefined,
 ): Promise<Response> {
   const response = await callEndpoint(mod, ctx)
-  if (cache === undefined || response.headers.has('cache-control')) return response
+  if (cache === undefined || response.headers.has('cache-control') || set.has('cache-control'))
+    return response
   try {
     response.headers.set('cache-control', cache)
     return response
@@ -217,17 +222,17 @@ export async function checkedAnswer(
   route: RouteDef,
   mod: EndpointModule,
   ctx: RequestContext,
+  set: Headers,
   cache: string | undefined,
-  call: typeof answerEndpoint = answerEndpoint,
 ): Promise<Response> {
-  const response = await call(mod, ctx, cache)
+  const response = await answerEndpoint(mod, ctx, set, cache)
   const method = ctx.request.method
   return app.checkResponse && method !== 'HEAD'
     ? app.checkResponse(Reflect.get(mod, method), `${method} ${route.pattern}`, response)
     : response
 }
 
-export async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {
+async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {
   const method = ctx.request.method as (typeof ENDPOINT_METHODS)[number] | 'HEAD'
   const fn = method === 'HEAD' ? mod.GET : mod[method]
   if (!fn) {

@@ -119,6 +119,12 @@ impl Platform for Unvisited {
     fn env(&self, name: &str) -> Option<String> {
         self.0.env(name)
     }
+    fn env_var(&self, name: &str) -> crate::Value {
+        self.0.env_var(name)
+    }
+    fn env_value(&self) -> crate::Value {
+        self.0.env_value()
+    }
     fn wait_until(&self, task: BoxFuture<'static, ()>) {
         self.0.wait_until(task);
     }

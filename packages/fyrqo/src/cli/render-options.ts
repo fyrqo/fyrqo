@@ -1,7 +1,10 @@
-import { hasMethods } from '#config/guards'
-import type { RouteDef } from '#router'
-import { buildRules } from '#router/rules'
+import { dirname, join } from 'node:path'
+import { CACHE_GUARDED, REVALIDATE_STALE } from '#config/defaults'
+import { hasMethods, isRecord } from '#config/guards'
+import { derivedCacheControl, type RouteDef, revalidateRule } from '#router'
+import { buildRules, type ResolvedRules } from '#router/rules'
 import type { RulesByPath } from '#spec'
+import type { ResolvedConfig } from './config.ts'
 
 /** Where the build's routes are going: a serverless host (no timers), a static host (no server). */
 export interface RenderHost {
@@ -50,6 +53,128 @@ export function checkRenderOptions(
         )
     }
   }
+}
+
+/** The `guard` and the `before` hooks of a module: the values it exports, or whether its source exports any. */
+export interface Gate {
+  guard?: unknown
+  before?: unknown
+}
+
+/** What of the app comes before every route's answer. */
+export interface AppGates extends Gate {
+  plugins?: readonly { name: string; before?: unknown }[]
+  /** `api.defaultSecurity`. */
+  security?: readonly string[] | undefined
+  /** `app.revalidate.stale`. */
+  stale?: number | false | undefined
+}
+
+/** What the config puts there; the hooks are in the hooks file. */
+export const configGates = (config: ResolvedConfig): AppGates => ({
+  plugins: config.plugins,
+  security: config.app.api?.defaultSecurity,
+  stale: config.app.revalidate?.stale,
+})
+
+/** A route as its gates see it: its layouts, its page and its endpoint, whose GET may name its own `security`. */
+export interface GatedRoute {
+  layouts: readonly Gate[]
+  layoutIds?: readonly string[]
+  page?: Gate | undefined
+  endpoint?: Gate | undefined
+  security?: readonly string[] | undefined
+}
+
+/** A page or a GET with `revalidate` that only the server caches. */
+export interface ServerCached {
+  /** What may refuse a request before the answer: `guard in admin/+layout`, `its own guard`. */
+  by: string
+  /** The `cache` to export when the answer is for everybody: what the route would say without that. */
+  cache: string
+}
+
+/**
+ * Why a page or GET with `revalidate` says `private, no-cache` to the caches in front of the app, and what to write
+ * when its answer is for everybody. Nothing when it says its own `cache`, when nothing comes before the answer, or
+ * when the copy has no end: other caches ask the server for such a page each time anyway.
+ */
+export function serverCached(
+  route: GatedRoute,
+  target: string,
+  rules: ResolvedRules,
+  app: AppGates,
+): ServerCached | undefined {
+  const rule = revalidateRule(rules.revalidate, app.stale ?? REVALIDATE_STALE)
+  if (!rule || rules.cache !== undefined || rule.fresh === Number.POSITIVE_INFINITY)
+    return undefined
+  const hooks = (gate: Gate | undefined): boolean =>
+    Array.isArray(gate?.before) ? gate.before.length > 0 : Boolean(gate?.before)
+  // Its layouts, then its own.
+  const levels = [...route.layouts, target === 'page' ? route.page : route.endpoint]
+  const where = (what: string, at: number): string | undefined => {
+    if (at === -1) return undefined
+    return at < route.layouts.length
+      ? `${what} in ${route.layoutIds?.[at] ?? 'a layout'}`
+      : `its own ${what}`
+  }
+  // In the order they run.
+  const secured = target !== 'page' && (route.security ?? app.security ?? []).length > 0
+  const plugin = app.plugins?.find((p) => p.before && rules.plugins?.[p.name] !== null)
+  const by =
+    (secured && 'security') ||
+    (plugin && `plugin ${plugin.name}`) ||
+    where(
+      'guard',
+      levels.findIndex((l) => l?.guard),
+    ) ||
+    (hooks(app) && "the app's before hooks") ||
+    where('before', levels.findIndex(hooks))
+  return by ? { by, cache: derivedCacheControl(rule) } : undefined
+}
+
+/** The `security` of a GET's `route({ security })`, read from its handler as the OpenAPI document reads it. */
+function securityOf(endpoint: RouteDef['endpoint']): string[] | undefined {
+  const spec: unknown = endpoint?.GET && Reflect.get(endpoint.GET, 'openapi')
+  return isRecord(spec) && Array.isArray(spec.security) ? spec.security.map(String) : undefined
+}
+
+/** The build's lines about such routes, one for each `cache` they would say. */
+export function serverCachedNotes(
+  routes: readonly RouteDef[],
+  app: AppGates,
+  paths?: readonly RulesByPath[],
+): string[] {
+  const byCache = new Map<string, string[]>()
+  for (const route of routes)
+    for (const target of [route.page ? 'page' : '', route.endpoint?.GET ? 'GET' : '']) {
+      if (!target) continue
+      const gated: GatedRoute = {
+        ...route,
+        layouts: route.ruleLayouts ?? route.layouts,
+        security: securityOf(route.endpoint),
+      }
+      const found = serverCached(gated, target, buildRules(route, target, paths), app)
+      if (!found) continue
+      const names = byCache.get(found.cache) ?? []
+      names.push(target === 'page' ? route.pattern : `GET ${route.pattern}`)
+      byCache.set(found.cache, names)
+    }
+  return [...byCache].map(
+    ([cache, names]) =>
+      `[fyrqo] ${names.join(', ')}: a guard, a hook or a credential comes before the answer and may refuse a request (\`fyrqo routes\` shows which), so only this server caches it: \`Cache-Control: ${CACHE_GUARDED}\`. If the answer is for everybody, let other caches keep it too: \`export const cache = '${cache}'\`.`,
+  )
+}
+
+/** The same for the app a build wrote: `serverEntry` is its server, beside the bundle with the app's hooks. */
+export async function buildNotes(
+  config: ResolvedConfig,
+  routes: readonly RouteDef[],
+  serverEntry: string,
+): Promise<string[]> {
+  const app: { serverHooks?: Gate } = await import(join(dirname(serverEntry), 'app.js'))
+  const gates = { ...configGates(config), before: app.serverHooks?.before }
+  return serverCachedNotes(routes, gates, config.app.rules)
 }
 
 /** Whether `app.cache.store` in the config is a store object: it can't reach a built server (`options.json`). */

@@ -300,6 +300,11 @@ export const noSession: Session = unavailableSession(
   '[fyrqo] ctx.session needs `app.session` in fyrqo.config.ts',
 )
 
+/** `ctx.session` in the render `revalidate` keeps for everybody. */
+export const nobodysSession: Session = unavailableSession(
+  '[fyrqo] ctx.session: a route with `revalidate` is rendered for everybody, so it has no session (read it in an island, or remove `revalidate`)',
+)
+
 /**
  * The request's session. Without usable keys, a session that throws why on use: the requests that don't use one
  * still work.

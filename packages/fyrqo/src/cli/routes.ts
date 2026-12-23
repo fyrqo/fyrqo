@@ -1,11 +1,17 @@
 import { readFileSync } from 'node:fs'
 import { readRuleExports } from '#compiler/rust'
 import { readEnv } from '#config'
-import { ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE, RATE_LIMIT_KEY } from '#config/defaults'
+import {
+  CACHE_GUARDED,
+  ENV_ROUTES_EXCLUDE,
+  ENV_ROUTES_INCLUDE,
+  RATE_LIMIT_KEY,
+} from '#config/defaults'
 import { deployLists, describeLists, type RouteLists, routeKept, unmatched } from '#config/paths'
 import { buildRules, fileRoute, type ResolvedRules, RULE_KEYS, routeTargets } from '#router/rules'
 import { scanRoutes } from '#router/scan'
 import type { RulesByPath } from '#spec'
+import { type AppGates, type ServerCached, serverCached } from './render-options.ts'
 
 /** One route as `fyrqo routes` shows it. */
 export interface RouteLine {
@@ -14,15 +20,19 @@ export interface RouteLine {
   served: boolean
   /** An endpoint's layouts, outermost first (`admin/+layout`): their guards, rules, hooks and `docs` cover it. */
   layouts?: readonly string[]
-  /** Its effective rules, for its page (`page`) and each method, each value with where it came from. */
-  rules: { target: string; rules: ResolvedRules }[]
+  /**
+   * Its effective rules, for its page (`page`) and each method, each value with where it came from; `cached` when it
+   * has `revalidate` and only the server caches it.
+   */
+  rules: { target: string; rules: ResolvedRules; cached?: ServerCached | undefined }[]
   /** Rule exports that are not literals: their values are known only once the route runs. */
   computed: string[]
 }
 
 /**
  * Every route the app has, whether `backend.routes`, narrowed by the deploy-time lists, serves it, and its rules:
- * the config's path rules that match its pattern, its layouts', its own, its methods' (RFC 0019 §7).
+ * the config's path rules that match its pattern, its layouts', its own, its methods' (RFC 0019 §7). `app`: what of
+ * the app comes before every answer, with the file of its hooks.
  */
 export async function routeReport(
   routesDir: string,
@@ -30,6 +40,7 @@ export async function routeReport(
   apiBase?: string,
   paths?: readonly RulesByPath[],
   endpoints?: ReadonlyMap<string, string>,
+  { hooks, ...app }: AppGates & { hooks?: string | undefined } = {},
 ): Promise<{ routes: RouteLine[]; unmatched: string[] }> {
   const { routes } = await scanRoutes(routesDir, { apiBase, endpoints })
   const deployed = deployLists(readEnv(ENV_ROUTES_INCLUDE), readEnv(ENV_ROUTES_EXCLUDE))
@@ -42,21 +53,35 @@ export async function routeReport(
     }
     return found
   }
+  const gates: AppGates = { ...app, ...(hooks ? { before: read(hooks).before } : {}) }
   const lines = routes
     .map((r): RouteLine => {
       const { route, method } = fileRoute(r, routesDir, read)
       const own = [r.page, r.endpoint, ...(r.ruleLayouts ?? r.layouts)].filter(
         (f) => f !== undefined,
       )
+      const endpoint = r.endpoint ? read(r.endpoint) : undefined
+      const gated = {
+        layouts: (r.ruleLayouts ?? r.layouts).map(read),
+        layoutIds: route.layoutIds ?? [],
+        page: r.page ? read(r.page) : undefined,
+        endpoint,
+        security: endpoint?.security,
+      }
       return {
         pattern: r.pattern,
         kind: r.page && r.endpoint ? 'page + endpoint' : r.page ? 'page' : 'endpoint',
         served: routeKept(lists, r.pattern) && routeKept(deployed, r.pattern),
         ...(r.endpoint ? { layouts: route.layoutIds ?? [] } : {}),
-        rules: routeTargets(route).map((target) => ({
-          target,
-          rules: buildRules(route, target, paths, method),
-        })),
+        rules: routeTargets(route).map((target) => {
+          const rules = buildRules(route, target, paths, method)
+          const kept = target === 'page' || target === 'GET'
+          return {
+            target,
+            rules,
+            cached: kept ? serverCached(gated, target, rules, gates) : undefined,
+          }
+        }),
         computed: own.flatMap((f) => read(f).computed.map((name) => `${name} (${f})`)),
       }
     })
@@ -79,7 +104,7 @@ export function formatRouteReport(
   const rows = report.routes.flatMap((r) => [
     `${r.served ? '✓' : '·'} ${r.pattern.padEnd(width)}  ${r.kind}${r.served ? '' : '  (left out)'}`,
     ...(r.layouts ? [`    layouts ${r.layouts.join(', ') || 'none'}`] : []),
-    ...r.rules.flatMap(({ target, rules }) => ruleLines(target, rules)),
+    ...r.rules.flatMap(ruleLines),
     ...r.computed.map((c) => `    ? ${c}: not a literal, known when the route runs`),
   ])
   const served = report.routes.filter((r) => r.served).length
@@ -91,14 +116,26 @@ export function formatRouteReport(
   ].join('\n')
 }
 
-/** One line per rule of a page or method: its value, and where it came from. A plugin's key (RFC 0031) as JSON. */
-function ruleLines(target: string, rules: ResolvedRules): string[] {
-  const line = (key: string, value: string) =>
-    `    ${target.padEnd(7)} ${key}: ${value}  ← ${rules.from[key]}`
+/**
+ * One line per rule of a page or method: its value, and where it came from. A plugin's key (RFC 0031) as JSON. A route
+ * only the server caches says so, with the `cache` to export when its answer is for everybody.
+ */
+function ruleLines({ target, rules, cached }: RouteLine['rules'][number]): string[] {
+  const line = (key: string, value: string, from = rules.from[key]) =>
+    `    ${target.padEnd(7)} ${key}: ${value}  ← ${from}`
   return [
     ...RULE_KEYS.filter((key) => rules.from[key] !== undefined).map((key) =>
       line(key, rules.off.includes(key) ? 'off' : describeRule(rules, key)),
     ),
+    ...(cached
+      ? [
+          line(
+            'cache',
+            CACHE_GUARDED,
+            `${cached.by} (for everybody: export const cache = '${cached.cache}')`,
+          ),
+        ]
+      : []),
     ...Object.entries(rules.plugins ?? {}).map(([key, value]) =>
       line(key, value === null ? 'off' : JSON.stringify(value)),
     ),

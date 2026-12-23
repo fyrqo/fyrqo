@@ -183,6 +183,8 @@ export interface ClientManifest {
   sharedImports?: Record<string, Record<string, number>>
   /** Changes whenever client code changes; the router reloads fully across builds. */
   build?: string
+  /** What the keys of the response cache start with. Changes whenever anything of the build does, so no build answers with another's copies. */
+  cacheId?: string
   /** Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON). */
   loading?: string
   /** Island module id → locale → the island's catalog chunk (only islands with text, only locales that translate it). */

@@ -45,6 +45,7 @@ import { apiDocsPages } from './api-docs-pages.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { builtinGuard, serverOnlyMessage, serverOnlyReaches, testKitGuard } from './boundary.ts'
 import { serverEntryBuiltins } from './builtins.ts'
+import { cacheId } from './cache-id.ts'
 import { hideMaps, integrityOf, islandLoader, reuseFiles } from './client-build.ts'
 import { syncClients } from './clients.ts'
 import { compressedSizes } from './compressed-size.ts'
@@ -1327,6 +1328,8 @@ export async function build(
       cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
     }),
   ]
+  // A stored page names this build's files: the copies of another build are none of its own.
+  if (!dev) manifest.cacheId = cacheId(config, serverDir, manifest, appOptions)
   if (!live)
     writeHost(config, serverDir, manifest, appOptions, immutablePrefix, fileHeaders, api.validators)
 

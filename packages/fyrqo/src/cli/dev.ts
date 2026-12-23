@@ -87,6 +87,11 @@ export interface DevAppOptions {
   onBuilt?: () => void
 }
 
+/** `ctx.platform.waitUntil` in dev: the work runs behind the answer and its failure is logged, as on a server. */
+const waitUntil = (work: Promise<unknown>): void => {
+  Promise.resolve(work).catch((e: unknown) => console.error('[fyrqo] waitUntil task failed:', e))
+}
+
 /**
  * Sets one app (or one service) up for development: builds it, watches its sources and rebuilds on change, and
  * answers its requests. The caller serves it (`fetch`) and says where live updates go (`publish`).
@@ -416,6 +421,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       await platformChain
       // Channels can upgrade to WebSocket in dev too.
       const response = await handler(request, {
+        waitUntil,
         ...platform?.platform,
         env: envWith(bindings),
         upgradeWebSocket: bunUpgrader(srv, request),

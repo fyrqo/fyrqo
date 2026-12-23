@@ -586,6 +586,8 @@ export function createAppHandler(app: App): Handler {
             ? await timed(request, 'hooks', () => runBefore(before, ctx))
             : undefined
         if (early) return answer(withHeaders(early, headers))
+        // Somebody may be refused here: what lets this request in is not asked by a cache in front of the app.
+        const gated = guarding !== undefined || before.length > 0
         const once = (run: () => Promise<Response>) =>
           runOnce(retry, ctx, route.id, leaf?.idempotent, run)
         if (route.endpoint && !wantsPage) {
@@ -593,16 +595,14 @@ export function createAppHandler(app: App): Handler {
           const endpoint = route.endpoint
           withCodecs(ctx)
           // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
-          const fromCache = byVersion ? undefined : cachedRoute(route, ctx, headers, endpoint, own)
+          const fromCache = byVersion
+            ? undefined
+            : cachedRoute(route, ctx, headers, endpoint, own, gated)
           if (fromCache) return answer(await cached.serve(fromCache, ctx, headers))
-          return answer(
-            withHeaders(
-              await once(() => checkedAnswer(app, route, endpoint, ctx, own.cache)),
-              headers,
-            ),
-          )
+          const res = await once(() => checkedAnswer(app, route, endpoint, ctx, headers, own.cache))
+          return answer(withHeaders(res, headers))
         }
-        const fromCache = cachedRoute(route, ctx, headers, undefined, own)
+        const fromCache = cachedRoute(route, ctx, headers, undefined, own, gated)
         if (fromCache) return answer(await cached.serve(fromCache, ctx, headers))
         const page = route.page
         if (page)

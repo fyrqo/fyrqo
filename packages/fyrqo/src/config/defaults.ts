@@ -374,6 +374,16 @@ export const ISLAND_LIFECYCLE = false
 export const CACHE_MAX_ENTRIES = 500
 /** Hosts `revalidatePath` remembers for cache stores without `keys()`; the oldest is forgotten first. */
 export const CACHE_MAX_HOSTS = 256
+/** Milliseconds a page waits for a copy from the cache's store; past it, the page is rendered. */
+export const CACHE_READ_TIMEOUT = 1000
+/** Milliseconds the cache's store gets to take a copy, behind the answer. */
+export const CACHE_WRITE_TIMEOUT = 10_000
+/** Milliseconds between two writes of one copy by an instance: Workers KV takes one write per second to a key. */
+export const CACHE_WRITE_INTERVAL = 1000
+/** Most seconds a copy stays in a store that expires, so those of earlier builds leave it: 30 days. */
+export const CACHE_TTL_MAX = 2_592_000
+/** `Cache-Control` of a cached route behind a guard or a `before` hook: caches in front would not ask either. */
+export const CACHE_GUARDED = 'private, no-cache'
 /**
  * Seconds past `after` a stale copy may be served while a fresh one renders (CDN `stale-while-revalidate`), for
  * routes that don't set `stale` (`app.revalidate.stale`; `false` never serves one).

@@ -17,6 +17,40 @@ export function platformEnv(platform: unknown): Record<string, unknown> | undefi
   return isRecord(env) ? env : undefined
 }
 
+/** What a host's platform has for every request alike: `env`, `waitUntil`, Fyrqo's server's timer; Netlify's site. */
+const HOST_FIELDS = ['env', 'host', 'timer', 'waitUntil', 'account', 'deploy', 'server', 'site']
+/** The same of its execution context. A Worker's `props` and a Lambda's `identity` and `clientContext` are the caller's. */
+const HOST_CONTEXT = [
+  'waitUntil',
+  'passThroughOnException',
+  'exports',
+  'functionName',
+  'functionVersion',
+  'invokedFunctionArn',
+  'memoryLimitInMB',
+  'getRemainingTimeInMillis',
+]
+
+/** The named fields of what the host passed, its functions still called on it. */
+function picked(from: unknown, names: readonly string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const name of names) {
+    const value = field(from, name)
+    if (value !== undefined) out[name] = typeof value === 'function' ? value.bind(from) : value
+  }
+  return out
+}
+
+/** The platform of a render for everybody: the host's own part of it, nothing of the visitor who caused it. */
+export function sharedPlatform(platform: unknown): Record<string, unknown> {
+  const out = picked(platform, HOST_FIELDS)
+  for (const name of ['ctx', 'context']) {
+    const context = field(platform, name)
+    if (isRecord(context)) out[name] = picked(context, HOST_CONTEXT)
+  }
+  return out
+}
+
 /** `ctx.tls` without a client certificate: one object for every such request. */
 const NO_PEER: TlsInfo = Object.freeze({ peer: undefined })
 

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { type AdapterContext, bundle } from '#adapters/utils'
+import { CACHE_REVALIDATE, CACHE_STATE_HEADER } from '#config/defaults'
 import { VERCEL_ISR_RUNTIME } from '#config/defaults-hosts'
 import type { VercelAdapterOptions } from './index.ts'
 
@@ -53,6 +54,8 @@ export function checkPrerenders(
 
 // The function can't read caller headers or query strings. Construct canonical public requests even
 // for a direct invocation, and fail a regeneration if the app returns private or non-page content.
+// A copy from the app's own cache (`revalidate`) is rendered for everybody. It says `private` when a hook runs for its
+// route: this request passed the hook as a guest, and `isr.pages` names the page as public.
 function handler(entries: Prerender[]): string {
   const pages = Object.fromEntries(entries.map(({ name, url }) => ['/' + name, url]))
   return `import { handler } from __SERVER_ENTRY__
@@ -65,13 +68,16 @@ function handler(entries: Prerender[]): string {
       }
       const page = await handler(new Request(pages[path], { headers: {accept: 'text/html'} }))
       const h = page.headers
+      const own = /private|no-store|no-cache/i.test(h.get('cache-control') || '')
+      const shared = h.has(${JSON.stringify(CACHE_STATE_HEADER)})
       if (page.status !== 200 || !h.get('content-type')?.toLowerCase().startsWith('text/html') ||
-          h.has('set-cookie') || /private|no-store|no-cache/i.test(h.get('cache-control') || '')) {
+          h.has('set-cookie') || own && !shared) {
         await page.body?.cancel()
         res.writeHead(503, {'cache-control':'no-store'}).end()
         return
       }
       for (const [key,value] of h) res.setHeader(key,value)
+      if (own) res.setHeader('cache-control', ${JSON.stringify(CACHE_REVALIDATE)})
       if (req.method === 'HEAD') {
         await page.body?.cancel()
         res.end()

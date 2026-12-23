@@ -630,6 +630,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `CLOUDFLARE_ASSETS_BINDING` | `"ASSETS"` | `assets.binding` in your Wrangler config |
 | `CLOUDFLARE_HTML_HANDLING` | `"drop-trailing-slash"` | `assets.html_handling` in your Wrangler config |
 | `CACHE_PAGE` | `"no-cache"` | `export const cache` in a page, or `headers` in the config |
+| `CACHE_GUARDED` | `"private, no-cache"` | `export const cache` in the page or endpoint, or `cache` in its `rules` |
 | `REDIRECT_STATUS` | `303` | `redirect(url, status)` |
 | `CONTENT_TYPE_OPTIONS` | `"nosniff"` | `security.contentTypeOptions` (the value `preset: 'strict'` sets) |
 | `REFERRER_POLICY` | `"strict-origin-when-cross-origin"` | `security.referrerPolicy` (the value `preset: 'strict'` sets) |
@@ -736,6 +737,10 @@ These can't be changed, and this is why.
 | `ROUTE_HEADER` | `"x-fyrqo-route"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `TIMING_HEADER` | `"x-fyrqo-timing"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `SERVER_TIMING_PHASES` | `["hooks","guard","load","render","handler","total"]` | The names browsers and tools show for a request's phases; both runtimes write the same ones, in this order. |
+| `CACHE_READ_TIMEOUT` | `1000` | How many milliseconds a request waits for `app.cache.store`. Then the page is rendered. A store of your own can give up sooner. |
+| `CACHE_WRITE_TIMEOUT` | `10000` | How many milliseconds a write to `app.cache.store` may take before it counts as failed. No visitor waits for it. |
+| `CACHE_WRITE_INTERVAL` | `1000` | Workers KV takes one write per second to a key. Every store gets that pace, and the server answers from the newest copy meanwhile. |
+| `CACHE_TTL_MAX` | `2592000` | How many seconds a store that expires its entries keeps a copy that has no end, so the copies of old builds leave it. |
 | `CACHE_BUILTIN` | `"no-cache"` | The documents change with each build: browsers ask again every time, and get a 304 when unchanged. |
 | `DEV_BATCH_MS` | `8` | The dev watcher groups notifications for one save without delaying continuous edits indefinitely. |
 | `DEV_PATH_PREFIX` | `"/_fyrqo/dev/"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |

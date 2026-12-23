@@ -99,6 +99,8 @@ of cookies and query strings. The first request fills the cache. Other routes ke
 Use simple segment names containing letters, digits, hyphens or underscores. The build rejects
 dynamic routes, actions, endpoints, prerendered files and the reserved paths `/index` and `/render`.
 A regeneration refuses to publish private responses, non-HTML, cookies and non-200 responses.
+It asks for the page as a guest. A page with `revalidate` that a guard or a hook lets a guest see is published
+as a public one, whatever its `private` header says to other caches.
 Keep authenticated or personalized pages on the regular handler.
 
 ## Netlify

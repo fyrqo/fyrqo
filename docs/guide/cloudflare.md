@@ -134,7 +134,13 @@ export default defineConfig({
 })
 ```
 
-On the Rust runtime the cached entries in KV have no TTL: their age is checked when they are read. Workers keep no timers between requests, so `revalidate: { every }` is refreshed by requests there (the build says so).
+KV has limits, and the response cache keeps within them:
+
+- A key takes one write a second. Each isolate writes a copy no faster, and when another isolate was quicker, its copy is as good.
+- The free plan allows 100,000 reads and 1,000 writes a day. Each request for a cached route is a read, and each copy that is stored a write. Past the limit pages are still served: they are rendered for each request, and the log says so once.
+- A copy leaves KV once it is too old to be served, or after 30 days when it never is. Each build has its own copies, so those of earlier builds leave the same way.
+
+The copies the build made (`prerender` with `revalidate`) are in the Worker itself, and take no write. A Rust Worker doesn't have them: it renders such a page at the first request. Workers keep no timers between requests, so `revalidate: { every }` is refreshed by requests there (the build says so).
 
 ## The Rust runtime
 

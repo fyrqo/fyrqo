@@ -203,3 +203,41 @@ test('service start files follow local JSON settings and release removed imports
     remove()
   }
 })
+
+test('in dev a loader hands work to the platform as in production, with `revalidate` and without', async () => {
+  const { create, remove } = projects()
+  const done: unknown[] = []
+  Object.assign(globalThis, { fyrqoDevWork: done })
+  const page = (rule: string) => `${rule}
+export const loader = (ctx) => {
+  ctx.platform.waitUntil(Promise.resolve().then(() => fyrqoDevWork.push([ctx.url.pathname, ctx.request.headers.get('cookie')])))
+  return 'ready'
+}
+export default (p) => <p>{p.data}</p>
+`
+  const root = create({
+    'src/routes/+page.tsx': page(''),
+    'src/routes/kept/+page.tsx': page('export const revalidate = 60'),
+  })
+  const app = await devApp({ root, overrides: {} })
+  try {
+    for (const path of ['/', '/kept', '/kept']) {
+      const headers = { accept: 'text/html', cookie: 'id=1' }
+      const res = await app.fetch(new Request(`http://localhost${path}`, { headers }), {
+        upgrade: () => false,
+        timeout() {},
+      })
+      expect([res?.status, res?.headers.get('x-fyrqo-cache')]).toEqual([200, null])
+      expect(await res?.text()).toContain('<p>ready</p>')
+    }
+  } finally {
+    await app.stop()
+    remove()
+  }
+  // Rendered for each request, and the page production would keep is made without the visitor here too.
+  expect(done).toEqual([
+    ['/', 'id=1'],
+    ['/kept', null],
+    ['/kept', null],
+  ])
+}, 15000)

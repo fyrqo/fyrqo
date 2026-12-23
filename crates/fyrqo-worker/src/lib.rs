@@ -32,7 +32,7 @@ use futures_util::StreamExt;
 use fyrqo::data::{Database, DriverOptions, KvStore};
 use fyrqo::platform::{RawD1, RawKv, RawQueue, RawR2};
 use fyrqo::{App, AppBuilder, BoxFuture, Platform, Value};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -375,6 +375,12 @@ fn other(e: impl std::fmt::Display) -> fyrqo::Error {
     fyrqo::error::other(e.to_string())
 }
 
+/// `expirationTtl` in whole seconds: KV's minimum is 60.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn kv_ttl(seconds: f64) -> u64 {
+    (seconds.ceil() as u64).max(60)
+}
+
 impl KvStore for WorkersKv {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<Value>> {
         Box::pin(async move {
@@ -388,9 +394,7 @@ impl KvStore for WorkersKv {
         Box::pin(async move {
             let mut put = self.0.put(key, fyrqo::data::encode(value)?).map_err(other)?;
             if let Some(t) = ttl {
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let secs = (t.ceil() as u64).max(60);
-                put = put.expiration_ttl(secs);
+                put = put.expiration_ttl(kv_ttl(t));
             }
             put.execute().await.map_err(other)
         })
@@ -473,9 +477,7 @@ impl RawKv for RawWorkersKv {
         Box::pin(async move {
             let mut put = self.0.put(key, value).map_err(other)?;
             if let Some(t) = ttl {
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let secs = (t.ceil() as u64).max(60);
-                put = put.expiration_ttl(secs);
+                put = put.expiration_ttl(kv_ttl(t));
             }
             put.execute().await.map_err(other)
         })
@@ -643,27 +645,68 @@ impl fyrqo::data::FileStore for R2 {
 }
 
 /// Cached responses in Workers KV (`cache: { store: { driver: 'cloudflare-kv', binding, prefix } }`), under the
-/// same prefix as the TS runtime (`cache:` unless the app names one).
+/// same prefix as the TS runtime (`cache:` unless the app names one). A copy leaves KV once it can't be served any
+/// more. KV that fails (its limits for a day are used up) is logged once, until it works again: pages are rendered.
 pub struct WorkersKvCache {
     kv: worker::KvStore,
     prefix: String,
+    reads_fail: Cell<bool>,
+    writes_fail: Cell<bool>,
 }
 
 impl WorkersKvCache {
     /// The cache in `kv`, its keys under `prefix` (`cache.store.prefix`) or the default.
     pub fn new(kv: worker::KvStore, prefix: Option<String>) -> Self {
-        Self { kv, prefix: prefix.unwrap_or_else(|| fyrqo::defaults::CACHE_KV_PREFIX.to_string()) }
+        let prefix = prefix.unwrap_or_else(|| fyrqo::defaults::CACHE_KV_PREFIX.to_string());
+        Self { kv, prefix, reads_fail: Cell::new(false), writes_fail: Cell::new(false) }
     }
 
     fn key(&self, key: &str) -> String {
         format!("{}{key}", self.prefix)
+    }
+
+    /// What KV answered, or `None` when it failed, logged unless it failed already.
+    fn worked<T, E: std::fmt::Display>(failing: &Cell<bool>, does: &str, answer: Result<T, E>) -> Option<T> {
+        match answer {
+            Ok(value) => {
+                failing.set(false);
+                Some(value)
+            }
+            Err(e) => {
+                if !failing.replace(true) {
+                    worker::console_error!(
+                        "[fyrqo] cache.store failed to {does}, so pages are rendered for each request until it works again: {e}"
+                    );
+                }
+                None
+            }
+        }
+    }
+
+    async fn put(&self, key: &str, entry: fyrqo::cache::CacheEntry, ttl: Option<f64>) -> fyrqo::Result<()> {
+        let text = serde_json::json!({
+            "body": entry.body,
+            "status": entry.status,
+            "headers": entry.headers,
+            "time": entry.time,
+        });
+        let mut put = self.kv.put(&self.key(key), text.to_string()).map_err(other)?;
+        if let Some(t) = ttl {
+            put = put.expiration_ttl(kv_ttl(t));
+        }
+        match put.execute().await.map_err(other) {
+            // Another isolate wrote this key within the second, KV's limit for one key: its copy is as good.
+            Err(e) if e.to_string().contains(" 429 ") => Ok(()),
+            done => done,
+        }
     }
 }
 
 impl fyrqo::cache::CacheStore for WorkersKvCache {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Option<fyrqo::cache::CacheEntry>> {
         Box::pin(async move {
-            let text = self.kv.get(&self.key(key)).text().await.ok().flatten()?;
+            let answer = self.kv.get(&self.key(key)).text().await;
+            let text = Self::worked(&self.reads_fail, "read", answer)??;
             let v: serde_json::Value = serde_json::from_str(&text).ok()?;
             Some(fyrqo::cache::CacheEntry {
                 body: v.get("body")?.as_str()?.to_string(),
@@ -680,23 +723,18 @@ impl fyrqo::cache::CacheStore for WorkersKvCache {
     }
     fn set<'a>(&'a self, key: &'a str, entry: fyrqo::cache::CacheEntry) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let text = serde_json::json!({
-                "body": entry.body,
-                "status": entry.status,
-                "headers": entry.headers,
-                "time": entry.time,
-            })
-            .to_string();
-            let put = self.kv.put(&self.key(key), text).map_err(other);
-            if let Err(e) = async { put?.execute().await.map_err(other) }.await {
-                worker::console_error!("[fyrqo] cache.store: {e}");
-            }
+            Self::worked(&self.writes_fail, "write", self.put(key, entry, None).await);
+        })
+    }
+    fn set_with_ttl<'a>(&'a self, key: &'a str, entry: fyrqo::cache::CacheEntry, ttl: f64) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            Self::worked(&self.writes_fail, "write", self.put(key, entry, Some(ttl)).await);
         })
     }
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             if let Err(e) = self.kv.delete(&self.key(key)).await {
-                worker::console_error!("[fyrqo] cache.store: {e}");
+                worker::console_error!("[fyrqo] cache.store failed to drop a copy: {e}");
             }
         })
     }
@@ -710,7 +748,13 @@ impl fyrqo::cache::CacheStore for WorkersKvCache {
                 if let Some(c) = cursor.take() {
                     list = list.cursor(c);
                 }
-                let Ok(page) = list.execute().await else { break };
+                let page = match list.execute().await {
+                    Ok(page) => page,
+                    Err(e) => {
+                        worker::console_error!("[fyrqo] cache.store failed to list its copies: {e}");
+                        break;
+                    }
+                };
                 keys.extend(page.keys.iter().map(|k| k.name[prefix.len()..].to_string()));
                 match page.cursor.filter(|_| !page.list_complete) {
                     Some(c) => cursor = Some(c),

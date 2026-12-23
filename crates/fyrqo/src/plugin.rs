@@ -62,9 +62,10 @@ pub trait Plugin: MaybeSend + MaybeSync + 'static {
     fn derive<'a>(&'a self, _ctx: &'a Arc<Ctx>) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async { Ok(Value::Undefined) })
     }
-    /// After routing, before what is inside: go on (`Before::Next`, with `{ locals }` to add), or answer.
+    /// After routing, before what is inside: go on (`Before::Next`, with `{ locals }` to add), or answer. A plugin with
+    /// one may refuse a request, so only this server keeps the copies of the routes it runs for (`revalidate`).
     fn before<'a>(&'a self, _ctx: &'a Arc<Ctx>, _rule: &'a Value) -> BoxFuture<'a, Result<Before>> {
-        Box::pin(async { Ok(Before::Next(Value::Undefined)) })
+        Box::pin(NoBefore)
     }
     /// On the response, plugins last first: gives back the one to send.
     fn after<'a>(
@@ -86,6 +87,17 @@ pub trait Plugin: MaybeSend + MaybeSync + 'static {
     /// After the server stops accepting, in reverse order, within `server.shutdown.timeout`.
     fn on_stop<'a>(&'a self, _app: &'a RunningApp) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+/// The `before` of a plugin without one. It holds nothing of the request, which its size (0) says: no future that
+/// looks at one is that small.
+struct NoBefore;
+
+impl Future for NoBefore {
+    type Output = Result<Before>;
+    fn poll(self: std::pin::Pin<&mut Self>, _cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
+        std::task::Poll::Ready(Ok(Before::Next(Value::Undefined)))
     }
 }
 
@@ -138,9 +150,27 @@ const CTX_KEYS: &[&str] = &[
     "session",
 ];
 
+/// Runs each plugin's `derive` alone: for the render `revalidate` shares, which no hook runs for.
+pub(crate) async fn derive(plugins: &[Arc<dyn Plugin>], ctx: &Arc<Ctx>) -> Result<()> {
+    for plugin in plugins {
+        add_derived(ctx, plugin.name(), crate::answers::data_of(plugin.derive(ctx).await?)?)?;
+    }
+    Ok(())
+}
+
+/// What the plugins made of a request.
+#[derive(Default)]
+pub(crate) struct Entered {
+    /// The answer of a `before` that answered.
+    pub answer: Option<Response>,
+    /// Whether a plugin's `before` ran, which may refuse a request.
+    pub asked: bool,
+}
+
 /// Runs each plugin's `derive` and `before` in order, adding to the request's `plugins_entered` the plugins whose
-/// `after` runs (a throw keeps those entered before it). The answer of a `before` that answered.
-pub(crate) async fn enter(plugins: &[Arc<dyn Plugin>], rules: &[Value], ctx: &Arc<Ctx>) -> Result<Option<Response>> {
+/// `after` runs (a throw keeps those entered before it).
+pub(crate) async fn enter(plugins: &[Arc<dyn Plugin>], rules: &[Value], ctx: &Arc<Ctx>) -> Result<Entered> {
+    let mut asked = false;
     for (i, plugin) in plugins.iter().enumerate() {
         add_derived(ctx, plugin.name(), plugin.derive(ctx).await?)?;
         let rule = rules.get(i).unwrap_or(&Value::Undefined);
@@ -150,11 +180,13 @@ pub(crate) async fn enter(plugins: &[Arc<dyn Plugin>], rules: &[Value], ctx: &Ar
         if let Ok(mut entered) = ctx.plugins_entered.lock() {
             entered.push(i);
         }
-        if let Some(r) = crate::app::before_result(plugin.before(ctx, rule).await?, ctx).await? {
-            return Ok(Some(r));
+        let before = plugin.before(ctx, rule);
+        asked |= std::mem::size_of_val(&*before) > 0;
+        if let Some(r) = crate::app::before_result(before.await?, ctx).await? {
+            return Ok(Entered { answer: Some(r), asked });
         }
     }
-    Ok(None)
+    Ok(Entered { answer: None, asked })
 }
 
 /// Runs the `after` hooks of the plugins entered, last first.

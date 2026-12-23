@@ -1,6 +1,7 @@
 //! The app: routes, layouts, loaders, actions, endpoints, hooks, error pages, the response cache. A port of
 //! `@fyrqo/server` `createHandler`, answering the same requests with the same responses.
 
+mod cache_io;
 mod cached;
 mod ruled;
 pub use ruled::rule_set;
@@ -32,7 +33,7 @@ use crate::timing::Phase;
 use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
 #[cfg(feature = "renderer")]
 use bytes::Bytes;
-use futures_util::future::{FutureExt, Shared};
+use futures_util::future::FutureExt;
 #[cfg(feature = "renderer")]
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
@@ -45,7 +46,11 @@ use std::sync::{Arc, Mutex};
 /// requests arrive. The request context shares it, so `revalidate_path` takes a page's render out: that render
 /// began before the change and is not stored, and the next request renders anew. A page is in it only while
 /// it renders, so it is as large as the renders running at once, never as the traffic so far.
-pub(crate) type Regenerating = Arc<Mutex<HashMap<String, (u64, SharedRun<Option<CacheEntry>>)>>>;
+pub(crate) type Regenerating = Arc<Mutex<HashMap<String, (u64, SharedRun<Rendered>)>>>;
+
+/// What a render for the cache gave everybody who waited for it: a copy, `None` when it must not be shared, or its
+/// error.
+pub(crate) type Rendered = std::result::Result<Option<CacheEntry>, Arc<Mutex<Error>>>;
 
 macro_rules! shared_fn {
     ($(#[$m:meta])* $name:ident = $($sig:tt)*) => {
@@ -298,6 +303,9 @@ struct Inner {
     options: AppOptions,
     trusted: Vec<String>,
     store: Arc<dyn CacheStore>,
+    /// The build the copies in `store` belong to (`<cacheId>:`): every key starts with it, so another build's copy is
+    /// none of ours.
+    build: String,
     kv: Arc<dyn crate::data::KvStore>,
     db: Option<Arc<dyn crate::data::Database>>,
     files: Option<Arc<dyn crate::data::FileStore>>,
@@ -315,11 +323,12 @@ struct Inner {
     regenerating: Regenerating,
     /// Numbers the renders in `regenerating`.
     renders: std::sync::atomic::AtomicU64,
-    /// The write to the store on its way for a page, with the delete that follows it when an invalidation came
-    /// meanwhile. The next write of that page waits for it: an earlier render's late answer then cannot delete the
-    /// newer copy, or land after it, whatever the store does first (make a write visible or acknowledge it).
-    writing: Mutex<HashMap<String, Shared<BoxFuture<'static, ()>>>>,
-    /// The tags of cached keys and the build's copies (`seed.json`), shared with the requests.
+    /// How many copies are on their way into `store` (`index.writes`): a hit looks for its own only when there are any.
+    writing: std::sync::atomic::AtomicUsize,
+    /// Whether `store` fails now, by what is asked of it (a read, a write): said once, until it works again.
+    failing: [std::sync::atomic::AtomicBool; 2],
+    /// The tags of cached keys, the copies on their way into the store and the build's (`seed.json`), shared with the
+    /// requests.
     index: crate::cache::Index,
     /// The `revalidate.every` timers armed, by cache key: each with its number, and how to cancel it. One dropped
     /// past the bound is cancelled, so the sleeping tasks are as bounded as the map.
@@ -948,6 +957,7 @@ impl AppBuilder {
             .as_ref()
             .and_then(|c| c.max_entries)
             .map_or(usize::try_from(d::CACHE_MAX_ENTRIES).unwrap_or(500), |n| usize::try_from(n).unwrap_or(usize::MAX));
+        let build = self.manifest.cache_id.as_ref().map_or_else(String::new, |id| format!("{id}:"));
         let kv = self.kv.unwrap_or_else(|| Arc::new(crate::data::MemoryKv::new()));
         let kv_sessions =
             self.options.session.as_ref().and_then(|s| s.store.as_ref()).map(|s| s.as_str()) == Some("kv");
@@ -1006,6 +1016,7 @@ impl AppBuilder {
                 options: self.options,
                 trusted,
                 store: self.store.unwrap_or_else(|| Arc::new(MemoryCache::new(max))),
+                build,
                 kv,
                 session_store,
                 jobs,
@@ -1035,12 +1046,9 @@ impl AppBuilder {
                 },
                 regenerating: Arc::new(Mutex::new(HashMap::new())),
                 renders: std::sync::atomic::AtomicU64::new(0),
-                writing: Mutex::new(HashMap::new()),
-                index: Arc::new(Mutex::new(crate::cache::Indexes {
-                    tagged: IndexMap::new(),
-                    uncacheable: IndexMap::new(),
-                    seed: self.seed,
-                })),
+                writing: Default::default(),
+                failing: Default::default(),
+                index: Arc::new(Mutex::new(crate::cache::Indexes { seed: self.seed, ..Default::default() })),
                 timers: Mutex::new(IndexMap::new()),
                 max_entries: max,
                 life: Arc::new(crate::plugin::Lifecycle::new(self.plugins.clone(), self.on_start, self.on_stop)),
@@ -1944,14 +1952,15 @@ impl Inner {
 
     /// The plugins (RFC 0031) for a routed request, just before its guards: `derive` and `before` in order. What
     /// answers on the request's headers alone (429, 401, the CSRF 403, 413) comes first, so a refused request runs
-    /// nothing of theirs. The answer of a `before` that answered, with the headers the hooks set.
-    async fn enter_plugins(&self, rules: &crate::spec::RouteRules, ctx: &Arc<Ctx>) -> Result<Option<Response>> {
+    /// nothing of theirs. The answer of a `before` that answered has the headers the hooks set.
+    async fn enter_plugins(&self, rules: &crate::spec::RouteRules, ctx: &Arc<Ctx>) -> Result<crate::plugin::Entered> {
         if self.plugins.is_empty() {
-            return Ok(None);
+            return Ok(crate::plugin::Entered::default());
         }
         let values = crate::plugin::rule_values(&self.plugins, rules);
-        let answered = crate::plugin::enter(&self.plugins, &values, ctx).await?;
-        Ok(answered.map(|r| with_headers(r, &Self::out_headers(ctx))))
+        let mut entered = crate::plugin::enter(&self.plugins, &values, ctx).await?;
+        entered.answer = entered.answer.map(|r| with_headers(r, &Self::out_headers(ctx)));
+        Ok(entered)
     }
 
     /// The `after` hooks of the plugins that entered this request, last first; a throw answers with the error page.
@@ -1967,15 +1976,10 @@ impl Inner {
         }
     }
 
-    /// `before` hooks: global, layouts outermost first, the route's.
-    async fn run_before(&self, route: &Route, own: &[BeforeFn], ctx: &Arc<Ctx>) -> Result<Option<Response>> {
+    /// The `before` hooks: global, layouts outermost first, the route's.
+    fn before_hooks(&self, route: &Route, own: &[BeforeFn]) -> Vec<BeforeFn> {
         // The `Arc`s, not borrows across the awaits: the future stays `Send` for any route.
-        let hooks: Vec<BeforeFn> =
-            self.before.iter().chain(route.layouts.iter().flat_map(|l| l.before.iter())).chain(own).cloned().collect();
-        if hooks.is_empty() {
-            return Ok(None);
-        }
-        ctx.timed(Phase::Hooks, run_befores(&hooks, ctx)).await
+        self.before.iter().chain(route.layouts.iter().flat_map(|l| l.before.iter())).chain(own).cloned().collect()
     }
 
     /// An endpoint's answer, whatever gave it (the handler, a hook, a guard, an error): its operation's
@@ -2015,10 +2019,17 @@ impl Inner {
         Some((method, op.map(|v| &v.op)))
     }
 
-    /// The 401 of an endpoint method whose `security` (or `api.defaultSecurity`) finds no credential in the
-    /// request: an RFC 9457 problem with the `WWW-Authenticate` challenges of its schemes.
-    fn unauthorized(&self, route: &Route, ctx: &Ctx) -> Option<Response> {
+    /// The credentials an endpoint's method names, whoever checks them (`security`, else `api.defaultSecurity`); `None`
+    /// when it names none.
+    fn credentials(&self, route: &Route, ctx: &Ctx) -> Option<&[String]> {
         let (_, op) = self.operation(route, ctx)?;
+        let by_app = || self.options.api.as_ref().and_then(|a| a.default_security.as_ref());
+        op.and_then(|o| o.security.as_ref()).or_else(by_app).map(Vec::as_slice).filter(|names| !names.is_empty())
+    }
+
+    /// The 401 of an endpoint method when the request has none of the credentials it `names`: an RFC 9457 problem with
+    /// the `WWW-Authenticate` challenges of their schemes.
+    fn unauthorized(&self, names: &[String], route: &Route, ctx: &Ctx) -> Option<Response> {
         let api = self.options.api.as_ref();
         // `api.securityCheck: 'document'`: the schemes are the document's and the client's, and the app checks alone.
         let document = match api.and_then(|a| a.security_check) {
@@ -2028,7 +2039,6 @@ impl Inner {
         if document {
             return None;
         }
-        let names = op.and_then(|o| o.security.as_ref()).or_else(|| api.and_then(|a| a.default_security.as_ref()))?;
         let challenge =
             crate::api_rules::missing_credential(names, api.and_then(|a| a.security.as_ref()), &CtxCredentials(ctx))?;
         ctx.audit("security.missing", Value::object([("route", Value::str(route.id.as_str()))]));
@@ -2065,6 +2075,33 @@ impl Inner {
         }))
     }
 
+    /// The rate limits of the path and the route: the 429 of a request past one, else their headers go on its answer.
+    async fn rate_limited(
+        &self,
+        route: &Route,
+        ctx: &Ctx,
+        rules: &crate::spec::RouteRules,
+    ) -> Result<Option<Response>> {
+        let mut limits = crate::builtins::matching_rules(self.options.rate_limit.as_ref(), ctx.route_path());
+        if let Some(r) = &rules.rate_limit {
+            limits.push((r.name.clone(), r.rule.clone()));
+        }
+        let Some(kv) = ctx.kv.as_ref().filter(|_| !limits.is_empty()) else { return Ok(None) };
+        let who = |key: &crate::spec::RateLimitKey| match key {
+            crate::spec::RateLimitKey::Session => ctx.known_session_id().or_else(|| ctx.platform.client_address()),
+            _ => ctx.platform.client_address(),
+        };
+        let limited = crate::builtins::check(&limits, kv.as_ref(), who, ctx.platform.now_ms()).await?;
+        if limited.retry_after.is_some() {
+            ctx.audit("rate.limited", Value::object([("route", Value::str(route.id.as_str()))]));
+            return Ok(Some(crate::builtins::too_many_requests(&limited)));
+        }
+        if let Ok(mut h) = ctx.out_headers.lock() {
+            crate::builtins::append(&mut h, &limited);
+        }
+        Ok(None)
+    }
+
     async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, by_version: bool) -> Result<Response> {
         if let Some(r) = self.parse_search(route, ctx) {
             return Ok(r);
@@ -2093,30 +2130,14 @@ impl Inner {
             format!("{}:{who}", route.id)
         };
         // Rate limits first: a refused request runs nothing of the app.
-        let mut limits = crate::builtins::matching_rules(self.options.rate_limit.as_ref(), ctx.route_path());
-        if let Some(r) = &rules.rate_limit {
-            limits.push((r.name.clone(), r.rule.clone()));
-        }
-        if !limits.is_empty()
-            && let Some(kv) = &ctx.kv
-        {
-            let who = |key: &crate::spec::RateLimitKey| match key {
-                crate::spec::RateLimitKey::Session => ctx.known_session_id().or_else(|| ctx.platform.client_address()),
-                _ => ctx.platform.client_address(),
-            };
-            let limited = crate::builtins::check(&limits, kv.as_ref(), who, ctx.platform.now_ms()).await?;
-            if limited.retry_after.is_some() {
-                ctx.audit("rate.limited", Value::object([("route", Value::str(route.id.as_str()))]));
-                return Ok(answer(crate::builtins::too_many_requests(&limited)));
-            }
-            if let Ok(mut h) = ctx.out_headers.lock() {
-                crate::builtins::append(&mut h, &limited);
-            }
+        if let Some(r) = self.rate_limited(route, ctx, &rules).await? {
+            return Ok(answer(r));
         }
         // A missing credential is a 401 before the guards and hooks that would verify it, and before `bodyLimit`:
         // both read headers only, and a client that may not call the operation learns nothing of its limits (as
         // Fastify, whose auth runs in `onRequest`, before the body is parsed and its limit checked).
-        if !wants_page && let Some(r) = self.unauthorized(route, ctx) {
+        let credentials = if wants_page { None } else { self.credentials(route, ctx) };
+        if let Some(r) = credentials.and_then(|names| self.unauthorized(names, route, ctx)) {
             return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
         }
         // A form posted to an endpoint from another site (CSRF; JSON can't be sent cross-site without CORS) next: it
@@ -2133,7 +2154,8 @@ impl Inner {
         if let Some(r) = Self::over_body_limit(&rules, ctx) {
             return Ok(answer(r));
         }
-        if let Some(r) = self.enter_plugins(&rules, ctx).await? {
+        let entered = self.enter_plugins(&rules, ctx).await?;
+        if let Some(r) = entered.answer {
             return Ok(answer(r));
         }
         // The route's guards, outermost layout first: `false` is a 403, a redirect or an error answers.
@@ -2141,19 +2163,20 @@ impl Inner {
         if !guards.is_empty() {
             ctx.timed(Phase::Guard, self.run_guards(route, &guards, ctx)).await?;
         }
-        if let Some(r) = self.run_before(route, before, ctx).await? {
+        let hooks = self.before_hooks(route, before);
+        if !hooks.is_empty()
+            && let Some(r) = ctx.timed(Phase::Hooks, run_befores(&hooks, ctx)).await?
+        {
             return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
         }
+        // What may refuse a request comes before the cache, and a cache in front of the app asks none of it.
+        let gated = entered.asked || credentials.is_some() || !guards.is_empty() || !hooks.is_empty();
         if let Some(endpoint) = route.endpoint.as_ref().filter(|_| !wants_page) {
             let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
             if endpoint.handlers.contains_key(&method) {
                 // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
-                // With codecs, one copy per type `Accept` picks; none when it picks none (the 406 is this request's).
-                if let Some(rule) = self
-                    .cached_rule(route, ctx)
-                    .filter(|_| !by_version && self.may_cache(get, ctx) && self.cache_variant(ctx).is_some())
-                {
-                    return self.from_cache(route, ctx, true, rule).await.map(answer);
+                if !by_version && let Some(cached) = self.cached_route(route, ctx, &rules, true, gated) {
+                    return self.from_cache(cached).await.map(answer);
                 }
                 // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
                 let r = match (idempotent, &ctx.kv) {
@@ -2172,8 +2195,8 @@ impl Inner {
             return Ok(with_headers(r, &Self::out_headers(ctx)));
         }
         if route.page.is_some() {
-            if let Some(rule) = self.cached_rule(route, ctx).filter(|_| self.may_cache(get, ctx)) {
-                return self.from_cache(route, ctx, false, rule).await.map(answer);
+            if let Some(cached) = self.cached_route(route, ctx, &rules, false, gated) {
+                return self.from_cache(cached).await.map(answer);
             }
             if let (Some(ttl), Some(kv)) = (idempotent, &ctx.kv) {
                 let run = || self.render_page(route, ctx, HeaderMap::new());
@@ -2218,16 +2241,6 @@ impl Inner {
         Ok(())
     }
 
-    /// Whether this request may be answered from the shared cache: not in dev, a GET or HEAD, not a build render,
-    /// and not marked personal by the hooks (a cookie, `private`, `no-store`; decided before the lookup, so such a
-    /// request gets a render of its own whatever copy the cache holds). The route's own `cache` is checked with it.
-    fn may_cache(&self, get: bool, ctx: &Ctx) -> bool {
-        !self.dev()
-            && get
-            && ctx.header(crate::defaults::PRERENDER_HEADER) != Some("1")
-            && !Self::personal(&Self::out_headers(ctx))
-    }
-
     /// An endpoint's handler for `method`, after its `route()` input is validated; with its `cache` when the
     /// handler set no `Cache-Control`.
     async fn call_endpoint(self: &Arc<Self>, route: &Route, ctx: &Arc<Ctx>, method: &str) -> Result<Response> {
@@ -2254,8 +2267,10 @@ impl Inner {
         if let Some(codecs) = codecs {
             r = crate::codec::answer(codecs, ctx.header("accept"), r)?;
         }
+        // One the handler or a hook set through `ctx` counts as well.
         if let Some(cache) = &self.rules_of(route, ctx).cache
             && !r.headers().contains_key(header::CACHE_CONTROL)
+            && !ctx.out_headers.lock().is_ok_and(|h| h.contains_key(header::CACHE_CONTROL))
         {
             set_header(r.headers_mut(), "cache-control", cache);
         }
@@ -2850,39 +2865,6 @@ impl Inner {
             let body = Value::object([("status", Value::from(status)), ("message", Value::str(message))]);
             with_headers(json_status(&body.to_json_value(), status), &Self::out_headers(ctx))
         })
-    }
-
-    /// Stores render `id`'s copy of `key`, after the write of an earlier render of it that is still on its way.
-    async fn write(self: &Arc<Self>, key: &str, id: u64, entry: CacheEntry) {
-        let before = self.writing.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(key).cloned();
-        let (this, k) = (self.clone(), key.to_string());
-        let write: BoxFuture<'static, ()> = Box::pin(async move {
-            // An earlier render's write, invalidated while the store answered: its delete goes first.
-            if let Some(before) = before {
-                before.await;
-                if !this.renders_still(&k, id) {
-                    return;
-                }
-            }
-            this.store.set(&k, entry).await;
-            // An invalidation between the check and the write (another thread, or a store that answers later)
-            // deleted first: what it dropped does not come back.
-            if !this.renders_still(&k, id) {
-                this.store.delete(&k).await;
-            }
-        });
-        let write = write.shared();
-        self.writing.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key.to_string(), write.clone());
-        write.clone().await;
-        let mut writing = self.writing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if writing.get(key).is_some_and(|w| w.ptr_eq(&write)) {
-            writing.remove(key);
-        }
-    }
-
-    /// Whether render `id` is still the one on its way for `key`: `revalidate_path` has not taken it out.
-    fn renders_still(&self, key: &str, id: u64) -> bool {
-        self.regenerating.lock().is_ok_and(|m| m.get(key).is_some_and(|(n, _)| *n == id))
     }
 }
 

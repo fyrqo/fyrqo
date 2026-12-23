@@ -28,6 +28,7 @@ import { dataForTypes } from './native-data.ts'
 import { migrateOnePackage } from './one-package.ts'
 import { writePluginTypes } from './plugins.ts'
 import { preview } from './preview.ts'
+import { configGates } from './render-options.ts'
 import { resourceArgs, resourceFlags } from './resource-options.ts'
 import { formatRouteReport, routeReport } from './routes.ts'
 import { cargoBin, fyrqoDep, localCrates, writeRustTypes } from './rust.ts'
@@ -458,6 +459,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
             config.api.base,
             config.app.rules,
             rustApiFiles(config, undefined, (message) => warnOnce(root, message)),
+            { ...configGates(config), hooks: hooksModule(config.hooksFile) },
           ),
           lists,
         ),

@@ -211,14 +211,16 @@ fn cache_key(method: &Method, r: &Response, enc: Encoding, path: &str) -> Option
     shareable(method, r).then(|| format!("{}:{path}:{tag}", enc.name()))
 }
 
-/// A GET answered 200 with nothing private to one client: no `Set-Cookie`, no `no-store` or `private`.
+/// A GET answered 200 with nothing private to one client: no `Set-Cookie`, no `no-store` or `private`. An answer from
+/// the page cache is everybody's whatever it tells other caches (`private` behind a guard).
 fn shareable(method: &Method, r: &Response) -> bool {
     let h = r.headers();
-    let private = h.get_all(header::CACHE_CONTROL).iter().filter_map(|v| v.to_str().ok()).any(|v| {
-        v.split(',')
-            .map(|d| d.trim().to_ascii_lowercase())
-            .any(|d| d == "no-store" || d == "private" || d.starts_with("private="))
-    });
+    let private = !h.contains_key(fyrqo::defaults::CACHE_STATE_HEADER)
+        && h.get_all(header::CACHE_CONTROL).iter().filter_map(|v| v.to_str().ok()).any(|v| {
+            v.split(',')
+                .map(|d| d.trim().to_ascii_lowercase())
+                .any(|d| d == "no-store" || d == "private" || d.starts_with("private="))
+        });
     *method == Method::GET && r.status() == http::StatusCode::OK && !h.contains_key(header::SET_COOKIE) && !private
 }
 
@@ -394,6 +396,11 @@ mod tests {
             assert_eq!(gunzip(c.compress(&Method::GET, "/me", &req, page(&secret, private), "/_fyrqo/").await), secret);
         }
         assert_eq!(size(&c), 2);
+        // Behind a guard the page cache says `private` to other caches: the page is the same for all it lets in.
+        let guarded = &[("cache-control", "private, no-cache"), ("x-fyrqo-cache", "HIT")];
+        let members = format!("<p>members</p>{}", "x".repeat(2000));
+        assert_eq!(gunzip(c.compress(&Method::GET, "/club", &req, page(&members, guarded), "/_fyrqo/").await), members);
+        assert_eq!(size(&c), 3);
     }
 
     #[tokio::test]

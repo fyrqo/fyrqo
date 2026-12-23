@@ -67,6 +67,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   CLOUDFLARE_ASSETS_BINDING: option('`assets.binding` in your Wrangler config'),
   CLOUDFLARE_HTML_HANDLING: option('`assets.html_handling` in your Wrangler config'),
   CACHE_PAGE: option('`export const cache` in a page, or `headers` in the config'),
+  CACHE_GUARDED: option('`export const cache` in the page or endpoint, or `cache` in its `rules`'),
   REDIRECT_STATUS: option('`redirect(url, status)`'),
   CONTENT_TYPE_OPTIONS: option("`security.contentTypeOptions` (the value `preset: 'strict'` sets)"),
   REFERRER_POLICY: option("`security.referrerPolicy` (the value `preset: 'strict'` sets)"),
@@ -187,6 +188,18 @@ export const CLASSES: Record<string, DefaultClass> = {
   TIMING_HEADER: fixed(OWN_PARTS),
   SERVER_TIMING_PHASES: fixed(
     "The names browsers and tools show for a request's phases; both runtimes write the same ones, in this order.",
+  ),
+  CACHE_READ_TIMEOUT: fixed(
+    'How many milliseconds a request waits for `app.cache.store`. Then the page is rendered. A store of your own can give up sooner.',
+  ),
+  CACHE_WRITE_TIMEOUT: fixed(
+    'How many milliseconds a write to `app.cache.store` may take before it counts as failed. No visitor waits for it.',
+  ),
+  CACHE_WRITE_INTERVAL: fixed(
+    'Workers KV takes one write per second to a key. Every store gets that pace, and the server answers from the newest copy meanwhile.',
+  ),
+  CACHE_TTL_MAX: fixed(
+    'How many seconds a store that expires its entries keeps a copy that has no end, so the copies of old builds leave it.',
   ),
   CACHE_BUILTIN: fixed(
     'The documents change with each build: browsers ask again every time, and get a 304 when unchanged.',

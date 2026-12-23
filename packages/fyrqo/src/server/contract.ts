@@ -90,6 +90,10 @@ export function unauthorized(
   return response
 }
 
+/** Whether an operation names a credential, whoever checks it: Fyrqo, or the app alone (`securityCheck: 'document'`). */
+export const needsCredential = (api: ApiOptions | undefined, op: Operation | undefined): boolean =>
+  (op?.security ?? api?.defaultSecurity ?? []).length > 0
+
 /** The headers every answer of an endpoint carries: its operation's `Deprecation` and `Sunset`. */
 export function lifecycleOf(op: Operation | undefined): [string, string][] {
   const out: [string, string][] = []
