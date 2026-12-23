@@ -204,9 +204,9 @@ export function nodeWebSocket(socket: Socket, head: Buffer, maxBytes: number): S
         at = 4
       } else if (len === 127) {
         if (buf.length < 10) return
-        const big = buf.readBigUInt64BE(2)
-        if (big > BigInt(maxBytes)) return end(1009)
-        len = Number(big)
+        const big = Number(buf.readBigUInt64BE(2))
+        if (big > maxBytes) return end(1009)
+        len = big
         at = 10
       }
       if (opcode >= 8 && (!fin || len > 125)) return end(1002)

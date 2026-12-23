@@ -291,6 +291,24 @@ for (const [name, start] of HOSTS)
       expect(await logged(room)).toBe('left')
     })
 
+    test('the limit of a body may be no whole number, for WebSockets too', async () => {
+      const running = await start({ ...OPTS, limits: { bodyBytes: 0.1 * 1024 * 1024 } })
+      try {
+        const ws = new WebSocket(`ws://127.0.0.1:${running.port}${channel().path}`)
+        const got: string[] = []
+        ws.onmessage = ({ data }) => got.push(JSON.parse(data).t)
+        await new Promise((resolve) => {
+          ws.onopen = resolve
+        })
+        // More than a channel takes, less than the server does.
+        ws.send(rpc(1, 'echo', 'x'.repeat(70_000)))
+        expect(await until(() => got.includes('error'))).toBe(true)
+        ws.close()
+      } finally {
+        running.stop()
+      }
+    })
+
     test('messages wait for a slow handler, and keep their order', async () => {
       const ws = new WebSocket(`ws://127.0.0.1:${host.port}${channel().path}`)
       const got: number[] = []
