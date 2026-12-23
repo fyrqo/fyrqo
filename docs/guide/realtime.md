@@ -36,20 +36,36 @@ export async function history(conn: Conn, input: { room: string }) {
 }
 ```
 
-```ts title="an island"
+An island connects in `onMount`, and closes the connection when it goes away:
+
+```tsx title="src/components/Chat.tsx"
+import { onMount, signal } from 'fyrqo'
 import { connect } from 'fyrqo/realtime'
 
-const chat = connect('chat') // typed from src/channels/chat.ts
-chat.on('message', (m) => console.log(m.from, m.text))
-chat.emit('send', { room: 'lobby', text: 'hi' })
-const past = await chat.rpc.history({ room: 'lobby' })
+export function Chat() {
+  const last = signal('Nothing yet')
+  onMount(() => {
+    const chat = connect('chat') // typed from src/channels/chat.ts
+    chat.on('message', (m) => {
+      last.value = `${m.from}: ${m.text}`
+    })
+    chat.emit('send', { room: 'lobby', text: 'hi' })
+    void chat.rpc.history({ room: 'lobby' }).then((past) => console.log(past))
+    return () => chat.close()
+  })
+  return <p>{last.value}</p>
+}
 ```
 
 Channel names are typed from `src/channels` (`.fyrqo/types/routes.d.ts`): `connect('chta')` is a type error, and the events and RPCs come from the channel's `contract` with no type import. `connect<typeof contract>('chat')` still works, for a client outside the app.
 
+- **While a server renders the page** `connect()` opens nothing: its state is `connecting`, events go nowhere and calls get no answer. The browser connects. Data for the first HTML comes from the page's `loader`. A connection at the top of an island's file is shared by every place that uses it, and stays open as long as the page.
+- **Outside a browser** (a script, an endpoint, another server) pass `baseUrl`: `connect<typeof contract>('chat', { baseUrl: 'https://app.example.com' })`. Without it nothing connects, and calls reject with a `ChannelError`. Keep a `connect()` with `baseUrl` out of the top of an island's file: a server loads that file too, and would connect.
+- **Closing:** `close()` returns at once. What was sent over an open connection still reaches the server, on every transport, and then the connection ends. What waited for a connection is dropped, and calls without an answer reject. A server that takes nothing for 5 seconds is left.
 - **Hooks:** opening a connection runs `src/hooks.ts`'s `before` hooks, then the `before` the channel exports (`export const before = [member]`). One can refuse the connection (return a `Response`, `throw error(401)`) before `join` runs, or add to `locals`. See [channel connections](/docs/middleware#channel-connections).
 - **`conn`:** `id`, `locals` (from the `before` hooks), `url` (the address the connection was opened with), `platform` (the host's bindings, as `ctx.platform`; not in [portable code](/docs/rust-backend#portable-ts)), `data`/`set()` (shown in presence), `emit`, `join`/`leave`, `to(room).emit`, `broadcast`, `presence(room)`. Each connection is also in the room `conn:<id>`.
 - **Validation:** every incoming message is checked against the contract; bad ones get an error frame with an RFC 9457 problem (RPC calls reject with `ChannelError`).
+- **A handler that fails** answers its own message only: `throw error(403)` (an `Err(error(403, …))` in Rust) with that status, anything else, a Rust panic included, with a 500 and a line in the server's log. The connection stays open, and other visitors notice nothing. A `join` that fails refuses the connection.
 - **Room authorization** happens in the channel. `connect('chat', { room: 'lobby' })` sends a request for a room. Read `conn.url.searchParams.get('room')`, check it against the authenticated user’s allowed rooms and call `conn.join(room)`. A URL alone grants no membership. Only the connection’s own `conn:<id>` room is automatic. Check the destination of each send and history request as well.
 - **Transports:** WebSocket, falling back to SSE + POST through any proxy. The client reconnects with backoff, sends heartbeats and times out RPCs. `realtime.transports`, `heartbeat`, `maxMessageBytes` and `maxQueuedBytes` are [options](/docs/config).
 - **Calls and retries:** a call or event made before the connection is open waits for it, through reconnections, and leaves once the server's `hello` has come (on any transport, IPC included, whatever order the link and the `hello` arrive in). A call that times out (`timeout`, 15 s by default) or meets `close()` before it left is never sent: retrying it cannot run it twice. A call that was sent and then timed out or lost its connection fails too, but the server may have run it: give a mutation an id of your own (`enqueue({ job, key: crypto.randomUUID() })`, kept across retries) and have the channel skip a key it has seen.
@@ -124,7 +140,9 @@ The client accepts `webTransport({ create, maxMessageBytes, maxQueuedBytes, time
 `create(url)` can construct a host-native session. The default calls `new WebTransport(url)`.
 The default connection deadline is 60 seconds. The default message and outgoing queue limits
 are 64 KiB and 1 MiB. Configure both sides if changing those limits. A client call that exceeds
-the queue before sending fails with 413. A stalled stream closes when its write queue fills.
+the queue before sending fails with 413. A stream whose write queue is full takes no more:
+what it has still arrives and is answered, then it closes, and the rest leaves over the next
+connection.
 
 ```ts title="TypeScript host with an accepted session"
 import { acceptWebTransport } from 'fyrqo/realtime'
@@ -146,18 +164,19 @@ try {
 
 A Deno QUIC host can pass a session from `Deno.upgradeWebTransport` where that API is available.
 `acceptWebTransport(handler, request, stream, platform?)` runs the normal channel hooks and
-`join`. It resolves to the refusal response or to 204 when the accepted stream ends. Abort
-`request.signal` on host shutdown. Restrict the host to a single stream per session and bound
-the initial wait for a stream.
+`join`. It resolves to the refusal response, or to 204 when the accepted stream has ended and
+the last answers are written. Abort `request.signal` on host shutdown. Restrict the host to a
+single stream per session and bound the initial wait for a stream.
 
 A Rust host inserts `fyrqo::realtime::WebTransport` into the trusted channel GET's request
 extensions, runs `app.fetch`, then calls
 `fyrqo_server::webtransport::serve(&mut response, recv, send, timeout).await` with Tokio
-`AsyncRead` and `AsyncWrite` halves. The timeout bounds the client preface. A header cannot
-request this upgrade. Both hosts expect four zero bytes to open the stream, then a four-byte
-big-endian length followed by the UTF-8 JSON bytes of each channel frame in either direction.
-Invalid lengths and malformed UTF-8 end the stream. Datagram and unordered delivery are outside
-this channel protocol.
+`AsyncRead` and `AsyncWrite` halves. The timeout bounds the client preface, and the last answers
+to a client that has ended its stream. `Ok` says that the stream has ended: the client reads the
+rest of it, then ends the session. A header cannot request this upgrade. Both hosts expect four
+zero bytes to open the stream, then a four-byte big-endian length followed by the UTF-8 JSON
+bytes of each channel frame in either direction. Invalid lengths and malformed UTF-8 end the
+stream. Datagram and unordered delivery are outside this channel protocol.
 
 ### A dedicated Rust listener
 
@@ -189,11 +208,18 @@ async fn channels(server: Arc<Server>, stop: impl std::future::Future<Output = (
 
 Pass the same started `Arc<Server>` to your listeners. The host runs `start` and `on_start` once,
 signals shutdown and runs `on_stop` once. The listener validates the remote address, authority,
-page origin and channel path before accepting. Pending handshakes count against the session
-limit. The app's `before` and `join` hooks still authorize each connection. An origin alone does
-not authenticate a user. Browser WebTransport cannot set custom authorization headers.
-Avoid putting bearer tokens in URLs. For protected sessions, authorize a short-lived credential
-in a first channel message and deny protected operations and broadcasts until it succeeds.
+page origin and channel path before accepting. The app's `before` and `join` hooks still
+authorize each connection. An origin alone does not authenticate a user. Browser WebTransport
+cannot set custom authorization headers. Avoid putting bearer tokens in URLs. For protected
+sessions, authorize a short-lived credential in a first channel message and deny protected
+operations and broadcasts until it succeeds.
+
+`max_sessions` counts every connection, from its first packet to its end. A client has
+`handshake_timeout` to be admitted and open its stream, and then once more to send the first
+bytes. Later its connection is closed. Until it is admitted the server holds at most 64 KiB of
+what it sends. After that, 1 MiB of its messages can wait for a slow handler. When a client goes
+away or the listener stops, the messages that have arrived still have `handshake_timeout` to be
+handled, and then `leave` runs.
 
 ```ts
 const chat = connect('chat', { baseUrl: 'https://stream.example.org:4433', transport: webTransport() })

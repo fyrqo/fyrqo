@@ -252,6 +252,8 @@ const storage = asyncContext<RenderContext>()
 const requests = asyncContext<Scope>()
 // After an `await`, a render's own scope first, then its request's.
 if (requests) setScopeLookup(() => storage?.getStore()?.scope ?? requests.getStore())
+// Its request's hooks and loaders run outside the render, before and after it.
+SSR_HOOKS.rendering = () => context !== null || storage?.getStore() !== undefined
 
 /**
  * Runs a request's `fn` with `scope` as its scope, through every `await` where the runtime has AsyncLocalStorage;

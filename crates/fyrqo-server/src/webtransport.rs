@@ -4,12 +4,16 @@
 #![forbid(unsafe_code)]
 
 use std::io::{self, ErrorKind};
+use std::pin::pin;
 use std::time::Duration;
 
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use fyrqo::realtime::{WebTransportUpgrade, WsSession};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::Notify;
 
+#[cfg(feature = "webtransport")]
+mod http3;
 #[cfg(feature = "webtransport")]
 mod native;
 #[cfg(feature = "webtransport")]
@@ -38,20 +42,48 @@ async fn write_frame(writer: &mut (impl AsyncWrite + Unpin), frame: &str, max: u
     writer.flush().await
 }
 
-async fn inbound(stream: &WsSession, mut reader: impl AsyncRead + Unpin) -> io::Result<()> {
+/// Hands the client's messages to the channel, until the client ends its stream or `stop`.
+async fn inbound(stream: &WsSession, mut reader: impl AsyncRead + Unpin, stop: &Notify) -> io::Result<()> {
     loop {
-        let text = read_frame(&mut reader, stream.max_bytes).await?;
-        stream.session.receive(&text, stream.max_bytes).await;
+        // Only the wait for a message is given up, never a handler that runs.
+        let frame = tokio::select! {
+            frame = read_frame(&mut reader, stream.max_bytes) => frame,
+            () = stop.notified() => return Ok(()),
+        };
+        match frame {
+            Ok(text) => stream.session.receive(&text, stream.max_bytes).await,
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(()),
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Writes what the channel sends, until that ends or, after `stop`, nothing waits. Then it ends the server's side.
+async fn outbound(
+    stream: &WsSession,
+    mut frames: impl Stream<Item = String> + Unpin,
+    mut writer: impl AsyncWrite + Unpin,
+    stop: &Notify,
+) -> io::Result<()> {
+    loop {
+        let frame = tokio::select! {
+            biased;
+            frame = frames.next() => frame,
+            () = stop.notified() => None,
+        };
+        let Some(text) = frame else { return writer.shutdown().await };
+        write_frame(&mut writer, &text, stream.max_bytes).await?;
+        stream.session.delivered(text.len());
     }
 }
 
 async fn pump(
     stream: &WsSession,
     mut reader: impl AsyncRead + Unpin,
-    mut writer: impl AsyncWrite + Unpin,
+    writer: impl AsyncWrite + Unpin,
     timeout: Duration,
 ) -> io::Result<()> {
-    let mut outbound = stream
+    let frames = stream
         .outgoing
         .lock()
         .ok()
@@ -60,28 +92,53 @@ async fn pump(
     if tokio::time::timeout(timeout, reader.read_u32()).await?? != 0 {
         return Err(bad_frame());
     }
+    let (stop_reading, stop_writing) = (Notify::new(), Notify::new());
+    let mut reading = pin!(inbound(stream, reader, &stop_reading));
+    let mut writing = pin!(outbound(stream, frames, writer, &stop_writing));
     // Race the two loops, never the individual read and write operations: cancelling a partial
     // read on each outgoing notification would desynchronize the length prefix.
     tokio::select! {
-        result = inbound(stream, reader) => result,
-        result = async {
-            while let Some(text) = outbound.next().await {
-                write_frame(&mut writer, &text, stream.max_bytes).await?;
-                stream.session.delivered(text.len());
+        result = &mut reading => {
+            if result.is_ok() {
+                // The client sends no more. It still gets what waits for it, the answers to its last calls.
+                stop_writing.notify_one();
+                let _ = tokio::time::timeout(timeout, writing).await;
             }
-            writer.shutdown().await
-        } => result,
+            result
+        }
+        result = &mut writing => {
+            // A client that is gone: the reader hears that itself, after the messages that have arrived.
+            if result.err().is_none_or(|error| error.kind() == ErrorKind::InvalidData) {
+                stop_reading.notify_one();
+            }
+            tokio::time::timeout(timeout, reading).await?
+        }
     }
 }
 
 /// Mark the trusted channel GET with `fyrqo::realtime::WebTransport`, run the application and
 /// pass its response here. A refused handshake never writes channel frames. The timeout bounds
-/// the initial four-byte preface. Dropping this future also releases the channel.
+/// the initial four-byte preface, and what is left to do when one side of the stream has ended.
+/// `Ok`: the stream has ended. The client ends the session when it has read the rest of it.
+/// Dropping this future also releases the channel. After the end of a connection give it some
+/// time first: messages that have arrived are still handled.
 pub async fn serve(
     response: &mut fyrqo::Response,
     reader: impl AsyncRead + Unpin,
     writer: impl AsyncWrite + Unpin,
     timeout: Duration,
+) -> io::Result<()> {
+    serve_until(response, reader, writer, timeout, std::future::pending()).await
+}
+
+/// [`serve`] for a host that knows when the connection is `over`. The handlers have `timeout` from then on, so that
+/// one that never ends does not keep the session. `leave` runs to its end.
+async fn serve_until(
+    response: &mut fyrqo::Response,
+    reader: impl AsyncRead + Unpin,
+    writer: impl AsyncWrite + Unpin,
+    timeout: Duration,
+    over: impl Future<Output = ()>,
 ) -> io::Result<()> {
     let upgrade = response
         .extensions_mut()
@@ -90,7 +147,14 @@ pub async fn serve(
     if response.status() != http::StatusCode::NO_CONTENT {
         return Err(io::Error::new(ErrorKind::PermissionDenied, "WebTransport channel refused"));
     }
-    let result = pump(&upgrade.stream, reader, writer, timeout).await;
+    let late = async {
+        over.await;
+        tokio::time::sleep(timeout).await;
+    };
+    let result = tokio::select! {
+        result = pump(&upgrade.stream, reader, writer, timeout) => result,
+        () = late => Err(ErrorKind::TimedOut.into()),
+    };
     upgrade.stream.session.close().await;
     result
 }
@@ -101,16 +165,18 @@ mod tests {
 
     #[tokio::test]
     async fn trusted_channel_stream_runs_the_application_and_answers_ping() -> io::Result<()> {
-        stream_roundtrip(1).await
+        stream_roundtrip(1, false).await?;
+        stream_roundtrip(1, true).await
     }
 
     #[tokio::test]
     #[ignore = "opt-in transport measurements"]
     async fn measure_webtransport() -> io::Result<()> {
-        stream_roundtrip(257).await
+        stream_roundtrip(257, true).await
     }
 
-    async fn stream_roundtrip(count: usize) -> io::Result<()> {
+    /// `finish`: the client ends its stream behind its last message. It breaks the protocol otherwise.
+    async fn stream_roundtrip(count: usize, finish: bool) -> io::Result<()> {
         use fyrqo::realtime::{Channel, RealtimeOptions, Transport, WebTransport};
         use std::sync::Arc;
 
@@ -158,13 +224,20 @@ mod tests {
                     peak.as_deref().unwrap_or("unavailable")
                 );
             }
-            client.write_u32(0).await
+            if !finish {
+                return client.write_u32(0).await;
+            }
+            write_frame(&mut client, r#"{"t":"ping"}"#, 1024).await?;
+            client.shutdown().await?;
+            assert_eq!(read_frame(&mut client, 1024).await?, r#"{"t":"pong"}"#);
+            assert_eq!(client.read(&mut [0]).await?, 0);
+            Ok(())
         };
         let (result, frames) =
             tokio::time::timeout(deadline, async { tokio::join!(serve(&mut response, rx, tx, deadline), exchange) })
                 .await?;
         frames?;
-        assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidData);
+        assert_eq!(result.map_err(|error| error.kind()), if finish { Ok(()) } else { Err(ErrorKind::InvalidData) });
         Ok(())
     }
 

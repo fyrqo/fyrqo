@@ -299,7 +299,7 @@ function signal<T>(value: T, options?: SignalOptions<T>): Signal<T>
 
 Hooks the server renderer installs while it renders (unset in the browser). `suspend` makes
 the current region wait for a promise; `boundary` renders a Suspense region; `image` is the
-state of the automatic image priority.
+state of the automatic image priority; `rendering` is there on every server.
 
 ```ts
 const SSR_HOOKS: {
@@ -310,6 +310,8 @@ const SSR_HOOKS: {
     image?: {
         auto: boolean;
     } | undefined;
+    /** Whether the code that asks belongs to a page's render, also after an `await`. */
+    rendering?: () => boolean;
 }
 ```
 
@@ -5787,8 +5789,8 @@ function webTransport(options?: Options): {
     maxQueuedBytes: number;
     size: (text: string) => number;
     open(_name: string, url: string, onFrame: (text: string) => void, onClose: () => void, signal?: AbortSignal): Promise<{
-        send: (text: string) => void;
-        close: () => void;
+        send(text: string): boolean;
+        close(): void;
     }>;
 }
 ```
@@ -5877,13 +5879,13 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | `emit` | `<K extends keyof ClientEvents<T> & string>(event: K, data: ClientEvents<T>[K]): void` |  |
 | `rpc` | `RpcCalls<T>` |  |
 | `call` | `(method: string, input?: unknown): Promise<unknown>` |  |
-| `close` | `(): void` |  |
+| `close` | `(): void` | Ends the connection. What was sent still arrives; calls without an answer fail. |
 
 #### `ConnectOptions`
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `baseUrl?` | `string` | Origin of the server. Default: the page's origin. |
+| `baseUrl?` | `string` | Origin of the server. Default: the page's origin. Outside a browser nothing connects without it. |
 | `transport?` | `Exclude<Transport, 'webtransport'> \| 'auto' \| StreamTransport` | `auto` (default): the IPC transport when one is set, else WebSocket, then SSE. |
 | `ipc?` | `IpcTransport` | An in-process transport for this connection (default: the one `setIpcTransport` set). |
 | `reconnect?` | `{ min?: number; max?: number; } \| false` | Reconnect delays in ms: from `min`, doubling up to `max`. `false` turns reconnecting off. |

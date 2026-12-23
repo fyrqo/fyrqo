@@ -16,6 +16,8 @@ An island is a component that needs JavaScript in the browser. Fyrqo finds them 
 
 Use a top-level function or arrow for each interactive component. TypeScript `as` and `satisfies` wrappers are supported. The compiler gives anonymous JSX defaults a stable name. A client-only route with `ssr = false` still requires a named default function. For a helper that hides its state or handlers from static analysis, add `'use island'` to the component that calls it.
 
+The server renders an island as well, for its first HTML. What belongs to the browser only, such as a timer or a [`connect()`](/docs/realtime), goes in `onMount`, which returns its clean-up.
+
 Purely static components render to HTML on the server and ship no component JavaScript.
 
 ```tsx

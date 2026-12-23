@@ -9,10 +9,11 @@ use crate::schema::{Issue, validate};
 use crate::{BoxFuture, MaybeSend, MaybeSync, Response, Result};
 use bytes::Bytes;
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +27,15 @@ where
     Fut: Future<Output = Result<Value>> + MaybeSend + 'static,
 {
     Arc::new(move |c, v| Box::pin(f(c, v)))
+}
+
+/// Runs a handler. One that panics, while it makes its future or while the future runs, fails like one that throws
+/// on the TypeScript runtime: the connection and its host serve other messages and visitors.
+async fn call(handler: &ChannelHandler, conn: Conn, data: Value) -> Result<Value> {
+    AssertUnwindSafe(async { handler(conn, data).await })
+        .catch_unwind()
+        .await
+        .unwrap_or_else(|_| Err(crate::Error::Other("the handler panicked".into())))
 }
 
 pub use crate::spec::{ContractSchemas, RealtimeOptions, Transport};
@@ -491,7 +501,7 @@ impl Session {
     /// Runs one of the channel's handlers. A frame may come with another request (a POST) or from the host's own task:
     /// the handler sees the platform of the connection all the same.
     async fn run(self: &Arc<Self>, handler: &ChannelHandler, data: Value) -> Result<Value> {
-        self.on_platform(async { handler(Conn(self.clone()), data).await }).await
+        self.on_platform(call(handler, Conn(self.clone()), data)).await
     }
     /// `work` on the platform of the request that opened this connection.
     async fn on_platform<T>(&self, work: impl Future<Output = T>) -> T {
@@ -747,7 +757,8 @@ pub async fn open_with(
     }
     s.send(Value::object(hello).to_json().unwrap_or_default());
     if let Some(join) = channel.handlers.get("join").cloned()
-        && let Err(e) = s.on_platform(async { decision(join(Conn(s.clone()), Value::Undefined).await?).await }).await
+        && let Err(e) =
+            s.on_platform(async { decision(call(&join, Conn(s.clone()), Value::Undefined).await?).await }).await
     {
         s.end(false).await;
         if let crate::Error::Response(r) = e {

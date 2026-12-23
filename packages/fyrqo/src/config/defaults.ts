@@ -573,6 +573,8 @@ export const REALTIME_HEARTBEAT = 25_000
 export const REALTIME_MAX_MESSAGE_BYTES = 65_536
 /** Bytes of outgoing frames one realtime connection may have waiting: a client further behind is disconnected (it reconnects). */
 export const REALTIME_MAX_QUEUED_BYTES = 1_048_576
+/** Milliseconds the end of a channel connection waits for the other side to take the next of the last messages. */
+export const REALTIME_CLOSE_TIMEOUT = 5_000
 export const REALTIME_TRANSPORTS = ['websocket', 'sse'] as const
 /**
  * The header an SSE client's POSTs carry its session's token in (from its `hello` frame): only the

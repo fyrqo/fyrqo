@@ -2,8 +2,10 @@
  * `connect('chat')`: a typed connection to a channel (`src/channels/chat.ts`; types from
  * `.fyrqo/types/routes.d.ts`). `connect<typeof contract>(name)` for a channel on another server. Picks WebSocket, falls
  * back to SSE + POST, reconnects with backoff, and sends heartbeats. Works in islands, separate
- * frontends and Tauri apps (pass `baseUrl`).
+ * frontends and Tauri apps (pass `baseUrl`). While a server renders a page it does nothing.
  */
+import { REALTIME_CLOSE_TIMEOUT } from '#config/defaults'
+import { SSR_HOOKS } from '#core'
 import type { ClientEvents, RpcCalls, ServerEvents } from './channel.ts'
 import {
   CHANNEL_PREFIX,
@@ -39,7 +41,7 @@ export function setIpcTransport(transport: IpcTransport | null): void {
 export type State = 'connecting' | 'open' | 'closed'
 
 export interface ConnectOptions {
-  /** Origin of the server. Default: the page's origin. */
+  /** Origin of the server. Default: the page's origin. Outside a browser nothing connects without it. */
   baseUrl?: string
   /** `auto` (default): the IPC transport when one is set, else WebSocket, then SSE. */
   transport?: Exclude<Transport, 'webtransport'> | 'auto' | StreamTransport
@@ -84,15 +86,20 @@ export interface Connection<T> {
   emit<K extends keyof ClientEvents<T> & string>(event: K, data: ClientEvents<T>[K]): void
   rpc: RpcCalls<T>
   call(method: string, input?: unknown): Promise<unknown>
+  /** Ends the connection. What was sent still arrives; calls without an answer fail. */
   close(): void
 }
 
 interface Link {
-  send(text: string): void
+  /** `false` from a stream: it did not take the frame. */
+  send(text: string): unknown
   close(): void
 }
 
 const DEFAULTS = { min: 250, max: 10_000, heartbeat: 25_000, timeout: 15_000 }
+
+/** Whether a server renders the page this code is for. */
+const rendering = (): boolean => SSR_HOOKS.rendering?.() === true
 
 /** The app's channels by name (`src/channels/<name>.ts`), filled in by `fyrqo sync`. */
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
@@ -122,6 +129,9 @@ export function connect<T = Unnamed, const N extends string = string>(
 ): Connection<Given<T> extends true ? T : ContractOf<N>>
 export function connect<T>(name: string, options: ConnectOptions = {}): Connection<T> {
   const origin = options.baseUrl ?? (typeof location === 'undefined' ? '' : location.origin)
+  // The visitor is not there: a server renders the island, or loads its file. Nothing is opened, sent or kept for
+  // it. The browser runs the same code again, and connects.
+  const absent = rendering() || !(origin || (options.ipc ?? ipcTransport))
   const room = options.room ? `?room=${encodeURIComponent(options.room)}` : ''
   const path = `${origin}${CHANNEL_PREFIX}${encodeURIComponent(name)}${room}`
   const listeners = new Map<string, Set<(d: unknown) => void>>()
@@ -137,8 +147,8 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       sent?: boolean
     }
   >()
-  /** Frames waiting for an open connection, with the id of the call each carries (0 for an event). */
-  const outbox: [text: string, call: number][] = []
+  /** Frames waiting for an open connection: the id of the call each carries (0 for an event), its bytes on a `stream`. */
+  const outbox: [text: string, call: number, bytes: number][] = []
   const stream = typeof options.transport === 'object' ? options.transport : undefined
   let opening: AbortController | undefined
   let queued = 0
@@ -162,17 +172,18 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
    * arrive (an IPC link can hear the hello before its `open()` resolves, or after).
    */
   const drain = (): void => {
-    if (state !== 'open' || !link) return
-    const current = link
-    queued = 0
-    for (const [text, n] of outbox.splice(0)) {
-      if (link !== current) {
-        fail(n, 'Disconnected', 503)
-        continue
-      }
+    for (let next = outbox[0]; next && link && state === 'open'; next = outbox[0]) {
+      const [text, n, bytes] = next
       const p = pending.get(n)
+      outbox.shift()
+      queued -= bytes
       if (p) p.sent = true
-      link.send(text)
+      if (link.send(text) !== false || !stream) continue
+      // The stream's queue is full, and it ends once that has left: the frame waits for the next connection.
+      if (p) p.sent = false
+      outbox.unshift(next)
+      queued += bytes
+      link = null
     }
   }
 
@@ -185,12 +196,13 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     const at = outbox.findIndex(([, call]) => call === n)
     if (at >= 0) {
       const [removed] = outbox.splice(at, 1)
-      if (stream && removed) queued -= stream.size(removed[0])
+      if (removed) queued -= removed[2]
     }
     p.reject(new ChannelError({ type: 'about:blank', title, status }))
   }
 
   const onFrame = (text: string): void => {
+    if (closedByUser) return
     let f: ServerFrame
     try {
       f = JSON.parse(text) as ServerFrame
@@ -214,13 +226,15 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
   }
 
   const send = (frame: ClientFrame, call = 0): void => {
+    if (absent) return
     if (state === 'closed') {
       fail(call, 'Disconnected', 503)
       return
     }
     const text = JSON.stringify(frame)
+    let bytes = 0
     if (stream) {
-      const bytes = stream.size(text)
+      bytes = stream.size(text)
       if (bytes > stream.maxMessageBytes || queued + bytes > stream.maxQueuedBytes) {
         if (call) fail(call, 'WebTransport queue or message limit exceeded', 413)
         else
@@ -234,11 +248,12 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       }
       queued += bytes
     }
-    outbox.push([text, call])
+    outbox.push([text, call, bytes])
     drain()
   }
 
   const lost = (): void => {
+    if (state === 'closed') return
     clearInterval(ping)
     link = null
     id = null
@@ -259,13 +274,12 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
   }
 
   const openWs = (): void => {
-    const url = path.replace(/^http/, 'ws')
-    const ws = new WebSocket(url)
+    const ws = new WebSocket(path.replace(/^http/, 'ws'))
     let opened = false
+    link = { send: (t) => ws.send(t), close: () => ws.close() }
     ws.onopen = () => {
       opened = wsWorked = true
       transport = 'websocket'
-      link = { send: (t) => ws.send(t), close: () => ws.close() }
       ping = setInterval(
         () => ws.readyState === 1 && ws.send('{"t":"ping"}'),
         options.heartbeat ?? DEFAULTS.heartbeat,
@@ -286,26 +300,41 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     let sid: string | null = null
     // The session's secret from `hello`: the server takes POSTs only with it.
     let token = ''
+    /** POSTs the server has not answered. */
+    let waiting = 0
+    let deadline: ReturnType<typeof setTimeout> | undefined
+    /** The server takes a message for a session that lives: its stream ends after the last answer. */
+    const end = (): void => {
+      clearTimeout(deadline)
+      if (waiting) deadline = setTimeout(() => abort.abort(), REALTIME_CLOSE_TIMEOUT)
+      else abort.abort()
+    }
     const post = (text: string): void => {
+      waiting++
       void fetch(`${path}${room ? '&' : '?'}sid=${encodeURIComponent(sid ?? '')}`, {
         method: 'POST',
         headers: { [CHANNEL_TOKEN_HEADER]: token },
         body: text,
         signal: abort.signal,
-      }).then(
-        (response) => {
-          if (!response.ok) refused(response.status)
-        },
-        () => refused(503),
-      )
+      })
+        .then(
+          (response) => {
+            if (!response.ok) refused(response.status)
+          },
+          () => refused(503),
+        )
+        .then(() => {
+          waiting--
+          if (closedByUser) end()
+        })
       function refused(status: number) {
-        if (abort.signal.aborted) return
+        if (abort.signal.aborted || closedByUser) return
         abort.abort()
         for (const fn of errorFns) fn({ type: 'about:blank', title: 'SSE message refused', status })
         lost()
       }
     }
-    link = { send: post, close: () => abort.abort() }
+    link = { send: post, close: end }
     void (async () => {
       try {
         const res = await fetch(path, {
@@ -346,12 +375,12 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     if (stream) opening = new AbortController()
     let ended = false
     const end = (): void => {
-      if (ended || closedByUser) return
+      if (ended) return
       ended = true
       lost()
     }
     const frame = (text: string) => {
-      if (!ended && !closedByUser) onFrame(text)
+      if (!ended) onFrame(text)
     }
     const promise = stream
       ? stream.open(name, path, frame, end, opening?.signal)
@@ -384,6 +413,18 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
 
   const call = (method: string, input?: unknown): Promise<unknown> =>
     new Promise((resolve, reject) => {
+      if (absent) {
+        // A render has no use for an error. Other code on a server would wait for ever without one.
+        if (!rendering())
+          reject(
+            new ChannelError({
+              type: 'about:blank',
+              title: 'connect() needs a baseUrl outside a browser',
+              status: 503,
+            }),
+          )
+        return
+      }
       const n = nextId++
       const timer = setTimeout(
         () => fail(n, 'Request Timeout', 408),
@@ -393,7 +434,12 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       send({ t: 'rpc', id: n, m: method, d: input ?? null }, n)
     })
 
-  open()
+  const listen = <F>(fns: Set<F>, fn: F): (() => void) => {
+    if (!absent) fns.add(fn)
+    return () => fns.delete(fn)
+  }
+
+  if (!absent) open()
   return {
     get state() {
       return state
@@ -410,17 +456,10 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
         set = new Set()
         listeners.set(event, set)
       }
-      set.add(fn as (d: unknown) => void)
-      return () => set.delete(fn as (d: unknown) => void)
+      return listen(set, fn as (d: unknown) => void)
     },
-    onError(fn) {
-      errorFns.add(fn)
-      return () => errorFns.delete(fn)
-    },
-    onState(fn) {
-      stateFns.add(fn)
-      return () => stateFns.delete(fn)
-    },
+    onError: (fn) => listen(errorFns, fn),
+    onState: (fn) => listen(stateFns, fn),
     emit(event, data) {
       send({ t: 'emit', e: event, d: data })
     },
@@ -433,12 +472,8 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       closedByUser = true
       opening?.abort()
       link?.close()
-      clearInterval(ping)
       // Calls still waiting fail now, and what never left stays unsent.
-      for (const n of [...pending.keys()]) fail(n, 'Disconnected', 503)
-      outbox.length = 0
-      queued = 0
-      setState('closed')
+      lost()
     },
   }
 }

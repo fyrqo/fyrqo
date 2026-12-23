@@ -182,6 +182,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   CLOUDFLARE_CHANNELS_BINDING: fixed('The binding of the Durable Object class above.'),
   CHANNEL_PREFIX: fixed(CHANNEL_PROTOCOL),
   CHANNEL_TOKEN_HEADER: fixed(CHANNEL_PROTOCOL),
+  REALTIME_CLOSE_TIMEOUT: fixed(
+    '`close()` returns at once. This only ends a connection whose other side takes nothing.',
+  ),
   PUBSUB_STORE_TOPIC: fixed(PUBSUB_TOPICS),
   PUBSUB_CHANNEL_TOPIC: fixed(PUBSUB_TOPICS),
   CHANNEL_LOCALS_HEADER: fixed(CHANNEL_PROTOCOL),
