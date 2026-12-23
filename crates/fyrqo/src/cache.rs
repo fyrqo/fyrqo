@@ -242,10 +242,17 @@ pub fn variant_key(key: String, ty: Option<&str>) -> String {
     }
 }
 
+/// A path as the keys have it: `/café/` is `/caf%C3%A9` there. A query string after it stays.
+fn as_keyed(written: &str) -> String {
+    let (page, query) = written.split_at(written.find('?').unwrap_or(written.len()));
+    crate::paths::canonical_path(&crate::router::static_path(page), "ignore") + query
+}
+
 /// Drops `path` (and its query-string variants) from a store, for every host and locale.
 pub async fn revalidate_path(store: &dyn CacheStore, path: &str) {
+    let path = as_keyed(path);
     for key in store.keys().await {
-        if cached_path(&key, path) {
+        if cached_path(&key, &path) {
             store.delete(&key).await;
         }
     }
@@ -255,8 +262,9 @@ impl Ctx {
     /// Drops a cached page (and its query variants): `revalidatePath('/news')`. A render of the page that is on
     /// its way read the data before this call, and is not cached.
     pub async fn revalidate_path(&self, path: &str) {
+        let path = as_keyed(path);
         let i18n = self.cache_index.as_ref().and_then(|index| locked(index).i18n.clone());
-        let holds = |key: &str| holds_page(key, path, i18n.as_ref().map(|i| &i.options));
+        let holds = |key: &str| holds_page(key, &path, i18n.as_ref().map(|i| &i.options));
         self.forget(holds);
         if let Some(store) = &self.store {
             for key in store.keys().await {

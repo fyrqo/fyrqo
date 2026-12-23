@@ -359,6 +359,47 @@ test('each host has its own cached copy, and revalidatePath clears them all', as
   expect(renders).toBe(4)
 })
 
+test('revalidatePath finds a page however its address is written', async () => {
+  const page: PageModule = {
+    revalidate: 3600,
+    default: () => new SSRNode('<p>page</p>') as never,
+  }
+  const kept = new Map<string, CacheEntry>()
+  const store: CacheStore = {
+    get: (key) => kept.get(key),
+    set: (key, entry) => void kept.set(key, entry),
+    delete: (key) => void kept.delete(key),
+  }
+  for (const own of [{}, { cache: { store } }]) {
+    const handler = createHandler({
+      routes: ['/caf%C3%A9', '/news/[slug]'].map((path) => ({
+        id: path,
+        pattern: path,
+        layouts: [],
+        page,
+      })),
+      manifest,
+      options: { trailingSlash: 'always', ...own },
+    })
+    const state = async (path: string) => {
+      const response = await handler(get(path))
+      await response.text()
+      return response.headers.get('x-fyrqo-cache')
+    }
+    for (const [asked, written] of [
+      ['/caf%C3%A9/', ['/café', '/café/', '/caf%c3%a9']],
+      ['/news/a%20b%2Fc/', ['/news/a b%2Fc', '/news/a%20b%2fc/']],
+      ['/news/a/?page=2', ['/news/a/?page=2']],
+    ] as const)
+      for (const path of written) {
+        await state(asked)
+        expect([path, await state(asked)]).toEqual([path, 'HIT'])
+        await revalidatePath(path)
+        expect([path, await state(asked)]).toEqual([path, 'MISS'])
+      }
+  }
+})
+
 test('the hosts revalidatePath remembers are bounded, and the latest still revalidate', async () => {
   // A store without keys(): revalidatePath reaches it only through the hosts it remembers.
   const map = new Map<string, CacheEntry>()

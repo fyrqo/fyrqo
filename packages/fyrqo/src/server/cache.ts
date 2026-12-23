@@ -1,6 +1,8 @@
 import { CACHE_KV_PREFIX, CACHE_MAX_ENTRIES, CACHE_MAX_HOSTS } from '#config/defaults'
 import { hasMethods } from '#config/guards'
+import { canonicalPath } from '#config/paths'
 import { type Bindings, kvCache } from '#data'
+import { staticPath } from '#router/match'
 import type { CacheStoreOptions } from '#spec'
 import type { Writing } from './cache-io.ts'
 /**
@@ -199,7 +201,9 @@ export async function revalidatePath(path: string): Promise<void> {
 }
 
 /** `revalidatePath` in this process. */
-export async function dropPath(path: string): Promise<void> {
+export async function dropPath(written: string): Promise<void> {
+  // As the keys have it: `/café/` is `/caf%C3%A9` there.
+  const path = written.replace(/^[^?]*/, (page) => canonicalPath(staticPath(page), 'ignore'))
   // First, before anything is awaited: a render that began before this call read the page as it was. Taken out
   // here, it no longer stores its result, and a request from now on starts a render of its own.
   for (const app of apps) {

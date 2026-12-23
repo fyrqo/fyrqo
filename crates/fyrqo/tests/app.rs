@@ -650,6 +650,42 @@ fn isr_caches_with_hit_and_miss() {
     assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
+#[test]
+fn isr_revalidate_path_finds_a_page_however_its_address_is_written() {
+    let written = Arc::new(std::sync::Mutex::new(""));
+    let next = written.clone();
+    let options = AppOptions { trailing_slash: Some(fyrqo::spec::TrailingSlash::Always), ..AppOptions::default() };
+    let mut b = App::builder().options(options).api(Method::POST, "/api/refresh", move |ctx| {
+        let path = *next.lock().unwrap();
+        async move {
+            ctx.revalidate_path(path).await;
+            Ok(json(&true))
+        }
+    });
+    for path in ["/caf%C3%A9", "/news/[slug]"] {
+        let mut r = Route::new(path);
+        let mut p = page(|_| "page".into());
+        p.revalidate = Some(fyrqo::Revalidate::after(60.0));
+        r.page = Some(p);
+        b = b.route(r);
+    }
+    let a = b.build().unwrap();
+    let state = |path: &str| send(&a, req("GET", path, &[HTML], "")).1["x-fyrqo-cache"].to_str().unwrap().to_string();
+    for (asked, all) in [
+        ("/caf%C3%A9/", ["/café", "/café/", "/caf%c3%a9"].as_slice()),
+        ("/news/a%20b%2Fc/", &["/news/a b%2Fc", "/news/a%20b%2fc/"]),
+        ("/news/a/?page=2", &["/news/a/?page=2"]),
+    ] {
+        for path in all {
+            state(asked);
+            assert_eq!(state(asked), "HIT", "{path}");
+            *written.lock().unwrap() = path;
+            assert_eq!(send(&a, req("POST", "/api/refresh/", &[], "")).0, 200);
+            assert_eq!(state(asked), "MISS", "{path}");
+        }
+    }
+}
+
 /// A `/news` page with `revalidate = 0.05` that renders the number of times its loader ran, under `app.revalidate`.
 fn isr_app(stale: Option<fyrqo::spec::Toggle<u64>>) -> (App, Arc<std::sync::atomic::AtomicU32>) {
     let mut r = Route::new("/news");
