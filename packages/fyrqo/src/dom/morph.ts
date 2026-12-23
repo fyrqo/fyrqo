@@ -31,7 +31,11 @@ const ISLAND_ATTRS = ['data-c', 'data-e', 'data-p', 'data-s']
  * too: the code of an island can define an element before this module runs.) `$$root`: the same of the shadow root that
  * the server wrote for it. For an island the loader says whether it has started.
  */
-export type Noted = Element & { $$html?: string; $$root?: string; $$live?: { loading?: unknown } }
+export type Noted = Element & {
+  $$html?: string
+  $$root?: string | undefined
+  $$live?: { loading?: unknown }
+}
 
 const isElement = (n: Node): n is Noted => n.nodeType === 1
 
@@ -124,6 +128,12 @@ export function begin(): void {
   remember()
 }
 
+/** Notes what the server sent for a custom element that has not started. */
+const note = (el: Noted): void => {
+  el.$$html ??= el.outerHTML
+  el.$$root ??= el.shadowRoot?.innerHTML
+}
+
 /**
  * Notes what the server sent for the elements new to the page, while they still are as it sent them.
  * @internal
@@ -131,8 +141,7 @@ export function begin(): void {
 export function remember(): void {
   for (const el of document.querySelectorAll(TRACKED)) if (!served.has(el)) served.set(el, said(el))
   // One that is defined by now can have changed itself: what it was sent is not known.
-  for (const el of document.querySelectorAll<Noted>(':not(:defined)'))
-    if (own(el)) el.$$html ??= el.outerHTML
+  for (const el of document.querySelectorAll<Noted>(':not(:defined)')) if (own(el)) note(el)
 }
 
 /**
@@ -164,10 +173,8 @@ function compatible(a: Node | undefined, b: Node): boolean {
   if (!isElement(a)) return true
   const e = b as Element
   if (a.tagName !== e.tagName || idOf(a) !== idOf(e)) return false
-  // What a `<template>` holds is not among its children, and neither is a shadow root.
+  // What a `<template>` holds is not among its children.
   if (a.tagName === 'TEMPLATE') return a.innerHTML === e.innerHTML
-  const root = roots.get(e)
-  if (root?.innerHTML !== (a.$$root ?? (root && a.shadowRoot?.innerHTML))) return false
   if (a.tagName === ISLAND)
     return ISLAND_ATTRS.every((k) => a.getAttribute(k) === e.getAttribute(k))
   if (a.hasAttribute('data-persist'))
@@ -434,6 +441,9 @@ function update(a: Node, b: Node, old: Node = a): Node {
     return a
   }
   if (a.hasAttribute('data-persist')) return a
+  // A shadow root is not among the children. Another one from the server is another element.
+  const root = roots.get(b)
+  if (root?.innerHTML !== (a.$$root ?? (root && a.shadowRoot?.innerHTML))) return replace(a, b)
   if (a.tagName === ISLAND) {
     // One that has not started shows the language it came in.
     if (!a.$$live?.loading && a.getAttribute('data-l') !== b.getAttribute('data-l'))
