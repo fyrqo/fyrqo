@@ -13,6 +13,6 @@ Changes (Apps): the build warns when `pwa` has no icon.
 
 Changes (Apps): an app with a PWA has another inline script to register its worker (`<script>if("serviceWorker"in navigator)…`).
 
-What to do: nothing. If you wrote its hash into a Content-Security-Policy yourself, write the new one.
+**What to do:** nothing. If you wrote its hash into a Content-Security-Policy yourself, write the new one.
 
 A page whose text shows something like `(//[a-z])` no longer stops the worker from installing.

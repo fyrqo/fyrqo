@@ -8,7 +8,7 @@ escapes in its name: static hosts answered 404 for it, and Fyrqo's own servers r
 for each request. This concerns translated addresses in most languages, accents, and params with a
 space. Files of prerendered endpoints and link preview images (`og`) are named the same way.
 
-What to do: nothing, unless a script of yours reads such files by name. A character that Windows or a
+**What to do:** nothing, unless a script of yours reads such files by name. A character that Windows or a
 host refuses in a file name (`" # * : < > ? \ |`) keeps its escape: the static build lists these
 addresses, because most static hosts can't find them.
 

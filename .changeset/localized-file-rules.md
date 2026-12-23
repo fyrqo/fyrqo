@@ -9,7 +9,7 @@ without the page's headers and `cache`, and a page that `FYRQO_ROUTES_EXCLUDE` l
 in the other languages. This is so on the Bun, Node, Deno and Rust servers, in `fyrqo preview`, and in
 what the build writes for static hosts, Cloudflare, Netlify and Vercel.
 
-What to do: nothing. A rule you wrote for such an address yourself (`'/es/docs'`) can go. The build warns
+**What to do:** nothing. A rule you wrote for such an address yourself (`'/es/docs'`) can go. The build warns
 when `_headers` gets more than the 100 rules Cloudflare reads.
 
 On Cloudflare:

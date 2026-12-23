@@ -15,6 +15,6 @@ the page there, the reload after it ended on a 404, and so did that link for rea
 - With `none`, `setLocale` adds no entry to the browser's history: the address is the same.
 - The 404 page of a static export built with the Rust runtime has no language script any more.
 
-What to do: nothing in most apps. A CDN in front of Fyrqo's server has to respect `Vary` for these pages, as
+**What to do:** nothing in most apps. A CDN in front of Fyrqo's server has to respect `Vary` for these pages, as
 it does for rendered ones. If you wrote the hash of the language script into a Content-Security-Policy
 yourself, write the new one: the script changed.

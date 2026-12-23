@@ -8,4 +8,4 @@ Custom elements with fields of their own, such as the input, checkbox or button 
 
 Changes (Pages): the loader in pages with islands, the inline `<script type="module"…>` that wakes each `fyrqo-island`, grows from 1.03 to 1.47 KB (Brotli).
 
-What to do: nothing. If you wrote the hash of this script into a Content-Security-Policy yourself, write the new one.
+**What to do:** nothing. If you wrote the hash of this script into a Content-Security-Policy yourself, write the new one.

@@ -15,6 +15,6 @@ with stand-ins for Node's modules: `createHash` from `node:crypto` built and the
 - **Packages** with an entry for the host (`workerd`, `edge-light` or `worker` in their `exports`) give that one. A package
   whose entry for servers needs no Node module gives it instead of the one for browsers.
 
-What to do when a build for Vercel stops now: use the global `crypto.randomUUID()` in place of the one from `node:crypto`,
+**What to do when a build for Vercel stops now:** use the global `crypto.randomUUID()` in place of the one from `node:crypto`,
 `crypto.subtle` for hashes, and web streams for `node:stream`. A page with `prerender` can still read files: load the
 module where you use it, `await import('node:fs/promises')`.
