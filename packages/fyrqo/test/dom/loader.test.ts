@@ -600,12 +600,12 @@ describe('a press on an island whose code does not arrive', () => {
   let copies = 0
   /**
    * Presses `button` twice in an island of `html`. `late`: runs what waits for the time to be over. `arrive`: the code
-   * comes, which does `more`.
+   * comes, which does `more`, and what waited for it is done.
    */
   const press = async (html: string, button: string, more = '') => {
-    let arrive = (): void => {}
+    let come = (): void => {}
     const code = new Promise<void>((resolve) => {
-      arrive = resolve
+      come = resolve
     })
     Reflect.set(globalThis, '__code', code)
     // (Another module for each test: a page loads one once.)
@@ -641,6 +641,12 @@ export const __fh = () => { globalThis.__started++; return () => {} }
       }
     }
     const started = (): unknown => Reflect.get(globalThis, '__started')
+    const arrive = async (): Promise<void> => {
+      come()
+      // (An import takes its time on a busy machine.)
+      for (let i = 0; i < 100 && island.ariaBusy; i++) await settle()
+      await settle()
+    }
     return { island, sent, clicks, late, arrive, started }
   }
   const form = (attributes: string): string =>
@@ -655,8 +661,7 @@ export const __fh = () => { globalThis.__started++; return () => {} }
       late()
       expect(sent).toEqual(['Send'])
       // The code comes after all, while the server still answers: the island starts, and the form is not sent again.
-      arrive()
-      await settle()
+      await arrive()
       expect(started()).toBe(1)
       expect(island.ariaBusy).toBeNull()
       expect(sent).toEqual(['Send'])
@@ -673,8 +678,7 @@ export const __fh = () => { globalThis.__started++; return () => {} }
       late()
       expect([sent, clicks]).toEqual([[], []])
       expect(island.ariaBusy).toBe('true')
-      arrive()
-      await settle()
+      await arrive()
       expect(started()).toBe(1)
       expect(clicks).toEqual(Array(2).fill(button === 'button' ? 'Send' : 'Plus'))
       expect(sent).toEqual(button === 'button' ? ['Send', 'Send'] : [])
@@ -691,8 +695,7 @@ export const __fh = () => { globalThis.__started++; return () => {} }
         'button',
         `throw Error('gone')`,
       )
-      arrive()
-      await settle()
+      await arrive()
       expect(sent).toEqual(['Send'])
       expect(island.ariaBusy).toBeNull()
       island.remove()
