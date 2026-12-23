@@ -3,9 +3,10 @@
  * a failure here costs a second. Read from the syntax tree (as `scripts/types.test.ts` does), over every
  * TypeScript file of the repository, tests included: the scanner reads those too.
  *
- * - `text.replace('*', …)`: a string pattern replaces the first occurrence only. For a single mark (`*`, `>`,
- *   a quote, a slash) that is rarely what was meant, and it is reported as an incomplete sanitization
- *   (`js/incomplete-sanitization`). Write `replaceAll`, or a regular expression when one occurrence is the point.
+ * - `text.replace('>', …)` and `text.replace(/>/, …)`: a string, or a regular expression without `g`, replaces the
+ *   first occurrence only. For a single mark (`*`, `>`, a quote, a slash) that is rarely what was meant, and it is
+ *   reported as an incomplete sanitization (`js/incomplete-sanitization`). Write `replaceAll`. When one occurrence is
+ *   the point, name the place with a longer text: `html.replace('<script', …)`.
  * - `value % n` on bytes from `crypto.getRandomValues` favours the low results unless `n` divides 256
  *   (`js/biased-cryptographic-random`). Mask the bits and draw again, or use `crypto.randomUUID()`.
  */
@@ -61,6 +62,19 @@ function textOf(node: unknown): string | undefined {
 const isMark = (text: string | undefined): boolean =>
   text !== undefined && /^[^\p{L}\p{N}\s]$/u.test(text)
 
+/** Whether `replace` with this pattern changes the first of such marks only: `'>'`, `/>/`, not `/>/g`. */
+function firstMark(node: unknown): boolean {
+  const regex = isNode(node) && node.type === 'Literal' ? node.regex : undefined
+  if (typeof regex !== 'object' || regex === null) return isMark(textOf(node))
+  if (!('pattern' in regex && 'flags' in regex)) return false
+  const { pattern, flags } = regex
+  if (typeof pattern !== 'string' || typeof flags !== 'string' || flags.includes('g')) return false
+  // Escaped, or with no meaning of its own in a pattern.
+  return pattern.startsWith('\\')
+    ? isMark(pattern.slice(1))
+    : isMark(pattern) && !/[.^$|]/.test(pattern)
+}
+
 type Finding = 'replace of one mark, first occurrence only' | 'remainder of a random byte'
 
 function findings(file: string, source: string): [Finding, number][] {
@@ -80,7 +94,7 @@ function findings(file: string, source: string): [Finding, number][] {
         callee.type === 'MemberExpression' &&
         named(callee.property, 'replace') &&
         value.arguments.length === 2 &&
-        isMark(textOf(value.arguments[0]))
+        firstMark(value.arguments[0])
       )
         found.push(['replace of one mark, first occurrence only', value.start])
     }
@@ -171,9 +185,15 @@ test('the check sees what it is for', () => {
   ])
   // A longer text names one known place: that is a replacement of that place, not an escape.
   expect(kinds("export const a = (s: string) => s.replace('__ENTRY__', 'x')")).toEqual([])
-  expect(
-    kinds("export const a = (s: string) => s.replace(/\\*/, 'x').replaceAll('*', 'x')"),
-  ).toEqual([])
+  // A regular expression without `g` is read like the string.
+  for (const first of ['/\\*/', '/>/', '/"/i'])
+    expect(kinds(`export const a = (s: string) => s.replace(${first}, 'x')`)).toEqual([
+      'replace of one mark, first occurrence only',
+    ])
+  for (const other of ['/\\*/g', '/^\\//', '/<script/', '/./', '/\\s/'])
+    expect(
+      kinds(`export const a = (s: string) => s.replace(${other}, 'x').replaceAll('*', 'x')`),
+    ).toEqual([])
   expect(
     kinds(
       'export const a = () => [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b % 31)',
