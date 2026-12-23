@@ -126,7 +126,9 @@ dropPrefetched()
 
 ### Stores and data of the next page
 
-A store that is in use goes on with its state. When the server sends another value for one of its fields than it did before, the field takes it: after a form whose action filled the cart, the header shows it. A field that the visitor changed in the browser keeps its value, until your code says that it is saved or given up ([`$commit()`, `$revert()`](/docs/state-management#defaults-baseline-and-unsaved-changes)).
+A store that is in use goes on with its state. When the server sends another value for one of its fields than it did before, the field takes it: after a form whose action filled the cart, the header shows it. A field that the visitor changed in the browser keeps its value, until your code says that it is saved or given up ([`$commit()`, `$revert()`](/docs/state-management#defaults-baseline-and-unsaved-changes)). A store that is saved in the browser goes by [`persist.source`](/docs/persistence#whose-state-a-store-starts-from-persistsource), as at the start: what the device has stays, unless the state is the server's.
+
+A page made for every visitor (`prerender`, `revalidate`) knows nothing of the one who reads it. It changes only the fields that its loader or its components gave a value: the cart in the header stays as full as it was.
 
 What a page gives a [`resource`](/docs/persistence#one-request-for-every-reader-key) as `initial` is newer than what was asked for before that page came, so it takes the place of what is in memory.
 

@@ -167,6 +167,8 @@ When a store is used while a page with islands renders on the server, its writab
 
 When the store is created in the browser, it starts from those values, so the islands render exactly what the server sent. Only signals are serialized: computed values and functions are rebuilt by `setup`.
 
+A page made for every visitor (`prerender`, `revalidate`) marks its script with `data-everybody`. A field that is still as `setup` makes it says nothing there: the visitor's own state is used, the saved copy or what the store holds since the page before.
+
 The form keeps what JSON loses: `Date`, `Map`, `Set`, `BigInt`, `URL`, `RegExp`, `undefined`, `NaN`, `±Infinity`, `-0`, and an object used in two places (or inside itself) stays one object. A field it can't keep (a function, a class instance without `toJSON`) is an error that says where: `a function can't be serialized at .cart.onPay`. Nothing is dropped without a word. Saved copies use the same form (see [persistence](/docs/persistence)); both runtimes write it byte for byte the same.
 
 The server's values, a saved copy and other tabs' changes are [reconciled](/docs/signals#keeping-what-didnt-change-reconcile) into the store: what equals the current value keeps its object, so nothing renders again for it.
@@ -223,7 +225,7 @@ async function save(): Promise<void> {
 
 `$commit()` without an argument takes the state of that moment. Give it some of the fields and only their baseline moves.
 
-With client navigation a store goes on from page to page, and the server's snapshot comes with each page. When the server says something else about a field than it said before, the field and its baseline take that. A field that differs from its baseline is the visitor's, and stays as it is until you save it or give it up.
+With client navigation a store goes on from page to page, and the server's snapshot comes with each page. When the server says something else about a field than it said before, the field and its baseline take that. A field that differs from its baseline is the visitor's, and stays as it is until you save it or give it up. Of a saved store, [`persist.source`](/docs/persistence#whose-state-a-store-starts-from-persistsource) says who decides.
 
 Equal data never counts as a change: an object replaced by an equal copy, or reconciled data from the server, leaves `$dirty` false. A saved copy that arrives later sets the baseline of the fields it brings. What was changed before it arrived stays a change, and a `$commit()` made before keeps its baseline.
 

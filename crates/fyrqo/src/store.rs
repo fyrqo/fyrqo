@@ -439,13 +439,16 @@ fn session_key(id: &str) -> String {
 /// The `<script>` that hands `state` (`{ storeId: fields }`) to the browser, as the TS runtime writes it: `first`
 /// is the page's first one (`id="fyrqo-state"`), a later one in a stream is `data-fyrqo-state`.
 pub fn state_script(state: &Value, first: bool) -> Result<String, crate::serial::SerialError> {
+    state_of(state, if first { "id=\"fyrqo-state\"" } else { "data-fyrqo-state" })
+}
+
+/// The same with the script's own attributes.
+pub(crate) fn state_of(state: &Value, attributes: &str) -> Result<String, crate::serial::SerialError> {
     let json = crate::serial::stringify(state)?;
-    let mut out = String::with_capacity(json.len() + 64);
-    out.push_str(if first {
-        "<script type=\"application/json\" id=\"fyrqo-state\">"
-    } else {
-        "<script type=\"application/json\" data-fyrqo-state>"
-    });
+    let mut out = String::with_capacity(json.len() + 80);
+    out.push_str("<script type=\"application/json\" ");
+    out.push_str(attributes);
+    out.push('>');
     // `scriptJson`: nothing in the JSON can end the script or the line.
     for c in json.chars() {
         match c {
@@ -542,6 +545,17 @@ mod tests {
         assert_eq!(s.handoff().map(|h| json(&h)), Some(json(&s.snapshot())));
         let shared = Instance::new(&SHARED, "shared".into()).unwrap();
         assert_eq!(shared.handoff().map(|h| json(&h)).as_deref(), Some(r#"{"label":"a"}"#));
+    }
+
+    #[test]
+    #[cfg(feature = "renderer")]
+    fn the_state_of_a_page_for_every_visitor_says_so() {
+        for (stream, tag) in [(true, "id=\"fyrqo-state\">"), (false, "id=\"fyrqo-state\" data-everybody>")] {
+            let page = crate::render::Render::new(Arc::default(), false, stream);
+            page.use_store(&COUNTER, &Value::Undefined).unwrap();
+            let script = page.state_script(true).unwrap();
+            assert!(script.starts_with(&format!("<script type=\"application/json\" {tag}")), "{script}");
+        }
     }
 
     #[test]

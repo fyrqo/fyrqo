@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test'
 import { isRecord } from '#config/guards'
 import { deserialize, stringify } from '#config/serial'
 import { computed, createRoot, effect, runInScope, signal } from '#core'
-import type { StorageDriver, StoreOptions } from '../../src/store/index.ts'
+import type { PersistOptions, StorageDriver, StoreOptions } from '../../src/store/index.ts'
 import {
   defineStore,
   indexedDBStorage,
@@ -114,17 +114,21 @@ describe('global stores', () => {
   })
 
   describe('the next page of client navigation', () => {
-    /** What the page says of the stores, and with `opens` what the next one says. */
-    const pages = (first: object) => {
+    /** What the page says of the stores, and with `opens` what the next one says. `everybody`: it is no one's page. */
+    const pages = (first: object, everybody = false) => {
       const el = document.createElement('script')
       el.id = 'fyrqo-state'
       el.type = 'application/json'
-      el.textContent = JSON.stringify(first)
+      const say = (state: object, everybody: boolean): void => {
+        el.textContent = JSON.stringify(state)
+        el.toggleAttribute('data-everybody', everybody)
+      }
+      say(first, everybody)
       document.body.append(el)
       Reflect.deleteProperty(globalThis, STORES_KEY)
       return {
-        opens: (state: object) => {
-          el.textContent = JSON.stringify(state)
+        opens: (state: object, everybody = false) => {
+          say(state, everybody)
           Reflect.set(Reflect.get(globalThis, STORES_KEY), 'serverState', undefined)
           document.dispatchEvent(new CustomEvent('fyrqo:state'))
         },
@@ -159,20 +163,62 @@ describe('global stores', () => {
       end()
     })
 
-    test('a saved store goes on with its copy until the server says something new, which is saved', async () => {
-      const id = uid('next-saved')
-      localStorage.setItem(`fyrqo:${id}`, JSON.stringify({ v: 1, d: { label: 'light' } }))
-      const { opens, end } = pages({ [id]: { label: 'dark' } })
-      const store = useStore(counter(id, { persist: { debounce: 0 } }))
-      await store.$ready
-      expect(store.label.value).toBe('light')
-      opens({ [id]: { label: 'dark' } })
-      expect(store.label.value).toBe('light')
-      opens({ [id]: { label: 'blue' } })
-      expect([store.label.value, store.$dirty.value]).toEqual(['blue', false])
-      await tick(10)
-      expect(open(JSON.parse(localStorage.getItem(`fyrqo:${id}`) ?? ''))?.d.label).toBe('blue')
+    test('a page made for every visitor says nothing of a field that nobody filled', async () => {
+      const id = uid('everybody')
+      const { opens, end } = pages({ [id]: { count: 4, label: 'ann' } })
+      const store = useStore(counter(id))
+      const seen = (): unknown[] => [store.count.value, store.label.value]
+      opens({ [id]: { count: 0, label: 'news' } }, true)
+      expect(seen()).toEqual([4, 'news'])
+      opens({ [id]: { count: 0, label: 'x' } }, true)
+      expect(seen()).toEqual([4, 'news'])
+      // A page of this visitor: the bag is empty now.
+      opens({ [id]: { count: 0, label: 'ann' } })
+      expect(seen()).toEqual([0, 'ann'])
       end()
+      // The browser loads one: the copy from the last visit is all that is known, also when the state is the server's.
+      const saved = uid('everybody-saved')
+      const first = pages({ [saved]: { count: 0, label: 'x' } }, true)
+      localStorage.setItem(`fyrqo:${saved}`, JSON.stringify({ v: 1, d: { count: 7 } }))
+      expect(useStore(counter(saved, { persist: { source: 'server' } })).count.value).toBe(7)
+      first.end()
+    })
+
+    test('a saved store takes it as `persist.source` says: from the device, from the server, or from both', async () => {
+      const larger: PersistOptions<object>['source'] = (server, saved) => ({
+        count: Math.max(Number(server?.count), Number(saved?.count)),
+      })
+      for (const [source, start, next, last] of [
+        // What the device saved stays. A field where it had nothing else is the server's.
+        ['storage', [5, 'light'], [5, 'light'], [5, 'light', 9]],
+        ['server', [1, 'dark'], [2, 'blue'], [7, 'blue', 9]],
+        // What it leaves out is the server's.
+        [larger, [5, 'dark'], [5, 'blue'], [7, 'blue', 9]],
+      ] as const) {
+        const id = uid('next-saved')
+        const copy = (): unknown => open(JSON.parse(localStorage.getItem(`fyrqo:${id}`) ?? ''))?.d
+        localStorage.setItem(
+          `fyrqo:${id}`,
+          JSON.stringify({ v: 1, d: { count: 5, label: 'light' } }),
+        )
+        const { opens, end } = pages({ [id]: { count: 1, label: 'dark', stock: 4 } })
+        const store = useStore(
+          defineStore(id, () => ({ count: signal(0), label: signal(''), stock: signal(0) }), {
+            persist: { debounce: 0, source },
+          }),
+        )
+        await store.$ready
+        const seen = (): unknown[] => [store.count.value, store.label.value]
+        expect(seen()).toEqual([...start])
+        opens({ [id]: { count: 2, label: 'blue', stock: 4 } })
+        expect([seen(), store.$dirty.value]).toEqual([[...next], false])
+        opens({ [id]: { count: 7, label: 'blue', stock: 9 } })
+        expect([...seen(), store.stock.value]).toEqual([...last])
+        await tick(10)
+        expect(copy()).toEqual({ count: last[0], label: last[1], stock: last[2] })
+        store.$dispose()
+        end()
+      }
     })
   })
 })

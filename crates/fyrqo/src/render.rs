@@ -127,6 +127,10 @@ impl Render {
             return Ok(String::new());
         }
         let state = Value::object(fresh.iter().filter_map(|s| Some((s.id().to_string(), s.handoff()?))));
+        if !self.stream {
+            // Made for every visitor: in a field that nobody filled is not what this visitor has there.
+            return crate::store::state_of(&state, "id=\"fyrqo-state\" data-everybody");
+        }
         crate::store::state_script(&state, first)
     }
 
