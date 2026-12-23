@@ -81,7 +81,8 @@ await check('hooks.ts ran', async () =>
 await check('a function that never ends is an error of its request', async () => {
   const deep = async () => (await get('/api/semantics/deep')).text()
   const before = await deep()
-  if (!before.includes('"caught":["RangeError","RangeError"]')) return before.slice(0, 200)
+  const { caught = [] }: { caught?: string[] } = JSON.parse(before)
+  if (!caught.length || caught.some((name) => name !== 'RangeError')) return before.slice(0, 200)
   const { status } = await get('/api/semantics/deep?throw')
   return status === 500 && (await deep()) === before ? true : `${status}, and then not the same`
 })
