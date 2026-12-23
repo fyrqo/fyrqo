@@ -151,7 +151,9 @@ export const BUDGETS = {
   // 14,155 → 14,471 B.
   // 14.14 KB until a write that worked was never applied again over the server's answer, and one that was refused
   // fetched again what it could not take back: +190 B, 14,454 → 14,644 B, for apps that import `mutation`.
-  'store-full': 14.31 * 1024,
+  // 14.31 KB until `draft` took the maps and sets that a recipe makes or moves: +54 B, 14,644 → 14,698 B, for apps
+  // that import it.
+  'store-full': 14.36 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):

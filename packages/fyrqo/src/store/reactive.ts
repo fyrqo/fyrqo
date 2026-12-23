@@ -9,7 +9,7 @@
  */
 import { trust } from '#config/guards'
 import { batch, computed, createRoot, type Signal, signal, untrack } from '#core'
-import { FIELDS, isPlainObject, keyOf, putField, UNDO, type Undo } from './shape.ts'
+import { alike, FIELDS, isPlainObject, keyOf, putField, UNDO, type Undo } from './shape.ts'
 
 /** What reads which keys an object has (or how many entries a collection has) depends on. */
 const KEYS: unique symbol = Symbol('fyrqo.keys')
@@ -137,9 +137,6 @@ const changes = (a: Contents, b: Contents): unknown[] =>
   [...new Set([...a.keys(), ...b.keys()])].filter(
     (key) => a.has(key) !== b.has(key) || !Object.is(a.get(key), b.get(key)),
   )
-
-const alike = (a: unknown[], b: unknown[]): boolean =>
-  a.length === b.length && a.every((v, i) => Object.is(v, b[i]))
 
 /** Another object of the kind of `from` that holds the same. If it is `extra`, its getters stay getters. */
 function shell(from: object, extra: boolean): object {

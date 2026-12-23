@@ -4,40 +4,45 @@
  * changed, so a frozen one works too.
  */
 import { trust } from '#config/guards'
-import { isTree } from './shape.ts'
+import { alike, isTree } from './shape.ts'
 
 type Shape = Record<PropertyKey, unknown>
+type Collection = Map<unknown, unknown> | Set<unknown>
 
 /** A draft of a plain object or array: its copy, made on its first write, and the drafts of the parts read. */
 interface Node {
   readonly base: object
+  /** What the recipe reads and writes. */
+  readonly handle: object
   copy: Shape | unknown[] | undefined
   readonly children: Map<PropertyKey, Part>
-  readonly proxy: object
   readonly revoke: () => void
   readonly scope: Scope
 }
 
 /** A `Map`, `Set` or `Date` met in a draft: a copy, kept when it ends up different from the original. */
 interface Copied {
-  readonly base: Map<unknown, unknown> | Set<unknown> | Date
-  readonly copy: Map<unknown, unknown> | Set<unknown> | Date
+  readonly base: Collection | Date
+  readonly handle: Collection | Date
   /** The drafts of a map's values read through it. */
   readonly children: Map<unknown, Part>
   readonly scope: Scope
+  /** What it ended as. */
+  end?: unknown
 }
 
 type Part = Node | Copied
 
 interface Scope {
   changed: boolean
-  readonly nodes: Map<object, Node>
+  /** Each part by its handle. `undefined`: something that was written into the draft and is looked through already. */
+  readonly parts: Map<object, Part | undefined>
 }
 
-const isCopied = (v: unknown): v is Map<unknown, unknown> | Set<unknown> | Date =>
-  v instanceof Map || v instanceof Set || v instanceof Date
+const isCollection = (v: unknown): v is Collection => v instanceof Map || v instanceof Set
+const isCopied = (v: unknown): v is Collection | Date => isCollection(v) || v instanceof Date
 
-const isNode = (p: Part): p is Node => 'proxy' in p
+const isNode = (p: Part): p is Node => 'revoke' in p
 
 /** Reads `key` of a plain object or array. */
 const at = (o: object, key: PropertyKey): unknown => Reflect.get(o, key)
@@ -52,19 +57,14 @@ function writable(n: Node): Shape | unknown[] {
 
 /** The draft of `value`, the part `key` of `parent`, as it is read. */
 function partOf<K>(children: Map<K, Part>, key: K, value: unknown, scope: Scope): unknown {
-  const known = children.get(key)
-  if (known) return isNode(known) ? known.proxy : known.copy
-  if (isTree(value)) {
-    const n = node(value, scope)
-    children.set(key, n)
-    return n.proxy
+  let part = children.get(key)
+  if (!part) {
+    if (isTree(value)) part = node(value, scope)
+    else if (isCopied(value)) part = copied(value, scope)
+    else return value
+    children.set(key, part)
   }
-  if (isCopied(value)) {
-    const c = copied(value, scope)
-    children.set(key, c)
-    return c.copy
-  }
-  return value
+  return part.handle
 }
 
 function node(base: Shape | unknown[], scope: Scope): Node {
@@ -82,10 +82,9 @@ function node(base: Shape | unknown[], scope: Scope): Node {
     set(_, key, value: unknown) {
       const from = current(n)
       // Writing what is already there changes nothing (a draft of that part counts as it).
-      const known = children.get(key)
       if (
         Object.hasOwn(from, key) &&
-        (Object.is(at(from, key), value) || (known && isNode(known) && known.proxy === value))
+        (Object.is(at(from, key), value) || children.get(key)?.handle === value)
       )
         return true
       const into = writable(n)
@@ -115,17 +114,23 @@ function node(base: Shape | unknown[], scope: Scope): Node {
     },
     getPrototypeOf: () => Object.getPrototypeOf(base),
   })
-  const n: Node = { base, copy: undefined, children, proxy, revoke, scope }
-  scope.nodes.set(proxy, n)
+  const n: Node = { base, handle: proxy, copy: undefined, children, revoke, scope }
+  scope.parts.set(proxy, n)
   return n
 }
 
 /** A map whose values read as drafts; a set and a date as plain copies. */
-function copied(base: Map<unknown, unknown> | Set<unknown> | Date, scope: Scope): Copied {
+function copied(base: Collection | Date, scope: Scope): Copied {
   const children = new Map<unknown, Part>()
-  if (base instanceof Date) return { base, copy: new Date(base.getTime()), children, scope }
-  if (base instanceof Set) return { base, copy: new Set(base), children, scope }
-  return { base, copy: new DraftMap(base, children, scope), children, scope }
+  const handle =
+    base instanceof Date
+      ? new Date(base.getTime())
+      : base instanceof Set
+        ? new Set(base)
+        : new DraftMap(base, children, scope)
+  const c: Copied = { base, handle, children, scope }
+  scope.parts.set(handle, c)
+  return c
 }
 
 class DraftMap extends Map<unknown, unknown> {
@@ -173,76 +178,84 @@ class DraftMap extends Map<unknown, unknown> {
   }
 }
 
-/** A map or set with the same entries as `base`: then the original is kept. */
-function sameCollection(
-  base: Map<unknown, unknown> | Set<unknown>,
-  next: Map<unknown, unknown> | Set<unknown>,
-): boolean {
-  if (base.size !== next.size) return false
-  if (base instanceof Set) {
-    for (const v of base) if (!next.has(v)) return false
-    return true
+/** The keys and values of `all`, after one another (a set has each member twice). A draft map's are not drafts. */
+function flat(all: Collection): unknown[] {
+  const out: unknown[] = []
+  const add = (v: unknown, k: unknown): void => {
+    out.push(k, v)
   }
-  if (!(next instanceof Map)) return false
-  for (const [k, v] of base)
-    if (!next.has(k) || !Object.is(Map.prototype.get.call(next, k), v)) return false
-  return true
+  if (all instanceof Map) Map.prototype.forEach.call(all, add)
+  else all.forEach(add)
+  return out
+}
+
+/** Puts in the place of the keys and values of `all` what they end as. Those of `base` hold no draft. */
+function tidy(all: Collection, scope: Scope, base?: Collection): void {
+  const old = flat(all)
+  const next = old.map((v, i) =>
+    base?.has(v) || (base instanceof Map && i % 2 && base.get(old[i - 1]) === v)
+      ? v
+      : settle(v, scope),
+  )
+  if (alike(old, next)) return
+  all.clear()
+  for (let i = 0; i < next.length; i += 2)
+    if (all instanceof Map) all.set(next[i], next[i + 1])
+    else all.add(next[i])
+}
+
+/** What a map, a set or a date ends as. */
+function ended({ base, handle, children, scope }: Copied): unknown {
+  if (base instanceof Date || handle instanceof Date)
+    return Number(base) === Number(handle) ? base : handle
+  // A plain map out of the draft one.
+  const out = handle instanceof Map ? new Map(Map.prototype.entries.call(handle)) : handle
+  tidy(out, scope, base)
+  if (out instanceof Map)
+    for (const [key, child] of children)
+      if (out.get(key) === child.base) out.set(key, result(child))
+  return out.size === base.size && alike(flat(base), flat(out)) ? base : out
 }
 
 /** The value a part ends as: its original when nothing in it changed. */
 function result(part: Part): unknown {
   if (isNode(part)) return finish(part)
-  const { base, copy, children, scope } = part
-  if (base instanceof Date)
-    return copy instanceof Date && copy.getTime() === base.getTime() ? base : copy
-  if (copy instanceof Map) {
-    // A plain map out of the draft one, its values finished.
-    const out = new Map<unknown, unknown>()
-    for (const [k, v] of Map.prototype.entries.call(copy)) {
-      const child = children.get(k)
-      const drafted = child && (v === child.base || (isNode(child) && v === child.proxy))
-      out.set(k, drafted ? result(child) : settle(v, scope))
-    }
-    return base instanceof Map && sameCollection(base, out) ? base : out
-  }
-  return base instanceof Set && copy instanceof Set && sameCollection(base, copy) ? base : copy
+  part.end ??= ended(part)
+  return part.end
 }
 
-/** A value written into a draft, with any draft inside it replaced by its result. */
-function settle(value: unknown, scope: Scope | undefined): unknown {
-  if (!scope || !value || typeof value !== 'object') return value
-  const n = scope.nodes.get(value)
-  if (n) return finish(n)
-  if (!isTree(value)) return value
-  for (const key of Reflect.ownKeys(value)) {
-    const v = at(value, key)
-    const s = settle(v, scope)
-    if (s !== v) Reflect.set(value, key, s)
-  }
+/** What was written into a draft, or returned in its place, with any draft in it replaced by its result. */
+function settle(value: unknown, scope: Scope): unknown {
+  if (!value || typeof value !== 'object') return value
+  const { parts } = scope
+  const part = parts.get(value)
+  if (part) return result(part)
+  if (parts.has(value)) return value
+  parts.set(value, undefined)
+  if (isCollection(value)) tidy(value, scope)
+  else if (isTree(value))
+    for (const key of Reflect.ownKeys(value)) {
+      const v = at(value, key)
+      const s = settle(v, scope)
+      if (s !== v) Reflect.set(value, key, s)
+    }
   return value
 }
 
 function finish(n: Node): unknown {
-  let out = n.copy
-  for (const [key, child] of n.children) {
+  const { base, copy, children, scope } = n
+  if (copy)
+    for (const key of Reflect.ownKeys(copy)) {
+      const v = at(copy, key)
+      const s = v === at(base, key) ? v : settle(v, scope)
+      if (s !== v) Reflect.set(copy, key, s)
+    }
+  for (const [key, child] of children) {
     const value = result(child)
-    if (out) {
-      const slot = at(out, key)
-      if (slot === child.base || (isNode(child) && slot === child.proxy))
-        Reflect.set(out, key, value)
-    } else if (value !== child.base) {
-      out = Array.isArray(n.base) ? [...n.base] : { ...n.base }
-      Reflect.set(out, key, value)
-    }
+    if (value !== child.base && at(current(n), key) === child.base)
+      Reflect.set(writable(n), key, value)
   }
-  if (!out) return n.base
-  if (n.copy)
-    for (const key of Reflect.ownKeys(out)) {
-      const v = at(out, key)
-      const s = settle(v, n.scope)
-      if (s !== v) Reflect.set(out, key, s)
-    }
-  return out
+  return current(n)
 }
 
 /**
@@ -257,22 +270,20 @@ export function draft<T>(recipe: (draft: T) => T | undefined): (value: T) => T {
       const out = recipe(value)
       return out === undefined ? value : out
     }
-    const scope: Scope = { changed: false, nodes: new Map() }
-    const root: Part = isTree(value) ? node(value, scope) : copied(value, scope)
-    const handle = isNode(root) ? root.proxy : root.copy
+    const scope: Scope = { changed: false, parts: new Map() }
+    const root = isTree(value) ? node(value, scope) : copied(value, scope)
+    const { handle } = root
     try {
       // The draft reads and writes as the value it was made from.
       const out = recipe(trust<T>(handle) ? handle : value)
-      if (out !== undefined && out !== handle) {
-        if (scope.changed)
-          throw new Error('draft: change the draft or return a new value, not both')
-        return out
-      }
-      const next = result(root)
+      const other = out !== undefined && out !== handle
+      if (other && scope.changed)
+        throw new Error('draft: change the draft or return a new value, not both')
+      const next = other ? settle(out, scope) : result(root)
       // The finished draft is a value of the type it was made from.
       return trust<T>(next) ? next : value
     } finally {
-      for (const n of scope.nodes.values()) n.revoke()
+      for (const part of scope.parts.values()) if (part && isNode(part)) part.revoke()
     }
   }
 }

@@ -7,6 +7,10 @@ export { isPlainObject }
 export const isTree = (v: unknown): v is Record<PropertyKey, unknown> | unknown[] =>
   Array.isArray(v) || isPlainObject(v)
 
+/** Whether two lists hold the same, in the same order. */
+export const alike = (a: readonly unknown[], b: readonly unknown[]): boolean =>
+  a.length === b.length && a.every((v, i) => Object.is(v, b[i]))
+
 /** An item's `key` field (`id` by default), `undefined` for an item that isn't a plain object. */
 export const keyOf = (item: unknown, key: string): unknown =>
   isPlainObject(item) ? item[key] : undefined
