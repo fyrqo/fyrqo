@@ -9,7 +9,7 @@ import { defineStore, type PersistOptions, type Store, useStore } from './store.
 export function persisted<T>(
   key: string,
   initial: T,
-  options: Omit<PersistOptions<never>, 'key' | 'pick' | 'omit'> = {},
+  options: Omit<PersistOptions<{ value: Signal<T> }>, 'key' | 'pick' | 'omit'> = {},
 ): Signal<T> {
   return persistedStore(key, initial, options).value
 }
@@ -18,7 +18,7 @@ export function persisted<T>(
 export function persistedStore<T>(
   key: string,
   initial: T,
-  options: Omit<PersistOptions<never>, 'key' | 'pick' | 'omit'>,
+  options: Omit<PersistOptions<{ value: Signal<T> }>, 'key' | 'pick' | 'omit'>,
   handoff?: false,
 ): Store<{ value: Signal<T> }> {
   // useStore already shares instances by id in the current request or browser.

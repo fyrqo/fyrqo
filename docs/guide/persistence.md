@@ -543,7 +543,9 @@ const theme = persisted('theme', 'system')
 ```
 
 ```ts
-function persisted<T>(key: string, initial: T, options?: Omit<PersistOptions<never>, 'key' | 'pick' | 'omit'>): Signal<T>
+function persisted<T>(key: string, initial: T, options?: Omit<PersistOptions<{
+    value: Signal<T>;
+}>, 'key' | 'pick' | 'omit'>): Signal<T>
 ```
 
 ### `searchParam`

@@ -913,7 +913,7 @@ function draft<T>(recipe: (draft: T) => T | undefined): (value: T) => T
 Undo and redo for the store it is given to: `$undo()`, `$redo()`, `$canUndo`, `$canRedo`, `$batch(fn)`.
 
 ```ts
-function history<K extends string = string>(options?: HistoryOptions<K>): StoreHistory
+function history<K extends string = never>(options?: HistoryOptions<K>): StoreHistory<string extends K ? never : K>
 ```
 
 #### `indexedDBStorage`
@@ -1007,7 +1007,9 @@ const theme = persisted('theme', 'system')
 ```
 
 ```ts
-function persisted<T>(key: string, initial: T, options?: Omit<PersistOptions<never>, 'key' | 'pick' | 'omit'>): Signal<T>
+function persisted<T>(key: string, initial: T, options?: Omit<PersistOptions<{
+    value: Signal<T>;
+}>, 'key' | 'pick' | 'omit'>): Signal<T>
 ```
 
 #### `preference`
@@ -1220,10 +1222,12 @@ function webStorage(kind: 'local' | 'session'): StorageDriver
 | `StorageDriver` | Storage drivers. |
 | `StorageKind` |  |
 | `Store` |  |
+| `StoreData` | A store's data by field, as `$snapshot()` gives it. |
 | `StoreDefinition` |  |
 | `StoreHistory` | Undo and redo for a store (`history()`); loaded only by apps that use it. |
-| `StoreMeta` |  |
+| `StoreMeta` | What `useStore` adds to the fields `T` of a store. |
 | `StoreOptions` |  |
+| `StorePatch` | What `$patch()` takes. |
 | `UseStoreOptions` |  |
 | `Writable` | A value that can be read and written. |
 
@@ -1364,13 +1368,13 @@ type Path<T, D extends number = 8> = [D] extends [never] ? never : T extends rea
 | `key?` | `string` | Storage key. Default `fyrqo:<store id>`. |
 | `version?` | `number` | Bump when the persisted shape changes; `migrate` upgrades older data. |
 | `migrate?` | `(data: Data, fromVersion: number) => Data` |  |
-| `pick?` | `(keyof T & string)[]` | Only persist these signal fields (default: all writable signals). |
-| `omit?` | `(keyof T & string)[]` | Never persist these signal fields. |
+| `pick?` | `(keyof StoreData<T> & string)[]` | Only persist these signal fields (default: all writable signals). |
+| `omit?` | `(keyof StoreData<T> & string)[]` | Never persist these signal fields. |
 | `sync?` | `boolean` | Keep other tabs in sync (BroadcastChannel). Defaults to false for session storage, true otherwise. |
 | `debounce?` | `number` | Delay writes by this many ms to coalesce bursts. Default 0 (next tick). |
 | `enabled?` | `boolean \| (() => boolean)` | Whether saving is allowed right now, e.g. `() => consent.value.preferences`. Checked on every write: while it's `false` nothing is read or written. Turning it off removes the saved copy; a store that starts off leaves it alone, and merges what changed meanwhile with it once allowed. Default `true`. |
 | `maxAge?` | `number` | Drops a saved copy older than this (ms), counted from when it was written. One written "in the future" (the clock was changed) counts as expired too, and so does one saved before write times were kept. |
-| `reflect?` | `{ [K in keyof T & string]?: ReflectTarget; }` | Fields mirrored onto `<html>` (RFC 0014): `{ mode: 'data-mode' }`, `{ mode: { attribute: 'data-mode', omit: ['system'] } }` (those values leave it off), or `{ width: { property: '--sidebar-width' } }`. The build writes a before-paint script that sets them from the saved copy, so the first frame is right; the store keeps them in step after. Only `local` and `session` storage, which can be read before the paint. |
+| `reflect?` | `{ [K in keyof StoreData<T> & string]?: ReflectTarget; }` | Fields mirrored onto `<html>` (RFC 0014): `{ mode: 'data-mode' }`, `{ mode: { attribute: 'data-mode', omit: ['system'] } }` (those values leave it off), or `{ width: { property: '--sidebar-width' } }`. The build writes a before-paint script that sets them from the saved copy, so the first frame is right; the store keeps them in step after. Only `local` and `session` storage, which can be read before the paint. |
 | `source?` | `'storage' \| 'server' \| ((server: Data \| undefined, saved: Data \| undefined) => Data)` | Who owns the state, which decides what the browser starts from (RFC 0014): |
 
 #### `PreferenceDeclaration`
@@ -1406,7 +1410,7 @@ What `compute` is given besides the source's value: the source and value before 
 A store defined with `writable: false`: only its own functions change it.
 
 ```ts
-type ReadonlyStore<T extends object> = T & Omit<StoreMeta<keyof T & string>, '$patch' | '$reset' | '$revert'>
+type ReadonlyStore<T extends object> = T & Omit<StoreMeta<T>, '$patch' | '$reset' | '$revert'>
 ```
 
 #### `ReconcileOptions`
@@ -1495,6 +1499,15 @@ mode); a store reports a custom driver's, thrown or rejected, to the page's `err
 | `set` | `(key: string, value: unknown): void \| Promise<void>` |  |
 | `remove` | `(key: string): void \| Promise<void>` |  |
 
+#### `StoreData`
+
+A store's data by field, as `$snapshot()` gives it: the value of each signal, and each `reactive` object. A read-only
+field is optional: a `readonly(signal)` is there and a computed is not, and one type stands for both.
+
+```ts
+type StoreData<T> = FieldsOf<T, 'state'> & Partial<FieldsOf<T, 'readonly'>>
+```
+
 #### `StoreDefinition`
 
 | Member | Type | What it is |
@@ -1511,23 +1524,26 @@ Undo and redo for a store (`history()`); loaded only by apps that use it.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `attach` | `(host: HistoryHost): HistoryControls` |  |
+| `~fields?` | `K` | Type only: the fields it was limited to, which its store has to have. |
 
 #### `StoreMeta`
+
+What `useStore` adds to the fields `T` of a store.
 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `$id` | `string` | The store's id, and `:<key>` for a keyed instance. |
 | `$ready` | `Promise<void>` | Resolves once the store holds what it starts with: persisted data has been loaded (or its read failed), and an async `schema` has checked what arrived. At once without either. |
 | `$hydrated` | `ReadonlySignal<boolean>` | True after persisted data has been applied. |
-| `$snapshot` | `(): Data` | Plain values of every writable signal field. |
-| `$patch` | `(data: Data): void` | Sets several fields at once (one batch). |
-| `$reset` | `(fields?: K[]): void` | Back to the values the store was created with (`setup`'s): all fields, or these. |
-| `$revert` | `(fields?: K[]): void` | Back to the baseline (the data the store started from, or the last `$commit`): all fields, or these. |
+| `$snapshot` | `(): StoreData<T>` | Plain values of every writable signal field. |
+| `$patch` | `(data: StorePatch<T>): void` | Sets several fields at once (one batch). |
+| `$reset` | `(fields?: (keyof StoreData<T> & string)[]): void` | Back to the values the store was created with (`setup`'s): all fields, or these. |
+| `$revert` | `(fields?: (keyof StoreData<T> & string)[]): void` | Back to the baseline (the data the store started from, or the last `$commit`): all fields, or these. |
 | `$commit` | `(saved?: object): void` | The current state becomes the baseline: nothing is dirty. With what was saved (a `$snapshot()` taken before the request), that is the baseline, and what changed while the request ran stays dirty. |
 | `$dirty` | `ReadonlySignal<boolean>` | Whether anything differs from the baseline, compared all the way down. |
-| `$isDirty` | `(field: K): boolean` |  |
+| `$isDirty` | `(field: keyof StoreData<T> & string): boolean` |  |
 | `$changes` | `(): Changes` | What differs from the baseline, by path. |
-| `$subscribe` | `(fn: (state: Data, changes: Changes) => void, options?: { fields?: K[]; }): () => void` | Calls `fn` after each change (all fields, or these), outside components; returns the unsubscribe. |
+| `$subscribe` | `(fn: (state: StoreData<T>, changes: Changes) => void, options?: { fields?: (keyof StoreData<T> & string)[]; }): () => void` | Calls `fn` after each change (all fields, or these), outside components; returns the unsubscribe. |
 | `$dispose` | `(): void` | Ends this instance: its effects, saving and cross-tab sync stop, and later writes are dropped. |
 | `$undo` | `(): void` | With `history()`: one step back, or forward again. |
 | `$redo` | `(): void` |  |
@@ -1544,12 +1560,20 @@ Undo and redo for a store (`history()`); loaded only by apps that use it.
 | `reconcile?` | `boolean \| ReconcileOptions` | Data from outside (the server's snapshot, the saved copy, other tabs) keeps the objects that didn't change, so equal data updates nothing (RFC 0016). `key` names the field that identifies array items (default `'id'`); `false` writes the data as it comes. Default `true`. |
 | `schema?` | `StandardSchemaV1` | Checks data arriving from outside (the server's snapshot, the saved copy, other tabs) with any Standard Schema (`s.object(…)`, Zod, Valibot, ArkType…). What it rejects is dropped, and shown in development; what it accepts is what it parsed to. |
 | `guard?` | `'dirty' \| { message: string \| (() => string); }` | `'dirty'`: while the store differs from its baseline, leaving the page asks first (a client navigation, a reload, closing the tab). `{ message }` words the question a client navigation asks. |
-| `history?` | `StoreHistory` | Undo and redo: `history()`, with its options. Without it `$undo` and `$redo` do nothing. |
+| `history?` | `StoreHistory<keyof StoreData<T> & string>` | Undo and redo: `history()`, with its options. Without it `$undo` and `$redo` do nothing. |
 | `writable?` | `boolean` | `false`: only the store's own functions change it. `$patch`, `$reset` and `$revert` leave its type (pair it with `readonly(signal)` for its fields). Saving, other tabs and the server's data still apply. Default `true`. |
 | `routes?` | `string[]` | The paths the store lives on, as header rules match them: `/checkout` exactly, `/checkout/*` everything under it. Leaving them by client navigation ends the instance and clears its saved copy; in development, using it elsewhere is an error. |
 | `scope?` | `'request' \| 'session' \| 'app' \| 'browser'` | Which instance `useStore` gets on the server (RFC 0016). In the browser every scope is the page's one instance. |
-| `handoff?` | `boolean \| (keyof T & string)[]` | What goes to the browser with a page that uses the store: `true` (the default, except for `app`), `false`, or the fields that may (server-only fields such as tokens never reach the HTML). |
+| `handoff?` | `boolean \| (keyof StoreData<T> & string)[]` | What goes to the browser with a page that uses the store: `true` (the default, except for `app`), `false`, or the fields that may (server-only fields such as tokens never reach the HTML). |
 | `sync?` | `boolean` | `true` on an `app` store: every server instance (process, server or isolate) keeps it in step through the app's pub/sub adapter (`drivers.pubsub` in src/hooks.ts). Each change is published, and of two changes to one field the later one wins on every instance. Without an adapter it warns, and each instance keeps its own. Default `false`. |
+
+#### `StorePatch`
+
+What `$patch()` takes: any of a store's fields that hold state, without the read-only ones.
+
+```ts
+type StorePatch<T> = Partial<FieldsOf<T, 'state'>>
+```
 
 #### `UseStoreOptions`
 

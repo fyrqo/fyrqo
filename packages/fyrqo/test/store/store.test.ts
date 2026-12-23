@@ -52,6 +52,7 @@ describe('global stores', () => {
     expect(b.count.value).toBe(1)
     expect(b.double.value).toBe(2)
     expect(a.$snapshot()).toEqual({ count: 1, label: 'x' })
+    // @ts-expect-error a field that the store does not have
     a.$patch({ count: 5, label: 'y', nope: 1 })
     expect(b.count.value).toBe(5)
     a.$reset()

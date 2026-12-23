@@ -200,6 +200,8 @@ cart.$patch({ items: [] })
 await cart.$ready
 ```
 
+These members know the fields of your store and what each holds: `cart.$snapshot().items` is typed, and `cart.$patch({ itmes: [] })` is a type error. For functions of your own, `StoreData<T>` is the type of a snapshot and `StorePatch<T>` that of a patch. Data without a type, such as the answer of an API, can have other names in it: `$patch` leaves them out, and development names them in the console.
+
 ## Defaults, baseline and unsaved changes
 
 A store knows two starting points. The **defaults** are what `setup` returns; `$reset()` goes back to them ("clear filters", sign-out). The **baseline** is the last state known to be saved: the server's snapshot or the saved copy when the store starts, then whatever `$commit()` marks. `$revert()` goes back to it ("discard changes"), and `$dirty` says whether anything differs from it.

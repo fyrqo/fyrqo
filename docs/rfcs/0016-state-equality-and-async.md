@@ -280,6 +280,9 @@ cart.$patch({})       // type error: writable: false hides $patch and $reset
   function).
 - `writable: false` removes `$patch`, `$reset` and `$revert` from the store's type, so only its functions change it.
   The default stays `true`, so existing stores keep working.
+- The `$` members know the store's fields and what each holds: `StoreData<T>` is the type of a snapshot, `StorePatch<T>`
+  of a patch (it leaves out read-only fields). Names of fields (`$reset`, `pick`, `handoff`, `history({ fields })`) are
+  those of `StoreData<T>`: no functions and no constants.
 
 **Only on some routes.**
 
