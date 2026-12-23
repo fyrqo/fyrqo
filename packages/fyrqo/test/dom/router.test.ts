@@ -498,6 +498,74 @@ describe('client router', () => {
     expect(document.title).toBe('Page A')
   })
 
+  test('after Back the focus is on the link that was used, also where its list has other entries by then', async () => {
+    const list = (items: readonly number[]): Page => ({
+      html: doc_(
+        'List',
+        `<h1>List</h1>${items.map((i) => `<a href="/item/${i}">Item ${i}</a>`).join('')}`,
+      ),
+    })
+    pages['/item/2'] = { html: doc_('Item', '<h1>Item</h1>') }
+    for (const [items, focused] of [
+      [[1, 2, 3], 'Item 2'],
+      [[4, 1, 2, 3], 'Item 2'],
+      // Its entry is gone: not another link, which nobody chose.
+      [[1, 3], 'List'],
+    ] as const) {
+      pages['/list'] = list([1, 2, 3])
+      await navigate('/list')
+      const { state } = history
+      document.querySelector<HTMLElement>('a[href="/item/2"]')?.focus()
+      await navigate('/item/2')
+      pages['/list'] = list(items)
+      const done = ended()
+      history.replaceState(state, '', '/list')
+      dispatchEvent(new PopStateEvent('popstate', { state }))
+      await done
+      expect(document.activeElement?.textContent).toBe(focused)
+    }
+  })
+
+  test('after Back further down on a page the focus is not at its start', async () => {
+    const link = '<a href="/item/2">Item 2</a>'
+    pages['/item/2'] = { html: doc_('Item', '<input autofocus>') }
+    pages['/read'] = { html: doc_('Read', `<h1>Read</h1>${link}`) }
+    for (const [clicked, focused] of [
+      [false, 'BODY'],
+      [true, 'A'],
+    ] as const) {
+      await navigate('/read')
+      const { state } = history
+      if (clicked) document.querySelector<HTMLElement>('a[href="/item/2"]')?.focus()
+      expect(document.activeElement?.tagName).toBe(clicked ? 'A' : 'H1')
+      await navigate('/item/2')
+      const done = ended()
+      const back = { ...state, fyrqoScroll: [0, 120] }
+      history.replaceState(back, '', '/read')
+      dispatchEvent(new PopStateEvent('popstate', { state: back }))
+      await done
+      expect([scrollY, document.activeElement?.tagName]).toEqual([120, focused])
+    }
+    scrollTo(0, 0)
+  })
+
+  test('a heading or a section can take the focus for as long as it has it', async () => {
+    const link = '<a href="/item/2">Item 2</a>'
+    pages['/item/2'] = { html: doc_('Item', `<h1>Item</h1>${link}`) }
+    pages['/parts'] = { html: doc_('Parts', `<h1>Parts</h1><section id="end">${link}</section>`) }
+    for (const [to, tag] of [
+      ['/parts', 'H1'],
+      ['/item/2', 'H1'],
+      ['/parts#end', 'SECTION'],
+    ] as const) {
+      await navigate(to)
+      const el = document.activeElement
+      expect([el?.tagName, el?.hasAttribute('tabindex')]).toEqual([tag, true])
+      document.querySelector<HTMLElement>('a[href="/item/2"]')?.focus()
+      expect(el?.hasAttribute('tabindex')).toBe(false)
+    }
+  })
+
   test('returning to the on-screen entry cancels an earlier slow history navigation', async () => {
     pages['/older'] = { html: doc_('Older', '<h1>Older</h1>') }
     delays['/older'] = 40

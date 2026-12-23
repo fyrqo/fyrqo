@@ -551,40 +551,43 @@ function announce(): void {
 
 const find = (selector: string): HTMLElement | null => document.querySelector<HTMLElement>(selector)
 
-/** Moves the focus to `target`, and the page with it unless `preventScroll`. */
-function placeFocus(target: HTMLElement | null | undefined, preventScroll: boolean): void {
-  if (!target) return
+/** Moves the focus to `target`, and the page with it unless `preventScroll`. Gives whether it has the focus. */
+function placeFocus(target: unknown, preventScroll: boolean): boolean {
+  if (!(target instanceof HTMLElement)) return false
   const focus = (): void => target.focus({ preventScroll })
   focus()
-  // One that takes no focus by itself. (An element that passes it on to a field in it would leave out that field.)
+  // What takes no focus by itself (a heading, a section) does so while it has it. Longer, and each click in a section
+  // would give the section the focus, and Tab would leave out what is in the shadow root of one. (One that has it from
+  // the page before loses it a moment later, as this page brought no `tabindex`. An element that passed it on to a field
+  // in it would leave out that field.)
   if (
-    Reflect.get(target.getRootNode(), 'activeElement') !== target &&
-    !target.matches('[tabindex],a,button,input,select,textarea')
+    !target.matches('[tabindex],a[href],button,input,select,textarea') &&
+    !target.shadowRoot?.activeElement
   ) {
-    target.tabIndex = -1
+    target.tabIndex = 0
+    target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true })
     focus()
   }
   // It was not the visitor who pointed at a link.
   clearTimeout(pointed)
+  return document.activeElement === target
 }
 
-const kind = (tag: string): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(tag)]
-/** What had the focus on the pages that were left, by the place of their entry: its tag, and which of those it is. */
-const focused = new Map<number, [tag: string, nth: number]>()
+/** Finds what had the focus on the pages that were left, by the place of their entry. */
+const focused = new Map<number, () => Element | undefined>()
 
 /** Notes what has the focus on the page that is left. The pages left first are forgotten first. */
 function noteFocus(): void {
   const { activeElement: el } = document
-  if (!(el instanceof HTMLElement)) return
-  // (Not what only a script gave the focus: the heading, the page itself.)
-  focused.set(at, [el.localName, el.tabIndex < 0 ? -1 : kind(el.localName).indexOf(el)])
+  if (!el) return
+  // A link by its address: the list that it is in can be another one by then. (Not the start of the page, which only the
+  // router gave the focus.)
+  const href = attr(el, 'href')
+  const like = href ? `[href=${JSON.stringify(href)}]` : `${el.localName}:not(h1,main)`
+  const alike = (): Element[] => [...document.body.querySelectorAll(like)]
+  const nth = alike().indexOf(el)
+  focused.set(at, () => alike()[nth])
   for (const old of focused.keys()) if (focused.size > NAV_FOCUS_MAX_ENTRIES) focused.delete(old)
-}
-
-/** What had the focus when the page of the entry on screen was left. */
-function hadFocus(): HTMLElement | undefined {
-  const [tag, nth] = focused.get(at) ?? ['a', -1]
-  return kind(tag)[nth]
 }
 
 // Instant, like a real page load, even when the site sets `scroll-behavior: smooth`.
@@ -886,14 +889,9 @@ async function go(href: string, options: GoOptions): Promise<void> {
     } else if (!options.keepScroll) {
       // Tab goes on from there: from what had the focus when the page was left, or from the place the link names. The
       // start of the page would take a visitor who reads further down back to its top.
-      placeFocus(
-        (options.pop && hadFocus()) ||
-          place ||
-          (options.pop && scrollY
-            ? null
-            : (find('[autofocus]') ?? find('main h1') ?? find('h1') ?? find('main'))),
-        true,
-      )
+      const last = options.pop && focused.get(at)?.()
+      const top = options.pop && scrollY ? [] : ['[autofocus]', 'main h1', 'h1', 'main']
+      void [last, place, ...top.map(find)].some((el) => placeFocus(el, true))
     }
     announce()
     finish()
