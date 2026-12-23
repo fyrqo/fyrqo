@@ -512,7 +512,7 @@ export function insert(
           else if (here(n)) parent.removeChild(n)
         }
         // In this order the first option of a `<select>` is the chosen one, and elements start as in a page.
-        place(parent, next, old.find((n) => keep.has(n) && here(n)) ?? end, end)
+        place(parent, next, old.find(here) ?? end, end)
         current = next.reverse()
       }
       if (!current[0]) for (after = end; after?.nodeType === 8; ) after = after.nextSibling
