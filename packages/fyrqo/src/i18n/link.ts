@@ -5,7 +5,7 @@
  */
 import { I18N_UNLOCALIZED } from '#config/defaults-i18n'
 import { pathMatches } from '#config/paths'
-import { compilePattern } from '#router/match'
+import { compilePattern, staticPath } from '#router/match'
 import type { I18nOptions, I18nPage, I18nRouting } from '#spec'
 
 declare const __FYRQO_I18N_PATHS__: boolean
@@ -55,8 +55,10 @@ export function routeSpelling(
     }
     pathTables.set(pairs, table)
   }
+  // The patterns are escaped, as the path of a request is. A link is often written with its letters.
+  const asked = staticPath(path)
   for (const [pattern, target] of reverse ? table.reverse : table.forward) {
-    const match = pattern.exec(path)
+    const match = pattern.exec(asked)
     if (!match) continue
     let index = 0
     const result = target.replace(/\/\[[^/]+?\]+(?=\/|$)/g, () => {

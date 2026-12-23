@@ -19,7 +19,8 @@ struct Compiled {
     optional: Vec<String>,
 }
 
-fn static_path(seg: &str) -> String {
+/// A folder's name, or a path, as a request has it: `/café` → `/caf%C3%A9`. Escapes that are there stay.
+pub(crate) fn static_path(seg: &str) -> String {
     let mut out = String::with_capacity(seg.len());
     for &b in seg.as_bytes() {
         if b.is_ascii_graphic() && !matches!(b, b'#' | b'?') {

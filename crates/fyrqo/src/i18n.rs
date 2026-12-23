@@ -126,9 +126,11 @@ fn localized(o: &I18nOptions, href: &str, target: &str, current: &str, protocol:
 /// Resolve a translated pattern in either direction, preserving the original encoded parameters.
 pub(crate) fn spelling<'a>(o: &I18nOptions, path: &'a str, code: &str, reverse: bool) -> std::borrow::Cow<'a, str> {
     if let Some(rules) = o.path_translations.as_ref().and_then(|all| all.get(code)) {
+        // The patterns are escaped, as the path of a request is. A link is often written with its letters.
+        let asked = crate::router::static_path(path);
         for (from, to) in rules {
             let (a, b) = if reverse { (to, from) } else { (from, to) };
-            if let Some(local) = crate::router::rewrite_pattern(path, a, b) {
+            if let Some(local) = crate::router::rewrite_pattern(&asked, a, b) {
                 return local.into();
             }
         }

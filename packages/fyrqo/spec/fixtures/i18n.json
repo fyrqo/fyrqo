@@ -2717,6 +2717,66 @@
       "expect": "/es/guia/a/b%20c"
     },
     {
+      "name": "A link written with its letters gets the translated address too",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "pathTranslations": {
+          "es": { "/caf%C3%A9": "/cafeter%C3%ADa", "/%C3%BCber/[id]": "/sobre/[id]" }
+        }
+      },
+      "href": "/café?día=1",
+      "target": "es",
+      "current": "en",
+      "protocol": "https:",
+      "expect": "/es/cafeter%C3%ADa?día=1"
+    },
+    {
+      "name": "And its parameters are escaped with it",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": { "acme.dev": "en", "acme.es": "es" },
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "domain",
+        "pathTranslations": {
+          "es": { "/caf%C3%A9": "/cafeter%C3%ADa", "/%C3%BCber/[id]": "/sobre/[id]" }
+        }
+      },
+      "href": "/über/el año",
+      "target": "es",
+      "current": "en",
+      "protocol": "https:",
+      "expect": "https://acme.es/sobre/el%20a%C3%B1o"
+    },
+    {
+      "name": "A link without a translation stays as it is written",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "pathTranslations": {
+          "es": { "/caf%C3%A9": "/cafeter%C3%ADa", "/%C3%BCber/[id]": "/sobre/[id]" }
+        }
+      },
+      "href": "/años",
+      "target": "es",
+      "current": "en",
+      "protocol": "https:",
+      "expect": "/es/años"
+    },
+    {
       "name": "Omitted optional parameter between translated literals",
       "options": {
         "source": "en",
