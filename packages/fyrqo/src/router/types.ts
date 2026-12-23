@@ -240,12 +240,11 @@ type StandardTypes<S, Side extends 'input' | 'output'> = S extends {
     : Record<string, never>
   : Record<string, never>
 
-type SearchSchema<R> =
-  PageOf<R> extends { search: infer S }
-    ? S
-    : EndpointOf<R> extends { search: infer S }
-      ? S
-      : undefined
+/** The `search` schema of a route module; `undefined` without one, or without the module (`never` extends all). */
+type SearchOf<M> = [M] extends [never] ? undefined : M extends { search: infer S } ? S : undefined
+type SearchSchema<R> = [SearchOf<PageOf<R>>] extends [undefined]
+  ? SearchOf<EndpointOf<R>>
+  : SearchOf<PageOf<R>>
 
 /**
  * `ctx.search` / `props.search` of a route: what its module's `search` schema parses to (the

@@ -19,7 +19,7 @@ declare module 'fyrqo/router' {
     }
     "/api/users/[id]": {
       params: { id: string }
-      layouts: []
+      layouts: ["/"]
       endpoint: M<typeof import("../../src/routes/api/users/[id]/+server.ts")>
     }
     "/blog/[slug]": {
@@ -40,7 +40,7 @@ declare module 'fyrqo/router' {
     }
     "/files/name.txt": {
       params: {}
-      layouts: []
+      layouts: ["/"]
       endpoint: M<typeof import("../../src/routes/files/name.txt/+server.ts")>
     }
   }
