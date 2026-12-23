@@ -4,7 +4,14 @@ import { REALTIME_HANDSHAKE_TIMEOUT } from '#config/defaults'
 import { s } from '#openapi'
 import { bunUpgrader, bunWebSocket } from '#serve/bun'
 import { createHandler } from '#server'
-import { type Conn, channel, connect, resetChannels, type State } from '../../src/realtime/index.ts'
+import {
+  type Conn,
+  type ConnectOptions,
+  channel,
+  connect,
+  resetChannels,
+  type State,
+} from '../../src/realtime/index.ts'
 
 const chat = channel({
   client: { say: s.string(), fail: s.string() },
@@ -103,16 +110,23 @@ test('a connection the server refuses is not asked for again, and the app is tol
   c.close()
 })
 
-test('a refused connection that was closed does not come back with the next page', async () => {
-  Object.assign(globalThis, { document: new EventTarget() })
-  const c = connect<typeof chat>('chat', { baseUrl: server.url.origin, transport: 'sse' })
-  await until(() => c.state === 'closed')
-  c.close()
-  signedIn = true
-  document.dispatchEvent(new Event('fyrqo:navigate-end'))
-  await Bun.sleep(20)
-  expect([c.state, opened]).toEqual(['closed', ['sse']])
-})
+test.each<[string, ConnectOptions, boolean]>([
+  ['that was closed', {}, true],
+  ['of a client that does not reconnect', { reconnect: false }, false],
+])(
+  'a refused connection %s does not come back with the next page',
+  async (_name, options, close) => {
+    Object.assign(globalThis, { document: new EventTarget() })
+    const baseUrl = server.url.origin
+    const c = connect<typeof chat>('chat', { ...options, baseUrl, transport: 'sse' })
+    await until(() => c.state === 'closed')
+    if (close) c.close()
+    signedIn = true
+    document.dispatchEvent(new Event('fyrqo:navigate-end'))
+    await Bun.sleep(20)
+    expect([c.state, opened]).toEqual(['closed', ['sse']])
+  },
+)
 
 for (const status of [400, 408, 425, 426, 429, 500, 503]) {
   test(`a ${status} is not a refusal: the client asks again`, async () => {

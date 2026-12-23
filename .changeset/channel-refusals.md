@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes (API): a client whose connection the server refuses with a 4xx, such as the 401 of a hook or `join`, stops asking. `state` is `closed`, `onError` gets the problem once, and calls reject with it. When the client router has shown the next page, the client asks once more. Before, it asked again and again for as long as the page was open.
+Changes (API): a client whose connection the server refuses with a 4xx, such as the 401 of a hook or `join`, stops asking. `state` is `closed`, `onError` gets the problem once, and calls reject with it. When the client router has shown the next page, the client asks once more, unless `reconnect` is `false`. Before, it asked again and again for as long as the page was open.
 
 **What to do:** if your app relies on that, for example to connect after a sign-in without a change of page, call `connect()` again there.
 

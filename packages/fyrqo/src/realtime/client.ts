@@ -306,7 +306,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       if (!refused || closedByUser) return
       tell(errorFns, refused)
       // By then the visitor may have signed in.
-      if (typeof document !== 'undefined')
+      if (options.reconnect !== false && typeof document !== 'undefined')
         document.addEventListener('fyrqo:navigate-end', again, { once: true })
       return
     }
