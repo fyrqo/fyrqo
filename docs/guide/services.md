@@ -61,6 +61,10 @@ export default defineConfig({
 ```
 
 Use Bun globs relative to `publicDir` with forward slashes. A leading slash is optional.
+A pattern that ends in a name means that file, or everything in the folder of that name:
+`internal`, `internal/` and `internal/**` leave out the same files. `*.svg` and `shared/*` select
+files at that level alone. The build warns about an `include` pattern that matches no file, and
+about a name in `exclude` that is not there.
 Omitting `include` selects every file. An empty list selects none. An exclusion wins over
 a matching inclusion. A service replaces each list it supplies and inherits the others.
 Use `inherit: { publicAssets: false }` to start that service without the root filters.
