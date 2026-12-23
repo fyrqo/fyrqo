@@ -793,6 +793,10 @@ impl Session {
             if matches!(data, Value::Undefined) && optional.as_ref().is_some_and(|o| o.contains(&name)) {
                 data = schema.get("default").cloned().map_or(Value::Undefined, Value::from);
             } else {
+                // Data that was left out is `null` for a schema that asks for some.
+                if matches!(data, Value::Undefined) {
+                    data = Value::Null;
+                }
                 let (v, issues) = validate(schema, &data, "", false);
                 if !issues.is_empty() {
                     return self.fail(problem_json(400, Some("Invalid message"), Some(&issues)), id);

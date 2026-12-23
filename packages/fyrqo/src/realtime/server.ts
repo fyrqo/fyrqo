@@ -326,7 +326,8 @@ export class Session {
         const { check, json, optional } = resolveSchema(schema)
         if (data === undefined && optional()) data = structuredClone(json?.default)
         else {
-          const r = await check(data, '', false)
+          // Data that was left out is `null` for a schema that asks for some.
+          const r = await check(data ?? null, '', false)
           if (r.issues.length > 0) return this.fail(problemOf(400, 'Invalid message', r.issues), id)
           data = r.value
         }

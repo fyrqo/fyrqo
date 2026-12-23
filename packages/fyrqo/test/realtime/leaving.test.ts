@@ -22,6 +22,7 @@ const notes = channel({
   rpc: {
     list: { input: s.string().optional(), output: s.unknown() },
     page: { input: s.integer().default(5), output: s.unknown() },
+    refresh: { input: s.null(), output: s.unknown() },
   },
 })
 
@@ -123,12 +124,13 @@ for (const transport of ['websocket', 'sse'] as const) {
     c.close()
   })
 
-  test(`${transport}: an input that may be left out may be left out, and a default is filled in`, async () => {
+  test(`${transport}: an input that may be left out may be left out, a default is filled in, and \`null\` is nothing`, async () => {
     await using server = serve({
       contract: notes,
       ask: (_conn: Conn, question?: string) => void log.push(`asked ${question}`),
       list: (_conn: Conn, filter?: string) => `all of ${filter}`,
       page: (_conn: Conn, size: number) => size,
+      refresh: (_conn: Conn, nothing: null) => nothing === null,
     })
     const c = connect<typeof notes>('notes', { baseUrl: server.base, transport })
     const errors: unknown[] = []
@@ -137,6 +139,7 @@ for (const transport of ['websocket', 'sse'] as const) {
     expect(await c.rpc.list(undefined)).toBe('all of undefined')
     expect(await c.call('page')).toBe(5)
     expect(await c.call('page', 7)).toBe(7)
+    expect([await c.call('refresh'), await c.rpc.refresh(null)]).toEqual([true, true])
     await expect(c.call('page', 'seven')).rejects.toMatchObject({ problem: { status: 400 } })
     expect(log).toEqual(['asked undefined'])
     expect(errors).toEqual([])

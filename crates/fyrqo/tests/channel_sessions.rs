@@ -248,10 +248,14 @@ fn a_hub_of_its_own_says_who_is_in_a_room() {
 }
 
 #[test]
-fn an_input_that_may_be_left_out_may_be_left_out_and_a_default_is_filled_in() {
+fn an_input_that_may_be_left_out_may_be_left_out_a_default_is_filled_in_and_null_is_nothing() {
     let schemas: ContractSchemas = serde_json::from_value(json!({
         "client": { "ask": { "type": "string" } },
-        "rpc": { "page": { "type": "integer", "default": 5 }, "name": { "type": "string" } },
+        "rpc": {
+            "page": { "type": "integer", "default": 5 },
+            "name": { "type": "string" },
+            "refresh": { "type": "null" },
+        },
         "clientOptional": ["ask"],
         "rpcOptional": ["page"],
     }))
@@ -262,7 +266,8 @@ fn an_input_that_may_be_left_out_may_be_left_out_and_a_default_is_filled_in() {
         .schemas(schemas)
         .handler("ask", slow(&host, &log, 0, "asked"))
         .handler("page", echo())
-        .handler("name", echo());
+        .handler("name", echo())
+        .handler("refresh", handler_fn(|_, data| async move { Ok(Value::Bool(matches!(data, Value::Null))) }));
     let (session, frames) = open(&host, channel);
     let answer = |text: &str| {
         session.accept(text, 1024);
@@ -273,6 +278,8 @@ fn an_input_that_may_be_left_out_may_be_left_out_and_a_default_is_filled_in() {
     assert_eq!(answer(r#"{"t":"rpc","id":2,"m":"page","d":7}"#), (json!(7), Json::Null));
     assert_eq!(answer(r#"{"t":"rpc","id":3,"m":"page","d":"seven"}"#), (Json::Null, json!(400)));
     assert_eq!(answer(r#"{"t":"rpc","id":4,"m":"name"}"#), (Json::Null, json!(400)));
+    assert_eq!(answer(r#"{"t":"rpc","id":5,"m":"refresh"}"#), (json!(true), Json::Null));
+    assert_eq!(answer(r#"{"t":"rpc","id":6,"m":"refresh","d":null}"#), (json!(true), Json::Null));
     session.accept(r#"{"t":"emit","e":"ask"}"#, 1024);
     assert_eq!(noted(&log), ["asked"]);
 }
