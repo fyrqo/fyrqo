@@ -215,11 +215,12 @@ pub(crate) fn navigation_redirect(
     response: &mut Response,
 ) -> bool {
     let name = crate::defaults::NAV_HEADER;
-    if !headers.get(name).is_some_and(|v| v == "1") {
-        return false;
-    }
+    // The service worker of `pwa` listens for it as well, whoever asks.
     if session {
         response.headers_mut().insert(name, HeaderValue::from_static("session"));
+    }
+    if !headers.get(name).is_some_and(|v| v == "1") {
+        return false;
     }
     let status = response.status().as_u16();
     if !(matches!(status, 301..=303) || matches!(status, 307 | 308) && !changes(method)) {
@@ -303,6 +304,6 @@ mod navigation {
         navigation_redirect(&http::Method::POST, &router(), "https://one.test", true, &mut again);
         assert_eq!(again.status().as_u16(), 308);
         // Without the router the browser follows the redirect itself.
-        assert_eq!(told(&http::HeaderMap::new(), redirect("/", 303)), (303, None));
+        assert_eq!(told(&http::HeaderMap::new(), redirect("/", 303)), (303, Some("session".into())));
     }
 }

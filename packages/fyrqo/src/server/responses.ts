@@ -230,7 +230,7 @@ export function varyOn(response: Response, field: string): Response {
 }
 
 /** `edit` applied to the response's headers, or to a copy's when they are immutable (a fetched response). */
-function editHeaders(response: Response, edit: (headers: Headers) => void): Response {
+export function editHeaders(response: Response, edit: (headers: Headers) => void): Response {
   try {
     edit(response.headers)
     return response
@@ -307,6 +307,10 @@ export function clearPagesAhead(request: Request, response: Response): Response 
   return editHeaders(response, (h) => h.append('clear-site-data', CLEAR_PAGES_AHEAD))
 }
 
+/** Says that the visitor's session ended or another one began: to the router, and to the service worker of `pwa`. */
+const tell = (response: Response): Response =>
+  editHeaders(response, (h) => h.set(NAV_HEADER, 'session'))
+
 /**
  * Whether the client router sent a form with this request, or a form's answer led here: a redirect after a post is
  * asked for with `GET`, and with the key that only forms have.
@@ -326,7 +330,9 @@ export function navigationRedirect(
   session = false,
 ): Response {
   // The answer first: on Deno nobody can read the headers of a request that has become a WebSocket.
-  if (isUpgrade(response) || request.headers.get(NAV_HEADER) !== '1') return response
+  if (isUpgrade(response)) return response
+  // The service worker of `pwa` listens for it as well, whoever asks.
+  if (request.headers.get(NAV_HEADER) !== '1') return session ? tell(response) : response
   const target = response.headers.get('location')
   const leads = [301, 302, 303, ...(UNSAFE.has(request.method) ? [] : [307, 308])]
   const to =
@@ -335,7 +341,7 @@ export function navigationRedirect(
       : null
   const away = to?.origin !== new URL(request.url).origin
   if (!to || !/^https?:$/.test(to.protocol) || !(session || (away && ofForm(request))))
-    return session ? editHeaders(response, (h) => h.set(NAV_HEADER, 'session')) : response
+    return session ? tell(response) : response
   const headers = new Headers(response.headers)
   headers.delete('content-length')
   if (away) headers.set('location', to.href)

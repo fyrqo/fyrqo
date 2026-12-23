@@ -42,8 +42,8 @@ msgid "Home"
 msgstr "Inicio"
 
 #: src/routes/+layout.tsx:11
-#: src/routes/about/+page.tsx:8
-#: src/routes/about/+page.tsx:13
+#: src/routes/about/+page.tsx:9
+#: src/routes/about/+page.tsx:14
 msgid "About us"
 msgstr "Quiénes somos"
 
@@ -73,15 +73,22 @@ msgstr "Lee <0>más sobre nosotros</0> o ejecuta <1/> para empezar."
 msgid "Available now"
 msgstr "Disponible ahora"
 
-#: src/routes/about/+page.tsx:20
+#: src/routes/about/+page.tsx:21
 msgid "We build <0/> in the open."
 msgstr "Construimos <0/> en abierto."
 
-#: src/routes/about/+page.tsx:24
+#: src/routes/about/+page.tsx:25
+msgid "# office near {harbour} (\\<5 km)"
+msgid_plural "# offices near {harbour} (\\<5 km)"
+msgstr[0] "# oficina cerca de {harbour} (\\<5 km)"
+msgstr[1] "# oficinas cerca de {harbour} (\\<5 km)"
+msgstr[2] "# oficinas cerca de {harbour} (\\<5 km)"
+
+#: src/routes/about/+page.tsx:31
 msgctxt "navigation"
 msgid "Home"
 msgstr "Volver al inicio"
 
-#: src/routes/about/+page.tsx:26
+#: src/routes/about/+page.tsx:33
 msgid "Send"
 msgstr "Enviar"

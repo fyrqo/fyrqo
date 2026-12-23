@@ -16,6 +16,7 @@ g.__FYRQO_I18N__ = {
   detect: ['url', 'cookie'],
   cookie: { name: 'fyrqo-locale', maxAge: 60 },
   switch: 'swap',
+  neutral: '^/?$',
 }
 document.documentElement.lang = 'es'
 history.replaceState(null, '', '/es/page?x=1#top')
@@ -103,6 +104,40 @@ describe('in the browser', () => {
     i18n.rememberLocale('en')
     expect(calls).toEqual([['/page?x=1#top', { type: 'code', replace: false }]])
     expect(document.cookie).toContain('fyrqo-locale=en')
+  })
+
+  test('the home page in the source language has a prefix where only the address can say the language', async () => {
+    const calls: string[] = []
+    g[NAV] = { go: async (url: string) => void calls.push(url) }
+    const saved = location.href
+    history.replaceState(null, '', '/es?x=1')
+    try {
+      // As the server writes them, so an island that starts leaves its links alone.
+      expect([i18n.l('/', 'en'), i18n.l('/')]).toEqual(['/en', '/es'])
+      await i18n.navigateLocale('en')
+      // The cookie says it: the address stays the one everybody shares.
+      await i18n.setLocale('en')
+      expect(calls).toEqual(['/en?x=1', '/?x=1'])
+    } finally {
+      history.replaceState(null, '', saved)
+    }
+  })
+
+  test('the switch goes to the same page, also when its address ends like a file', async () => {
+    const calls: string[] = []
+    g[NAV] = { go: async (url: string) => void calls.push(url) }
+    const saved = location.href
+    hooks.apply(page('en'))
+    try {
+      for (const path of ['/notes/v1.2', '/blog/a.b?x=1']) {
+        history.replaceState(null, '', path)
+        await i18n.navigateLocale('es')
+      }
+      expect(calls).toEqual(['/es/notes/v1.2', '/es/blog/a.b?x=1'])
+    } finally {
+      hooks.apply(page('es'))
+      history.replaceState(null, '', saved)
+    }
   })
 
   test('without the router: fetches the page and swaps it in place', async () => {

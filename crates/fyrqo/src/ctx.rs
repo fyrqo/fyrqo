@@ -37,6 +37,9 @@ pub struct Ctx {
     /// What the app sets for the answer, whatever that will be (`ctx.setHeader`, `ctx.cookies`). Shared by the copies
     /// made past routing: when `handle` fails after `resolve`, its error page has what the route set too.
     pub(crate) out_headers: Arc<Mutex<HeaderMap>>,
+    /// The app read a cookie that the visitor sent (`ctx.cookies.get`): the answer is his. Shared by the copies made
+    /// past routing.
+    pub(crate) from_cookie: Arc<std::sync::atomic::AtomicBool>,
     /// The page cache, for `revalidatePath()` in endpoints and actions.
     pub store: Option<Arc<dyn crate::cache::CacheStore>>,
     /// The app's renders on their way into `store`: `revalidate_path` takes the page's out.
@@ -112,6 +115,7 @@ impl Ctx {
             access: crate::app::Access::default(),
             extensions: Mutex::new(parts.extensions),
             out_headers: Arc::default(),
+            from_cookie: Arc::default(),
             store: None,
             regenerating: None,
             cache_index: None,
@@ -210,6 +214,14 @@ impl Ctx {
     }
     /// A cookie from the request.
     pub fn cookie(&self, name: &str) -> Option<String> {
+        let value = self.sent_cookie(name);
+        if value.is_some() {
+            self.from_cookie.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        value
+    }
+    /// [`Ctx::cookie`] for the framework's own use, which makes the answer nobody's.
+    pub(crate) fn sent_cookie(&self, name: &str) -> Option<String> {
         // The latest pending change shadows the request, including a deletion.
         if let Ok(headers) = self.out_headers.lock() {
             let mut pending = None;
@@ -304,6 +316,7 @@ impl Ctx {
             ));
         };
         let mut guard = s.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.used = true;
         Ok(f(&mut guard))
     }
     fn now_s(&self) -> i64 {

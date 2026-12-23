@@ -799,6 +799,10 @@ fn isr_a_render_that_began_before_revalidate_path_is_not_cached_after_it() {
         ("/catalog", translated_options()),
         ("/es/catalog", translated_options()),
         ("/es/catalog?page=2", translated_options()),
+        // Where its address is translated too: that one, and the folders' own spelling.
+        ("/es/catalogo?page=2", translated_paths("prefix-except-source")),
+        ("/es/catalog", translated_paths("prefix-except-source")),
+        ("/catalogo", translated_paths("domain")),
     ] {
         let c = catalog(options);
         block_on(async {
@@ -939,6 +943,15 @@ fn translated_options() -> AppOptions {
     .unwrap()
 }
 
+/// The same with `/catalog` at `/catalogo` in Spanish, the language of `site.test` with `domain` routing.
+fn translated_paths(routing: &str) -> AppOptions {
+    let mut options = serde_json::to_value(translated_options()).unwrap();
+    options["i18n"]["routing"] = routing.into();
+    options["i18n"]["domains"] = serde_json::json!({ "site.test": "es" });
+    options["i18n"]["pathTranslations"] = serde_json::json!({ "es": { "/catalog": "/catalogo" } });
+    serde_json::from_value(options).unwrap()
+}
+
 fn translated_with(options: AppOptions) -> App {
     let mut home = Route::new("/");
     let mut p = PageModule::new(Arc::new(|r: fyrqo::Render, _props| {
@@ -951,6 +964,7 @@ fn translated_with(options: AppOptions) -> App {
                 &Value::object([("one", "# file".into()), ("other", "# files".into())]),
                 Some(2),
                 None,
+                &Value::Undefined,
             );
             let link = fyrqo::i18n::l(page, &Value::str("/about"), &Value::Undefined);
             Ok(Value::html(format!(
@@ -1008,6 +1022,79 @@ fn i18n_locales_render_and_route() {
     assert_eq!(send(&a, req("GET", "/fr", &[HTML], "")).0, 404);
     let (_, _, body) = send(&a, req("GET", "/es/api/where", &[], ""));
     assert_eq!(body, "{\"locale\":\"es\"}");
+}
+
+/// The home page in the source language is one link away, whatever the browser prefers.
+#[test]
+fn the_source_language_has_an_address_for_the_home_page() {
+    let mut picker = Route::new("/picker");
+    picker.page = Some(PageModule::new(Arc::new(|r: fyrqo::Render, _props| {
+        Box::pin(async move {
+            let link = fyrqo::i18n::l(r.i18n(), &Value::str("/"), &Value::str("en"));
+            Ok(Value::html(format!("<a href=\"{}\">English</a>", esc(&link))))
+        })
+    })));
+    let mut home = Route::new("/");
+    home.page = Some(page(|_| "home".into()));
+    let a = App::builder().route(home).route(picker).options(translated_options()).build().unwrap();
+    for reader in [("accept-language", "es-ES"), ("cookie", "fyrqo-locale=es")] {
+        let (_, _, body) = send(&a, req("GET", "/es/picker", &[HTML, reader], ""));
+        assert!(body.contains("<a href=\"/en\">English</a>"), "{body}");
+        let (status, h, body) = send(&a, req("GET", "/en", &[HTML, reader], ""));
+        assert_eq!((status, h.get("vary")), (200, None));
+        assert!(body.contains("<html lang=\"en\" dir=\"ltr\""), "{body}");
+        assert!(body.contains("<link rel=\"canonical\" href=\"https://acme.dev/\">"), "{body}");
+    }
+}
+
+/// A redirect of `handle` stays in the request's locale, as a loader's does (`packages/fyrqo/test/server/i18n.test.ts`).
+#[test]
+fn a_redirect_of_the_hook_stays_in_the_locale() {
+    let app = |routing: &str| {
+        let mut options = serde_json::to_value(translated_paths(routing)).unwrap();
+        options["i18n"]["pathTranslations"]["es"] = serde_json::json!({ "/about": "/datos", "/datos": "/cifras" });
+        let mut go = Route::new("/go");
+        go.page = Some(page(|_| String::new()));
+        App::builder()
+            .options(serde_json::from_value(options).unwrap())
+            .route(go)
+            .loader("/go", |_| async { Err::<(), _>(fyrqo::redirect("/about", 303)) })
+            .hooks(Arc::new(|ctx, next| {
+                Box::pin(async move {
+                    let to = "/about?next=1";
+                    match ctx.query("by").as_deref() {
+                        Some("throw") => Err(fyrqo::redirect(to, 303)),
+                        Some("return") => Ok(fyrqo::response::redirect(to, 303)),
+                        Some("name") => Ok(fyrqo::response::redirect("/en/about", 303)),
+                        // A new answer with what the route's says.
+                        _ => {
+                            let routed = next.resolve(ctx).await;
+                            let mut own = Response::new(Body::Empty);
+                            *own.status_mut() = routed.status();
+                            own.headers_mut().clone_from(routed.headers());
+                            Ok(own)
+                        }
+                    }
+                })
+            }))
+            .build()
+            .unwrap()
+    };
+    let to = |app: &App, path: &str| {
+        let (status, h, _) = send(app, req("GET", path, &[HTML], ""));
+        assert_eq!(status, 303, "{path}");
+        h["location"].to_str().unwrap().to_string()
+    };
+    let (prefix, query, domain) = (app("prefix-except-source"), app("query"), app("domain"));
+    for by in ["throw", "return"] {
+        assert_eq!(to(&prefix, &format!("/es/go?by={by}")), "/es/datos?next=1");
+        assert_eq!(to(&prefix, &format!("/go?by={by}")), "/about?next=1");
+        assert_eq!(to(&query, &format!("/go?lang=es&by={by}")), "/about?next=1&lang=es");
+        assert_eq!(to(&domain, &format!("/go?by={by}")), "/datos?next=1");
+    }
+    assert_eq!(to(&prefix, "/es/go?by=name"), "/en/about");
+    assert_eq!(to(&prefix, "/es/go"), "/es/datos");
+    assert_eq!(to(&domain, "/go"), "/datos");
 }
 
 #[test]
@@ -1350,10 +1437,12 @@ fn sessions_carry_between_requests_and_guards_refuse_without_one() {
     assert_eq!(send_on(&app, req("GET", "/me", &[], ""), keys.clone()).0, 403);
     let (status, _, body) = send_on(&app, req("GET", "/me", &[("cookie", session)], ""), keys.clone());
     assert_eq!((status, body.as_str()), (200, r#"{"user":"ada"}"#));
-    // The client router is told that another session began, and nothing while one goes on.
+    // The browser is told that another session began (the client router, or a service worker), and nothing while one
+    // goes on.
     let told = |r| send_on(&app, r, keys.clone()).1.get("x-fyrqo-nav").map(|v| v.to_str().unwrap().to_owned());
-    let sign_in = req("POST", "/login", &[("content-type", "application/json"), ("x-fyrqo-nav", "1")], "{}");
-    assert_eq!(told(sign_in).as_deref(), Some("session"));
+    let json = ("content-type", "application/json");
+    assert_eq!(told(req("POST", "/login", &[json, ("x-fyrqo-nav", "1")], "{}")).as_deref(), Some("session"));
+    assert_eq!(told(req("POST", "/login", &[json], "{}")).as_deref(), Some("session"));
     assert_eq!(told(req("GET", "/me", &[("cookie", session), ("x-fyrqo-nav", "1")], "")), None);
     // A cookie sealed with another key is no session.
     let other = platform(&[("SESSION_SECRET", "z-0123456789abcdef-0123456789abcdef")]);

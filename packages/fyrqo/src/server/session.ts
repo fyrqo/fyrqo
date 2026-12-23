@@ -383,6 +383,8 @@ function unavailable(why: string): LoadedSession {
 /** A session read from the request, and what it writes to the response. */
 export interface LoadedSession {
   readonly session: Session
+  /** The session the visitor came with, and whether anything has used it yet. None for a new one. */
+  readonly known?: { used: boolean } | undefined
   /** The `Set-Cookie` value to send, if the session changed or must be kept alive; `null` otherwise. */
   commit(): string | null | Promise<string | null>
 }
@@ -536,8 +538,13 @@ function sessionOf(
   // The replaced or ended ids go first: a failure fails the request, so a signed-out session is never left
   // alive in the store behind an expired cookie.
   const commit = () => (store && gone.length ? forget(store, gone).then(write) : write())
+  const known = payload ? { used: false } : undefined
   return {
-    session,
+    get session() {
+      if (known) known.used = true
+      return session
+    },
+    known,
     commit() {
       if (!store || !original) return commit()
       const changed = dirty || gone.length > 0 || destroyed

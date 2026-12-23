@@ -295,6 +295,9 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `pwa.offline.fallback` | `string` | — | Page shown offline for a page never visited, e.g. `/offline`. |
 | `pwa.offline.precache` | `string[]` | — | Pages fetched at install, to open offline before a visit. Default: the start URL. |
 | `pwa.offline.cachePrefix` | `string` | `"fyrqo-"` | Name prefix of the service worker's caches. A new build deletes older caches with it, so two apps on one origin need a prefix each. |
+| `pwa.offline.keepPersonalPages` | `boolean` | `false` | Also keep a visitor's own pages (`Cache-Control: private`) for offline. The risk: whoever has the device can read them without signing in, until a sign-out clears them. |
+| `pwa.offline.maxEntries` | `number` | `100` | Visited pages kept at most, and as many of the files they show. The oldest go first. |
+| `pwa.offline.maxBytes` | `number` | `25000000` | Bytes the visited pages take at most, and as many the files they show. |
 | `pwa.manifestPath` | `string` | `"/manifest.webmanifest"` | Where the manifest is served. |
 | `pwa.serviceWorker` | `string` | `"/sw.js"` | Where the service worker is served. A nested worker defaults to its directory for scope and start URL. |
 | `images` | `object` | — | `fyrqo/image`: how imported images are encoded, and how `<Image>` renders. |
@@ -482,9 +485,9 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `i18n.ai.batch.maxMessages` | `number` | `40` | Messages per batch. |
 | `i18n.ai.batch.maxTokens` | `number` | `4000` | Estimated tokens per batch. |
 | `i18n.ai.timeoutMs` | `number` | `60000` | Provider timeout per attempt. |
-| `i18n.ai.retries` | `number` | `4` | Retries after a provider error. |
+| `i18n.ai.retries` | `number` | `4` | Retries after a provider error, and for messages whose answer was refused. |
 | `i18n.ai.costPerMillion` | `number` | — | Optional blended price per million tokens for cost estimates. |
-| `i18n.ai.glossary` | `object of string \| false` | — | Terms to keep unchanged (false) or translate exactly. |
+| `i18n.ai.glossary` | `object of string \| false` | — | Whole words: `false` keeps one as it is (a draft without it is refused), a text is its translation, which `fyrqo i18n review` names where a draft has another word. |
 | `i18n.ai.instructions` | `string` | — | Style notes sent with each batch. |
 | `i18n.authored` | `string[]` | — | Locales written by people, never machine-translated. |
 | `i18n.from` | `object of string` | — | The language each locale is translated from (`{ "pt-BR": "pt" }`). Default: `source`. |
@@ -497,7 +500,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `i18n.dir` | `string` | `"src/locales"` | Where catalogs live. |
 | `i18n.format` | `"po" \| "json"` | `"po"` | Catalog file format. |
 | `i18n.attributes` | `string[]` | — | Attributes to extract besides the built-in list. |
-| `i18n.manifests` | `string[]` | — | Custom Elements Manifest paths. Only translatable string attributes of the named tag are added. |
+| `i18n.manifests` | `string[]` | — | Custom Elements Manifest paths. They say of each tag which attributes are text (`translatable: true`) and which are links (`href`, `action` and `formaction`, or `link: true`). |
 | `i18n.protect` | `function` | — | Build-only token extractor. Each translation must preserve these strings and their counts. |
 | `i18n.content` | `object[]` | — | Text fields to extract from JSON and Markdown, or from a build-only extractor. |
 | `i18n.scripts` | `string[]` | — | Globs enabling TS and JS source extraction and the script heuristic in render functions. |

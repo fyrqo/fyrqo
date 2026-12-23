@@ -3,12 +3,15 @@
  * the app working offline. Both are static files, so they work the same on every host and both
  * runtimes; the build adds their tags to `head`, which both runtimes render.
  */
-import { readdirSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import {
   PWA_DISPLAY,
+  PWA_KEEP_PERSONAL_PAGES,
   PWA_MANIFEST_PATH,
+  PWA_MAX_BYTES,
+  PWA_MAX_ENTRIES,
   PWA_OFFLINE,
   PWA_SCOPE,
   PWA_START_URL,
@@ -18,6 +21,7 @@ import {
 import { TRUSTED_TYPES_KEY } from '#config/keys'
 import { scriptJson } from '#config/text'
 import type { ManifestIcon } from './icons.ts'
+import { serviceWorker, type WorkerOptions } from './pwa-worker.ts'
 
 /** Offline behaviour of the service worker. */
 export interface OfflineConfig {
@@ -30,6 +34,16 @@ export interface OfflineConfig {
    * prefix, so two apps on one origin (`/shop` and `/docs`) need a prefix each.
    */
   cachePrefix?: string
+  /**
+   * Also keep the pages that are one visitor's own (`Cache-Control: private`), so they open offline after a visit.
+   * Default `false`. The risk: whoever has the device can read them without signing in, until a sign-out clears them.
+   * A page with `no-store` is never kept.
+   */
+  keepPersonalPages?: boolean
+  /** Visited pages kept at most, and as many of the files they show. The oldest go first. Default 100. */
+  maxEntries?: number
+  /** Bytes the visited pages take at most, and as many the files they show. Default 25 MB. */
+  maxBytes?: number
 }
 
 /** `pwa` in fyrqo.config.ts. Names follow the Web App Manifest, in camelCase. */
@@ -67,7 +81,11 @@ export interface ResolvedPwa {
   themeColor?: string
   offline:
     | false
-    | { fallback?: string; precache: string[]; path: string; scope: string; cachePrefix: string }
+    | (Required<Omit<OfflineConfig, 'fallback'>> & {
+        fallback?: string
+        path: string
+        scope: string
+      })
 }
 
 /** The config's `pwa` with defaults (`name` from package.json); `undefined` when off. */
@@ -113,6 +131,9 @@ export function resolvePwa(
             path,
             scope,
             cachePrefix: off.cachePrefix ?? SERVICE_WORKER_CACHE,
+            keepPersonalPages: off.keepPersonalPages ?? PWA_KEEP_PERSONAL_PAGES,
+            maxEntries: off.maxEntries ?? PWA_MAX_ENTRIES,
+            maxBytes: off.maxBytes ?? PWA_MAX_BYTES,
           },
   }
 }
@@ -129,197 +150,6 @@ function files(dir: string, base: string): string[] {
     const path = join(dir, name)
     return statSync(path).isDirectory() ? files(path, `${base}${name}/`) : [`${base}${name}`]
   })
-}
-
-/**
- * What a file surely loads, as the service worker reads it at install (embedded in it, tested here): root paths named
- * in HTML, static `import`/`export … from` in JS (not `import()` or plain strings: a chunk may list every lazy chunk of
- * the app), `url()` in CSS.
- */
-export const SW_LOADS = {
-  html: /["'(](\/[^"'()\s]+)["')]/g,
-  js: /\b(?:import|export)\s*(?:[^"';()]*?\bfrom\s*)?["']([^"']+\.js)["']/g,
-  css: /url\(\s*["']?([^"')]+)/g,
-} as const
-
-/**
- * Files from `public/` a page may name, precached with it: icons, images, fonts, the manifest. A link to another page
- * has no such extension, so pages are never precached by being linked.
- */
-export const SW_STATIC_FILE = /\.(?:svg|png|ico|webp|avif|jpe?g|gif|woff2?|webmanifest)$/i
-
-/**
- * The paths `text` (a page, script or stylesheet at `from`) surely loads: build files under `assetsPrefix`, and from a
- * page also the static files it names (`SW_STATIC_FILE`).
- */
-export function swLoads(
-  text: string,
-  kind: keyof typeof SW_LOADS,
-  from: string,
-  assetsPrefix: string,
-): string[] {
-  const out: string[] = []
-  for (const m of text.matchAll(SW_LOADS[kind])) {
-    const ref = m[1]
-    // A page's text may show what only looks like an address (`//[a-z]`).
-    if (!ref || !URL.canParse(ref, new URL(from, 'http://x'))) continue
-    const url = new URL(ref, new URL(from, 'http://x'))
-    if (url.origin !== 'http://x') continue
-    if (
-      url.pathname.startsWith(assetsPrefix) ||
-      (kind === 'html' && SW_STATIC_FILE.test(url.pathname))
-    )
-      out.push(url.pathname)
-  }
-  return out
-}
-
-/**
- * The service worker. At install it fetches the precache pages and the build files they load: those their HTML names,
- * then what those import statically (CSS `url()` too), never the whole build, which can be thousands of lazy chunks.
- * Build files (hashed, never changing) are then served from the cache, and cached on first use; pages come from the
- * network, with the last copy (or the fallback page) when offline. A cache that fails to answer falls back to the
- * network: the worker never fails a request the server can serve. Each build has its own cache; older ones go when
- * it activates.
- */
-export function serviceWorker(o: {
-  cache: string
-  /** Older caches with this prefix are deleted when this one activates. Default `fyrqo-`. */
-  cachePrefix?: string
-  precache: string[]
-  fallback?: string
-  assetsPrefix: string
-}): string {
-  return `// Generated by Fyrqo (pwa in fyrqo.config.ts).
-const CACHE = ${JSON.stringify(o.cache)}
-const PREFIX = ${JSON.stringify(o.cachePrefix ?? SERVICE_WORKER_CACHE)}
-const PRECACHE = ${JSON.stringify(o.precache)}
-const FALLBACK = ${JSON.stringify(o.fallback ?? null)}
-const ASSETS = ${JSON.stringify(o.assetsPrefix)}
-
-// What a file loads for sure: build files named in HTML, static imports in JS (not import() or strings: a chunk may
-// list every lazy chunk of the app), url() in CSS.
-const LOADS = { html: ${SW_LOADS.html}, js: ${SW_LOADS.js}, css: ${SW_LOADS.css} }
-
-const STATIC_FILE = ${SW_STATIC_FILE}
-
-const loads = (text, kind, from) => {
-  const out = []
-  for (const m of text.matchAll(LOADS[kind])) {
-    // A page's text may show what only looks like an address.
-    if (!URL.canParse(m[1], new URL(from, self.location.origin))) continue
-    const url = new URL(m[1], new URL(from, self.location.origin))
-    if (url.origin !== self.location.origin) continue
-    if (url.pathname.startsWith(ASSETS) || (kind === 'html' && STATIC_FILE.test(url.pathname))) out.push(url.pathname)
-  }
-  return out
-}
-
-// A copy that was reached through a redirect is stored as a plain answer: a browser refuses a redirected one for
-// a visit, and offline the page would not open.
-const put = (cache, request, response) =>
-  cache.put(request, response.redirected ? new Response(response.body, response) : response).catch(() => undefined)
-
-// One rule at install and afterwards: a page the app marked personal (no-store or private) is never kept.
-const personal = (response) =>
-  (response.headers.get('cache-control') || '')
-    .split(',')
-    .some((d) => /^(no-store|private)$/i.test(d.split('=')[0].trim()))
-const storable = (response) => response.ok && response.type === 'basic' && !personal(response)
-
-// A URL that turned personal loses the copies stored before, whatever request each was stored for.
-const forget = (cache, request) => cache.delete(request, { ignoreVary: true }).catch(() => undefined)
-
-// A page as the worker and the client router ask for it. A browser's visit lists more types in Accept, and wants
-// the same representation: the page.
-const asPage = (request) => {
-  const headers = new Headers(typeof request === 'string' ? undefined : request.headers)
-  headers.set('accept', 'text/html')
-  return new Request(typeof request === 'string' ? new URL(request, self.location.origin) : request.url, { headers })
-}
-
-async function precache() {
-  const cache = await caches.open(CACHE)
-  const seen = new Set()
-  let wave = PRECACHE
-  while (wave.length) {
-    const next = []
-    await Promise.all(
-      wave.filter((p) => !seen.has(p) && seen.add(p)).map(async (path) => {
-        const kind = STATIC_FILE.test(path) ? '' : !path.startsWith(ASSETS) ? 'html' : path.endsWith('.js') ? 'js' : path.endsWith('.css') ? 'css' : ''
-        // A page is asked for as a page: a URL that answers by Accept must not store its other representation.
-        const request = kind === 'html' ? asPage(path) : path
-        // One missing file must not leave the whole app without its worker.
-        const response = await fetch(request).catch(() => undefined)
-        if (response && response.ok && personal(response)) await forget(cache, request)
-        if (!response || !storable(response)) return
-        if (kind) next.push(...loads(await response.clone().text(), kind, path))
-        await put(cache, request, response)
-      }),
-    )
-    wave = next
-  }
-}
-
-self.addEventListener('install', (event) => {
-  event.waitUntil(precache().then(() => self.skipWaiting()))
-})
-
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(keys.filter((k) => k.startsWith(PREFIX) && k !== CACHE).map((k) => caches.delete(k))),
-      )
-      .then(() => self.clients.claim()),
-  )
-})
-
-const keep = (request, response) => {
-  if (storable(response)) {
-    const copy = response.clone()
-    caches.open(CACHE).then((cache) => put(cache, request, copy), () => undefined)
-  } else if (response.ok && personal(response)) {
-    caches.open(CACHE).then((cache) => forget(cache, request), () => undefined)
-  }
-  return response
-}
-
-// Read from this app's cache only (the origin may hold another app's, or an older build's), and by the stored
-// response's Vary. A cache that cannot answer (storage error, eviction) is a miss, never a failed request.
-const cached = (request) =>
-  caches
-    .open(CACHE)
-    .then((cache) => cache.match(request))
-    .catch(() => undefined)
-
-self.addEventListener('fetch', (event) => {
-  const request = event.request
-  if (request.method !== 'GET') return
-  const url = new URL(request.url)
-  if (url.origin !== self.location.origin) return
-  if (url.pathname.startsWith(ASSETS)) {
-    event.respondWith(cached(request).then((hit) => hit || fetch(request).then((r) => keep(request, r))))
-    return
-  }
-  const page = request.mode === 'navigate' || (request.headers.get('accept') || '').includes('text/html')
-  // What a page loads from public/ (its icon, images, fonts, the manifest): current from the network, the last copy
-  // offline. fetch() calls (destination '') are the app's data and stay with the network.
-  const file = ['image', 'font', 'style', 'script', 'manifest'].includes(request.destination)
-  if (!page && !file) return
-  event.respondWith(
-    fetch(request)
-      .then((r) => keep(request, r))
-      .catch(() =>
-        cached(request)
-          .then((hit) => hit || (page && cached(asPage(request))))
-          .then((hit) => hit || (page && FALLBACK && cached(asPage(FALLBACK))))
-          .then((hit) => hit || Response.error()),
-      ),
-  )
-})
-`
 }
 
 /**
@@ -341,6 +171,20 @@ export function registerScript(path: string, scope: string): string {
   )
 }
 
+/** Writes a file the app may want in a folder that nothing else has made yet. */
+function write(clientDir: string, path: string, text: string): void {
+  const file = join(clientDir, path.replace(/^\//, ''))
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, text)
+}
+
+/** What `writePwa` has to know of the app beside its `pwa`. */
+export interface PwaApp extends Pick<WorkerOptions, 'sessions' | 'languageCookie'> {
+  assetsPrefix?: string
+  /** Its files are copied over the build's. */
+  publicDir?: string
+}
+
 /**
  * Writes the manifest and (unless `dev` or `offline: false`) the service worker into `clientDir`;
  * returns the tags for `<head>`.
@@ -350,49 +194,42 @@ export function writePwa(
   icons: ManifestIcon[],
   clientDir: string,
   dev: boolean,
-  assetsPrefix: string = ASSETS_PREFIX,
+  { assetsPrefix = ASSETS_PREFIX, publicDir, sessions, languageCookie }: PwaApp = {},
 ): string {
   const manifest = {
     ...pwa.manifest,
     ...(icons.length > 0 && !pwa.manifest.icons ? { icons } : {}),
   }
-  if (!dev && !manifest.icons && pwa.manifest.display !== 'browser')
+  // A manifest of the app's own takes the place of this one, with icons or without.
+  const own = publicDir !== undefined && existsSync(join(publicDir, pwa.manifestPath))
+  if (!dev && !own && !manifest.icons && pwa.manifest.display !== 'browser')
     console.warn(
       "[fyrqo] `pwa` has no icon, so browsers do not offer to install the app. Set `icon` in fyrqo.config.ts, or `pwa: { display: 'browser' }` if the app only has to open offline.",
     )
-  writeFileSync(
-    join(clientDir, pwa.manifestPath.replace(/^\//, '')),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-  )
+  write(clientDir, pwa.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
   let head = `<link rel="manifest" href="${pwa.manifestPath}">`
   if (pwa.themeColor) head += `<meta name="theme-color" content="${pwa.themeColor}">`
   // No worker in dev: it would serve old builds from its cache while you edit.
   if (pwa.offline && !dev) {
+    const { path, scope, precache: listed, ...offline } = pwa.offline
     const assets = files(join(clientDir, assetsPrefix.slice(1, -1)), assetsPrefix).filter(
       (f) => !f.endsWith('.map'),
     )
-    const precache = [
-      ...new Set([
-        ...pwa.offline.precache,
-        ...(pwa.offline.fallback ? [pwa.offline.fallback] : []),
-      ]),
-    ]
+    const precache = [...new Set([...listed, ...(offline.fallback ? [offline.fallback] : [])])]
     const options = {
-      cachePrefix: pwa.offline.cachePrefix,
+      ...offline,
       precache,
-      ...(pwa.offline.fallback ? { fallback: pwa.offline.fallback } : {}),
       assetsPrefix,
+      sessions: sessions ?? false,
+      languageCookie: languageCookie ?? false,
     }
     // The build's files name its cache: a new build gets a new one, and the old one goes when it activates. So
     // does the worker's own code: one that keeps less than the worker before it (a page marked `private`) must not
     // go on reading what that one stored.
     const rules = serviceWorker({ ...options, cache: '' })
-    const cache = `${pwa.offline.cachePrefix}${Bun.hash(JSON.stringify([assets, precache, pwa.offline.fallback, rules])).toString(36)}`
-    writeFileSync(
-      join(clientDir, pwa.offline.path.replace(/^\//, '')),
-      serviceWorker({ ...options, cache }),
-    )
-    head += registerScript(pwa.offline.path, pwa.offline.scope)
+    const cache = `${offline.cachePrefix}${Bun.hash(JSON.stringify([assets, precache, offline.fallback, rules])).toString(36)}`
+    write(clientDir, path, serviceWorker({ ...options, cache }))
+    head += registerScript(path, scope)
   }
   return head
 }

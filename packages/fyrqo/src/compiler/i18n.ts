@@ -20,6 +20,7 @@ import {
   attrLiteral,
   attrs,
   collapse,
+  endOfQueryForm,
   headExport,
   heuristic,
   inline,
@@ -35,9 +36,11 @@ import {
   sentencePieces,
   TEXT_ONLY,
   tagHasContent,
+  textParts,
   trimmed,
   unwrap,
 } from './i18n-nodes.ts'
+import { pluralForms } from './i18n-plural.ts'
 import {
   type Directives,
   type LocalizeOptions,
@@ -66,7 +69,7 @@ class Localizer extends MessageSource {
   private deferredNames = new Set<string>()
   private readers = new Map<string, string>()
   private attributes: Set<string>
-  used = new Set<'m' | 't' | 'l'>()
+  used = new Set<'m' | 't' | 'l' | 'locale'>()
   constructor(
     src: string,
     readonly file: string,
@@ -242,30 +245,7 @@ class Localizer extends MessageSource {
         this.frozen(node)
     }
     if (callee.type === 'Identifier' && this.plurals.has(callee.name as string)) {
-      const forms = args[1] ? unwrap(args[1]) : undefined
-      const d = this.leading(node.start)
-      if (forms?.type === 'ObjectExpression' && !d.ignore) {
-        const values: Record<string, string> = {}
-        for (const p of forms.properties as Node[]) {
-          const k = p.key as Node | undefined
-          const v = p.value ? unwrap(p.value as Node) : undefined
-          const name = k?.name ?? k?.value
-          if (typeof name === 'string' && v?.type === 'Literal' && typeof v.value === 'string')
-            values[name] = v.value
-        }
-        const other = values.other
-        if (other !== undefined) {
-          const one = values.one ?? other
-          // `#` is the count in plural forms, as written.
-          const id = this.add(escapeMessage(one), node.start, d, {
-            plural: escapeMessage(other),
-          })
-          if (id !== undefined && args.length === 2) {
-            const lang = this.options.lang ? `, ${JSON.stringify(this.options.lang)}` : ''
-            this.edit((args[1] as Node).end, (args[1] as Node).end, `, ${id}${lang}`)
-          }
-        }
-      }
+      pluralForms(node, this, this.leading(node.start), (value) => this.walk(value, inFunction))
       if (args[0]) this.walk(args[0], inFunction)
       return true
     }
@@ -350,16 +330,38 @@ class Localizer extends MessageSource {
     const children = el.children as Node[]
     if (!component && TEXT_ONLY.has(tag)) this.textOnly(children, d)
     else this.container(children, d)
+    this.languageField(el)
   }
 
   /** Links of an element whose text is not extracted, and of everything inside it. */
   private links(el: Node): void {
     const tag = jsxName((el.openingElement as Node).name as Node)
-    const link = isComponent(el) ? undefined : LINKS[tag]
-    if (link && attrLiteral(el, 'data-locale') !== 'off')
-      for (const a of attrs(el))
-        if (jsxAttrName(a) === link && a.value) this.link(el, a.value as Node)
+    for (const a of attrs(el))
+      if (this.isLink(el, tag, jsxAttrName(a)) && a.value) this.link(el, a.value as Node)
     for (const c of el.children as Node[]) if (c.type === 'JSXElement') this.links(c)
+    this.languageField(el)
+  }
+
+  /** HTML's links, and those a custom element declares. `data-locale="off"` leaves them as they are written. */
+  private isLink(el: Node, tag: string, name: string): boolean {
+    return (
+      !isComponent(el) &&
+      (name === LINKS[tag] || this.options.componentAttributes?.get(tag)?.get(name) === 'link') &&
+      attrLiteral(el, 'data-locale') !== 'off'
+    )
+  }
+
+  /** `query` routing: a form that sends GET keeps the language in a field. */
+  private languageField(el: Node): void {
+    const name = this.options.queryParam
+    const at = this.options.id && endOfQueryForm(el, name)
+    if (at === undefined) return
+    this.used.add('locale')
+    this.edit(
+      at,
+      at,
+      `<input type="hidden" name={${JSON.stringify(name)}} value={__fq_locale()} />`,
+    )
   }
 
   /** `<svg>`: only `<title>` and `<desc>` are text. */
@@ -373,8 +375,6 @@ class Localizer extends MessageSource {
   }
 
   private attributes_(el: Node, tag: string, component: boolean): void {
-    const link = component ? undefined : LINKS[tag]
-    const off = attrLiteral(el, 'data-locale') === 'off'
     for (const a of (el.openingElement as Node).attributes as Node[]) {
       if (a.type === 'JSXSpreadAttribute') {
         this.walk(a.argument as Node, true)
@@ -385,13 +385,13 @@ class Localizer extends MessageSource {
       if (!value) continue
       const d = this.leading(a.start)
       if (d.ignore) continue
-      if (name === link && !off) {
+      if (this.isLink(el, tag, name)) {
         this.link(el, value)
         continue
       }
       const translatable =
         this.attributes.has(name) ||
-        this.options.componentAttributes?.get(tag)?.has(name) ||
+        this.options.componentAttributes?.get(tag)?.get(name) === 'text' ||
         (name === 'label' &&
           (component || tag === 'option' || tag === 'track' || tag === 'optgroup')) ||
         (name === 'value' &&
@@ -515,33 +515,13 @@ class Localizer extends MessageSource {
 
   /** `'Hello ' + name + '!'`: one message with slots, when a literal with letters is in it. */
   private concat(node: Node, d: Directives): boolean {
-    const operands: Node[] = []
-    const flat = (n: Node): void => {
-      const e = unwrap(n)
-      if (e.type === 'BinaryExpression' && e.operator === '+') {
-        flat(e.left as Node)
-        // The right operand can be a parenthesised sum. JS adds it before coercing to text.
-        operands.push(unwrap(e.right as Node))
-      } else operands.push(e)
-    }
-    flat(node)
-    if (
-      !operands.some(
-        (o) => o.type === 'Literal' && typeof o.value === 'string' && LETTER.test(o.value),
-      )
-    )
-      return false
-    if (
-      !(operands[0]?.type === 'Literal' && typeof operands[0].value === 'string') &&
-      !(operands[1]?.type === 'Literal' && typeof operands[1].value === 'string')
-    )
-      return false
+    const operands = textParts(node)
+    if (!operands?.some((o) => typeof o === 'string' && LETTER.test(o))) return false
     let msg = ''
     const slots = new Slots()
-    for (const o of operands) {
-      if (o.type === 'Literal' && typeof o.value === 'string') msg += escapeMessage(o.value)
-      else msg += `{${slots.add(o, this.code(o.start, o.end))}}`
-    }
+    for (const o of operands)
+      msg +=
+        typeof o === 'string' ? escapeMessage(o) : `{${slots.add(o, this.code(o.start, o.end))}}`
     const id = this.add(msg, node.start, d)
     if (id !== undefined) {
       this.used.add('t')
@@ -766,17 +746,21 @@ export function localize(
       `${filename}:${l.line(error.labels[0]?.start ?? 0)}: cannot extract translations: ${error.message}`,
     )
   if (options.imported || comments.some((c) => c.value.includes('@i18n'))) l.prepare(body)
-  const data = l.deferred.size ? { deferred: l.deferred } : {}
   for (const stmt of body) {
     if (l.leading(stmt.start).ignore) continue
     if (headExport(stmt, l)) continue
     l.walk(stmt, false)
   }
-  if (!options.id || !l.changed) return { code: source, messages: l.messages, ...data }
+  const found = {
+    messages: l.messages,
+    ...(l.deferred.size ? { deferred: l.deferred } : {}),
+    ...(l.warnings.length ? { warnings: l.warnings } : {}),
+  }
+  if (!options.id || !l.changed) return { code: source, ...found }
   const names = [...l.used].sort().map((n) => `${n} as __fq_${n}`)
   const runtime = scriptJson(options.runtime ?? '@fyrqo/i18n')
   const code = names.length
     ? `${l.result()}\nimport { ${names.join(', ')} } from ${runtime};\n`
     : l.result()
-  return { code, messages: l.messages, ...data }
+  return { code, ...found }
 }

@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import vectors from '../../spec/fixtures/i18n.json'
-import { evalPlural, pluralRule } from '../../src/cli/i18n/plural.ts'
+import { evalPlural, formOrder, pluralRule } from '../../src/cli/i18n/plural.ts'
 import {
   mergeCatalog,
   type PoFile,
+  parseJsonCatalog,
   parsePo,
   pruneCatalog,
   similarity,
@@ -74,15 +75,15 @@ describe('.po files', () => {
   })
 })
 
-describe('merging the code into a catalog', () => {
-  const msg = (msgid: string, ref: string, extra: object = {}) => ({
-    key: msgid,
-    msgid,
-    notes: [],
-    references: [ref],
-    ...extra,
-  })
+const msg = (msgid: string, ref: string, extra: object = {}) => ({
+  key: msgid,
+  msgid,
+  notes: [],
+  references: [ref],
+  ...extra,
+})
 
+describe('merging the code into a catalog', () => {
   test('human translations are kept; references follow the code; order is by first reference', () => {
     const file = parsePo(PO)
     const merged = mergeCatalog(
@@ -213,6 +214,50 @@ describe('plural forms', () => {
   })
 })
 
+describe('the plural forms of a file from another tool', () => {
+  // The rules of the gettext manual, and two that translation services write.
+  const slavic = 'n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2'
+  const files: [string, string, number[]][] = [
+    ['es', 'nplurals=2; plural=(n != 1);', [0, 1, 1]],
+    ['fr', 'nplurals=2; plural=(n > 1);', [0, 1, 1]],
+    ['fr', 'nplurals=2; plural=n != 1', [0, 1, 1]],
+    ['ru', `nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : ${slavic});`, [0, 1, 2, 2]],
+    ['pl', `nplurals=3; plural=(n==1 ? 0 : ${slavic});`, [0, 1, 2, 2]],
+    ['cs', 'nplurals=3; plural=(n==1) ? 0 : (n>=2 && n<=4) ? 1 : 2;', [0, 1, 2, 2]],
+    ['lv', 'nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n != 0 ? 1 : 2);', [2, 0, 1]],
+    [
+      'sl',
+      'nplurals=4; plural=(n%100==1 ? 1 : n%100==2 ? 2 : n%100==3 || n%100==4 ? 3 : 0);',
+      [1, 2, 3, 0],
+    ],
+    ['he', 'nplurals=4; plural=(n==1) ? 0 : (n==2) ? 1 : (n>10 && n%10==0) ? 2 : 3;', [0, 1, 3]],
+    ['ja', 'nplurals=1; plural=0;', [0]],
+  ]
+  for (const [locale, header, order] of files)
+    test(`${locale}: ${header}`, () => {
+      expect(formOrder(header, locale)?.order).toEqual(order)
+      // These draw a line elsewhere: 10 to 20 in Latvian, 20, 30, … in Hebrew, 0 in the French one.
+      if (['lv', 'he'].includes(locale) || header.endsWith('n != 1')) return
+      const [, theirs = ''] = /plural=([^;]+)/.exec(header) ?? []
+      const { expr } = pluralRule(locale)
+      for (let n = 0; n <= 300; n++)
+        expect([n, order[evalPlural(expr, n)]]).toEqual([n, evalPlural(theirs, n)])
+    })
+  test('a template says nothing; a rule that cannot be read is refused', () => {
+    expect(formOrder('nplurals=INTEGER; plural=EXPRESSION;', 'es')).toBeUndefined()
+    for (const [header, why] of [
+      ['nplurals=2', '`nplurals` is not a number'],
+      ['nplurals=2; plural=n / 2;', 'unexpected "/ 2"'],
+      ['nplurals=2; plural=(n != 1;', '")" is missing'],
+      ['nplurals=2; plural=n > 1 ? 1;', '":" is missing'],
+      ['nplurals=2; plural=n >;', 'a number is missing'],
+      ['nplurals=2; plural=n n;', 'unexpected "n"'],
+      ['nplurals=2; plural=n > 1 ? 2 : 0;', '2 takes form 2 of 2'],
+    ] as const)
+      expect(() => formOrder(header, 'es')).toThrow(why)
+  })
+})
+
 // The expressions the build writes give `Intl`'s category; Rust evaluates the same ones
 // (crates/fyrqo/tests/i18n_spec.rs).
 describe('plural rules (spec vectors)', () => {
@@ -236,6 +281,101 @@ test('catalog conflicts fail with the file and line, including repeated or malfo
     expect(() => parsePo(`msgid "Save"\nmsgstr "Guardar"\n${bad}\n`, 'es.po')).toThrow('es.po:3')
   }
   expect(parsePo('msgid "Save"\nmsgstr "Guar"\n"dar"').entries[0]?.msgstr).toEqual(['Guardar'])
+})
+
+describe('a message that a merge of two branches left twice', () => {
+  const used = (text: string, flags = '') =>
+    `${flags && `#, ${flags}\n`}#: src/b.tsx:4\nmsgid "Save changes"\nmsgstr "${text}"\n`
+  const removed = (text: string, flags = '') =>
+    `${flags && `#, ${flags}\n`}#~ msgid "Save changes"\n#~ msgstr "${text}"\n`
+  const read = (...entries: string[]) => {
+    const messages = [msg('Save changes', 'src/b.tsx:9')]
+    const { entries: after } = mergeCatalog(parsePo(entries.join('\n'), 'es.po'), messages, 3)
+    return after.map((e) => [e.msgstr[0], e.flags.join(), !!e.obsolete, e.references.join()])
+  }
+  const cases: [string, string, string, string, string][] = [
+    ['the correction in use, not the removed text', 'Guardar cambios', '', 'Salvar cambios', ''],
+    ['a draft in use, not a removed draft', 'Guardar', 'ai', 'Salvar', 'ai'],
+    ['a rejected draft stays rejected', '', 'rejected', 'Salvar', 'ai'],
+  ]
+  for (const [name, text, flags, old, oldFlags] of cases)
+    test(name, () => {
+      const kept = [[text, flags, false, 'src/b.tsx:9']]
+      expect(read(used(text, flags), removed(old, oldFlags))).toEqual(kept)
+      expect(read(removed(old, oldFlags), used(text, flags))).toEqual(kept)
+    })
+  test('what a person approved, though it is the removed one, before a draft or nothing', () => {
+    for (const [text, flags] of [
+      ['Guardar', 'ai'],
+      ['Guardar', 'fuzzy'],
+      ['', ''],
+    ] as const) {
+      const kept = [['Salvar cambios', '', false, 'src/b.tsx:9']]
+      expect(read(used(text, flags), removed('Salvar cambios'))).toEqual(kept)
+      expect(read(removed('Salvar cambios'), used(text, flags))).toEqual(kept)
+    }
+  })
+  test('in a JSON catalog too, and once when both are removed', () => {
+    const entry = (text: string, obsolete: boolean) => ({
+      msgid: 'Save changes',
+      msgstr: [text],
+      ...(obsolete ? { obsolete } : {}),
+    })
+    const json = (...entries: object[]) =>
+      parseJsonCatalog(JSON.stringify({ entries })).entries.map((e) => [e.msgstr[0], !!e.obsolete])
+    expect(json(entry('Guardar', false), entry('Salvar', true))).toEqual([['Guardar', false]])
+    expect(json(entry('Salvar', true), entry('Guardar', false))).toEqual([['Guardar', false]])
+    expect(json(entry('Salvar', true), entry('Guardar', true))).toEqual([['Guardar', true]])
+  })
+})
+
+describe('a JSON catalog', () => {
+  const read = (entry: object) =>
+    parseJsonCatalog(JSON.stringify({ entries: [entry] }), 'es.json').entries
+
+  test('takes a text for the translation of a message without plural forms', () => {
+    const file = { header: [], entries: read({ msgid: 'Help', msgstr: 'Ayuda' }) }
+    expect(mergeCatalog(file, [msg('Help', 'src/a.tsx:1')], 3).entries).toMatchObject([
+      { msgid: 'Help', msgstr: ['Ayuda'], references: ['src/a.tsx:1'] },
+    ])
+  })
+  test('keeps the fields of a tool and the order of all, and reads `null` as no field', () => {
+    const entry = { msgctxt: 'verb', id: 7, msgid: 'Save', msgstr: ['Guardar'], msgid_plural: null }
+    const lists = { references: [], notes: [], comments: [], flags: [] }
+    const { msgid_plural: _, ...kept } = { ...entry, ...lists }
+    expect(JSON.stringify(read(entry))).toBe(JSON.stringify([kept]))
+  })
+  test('is refused with its file and entry where a field is of another kind', () => {
+    const cases: [object, string][] = [
+      [{ msgstr: ['x'] }, 'es.json: Entry 1: `msgid` must be a text'],
+      [{ msgid: 'Help', msgstr: 7 }, 'es.json: "Help": `msgstr` must be a list of texts'],
+      [{ msgid: 'Help', msgstr: ['a', 1] }, 'es.json: "Help": `msgstr` must be a list of texts'],
+      [
+        { msgid: '# file', msgid_plural: '# files', msgstr: '# archivos' },
+        'es.json: "# file": `msgstr` must be a list of texts, one for each plural form',
+      ],
+      [{ msgid: 'Help', flags: 'ai' }, 'es.json: "Help": `flags` must be a list of texts'],
+      [{ msgid: 'Help', msgctxt: 1 }, 'es.json: "Help": `msgctxt` must be a text'],
+      [{ msgid: 'Help', obsolete: 'no' }, 'es.json: "Help": `obsolete` must be a boolean'],
+      [{ msgid: 'Help', previous: 'Aid' }, 'es.json: "Help": `previous` must be an object'],
+    ]
+    for (const [entry, message] of cases) expect(() => read(entry)).toThrow(message)
+    const twice = [{ msgid: 'Help' }, { msgid: 'Help' }]
+    for (const [data, message] of [
+      [[], 'es.json: Expected an object with'],
+      [{ entries: {} }, 'es.json: Expected an object with'],
+      [{ header: { Language: 1 } }, 'es.json: The header `Language` must be a text'],
+      [{ entries: twice }, 'es.json: "Help": Duplicate entry'],
+    ] as const)
+      expect(() => parseJsonCatalog(JSON.stringify(data), 'es.json')).toThrow(message)
+  })
+  test('is refused by line where a merge left its markers, else with the file', () => {
+    const conflict = '{\n  "entries": [\n<<<<<<< HEAD\n  ]\n=======\n'
+    expect(() => parseJsonCatalog(conflict, 'es.json')).toThrow(
+      'es.json:3: Unresolved merge conflict',
+    )
+    expect(() => parseJsonCatalog('{"entries": [}', 'es.json')).toThrow('es.json: ')
+  })
 })
 
 test('bounded fuzzy matching preserves exact distance decisions and always keeps exact translations', () => {

@@ -110,6 +110,10 @@ export default ({ data }: PageProps<'/account'>) => <h1>Account of {data.userId}
 - An expired session reads as new. A session in use is written again once a quarter of the idle time has passed,
   so it doesn't time out while someone is active.
 
+**Caches.** A page or `GET` endpoint that reads the session of a signed-in visitor is answered with
+`Cache-Control: private` unless your app says otherwise, so no cache on the way shows it to someone else
+([details](/docs/rendering#the-header-cache)).
+
 **Keys and rotation.**
 - `SESSION_SECRET` (change the name with `secretEnv`) holds one or more keys, comma-separated, each at least 32
   characters. A platform binding of that name works too, for example a Workers secret.
@@ -170,6 +174,9 @@ too. Back loads the page again that was open. What is left is for your app to de
   let them call `location.reload()`.
 - **A call of your own** that ends the session (`fetch('/api/logout', { method: 'POST' })`) is not the router's. Load the
   next page as a document after it: `location.assign('/')`.
+
+An [installed app](/docs/pwa#pages-of-a-signed-in-visitor) keeps no page of a signed-in visitor for offline, unless you
+turn that on. Then they go with the sign-out, if it is a form or a call and not a link.
 
 ### Keeping sessions on the server
 

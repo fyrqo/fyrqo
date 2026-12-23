@@ -164,6 +164,9 @@ export function routeCache(
     maxEntries: app.options?.cache?.maxEntries ?? CACHE_MAX_ENTRIES,
     maxHosts: app.options?.cache?.maxHosts,
     translated: i18n !== null,
+    spell:
+      i18n?.o.pathTranslations &&
+      ((path, locale, back) => i18n.rt.routeSpelling(i18n.o, path, locale, back)),
     seed: app.seed,
     report: (e, ctx, label) => report(e, ctx, 'regenerate', 200, label),
     buffered,

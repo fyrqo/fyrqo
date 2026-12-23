@@ -2,6 +2,7 @@
 
 use crate::{BoxFuture, Ctx};
 use indexmap::IndexMap;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -99,6 +100,8 @@ pub struct Indexes {
     pub(crate) writes: HashMap<String, Writing>,
     /// When this instance last wrote a key (ms), for a second.
     pub(crate) written: HashMap<String, f64>,
+    /// The app's languages, which can spell a page's address each in its own way (`translatePaths`).
+    pub(crate) i18n: Option<Arc<crate::i18n::I18n>>,
 }
 
 /// When a copy that could not be shared is tried for again.
@@ -252,9 +255,15 @@ impl Ctx {
     /// Drops a cached page (and its query variants): `revalidatePath('/news')`. A render of the page that is on
     /// its way read the data before this call, and is not cached.
     pub async fn revalidate_path(&self, path: &str) {
-        self.forget(|key| cached_path(key, path));
+        let i18n = self.cache_index.as_ref().and_then(|index| locked(index).i18n.clone());
+        let holds = |key: &str| holds_page(key, path, i18n.as_ref().map(|i| &i.options));
+        self.forget(holds);
         if let Some(store) = &self.store {
-            revalidate_path(store.as_ref(), path).await;
+            for key in store.keys().await {
+                if holds(&key) {
+                    store.delete(&key).await;
+                }
+            }
         }
     }
 
@@ -300,12 +309,31 @@ impl Ctx {
 /// for an endpoint's copy in a codec's type) holds `path` or one of its query-string variants, in any locale:
 /// `/es/blog#es` holds `/blog`.
 pub fn cached_path(key: &str, path: &str) -> bool {
+    holds_page(key, path, None)
+}
+
+/// [`cached_path`], where `/es/noticias#es` holds `/news` too when the languages say so (`translatePaths`).
+fn holds_page(key: &str, path: &str, i18n: Option<&crate::spec::I18nOptions>) -> bool {
     let rest = key.find('/').map_or(key, |at| &key[at..]);
     // A URL's path and query never hold `#` or a space: what follows `#` is the locale, and a space the type.
     let rest = rest.split_once(' ').map_or(rest, |(own, _)| own);
     let (url, locale) = rest.split_once('#').map_or((rest, None), |(u, l)| (u, Some(l)));
-    let holds = |p: &str| url == p || url.strip_prefix(p).is_some_and(|q| q.starts_with('?'));
-    holds(path) || locale.is_some_and(|l| holds(&if path == "/" { format!("/{l}") } else { format!("/{l}{path}") }))
+    let holds = |url: &str| url.strip_prefix(path).is_some_and(|q| q.is_empty() || q.starts_with('?'));
+    let Some(locale) = locale else { return holds(url) };
+    [Cow::Borrowed(url), unprefixed(url, locale)].iter().any(|own| {
+        let (address, query) = own.split_at(own.find('?').unwrap_or(own.len()));
+        holds(own)
+            || i18n.is_some_and(|o| holds(&format!("{}{query}", crate::i18n::spelling(o, address, locale, true))))
+    })
+}
+
+/// `url` without its locale's prefix: `/es/blog?page=2` → `/blog?page=2`, `/es` → `/`.
+fn unprefixed<'a>(url: &'a str, locale: &str) -> Cow<'a, str> {
+    match url.strip_prefix('/').and_then(|u| u.strip_prefix(locale)) {
+        Some(rest) if rest.starts_with('/') => rest.into(),
+        Some(rest) if rest.is_empty() || rest.starts_with('?') => format!("/{rest}").into(),
+        _ => url.into(),
+    }
 }
 
 #[cfg(test)]
@@ -330,5 +358,25 @@ mod tests {
         assert!(cached_path("GET localhost/api/lines application/x-ndjson", "/api/lines"));
         assert!(cached_path("GET localhost/es/api/lines?a=1#es application/x-ndjson", "/api/lines"));
         assert!(!cached_path("GET localhost/api/linesx application/x-ndjson", "/api/lines"));
+    }
+
+    #[test]
+    fn a_key_with_a_translated_address_holds_the_page_it_is_of() {
+        let options: crate::spec::I18nOptions = serde_json::from_value(serde_json::json!({
+            "source": "en", "routing": "prefix-except-source",
+            "detect": ["url"], "cookie": false, "catalogs": {},
+            "pathTranslations": { "es": { "/news/[id]": "/noticias/[id]", "/news": "/noticias" } },
+        }))
+        .unwrap();
+        let holds = |key: &str, path: &str| super::holds_page(key, path, Some(&options));
+        // Under the language's prefix, on its domain, and as the app's folders spell it.
+        for key in ["localhost/es/noticias#es", "a.es/noticias?page=2#es", "localhost/es/news#es", "localhost/news#en"]
+        {
+            assert!(holds(key, "/news"), "{key}");
+        }
+        assert!(holds("localhost/es/noticias/41#es", "/news/41"));
+        assert!(!holds("localhost/es/noticias/41#es", "/news"));
+        assert!(!holds("localhost/fr/noticias#fr", "/news"));
+        assert!(!holds("localhost/noticias", "/news"));
     }
 }

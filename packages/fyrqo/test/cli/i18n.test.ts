@@ -14,6 +14,7 @@ import {
   localeInfo,
   localeTypes,
   localeWarnings,
+  localizeOptions,
   preferenceScript,
   readCatalog,
   runtimeConfig,
@@ -24,7 +25,13 @@ import {
 import { writeLocaleManifest } from '../../src/cli/i18n/manifest.ts'
 import { translatedPatterns } from '../../src/cli/i18n/paths.ts'
 import type { PoFile } from '../../src/cli/i18n/po.ts'
-import { bestFit, localePage, localeRedirect, resolveLocale } from '../../src/i18n/resolve.ts'
+import {
+  bestFit,
+  localePage,
+  localeRedirect,
+  resolveLocale,
+  routeSpelling,
+} from '../../src/i18n/resolve.ts'
 
 const dirs: string[] = []
 afterAll(() => {
@@ -120,6 +127,57 @@ describe('fyrqo i18n', () => {
     for (const unsafe of ['..', 'a/b', '%2f', 'x?y', 'api', 'news', 'en'])
       expect(() => convert(unsafe)).toThrow('translatePaths')
   })
+  test('translatePaths spells every page, a static one beside a dynamic one too, in both directions', async () => {
+    const { config, root } = app({ translatePaths: true })
+    const spanish: Record<string, string> = {
+      products: 'productos',
+      new: 'nuevo',
+      shop: 'tienda',
+      cart: 'carrito',
+      docs: 'documentos',
+      search: 'buscar',
+    }
+    // As the build reads them from the folders: `[id]` before `new`.
+    const patterns = [
+      '/docs/[...path]',
+      '/docs/search',
+      '/products/[id]',
+      '/products/new',
+      '/shop/[[page]]',
+      '/shop/cart',
+    ]
+    for (const pattern of patterns) {
+      const dir = join(root, 'src/routes', pattern)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, '+page.tsx'), 'export default function Page(){return <p>x</p>}')
+    }
+    const i18n = config.i18n
+    if (!i18n) throw new Error('missing i18n')
+    const out = await extractProject(config, i18n)
+    const es = out.messages.map((m) => (m.context === 'route' ? (spanish[m.msgid] ?? null) : null))
+    const pathTranslations = translatedPatterns(i18n, out, { es }, patterns, ['/api'])
+    const table = { pathTranslations }
+    for (const [path, local] of [
+      ['/products/new', '/productos/nuevo'],
+      ['/products/41', '/productos/41'],
+      ['/shop/cart', '/tienda/carrito'],
+      ['/shop/2', '/tienda/2'],
+      ['/shop', '/tienda'],
+      ['/docs/search', '/documentos/buscar'],
+      ['/docs/a/b', '/documentos/a/b'],
+      ['/docs', '/documentos'],
+    ] as const) {
+      expect([path, routeSpelling(table, path, 'es')]).toEqual([path, local])
+      expect([local, routeSpelling(table, local, 'es', true)]).toEqual([local, path])
+    }
+    // What links named before their pages were translated opens them still.
+    expect(routeSpelling(table, '/productos/new', 'es', true)).toBe('/products/new')
+    expect(routeSpelling(table, '/docs/a/b', 'es', true)).toBe('/docs/a/b')
+    // A folder of endpoints, and an address that is a file, keep theirs.
+    const kept = ['/api/[...path]', '/docs/feed.xml']
+    expect(translatedPatterns(i18n, out, { es }, kept, ['/api'])).toBeUndefined()
+  })
+
   test('extract writes the catalogs; a second run changes nothing', async () => {
     const { config, root } = app()
     expect(await run(config, 'extract')).toEqual(['5 messages', 'src/locales/es.po: updated'])
@@ -445,6 +503,34 @@ describe('publication checks', () => {
   })
 })
 
+test('a manifest says which attributes of an element are links', () => {
+  const { config, root } = app({ manifests: ['./elements.json'], routing: 'query' })
+  const attributes = [
+    { name: 'href' },
+    { name: 'heading', translatable: true },
+    { name: 'to', link: true },
+    { name: 'action', link: false },
+    { name: 'src' },
+  ]
+  writeFileSync(
+    join(root, 'elements.json'),
+    JSON.stringify({ modules: [{ declarations: [{ tagName: 'x-item', attributes }] }] }),
+  )
+  const i18n = config.i18n
+  if (!i18n) throw new Error('missing i18n')
+  const options = localizeOptions(
+    config,
+    i18n,
+    extract(config, i18n),
+  )(join(root, 'src/routes/+page.tsx'))
+  expect(Object.fromEntries(options?.componentAttributes?.get('x-item') ?? [])).toEqual({
+    href: 'link',
+    heading: 'text',
+    to: 'link',
+  })
+  expect(options?.queryParam).toBe('lang')
+})
+
 test('fields, metadata and inspect opt in only the intended labels', async () => {
   const { config, root } = app({
     manifests: ['./elements.json'],
@@ -582,11 +668,11 @@ describe('explicit translation drafts', () => {
     await run(config, 'extract')
     expect(readFileSync(path, 'utf8')).not.toContain('fuzzy')
   })
-  test('a malformed batch and a broken term lock leave the catalog exactly as it was', async () => {
+  test('a broken term lock leaves the catalog as it was; an import saves what is right', async () => {
     const { root, config } = app({
       ai: {
         include: ['src/**'],
-        glossary: { Add: 'Sumar' },
+        glossary: { Add: false },
         provider: async () => ({ translations: ['Agregar uno'] }),
       },
     })
@@ -596,23 +682,19 @@ describe('explicit translation drafts', () => {
     await expect(run(config, 'translate', ...locale, '--max-messages', '1')).rejects.toThrow(
       'glossary',
     )
+    expect(readFileSync(file, 'utf8')).toEqual(old)
     writeFileSync(
       join(root, 'x.json'),
       JSON.stringify({
         locale: 'es',
-        messages: { 'Add one': 'Sumar uno', 'Hello, {name}!': 'Hola' },
+        messages: { 'Add one': 'Add uno', 'Hello, {name}!': 'Hola' },
       }),
     )
     await expect(run(config, 'pull', ...locale, '--file', 'x.json')).rejects.toThrow(
       'slots or markup',
     )
-    expect(readFileSync(file, 'utf8')).toEqual(old)
-    writeFileSync(
-      join(root, 'x.json'),
-      JSON.stringify({ locale: 'es', messages: { 'Add one': 'Sumar uno' } }),
-    )
-    await run(config, 'import', ...locale, '--file', 'x.json')
-    expect(readFileSync(file, 'utf8')).toContain('#, ai')
+    expect(readFileSync(file, 'utf8')).toMatch(/#, ai\nmsgid "Add one"\nmsgstr "Add uno"/)
+    expect(readFileSync(file, 'utf8')).not.toContain('Hola')
   })
   test('the command adapter uses JSON stdin and stdout with no shell', async () => {
     const { config } = app({

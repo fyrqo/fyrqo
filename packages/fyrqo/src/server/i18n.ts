@@ -28,6 +28,7 @@ export interface I18nRuntime {
   linkOptions(o: Spec.I18nOptions): unknown
   localizeHref(o: never, href: string, target: string, current: string, protocol: string): string
   splitPrefix(o: never, path: string): [string | undefined, string]
+  routeSpelling: typeof routeSpelling
 }
 
 /** Key of the request's locale state in the render scope (read by `fyrqo/i18n`). */

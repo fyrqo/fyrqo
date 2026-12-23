@@ -8,12 +8,12 @@
 import { PRERENDER_HEADER } from '#config/defaults'
 import { I18N_CRAWLERS, I18N_NEUTRAL_PATHS, I18N_REDIRECT_STATUS } from '#config/defaults-i18n'
 import { isCookieName, mediaType, negotiate, readCookie, varyWith } from '#config/http'
-import { fileFor, pathMatches } from '#config/paths'
+import { fileFor, pathExpression, pathMatches, readable } from '#config/paths'
 import { compilePattern } from '#router/match'
 import type { I18nCookie, I18nOptions, I18nPage, I18nRouting } from '#spec'
 import {
   type LinkOptions,
-  localizeHref,
+  pageAddress,
   pagePolicy,
   routeSpelling,
   splitPrefix,
@@ -78,18 +78,48 @@ export interface LocaleResolution {
 /** `/es-xx`: a language with a region or script, which as a first segment means a locale. */
 const LOCALE_LIKE = /^[a-z]{2,3}-[a-z0-9]{2,8}$/i
 
-/** The options link localization reads, from the resolution options. */
+const linkTables = /* @__PURE__ */ new WeakMap<ResolveOptions, LinkOptions>()
+
+/** The options link localization reads, from the resolution options: made once, for every request asks for them. */
 export function linkOptions(o: ResolveOptions): LinkOptions {
-  return {
-    source: o.source,
-    codes: o.locales.map((l) => l.code),
-    routing: o.routing,
-    domains: o.domains ?? {},
-    queryParam: o.queryParam,
-    unlocalized: o.unlocalized ?? [],
-    ...(o.pages ? { pages: o.pages } : {}),
-    ...(o.pathTranslations ? { pathTranslations: o.pathTranslations } : {}),
+  let links = linkTables.get(o)
+  if (!links) {
+    links = {
+      source: o.source,
+      codes: o.locales.map((l) => l.code),
+      routing: o.routing,
+      domains: o.domains ?? {},
+      queryParam: o.queryParam,
+      unlocalized: o.unlocalized ?? [],
+      neutral: neutralPages(o),
+      ...(o.pages ? { pages: o.pages } : {}),
+      ...(o.pathTranslations ? { pathTranslations: o.pathTranslations } : {}),
+    }
+    linkTables.set(o, links)
   }
+  return links
+}
+
+type NeutralOptions = Pick<ResolveOptions, 'routing' | 'detect' | 'neutralPaths'>
+
+/**
+ * The unprefixed pages that open in the reader's language, as a regular expression's source. Their address does not
+ * name the source language, which has them under its prefix too (`/en`).
+ */
+export function neutralPages(o: NeutralOptions): string | undefined {
+  if (o.routing !== 'prefix-except-source' || o.detect.every((d) => d === 'url')) return undefined
+  // As a link may write the page (`/café`) and as a browser asks for it (`/caf%C3%A9`).
+  const spellings = (o.neutralPaths ?? I18N_NEUTRAL_PATHS).flatMap((p) => {
+    const read = readable(p)
+    return [read, encodeURI(read)]
+  })
+  return [...new Set(spellings)].map((p) => pathExpression(p, true).source).join('|') || undefined
+}
+
+/** Whether the page at `path` opens in the reader's language: in the source language it is under a prefix as well. */
+function sourcePrefixed(o: ResolveOptions, path: string): boolean {
+  const { neutral } = linkOptions(o)
+  return neutral !== undefined && new RegExp(neutral).test(path)
 }
 
 /** A known crawler, or a client that sends no `Accept-Language` (crawlers don't). */
@@ -164,14 +194,14 @@ export function localePage(
   const policy = pagePolicy(o, path)
   const query = new URLSearchParams(search)
   if (o.routing === 'query') query.delete(o.queryParam)
-  const href = path + (query.size ? '?' + query : '')
-  // unlocalized controls link rewriting, independently of which pages are published.
-  const links = { ...linkOptions(o), unlocalized: [] }
+  const rest = query.size ? '?' + query : ''
   const base = (o.site ?? origin).replace(/\/$/, '')
   const languages = publishedLocales(o, path).map((l) => {
-    const local = localizeHref(
-      links,
-      href,
+    // A page, whatever its address ends in or `unlocalized` says of links to it.
+    const local = pageAddress(
+      linkOptions(o),
+      path,
+      rest,
       l.code,
       '',
       o.site?.startsWith('https:') ? 'https:' : protocol,
@@ -239,10 +269,14 @@ export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleReso
       const only = pagePolicy(o, stripped)?.locales
       if (only && !only.includes(code))
         return { locale: code, matched: 'url', path: stripped, notFound: true }
-      // The source's own prefix is not its URL: send it to the canonical one.
-      // Leading slashes collapse to one: `/en//evil.example` must not send anyone to
+      // The source's own prefix is not its URL: send it to the canonical one, but where that one opens in the
+      // reader's language. Leading slashes collapse to one: `/en//evil.example` must not send anyone to
       // the protocol-relative `//evil.example`.
-      if (o.routing === 'prefix-except-source' && code === o.source) {
+      if (
+        o.routing === 'prefix-except-source' &&
+        code === o.source &&
+        !sourcePrefixed(o, stripped)
+      ) {
         const to = `/${stripped.replace(/^[/\\]+/, '')}${url.search}`
         return { locale: code, matched: 'url', path: stripped, redirect: to, status: 308 }
       }
@@ -316,7 +350,7 @@ export interface StaticPage {
 /**
  * The files a prerendered page is written to, one per locale (RFC 0007 §6): `/es/pricing.html`
  * (prefix), `<host>/pricing.html` (domain), or `pricing.es.html` next to the source's (query and
- * none, which the head script opens).
+ * none, which the head script opens). Where `/` opens in the reader's language, the source's page is at `/en` too.
  */
 export function staticPages(o: ResolveOptions, path: string): StaticPage[] {
   const codes = publishedLocales(o, path).map((l) => l.code)
@@ -327,11 +361,12 @@ export function staticPages(o: ResolveOptions, path: string): StaticPage[] {
     case 'prefix':
       return codes.map((c) => ({ url: prefixed(c), file: fileFor(prefixed(c)) }))
     case 'prefix-except-source':
-      return codes.map((c) =>
-        c === o.source
-          ? { url: path, file: fileFor(path) }
-          : { url: prefixed(c), file: fileFor(prefixed(c)) },
-      )
+      return codes.flatMap((c) => {
+        const own = { url: prefixed(c), file: fileFor(prefixed(c)) }
+        if (c !== o.source) return [own]
+        const page = { url: path, file: fileFor(path) }
+        return sourcePrefixed(o, path) ? [page, own] : [page]
+      })
     case 'domain':
       return Object.entries(o.domains ?? {})
         .filter(([, code]) => codes.includes(code))

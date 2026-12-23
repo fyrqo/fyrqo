@@ -1,21 +1,16 @@
 /** Explicit, offline-first catalog drafting. No provider is created by a build or a request. */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, relative, resolve } from 'node:path'
 import * as d from '#config/defaults-i18n'
 import { isRecord } from '#config/guards'
 import type { TranslationBatch, TranslationRequest, TranslationStore } from '#i18n'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
+import { catalogFile, catalogText, readCatalog, readText } from './catalog.ts'
 import { pathMatcher } from './content.ts'
-import {
-  type AppMessage,
-  brokenTranslation,
-  catalogFile,
-  extractProject,
-  syncCatalogs,
-} from './index.ts'
+import { type AppMessage, brokenTranslation, extractProject, syncCatalogs } from './index.ts'
 import { validSegment } from './paths.ts'
 import { pluralRule } from './plural.ts'
-import { entryKey, type PoEntry, type PoFile, writeJsonCatalog, writePo } from './po.ts'
+import { entryKey, type PoEntry, type PoFile } from './po.ts'
 import { flag } from './report.ts'
 import { Paused, pause, reserve } from './usage.ts'
 
@@ -41,32 +36,78 @@ function candidate(entry: PoEntry, previous?: string[]): boolean {
   )
 }
 
-/** One validation path for provider results, imported drafts and local edits. */
-export function check(
+/** Finds words in every script, also in those that write no spaces. */
+const words = new Intl.Segmenter('en', { granularity: 'word' })
+
+/** Whether the message has this term as a word: "Pro" is not in "Profile". */
+const hasTerm = (message: AppMessage, term: string): boolean =>
+  [message.msgid, message.plural ?? ''].some((text) => {
+    if (!text.includes(term)) return false
+    const edges = new Set([text.length, ...Array.from(words.segment(text), (word) => word.index)])
+    return [...edges].some((at) => text.startsWith(term, at) && edges.has(at + term.length))
+  })
+
+/** The glossary's translations that a proposal does without. It may be right: words are inflected, and move. */
+const otherWords = ({ message, entry }: Item, glossary: Options['glossary'] = {}) =>
+  Object.entries(glossary).flatMap(([term, translation]) =>
+    translation !== false &&
+    hasTerm(message, term) &&
+    entry.msgstr.some((text) => !text.toLowerCase().includes(translation.toLowerCase()))
+      ? [{ term, translation }]
+      : [],
+  )
+
+const isText = (value: unknown): value is string => typeof value === 'string' && !!value.trim()
+
+/** The forms of a translation, or why its message cannot take it. */
+function examine(
   item: Pick<Item, 'message' | 'entry'>,
   value: unknown,
   count: number,
   protect: ResolvedI18n['protect'],
-  glossary?: Options['glossary'],
-): string[] {
+  glossary: Options['glossary'] = {},
+): string[] | string {
   const forms: unknown[] = Array.isArray(value) ? value : [value]
   const source = item.message
-  const fail = (why: string): never => {
-    throw new Error(`[fyrqo] ${source.references[0]}: invalid translation (${why})`)
+  if (forms.length !== (source.plural === undefined ? 1 : count)) return 'number of plural forms'
+  if (!forms.every(isText)) return 'empty or non-text value'
+  const problem = brokenTranslation(source, { ...item.entry, msgstr: forms }, protect)
+  if (problem) return problem.startsWith('protected') ? problem : 'slots or markup'
+  if (item.entry.msgctxt === 'route' && !forms.every(validSegment)) return 'route segment'
+  for (const [term, translation] of Object.entries(glossary))
+    if (
+      translation === false &&
+      forms.some((text) => !text.includes(term)) &&
+      hasTerm(source, term)
+    )
+      return `glossary: "${term}" stays as it is`
+  return forms
+}
+
+interface Refused {
+  message: AppMessage
+  why: string
+}
+
+/** Translations that their messages cannot take: a person has to look at them. */
+export class Refusal extends Error {
+  constructor(
+    readonly refused: readonly Refused[],
+    title = 'Invalid translation',
+    advice = '',
+  ) {
+    const lines = refused.map(
+      ({ message: m, why }) => `  ${m.references[0]} ${JSON.stringify(m.msgid)} (${why})`,
+    )
+    super([`[fyrqo] ${title}:`, ...lines, ...(advice ? [advice] : [])].join('\n'))
   }
-  if (forms.length !== (source.plural === undefined ? 1 : count)) fail('number of plural forms')
-  const strings = forms.map((s) =>
-    typeof s === 'string' && s.trim() ? s : fail('empty or non-text value'),
-  )
-  const problem = brokenTranslation(source, { ...item.entry, msgstr: strings }, protect)
-  if (problem) fail(problem.startsWith('protected') ? problem : 'slots or markup')
-  if (item.entry.msgctxt === 'route' && strings.some((s) => !validSegment(s))) fail('route segment')
-  for (const [term, translation] of Object.entries(glossary ?? {})) {
-    if (!source.msgid.includes(term) && !source.plural?.includes(term)) continue
-    if (strings.some((text) => !text.includes(translation === false ? term : translation)))
-      fail('glossary')
-  }
-  return strings
+}
+
+/** One validation path for provider results, imported drafts and local edits. */
+export function check(...[item, ...rest]: Parameters<typeof examine>): string[] {
+  const forms = examine(item, ...rest)
+  if (typeof forms === 'string') throw new Refusal([{ message: item.message, why: forms }])
+  return forms
 }
 
 function batchFor(
@@ -185,7 +226,9 @@ async function request(
       !Array.isArray(result.translations) ||
       result.translations.length !== batch.messages.length
     )
-      throw new Error('[fyrqo] Provider must return one translation per message in order')
+      throw new Error(
+        '[fyrqo] Provider must return one translation per message in order. Fewer messages in a batch can help (i18n.ai.batch.maxMessages).',
+      )
     return result.translations
   }
 }
@@ -221,18 +264,22 @@ function itemsFor(
   return out
 }
 
-const review = (items: Item[]) =>
+const review = (items: Item[], glossary: Options['glossary']) =>
   items
     .filter((i) => i.entry.flags.some((f) => f === 'ai' || f === 'fuzzy'))
-    .map(({ message: m, entry: e, previous }) => ({
-      key: m.key,
-      source: m.msgid,
-      oldSource: e.previous?.msgid ?? null,
-      previousTranslation: previous ?? null,
-      proposal: e.msgstr,
-      flags: e.flags,
-      references: m.references,
-    }))
+    .map((item) => {
+      const { message: m, entry: e, previous } = item
+      return {
+        key: m.key,
+        source: m.msgid,
+        oldSource: e.previous?.msgid ?? null,
+        previousTranslation: previous ?? null,
+        proposal: e.msgstr,
+        flags: e.flags,
+        references: m.references,
+        glossary: otherWords(item, glossary),
+      }
+    })
 
 const estimate = (data: unknown) =>
   Math.ceil(new TextEncoder().encode(JSON.stringify(data)).length / 3)
@@ -244,6 +291,8 @@ function batches(
   options: Options | undefined,
   args: string[],
   make: (subset: Item[]) => TranslationBatch,
+  /** What the run has spent of its limit. */
+  spent = 0,
 ) {
   const maxMessages = Number(flag(args, '--max-messages') ?? Number.MAX_SAFE_INTEGER)
   const limit = Number(flag(args, '--max-tokens') ?? Number.MAX_SAFE_INTEGER)
@@ -252,7 +301,7 @@ function batches(
   const max = options?.batch?.maxMessages ?? d.I18N_BATCH
   const ceiling = options?.batch?.maxTokens ?? d.I18N_BATCH_TOKENS
   const overhead = estimate(make([]))
-  let tokens = 0
+  let tokens = spent
   const groups: Item[][] = []
   let cost = 0
   for (const item of items.slice(0, maxMessages)) {
@@ -283,7 +332,7 @@ async function imported(
 ): Promise<Record<string, unknown>> {
   const path = flag(args, '--file')
   if (path) {
-    const data: unknown = JSON.parse(readFileSync(resolve(config.root, path), 'utf8'))
+    const data: unknown = JSON.parse(readText(resolve(config.root, path)))
     if (isRecord(data) && data.locale === locale && isRecord(data.messages)) return data.messages
     throw new Error('Expected a matching locale and messages object')
   }
@@ -346,18 +395,38 @@ function prepareSource(i18n: ResolvedI18n, from: string, file: PoFile | undefine
 
 type Queue = NonNullable<TranslationStore['queue']>
 
-async function completeBatch(
-  group: Item[],
-  batch: TranslationBatch,
-  config: ResolvedConfig,
-  i: ResolvedI18n,
-  values: Record<string, unknown> | undefined,
-  save: () => void,
-  watch: boolean,
-  queue?: Queue,
-  signal?: AbortSignal,
-): Promise<number> {
-  const { locale } = batch
+interface Draft {
+  item: Item
+  forms: string[]
+}
+
+/** One run for a locale: what it asks, and where the answers go. */
+interface Job {
+  config: ResolvedConfig
+  i18n: ResolvedI18n
+  locale: string
+  make: (items: Item[]) => TranslationBatch
+  /** The next requests for these messages, within the limits of the run. */
+  plan: (items: Item[]) => Item[][]
+  /** Texts that are there already, by message key: nobody is asked. */
+  values: Record<string, unknown> | undefined
+  save: (drafts: Draft[]) => number
+  watch: boolean
+  queue: Queue | undefined
+  signal: AbortSignal | undefined
+}
+
+async function answers(job: Job, group: Item[], batch: TranslationBatch): Promise<unknown[]> {
+  const { config, i18n, values, watch, signal } = job
+  if (values)
+    return group.map(({ message: m }) => (Object.hasOwn(values, m.key) ? values[m.key] : null))
+  if (!i18n.ai?.provider) throw new Error('Set i18n.ai.provider or use --dry-run')
+  return request(config, i18n.ai.provider, batch, i18n.ai, watch, signal)
+}
+
+/** Each answer counts alone: a wrong one costs no other message its translation. */
+async function completeBatch(job: Job, group: Item[], refused: (Refused & { item: Item })[]) {
+  const { i18n, locale, queue } = job
   const lease = await queue?.claim(
     locale,
     group.map((item) => item.message.key),
@@ -365,114 +434,128 @@ async function completeBatch(
   if (queue && !lease) return 0
   let finished = false
   try {
-    let data: unknown[]
-    if (values)
-      data = group.map((item) =>
-        Object.hasOwn(values, item.message.key) ? values[item.message.key] : null,
-      )
-    else if (i.ai?.provider) data = await request(config, i.ai.provider, batch, i.ai, watch, signal)
-    else throw new Error('Set i18n.ai.provider or use --dry-run')
-    const accepted = group.flatMap((item, index) =>
-      data[index] === null
-        ? []
-        : [
-            {
-              item,
-              forms: check(
-                item,
-                data[index],
-                batch.categories?.length ?? 1,
-                i.protect,
-                i.ai?.glossary,
-              ),
-            },
-          ],
-    )
-    if (queue && lease) {
-      finished = await queue.finish(
-        locale,
-        lease,
-        accepted.map(({ item, forms }) => ({
-          key: item.message.key,
-          value: item.message.plural === undefined ? (forms[0] ?? '') : forms,
-        })),
-      )
-      if (!finished) throw new Error('Translation worker lease expired. The result was discarded.')
-    } else if (accepted.length) {
-      for (const { item, forms } of accepted) {
-        item.entry.msgstr = forms
-        item.entry.flags.push('ai')
-      }
-      save()
+    const batch = job.make(group)
+    const drafts: Draft[] = []
+    for (const [index, value] of (await answers(job, group, batch)).entries()) {
+      const item = group[index]
+      if (!item || value === null) continue
+      const count = batch.categories?.length ?? 1
+      const forms = examine(item, value, count, i18n.protect, i18n.ai?.glossary)
+      if (typeof forms === 'string') refused.push({ item, message: item.message, why: forms })
+      else drafts.push({ item, forms })
     }
-    return accepted.length
+    if (!queue || !lease) return job.save(drafts)
+    finished = await queue.finish(
+      locale,
+      lease,
+      drafts.map(({ item, forms }) => ({
+        key: item.message.key,
+        value: item.message.plural === undefined ? (forms[0] ?? '') : forms,
+      })),
+    )
+    if (!finished) throw new Error('Translation worker lease expired. The result was discarded.')
+    return drafts.length
   } finally {
     if (queue && lease && !finished) await queue.finish(locale, lease, [])
   }
 }
 
-/** Validate an entire batch before checkpointing it. A subsequent invocation skips every saved translation. */
+/** Asks for every message once, then again for the refused ones alone, while that helps. */
+async function completeAll(job: Job, groups: Item[][], done: (written: number) => void) {
+  const retries = job.values ? 0 : (job.i18n.ai?.retries ?? d.I18N_RETRIES)
+  let refused: (Refused & { item: Item })[] = []
+  for (let tries = 0, open = groups; open.length; tries++) {
+    const asked = new Set(open.flat())
+    const before = refused.length
+    refused = refused.filter((r) => !asked.has(r.item))
+    for (const group of open) done(await completeBatch(job, group, refused))
+    // No answer fits some messages: each further try would cost the same.
+    const helps = tries === 0 || refused.length < before
+    open = helps && tries < retries ? job.plan(refused.map((r) => r.item)) : []
+  }
+  return refused
+}
+
+function localeOf(args: string[], i18n: ResolvedI18n): string {
+  const locale = flag(args, '--locale')
+  if (locale && i18n.locales.includes(locale)) return locale
+  throw new Error(`Usage: fyrqo i18n ${args[0]} --locale <configured code>`)
+}
+
+/** The messages of files that may be sent. */
+function approvedSources(items: Item[], i18n: ResolvedI18n): Item[] {
+  const allow = i18n.ai?.include?.map(pathMatcher) ?? []
+  if (!allow.length)
+    throw new Error('Set i18n.ai.include to the approved source globs before translating')
+  const allowed = (ref: string) => allow.some((test) => test(ref.replace(/:\d+$/, '')))
+  return items.filter(
+    ({ message: { references } }) => references.length > 0 && references.every(allowed),
+  )
+}
+
+/** Takes over every translation that waits for a person, if all of them are valid. */
+function approve(all: Item[], forms: number, i18n: ResolvedI18n) {
+  for (const item of all) {
+    const { entry } = item
+    if (!entry.flags.includes('ai') && !entry.flags.includes('fuzzy')) continue
+    check(item, entry.msgstr, forms, i18n.protect, i18n.ai?.glossary)
+    entry.flags = entry.flags.filter(
+      (f) => f !== 'ai' && f !== 'fuzzy' && !f.startsWith('ai-model='),
+    )
+    delete entry.previous
+  }
+}
+
+function show(item: ReturnType<typeof review>[number], log: (s: string) => void) {
+  log(
+    `${item.key}\n  ${item.oldSource ?? '—'} → ${item.source}\n  ${item.previousTranslation?.join(' / ') ?? '—'} → ${item.proposal.join(' / ')}`,
+  )
+  for (const { term, translation } of item.glossary)
+    log(`  glossary: "${term}" is "${translation}"`)
+}
+
+/** Saves each valid answer as it comes. A subsequent invocation skips every saved translation. */
 export async function drafts(
   config: ResolvedConfig,
   i18n: ResolvedI18n,
   args: string[],
   log: (s: string) => void,
-  signal?: AbortSignal,
-  known?: AppMessage[],
+  /** For runs in the background: the messages of the build, and those that are not asked again. */
+  dev: { signal?: AbortSignal; messages?: AppMessage[]; skip?: (m: AppMessage) => boolean } = {},
 ) {
   validateDraftArgs(args)
-  const locale = flag(args, '--locale')
-  if (!locale || !i18n.locales.includes(locale))
-    throw new Error(`Usage: fyrqo i18n ${args[0]} --locale <configured code>`)
+  const json = args.includes('--json')
+  const dry = args.includes('--dry-run')
+  const locale = localeOf(args, i18n)
   const ai = i18n.ai
-  const messages = known ?? (await extractProject(config, i18n)).messages
+  const messages = dev.messages ?? (await extractProject(config, i18n)).messages
   const catalog = (locale: string) =>
     syncCatalogs(i18n, messages, false, { locale, partial: false })[0]?.file
   const file = catalog(locale)
   if (!file) throw new Error(`No translation catalog for ${locale}`)
+  // Both know the file as it was read here.
+  const stage = draftWriter(i18n, locale, file)
+  const save = checkpoint(i18n, locale, file, dry)
   const key = flag(args, '--key')
   const all = itemsFor(i18n, locale, messages, file.entries, key)
   if (key && !all.length) throw new Error('No current message has that key')
-  const json = args.includes('--json')
-  const dry = args.includes('--dry-run')
-  const save = checkpoint(i18n, locale, file, dry)
   const categories = pluralRule(i18n.metadata[locale]?.pluralLocale ?? locale).categories
   if (args[0] === 'review' || args[0] === 'approve') {
-    const list = review(all)
+    const list = review(all, ai?.glossary)
     if (args[0] === 'approve' || args.includes('--approve')) {
       if (!key && !args.includes('--all')) throw new Error('Choose a reviewed --key or --all')
-      for (const item of all.filter(
-        (i) => i.entry.flags.includes('ai') || i.entry.flags.includes('fuzzy'),
-      )) {
-        check(item, item.entry.msgstr, categories.length, i18n.protect, ai?.glossary)
-        item.entry.flags = item.entry.flags.filter(
-          (f) => f !== 'ai' && f !== 'fuzzy' && !f.startsWith('ai-model='),
-        )
-        delete item.entry.previous
-      }
+      approve(all, categories.length, i18n)
       if (list.length) save()
     }
     if (json) log(JSON.stringify({ locale, entries: list }))
-    else
-      for (const item of list)
-        log(
-          `${item.key}\n  ${item.oldSource ?? '—'} → ${item.source}\n  ${item.previousTranslation?.join(' / ') ?? '—'} → ${item.proposal.join(' / ')}`,
-        )
+    else for (const item of list) show(item, log)
     return
   }
   if (i18n.authored.includes(locale)) throw new Error(`${locale} is an authored locale`)
   const from = i18n.from[locale] ?? i18n.source
-  const allow = ai?.include?.map(pathMatcher) ?? []
   const pulling = args[0] === 'pull' || args[0] === 'import'
-  let eligible = all.filter(
-    (i) =>
-      candidate(i.entry, i.previous) &&
-      (pulling ||
-        (i.message.references.length > 0 &&
-          i.message.references.every((r) => allow.some((test) => test(r.replace(/:\d+$/, '')))))),
-  )
-  if (!pulling && !allow.length)
-    throw new Error('Set i18n.ai.include to the approved source globs before translating')
+  const waiting = all.filter((i) => candidate(i.entry, i.previous) && !dev.skip?.(i.message))
+  let eligible = pulling ? waiting : approvedSources(waiting, i18n)
   const queue = args.includes('--queued') ? ai?.store?.queue : undefined
   if (args.includes('--queued') && !queue)
     throw new Error('Configure i18n.ai.store with queue support before --queued')
@@ -491,28 +574,36 @@ export async function drafts(
     )
   const make = (subset: Item[]) => batchFor(locale, from, subset, ai, categories)
   const { groups, tokens } = batches(eligible, ai, args, make)
-  const values = pulling && !dry ? await imported(config, i18n, locale, args) : undefined
+  let spent = tokens
   let written = 0
-  if (!dry)
-    for (const group of groups) {
-      try {
-        written += await completeBatch(
-          group,
-          make(group),
-          config,
-          i18n,
-          values,
-          save,
-          args.includes('--watch'),
-          queue,
-          signal,
-        )
-      } catch (e) {
-        if (!(e instanceof Paused)) throw e
-        log(json ? JSON.stringify({ locale, written, retryAfterMs: e.ms }) : e.message)
-        return
-      }
+  let refused: Refused[] = []
+  if (!dry) {
+    const job: Job = {
+      config,
+      i18n,
+      locale,
+      make,
+      plan(items) {
+        const next = batches(items, ai, args, make, spent)
+        spent = next.tokens
+        return next.groups
+      },
+      values: pulling ? await imported(config, i18n, locale, args) : undefined,
+      save: stage,
+      watch: args.includes('--watch'),
+      queue,
+      signal: dev.signal,
     }
+    try {
+      refused = await completeAll(job, groups, (n) => {
+        written += n
+      })
+    } catch (e) {
+      if (!(e instanceof Paused)) throw e
+      log(json ? JSON.stringify({ locale, written, retryAfterMs: e.ms }) : e.message)
+      return
+    }
+  }
   const count = groups.reduce((n, g) => n + g.length, 0)
   const result = {
     locale,
@@ -520,36 +611,93 @@ export async function drafts(
     eligible: eligible.length,
     selected: count,
     batches: groups.length,
-    estimatedTokens: tokens,
-    estimatedCost: ai?.costPerMillion !== undefined ? (tokens * ai.costPerMillion) / 1000000 : null,
+    estimatedTokens: spent,
+    estimatedCost: ai?.costPerMillion !== undefined ? (spent * ai.costPerMillion) / 1000000 : null,
     written,
+    refused: refused.map((r) => ({
+      key: r.message.key,
+      references: r.message.references,
+      reason: r.why,
+    })),
   }
   log(
     json
       ? JSON.stringify(result)
-      : `${locale}: ${count} messages in ${groups.length} batches, ~${tokens} tokens${result.estimatedCost === null ? '' : ` (~${result.estimatedCost.toFixed(4)})`}, ${written} drafts saved`,
+      : `${locale}: ${count} messages in ${groups.length} batches, ~${spent} tokens${result.estimatedCost === null ? '' : ` (~${result.estimatedCost.toFixed(4)})`}, ${written} drafts saved`,
   )
+  if (refused.length)
+    throw new Refusal(
+      refused,
+      `${locale}: ${refused.length} message${refused.length === 1 ? '' : 's'} got no valid translation`,
+      pulling
+        ? 'Correct them and import them again.'
+        : `Translate them in ${relative(config.root, catalogFile(i18n, locale))}, or run the command again.`,
+    )
 }
 
-/** Keep the last successful batch and never clobber a simultaneous translator edit. */
-export function checkpoint(i18n: ResolvedI18n, locale: string, file: PoFile, dry: boolean) {
-  const writeCatalog = () => (i18n.format === 'json' ? writeJsonCatalog(file) : writePo(file))
+const onDisk = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : undefined)
+
+/** A reader sees the old file or the new one, never a half. */
+function replaceFile(path: string, text: string) {
+  mkdirSync(dirname(path), { recursive: true })
+  const temp = path + '.' + process.pid + '.tmp'
+  try {
+    writeFileSync(temp, text, { flag: 'wx' })
+    renameSync(temp, path)
+  } finally {
+    rmSync(temp, { force: true })
+  }
+}
+
+/** Whether nobody has translated or flagged the entry since it was sent. */
+function asSent(now: PoEntry, sent: PoEntry): boolean {
+  const state = (e: PoEntry) =>
+    JSON.stringify([e.msgid_plural, e.flags, e.msgstr.some(Boolean) ? e.msgstr : null])
+  return !now.obsolete && state(now) === state(sent)
+}
+
+/**
+ * Adds drafts to the catalog as it stands on disk by then: a build moves its references and a person edits it while the
+ * provider works. A draft goes where its entry is as it was sent; what others wrote stays.
+ */
+function draftWriter(i18n: ResolvedI18n, locale: string, file: PoFile) {
   const path = catalogFile(i18n, locale)
-  const read = () => (existsSync(path) ? readFileSync(path, 'utf8') : undefined)
-  let before = read()
+  const known = new Set(readCatalog(i18n, locale).entries.map(entryKey))
+  let before = onDisk(path)
+  let current = file
+  return (drafts: Draft[]): number => {
+    if (onDisk(path) !== before) current = readCatalog(i18n, locale)
+    const entries = new Map(current.entries.map((e) => [entryKey(e), e]))
+    let written = 0
+    for (const { item, forms } of drafts) {
+      const key = entryKey(item.entry)
+      let entry = entries.get(key)
+      if (!entry && !known.has(key)) {
+        // No build has written this message yet.
+        entry = { ...item.entry }
+        current.entries.push(entry)
+      }
+      if (!entry || !asSent(entry, item.entry)) continue
+      entry.msgstr = forms
+      entry.flags = [...entry.flags, 'ai']
+      written++
+    }
+    if (written) {
+      before = catalogText(i18n, current)
+      replaceFile(path, before)
+    }
+    return written
+  }
+}
+
+/** Saves a review. One that changed meanwhile is refused: its person has seen another text. */
+export function checkpoint(i18n: ResolvedI18n, locale: string, file: PoFile, dry: boolean) {
+  const path = catalogFile(i18n, locale)
+  const before = onDisk(path)
   return () => {
     if (dry) return
-    const text = writeCatalog()
-    if (read() !== before)
+    if (onDisk(path) !== before)
       throw new Error('Catalog changed during translation. Rerun to resume with the edited file.')
-    mkdirSync(dirname(path), { recursive: true })
-    const temp = path + '.' + process.pid + '.tmp'
-    writeFileSync(temp, text, { flag: 'wx' })
-    try {
-      renameSync(temp, path)
-      before = text
-    } finally {
-      rmSync(temp, { force: true })
-    }
+    replaceFile(path, catalogText(i18n, file))
   }
 }

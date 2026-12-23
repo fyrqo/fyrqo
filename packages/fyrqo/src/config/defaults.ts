@@ -449,7 +449,7 @@ export const SHARED_RUN_SILENCE = 3000
 export const WRITE_TURN_TIMEOUT = 5000
 /** Most seconds a copy stays in a store that expires, so those of earlier builds leave it: 30 days. */
 export const CACHE_TTL_MAX = 2_592_000
-/** `Cache-Control` of a cached route behind a guard or a `before` hook: caches in front would not ask either. */
+/** `Cache-Control` of a page made for one visitor, and of a cached route behind a guard or a `before` hook. */
 export const CACHE_GUARDED = 'private, no-cache'
 /**
  * Seconds past `after` a stale copy may be served while a fresh one renders (CDN `stale-while-revalidate`), for

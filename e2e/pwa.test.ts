@@ -139,12 +139,15 @@ test(
     // Controlled from the next load on (the worker claims clients when it activates).
     await page.reload()
     expect(await page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
-    expect(await page.evaluate(() => caches.keys())).toEqual([expect.stringMatching(/^fyrqo-/)])
+    // One for what the install stored, and beside it those of the visits.
+    const names = (await page.evaluate(() => caches.keys())).sort()
+    expect(names[0]).toMatch(/^fyrqo-[0-9a-z]+$/)
+    for (const name of names.slice(1)) expect(name).toStartWith(`${names[0]}.`)
     // Install cached the start page and the build files it loads, not the whole build.
-    const cachedUrls = await page.evaluate(async () => {
-      const cache = await caches.open((await caches.keys())[0] ?? '')
+    const cachedUrls = await page.evaluate(async (name) => {
+      const cache = await caches.open(name)
       return (await cache.keys()).map((r) => new URL(r.url).pathname)
-    })
+    }, names[0] ?? '')
     expect(cachedUrls).toContain('/')
     // The icon the page names is precached with it.
     expect(cachedUrls).toContain('/favicon.svg')
@@ -193,8 +196,9 @@ test(
     await page.reload()
     const stored = (): Promise<string[]> =>
       page.evaluate(async () => {
-        const name = (await caches.keys()).find((k) => k.startsWith('fyrqo-')) ?? ''
-        return (await (await caches.open(name)).keys()).map((r) => new URL(r.url).pathname)
+        const names = (await caches.keys()).filter((k) => k.startsWith('fyrqo-'))
+        const requests = names.map(async (name) => (await caches.open(name)).keys())
+        return (await Promise.all(requests)).flat().map((r) => new URL(r.url).pathname)
       })
     // Another cache on the origin (another app's, say) holds a page this app never stored.
     await page.evaluate(async () => {

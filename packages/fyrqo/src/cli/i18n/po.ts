@@ -11,6 +11,7 @@ import {
   I18N_FUZZY_PAIRS,
   I18N_PO_WIDTH,
 } from '#config/defaults-i18n'
+import { isRecord } from '#config/guards'
 
 export interface PoEntry {
   msgctxt?: string
@@ -41,6 +42,39 @@ export interface PoFile {
 /** The key of an entry: gettext's `msgctxt \u0004 msgid`. */
 export const entryKey = (e: { msgctxt?: string | undefined; msgid: string }): string =>
   e.msgctxt ? `${e.msgctxt}\u0004${e.msgid}` : e.msgid
+
+const translated = (e: PoEntry): boolean => e.msgstr.length > 0 && e.msgstr.every((s) => s !== '')
+
+/** How much an entry's translation counts: what a person approved, what a person rejected, a draft, none. */
+const standing = (e: PoEntry): number =>
+  translated(e)
+    ? e.flags.some((f) => f === 'ai' || f === 'fuzzy')
+      ? 1
+      : 3
+    : e.flags.includes('rejected')
+      ? 2
+      : 0
+
+/**
+ * Each message once. A merge of two branches can leave one twice: in use (one moved it) and as removed text (the other
+ * removed it). The text in use wins, unless only the removed one holds what a person approved.
+ */
+function single(entries: PoEntry[]): PoEntry[] {
+  const out = new Map<string, PoEntry>()
+  for (const entry of entries) {
+    const key = entryKey(entry)
+    const other = out.get(key)
+    // Of two removed ones, the later counts.
+    const [used, removed] = other && !other.obsolete ? [other, entry] : [entry, other]
+    if (!removed || standing(used) >= standing(removed)) out.set(key, used)
+    else {
+      const { obsolete: _o, ...kept } = removed
+      const { references, notes, obsolete } = used
+      out.set(key, { ...kept, references, notes, ...(obsolete ? { obsolete } : {}) })
+    }
+  }
+  return [...out.values()]
+}
 
 const unescapePo = (s: string): string =>
   s.replace(/\\(.)/g, (_, c: string) =>
@@ -171,7 +205,7 @@ export function parsePo(text: string, path = 'catalog.po'): PoFile {
     else invalid('Expected a gettext keyword, comment or quoted continuation')
   }
   finish()
-  return file
+  return { ...file, entries: single(file.entries) }
 }
 
 /** `keyword "text"`, wrapped at the fixed width as gettext's tools do. */
@@ -227,18 +261,73 @@ export function writeJsonCatalog(file: PoFile): string {
   return `${JSON.stringify({ header: Object.fromEntries(file.header), entries: file.entries }, null, 2)}\n`
 }
 
-export function parseJsonCatalog(text: string): PoFile {
-  const data = JSON.parse(text) as { header?: Record<string, string>; entries?: PoEntry[] }
+/** Reads a JSON catalog. What cannot be one is refused by file and entry: the next build writes the file again. */
+export function parseJsonCatalog(text: string, path = 'catalog.json'): PoFile {
+  const invalid = (message: string, line = ''): never => {
+    throw new SyntaxError(`${path}${line}: ${message}`)
+  }
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch (error) {
+    const marker = text.split('\n').findIndex((line) => /^(?:<{7}|={7}|>{7})/.test(line))
+    if (marker >= 0) invalid('Unresolved merge conflict', `:${marker + 1}`)
+    invalid(error instanceof Error ? error.message : String(error))
+  }
+  const { header = {}, entries = [] } = isRecord(data) ? data : { entries: null }
+  if (!isRecord(header) || !Array.isArray(entries))
+    return invalid('Expected an object with `header` (an object) and `entries` (a list)')
+  const ids = new Set<string>()
   return {
-    header: Object.entries(data.header ?? {}),
-    entries: (data.entries ?? []).map((e) => ({
-      ...e,
-      msgstr: e.msgstr ?? [],
-      references: e.references ?? [],
-      notes: e.notes ?? [],
-      comments: e.comments ?? [],
-      flags: e.flags ?? [],
-    })),
+    header: Object.entries(header).map(([name, value]) => [
+      name,
+      typeof value === 'string' ? value : invalid(`The header \`${name}\` must be a text`),
+    ]),
+    entries: single(
+      entries.map((value: unknown, index) => {
+        const entry = jsonEntry(value, (message, id) =>
+          invalid(`${id === undefined ? `Entry ${index + 1}` : JSON.stringify(id)}: ${message}`),
+        )
+        const key = entryKey(entry)
+        if (!entry.obsolete && ids.has(key))
+          invalid(`${JSON.stringify(entry.msgid)}: Duplicate entry`)
+        if (!entry.obsolete) ids.add(key)
+        return entry
+      }),
+    ),
+  }
+}
+
+/** One entry of a JSON catalog, each field checked. Those a tool added stay, and `null` is one that is not there. */
+function jsonEntry(data: unknown, invalid: (message: string, id?: string) => never): PoEntry {
+  if (!isRecord(data) || typeof data.msgid !== 'string') return invalid('`msgid` must be a text')
+  const id = data.msgid
+  const fields = Object.fromEntries(Object.entries(data).filter(([, value]) => value !== null))
+  const { msgid_plural: plural, msgstr, previous } = fields
+  for (const [name, type] of [
+    ['msgctxt', 'string'],
+    ['msgid_plural', 'string'],
+    ['obsolete', 'boolean'],
+  ] as const)
+    if (fields[name] !== undefined && typeof fields[name] !== type)
+      invalid(`\`${name}\` must be a ${type === 'string' ? 'text' : type}`, id)
+  if (previous !== undefined && !(isRecord(previous) && typeof previous.msgid === 'string'))
+    invalid('`previous` must be an object with the `msgid` it was made for', id)
+  const list = (name: string): string[] => {
+    const value = fields[name] ?? []
+    if (Array.isArray(value) && value.every((v) => typeof v === 'string')) return value
+    const forms = name === 'msgstr' && plural !== undefined ? ', one for each plural form' : ''
+    return invalid(`\`${name}\` must be a list of texts${forms}`, id)
+  }
+  return {
+    ...fields,
+    msgid: id,
+    // One text is what a person writes for a message without plural forms.
+    msgstr: typeof msgstr === 'string' && plural === undefined ? [msgstr] : list('msgstr'),
+    references: list('references'),
+    notes: list('notes'),
+    comments: list('comments'),
+    flags: list('flags'),
   }
 }
 
@@ -341,8 +430,6 @@ function suggestions(gone: PoEntry[], threshold: number) {
     return best
   }
 }
-
-const translated = (e: PoEntry): boolean => e.msgstr.length > 0 && e.msgstr.every((s) => s !== '')
 
 /** Sorts by first reference (file, then line), then context and text: what makes extraction deterministic. */
 function byReference(a: PoEntry, b: PoEntry): number {

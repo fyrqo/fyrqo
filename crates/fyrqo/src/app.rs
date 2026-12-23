@@ -239,11 +239,17 @@ fn sorted_folders(mut folders: Vec<BuiltFolder>) -> Vec<Folder> {
 /// Continues a request past `handle` in hooks.
 pub struct Next {
     app: Arc<Inner>,
+    /// Where the route's answer leads: that is in the request's locale already.
+    sent: Arc<Mutex<Option<HeaderValue>>>,
 }
 
 impl Next {
     pub async fn resolve(&self, ctx: Arc<Ctx>) -> Response {
-        self.app.run(ctx).await
+        let routed = self.app.run(ctx).await;
+        if self.app.i18n.is_some() {
+            *crate::cache::locked(&self.sent) = routed.headers().get(header::LOCATION).cloned();
+        }
+        routed
     }
 }
 
@@ -1002,6 +1008,7 @@ impl AppBuilder {
             .security_report
             .clone()
             .map(|o| Arc::new(crate::inventory::Monitor::new(o, self.security_report.clone())));
+        let i18n = self.options.i18n.clone().map(|o| Arc::new(crate::i18n::I18n::new(o)));
         Ok(App {
             inner: Arc::new(Inner {
                 pages_ahead: self.options.pages_ahead() && self.routes.iter().any(|r| r.page.is_some()),
@@ -1029,7 +1036,7 @@ impl AppBuilder {
                 image_options: Arc::new(
                     self.options.images.as_ref().map(Value::from_serde).unwrap_or_else(crate::image::default_options),
                 ),
-                i18n: self.options.i18n.clone().map(|o| Arc::new(crate::i18n::I18n::new(o))),
+                i18n: i18n.clone(),
                 // `app.cdn`, off in dev: nothing there is on the CDN.
                 cdn: self.options.cdn.clone().filter(|_| !self.options.dev && cfg!(feature = "cache")).map(Arc::new),
                 options: self.options,
@@ -1050,7 +1057,7 @@ impl AppBuilder {
                 renders: std::sync::atomic::AtomicU64::new(0),
                 writing: Default::default(),
                 failing: Default::default(),
-                index: Arc::new(Mutex::new(crate::cache::Indexes { seed: self.seed, max, ..Default::default() })),
+                index: Arc::new(Mutex::new(crate::cache::Indexes { seed: self.seed, max, i18n, ..Default::default() })),
                 timers: Mutex::new(IndexMap::new()),
                 max_entries: max,
                 life: Arc::new(crate::plugin::Lifecycle::new(self.plugins.clone(), self.on_start, self.on_stop)),
@@ -1639,6 +1646,7 @@ impl App {
         }
         ctx.cdn = inner.cdn.clone();
         let answered_by = ctx.answered_by.clone();
+        let from_cookie = ctx.from_cookie.clone();
         // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
         // A store that fails fails the request: `Err`, answered with a 500 in place of the route.
         let store = inner.session_store.as_deref();
@@ -1647,7 +1655,7 @@ impl App {
                 Ok(mut cfg) => {
                     cfg.stored = store.is_some();
                     let now = (ctx.platform.now_ms() / 1000.0).floor() as i64;
-                    let raw = ctx.cookie(&cfg.cookie);
+                    let raw = ctx.sent_cookie(&cfg.cookie);
                     crate::session::load(raw.as_deref(), &cfg, store, now).await.map(|state| {
                         let state = Arc::new(std::sync::Mutex::new(state));
                         ctx.session = Some(state.clone());
@@ -1686,8 +1694,13 @@ impl App {
         // An answer with the session's cookie, or for the client router, is this visitor's alone: no rule lets a cache
         // keep it.
         let mut personal = false;
+        let mut own = from_cookie.load(std::sync::atomic::Ordering::Relaxed);
         if let Ok(Some((cfg, state))) = session {
-            other_session = crate::cache::locked(&state).other;
+            {
+                let state = crate::cache::locked(&state);
+                other_session = state.other;
+                own |= state.used && !state.is_new;
+            }
             // Before the session is written: `session` stores that changed save into it.
             stores.save_sessions();
             let now = (now_ms / 1000.0).floor() as i64;
@@ -1704,8 +1717,10 @@ impl App {
                 Err(e) => answer = inner.store_failed(&e),
             }
         }
+        crate::headers::own_answer(&method, &mut answer, own);
         let mut response = inner.finish(&method, &req_headers, answer);
-        if let Some(origin) = nav_origin {
+        if nav_origin.is_some() || other_session {
+            let origin = nav_origin.unwrap_or_default();
             personal |=
                 crate::response::navigation_redirect(&method, &req_headers, &origin, other_session, &mut response);
         }
@@ -1861,25 +1876,32 @@ impl Inner {
 
     async fn handle(self: &Arc<Self>, ctx: Arc<Ctx>) -> Response {
         let Some(hook) = self.hooks.clone() else { return self.run(ctx).await };
-        match hook(ctx.clone(), Next { app: self.clone() }).await {
+        let sent = Arc::default();
+        let mut own = match hook(ctx.clone(), Next { app: self.clone(), sent: Arc::clone(&sent) }).await {
             Ok(r) => r,
             // `ctx.route` said which route would answer: none did.
             Err(e) => self.from_thrown(e, &ctx.routed(Params::new(), None), None).await,
+        };
+        if own.headers().get(header::LOCATION) != crate::cache::locked(&sent).as_ref() {
+            self.redirect_in_locale(&ctx, &mut own);
         }
+        own
+    }
+
+    /// With `i18n`, a redirect within the app leads to the page in the request's locale.
+    fn redirect_in_locale(&self, ctx: &Ctx, r: &mut Response) {
+        let Some(i18n) = self.i18n.as_ref().filter(|_| r.status().is_redirection()) else { return };
+        let Some(location) = header_str(r.headers(), "location").filter(|l| l.starts_with('/')) else { return };
+        let to = crate::i18n::localize_href(&i18n.options, location, &ctx.locale, &ctx.locale, &ctx.url.protocol);
+        set_header(r.headers_mut(), "location", &to);
     }
 
     /// Routes the request; with `i18n`, redirects stay in the request's locale and pages whose
     /// locale was detected say what it depended on (`Vary`).
     async fn run(self: &Arc<Self>, ctx: Arc<Ctx>) -> Response {
         let mut r = self.dispatch(ctx.clone()).await;
-        let (Some(i18n), Some(loc)) = (&self.i18n, &ctx.resolution) else { return r };
-        let status = r.status().as_u16();
-        if (300..400).contains(&status)
-            && let Some(location) = header_str(r.headers(), "location").filter(|l| l.starts_with('/'))
-        {
-            let to = crate::i18n::localize_href(&i18n.options, location, &ctx.locale, &ctx.locale, &ctx.url.protocol);
-            set_header(r.headers_mut(), "location", &to);
-        }
+        let Some(loc) = &ctx.resolution else { return r };
+        self.redirect_in_locale(&ctx, &mut r);
         if header_str(r.headers(), "content-type").is_some_and(|c| c.starts_with("text/html")) {
             for v in &loc.vary {
                 r.headers_mut().append(header::VARY, HeaderValue::from_static(v));
@@ -2401,7 +2423,12 @@ impl Inner {
             .await?;
         if !response.headers().contains_key(header::CACHE_CONTROL) {
             let cache = self.rules_of(route, ctx).cache.clone();
-            set_header(response.headers_mut(), "cache-control", cache.as_deref().unwrap_or(d::CACHE_PAGE));
+            // While the page still renders, something may ask for the session after the headers are gone: such a page
+            // is the visitor's as soon as he has one.
+            let late = matches!(response.body(), Body::Stream(_))
+                && ctx.session.as_ref().is_some_and(|s| !crate::cache::locked(s).is_new);
+            let default = if late { d::CACHE_GUARDED } else { d::CACHE_PAGE };
+            set_header(response.headers_mut(), "cache-control", cache.as_deref().unwrap_or(default));
             // Only the framework's default: a `headers` rule in the config may replace it (`page.cache` too).
             response.extensions_mut().insert(crate::headers::Defaulted(vec!["cache-control"]));
         }
@@ -3065,7 +3092,7 @@ impl crate::api_rules::CredentialSource for CtxCredentials<'_> {
         self.0.query(name)
     }
     fn cookie(&self, name: &str) -> Option<String> {
-        self.0.cookie(name)
+        self.0.sent_cookie(name)
     }
 }
 

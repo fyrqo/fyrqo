@@ -154,6 +154,8 @@ pub struct State {
     ended: bool,
     /// `regenerate` or `destroy` ran: what a browser keeps for the session before is not this one's.
     pub(crate) other: bool,
+    /// Something of the app has asked for it.
+    pub(crate) used: bool,
 }
 
 /// A session's values, by key.
@@ -404,6 +406,7 @@ impl State {
             touched: BTreeSet::new(),
             ended: false,
             other: false,
+            used: false,
             id: String::new(),
             data: serde_json::Map::new(),
             created: now,

@@ -37,7 +37,7 @@ export default {
   'src/routes/+layout.tsx': `import type { LayoutProps } from 'fyrqo'
 import { Picker } from '../components/Picker.tsx'
 export default function Layout(props: LayoutProps) {
-  return <div><Picker /><a id="home" href="/">Home page</a><a id="about" href="/about">About us</a>{props.children}</div>
+  return <div><Picker /><a id="home" href="/">Home page</a><a id="about" href="/about">About us</a><form id="find" action="/about"><input name="q" value="x" /><button translate="no">?</button></form>{props.children}</div>
 }
 `,
   'src/routes/+page.tsx': page('Welcome'),
@@ -262,6 +262,9 @@ for (const routing of ['none', 'query'])
             await shows(page, '/about?lang=es#team', 'es')
             await page.click('#home')
             await shows(page, '/?lang=es', 'es')
+            // The fields of a form take the place of its address's query: the language is one of them.
+            await page.click('#find button')
+            await shows(page, '/about?q=x&lang=es', 'es')
           })
       })
     })

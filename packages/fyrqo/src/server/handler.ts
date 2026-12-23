@@ -99,6 +99,7 @@ import { securityCode } from './security.ts'
 import { type LoadedSession, noSession, sessionsCode } from './session.ts'
 import { Starting } from './starting.ts'
 import { isUpgrade } from './upgrade.ts'
+import { ownAnswer } from './visitor.ts'
 import { joinWorkers } from './workers.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
@@ -289,6 +290,8 @@ export function createAppHandler(app: App): Handler {
     if (loc || slash || headerRules.length) resolvedPaths.set(request, loc?.path ?? url.pathname)
     // The jar is made when `ctx.cookies` is read; the session needs only its own cookie, found without it.
     let jar: Cookies | undefined
+    /** The answer is made from a cookie that the visitor sent. */
+    let fromCookie = false
     const cookieHeader = sessions ? request.headers.get('cookie') : null
     // Drawn when read (a log, an audit event, an error page): most requests are none of those.
     let requestId: string | undefined
@@ -340,7 +343,9 @@ export function createAppHandler(app: App): Handler {
       // A configured locale (resolution only returns those), or the app's `lang`.
       locale: (loc?.locale ?? app.options?.lang ?? LANG) as Locale,
       get cookies() {
-        jar ??= createCookies(request, headers)
+        jar ??= createCookies(request, headers, () => {
+          fromCookie = true
+        })
         return jar
       },
       // Read when used: a request that never touches its session makes none.
@@ -357,21 +362,29 @@ export function createAppHandler(app: App): Handler {
     // Set, not spread in: no object made per request for a CSP that is off.
     if (nonce) base.nonce = nonce
     if (hook) routes.ahead(base, loc)
+    /** Where the route's answer leads: that is in the request's locale already. */
+    let sent: string | null = null
     // Not async where they only hand a promise on: each async layer costs every request more microtasks.
     const run = loc
-      ? async (ctx: HookContext): Promise<Response> =>
-          localized(await dispatch(ctx, headers, loc), ctx, loc)
+      ? async (ctx: HookContext): Promise<Response> => {
+          const routed = localized(await dispatch(ctx, headers, loc), ctx, loc)
+          sent = routed.headers.get('location')
+          return routed
+        }
       : (ctx: HookContext): Promise<Response> => dispatch(ctx, headers, loc)
     const answer = hook
       ? async (): Promise<Response> => {
+          let own: Response
           try {
-            return unlessError(await hook({ ctx: base, resolve: run }))
+            own = unlessError(await hook({ ctx: base, resolve: run }))
           } catch (e) {
-            return fromThrown(pages, e, unrouted(base), headers, null)
+            own = await fromThrown(pages, e, unrouted(base), headers, null)
           }
+          return loc && own.headers.get('location') !== sent ? localized(own, base) : own
         }
       : (): Promise<Response> => run(base)
-    return inRequest(url, platform, loaded, waitFor, answer)
+    const response = await inRequest(url, platform, loaded, waitFor, answer)
+    return ownAnswer(request, response, loaded, fromCookie)
   }
 
   /**
@@ -406,11 +419,12 @@ export function createAppHandler(app: App): Handler {
     return cookie ? withCookie(response, cookie) : response
   }
 
-  /** Redirects to the page in this locale, and `Vary` for pages whose locale was detected. */
-  function localized(response: Response, ctx: HookContext, loc: Resolution): Response {
+  /** Redirects to the page in this locale, and `Vary` for a route's pages whose locale was detected (`loc`). */
+  function localized(response: Response, ctx: HookContext, loc?: Resolution): Response {
     const { o, rt } = i18n as NonNullable<typeof i18n>
     const location = response.headers.get('location')
-    const vary = loc.vary && (response.headers.get('content-type') ?? '').startsWith('text/html')
+    const page = (response.headers.get('content-type') ?? '').startsWith('text/html')
+    const vary = page ? loc?.vary : undefined
     if (!(location?.startsWith('/') && response.status >= 300 && response.status < 400) && !vary)
       return response
     const out = isUpgrade(response)
@@ -427,7 +441,7 @@ export function createAppHandler(app: App): Handler {
           ctx.url.protocol,
         ),
       )
-    if (vary) for (const v of loc.vary ?? []) out.headers.append('vary', v)
+    if (vary) for (const v of vary) out.headers.append('vary', v)
     if (vary && localePages?.has(ctx.request)) out.headers.set('cache-control', 'private, no-store')
     return out
   }

@@ -187,7 +187,7 @@ impl Replay {
         }
         for name in &self.cookies {
             values.push(format!("c{name}"));
-            values.push(ctx.cookie(name).unwrap_or_default());
+            values.push(ctx.sent_cookie(name).unwrap_or_default());
         }
         // Where the boundary stood: a line of a file that looks like the end of a part is not one.
         if parts.len() > 1 {

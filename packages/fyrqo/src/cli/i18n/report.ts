@@ -252,6 +252,7 @@ export async function inspect(
     throw new Error('Usage: fyrqo i18n inspect "Visible text" [--json]')
   const extraction = await extractProject(config, i18n)
   const options = localizeOptions(config, i18n, extraction)
+  const unread = new Map(extraction.warnings.map((w) => [w.reference, w.text]))
   const included = new Map<string, string>()
   for (const m of extraction.messages)
     if (m.msgid.includes(phrase) || m.plural?.includes(phrase)) {
@@ -274,13 +275,15 @@ export async function inspect(
     for (const [index, line] of source.split('\n').entries()) {
       const reference = `${file}:${index + 1}`
       if (!line.includes(phrase) || included.has(reference)) continue
-      const reason = !o
-        ? 'file outside declared sources (check i18n.scripts)'
-        : source.includes('@i18n-ignore-file') || /translate=["']no|@i18n-ignore/.test(line)
-          ? 'translation disabled'
-          : /\w+=["']/.test(line)
-            ? 'protected attribute or missing component manifest'
-            : 'code or unmarked data. Use message() or mark a literal with /* @i18n */'
+      const reason =
+        unread.get(reference) ??
+        (!o
+          ? 'file outside declared sources (check i18n.scripts)'
+          : source.includes('@i18n-ignore-file') || /translate=["']no|@i18n-ignore/.test(line)
+            ? 'translation disabled'
+            : /\w+=["']/.test(line)
+              ? 'protected attribute or missing component manifest'
+              : 'code or unmarked data. Use message() or mark a literal with /* @i18n */')
       results.push({ reference, included: false, reason })
     }
   }

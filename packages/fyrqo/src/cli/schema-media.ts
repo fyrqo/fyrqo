@@ -1,6 +1,6 @@
 import type { Spec } from '#config'
 import * as d from '#config/all-defaults'
-import { bool, num, str } from './schema-fields.ts'
+import { bool, num, str, whole } from './schema-fields.ts'
 
 export const mediaOptions: Record<string, Spec> = {
   publicAssets: {
@@ -149,6 +149,20 @@ export const mediaOptions: Record<string, Spec> = {
                   cachePrefix: str(
                     "Name prefix of the service worker's caches. A new build deletes older caches with it, so two apps on one origin need a prefix each.",
                     d.SERVICE_WORKER_CACHE,
+                  ),
+                  keepPersonalPages: bool(
+                    "Also keep a visitor's own pages (`Cache-Control: private`) for offline. The risk: whoever has the device can read them without signing in, until a sign-out clears them.",
+                    d.PWA_KEEP_PERSONAL_PAGES,
+                  ),
+                  maxEntries: whole(
+                    'Visited pages kept at most, and as many of the files they show. The oldest go first.',
+                    d.PWA_MAX_ENTRIES,
+                    0,
+                  ),
+                  maxBytes: whole(
+                    'Bytes the visited pages take at most, and as many the files they show.',
+                    d.PWA_MAX_BYTES,
+                    0,
                   ),
                 },
               },

@@ -47,16 +47,31 @@ export const headerSetter =
   (name: string, value: string): void =>
     name.toLowerCase() === 'set-cookie' ? headers.append(name, value) : headers.set(name, value)
 
-/** `ctx.cookies` over a request's `Cookie` header, appending `Set-Cookie` to `headers`. */
-export function createCookies(request: Request, headers: Headers): Cookies {
+/**
+ * `ctx.cookies` over a request's `Cookie` header, appending `Set-Cookie` to `headers`. `found` is told when a cookie is
+ * read that is there.
+ */
+export function createCookies(
+  request: Request,
+  headers: Headers,
+  found: () => void = () => {},
+): Cookies {
   let jar: Record<string, string> | undefined
   const read = (): Record<string, string> => {
     jar ??= parseCookies(request.headers.get('cookie'))
     return jar
   }
   return {
-    get: (name) => read()[name],
-    getAll: () => ({ ...read() }),
+    get(name) {
+      const value = read()[name]
+      if (value !== undefined) found()
+      return value
+    },
+    getAll() {
+      const all = { ...read() }
+      if (Object.keys(all).length > 0) found()
+      return all
+    },
     set(name, value, options) {
       headers.append('set-cookie', serializeCookie(name, value, options))
       read()[name] = value

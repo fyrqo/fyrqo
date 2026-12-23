@@ -3707,7 +3707,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `cookie?` | `{ name?: string; maxAge?: number; } \| false` |  |
 | `editor?` | `boolean` | Enable a loopback-only catalog editor on the development server. |
 | `pseudo?` | `string` | Preview an expanded pseudo-translation in this existing locale during development. |
-| `ai?` | `{ /** Draft missing messages after successful development builds. */ dev?: boolean; requestsPerMinute?: number; requestsPerHour?: number; requestsPerDay?: number; tokensPerMinute?: number; tokensPerDay?: number; /** Only messages in these source globs can leave the project. */ include: readonly string[]; provider?: TranslationProvider \| { command: readonly [string, ...string[]]; } \| { endpoint: string; tokenEnv?: string; }; store?: TranslationStore; batch?: { maxMessages?: number; maxTokens?: number; }; timeoutMs?: number; retries?: number; costPerMillion?: number; glossary?: Record<string, string \| false>; instructions?: string; }` | Drafting is explicit. A production build never calls a provider. |
+| `ai?` | `{ /** Draft missing messages after successful development builds. */ dev?: boolean; requestsPerMinute?: number; requestsPerHour?: number; requestsPerDay?: number; tokensPerMinute?: number; tokensPerDay?: number; /** Only messages in these source globs can leave the project. */ include: readonly string[]; provider?: TranslationProvider \| { command: readonly [string, ...string[]]; } \| { endpoint: string; tokenEnv?: string; }; store?: TranslationStore; batch?: { maxMessages?: number; maxTokens?: number; }; timeoutMs?: number; retries?: number; costPerMillion?: number; /** * Terms, matched as whole words. `false` keeps one as it is: a draft without it is refused. A text is its * translation: the provider gets it, and `fyrqo i18n review` names it where a draft has another word. */ glossary?: Record<string, string \| false>; instructions?: string; }` | Drafting is explicit. A production build never calls a provider. |
 | `authored?` | `string[]` | Locales written by people, never machine-translated. |
 | `from?` | `Record<string, string>` | The language each locale is translated from. |
 | `sourceByPath?` | `Record<string, string>` | Glob → source language, for code written in another language. |
@@ -3719,7 +3719,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `dir?` | `string` |  |
 | `format?` | `'po' \| 'json'` |  |
 | `attributes?` | `string[]` |  |
-| `manifests?` | `string[]` | Custom Elements Manifests with translatable attributes, by package path or file. |
+| `manifests?` | `string[]` | Custom Elements Manifests by package path or file: which attributes of a tag are text, and which are links. |
 | `protect?` | `(text: string) => readonly string[]` | Build-only extractor for tokens that must keep identical spelling and counts after translation. |
 | `content?` | `readonly { include: string; fields: readonly string[]; /** Neutral page patterns that use these fields, independent of shared module imports. */ routes?: readonly string[]; extract?: (source: string, file: string) => readonly { field: string; /** Overrides the rule's pages for this field. */ routes?: readonly string[]; text: string; line: number; context?: string; notes?: string[]; }[]; }[]` | Explicit text fields in JSON, Markdown or a custom document format. |
 | `scripts?` | `string[]` |  |
@@ -6406,14 +6406,15 @@ function navigateLocale(code: string): Promise<void>
 
 #### `plural`
 
-The form for `n`, with `#` replaced by it: `plural(count, { one: '# item', other: '# items' })`.
-Extracted as one message; the compiler adds its `id` (and `lang`, for code in another language).
+The form for `n`, with `#` replaced by it: `plural(count, { one: '# item', other: '# items' })`. Extracted as one
+message. The compiler writes the forms as message texts and adds the `id`, `lang` for code in another language and
+`slots` for the other values in them. Forms without an `id` are plain text.
 
 ```ts
 function plural(n: number, forms: {
     [category: string]: string | undefined;
     other: string;
-}, id?: number, lang?: string): string
+}, id?: number, lang?: string, slots?: Record<string, unknown>): string
 ```
 
 #### `rememberLocale`
@@ -6545,6 +6546,7 @@ What the build defines in server and client bundles: the `i18n` options the runt
 | `cookie` | `I18nCookie \| false` |  |
 | `switch` | `'swap' \| 'reload'` |  |
 | `unlocalized` | `string[]` | Path prefixes links never localize (the app's API folders). |
+| `neutral?` | `string` | The pages that open in the reader's language (`LinkOptions.neutral`). |
 
 #### `I18nState`
 

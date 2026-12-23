@@ -82,10 +82,16 @@ pub(crate) fn readable(path: &str) -> Cow<'_, str> {
     Cow::Owned(path.split('/').map(segment).collect::<Vec<_>>().join("/"))
 }
 
-/// `path_matches` for a path that is `readable` already.
-fn reads(pattern: &str, path: &str, exact: bool) -> bool {
+/// `path_matches` for a path that is `readable` already, by its own segments alone (`pathExpression` in TS).
+pub(crate) fn reads(pattern: &str, path: &str, exact: bool) -> bool {
+    let pattern = readable(pattern);
+    let want = rule_segments(&pattern);
+    // One slash at the end is the path's own; a second one is an empty segment, which `**` alone takes.
+    if exact && path.ends_with("//") && want.last() != Some(&"**") {
+        return false;
+    }
     // `**` takes any number of segments: a last one is the base and everything under it, `exact` or not.
-    matches_from(&rule_segments(&readable(pattern)), &segments(path), exact)
+    matches_from(&want, &segments(path), exact)
 }
 
 /// A path as an app reads its param that takes it for a file's: `a%2Fb`, `a\b` and `a//b` are `a/b`, `a%2F../b` is `b`.

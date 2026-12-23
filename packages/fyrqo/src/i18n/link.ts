@@ -23,6 +23,11 @@ export interface LinkOptions {
   queryParam: string
   /** Path prefixes never localized besides Fyrqo's own: the app's API folders. */
   unlocalized?: readonly string[] | undefined
+  /**
+   * The pages whose address without a prefix opens in the reader's language (`neutralPages()`): a regular expression.
+   * A link that names the source language needs its prefix there.
+   */
+  neutral?: string | undefined
 }
 
 interface PathTable {
@@ -68,28 +73,27 @@ export function pagePolicy(o: Pick<LinkOptions, 'pages'>, path: string) {
   return o.pages?.find((p) => pathMatches(p.path, path, true))
 }
 
-const under = (path: string, p: string): boolean => path === p || path.startsWith(`${p}/`)
-
 /**
- * Whether a path keeps its URL in every locale: Fyrqo's own, the app's API folders (`prefixes`), and files (a last
- * segment with an extension).
+ * Whether a path keeps its URL in every locale: Fyrqo's own, the app's API folders (`prefixes`), and files, whose last
+ * segment ends in an extension: letters and digits after the last dot, not digits alone. `/releases/1.2` and
+ * `/blog/node.js-tips` are pages.
  */
 export function unlocalized(path: string, prefixes: readonly string[] = []): boolean {
-  for (const p of I18N_UNLOCALIZED) if (under(path, p)) return true
-  for (const p of prefixes) if (under(path, p)) return true
-  return path.slice(path.lastIndexOf('/')).includes('.')
+  return (
+    /\.\d*[a-z]\w*$/i.test(path) ||
+    [...I18N_UNLOCALIZED, ...prefixes].some((p) => path === p || path.startsWith(`${p}/`))
+  )
 }
 
 /** The locale a path's first segment names (prefix routing) and the path without it. */
 export function splitPrefix(o: LinkOptions, path: string): [string | undefined, string] {
-  const end = path.indexOf('/', 1)
-  const segment = path.slice(1, end < 0 ? undefined : end)
-  return o.codes.includes(segment) ? [segment, end < 0 ? '/' : path.slice(end)] : [undefined, path]
+  const [, first = ''] = path.split('/')
+  return o.codes.includes(first) ? [first, path.slice(first.length + 1) || '/'] : [undefined, path]
 }
 
 /**
- * `href` in `target`, from a page in `current`. Only root-relative URLs change; external links,
- * API routes, files and URLs that already name a locale are left alone.
+ * `href` in `target`, from a page in `current`. Only root-relative URLs change; external links, API routes, files and
+ * URLs that already name a locale are left alone. `named`: the link says its language itself (`hreflang`).
  */
 export function localizeHref(
   o: LinkOptions,
@@ -97,12 +101,24 @@ export function localizeHref(
   target: string,
   current: string,
   protocol: string,
+  named?: boolean,
 ): string {
-  if (href[0] !== '/' || href[1] === '/' || href[1] === '\\') return href
-  const cut = href.search(/[?#]/)
-  const path = cut < 0 ? href : href.slice(0, cut)
-  const rest = cut < 0 ? '' : href.slice(cut)
-  if (unlocalized(path, o.unlocalized)) return href
+  const path = /^\/(?![/\\])[^?#]*/.exec(href)?.[0]
+  return !path || unlocalized(path, o.unlocalized)
+    ? href
+    : pageAddress(o, path, href.slice(path.length), target, current, protocol, named)
+}
+
+/** `localizeHref` for the `path` of a page, whatever it ends in. `rest`: the query and fragment after it. */
+export function pageAddress(
+  o: LinkOptions,
+  path: string,
+  rest: string,
+  target: string,
+  current: string,
+  protocol: string,
+  named?: boolean,
+): string {
   if (typeof __FYRQO_I18N_PAGES__ === 'undefined' || __FYRQO_I18N_PAGES__) {
     const only = pagePolicy(o, path)?.locales
     if (only && !only.includes(target))
@@ -117,20 +133,26 @@ export function localizeHref(
   switch (o.routing) {
     case 'prefix':
     case 'prefix-except-source':
-      if (splitPrefix(o, path)[0] || (o.routing !== 'prefix' && target === o.source)) return href
+      if (
+        splitPrefix(o, path)[0] ||
+        (target === o.source &&
+          o.routing !== 'prefix' &&
+          !(named && o.neutral && RegExp(o.neutral).test(path)))
+      )
+        break
       return `/${target}${local === '/' ? '' : local}${rest}`
     case 'domain': {
       if (target === current) return local + rest
       const host = Object.keys(o.domains).find((h) => o.domains[h] === target)
-      return host ? `${protocol}//${host}${local}${rest}` : href
+      if (!host) break
+      return `${protocol}//${host}${local}${rest}`
     }
     case 'query': {
-      const h = rest.indexOf('#')
-      const params = new URLSearchParams(h < 0 ? rest : rest.slice(0, h))
+      const [query = ''] = rest.split('#')
+      const params = new URLSearchParams(query)
       params.set(o.queryParam, target)
-      return `${path}?${params}${h < 0 ? '' : rest.slice(h)}`
+      return `${path}?${params}${rest.slice(query.length)}`
     }
-    default:
-      return href
   }
+  return path + rest
 }

@@ -1,5 +1,5 @@
 /** Run page actions and layout loaders, render the document and recover through the nearest boundary. */
-import { CACHE_PAGE, LANG, PRERENDER_HEADER, RENDER_TIMEOUT } from '#config/defaults'
+import { LANG, PRERENDER_HEADER, RENDER_TIMEOUT } from '#config/defaults'
 import { errorJson } from '#config/http'
 import { I18N_KEY, PREFS_KEY, PROMISES_KEY, STATE_KEY, URL_KEY } from '#config/keys'
 import type { TrailingSlash } from '#config/paths'
@@ -61,6 +61,7 @@ import {
   renderToStringAsync,
   SSRNode,
 } from './runtime.ts'
+import { pageCache } from './visitor.ts'
 
 export interface PageContext {
   resolvedPaths?: WeakMap<Request, string>
@@ -403,7 +404,7 @@ async function answerPage(
     promises,
   )
   if (!response.headers.has('cache-control')) {
-    response.headers.set('cache-control', cache ?? CACHE_PAGE)
+    response.headers.set('cache-control', cache ?? pageCache(response))
     // Only the framework's default: a `headers` rule in the config may replace it (`page.cache` too).
     defaulted.set(response, new Set(['cache-control']))
   }

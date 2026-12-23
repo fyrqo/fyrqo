@@ -592,6 +592,10 @@ export interface I18nConfig {
     timeoutMs?: number
     retries?: number
     costPerMillion?: number
+    /**
+     * Terms, matched as whole words. `false` keeps one as it is: a draft without it is refused. A text is its
+     * translation: the provider gets it, and `fyrqo i18n review` names it where a draft has another word.
+     */
     glossary?: Record<string, string | false>
     instructions?: string
   }
@@ -613,7 +617,7 @@ export interface I18nConfig {
   dir?: string
   format?: 'po' | 'json'
   attributes?: string[]
-  /** Custom Elements Manifests with translatable attributes, by package path or file. */
+  /** Custom Elements Manifests by package path or file: which attributes of a tag are text, and which are links. */
   manifests?: string[]
   /** Build-only extractor for tokens that must keep identical spelling and counts after translation. */
   protect?: (text: string) => readonly string[]

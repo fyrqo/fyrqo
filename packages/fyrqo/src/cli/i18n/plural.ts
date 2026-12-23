@@ -9,9 +9,10 @@ type Token = string | number
 
 function tokenize(expr: string): Token[] {
   const out: Token[] = []
-  const re = /\s*(\d+|n|==|!=|<=|>=|&&|\|\||[()?:<>%!])/y
-  for (let m = re.exec(expr); m; m = re.exec(expr)) {
-    const t = m[1] as string
+  const re = /\s*(\d+|n|==|!=|<=|>=|&&|\|\||[()?:<>%!])\s*/y
+  for (let at = 0; at < expr.length; at = re.lastIndex) {
+    const t = re.exec(expr)?.[1]
+    if (t === undefined) throw new SyntaxError(`unexpected "${expr.slice(at)}"`)
     out.push(/^\d+$/.test(t) ? Number(t) : t)
   }
   return out
@@ -23,12 +24,15 @@ export function evalPlural(expr: string, n: number): number {
   let i = 0
   const peek = (): Token | undefined => tokens[i]
   const next = (): Token | undefined => tokens[i++]
+  const expect = (token: Token): void => {
+    if (next() !== token) throw new SyntaxError(`"${token}" is missing`)
+  }
   const ternary = (): number => {
     const c = or()
     if (peek() !== '?') return c
     next()
     const a = ternary()
-    next() // ':'
+    expect(':')
     const b = ternary()
     return c ? a : b
   }
@@ -82,13 +86,16 @@ export function evalPlural(expr: string, n: number): number {
     if (t === '!') return unary() ? 0 : 1
     if (t === '(') {
       const v = ternary()
-      next()
+      expect(')')
       return v
     }
     if (t === 'n') return n
-    return typeof t === 'number' ? t : 0
+    if (typeof t === 'number') return t
+    throw new SyntaxError('a number is missing')
   }
-  return ternary()
+  const value = ternary()
+  if (i < tokens.length) throw new SyntaxError(`unexpected "${tokens.slice(i).join(' ')}"`)
+  return value
 }
 
 function mostCommon(list: number[]): number {
@@ -173,4 +180,31 @@ function buildRule(locale: string): { categories: string[]; expr: string } {
 export const pluralFormsHeader = (locale: string): string => {
   const r = pluralRule(locale)
   return `nplurals=${r.categories.length}; plural=${r.expr};`
+}
+
+/** Numbers of every category. First those that say a category best: `one` holds 0 in French, `zero` 10 in Latvian. */
+const SAMPLES = [1, 2, 0, ...Array.from({ length: 197 }, (_, i) => i + 3), 1_000_000]
+
+/**
+ * Which form of a file each of the locale's categories is, when the file has this `Plural-Forms` header. Gettext gives
+ * every file its own order and number of forms: Russian has no form of `other` there, which no whole number takes. Such
+ * a category gets the last form. A template's header (`plural=EXPRESSION`) says nothing.
+ */
+export function formOrder(
+  header: string,
+  locale: string,
+): { count: number; order: number[] } | undefined {
+  const [, nplurals = '', theirs = ''] =
+    /^\s*nplurals\s*=\s*(\w+)\s*;\s*plural\s*=([^;]+);?\s*$/.exec(header) ?? []
+  if (nplurals === 'INTEGER') return undefined
+  const count = Number(nplurals)
+  if (!Number.isSafeInteger(count) || count < 1) throw new SyntaxError('`nplurals` is not a number')
+  const { categories, expr } = pluralRule(locale)
+  const order: number[] = []
+  for (const n of SAMPLES) {
+    const form = evalPlural(theirs, n)
+    if (form >= count) throw new SyntaxError(`${n} takes form ${form} of ${count}`)
+    order[evalPlural(expr, n)] ??= form
+  }
+  return { count, order: categories.map((_, i) => order[i] ?? count - 1) }
 }
