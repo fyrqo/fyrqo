@@ -163,7 +163,7 @@ The server's own limit comes before a route's, and is 10 MB. Files of 20 MB need
 - **Shorthands.** `export const cache`, `rateLimit`, `revalidate` and `prerender` are the same as those keys of
   `rules` in the module (`rules` wins when both set one), and the `headers` option is a path rule's `headers`.
 - **Paths** are written as in `headers`: a base path covers what is under it, `*` is one segment, and `**` is any
-  number of segments (`'/**'`, `'/api/**'`, `'/docs/**/edit'`).
+  number of segments (`'/**'`, `'/api/**'`, `'/docs/**/edit'`). Write other letters as they are: `'/über-uns'`.
 - A rate limit counts per place it was written: the config path (`/api/**`), the layout (`admin/+layout`), the route.
   The config's `rateLimit` option still adds its own limits on top.
 - At an address that does not exist, `rateLimit`, `bodyLimit` and `timeout` hold for the guards and hooks of
@@ -276,6 +276,6 @@ export default defineConfig({ app: { trailingSlash: 'always' } })
 
 Routes are matched without the slash in every mode, so `src/routes/about/+page.tsx` serves both forms and `ctx.url.pathname` is `/about`. With `'always'`, paths whose last segment has a dot (`/feed.xml`) and realtime channels keep no slash. With `'ignore'`, each page gets a `<link rel="canonical">` to the URL without the slash, unless it sets its own (with [`i18n`](/docs/i18n), its own canonical link already has no slash), so search engines index one URL.
 
-With `'always'`, the static adapter requests `/about/` at build time and keeps the file at `about.html`. The local preview follows the configured rule. Configure the static host to serve the same clean URLs.
+With `'always'`, the static adapter writes the page to `about/index.html`, which every static host sends for `/about/`. `fyrqo preview` follows the rule too. The links that Fyrqo writes have the slash as well: the canonical and language links and the sitemap of [`i18n`](/docs/i18n), and the start page and offline pages of [`pwa`](/docs/pwa). Your own links stay as you write them. One without the slash works, with a redirect.
 
 Prerendered pages follow the same rule on Fyrqo's servers (`fyrqo/serve` and the Rust server). On Cloudflare, `'always'` sets `assets.html_handling` to `force-trailing-slash`; Cloudflare can't serve both forms, so `'ignore'` keeps `drop-trailing-slash` for the static files. On Vercel, `'always'` adds a CDN route that sends prerendered pages to the URL with the slash, and the function applies the rule to everything else. Netlify and other static hosts decide for themselves.

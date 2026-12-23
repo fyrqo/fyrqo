@@ -321,7 +321,7 @@ Prefer an [island](/docs/islands) when only part of a page needs the browser: th
 
 ## Static site
 
-`staticAdapter()` prerenders **every** page and GET endpoint to files, for hosts with no server: GitHub Pages, S3, any CDN. Streamed content is waited for, so files are complete. See [Deployment](/docs/deployment#static).
+`staticAdapter()` prerenders **every** page and GET endpoint to files, for hosts with no server: GitHub Pages, S3, any CDN ([what each needs](/docs/deployment#what-a-static-host-has-to-do)). Streamed content is waited for, so files are complete. See [Deployment](/docs/deployment#static).
 
 ## Choosing
 

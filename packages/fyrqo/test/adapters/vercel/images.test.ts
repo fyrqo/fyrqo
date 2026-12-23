@@ -20,21 +20,27 @@ test("images.loader 'vercel' configures Vercel's image optimization", async () =
       images?: unknown
     }
 
-  await build({
-    loader: 'vercel',
-    widths: [960, 640, 960],
-    quality: 70,
-    remote: ['https://cms.dev/**'],
-  })
-  expect(config().images).toEqual({
+  const remote = ['https://cms.dev/**']
+  const images = {
     sizes: [640, 960],
     domains: [],
-    remotePatterns: [{ protocol: 'https', hostname: 'cms.dev', pathname: '/**' }],
+    remotePatterns: [
+      { protocol: 'https', hostname: '^cms\\.dev$', port: '', pathname: '^/[^?#]*$' },
+    ],
     qualities: [70],
     formats: ['image/avif', 'image/webp'],
-  })
-  await build({ loader: 'none', widths: [640], quality: 75, remote: [] })
+  }
+  await build({ loader: 'vercel', widths: [960, 640, 960], quality: 70, remote })
+  expect(config().images).toEqual(images)
+  // A loader for single images only: their addresses are allowed, or one names the loader.
+  await build({ loader: 'none', widths: [960, 640], quality: 70, remote })
+  expect(config().images).toEqual(images)
+  const none = { loader: 'none', widths: [640, 960], quality: 70, remote: [] }
+  await build(none)
   expect(config().images).toBeUndefined()
+  writeFileSync(join(outDir, 'app.js'), 'Image({ src: "/photos/a.jpg", loader: "vercel" })\n')
+  await build(none)
+  expect(config().images).toEqual({ ...images, remotePatterns: [] })
 })
 
 test('files served from the CDN get the header rules the function applies', async () => {

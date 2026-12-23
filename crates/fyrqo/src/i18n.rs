@@ -1034,6 +1034,7 @@ impl I18n {
                 if o.site.as_deref().is_some_and(|s| s.starts_with("https:")) { "https:" } else { page.protocol },
                 &[],
             );
+            let local = crate::paths::slash_href(local, page.slashes);
             if local.starts_with("http:") || local.starts_with("https:") { local } else { format!("{base}{local}") }
         };
         let policy = page_policy(o, page.path);
@@ -1082,6 +1083,8 @@ pub struct SeoPage<'a> {
     /// `None` when prerendering.
     pub origin: Option<&'a str>,
     pub protocol: &'a str,
+    /// The app's `trailingSlash`: the links are addresses that answer without a redirect.
+    pub slashes: &'a str,
 }
 
 /// One page's locale: what compiled lookups (`fyrqo/i18n`) read while it renders.

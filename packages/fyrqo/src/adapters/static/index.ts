@@ -25,6 +25,7 @@ import type { RouteDef } from '#router'
 import { buildPath, fileFor, prerenderEntries } from '#router'
 import { buildRules, routeTargets } from '#router/rules'
 import type { I18nOptions, RateLimitRule, RulesByPath } from '#spec'
+import { finishFiles, folderPages } from './folders.ts'
 import { writeLocaleWorker } from './locale-worker.ts'
 
 export interface StaticAdapterOptions {
@@ -290,9 +291,11 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         .filter((j) => j.file === fileFor(j.path.split('?')[0] as string, true))
         .map((j) => j.path)
       // A file of the build's own, planned with the pages: nothing of the app's is replaced by it unseen.
-      const root = i18n && prefixRoot(i18n, written)
+      const root = i18n && prefixRoot(i18n, written, ctx.trailingSlash)
       // Before writing anything: a file two inputs (or an input and `public/`) would both write.
       checkOutputFiles(root ? [...all, root] : all, out)
+      const folders = folderPages(all, ctx.trailingSlash)
+      checkOutputFiles(folders, out)
       sayUnnamed(all, ctx.log)
       for (const job of all) job.path = renderPath(job.path, ctx.trailingSlash)
       const { report, excluded } = indexingReport(i18n, ctx.report, ctx.log)
@@ -322,7 +325,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         if (options.localeWorker) await writeLocaleWorker(out, i18n, paths, ctx.trailingSlash)
         const map = existsSync(join(out, 'sitemap.xml'))
           ? undefined
-          : sitemap(i18n, paths, excluded)
+          : sitemap(i18n, paths, excluded, ctx.trailingSlash)
         if (map) writeFileSync(join(out, 'sitemap.xml'), map)
       }
       // Cloudflare Pages and Netlify: caching for hashed assets, then `security` and `headers` from the config.
@@ -332,17 +335,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       // `fyrqo preview` sends the files as such a host does.
       noteEndpoints(dirname(ctx.serverEntry), endpoints)
       sayHeaderLimit(out, (m) => ctx.log(`static: ${m}`))
-      // Include copied public files, dotfiles, previews and host metadata. Count only the
-      // deployable directory and never read file contents or walk directory symlinks.
-      let count = 0
-      const glob = new Bun.Glob('**/*')
-      for (const _ of glob.scanSync({
-        cwd: out,
-        dot: true,
-        onlyFiles: true,
-        followSymlinks: false,
-      }))
-        count++
+      const count = finishFiles(out, folders)
       ctx.log(`static: ${count} deployable files in ${out}${ctx.rust ? ' (Rust)' : ''}`)
       const jobNames = Object.keys(await builtJobs(ctx.serverEntry))
       if (jobNames.length > 0)

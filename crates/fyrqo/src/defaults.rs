@@ -368,6 +368,7 @@ pub const PROFILE_CPU_SECONDS: u64 = 5;
 pub const PROFILE_PATH: &str = "/_fyrqo/profile";
 pub const PROFILE_TOKEN_ENV: &str = "FYRQO_PROFILE_TOKEN";
 pub const PROXY_HOST: &str = "127.0.0.1";
+pub const PROXY_KEEP_ALIVE: u64 = 60_000;
 pub const PUBLIC_DIR: &str = "public";
 pub const PUBSUB_CHANNEL_TOPIC: &str = "fyrqo:ch:";
 pub const PUBSUB_STORE_TOPIC: &str = "fyrqo:store:";

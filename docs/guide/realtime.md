@@ -68,7 +68,7 @@ Channel names are typed from `src/channels` (`.fyrqo/types/routes.d.ts`): `conne
 - **Validation:** every incoming message is checked against the contract; bad ones get an error frame with an RFC 9457 problem (RPC calls reject with `ChannelError`). Data whose schema is `.optional()` may be left out, and the handler gets `undefined`. With `.default(…)` it gets the default.
 - **What the channel sends** is held to the contract too. `Conn<typeof contract>` takes only the events of `server`, each with its data. `fyrqo sync`, `dev` and `build` write the comparison of every channel with its contract to `.fyrqo/types/channels.ts`, so a missing handler, or one that takes or replies something else, is a type error there. `fyrqo dev` also compares what is sent (`api.validateResponses`, as for [endpoints](/docs/openapi#response-validation)): a reply that differs fails its call with a 500 that names the fields, an event that differs goes out, and the log says so.
 - **A handler that fails** answers its own message only: `throw error(403)` (an `Err(error(403, …))` in Rust) with that status, anything else, a Rust panic included, with a 500 and a line in the server's log. [`handleError`](/docs/error-handling#reporting-errors) hears of the second kind (`where: 'channel'`). The connection stays open, and other visitors notice nothing. A `join` that fails refuses the connection.
-- **A refused connection** (`throw error(401)` in a hook or `join`) stays closed: `onError` gets the problem once, `state` is `closed`, and calls reject with it. When the client router has shown the next page, the client asks once more, since the visitor may have signed in (not with `reconnect: false`). Every 4xx is a refusal except 400, 408, 425, 426 and 429. After those, a 5xx or a lost network it reconnects. With `transport: 'websocket'` it always reconnects: a browser does not say why a WebSocket was refused.
+- **A refused connection** (`throw error(401)` in a hook or `join`) stays closed: `onError` gets the problem once, `state` is `closed`, and calls reject with it. When the client router has shown the next page, the client asks once more, since the visitor may have signed in (not with `reconnect: false`). Every 4xx is a refusal except 400, 408, 425, 426 and 429, and so is a 501. After any other 5xx or a lost network it reconnects. With `transport: 'websocket'` it always reconnects: a browser does not say why a WebSocket was refused.
 - **Room authorization** happens in the channel. `connect('chat', { room: 'lobby' })` sends a request for a room. Read `conn.url.searchParams.get('room')`, check it against the authenticated user’s allowed rooms and call `conn.join(room)`. A URL alone grants no membership. Only the connection’s own `conn:<id>` room is automatic. Check the destination of each send and history request as well.
 - **Transports:** WebSocket, falling back to SSE + POST through any proxy, each time it connects: also when a WebSocket has not opened after 5 seconds, unless the server has said that it offers no SSE. The client reconnects with backoff, sends heartbeats and times out RPCs. `realtime.transports`, `heartbeat`, `maxMessageBytes` and `maxQueuedBytes` are [options](/docs/config).
 - **Calls and retries:** a call or event made before the connection is open waits for it, through reconnections, and leaves once the server's `hello` has come (on any transport, IPC included, whatever order the link and the `hello` arrive in). A call that times out (`timeout`, 15 s by default) or meets `close()` before it left is never sent: retrying it cannot run it twice. A call that was sent and then timed out or lost its connection fails too, but the server may have run it: give a mutation an id of your own (`enqueue({ job, key: crypto.randomUUID() })`, kept across retries) and have the channel skip a key it has seen.
@@ -84,11 +84,19 @@ Channel names are typed from `src/channels` (`.fyrqo/types/routes.d.ts`): `conne
 
 **SSE requires affinity.** Each POST must reach the process holding that stream. An automatic TypeScript worker count selects one process when the built app offers SSE channels. Explicit worker counts still apply. Run one worker per sticky upstream, or configure `realtime: { transports: ['websocket'] }` for a non-sticky pool. Room pub/sub does not route SSE POSTs. The client reports refused POSTs to `onError` and opens the connection again.
 
+## Where channels run
+
 | Host | WebSocket | SSE |
 | --- | --- | --- |
 | Rust server, Bun, Node, Deno | yes | yes |
 | Cloudflare Workers (TS or Rust) | yes, on Durable Objects | yes, on Durable Objects |
 | Tauri app with the Rust runtime | IPC, no network | |
+| Vercel, Netlify, AWS Lambda | no | no |
+
+On Vercel, Netlify and AWS Lambda a function ends with its answer, and the next message can reach another one. So
+nothing there keeps the connections and the rooms, and `fyrqo build` says so for an app with channels. AWS Lambda
+refuses them with a 501. Run the channels as an app of their own on one of the other hosts. The pages connect to it with
+`connect('chat', { baseUrl: 'https://live.example.com' })`, and it names their origin in `app.trustedOrigins`.
 
 Rooms live in the server's memory, one hub per channel per instance. Several instances share them through a pub/sub broker (below), or keep one instance, or sticky sessions.
 

@@ -36,6 +36,7 @@ import {
   adminUrl,
   boundText,
   type ConnectionRequest,
+  clearSocketFiles,
   closeAdmin,
   closeFront,
   connectionOf,
@@ -486,6 +487,8 @@ export async function serveNode(
     : undefined
   if (tls && first) tlsNotes(tls, 'Node', { http2: true, reload: true, clientCert: true })
   if (role.role === 'primary') {
+    // Before any worker looks: a slow one could take the socket of a faster one for the file that was left.
+    await clearSocketFiles(opts.addresses)
     const { running, ready } = supervise(role.count, opts)
     await ready
     return running

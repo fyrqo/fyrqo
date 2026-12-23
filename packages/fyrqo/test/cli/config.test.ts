@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkAdapter, defineConfig, loadConfig, resolveBackend } from '../../src/cli/config.ts'
+import { buildApp, linkFyrqo, projects } from './fixtures/app.ts'
 
 afterEach(() => {
   delete process.env.FYRQO_RUNTIME
@@ -385,4 +386,51 @@ test('loading settings fail at build time, including invalid observer margins', 
       rmSync(root, { recursive: true, force: true })
     }
   }
+})
+
+describe('a path with letters outside ASCII is the address of the route with that name', () => {
+  const { create, remove } = projects()
+  afterEach(remove)
+  const page = 'export default function Page() { return <h1>Page</h1> }\n'
+
+  test('in every option by path, in either spelling', async () => {
+    const root = create({
+      'fyrqo.config.ts': `import { rateLimit } from 'fyrqo/plugins'
+export default {
+  headers: { '/über-uns': { 'X-About': '1' } },
+  rules: { '/%c3%bcber-uns': { cache: 'public, max-age=7' } },
+  plugins: [rateLimit({ '/über-uns/größe': { limit: 1, window: 60 } })],
+  backend: { routes: { exclude: ['/privé', { path: '/a b', exact: true }] } },
+}
+`,
+      'src/routes/über-uns/+page.tsx': page,
+      'src/routes/über-uns/größe/+page.tsx': page,
+      'src/routes/privé/+page.tsx': page,
+      'src/routes/a b/+page.tsx': page,
+    })
+    const { serverEntry } = await buildApp(linkFyrqo(root))
+    const { handler } = await import(serverEntry)
+    const ask = (path: string): Promise<Response> =>
+      handler(new Request(`http://localhost${path}`), { clientAddress: '192.0.2.1' })
+    const about = await ask('/über-uns')
+    expect(about.headers.get('x-about')).toBe('1')
+    expect(about.headers.get('cache-control')).toBe('public, max-age=7')
+    const size = [await ask('/über-uns/größe'), await ask('/%c3%bcber-uns/gr%C3%B6%C3%9Fe')]
+    expect(size.map((r) => r.status)).toEqual([200, 429])
+    expect((await ask('/privé')).status).toBe(404)
+    expect((await ask('/a%20b')).status).toBe(404)
+  })
+
+  test('the languages of a page, and a path in two spellings', async () => {
+    const config = (text: string) =>
+      loadConfig(create({ 'fyrqo.config.ts': `export default ${text}` }))
+    const { i18n } = await config(
+      `{ i18n: { source: 'de', locales: ['de', 'en'], pages: { '/über-uns': { locales: ['de'] } }, unlocalized: ['/größe'] } }`,
+    )
+    expect(Object.keys(i18n?.pages ?? {})).toEqual(['/%C3%BCber-uns'])
+    expect(i18n?.unlocalized).toEqual(['/gr%C3%B6%C3%9Fe'])
+    await expect(config(`{ headers: { '/ü': {}, '/%C3%BC': {} } }`)).rejects.toThrow(
+      '[fyrqo] headers: `/%C3%BC` is there in two spellings.',
+    )
+  })
 })

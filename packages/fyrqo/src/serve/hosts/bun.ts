@@ -21,7 +21,7 @@ import { idleLimit, keepAliveSeconds } from './bun-idle.ts'
 import { loadTls } from './certs.ts'
 import { joinOthers, listening, plan, supervise } from './cluster.ts'
 import { inspectorProfiler } from './inspector.ts'
-import { clearSocketFile } from './listeners.ts'
+import { clearSocketFiles } from './listeners.ts'
 import { processReading } from './memory.ts'
 import { serveNode } from './node.ts'
 
@@ -30,6 +30,11 @@ const noSharedPort =
   process.platform === 'linux'
     ? null
     : `Bun on ${process.platform} gives every connection to one of the processes sharing a port`
+
+const cannotListen = (address: Address, e: unknown, option = ''): Error =>
+  new Error(
+    `[fyrqo] can't listen on ${addressText(address)}${option}: ${e instanceof Error ? e.message : e}`,
+  )
 
 /** The largest body that Bun takes unless it is told otherwise. */
 const BUN_BODY_BYTES = 128 * 1024 * 1024
@@ -130,7 +135,6 @@ function openAll(
       '[fyrqo] Bun has no headersTimeout: keepAliveTimeout holds for the headers too. Set headersTimeout on a Node listener or at your reverse proxy.',
     )
   const open = (address: Address): ReturnType<typeof Bun.serve> => {
-    if (address.kind === 'unix') clearSocketFile(address.path)
     const limit = idleLimit(opts.limits, address.kind === 'unix' ? 0 : idle, tls !== undefined)
     // Bun takes an idle timeout for TCP only; a Unix socket's peer is a local proxy that closes its own.
     const where =
@@ -174,9 +178,7 @@ function openAll(
       opened.push(open(address))
     } catch (e) {
       for (const s of opened) void s.stop(true)
-      throw new Error(
-        `[fyrqo] can't listen on ${addressText(address)}: ${e instanceof Error ? e.message : e}`,
-      )
+      throw cannotListen(address, e)
     }
   }
   return opened
@@ -209,10 +211,26 @@ function openAdmin(
       },
     })
   } catch (e) {
-    throw new Error(
-      `[fyrqo] can't listen on ${addressText(address)} (server.admin): ${e instanceof Error ? e.message : e}`,
-    )
+    throw cannotListen(address, e, ' (server.admin)')
   }
+}
+
+/**
+ * Workers share their ports, and the system lets them share one with the workers of another server too: each would get
+ * half of the visitors. So the supervisor asks for each port alone first. One that is taken stops the start.
+ */
+function refuseTaken({ addresses, admin, host }: Deployed): void {
+  const ask = (address: Address, option?: string): void => {
+    if (address.kind === 'unix') return
+    try {
+      const { port, host: hostname, v6Only: ipv6Only = false } = address
+      void Bun.serve({ port, hostname, ipv6Only, fetch: () => Response.error() }).stop(true)
+    } catch (e) {
+      throw cannotListen(address, e, option)
+    }
+  }
+  for (const address of addresses) ask(address)
+  if (admin) ask({ kind: 'tcp', host: admin.host ?? host, port: admin.port }, ' (server.admin)')
 }
 
 /** Bun picks the `.env` files by `NODE_ENV`. Without one a server would run on development's values, and say nothing. */
@@ -274,7 +292,9 @@ export async function serveBun(
     if (quic && age !== undefined && age !== ALT_SVC_MAX_AGE)
       console.warn(`[fyrqo] Bun controls Alt-Svc and ignores server.tls.altSvcMaxAge (${age})`)
   }
+  await clearSocketFiles(opts.addresses)
   if (role.role === 'primary') {
+    refuseTaken(opts)
     const { running, ready } = supervise(role.count, opts)
     // A worker that can't start is said, and stops the supervisor.
     ready.catch(() => {})

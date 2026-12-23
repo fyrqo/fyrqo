@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { staticFolder } from '#adapters/utils/paths'
 import { PREVIEW_HOST } from '#config/defaults'
 import { pageAt } from '#i18n/resolve'
-import { compressor, createServer, type ServeOptions } from '#serve'
+import { compressor, createServer, type Files, type ServeOptions } from '#serve'
 import { bunFiles, serveBun } from '#serve/bun'
 import type { AppOptions } from '#spec'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
@@ -60,6 +60,15 @@ function previewOptions(config: ResolvedConfig, host: string) {
     ...(built?.endpoints ? { endpoints: built.endpoints } : {}),
   }
   return { base, files }
+}
+
+/** The file of a page in a static export: `about.html`, or its folder's index with `trailingSlash: 'always'`. */
+const exported = (path: string): string =>
+  existsSync(path) ? path : path.replace(/\.html$/, '/index.html')
+
+const exportedFiles: Files = {
+  stat: (path) => bunFiles.stat(exported(path)),
+  body: (path, start, end) => bunFiles.body(exported(path), start, end),
 }
 
 /** Serves the production build locally, with the same server and options as production. */
@@ -122,7 +131,7 @@ export async function preview(
             compression: hostCompression(base.compression),
             static: { ...files, dir: staticDir },
           },
-          { files: bunFiles, host: 'bun' },
+          { files: exportedFiles, host: 'bun' },
         )
         return Bun.serve({ port: p, hostname: host, fetch: (r) => s.fetch(r) })
       },

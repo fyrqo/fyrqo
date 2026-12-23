@@ -291,6 +291,35 @@ test('calls run at once; connectionsPerHost makes them wait their turn', async (
   expect(unread.map((r) => r.status)).toEqual([200, 200])
 })
 
+test('calls given up while they work or wait for their turn hold none of it', async () => {
+  let stalled = true
+  const backend = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    async fetch(request) {
+      if (stalled)
+        await new Promise((left) => request.signal.addEventListener('abort', left, { once: true }))
+      return new Response('ok')
+    },
+  })
+  configureFetch({ connectionsPerHost: 2, timeoutMs: 2000 })
+  try {
+    // Each visitor needs more calls than may run at once, and leaves.
+    const visitors = Array.from({ length: 3 }, async () => {
+      const visit = new AbortController()
+      const calls = Array.from({ length: 4 }, () => fetch(backend.url, { signal: visit.signal }))
+      setTimeout(() => visit.abort(), 50)
+      return Promise.allSettled(calls)
+    })
+    const ended = (await Promise.all(visitors)).flat()
+    expect(ended.filter((call) => call.status === 'rejected')).toHaveLength(12)
+    stalled = false
+    expect(await (await fetch(backend.url)).text()).toBe('ok')
+  } finally {
+    await backend.stop(true)
+  }
+})
+
 test('allow: a host, a host and port, or a domain and its subdomains', () => {
   const u = (s: string): URL => new URL(s)
   expect(allowedHost(u('https://api.example.com/x'), undefined)).toBe(true)

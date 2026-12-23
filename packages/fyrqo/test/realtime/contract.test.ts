@@ -35,6 +35,35 @@ async function client(mod: ChannelModule, asked = true) {
 }
 const call = (m: string, d?: unknown) => ({ t: 'rpc', id: 1, m, d })
 
+test('a check that throws fails its message only, and the log says why', async () => {
+  // No regular expression: the check finds out when the first message comes.
+  const odd = s.string().pattern('(')
+  errors.mockImplementation(() => {})
+  const { heard, ask } = await client({
+    contract: channel({
+      client: { say: odd },
+      rpc: {
+        ask: { input: odd, output: s.string() },
+        now: { input: s.string().optional(), output: s.string() },
+      },
+    }),
+    say() {},
+    ask() {},
+    now: () => 'still here',
+  })
+  await ask({ t: 'emit', e: 'say', d: 'x' })
+  await ask(call('ask', 'x'))
+  await ask(call('now'))
+  const problem = { type: 'about:blank', title: 'Internal Server Error', status: 500 }
+  expect(heard).toEqual([
+    { t: 'error', problem },
+    { t: 'error', id: 1, problem },
+    { t: 'rpc', id: 1, d: 'still here' },
+  ])
+  expect(logged()).toHaveLength(2)
+  for (const line of logged()) expect(line).toContain('Invalid regular expression')
+})
+
 describe('what a channel sends, compared with its contract', () => {
   test('a reply that differs fails the call and names the fields, as an endpoint does', async () => {
     const { heard, ask } = await client({ contract, list: () => [{ id: 1 }, { id: 'two' }] })

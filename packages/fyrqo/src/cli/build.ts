@@ -6,6 +6,7 @@ import { BROWSER_DEFINE, builtInEnv, fyrqoPlugin, inputFile, RouteCuts } from '#
 import {
   API_SECURITY_CHECK,
   CACHE_IMMUTABLE,
+  CHANNEL_PREFIX,
   ISLAND_PRELOAD,
   ISLAND_SHARED_PRELOAD_BYTES,
   SOURCEMAP_DIR,
@@ -18,7 +19,7 @@ import { type HeaderRule, hashesStyles, resolveSecurity } from '#config/headers'
 import { mediaType } from '#config/http'
 import { PREFERENCES_KEY, REFLECT_KEY } from '#config/keys'
 import { missingPackages } from '#config/packages'
-import { describeLists, type RouteLists, unmatched } from '#config/paths'
+import { describeLists, served, unmatched } from '#config/paths'
 import { besideSource } from '#i18n/resolve'
 import {
   apiDts,
@@ -118,9 +119,10 @@ import {
   writeInventory,
   writeSizes,
 } from './inventory.ts'
-import { jobFiles, jobsEntry, writeJobsManifest } from './jobs-build.ts'
+import { entryJobs, queueNames } from './job-apps.ts'
+import { jobFiles, writeJobsManifest } from './jobs-build.ts'
 import { cssCoverage, type LoadingReport } from './loading-report.ts'
-import { moduleFiles } from './modules.ts'
+import { moduleFiles, servedChannels } from './modules.ts'
 import { dataForTypes, dataIn, driverSource } from './native-data.ts'
 import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
@@ -154,7 +156,7 @@ import { UrlFiles, type UrlScript } from './url-files.ts'
 import { validatorCode } from './validator-code.ts'
 import { warnOnce } from './warn-once.ts'
 import { ownDrivers, perProcessState, workersKvNote } from './worker-state.ts'
-import { serverlessJobsNotes, serverlessNote } from './workers.ts'
+import { serverlessChannelsNote, serverlessJobsNotes, serverlessNote } from './workers.ts'
 
 /**
  * `rust:` imports in the TS server bundle: the dev addon, a release addon next to the
@@ -380,7 +382,7 @@ async function writeServerEntry(
     apiBase: config.api.base,
     routes: config.backend.routes,
   })
-  reportLists(config.backend.routes, scan, config.service?.name)
+  reportLists(config, scan)
   checkComponents(scan, config.root, dev)
   const imports: string[] = []
   const name = moduleNames(genDir, imports)
@@ -431,12 +433,12 @@ async function writeServerEntry(
   const checkResponse = config.api.validateResponses
   if (checkResponse) imports.push("import { checkResponse } from '@fyrqo/openapi'")
   // Realtime: src/channels/<name>.ts.
-  const channels = channelFiles(config.channelsDir)
+  const channels = servedChannels(config)
   for (const [i, c] of channels.entries())
     imports.push(`import * as ch${i} from ${JSON.stringify(importPath(genDir, c.file))}`)
   const channelMap = channels.map((c, i) => `${JSON.stringify(c.name)}: ch${i}`).join(', ')
   // Jobs: src/jobs/<name>.ts.
-  const jobs = jobsEntry(jobFiles(config), (f) => importPath(genDir, f))
+  const jobs = await entryJobs(config, (f) => importPath(genDir, f))
   imports.push(...jobs.imports)
   const { plugins, lifecycle } = pluginImports(config, genDir, hooks, imports, dev)
   // The built-in plugins' code (RFC 0031 §1): only the parts the app uses.
@@ -543,7 +545,7 @@ async function apiArtifacts(
   const contracts = routesUse(config.routesDir, 'implement(')
   // `route({ security })` names schemes of `api.security`: checked against them.
   const secured = api.enforced?.security !== undefined || routesUse(config.routesDir, 'security')
-  const connects = channelFiles(config.channelsDir).length > 0
+  const connects = servedChannels(config).length > 0
   if (!(api.document || api.implements || portable || contracts || secured || connects || compile))
     return { builtins: [] }
   const { routes, channels, codecs } = (await import(entry)) as {
@@ -906,7 +908,7 @@ export async function build(
         }
       : await bundleServerPackages(serverConfig, config, { ...options, outDir })
   if (!server.success) fail('Server build', server.logs)
-  const misplaced = host.check(server.metafile, entry)
+  const misplaced = host.check(server, entry)
   if (misplaced) refuse(clientDir, misplaced)
   // A service's runtime imports of another service's code (RFC 0031 §3): the app's `isolation` decides.
   if (config.service && config.service.isolation !== 'off' && server.metafile) {
@@ -1325,6 +1327,7 @@ export async function build(
       serverDir,
       join(serverDir, 'app.js'),
       config.portable || config.backend.runtime === 'rust',
+      await queueNames(config),
     )
   // 7. App icons and PWA files; their tags join `head`, which both runtimes render.
   let generated = ''
@@ -1533,16 +1536,17 @@ function writeHost(
 ): void {
   const requiredEnv = requiredServerEnv(config.env)
   // What a TypeScript server with several workers would split (RFC 0026): said when it starts, not refused.
-  const perProcess = perProcessState(
-    config,
-    channelFiles(config.channelsDir).length,
-    jobFiles(config).length,
-  )
-  const serverless = serverlessNote(config)
-  if (serverless) console.warn(`  ${serverless}`)
+  const perProcess = perProcessState(config, servedChannels(config).length, jobFiles(config).length)
   const ownQueue = ownDrivers(config.hooksFile)('queue')
-  for (const note of serverlessJobsNotes(config, jobFiles(config).length, ownQueue))
-    console.warn(`  ${note}`)
+  for (const note of [
+    serverlessNote(config),
+    serverlessChannelsNote(
+      config,
+      servedChannels(config).map((c) => c.name),
+    ),
+    ...serverlessJobsNotes(config, jobFiles(config).length, ownQueue),
+  ])
+    if (note) console.warn(`  ${note}`)
   const serveOptions = {
     ...config.server,
     static: {
@@ -1626,14 +1630,22 @@ export function ensureDir(file: string): void {
 }
 
 /** What the route lists left out, and the patterns that reach no route (a typo serves everything or nothing). */
-function reportLists(lists: RouteLists | undefined, scan: ScanResult, service?: string): void {
+function reportLists(config: ResolvedConfig, scan: ScanResult): void {
+  const lists = config.backend.routes
   if (!lists) return
   const all = [...scan.routes, ...(scan.left ?? [])].map((r) => r.pattern)
-  for (const path of unmatched(lists, all))
+  const channels = channelFiles(config.channelsDir).map((c) => CHANNEL_PREFIX + c.name)
+  for (const path of unmatched(lists, [...all, ...channels]))
     console.warn(`[fyrqo] backend.routes: "${path}" matches no route`)
+  const app = config.service ? `${config.service.name}: ` : ''
   if (scan.left?.length)
     console.log(
-      `  ${service ? `${service}: ` : ''}routes: ${scan.routes.length} served, ${scan.left.length} left out (${describeLists(lists)})`,
+      `  ${app}routes: ${scan.routes.length} served, ${scan.left.length} left out (${describeLists(lists)})`,
+    )
+  const left = channels.filter((path) => !served(lists, path))
+  if (left.length)
+    console.log(
+      `  ${app}channels: ${channels.length - left.length} served, ${left.length} left out (${left.join(', ')})`,
     )
 }
 

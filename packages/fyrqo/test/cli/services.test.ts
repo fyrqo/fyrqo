@@ -451,10 +451,12 @@ describe('the dev server on one port', () => {
   test('apps that share the sources: the printed addresses are those of production, islands and updates work', async () => {
     const root = create({
       'fyrqo.config.ts': `export default { services: {
-  web: { routes: { exclude: ['/admin', '/api'] } },
-  admin: { routes: { include: ['/admin'], exclude: ['/admin/internal'] } },
+  web: { routes: { exclude: ['/admin', '/api', '/_fyrqo/ch/ops'] } },
+  admin: { routes: { include: ['/admin', '/_fyrqo/ch'], exclude: ['/admin/internal'] } },
   api: { routes: { include: ['/api/users', '/api/teams'] } },
 } }`,
+      'src/channels/chat.ts': 'export const join = () => {}',
+      'src/channels/ops.ts': 'export const join = () => {}',
       'src/routes/+page.tsx': PAGE,
       'src/routes/admin/+page.tsx': `import { Badge } from '../../components/Größe.tsx'
 export default () => <Badge />`,
@@ -485,6 +487,12 @@ export default () => <Badge />`,
       const [api, users] = await get('/api/users')
       expect([api, await users?.text()]).toEqual(['api', 'Ada'])
       expect((await get('/admin/internal'))[1]?.status).toBe(404)
+      // A page's channel is on the page's own address: the first app that serves it answers.
+      for (const [channel, name] of Object.entries({ chat: 'web', ops: 'admin' })) {
+        const [app, stream] = await get(`/_fyrqo/ch/${channel}`)
+        expect([app, stream?.status]).toEqual([name, 200])
+        await stream?.body?.cancel()
+      }
       expect((await get('/web'))[1]?.status).toBe(200)
     } finally {
       for (const app of running) await app.stop()
@@ -749,6 +757,28 @@ describe('inline named apps', () => {
       expect(module).toContain(name + '-only')
       expect(module).not.toContain(sibling + '-only')
     }
+  })
+  test('a channel of the shared folder is built into the apps whose route lists keep it', async () => {
+    const root = create({
+      'fyrqo.config.ts': `export default { portable: false, services: {
+  web: { routes: { exclude: ['/admin', '/_fyrqo/ch/ops'] } },
+  admin: { routes: { include: ['/admin', '/_fyrqo/ch/ops'] } },
+} }`,
+      'src/routes/+page.tsx': 'export default () => <h1>Shop</h1>',
+      'src/routes/admin/+page.tsx': 'export default () => <h1>Admin</h1>',
+      'src/channels/chat.ts': 'export const join = () => {}',
+      'src/channels/ops.ts': 'export const join = () => {}',
+    })
+    const log = spyOn(console, 'log').mockImplementation(() => {})
+    const built = async (name: string) => {
+      const { serverEntry } = await build(await loadConfig(root, 'production', {}, name))
+      return Object.keys((await import(serverEntry)).channels)
+    }
+    const [web, admin] = [await built('web'), await built('admin')]
+    const said = log.mock.calls.flat().join('\n')
+    log.mockRestore()
+    expect([web, admin]).toEqual([['chat'], ['ops']])
+    expect(said).toContain('web: channels: 1 served, 1 left out (/_fyrqo/ch/ops)')
   })
   test('unknown options and ambiguous sources identify the named app', async () => {
     await expect(

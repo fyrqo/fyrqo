@@ -4,8 +4,8 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import { CHANNELS_DIR, HOOKS_FILE, JOBS_DIR, ROUTES_DIR } from '#config/defaults'
-import type { RouteLists } from '#config/paths'
+import { CHANNEL_PREFIX, CHANNELS_DIR, HOOKS_FILE, JOBS_DIR, ROUTES_DIR } from '#config/defaults'
+import { type RouteLists, served } from '#config/paths'
 import {
   ACTION,
   buildRules,
@@ -205,8 +205,10 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     for (const b of [f.error, f.notFound])
       if (b) for (const file of [b.file, ...b.layouts]) load(file)
   if (existsSync(hooksFile)) load(hooksFile)
-  // Realtime channels: src/channels/<name>.ts.
-  const channelFiles = conventionFiles(channelDir)
+  // Realtime channels: src/channels/<name>.ts, without those the route lists leave out.
+  const channelFiles = conventionFiles(channelDir).filter((f) =>
+    served(options.routes, CHANNEL_PREFIX + basename(f, '.ts')),
+  )
   for (const f of channelFiles) load(f)
   // Jobs: src/jobs/<name>.ts.
   const jobFiles = conventionFiles(jobDir)

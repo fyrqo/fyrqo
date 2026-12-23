@@ -1,5 +1,7 @@
-import { relative } from 'node:path'
+import { isAbsolute, relative } from 'node:path'
 import { isPlainObject } from '#config/guards'
+import type { Plugin } from '#server'
+import { builtinOptions, pluginNames } from './builtins.ts'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
 import { budget, hostCapacity } from './resource-host.ts'
 import { resourceArgs } from './resource-options.ts'
@@ -11,8 +13,13 @@ interface Setting {
 type View = Record<string, Setting>
 const hidden = '[redacted]'
 
+/** Folders, names and words of a fixed list. Another text may be an address, a header value or a credential. */
+const PLAIN =
+  /^(?:stage|plugins|adapter|isolation|assetsPrefix|(?:src|routes|channels|jobs|public|out|work)Dir|hooksFile|serverOnly\.dirs|app\.(?:lang|dir|trailingSlash)|backend\.crate|images\.(?:cacheDir|formats|loader|prefix|priority|sizes)|preferences\.(?:cookie|storageKey)|routes\.(?:checkIds|invalidSearch)|rust\.(?:binary|genDir|targetDir)|server\.(?:health|metrics)\.(?:path|readyPath))$/
+
 /** Only schema-owned values go to stdout. Hooks, header values and credentials stay private. */
 function visible(path: string, value: unknown): unknown {
+  if (PLAIN.test(path)) return value
   if (
     /^(resources\.|deploy\.(?:state|strategy|isolation|retain|readiness\.|drainTimeout)|server\.(?:workers|port|queue|reserve|limits\.)|backend\.runtime|css\.|budgets\.|i18n\.(?:locales|source|routing)$|portable$|sourcemap$)/.test(
       path,
@@ -21,10 +28,9 @@ function visible(path: string, value: unknown): unknown {
     return value
   if (/^(?:backend\.routes|publicAssets)\.(?:include|exclude)$/.test(path)) return value
   if (/^og\.(?:mode|missing)$/.test(path)) return value
-  if (path === 'plugins' && Array.isArray(value))
-    return value.map((p) => (isPlainObject(p) ? p.name : 'plugin'))
   if (typeof value === 'boolean' || typeof value === 'number' || value === null) return value
-  return hidden
+  if (Array.isArray(value) && value.every((v) => typeof v === 'number')) return value
+  return isPlainObject(value) && Object.keys(value).length === 0 ? value : hidden
 }
 
 function layer(out: View, input: object, source: string, base = '') {
@@ -43,7 +49,7 @@ function layer(out: View, input: object, source: string, base = '') {
       )
     )
       layer(out, v, source, path)
-    else out[path] = { value: visible(path, v), source }
+    else out[path] = { value: v, source }
   }
 }
 
@@ -57,8 +63,11 @@ function effective(config: ResolvedConfig, origins: View) {
         include: config.publicAssets.include,
         exclude: config.publicAssets.exclude,
       },
-      plugins: config.plugins,
+      plugins: pluginNames(config.plugins),
       adapter: config.adapter?.name,
+      // As `backend.routes` and the app's name have it.
+      app: { ...config.app, routes: undefined },
+      env: { ...config.env, service: undefined },
       root: undefined,
       workDir: undefined,
       outDir: undefined,
@@ -71,24 +80,28 @@ function effective(config: ResolvedConfig, origins: View) {
   )
   for (const [key, field] of Object.entries(out)) {
     field.source = origins[key]?.source ?? field.source
+    const { value } = field
+    if (typeof value === 'string' && isAbsolute(value) && /(?:Dir|File)$/.test(key))
+      field.value = relative(config.root, value) || '.'
   }
   out.outDir = { value: relative(config.root, config.outDir), source: 'workspace' }
   out.workDir = { value: relative(config.root, config.workDir), source: 'workspace' }
   return out
 }
 
-export async function configView(
-  root: string,
-  name: string | undefined,
-  overrides: ConfigOverrides = {},
-) {
+/** The settings of an app as they are. `shown` keeps the private ones off the terminal. */
+async function settingsOf(root: string, name: string | undefined, overrides: ConfigOverrides) {
   const origins: View = {}
-  const config = await loadConfig(
-    root,
-    'production',
-    { ...overrides, trace: (source, options) => layer(origins, options, source) },
-    name,
-  )
+  const written: [source: string, settings: { plugins?: readonly Plugin[] }][] = []
+  const trace = (source: string, settings: object): void => void written.push([source, settings])
+  const config = await loadConfig(root, 'production', { ...overrides, trace }, name)
+  const listed = new Set(pluginNames(config.plugins))
+  for (const [source, settings] of written) {
+    layer(origins, settings, source)
+    // The options of a built-in plugin are at the keys that it stands for.
+    const plugins = settings.plugins?.filter((p) => listed.has(p.name)) ?? []
+    layer(origins, builtinOptions(plugins), source)
+  }
   layer(origins, { resources: resourceArgs([], process.env, name) }, 'environment')
   layer(origins, overrides, 'CLI')
   if (overrides.runtime || process.env.FYRQO_RUNTIME)
@@ -100,6 +113,38 @@ export async function configView(
   if (origins['resources.usage'] && config.resources?.usage !== 'inherit')
     origins['server.reserve'] = origins['resources.usage']
   return effective(config, origins)
+}
+
+const shown = (view: View): View =>
+  Object.fromEntries(
+    Object.entries(view).map(([path, s]) => [path, { ...s, value: visible(path, s.value) }]),
+  )
+
+export const configView = async (
+  root: string,
+  name: string | undefined,
+  overrides: ConfigOverrides = {},
+): Promise<View> => shown(await settingsOf(root, name, overrides))
+
+/** A setting's value as text: a function or an expression by its source, since each app reads the config anew. */
+const textOf = (value: unknown): string =>
+  JSON.stringify(value, (_key, v: unknown) =>
+    typeof v === 'function' || v instanceof RegExp ? String(v) : v,
+  ) ?? ''
+
+/** What two apps have that is not the same. Of a private value it says only that. */
+function differences(first: View, second: View): View[] {
+  const views = [shown(first), shown(second)]
+  for (const [path, a] of Object.entries(first)) {
+    const b = second[path]
+    if (!b) continue
+    const same = textOf(a.value) === textOf(b.value)
+    for (const view of views) {
+      if (same && a.source === b.source) delete view[path]
+      else if (!same && view[path]?.value === hidden) view[path].value = 'differs'
+    }
+  }
+  return views
 }
 
 export async function inspectCommand(
@@ -132,16 +177,12 @@ export async function inspectCommand(
         reserve: config.server.reserve,
         buildJobs: { rust: config.rust.jobs, images: config.images.jobs },
       }
-    } else views[key] = await configView(root, name, overrides)
+    } else views[key] = await settingsOf(root, name, overrides)
   }
   const [a, b] = Object.values(views)
-  if (operation === 'diff' && a && b) {
-    for (const k of Object.keys(a))
-      if (JSON.stringify(a[k]) === JSON.stringify(b[k])) {
-        delete a[k]
-        delete b[k]
-      }
-  }
+  const pair = operation === 'diff' && a && b ? differences(a, b) : []
+  for (const [i, [key, view]] of Object.entries(views).entries())
+    views[key] = pair[i] ?? shown(view)
   console.log(
     JSON.stringify(operation === 'resources' ? resources : views, null, json ? undefined : 2),
   )

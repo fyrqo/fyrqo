@@ -110,7 +110,7 @@ describe('a run', () => {
     expect(got).toEqual({ to: 'x' })
     expect(seen?.requestId).toBe('req-9')
     expect(seen?.job).toMatchObject({ name: 'mail', attempt: 1, attempts: 3 })
-    expect(seen?.platform).toEqual({ env: { A: 1 } })
+    expect<unknown>(seen?.platform).toEqual({ env: { A: 1 } })
     expect(events.map((e) => e.event)).toEqual(['queued', 'done'])
     expect(await drain(rt, {})).toEqual([])
   })

@@ -39,6 +39,8 @@ export default defineConfig({
 
 The short `routes` form and `backend.routes` configure the same [route filter](/docs/api-mode).
 Use one form per app. Each supplied list replaces the inherited list of that name.
+The lists decide about the shared `src/channels` too. For a channel `ops` of the admin pages, add
+`/_fyrqo/ch/ops` to the `exclude` list of `web` and to the `include` list of `admin`.
 Global plugins run first. Put app-specific `plugins` alongside `routes`.
 An inline app inherits the root source directory. Its catalogs default to a subdirectory
 named for the app under the shared catalog directory. Set `i18n.dir` on an app to choose
@@ -47,6 +49,41 @@ a path explicitly. Use `fyrqo i18n status --service web` to inspect just that ap
 Services with a start file of their own share the catalogs of the root, unless one sets `i18n.dir`. In a shared catalog
 each service only adds its texts: a build of one cannot know whether another still uses a text, so none is marked as
 obsolete. `fyrqo i18n prune` and the marks work for a service with a folder of its own.
+
+## Shared jobs
+
+Apps with one source folder have its `src/jobs` in common. Every app can send these jobs, and what an app
+sends runs in that app. The schedules run in one app: the first in the config. An app without a server of
+its own (a static site, Cloudflare Pages) and one with `server: { jobs: 'off' }` are passed over. To choose
+another app, set `server.jobs` there:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  services: {
+    web: { routes: { exclude: ['/api'] } },
+    api: { routes: { include: ['/api'] }, server: { jobs: 'on' } }, // the schedules run here
+  },
+})
+```
+
+`fyrqo build`, `fyrqo dev` and `fyrqo start` say which app it is. The build decides it, so also choose another app
+when you start the first one with `--jobs off`. With one [queue](/docs/jobs#drivers) for all
+apps (`jobs.driver: 'database'` and the same `data.db`), each of them takes jobs from it, and a run of a
+schedule still happens once. For jobs of its own, give an app a folder with
+[`jobs.dir`](#a-services-options).
+
+Apps with folders of their own can have a job of the same name, and one queue for all of them. Each app runs
+its own: in the queue, the name of such a job has the app in front (`billing/cleanup`), as `ctx.jobs.failed()`
+of another app shows it. Fyrqo knows of the one queue when the apps have the same `data.db`, or the same
+`src/hooks.ts` with your own driver. When each app has a hooks file for your database, give the jobs different
+names. Do that too for jobs that you send with a `key` from several Workers with `cloudflare-queues` and one KV
+namespace. The key is kept there, and one app's job would take the place of another's.
+
+That name changes when a second app gets a job `cleanup`, when that app no longer has it, and when you rename the
+app in front. Servers of the old version go on with the jobs that wait under the old name. The new ones leave them
+alone, since nobody can tell which app sent them. A dead letter from the time when the name was `cleanup` is
+`/cleanup` for them. So let the queue run empty before such a change, or give what is left to one of the apps
+afterwards, in the database: `UPDATE fyrqo_jobs SET name = 'billing/cleanup' WHERE name = 'cleanup'`.
 
 ## Public assets
 
@@ -155,7 +192,9 @@ export default defineService({ adapter: staticAdapter() })
 
 The project supplies defaults. The optional start file overrides those defaults. The named block
 overrides both. Deployment variables and CLI flags have the last word on settings they support.
-Use `fyrqo config show web` or `fyrqo config diff web api --json` to inspect safe values.
+Use `fyrqo config show web` to see the options of an app, each with where it was set, and `fyrqo config diff web api`
+to see what two apps have that is not the same, their plugins too. A value that may be private shows as `[redacted]`,
+or as `differs` when the other app has another one.
 
 ```ts title="fyrqo.config.ts"
 import { defineConfig } from 'fyrqo/config'
@@ -298,8 +337,6 @@ Vercel and Netlify want the project or site to exist: create it once. If yours h
 When two services would still take the same name, domain, queue or folder of a host, the build stops and names both.
 
 **Builds on the host's machines** (a Git repository connected to Vercel, Netlify or Cloudflare): one project there is for one service. Set its build command to `fyrqo build web`. The output then goes where the host looks for it, so its own deploy step needs no options.
-
-Services that share a source folder share its `src/jobs` too, and each deployment runs the schedules in it. To run them once, move the jobs to the folder of one service, or point the others at a folder of their own with [`jobs.dir`](#a-services-options).
 
 ## Calls between services
 

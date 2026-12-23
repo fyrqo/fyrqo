@@ -21,7 +21,7 @@ import { BUILTIN_PLUGINS, type BuiltinPluginName, isBuiltinName } from '#server'
 import type { CachePluginOptions } from '#server/builtin-plugins'
 import type { ApiConfig, FyrqoConfig, ResolvedApi, ResolvedConfig } from './config.ts'
 import type { BuiltinFeatures } from './crate-version.ts'
-import { moduleFiles } from './modules.ts'
+import { servedChannels } from './modules.ts'
 import { CONFIG_FILE } from './out-dir.ts'
 import { cors as corsSpec } from './schema-app.ts'
 import { warnOnce } from './warn-once.ts'
@@ -219,6 +219,20 @@ function cacheOptions(
   return rest
 }
 
+/** The names of all plugins that a config lists, by its list of those that are no built-ins. */
+const namesOf = new WeakMap<readonly Plugin[], string[]>()
+
+/** The names of the plugins of a resolved config as it lists them, the built-ins among them. */
+export const pluginNames = (plugins: readonly Plugin[]): string[] =>
+  namesOf.get(plugins) ?? plugins.map((p) => p.name)
+
+/** The options that the built-ins among `listed` stand for, each at its key: `health()` is `server.health`. */
+export function builtinOptions(listed: readonly Plugin[]): FyrqoConfig {
+  const config: FyrqoConfig = {}
+  for (const p of listed) if (isBuiltinPlugin(p)) apply(config, p)
+  return config
+}
+
 /**
  * Splits the built-in plugins from the others, and puts their options where the old keys put them (RFC 0031 §1).
  * A built-in listed twice is an error; an old key warns once per start, and the plugin wins over it.
@@ -229,6 +243,10 @@ export function withBuiltins(
   root = '',
 ): WithBuiltins {
   const plugins: Plugin[] = []
+  namesOf.set(
+    plugins,
+    listed.map((p) => p.name),
+  )
   const builtins: AnyBuiltin[] = []
   for (const p of listed) {
     if (!isBuiltinPlugin(p)) {
@@ -371,8 +389,7 @@ export function builtinUse(config: ResolvedConfig): BuiltinUse {
   const mentioned = sourcesMention(config.srcDir, ['cors', 'rateLimit', 'idempotent'])
   const compression = config.server.compression
   // A channel answers the pages of the trusted origins over SSE as it does over WebSocket.
-  const sharedChannels =
-    !!config.app.trustedOrigins?.length && moduleFiles(config.channelsDir).length > 0
+  const sharedChannels = !!config.app.trustedOrigins?.length && servedChannels(config).length > 0
   return {
     sessions: Boolean(config.app.session),
     idempotency: config.idempotency !== undefined || mentioned.has('idempotent'),

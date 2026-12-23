@@ -3,6 +3,7 @@ import { connect } from 'node:net'
 import { hostname } from 'node:os'
 import { loadConfig } from '../../src/cli/config.ts'
 import { type DevApp, serveDev } from '../../src/cli/dev.ts'
+import { RELOAD_PATH } from '../../src/cli/dev-client.ts'
 import { devHosts, refuseHost } from '../../src/cli/dev-hosts.ts'
 import { projects } from './fixtures/app.ts'
 
@@ -108,7 +109,8 @@ describe('live updates and the other tools of the dev server', () => {
   })
 })
 
-test('a request without a Host header gets an answer, not an error', async () => {
+/** A dev server with one app that answers every request with `page`. */
+const serving = (host?: string) => {
   const app: DevApp = {
     name: '',
     hosts: [],
@@ -122,10 +124,26 @@ test('a request without a Host header gets an answer, not an error', async () =>
     fetch: async () => new Response('page'),
     stop: async () => {},
   }
-  const { server } = serveDev((request) => ({ app, request }), 0, {
-    strict: false,
-    attempts: 1,
-  })
+  return serveDev((request) => ({ app, request }), 0, { strict: false, attempts: 1, host }).server
+}
+
+test('a server for the whole network still answers for its own names and pages only', async () => {
+  const server = serving('0.0.0.0')
+  const status = async (path: string, headers: Record<string, string>) =>
+    (await fetch(`http://127.0.0.1:${server.port}${path}`, { headers })).status
+  try {
+    const own = `127.0.0.1:${server.port}`
+    expect(await status('/', { host: own })).toBe(200)
+    expect(await status('/', { host: 'other.example' })).toBe(403)
+    expect(await status(RELOAD_PATH, { host: own, origin: `http://${own}` })).toBe(200)
+    expect(await status(RELOAD_PATH, { host: own, origin: 'https://other.example' })).toBe(403)
+  } finally {
+    await server.stop(true)
+  }
+})
+
+test('a request without a Host header gets an answer, not an error', async () => {
+  const server = serving()
   try {
     const answer = await new Promise<string>((resolve, reject) => {
       const client = connect(Number(server.port), '127.0.0.1', () =>

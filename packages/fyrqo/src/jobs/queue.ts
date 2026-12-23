@@ -30,6 +30,8 @@ export interface JobQueue {
   lock(key: string, now: number, until: number): Promise<boolean>
   /** Undo a schedule reservation when storing its job failed. */
   unlock?(key: string, until: number): Promise<void>
+  /** How many jobs of each name are due at `now` and not held: the log tells of those that no build knows any more. */
+  names?(now: number): Promise<{ name: string; jobs: number }[]>
 }
 
 /** The queues that only this process sees. */
@@ -40,11 +42,14 @@ export function markLocal(queue: JobQueue): void {
   local.add(queue)
 }
 
-/** The queues made on first use, and what makes each. */
+/** The queues that stand for another one: made on first use, or with a limit. */
 const later = new WeakMap<JobQueue, () => JobQueue>()
 
 /** Whether all instances of the app see the locks of `queue`. A queue of the app's own has to see to that (`lock`). */
-export const isShared = (queue: JobQueue): boolean => !local.has(later.get(queue)?.() ?? queue)
+export function isShared(queue: JobQueue): boolean {
+  const own = later.get(queue)
+  return own ? isShared(own()) : !local.has(queue)
+}
 
 /** A queue looked up on each call: the app's own may need the host's bindings, which come with the first request. */
 export function deferredQueue(get: () => JobQueue): JobQueue {
@@ -58,6 +63,7 @@ export function deferredQueue(get: () => JobQueue): JobQueue {
     retry: async (id, now) => get().retry(id, now),
     lock: async (key, now, until) => get().lock(key, now, until),
     unlock: async (key, until) => get().unlock?.(key, until),
+    names: async (now) => get().names?.(now) ?? [],
   }
   later.set(queue, get)
   return queue
@@ -65,6 +71,52 @@ export function deferredQueue(get: () => JobQueue): JobQueue {
 
 /** Encode both names unambiguously, using the same representation on both runtimes. */
 export const scopedKey = (name: string, key: string): string => `${JSON.stringify(name)}:${key}`
+
+/** What an app's jobs are called in the queue, by their own names: those that have another name there. */
+export type QueueNames = Readonly<Record<string, string>>
+
+/**
+ * `queue`, where the jobs in `names` have another name: apps with one queue can each have a job `cleanup`, and each
+ * takes its own and has its own locks. What waits there as `cleanup`, from before, is `/cleanup` here: nobody knows
+ * whose it is, and no job is called so. `others` are the jobs of the other apps, by their names there.
+ */
+export function renamed(
+  queue: JobQueue,
+  names: QueueNames = {},
+  others: readonly string[] = [],
+): JobQueue {
+  if (others.length === 0 && Object.keys(names).length === 0) return queue
+  const there = new Map(
+    Object.entries(names).flatMap(([name, inQueue]): [string, string][] => [
+      [name, inQueue],
+      [`/${name}`, name],
+    ]),
+  )
+  const here = new Map([...there].map(([name, inQueue]) => [inQueue, name]))
+  const sent = (job: JobRecord): JobRecord => ({ ...job, name: there.get(job.name) ?? job.name })
+  const taken = (job: JobRecord): JobRecord => ({ ...job, name: here.get(job.name) ?? job.name })
+  /** The key of a schedule's lock is `<name>@<tick>`. */
+  const lock = (key: string): string =>
+    key.replace(/^[^@]+(?=@)/, (name) => there.get(name) ?? name)
+  const out: JobQueue = {
+    push: async (job) => queue.push(sent(job)),
+    claim: async (name, limit, now, until) =>
+      (await queue.claim(there.get(name) ?? name, limit, now, until)).map(taken),
+    complete: async (id) => queue.complete(id),
+    fail: async (job, error, runAt, now) => queue.fail(sent(job), error, runAt, now),
+    release: async (jobs) => queue.release(jobs.map(sent)),
+    failed: async (limit) => (await queue.failed(limit)).map(taken),
+    retry: async (id, now) => queue.retry(id, now),
+    lock: async (key, now, until) => queue.lock(lock(key), now, until),
+    unlock: async (key, until) => queue.unlock?.(lock(key), until),
+    names: async (now) =>
+      ((await queue.names?.(now)) ?? [])
+        .filter(({ name }) => !others.includes(name))
+        .map(({ name, jobs }) => ({ name: here.get(name) ?? name, jobs })),
+  }
+  later.set(out, () => queue)
+  return out
+}
 
 /** Options of the memory driver. */
 export interface MemoryQueueOptions {

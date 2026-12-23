@@ -3,11 +3,19 @@ import { readRuleExports } from '#compiler/rust'
 import { readEnv } from '#config'
 import {
   CACHE_GUARDED,
+  CHANNEL_PREFIX,
   ENV_ROUTES_EXCLUDE,
   ENV_ROUTES_INCLUDE,
   RATE_LIMIT_KEY,
 } from '#config/defaults'
-import { deployLists, describeLists, type RouteLists, routeKept, unmatched } from '#config/paths'
+import {
+  deployLists,
+  describeLists,
+  type RouteLists,
+  routeKept,
+  servedByAll,
+  unmatched,
+} from '#config/paths'
 import { buildRules, fileRoute, type ResolvedRules, RULE_KEYS, routeTargets } from '#router/rules'
 import { scanRoutes } from '#router/scan'
 import type { RulesByPath } from '#spec'
@@ -16,7 +24,7 @@ import { type AppGates, type ServerCached, serverCached } from './render-options
 /** One route as `fyrqo routes` shows it. */
 export interface RouteLine {
   pattern: string
-  kind: 'page' | 'endpoint' | 'page + endpoint'
+  kind: 'page' | 'endpoint' | 'page + endpoint' | 'channel'
   served: boolean
   /** An endpoint's layouts, outermost first (`admin/+layout`): their guards, rules, hooks and `docs` cover it. */
   layouts?: readonly string[]
@@ -31,8 +39,8 @@ export interface RouteLine {
 
 /**
  * Every route the app has, whether `backend.routes`, narrowed by the deploy-time lists, serves it, and its rules:
- * the config's path rules that match its pattern, its layouts', its own, its methods' (RFC 0019 §7). `app`: what of
- * the app comes before every answer, with the file of its hooks.
+ * the config's path rules that match its pattern, its layouts', its own, its methods' (RFC 0019 §7). Then its realtime
+ * channels (`channels`, by name). `app`: what of the app comes before every answer, with the file of its hooks.
  */
 export async function routeReport(
   routesDir: string,
@@ -40,7 +48,11 @@ export async function routeReport(
   apiBase?: string,
   paths?: readonly RulesByPath[],
   endpoints?: ReadonlyMap<string, string>,
-  { hooks, ...app }: AppGates & { hooks?: string | undefined } = {},
+  {
+    hooks,
+    channels = [],
+    ...app
+  }: AppGates & { hooks?: string | undefined; channels?: readonly string[] } = {},
 ): Promise<{ routes: RouteLine[]; unmatched: string[] }> {
   const { routes } = await scanRoutes(routesDir, { apiBase, endpoints })
   const deployed = deployLists(readEnv(ENV_ROUTES_INCLUDE), readEnv(ENV_ROUTES_EXCLUDE))
@@ -86,11 +98,17 @@ export async function routeReport(
       }
     })
     .sort((a, b) => a.pattern.localeCompare(b.pattern))
+  const live = channels.map((name): RouteLine => {
+    const pattern = CHANNEL_PREFIX + name
+    const served = servedByAll([lists, deployed], pattern)
+    return { pattern, kind: 'channel', served, rules: [], computed: [] }
+  })
+  const all = [...lines, ...live]
   return {
-    routes: lines,
+    routes: all,
     unmatched: unmatched(
       lists,
-      routes.map((r) => r.pattern),
+      all.map((r) => r.pattern),
     ),
   }
 }

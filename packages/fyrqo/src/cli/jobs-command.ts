@@ -91,6 +91,8 @@ export async function jobsCommand(config: ResolvedConfig, args: string[]): Promi
   if (!host) throw new Error('This app has no jobs (src/jobs/<name>.ts).')
   const cannot = unreachable(host.driver)
   if (cannot && sub !== 'help') throw new Error(`fyrqo jobs ${sub}: ${cannot}`)
+  // A server runs what is queued here: this terminal may have neither the secrets nor the time for it.
+  host.queueOnly()
   const jobs = host.client({ env: {} })
   if (sub === 'failed') {
     const limit = Number(flags.get('--limit') ?? JOBS_FAILED_LIST)

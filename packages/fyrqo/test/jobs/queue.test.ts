@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sqlite } from '#data'
 import { databaseQueue, type JobQueue, type JobRecord, memoryQueue } from '#jobs'
+import { deferredQueue, renamed } from '../../src/jobs/queue.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-jobs-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -23,6 +24,8 @@ const record = (name: string, extra: Partial<JobRecord> = {}): JobRecord => ({
 const drivers: [string, () => JobQueue][] = [
   ['memory', () => memoryQueue()],
   ['database', () => databaseQueue(sqlite(join(dir, `q${++n}.db`)))],
+  // An app whose jobs have other names there does not notice.
+  ['renamed', () => renamed(memoryQueue(), { mail: 'web/mail', daily: 'web/daily', x: 'web/x' })],
 ]
 
 for (const [driver, make] of drivers)
@@ -122,6 +125,23 @@ for (const [driver, make] of drivers)
       expect(await q.lock('daily@2', 2000, 6000)).toBe(true)
       expect(await q.lock('daily@1', 5001, 9000)).toBe(true)
     })
+    test('two apps with a job of the same name: each takes its own, and has its own ticks', async () => {
+      const q = make()
+      const web = renamed(q, { send: 'web/send' })
+      const billing = renamed(q, { send: 'billing/send' })
+      const job = record('send')
+      await web.push(job)
+      expect(await billing.claim('send', 5, 2000, 9000)).toEqual([])
+      const [got] = await web.claim('send', 5, 2000, 9000)
+      expect(got).toEqual({ ...job, attempts: 1 })
+      if (got) await web.fail(got, 'down', null, 2000)
+      expect((await web.failed(5)).map((j) => j.name)).toEqual(['send'])
+      expect((await billing.failed(5)).map((j) => j.name)).toEqual(['web/send'])
+      const locks = [web, billing, web].map((app) => app.lock('send@1', 1000, 5000))
+      expect(await Promise.all(locks)).toEqual([true, true, false])
+      await web.unlock?.('send@1', 5000)
+      expect(await web.lock('send@1', 1000, 5000)).toBe(true)
+    })
     test('dead letters, newest first, limited', async () => {
       const q = make()
       for (const at of [1, 2, 3]) {
@@ -133,6 +153,34 @@ for (const [driver, make] of drivers)
       expect((await q.failed(2)).map((j) => j.error)).toEqual(['e3', 'e2'])
     })
   })
+
+describe('a queue that several apps use', () => {
+  const names = { mail: 'web/mail' }
+
+  test('what waits there from before a job got its name is not taken for the app’s own', async () => {
+    const queue = memoryQueue()
+    const web = renamed(queue, names)
+    const [before, own] = [record('mail'), record('mail')]
+    await queue.push(before)
+    await web.push(own)
+    expect((await web.claim('mail', 5, 2000, 9000)).map((job) => job.id)).toEqual([own.id])
+    const [old] = await web.claim('/mail', 5, 2000, 9000)
+    expect(old).toEqual({ ...before, name: '/mail', attempts: 1 })
+    if (old) await web.fail(old, 'no such job', null, 2000)
+    expect((await web.failed(5)).map((job) => job.name)).toEqual(['/mail'])
+    expect((await queue.failed(5)).map((job) => job.name)).toEqual(['mail'])
+  })
+
+  test('the names in it: the app’s own and those that nobody has, not those of the other apps', async () => {
+    const all = ['mail', 'web/mail', 'billing/mail', 'invoice', 'gone']
+    const queue = { ...memoryQueue(), names: async () => all.map((name) => ({ name, jobs: 1 })) }
+    const of = async (app: JobQueue) => (await app.names?.(0))?.map(({ name }) => name)
+    const others = ['billing/mail', 'invoice']
+    expect(await of(renamed(queue, names, others))).toEqual(['/mail', 'mail', 'gone'])
+    expect(await of(renamed(queue, {}, all.slice(1, 3)))).toEqual(['mail', 'invoice', 'gone'])
+    expect(await of(deferredQueue(() => queue))).toEqual(all)
+  })
+})
 
 describe('memory driver bounds', () => {
   test('push throws past maxQueued; dead letters past maxFailed are dropped', async () => {

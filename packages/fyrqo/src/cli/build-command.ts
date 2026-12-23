@@ -15,6 +15,7 @@ import { type BuildResult, build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { tauriIcons } from './icons.ts'
+import { saidSchedules } from './job-apps.ts'
 import { LoadingReport } from './loading-report.ts'
 import { generatePreviews } from './og.ts'
 import { type Output, removeSingleBuild, stageOutput } from './output.ts'
@@ -22,6 +23,7 @@ import { checkPageBudgets } from './page-budgets.ts'
 import { prerenderPages } from './prerender.ts'
 import { hookNote } from './reactive-modules.ts'
 import { buildNotes, checkRenderOptions, storeObjectNote } from './render-options.ts'
+import { type SharedSchedules, schedulesNote } from './run-build.ts'
 import { buildRust, buildWorker, cargoBin, checkPortable, type RustWorkerOptions } from './rust.ts'
 import { readCargo, writeAppSbom } from './sbom.ts'
 import { packageNotes, servesBundle } from './server-packages.ts'
@@ -46,14 +48,17 @@ export interface BuiltService {
   runtime: ResolvedConfig['backend']['runtime']
   /** The Rust server binary's name in `server/`. */
   binary: string
+  /** Who runs the schedules of the jobs folder it shares with other apps. */
+  schedules?: SharedSchedules
 }
 
-function writeService(config: ResolvedConfig): void {
+function writeService(config: ResolvedConfig, schedules: SharedSchedules | undefined): void {
   if (config.service) {
     const built: BuiltService = {
       name: config.service.name,
       runtime: config.backend.runtime,
       binary: config.rust.binary,
+      ...(schedules ? { schedules } : {}),
     }
     writeFileSync(join(config.outDir, SERVICE_FILE), `${JSON.stringify(built, null, 2)}\n`)
   }
@@ -150,6 +155,8 @@ async function buildInto(
       : (await import('#adapters/bun')).bunAdapter())
   const isStatic = adapter.name === 'fyrqo/adapters/static'
   const { serverEntry, clientDir } = result
+  const schedules = await saidSchedules(config)
+  if (schedules) log(schedulesNote(schedules))
   const { routes, options: built } = await builtApp(serverEntry)
   const serverless = serverlessHost(config)
   const host = { ...(serverless ? { serverless } : {}), static: isStatic }
@@ -231,7 +238,7 @@ async function buildInto(
   if (isStatic) checkPages()
   if (mode === 'files') writeReport(config, loading, log)
   if (config.sbom || options.sbom) writeSbom(config, options.version, result, native, log)
-  writeService(config)
+  writeService(config, schedules)
   return result
 }
 

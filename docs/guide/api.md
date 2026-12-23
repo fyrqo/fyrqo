@@ -661,12 +661,12 @@ type ParentProps<P = Record<string, never>> = P & {
 
 #### `Platform`
 
-What the host passes with each request: Cloudflare's `env`, `ctx` and `cf`, and so on. Empty
-here; `fyrqo sync` fills it in for the configured adapter (`.fyrqo/types/cloudflare.d.ts`), so
-`ctx.platform.env.DB` is typed without a cast.
+What the host passes with each request. `fyrqo sync` adds Cloudflare's `env`, `ctx` and `cf`
+(`.fyrqo/types/cloudflare.d.ts`), so `ctx.platform.env.DB` is typed without a cast. For another host, the app names
+the `env` it reads in a declaration of its own.
 
 ```ts
-interface Platform {
+interface Platform extends ServerPlatform {
 }
 ```
 
@@ -2043,10 +2043,11 @@ function localeHandler(manifest: LocaleManifest): (request: Request, next: (requ
 
 #### `localePage`
 
-Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools.
+Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools. `slashes`: the
+app's `trailingSlash`, so that each link is an address that answers without a redirect.
 
 ```ts
-function localePage(o: LocaleManifest, path: string, origin?: string, search?: string, protocol?: string): {
+function localePage(o: LocaleManifest, path: string, origin?: string, search?: string, protocol?: string, slashes?: TrailingSlash): {
     languages: {
         code: string;
         og: string;
@@ -2664,12 +2665,12 @@ The request, as resolution reads it.
 
 #### `Platform`
 
-What the host passes with each request: Cloudflare's `env`, `ctx` and `cf`, and so on. Empty
-here; `fyrqo sync` fills it in for the configured adapter (`.fyrqo/types/cloudflare.d.ts`), so
-`ctx.platform.env.DB` is typed without a cast.
+What the host passes with each request. `fyrqo sync` adds Cloudflare's `env`, `ctx` and `cf`
+(`.fyrqo/types/cloudflare.d.ts`), so `ctx.platform.env.DB` is typed without a cast. For another host, the app names
+the `env` it reads in a declaration of its own.
 
 ```ts
-interface Platform {
+interface Platform extends ServerPlatform {
 }
 ```
 
@@ -6216,6 +6217,7 @@ claimed again once that has passed. `claim` counts the attempt, so a job that ki
 | `retry` | `(id: string, now: number): Promise<boolean>` | A dead letter queued again, due now, its attempts from zero. False when there is none with that id. |
 | `lock` | `(key: string, now: number, until: number): Promise<boolean>` | Takes `key` until `until` (ms): true for the first caller only. One run per schedule tick across instances. |
 | `unlock?` | `(key: string, until: number): Promise<void>` | Undo a schedule reservation when storing its job failed. |
+| `names?` | `(now: number): Promise<{ name: string; jobs: number; }[]>` | How many jobs of each name are due at `now` and not held: the log tells of those that no build knows any more. |
 
 #### `JobRecord`
 
@@ -6918,7 +6920,7 @@ type ContextJobs = Jobs | Record<string, Job>
 | `route?` | `NonNullable<RouteInfo['id']>` | `ctx.route.id`: the route's id (`'/blog/[slug]'`). Default: the URL's path. |
 | `search?` | `Record<string, unknown>` |  |
 | `locals?` | `Record<string, unknown>` |  |
-| `platform?` | `Platform` |  |
+| `platform?` | `Platform \| Record<string, unknown>` | What the host would pass, as far as the test needs it. |
 | `kv?` | `AppKv` | Default: in memory, fresh for each context. |
 | `db?` | `AppDatabase` | Default: a temporary SQLite database, fresh for each context. Give your own driver to test with it. |
 | `files?` | `AppFiles` | Default: in memory, fresh for each context. |
@@ -8348,12 +8350,12 @@ type PageProps<R = unknown, P extends Params = Params> = IsId<R> extends true ? 
 
 #### `Platform`
 
-What the host passes with each request: Cloudflare's `env`, `ctx` and `cf`, and so on. Empty
-here; `fyrqo sync` fills it in for the configured adapter (`.fyrqo/types/cloudflare.d.ts`), so
-`ctx.platform.env.DB` is typed without a cast.
+What the host passes with each request. `fyrqo sync` adds Cloudflare's `env`, `ctx` and `cf`
+(`.fyrqo/types/cloudflare.d.ts`), so `ctx.platform.env.DB` is typed without a cast. For another host, the app names
+the `env` it reads in a declaration of its own.
 
 ```ts
-interface Platform {
+interface Platform extends ServerPlatform {
 }
 ```
 
@@ -8971,6 +8973,7 @@ Bindings reach loaders as `ctx.platform.env`, typed by `fyrqo sync`.
 ```ts
 function cloudflareAdapter(options?: CloudflareAdapterOptions): {
     name: string;
+    target: 'workers' | 'pages';
     serverTarget: 'browser';
     runtimes: ['ts', 'rust'];
     serverOnly: string[];
@@ -9125,7 +9128,7 @@ See [Deployment](/docs/deployment).
 Builds `dist/lambda/index.mjs` (handler: `index.handler`, or `index.stream` for a function URL that streams its
 answers) and `dist/lambda/client` for S3/CloudFront.
 Route the build's files (`/_fyrqo/*`, or your `assetsPrefix`) and public files to S3, everything else to the
-function URL.
+function: behind a function URL, API Gateway or a load balancer.
 
 ```ts
 function awsLambdaAdapter(): {
@@ -9212,8 +9215,8 @@ Building blocks for an adapter of your own. See [Deployment](/docs/deployment).
 | `checkOutputFiles` | Fails when two inputs would write the same file (`/` and `/index` both write `index.html`), or one would overwrite a file already in `dir` (from `public/`), naming every clash in one message before anything is written. |
 | `headerRoutes` | The same rules as Vercel routes (Build Output API). |
 | `headersFile` | The `_headers` file Cloudflare (Pages, Workers assets) and Netlify read. |
-| `remotePattern` | A remote image pattern (`https://cms.example.com/uploads/**`) split into its parts. |
-| `remoteRegex` | A remote image pattern as a regular expression (`*`. |
+| `remotePattern` | A remote image pattern as Vercel reads it. |
+| `remoteRegex` | A remote image pattern as Netlify reads it. |
 | `renderNative` | Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin). |
 | `staticPathRules` | Path rules for static files in `dir`, e.g. |
 | `writeHeaders` | Writes `_headers` to `out`, keeping the rules of an app's own `_headers` (copied there from its public dir). |
@@ -9226,7 +9229,12 @@ packages the build copied next to the server, because a bundle cannot hold them,
 ```ts
 function bundle(ctx: AdapterContext, code: string, outdir: string, naming: string, target: 'node' | 'browser' | 'bun', 
 /** More imports to leave to the platform (`cloudflare:*` on Workers). */
-external?: string[]): Promise<void>
+external?: string[], 
+/**
+ * With `sourcemap` in the config, the source map stays next to the file, linked: for a server that is started from
+ * its folder. Default: it goes to `dist/sourcemaps/server/`, since a host gets the whole folder of a function.
+ */
+mapBeside?: boolean): Promise<void>
 ```
 
 #### `checkOutputFiles`
@@ -9266,19 +9274,21 @@ function headersFile(ctx?: HeadersContext): string
 
 #### `remotePattern`
 
-A remote image pattern (`https://cms.example.com/uploads/**`) split into its parts.
+A remote image pattern as Vercel reads it: an anchored expression for the host, and one for the path. The port is
+always there: Vercel takes every port of a pattern without one.
 
 ```ts
 function remotePattern(pattern: string): {
     protocol: string;
     hostname: string;
+    port: string;
     pathname: string;
 }
 ```
 
 #### `remoteRegex`
 
-A remote image pattern as a regular expression (`*`: within a segment, `**`: anything).
+A remote image pattern as Netlify reads it: one anchored expression for the address, with any query.
 
 ```ts
 function remoteRegex(pattern: string): string

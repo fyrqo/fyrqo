@@ -48,7 +48,11 @@ describe('what one process keeps for itself', () => {
     }
     expect(await state({}, said)).toEqual([])
     // SQLite without a file is as private as memory.
-    expect(await state({ ...session, data: { kv: { driver: 'sqlite' } } }, files)).toHaveLength(3)
+    for (const path of [undefined, ':memory:', 'file::memory:?cache=shared', 'file:a?mode=memory'])
+      expect(
+        await state({ ...session, data: { kv: { driver: 'sqlite', path } } }, files),
+        path,
+      ).toHaveLength(3)
   })
 
   test('what the path rules of the config turn on', async () => {

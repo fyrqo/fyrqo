@@ -12,6 +12,7 @@ import { type DevApp, devApp, serveDev, stopOnSignals } from './dev.ts'
 import { RELOAD_PATH, SERVICE_PARAM } from './dev-client.ts'
 import { devHosts, inAddress } from './dev-hosts.ts'
 import { STACK_PATH } from './dev-stack.ts'
+import { scheduleNotes } from './job-apps.ts'
 import { candidate, movedNote } from './listen.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { resolveService, runApps } from './services.ts'
@@ -84,9 +85,11 @@ export async function devServices(
   const names = selection?.names.length ? selection.names : Object.keys(config.services)
   const generate = typeGenerators()
   // The types of all of them, first and after each rebuild: an editor open on one service sees the others' routes.
+  let notes: ReadonlySet<string> | undefined
   const writeTypes = async (): Promise<void> => {
     try {
       const all = await loadServices(root, 'dev', overrides, selection?.names)
+      notes ??= await scheduleNotes(all.services)
       await generate(all.app)
       await writeServicesTypes(all.app, all.services, !selection?.names.length)
     } catch (e) {
@@ -176,5 +179,6 @@ export async function devServices(
     served(i)
     console.log(`    ${lines[i]}`)
   })
+  for (const note of notes ?? []) console.log(`\n  ${note}`)
   console.log('')
 }

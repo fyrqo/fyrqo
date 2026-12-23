@@ -11,12 +11,12 @@ import { realPath } from '#config/fs'
 import { mergedRouteTypes, type ScanResult, scanRoutes, serviceEndpoints } from '#router/scan'
 import { hooksModule, writeAppTypes, writeChannelChecks, writeIfChanged } from './app-types.ts'
 import { importReaches, importsOf } from './boundary.ts'
-import { channelFiles } from './build.ts'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
 import { type CrateInfo, findCrates } from './crates.ts'
 import { writeElementTypes } from './element-types.ts'
 import { writeEnvTypes } from './env.ts'
 import { jobFiles } from './jobs-build.ts'
+import { servedChannels } from './modules.ts'
 import { dataForTypes } from './native-data.ts'
 import { writePluginTypes } from './plugins.ts'
 import { writeRustTypes } from './rust.ts'
@@ -169,7 +169,7 @@ function writeRegistry(
         options: {
           routesDir: s.routesDir,
           outDir,
-          channels: channelFiles(s.channelsDir),
+          channels: servedChannels(s),
           jobs: jobFiles(s),
           ...(hooksFile ? { hooks: hooksFile } : {}),
         },

@@ -77,8 +77,8 @@ export function netlifyAdapter(): {
           ? `  netlify.toml → [build] publish = "${publish}"`
           : `  deploy: netlify deploy --no-build --dir ${publish} --functions ${relative(ctx.root, fnDir)} --site ${serviceName(appName(ctx.root), ctx.service.name)}`,
       )
-      // `<Image>` with `images.loader: 'netlify'`: remote sources must be allowed by the Image CDN.
-      if (ctx.images?.loader === 'netlify' && ctx.images.remote.length > 0)
+      // `<Image>` with the loader `netlify`: remote sources must be allowed by the Image CDN.
+      if (ctx.images && ctx.images.remote.length > 0)
         ctx.log(
           `  netlify.toml → [images] remote_images = ${JSON.stringify(ctx.images.remote.map(remoteRegex))}`,
         )
