@@ -12,6 +12,8 @@ export interface RouteLine {
   pattern: string
   kind: 'page' | 'endpoint' | 'page + endpoint'
   served: boolean
+  /** An endpoint's layouts, outermost first (`admin/+layout`): their guards, rules, hooks and `docs` cover it. */
+  layouts?: readonly string[]
   /** Its effective rules, for its page (`page`) and each method, each value with where it came from. */
   rules: { target: string; rules: ResolvedRules }[]
   /** Rule exports that are not literals: their values are known only once the route runs. */
@@ -43,11 +45,14 @@ export async function routeReport(
   const lines = routes
     .map((r): RouteLine => {
       const { route, method } = fileRoute(r, routesDir, read)
-      const own = [r.page, r.endpoint, ...r.layouts].filter((f) => f !== undefined)
+      const own = [r.page, r.endpoint, ...(r.ruleLayouts ?? r.layouts)].filter(
+        (f) => f !== undefined,
+      )
       return {
         pattern: r.pattern,
         kind: r.page && r.endpoint ? 'page + endpoint' : r.page ? 'page' : 'endpoint',
         served: routeKept(lists, r.pattern) && routeKept(deployed, r.pattern),
+        ...(r.endpoint ? { layouts: route.layoutIds ?? [] } : {}),
         rules: routeTargets(route).map((target) => ({
           target,
           rules: buildRules(route, target, paths, method),
@@ -73,6 +78,7 @@ export function formatRouteReport(
   const width = Math.max(5, ...report.routes.map((r) => r.pattern.length))
   const rows = report.routes.flatMap((r) => [
     `${r.served ? '✓' : '·'} ${r.pattern.padEnd(width)}  ${r.kind}${r.served ? '' : '  (left out)'}`,
+    ...(r.layouts ? [`    layouts ${r.layouts.join(', ') || 'none'}`] : []),
     ...r.rules.flatMap(({ target, rules }) => ruleLines(target, rules)),
     ...r.computed.map((c) => `    ? ${c}: not a literal, known when the route runs`),
   ])

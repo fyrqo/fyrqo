@@ -128,7 +128,7 @@ or boolean returns 400 before the function runs. Run `fyrqo build --runtime rust
 
 | Declaration | HTTP contract |
 | --- | --- |
-| `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `OPTIONS` | A literal absolute path with static segments and required `[name]` parameters. Give each method and path one owner. |
+| `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `OPTIONS` | A literal absolute path with static segments and required `[name]` parameters. It can name a [route group](#the-layouts-of-an-endpoint). Give each method and path one owner. |
 | Parameter matching `[name]` | Required path value. Use `String`, `&str`, `bool`, `f32`, `f64`, or a signed or unsigned 8, 16, 32 or 64-bit integer. Use strings for IDs beyond JavaScript's safe integer range. `usize` and `isize` inputs use portable 32-bit bounds. |
 | `body` on POST, PUT or PATCH | JSON payload. Supports the scalar types above, `Vec<T>`, `Option<T>` and public named structs in the same crate. Use public fields or derive `fyrqo::Data`. Simple serde `rename`, `rename_all`, `default` and `skip` are supported. |
 | Other parameters | Scalar query values. `Option<T>` makes one optional. A leading `&fyrqo::Ctx` has the same detached platform context as a Rust export. |
@@ -136,11 +136,79 @@ or boolean returns 400 before the function runs. Run `fyrqo build --runtime rust
 
 Use the fully qualified attribute on a public, non-generic function in `backend.crate` or a
 workspace member under it. Function names must be unique per crate. Each named app selects
-its own crate. `api.base`, `backend.routes`, inherited layout rules, hooks, plugins and
+its own crate. `api.base`, `backend.routes`, [layouts](#the-layouts-of-an-endpoint), hooks, plugins and
 [OpenAPI validation](/docs/openapi) work as for `+server.ts`. Apply authentication there.
 Write a `+server.ts` calling a Rust export for request headers, custom statuses, recursive
 types, flattened structs or custom serialization. A route can have several Rust methods
 or one `+server.ts` module. Mixing the two at one URL is a build error.
+
+### The layouts of an endpoint
+
+An endpoint belongs to the deepest folder of `src/routes` whose URL its path begins with, as if its `+server.ts` were
+there. The layouts of that folder cover it: their [`guard`](/docs/sessions#guards),
+[`rules`](/docs/routing#route-rules), `before`, `after` and `docs`. `fyrqo routes` lists the layouts of each endpoint.
+Check there that a private endpoint is under its guard.
+
+```ts title="src/routes/orgs/[orgId]/+layout.ts"
+import type { RequestContext } from 'fyrqo/server'
+
+export const guard = (ctx: RequestContext<{ orgId: string }>) =>
+  ctx.session.get('org') === ctx.params.orgId
+```
+
+```rust title="server/src/lib.rs"
+// Under that guard. The URL is /orgs/acme/members.
+#[fyrqo::api(GET, "/orgs/[org_id]/members")]
+pub fn members(org_id: String) -> Vec<String> { /* … */ }
+```
+
+| Path | In `src/routes` | Covered by |
+| --- | --- | --- |
+| `/orgs/[org_id]/members` | `orgs/[orgId]/+layout.ts` | The root layout and the one of `orgs/[orgId]` |
+| `/dash/stats` | `(app)/+layout.ts`, `(app)/dash/+page.tsx` | The root layout and the one of `(app)` |
+| `/health` | `(app)/+layout.ts` | The root layout only. No folder in `(app)` has this URL |
+| `/(app)/health` | `(app)/+layout.ts` | The root layout and the one of `(app)`, which the path names |
+| `/users/search` | `users/[id]/+layout.ts` | The root layout only. A fixed segment is not in the folder of a parameter |
+
+- **Parameters** have the names of the folder where the two paths meet. The endpoint above is `/orgs/[orgId]/members`
+  in the typed client, in the OpenAPI document and as `ctx.route.id`. Hooks in `src/hooks.ts`, plugins and Rust hooks
+  see these names too, so they read the parameter `orgId`. The function keeps its own argument, `org_id`.
+- **The same name twice** keeps an endpoint out of a folder. `/orgs/[org_id]/members/[id]` is not in `orgs/[id]`, since
+  its route would have two parameters called `id`. To be in that folder, give the last one another name: `[member_id]`.
+- **A page and an endpoint** at one URL are one route, in the page's folder. `POST /` is in `(site)` when the page of
+  `/` is `(site)/+page.tsx`.
+- **Route groups** are not in the URL, so a path need not name one. Two groups can have the same URL: `(app)/dash` and
+  `(admin)/dash`. Write the group you mean into the path: `#[fyrqo::api(GET, "/(app)/dash/stats")]`. The URL stays
+  `/dash/stats`.
+- **`[[name]]` and `[...name]` folders** cannot hold a Rust endpoint. A `+server.ts` can be in any folder: write it in
+  the one you mean and call the function from it as an `#[fyrqo::export]`.
+
+#### Layouts that do not cover it
+
+Another folder can match the URL too and have a layout that the endpoint does not get. That is a folder in another
+group, a `[[name]]` or `[...name]` folder such as `(site)/[...slug]` for the pages of a site, or one that would give the
+route the same parameter name twice. The build says so:
+
+- It stops when that layout has a `guard` or a `before` hook, because an access check could be missing.
+- It goes on with a warning when the layout has only `rules`, `after` or `docs`.
+
+`fyrqo dev`, `check` and `routes` say the same. The message names the endpoint, the layout and what to write. For
+endpoints that need nothing of the site's layouts, make a route group once and name it in their paths:
+
+```ts title="src/routes/(api)/+layout.ts"
+export {}
+```
+
+```rust title="server/src/lib.rs"
+// The URL is /api/items.
+#[fyrqo::api(GET, "/(api)/api/items")]
+pub fn items() -> Vec<String> { /* … */ }
+```
+
+What should cover all of them, such as a guard, goes into that `+layout.ts`.
+
+A layout that only renders pages does not count, and an `export *` counts as a guard. An endpoint that
+`backend.routes` leaves out is not checked.
 
 ## Calling Rust from TS
 

@@ -128,6 +128,7 @@ import { rustApiFiles } from './rust-api.ts'
 import { isolationMessage, serviceOwners } from './service-run.ts'
 import { assertSources } from './sources.ts'
 import { validatorCode } from './validator-code.ts'
+import { warnOnce } from './warn-once.ts'
 import { perProcessState, serverlessJobsNotes, serverlessNote } from './workers.ts'
 
 /**
@@ -667,7 +668,7 @@ export async function build(
   assertPublicEnv(config.env, buildEnv)
   const env = publicEnv(config.env, buildEnv)
   const crates = findCrates(config.root, config.backend.crate)
-  const endpoints = rustApiFiles(config, crates)
+  const endpoints = rustApiFiles(config, crates, (message) => warnOnce(config.root, message))
   // Before bundling: a build that fails later still updates the route types.
   if (config.routes.types)
     await writeRouteTypes(config.workDir, config.routesDir, {

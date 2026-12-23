@@ -4,6 +4,7 @@ import { within, writeIfChanged } from '#config/fs'
 import type { ResolvedConfig } from './config.ts'
 import { type CrateInfo, findCrates, type RustExport } from './crates.ts'
 import { splitTop } from './data-types.ts'
+import { endpointFolders, paramNames } from './rust-api-folder.ts'
 
 type Source = 'params' | 'query' | 'body' | 'response'
 
@@ -58,17 +59,26 @@ function schema(crate: CrateInfo, rust: string, source: Source, stack: string[] 
 
 const object = (fields: string[]) => `s.object({ ${fields.join(', ')} })`
 
-function handler(crate: CrateInfo, fn: RustExport, method: string, path: string): string {
+/** One method's `route()`. `folder` is `path` as the route tree has it, with the names of its parameters. */
+function handler(
+  crate: CrateInfo,
+  fn: RustExport,
+  method: string,
+  path: string,
+  folder: string,
+): string {
   const params: string[] = []
   const query: string[] = []
   const spec: string[] = []
-  const names = [...path.matchAll(/\[(\w+)\]/g)].map(([, name]) => name)
-  if (names.length !== new Set(names).size) throw new Error(`repeated path parameter in ${path}`)
+  const own = paramNames(path)
+  const names = paramNames(folder)
   const args = fn.params.map(({ name, rust }) => {
     if (!/^[a-zA-Z_]\w*$/.test(name) || name === '_') throw new Error('use named arguments')
-    if (names.includes(name)) {
-      params.push(field(name, schema(crate, rust, 'params')))
-      return `input.params.${name}`
+    // The function's argument by its place in the path: the folder may call the parameter something else.
+    const param = names[own.indexOf(name)]
+    if (param !== undefined) {
+      params.push(field(param, schema(crate, rust, 'params')))
+      return `input.params${/^\d/.test(param) ? `[${JSON.stringify(param)}]` : `.${param}`}`
     }
     if (name === 'body') {
       if (!['POST', 'PUT', 'PATCH'].includes(method))
@@ -91,37 +101,45 @@ function handler(crate: CrateInfo, fn: RustExport, method: string, path: string)
 export const ${method} = route({ ${spec.join(', ')} }, async (${args.length ? '_ctx, input' : ''}) => json(${call}))`
 }
 
-/** Generates one ordinary endpoint module per URL in the app's own backend crate or workspace. */
+/**
+ * Generates one ordinary endpoint module per URL in the app's own backend crate or workspace, by the route folder
+ * whose `+server.ts` it stands for. `warn` gets a message for each layout that an endpoint's URL matches but that does
+ * not cover the endpoint, unless that stops the build.
+ */
 export function rustApiFiles(
-  config: Pick<ResolvedConfig, 'root' | 'backend' | 'workDir'>,
+  config: Pick<ResolvedConfig, 'root' | 'backend' | 'workDir' | 'routesDir' | 'api'>,
   crates: readonly CrateInfo[] = findCrates(config.root, config.backend.crate),
+  warn?: (message: string) => void,
 ): Map<string, string> {
   const groups = new Map<string, Map<string, string>>()
   const owner = resolve(config.root, config.backend.crate)
+  const { folderOf, warnings } = endpointFolders(config)
   for (const crate of crates) {
     if (!within(owner, crate.dir)) continue
     for (const fn of crate.exports) {
       if (!fn.api) continue
       const { path, method } = fn.api
-      const handlers = groups.get(path) ?? new Map<string, string>()
       try {
         if (
           !/^[a-zA-Z_]\w*$/.test(crate.ident) ||
           crate.exports.some((other) => other !== fn && other.name === fn.name)
         )
           throw new Error(`expected a unique export name in ${crate.ident}`)
+        const folder = folderOf(method, path)
+        const handlers = groups.get(folder) ?? new Map<string, string>()
         if (handlers.has(method)) throw new Error(`duplicate ${method} ${path}`)
-        handlers.set(method, handler(crate, fn, method, path))
+        handlers.set(method, handler(crate, fn, method, path, folder))
+        groups.set(folder, handlers)
       } catch (e) {
         throw new Error(
           `${fn.file}: #[fyrqo::api] ${fn.name}: ${e instanceof Error ? e.message : e}`,
         )
       }
-      groups.set(path, handlers)
     }
   }
+  if (warn) for (const message of warnings()) warn(message)
   const modules = new Map<string, string>()
-  for (const [path, handlers] of groups) {
+  for (const [folder, handlers] of groups) {
     const code = `import { route, s } from 'fyrqo/openapi'
 import { json } from 'fyrqo/server'
 ${[...handlers.values()].join('\n')}
@@ -129,11 +147,11 @@ ${[...handlers.values()].join('\n')}
     const file = join(
       config.workDir,
       'rust-api',
-      Bun.hash(`${config.backend.crate}:${path}`).toString(36),
+      Bun.hash(`${config.backend.crate}:${folder}`).toString(36),
       '+server.ts',
     )
     writeIfChanged(file, code)
-    modules.set(path.slice(1), file)
+    modules.set(folder, file)
   }
   return modules
 }

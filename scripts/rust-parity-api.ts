@@ -10,6 +10,8 @@ export interface Case {
   method?: string
   headers?: Record<string, string>
   body?: string
+  /** What both must answer, where the same wrong answer from both would say nothing. */
+  status?: number
 }
 
 /** A JSON body's content type. */
@@ -115,6 +117,30 @@ export const builtinCases: Case[] = [
     (path) => ({ path, method: 'POST', headers: json, body: '"  one two"' }),
   ),
   { path: '/api/stats/2', method: 'POST', headers: json, body: 'false' },
+  // The layouts of the folder a Rust endpoint is in by its URL: a guard that reads `ctx.params.orgId`, a `before` hook,
+  // a body limit and a header. Then a route group's, by the folder in it and by its name in the path, with a rate limit.
+  { path: '/orgs/acme/members/7', status: 403 },
+  { path: '/orgs/acme/members/7', headers: { 'x-member': 'other' }, status: 403 },
+  { path: '/orgs/acme/members/7', headers: { 'x-member': 'acme' }, status: 200 },
+  { path: '/orgs/acme/members/x', headers: { 'x-member': 'acme' }, status: 400 },
+  { path: '/orgs/closed/members/7', headers: { 'x-member': 'closed' }, status: 410 },
+  ...[
+    { body: '"Ada"', member: 'acme', status: 200 },
+    { body: '"Ada"', member: 'other', status: 403 },
+    { body: JSON.stringify('x'.repeat(40)), member: 'acme', status: 413 },
+  ].map(({ body, member, status }) => ({
+    path: '/orgs/acme/members/7',
+    method: 'PUT',
+    headers: { ...json, 'x-member': member },
+    body,
+    status,
+  })),
+  { path: '/queue', status: 403 },
+  { path: '/queue', headers: { 'x-member': 'staff' }, status: 200 },
+  { path: '/(staff)/queue', headers: { 'x-member': 'staff' }, status: 404 },
+  { path: '/reports/2026', status: 403 },
+  { path: '/reports/2026', headers: { 'x-member': 'staff' }, status: 200 },
+  { path: '/reports/2026', headers: { 'x-member': 'staff' }, status: 429 },
   {
     path: '/api/hello',
     method: 'OPTIONS',
@@ -167,8 +193,9 @@ export function headersToCompare(c: Case, compareVary: boolean): string[] {
     'www-authenticate',
     'deprecation',
     'sunset',
-    // Set by the tenant plugin of examples/rust-app (RFC 0031).
+    // Set by the tenant plugin of examples/rust-app (RFC 0031), and by the rules of its layouts.
     'x-tenant',
+    'x-section',
     ...BUILTIN_HEADERS,
     ...(compareVary ? ['vary'] : []),
   ]

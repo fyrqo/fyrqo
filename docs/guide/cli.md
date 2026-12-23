@@ -27,7 +27,7 @@ loading project configuration. Arguments after `--` do not request help.
 | `fyrqo deploy proxy <name>` | Serve the [built-in TCP proxy](/docs/blue-green#built-in-tcp-proxy) independently of the two application slots |
 | `fyrqo deploy plan [name]` | Resolve [deployment plans](/docs/blue-green). Use `fyrqo deploy apply name --release <revision>` with a prepared target |
 | `fyrqo start` | Runs the build as production does: the TS server, or the Rust binary it was built for. `fyrqo start billing` runs that [service](/docs/services#fyrqo-build-and-fyrqo-start); without a name, every service, a process each |
-| `fyrqo routes [service]` | Lists every route (page, endpoint or both), whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it, and its effective [route rules](/docs/routing#route-rules) for its page and each method, with where each value came from; warns about a path that matches no route |
+| `fyrqo routes [service]` | Lists every route (page, endpoint or both), whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it, the layouts that cover each endpoint, and its effective [route rules](/docs/routing#route-rules) for its page and each method, with where each value came from; warns about a path that matches no route |
 | `fyrqo jobs [list] [--service name]` | Lists the [jobs](/docs/jobs) of the last build: their options, schedule and next run |
 | `fyrqo jobs failed` | The dead letters (`--limit <n>`, default 100), with the `database` driver: what every instance shares |
 | `fyrqo jobs retry <id>` | Queues a dead letter again, its attempts counted from zero |

@@ -167,10 +167,12 @@ export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: 
 - On the static adapter, `cache` and `headers` go into `_headers`; a rate limit is a build error (the paths would be
   open), and `cors`, `bodyLimit` and `timeout` are warnings naming the rule.
 
-`fyrqo routes` prints each route's effective rules, for its page and each method, and where each value came from:
+`fyrqo routes` prints the layouts that cover each endpoint, then each route's effective rules, for its page and each
+method, and where each value came from:
 
 ```text
 ✓ /admin/users  page + endpoint
+    layouts +layout, admin/+layout
     page    cache: private  ← admin/+layout
     GET     rateLimit: 20 per 60s by session  ← admin/+layout
     POST    bodyLimit: 1000000 bytes  ← /api/**

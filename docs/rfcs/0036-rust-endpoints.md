@@ -27,6 +27,10 @@ once and call it from TypeScript, including during development.
    of the checkout location. Reject duplicate methods, ambiguous parameter names and competing
    `+server` modules. Route mounting, filtering, layout rules, plugins, client types, validation
    and OpenAPI use the ordinary route pipeline.
+   Place an endpoint in the deepest folder of `src/routes` whose URL its path begins with, as a
+   `+server.ts` there: it has that folder's layouts and parameter names. A path can name a route
+   group. When another folder matches the URL and has a layout that the endpoint would not get,
+   stop for a guard or a `before` hook, and warn for rules, docs or an `after` hook.
 4. Successful returns are JSON with status 200. Propagate `Result::Err` through the server's
    error handling. Use an explicit route module for custom status codes or request context.
 

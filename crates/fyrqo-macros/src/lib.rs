@@ -61,6 +61,9 @@ const EXPORT_WRAPPER_PREFIX: &str = "__fyrqo_export_";
 
 /// Publish a JSON endpoint. Fyrqo reads the verb and path at build time and
 /// generates an ordinary validated route that calls the same wrapper as TS.
+///
+/// The path has static segments, `[name]` parameters and route groups, `(app)`, which are not in the URL. The layouts
+/// of the `src/routes` folder with this URL cover the endpoint.
 #[proc_macro_attribute]
 pub fn api(attr: TokenStream, item: TokenStream) -> TokenStream {
     use syn::parse::Parser;
@@ -72,8 +75,11 @@ pub fn api(attr: TokenStream, item: TokenStream) -> TokenStream {
         }
         input.parse::<syn::Token![,]>()?;
         let path: syn::LitStr = input.parse()?;
-        if !path.value().starts_with('/') {
-            return Err(syn::Error::new(path.span(), "expected an absolute route path such as /items/[id]"));
+        if !routes::is_route_path(&path.value()) {
+            return Err(syn::Error::new(
+                path.span(),
+                "expected an absolute route path of static segments, [name] and (group), such as /items/[id]",
+            ));
         }
         if input.peek(syn::Token![,]) {
             input.parse::<syn::Token![,]>()?;

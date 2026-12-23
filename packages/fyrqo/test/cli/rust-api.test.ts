@@ -7,7 +7,7 @@ import { scanRoutes } from '#router/scan'
 import { writeRouteTypes } from '../../src/cli/app-types.ts'
 import { build } from '../../src/cli/build.ts'
 import { loadConfig } from '../../src/cli/config.ts'
-import { findCrates, rustDts } from '../../src/cli/crates.ts'
+import { findCrates, isRoutePath, rustDts } from '../../src/cli/crates.ts'
 import { routeReport } from '../../src/cli/routes.ts'
 import { rustApiFiles } from '../../src/cli/rust-api.ts'
 import { projects } from './fixtures/app.ts'
@@ -149,6 +149,18 @@ test('backend isolation and collisions with grouped TS routes', async () => {
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, '+server.ts'), 'export const GET = () => new Response()')
   await expect(scanRoutes(routesDir, { endpoints })).rejects.toThrow('Conflicting endpoints')
+})
+
+test('the build reads the paths the macro takes', () => {
+  const cases = readFileSync(
+    join(import.meta.dir, '../../../../crates/fyrqo-macros/tests/fixtures/route-paths.txt'),
+    'utf8',
+  )
+    .split('\n')
+    .filter((line) => /^[+-]/.test(line))
+  expect(cases.length).toBeGreaterThan(20)
+  for (const line of cases)
+    expect([line, isRoutePath(line.slice(1).trim())]).toEqual([line, line.startsWith('+')])
 })
 
 test('invalid or ambiguous contracts fail before code generation', async () => {

@@ -47,11 +47,13 @@ async function checkTarget(
   islands: IslandFile[],
   files?: string[],
 ) {
+  const warn = (message: string) =>
+    issues.push({ level: 'warning', message, fix: 'Check the route tree' })
   try {
     await scanRoutes(config.routesDir, {
       apiBase: config.api.base,
       routes: config.backend.routes,
-      endpoints: rustApiFiles(config),
+      endpoints: rustApiFiles(config, undefined, warn),
     })
   } catch (e) {
     issues.push({
@@ -137,6 +139,6 @@ async function targetRoutes(root: string, config: ResolvedConfig, path?: string)
       pattern: r.pattern,
       page: r.page && local(r.page),
       endpoint: r.endpoint && local(r.endpoint),
-      layouts: r.layouts.map(local),
+      layouts: (r.ruleLayouts ?? r.layouts).map(local),
     }))
 }

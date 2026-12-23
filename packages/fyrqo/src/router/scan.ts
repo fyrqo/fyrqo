@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { type RouteLists, routeKept } from '#config/paths'
-import { urlPattern } from './match.ts'
+import { isGroup, urlPattern } from './match.ts'
 
 /** An error or not-found page file, with the layouts that wrap it. */
 export interface BoundaryFile {
@@ -50,7 +50,29 @@ export interface ScanResult {
 
 const FILE = /(^|\/)\+(page|layout|server|404|error|loading)\.(tsx|ts|jsx|js)$/
 
-export { urlPattern }
+export { isGroup, urlPattern }
+
+/** The `+` files of a routes folder, in a stable order: each with its folder (`''` is the root) and its kind. */
+export function treeFiles(dir: string): { folder: string; kind: string; file: string }[] {
+  if (!existsSync(dir)) return []
+  return [...new Bun.Glob('**/+*.{tsx,ts,jsx,js}').scanSync({ cwd: dir })]
+    .map((f) => f.split('\\').join('/'))
+    .sort()
+    .flatMap((f) => {
+      const kind = FILE.exec(f)?.[2]
+      return kind
+        ? [{ folder: f.slice(0, Math.max(0, f.lastIndexOf('/'))), kind, file: join(dir, f) }]
+        : []
+    })
+}
+
+/** The layouts from the routes root down to `folder`, inclusive. `layouts` holds each folder's own. */
+export function layoutChain(layouts: ReadonlyMap<string, string>, folder: string): string[] {
+  const parts = folder ? folder.split('/') : []
+  return [...parts.keys(), parts.length].flatMap(
+    (i) => layouts.get(parts.slice(0, i).join('/')) ?? [],
+  )
+}
 
 /** How routes are mounted. */
 export interface ScanOptions {
@@ -59,7 +81,7 @@ export interface ScanOptions {
    * of `src/routes/users` answers `/v1/users`). A page in the same folder stays at the folder's URL.
    */
   apiBase?: string | undefined
-  /** Generated endpoints, keyed by their route directory before api.base. */
+  /** Generated endpoints, keyed by the folder a `+server.ts` of theirs would be in (`(app)/orgs/[orgId]/members`). */
   endpoints?: ReadonlyMap<string, string> | undefined
   /** `backend.routes`: the routes they leave out are not scanned (so neither bundled nor prerendered). */
   routes?: RouteLists | undefined
@@ -71,16 +93,25 @@ export function basePrefix(base: string | undefined): string {
   return trimmed ? `/${trimmed}` : ''
 }
 
+/** The URL pattern of an endpoint in `folder`: under `api.base`, which its page is not. */
+export function endpointPattern(folder: string, apiBase: string | undefined): string {
+  const base = basePrefix(apiBase)
+  const pattern = urlPattern(folder)
+  return base && pattern === '/' ? base : base + pattern
+}
+
+/** A folder's URL without the names of its parameters: two folders with the same one have the same URLs. */
+export const urlShape = (folder: string): string => urlPattern(folder).replace(/\[\w+\]/g, '[]')
+
 function addEndpoints(
   pages: Map<string, { page?: string; endpoint?: string }>,
   dirs: Set<string>,
   endpoints: ReadonlyMap<string, string>,
 ) {
-  const signature = (dir: string) => urlPattern(dir).replace(/\[\w+\]/g, '[]')
   const seen = new Set<string>()
-  for (const [dir, page] of pages) if (page.endpoint) seen.add(signature(dir))
+  for (const [dir, page] of pages) if (page.endpoint) seen.add(urlShape(dir))
   for (const [dir, endpoint] of endpoints) {
-    const key = signature(dir)
+    const key = urlShape(dir)
     if (seen.has(key))
       throw new Error(
         `Conflicting endpoints for ${urlPattern(dir)}. Give one route ownership of all methods.`,
@@ -123,57 +154,34 @@ function checkPatterns(routes: readonly RouteFile[]): void {
 
 /** Scans a routes directory using `+page`, `+layout`, `+server` and `+404` files. */
 export async function scanRoutes(dir: string, options: ScanOptions = {}): Promise<ScanResult> {
-  const base = basePrefix(options.apiBase)
-  const files: string[] = []
-  if (existsSync(dir))
-    for await (const f of new Bun.Glob('**/+*.{tsx,ts,jsx,js}').scan({ cwd: dir })) {
-      if (FILE.test(f)) files.push(f.split('\\').join('/'))
-    }
-  files.sort()
   const layouts = new Map<string, string>()
   const errors = new Map<string, string>()
   const missing = new Map<string, string>()
   const loading = new Map<string, string>()
   const dirs = new Set<string>([''])
   const pages = new Map<string, { page?: string; endpoint?: string }>()
-  let notFound: string | undefined
-  for (const f of files) {
-    const m = FILE.exec(f) as RegExpExecArray
-    const kind = m[2]
-    const routeDir = f.slice(0, f.lastIndexOf('/') + 1).replace(/\/$/, '')
-    const abs = join(dir, f)
-    dirs.add(routeDir)
-    if (kind === 'layout') layouts.set(routeDir, abs)
-    else if (kind === 'error') errors.set(routeDir, abs)
-    else if (kind === 'loading') loading.set(routeDir, abs)
-    else if (kind === '404') {
-      missing.set(routeDir, abs)
-      if (routeDir === '') notFound = abs
-    } else {
-      const entry = pages.get(routeDir) ?? {}
-      if (kind === 'page') entry.page = abs
-      else entry.endpoint = abs
-      pages.set(routeDir, entry)
+  for (const { folder, kind, file } of treeFiles(dir)) {
+    dirs.add(folder)
+    if (kind === 'layout') layouts.set(folder, file)
+    else if (kind === 'error') errors.set(folder, file)
+    else if (kind === 'loading') loading.set(folder, file)
+    else if (kind === '404') missing.set(folder, file)
+    else {
+      const entry = pages.get(folder) ?? {}
+      if (kind === 'page') entry.page = file
+      else entry.endpoint = file
+      pages.set(folder, entry)
     }
   }
+  const notFound = missing.get('')
   if (options.endpoints?.size) addEndpoints(pages, dirs, options.endpoints)
-  /** Layouts from the root down to `dir`, inclusive. */
-  const layoutChain = (dir: string): string[] => {
-    const parts = dir ? dir.split('/') : []
-    const chain: string[] = []
-    for (let i = 0; i <= parts.length; i++) {
-      const layout = layouts.get(parts.slice(0, i).join('/'))
-      if (layout) chain.push(layout)
-    }
-    return chain
-  }
   /** The nearest boundary file of one kind at or above `dir`. */
   const nearest = (files: Map<string, string>, dir: string): BoundaryFile | undefined => {
     const parts = dir ? dir.split('/') : []
     for (let i = parts.length; i >= 0; i--) {
       const at = parts.slice(0, i).join('/')
       const file = files.get(at)
-      if (file) return { file, layouts: layoutChain(at) }
+      if (file) return { file, layouts: layoutChain(layouts, at) }
     }
     return undefined
   }
@@ -188,14 +196,14 @@ export async function scanRoutes(dir: string, options: ScanOptions = {}): Promis
   for (const [routeDir, both] of pages) {
     const pattern = urlPattern(routeDir)
     // With `api.base`, a folder's endpoint moves under it and its page stays: two routes.
-    const mounted = base && both.endpoint ? `${base}${pattern === '/' ? '' : pattern}` : pattern
+    const mounted = both.endpoint ? endpointPattern(routeDir, options.apiBase) : pattern
     const split = mounted !== pattern && both.page !== undefined
     const entries: [string, { page?: string; endpoint?: string }][] = []
     if (split && both.page !== undefined && both.endpoint !== undefined)
       entries.push([pattern, { page: both.page }], [mounted, { endpoint: both.endpoint }])
     else entries.push([mounted, both])
     for (const [at, entry] of entries) {
-      const chain = layoutChain(routeDir)
+      const chain = layoutChain(layouts, routeDir)
       const route: RouteFile = {
         id: routeDir || '/',
         pattern: at,

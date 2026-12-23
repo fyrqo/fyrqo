@@ -36,6 +36,7 @@ import { loadServices, writeServicesTypes } from './service-run.ts'
 import { chooseApps } from './services.ts'
 import { startCommand } from './start.ts'
 import { typeGenerators } from './type-generators.ts'
+import { warnOnce } from './warn-once.ts'
 
 const PKG: unknown = await Bun.file(join(import.meta.dir, '..', '..', 'package.json')).json()
 const VERSION: string = field(PKG, 'version') ?? '0.0.0'
@@ -456,7 +457,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
             lists,
             config.api.base,
             config.app.rules,
-            rustApiFiles(config),
+            rustApiFiles(config, undefined, (message) => warnOnce(root, message)),
           ),
           lists,
         ),

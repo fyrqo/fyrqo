@@ -32,6 +32,30 @@ pub async fn count(limit: u16, trim: Option<bool>, body: String) -> Result<Stats
     stats(text.chars().take(usize::from(limit)).collect()).await
 }
 
+/// In `src/routes/orgs/[orgId]` by its URL: that folder's guard, rules and hooks cover it. The route has the folder's
+/// name for the parameter, `/orgs/[orgId]/members/[id]`; the function keeps its own.
+#[fyrqo::api(GET, "/orgs/[org_id]/members/[id]")]
+pub fn member(id: u32, org_id: String) -> String {
+    format!("member {id} of {org_id}")
+}
+
+#[fyrqo::api(PUT, "/orgs/[org_id]/members/[id]")]
+pub fn rename_member(org_id: String, id: u32, body: String) -> String {
+    format!("member {id} of {org_id} is {body}")
+}
+
+/// In `src/routes/(staff)/reports`: a group is not in the URL, so the path need not name it.
+#[fyrqo::api(GET, "/reports/[year]")]
+pub fn report(year: u16) -> String {
+    format!("report of {year}")
+}
+
+/// No folder is at `/queue`, so the path names the group to be in it. The URL stays `/queue`.
+#[fyrqo::api(GET, "/(staff)/queue")]
+pub fn waiting() -> u32 {
+    3
+}
+
 /// The tenant plugin's options, as its TS half passes them (`rust.options`).
 #[derive(serde::Deserialize)]
 pub struct TenantOptions {
