@@ -92,6 +92,7 @@ the paragraph calls what differs by its name:
 | a script in a page | `<script…>` |
 | what browsers load | `client code`. `at most 0.2 KB more` tells of less, too |
 | a command that fails now | the command and a piece of its message: `fyrqo build` stops with `Expected a host` |
+| a server that does not start any more | the same, of `fyrqo preview` |
 
 The comparison sees only what the examples and the starters use, so write the paragraph for everything else too.
 

@@ -1,6 +1,6 @@
-// Two versions of three small apps: a header, a text and a build differ. Each is found once, and accepted once a
+// Two versions of four small apps: a header, a text, a build and a start differ. Each is found once, and accepted once a
 // changeset tells it. The apps are built and served as `compare-release.ts` does it for the examples and starters.
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test'
 import {
   mkdirSync,
   mkdtempSync,
@@ -30,7 +30,9 @@ const COMMON = {
   'fyrqo.config.ts': `import { defineConfig } from 'fyrqo/config'\n\nexport default defineConfig({})\n`,
 }
 
-const NAMES = ['examples/same', 'examples/shop', 'examples/till']
+/** An app's hooks: its server starts, or stops with a message. */
+const START = (says?: string): string =>
+  `export const onStart = () => {${says ? ` throw new Error('${says}') ` : ''}}\n`
 
 /** The files of the apps. What a version of `fyrqo` would change is written into the apps here. */
 const apps = (old: boolean): Record<string, string> => ({
@@ -53,6 +55,8 @@ const apps = (old: boolean): Record<string, string> => ({
       )
 `,
   'examples/till/src/routes/+page.tsx': `${old ? '' : "import { sum } from '../sum.ts'\n\n"}export default () => <p>{${old ? '3' : 'sum()'}}</p>\n`,
+  'examples/lamp/src/hooks.ts': START(old ? undefined : 'no oil'),
+  'examples/lamp/src/routes/+page.tsx': 'export default () => <p>Light</p>\n',
   'examples/same/src/routes/+page.tsx': 'export default () => <p>The same</p>\n',
   // Fails in both versions. Its message holds the app's folder and how long it took: neither counts.
   'examples/same/package.json':
@@ -65,12 +69,17 @@ test('fails', () => {
 `,
 })
 
-function makeSide(name: string): string {
+/** The names of the apps that have these files. */
+const namesOf = (files: Record<string, string>): string[] => [
+  ...new Set(Object.keys(files).map((file) => file.split('/').slice(0, 2).join('/'))),
+]
+
+function makeSide(name: string, files: Record<string, string>): string {
   const side = join(work, name)
-  const common = NAMES.flatMap((app) =>
+  const common = namesOf(files).flatMap((app) =>
     Object.entries(COMMON).map(([file, text]) => [join(app, file), text] as const),
   )
-  for (const [file, text] of [...common, ...Object.entries(apps(name === 'old'))]) {
+  for (const [file, text] of [...common, ...Object.entries(files)]) {
     mkdirSync(dirname(join(side, file)), { recursive: true })
     writeFileSync(join(side, file), text)
   }
@@ -82,8 +91,8 @@ function makeSide(name: string): string {
 let found: Difference[] = []
 
 beforeAll(async () => {
-  const [old, now] = [makeSide('old'), makeSide('new')]
-  const results = Object.fromEntries(NAMES.map((app) => [app, author(old, app, 'bun')]))
+  const [old, now] = [makeSide('old', apps(true)), makeSide('new', apps(false))]
+  const results = Object.fromEntries(namesOf(apps(true)).map((a) => [a, author(old, a, 'bun')]))
   // The last release's side is kept: its files are older than those of a build of today.
   const files = join(old, 'examples/shop/dist/client')
   const then = new Date(Date.now() - 30 * 86_400_000)
@@ -97,6 +106,8 @@ const TELL = {
   tag: 'Changes: the answers of `/api/stock` have an `ETag`.',
   text: 'Changes: the page `examples/shop /` says `Open since 2020…`.',
   build: 'Changes: `fyrqo build` stops when an import is not there (`../sum.ts`).',
+  start:
+    'Changes: `fyrqo preview` and the built server stop with `onStart of src/hooks.ts failed`.',
 }
 const told = (...texts: string[]): Change[] => texts.flatMap(changesIn)
 
@@ -108,9 +119,10 @@ test('each difference is found once, and nothing else', () => {
     ['examples/shop', '/', 'body'],
     ['examples/shop', '/api/stock', 'etag'],
     ['examples/till', '', 'result'],
+    ['examples/lamp', '', 'result'],
     ['examples/shop', '/api/stock', 'x-shelf'],
   ])
-  const [text, , build, header] = all
+  const [text, , build, start, header] = all
   expect([header?.old, header?.new]).toEqual(['left', 'right'])
   expect(text?.old).toBe('Open since 2019-05-01T08:00:00Z')
   expect(text?.new).toBe('Open since 2020-05-01T08:00:00Z')
@@ -119,10 +131,39 @@ test('each difference is found once, and nothing else', () => {
   expect(build?.old).toBe('works')
   expect(build?.new).toContain('../sum.ts')
   expect(build?.new).not.toContain(work)
+  // A server that does not start any more gives no answers to compare, but its message.
+  expect([start?.request, start?.old]).toEqual(['fyrqo preview', 'works'])
+  expect(start?.new).toContain('[fyrqo] onStart of src/hooks.ts failed: no oil')
+  expect(start?.new).not.toContain(work)
+  expect(start?.new.length).toBeLessThan(4000)
 })
 
+test('an app of the last release that does not start stops the check, except on a host that cannot run it', async () => {
+  const files = {
+    'examples/lamp/src/hooks.ts': START('no oil'),
+    'examples/lamp/src/routes/+page.tsx': 'export default () => <p>Light</p>\n',
+  }
+  const on = async (host: string): Promise<Difference[]> => {
+    const [old, now] = [makeSide(`old-${host}`, files), makeSide(`new-${host}`, files)]
+    const results = { 'examples/lamp': author(old, 'examples/lamp', host) }
+    return compareSides({ dir: old, results }, now, () => false, host)
+  }
+  await expect(on('bun')).rejects.toThrow('examples/lamp of the last release does not start')
+  if (!Bun.which('node')) return
+  const log = spyOn(console, 'log').mockImplementation(() => {})
+  try {
+    expect(await on('node')).toEqual([])
+    expect(log.mock.calls.join('\n')).toContain(
+      'examples/lamp: does not start on this host. [fyrqo] onStart of src/hooks.ts failed: no oil',
+    )
+  } finally {
+    log.mockRestore()
+  }
+}, 60_000)
+
 test('a difference that no changeset tells fails the check, with both sides', () => {
-  const { ok, text } = report(found, told(TELL.header, TELL.tag, TELL.build), '1.2.3')
+  const others = told(TELL.header, TELL.tag, TELL.build, TELL.start)
+  const { ok, text } = report(found, others, '1.2.3')
   expect(ok).toBe(false)
   expect(text).toContain('1 difference that no changeset tells')
   expect(text).toContain('✗ body: examples/shop / (GET, ')
@@ -135,7 +176,7 @@ test('a difference that no changeset tells fails the check, with both sides', ()
 test('a paragraph tells its own difference and no other', () => {
   for (const [name, tell] of Object.entries(TELL)) {
     const others = Object.entries(TELL).flatMap(([other, text]) => (other === name ? [] : [text]))
-    expect(report(found, told(tell), '1.2.3').text).toContain('3 differences that no')
+    expect(report(found, told(tell), '1.2.3').text).toContain('4 differences that no')
     expect(report(found, told(...others), '1.2.3').text).toContain('1 difference that no')
   }
   // Another value, another address and a paragraph without `code` tell nothing.
@@ -144,7 +185,7 @@ test('a paragraph tells its own difference and no other', () => {
     'Changes: the answers of `/api/till` say `X-Shelf: right`.',
     'Changes: answers have another shelf.',
   ]
-  expect(report(found, told(...wrong), '1.2.3').text).toContain('4 differences that no')
+  expect(report(found, told(...wrong), '1.2.3').text).toContain('5 differences that no')
 })
 
 test('how long a body is counts, unless one version compresses it', () => {

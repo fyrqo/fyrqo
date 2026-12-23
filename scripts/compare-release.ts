@@ -14,10 +14,12 @@
  * from the other one's lockfile. The last release's side is kept, built, in ~/.cache/fyrqo/last-release.
  */
 import {
+  closeSync,
   cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -412,8 +414,22 @@ function buildsOf(dir: string): string[] {
   return services.length ? services.sort() : ['']
 }
 
+/** One build of an app that answers, or what its server said when it did not start. */
+type Started = { proc: Bun.Subprocess; version: Version } | { said: string }
+
+/** What Fyrqo says when an app does not start. */
+const STOPPED = /^(?:.{0,60}Error: )?(\[fyrqo\] .*\bfailed\b.*)$/m
+
+/** What a server said. Node also prints the line that threw: in a bundle that is all of its code. */
+const saidIn = (log: string): string =>
+  Bun.stripANSI(readFileSync(log, 'utf8'))
+    .split('\n')
+    .filter((line) => line.length < 1000)
+    .join('\n')
+    .trim()
+
 /** Starts one build of an app. */
-async function start(side: string, app: string, service: string, host: Host) {
+async function start(side: string, app: string, service: string, host: Host): Promise<Started> {
   const dir = join(side, app)
   const out = join(dir, 'dist', service)
   const files = join(out, 'static')
@@ -422,19 +438,27 @@ async function start(side: string, app: string, service: string, host: Host) {
   const command = isStatic
     ? [...cli(side, app), 'preview', '--strict-port']
     : host.serve(server, side)
-  const { proc, port } = await startLocal(
-    `${app} ${service}`,
-    (free) =>
-      Bun.spawn([...command, '--port', String(free)], {
+  const log = join(dir, 'dist', 'server.log')
+  const spawn = (port: number): Bun.Subprocess => {
+    const to = openSync(log, 'w')
+    try {
+      return Bun.spawn([...command, '--port', String(port)], {
         cwd: dir,
         env: { ...ENV, FYRQO_DIST: out },
-        stdout: 'ignore',
-        stderr: 'ignore',
-      }),
-    HEALTH_PATH,
-  )
-  const version: Version = { port, dir, files: isStatic ? files : join(server, host.files) }
-  return { proc, version }
+        stdout: to,
+        stderr: to,
+      })
+    } finally {
+      closeSync(to)
+    }
+  }
+  try {
+    const { proc, port } = await startLocal(`${app} ${service}`.trim(), spawn, HEALTH_PATH)
+    return { proc, version: { port, dir, files: isStatic ? files : join(server, host.files) } }
+  } catch (error) {
+    const said = existsSync(log) ? saidIn(log) : ''
+    return { said: said.replaceAll(`${side}/`, '') || String(error) }
+  }
 }
 
 /** Asks every build of an app, in both versions. */
@@ -450,20 +474,31 @@ async function askApp(
     const list = need(join(old, app), ...cli(old, app), 'routes', ...(service ? [service] : []))
     const routes = [...list.matchAll(/^✓ (\/\S*)/gm)].map((m) => m[1] ?? '')
     if (!routes.length) throw new Error(`${app}: found no routes in\n${list}`)
-    const starting = [old, now].map((side) => start(side, app, service, host))
+    const name = service ? `${app} ${service}` : app
+    const [a, b] = await Promise.all([
+      start(old, app, service, host),
+      start(now, app, service, host),
+    ])
     try {
-      const [a, b] = (await Promise.all(starting)).map((server) => server.version)
-      if (!a || !b) continue
-      const name = service ? `${app} ${service}` : app
-      const { found, asked } = await compareAnswers({ name, routes, session, old: a, new: b })
-      all.found.push(...found)
-      all.asked += asked
+      if ('said' in a) {
+        // As with a build: every app starts on Bun, and another host may not have what one needs.
+        const why = host === HOSTS.bun ? undefined : STOPPED.exec(a.said)?.[1]
+        if (!why) throw new Error(`${name} of the last release does not start:\n${a.said}`)
+        console.log(`${name}: does not start on this host. ${why}`)
+      } else if ('said' in b) {
+        const place = { app: name, request: 'fyrqo preview', address: '', part: 'result' }
+        all.found.push({ ...place, old: 'works', new: b.said })
+      } else {
+        const versions = { old: a.version, new: b.version }
+        const { found, asked } = await compareAnswers({ name, routes, session, ...versions })
+        all.found.push(...found)
+        all.asked += asked
+      }
     } finally {
-      // Also when only one of them has started.
-      for (const one of await Promise.allSettled(starting))
-        if (one.status === 'fulfilled') {
-          one.value.proc.kill()
-          await one.value.proc.exited
+      for (const one of [a, b])
+        if ('proc' in one) {
+          one.proc.kill()
+          await one.proc.exited
         }
     }
   }
