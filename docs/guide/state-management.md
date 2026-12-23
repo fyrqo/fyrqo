@@ -75,7 +75,7 @@ defineStore('drawer', setup, { scope: 'browser' })            // none: the serve
 | --- | --- | --- | --- |
 | `request` | Request | Yes, when a page with islands uses it in rendering | Data assembled for this response |
 | `session` | [Session](/docs/sessions): loaded from it on first use, saved to it when the response is ready, if it changed | Yes, as `request` | Multi-step flows, per-visitor state kept on the server |
-| `app` | Server (all its workers) or isolate, shared by every request and user | Only the fields `handoff` names | Caches, feature flags, counters, configuration loaded at start |
+| `app` | Server (all its workers) or isolate, shared by every request and user | Only the fields `handoff` names | Caches, feature flags, configuration loaded at start |
 | `browser` | None on the server | No | State that only means something in the browser |
 
 - **`handoff`** says what goes to the browser, for any scope: `true`, `false`, or a list of fields, so server-only fields (a token, an internal id) never reach the HTML. An `app` store is shared by every user, so it sends nothing unless `handoff` lists fields; development warns when a page uses one without it.
@@ -89,14 +89,15 @@ The request's instance follows it across `await` through AsyncLocalStorage (Bun,
 
 ### Across server instances
 
-**The workers of one server share it.** A TypeScript server starts one process per core ([`server.workers`](/docs/deployment#capacity)), and Fyrqo keeps every `app` store the same in all of them: a feature flag that is switched in one is switched in all, a few milliseconds later. The rules for changes made at once are those [below](#how-changes-travel). There is nothing to set. What stays in its worker:
+**The workers of one server share it.** A TypeScript server starts one process per core ([`server.workers`](/docs/deployment#capacity)), and Fyrqo keeps every `app` store the same in all of them: a feature flag that is switched in one is switched in all, a few milliseconds later. A store that changes all the time is sent every 50 milliseconds. The rules for changes made at once are those [below](#how-changes-travel). There is nothing to set. What stays in its worker:
 
-- a store with `sync: false`: for something each worker keeps for itself, such as what it has loaded or its own statistics;
-- a field with a value that can't be [serialized](#server-browser-handoff) (a function, a connection) or a change larger than 64 KB. The server says so once, naming the field. `sync: true` sends any size.
+- a store with `sync: false`: for something each worker keeps for itself, such as what it has loaded, its own statistics or a lock;
+- a field with a value that only this process has (a function, a connection, an instance of a class of yours or of a package) or a change larger than 64 KB. The server says so once, naming the field. `sync: true` sends any size, and of an instance what its `toJSON` writes;
+- a store with a key, once 1,000 others have changed after it: a worker that uses it for the first time then starts it from `setup`.
 
-Two workers that add to one counter at the same moment both write the sum they know, and one of the two is lost. Count in your database where the number matters.
+**It is no place to count.** Each worker adds to the number it knows, and the later number wins: with visitors on several workers most of what they add is lost, also when no two come at the same moment. Count in your database, or with `sync: false` in each worker for itself.
 
-**Several servers or isolates** each have their own copy. With `sync: true`, all of them keep it in step through a pub/sub broker the app brings: each change is published, and changes from the other instances are applied.
+**Several servers, isolates, or processes that something else starts** (PM2, for example) each have their own copy. With `sync: true`, all of them keep it in step through a pub/sub broker the app brings: each change is published, and changes from the other instances are applied.
 
 ```ts
 defineStore('flags', setup, { scope: 'app', sync: true, handoff: false })

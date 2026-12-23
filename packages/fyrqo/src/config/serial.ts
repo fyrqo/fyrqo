@@ -56,8 +56,11 @@ interface Where {
 }
 const pathOf = (w: Where | null): string => (w ? pathOf(w.up) + w.part : '')
 
-/** `value` as the serialized form: a JSON value (`JSON.stringify` it, or write it in a JSON document). */
-export function serialize(value: unknown): unknown[] | number {
+/**
+ * `value` as the serialized form: a JSON value (`JSON.stringify` it, or write it in a JSON document). `exact`: only
+ * what is read back as it was, so no instance of a class, of which `toJSON` keeps a text or its fields.
+ */
+export function serialize(value: unknown, exact = false): unknown[] | number {
   const alone = special(value)
   if (alone !== undefined) return alone
   const nodes: unknown[] = []
@@ -108,8 +111,8 @@ export function serialize(value: unknown): unknown[] | number {
       return out
     }
     const toJSON: unknown = Reflect.get(v, 'toJSON')
-    if (typeof toJSON === 'function') return node(Reflect.apply(toJSON, v, []), where)
-    return fail(`a ${v.constructor?.name || 'object'} (without toJSON)`)
+    if (!exact && typeof toJSON === 'function') return node(Reflect.apply(toJSON, v, []), where)
+    return fail(`a ${v.constructor?.name || 'object'} (${exact ? 'a class' : 'without toJSON'})`)
   }
 
   index(value, null)

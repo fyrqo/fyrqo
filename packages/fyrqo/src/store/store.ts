@@ -141,7 +141,8 @@ export interface StoreOptions<T> {
    * `true` on an `app` store: every server instance (process, server or isolate) keeps it in step through the app's
    * pub/sub adapter (`drivers.pubsub` in src/hooks.ts). Each change is published, and of two changes to one field the
    * later one wins on every instance. Without an adapter it warns, and only the workers of one server share it, as they
-   * do by default (`server.workers`). `false`: each worker keeps its own.
+   * do by default (`server.workers`), save for instances of classes and changes over 64 KB. `false`: each worker keeps
+   * its own.
    */
   sync?: boolean
 }

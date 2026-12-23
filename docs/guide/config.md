@@ -726,6 +726,7 @@ These can't be changed, and this is why.
 | `INIT_RETRY_MAX` | `30000` | Bounds how long an instance stays out of service after what its `init` needs is back. `server.restartDelay` sets the first pause. |
 | `WORKER_TELL_TIMEOUT` | `1000` | Bounds how long `revalidatePath()` waits for a worker that hangs. Workers of one machine answer in milliseconds. |
 | `WORKER_STORE_INTERVAL` | `50` | Keeps an `app` store that changes at every request from filling the line between the workers. The first change goes at once. |
+| `WORKER_CHANGES_INTERVAL` | `10` | Keeps stores with a key, of which every request may change another one, from filling that line. What one request changes goes at once. |
 | `WORKER_STORE_SIZE` | `65536` | Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size. |
 | `WORKER_STORES` | `1000` | Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first. |
 | `START_RETRY_AFTER` | `5` | Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it. |

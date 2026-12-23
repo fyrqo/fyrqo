@@ -508,6 +508,7 @@ pub const WEBHOOK_TOLERANCE: u64 = 300;
 pub const WEBSOCKET_FRAGMENTS: u64 = 1_024;
 pub const WEBSOCKET_IDLE_TIMEOUT: u64 = 120;
 pub const WORK_DIR: &str = ".fyrqo";
+pub const WORKER_CHANGES_INTERVAL: u64 = 10;
 pub const WORKER_ENTRY: &str = "worker.ts";
 pub const WORKER_RESTART_DELAY: u64 = 1_000;
 pub const WORKER_STORE_INTERVAL: u64 = 50;

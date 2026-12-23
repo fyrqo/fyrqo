@@ -8,14 +8,14 @@ import { dropPath, dropTag, tellWorkers } from './cache.ts'
 
 /** Joins the other workers through `line`. The host awaits it before this worker answers its first request. */
 export async function joinWorkers(line: WorkerLine): Promise<void> {
-  const stores = shareStores((topic, text) => line.tell(topic, text))
+  const stores = shareStores((changes) => line.tell('changes', changes))
   line.hear((topic, text) => {
     if (topic === 'path') return dropPath(text)
     if (topic === 'tag') return dropTag(text)
     if (topic === 'stores') return stores.state()
-    return stores.take(topic, text)
+    return stores.take(text)
   })
   tellWorkers((what, name) => line.tell(what, name))
   // One that is started in place of another begins where the others are.
-  stores.begin(await line.ask('stores'))
+  stores.take(await line.ask('stores'))
 }

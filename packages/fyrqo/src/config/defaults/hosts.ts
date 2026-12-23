@@ -22,6 +22,8 @@ export const ENV_SUPERVISOR = 'FYRQO_SUPERVISOR'
 export const WORKER_TELL_TIMEOUT = 1000
 /** Milliseconds from one message about an `app` store to the next, between the workers of one machine. */
 export const WORKER_STORE_INTERVAL = 50
+/** Milliseconds from one message about all changed `app` stores of a worker to the next. */
+export const WORKER_CHANGES_INTERVAL = 10
 /** The longest change of an `app` store, in characters, that goes to the other workers without `sync: true`. */
 export const WORKER_STORE_SIZE = 65_536
 /** The `app` stores whose latest changes each worker keeps, for the workers and the stores that start later. */

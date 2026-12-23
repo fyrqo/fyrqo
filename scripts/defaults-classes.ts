@@ -141,6 +141,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   WORKER_STORE_INTERVAL: fixed(
     'Keeps an `app` store that changes at every request from filling the line between the workers. The first change goes at once.',
   ),
+  WORKER_CHANGES_INTERVAL: fixed(
+    'Keeps stores with a key, of which every request may change another one, from filling that line. What one request changes goes at once.',
+  ),
   WORKER_STORE_SIZE: fixed(
     'Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size.',
   ),

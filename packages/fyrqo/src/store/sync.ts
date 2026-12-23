@@ -19,7 +19,12 @@
  * - `$queue` orders steps on one instance only: two instances can each run one at the same time.
  */
 import { PUBSUB_STORE_TOPIC, STORE_VERSION } from '#config/defaults'
-import { WORKER_STORE_INTERVAL, WORKER_STORE_SIZE, WORKER_STORES } from '#config/defaults-hosts'
+import {
+  WORKER_CHANGES_INTERVAL,
+  WORKER_STORE_INTERVAL,
+  WORKER_STORE_SIZE,
+  WORKER_STORES,
+} from '#config/defaults-hosts'
 import { isRecord } from '#config/guards'
 import { deserialize, serialize } from '#config/serial'
 import { randomHex } from '#config/text'
@@ -42,9 +47,12 @@ export interface SyncMessage extends Stamp {
   d: Record<string, unknown>
 }
 
-/** A message as JSON text (`d` in the serialized form). Throws `SerialError` for a field that can't be serialized. */
-export const encodeSync = (m: SyncMessage): string =>
-  JSON.stringify({ f: FORMAT, i: m.i, t: m.t, v: m.v, d: serialize(m.d) })
+/**
+ * A message as JSON text (`d` in the serialized form). Throws `SerialError` for a field that can't be serialized;
+ * `exact`: also for one that would arrive without its class.
+ */
+export const encodeSync = (m: SyncMessage, exact = false): string =>
+  JSON.stringify({ f: FORMAT, i: m.i, t: m.t, v: m.v, d: serialize(m.d, exact) })
 
 /** A message from its text; `undefined` for one that isn't (another format, or not one of these). */
 export function decodeSync(text: string): SyncMessage | undefined {
@@ -80,23 +88,38 @@ interface Told extends Stamp {
 }
 
 /** What the workers of one machine know of their `app` stores. */
-export interface WorkerStores extends Pick<PubSub, 'publish' | 'subscribe'> {
-  /** What another worker published. */
-  take(topic: string, text: string): void
-  /** The latest change of every field, for a worker that starts later: it goes into its `begin`. */
+export interface WorkerStores extends Pick<PubSub, 'publish'> {
+  /** `store` gets each change of its own as text, with the message where it has been read already. */
+  subscribe(topic: string, store: (text: string, m?: SyncMessage) => void): () => void
+  /** The latest change of every field, for a worker that starts later. */
   state(): string
-  begin(state: string): void
+  /** What another worker told: its changes, or its `state()`. */
+  take(told: string): void
 }
 
 /**
  * The `app` stores of one worker, told to the others by `tell`. Each worker keeps the latest change of every field,
  * also of a store it has not made yet: a store made later begins with it.
  */
-export function workerStores(tell: (topic: string, text: string) => Promise<void>): WorkerStores {
+export function workerStores(tell: (changes: string) => Promise<void>): WorkerStores {
   const latest = new Map<string, Map<string, Told>>()
-  const stores = new Map<string, (text: string) => void>()
-  const keep = (topic: string, text: string): void => {
-    const m = decodeSync(text)
+  const stores = new Map<string, (text: string, m?: SyncMessage) => void>()
+  /** What goes to the others next, as one message. */
+  let next: { changes: [topic: string, text: string][]; told: Promise<void> } | undefined
+  let last = -Infinity
+  /** The changes of one request go together and at once; after them, those of the next `WORKER_CHANGES_INTERVAL`. */
+  const collect = (): { changes: [string, string][]; told: Promise<void> } => {
+    const changes: [string, string][] = []
+    const wait = last + WORKER_CHANGES_INTERVAL - performance.now()
+    const due = new Promise<void>((go) => (wait > 0 ? setTimeout(go, wait) : go()))
+    const told = due.then(() => {
+      next = undefined
+      last = performance.now()
+      return tell(JSON.stringify(changes))
+    })
+    return { changes, told }
+  }
+  const keep = (topic: string, text: string, m = decodeSync(text)): void => {
     if (!m) return
     const fields = latest.get(topic) ?? new Map<string, Told>()
     // The one that changed last is the last to go.
@@ -114,14 +137,12 @@ export function workerStores(tell: (topic: string, text: string) => Promise<void
     [...new Set(latest.get(topic)?.values())]
       .sort((a, b) => (later(a, b) ? 1 : -1))
       .map((told) => told.text)
-  const take = (topic: string, text: string): void => {
-    keep(topic, text)
-    stores.get(topic)?.(text)
-  }
   return {
     publish(topic, text) {
       keep(topic, text)
-      return tell(topic, text)
+      next ??= collect()
+      next.changes.push([topic, text])
+      return next.told
     },
     subscribe(topic, store) {
       stores.set(topic, store)
@@ -130,12 +151,16 @@ export function workerStores(tell: (topic: string, text: string) => Promise<void
         if (stores.get(topic) === store) stores.delete(topic)
       }
     },
-    take,
     state: () => JSON.stringify([...latest.keys()].map((topic) => [topic, ...messages(topic)])),
-    begin(state) {
-      const told: unknown = state ? JSON.parse(state) : []
-      if (!Array.isArray(told)) return
-      for (const [topic, ...texts] of told) for (const text of texts) take(topic, text)
+    take(told) {
+      const changes: unknown = told ? JSON.parse(told) : []
+      if (!Array.isArray(changes)) return
+      for (const [topic, ...texts] of changes)
+        for (const text of texts) {
+          const m = decodeSync(text)
+          keep(topic, text, m)
+          stores.get(topic)?.(text, m)
+        }
     },
   }
 }
@@ -144,7 +169,7 @@ export function workerStores(tell: (topic: string, text: string) => Promise<void
 let workers: WorkerStores | undefined
 
 /** Makes `app` stores reach the other workers of this machine by `tell` (`joinWorkers`). */
-export function shareStores(tell: (topic: string, text: string) => Promise<void>): WorkerStores {
+export function shareStores(tell: (changes: string) => Promise<void>): WorkerStores {
   workers = workerStores(tell)
   return workers
 }
@@ -233,8 +258,7 @@ export function storeSync(
     const waiting = new Set<string>()
     const alone = new Set<string>()
 
-    const receive = (text: string): void => {
-      const m = decodeSync(text)
+    const receive = (text: string, m = decodeSync(text)): void => {
       // Only a broker sends back what this instance published.
       if (!m || (broker && m.i === self()) || m.v !== version) return
       if (m.t > clock) clock = m.t
@@ -269,7 +293,7 @@ export function storeSync(
       waiting.clear()
       if (Object.keys(changed).length === 0) return
       const encoded = (d: Record<string, unknown>): string =>
-        encodeSync({ ...stamp, v: version, d })
+        encodeSync({ ...stamp, v: version, d }, !asked)
       let text: string
       try {
         text = asked ? encoded(changed) : carried(id, changed, alone, encoded)
