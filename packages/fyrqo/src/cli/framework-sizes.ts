@@ -223,7 +223,7 @@ export const BUDGETS = {
   // 7.95 KB until the progress showed on (see `router`): +41 B, 8,136 → 8,177 B.
   // 7.99 KB until Chrome's developer tools showed a form's fields (see `router`): +8 B, 8,177 → 8,185 B.
   // 8 KB until more stayed right over a page change (see `router`): +243 B, 8,185 → 8,428 B.
-  // 8.24 KB until closing a menu took back neither a frame nor an address (see `router`): +204 B, 8,428 → 8,632 B.
+  // 8.24 KB until closing a menu took back neither a frame nor an address (see `router`): +207 B, 8,428 → 8,635 B.
   'router-split': 8.44 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.

@@ -232,7 +232,11 @@ export function closeLayers(state: unknown): boolean {
     return true
   }
   // Back from the entry of an overlay to the one under it: the page stays, whatever address it was given since.
-  const under = level(from) - at === 1 && index(from) - index(entry) === 1
+  // (Without a state it can be a new entry, of a jump to a #place in the page: that one has another address.)
+  const under =
+    level(from) - at === 1 &&
+    index(from) - index(entry) === 1 &&
+    (!!entry || location.href === shared.href)
   // If the overlay had closed already, the visitor sees no difference. So on to where Back leads.
   if (under && top() <= at) history.back()
   closeAbove(at)

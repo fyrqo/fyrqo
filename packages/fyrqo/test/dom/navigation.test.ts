@@ -169,8 +169,13 @@ describe('navigation (document mode)', () => {
         return [closeLayers(to), back.mock.calls.length]
       }
       expect(arrive(closed, { fyrqoIndex: 3 })).toEqual([true, 1])
-      // In document mode the page's own entry says nothing.
+      // In document mode the page's own entry says nothing, and nor does the new one of a jump to a #place.
+      const { href } = location
+      shared.href = href
       expect(arrive({ fyrqoIndex: 1, fyrqoLayer: 1 }, null)).toEqual([true, 1])
+      history.pushState(null, '', '#place')
+      expect(arrive({ fyrqoIndex: 1, fyrqoLayer: 1 }, null)).toEqual([false, 0])
+      history.replaceState(null, '', href)
       // Chosen in the browser's list, another page's entry, and Forward to the overlay's.
       expect(arrive(closed, { fyrqoIndex: 1 })).toEqual([false, 0])
       expect(arrive({ fyrqoIndex: 5 }, closed)).toEqual([false, 0])
