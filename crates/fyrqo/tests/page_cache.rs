@@ -972,6 +972,26 @@ fn an_answer_that_could_not_be_shared_does_not_keep_the_next_ones_out_of_the_cac
 }
 
 #[test]
+fn a_page_that_greets_a_new_visitor_with_a_cookie_is_not_rendered_twice_for_every_other_one() {
+    let runs = Arc::new(AtomicU32::new(0));
+    let count = runs.clone();
+    let mut route = page(load_fn(move |ctx: Arc<Ctx>| {
+        count.fetch_add(1, SeqCst);
+        if ctx.header("cookie").is_none() {
+            ctx.set_header("set-cookie", "known=1");
+        }
+        async { Ok(Value::Undefined) }
+    }));
+    route.page.as_mut().unwrap().revalidate = Some(Revalidate::after(3600.0));
+    let (app, host) = (built(route, |b| b), Host::new());
+    for _ in 0..10 {
+        ask(&app, &host, &[("cookie", "known=1")]);
+    }
+    // The render for everybody was tried twice.
+    assert_eq!(runs.load(SeqCst), 12);
+}
+
+#[test]
 fn what_is_dropped_while_it_is_written_is_not_served_and_does_not_stay_in_the_store() {
     let news = News::new();
     news.ask();

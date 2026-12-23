@@ -79,8 +79,11 @@ function news(
     errors,
     tasks,
     renders: () => renders,
-    get: (path = '/news', host: unknown = platform) =>
-      handler(new Request(`http://localhost${path}`, { headers: { accept: 'text/html' } }), host),
+    get: (path = '/news', host: unknown = platform, headers: Record<string, string> = {}) =>
+      handler(
+        new Request(`http://localhost${path}`, { headers: { accept: 'text/html', ...headers } }),
+        host,
+      ),
     /** What the host kept alive after the answers. */
     settled: async () => {
       for (let n = 0; n < tasks.length; n++) await tasks[n]
@@ -457,6 +460,20 @@ describe('an answer that could not be shared', () => {
     // The fourth run is the second try, and its visitor's own render already finds something.
     expect(states).toEqual([null, null, null, 'MISS', 'HIT'])
   })
+})
+
+test('a page that greets a new visitor with a cookie is not rendered twice for every other one', async () => {
+  let runs = 0
+  const app = news(undefined, {
+    revalidate: 3600,
+    loader: (ctx) => {
+      runs++
+      if (!ctx.request.headers.has('cookie')) ctx.setHeader('set-cookie', 'known=1')
+    },
+  })
+  for (let n = 0; n < 10; n++) await app.get('/news', undefined, { cookie: 'known=1' })
+  // The render for everybody was tried twice.
+  expect(runs).toBe(12)
 })
 
 describe('at most one write per key and second', () => {

@@ -4,9 +4,9 @@
 //! No test harness (`harness = false`): it writes to standard output itself, which is what these tests take away. This
 //! program starts itself again as the server.
 
+use fyrqo::app::handler_fn;
 use fyrqo::jobs::job_fn;
 use fyrqo::spec::{Backoff, JobSpec, JobsManifest};
-use fyrqo::app::handler_fn;
 use fyrqo::{App, EndpointModule, Method, Revalidate, Route, Value, text};
 use fyrqo_server::ServeOptions;
 use std::io::{Read, Write};

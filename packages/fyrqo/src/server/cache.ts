@@ -40,6 +40,13 @@ export function notShared(cacheControl: string | null | undefined): boolean {
   })
 }
 
+/** Textual bodies only: a cached copy is kept as text, which would garble an image or a download. */
+export function textual(contentType: string | null): boolean {
+  if (!contentType) return true
+  const t = contentType.toLowerCase()
+  return t.startsWith('text/') || /json|xml|javascript|ecmascript/.test(t)
+}
+
 /** The methods every `CacheStore` has. */
 export const CACHE_STORE_METHODS = ['get', 'set', 'delete'] as const
 
@@ -108,8 +115,11 @@ export interface AppCache {
    * those `tagged` does not know (a store may hold more copies than that, or copies of other instances).
    */
   changed(tag: string): void
-  /** Until when no copy is tried for, by cache key: the last answer could not be shared. */
-  uncacheable: Map<string, number>
+  /**
+   * By cache key, for copies that could not be shared: until when none is tried for, and whether a visitor's own answer
+   * has ended such a wait before (`tried`).
+   */
+  uncacheable: Map<string, { until: number; tried: boolean }>
   /** Copies the build rendered (`prerender` with `revalidate`), by path, until first used or invalidated. */
   seed: Map<string, CacheEntry>
   /** `app.cdn`: drops the CDN's copies of these tags too (never throws: a failure is logged). */

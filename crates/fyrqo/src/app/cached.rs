@@ -4,7 +4,7 @@
 //! refreshes each copy.
 
 use super::{Inner, Route, set_header};
-use crate::cache::{CacheEntry, Rule, bound, cache_key, locked, not_shared, variant_key};
+use crate::cache::{CacheEntry, Rule, Unshared, bound, cache_key, locked, not_shared, variant_key};
 use crate::defaults as d;
 use crate::platform::Joint;
 use crate::response::{header_value, html, latin1};
@@ -173,7 +173,7 @@ impl Inner {
                         return Ok(Self::send(&c, entry, Some("STALE"), now));
                     }
                 }
-                if locked(&self.index).uncacheable.get(&c.key).is_some_and(|until| *until > now) {
+                if locked(&self.index).uncacheable.get(&c.key).is_some_and(|wait| wait.until > now) {
                     break None;
                 }
             }
@@ -184,11 +184,15 @@ impl Inner {
         match made {
             Some(made) => Ok(Self::send(&c, made, (!self.dev()).then_some("MISS"), now)),
             // Not cacheable (a cookie was set, a binary body): answered for this visitor alone. The first such answer
-            // that could be shared ends the wait for the next try.
+            // that could be shared ends the wait for the next try, once: where only the answer for nobody can't be
+            // shared (it sets a new visitor's cookie), each visitor would cost two renders.
             None => {
                 let own = self.rendered(&c, &c.ctx).await?;
-                if shareable(&own) {
-                    locked(&self.index).uncacheable.shift_remove(&c.key);
+                if let Some(wait) = locked(&self.index).uncacheable.get_mut(&c.key)
+                    && !wait.tried
+                    && shareable(&own)
+                {
+                    *wait = Unshared { until: 0.0, tried: true };
                 }
                 Ok(own)
             }
@@ -430,8 +434,8 @@ impl Inner {
                 #[allow(clippy::cast_precision_loss)]
                 let until = c.ctx.platform.now_ms() + (c.rule.fresh * 1000.0).min(d::CACHE_UNSHARED_TIME as f64);
                 let uncacheable = &mut locked(&self.index).uncacheable;
-                uncacheable.shift_remove(&c.key);
-                uncacheable.insert(c.key.clone(), until);
+                let tried = uncacheable.shift_remove(&c.key).is_some_and(|wait| wait.tried);
+                uncacheable.insert(c.key.clone(), Unshared { until, tried });
                 bound(uncacheable, self.max_entries);
             }
             return None;

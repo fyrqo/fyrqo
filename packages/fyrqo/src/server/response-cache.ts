@@ -12,6 +12,7 @@ import {
   cacheKey,
   notShared,
   registerCache,
+  textual,
   variantKey,
   waitUntil,
 } from './cache.ts'
@@ -89,13 +90,6 @@ function timerOf(platform: unknown): Timer | undefined {
     : undefined
 }
 
-/** Textual bodies only: a cached copy is kept as text, which would garble an image or a download. */
-export function textual(contentType: string | null): boolean {
-  if (!contentType) return true
-  const t = contentType.toLowerCase()
-  return t.startsWith('text/') || /json|xml|javascript|ecmascript/.test(t)
-}
-
 /** Drops the oldest entry of a map past `max`. */
 function bound<K, V>(map: Map<K, V>, max: number, drop?: (value: V) => void): void {
   for (const [k, v] of map) {
@@ -151,7 +145,7 @@ export function responseCache(o: ResponseCacheOptions): {
   const regenerating = new Map<string, Render>()
   let renders = 0
   const tagged = new Map<string, readonly string[]>()
-  const uncacheable = new Map<string, number>()
+  const uncacheable: AppCache['uncacheable'] = new Map()
   const changes = new Map<string, number>()
   /** The build's copies, until a newer one is there. They stay in memory: each instance has them all. */
   const seed = new Map(Object.entries(o.seed ?? {}))
@@ -258,8 +252,8 @@ export function responseCache(o: ResponseCacheOptions): {
     if (!res || !shareable(res)) {
       gone(res)
       if ((!res || res.status === 200) && current(key, id)) {
-        const wait = Math.min(route.rule.fresh * 1000, CACHE_UNSHARED_TIME)
-        uncacheable.set(key, Date.now() + wait)
+        const until = Date.now() + Math.min(route.rule.fresh * 1000, CACHE_UNSHARED_TIME)
+        uncacheable.set(key, { until, tried: uncacheable.get(key)?.tried ?? false })
         bound(uncacheable, o.maxEntries)
       }
       void res?.body?.cancel().catch(() => {})
@@ -330,10 +324,14 @@ export function responseCache(o: ResponseCacheOptions): {
         }
         return o.buffered(entry.body, { status: entry.status, headers })
       }
-      /** For this visitor alone. The first such answer that could be shared ends the wait for the next try. */
+      /**
+       * For this visitor alone. The first such answer that could be shared ends the wait for the next try, once: where
+       * only the answer for nobody can't be shared (it sets a new visitor's cookie), each visitor would cost two renders.
+       */
       const alone = async (): Promise<Response> => {
         const res = await route.alone()
-        if (shareable(res)) uncacheable.delete(key)
+        const wait = uncacheable.get(key)
+        if (wait && !wait.tried && shareable(res)) uncacheable.set(key, { until: 0, tried: true })
         return res
       }
       const running = (): Render['run'] | undefined => regenerating.get(key)?.run
@@ -369,7 +367,7 @@ export function responseCache(o: ResponseCacheOptions): {
           waitUntil(ctx.platform, refresh(key, route, ctx))
           return send(entry, 'STALE')
         }
-        if ((uncacheable.get(key) ?? 0) > Date.now()) return alone()
+        if ((uncacheable.get(key)?.until ?? 0) > Date.now()) return alone()
         const other = running()
         const fresh = await (other && !other.over ? other.joined() : begin().result())
         // Another request's render is lost, or takes too long: there may be a copy by now, else this request renders.

@@ -95,7 +95,7 @@ export const revalidate = { after: 60, stale: 600 }    // stale after 60 s; a st
 | Key | What it does |
 | --- | --- |
 | `after` | Seconds a copy is fresh. The first request after that refreshes it. |
-| `every` | Seconds between refreshes on a timer, so visitors find a fresh copy. A copy that nobody asked for since its last refresh is not refreshed again until its next request. A copy is fresh for that long, as with `after`. |
+| `every` | Seconds between refreshes on a timer, so visitors find a fresh copy. A copy that nobody asked for since its last refresh is not refreshed again until its next request, which gets the old copy when that is no older than `every` + `stale`: with `stale: 300` nobody sees one that is more than five minutes late. A copy is fresh for that long, as with `after`. |
 | `stale` | Seconds past `after` a stale copy may still be served while the fresh one renders, or `false`: the request waits for the fresh one (requests arriving during that render share it, so it still renders once, and `Cache-Control` drops `stale-while-revalidate`). Default `app.revalidate.stale`, a day. |
 | `tags` | Names [`revalidateTag()`](#refresh-on-demand) refreshes this route's copies by. |
 

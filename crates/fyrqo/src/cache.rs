@@ -84,8 +84,8 @@ pub struct Indexes {
     /// When `revalidate_tag` was last called for a tag (ms): from then on this instance takes older copies with the tag
     /// for missing, also those `tagged` does not know (a store may hold more copies than that, or other instances').
     pub(crate) changes: IndexMap<String, f64>,
-    /// Only a retry deadline. A visitor-specific response never enters this map.
-    pub uncacheable: IndexMap<String, f64>,
+    /// Copies that could not be shared. A visitor-specific response never enters this map.
+    pub uncacheable: IndexMap<String, Unshared>,
     /// The copies of `every` routes somebody asked for since their timer last ran.
     pub(crate) asked: IndexMap<String, ()>,
     /// The routes a plugin's `derive` failed for without a visitor, by pattern: each is reported once, until it works.
@@ -99,6 +99,15 @@ pub struct Indexes {
     pub(crate) writes: HashMap<String, Writing>,
     /// When this instance last wrote a key (ms), for a second.
     pub(crate) written: HashMap<String, f64>,
+}
+
+/// When a copy that could not be shared is tried for again.
+#[derive(Clone, Copy)]
+pub struct Unshared {
+    /// Until then (ms) each visitor gets a render of their own.
+    pub until: f64,
+    /// Whether a visitor's own answer has ended such a wait before.
+    pub tried: bool,
 }
 
 /// The copy this instance made last for a key, until the store is done with it.
