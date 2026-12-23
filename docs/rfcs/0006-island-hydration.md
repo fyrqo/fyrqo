@@ -127,7 +127,8 @@ While an island hydrates, a module-level list is set: the server nodes that are 
 removes all comments. `insert` puts its end marker back if it is gone, and a new text goes in the place of the
 `<font>`, so a value is there once and nothing throws. Nodes that others added to a region stay.
 
-The loader calls `__fh` (`hydrate`) for islands and `__fr` (`render`) for client-only pages (`data-u`). Event
+The loader calls `__fh` (`hydrate`) for islands and `__fr` (`render`) for client-only pages (`data-u`, without a value;
+`data-u="1"` says that the prop `url` is a `URL`). Event
 capture and replay are unchanged, and better: the replayed event now reaches the same element the user touched.
 
 ### Bounded loading

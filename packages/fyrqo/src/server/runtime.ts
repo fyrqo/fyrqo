@@ -594,14 +594,21 @@ export async function renderToStream(
   return { shell, streaming: r.deferred.length > 0, chunks: chunks() }
 }
 
-/** The path to the first function inside a prop (dev only), which JSON.stringify drops without a word. */
-function functionIn(v: unknown, path: string, seen: Set<object>): string | undefined {
-  if (typeof v === 'function') return path
+/** What JSON.stringify would lose in a prop without a word, and what to do (dev only). The first one, by its path. */
+function lostIn(v: unknown, path: string, seen: Set<object>): string | undefined {
+  if (typeof v === 'function')
+    return `${path} is a function, which JSON leaves out, so it is undefined on the client. Pass data (an id) and import the function in the island.`
   if (v === null || typeof v !== 'object' || seen.has(v) || seen.size > 2000) return undefined
   seen.add(v)
+  if (isThenable(v))
+    return `${path} is a promise, which arrives as {} on the client. Wait for it in the loader, or show it with <Await> outside of the island.`
+  if (v instanceof Map || v instanceof Set)
+    return `${path} is a ${v.constructor.name}, which arrives as {} on the client. Pass an array or a plain object.`
+  if (v instanceof URL && path !== 'url')
+    return `${path} is a URL, which arrives as text on the client. Only a prop named \`url\` stays a URL: rename it, or make a URL of the text in the island.`
   if (typeof (v as { toJSON?: unknown }).toJSON === 'function') return undefined
   for (const [k, x] of Object.entries(v)) {
-    const found = functionIn(x, Array.isArray(v) ? `${path}[${k}]` : `${path}.${k}`, seen)
+    const found = lostIn(x, Array.isArray(v) ? `${path}[${k}]` : `${path}.${k}`, seen)
     if (found) return found
   }
   return undefined
@@ -683,17 +690,8 @@ function serializeProps(
         )
       continue
     }
-    if (dev && (v instanceof Map || v instanceof Set))
-      console.warn(
-        `[fyrqo] island <${name}> prop "${key}" is a ${v.constructor.name}: it arrives as {} on the client. Pass an array or a plain object.`,
-      )
-    else if (dev) {
-      const path = functionIn(v, key, new Set())
-      if (path)
-        console.warn(
-          `[fyrqo] island <${name}>: ${path} is a function, which JSON leaves out, so it is undefined on the client. Pass data (an id) and import the function in the island.`,
-        )
-    }
+    const lost = dev && lostIn(v, key, new Set())
+    if (lost) console.warn(`[fyrqo] island <${name}>: ${lost}`)
     out[key] = v
   }
   try {
@@ -768,7 +766,9 @@ export function island<P extends object>(
     ctx.islands.push(catalog ? { id, url, strategy, catalog } : { id, url, strategy })
     const data = escapeHtml(serializeProps(record, children, ctx.dev, name, ctx.propsWarn))
     const l = catalog ? ` data-l="${escapeHtml(catalog)}"` : ''
-    const s = `${strategy === 'visible' ? '' : ` data-s="${strategy}"`}${only ? ' data-u' : ''}${tag === undefined ? '' : ` data-k="${tag}"`}`
+    // `data-u`: the browser makes a URL of `url` again. Without a value it takes the page's own, and renders.
+    const u = only ? ' data-u' : record.url instanceof URL ? ' data-u="1"' : ''
+    const s = `${strategy === 'visible' ? '' : ` data-s="${strategy}"`}${u}${tag === undefined ? '' : ` data-k="${tag}"`}`
     return new SSRNode(
       `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="${data}"${l}${s}>${html}</fyrqo-island>`,
     )

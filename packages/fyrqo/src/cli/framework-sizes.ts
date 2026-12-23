@@ -58,12 +58,15 @@ export const BUDGETS = {
   // 1.03 KB until an early click reached only the element that was pressed, whatever mounting put in its place, and
   // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.
   // 1.47 KB until it kept what it knows of an island on the element, not in a map: -10 B, 1,505 → 1,495 B.
-  loader: 1.46 * 1024,
+  // 1.46 KB until a press that waits for its code showed it (`aria-busy`), and one whose code does not come was given
+  // to the browser, which sends the form (the busy mark 15 B, the time limit 11 B, which forms the browser can send
+  // 20 B, the replay without an island 50 B): +97 B, 1,492 → 1,589 B. A form that nobody sends is a lost visitor.
+  loader: 1.56 * 1024,
   // It notes the markup and the shadow root of the custom elements before an island defines them, for the router
   // (50 B), and what is the page's before an island adds to it (40 B): +90 B.
-  'loader-router': 1.55 * 1024,
+  'loader-router': 1.65 * 1024,
   // RFC 0032. Only sites that opt in ship state reporting.
-  'loader-lifecycle': 1.53 * 1024,
+  'loader-lifecycle': 1.62 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
   // driver's failures were reported (finding 72, +10 B).

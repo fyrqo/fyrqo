@@ -68,15 +68,52 @@ test('island props that JSON cannot carry fail with a message that says what to 
   expect(logged.join('\n')).toContain('BigInt')
 })
 
-test('a function inside an island prop is named in a dev warning (JSON drops it without a word)', async () => {
+test('`url` is a URL for the code of an island in the browser, too: `data-u` says so', async () => {
+  const Nav = island('nav', 'Nav', () => new SSRNode('<nav></nav>'))
+  const page = island('page', 'Page', ({ url }: { url: URL }) => [
+    new SSRNode(`<p>${url.searchParams.get('q')}</p>`),
+  ])
+  const layout = ({ url, children }: { url: URL; children?: unknown }) => [
+    Nav({ url } as never),
+    Nav({ url: '/plain' } as never),
+    children,
+  ]
+  const routes: RouteDef[] = [
+    {
+      id: '/',
+      pattern: '/',
+      layouts: [{ default: layout as never }],
+      page: { default: page as never },
+    },
+  ]
+  const manifest = { islands: { nav: '/nav.js', page: '/page.js' }, loader: '' }
+  const html = await (await createHandler({ routes, manifest })(get('/?q=lamp'))).text()
+  const sent = [...html.matchAll(/data-e="(\w+)" data-p="([^"]*)"([^>]*)>/g)].map(
+    ([, name, props = '', more]) => [name, JSON.parse(props.replaceAll('&quot;', '"')).url, more],
+  )
+  expect(sent).toEqual([
+    ['Nav', 'http://localhost/?q=lamp', ' data-u="1"'],
+    ['Nav', '/plain', ''],
+    ['Page', 'http://localhost/?q=lamp', ' data-s="load" data-u="1"'],
+  ])
+})
+
+test('what JSON would lose of an island prop is named in a dev warning (it says nothing)', async () => {
   const Isl = island('i', 'Preview', () => new SSRNode('<b></b>'))
   const data = { pattern: { id: 'a', behavior: () => {} }, list: [{ run() {} }] }
+  const props = {
+    data,
+    page: { late: Promise.resolve(1) },
+    tags: new Set(['a']),
+    url: new URL('http://localhost/'),
+    next: new URL('http://localhost/2'),
+  }
   const routes: RouteDef[] = [
     {
       id: '/',
       pattern: '/',
       layouts: [],
-      page: { default: () => Isl({ data } as never) as never },
+      page: { default: () => Isl(props as never) as never },
     },
   ]
   const handler = createHandler({
@@ -90,5 +127,10 @@ test('a function inside an island prop is named in a dev warning (JSON drops it 
   const res = await handler(get('/'))
   console.warn = original
   expect(res.status).toBe(200)
-  expect(warned.join('\n')).toContain('island <Preview>: data.pattern.behavior is a function')
+  expect(warned.map((text) => text.split(',')[0])).toEqual([
+    '[fyrqo] island <Preview>: data.pattern.behavior is a function',
+    '[fyrqo] island <Preview>: page.late is a promise',
+    '[fyrqo] island <Preview>: tags is a Set',
+    '[fyrqo] island <Preview>: next is a URL',
+  ])
 })

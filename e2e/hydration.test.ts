@@ -37,6 +37,19 @@ const fixture = {
   'src/routes/edit/+page.tsx': `import { Edit } from '../../components/Edit.tsx'
   export default function Page() { return <main><Edit client:load id="now" /><Edit client:idle id="idle" /></main> }`,
   'src/routes/other/+page.tsx': 'export default function Page() { return <p>other</p> }',
+  // A page that is an island: it reads its address, and its form works without the code.
+  'src/routes/search/+page.tsx': `import { signal } from 'fyrqo'
+  export async function action({ request }) {
+    return { got: [...await request.formData()].map((entry) => entry.join('=')).join(' ') }
+  }
+  export default function Page({ url, form }) {
+    const n = signal(0)
+    return <main>
+      <p>Results for {url.searchParams.get('q')}</p>
+      <form method="post"><input name="who" value="Ann" /><button name="how" value="fast"><b>Send</b></button></form>
+      <button type="button" onClick={() => n.value++}>{n.value}</button><output>{form ? form.got : 'nothing'}</output>
+    </main>
+  }`,
   'src/routes/controls/+page.tsx': `import { signal } from 'fyrqo'
   function Controls() {
     'use island'
@@ -241,6 +254,70 @@ test('what a visitor does while the code of an island loads is told as if it wer
     await expectTyped(page, '#idle')
     expect(await page.textContent('#now samp')).toBe((await page.textContent('#idle samp')) ?? '')
     expect(await problem(page)).toBeUndefined()
+  } finally {
+    code.resolve()
+    await page.close()
+  }
+}, 30000)
+
+test('typing goes on where the cursor is when the island starts, in the middle of a word too', async () => {
+  const code = Promise.withResolvers<void>()
+  const page = await open()
+  try {
+    await page.route('**/*Edit*.js', async (route) => {
+      await code.promise
+      await route.continue()
+    })
+    await page.goto('/edit', { waitUntil: 'commit' })
+    await page.waitForSelector('fyrqo-island[data-fyrqo-state="loading"] #now')
+    const { keyboard } = page
+    await page.click('#now textarea')
+    await keyboard.press('Control+Home')
+    await keyboard.type('Oh, ')
+    // The browser puts this text in the field only for as long as the input method works on it.
+    await page.click('#now [name=name]')
+    await keyboard.press('End')
+    const input = await page.context().newCDPSession(page)
+    const compose = (text: string) =>
+      input.send('Input.imeSetComposition', { text, selectionStart: 1, selectionEnd: 1 })
+    await compose('に')
+    code.resolve()
+    await live(page)
+    await compose('にほ')
+    await input.send('Input.insertText', { text: '日本' })
+    expect(await page.inputValue('#now [name=name]')).toBe('Ann日本')
+    await page.locator('#now textarea').focus()
+    await keyboard.type('yes. ')
+    expect(await page.inputValue('#now textarea')).toBe('Oh, yes. Hello')
+    await page.click('#now button')
+    expect(await page.textContent('#now output')).toStartWith('Ann日本|Oh, yes. Hello|')
+    expect(await problem(page)).toBeUndefined()
+  } finally {
+    code.resolve()
+    await page.close()
+  }
+}, 30000)
+
+test('a page that is an island reads its address, and its form is sent though the code does not come', async () => {
+  const code = Promise.withResolvers<void>()
+  const page = await open()
+  try {
+    await page.goto('/search?q=lamp')
+    await live(page)
+    await page.click('[type=button]')
+    expect(await page.textContent('main')).toBe('Results for lampSend1nothing')
+    expect(await problem(page)).toBeUndefined()
+    await page.clock.install()
+    await page.route(/\/_fyrqo\/.*\.js/, async (route) => {
+      await code.promise
+      await route.continue()
+    })
+    await page.goto('/search?q=chair', { waitUntil: 'commit' })
+    await page.click('b')
+    await page.waitForSelector('fyrqo-island[aria-busy=true]')
+    await page.clock.fastForward(5000)
+    await page.waitForFunction(() => document.querySelector('output')?.textContent !== 'nothing')
+    expect(await page.textContent('main')).toBe('Results for chairSend0who=Ann how=fast')
   } finally {
     code.resolve()
     await page.close()
