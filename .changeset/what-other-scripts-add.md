@@ -1,0 +1,10 @@
+---
+"fyrqo": patch
+---
+
+Changes (Pages): with client navigation, what other scripts add to `<head>` and `<body>` stays when another page opens: a chat, a consent banner, the styles that a library writes once, and classes and attributes on `<body>`. Before, all of it was gone after the first link.
+
+**What to do:**
+
+- When your code adds something to `<head>` or `<body>` for one page only, take it away as that page is left, for example with `onCleanup` in the island that added it.
+- What a script adds while the document is still loading, before the router starts, counts as the page's. Put `data-fyrqo-keep` on it to keep it.

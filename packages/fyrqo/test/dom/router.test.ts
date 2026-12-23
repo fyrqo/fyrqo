@@ -92,9 +92,13 @@ const ended = (): Promise<CustomEvent> =>
   )
 
 const nativeFetch = globalThis.fetch
-// Other test files share this process: give them the real fetch back.
+// Other test files share this process: give them the real fetch back, and a page that no router works on.
 afterAll(() => {
   globalThis.fetch = nativeFetch
+  Reflect.deleteProperty(document.body, '$$tag')
+  shared.state.value = 'idle'
+  shared.to.value = null
+  shared.progress.value = 0
 })
 
 beforeAll(async () => {

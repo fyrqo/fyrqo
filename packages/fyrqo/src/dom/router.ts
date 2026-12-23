@@ -24,7 +24,7 @@ import {
 } from '#config/defaults-navigation'
 import { STORES_KEY, SWAP_KEY } from '#config/keys'
 import { leave } from './leave.ts'
-import { attr, mergeHead, morph, type Noted, ready, remember, scrolls, served } from './morph.ts'
+import { attr, begin, mergeHead, morph, type Noted, ready, scrolls, served } from './morph.ts'
 import {
   closeLayers,
   historyLayer,
@@ -1144,8 +1144,8 @@ if (maxPages && maxBytes && config.prefetch !== 'none' && !saveData) {
   }
 }
 
-// What the server sent for this page's forms, disclosures and dialogs, before the visitor changes anything.
-remember()
+// What the server sent, before the visitor changes anything: its nodes, forms, disclosures and dialogs.
+begin()
 history.scrollRestoration = 'manual'
 history.replaceState({ ...entry(), fyrqo: 1, fyrqoIndex: at }, '')
 // Loaded again (a reload, or Back from another site): the entry says where the visitor was, and the browser

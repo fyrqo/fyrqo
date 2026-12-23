@@ -97,6 +97,34 @@ const said = (el: Element): string =>
       : ''
 
 /**
+ * What is noted on the nodes of the document (there, as the dev server's client has a copy of this module). `$$page`: a
+ * page brought it into `<head>` or `<body>`. `$$tag`, on `<body>`: its tag as the server sent it last.
+ */
+type Marked = Node & { $$page?: boolean; $$tag?: Element }
+const page = (): Marked => document.body
+
+/**
+ * Whether another script put `n` into `<head>` or `<body>`: a chat, a consent banner, the styles of a library. It stays
+ * when the page changes. Before `begin` nobody knows, and all of it is the page's.
+ */
+const foreign = (n: Marked): boolean =>
+  (n.parentNode === document.head || n.parentNode === document.body) && !!page().$$tag && !n.$$page
+
+const brought = (n: Marked): void => {
+  n.$$page = true
+}
+
+/**
+ * The page as the browser loaded it: all that is in it now came with it.
+ * @internal
+ */
+export function begin(): void {
+  for (const parent of [document.head, document.body]) nodesOf(parent).forEach(brought)
+  page().$$tag = document.importNode(document.body)
+  remember()
+}
+
+/**
  * Notes what the server sent for the elements new to the page, while they still are as it sent them.
  * @internal
  */
@@ -132,7 +160,7 @@ let tied: [Element, Element, Element | null][] = []
 
 /** Whether `a` can be updated into `b` (instead of being replaced). */
 function compatible(a: Node | undefined, b: Node): boolean {
-  if (a?.nodeType !== b.nodeType) return false
+  if (a?.nodeType !== b.nodeType || foreign(a)) return false
   if (!isElement(a)) return true
   const e = b as Element
   if (a.tagName !== e.tagName || idOf(a) !== idOf(e)) return false
@@ -224,6 +252,7 @@ function adopt(node: Node): Node {
       else el.replaceWith(fresh)
     }
   }
+  brought(whole)
   return whole
 }
 
@@ -479,9 +508,10 @@ function merge(
   const used = new Set(found)
   const gone = new Set(old.filter((_, i) => !used.has(i)))
   // What goes makes room first: a node that is moved for it instead starts again (a frame, a video, the focus).
-  // Nodes added by scripts (announcers, overlays) opt out of removal.
+  // Nodes that scripts added stay beside the page's (`foreign`), and with a mark anywhere (announcers, overlays).
   for (const n of gone)
-    if (!(isElement(n) && n.hasAttribute('data-fyrqo-keep'))) n.parentNode?.removeChild(n)
+    if (!foreign(n) && !(isElement(n) && n.hasAttribute('data-fyrqo-keep')))
+      n.parentNode?.removeChild(n)
   let ref = old.find((n) => n.parentNode === parent) ?? null
   for (const [i, b] of nodes.entries()) {
     const at = found[i] ?? -1
@@ -503,7 +533,16 @@ function merge(
 export function morph(current: Element, next: Element, restore = scrolls(current)): void {
   changed = new WeakSet()
   tied = []
-  syncAttributes(current, next)
+  // What other scripts set on `<body>` stays too: the server's word is compared with what it said before.
+  const was = current === document.body ? page().$$tag : undefined
+  syncAttributes(current, next, was && 'class', was)
+  if (was) {
+    page().$$tag = document.importNode(next)
+    if (was.className !== next.className) {
+      current.classList.remove(...was.classList)
+      current.classList.add(...next.classList)
+    }
+  }
   merge(nodesOf(current), nodesOf(next), current)
   // A field tied to a form that is another one now, or holds another record: it is that record's.
   for (const [a, b, before] of tied) {
@@ -537,7 +576,7 @@ export function mergeHead(next: Document): void {
   for (const el of [...head.children]) {
     const key = identity(el)
     if (kept.get(key) === null) kept.set(key, el)
-    else if (!el.hasAttribute('data-fyrqo-keep')) el.remove()
+    else if (!foreign(el) && !el.hasAttribute('data-fyrqo-keep')) el.remove()
   }
   let prev: Element | null = null
   for (const want of next.head.children) {
@@ -548,8 +587,11 @@ export function mergeHead(next: Document): void {
       (want.tagName === 'SCRIPT' && !ranBefore(want) && runnable(want)) ||
       document.importNode(want, true)
     // Only what is out of place moves (rarely: two pages sharing styles in a different order).
-    const ref: Element | null = prev ? prev.nextElementSibling : head.firstElementChild
+    // What other scripts put between them stays where it is.
+    let ref: Element | null = prev ? prev.nextElementSibling : head.firstElementChild
+    while (ref && foreign(ref)) ref = ref.nextElementSibling
     if (el !== ref) head.insertBefore(el, ref)
+    brought(el)
     prev = el
   }
   if (document.title !== next.title) document.title = next.title

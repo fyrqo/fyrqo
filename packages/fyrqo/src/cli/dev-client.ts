@@ -169,6 +169,8 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
     m.remember()
     return m
   })
+  // A sheet of the page, as the client router tells it from one that another script added (`dom/morph.ts`).
+  const own = (sheet: Element): boolean => Reflect.set(sheet, '$$page', true)
   let queue = Promise.resolve()
   const update = async (kind: 'css' | 'update', swap?: SheetSwap): Promise<void> => {
     const updated = () => dispatchEvent(new CustomEvent('fyrqo:dev-update', { detail: { kind } }))
@@ -195,6 +197,7 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
         )
           return
         next.href = target.href
+        own(next)
         const ready = new Promise<boolean>((resolve) => {
           next.onload = () => resolve(true)
           next.onerror = () => resolve(false)
@@ -237,6 +240,7 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
         let el = byKey.get(w.outerHTML)
         if (!el) {
           el = document.importNode(w, true)
+          own(el)
           if (prev) prev.after(el)
           else if (now[0]) now[0].before(el)
           else document.head.append(el)

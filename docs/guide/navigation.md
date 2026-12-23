@@ -91,6 +91,8 @@ A field's record is its form's, wherever the field is: one outside the form, tie
 
 One in a layout starts again, too, when it cannot take the change: when the server changed an attribute of its own that it does not observe (often `class`), or changed something at a place where the element or a script added, moved or removed nodes, and when it is a field that has another name or value now. To start one again on purpose, give it an `id` that changes. Two layouts with the same element at the same place, say an app shell around the shop and one around the admin pages, share it: give each its own `id` if the state of one has no place in the other. To keep one whatever the server sends, put `data-persist` on it. A custom element that is not defined yet is still only the server's markup, and is morphed like any element.
 
+**What other scripts put on the page stays.** An element that a script adds to `<head>` or `<body>` (a chat, a consent banner, the styles of a library) is no page's, so it stays when the page changes. So do the classes and attributes that scripts set on `<body>`. One that was added before the router started, while the document was loading, counts as the page's: put `data-fyrqo-keep` on it to keep it. One deeper in the page goes with the page. With `data-fyrqo-keep` it stays for as long as the element around it does.
+
 A form that sends different records to one address, with nothing in its markup to tell them apart, needs an `id` that names the record (`<form id={`note-${note.id}`}>`): elements with different ids are never taken for each other. To keep a field whatever the server sends, put `data-persist` on it.
 
 **An open `<details>` stays open while the server sends the same.** `open` is where the server writes its default and where the visitor's click lands, so the router remembers what the server last sent. A `<details>` in a shared layout that the visitor opened stays open from page to page, and one they closed stays closed, for as long as the server sends the same `open` (or none) as before; once the server sends the other, it follows the server. A `<dialog open>` the server sends (a notice) is treated the same way: dismissed, it stays dismissed. A dialog or popover the visitor opened is an overlay of the page being left, and [navigation closes it](#mobile-and-the-back-button).
@@ -129,6 +131,7 @@ dropPrefetched()
 | Links to files (`.pdf`, `.svg`, …) and other origins | Native behaviour. A file at an address without an extension: `download` |
 | `data-no-prefetch` | Don't prefetch this link |
 | `data-persist="id"` | Keep this element and its contents across pages, even if the next page's HTML differs |
+| `data-fyrqo-keep` | Keep an element that a script added, for as long as the element around it stays |
 
 ## Navigation state
 
