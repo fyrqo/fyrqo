@@ -3,6 +3,7 @@ import {
   type ActionData,
   type HookLocals,
   type EndpointId,
+  type Guard,
   href,
   type LayoutProps,
   type LoaderData,
@@ -91,6 +92,14 @@ export function locals(blog: RequestContext<'/blog/[slug]'>, about: RequestConte
   blog.locals.usr.name
   // @ts-expect-error: a route's own hook adds to that route only
   blog.locals.owner.toUpperCase()
+}
+
+/** A guard has what the hooks of src/hooks.ts add, and nothing of those that run after it. */
+export const memberOnly: Guard = (ctx) => {
+  const name: string = ctx.locals.user.name
+  // @ts-expect-error: the (marketing) layout's hook runs after its guard
+  ctx.locals.campaign.toUpperCase()
+  return name !== ''
 }
 
 /** `sequence()` keeps what its hooks add. */

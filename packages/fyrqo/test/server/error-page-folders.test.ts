@@ -336,7 +336,8 @@ describe('what the hooks of a folder leave', () => {
       hooks: { before: [note('app before')], after: [after] },
     })
     expect((await ask('/admin/users')).shown).toBe('root > +error 500')
-    expect(calls).toEqual(['app before', 'root loader', 'root loader'])
+    // Once on the way to the page, and once for the root, whose layout is around both error pages.
+    expect(calls).toEqual(['app before', 'app before', 'root loader', 'root loader'])
   })
 })
 

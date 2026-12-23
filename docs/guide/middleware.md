@@ -139,17 +139,22 @@ export const POST = route(
 Take the user from `ctx.session`, which only the server can write. A plain cookie such as `ctx.cookies.get('user')`
 holds whatever the visitor put in it, so it is never an identity.
 
-They run in this order:
+They run from the outside in:
 
-1. the guards (`guard` in layouts and the route), and rate limits;
-2. the global `before`, then the layouts' from the outermost in, then the route's;
-3. for a `route()` method: validation, then the method's `before` (it gets the validated input too);
-4. the handler;
-5. the `after` hooks in the opposite order: the method's, the route's, the layouts' from the innermost out, the
+1. rate limits;
+2. the global `before` (`src/hooks.ts`);
+3. each layout from the outermost in: its [`guard`](/docs/sessions#guards), then its `before`;
+4. the page or endpoint: its `guard`, then its `before`;
+5. for a `route()` method: validation, then the method's `before` (it gets the validated input too);
+6. the handler;
+7. the `after` hooks in the opposite order: the method's, the route's, the layouts' from the innermost out, the
    global ones. They run on every answer, error pages included.
 
-A guard runs before every `before` hook, so it does not see the `locals` they return. In a guard, read `ctx.session` or
-what `handle` put on `ctx.locals`, or write the check as a `before` hook.
+So a guard sees the `locals` that the hooks outside its folder return, such as the `user` of `session` above. A hook in
+the same file runs after the guard, only for those it lets in. Where a guard refuses, the hooks outside it have run.
+
+`fyrqo dev` warns when a guard or hook reads a field of `ctx.locals` that a later hook adds. The field was not there
+yet, so a check like `if (ctx.locals.user?.banned)` would let everybody in.
 
 | A `before` can | Do this |
 | --- | --- |
@@ -307,5 +312,5 @@ export const init: Init = async ({ env }) => {
 - **Prerendered pages and static files skip `handle`**: hosts serve them as files. `handle` runs once for each prerendered page at build time (with no cookies), never per visitor. Protect pages with a login by keeping them server-rendered.
 - **Cached routes.** A route with `revalidate` tells CDNs to keep its answer, unless a `guard` or a `before` hook comes before it ([Behind a guard or a hook](/docs/rendering#behind-a-guard-or-a-hook)). `handle` runs for every request, so it doesn't count. A method's own `before` runs only when the copy is rendered. So refuse the visitors of a cached route in a `guard`.
 - Keep it fast: it runs before every response. Load data in loaders, which run in parallel.
-- There's one `hooks.ts` per app. To compose several steps, list them in `before` and `after`, or combine them with `sequence(a, b)`.
+- There's one `hooks.ts` per app. To compose several steps, list them in `before` and `after`, or combine them with `sequence(a, b)`. In both, a hook sees the `locals` of those before it.
 - Hooks get `ctx` as `HookRequestContext` (`fyrqo/server`): a `RequestContext` whose `route.id` is always set.

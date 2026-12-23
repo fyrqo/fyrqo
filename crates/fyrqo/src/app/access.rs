@@ -3,16 +3,14 @@
 //! (`handle`, the plugins, the app's `before` hooks), and by the checks of that layout and those around it. A route
 //! asks before it renders. An error page asks what a page in its folder would be asked, unless the request was.
 
-use super::Inner;
+use super::{BeforeFn, Inner, LayoutModule, LoadFn};
 use crate::Ctx;
 use crate::router::Params;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 #[cfg(feature = "renderer")]
 use {
-    super::{
-        AnsweredBy, BeforeFn, Boundary, Fallback, LayoutModule, Leaf, LoadFn, Route, before_result, race, wants_page,
-    },
+    super::{AnsweredBy, Boundary, Fallback, Leaf, Route, before_result, race, wants_page},
     crate::answers::decision,
     crate::js::Value,
     crate::router::PrefixMatcher,
@@ -21,8 +19,34 @@ use {
     std::sync::Mutex,
 };
 
-/// How far a request came through what its route asks, in order: the guards, then the `before` hooks. An error page
-/// shows no more than that allows.
+/// One thing a request is asked: a guard, or a `before` hook, which may also add to `ctx.locals`.
+pub(super) enum Check {
+    Guard(LoadFn),
+    Before(BeforeFn),
+}
+
+/// What is asked on the way through these layouts to a page or endpoint, whose `guard` and `before` come last. From the
+/// outside in: the app's `before` hooks, then each layout's guard and its hooks. So each finds on `ctx.locals` what the
+/// hooks around it put there, and nothing of a folder runs before the guard of that folder.
+pub(super) fn checks_of(
+    app: &[BeforeFn],
+    layouts: &[Arc<LayoutModule>],
+    guard: Option<&LoadFn>,
+    before: &[BeforeFn],
+) -> Vec<Check> {
+    let mut checks: Vec<Check> = app.iter().cloned().map(Check::Before).collect();
+    let mut add = |guard: Option<&LoadFn>, before: &[BeforeFn]| {
+        checks.extend(guard.cloned().map(Check::Guard));
+        checks.extend(before.iter().cloned().map(Check::Before));
+    };
+    for l in layouts {
+        add(l.guard.as_ref(), &l.before);
+    }
+    add(guard, before);
+    checks
+}
+
+/// How far a request came through what its route asks. An error page shows no more than that allows.
 #[derive(Default)]
 pub(crate) struct Access {
     /// What comes before the checks (the plugins) let it in.
@@ -85,10 +109,15 @@ fn keeps(l: &LayoutModule) -> bool {
     l.load.is_some() || l.guard.is_some() || !l.before.is_empty()
 }
 
-/// A check by its address: the layouts of a route and those of the error pages around it are the same `Arc`s.
 #[cfg(feature = "renderer")]
-fn key<T: ?Sized>(check: &Arc<T>) -> usize {
-    Arc::as_ptr(check).cast::<()>().addr()
+impl Check {
+    /// Its address: the layouts of a route and those of the error pages around it are the same `Arc`s.
+    fn key(&self) -> usize {
+        match self {
+            Check::Guard(f) => Arc::as_ptr(f).cast::<()>().addr(),
+            Check::Before(f) => Arc::as_ptr(f).cast::<()>().addr(),
+        }
+    }
 }
 
 /// A folder of `src/routes` with the error pages it has: its own, or the nearest above it.
@@ -212,9 +241,7 @@ impl<'a> Admission<'a> {
     pub(super) fn of(app: &'a Inner, status: u16, ctx: &'a Ctx, route: Option<&Route>) -> Self {
         let checks: Vec<usize> = route.map_or_else(Vec::new, |r| {
             let Leaf { guard, before, .. } = Leaf::of(r, wants_page(r, ctx));
-            let guards = r.layouts.iter().filter_map(|l| l.guard.as_ref()).chain(guard).map(key);
-            let hooks = app.before.iter().chain(r.layouts.iter().flat_map(|l| l.before.iter())).chain(before);
-            guards.chain(hooks.map(key)).collect()
+            checks_of(&app.before, &r.layouts, guard, before).iter().map(Check::key).collect()
         });
         let access = &ctx.access;
         let (asked, passed) = (access.asked.load(Relaxed), access.passed.load(Relaxed));
@@ -252,11 +279,8 @@ impl<'a> Admission<'a> {
         if !access.entered.load(Relaxed) || (!self.admitted && access.over.load(Relaxed)) {
             return false;
         }
-        let guards: Vec<&LoadFn> = layouts.iter().filter_map(|l| l.guard.as_ref()).collect();
-        let hooks: Vec<&BeforeFn> =
-            self.app.before.iter().chain(layouts.iter().flat_map(|l| l.before.iter())).collect();
-        let checks = guards.iter().map(|g| key(g)).chain(hooks.iter().map(|h| key(h)));
-        let said: Vec<Option<bool>> = checks.map(|check| self.said(check, at)).collect();
+        let checks = checks_of(&self.app.before, layouts, None, &[]);
+        let said: Vec<Option<bool>> = checks.iter().map(|check| self.said(check.key(), at)).collect();
         // Nothing more is asked for layouts that are closed.
         if said.contains(&Some(false)) {
             return false;
@@ -269,7 +293,7 @@ impl<'a> Admission<'a> {
             let Some(rules) = self.rules_first(folder, at).await else { return false };
             timeout = rules.timeout;
         }
-        let asking = self.ask_all(&guards, &hooks, at);
+        let asking = self.ask_all(&checks, at);
         let let_in = match timeout {
             None => asking.await,
             Some(ms) => race(asking, at.platform.sleep(ms)).await.unwrap_or_else(|| {
@@ -308,16 +332,15 @@ impl<'a> Admission<'a> {
         Some(rules)
     }
 
-    async fn ask_all(&self, guards: &[&LoadFn], hooks: &[&BeforeFn], at: &Arc<Ctx>) -> bool {
-        for guard in guards {
-            let ask = async { Ok(!matches!(decision(guard(at.clone()).await?).await?, Value::Bool(false))) };
-            if !self.passes(key(guard), ask, at).await {
-                return false;
-            }
-        }
-        for hook in hooks {
-            let ask = async { Ok(before_result(hook(at.clone()).await?, at).await?.is_none()) };
-            if !self.passes(key(hook), ask, at).await {
+    async fn ask_all(&self, checks: &[Check], at: &Arc<Ctx>) -> bool {
+        for check in checks {
+            let ask = async {
+                Ok(match check {
+                    Check::Guard(guard) => !matches!(decision(guard(at.clone()).await?).await?, Value::Bool(false)),
+                    Check::Before(hook) => before_result(hook(at.clone()).await?, at).await?.is_none(),
+                })
+            };
+            if !self.passes(check.key(), ask, at).await {
                 return false;
             }
         }

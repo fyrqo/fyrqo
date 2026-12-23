@@ -2,7 +2,7 @@
 //! `#[fyrqo::after]` hooks of a crate. The TS runtime's are in `packages/fyrqo/test/server/hooks.test.ts`.
 
 use futures_executor::block_on;
-use fyrqo::app::{Before, before_fn, handler_fn};
+use fyrqo::app::{Before, before_fn, handler_fn, load_fn};
 use fyrqo::realtime::Channel;
 use fyrqo::{App, Body, Request, Response, Route, TestPlatform, Value};
 use serde_json::json;
@@ -382,4 +382,75 @@ fn crate_hooks_are_plain_hooks_on_the_rust_runtime() {
     let res = fetch(&app, req("/posts/a", &[("x-tenant", "acme")]));
     assert_eq!(res.headers().get("x-stamped").unwrap(), "rust");
     assert_eq!(text(res), "\"acme\"");
+}
+
+/// From the outside in: the app's hooks, then each layout's guard and its hooks, then the endpoint's. So a guard finds on
+/// `ctx.locals` what the hooks around it put there (`packages/fyrqo/test/server/access-order.test.ts`).
+#[test]
+fn a_guard_finds_what_the_hooks_around_it_left_on_locals() {
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let note = |what: &str| {
+        let (seen, what) = (seen.clone(), what.to_string());
+        move |ctx: &fyrqo::Ctx| {
+            let locals: Vec<String> = ctx.locals.lock().unwrap().keys().map(|k| k.to_string()).collect();
+            seen.lock().unwrap().push(format!("{what} sees {}", locals.join("+")));
+        }
+    };
+    let guard = |name: &'static str| {
+        let told = note(&format!("guard of {name}"));
+        load_fn(move |ctx: Arc<fyrqo::Ctx>| {
+            told(&ctx);
+            let refused = ctx.header("x-refused") == Some(name);
+            async move { Ok(Value::Bool(!refused)) }
+        })
+    };
+    let hook = |name: &'static str| {
+        let told = note(&format!("hook of {name}"));
+        before_fn(move |ctx: Arc<fyrqo::Ctx>| {
+            told(&ctx);
+            async move { Ok(Before::Next(Value::object([("locals", Value::object([(name, Value::Bool(true))]))]))) }
+        })
+    };
+    let layout = |name: &'static str| {
+        Arc::new(fyrqo::app::LayoutModule {
+            render: Arc::new(|_, props: Value| Box::pin(async move { Ok(props.get("children")) })),
+            load: None,
+            head: None,
+            guard: Some(guard(name)),
+            before: vec![hook(name)],
+            after: vec![],
+        })
+    };
+    let mut route = Route::new("/club");
+    route.layouts = vec![layout("root"), layout("club")];
+    let mut endpoint = fyrqo::EndpointModule { guard: Some(guard("own")), ..Default::default() };
+    endpoint.before = vec![hook("own")];
+    let told = note("handler");
+    endpoint.handlers.insert(
+        "GET".to_string(),
+        handler_fn(move |ctx: Arc<fyrqo::Ctx>| {
+            told(&ctx);
+            async { Ok(fyrqo::json(&true)) }
+        }),
+    );
+    route.endpoint = Some(endpoint);
+    let app = App::builder().route(route).before(hook("app")).build().unwrap();
+    let ran = |headers: &[(&str, &str)]| {
+        let status = fetch(&app, req("/club", headers)).status().as_u16();
+        (status, std::mem::take(&mut *seen.lock().unwrap()))
+    };
+    let all = [
+        "hook of app sees ",
+        "guard of root sees app",
+        "hook of root sees app",
+        "guard of club sees app+root",
+        "hook of club sees app+root",
+        "guard of own sees app+root+club",
+        "hook of own sees app+root+club",
+        "handler sees app+root+club+own",
+    ];
+    assert_eq!(ran(&[]), (200, all.map(str::to_string).to_vec()));
+    for (refused, checks) in [("root", 2), ("club", 4), ("own", 6)] {
+        assert_eq!(ran(&[("x-refused", refused)]), (403, all[..checks].iter().map(|s| s.to_string()).collect()));
+    }
 }

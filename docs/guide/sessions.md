@@ -230,6 +230,8 @@ a role away at once, read the user from your data on each request, as in [Middle
 - After routing and before any loader, action or endpoint handler.
 - Layout guards run first, outermost first, then the page's or endpoint's own.
 - The first guard that refuses answers the request.
+- The `before` hooks of `src/hooks.ts` and of the layouts outside it have run. Their `locals` are there, such as the
+  signed-in `user`. The hooks of its own file run after it ([the whole order](/docs/middleware#before-and-after-hooks)).
 
 **What a guard returns.**
 - `false`: a 403, rendered by the nearest `+error` page whose layouts [let the visitor in](/docs/error-handling#what-a-refused-visitor-sees).
@@ -252,8 +254,9 @@ export const guard = (ctx: RequestContext) => {
 }
 ```
 
-**Typed `ctx.locals`.** A guard or `handle` can put the signed-in user on `ctx.locals`. Declare it once and every
-loader sees the type:
+**Typed `ctx.locals`.** What a `before` hook returns [is typed](/docs/middleware#typed-locals). Write a layout's guard as
+a `Guard` (`import type { Guard } from 'fyrqo'`): its `ctx.locals` has the fields of `src/hooks.ts`, and not those
+of hooks that run later. What a guard or `handle` puts there by hand needs a declaration, once for every loader:
 
 ```ts
 // src/app.d.ts

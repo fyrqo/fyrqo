@@ -29,7 +29,7 @@ import { folderParams } from '#router/match'
 import { verifyHookLists } from '#router/rules'
 import type * as Spec from '#spec'
 import { installStoreSync } from '#store/sync'
-import { type Access, admitted, runHooks } from './access.ts'
+import { type Access, admitted, ask, checksOf } from './access.ts'
 import { builtinCode } from './app-options.ts'
 import type { App, Handler, HookContext } from './app-types.ts'
 import { waitUntil } from './cache.ts'
@@ -76,11 +76,9 @@ import {
 } from './responses.ts'
 import { routeCache } from './route-cache.ts'
 import {
-  accessTo,
   applyLimits,
   channelResponse,
   checkedAnswer,
-  guard,
   hooksOf,
   layoutAfter,
   limitsOf,
@@ -543,17 +541,13 @@ export function createAppHandler(app: App): Handler {
         const entering = app.plugins?.enter(ctx, own)
         const entered = entering && (await entering)
         if (entered) return answer(withHeaders(entered, headers))
-        const asks = accessTo(app, route, leaf)
-        access = asks
-        const guarding = guard(route, ctx, asks)
-        const guarded = guarding && (await guarding)
-        if (guarded) return answer(withHeaders(guarded, headers))
-        const { before } = asks
-        const early =
-          before.length > 0 ? await timed(request, 'hooks', () => runHooks(asks, ctx)) : undefined
+        const checks = checksOf(app, route.ruleLayouts ?? route.layouts, leaf)
+        access = { checks, asked: 0, passed: 0 }
+        const asking = ask(route, ctx, access, dev)
+        const early = asking && (await asking)
         if (early) return answer(withHeaders(early, headers))
         // Somebody may be refused here: what lets this request in is not asked by a cache in front of the app.
-        const gated = guarding !== undefined || before.length > 0
+        const gated = asking !== undefined
         const once = (run: () => Promise<Response>) =>
           runOnce(retry, ctx, route.id, leaf?.idempotent, run)
         if (route.endpoint && !wantsPage) {

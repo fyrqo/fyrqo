@@ -908,7 +908,7 @@ export const OPTIONS = route({ security: [] }, async () => new Response(null, { 
   export const before = [signedIn]
   ```
 
-  `userOfToken` and `userOfKey` give the user, or `undefined`. [API keys and bearer tokens](/docs/sessions#api-keys-and-bearer-tokens) has an example of each: the token's signature is verified, and the key is looked up by its SHA-256 digest. Check what the user may do in the handler or in a `before` hook that runs after this one. A `guard` runs earlier and does not see this `user`.
+  `userOfToken` and `userOfKey` give the user, or `undefined`. [API keys and bearer tokens](/docs/sessions#api-keys-and-bearer-tokens) has an example of each: the token's signature is verified, and the key is looked up by its SHA-256 digest. Check what the user may do in the handler, in a `before` hook that runs after this one, or in the `guard` of a folder or endpoint further in. All of them see this `user`. A `guard` in the same `+layout` runs earlier and does not.
 - **Types:** `fyrqo sync` writes `.fyrqo/types/security.d.ts`, so `security` takes only the names `api.security` declares. A name it doesn't declare also stops the build, since no request could pass it.
 
 ### Credentials in the typed client

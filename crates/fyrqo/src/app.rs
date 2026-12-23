@@ -10,6 +10,7 @@ mod starting;
 pub(crate) use access::Access;
 #[cfg(feature = "renderer")]
 use access::{Admission, Folder, at_home, drawn_with, hand_back, pages_of, root_of};
+use access::{Check, checks_of};
 pub(crate) use routing::Found;
 pub(crate) use ruled::AnsweredBy;
 pub use ruled::rule_set;
@@ -91,7 +92,7 @@ pub enum Before {
     Next(Value),
     Answer(Response),
 }
-shared_fn!(/// A `before` hook (RFC 0019 §6): after the guards, before the handler.
+shared_fn!(/// A `before` hook (RFC 0019 §6): after the guard of its layout or route, before the handler.
     BeforeFn = Fn(Arc<Ctx>) -> BoxFuture<'static, Result<Before>>);
 shared_fn!(/// An `after` hook (RFC 0019 §6): gets the response and gives back the one to send.
     AfterFn = Fn(Arc<Ctx>, Response) -> BoxFuture<'static, Result<Response>>);
@@ -106,7 +107,7 @@ pub struct PageModule {
     pub render: RenderFn,
     /// `export const guard`: runs before the loaders and the action.
     pub guard: Option<LoadFn>,
-    /// `export const before`: after the guards, in order; `{ locals }` they return is added to `ctx.locals`.
+    /// `export const before`: after the page's guard, in order; `{ locals }` they return is added to `ctx.locals`.
     pub before: Vec<BeforeFn>,
     /// `export const after`: on the response, last first.
     pub after: Vec<AfterFn>,
@@ -179,7 +180,7 @@ pub struct EndpointModule {
     pub handlers: IndexMap<String, HandlerFn>,
     /// `export const guard`: runs before every method's handler.
     pub guard: Option<LoadFn>,
-    /// `export const before`: after the guards, before every method's handler.
+    /// `export const before`: after the endpoint's guard, before every method's handler.
     pub before: Vec<BeforeFn>,
     /// `export const after`: on every method's response.
     pub after: Vec<AfterFn>,
@@ -1978,12 +1979,6 @@ impl Inner {
         }
     }
 
-    /// The `before` hooks: global, layouts outermost first, the route's.
-    fn before_hooks(&self, route: &Route, own: &[BeforeFn]) -> Vec<BeforeFn> {
-        // The `Arc`s, not borrows across the awaits: the future stays `Send` for any route.
-        self.before.iter().chain(route.layouts.iter().flat_map(|l| l.before.iter())).chain(own).cloned().collect()
-    }
-
     /// An endpoint's answer, whatever gave it (the handler, a hook, a guard, an error): its operation's
     /// `Deprecation` and `Sunset` where it set none, and `Vary` on the version header when `api.version` picks
     /// endpoints by it. A page's answer gets neither.
@@ -2103,7 +2098,7 @@ impl Inner {
                 return Ok(r);
             }
         }
-        let Leaf { guard: leaf, idempotent, before, .. } = Leaf::of(route, wants_page);
+        let Leaf { guard, idempotent, before, .. } = Leaf::of(route, wants_page);
         let rules = self.rules_of(route, ctx);
         // `export const idempotent`: a repeated `Idempotency-Key` gets the first answer.
         let scope = || {
@@ -2139,20 +2134,13 @@ impl Inner {
         if let Some(r) = entered.answer {
             return Ok(answer(r));
         }
-        // The route's guards, outermost layout first: `false` is a 403, a redirect or an error answers.
-        let guards: Vec<&LoadFn> = route.layouts.iter().filter_map(|l| l.guard.as_ref()).chain(leaf).collect();
+        let checks = checks_of(&self.before, &route.layouts, guard, before);
         ctx.access.enter();
-        if !guards.is_empty() {
-            ctx.timed(Phase::Guard, self.run_guards(route, &guards, ctx)).await?;
-        }
-        let hooks = self.before_hooks(route, before);
-        if !hooks.is_empty()
-            && let Some(r) = ctx.timed(Phase::Hooks, run_befores(&hooks, ctx)).await?
-        {
+        if let Some(r) = self.ask(route, &checks, ctx).await? {
             return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
         }
         // What may refuse a request comes before the cache, and a cache in front of the app asks none of it.
-        let gated = entered.asked || credentials.is_some() || !guards.is_empty() || !hooks.is_empty();
+        let gated = entered.asked || credentials.is_some() || !checks.is_empty();
         if let Some(endpoint) = route.endpoint.as_ref().filter(|_| !wants_page) {
             let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
             if endpoint.handlers.contains_key(&method) {
@@ -2204,28 +2192,38 @@ impl Inner {
         }
     }
 
-    /// The guards in order: the first that refuses answers. `false` is a 403; an answer counts the same returned or
-    /// thrown.
-    async fn run_guards(&self, route: &Route, guards: &[&LoadFn], ctx: &Arc<Ctx>) -> Result<()> {
-        for g in guards {
+    /// What the route asks, in order: the first check that refuses, or answers itself, ends it.
+    async fn ask(&self, route: &Route, checks: &[Check], ctx: &Arc<Ctx>) -> Result<Option<Response>> {
+        for check in checks {
             ctx.access.ask();
-            let refusal = match async { decision(g(ctx.clone()).await?).await }.await {
-                Ok(Value::Bool(false)) => crate::error(403, "Forbidden"),
-                Ok(_) => {
-                    ctx.access.pass();
-                    continue;
+            match check {
+                Check::Guard(guard) => ctx.timed(Phase::Guard, Self::ask_guard(guard, route, ctx)).await?,
+                Check::Before(hook) => {
+                    let asking = async { before_result(hook(ctx.clone()).await?, ctx).await };
+                    if let Some(r) = ctx.timed(Phase::Hooks, asking).await? {
+                        return Ok(Some(r));
+                    }
                 }
-                Err(e) => e,
-            };
-            if let Some(status) = refusal.status() {
-                ctx.audit(
-                    "guard.denied",
-                    Value::object([("route", Value::str(route.id.as_str())), ("status", Value::from(status))]),
-                );
             }
-            return Err(refusal);
+            ctx.access.pass();
         }
-        Ok(())
+        Ok(None)
+    }
+
+    /// `false` is a 403. An answer counts the same returned or thrown.
+    async fn ask_guard(guard: &LoadFn, route: &Route, ctx: &Arc<Ctx>) -> Result<()> {
+        let refusal = match async { decision(guard(ctx.clone()).await?).await }.await {
+            Ok(Value::Bool(false)) => crate::error(403, "Forbidden"),
+            Ok(_) => return Ok(()),
+            Err(e) => e,
+        };
+        if let Some(status) = refusal.status() {
+            ctx.audit(
+                "guard.denied",
+                Value::object([("route", Value::str(route.id.as_str())), ("status", Value::from(status))]),
+            );
+        }
+        Err(refusal)
     }
 
     /// An endpoint's handler for `method`, after its `route()` input is validated; with its `cache` when the

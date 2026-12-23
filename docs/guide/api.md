@@ -526,7 +526,9 @@ Props of a `+error` or `+404` page.
 
 `export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's
 covers every route below it, outermost first). `false` answers 403; a `redirect()`, an `error()` or any other
-`Response`, thrown or returned, answers with that; anything else lets the request through.
+`Response`, thrown or returned, answers with that; anything else lets the request through. The `before` hooks of
+`src/hooks.ts` and of the layouts outside it have run, so `ctx.locals` has what they returned; those of its own file
+run after it.
 
 ```ts
 type Guard = (ctx: RequestContext) => unknown
@@ -2148,8 +2150,8 @@ function runtime<F extends (...args: never[]) => unknown>(impls: {
 
 #### `sequence`
 
-Combines `before` hooks into one, run in order; the first that answers ends it. The `locals` they return are
-typed on the result as they are on each.
+Combines `before` hooks into one, run in order; the first that answers ends it. Each sees on `ctx.locals` what those
+before it returned, as in a list. The `locals` they return are typed on the result as they are on each.
 
 ```ts
 function sequence<H extends Before[]>(...hooks: H): (ctx: HookRequestContext) => Promise<Response | {
@@ -2304,7 +2306,7 @@ type AuditSink = (event: AuditEvent) => unknown
 #### `Before`
 
 A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel):
-runs after routing and the guards, before the handler. It goes on (returns nothing), answers (a `Response`,
+runs after routing and the guards up to its own file's, before the handler. It goes on (returns nothing), answers (a `Response`,
 `redirect(…)` or `error(…)`, thrown or returned) or adds to `ctx.locals` (returns `{ locals: { user } }`).
 
 ```ts
@@ -7669,8 +7671,8 @@ function searchString(search?: Record<string, unknown>): string
 
 #### `sequence`
 
-Combines `before` hooks into one, run in order; the first that answers ends it. The `locals` they return are
-typed on the result as they are on each.
+Combines `before` hooks into one, run in order; the first that answers ends it. Each sees on `ctx.locals` what those
+before it returned, as in a list. The `locals` they return are typed on the result as they are on each.
 
 ```ts
 function sequence<H extends Before[]>(...hooks: H): (ctx: HookRequestContext) => Promise<Response | {
@@ -7855,7 +7857,7 @@ What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
 #### `Before`
 
 A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel):
-runs after routing and the guards, before the handler. It goes on (returns nothing), answers (a `Response`,
+runs after routing and the guards up to its own file's, before the handler. It goes on (returns nothing), answers (a `Response`,
 `redirect(…)` or `error(…)`, thrown or returned) or adds to `ctx.locals` (returns `{ locals: { user } }`).
 
 ```ts
@@ -8021,7 +8023,7 @@ type EndpointId = {
 | `DELETE?` | `EndpointHandler` |  |
 | `OPTIONS?` | `EndpointHandler` |  |
 | `guard?` | `Guard` | Runs before every method's handler: `false` answers 403, a `redirect()` or `error()` answers with it. |
-| `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
+| `before?` | `readonly Before[]` | Run in order after the endpoint's `guard`, before its handlers (RFC 0019 §6). |
 | `after?` | `readonly After[]` | Run on the response, last first. |
 | `rules?` | `Rules` | Route rules for every method (RFC 0019 §7), and the plugins' keys (RFC 0031); one method's own go in its `route({ rules })`. |
 | `rateLimit?` | `RateLimit` | Limits requests to this endpoint; past the limit, a 429 before anything runs. The same as `rules.rateLimit`. |
@@ -8068,7 +8070,9 @@ A folder's error pages, its own or the nearest above it: for the URLs in it that
 
 `export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's
 covers every route below it, outermost first). `false` answers 403; a `redirect()`, an `error()` or any other
-`Response`, thrown or returned, answers with that; anything else lets the request through.
+`Response`, thrown or returned, answers with that; anything else lets the request through. The `before` hooks of
+`src/hooks.ts` and of the layouts outside it have run, so `ctx.locals` has what they returned; those of its own file
+run after it.
 
 ```ts
 type Guard = (ctx: RequestContext) => unknown
@@ -8148,7 +8152,7 @@ type LayoutId = keyof Layouts & string
 | `docs?` | `RouteDocs` | The API reference page's group for every endpoint below this layout (RFC 0031 §7). |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
 | `head?` | `PageModule['head']` |  |
-| `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
+| `before?` | `readonly Before[]` | Run in order after the layout's `guard`, before what is below it (RFC 0019 §6). |
 | `after?` | `readonly After[]` | Run on the response, last first. |
 
 #### `LayoutProps`
@@ -8246,7 +8250,7 @@ type PageId = {
 | `guard?` | `Guard` | Runs before the loaders and the action: `false` answers 403, a `redirect()` or `error()` answers with it. |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
 | `action?` | `((ctx: RequestContext) => unknown) & { /** An action made with `implement()` or `route()`: validates the post, invalid input being the form's state. */ '~submit'?: (ctx: RequestContext) => Promise<FormState>; }` |  |
-| `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
+| `before?` | `readonly Before[]` | Run in order after the page's `guard`, before its loaders and action (RFC 0019 §6). |
 | `after?` | `readonly After[]` | Run on the response, last first. |
 | `head?` | `HeadData \| ((ctx: RequestContext & { data: unknown; }) => HeadData)` |  |
 | `prerender?` | `Prerender` | Render this page once, at build time, and serve the file (adapter-static prerenders every page): `true`, or `{ entries }` with a dynamic route's params. With `revalidate`, the built copy is then refreshed on its schedule. |

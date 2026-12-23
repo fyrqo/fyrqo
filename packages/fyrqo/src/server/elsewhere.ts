@@ -58,7 +58,7 @@ export function answerElsewhere(
   return async (e, base, headers, path) => {
     const ctx = unrouted(base)
     const enter = rulesFirst(app, code, rulesFor, ctx, headers, path)
-    const access: Access = { guards: [], before: [], asked: 0, passed: 0, enter }
+    const access: Access = { checks: [], asked: 0, passed: 0, enter }
     const answer = await fromThrown(pages, e, ctx, headers, null, letIn ? access : undefined)
     // Its body may have been read, up to the limit: this is the request to read it from.
     base.request = ctx.request

@@ -13,7 +13,6 @@ import {
   type After,
   type Before,
   type EndpointModule,
-  type Guard,
   type HookRequestContext,
   type LayoutModule,
   type RequestContext,
@@ -22,10 +21,9 @@ import {
   runBefore,
   withPluginValues,
 } from '#router'
-import { isAnswer, unlessError } from '#router/answers'
+import { unlessError } from '#router/answers'
 import { answerFor, bodies, codecsOf } from '#router/codecs'
 import type * as Spec from '#spec'
-import type { Access } from './access.ts'
 import { rateLimiter } from './app-options.ts'
 import type { App, HookContext } from './app-types.ts'
 import type { BuiltinCode } from './builtins.ts'
@@ -34,7 +32,7 @@ import { timed } from './observe.ts'
 import { fromThrown, type PageContext } from './pages.ts'
 import { platformEnv } from './platform.ts'
 import { clientAddress, crossSite, sessionId } from './request-context.ts'
-import { HttpError, withHeaders } from './responses.ts'
+import { withHeaders } from './responses.ts'
 import type { securityCode } from './security.ts'
 
 const ENDPOINT_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
@@ -169,61 +167,6 @@ export function hooksOf<T>(
   for (const l of layouts) add(of(l))
   add(own)
   return out ?? NO_HOOKS
-}
-
-/** What a route asks of a request, its layouts' first: the guards, then the `before` hooks. */
-export function accessTo(
-  app: App,
-  route: RouteDef,
-  leaf: { guard?: Guard; before?: readonly Before[] } | undefined,
-): Access {
-  const layouts = route.ruleLayouts ?? route.layouts
-  const guards: Guard[] = []
-  for (const l of layouts) if (l.guard) guards.push(l.guard)
-  if (leaf?.guard) guards.push(leaf.guard)
-  const before = hooksOf(app.hooks?.before, layouts, layoutBefore, leaf?.before)
-  return { guards, before, asked: 0, passed: 0 }
-}
-
-/** Runs the route's guards; `undefined` (not a promise) when it has none, the common case. */
-export function guard(
-  route: RouteDef,
-  ctx: RequestContext,
-  access: Access,
-): Promise<Response | undefined> | undefined {
-  return access.guards.length > 0
-    ? timed(ctx.request, 'guard', () => runGuards(route, ctx, access))
-    : undefined
-}
-
-/**
- * The route's guards, outermost layout first, then the page's or endpoint's own: the first that refuses answers.
- * `false` is a 403. An answer counts the same returned or thrown: an error renders the error page.
- */
-async function runGuards(
-  route: RouteDef,
-  ctx: RequestContext,
-  access: Access,
-): Promise<Response | undefined> {
-  for (const g of access.guards) {
-    access.asked++
-    let refusal: Response | HttpError | undefined
-    try {
-      const result = unlessError(await g(ctx))
-      if (result === false) refusal = new HttpError(403, 'Forbidden')
-      else if (result instanceof Response) refusal = result
-    } catch (e) {
-      if (!isAnswer(e)) throw e
-      refusal = e
-    }
-    if (refusal) {
-      ctx.audit('guard.denied', { route: route.id, status: refusal.status })
-      if (refusal instanceof Response) return refusal
-      throw refusal
-    }
-    access.passed++
-  }
-  return undefined
 }
 
 /**

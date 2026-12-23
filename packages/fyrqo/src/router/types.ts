@@ -517,7 +517,9 @@ export interface AuditEvent {
 /**
  * `export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's
  * covers every route below it, outermost first). `false` answers 403; a `redirect()`, an `error()` or any other
- * `Response`, thrown or returned, answers with that; anything else lets the request through.
+ * `Response`, thrown or returned, answers with that; anything else lets the request through. The `before` hooks of
+ * `src/hooks.ts` and of the layouts outside it have run, so `ctx.locals` has what they returned; those of its own file
+ * run after it.
  */
 export type Guard = (ctx: RequestContext) => unknown
 
@@ -538,7 +540,7 @@ export type PluginContext = OwnContext<Params> & { route: RouteInfo<AnyRouteId |
 
 /**
  * A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel):
- * runs after routing and the guards, before the handler. It goes on (returns nothing), answers (a `Response`,
+ * runs after routing and the guards up to its own file's, before the handler. It goes on (returns nothing), answers (a `Response`,
  * `redirect(…)` or `error(…)`, thrown or returned) or adds to `ctx.locals` (returns `{ locals: { user } }`).
  */
 export type Before = (
@@ -588,7 +590,7 @@ export interface PageModule {
     /** An action made with `implement()` or `route()`: validates the post, invalid input being the form's state. */
     '~submit'?: (ctx: RequestContext) => Promise<FormState>
   }
-  /** Run in order after the guards, before the handler (RFC 0019 §6). */
+  /** Run in order after the page's `guard`, before its loaders and action (RFC 0019 §6). */
   before?: readonly Before[]
   /** Run on the response, last first. */
   after?: readonly After[]
@@ -665,7 +667,7 @@ export interface LayoutModule {
   docs?: RouteDocs
   loader?: (ctx: RequestContext) => unknown
   head?: PageModule['head']
-  /** Run in order after the guards, before the handler (RFC 0019 §6). */
+  /** Run in order after the layout's `guard`, before what is below it (RFC 0019 §6). */
   before?: readonly Before[]
   /** Run on the response, last first. */
   after?: readonly After[]
@@ -683,7 +685,7 @@ export interface EndpointModule {
   OPTIONS?: EndpointHandler
   /** Runs before every method's handler: `false` answers 403, a `redirect()` or `error()` answers with it. */
   guard?: Guard
-  /** Run in order after the guards, before the handler (RFC 0019 §6). */
+  /** Run in order after the endpoint's `guard`, before its handlers (RFC 0019 §6). */
   before?: readonly Before[]
   /** Run on the response, last first. */
   after?: readonly After[]

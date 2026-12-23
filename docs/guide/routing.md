@@ -142,7 +142,7 @@ export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: 
   wins, key by key. `headers` merge by name.
 - **[Plugins](/docs/plugins#rules)' keys.** A listed plugin with `rules` adds its own key, at these same levels with
   the same precedence; in the config's path rules a key must be a built-in one or name a listed plugin. The plugins
-  run after the refusals below, just before the guards.
+  run after the refusals below, just before the app's hooks and the guards.
 - **`null` turns a key off** at any level: `rules: { rateLimit: null }` in a route frees it of the limit `/api/**`
   sets, and `headers: { 'X-Robots-Tag': null }` removes one header.
 - **The handler still wins.** A header your code sets on its response (`setHeader` in a loader, a `+server.ts`

@@ -486,8 +486,9 @@ section includes one example repository per topology, each tested in CI.
 - **`contract`, `implement`** are exported by `fyrqo/openapi`; `call` is a method of the typed client. A contract whose
   method or path differs from its route's is a build error, on every build that has an `implement` in a route.
 - **Hooks (§6):** `before` and `after` in `src/hooks.ts`, layouts, pages and endpoints, and in a `route()` spec for one
-  method, on both runtimes. Order: guards and rate limits, global, layouts outermost first, the route's, validation, the
-  method's, the handler, then the `after` hooks last first, on every answer (error pages too). A `before` goes on,
+  method, on both runtimes. Order: rate limits, global, then each layout from the outermost in and the route, each with
+  its guard before its own hooks, validation, the method's, the handler, then the `after` hooks last first, on every
+  answer (error pages too). (Up to 0.22 all guards ran first, so none saw what a hook had found out.) A `before` goes on,
   adds `{ locals }`, answers with a response, or throws. `background(hook)` and `ctx.defer(task)` run after the
   response, at most `BACKGROUND_MAX_TASKS` at once per process (past it a response waits for its own), failures to
   `handleError` with `where: 'background'`. A contract holds schemas only: hooks belong to the route that implements

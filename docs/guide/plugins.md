@@ -104,12 +104,12 @@ Plugins wrap `src/hooks.ts`, the layouts, the routes and the methods. They run f
 
 ### What answers before the plugins
 
-The plugins enter just before the guards. What refuses a request on its URL and headers alone answers first, so a refused request runs no plugin code (no `derive`, `before` or `after`):
+The plugins enter just before the app's hooks and the guards. What refuses a request on its URL and headers alone answers first, so a refused request runs no plugin code (no `derive`, `before` or `after`):
 
 ```
 trailing slash 308 → handle → routing → search 400 → locale redirect
   → rate limit 429 → missing credential 401 → cross-site form 403 → body limit 413
-  → plugins → guards → hooks → handler
+  → plugins → hooks and guards, from the outside in → handler
 ```
 
 - **Guards see the plugins' values.** A guard can read `ctx.tenant`.
@@ -184,7 +184,7 @@ A third-party plugin cannot take one of these places, because they hold only Fyr
 
 - **Only options.** A built-in is just its name and options (JSON). The build reads them, and both runtimes run Fyrqo's own code for them.
 - **The names are taken.** `definePlugin()` reserves all these names. A value in `plugins` with one of them and anything besides `options` (a hook) is a config error.
-- **Their place is fixed.** The plugins of the list still enter after the `413`, before the guards, whatever their place in the list. So no plugin can run before the rate limit or the credential check.
+- **Their place is fixed.** The plugins of the list still enter after the `413`, before the app's hooks and the guards, whatever their place in the list. So no plugin can run before the rate limit or the credential check.
 
 ### From the old keys
 

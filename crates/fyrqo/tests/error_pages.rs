@@ -385,17 +385,17 @@ fn it_asks_what_a_page_there_would_be_asked_in_its_order_once_for_each_folder() 
     };
     let seen = admin(parts, "/admin/team/xyz");
     assert_eq!(seen.shown(), "root > admin > admin-404 404");
-    let asked = ["admin guard", "team guard", "admin guard", "app before", "root before", "admin before"];
-    assert_eq!(seen.calls, [&asked[..], &["root loader", "admin loader"]].concat());
+    // The team's page first, then the admins' own.
+    let way = ["app before", "root before", "admin guard", "admin before"];
+    assert_eq!(seen.calls, [&way[..], &["team guard"], &way, &["root loader", "admin loader"]].concat());
     let seen = visitor(parts, "/admin/team/xyz");
     assert_eq!(seen.shown(), "root > root-404 404");
-    assert_eq!(seen.calls, ["admin guard", "admin guard", "app before", "root before", "root loader"]);
-    // On a route: the page's own guard refuses, and the hooks of the layouts run for its error page.
+    assert_eq!(seen.calls, [&way[..3], &way[..3], &way[..2], &["root loader"]].concat());
+    // On a route: the page's own guard refuses, and what the layouts ask is asked again for its error page.
     let own = Parts { page: Some(NOBODY), team: Folder::default(), ..parts };
     let seen = admin(own, "/admin/users");
     assert_eq!(seen.shown(), "root > admin > admin-error 403");
-    let asked = ["admin guard", "page guard", "admin guard", "app before", "root before", "admin before"];
-    assert_eq!(seen.calls, [&asked[..], &["root loader", "admin loader"]].concat());
+    assert_eq!(seen.calls, [&way[..], &["page guard"], &way, &["root loader", "admin loader"]].concat());
 }
 
 #[test]
@@ -487,7 +487,7 @@ fn the_after_hooks_find_the_request_as_its_hooks_left_it() {
 fn a_timeout_that_ends_a_check_asks_nothing_more() {
     let parts = Parts { before: Some(GO_ON), hangs: true, ..Parts::default() };
     let seen = ask_on(Arc::new(Late), parts, "/admin/users", &[]);
-    assert_eq!((seen.shown().as_str(), seen.calls.len()), ("root-error 504", 0));
+    assert_eq!((seen.shown().as_str(), seen.calls), ("root-error 504", vec!["app before".to_string()]));
 }
 
 #[test]

@@ -133,6 +133,18 @@ describe('before and after hooks (RFC 0019 §6)', () => {
     expect(await (await get(h)).json()).toEqual({ a: 1, b: 2 })
   })
 
+  test('sequence(): a hook sees what the one before it returned, as in a list', async () => {
+    const banned: Before = (ctx) => {
+      if (ctx.locals.user === 'mallory') throw error(403)
+    }
+    const auth: Before = (ctx) => ({ locals: { user: ctx.url.searchParams.get('user') } })
+    for (const before of [[auth, banned], [sequence(auth, banned)]]) {
+      const h = app({ hooks: { before } })
+      expect((await h(new Request('http://localhost/x?user=mallory'))).status).toBe(403)
+      expect((await h(new Request('http://localhost/x?user=ada'))).status).toBe(200)
+    }
+  })
+
   test('ctx.defer and background() run after the answer, never delaying it; failures go to handleError', async () => {
     tasks.length = 0
     const order: string[] = []
@@ -264,8 +276,8 @@ describe('ctx.route.id (RFC 0019 §6)', () => {
     const res = await h(new Request('http://localhost/posts/hello'))
     expect(await res.json()).toEqual({ id: '/posts/[slug]' })
     expect(seen).toEqual([
-      ['guard', '/posts/[slug]'],
       ['global', '/posts/[slug]'],
+      ['guard', '/posts/[slug]'],
       ['route', '/posts/[slug]'],
       ['method', '/posts/[slug]'],
       ['after', '/posts/[slug]'],

@@ -367,7 +367,8 @@ fn the_hooks_are_asked_once_also_when_an_after_hook_fails() {
         .on_error(error_fn(|_| async { Ok(Value::Undefined) }))
     });
     assert_eq!(ask(&app, "/admin/users", &[]).shown, "root > +error 500");
-    assert_eq!(take(&calls), ["admin guard", "app before", "root loader", "root loader"]);
+    // Once on the way to the page, and once for the root, whose layout is around both error pages.
+    assert_eq!(take(&calls), ["app before", "admin guard", "app before", "root loader", "root loader"]);
 }
 
 /// A page its locale does not have is the 404 of an address without a route. The `after` hooks of its route find the
