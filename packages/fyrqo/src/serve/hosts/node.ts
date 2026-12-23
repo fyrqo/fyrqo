@@ -18,7 +18,9 @@ import type { Memory } from '../profile.ts'
 import { validHost } from '../proxy.ts'
 import { type Connection, type FyrqoServer, serverWith } from '../server.ts'
 import {
+  Answers,
   drainAndClose,
+  isEventStream,
   onSignals,
   type Running,
   shutdownTimeout,
@@ -239,6 +241,7 @@ const plainConnection: ConnectionOf = (req) => ({ remoteAddress: req.socket.remo
 export function nodeListener(
   server: FyrqoServer,
   connection: ConnectionOf = plainConnection,
+  answers = new Answers(),
 ): (req: NodeRequest, res: NodeResponse) => void {
   return (req, res) => {
     // The connection has ended with an earlier answer. On HTTP/2 this would be the stream, which Node itself ends for a
@@ -247,6 +250,7 @@ export function nodeListener(
     void (async () => {
       let body: RequestBody | undefined
       let status = 500
+      const sent = answers.begin()
       try {
         if (req.method === 'TRACE' || req.method === 'TRACK' || req.method === 'CONNECT') {
           res.writeHead(405, undefined, { 'content-length': '0' })
@@ -266,6 +270,7 @@ export function nodeListener(
           facts instanceof Promise ? await facts : facts,
         )
         status = response.status
+        if (isEventStream(response)) sent()
         if (body?.tooLong()) res.setHeader('connection', 'close')
         await writeResponse(response, res, req.method === 'HEAD')
       } catch (e) {
@@ -274,6 +279,7 @@ export function nodeListener(
           res.writeHead(500, undefined, { 'content-type': 'text/plain; charset=utf-8' })
         res.end('Internal Server Error')
       }
+      sent()
       body?.answered(status)
     })()
   }
@@ -415,9 +421,10 @@ async function openAll(
   server: FyrqoServer,
   opts: Deployed,
   tls: TlsMaterial | undefined,
+  answers: Answers,
 ): Promise<{ fronts: Front[]; bound: string[]; port: number }> {
   const connection = connectionOf(tls)
-  const listener = nodeListener(server, connection)
+  const listener = nodeListener(server, connection, answers)
   const upgrade = nodeUpgradeListener(
     server,
     opts.limits?.bodyBytes ?? REALTIME_MAX_MESSAGE_BYTES,
@@ -496,7 +503,8 @@ export async function serveNode(
     cpu: role.cpu,
     cores: role.cores,
   })
-  const { fronts, bound, port } = await openAll(server, opts, tls)
+  const answers = new Answers()
+  const { fronts, bound, port } = await openAll(server, opts, tls, answers)
   const admin = opts.admin
     ? await adminFront(server, opts.admin, opts.host, adminListener)
     : undefined
@@ -545,6 +553,7 @@ export async function serveNode(
           for (const f of fronts) destroyFront(f)
           admin?.closeAllConnections()
         },
+        () => answers.count,
       ),
   }
   removeSignals = onSignals(opts, running.stop)

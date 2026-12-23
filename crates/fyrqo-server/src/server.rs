@@ -194,10 +194,15 @@ pub struct Server {
     draining: AtomicBool,
     inflight: AtomicUsize,
     pub(crate) tasks: TaskTracker,
-    idle: tokio::sync::Notify,
+    sending: Arc<Sending>,
     /// `FYRQO_TEST_KEY`: the test kit started this server, and its hooks answer this key.
     #[cfg(feature = "test")]
     pub(crate) test_key: Option<String>,
+}
+
+/// Whether an answer may never end, so that nothing waits for its end.
+fn is_event_stream(response: &Response) -> bool {
+    response.headers().get(header::CONTENT_TYPE).is_some_and(|t| t.as_bytes().starts_with(b"text/event-stream"))
 }
 
 /// Cancelling a request must make the same progress toward shutdown as answering it.
@@ -206,7 +211,33 @@ struct Inflight<'a>(&'a Server);
 impl Drop for Inflight<'_> {
     fn drop(&mut self) {
         if self.0.inflight.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.0.idle.notify_waiters();
+            self.0.sending.less.notify_waiters();
+        }
+    }
+}
+
+/// The answers that are still made while they go out.
+#[derive(Default)]
+struct Sending {
+    count: AtomicUsize,
+    /// This count or the one of the requests in flight has reached 0.
+    less: tokio::sync::Notify,
+}
+
+/// One of [`Sending`]: its body has it, and drops it at its end or when the client leaves.
+struct Unsent(Arc<Sending>);
+
+impl Unsent {
+    fn new(sending: &Arc<Sending>) -> Unsent {
+        sending.count.fetch_add(1, Ordering::SeqCst);
+        Unsent(sending.clone())
+    }
+}
+
+impl Drop for Unsent {
+    fn drop(&mut self) {
+        if self.0.count.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.0.less.notify_waiters();
         }
     }
 }
@@ -381,7 +412,7 @@ impl Server {
             draining: AtomicBool::new(false),
             inflight: AtomicUsize::new(0),
             tasks: TaskTracker::new(),
-            idle: tokio::sync::Notify::new(),
+            sending: Arc::default(),
         }
     }
 
@@ -448,11 +479,12 @@ impl Server {
     pub fn capacity(&self) -> Option<&Arc<crate::capacity::Capacity>> {
         self.capacity.as_ref()
     }
-    /// Resolves when no request is in flight and background tasks have finished.
+    /// Resolves when no request is in flight, no answer but an event stream is still made, and background tasks have
+    /// finished.
     pub async fn idle(&self) {
         loop {
-            let notified = self.idle.notified();
-            if self.inflight() == 0 {
+            let notified = self.sending.less.notified();
+            if self.inflight() == 0 && self.sending.count.load(Ordering::SeqCst) == 0 {
                 break;
             }
             notified.await;
@@ -598,6 +630,15 @@ impl Server {
                 runtime: "rust",
                 trace_id: trace.as_ref().map(|t| t.trace_id.clone()),
                 span_id: trace.as_ref().map(|t| t.span_id.clone()),
+            });
+        }
+        if matches!(response.body(), Body::Stream(_)) && !is_event_stream(&response) {
+            let unsent = Unsent::new(&self.sending);
+            response = response.map(|body| match body {
+                Body::Stream(chunks) => Body::stream(chunks.inspect(move |_| {
+                    let _ = &unsent;
+                })),
+                body => body,
             });
         }
         response

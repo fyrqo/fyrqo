@@ -7,7 +7,9 @@ import { type Address, addressText, certificateNames } from '../listen.ts'
 import { keepLogging } from '../log.ts'
 import { type Connection, serverWith } from '../server.ts'
 import {
+  Answers,
   drainAndClose,
+  isEventStream,
   onSignals,
   type Running,
   shutdownTimeout,
@@ -54,7 +56,10 @@ interface DenoLike {
       cert?: string
       key?: string
     },
-    handler: (request: Request, info: { remoteAddr: { hostname: string } }) => Promise<Response>,
+    handler: (
+      request: Request,
+      info: { remoteAddr: { hostname: string }; completed?: Promise<void> },
+    ) => Promise<Response>,
   ): DenoServer
 }
 
@@ -193,29 +198,56 @@ function forDeno(request: Request, response: Response): Response {
   return new Response(null, response)
 }
 
-/** What `Deno.serve` calls: the server's `fetch`, with the connection's facts and Deno's WebSocket upgrade. */
-function denoHandler(server: ReturnType<typeof serverWith>, deno: DenoLike) {
+/** An event stream that `cut` ends: once `shutdown()` was called, Deno itself ends no answer any more. */
+function endedBy(response: Response, cut: AbortSignal): Response {
+  if (!response.body) return response
+  return new Response(response.body.pipeThrough(new TransformStream(), { signal: cut }), response)
+}
+
+/**
+ * What `Deno.serve` calls: the server's `fetch`, with the connection's facts and Deno's WebSocket upgrade. `cut` ends
+ * the event streams.
+ */
+function denoHandler(
+  server: ReturnType<typeof serverWith>,
+  deno: DenoLike,
+  answers: Answers,
+  cut: AbortSignal,
+) {
   return (extra: Partial<Connection>) =>
-    async (request: Request, info: { remoteAddr: { hostname?: string } }): Promise<Response> => {
-      const response = await server.fetch(request, {
-        remoteAddress: info.remoteAddr.hostname,
-        ...extra,
-        upgradeWebSocket: () => {
-          const { socket, response } = deno.upgradeWebSocket(request)
-          const shim = new SocketShim()
-          socket.addEventListener('open', () =>
-            shim.open(
-              (t) => socket.send(t),
-              (c, r) => socket.close(c, r),
-              () => socket.bufferedAmount ?? 0,
-            ),
-          )
-          socket.addEventListener('message', (e) => shim.message(e.data))
-          socket.addEventListener('close', () => shim.ended())
-          return { socket: shim, response }
-        },
-      })
-      return forDeno(request, response)
+    async (
+      request: Request,
+      info: { remoteAddr: { hostname?: string }; completed?: Promise<void> },
+    ): Promise<Response> => {
+      const sent = answers.begin()
+      try {
+        const response = await server.fetch(request, {
+          remoteAddress: info.remoteAddr.hostname,
+          ...extra,
+          upgradeWebSocket: () => {
+            const { socket, response } = deno.upgradeWebSocket(request)
+            const shim = new SocketShim()
+            socket.addEventListener('open', () =>
+              shim.open(
+                (t) => socket.send(t),
+                (c, r) => socket.close(c, r),
+                () => socket.bufferedAmount ?? 0,
+              ),
+            )
+            socket.addEventListener('message', (e) => shim.message(e.data))
+            socket.addEventListener('close', () => shim.ended())
+            return { socket: shim, response }
+          },
+        })
+        const events = isEventStream(response)
+        // An older Deno does not say when an answer is out.
+        if (info.completed && !events) void info.completed.then(sent, sent)
+        else sent()
+        return events ? endedBy(response, cut) : forDeno(request, response)
+      } catch (e) {
+        sent()
+        throw e
+      }
     }
 }
 
@@ -280,7 +312,9 @@ export async function serveDeno(
   if (tls && inThread === undefined)
     tlsNotes(tls, 'Deno', { http2: true, reload: false, clientCert: false })
   const abort = new AbortController()
-  const handler = denoHandler(server, deno)
+  const answers = new Answers()
+  const cut = new AbortController()
+  const handler = denoHandler(server, deno, answers, cut.signal)
   const open = (address: Address, extra: Partial<Connection>, secure: boolean): DenoServer => {
     if (address.kind === 'unix') clearSocketFile(address.path)
     try {
@@ -331,7 +365,9 @@ export async function serveDeno(
             others?.stop(),
           ])
         },
-        () => abort.abort(),
+        // Not `abort`: after `shutdown()` that is an error nobody can catch. What else is open ends with the process.
+        () => cut.abort(),
+        () => answers.count,
       ),
   }
   const others =

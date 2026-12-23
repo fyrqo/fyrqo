@@ -1,6 +1,7 @@
 import { isatty } from 'node:tty'
 import {
   SHUTDOWN_AGAIN,
+  SHUTDOWN_LOOK,
   SHUTDOWN_RESERVE,
   SHUTDOWN_SIGNALS,
   SHUTDOWN_TIMEOUT,
@@ -21,6 +22,24 @@ export interface Running {
   stop(): Promise<void>
 }
 
+/** Whether an answer may never end, so that nothing waits for its end. */
+export const isEventStream = (response: Response): boolean =>
+  response.headers.get('content-type')?.startsWith('text/event-stream') ?? false
+
+/** The requests of a host that work, and their answers that still go out. */
+export class Answers {
+  count = 0
+  /** A request has come. Gives back what to call at the end of its answer; a second call does nothing. */
+  begin(): () => void {
+    this.count++
+    let open = true
+    return () => {
+      if (open) this.count--
+      open = false
+    }
+  }
+}
+
 /** Each server's stop, once it has begun. */
 const stops = new WeakMap<FyrqoServer, Promise<void>>()
 
@@ -28,7 +47,8 @@ const stops = new WeakMap<FyrqoServer, Promise<void>>()
  * Drains then closes. `closeListener` stops new connections and resolves once the host has
  * finished writing every open response; together with the server's own `idle()` (in-flight
  * requests, `waitUntil` tasks and jobs) that is a clean stop. `onStop` (RFC 0031 §5) runs once the
- * server is idle, before the connections still open (keep-alive, WebSocket, a stream) are closed. What
+ * server is idle and `sending` is 0: the answers that still go out, without the event streams. The
+ * connections still open (keep-alive, WebSocket, an event stream) are closed after it. What
  * works for too long leaves it `SHUTDOWN_RESERVE` of `timeout`, past which `closeAll` drops the rest. A
  * server stops once: asked again (a signal, then the end of the command that started it), it is the same stop.
  */
@@ -37,8 +57,9 @@ export function drainAndClose(
   timeout: number,
   closeListener: () => Promise<void>,
   closeAll: () => void | Promise<void>,
+  sending: () => number = () => 0,
 ): Promise<void> {
-  const begun = stops.get(server) ?? drained(server, timeout, closeListener, closeAll)
+  const begun = stops.get(server) ?? drained(server, timeout, closeListener, closeAll, sending)
   stops.set(server, begun)
   return begun
 }
@@ -48,6 +69,7 @@ async function drained(
   timeout: number,
   closeListener: () => Promise<void>,
   closeAll: () => void | Promise<void>,
+  sending: () => number,
 ): Promise<void> {
   const deadline = Date.now() + timeout
   const left = (): number => Math.max(0, deadline - Date.now())
@@ -56,7 +78,17 @@ async function drained(
   const closed = closeListener()
   // A rejection waits for the end, as it did in the one race over both.
   closed.catch(() => {})
-  await within(server.idle(), grace)
+  let waiting = true
+  const quiet = async (): Promise<void> => {
+    await server.idle()
+    while (waiting && sending() > 0) {
+      await new Promise((resolve) => setTimeout(resolve, SHUTDOWN_LOOK))
+      // The end of an answer may have handed over work of its own.
+      await server.idle()
+    }
+  }
+  await within(quiet(), grace)
+  waiting = false
   await server.stop(left())
   if (!(await within(closed, left()))) await closeAll()
 }

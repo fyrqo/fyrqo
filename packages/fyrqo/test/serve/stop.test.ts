@@ -5,7 +5,7 @@ import { endProcesses, RUNTIMES, serveProcess, until } from './processes.ts'
 
 afterAll(endProcesses)
 
-/** A slow answer, a stream, an echoing WebSocket, and a line when `onStop` runs. */
+/** A slow answer, a stream, an event stream without an end, an echoing WebSocket, and a line when `onStop` runs. */
 const APP = `Object.assign(
   async (request, platform) => {
     const { pathname } = new URL(request.url)
@@ -14,16 +14,19 @@ const APP = `Object.assign(
       socket.addEventListener('message', (e) => socket.send('echo ' + e.data))
       return response
     }
-    if (pathname === '/stream') {
+    if (pathname === '/stream' || pathname === '/events') {
       let i = 0
       const body = new ReadableStream({
         async pull(c) {
           await sleep(100)
           c.enqueue(new TextEncoder().encode('line ' + i + '\\n'))
-          if (++i === 12) c.close()
+          if (++i !== 12 || pathname === '/events') return
+          console.log('the stream ended in ' + me)
+          c.close()
         },
       })
-      return new Response(body, { headers: { 'content-type': 'text/plain', 'x-accel-buffering': 'no' } })
+      const type = pathname === '/events' ? 'text/event-stream' : 'text/plain'
+      return new Response(body, { headers: { 'content-type': type, 'x-accel-buffering': 'no' } })
     }
     if (pathname === '/stop') {
       void globalThis.running.stop()
@@ -93,6 +96,25 @@ describe.if(process.platform === 'linux').each([...RUNTIMES])(
       expect(await stream).toBe(lines)
       expect(await server.exited).toBe(0)
       for (const pid of workers) expect(server.log()).toContain(`onStop ran in ${pid}`)
+    }, 30_000)
+
+    test('onStop waits for an answer that is still made, not for an event stream', async () => {
+      const server = await serveProcess(runtime, APP, { workers: 1, shutdown: { timeout: 3000 } })
+      const [pid] = await server.pids(1)
+      const stream = answer(`${server.url}/stream`)
+      const events = fetch(`${server.url}/events`).then((r) => r.text().catch(() => 'cut'))
+      await Bun.sleep(300)
+      const asked = performance.now()
+      server.signalAll('SIGTERM')
+      expect(await until(() => server.log().includes('onStop ran'), 2500)).toBe(true)
+      expect(performance.now() - asked).toBeLessThan(1900)
+      expect(server.log().match(/the stream ended in .+|onStop ran in .+/g)).toEqual([
+        `the stream ended in ${pid}`,
+        `onStop ran in ${pid}`,
+      ])
+      expect(await stream).toBe(lines)
+      expect(await server.exited).toBe(0)
+      expect(await events).toBe('cut')
     }, 30_000)
 
     test('at a terminal, only a second Ctrl+C ends it at once, and all its processes', async () => {

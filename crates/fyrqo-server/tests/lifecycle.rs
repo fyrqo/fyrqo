@@ -114,6 +114,55 @@ async fn check_startup() {
     assert_eq!(*seen.lock().unwrap(), ["start", "started", "stop"]);
 }
 
+/// Answers `/events` with an event stream without an end, and everything else with one that takes 300 ms.
+struct Streams(Seen);
+
+impl Fetch for Streams {
+    fn fetch(&self, request: Request, _platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
+        let events = request.uri().path() == "/events";
+        let seen = self.0.clone();
+        let chunks = futures_util::stream::unfold(0, move |i| {
+            let seen = seen.clone();
+            async move {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                if i == 10 && !events {
+                    seen.lock().unwrap().push("sent".into());
+                    return None;
+                }
+                Some((Ok(Bytes::from(format!("line {i}\n"))), i + 1))
+            }
+        });
+        let kind = if events { "text/event-stream" } else { "text/plain" };
+        let answer = http::Response::builder().header("content-type", kind).body(fyrqo::Body::stream(chunks)).unwrap();
+        Box::pin(async move { answer })
+    }
+    fn on_stop(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, ()> {
+        let seen = self.0.clone();
+        Box::pin(async move { seen.lock().unwrap().push("stop".into()) })
+    }
+}
+
+#[tokio::test]
+async fn on_stop_waits_for_an_answer_that_is_still_made_not_for_an_event_stream() {
+    let seen: Seen = Arc::default();
+    let options = serde_json::json!({ "listen": ["127.0.0.1:0"], "shutdown": { "signals": false, "timeout": 2000 } });
+    let options = ServeOptions::from_json(&options.to_string()).unwrap();
+    let running = fyrqo_server::serve(Arc::new(Streams(seen.clone())), options, Vec::new()).await.unwrap();
+    let port = running.addr.port();
+    let answer = tokio::spawn(get(port, "/"));
+    let events = tokio::spawn(get(port, "/events"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let stop = tokio::spawn(running.stop());
+    let (seen_at, at) = (seen.clone(), std::time::Instant::now());
+    until(move || seen_at.lock().unwrap().iter().any(|line| line == "stop")).await;
+    assert!(at.elapsed() < Duration::from_millis(900), "onStop waited for the event stream");
+    assert_eq!(*seen.lock().unwrap(), ["sent", "stop"]);
+    let (status, text) = answer.await.unwrap().unwrap();
+    assert_eq!((status, text.lines().count()), (200, 10));
+    events.abort();
+    stop.await.unwrap();
+}
+
 #[tokio::test]
 async fn a_failed_on_start_closes_the_listeners_and_stops_the_start() {
     let gate = Arc::new(tokio::sync::Notify::new());

@@ -9,6 +9,7 @@ import type { Memory } from '../profile.ts'
 import { type FyrqoServer, serverWith } from '../server.ts'
 import {
   drainAndClose,
+  isEventStream,
   onSignals,
   type Running,
   shutdownTimeout,
@@ -18,6 +19,7 @@ import { type TlsMaterial, tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { isUpgraded, SocketShim, type UpgradeWebSocket, upgradedResponse } from '../websocket.ts'
 import { idleLimit, keepAliveSeconds } from './bun-idle.ts'
+import type { BunServer } from './bun-reads.ts'
 import { loadTls } from './certs.ts'
 import { listening, plan, supervise } from './cluster.ts'
 import { inspectorProfiler } from './inspector.ts'
@@ -113,12 +115,31 @@ function needsNodeApis(opts: Deployed): string | undefined {
   return undefined
 }
 
+/**
+ * The event streams that are open. Bun counts the answers that still go out, these among them, and one of these may
+ * never end. On a Unix socket Bun does not tell which are over, so none is known there.
+ */
+class EventStreams {
+  private open = new Map<Request, BunServer>()
+  /** How many there are at the next look for those that are over. */
+  private next = 100
+  add(request: Request, srv: BunServer): void {
+    this.open.set(request, srv)
+    if (this.open.size >= this.next) this.next = 2 * this.count() + 100
+  }
+  count(): number {
+    for (const [request, srv] of this.open) if (!srv.requestIP(request)) this.open.delete(request)
+    return this.open.size
+  }
+}
+
 /** One `Bun.serve` per address, all answering with `server`; an address Bun can't open stops the start, named. */
 function openAll(
   server: FyrqoServer,
   opts: Deployed,
   tls: TlsMaterial | undefined,
   worker: boolean,
+  streams: EventStreams,
 ): ReturnType<typeof Bun.serve>[] {
   const opened: ReturnType<typeof Bun.serve>[] = []
   const idle = keepAliveSeconds(opts.limits)
@@ -157,6 +178,7 @@ function openAll(
             upgradeWebSocket: bunUpgrader(srv, request),
           })
           upgraded = isUpgraded(response)
+          if (isEventStream(response)) streams.add(request, srv)
           // Upgraded: Bun has answered the handshake.
           return upgraded ? undefined : response
         } finally {
@@ -285,7 +307,8 @@ export async function serveBun(
     cpu: role.cpu,
     cores: role.cores,
   })
-  const servers = openAll(server, opts, tls, worker)
+  const streams = new EventStreams()
+  const servers = openAll(server, opts, tls, worker, streams)
   const admin = opts.admin ? openAdmin(server, opts.admin, opts, worker) : undefined
   const listeners = [...servers, ...(admin ? [admin] : [])]
   // `onStart` (RFC 0031 §5) once every listener is open; a throw closes them and stops the start.
@@ -314,6 +337,7 @@ export async function serveBun(
         () => {
           for (const s of listeners) void s.stop(true)
         },
+        () => listeners.reduce((sum, s) => sum + s.pendingRequests, -streams.count()),
       ),
   }
   removeSignals = onSignals(opts, running.stop)

@@ -166,6 +166,8 @@ export const SHUTDOWN_TIMEOUT = 10_000
  * the jobs that were cut off go back to the queue, and `onStop` runs.
  */
 export const SHUTDOWN_RESERVE = 1_000
+/** Milliseconds between two looks, during a stop, at the answers that still go out. */
+export const SHUTDOWN_LOOK = 20
 /** `server.tls.http3`: HTTP/3 next to HTTP/1.1 and HTTP/2 where the server has it. Off unless asked for (RFC 0031). */
 export const TLS_HTTP3 = false
 /** `server.tls.reload`: seconds between checks for a renewed certificate (`0`: never). */

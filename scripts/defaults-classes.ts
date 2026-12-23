@@ -140,6 +140,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   SHUTDOWN_RESERVE: fixed(
     'What a stop keeps of `server.shutdown.timeout` for its last steps, or a request or a job that takes all of it leaves them none.',
   ),
+  SHUTDOWN_LOOK: fixed(
+    'How soon a stop notices that the last answer is out. Bun has a count to look at, and no event.',
+  ),
   SHUTDOWN_AGAIN: fixed(
     'Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it.',
   ),
