@@ -6,6 +6,7 @@ use fyrqo::app::{Before, before_fn, handler_fn};
 use fyrqo::realtime::Channel;
 use fyrqo::{App, Body, Request, Response, Route, TestPlatform, Value};
 use serde_json::json;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 fn req(uri: &str, headers: &[(&str, &str)]) -> Request {
@@ -149,14 +150,16 @@ fn empty_page() -> fyrqo::PageModule {
     fyrqo::PageModule::new(Arc::new(|_, _| Box::pin(async { Ok(Value::html("")) })))
 }
 
+/// `handle` runs before the route is asked anything, so its error page is that of no route: without the route's style
+/// sheet, and without a layout that keeps something (`packages/fyrqo/test/server/error-page-access.test.ts`).
 #[test]
 fn the_error_page_of_an_error_thrown_in_handle_has_no_route() {
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let loaded = seen.clone();
+    let loads = Arc::new(AtomicUsize::new(0));
+    let loaded = loads.clone();
     let layout = fyrqo::app::LayoutModule {
         render: Arc::new(|_, props: Value| Box::pin(async move { Ok(props.get("children")) })),
-        load: Some(Arc::new(move |ctx: Arc<fyrqo::Ctx>| {
-            loaded.lock().unwrap().push(ctx.route_id().map(str::to_string));
+        load: Some(Arc::new(move |_| {
+            loaded.fetch_add(1, Ordering::Relaxed);
             Box::pin(async { Ok(Value::Null) })
         })),
         head: None,
@@ -164,17 +167,35 @@ fn the_error_page_of_an_error_thrown_in_handle_has_no_route() {
         before: Vec::new(),
         after: Vec::new(),
     };
-    let error = fyrqo::app::Boundary { page: empty_page(), layouts: vec![Arc::new(layout)] };
+    let page = fyrqo::PageModule::new(Arc::new(|_, _| Box::pin(async { Ok(Value::html("<p>Closed</p>")) })));
+    let error = fyrqo::app::Boundary { page, layouts: vec![Arc::new(layout)] };
+    let manifest = json!({
+        "islands": {}, "loader": "", "css": { "inline": ".all{margin:0}" },
+        "routeCss": { "/blog/[slug]": { "css": { "inline": ".post{margin:0}" }, "fonts": [] } }
+    });
     let mut post = Route::new("/blog/[slug]");
     post.page = Some(empty_page());
     let app = App::builder()
+        .manifest(serde_json::from_value(manifest).unwrap())
         .route(post)
         .fallback(fyrqo::app::Fallback { pattern: "/".into(), error: Some(Arc::new(error)), not_found: None })
-        .hooks(Arc::new(|_ctx, _next| Box::pin(async { Err(fyrqo::error(403, "Not you")) })))
+        .hooks(Arc::new(|ctx, next| {
+            Box::pin(async move {
+                if ctx.query("closed").is_some() {
+                    return Err(fyrqo::error(403, "Not you"));
+                }
+                Ok(next.resolve(ctx).await)
+            })
+        }))
         .build()
         .unwrap();
-    assert_eq!(fetch(&app, req("/blog/a", &[("accept", "text/html")])).status(), 403);
-    assert_eq!(*seen.lock().unwrap(), [None::<String>]);
+    let html = [("accept", "text/html")];
+    assert!(text(fetch(&app, req("/blog/a", &html))).contains(".post{"));
+    let closed = fetch(&app, req("/blog/a?closed", &html));
+    assert_eq!(closed.status(), 403);
+    let shown = text(closed);
+    assert!(shown.contains("<p>Closed</p>") && shown.contains(".all{") && !shown.contains(".post{"), "{shown}");
+    assert_eq!(loads.load(Ordering::Relaxed), 0);
 }
 
 /// The app of the channel tests: the global `before` and the channel's own, with what they saw.

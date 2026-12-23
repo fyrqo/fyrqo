@@ -45,7 +45,8 @@ fn app(told: PathBuf) -> App {
         async move {
             tokio::time::sleep(Duration::from_millis(100)).await;
             let mut file = std::fs::File::options().create(true).append(true).open(told).unwrap();
-            writeln!(file, "{what}").unwrap();
+            // In one write: two of these can end at the same time.
+            file.write_all(format!("{what}\n").as_bytes()).unwrap();
             Ok(Value::Undefined)
         }
     };
