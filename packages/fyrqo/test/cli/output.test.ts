@@ -89,6 +89,56 @@ describe('a build takes the place of the last one when all of it has succeeded',
     expect(existsSync(join(fresh, 'dist'))).toBe(false)
   }, 60_000)
 
+  test('one over a budget of its pages leaves what the adapter writes elsewhere as it was', async () => {
+    const adapter = `{ name: 'mine', build: async (ctx) => { await Bun.write(ctx.root + '/host/app.js', 'new') } }`
+    const root = create({
+      'fyrqo.config.ts': `export default { adapter: ${adapter}, budgets: { pageJs: 0 } }`,
+      'src/routes/+page.tsx':
+        'export default function Home() {\n  return <button onClick={() => {}}>Add</button>\n}\n',
+      'host/app.js': 'old',
+    })
+    expect((await build(root)).error).toStartWith('Size budget exceeded:\n  / pageJs')
+    expect(readFileSync(join(root, 'host/app.js'), 'utf8')).toBe('old')
+  }, 60_000)
+
+  test('one names what it could not remove of the last one', async () => {
+    const root = create({ 'src/routes/+page.tsx': page('one'), 'dist/client/photos/a.txt': 'old' })
+    // Nobody can take a file out of this folder, as when a container made it.
+    chmodSync(join(root, 'dist/client/photos'), 0o555)
+    const { said, error } = await build(root)
+    expect(error).toBe('')
+    expect(served(root)).toContain('one')
+    const [old = ''] = left(root)
+    expect(said).toContain(`Left from the last build, remove it yourself: ${join(root, old)}`)
+    chmodSync(join(root, old, 'client/photos'), 0o755)
+    // The next build takes it along.
+    expect((await build(root)).said).not.toContain('remove it yourself')
+    expect(left(root)).toEqual([])
+  }, 60_000)
+
+  test('one never takes the data with it that a server keeps there', async () => {
+    const root = create({
+      'fyrqo.config.ts': `export default { data: {
+  dbs: { shop: { driver: 'sqlite', path: 'data/shop.db' } },
+  files: { driver: 'fs', path: 'server' },
+} }`,
+      'src/routes/+page.tsx': page('one'),
+    })
+    expect((await build(root)).error).toBe('')
+    // The name is one of the build's: nothing keeps the next one from it.
+    expect((await build(root)).error).toBe('')
+    // A server that is started in `dist` begins a new database there.
+    mkdirSync(join(root, 'dist/data'))
+    write(root, 'dist/data/shop.db', 'orders')
+    write(root, 'src/routes/+page.tsx', page('two'))
+    const { error } = await build(root)
+    expect(error).toStartWith(
+      '[fyrqo] dist/data/shop.db is the data of a server that was started in dist, and a build replaces all of that folder.',
+    )
+    expect(readFileSync(join(root, 'dist/data/shop.db'), 'utf8')).toBe('orders')
+    expect(served(root)).toContain('one')
+  }, 60_000)
+
   test('no path of the folder it was made in is said or written', async () => {
     const adapter = `{ name: 'mine', build: async (ctx) => {
       await Bun.write(ctx.root + '/start.sh', 'bun ' + ctx.finalPath(ctx.serverEntry))
@@ -215,11 +265,14 @@ describe('an app that gets services', () => {
     expect(partly.said).toContain('dist still holds the app as it was built before it had services')
     expect(partly.said).toContain('(not yet: server)')
     expect(existsSync(join(root, 'dist/index.js'))).toBe(true)
+    // Another machine is building one of them.
+    const building = '.server.fyrqo-other-1-1a2b3c4d'
+    mkdirSync(join(root, 'dist', building))
     const all = await services([])
     expect(all.error).toBe('')
     expect(all.said).toContain('dist: removed the build from before the app had services (client,')
     expect(all.said).toContain('fyrqo start main')
-    expect(readdirSync(join(root, 'dist')).sort()).toEqual(['main', 'server'])
+    expect(readdirSync(join(root, 'dist')).sort()).toEqual([building, 'main', 'server'])
     expect(existsSync(join(root, 'dist/server/service.json'))).toBe(true)
   }, 60_000)
 })

@@ -129,12 +129,13 @@ export function ssrAttr(name: string, value: unknown, own = false): string {
     // Data for a custom element. In an island the browser sets the property. Elsewhere only the HTML reaches the
     // element, which reads the property from JSON, as those built with Lit do.
     if (!own || islandDepth > 0 || !isData(v)) return ''
+    // JSON has no text for a `bigint`, for an object that holds itself, or for one whose own `toJSON` gives none.
+    let json: string | undefined
     try {
-      v = JSON.stringify(v)
-    } catch {
-      // JSON has no text for a `bigint`, or for an object that holds itself.
-      return ''
-    }
+      json = JSON.stringify(v)
+    } catch {}
+    if (json === undefined) return ''
+    v = json
   }
   return ` ${name}="${escapeHtml(String(v))}"`
 }

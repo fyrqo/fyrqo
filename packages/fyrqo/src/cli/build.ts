@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BuildConfig, BuildMetafile, BunPlugin } from 'bun'
 import type { DevTransforms } from '#compiler'
-import { BROWSER_DEFINE, builtInEnv, fyrqoPlugin, RouteCuts } from '#compiler'
+import { BROWSER_DEFINE, builtInEnv, fyrqoPlugin, inputFile, RouteCuts } from '#compiler'
 import {
   API_SECURITY_CHECK,
   CACHE_IMMUTABLE,
@@ -917,7 +917,7 @@ export async function build(
   const inputs = new Set<string>()
   // Bun records inputs relative to the process even when --root sets the output layout.
   const read = (metafile: BuildMetafile | undefined, browser?: Set<string>): void => {
-    for (const key of Object.keys(metafile?.inputs ?? {}))
+    for (const key of Object.keys(metafile?.inputs ?? {}).map(inputFile))
       if (!key.includes(':') || isAbsolute(key)) {
         const path = resolve(key)
         inputs.add(path)
@@ -1095,10 +1095,13 @@ export async function build(
           config.env.publicPrefix,
         ),
       )
-    if (scan.length)
-      for (const path of [...client.outputs.map((o) => o.path), ...files.copies.values()])
-        if (/\.(js|css|json|map|html|svg|txt)$/.test(path))
-          browserFiles.push({ file: relative(clientDir, path), text: await Bun.file(path).text() })
+    if (scan.length) {
+      const text = client.outputs
+        .map((o) => o.path)
+        .filter((path) => /\.(js|css|json|map|html|svg|txt)$/.test(path))
+      for (const path of [...text, ...files.copies.values()])
+        browserFiles.push({ file: relative(clientDir, path), text: await Bun.file(path).text() })
+    }
     // Scanned for secrets above like the rest; then out of what is served.
     if (!dev && config.sourcemap === 'hidden')
       hideMaps(client.outputs, clientDir, join(outDir, SOURCEMAP_DIR, 'client'))
@@ -1509,7 +1512,10 @@ export async function build(
     head,
     inputs: [...inputs].filter((f) => !f.startsWith(genDir)),
     clientInputs: [...clientInputs].filter((f) => !f.startsWith(genDir)).sort(),
-    serverInputs: bundledFiles(server.metafile).filter((f) => !f.startsWith(genDir)),
+    serverInputs: [
+      ...bundledFiles(server.metafile).filter((f) => !f.startsWith(genDir)),
+      ...(packages?.folders ?? []).map((dir) => join(dir, 'package.json')),
+    ],
     hookIslands,
     ...(packages ? { packages } : {}),
   }

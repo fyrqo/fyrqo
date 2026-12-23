@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, type Mock, spyOn, test } from 'bun:test'
 import { connect } from 'node:net'
+import { hostname } from 'node:os'
 import { loadConfig } from '../../src/cli/config.ts'
 import { type DevApp, serveDev } from '../../src/cli/dev.ts'
 import { devHosts, refuseHost } from '../../src/cli/dev-hosts.ts'
@@ -34,6 +35,9 @@ describe('the host names that the dev server answers for', () => {
       '127.0.0.1:3977',
       '192.168.1.20',
       '[::1]',
+      // With `--host`, a phone in the same network finds it by one of these.
+      `${hostname().toUpperCase()}:3977`,
+      `${hostname().split('.')[0]}.local:3977`,
     ])
       expect(ask([], host), host).toBeUndefined()
     for (const host of ['evil.example', 'localhost.evil.example', '127.0.0.1.evil.example'])
@@ -58,6 +62,10 @@ describe('the host names that the dev server answers for', () => {
       expect(ask(named, host), host).toBeUndefined()
     for (const host of ['b.app.test', 'badexample.com', 'x.acme.dev'])
       expect(ask(named, host), host).toBe(403)
+    // A browser asks for a name with other letters in ASCII.
+    const others = await names(`{ dev: { hosts: ['Bücher.test:3977', '.größe.test'] } }`)
+    for (const host of ['xn--bcher-kva.test:3977', 'xn--gre-6ka8i.test', 'a.xn--gre-6ka8i.test'])
+      expect(ask(others, host), host).toBeUndefined()
   })
 
   test('another one is told which it is and how to allow it, and the terminal once', async () => {

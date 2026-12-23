@@ -19,7 +19,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { physicalPath } from '#adapters/utils/paths'
 import { SERVICE_FILE } from '#config/defaults-services'
 import type { ResolvedConfig } from './config.ts'
-import { checkOutDir } from './out-dir.ts'
+import { checkNoData, checkOutDir } from './out-dir.ts'
 import { isRunning } from './sessions.ts'
 import { onEachSignal } from './signals.ts'
 
@@ -41,6 +41,9 @@ const HOST = Bun.hash(hostname()).toString(36).slice(0, 6)
 const DAY = 24 * 60 * 60 * 1000
 /** The folders of the builds this process runs. */
 const running = new Set<string>()
+
+/** How the names of the folders start in which `outDir` is built. */
+const stagePrefix = (outDir: string): string => `.${basename(outDir)}.fyrqo-`
 
 const isMissing = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'ENOENT'
 
@@ -127,16 +130,18 @@ function swap(dir: string, real: string): string[] {
     // A mounted folder, one from an earlier layer of an image, one in use on Windows: it stays, with new contents.
     if (!isMissing(e)) return fill(dir, real)
   }
+  const stuck: string[] = []
   try {
     renameSync(dir, real)
-    return []
   } catch {
     // Another build has put its own there meanwhile, or this one is on another disk or in use.
     if (existsSync(old) && !existsSync(real)) renameSync(old, real)
-    return fill(dir, real)
-  } finally {
-    removeQuietly(old)
+    stuck.push(...fill(dir, real))
   }
+  removeQuietly(old)
+  // It has files of another user, such as those of a build in a container.
+  if (existsSync(old)) stuck.push(old)
+  return stuck
 }
 
 /** The folder a build of `config` writes to, and what becomes of it. */
@@ -145,10 +150,11 @@ export function stageOutput(config: ResolvedConfig): Output {
   // Judged by where it really is, when the build starts and again before anything in it is replaced.
   const target = (): string => {
     checkOutDir(config, outDir)
+    checkNoData(config, outDir)
     return physicalPath(outDir)
   }
   const real = target()
-  const prefix = `.${basename(real)}.fyrqo-`
+  const prefix = stagePrefix(real)
   const make = (parent: string): string => {
     mkdirSync(parent, { recursive: true })
     removeLeft(parent, prefix)
@@ -212,8 +218,9 @@ export function stageOutput(config: ResolvedConfig): Output {
 export function removeSingleBuild(app: ResolvedConfig): void {
   const { root, outDir } = app
   const services = Object.keys(app.services)
+  // Another command can be building a service meanwhile, in a folder beside its output.
   const old = readdirSync(outDir)
-    .filter((entry) => !services.includes(entry))
+    .filter((entry) => !services.some((s) => entry === s || entry.startsWith(stagePrefix(s))))
     .sort()
   // The two folders every build has. A service can have the name of one.
   if (!old.includes('client') && !old.includes('server')) return
@@ -225,6 +232,7 @@ export function removeSingleBuild(app: ResolvedConfig): void {
     )
     return
   }
+  checkNoData(app, outDir)
   for (const entry of old) rmSync(join(outDir, entry), { recursive: true, force: true })
   console.log(
     `  ${shown}: removed the build from before the app had services (${old.join(', ')}). Start the service instead: fyrqo start ${services[0]}\n`,

@@ -14,6 +14,7 @@ import type { HeaderRule } from '#config/headers'
 import type { JobsHost, Runner } from '#jobs'
 import { isUpgraded, limitBody, profileOf, profileResponse, serveStatic } from '#serve'
 import { bunFiles, bunMemory, bunProfiler, bunUpgrader, bunWebSocket } from '#serve/bun'
+import { decodedOr } from '#server/route-handler'
 import { BoundaryError, type BuildResult, build } from './build.ts'
 import { colour } from './colour.ts'
 import {
@@ -379,7 +380,9 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     built: (path) =>
       path.startsWith(config.assetsPrefix) &&
       (images.has(path) ||
-        [activeBuild, retired].some((dir) => dir && existsSync(join(dir, 'client', path)))),
+        [activeBuild, retired].some(
+          (dir) => dir && existsSync(join(dir, 'client', decodedOr(path))),
+        )),
     port: config.service?.port ?? config.port,
     portAttempts: config.portAttempts,
     topic,

@@ -23,7 +23,7 @@ export { ENV, isEnv, moduleParts, neededParts, usedNames, walkCode } from './mod
 export type { PathCheck, SourceFile } from './path-checks.ts'
 export { pathChecks } from './path-checks.ts'
 export type { FyrqoPluginOptions } from './plugin.ts'
-export { fyrqoPlugin, RouteCuts } from './plugin.ts'
+export { fyrqoPlugin, inputFile, RouteCuts } from './plugin.ts'
 export type { ModuleFiles, ModuleOutline, ReactiveLookup } from './reactive-imports.ts'
 export { findExport, moduleOutline, reactiveImports } from './reactive-imports.ts'
 export type { RouteFileId, RouteIdIssue } from './routes.ts'

@@ -1,5 +1,6 @@
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, relative, sep } from 'node:path'
-import type { BunPlugin } from 'bun'
+import type { BunPlugin, OnResolveArgs } from 'bun'
 import { parseSync } from 'oxc-parser'
 import { realPath } from '#config/fs'
 import { CodeFiles } from './code-files.ts'
@@ -123,6 +124,24 @@ const IMPORT = /\b(?:from|import|require)\s*\(?\s*(['"`])([^'"`\n]+)\1/g
 const ROUTE_IMPORT = /(^|[\\/])\+[\w-]+(\.[jt]sx?)?(\?.*)?$|^(?!fyrqo(\/|$))[^./\\]/
 const ROUTE_FILE = /[\\/]\+[^\\/]+$/
 
+/**
+ * The namespace of a stylesheet that a module wants as text, for the shadow root of an element:
+ * `import css from './card.css' with { type: 'text' }`. No page shows its rules.
+ */
+const CSS_TEXT = 'css-text'
+/** The file that an input of a build is. */
+export const inputFile = (input: string): string => input.replace(/^css-text:(.+)\?text$/, '$1')
+/** An import of a stylesheet and its `type`, also in an `import('…', { with: … })`. */
+const CSS_TYPE =
+  /(['"`])([^'"`\n]+\.css)\1[\s,{]*with[\s:]*\{\s*['"]?type['"]?\s*:\s*['"](\w+)['"]/g
+
+/** Whether a module imports a stylesheet as text. Bun 1.4 does not tell a plugin, so the module is read there. */
+function wantsText({ with: attributes, path, importer }: OnResolveArgs): boolean {
+  if (attributes) return attributes.type === 'text'
+  const code = existsSync(importer) ? readFileSync(importer, 'utf8') : ''
+  return [...code.matchAll(CSS_TYPE)].some(([, , css, type]) => css === path && type === 'text')
+}
+
 /** Bun bundler plugin that compiles `.tsx`/`.jsx` with the Fyrqo compiler. */
 export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
   const routes = options.routes
@@ -216,11 +235,22 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
           return { contents, loader: /\.[cm]?js$/.test(args.path) ? 'js' : 'ts' }
         })
       const { onCss } = options
-      if (onCss)
+      if (onCss) {
+        build.onResolve({ filter: /\.css$/ }, (args) =>
+          wantsText(args)
+            ? // A path of its own: Bun 1.4 has one module for a path, and the file can be a page's stylesheet too.
+              { path: `${Bun.resolveSync(args.path, args.resolveDir)}?text`, namespace: CSS_TEXT }
+            : undefined,
+        )
+        build.onLoad({ filter: /\?text$/, namespace: CSS_TEXT }, async ({ path }) => ({
+          contents: await Bun.file(path.slice(0, -'?text'.length)).text(),
+          loader: 'text',
+        }))
         build.onLoad({ filter: /\.css$/ }, (args) => {
           onCss(args.path)
           return { contents: '', loader: 'js' }
         })
+      }
     },
   }
 }

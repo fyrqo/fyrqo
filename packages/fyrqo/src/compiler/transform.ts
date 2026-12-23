@@ -11,7 +11,6 @@ import { booleanText, delegated } from '#config/text'
 import {
   type AnyNode,
   isNode,
-  isScalar,
   jsxAttrName,
   jsxName,
   literalValue,
@@ -443,16 +442,7 @@ class Transformer {
       return ''
     }
     if (name === 'style') ops.push(`${this.helper('style')}(${el()}, ${arg})`)
-    else {
-      // `attr` gives an array or an object to a custom element as the property of that name, which has no dash.
-      if (tag.includes('-') && /^(?!aria-|data-).+-/.test(name) && !isScalar(expr)) {
-        const key = jsLiteral(name.replace(/-+(.)/g, (_, c: string) => c.toUpperCase()))
-        ops.push(
-          `Object.defineProperty(${el()}, ${jsLiteral(name)}, { configurable: true, set(v) { this[${key}] = v } })`,
-        )
-      }
-      ops.push(`${this.helper('attr')}(${el()}, ${jsLiteral(name)}, ${arg})`)
-    }
+    else ops.push(`${this.helper('attr')}(${el()}, ${jsLiteral(name)}, ${arg})`)
     return boundAttr(name, tag)
   }
 

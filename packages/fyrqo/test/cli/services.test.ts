@@ -407,7 +407,7 @@ describe('the dev server on one port', () => {
     stop: async () => {},
     ...own,
   })
-  const apps = [app('web'), app('billing', ['billing.localhost'])]
+  const apps = [app('web'), app('billing', ['billing.localhost', 'Bücher.test'])]
 
   test('picks a service by its prefix, which the request loses, and says it in X-Forwarded-Prefix', () => {
     const to = pickService(apps, new Request('http://localhost:3977/billing/invoices/1?x=1'))
@@ -441,6 +441,8 @@ describe('the dev server on one port', () => {
     )
     expect(byHost?.app.name).toBe('billing')
     expect(byHost?.request.url).toBe('http://localhost:3977/invoices/1')
+    // As a browser asks for it.
+    expect(pickService(apps, new Request('http://bücher.test/'))?.app.name).toBe('billing')
     expect(pickService(apps, new Request('http://localhost/billingx'))?.app.name).toBe('web')
     expect(pickService(apps, new Request('http://localhost/'))?.app.name).toBe('web')
     expect(pickService([], new Request('http://localhost/'))).toBeUndefined()
@@ -454,11 +456,11 @@ describe('the dev server on one port', () => {
   api: { routes: { include: ['/api/users', '/api/teams'] } },
 } }`,
       'src/routes/+page.tsx': PAGE,
-      'src/routes/admin/+page.tsx': `import { Badge } from '../../components/Badge.tsx'
+      'src/routes/admin/+page.tsx': `import { Badge } from '../../components/Größe.tsx'
 export default () => <Badge />`,
       'src/routes/api/users/+server.ts': `export const GET = () => new Response('Ada')`,
       'src/components/Cart.tsx': island(),
-      'src/components/Badge.tsx': `export function Badge() {
+      'src/components/Größe.tsx': `export function Badge() {
   return <button onClick={() => {}}>New</button>
 }`,
     })

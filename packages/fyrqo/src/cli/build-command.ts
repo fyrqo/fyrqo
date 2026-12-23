@@ -168,6 +168,12 @@ async function buildInto(
       }
     : undefined
   if (previews && prerendered.length > 0) await previews(result.clientDir, prerendered)
+  const checkPages = (): void => {
+    report.finish()
+    checkPageBudgets(config.budgets, result.routeSizes, loading)
+  }
+  // Before the adapter, which can write outside the output folder (`.vercel/output`). A static site gets its pages there.
+  if (!isStatic) checkPages()
   const icon = config.icon
   progress(`packaging with ${adapter.name}`)
   await adapter.build({
@@ -210,26 +216,35 @@ async function buildInto(
     },
     log,
   })
-  report.finish()
-  checkPageBudgets(config.budgets, result.routeSizes, loading)
+  if (isStatic) checkPages()
   if (mode === 'files') writeReport(config, loading, log)
-  if (config.sbom || options.sbom) {
-    const file = join(config.outDir, SBOM_FILE)
-    const client = writeAppSbom({
-      root,
-      file,
-      clientInputs: result.clientInputs,
-      // The bundle of a static site or a Rust server only makes pages during the build.
-      serverInputs: servesBundle(config) ? result.serverInputs : [],
-      ...(native
-        ? { rust: { binary: native.binary, ...readCargo(cargoBin(), native.manifest) } }
-        : {}),
-      fyrqoVersion: options.version,
-    })
-    log(`sbom → ${relative(root, file)} (browser build: ${client.join(', ') || 'no packages'})`)
-  }
+  if (config.sbom || options.sbom) writeSbom(config, options.version, result, native, log)
   writeService(config)
   return result
+}
+
+/** Writes the bill of materials. */
+function writeSbom(
+  config: ResolvedConfig,
+  fyrqoVersion: string,
+  { clientInputs, serverInputs }: BuildResult,
+  native: Awaited<ReturnType<typeof buildRust>> | undefined,
+  log: (m: string) => void,
+): void {
+  const file = join(config.outDir, SBOM_FILE)
+  const client = writeAppSbom({
+    root: config.root,
+    file,
+    clientInputs,
+    // The bundle of a static site or a Rust server only makes pages during the build.
+    serverInputs: servesBundle(config) ? serverInputs : [],
+    ...(native
+      ? { rust: { binary: native.binary, ...readCargo(cargoBin(), native.manifest) } }
+      : {}),
+    fyrqoVersion,
+  })
+  const packages = client.join(', ') || 'no packages'
+  log(`sbom → ${relative(config.root, file)} (browser build: ${packages})`)
 }
 
 /** The documents a service's reference page reads of the others: what changes them calls for its rebuild. */

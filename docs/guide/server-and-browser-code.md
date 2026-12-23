@@ -80,7 +80,9 @@ self.onmessage = (event: MessageEvent<number[]>) =>
 
 - **A script** (`.ts`, `.js`) is built with everything it imports, for a `Worker`, a `SharedWorker` or a worklet's
   `addModule()`. It obeys the same rules as an island: no server-only modules, and only public variables.
-- **Any other file**, such as a `.wasm` module or a picture, is copied as it is.
+- **Any other file**, such as a `.wasm` module or a picture, is copied as it is. The
+  [strict policy](/docs/security#content-security-policy) lets WebAssembly run once `script-src` has
+  `'wasm-unsafe-eval'`.
 - Packages may do the same: the WebAssembly module or the worker of a package you import is in the build too.
 - Write the path as plain text. The build cannot see one that is put together at run time. Put such files in `public/`
   and use their address: `fetch('/models/' + name)`.
@@ -243,7 +245,7 @@ The import check can't see every way a secret travels: a key copied into a const
 | Variables declared in `env.server` | Variables set only by the machine or the CI system (`HOME`, `GITHUB_SERVER_URL`): their values turn up in honest code |
 | Variables your `.env` files define (`.env`, `.env.local`, `.env.production`, …) | Public variables, and a server value that a public value contains |
 | Of those: the ones set at build time, 8 characters or longer (`env.scanMinLength`) | Shorter values, which are found by chance |
-| In a JSON value, such as a service account, also each part with a name like `private_key`, `clientSecret` or `token` | Its other parts alone: a project's name or an address |
+| In a JSON value, such as a service account, also each part with a name like `private_key`, `clientSecret` or `token` | Its other parts alone: a project's name, an address, or nothing but words, such as `same-origin` |
 
 Line breaks match however they are written, as in a private key that `.env` has in one line with `\n`.
 

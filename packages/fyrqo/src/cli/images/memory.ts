@@ -9,26 +9,25 @@ export function freeMemory(root: string): number {
   return Math.min(process.platform === 'darwin' ? memory / 2 : freemem(), memoryFree)
 }
 
+/** What a worker takes for a picture with so many `pixels`, when the widest file made of it has `widest`. */
+export const memoryFor = (pixels: number, widest: number): number =>
+  // The encoders need twice as much for a pixel as the steps before them.
+  IMAGE_WORKER_BYTES + (pixels + 2 * widest) * IMAGE_WORKER_PIXEL_BYTES
+
 const gb = (bytes: number): string => `${(bytes / 1e9).toFixed(1)} GB`
 
-/**
- * How many pictures are encoded at once: `jobs`, or the number that `free` bytes hold, and one at least. `pixels`: the
- * size of each picture. Most of what a worker takes is the picture itself, in several copies. `note` is for the log.
- */
-export function atOnce(
-  pixels: readonly number[],
+/** What the log says when the `free` memory does not hold as many of these pictures at once as there are `jobs`. */
+export function memoryNote(
+  pictures: readonly { pixels: number; memory: number }[],
   jobs: number,
   free: number,
-): { jobs: number; note: string } {
-  const largest = pixels.reduce((a, b) => Math.max(a, b), 0)
-  const need = IMAGE_WORKER_BYTES + largest * IMAGE_WORKER_PIXEL_BYTES
-  const fit = Math.max(1, Math.min(jobs, Math.floor(free / need)))
-  const why = `one of ${(largest / 1e6).toFixed(1)} megapixels takes ${gb(need)}, and ${gb(free)} is free`
-  if (need > free)
-    return { jobs: fit, note: `, one at a time. This can end for lack of memory: ${why}` }
-  if (fit >= Math.min(jobs, pixels.length)) return { jobs: fit, note: '' }
-  return {
-    jobs: fit,
-    note: `, ${fit} picture${fit === 1 ? '' : 's'} at a time: ${why} (images.jobs)`,
-  }
+): string {
+  const bySize = [...pictures].sort((a, b) => b.memory - a.memory)
+  const [largest] = bySize
+  const all = bySize.slice(0, jobs).reduce((sum, { memory }) => sum + memory, 0)
+  if (!largest || all <= free) return ''
+  const why = `one of ${(largest.pixels / 1e6).toFixed(1)} megapixels takes ${gb(largest.memory)}, and ${gb(free)} is free`
+  return largest.memory > free
+    ? `. This can end for lack of memory: ${why}`
+    : `, as many at once as the free memory holds: ${why} (images.jobs)`
 }

@@ -1,8 +1,9 @@
 /** Sheets are joined to one, so a mistake in one of them must not reach the next. */
 import { afterAll, describe, expect, spyOn, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { bundleCss, transpileCss } from '../../src/cli/css-bundle.ts'
-import { buildError, projects } from './fixtures/app.ts'
+import { buildApp, buildError, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
 afterAll(remove)
@@ -47,6 +48,57 @@ test.each([
   expect(mistake(css)).toBe('')
 })
 
+/** The two sheets as one, and what is said about them. The first is of a package. */
+function withPackage(css: string): { css: string; said: string } {
+  const root = create({ 'node_modules/old/a.css': css, 'b.css': '.b{color:red}' })
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const files = [join(root, 'node_modules/old/a.css'), join(root, 'b.css')]
+    const joined = bundleCss(files, true).css
+    return { css: joined, said: warn.mock.calls.join('\n').replace(/\S*(?=node_modules)/g, '') }
+  } finally {
+    warn.mockRestore()
+  }
+}
+
+test.each([
+  [
+    '.a { order: 1 }\n@media print {\n  .c { order: 2 ',
+    '.a{order:1}@media print{.c{order:2}}',
+    '3: "{" has no "}"',
+  ],
+  [
+    '.a { width: calc(1px }\n.c { order: 2 }',
+    '.a{width:calc(1px}.c{order:2})}',
+    '1: "(" has no ")"',
+  ],
+  ['.a:not(.c', '.a:not(.c){}', '1: "(" has no ")"'],
+  // In a browser the rule after it is lost, and no other.
+  ['.a { order: 1 } } .c { order: 2 }', '.a{order:1}) .c{order:2}', '1: "}" ends no block'],
+  ['.a { order: 1 }\n}', '.a{order:1}){}', '2: "}" ends no block'],
+  ['.a { order: 1 } /* the rest', '.a{order:1}', '1: this comment has no "*/"'],
+  ['.a { content: "x', '.a{content:"x"}', '1: this text has no quote at its end'],
+])("a package's mistake stays in its file: %j", (css, closed, message) => {
+  const found = withPackage(css)
+  expect(found.css).toBe(`${closed}.b{color:red}`)
+  expect(found.said).toStartWith(
+    `[fyrqo] node_modules/old/a.css:${message}. The styles after it in`,
+  )
+})
+
+test.each([
+  ['@layer base, page', '@layer base,page;'],
+  ['.a { order: 1 };', '.a{order:1};{}'],
+  ['.a { order: 1 }\n// the end', '.a{order:1}// the end{}'],
+  ['.a { order: 1 } .c \\', '.a{order:1}.c{}'],
+  ['.a { order: 1 } \\\n', '.a{order:1}\\\n{}'],
+])('the end of the file ends the last statement: %j', (css, closed) => {
+  expect(withPackage(css)).toEqual({ css: `${closed}.b{color:red}`, said: '' })
+  const root = create({ 'a.css': css, 'b.css': '.b{color:red}' })
+  const own = [join(root, 'a.css'), join(root, 'b.css')]
+  expect(bundleCss(own, true).css).toBe(`${closed}.b{color:red}`)
+})
+
 describe('in a build', () => {
   const app = (files: Record<string, string>) =>
     create({
@@ -68,12 +120,44 @@ describe('in a build', () => {
     expect(await buildError(root)).toContain('src/card.css:2: "{" has no "}"')
   })
 
+  test("a package's sheet does not stop it", async () => {
+    const files = {
+      'node_modules/old/package.json': '{ "name": "old", "version": "1.0.0" }',
+      'node_modules/old/old.css': '.old { order: 1 }\n@media print {\n  .old { order: 2 }',
+      'src/routes/+page.tsx': `import 'old/old.css'\nimport '../nav.css'\nexport default () => <p>x</p>`,
+    }
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      for (const css of ['{}', '{ transpile: true }']) {
+        const root = app({ ...files, 'fyrqo.config.ts': `export default { css: ${css} }` })
+        const { clientDir } = await buildApp(root)
+        expect(readFileSync(join(clientDir, '../server/manifest.json'), 'utf8')).toContain(
+          '.old{order:1}@media print{.old{order:2}}.nav{display:flex}',
+        )
+      }
+      expect(warn.mock.calls.join('\n')).toContain(
+        'old.css:2: "{" has no "}". The styles after it in',
+      )
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   test('a sheet in `public/` stays an import, and one the browser skips is named', async () => {
-    const root = app({ 'src/card.css': '.card { padding: 1px }\n@import "./late.css";' })
+    const root = app({
+      'src/card.css': '.card { padding: 1px }\n@import "./late.css";',
+      'src/nav.css': '@import nav.css;',
+    })
     const warn = spyOn(console, 'warn').mockImplementation(() => {})
     try {
       expect(await buildError(root)).toBe('')
-      expect(warn.mock.calls.join('\n')).toContain('src/card.css:2: browsers skip an @import that')
+      const said = warn.mock.calls.join('\n')
+      expect(said).toContain(
+        'src/card.css:2: browsers skip an @import that comes after other rules.',
+      )
+      expect(said).toContain(
+        'src/nav.css:1: browsers skip this @import. Put quotes around its path.',
+      )
     } finally {
       warn.mockRestore()
     }

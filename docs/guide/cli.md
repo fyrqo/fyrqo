@@ -381,12 +381,14 @@ Production servers built by the Bun, Node and Deno adapters follow the hosting c
 
 ## Other host names in dev
 
-The dev server answers requests for `localhost`, names below it (`shop.localhost`), IP addresses and the names your
-config already has: the `hosts` of a [service](/docs/services), the domains of [`i18n`](/docs/i18n) and the site's own.
+The dev server answers requests for `localhost`, names below it (`shop.localhost`), IP addresses, the name of your
+machine (`my-laptop.local`, for a phone in your network when you start with `--host`) and the names your config already
+has: the `hosts` of a [service](/docs/services), the domains of [`i18n`](/docs/i18n) and the site's own.
 It refuses every other name with a `403` that names it. This keeps other websites away from the server on your machine,
 which knows your sources. Live updates and the error overlay are only for pages of these names, too.
 
-Behind a tunnel, a proxy or a name in your hosts file, add the name. A dot in front takes every name below it:
+Behind a tunnel or a proxy, for a name in your hosts file, or for another container that asks for `http://app:3000`,
+add the name. A dot in front takes every name below it:
 
 ```ts title="fyrqo.config.ts"
 export default defineConfig({

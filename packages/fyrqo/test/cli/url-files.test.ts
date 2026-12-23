@@ -81,6 +81,18 @@ export const other = () => new Worker(new URL('./gone.js', import.meta.url))`,
     expect(wasm.map((file) => textOf(dir, file))).toEqual(['wasm'])
     const chunks = readdirSync(dir).filter((file) => file.startsWith('c-'))
     expect(chunks.map((file) => textOf(dir, file)).join('\n')).toContain(`"/_fyrqo/${wasm[0]}"`)
+    // The dev server builds again and again: it knows by now which module of the package names a file.
+    const bundle = spyOn(Bun, 'build')
+    try {
+      await buildApp(root)
+      const ofApp = bundle.mock.calls.filter(
+        ([{ target, entrypoints }]) =>
+          target === 'browser' && entrypoints.some((file) => String(file).endsWith('Cart.tsx')),
+      )
+      expect(ofApp).toHaveLength(1)
+    } finally {
+      bundle.mockRestore()
+    }
   })
 
   test('are not published when only the server reads them', async () => {
@@ -131,6 +143,31 @@ export default function Home() {
     } finally {
       warn.mockRestore()
     }
+  })
+
+  test('have an address that leads to them, whatever their name', async () => {
+    const root = app(
+      `new Worker(new URL('../lib/a%23b größe 50%25.ts', import.meta.url), { type: 'module' })
+      fetch(new URL('../lib/ein Bild.bin', import.meta.url))
+      fetch(new URL('../lib/no%2Ffile', import.meta.url))`,
+      { 'src/lib/a#b größe 50%.ts': `postMessage('done')`, 'src/lib/ein Bild.bin': 'bytes' },
+    )
+    const { clientDir } = await buildApp(root)
+    const [script = '', data, none] = named(codeOf(clientDir))
+    const { pathname, hash } = new URL(script, 'http://localhost')
+    expect(hash).toBe('')
+    expect(textOf(clientDir, decodeURIComponent(pathname))).toContain('done')
+    expect(textOf(clientDir, data)).toBe('bytes')
+    expect(none).toBe('../lib/no%2Ffile')
+  })
+
+  test('are searched for the values of server variables, of whatever type', async () => {
+    const root = app(`fetch(new URL('../lib/deploy.yaml', import.meta.url))`, {
+      'src/lib/deploy.yaml': 'key: sk-live-1234567890',
+      '.env': 'MAIL_KEY=sk-live-1234567890',
+    })
+    const error = await buildError(root, { MAIL_KEY: 'sk-live-1234567890' })
+    expect(error).toMatch(/The value of MAIL_KEY, .* is in the browser build: _fyrqo\/a-\w+\.yaml/)
   })
 
   test('are built again in dev when they change', async () => {

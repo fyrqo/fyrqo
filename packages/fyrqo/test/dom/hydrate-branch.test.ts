@@ -207,20 +207,23 @@ export function Table(props) {
   'use island'
   const pinned = signal(['3'])
   return <div>
-    <x-table rows={props.rows} page-sizes={[10, 20]} pinned-rows={pinned.value} row-label={props.label} />
+    <x-table rows={props.rows} page-sizes={[10, 20]} pinned-rows={pinned.value} row-label={props.label} {...props.more} />
     <button onClick={() => pinned.value = [...pinned.value, '4']}>Pin</button>
   </div>
 }`
-    const props = { rows: [{ id: 1 }], label: 'Row' }
+    const more = { 'sort-by': { name: 'up' }, 'max-rows': 5, 'aria-busy': false, class: ['a', 'b'] }
+    const props = { rows: [{ id: 1 }], label: 'Row', more }
     const { el, Comp } = await serve(source, 'Table', props)
     const table = el.querySelector('x-table') as Element
-    const data = () => ['rows', 'pageSizes', 'pinnedRows'].map((name) => Reflect.get(table, name))
+    const names = ['rows', 'pageSizes', 'pinnedRows', 'sortBy']
+    const data = () => names.map((name) => Reflect.get(table, name))
     hydrate(() => Comp(props), el)
-    expect(data()).toEqual([[{ id: 1 }], [10, 20], ['3']])
+    expect(data()).toEqual([[{ id: 1 }], [10, 20], ['3'], { name: 'up' }])
     click(el.querySelector('button'))
-    expect(data()).toEqual([[{ id: 1 }], [10, 20], ['3', '4']])
+    expect(data()).toEqual([[{ id: 1 }], [10, 20], ['3', '4'], { name: 'up' }])
     // The island has the data already: it is not in the HTML a second time.
-    expect(attributes(table)).toEqual({ 'row-label': 'Row' })
+    const own = { 'row-label': 'Row', 'max-rows': '5', 'aria-busy': 'false', class: 'a b' }
+    expect(attributes(table)).toEqual(own)
   })
 
   test('an element that shows nothing has nothing of the other one in it', async () => {

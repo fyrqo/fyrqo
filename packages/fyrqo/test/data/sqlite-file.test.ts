@@ -5,7 +5,7 @@
 
 import { Database as Connection } from 'bun:sqlite'
 import { afterEach, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type Database, sqlite, sqliteKv } from '../../src/data/index.ts'
@@ -151,6 +151,22 @@ test('a new file gets its folder, which a fresh checkout lacks', async () => {
   // What keeps the folder from being made is named, with its path.
   writeFileSync(join(folder, 'notes'), '')
   await expect(sqlite(join(folder, 'notes', 'app.db')).run('SELECT 1')).rejects.toThrow('notes')
+})
+
+test('a new database is said once, with its whole path', async () => {
+  const folder = join(newFile(), '..')
+  const code = `import { sqlite, sqliteKv } from ${JSON.stringify(import.meta.resolve('../../src/data/index.ts'))}
+    await sqliteKv('data/app.db').get('a')
+    await sqlite('data/app.db').run('CREATE TABLE IF NOT EXISTS a (b)')
+    await sqlite().query('SELECT 1')`
+  const said = (): string => {
+    const run = Bun.spawnSync([process.execPath, '-e', code], { cwd: folder })
+    expect(run.exitCode).toBe(0)
+    return run.stderr.toString()
+  }
+  const file = join(realpathSync(folder), 'data', 'app.db')
+  expect(said()).toBe(`[fyrqo] new, empty database: ${file}\n`)
+  expect(said()).toBe('')
 })
 
 test('a file that cannot be opened leaves no folder behind when its path names none', () => {

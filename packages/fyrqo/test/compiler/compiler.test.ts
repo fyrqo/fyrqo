@@ -309,12 +309,6 @@ test('only a custom element has properties for its data', () => {
   const server = ssr(`export default ${page}`).code
   expect(server).toContain('_$ssrAttr("labels", p.labels, true)')
   expect(server).toContain('_$ssrAttr("title", p.t)')
-  const browser = (attributes: string) =>
-    dom(`export function A(p) { 'use island'; return <x-chart ${attributes}/> }`).code
-  expect(browser('page-sizes={p.sizes}')).toContain('this["pageSizes"] = v')
-  // Text goes to an attribute, whatever the name.
-  for (const text of ['page-sizes={`${p.n}`}', 'aria-label={p.a}', 'data-x={p.x}', 'rows={p.rows}'])
-    expect(browser(text)).not.toContain('defineProperty')
 })
 
 test('automatic islands include store helpers and typed and anonymous defaults', () => {
@@ -337,6 +331,8 @@ test('a constant with JSX is data, and what shows it needs the browser', () => {
     `const COLUMNS = defineColumns((column) => [column({ ${cell} })])`,
     `const COLUMNS = NAMES.map((name) => ({ name, ${cell} }))`,
     'const COLUMNS = <button onClick={go}>Go</button>',
+    `const columns = [{ ${cell} }]\nconst COLUMNS = { all: columns }`,
+    `const button = wrap(() => <button onClick={go}>Go</button>)\nconst COLUMNS = [button]`,
   ])
     expect([
       constant,
@@ -344,6 +340,12 @@ test('a constant with JSX is data, and what shows it needs the browser', () => {
         export function Table(p) { return <table>{show(COLUMNS, p.rows)}</table> }
         export function Title() { return <h1>Rows</h1> }`).islands,
     ]).toEqual([constant, ['Table']])
+  expect(
+    ssr(`const columns = [{ ${cell} }]
+      export function Users() { return <table>{show(columns)}</table> }
+      export function Table({ columns }) { return <table>{show(columns)}</table> }
+      export function Title(p) { return <h1>{p.columns}</h1> }`).islands,
+  ).toEqual(['Users'])
   expect(
     ssr(`'use island'
       const Icon = <svg />

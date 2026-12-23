@@ -83,14 +83,6 @@ export function literalValue(
   return undefined
 }
 
-/** Whether an expression is certainly a text, a number or a boolean. */
-export function isScalar(node: Spanned): boolean {
-  const e = anyNode(unwrapTs(node))
-  if (e.type === 'ConditionalExpression')
-    return [e.consequent, e.alternate].every((side) => isNode(side) && isScalar(side))
-  return /^(?:Literal|TemplateLiteral|BinaryExpression|UnaryExpression)$/.test(e.type)
-}
-
 const field = (o: unknown, key: string): unknown =>
   typeof o === 'object' && o !== null ? Reflect.get(o, key) : undefined
 

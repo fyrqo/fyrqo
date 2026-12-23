@@ -59,7 +59,12 @@ describe('ssr runtime', () => {
     expect(ssrSpread({ first: new Date(0), row: { id: 1 }, class: { on: true } }, 'x-row')).toBe(
       ' row="{&quot;id&quot;:1}" class="on"',
     )
-    expect(ssrAttr('total', { cents: 1n }, true)).toBe('')
+    const row = Object.assign(Object.create(null), { at: new Date(0), tags: new Map(), run() {} })
+    expect(ssrAttr('row', row, true).split('&quot;').join("'")).toBe(
+      ` row="{'at':'1970-01-01T00:00:00.000Z','tags':{}}"`,
+    )
+    for (const none of [{ cents: 1n }, { toJSON() {} }, new Map([[1, 2]]), new URL('a:b')])
+      expect(ssrAttr('total', none, true)).toBe('')
     expect(ssrAttr('hidden', false)).toBe('')
     expect(ssrSpread({ id: 'x', onClick: () => {}, children: 'c', className: 'k' })).toBe(
       ' id="x" class="k"',
