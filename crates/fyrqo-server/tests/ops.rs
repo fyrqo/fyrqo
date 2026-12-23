@@ -184,10 +184,15 @@ async fn profile_is_off_by_default_and_serves_readings_and_heap_profiles_only_wi
     }
 }
 
+/// The two profilers don't get on, and they are the process's: one test at a time.
+#[cfg(any(feature = "memory-profile", feature = "cpu-profile"))]
+static PROFILERS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// A `memory-profile` build: dhat counts allocations, and each heap profile covers the time since the last.
 #[cfg(feature = "memory-profile")]
 #[tokio::test]
 async fn a_profiling_build_serves_dhat_profiles() {
+    let _alone = PROFILERS.lock().await;
     let file = std::env::temp_dir().join(format!("fyrqo-dhat-{}.json", std::process::id()));
     fyrqo_server::profile::heap::start(file.clone());
     let s = server(
@@ -204,6 +209,13 @@ async fn a_profiling_build_serves_dhat_profiles() {
     assert!(r.headers()["content-disposition"].to_str().unwrap().ends_with(".dhat.json\""));
     let profile: serde_json::Value = serde_json::from_str(&text(r).await).unwrap();
     assert_eq!(profile["dhatFileVersion"], 2);
+    // With both profilers a CPU profile could stop the whole server.
+    #[cfg(feature = "cpu-profile")]
+    {
+        let r = s.fetch(get("/_fyrqo/profile?cpu=0.05", &auth), None).await;
+        assert_eq!(r.status(), 501);
+        assert!(text(r).await.contains("server.profile.heap"));
+    }
     fyrqo_server::profile::heap::stop();
     let _ = std::fs::remove_file(file);
 }
@@ -266,6 +278,7 @@ async fn cpu_profiles_want_the_token_and_bounded_seconds() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cpu_profiling_build_serves_pprof_profiles_one_at_a_time() {
     use std::io::Read;
+    let _alone = PROFILERS.lock().await;
     let s = server(
         App::builder().build().unwrap(),
         serde_json::json!({ "profile": true, "env": { "FYRQO_PROFILE_TOKEN": "t" } }),

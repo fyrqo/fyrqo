@@ -750,7 +750,17 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
     out['memory-profile-test'] = {
       kind: 'step',
       job: 'rust',
-      cmd: ['cargo', 'test', '-p', 'fyrqo-server', '--features', 'memory-profile', '--test', 'ops'],
+      // With the CPU profiler, too: a server that has both must keep them apart.
+      cmd: [
+        'cargo',
+        'test',
+        '-p',
+        'fyrqo-server',
+        '--features',
+        'memory-profile,cpu-profile',
+        '--test',
+        'ops',
+      ],
       roots: ['crate:fyrqo-server'],
     }
   // The CPU profiler (`server.profile.cpu`): pprof, which no other unit compiles.

@@ -87,6 +87,14 @@ pub async fn cpu_profile(p: &Profile, value: &str) -> Result<Vec<u8>, (u16, Stri
     let Some(seconds) = cpu_seconds(value, p.cpu_max) else {
         return Err((400, format!("?cpu takes the seconds to sample: more than 0 and at most {}.", p.cpu_max)));
     };
+    // Each has a lock of its own and takes the one of `backtrace` as well, in the other order: they would wait for each
+    // other for ever, and with them every request.
+    #[cfg(all(feature = "cpu-profile", feature = "memory-profile"))]
+    if heap::counting() {
+        let why =
+            "CPU profiles are not available on rust while the heap is counted: build without `server.profile.heap`.";
+        return Err((501, why.into()));
+    }
     #[cfg(feature = "cpu-profile")]
     return cpu::sample(seconds).await;
     #[cfg(not(feature = "cpu-profile"))]
@@ -170,6 +178,11 @@ pub mod heap {
         if let Ok(mut p) = PROFILER.lock() {
             drop(p.take());
         }
+    }
+
+    /// Whether allocations are counted now.
+    pub fn counting() -> bool {
+        PROFILER.lock().is_ok_and(|p| p.is_some())
     }
 
     pub fn stats() -> Option<dhat::HeapStats> {
