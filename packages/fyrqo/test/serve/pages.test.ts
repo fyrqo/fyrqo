@@ -49,12 +49,14 @@ const routes: RouteDef[] = ['/', '/about', '/docs/[slug]', '/internal', '/intern
 /** The app's server over a folder that holds each page as the build writes it, named by its file. */
 function server(
   written: I18nOptions,
-  more: { files?: StaticOptions; routes?: RouteLists; i18n?: I18nOptions } = {},
+  more: { files?: StaticOptions; routes?: RouteLists; i18n?: I18nOptions; own?: string[] } = {},
 ) {
   const { i18n = written } = more
   const dir = mkdtempSync(join(tmpdir(), 'fyrqo-pages-'))
   folders.push(dir)
-  for (const { file } of PAGES.flatMap((path) => staticPages(written, path))) {
+  const files = PAGES.flatMap((path) => staticPages(written, path)).map((made) => made.file)
+  // `own`: what the app has in `public/`.
+  for (const file of [...files, ...(more.own ?? []).map((path) => path.slice(1))]) {
     mkdirSync(dirname(join(dir, file)), { recursive: true })
     writeFileSync(join(dir, file), file)
     // As one build writes them: two languages can have the same size and date.
@@ -77,6 +79,7 @@ function server(
       status: response.status,
       headers: response.headers,
       file: text.endsWith('.html') ? text : null,
+      text,
     }
   }
 }
@@ -144,6 +147,20 @@ describe('what names a page counts for its address in every language', () => {
     } finally {
       delete process.env.FYRQO_ROUTES_EXCLUDE
     }
+  })
+
+  test('a file of the app’s own is no route: the lists do not count for it, nor does the reader’s language', async () => {
+    const own = ['/site-association', '/proof-1a2b.html', '/legal/terms.html']
+    for (const routing of ['prefix-except-source', 'prefix', 'domain', 'query', 'none'] as const)
+      for (const lists of [undefined, { include: [{ path: '/internal' }] }]) {
+        const ask = server(options(routing), { own, ...(lists ? { routes: lists } : {}) })
+        for (const path of own)
+          for (const headers of [{}, { 'accept-language': 'es' }]) {
+            const r = await ask(path, headers)
+            expect([routing, path, r.status, r.text]).toEqual([routing, path, 200, path.slice(1)])
+            expect(r.headers.get('vary')).toBeNull()
+          }
+      }
   })
 
   test('an include list names a page once for every language', async () => {

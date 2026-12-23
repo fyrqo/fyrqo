@@ -210,8 +210,8 @@ export type Handler = ((request: Request, platform?: unknown) => Promise<Respons
   /** Whether this deployment serves the route path `path` (its route lists). */
   served(path: string, platform?: unknown): boolean
   /**
-   * What the app knows of the prerendered page at `address`: servers ask before they send its file. `null`: this
-   * deployment leaves the page out (its route lists), and the app answers.
+   * What the app knows of the file at `address`, a prerendered page or one of the app's own: servers ask before they
+   * send it. `null`: a page this deployment leaves out (its route lists), and the app answers.
    */
   page(request: Request, address: string, platform?: unknown): PageFile | null
   /** The app's jobs (`src/jobs`): servers start their runner, Workers hand them queue batches and cron ticks. */

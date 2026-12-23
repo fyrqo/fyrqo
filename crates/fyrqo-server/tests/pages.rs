@@ -23,6 +23,7 @@ struct Answer {
     status: u16,
     headers: http::HeaderMap,
     file: Option<String>,
+    text: String,
 }
 
 /// `options`: the app's, `i18n` in them added to the site's own.
@@ -85,7 +86,8 @@ async fn ask_as(site: &Site, target: &str, headers: &[(&str, &str)]) -> Answer {
     let response = site.server.fetch(request, None).await;
     let (parts, body) = response.into_parts();
     let text = String::from_utf8(body.bytes(None).await.unwrap().to_vec()).unwrap();
-    Answer { status: parts.status.as_u16(), headers: parts.headers, file: text.ends_with(".html").then_some(text) }
+    let file = text.ends_with(".html").then(|| text.clone());
+    Answer { status: parts.status.as_u16(), headers: parts.headers, file, text }
 }
 
 fn rules() -> Json {
@@ -160,6 +162,27 @@ async fn a_page_the_lists_leave_out_is_not_sent_from_its_file_in_any_language() 
     assert_eq!(ask(&site, "/de/%C3%BCber").await.file.as_deref(), Some("de/über.html"));
     assert_eq!(ask(&site, "/es/about").await.file.as_deref(), Some("es/about.html"));
     assert_eq!(ask(&site, "/es/docs/intro").await.status, 404);
+}
+
+#[tokio::test]
+async fn a_file_of_the_apps_own_is_no_route_so_neither_the_lists_nor_the_language_count() {
+    for routing in ["prefix-except-source", "prefix", "domain", "query", "none"] {
+        for (name, options) in
+            [("own", json!({})), ("own-lists", json!({ "routes": { "include": [{ "path": "/internal" }] } }))]
+        {
+            let site = site(name, routing, &json!([]), options);
+            for path in ["/site-association", "/proof-1a2b.html", "/legal/terms.html"] {
+                let file = site.dir.join(&path[1..]);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, &path[1..]).unwrap();
+                for headers in [&[][..], SPANISH] {
+                    let answer = ask_as(&site, path, headers).await;
+                    assert_eq!((routing, path, answer.status, answer.text.as_str()), (routing, path, 200, &path[1..]));
+                    assert!(varies(&answer).is_empty());
+                }
+            }
+        }
+    }
 }
 
 const SPANISH: &[(&str, &str)] = &[("accept-language", "es-MX,en;q=0.5")];

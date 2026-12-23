@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
 import type { RouteDef } from '#router'
 import { pathRules } from '#router/rules'
 import { purgeCdn, purgeOwn, purgeRequest, withCdnTags } from '../../src/server/cdn.ts'
@@ -10,6 +10,15 @@ const html = (path: string): Request =>
   new Request(`http://localhost${path}`, { headers: { accept: 'text/html' } })
 const call = (method: string, path: string, init: RequestInit = {}): Request =>
   new Request(`http://localhost${path}`, { method, ...init })
+
+// `revalidateTag` asks the CDN of every app made here, also those of the tests before: none is asked for real.
+const real = globalThis.fetch
+beforeEach(() => {
+  globalThis.fetch = Object.assign(async () => new Response('{}'), { preconnect: real.preconnect })
+})
+afterAll(() => {
+  globalThis.fetch = real
+})
 
 /** `/admin/items` under the `admin` layout: a page, and an endpoint with GET, POST and a PUT that never answers. */
 function app(
@@ -158,11 +167,6 @@ describe('the server-only rules', () => {
 })
 
 describe('CDN purge by tag', () => {
-  const real = globalThis.fetch
-  afterEach(() => {
-    globalThis.fetch = real
-  })
-
   test('each host: its purge call and its tag header', () => {
     const env = (name: string) => `<${name}>`
     expect(purgeRequest({ host: 'cloudflare', env: {} }, ['a'], env)).toEqual({

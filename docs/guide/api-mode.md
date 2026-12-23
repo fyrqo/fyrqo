@@ -26,6 +26,7 @@ export default defineConfig({
 - **A path is a base.** `/api` is `/api` and every route under it (`/api/users`, `/api/users/1`), by whole segments, so never `/apiary`. `*` is one segment (`/users/*/posts`), and inside a segment any run of characters (`/feeds/*.xml`). `{ path, exact: true }` is that path alone. Every option that takes paths (`headers`, `rateLimit`) reads them the same way, on both runtimes.
 - **`include` first, then `exclude`.** Use either or both; with neither, every route is served.
 - **A route left out is not built.** It isn't bundled or prerendered, and its URL answers 404 like any unknown URL. The build lists how many routes it left out, and warns about a pattern that matches no route (most likely a typo).
+- **Files in `public/` are always served.** The lists are about routes.
 - **No page served, JSON errors.** When the lists leave no page, every error is JSON, browsers included.
 
 ## Endpoint-only builds

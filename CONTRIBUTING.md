@@ -119,6 +119,9 @@ Scopes are the areas of `packages/fyrqo/src` (`compiler`, `dom`, `cli`, `adapter
 | Public types | `packages/fyrqo/test/types` (type-checked, never run) |
 | Real browser, adapters | `e2e/` |
 
+A test stays on this machine: `scripts/stay-local.ts` is loaded before every test (`bunfig.toml`) and fails one that
+connects to another host. Replace `fetch`, or start a server on `127.0.0.1`.
+
 ### Type tests
 
 Every export of every entry point of `fyrqo` (the `exports` of `packages/fyrqo/package.json`: `fyrqo`, `fyrqo/server`,

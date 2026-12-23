@@ -1440,19 +1440,25 @@ impl App {
         self.inner.served_with(path, env)
     }
 
-    /// What the app knows of the prerendered page at `address`: servers ask before they send its file. `None`: this
-    /// deployment leaves the page out (its route lists), and the app answers.
+    /// What the app knows of the file at `address`, a prerendered page or one of the app's own: servers ask before they
+    /// send it. `None`: a page this deployment leaves out (its route lists), and the app answers.
     pub fn page_file(
         &self,
         request: &http::request::Parts,
         address: &str,
         env: &dyn Fn(&str) -> Option<String>,
     ) -> Option<crate::paths::PageFile> {
-        let page = match &self.inner.i18n {
-            Some(i) => crate::i18n::page_file(&i.options, request, address)?,
-            None => crate::paths::PageFile { path: address.to_string(), ..Default::default() },
-        };
-        self.inner.served_with(&page.path, env).then_some(page)
+        let i18n = self.inner.i18n.as_ref().map(|i| &i.options);
+        let path = i18n.map_or_else(|| address.to_string(), |o| crate::i18n::page_at(o, address).0);
+        let plain = |path: String| crate::paths::PageFile { path, ..Default::default() };
+        // No route has it: a file of the app's own (`public/`). The route lists and the languages are about pages.
+        if matches!(self.inner.matcher.find(&path), Ok(None)) {
+            return Some(plain(address.to_string()));
+        }
+        if !self.inner.served_with(&path, env) {
+            return None;
+        }
+        i18n.map_or_else(|| Some(plain(path)), |o| crate::i18n::page_file(o, request, address))
     }
 
     /// Whether the app has an `init` hook (servers report "starting" until it has run).
