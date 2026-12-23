@@ -33,12 +33,14 @@ pub async fn own_handler<T>(env: worker::Env, handler: impl Future<Output = T>) 
 }
 
 /// A panic traps here, so nothing gives the platform before back: what runs next must not run as the visitor whose
-/// request it ended.
+/// request it ended. The trap also leaves the tasks that were to be polled after this one. A new task has them polled
+/// at once, in their own request: polled in the next one, their I/O would throw and end that request too.
 pub(crate) fn forget_on_panic() {
     if cfg!(panic = "abort") {
         let before = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             fyrqo::platform::forget_running();
+            worker::wasm_bindgen_futures::spawn_local(std::future::ready(()));
             before(info);
         }));
     }

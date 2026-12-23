@@ -260,7 +260,13 @@ export function responseCache(o: ResponseCacheOptions): {
         return send(entry, 'STALE')
       }
       if ((uncacheable.get(key) ?? 0) > Date.now()) return route.alone()
-      const fresh = await regenerate(key, route, ctx)
+      const joins = regenerating.has(key)
+      const render = regenerate(key, route, ctx)
+      // It goes on for the others and the cache when the route's `timeout` answers this request. The request still
+      // reports what fails, so the host's task never does.
+      const task = render.catch(() => null)
+      if (!joins) waitUntil(ctx.platform, task)
+      const fresh = await render
       if (fresh) return send(fresh, 'MISS')
       // Not cacheable (an error, a cookie was set, a binary body): answered for this visitor alone.
       return route.alone()

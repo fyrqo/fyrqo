@@ -5,6 +5,7 @@ mod access;
 mod cache_io;
 mod cached;
 mod ruled;
+mod starting;
 pub(crate) use access::Access;
 #[cfg(feature = "renderer")]
 use access::{Admission, Folder, at_home, drawn_with, hand_back, pages_of, root_of};
@@ -26,7 +27,7 @@ use crate::js::Value;
 use crate::options::{AppOptions, ClientManifest};
 #[cfg(feature = "renderer")]
 use crate::options::{Css, RouteCss};
-use crate::platform::SharedRun;
+use crate::platform::Joint;
 #[cfg(feature = "renderer")]
 use crate::render::IslandUse;
 use crate::response::{Buffered, html, json_status, redirect, text};
@@ -35,7 +36,6 @@ use crate::timing::Phase;
 use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
 #[cfg(feature = "renderer")]
 use bytes::Bytes;
-use futures_util::future::FutureExt;
 #[cfg(feature = "renderer")]
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
@@ -48,7 +48,7 @@ use std::sync::{Arc, Mutex};
 /// requests arrive. The request context shares it, so `revalidate_path` takes a page's render out: that render
 /// began before the change and is not stored, and the next request renders anew. A page is in it only while
 /// it renders, so it is as large as the renders running at once, never as the traffic so far.
-pub(crate) type Regenerating = Arc<Mutex<HashMap<String, (u64, SharedRun<Rendered>)>>>;
+pub(crate) type Regenerating = Arc<Mutex<HashMap<String, (u64, Joint<Rendered>)>>>;
 
 /// What a render for the cache gave everybody who waited for it: a copy, `None` when it must not be shared, or its
 /// error.
@@ -295,7 +295,7 @@ struct Inner {
     audit: Option<AuditFn>,
     /// `init` from `src/hooks.ts`, and its one run once started (every caller awaits the same one).
     init: Option<InitFn>,
-    started: std::sync::OnceLock<Started>,
+    started: starting::Starting,
     #[cfg(feature = "renderer")]
     folders: Vec<Folder>,
     #[cfg(feature = "renderer")]
@@ -352,11 +352,8 @@ struct Inner {
     plugins: Vec<Arc<dyn crate::plugin::Plugin>>,
     /// `onStart` / `onStop` of the plugins and `src/hooks.ts`, and its one start (every caller awaits the same).
     life: Arc<crate::plugin::Lifecycle>,
-    life_started: std::sync::OnceLock<Started>,
+    life_started: starting::Starting,
 }
-
-/// The one run of `init` or `onStart`: every caller awaits it, and `Err` carries the failure's message.
-type Started = SharedRun<std::result::Result<(), String>>;
 
 /// A Fyrqo app: a WinterTC-style fetch handler (`app.fetch(request, platform)`).
 #[derive(Clone)]
@@ -1011,7 +1008,7 @@ impl AppBuilder {
                 on_error: self.on_error,
                 audit: self.audit,
                 init: self.init,
-                started: std::sync::OnceLock::new(),
+                started: starting::Starting::default(),
                 #[cfg(feature = "renderer")]
                 folders: sorted_folders(self.folders),
                 #[cfg(feature = "renderer")]
@@ -1067,7 +1064,7 @@ impl AppBuilder {
                 max_entries: max,
                 life: Arc::new(crate::plugin::Lifecycle::new(self.plugins.clone(), self.on_start, self.on_stop)),
                 plugins: self.plugins,
-                life_started: std::sync::OnceLock::new(),
+                life_started: starting::Starting::default(),
             }),
         })
     }
@@ -1446,22 +1443,16 @@ impl App {
     /// Runs `init` from `src/hooks.ts` once, with `{ env }`: the first call starts it, every call awaits the same
     /// run. `Err` carries the failure's message; servers then keep the instance out of rotation.
     pub fn init(&self, env: Value) -> impl Future<Output = std::result::Result<(), String>> + use<> {
-        self.init_once(move || env)
+        let app = self.clone();
+        self.inner.started.run(crate::platform::current(), move || app.run_init(env.clone()))
     }
 
-    /// `env` is made by the call that starts the run, not by each request that awaits it.
-    fn init_once(&self, env: impl FnOnce() -> Value) -> Started {
-        self.inner
-            .started
-            .get_or_init(|| {
-                let (hook, input) = (self.inner.init.clone(), Value::object([("env", env())]));
-                let run: BoxFuture<'static, _> = Box::pin(async move {
-                    let Some(hook) = hook else { return Ok(()) };
-                    hook(input).await.and_then(unless_error).map(|_| ()).map_err(|e| e.to_string())
-                });
-                crate::platform::outside(run).shared()
-            })
-            .clone()
+    fn run_init(&self, env: Value) -> BoxFuture<'static, starting::Outcome> {
+        let hook = self.inner.init.clone();
+        Box::pin(async move {
+            let Some(hook) = hook else { return Ok(()) };
+            hook(Value::object([("env", env)])).await.and_then(unless_error).map(|_| ()).map_err(|e| e.to_string())
+        })
     }
 
     /// Whether the app has `onStart` or `onStop` (in its plugins or `src/hooks.ts`): servers then call
@@ -1484,18 +1475,13 @@ impl App {
     /// Runs `onStart` of the plugins, then of `src/hooks.ts` (RFC 0031 §5), once: every call awaits the same run.
     /// `Err` names the one that failed; what had started is stopped again.
     pub fn start(&self, env: Value) -> impl Future<Output = std::result::Result<(), String>> + use<> {
-        self.start_once(move || env)
+        let app = self.clone();
+        self.inner.life_started.run(crate::platform::current(), move || app.run_start(env.clone()))
     }
 
-    fn start_once(&self, env: impl FnOnce() -> Value) -> Started {
-        self.inner
-            .life_started
-            .get_or_init(|| {
-                let (life, app) = (self.inner.life.clone(), self.running(env()));
-                let run: BoxFuture<'static, _> = Box::pin(async move { life.start(&app).await });
-                crate::platform::outside(run).shared()
-            })
-            .clone()
+    fn run_start(&self, env: Value) -> BoxFuture<'static, starting::Outcome> {
+        let (life, app) = (self.inner.life.clone(), self.running(env));
+        Box::pin(async move { life.start(&app).await })
     }
 
     /// Runs `onStop` of `src/hooks.ts`, then of the plugins, last first: what has started stops, once.
@@ -1522,12 +1508,11 @@ impl App {
             r.headers_mut().insert(http::header::RETRY_AFTER, http::HeaderValue::from_static("5"));
             r
         };
-        // Hosts that never called `start` (Workers, tests) run it with the first request.
-        if self.inner.life.any() && self.start_once(|| platform.env_value()).await.is_err() {
-            return unavailable();
-        }
-        // Hosts that never called `init` (Workers, tests) run it with the first request.
-        if self.inner.init.is_some() && self.init_once(|| platform.env_value()).await.is_err() {
+        // Hosts that never called `start` or `init` (Workers, tests) run them with the first request.
+        let (life, init) = (&self.inner.life_started, &self.inner.started);
+        if (self.inner.life.any() && !life.before(&platform, || self.run_start(platform.env_value())).await)
+            || (self.inner.init.is_some() && !init.before(&platform, || self.run_init(platform.env_value())).await)
+        {
             return unavailable();
         }
         let inner = self.inner.clone();
@@ -1905,8 +1890,9 @@ impl Inner {
             let _ = o.route.set(route.pattern.clone());
         }
         let ctx = base.routed(params, Some(Arc::from(route.pattern.as_str())));
-        // `timeout`: past it, the 504 error page; the route's work is dropped. An endpoint picked by its version
-        // header has the rules of that version's route, and its 504 still gets the operation's headers below.
+        // `timeout`: past it, the 504 error page; the route's work is dropped, and only a render for the cache goes on.
+        // An endpoint picked by its version header has the rules of that version's route, and its 504 still gets the
+        // operation's headers below.
         let rules = self.rules_of(&route, &ctx);
         let serving = self.serve_route(&route, &ctx, by_version);
         let response = match self.within_timeout(&rules, &ctx, &route, serving).await {
@@ -2852,6 +2838,18 @@ impl Inner {
         Err(crate::not_found())
     }
 
+    /// Reports what a request's code threw, unless that is an answer (a redirect, `error(404)`, a timeout).
+    fn report_thrown(&self, e: &Error, ctx: &Arc<Ctx>, route: Option<&Route>) {
+        let message = match e {
+            Error::Response(_) | Error::Timeout | Error::Http { .. } => return,
+            Error::Other(message) => message.clone(),
+            Error::Thrown { name, message, cause: None } => format!("{name}: {message}"),
+            Error::Thrown { name, message, cause: Some(cause) } => format!("{name}: {message} ({cause})"),
+        };
+        let label = route.map_or_else(|| ctx.url.pathname.clone(), |r| format!("route {}", r.id));
+        self.report(&message, ctx, "request", 500, &label);
+    }
+
     fn from_thrown<'a>(
         self: &'a Arc<Self>,
         e: Error,
@@ -2859,24 +2857,15 @@ impl Inner {
         route: Option<&'a Route>,
     ) -> BoxFuture<'a, Response> {
         Box::pin(async move {
-            let (status, message, known) = match e {
+            self.report_thrown(&e, ctx, route);
+            let (status, message) = match e {
                 Error::Response(r) => return with_headers(r, &Self::out_headers(ctx)),
-                Error::Timeout => (504, "The page took too long to load".to_string(), true),
-                Error::Http { status, message } => (status, message, true),
-                Error::Other(m) => {
-                    let label = route.map_or_else(|| ctx.url.pathname.clone(), |r| format!("route {}", r.id));
-                    self.report(&m, ctx, "request", 500, &label);
-                    (500, if self.dev() { m } else { "Something went wrong".into() }, false)
-                }
-                Error::Thrown { name, message, cause } => {
-                    let label = route.map_or_else(|| ctx.url.pathname.clone(), |r| format!("route {}", r.id));
-                    let logged =
-                        cause.map_or_else(|| format!("{name}: {message}"), |c| format!("{name}: {message} ({c})"));
-                    self.report(&logged, ctx, "request", 500, &label);
-                    (500, if self.dev() { message } else { "Something went wrong".into() }, false)
+                Error::Timeout => (504, "The page took too long to load".to_string()),
+                Error::Http { status, message } => (status, message),
+                Error::Other(message) | Error::Thrown { message, .. } => {
+                    (500, if self.dev() { message } else { "Something went wrong".into() })
                 }
             };
-            let _ = known;
             #[cfg(feature = "renderer")]
             if wants_html(&ctx.headers)
                 && (route.is_some_and(|r| r.page.is_some()) || self.pages_served(&*ctx.platform))

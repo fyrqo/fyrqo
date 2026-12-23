@@ -150,6 +150,9 @@ impl Platform for WorkerPlatform {
             Waiter::Isolate => events::keep_alive(task),
         }
     }
+    fn io_per_request(&self) -> bool {
+        true
+    }
     fn now_ms(&self) -> f64 {
         worker::js_sys::Date::now()
     }

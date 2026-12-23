@@ -80,6 +80,8 @@ export const loader = async ({ platform }: RequestContext) => {
 
 Without wrangler installed, `platform.env` is a plain record and sync prints one line saying how to fix it.
 
+`waitUntil` is for work that goes on after the answer. The request itself runs to its end also when its visitor leaves, for up to 30 seconds.
+
 ## Dev
 
 `fyrqo dev` starts your KV, D1, R2, queues, vars and `.dev.vars` secrets locally with Wrangler's `getPlatformProxy()`, the same simulators `wrangler dev` uses. Data is kept in `.wrangler/state`, so `wrangler d1 migrations apply --local` and `fyrqo dev` see the same database. The bindings survive rebuilds and restart when `wrangler.jsonc` changes.

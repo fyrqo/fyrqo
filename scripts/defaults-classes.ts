@@ -198,6 +198,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   CACHE_WRITE_INTERVAL: fixed(
     'Workers KV takes one write per second to a key. Every store gets that pace, and the server answers from the newest copy meanwhile.',
   ),
+  SHARED_RUN_SILENCE: fixed(
+    'On a Rust Worker, one request does the work that several wait for (`init`, the render of a page with `revalidate`), and gives a sign of life every second. After this many milliseconds without one, another request begins the work anew.',
+  ),
+  WRITE_TURN_TIMEOUT: fixed(
+    'On a Rust Worker, how many milliseconds a request may keep other writes of the same session or counter waiting. Then the next one goes on.',
+  ),
   CACHE_TTL_MAX: fixed(
     'How many seconds a store that expires its entries keeps a copy that has no end, so the copies of old builds leave it.',
   ),

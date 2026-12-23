@@ -4,6 +4,7 @@ import {
   scanWorker,
   workerEntry,
 } from '../../../src/adapters/cloudflare/worker.ts'
+import { workerShim } from '../../../src/cli/rust-worker.ts'
 
 test('scanWorker: classes by name, the four handlers, types ignored', () => {
   expect(
@@ -47,6 +48,28 @@ test('the Worker entry: fetch, the handlers, the classes and the data options (s
   }).replace(/"[^"]*runtime\.ts"/, '"<runtime>"')
   expect(entry).toMatchSnapshot()
   expect(workerEntry(undefined, { classes: [], handlers: [] })).not.toContain('user')
+})
+
+test.each([
+  ['the TypeScript Worker', workerEntry(undefined, { classes: [], handlers: [] }), 'handler'],
+  ['the Rust Worker', workerShim([], { classes: [], handlers: [] }), 'imports.fetch'],
+])('%s finishes a request whose visitor left', async (_, entry, answers) => {
+  // The object of `export default`, with the app's own `fetch` in its place.
+  const body = entry.slice(entry.indexOf('export default ') + 'export default '.length)
+  const worker = new Function('answer', `return ${body.replace(`${answers}(`, 'answer(')}`)
+  const kept: Promise<unknown>[] = []
+  const ctx = { waitUntil: (work: Promise<unknown>) => kept.push(work) }
+  const done = Promise.withResolvers<string>()
+  const answer = worker(() => done.promise).fetch({}, {}, ctx)
+  expect(await Promise.race([kept[0], Bun.sleep(5).then(() => 'goes on')])).toBe('goes on')
+  done.resolve('answer')
+  expect(await answer).toBe('answer')
+  expect(await kept[0]).toBeUndefined()
+  // An error is the request's, once.
+  await expect(worker(() => Promise.reject(new Error('down'))).fetch({}, {}, ctx)).rejects.toThrow(
+    'down',
+  )
+  expect(await kept[1]).toBeUndefined()
 })
 
 test('checkWorkerConfig: classes, crons and queue consumers need src/worker.ts exports', () => {

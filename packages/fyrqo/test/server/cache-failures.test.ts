@@ -71,11 +71,8 @@ function news(
     errors,
     tasks,
     renders: () => renders,
-    get: (path = '/news') =>
-      handler(
-        new Request(`http://localhost${path}`, { headers: { accept: 'text/html' } }),
-        platform,
-      ),
+    get: (path = '/news', host: unknown = platform) =>
+      handler(new Request(`http://localhost${path}`, { headers: { accept: 'text/html' } }), host),
     /** What the host kept alive after the answers. */
     settled: async () => {
       for (let n = 0; n < tasks.length; n++) await tasks[n]
@@ -183,6 +180,59 @@ describe('a store that fails on write', () => {
   })
 })
 
+describe('a render goes on when the `timeout` of its route answers its request', () => {
+  // Workers end a request once it is answered and its `waitUntil` tasks are done: what it waits for never arrives then.
+  // On Bun, Node and Deno it does, also where the app has no `waitUntil` to hand a task to.
+  const hosts: [string, { ends: boolean; platform?: unknown }][] = [
+    ['a host that ends requests', { ends: true }],
+    ['a host without `waitUntil`', { ends: false, platform: {} }],
+  ]
+  /** `/news` after its first request got the 504: the loader still waits for what `arrives`. */
+  async function answeredEarly({ ends, platform }: (typeof hosts)[number][1]) {
+    const reads: ((what: string | Error) => void)[] = []
+    const app = news(undefined, {
+      rules: { timeout: 20 },
+      loader: () =>
+        new Promise<string>((done, fail) => {
+          reads.push((what) => (typeof what === 'string' ? done(what) : fail(what)))
+        }),
+      default: (p) => new SSRNode(`<p>${p.data as string}</p>`) as never,
+    })
+    const get = () => app.get('/news', platform)
+    expect((await get()).status).toBe(504)
+    const arrives = async (what: string | Error): Promise<void> => {
+      if (ends && app.tasks.length === 0) return
+      reads.at(-1)?.(what)
+      await app.settled()
+      await Bun.sleep(0)
+    }
+    return { errors: app.errors, get, arrives, renders: () => reads.length }
+  }
+
+  for (const [host, how] of hosts) {
+    test(`${host}: the next visitor gets the page it made`, async () => {
+      const app = await answeredEarly(how)
+      await app.arrives('made late')
+      const next = await app.get()
+      expect([next.status, state(next), await text(next)]).toEqual([200, 'HIT', 'made late'])
+      expect([app.renders(), app.errors.length]).toEqual([1, 0])
+    })
+
+    test(`${host}: when it fails, that is reported once, and the next visitor gets a new one`, async () => {
+      const app = await answeredEarly(how)
+      await app.arrives(new Error('no database'))
+      expect(app.errors.map((e) => `${e.where} ${e.status} ${e.error}`)).toEqual([
+        'request 500 Error: no database',
+      ])
+      expect(logged).toHaveBeenCalledTimes(1)
+      const next = app.get()
+      await Bun.sleep(0)
+      await app.arrives('made anew')
+      expect([state(await next), app.renders()]).toEqual(['MISS', 2])
+    })
+  }
+})
+
 describe('writing goes on behind the answer', () => {
   test('the host keeps the write alive, and a visitor meanwhile gets the copy', async () => {
     const { store, kept } = remote()
@@ -197,7 +247,8 @@ describe('writing goes on behind the answer', () => {
     expect(kept.size).toBe(0)
     const meanwhile = await app.get()
     expect([state(meanwhile), await text(meanwhile)]).toEqual(['HIT', 'render 1'])
-    expect(app.tasks.length).toBe(1)
+    // The render and the write.
+    expect(app.tasks.length).toBe(2)
     await app.settled()
     expect(kept.size).toBe(1)
     expect(state(await app.get())).toBe('HIT')
@@ -253,8 +304,8 @@ describe('writing goes on behind the answer', () => {
     const set: CacheStore['set'] = (key, entry) => (ends ? never() : store.set(key, entry))
     const app = news({ ...store, set }, {}, undefined, 1)
     for (const n of [1, 2, 3]) await app.get(`/news?page=${n}`)
-    // More than it may keep wait for the store: the third is not one of them.
-    expect(app.tasks.length).toBe(2)
+    // Three renders and two writes. More than it may keep wait for the store: the third is not one of them.
+    expect(app.tasks.length).toBe(5)
     ends = false
     setSystemTime(Date.now() + 2 * CACHE_WRITE_TIMEOUT + CACHE_WRITE_INTERVAL + 1)
     await app.get('/news?page=4')
