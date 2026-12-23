@@ -1504,7 +1504,10 @@ export async function build(
     head,
     inputs: [...inputs].filter((f) => !f.startsWith(genDir)),
     clientInputs: [...clientInputs].filter((f) => !f.startsWith(genDir)).sort(),
-    serverInputs: bundledFiles(server.metafile).filter((f) => !f.startsWith(genDir)),
+    serverInputs: [
+      ...bundledFiles(server.metafile).filter((f) => !f.startsWith(genDir)),
+      ...(packages?.folders ?? []).map((dir) => join(dir, 'package.json')),
+    ],
     hookIslands,
     ...(packages ? { packages } : {}),
   }

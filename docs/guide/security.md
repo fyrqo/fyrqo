@@ -375,8 +375,8 @@ not among them. It lists:
 - the packages the browser build bundled, Fyrqo's own runtime among them (islands, the island loader, the client
   router, before-paint scripts). They carry the property `fyrqo:bundle` = `client` and are always `required`, since
   they run in every visitor's browser;
-- the packages whose code is in the server, `required` with the property `fyrqo:bundle` = `server`, wherever
-  `package.json` has them. One that only another package brought in is listed too;
+- the packages whose code is in the server or copied next to it, `required` with the property
+  `fyrqo:bundle` = `server`, wherever `package.json` has them. One that only another package brought in is listed too;
 - with the Rust runtime, the server binary (`dist/server/<name>`, with its SHA-256) and the crates it is built from,
   with their checksums from `Cargo.lock`. Dev-dependencies are left out.
 

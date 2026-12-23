@@ -18,6 +18,8 @@ import { resolvePackage } from './sbom.ts'
 export interface ServerPackages {
   /** The ones copied, by name, without those that only they need. */
   copied: string[]
+  /** The folders that all of them came from, with those that only they need. */
+  folders: string[]
   bytes: number
   /** One of the copies was made for this kind of machine. */
   native: boolean
@@ -373,6 +375,7 @@ export async function bundleServerPackages(
     server: { ...result, metafile },
     packages: {
       copied: roots.filter((dir) => !left.has(dir)).map(nameOf),
+      folders: [...placed.values()],
       left: [...left].map(nameOf).sort(),
       ...copy(placed, join(options.outDir, 'node_modules')),
     },

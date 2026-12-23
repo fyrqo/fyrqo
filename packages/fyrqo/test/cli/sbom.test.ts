@@ -344,12 +344,13 @@ test('what runs on the server is listed as required, wherever its package.json h
   const root = create({
     'package.json': pkg('shop', '1.2.0', {
       dependencies: { '@acme/ui': 'workspace:*', idle: '1.0.0' },
-      devDependencies: { 'server-lib': '1.0.0', 'dev-tool': '1.0.0' },
+      devDependencies: { 'server-lib': '1.0.0', 'dev-tool': '1.0.0', 'with-native': '1.0.0' },
     }),
     'src/routes/+page.tsx': `import { text as ui } from '@acme/ui'
 import { text as hoisted } from 'hoisted'
 import { text as server } from 'server-lib'
-export const loader = () => server + hoisted + ui
+import { text as native } from 'with-native'
+export const loader = () => server + hoisted + ui + native
 export default ({ data }) => <p>{data}</p>`,
     ...Object.fromEntries(
       Object.entries({
@@ -360,6 +361,9 @@ export default ({ data }) => <p>{data}</p>`,
         ...lib('hoisted', '2.0.0'),
         ...lib('dev-tool', '1.0.0'),
         ...lib('idle', '1.0.0'),
+        // Copied next to the server with the part for this machine, which no import names.
+        ...lib('with-native', '1.0.0', { optionalDependencies: { 'native-part': '1.0.0' } }),
+        ...lib('native-part', '1.0.0', { os: [process.platform], cpu: [process.arch] }),
       }).map(([file, source]) => [`node_modules/${file}`, source]),
     ),
   })
@@ -381,7 +385,9 @@ export default ({ data }) => <p>{data}</p>`,
     'hoisted@2.0.0': 'required server',
     'idle@1.0.0': 'required',
     'left-like@1.0.0': 'required',
+    'native-part@1.0.0': 'required server',
     'server-lib@1.0.0': 'required server',
+    'with-native@1.0.0': 'required server',
   })
   // No registry has it, so it has no address there.
   expect(doc.components.find(({ name }) => name === '@acme/ui')?.purl).toBeUndefined()
