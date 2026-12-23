@@ -3,22 +3,16 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { buildDeclarations } from './api-docs.ts'
 import { check, guidePages, samplesOf } from './guide-samples.ts'
 
-const root = join(import.meta.dir, '..')
 const folders: string[] = []
 afterAll(() => {
   for (const folder of folders) rmSync(folder, { recursive: true, force: true })
 })
 
-beforeAll(() => {
-  // What the samples import is typed by this checkout's sources.
-  const built = Bun.spawnSync(['bun', join(root, 'scripts', 'build-types.ts')], {
-    cwd: root,
-    stdio: ['ignore', 'ignore', 'inherit'],
-  })
-  expect(built.exitCode).toBe(0)
-}, 60_000)
+// What the samples import is typed by this checkout's sources.
+beforeAll(buildDeclarations, 60_000)
 
 /** The problems of the pages, as the command prints them. */
 async function problems(pages: Map<string, string>): Promise<string[]> {

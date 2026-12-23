@@ -5,7 +5,7 @@
 import { beforeAll, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { entryPoints, exportsOf } from './api-docs.ts'
+import { buildDeclarations, entryPoints, exportsOf } from './api-docs.ts'
 import { referenced, withReferences } from './gen-api-docs.ts'
 
 const root = join(import.meta.dir, '..')
@@ -22,14 +22,7 @@ const NOT_LISTED: Record<string, string> = {
   'fyrqo/framework-sizes': "www.fyrqo.com's build measures the runtime with it",
 }
 
-beforeAll(() => {
-  // The reference is read from the declarations: built from this checkout's sources.
-  const built = Bun.spawnSync(['bun', join(root, 'scripts', 'build-types.ts')], {
-    cwd: root,
-    stdio: ['ignore', 'ignore', 'inherit'],
-  })
-  expect(built.exitCode).toBe(0)
-})
+beforeAll(buildDeclarations)
 
 test('every import path an app uses has its whole reference in docs/guide/api.md', () => {
   const whole = referenced()
