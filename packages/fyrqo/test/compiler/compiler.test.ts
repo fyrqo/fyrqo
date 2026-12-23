@@ -113,6 +113,15 @@ describe('dom mode', () => {
     expect(code).toContain('<input type=\\"text\\" size=\\"3\\" disabled>')
   })
 
+  test('`value` is an attribute where the property would refuse what is no number', () => {
+    const made = (jsx: string) => dom(`export const A = (p) => ${jsx}`).code
+    for (const tag of ['progress', 'meter', 'li', 'button', 'option', 'data'])
+      expect(made(`<${tag} value={p.v} />`)).toContain('_$attr(_el$0, "value", () => p.v)')
+    for (const tag of ['input', 'x-field'])
+      expect(made(`<${tag} value={p.v} />`)).toContain('_$prop(_el$0, "value", () => p.v)')
+    expect(made('<li value={3} />')).toContain('<li value=\\"3\\">')
+  })
+
   test('compiles components with getters for dynamic props', () => {
     const { code } =
       dom(`export const A = (p) => <Card title="t" n={1} v={p.v} fn={() => 1} {...p.rest} client:load>

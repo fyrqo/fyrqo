@@ -20,7 +20,6 @@ import { SourceEdits } from './edits.ts'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
 import {
   canBeFilled,
-  DOM_PROPERTIES,
   decodeEntities,
   escapeAttr,
   escapeText,
@@ -428,7 +427,8 @@ class Transformer {
       }
       return ''
     }
-    const lit = name === 'style' || DOM_PROPERTIES.has(name) ? undefined : literalValue(expr)
+    const property = isProperty(tag, name)
+    const lit = name === 'style' || property ? undefined : literalValue(expr)
     if (lit) {
       if (typeof lit.value === 'boolean' && booleanText(name)) return ` ${name}="${lit.value}"`
       if (lit.value === false || lit.value === null) return ''
@@ -436,7 +436,7 @@ class Transformer {
       return templateAttr(name, String(lit.value))
     }
     const arg = isDynamic(expr) ? thunk(code) : code
-    if (DOM_PROPERTIES.has(name)) {
+    if (property) {
       ops.push(this.property(el(), tag, name, arg))
       return ''
     }

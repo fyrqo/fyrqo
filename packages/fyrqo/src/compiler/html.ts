@@ -168,7 +168,7 @@ export const foreignOf = (tag: string, around: Foreign, kids: string[]): Foreign
 }
 
 /** Attributes set as DOM properties rather than attributes. */
-export const DOM_PROPERTIES: ReadonlySet<string> = new Set([
+const DOM_PROPERTIES: ReadonlySet<string> = new Set([
   'value',
   'checked',
   'selected',

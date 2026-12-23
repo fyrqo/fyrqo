@@ -46,7 +46,7 @@ insert(el, () => count.value) // only this text node updates
 - Use `class` (or `className`) and `for` (or `htmlFor`).
 - `style` takes a string or an object, such as `style={{ color: 'red', marginTop: '1rem' }}`. Use trusted CSS. For user preferences, map input to a fixed set of properties and allowed values. HTML escaping does not validate CSS or URLs.
 - `class` also accepts an object: `class={{ active: isActive.value }}`.
-- `value`, `checked`, `innerHTML` and `textContent` are set as DOM properties.
+- `checked`, `innerHTML`, `textContent` and the `value` of a field or a custom element are set as DOM properties. The `value` of `<progress>`, `<meter>`, `<li>`, `<button>`, `<option>` and `<data>` is an attribute: `<progress value={done.value} max={9} />` without a number shows that something is going on.
 - `ref={(el) => …}` receives the element. An omitted optional ref does nothing.
 - `{...props}` forwards attributes, handlers and children in source order. Later properties win. Explicit children replace spread content. A missing or null spread contributes nothing.
 - Spread only trusted props. Attribute names are checked and inline event strings are dropped, but `innerHTML` is a raw HTML sink, including through a spread. Pick allowed fields when working with data from a request.
