@@ -572,6 +572,18 @@ describe('a fetched page before it is put in', () => {
       expect(ready(page(`<fyrqo-outlet>${script}</fyrqo-outlet>`), policy)).toBe(true),
     )
   })
+
+  test("a page whose policy keeps it apart (`sandbox`) is the browser's, also with a second policy", () => {
+    const under = (policy: string) =>
+      ready(page('<p>one</p>'), new Headers({ 'content-security-policy': policy }))
+    for (const policy of [
+      'sandbox',
+      "default-src 'none'; Sandbox allow-forms",
+      "img-src 'self', sandbox allow-scripts",
+    ])
+      expect(under(policy)).toBe(false)
+    expect(under("default-src 'self'; img-src https://sandbox.example")).toBe(true)
+  })
 })
 
 test('measures a shared custom-element scroller once per navigation', () => {

@@ -184,7 +184,10 @@ export function ready(next: Document, headers: Headers): boolean {
     t.remove()
   }
   const nonce = document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce
-  const rules = (headers.get('content-security-policy') ?? '').split(/;\s*/)
+  // (Several policies come as one text, with a comma between them.)
+  const rules = (headers.get('content-security-policy') ?? '').split(/[;,]\s*/)
+  // The page is not to run as one of the app: only the browser can keep it apart.
+  if (rules.some((rule) => /^sandbox\b/i.test(rule))) return false
   const allowed = ['script-src-elem', 'script-src', 'default-src']
     .map((k) => rules.find((rule) => rule.split(/\s/)[0] === k))
     .find(Boolean)
