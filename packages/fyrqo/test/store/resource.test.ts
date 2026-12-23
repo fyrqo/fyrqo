@@ -175,6 +175,22 @@ describe('resource: shared cache', () => {
       expect(api.calls.length).toBe(asked)
     }
 
+    // One that is used again in time stays, for the next reader too.
+    const back = server(1, (n: number) => n)
+    const key = uid('back')
+    const use = (): (() => void) =>
+      createRoot((d) => {
+        resource(() => 1, back.fetch, { key: [key], gcTime: 10, staleTime: 60_000 })
+        return d
+      })
+    const dispose = use()
+    await tick(5)
+    dispose()
+    use()
+    await tick(20)
+    use()
+    expect(back.calls.length).toBe(1)
+
     const lru = uid('lru')
     const many = server(1, (n: number) => n)
     const disposers: (() => void)[] = []
