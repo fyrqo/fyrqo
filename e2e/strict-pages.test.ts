@@ -85,11 +85,16 @@ const CLIENT = `navigation: { mode: 'client', prefetch: 'none', viewTransition: 
 const DYNAMIC = `cspNonce: true, csp: { 'script-src': ["'strict-dynamic'"] }`
 
 /** Starts an app with the strict preset and these options of it: its address. */
-async function serve(security: string, options = CLIENT, files: object = fixture): Promise<string> {
-  const config = `import { securityHeaders } from 'fyrqo/plugins'
+async function serve(
+  security: string,
+  options = CLIENT,
+  files: object = fixture,
+  plugins = '',
+): Promise<string> {
+  const config = `import { apiDocs, openapi, securityHeaders } from 'fyrqo/plugins'
     export default {
       ${options},
-      plugins: [securityHeaders({ preset: 'strict', hsts: false, report: false, ${security} })],
+      plugins: [securityHeaders({ preset: 'strict', hsts: false, report: false, ${security} }), ${plugins}],
     }`
   const app = linkFyrqo(apps.create({ ...files, 'fyrqo.config.ts': config }))
   const { serverEntry, clientDir: dir, headers } = await buildApp(app)
@@ -301,6 +306,33 @@ test('a language switch without the router puts the whole page in, and obeys its
     await page.waitForLoadState('networkidle')
     expect(await page.evaluate(() => Reflect.get(window, 'widgets'))).toBe(security ? undefined : 1)
     if (!security) expect(problems).toEqual([])
+    await page.close()
+  }
+}, 60_000)
+
+test('the API reference page works, and only its own policy names its scripts', async () => {
+  const files = {
+    'public/favicon.ico': '',
+    'src/routes/+page.tsx': 'export default () => <h1>Home</h1>',
+    'src/routes/api/orders/+server.ts': `import { route } from 'fyrqo/openapi'
+    import { json } from 'fyrqo/server'
+    export const GET = route({ operationId: 'orders' }, () => json([]))
+    export const POST = route({ operationId: 'place' }, () => json({}))`,
+  }
+  for (const security of ['', DYNAMIC, `csp: { 'style-src': ["'self'"] }`]) {
+    const origin = await serve(security, 'app: {}', files, 'openapi(), apiDocs()')
+    const { page, problems } = await watched(origin, '/docs/api')
+    // Its script shows the buttons, and searches.
+    await page.waitForSelector('.fq-copy:not([hidden])')
+    await page.keyboard.press('/')
+    await page.keyboard.type('place')
+    expect(await page.locator('#fq-count').textContent()).toBe('1 result')
+    expect(await page.locator('.fq').evaluate((e) => getComputedStyle(e).display)).toBe('grid')
+    expect(problems).toEqual([])
+    const policy = async (path: string) =>
+      (await fetch(origin + path)).headers.get('content-security-policy')?.match(/'sha256-/g)
+        ?.length
+    expect(await policy('/docs/api')).toBeGreaterThan((await policy('/')) ?? 0)
     await page.close()
   }
 }, 60_000)

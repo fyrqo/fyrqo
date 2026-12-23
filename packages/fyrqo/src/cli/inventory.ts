@@ -16,6 +16,7 @@ import {
   pageScripts,
 } from '#server'
 import type { InventoryScript, ScriptInventory, ScriptReason } from '#spec'
+import { documentScripts } from './headers.ts'
 
 /** Where the inventory goes, under the build output. */
 export const INVENTORY_FILE = join('security', 'scripts.json')
@@ -207,7 +208,15 @@ export async function scriptInventory(input: InventoryInput): Promise<ScriptInve
   const routes: Record<string, InventoryScript[]> = {}
   for (const r of input.routes)
     if (r.page) routes[r.pattern] = listFor(routeIslands(r, graph, input.islands))
-  routes[ANY_ROUTE] = listFor([...input.islands.keys()])
+  // The API reference page has no route: its own scripts are among those of an address without one.
+  const documents = await Promise.all(
+    (input.options.builtins ?? []).flatMap(documentScripts).map(scriptHash),
+  )
+  const why = 'The API reference page, which `apiDocs()` serves.'
+  routes[ANY_ROUTE] = [
+    ...listFor([...input.islands.keys()]),
+    ...documents.map((hash) => ({ hash: hash.slice(1, -1), reason: 'app' as const, why })),
+  ]
   const body = {
     version: 1,
     reasons: REASONS,

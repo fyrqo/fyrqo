@@ -9,9 +9,11 @@ import {
 import { type BuiltinRules, cacheControlOf } from '#router'
 import {
   type AppOptions,
+  type Builtin,
   type ClientManifest,
   inlineScriptBodies,
   inlineStyleBodies,
+  pageScripts,
 } from '#server'
 import type { ResolvedConfig } from './config.ts'
 
@@ -34,12 +36,42 @@ export async function resolveHeaderRules(
     ? await Promise.all(inlineStyleBodies(manifest, options, streaming).map(scriptHash))
     : []
   const own = headerRules(config.headers)
+  const security = (more: readonly string[] = [], style: readonly string[] = []) =>
+    securityRule(
+      config.security,
+      stage,
+      [...hashes, ...more],
+      styles.length ? [...styles, ...style] : [],
+    )
+  const everywhere = security()
   const rules = [
-    securityRule(config.security, stage, hashes, styles),
+    everywhere,
+    ...(await documentRules(options.builtins, everywhere, security)),
     ...own,
     ...ruleHeaderRules(config.rules, own),
   ]
   return rules.map((rule) => ({ ...rule, set: sentHeaders(rule) }))
+}
+
+/** The scripts written into a page that Fyrqo serves itself. */
+export const documentScripts = ({ type, body }: Builtin): string[] =>
+  type.startsWith('text/html') ? pageScripts(body).flatMap(({ text }) => text ?? []) : []
+
+/** The policy of each page that Fyrqo serves itself (`apiDocs()`), which has scripts and a style of its own. */
+async function documentRules(
+  documents: readonly Builtin[] = [],
+  everywhere: Required<HeaderRule>,
+  security: (scripts: string[], styles: string[]) => Required<HeaderRule>,
+): Promise<Required<HeaderRule>[]> {
+  const rules = documents.map(async (document) => {
+    const scripts = await Promise.all(documentScripts(document).map(scriptHash))
+    if (scripts.length === 0) return []
+    const style = document.body.split('<style>')[1]?.split('</style>')[0] ?? ''
+    const { set, remove } = security(scripts, [await scriptHash(style)])
+    const other = Object.entries(set).filter(([name, value]) => everywhere.set[name] !== value)
+    return other.length ? [{ path: document.path, set: Object.fromEntries(other), remove }] : []
+  })
+  return (await Promise.all(rules)).flat()
 }
 
 /** What a rule sets, as answers have it. Stops at a header that none can have: every request of its path would fail. */
