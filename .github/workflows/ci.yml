@@ -109,7 +109,15 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
-      - run: bun test packages
+      # A process for each area, as in the preflight: with all of them in one, the timers of Bun 1.4 can stand still
+      # after a test with fake ones.
+      - run: |
+          set -euo pipefail
+          failed=0
+          for area in packages/create-fyrqo packages/fyrqo/test/*/; do
+            bun test --pass-with-no-tests "$area" || failed=1
+          done
+          exit "$failed"
 
   starters:
     name: Packed starters (${{ matrix.group }})

@@ -127,7 +127,8 @@ test('a session goes on when KV refuses to prolong it', async () => {
   jest.advanceTimersByTime((SESSION_IDLE / 4) * 1000)
   const all = await during(Promise.all([ask(), ask(), ask()]))
   expect(statuses(all)).toEqual([200, 200, 200])
-  expect(all.map((r) => r.headers.getSetCookie().length)).toEqual([1, 0, 0])
+  // The first of them to write prolongs it, whichever that is.
+  expect(all.filter((r) => r.headers.getSetCookie().length)).toHaveLength(1)
   expect(logged.mock.calls).toHaveLength(1)
 })
 
