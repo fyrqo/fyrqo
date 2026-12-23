@@ -46,27 +46,42 @@ export const oneLine = (text: string): string =>
     (c) => ESCAPES[c] ?? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
   )
 
-/** What was thrown in place of an error, as text. */
-function said(value: unknown): string {
-  if (typeof value !== 'object' || value === null) return String(value)
+/** What `read` gives; nothing where it throws. */
+function attempt<T>(read: () => T): T | undefined {
   try {
-    return JSON.stringify(value) ?? 'an object'
+    return read()
   } catch {
-    return 'an object'
+    return undefined
   }
 }
 
-function logged(error: unknown, left: { errors: number }): LoggedError {
+/** What was thrown in place of an error, as text. */
+const said = (value: unknown): string =>
+  typeof value === 'object' && value !== null
+    ? (attempt(() => JSON.stringify(value)) ?? 'an object')
+    : String(value)
+
+/** Apps and packages put what they like into an error: its message can be an object, a field a getter that throws. */
+function logged(thrown: unknown, left: { errors: number }): LoggedError {
   left.errors--
-  if (!(error instanceof Error)) return { message: said(error) }
-  const out: LoggedError = { name: error.name, message: error.message }
-  const code = Reflect.get(error, 'code')
+  const error = attempt(() => (thrown instanceof Error ? thrown : null))
+  if (!error) return { message: said(thrown) }
+  const field = (key: string): unknown => attempt(() => Reflect.get(error, key))
+  const [name, message, code, stack, cause] = ['name', 'message', 'code', 'stack', 'cause'].map(
+    field,
+  )
+  const errors = attempt(() => {
+    const list: unknown = Reflect.get(error, 'errors')
+    return Array.isArray(list) ? list.slice(0, LOG_ERRORS) : undefined
+  })
+  const out: LoggedError = {
+    name: typeof name === 'string' ? name : 'Error',
+    message: typeof message === 'string' ? message : said(message ?? ''),
+  }
   if (typeof code === 'string' || typeof code === 'number') out.code = code
-  if (error.stack) out.stack = error.stack
-  if (error.cause !== undefined && left.errors > 0) out.cause = logged(error.cause, left)
-  const errors: unknown = Reflect.get(error, 'errors')
-  if (Array.isArray(errors))
-    out.errors = errors.flatMap((one) => (left.errors > 0 ? [logged(one, left)] : []))
+  if (stack && typeof stack === 'string') out.stack = stack
+  if (cause !== undefined && left.errors > 0) out.cause = logged(cause, left)
+  if (errors) out.errors = errors.flatMap((one) => (left.errors > 0 ? [logged(one, left)] : []))
   return out
 }
 
@@ -76,8 +91,9 @@ function lines({ name, message, code, stack = '', cause, errors = [] }: LoggedEr
   const calls = stack.slice(at < 0 ? 0 : at + message.length).split('\n')
   const more = code === undefined || message.includes(String(code)) ? '' : ` (${code})`
   return [
-    oneLine([name, message + more].filter(Boolean).join(': ')),
-    ...calls.filter((call) => /^\s+at /.test(call)),
+    oneLine([name, message].filter(Boolean).join(': ') + more),
+    // A message that was changed later still stands in the stack as it was.
+    ...calls.filter((call) => /^\s+at /.test(call)).map(oneLine),
     ...(cause ? [`  cause: ${lines(cause).join('\n')}`] : []),
     ...errors.map((one) => `  error: ${lines(one).join('\n')}`),
   ]

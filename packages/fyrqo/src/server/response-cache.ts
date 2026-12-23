@@ -197,7 +197,9 @@ export function responseCache(o: ResponseCacheOptions): {
       return regenerate(key, route, ctx, true)
     }
     return shared(() => regenerating.get(key)?.run, begin).catch((e) => {
-      if (mine && !ends(e)) o.report(e, ctx, `regenerating ${key.slice(prefix.length)} failed`)
+      // Without the query: what a visitor sent there may be a secret, and this log is not redacted.
+      const page = ctx.url.host + ctx.url.pathname
+      if (mine && !ends(e)) o.report(e, ctx, `regenerating ${page} failed`)
     })
   }
 

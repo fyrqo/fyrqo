@@ -6,12 +6,14 @@
 
 use fyrqo::jobs::job_fn;
 use fyrqo::spec::{Backoff, JobSpec, JobsManifest};
-use fyrqo::{App, Method, Value, text};
+use fyrqo::app::handler_fn;
+use fyrqo::{App, EndpointModule, Method, Revalidate, Route, Value, text};
 use fyrqo_server::ServeOptions;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Set for the program that is the server: where it writes its port.
@@ -37,6 +39,7 @@ fn main() {
         a_hook_that_fails_leaves_the_event("panics", "[fyrqo] audit panicked");
         no_line_begins_with_a_visitors_text("json");
         no_line_begins_with_a_visitors_text("text");
+        a_refresh_that_fails_is_named_without_the_query();
     }
 }
 
@@ -79,6 +82,7 @@ fn app(told: PathBuf) -> App {
             ctx.jobs_send(&Value::str("mail"), &Value::Undefined, &Value::Undefined).await?;
             Ok(text("sent", 200))
         })
+        .route(rate())
         .job("mail", job_fn(|_ctx, _payload| async { Err(fyrqo::other("the mail server is away")) }))
         .jobs_manifest(JobsManifest { jobs: [("mail".to_string(), once)].into(), zones: Default::default() })
         .on_error(Arc::new(move |e: Value| {
@@ -94,6 +98,20 @@ fn app(told: PathBuf) -> App {
         }));
     }
     builder.build().unwrap()
+}
+
+/// A cached endpoint that answers once.
+fn rate() -> Route {
+    let asked = Arc::new(AtomicBool::new(false));
+    let get = handler_fn(move |_ctx| {
+        let again = asked.swap(true, Ordering::Relaxed);
+        async move { if again { Err(fyrqo::other("the bank is away")) } else { Ok(text("1.08", 200)) } }
+    });
+    let mut endpoint = EndpointModule { revalidate: Some(Revalidate::after(0.01)), ..EndpointModule::default() };
+    endpoint.handlers.insert("GET".to_string(), get);
+    let mut route = Route::new("/rate");
+    route.endpoint = Some(endpoint);
+    route
 }
 
 fn serve(started: &Path) {
@@ -210,6 +228,21 @@ fn a_hook_that_fails_leaves_the_event(hook: &str, said: &str) {
     assert_eq!(event["audit"]["event"], "page.seen");
     assert_eq!(event["audit"]["details"], serde_json::json!({ "page": 1 }));
     println!("ok: an audit hook that {hook} leaves the event on standard error");
+}
+
+#[cfg(unix)]
+fn a_refresh_that_fails_is_named_without_the_query() {
+    let mut server = Process::start("refresh", Stdio::null(), Stdio::piped(), Some((FORMAT, "text")));
+    for _ in 0..2 {
+        assert_eq!(server.get("/rate?key=s3cret"), (200, "1.08".to_string()));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    server.stop();
+    let mut err = String::new();
+    server.child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+    assert!(err.starts_with("[fyrqo] regenerating localhost/rate failed (request "), "{err}");
+    assert!(!err.contains("s3cret"), "{err}");
+    println!("ok: a refresh that fails is named in the log, without the query");
 }
 
 /// An error of the app's, which holds what the visitor sent: one JSON line of a log that is JSON, else a line of text.

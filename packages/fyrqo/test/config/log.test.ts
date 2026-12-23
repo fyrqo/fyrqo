@@ -44,6 +44,42 @@ test('the errors behind it are named, and the list of them ends', () => {
   const round = new Error('round')
   round.cause = round
   expect(lines(round)).toHaveLength(10)
+  // Node gives the attempts of one connection no message of their own.
+  expect(lines(Object.assign(new AggregateError([]), { code: 'ECONNREFUSED' }))).toEqual([
+    'AggregateError (ECONNREFUSED)',
+  ])
+})
+
+test('an error with odd fields is logged all the same', () => {
+  const odd = (fields: object): Error => Object.assign(new Error('refused'), fields)
+  const broken = (key: string): Error =>
+    Object.defineProperty(new Error('refused'), key, {
+      get() {
+        throw new Error('gone')
+      },
+    })
+  const { proxy: draft, revoke } = Proxy.revocable({}, {})
+  revoke()
+  for (const [error, line] of [
+    [odd({ message: { en: 'No' }, code: 402 }), 'Error: {"en":"No"} (402)'],
+    [odd({ message: undefined }), 'Error'],
+    [odd({ name: Symbol('Payment') }), 'Error: refused'],
+    [odd({ stack: ['one', 'two'] }), 'Error: refused'],
+    [broken('message'), 'Error'],
+    [broken('code'), 'Error: refused'],
+    [broken('cause'), 'Error: refused'],
+    [broken('errors'), 'Error: refused'],
+    [draft, 'an object'],
+  ] as const) {
+    expect(lines(error)).toEqual([line])
+    logError({ jsonLog: true, writeLine: (text: string) => void JSON.parse(text) }, 'it', error)
+  }
+  // The stack keeps the message an error was made with.
+  const renamed = new Error('one\n    at \u001b[31mred')
+  expect(String(renamed.stack)).toContain('\u001b')
+  renamed.message = 'two'
+  logError(null, 'it failed', renamed)
+  expect(String(written.mock.lastCall?.[1])).not.toContain('\u001b')
 })
 
 test('a server whose log is JSON writes one line for it', () => {

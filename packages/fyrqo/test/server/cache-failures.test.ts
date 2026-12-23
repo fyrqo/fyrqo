@@ -361,6 +361,23 @@ test('a refresh behind the old copy that fails is reported once, and the copy st
   }
 })
 
+test('the log names the page whose refresh failed, without the query', async () => {
+  const { store, kept } = remote()
+  const headers: [string, string][] = [['content-type', 'text/html']]
+  const old = { body: '<p>old</p>', status: 200, headers, time: Date.now() - 120_000 }
+  kept.set('localhost/news?key=s3cret', old)
+  const app = news(store, {
+    loader: () => {
+      throw new Error('no database')
+    },
+  })
+  expect(await text(await app.get('/news?key=s3cret'))).toBe('old')
+  await app.settled()
+  const said = logged.mock.calls.flat().join(' ')
+  expect(said).toContain('regenerating localhost/news failed')
+  expect(said).not.toContain('s3cret')
+})
+
 describe('a refresh behind the old copy that finds the page gone', () => {
   const old = (): CacheEntry => ({
     body: '<p>old</p>',

@@ -306,7 +306,8 @@ impl Inner {
                 }
                 match render.wait(platform, first).await {
                     Some(Err(e)) if first && !gone(locked(&e).status()) => {
-                        let label = format!("regenerating {} failed", &copy.key[this.build.len()..]);
+                        // Without the query: what a visitor sent there may be a secret, and this log is not redacted.
+                        let label = format!("regenerating {}{} failed", copy.ctx.url.host, copy.ctx.url.pathname);
                         let message = locked(&e).to_string();
                         return this.report(&message, &copy.ctx, "regenerate", 200, &label);
                     }
