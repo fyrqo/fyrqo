@@ -207,7 +207,8 @@ mod tests {
         let size = 3 * 1024 * 1024;
         let (stack, here) = on_a_thread(size, || (os::stack(), here()));
         if let Some((lowest, known)) = stack {
-            assert!(known >= size && known < size + 1024 * 1024, "{known} of {size}");
+            // Or more: the system hands on the stack of a thread that has ended.
+            assert!(known >= size, "{known} of {size}");
             assert!((lowest..lowest + known).contains(&here));
         }
     }

@@ -10,7 +10,9 @@ Changes (Requests): on the TypeScript server, a redirect or a JSON error in plac
 
 Changes (Pages): an error page always has `Cache-Control: no-store`, on both servers. Until now a `Cache-Control` that the loader of a layout around it set won, so a cache could keep the error.
 
-Changes (Rust): the short texts of the Rust server, such as `Cross-site form submission`, and `fyrqo::text()` in a crate have `Content-Type: text/plain;charset=UTF-8`, as `new Response('text')` does.
+Changes (Rust): the short texts of the Rust server, such as the one that refuses a form of another site, and those that a crate sends with text() have `Content-Type: text/plain;charset=UTF-8`, as on the TypeScript server. They had none.
+
+Changes (Rust): an answer of the Rust server with such a short text names `accept-encoding` in its `Vary` header, as every text that may be compressed does.
 
 Changes (API): on the TypeScript server, the 405 of an endpoint has no `Cache-Control` from the `cache` of its rules any more, as on the Rust server. So nothing in front of the app keeps it.
 

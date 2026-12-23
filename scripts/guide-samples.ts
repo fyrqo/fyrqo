@@ -44,6 +44,7 @@ import { dirname, join, relative } from 'node:path'
 import { run } from '../packages/fyrqo/src/cli/cli.ts'
 import { loadConfig } from '../packages/fyrqo/src/cli/config.ts'
 import { writeRustCrate } from '../packages/fyrqo/src/cli/rust.ts'
+import { buildDeclarations } from './api-docs.ts'
 import { commandProblems, dataProblem, nameProblems } from './guide-commands.ts'
 import { hasDefault, type Names, readerNames, withImports } from './guide-excerpts.ts'
 
@@ -576,6 +577,8 @@ export async function report(run: typeof check): Promise<void> {
   const args = process.argv.slice(2)
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'fyrqo-guide-')))
   const started = performance.now()
+  // What the samples import is typed by this checkout's sources.
+  buildDeclarations()
   const problems = await run(guidePages(args.filter((a) => !a.startsWith('-'))), base)
   for (const { page, line, reason } of problems)
     console.log(`docs/guide/${page}:${line}: ${reason.replace(/\s*\n\s*/g, ' / ')}`)

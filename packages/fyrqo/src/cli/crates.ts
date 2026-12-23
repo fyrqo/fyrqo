@@ -24,7 +24,6 @@ import {
   scanDataTypes,
   splitTop,
 } from './data-types.ts'
-import { areaSpecifier } from './resolve.ts'
 import { ADDON_DEPENDENCIES, ADDON_LIB, addonLoader } from './rust-addon.ts'
 import { type RustHalf, type RustHalfSource, readRustHalves, rustHalves } from './rust-plugins.ts'
 import {
@@ -578,7 +577,7 @@ const fromBefore = (ctx, out) => {
 }
 `
 
-/** Resolves `rust:<crate>` imports in server bundles. */
+/** Resolves `rust:<crate>` imports in server bundles, beside `frameworkResolver`: the loader imports of Fyrqo too. */
 export function rustImportPlugin(crates: CrateInfo[], loader: RustLoader): BunPlugin {
   return {
     name: 'fyrqo:rust',
@@ -590,9 +589,6 @@ export function rustImportPlugin(crates: CrateInfo[], loader: RustLoader): BunPl
       build.onResolve({ filter: /^fyrqo-rust-loader$/ }, () => ({
         path: 'loader',
         namespace: 'fyrqo-rust',
-      }))
-      build.onResolve({ filter: /^@fyrqo\//, namespace: 'fyrqo-rust' }, ({ path }) => ({
-        path: Bun.resolveSync(areaSpecifier(path), import.meta.dir),
       }))
       if (loader.kind === 'wasm')
         build.onResolve({ filter: new RegExp(`${WASM_FILE.replaceAll('.', '\\.')}$`) }, (args) => ({

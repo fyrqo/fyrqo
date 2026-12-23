@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { FOLLOWS, headersToCompare } from './compare-answers.ts'
-import { author, compareSides, lasting, report } from './compare-release.ts'
+import { author, compareSides, lasting, reasonIn, report } from './compare-release.ts'
 import { type Change, changesIn, type Difference, groups } from './release-changes.ts'
 
 const work = realpathSync(mkdtempSync(join(tmpdir(), 'fyrqo-compare-test-')))
@@ -138,24 +138,45 @@ test('each difference is found once, and nothing else', () => {
   expect(start?.new.length).toBeLessThan(4000)
 })
 
-test('an app of the last release that does not start stops the check, except on a host that cannot run it', async () => {
-  const files = {
-    'examples/lamp/src/hooks.ts': START('no oil'),
-    'examples/lamp/src/routes/+page.tsx': 'export default () => <p>Light</p>\n',
-  }
-  const on = async (host: string): Promise<Difference[]> => {
-    const [old, now] = [makeSide(`old-${host}`, files), makeSide(`new-${host}`, files)]
+test("the reason for an app that does not start is found in each server's words", () => {
+  const reason = '[fyrqo] onStart of src/hooks.ts failed: no oil'
+  const node = `/app/dist/server/app.js:1\nThrown code\n     ^\n\nError: ${reason}\n    at start (…)`
+  expect(reasonIn(node)).toBe(reason)
+  const rust = `[fyrqo] data.kv: memory KV here\nError: Custom { kind: Other, error: "${reason}" }`
+  expect(reasonIn(rust)).toStartWith(reason)
+  expect(reasonIn('error: port 3000 is in use')).toBeUndefined()
+})
+
+test('an app of the last release that does not start stops the check, except on a host it is not written for', async () => {
+  const on = async (host: string, writtenFor: string): Promise<Difference[]> => {
+    const files = {
+      'examples/lamp/src/hooks.ts': START('no oil'),
+      'examples/lamp/src/routes/+page.tsx': 'export default () => <p>Light</p>\n',
+      'examples/lamp/fyrqo.config.ts': `import { ${writtenFor}Adapter } from 'fyrqo/adapters/${writtenFor}'
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({ adapter: ${writtenFor}Adapter() })\n`,
+    }
+    const name = `${writtenFor}-on-${host}`
+    const [old, now] = [makeSide(`old-${name}`, files), makeSide(`new-${name}`, files)]
     const results = { 'examples/lamp': author(old, 'examples/lamp', host) }
     return compareSides({ dir: old, results }, now, () => false, host)
   }
-  await expect(on('bun')).rejects.toThrow('examples/lamp of the last release does not start')
-  if (!Bun.which('node')) return
+  const stops = 'examples/lamp of the last release does not start'
+  await expect(on('bun', 'bun')).rejects.toThrow(stops)
   const log = spyOn(console, 'log').mockImplementation(() => {})
   try {
-    expect(await on('node')).toEqual([])
-    expect(log.mock.calls.join('\n')).toContain(
-      'examples/lamp: does not start on this host. [fyrqo] onStart of src/hooks.ts failed: no oil',
-    )
+    const passes = async (host: string, writtenFor: string): Promise<void> => {
+      log.mockClear()
+      expect(await on(host, writtenFor)).toEqual([])
+      expect(log.mock.calls.join('\n')).toContain(
+        'examples/lamp: does not start on this host. [fyrqo] onStart of src/hooks.ts failed: no oil',
+      )
+    }
+    await passes('bun', 'node')
+    if (!Bun.which('node')) return
+    await passes('node', 'bun')
+    await expect(on('node', 'node')).rejects.toThrow(stops)
   } finally {
     log.mockRestore()
   }
