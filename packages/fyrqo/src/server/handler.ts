@@ -430,7 +430,7 @@ export function createAppHandler(app: App): Handler {
   ): Promise<Response> {
     const { request, url } = base
     // Realtime channels: after hooks (auth, `ctx.locals`), before routes.
-    const channel = routes.channel(url.pathname)
+    const channel = routes.channel(url.pathname, base.platform)
     if (channel) {
       answeredBy.set(request, channelRules)
       return channelResponse(pages, base, headers, pubsub, channel.name, channel.mod)
@@ -638,7 +638,7 @@ export function createAppHandler(app: App): Handler {
   const preflightCors = (request: Request, platform: unknown): Spec.CorsOptions | undefined => {
     const url = new URL(request.url)
     url.pathname = canonicalPath(url.pathname, slashes)
-    if (routes.channel(url.pathname)) return channelRules.cors || undefined
+    if (routes.channel(url.pathname, platform)) return channelRules.cors || undefined
     const path = i18n?.rt.resolveLocale(i18n.o, { url: url.href }).path ?? url.pathname
     let found: Found | null
     try {

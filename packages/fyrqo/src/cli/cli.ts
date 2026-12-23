@@ -498,7 +498,11 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
             config.api.base,
             config.app.rules,
             rustApiFiles(config, undefined, (message) => warnOnce(root, message)),
-            { ...configGates(config), hooks: hooksModule(config.hooksFile) },
+            {
+              ...configGates(config),
+              hooks: hooksModule(config.hooksFile),
+              channels: channelFiles(config.channelsDir).map((c) => c.name),
+            },
           ),
           lists,
           serverlessHost(config) ? undefined : (config.server.limits?.bodyBytes ?? BODY_LIMIT),

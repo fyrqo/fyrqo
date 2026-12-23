@@ -39,6 +39,8 @@ export default defineConfig({
 
 The short `routes` form and `backend.routes` configure the same [route filter](/docs/api-mode).
 Use one form per app. Each supplied list replaces the inherited list of that name.
+The lists decide about the shared `src/channels` too. For a channel `ops` of the admin pages, add
+`/_fyrqo/ch/ops` to the `exclude` list of `web` and to the `include` list of `admin`.
 Global plugins run first. Put app-specific `plugins` alongside `routes`.
 An inline app inherits the root source directory. Its catalogs default to a subdirectory
 named for the app under the shared catalog directory. Set `i18n.dir` on an app to choose

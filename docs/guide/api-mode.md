@@ -27,6 +27,7 @@ export default defineConfig({
 - **A path is a base.** `/api` is `/api` and every route under it (`/api/users`, `/api/users/1`), by whole segments, so never `/apiary`. `*` is one segment (`/users/*/posts`), and inside a segment any run of characters (`/feeds/*.xml`). `{ path, exact: true }` is that path alone. Every option that takes paths (`headers`, `rateLimit`) reads them the same way, on both runtimes.
 - **`include` first, then `exclude`.** Use either or both; with neither, every route is served.
 - **A route left out is not built.** It isn't bundled or prerendered, and its URL answers 404 like any unknown URL. The build lists how many routes it left out, and warns about a pattern that matches no route (most likely a typo).
+- **Realtime channels count as well**, at `/_fyrqo/ch/<name>`: `src/channels/chat.ts` is `/_fyrqo/ch/chat`, and `/_fyrqo/ch` is all of them. So an `include` list has to name the channels that its pages use. The build says which ones it left out.
 - **Files in `public/` are served, too.** The lists are about routes. One case is left: an `.html` file, or one without an ending, whose address a dynamic page of the build has as well (`[...path]`). It counts as that page.
 - **No page served, JSON errors.** When the lists leave no page, every error is JSON, browsers included.
 
@@ -48,7 +49,7 @@ to remove the page code. See [unary gRPC and Connect](/docs/grpc) for typed serv
 
 ## Check the routes before deployment
 
-Run `fyrqo routes` to see the pages and endpoints each [service](/docs/services) will serve.
+Run `fyrqo routes` to see the pages, endpoints and channels each [service](/docs/services) will serve.
 Put the lists in `backend.routes` for one app or `services.<name>.routes` for a specific service.
 The build and `fyrqo sync` use the same selection for the route modules and their generated types.
 

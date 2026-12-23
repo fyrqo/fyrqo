@@ -399,6 +399,10 @@ test('compiles realtime channels: handlers get `conn`, the contract is skipped',
   expect(app.code).toContain('conn: fyrqo::realtime::Conn, data: fyrqo::Value')
   expect(app.code).toContain('conn.to(&')
   expect(app.code).toContain('conn.query(&')
+  // A channel that the route lists leave out is not compiled.
+  const routes = { exclude: ['/_fyrqo/ch/chat'] }
+  const without = await compileRustApp({ root, srcDir: join(root, 'src'), routes })
+  expect(without.code).not.toContain('fyrqo::realtime::Channel')
 })
 
 test('module kinds are the same for Windows paths', async () => {

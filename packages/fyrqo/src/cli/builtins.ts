@@ -21,7 +21,7 @@ import { BUILTIN_PLUGINS, type BuiltinPluginName, isBuiltinName } from '#server'
 import type { CachePluginOptions } from '#server/builtin-plugins'
 import type { ApiConfig, FyrqoConfig, ResolvedApi, ResolvedConfig } from './config.ts'
 import type { BuiltinFeatures } from './crate-version.ts'
-import { moduleFiles } from './modules.ts'
+import { servedChannels } from './modules.ts'
 import { CONFIG_FILE } from './out-dir.ts'
 import { cors as corsSpec } from './schema-app.ts'
 import { warnOnce } from './warn-once.ts'
@@ -371,8 +371,7 @@ export function builtinUse(config: ResolvedConfig): BuiltinUse {
   const mentioned = sourcesMention(config.srcDir, ['cors', 'rateLimit', 'idempotent'])
   const compression = config.server.compression
   // A channel answers the pages of the trusted origins over SSE as it does over WebSocket.
-  const sharedChannels =
-    !!config.app.trustedOrigins?.length && moduleFiles(config.channelsDir).length > 0
+  const sharedChannels = !!config.app.trustedOrigins?.length && servedChannels(config).length > 0
   return {
     sessions: Boolean(config.app.session),
     idempotency: config.idempotency !== undefined || mentioned.has('idempotent'),

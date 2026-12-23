@@ -748,6 +748,28 @@ describe('inline named apps', () => {
       expect(module).not.toContain(sibling + '-only')
     }
   })
+  test('a channel of the shared folder is built into the apps whose route lists keep it', async () => {
+    const root = create({
+      'fyrqo.config.ts': `export default { portable: false, services: {
+  web: { routes: { exclude: ['/admin', '/_fyrqo/ch/ops'] } },
+  admin: { routes: { include: ['/admin', '/_fyrqo/ch/ops'] } },
+} }`,
+      'src/routes/+page.tsx': 'export default () => <h1>Shop</h1>',
+      'src/routes/admin/+page.tsx': 'export default () => <h1>Admin</h1>',
+      'src/channels/chat.ts': 'export const join = () => {}',
+      'src/channels/ops.ts': 'export const join = () => {}',
+    })
+    const log = spyOn(console, 'log').mockImplementation(() => {})
+    const built = async (name: string) => {
+      const { serverEntry } = await build(await loadConfig(root, 'production', {}, name))
+      return Object.keys((await import(serverEntry)).channels)
+    }
+    const [web, admin] = [await built('web'), await built('admin')]
+    const said = log.mock.calls.flat().join('\n')
+    log.mockRestore()
+    expect([web, admin]).toEqual([['chat'], ['ops']])
+    expect(said).toContain('web: channels: 1 served, 1 left out (/_fyrqo/ch/ops)')
+  })
   test('unknown options and ambiguous sources identify the named app', async () => {
     await expect(
       loadConfig(twoServices(rootConfig.replace('css:{split:', 'css:{splut:'))),

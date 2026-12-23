@@ -384,6 +384,24 @@ fn route_lists_from_options_or_env() {
     }
     assert!(api.served_with("/api/users", &|_| None));
     assert!(!api.served_with("/", &|_| None));
+    // Realtime channels too, however a request spells the name.
+    let channels = |routes| {
+        let named = |name: &str| fyrqo::realtime::Channel::new(name);
+        let options = AppOptions { routes, ..AppOptions::default() };
+        App::builder().channel(named("chat")).channel(named("ops")).options(options).build().unwrap()
+    };
+    let open = |name: &str| req("GET", &format!("/_fyrqo/ch/{name}"), &[("accept", "text/event-stream")], "");
+    let status = |app: &App, name: &str| block_on(app.fetch(open(name), platform(&[]))).status();
+    let web = channels(lists(None, Some(vec![rule("/_fyrqo/ch/ops", false)])));
+    assert_eq!(status(&web, "chat"), 200);
+    for name in ["ops", "%6Fps"] {
+        assert_eq!(status(&web, name), 404);
+    }
+    let without = block_on(web.fetch(open("chat"), platform(&[("FYRQO_ROUTES_EXCLUDE", "/_fyrqo/ch")])));
+    assert_eq!(without.status(), 404);
+    assert_eq!(status(&channels(lists(Some(vec![rule("/api", false)]), None)), "chat"), 404);
+    let both = channels(lists(Some(vec![rule("/api", false), rule("/_fyrqo/ch", false)]), None));
+    assert_eq!(status(&both, "chat"), 200);
 }
 
 #[test]

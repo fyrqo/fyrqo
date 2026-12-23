@@ -1872,7 +1872,7 @@ impl Inner {
     }
 
     async fn dispatch(self: &Arc<Self>, base: Arc<Ctx>) -> Response {
-        if let Some((name, channel)) = self.channel_at(&base.url.pathname) {
+        if let Some((name, channel)) = self.channel_at(&base.url.pathname, &*base.platform) {
             let ctx = base.routed(Params::new(), Some(routing::channel_id(&name)));
             let answer = self.open_channel(&ctx, &name, &channel).await;
             hand_back(&ctx, &base);
