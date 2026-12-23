@@ -1,11 +1,12 @@
 /**
- * Jobs on Cloudflare Workers (RFC 0023): the app's schedules become cron triggers and, with the `cloudflare-queues`
- * driver, its queue gets a producer and a consumer in the generated Wrangler config. The Worker's `scheduled` and
- * `queue` handlers hand them to Fyrqo, next to the app's own handlers of `src/worker.ts`.
+ * Jobs on Cloudflare Workers (RFC 0023): the app's schedules become a cron trigger, which fires every minute when the
+ * jobs wait in a database or in a queue of the app's own. With the `cloudflare-queues` driver, the queue gets a producer
+ * and a consumer in the generated Wrangler config. The Worker's `scheduled` and `queue` handlers hand them to Fyrqo,
+ * next to the app's own handlers of `src/worker.ts`.
  */
 import { JOB_ATTEMPTS, JOBS_QUEUE_BINDING } from '#config/defaults'
 import { isRecord, records } from '#config/guards'
-import { builtJobs, hostCrons, jobsManifest } from '#jobs'
+import { builtJobs, hostCrons, jobsManifest, parseCron } from '#jobs'
 import type { WranglerConfig } from './config.ts'
 
 /** What the Worker does for the jobs: the cron that ticks them, and the queue it consumes. */
@@ -34,10 +35,13 @@ export async function workerJobs(
   const jobs = await builtJobs(serverEntry)
   if (Object.keys(jobs).length === 0) return undefined
   const manifest = jobsManifest(jobs, Date.now(), warn)
-  const crons = hostCrons(manifest)
-  const mod: { options?: { jobs?: unknown } } = await import(serverEntry)
+  const mod: { options?: { jobs?: unknown }; drivers?: unknown } = await import(serverEntry)
   const options = isRecord(mod.options?.jobs) ? mod.options.jobs : {}
-  if (options.driver !== 'cloudflare-queues') return { crons }
+  const own = isRecord(mod.drivers) && mod.drivers.queue !== undefined
+  // A retry or a delayed job waits in these until somebody looks. Cloudflare's queue brings its messages itself, and
+  // what one isolate has in memory no later call finds.
+  const crons = hostCrons(manifest, own || options.driver === 'database')
+  if (own || options.driver !== 'cloudflare-queues') return { crons }
   const binding = typeof options.binding === 'string' ? options.binding : JOBS_QUEUE_BINDING
   const queue =
     boundQueue(app, binding) ?? (typeof options.queue === 'string' ? options.queue : `${name}-jobs`)
@@ -48,6 +52,22 @@ export async function workerJobs(
     ...Object.values(manifest.jobs ?? {}).map((j) => j.attempts),
   )
   return { crons, queue: { name: queue, binding, retries: Math.min(MAX_RETRIES, attempts) } }
+}
+
+// When a cron fires, however it is written: `*/1` is every minute too. One that only Cloudflare can read stays its text.
+function times(cron: string): string {
+  try {
+    const { minute, hour, day, month, weekday } = parseCron(cron)
+    return JSON.stringify([minute, hour, day, month, weekday])
+  } catch {
+    return cron
+  }
+}
+
+/** The crons of `list` that fire at other times than all of `known`. */
+const besides = (list: readonly string[], known: readonly string[]): string[] => {
+  const taken = new Set(known.map(times))
+  return list.filter((cron) => !taken.has(times(cron)))
 }
 
 /**
@@ -65,10 +85,10 @@ export function addJobs(
   const own = Array.isArray(triggers.crons)
     ? triggers.crons.filter((c) => typeof c === 'string')
     : []
-  const added = jobs.crons.filter((c) => !own.includes(c))
+  const added = besides(jobs.crons, own)
   if (added.length > 0) {
     out.triggers = { ...triggers, crons: [...own, ...added] }
-    notes.push(`cron trigger for the jobs' schedules: ${added.join(', ')}`)
+    notes.push(`cron trigger for the jobs: ${added.join(', ')}`)
   }
   if (jobs.queue) {
     const { name, binding, retries } = jobs.queue
@@ -83,5 +103,5 @@ export function addJobs(
     out.queues = next
     notes.push(`jobs queue "${name}" (create it once: wrangler queues create ${name})`)
   }
-  return { config: out, added, others: own.filter((c) => !jobs.crons.includes(c)), notes }
+  return { config: out, added, others: besides(own, jobs.crons), notes }
 }

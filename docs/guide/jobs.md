@@ -139,7 +139,7 @@ export default job({
 | Host | Jobs | Schedules |
 | --- | --- | --- |
 | A server (`fyrqo/adapters/bun`, `node`, `deno`, `rust`), and `fyrqo dev` | The server's runner: it polls the queue every `jobs.poll` ms (1000) and starts due jobs | The server's runner |
-| Cloudflare Workers | The queue consumer Fyrqo generates (`cloudflare-queues`), or in the background of the request that sent them | A cron trigger Fyrqo adds to the Worker's config |
+| Cloudflare Workers | The queue consumer Fyrqo generates (`cloudflare-queues`), or in the background of the request that sent them; retries and delayed jobs with a cron trigger | A cron trigger Fyrqo adds to the Worker's config |
 | Vercel | In the background of the request that sent them | Vercel crons, written to the build |
 | Netlify | In the background of the request that sent them | Scheduled functions, written to the build |
 | AWS Lambda | In the request that sent them: the function ends when they are done ([AWS Lambda](/docs/deployment#aws-lambda)) | Deploy the generated EventBridge Scheduler template |
@@ -164,6 +164,8 @@ The queue records a generic error and leaves the panic details out of the dead l
 ### Cloudflare Workers
 
 Schedules become one [cron trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) in the generated Wrangler config, next to your own. It has the minutes and hours of all schedules, and each time the jobs run that are due. For a schedule in a time zone it fires every hour, and the job runs when its local time comes. Your own `scheduled` handler in `src/worker.ts` keeps its crons; the one Fyrqo added never reaches it.
+
+With `jobs.driver: 'database'`, or a queue of your own, the trigger fires every minute, also when no job has a schedule: a retry and a delayed job wait in the queue until somebody looks. When your own config has a trigger for every minute, that one does it, and Fyrqo adds none.
 
 With `jobs.driver: 'cloudflare-queues'`, jobs go to a [queue](https://developers.cloudflare.com/queues/): the build adds its producer (binding `FYRQO_JOBS_QUEUE`, or `jobs.binding`) and consumer (queue `<worker name>-jobs`, or `jobs.queue`), and the Worker's `queue` handler runs the jobs. Cloudflare holds the retries and their delays (at most 12 hours); dead letters are kept in `ctx.db` when `data.db` is set (D1), else in the isolate's memory. A `key` is remembered in `ctx.kv` while its job waits. Create the queue once with `wrangler queues create <name>`. Another queue's batches still go to your own `queue` handler.
 
