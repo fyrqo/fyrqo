@@ -3499,7 +3499,8 @@ What a deployment adapter receives after `fyrqo build`.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `root` | `string` |  |
-| `outDir` | `string` | `dist` by default. |
+| `outDir` | `string` | The folder the build is made in. It takes the place of the config's `outDir` (`dist`) when all has succeeded. |
+| `finalPath?` | `(path: string) => string` | Where a file of `outDir` is after the build. For a path that is written down: in a config file of the host, in a script. In what `log` is given and in errors it is done already. |
 | `clientDir` | `string` | Static assets to serve as-is: `public/` plus the hashed bundles under `assetsPrefix` (`/_fyrqo/*`). |
 | `srcDir?` | `string` | The app's sources (`srcDir`), for adapters that read files there (Cloudflare's `src/worker.ts`). |
 | `workDir?` | `string` | Fyrqo's work folder (`workDir`, `.fyrqo` by default), absolute: generated files and caches go here. |
@@ -3594,6 +3595,7 @@ Overrides from the command line; they win over the environment and the config fi
 | --- | --- | --- |
 | `resources?` | `Resources` |  |
 | `runtime?` | `string \| undefined` |  |
+| `hosts?` | `string[] \| undefined` | `--allow-host`: names besides `dev.hosts`. |
 
 #### `CssOptions`
 
@@ -3676,7 +3678,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `services?` | `Record<string, ServiceConfig>` | Named applications. Each inherits the root config and can set routes, CORS, plugins, localization, adapter and other app options inline or in an optional `defineService()` file. `fyrqo build` writes `dist/<name>/` for each, `fyrqo dev` runs them all, `fyrqo start <name>` runs one. Default: none (the app is one service). |
 | `defaultService?` | `string` | Named app to select for dev, preview and build when no name is given. Use --all for the workspace. |
 | `isolation?` | `Isolation` | Services: a service's runtime import of another service's code (its routes, hooks, channels, jobs, start file or folder). Types and shared code are fine. `'warn'` (default), `'error'` fails the build, `'off'` never checks. |
-| `dev?` | `{ /** Each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */ servicePorts?: boolean; }` | `fyrqo dev` with `services`. |
+| `dev?` | `{ /** * Host names that the dev server answers for, besides `localhost`, `*.localhost`, addresses, the `hosts` of a * service, the domains of `i18n` and its `site`: `['app.test']` behind a proxy, `['.example.com']` with subdomains. */ hosts?: string[]; /** With `services`: each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */ servicePorts?: boolean; }` | `fyrqo dev`. |
 
 #### `I18nConfig`
 
@@ -3806,7 +3808,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `services` | `Record<string, ServiceConfig>` | `services` as written (each one's entry); `{}` without. |
 | `defaultService?` | `string` |  |
 | `isolation` | `Isolation` |  |
-| `dev` | `{ servicePorts: boolean; }` |  |
+| `dev` | `{ servicePorts: boolean; hosts: readonly string[]; }` |  |
 | `service?` | `ResolvedService` | Set when this config is one service's (`loadConfig(root, stage, overrides, name)`). |
 
 #### `ResolvedI18n`
@@ -3844,6 +3846,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `fuzzy` | `'source' \| 'show'` |  |
 | `fuzzyMatch` | `number` |  |
 | `dir` | `string` | Absolute. |
+| `shared?` | `boolean` | Several services keep their translations in `dir`: what one of them does not use belongs to another. |
 | `format` | `'po' \| 'json'` |  |
 | `attributes` | `string[]` |  |
 | `manifests` | `string[]` |  |
@@ -3973,6 +3976,11 @@ function fyrqo(options?: FyrqoViteOptions): {
         ssr: {
             noExternal: string[];
         };
+        worker: {
+            plugins: () => {
+                name: string;
+            }[];
+        };
         environments: {
             client: {
                 define: {
@@ -3985,7 +3993,13 @@ function fyrqo(options?: FyrqoViteOptions): {
     resolveId(source: string, _importer?: string, context?: TransformContext): string | null;
     transform(source: string, id: string, context?: TransformContext): {
         code: string;
-        map: null;
+        map: {
+            version: 3;
+            names: never[];
+            sources: string[];
+            sourcesContent: string[];
+            mappings: string;
+        };
     } | null;
     /** A new build and a changed file (`hotUpdate` follows): the hooks are read again. */
     buildStart: () => void;
@@ -9293,6 +9307,7 @@ function writeHeaders(out: string, ctx?: HeadersContext): void
 | --- | --- | --- |
 | `root` | `string` |  |
 | `outDir` | `string` |  |
+| `finalPath?` | `(path: string) => string` | Where a file of `outDir` is after the build: for a path that is written down. |
 | `clientDir` | `string` |  |
 | `serverEntry` | `string` |  |
 | `pagePaths?` | `readonly string[]` | Fixed pages without actions or endpoints, before static output is removed from consideration. |

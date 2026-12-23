@@ -314,7 +314,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `images.loader` | `string` | `"none"` | How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, `'cloudflare'`, or a URL template with `{src}`, `{w}` and `{q}`. |
 | `images.remote` | `string[]` | — | Remote URL patterns a runtime loader may fetch (Vercel `remotePatterns`, Netlify `remote_images`). |
 | `images.public` | `string[]` | — | Globs under `public/` encoded at build, for `<Image src="/photos/a.jpg">`. |
-| `images.jobs` | `number` | — | Encoder workers (each holds its codecs in memory). Default: half the CPU cores. |
+| `images.jobs` | `number` | — | Encoder workers, each with one picture at a time. Default: half the CPU cores, and no more than the free memory holds. |
 | `images.maxPixels` | `number` | `40000000` | Largest source image accepted, in pixels (width × height). A larger one fails the build: it guards against decompression bombs and running out of memory. |
 | `images.cache` | `object` | — | The encoded-image cache, `cache/images` in `workDir`. |
 | `images.cache.maxAgeDays` | `number` | `30` | Cached files no build used for this many days are deleted. |
@@ -346,17 +346,17 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `data.kv` | `object` | — | Key-value store. Default: in memory. |
 | `data.kv.driver` | `"memory" \| "sqlite" \| "cloudflare-kv" \| object` | `"memory"` | Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare). |
 | `data.kv.driver.rust` | `string` | — | Factory in an application crate, e.g. my_store::driver. It returns an Arc implementing the matching storage trait. |
-| `data.kv.path` | `string` | `":memory:"` | SQLite file. |
+| `data.kv.path` | `string` | `":memory:"` | SQLite file, from the folder the server is started in. |
 | `data.kv.binding` | `string` | — | Workers KV binding name (`cloudflare-kv`). |
 | `data.db` | `object` | — | SQL database. Off unless set. |
 | `data.db.driver` | `"sqlite" \| "d1" \| object` | — | The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare). |
 | `data.db.driver.rust` | `string` | — | Factory in an application crate, e.g. my_store::driver. It returns an Arc implementing the matching storage trait. |
-| `data.db.path` | `string` | `":memory:"` | SQLite file. |
+| `data.db.path` | `string` | `":memory:"` | SQLite file, from the folder the server is started in. |
 | `data.db.binding` | `string` | — | D1 binding name (`d1`). |
 | `data.files` | `object` | — | File store (`ctx.files`). Off unless set. |
 | `data.files.driver` | `"r2" \| "fs" \| object` | — | Where files live (`r2`: Cloudflare R2 on Workers; `fs`: a folder on servers). |
 | `data.files.driver.rust` | `string` | — | Factory in an application crate, e.g. my_store::driver. It returns an Arc implementing the matching storage trait. |
-| `data.files.path` | `string` | `".data/files"` | Folder of the `fs` store, relative to the root. |
+| `data.files.path` | `string` | `".data/files"` | Folder of the `fs` store, from the folder the server is started in. |
 | `data.files.binding` | `string` | — | R2 binding name (`r2`). |
 | `data.kvs` | `object of object` | — | More key-value stores, by name: `ctx.kvs.<name>`. Your own drivers are `drivers` in `src/hooks.ts`. |
 | `data.dbs` | `object of object` | — | More SQL databases, by name: `ctx.dbs.<name>`. |
@@ -528,7 +528,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `channelsDir` | `string` | `"channels"` | The folder of the realtime channels, in `srcDir`. |
 | `hooksFile` | `string` | `"hooks"` | The middleware module in `srcDir`, without its extension (`.ts` or `.js`). |
 | `workDir` | `string` | `".fyrqo"` | Fyrqo's work folder: generated types (`types/`), generated Rust, caches and the dev server's files. Git-ignored. Change it together with the `include` of your tsconfig. |
-| `outDir` | `string` | `"dist"` | Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir, publicDir, the Rust crate or anything else the build reads. Symlinks are followed before it is judged. |
+| `outDir` | `string` | `"dist"` | Build output directory. Each build that succeeds replaces everything in it: a folder of its own, not the project or a folder holding srcDir, publicDir, the Rust crate or anything else the build reads. Symlinks are followed before it is judged. |
 | `publicDir` | `string` | `"public"` | Files copied to the output as-is. |
 | `assetsPrefix` | `string` | `"/_fyrqo/"` | URL prefix of the files the build writes (island code, CSS, fonts, images, catalog chunks), and their folder in the client output. Starts and ends with `/`. |
 | `inlineCssLimit` | `number` | `14000` | Inline CSS up to this many bytes in `<head>`. A CSP that requires style hashes keeps per-route CSS linked. |
@@ -563,8 +563,9 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `defaultService` | `string` | — | Named app that dev, preview and build select without arguments. An explicit name or --all wins. |
 | `services` | `object of object` | — | Named apps in one repository. Each inherits root settings and can override app options directly, including `routes`, `backend.cors`, `plugins`, `i18n` and `adapter`. A `defineService()` start file is optional. `fyrqo build` writes `dist/<name>/` for each (`fyrqo build <name>` one), `fyrqo dev` runs them all, `fyrqo start <name>` runs a built one. Off unless set: the app is one service. |
 | `isolation` | `"error" \| "warn" \| "off"` | `"warn"` | With `services`: a service's runtime import of another service's code (its routes, hooks, channels, jobs, start file or own folder), found in its server build with the import chain. Types (`import type`) and shared code are fine. `'error'` fails the build, `'off'` never checks. |
-| `dev` | `object` | — | `fyrqo dev` with `services`. |
-| `dev.servicePorts` | `boolean` | `false` | Each service on a port of its own (its `port`, else the next free one after the dev port), instead of all on the dev port, each under `/<name>` (or by its `hosts`). |
+| `dev` | `object` | — | `fyrqo dev`. |
+| `dev.hosts` | `string[]` | — | Host names that the dev server answers for, such as `['app.test']` behind a proxy, or `['.example.com']` for a name and its subdomains. Always allowed: `localhost`, `*.localhost`, IP addresses, the `hosts` of a service, the domains of `i18n` and its `site`. |
+| `dev.servicePorts` | `boolean` | `false` | With `services`: each service on a port of its own (its `port`, else the next free one after the dev port), instead of all on the dev port, each under `/<name>` (or by its `hosts`). |
 
 <!-- options:end -->
 
