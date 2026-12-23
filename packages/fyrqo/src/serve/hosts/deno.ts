@@ -21,7 +21,7 @@ import { type Machine, perProcessWarning, restartDelay, workerCount } from '../w
 import { availableCpu } from './allowance.ts'
 import { loadTls } from './certs.ts'
 import { inspectorProfiler } from './inspector.ts'
-import { clearSocketFile } from './listeners.ts'
+import { clearSocketFiles } from './listeners.ts'
 
 interface DenoServer {
   addr: { hostname?: string; port?: number; path?: string }
@@ -43,6 +43,7 @@ interface DenoLike {
   readTextFileSync(path: string): string
   memoryUsage(): { rss: number; heapTotal: number; heapUsed: number; external: number }
   upgradeWebSocket(request: Request): { socket: DenoSocket; response: Response }
+  listen(options: { port: number; hostname: string }): { close(): void }
   serve(
     options: {
       port?: number
@@ -64,7 +65,7 @@ const isDeno = (v: unknown): v is DenoLike =>
   isRecord(v) &&
   isRecord(v.build) &&
   typeof v.build.os === 'string' &&
-  hasMethods(v, 'readTextFileSync', 'memoryUsage', 'upgradeWebSocket', 'serve')
+  hasMethods(v, 'readTextFileSync', 'memoryUsage', 'upgradeWebSocket', 'listen', 'serve')
 
 /** The `Deno` global; `serveDeno` runs on Deno only. */
 function denoGlobal(): DenoLike {
@@ -285,8 +286,11 @@ export async function serveDeno(
   const abort = new AbortController()
   const handler = denoHandler(server, deno)
   const open = (address: Address, extra: Partial<Connection>, secure: boolean): DenoServer => {
-    if (address.kind === 'unix') clearSocketFile(address.path)
+    const shared = count > 1 && address.kind === 'tcp'
     try {
+      // The threads share the port, also with those of another server. Asked for alone, a taken one stops the start.
+      if (shared && inThread === undefined)
+        deno.listen({ port: address.port, hostname: address.host }).close()
       return deno.serve(
         {
           ...(address.kind === 'unix'
@@ -294,7 +298,7 @@ export async function serveDeno(
             : { port: address.port, hostname: address.host }),
           signal: abort.signal,
           onListen: () => {},
-          ...(count > 1 && address.kind === 'tcp' ? { reusePort: true } : {}),
+          ...(shared ? { reusePort: true } : {}),
           // HTTPS: Deno picks HTTP/2 or HTTP/1.1 per connection; it reads the certificate at start.
           ...(secure && tls ? { cert: tls.cert, key: tls.key } : {}),
         },
@@ -306,6 +310,7 @@ export async function serveDeno(
       )
     }
   }
+  await clearSocketFiles(opts.addresses)
   const servers = opts.addresses.map((a) => open(a, {}, true))
   const admin = opts.admin
     ? open(

@@ -377,7 +377,8 @@ export default defineConfig({
 An address is `host:port`, `[ipv6]:port` or `unix:/path`. IPv4 and IPv6 on the same port both open: the IPv6 socket
 then takes IPv6 alone. A Unix socket's file left by a server that did not stop cleanly is replaced, and the file
 goes when the server stops. An address the server can't open (taken, not an address of this machine, a Unix socket
-on Windows) stops the start, naming it.
+on Windows) stops the start, naming it. That holds with any number of [workers](#capacity), and for a Unix socket
+that another server still answers on. For a release without a gap, see [blue-green deployment](/docs/blue-green).
 
 Which wins, from the first:
 

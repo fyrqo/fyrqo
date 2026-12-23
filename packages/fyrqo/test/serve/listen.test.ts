@@ -15,11 +15,15 @@ import {
 import { parseProxyHeader } from '../../src/serve/proxy-protocol.ts'
 import type { Running } from '../../src/serve/shutdown.ts'
 import type { ServeOptions } from '../../src/serve/types.ts'
+import { endProcesses, RUNTIMES, serveProcess } from './processes.ts'
 
 const fixtures = join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures')
 const fixture = (name: string): unknown => JSON.parse(readFileSync(join(fixtures, name), 'utf8'))
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-listen-'))
-afterAll(() => rmSync(dir, { recursive: true, force: true }))
+afterAll(() => {
+  endProcesses()
+  rmSync(dir, { recursive: true, force: true })
+})
 
 interface ListenFixture {
   parse: { text: string; address: Address | null }[]
@@ -239,6 +243,21 @@ for (const [host, serve] of hosts) {
       expect(existsSync(path)).toBe(false)
     })
 
+    test('a Unix socket left behind is replaced, and one that a server answers on is taken', async () => {
+      const path = join(dir, `${host}-live.sock`)
+      const leave = `Bun.listen({ unix: ${JSON.stringify(path)}, socket: { data() {} } }); process.kill(process.pid, 'SIGKILL')`
+      Bun.spawnSync([process.execPath, '-e', leave])
+      expect(existsSync(path)).toBe(true)
+      const options = { ...quiet, listen: [`unix:${path}`] }
+      const running = await serve(whoami, options)
+      try {
+        await expect(serve(whoami, options)).rejects.toThrow(`can't listen on unix:${path}`)
+        expect((await rawGet({ path }))?.[0]).toBe(200)
+      } finally {
+        await running.stop()
+      }
+    })
+
     test('an address that cannot open stops the start, naming it', async () => {
       const taken = createNetServer()
       await new Promise<void>((resolve) => taken.listen(0, '127.0.0.1', () => resolve()))
@@ -328,3 +347,17 @@ test('--port and --host win over server.listen', async () => {
     await running.stop()
   }
 })
+
+test.each(RUNTIMES)(
+  'a server on %s with workers does not share the port of another one',
+  async (runtime) => {
+    const app = "async () => new Response('first')"
+    const first = await serveProcess(runtime, app, { workers: 2 })
+    expect((await first.pids(2)).size).toBe(2)
+    const second = await serveProcess(runtime, app, { workers: 2, port: first.port })
+    const waited = Bun.sleep(8000).then(() => 'it runs')
+    expect(await Promise.race([second.exited, waited])).toBe(1)
+    expect(second.log()).toContain(`can't listen on 127.0.0.1:${first.port}`)
+  },
+  20_000,
+)

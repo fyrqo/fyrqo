@@ -11,7 +11,12 @@ import {
   type Http2SecureServer,
   type Http2Session,
 } from 'node:http2'
-import { createServer as createNetServer, type Server, type Socket } from 'node:net'
+import {
+  createConnection,
+  createServer as createNetServer,
+  type Server,
+  type Socket,
+} from 'node:net'
 import type { TlsPeer } from '#spec'
 import type { Deployed } from '../args.ts'
 import { concat } from '../der.ts'
@@ -110,18 +115,35 @@ function acceptProxied(http: { emit(event: 'connection', s: Socket): boolean }, 
   }
 }
 
-/** A Unix socket's file left by an earlier run: removed, or the bind would find the path taken. */
-export function clearSocketFile(path: string): void {
-  try {
-    if (lstatSync(path).isSocket()) unlinkSync(path)
-  } catch {
-    // Not there: nothing to clear.
+/** Whether no server answers any more on the Unix socket at `path`. */
+const abandoned = (path: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    const asking = createConnection(path, () => {
+      asking.destroy()
+      resolve(false)
+    })
+    asking.once('error', (e) => resolve(Reflect.get(e, 'code') === 'ECONNREFUSED'))
+  })
+
+/**
+ * Removes the files of the Unix sockets among `addresses` that a server left when it did not stop cleanly, or the bind
+ * would find the path taken. The socket of a server that still answers stays, and the bind fails as for a taken port.
+ */
+export async function clearSocketFiles(addresses: readonly Address[]): Promise<void> {
+  for (const address of addresses) {
+    if (address.kind !== 'unix') continue
+    try {
+      if (lstatSync(address.path).isSocket() && (await abandoned(address.path)))
+        unlinkSync(address.path)
+    } catch {
+      // Not there: nothing to clear.
+    }
   }
 }
 
 /** Opens `server` on `address`; an address it can't open stops the start, naming it. */
-export function listenOn(server: Server, address: Address): Promise<void> {
-  if (address.kind === 'unix') clearSocketFile(address.path)
+export async function listenOn(server: Server, address: Address): Promise<void> {
+  await clearSocketFiles([address])
   return new Promise<void>((resolve, reject) => {
     const failed = (e: Error): void =>
       reject(new Error(`[fyrqo] can't listen on ${addressText(address)}: ${e.message}`))
