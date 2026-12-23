@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import type { FileRule } from '#config/headers'
-import { hostPaths, overlap, pathRegex, type TrailingSlash } from '#config/paths'
+import { hostPaths, normalizedPath, overlap, pathRegex, type TrailingSlash } from '#config/paths'
 import { bundleServer } from './bundle.ts'
 import { fileRules, staticRules } from './rules.ts'
 
@@ -37,45 +37,47 @@ export interface AdapterContext extends HeadersContext {
 /**
  * The parts of a remote image pattern (`https://cms.example.com/uploads/**`) as regular expressions. `*` stays within a
  * segment of the path, `**` does not. Neither leaves its part of the address.
+ *
+ * The hosts compare them with a parsed address: small letters in the host, no port that is the protocol's own, and a
+ * path with its letters escaped.
  */
 function remoteParts(pattern: string) {
   const m = /^(https?):\/\/([^/:]+)(?::(\d+))?(\/.*)?$/.exec(pattern)
   if (!m) throw new Error(`[fyrqo] images.remote: "${pattern}" is not an http(s) URL pattern`)
-  const [, protocol = '', host = '', port, path = '/**'] = m
+  const [, protocol = '', host = '', port = '', path = '/**'] = m
   const literal = (text: string): string => text.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
   const expression = (text: string, one: string, all: string): string =>
     text
       .split('**')
       .map((part) => part.split('*').map(literal).join(one))
       .join(all)
+  const address = normalizedPath(path.replace(/[^!-~]+/g, encodeURIComponent))
   return {
     protocol,
-    hostname: expression(host, '[\\w.-]*', '[\\w.-]*'),
-    port,
-    pathname: expression(path, '[^/?#]*', '[^?#]*'),
+    hostname: expression(host.toLowerCase(), '[\\w.-]*', '[\\w.-]*'),
+    port: port === (protocol === 'https' ? '443' : '80') ? '' : port,
+    pathname: expression(address, '[^/?#]*', '[^?#]*'),
   }
 }
 
-/** A remote image pattern as Vercel reads it: an anchored expression for the host, and one for the path. */
+/**
+ * A remote image pattern as Vercel reads it: an anchored expression for the host, and one for the path. The port is
+ * always there: Vercel takes every port of a pattern without one.
+ */
 export function remotePattern(pattern: string): {
   protocol: string
   hostname: string
-  port?: string
+  port: string
   pathname: string
 } {
   const { protocol, hostname, port, pathname } = remoteParts(pattern)
-  return {
-    protocol,
-    hostname: `^${hostname}$`,
-    ...(port ? { port } : {}),
-    pathname: `^${pathname}$`,
-  }
+  return { protocol, hostname: `^${hostname}$`, port, pathname: `^${pathname}$` }
 }
 
 /** A remote image pattern as Netlify reads it: one anchored expression for the address, with any query. */
 export function remoteRegex(pattern: string): string {
   const { protocol, hostname, port, pathname } = remoteParts(pattern)
-  return `^${protocol}://${hostname}${port ? `:${port}` : ''}${pathname}(?:\\?.*)?$`
+  return `^${protocol}://${hostname}${port && `:${port}`}${pathname}(?:\\?.*)?$`
 }
 
 /**

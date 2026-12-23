@@ -9267,13 +9267,14 @@ function headersFile(ctx?: HeadersContext): string
 
 #### `remotePattern`
 
-A remote image pattern as Vercel reads it: an anchored expression for the host, and one for the path.
+A remote image pattern as Vercel reads it: an anchored expression for the host, and one for the path. The port is
+always there: Vercel takes every port of a pattern without one.
 
 ```ts
 function remotePattern(pattern: string): {
     protocol: string;
     hostname: string;
-    port?: string;
+    port: string;
     pathname: string;
 }
 ```

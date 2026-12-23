@@ -145,8 +145,9 @@ The widths a loader asks for are `images.widths`, and the quality `images.qualit
 
 Vercel and Netlify convert pictures from other sites only when you name them, so that nobody else uses your account:
 `images: { remote: ['https://cms.example.com/uploads/**'] }`. In the path, `*` stands for a part of one folder or file
-name and `**` for any number of them. In the host, `*.example.com` stands for every subdomain. The adapter writes these as
-the regular expressions that its host reads, also when only a single image has a `loader`.
+name and `**` for any number of them. In the host, `*.example.com` stands for every subdomain. A port other than the
+usual one has to be in the pattern (`https://cms.example.com:8443/**`). The adapter writes these as the regular
+expressions that its host reads, also when only a single image has a `loader`.
 
 ## Dev and the cache
 

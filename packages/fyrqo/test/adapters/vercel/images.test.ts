@@ -24,7 +24,9 @@ test("images.loader 'vercel' configures Vercel's image optimization", async () =
   const images = {
     sizes: [640, 960],
     domains: [],
-    remotePatterns: [{ protocol: 'https', hostname: '^cms\\.dev$', pathname: '^/[^?#]*$' }],
+    remotePatterns: [
+      { protocol: 'https', hostname: '^cms\\.dev$', port: '', pathname: '^/[^?#]*$' },
+    ],
     qualities: [70],
     formats: ['image/avif', 'image/webp'],
   }
