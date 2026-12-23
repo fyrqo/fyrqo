@@ -67,11 +67,38 @@ export function redirect(
 }
 
 /**
- * A `Response` that remembers the type of its JSON body, for the typed API client
+ * `T` as whoever reads its JSON finds it: a `Date` is a string there, a `Map` or a `Set` an empty object. Seven levels
+ * down a type stays as it is, since one that holds itself (`type Json = … | Json[]`) would never end.
+ */
+type FromJson<T, Depth extends 0[] = []> = unknown extends T
+  ? T
+  : Depth['length'] extends 7
+    ? T
+    : T extends { toJSON(key?: never): infer J }
+      ? JsonOf<J, Depth>
+      : JsonOf<T, Depth>
+type JsonOf<T, Depth extends 0[]> = unknown extends T
+  ? T
+  : T extends string | number | boolean | null | undefined
+    ? T
+    : T extends bigint
+      ? never
+      : T extends symbol | ((...args: never[]) => unknown)
+        ? undefined
+        : T extends ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>
+          ? Record<never, never>
+          : T extends readonly unknown[]
+            ? number extends T['length']
+              ? FromJson<T[number], [...Depth, 0]>[]
+              : { [K in keyof T]: FromJson<T[K], [...Depth, 0]> }
+            : { [K in keyof T]: FromJson<T[K], [...Depth, 0]> }
+
+/**
+ * A `Response` that remembers the type of its JSON body, as the client reads it, for the typed API client
  * (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). Types only.
  */
 export interface TypedResponse<T> extends Response {
-  readonly '~data'?: () => T
+  readonly '~data'?: () => FromJson<T>
 }
 
 /** Creates a JSON `Response`; its body's type reaches the typed API client. */

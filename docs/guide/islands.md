@@ -289,7 +289,7 @@ All browsers read `autocomplete="off"` on the form. On the `<select>` itself Saf
 
 ## Props
 
-Island props are serialized to JSON in the HTML, so they must be JSON values, and anyone can read them: pass only what the island needs, never secrets (props over 16 KB get a warning in dev; [Server and browser code](/docs/server-and-browser-code) lists everything the browser receives). A `URL` arrives in the browser as its address in text: pass the part you need, such as `url.pathname`. Functions are dropped, with a warning in dev, functions nested in objects included (`data.item.format`): pass data such as an id, and import the function in the island. For shared state between islands, use a [store](/docs/state-management) instead of passing callbacks.
+Island props are serialized to JSON in the HTML, so they must be JSON values, and anyone can read them: pass only what the island needs, never secrets (props over 16 KB get a warning in dev; [Server and browser code](/docs/server-and-browser-code) lists everything the browser receives). A `URL` arrives in the browser as its address in text: pass the part you need, such as `url.pathname`. A `Date` arrives as a string, and a `Map` or a `Set` as `{}`, also inside an object or a list, with a warning in dev: pass `date.toISOString()` and `[...set]`. Functions are dropped, with a warning in dev, functions nested in objects included (`data.item.format`): pass data such as an id, and import the function in the island. For shared state between islands, use a [store](/docs/state-management) instead of passing callbacks.
 
 ## Static children
 

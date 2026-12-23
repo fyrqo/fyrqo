@@ -605,14 +605,19 @@ export async function renderToStream(
   return { shell, streaming: r.deferred.length > 0, chunks: chunks() }
 }
 
-/** The path to the first function inside a prop (dev only), which JSON.stringify drops without a word. */
-function functionIn(v: unknown, path: string, seen: Set<object>): string | undefined {
-  if (typeof v === 'function') return path
+/** What JSON.stringify changes in a prop without a word (dev only): the first such value inside, with its path. */
+function changedIn(v: unknown, path: string, seen: Set<object>): string | undefined {
+  if (typeof v === 'function')
+    return `${path} is a function, which JSON leaves out, so it is undefined on the client. Pass data (an id) and import the function in the island.`
+  if (v instanceof Map || v instanceof Set)
+    return `${path} is a ${v.constructor.name}: it arrives as {} on the client. Pass an array or a plain object.`
+  if (v instanceof Date)
+    return `${path} is a Date: it arrives as a string on the client. Pass \`date.toISOString()\`, and make a Date of it in the island where one is needed.`
   if (v === null || typeof v !== 'object' || seen.has(v) || seen.size > 2000) return undefined
   seen.add(v)
   if (typeof (v as { toJSON?: unknown }).toJSON === 'function') return undefined
   for (const [k, x] of Object.entries(v)) {
-    const found = functionIn(x, Array.isArray(v) ? `${path}[${k}]` : `${path}.${k}`, seen)
+    const found = changedIn(x, Array.isArray(v) ? `${path}[${k}]` : `${path}.${k}`, seen)
     if (found) return found
   }
   return undefined
@@ -694,17 +699,8 @@ function serializeProps(
         )
       continue
     }
-    if (dev && (v instanceof Map || v instanceof Set))
-      console.warn(
-        `[fyrqo] island <${name}> prop "${key}" is a ${v.constructor.name}: it arrives as {} on the client. Pass an array or a plain object.`,
-      )
-    else if (dev) {
-      const path = functionIn(v, key, new Set())
-      if (path)
-        console.warn(
-          `[fyrqo] island <${name}>: ${path} is a function, which JSON leaves out, so it is undefined on the client. Pass data (an id) and import the function in the island.`,
-        )
-    }
+    const changed = dev ? changedIn(v, key, new Set()) : undefined
+    if (changed) console.warn(`[fyrqo] island <${name}>: ${changed}`)
     out[key] = v
   }
   try {
