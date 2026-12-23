@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { hydrate, render } from '../../src/dom/index.ts'
+import { withoutComments } from '../core/markup.ts'
 import { click, identical, islands, nodes, removals } from './islands.ts'
 
 const { serve } = islands('hydrate')
@@ -253,7 +254,7 @@ export function Safe() {
     el.addEventListener('fyrqo:mismatch', () => reports++)
     hydrate(() => Comp({}), el)
     expect(reports).toBe(1)
-    expect(el.innerHTML.replace(/<!--.*?-->/g, '')).toBe('<div><p><i>x</i></p></div>')
+    expect(withoutComments(el.innerHTML)).toBe('<div><p><i>x</i></p></div>')
   })
 
   test('draws only the part that differs, and keeps the rest with what the visitor typed', async () => {

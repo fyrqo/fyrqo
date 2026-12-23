@@ -81,7 +81,7 @@ export function Shared() {
         new Request(`http://localhost/${path}`, { headers: { accept: 'text/html' } }),
       )
       const main = /<main>(.*)<\/main>/s.exec(await res.text())?.[1]
-      pages[path] = `${res.status} ${main?.replace(/<[^>]*>/g, '')}`
+      pages[path] = `${res.status} ${main?.split(/<[^>]*>/).join('')}`
     }
     expect(pages).toEqual({
       guide: '200 Nothing yet',

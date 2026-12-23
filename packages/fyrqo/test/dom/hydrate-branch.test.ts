@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { hydrate } from '../../src/dom/index.ts'
+import { withoutComments } from '../core/markup.ts'
 import { click, identical, islands, mismatches, nodes } from './islands.ts'
 
 /*
@@ -189,8 +190,7 @@ export function Post(props) {
         const want = await serve(source, 'Cell', { on, n: 3 })
         const u = el.querySelector('u')
         hydrate(() => Comp({ on, n: 3 }), el)
-        const plain = (html: string) => html.replace(/<!--.*?-->/g, '')
-        expect(plain(el.innerHTML)).toBe(plain(want.html))
+        expect(withoutComments(el.innerHTML)).toBe(withoutComments(want.html))
         expect(el.querySelector('u') === u).toBe(true)
       }
     }

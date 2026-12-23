@@ -50,7 +50,7 @@ const asked = (url: string, count = 20): Promise<string[]> =>
 
 /** An endpoint that answers with `body`. */
 const SAYS = (body: string): string =>
-  `export function GET() { return new Response(${JSON.stringify(body)}) }\n`
+  `const body = ${JSON.stringify(body)}\nexport const GET = () => new Response(body)\n`
 
 /** An app with a folder of its own, which answers its name at `/hello`. */
 const app = (name: string): Record<string, string> => ({

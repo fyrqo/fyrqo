@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { appEnv, dotenvFiles, envNote, startEnv } from '../../src/cli/env.ts'
+import { withoutComments } from '../core/markup.ts'
 import { projects, TSCONFIG } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -61,7 +62,7 @@ async function served(
     const url = /http:\/\/\S+/.exec(Bun.stripANSI(said))?.[0].replace('0.0.0.0', '127.0.0.1')
     if (!url) continue
     const html = await (await fetch(url, { headers: { accept: 'text/html' } })).text()
-    page = /<body[\s\S]*?<p>(.*?)<\/p>/.exec(html)?.[1]?.replaceAll(/<!--.*?-->/g, '') ?? html
+    page = withoutComments(/<body[\s\S]*?<p>(.*?)<\/p>/.exec(html)?.[1] ?? html)
     break
   }
   child.kill()

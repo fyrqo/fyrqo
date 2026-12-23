@@ -75,8 +75,7 @@ describe('runtime primitives', () => {
     expect(el.firstElementChild?.getAttribute('title')).toBe('<b><!></b>')
     expect(el.textContent).toBe('Hi 1, all 2 and 3')
     // The one that is left stands before a text, where its value goes.
-    const marks = [...el.innerHTML.matchAll(/<!--.*?-->/g)]
-    expect(marks).toHaveLength(1)
+    expect(el.innerHTML.split('<!--')).toHaveLength(2)
   })
 
   test('a new text is written once, and rows go in the order of the page', async () => {

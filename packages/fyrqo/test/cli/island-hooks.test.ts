@@ -9,6 +9,7 @@ import { loadConfig } from '../../src/cli/config.ts'
 import { devApp } from '../../src/cli/dev.ts'
 import { appModules, reportHooks } from '../../src/cli/reactive-modules.ts'
 import { checkPortable, writeRustCrate } from '../../src/cli/rust.ts'
+import { withoutComments } from '../core/markup.ts'
 import { buildApp, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -108,12 +109,11 @@ async function buildWith(root: string): Promise<{ result: BuildResult; warned: s
   return { result, warned }
 }
 
-/** Without the comments that mark an island's dynamic text. */
-const plain = (html: string): string => html.replaceAll(/<!--[[\]]-->/g, '')
-
 async function render(serverEntry: string, path = '/'): Promise<string> {
   const app: { handler: (request: Request) => Promise<Response> } = await import(serverEntry)
-  return plain(await (await app.handler(new Request(`https://example.org${path}`))).text())
+  return withoutComments(
+    await (await app.handler(new Request(`https://example.org${path}`))).text(),
+  )
 }
 
 const manifestOf = (root: string): ClientManifest =>
@@ -420,7 +420,7 @@ export default () => <main><Button /><Size /><Second /><Label /></main>`,
     const request = new Request(`http://localhost${path}`, { headers: { accept } })
     const response = await app.fetch(request, { upgrade: () => false, timeout: () => {} })
     expect(response?.status).toBe(200)
-    return plain((await response?.text()) ?? '')
+    return withoutComments((await response?.text()) ?? '')
   }
   const edit = (body: string) =>
     new Promise<string>((resolve, reject) => {
