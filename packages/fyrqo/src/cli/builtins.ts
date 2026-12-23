@@ -442,6 +442,8 @@ export function builtinsEntry(use: BuiltinUse, ttl?: number): { imports: string[
   }
 }
 
+const JOIN_WORKERS = "import { joinWorkers } from '@fyrqo/server'"
+
 /**
  * What the server entry of `config`'s app imports, passes to `createAppHandler` and exports as `compressor` (the
  * `compression()` plugin's code, for the production server's `serveOptions.compress`; never a Worker's). A server of
@@ -455,7 +457,7 @@ export function serverEntryBuiltins(
   const own = config.adapter?.serverTarget !== 'browser'
   const { imports, arg } = builtinsEntry(use, config.idempotency?.ttl)
   return {
-    imports: own ? [...imports, "import { joinWorkers } from '@fyrqo/server'"] : imports,
+    imports: own ? [...imports, JOIN_WORKERS] : imports,
     arg: own ? `, workers: joinWorkers${arg}` : arg,
     compressor: `/** The compression() plugin's code, for the production server. */\n${own && use.compression ? "export { compressor } from '@fyrqo/serve/compress'" : 'export const compressor = undefined'}`,
   }

@@ -1,5 +1,5 @@
 /** A pool of encoder workers (`images.jobs` of them at most), started on first use. */
-import { IMAGE_WORKER_BYTES } from '#config/defaults/media'
+import { IMAGE_WORKER_BYTES } from '#config/defaults-media'
 import type { DecodeFormat, EncodeFormat, EncodeSettings } from './codecs.ts'
 
 /** One source, decoded once, written at several widths and formats. */

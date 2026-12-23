@@ -15,7 +15,7 @@ import type { HeaderRule } from '#config/headers'
 import type { JobsHost, Runner } from '#jobs'
 import { isUpgraded, limitBody, profileOf, profileResponse, serveStatic } from '#serve'
 import { bunFiles, bunMemory, bunProfiler, bunUpgrader, bunWebSocket } from '#serve/bun'
-import { decodedOr } from '#server/route-handler'
+import { decodedOr } from '#server'
 import { BoundaryError, type BuildResult, build } from './build.ts'
 import { colour } from './colour.ts'
 import {

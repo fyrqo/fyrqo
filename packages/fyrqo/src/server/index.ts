@@ -79,6 +79,7 @@ export {
   serverLifecycle,
 } from './plugins.ts'
 export { rateLimitCode } from './rate-limit.ts'
+export { decodedOr } from './route-handler.ts'
 export type {
   IslandStrategy,
   IslandUse,

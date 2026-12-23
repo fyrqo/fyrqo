@@ -1,4 +1,4 @@
-export { type AnyNode, asNode, asNodes, unwrapTs } from './ast.ts'
+export { type AnyNode, anyNode, asNode, asNodes, unwrapTs } from './ast.ts'
 export type { CodeFile } from './code-files.ts'
 export { CodeFiles, hasState } from './code-files.ts'
 export { DEV_SIGNALS } from './dev-signals.ts'
