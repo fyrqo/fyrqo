@@ -122,7 +122,11 @@ async fn pump<S: AsyncRead + AsyncWrite + Unpin>(stream: S, ws: &WsSession, idle
             End::Closed => None,
         };
         let Ok(mut socket) = tx.reunite(rx) else { return };
-        let _ = socket.close(why).await;
+        let _ = match why {
+            Some(_) => socket.close(why).await,
+            // Also the answer to a client that closed, which `close(None)` would not send.
+            None => SinkExt::close(&mut socket).await,
+        };
         // A client that is still sending would lose the reason if the connection just ended.
         let mut stream = socket.into_inner();
         let _ = stream.shutdown().await;
@@ -285,7 +289,11 @@ mod tests {
         let from = Instant::now();
         let open = connection(&log, 1000).await;
         let answered = async {
-            while client.next().await.is_some_and(|message| message.is_ok()) {}
+            let mut end = None;
+            while let Some(message) = client.next().await {
+                end = Some(message.expect("a connection that is closed, and not cut"));
+            }
+            assert!(matches!(end, Some(Message::Close(_))), "{end:?}");
             from.elapsed()
         };
         let ((), answered) = tokio::join!(pump(server, &open, IDLE), answered);
