@@ -83,11 +83,13 @@ export interface Field extends Element {
 const known = new Map<Field, unknown>()
 let watch: ((island: Element) => void) | undefined
 
+/** The values of the options that are chosen. */
+const chosen = (el: Field): string[] =>
+  Array.from(el.options ?? []).flatMap((o) => (o.selected ? `${o.value}` : []))
+
 /** What a field holds: the options that are chosen (if it has any yet), whether it is checked, or its text. */
 const held = (el: Field): unknown =>
-  el.options
-    ? el.options[0] && String(Array.from(el.options).flatMap((o) => (o.selected ? o.value : [])))
-    : el.checked || el.value
+  el.options ? el.options[0] && String(chosen(el)) : el.checked || el.value
 
 /** The state has written a field, so it knows what is in there. */
 function note(el: Field): void {
@@ -534,7 +536,7 @@ export function prop(el: Element, name: string, value: Value, field: Field = el)
 }
 
 /** Binds the value of a `<select>`: which of its options are chosen. */
-export function select(el: Element, value: Value): void {
+export function select(el: Field, value: Value): void {
   let values: Set<string>
   let keep = known.get(el) === null
   const apply = () => {
@@ -550,8 +552,12 @@ export function select(el: Element, value: Value): void {
     if (!keep) apply()
     keep = false
   })
-  // Choices can arrive later than the binding, for example in a list filled by a resource.
+  // Choices can arrive later than the binding, for example in a list filled by a resource. By then the visitor may have
+  // chosen something else.
   if (getOwner()) {
+    on(el, 'change', () => {
+      values = new Set(chosen(el))
+    })
     const observer = new MutationObserver(apply)
     observer.observe(el, { childList: true, subtree: true, attributeFilter: ['value'] })
     onCleanup(() => observer.disconnect())
