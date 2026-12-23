@@ -8,7 +8,16 @@ import type {
 } from 'oxc-parser'
 import { parseSync } from 'oxc-parser'
 import { booleanText, delegated } from '#config/text'
-import { type AnyNode, isNode, jsxAttrName, jsxName, type Spanned, unwrapTs } from './ast.ts'
+import {
+  type AnyNode,
+  isNode,
+  isScalar,
+  jsxAttrName,
+  jsxName,
+  literalValue,
+  type Spanned,
+  unwrapTs,
+} from './ast.ts'
 import { type ChildPart, isComponentName, meaningfulChildren } from './children.ts'
 import type { CodeFiles } from './code-files.ts'
 import { devSignals } from './dev-signals.ts'
@@ -132,20 +141,6 @@ function isDynamic(node: Spanned): boolean {
     return undefined
   })
   return dynamic
-}
-
-function literalValue(expr: AnyNode): { value: string | number | boolean | null } | undefined {
-  const e = unwrapTs(expr)
-  if (e.type === 'Literal') {
-    const v = e.value
-    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' || v === null)
-      return { value: v }
-  }
-  if (e.type === 'TemplateLiteral' && (e.expressions as unknown[]).length === 0) {
-    const quasi = (e.quasis as { value: { cooked: string | null } }[])[0]
-    if (quasi?.value.cooked != null) return { value: quasi.value.cooked }
-  }
-  return undefined
 }
 
 /** Only generated literals pass through here. Keep the HTML script parser out of data and
@@ -448,7 +443,16 @@ class Transformer {
       return ''
     }
     if (name === 'style') ops.push(`${this.helper('style')}(${el()}, ${arg})`)
-    else ops.push(`${this.helper('attr')}(${el()}, ${jsLiteral(name)}, ${arg})`)
+    else {
+      // `attr` gives an array or an object to a custom element as the property of that name, which has no dash.
+      if (tag.includes('-') && /^(?!aria-|data-).+-/.test(name) && !isScalar(expr)) {
+        const key = jsLiteral(name.replace(/-+(.)/g, (_, c: string) => c.toUpperCase()))
+        ops.push(
+          `Object.defineProperty(${el()}, ${jsLiteral(name)}, { configurable: true, set(v) { this[${key}] = v } })`,
+        )
+      }
+      ops.push(`${this.helper('attr')}(${el()}, ${jsLiteral(name)}, ${arg})`)
+    }
     return boundAttr(name, tag)
   }
 
@@ -541,7 +545,8 @@ class Transformer {
             push(` ${name}="${escapeAttr(String(lit.value))}"`)
           continue
         }
-        value(`${this.helper('ssrAttr')}(${jsLiteral(name)}, ${this.code(expr)})`)
+        const own = tag.includes('-') ? ', true' : ''
+        value(`${this.helper('ssrAttr')}(${jsLiteral(name)}, ${this.code(expr)}${own})`)
       }
       push('>')
       if (VOID_ELEMENTS.has(tag)) return

@@ -31,6 +31,14 @@ test('a component becomes an async render function', () => {
   expect(code).toContain('__h.push_str("<h1 class=\\"t\\">Hi &amp; bye</h1>");')
 })
 
+test('a custom element gets its data from the HTML', () => {
+  const code = emit(
+    'export default function P(props: { rows: number[]; t: string }) { return <x-table rows={props.rows}><b title={props.t} /></x-table> }',
+  )
+  expect(code).toContain('r.attr("rows", &')
+  expect(code).toContain('fyrqo::html::attr("title", &')
+})
+
 test('expressions use JS semantics', () => {
   const code = emit(
     'export default function P(props: { n: number; s?: string }) { return <p>{props.n + 1} {props.s ?? "x"}</p> }',

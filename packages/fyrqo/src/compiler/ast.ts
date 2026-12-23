@@ -66,6 +66,31 @@ export function unwrapTs<T extends Spanned>(node: T): T {
   }
 }
 
+/** The value of a literal, and of a template without expressions. */
+export function literalValue(
+  expr: AnyNode,
+): { value: string | number | boolean | null } | undefined {
+  const e = unwrapTs(expr)
+  if (e.type === 'Literal') {
+    const v = e.value
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' || v === null)
+      return { value: v }
+  }
+  if (e.type === 'TemplateLiteral' && (e.expressions as unknown[]).length === 0) {
+    const quasi = (e.quasis as { value: { cooked: string | null } }[])[0]
+    if (quasi?.value.cooked != null) return { value: quasi.value.cooked }
+  }
+  return undefined
+}
+
+/** Whether an expression is certainly a text, a number or a boolean. */
+export function isScalar(node: Spanned): boolean {
+  const e = anyNode(unwrapTs(node))
+  if (e.type === 'ConditionalExpression')
+    return [e.consequent, e.alternate].every((side) => isNode(side) && isScalar(side))
+  return /^(?:Literal|TemplateLiteral|BinaryExpression|UnaryExpression)$/.test(e.type)
+}
+
 const field = (o: unknown, key: string): unknown =>
   typeof o === 'object' && o !== null ? Reflect.get(o, key) : undefined
 

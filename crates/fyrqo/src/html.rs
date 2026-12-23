@@ -86,8 +86,13 @@ fn kebab(key: &str) -> String {
 
 /// One attribute with its leading space, or nothing (`ssrAttr`).
 pub fn attr(name: &str, value: &Value) -> String {
+    attribute(name, value, false)
+}
+
+/// `data`: an array or an object is written as JSON, for a custom element that gets its data from the HTML.
+pub(crate) fn attribute(name: &str, value: &Value, data: bool) -> String {
     if let Value::Children(c) = value {
-        return attr(name, &c.value);
+        return attribute(name, &c.value, data);
     }
     let name = if name == "className" { "class" } else { name };
     let v = match (name, value) {
@@ -120,6 +125,9 @@ pub fn attr(name: &str, value: &Value) -> String {
     match v {
         Value::Undefined | Value::Null | Value::Bool(false) => String::new(),
         Value::Bool(true) => format!(" {name}"),
+        Value::Object(_) | Value::Array(_) if data => {
+            format!(" {name}=\"{}\"", escape(&v.to_json().unwrap_or_default()))
+        }
         // An object for any other attribute is a custom element's property, set in the browser.
         Value::Object(_)
         | Value::Array(_)
@@ -135,10 +143,10 @@ pub fn attr(name: &str, value: &Value) -> String {
 
 /// A props object as attributes, skipping events, refs, children and `client:*` (`ssrSpread`).
 pub fn spread(props: &Value) -> String {
-    element_attrs(props, "", false)
+    element_attrs(props, "", false, false)
 }
 
-pub(crate) fn element_attrs(props: &Value, tag: &str, selection: bool) -> String {
+pub(crate) fn element_attrs(props: &Value, tag: &str, selection: bool, data: bool) -> String {
     let mut out = String::new();
     for (key, v) in props.entries() {
         if matches!(key.as_str(), "children" | "ref" | "innerHTML" | "innerText" | "textContent")
@@ -149,7 +157,7 @@ pub(crate) fn element_attrs(props: &Value, tag: &str, selection: bool) -> String
         {
             continue;
         }
-        out.push_str(&attr(if key == "htmlFor" { "for" } else { &key }, &v));
+        out.push_str(&attribute(if key == "htmlFor" { "for" } else { &key }, &v, data));
     }
     out
 }
@@ -219,6 +227,12 @@ mod tests {
         assert_eq!(attr("aria-pressed", &Value::Bool(false)), " aria-pressed=\"false\"");
         assert_eq!(attr("aria-expanded", &Value::Bool(true)), " aria-expanded=\"true\"");
         assert_eq!(attr("data", &Value::object([("a", 1.into())])), "");
+        // Data for a custom element outside an island. Its `class` and `style` are written as everywhere.
+        assert_eq!(
+            attribute("data", &Value::array(vec![Value::object([("a", "\"<b>".into())])]), true),
+            " data=\"[{&quot;a&quot;:&quot;\\&quot;&lt;b&gt;&quot;}]\""
+        );
+        assert_eq!(attribute("class", &Value::object([("on", Value::Bool(true))]), true), " class=\"on\"");
         assert_eq!(attr("title", &"a\"b".into()), " title=\"a&quot;b\"");
         let props =
             Value::object([("htmlFor", "x".into()), ("onClick", 1.into()), ("children", 1.into()), ("id", "i".into())]);

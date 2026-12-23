@@ -53,8 +53,13 @@ describe('ssr runtime', () => {
     expect(ssrAttr('aria-pressed', false)).toBe(' aria-pressed="false"')
     expect(ssrAttr('aria-expanded', true)).toBe(' aria-expanded="true"')
     expect(ssrAttr('aria-current', undefined)).toBe('')
-    // A custom element's object property is set in the browser, not written as an attribute.
     expect(ssrAttr('controller', { state: {} })).toBe('')
+    // A custom element outside an island gets its data from the HTML: the browser sets no property there.
+    expect(ssrAttr('labels', ['"a"', 1], true)).toBe(' labels="[&quot;\\&quot;a\\&quot;&quot;,1]"')
+    expect(ssrSpread({ first: new Date(0), row: { id: 1 }, class: { on: true } }, 'x-row')).toBe(
+      ' row="{&quot;id&quot;:1}" class="on"',
+    )
+    expect(ssrAttr('total', { cents: 1n }, true)).toBe('')
     expect(ssrAttr('hidden', false)).toBe('')
     expect(ssrSpread({ id: 'x', onClick: () => {}, children: 'c', className: 'k' })).toBe(
       ' id="x" class="k"',

@@ -2860,7 +2860,8 @@ export class Emitter {
             push(` ${name}="${escapeAttr(String(lit.value))}"`)
           continue
         }
-        op(`__h.push_str(&fyrqo::html::attr(${rustStr(name)}, &${this.expr(expr, scope)}));`)
+        const write = tag.includes('-') ? 'r.attr' : 'fyrqo::html::attr'
+        op(`__h.push_str(&${write}(${rustStr(name)}, &${this.expr(expr, scope)}));`)
       }
       push('>')
       if (VOID_ELEMENTS.has(tag)) return

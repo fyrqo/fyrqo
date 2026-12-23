@@ -2,7 +2,8 @@
  * End-to-end: `fyrqo/test`'s `testClient` on both runtimes (RFC 0024). `e2e/fixtures/test-client` is loaded with
  * `loadApp`, once in this process (`ts`, a production build like the Rust one) and once as the built Rust server
  * (`runtime: 'rust'`, cargo included), and the same tests run against each: what an app does to run its API tests
- * on both runtimes. Jobs too: what the app sent waits for `runJobs`, and `clock` moves both servers' time.
+ * on both runtimes. Jobs too: what the app sent waits for `runJobs`, and `clock` moves both servers' time. Pages with
+ * custom elements have the same HTML from both.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
@@ -43,6 +44,16 @@ for (const runtime of ['ts', 'rust'] as const) {
       const res = await testClient(app).fetch('/hello.txt')
       expect(res.status).toBe(200)
       expect(await res.text()).toBe('hello from public\n')
+    })
+
+    test('elements get their data as JSON in the page, and in an island from its code', async () => {
+      const page = await (await testClient(loaded(runtime)).fetch('/sales')).text()
+      const row = '{&quot;name&quot;:&quot;D&quot;,&quot;total&quot;:2}'
+      expect(page).toContain(
+        `<shop-chart rows="[{&quot;name&quot;:&quot;A &amp; \\&quot;B\\&quot; &lt;c&gt;&quot;,&quot;total&quot;:1.5},${row}]" page-sizes="[10,20]" total="2"></shop-chart>`,
+      )
+      expect(page).toContain(`<shop-total row="${row}" sizes="{&quot;page&quot;:10}"></shop-total>`)
+      expect(page).toContain('<shop-filter open></shop-filter>')
     })
 
     test('as(): a session the app opens, guards included', async () => {

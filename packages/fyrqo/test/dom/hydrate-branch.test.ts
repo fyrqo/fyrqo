@@ -201,6 +201,28 @@ export function Post(props) {
     expect(button?.hasAttribute('disabled')).toBe(false)
   })
 
+  test('data for a custom element is one of its properties, also when the name has a dash', async () => {
+    const source = `import { signal } from 'fyrqo'
+export function Table(props) {
+  'use island'
+  const pinned = signal(['3'])
+  return <div>
+    <x-table rows={props.rows} page-sizes={[10, 20]} pinned-rows={pinned.value} row-label={props.label} />
+    <button onClick={() => pinned.value = [...pinned.value, '4']}>Pin</button>
+  </div>
+}`
+    const props = { rows: [{ id: 1 }], label: 'Row' }
+    const { el, Comp } = await serve(source, 'Table', props)
+    const table = el.querySelector('x-table') as Element
+    const data = () => ['rows', 'pageSizes', 'pinnedRows'].map((name) => Reflect.get(table, name))
+    hydrate(() => Comp(props), el)
+    expect(data()).toEqual([[{ id: 1 }], [10, 20], ['3']])
+    click(el.querySelector('button'))
+    expect(data()).toEqual([[{ id: 1 }], [10, 20], ['3', '4']])
+    // The island has the data already: it is not in the HTML a second time.
+    expect(attributes(table)).toEqual({ 'row-label': 'Row' })
+  })
+
   test('an element that shows nothing has nothing of the other one in it', async () => {
     const views: [filled: string, empty: string][] = [
       [
