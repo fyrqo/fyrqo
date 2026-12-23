@@ -498,7 +498,7 @@ impl Ctx {
             Value::Number(n) if *n >= 0.0 => *n as usize,
             _ => usize::try_from(crate::defaults::JOBS_FAILED_LIST).unwrap_or(100),
         };
-        self.jobs_of()?.failed(limit).await
+        crate::jobs::in_time(&self.platform, Box::pin(self.jobs_of()?.failed(limit))).await
     }
     /// `await ctx.jobs.retry(id)`: whether a dead letter with that id was queued again.
     pub async fn jobs_retry(&self, id: &Value) -> Result<Value> {

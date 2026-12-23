@@ -30,7 +30,7 @@ import {
   resolveJob,
   type SendOptions,
 } from './job.ts'
-import { type JobQueue, memoryQueue } from './queue.ts'
+import { type JobQueue, limited, memoryQueue } from './queue.ts'
 
 /** What happened to a job, for the logs (`fyrqo dev` prints each; servers write one JSON line per run). */
 export interface JobEvent {
@@ -180,7 +180,7 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
   for (const [name, def] of Object.entries(o.jobs)) specs[name] = resolveJob(name, def, warn)
   // `ctx.db` is made on first use: a driver of the app's may need the host's bindings.
   const db = deferredDb(() => o.data.db)
-  const queue = queueOf(o.options, db, o.queue)
+  const queue = limited(queueOf(o.options, db, o.queue))
   const driver =
     typeof o.options?.driver === 'object' ? 'custom' : (o.options?.driver ?? JOBS_DRIVER)
   const maxBytes = o.options?.maxPayloadBytes ?? JOBS_MAX_PAYLOAD_BYTES

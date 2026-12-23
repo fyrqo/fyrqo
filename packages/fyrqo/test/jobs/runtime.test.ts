@@ -18,6 +18,7 @@ import {
   type QueueMessage,
   resolveJob,
   runDue,
+  schedules,
   startRunner,
   tick,
 } from '#jobs'
@@ -186,14 +187,16 @@ describe('a run', () => {
 describe('schedules', () => {
   test('one run per tick across instances sharing a queue', async () => {
     const queue = memoryQueue()
-    const daily = { daily: job({ schedule: '0 2 * * *', run() {} }) }
-    const a = runtime(daily, { options: { driver: queue } }).rt
-    const b = runtime(daily, { options: { driver: queue } }).rt
+    const jobs = { daily: job({ schedule: '0 2 * * *', run() {} }) }
+    const a = runtime(jobs, { options: { driver: queue } }).rt
+    const b = runtime(jobs, { options: { driver: queue } }).rt
     const at = Date.parse('2026-03-01T02:00:20Z')
     expect(await tick(a, at)).toBe(1)
     expect(await tick(b, at)).toBe(0)
     expect(await tick(a, Date.parse('2026-03-01T02:01:00Z'))).toBe(0)
-    expect(await enqueueTick(b, 'daily', Date.parse('2026-03-02T02:00:00Z'), at)).toBe(true)
+    const [daily] = schedules(b)
+    if (!daily) throw new Error('no schedule')
+    expect(await enqueueTick(b, daily, Date.parse('2026-03-02T02:00:00Z'), at)).toBe(true)
     expect(
       await queue.claim('daily', 5, Date.parse('2026-03-03T00:00:00Z'), Infinity),
     ).toHaveLength(2)
@@ -287,6 +290,23 @@ describe("a queue of the app's own that fails", () => {
     expect(ran).toEqual(['first', 'report'])
     expect(said).toEqual(['[fyrqo] jobs: the queue failed: Error: no topic "mail"'])
   })
+  test('to answer, for one job: the others run at once, and are looked for at each poll', async () => {
+    const queue = memoryQueue()
+    const looks: string[] = []
+    const own: JobQueue = {
+      ...queue,
+      claim: async (name, ...rest) => {
+        looks.push(name)
+        return name === 'mail' ? new Promise(() => {}) : queue.claim(name, ...rest)
+      },
+    }
+    const runner = startRunner(await started(own), { platform: {}, poll: 5 })
+    for (let i = 0; i < 100 && looks.length < 10; i++) await Bun.sleep(5)
+    // It waits for the open question as long as it is told to.
+    await runner.stop(20)
+    expect(ran).toEqual(['first', 'report'])
+    expect(looks.filter((name) => name === 'mail')).toHaveLength(1)
+  })
   test('behind a request too, and whoever waits hears of it', async () => {
     const rt = await started(broker().own)
     await expect(drain(rt, {})).rejects.toThrow('no topic "mail"')
@@ -316,6 +336,44 @@ describe("a queue of the app's own that fails", () => {
     expect(said).toEqual(['[fyrqo] jobs: the queue failed: AggregateError'])
     expect(locks).toBeGreaterThan(1)
     expect(locks).toBeLessThan(20)
+  })
+  test('for a tick, after its lock or before the job is stored: it is queued all the same, once', async () => {
+    const at = Date.parse('2026-03-01T01:59:59.990Z')
+    for (const lost of ['the answer to the lock', 'the job, and the lock stays']) {
+      const queue = memoryQueue()
+      let failures = 0
+      const fails = (): never => {
+        failures++
+        throw new Error('connection reset')
+      }
+      const own: JobQueue = {
+        ...queue,
+        lock: async (...input) => {
+          const got = await queue.lock(...input)
+          return lost === 'the answer to the lock' && failures === 0 ? fails() : got
+        },
+        push: async (job) => {
+          return lost !== 'the answer to the lock' && failures === 0 ? fails() : queue.push(job)
+        },
+        unlock: async (...input) =>
+          failures === 1 && lost.endsWith('stays') ? fails() : queue.unlock?.(...input),
+      }
+      let runs = 0
+      const daily = job({ schedule: '0 2 * * *', run: () => void runs++ })
+      const now = spyOn(Date, 'now').mockReturnValue(at)
+      try {
+        await heard(async () => {
+          const { rt } = runtime({ daily }, { options: { driver: own } })
+          const runner = startRunner(rt, { platform: {}, poll: 5 })
+          now.mockReturnValue(at + 60_000)
+          await Bun.sleep(60)
+          await runner.stop(100)
+        })
+      } finally {
+        now.mockRestore()
+      }
+      expect([lost, runs]).toEqual([lost, 1])
+    }
   })
   test("for one of the schedules at a host's cron: the others run, and the host hears of all that failed", async () => {
     ran.length = 0

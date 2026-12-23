@@ -30,20 +30,42 @@ impl Platform for Timers {
     }
 }
 
+/// [`Timers`] that wait for the queue for 20 ms, not for ten seconds.
+struct Impatient;
+
+impl Platform for Impatient {
+    fn env(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn wait_until(&self, task: BoxFuture<'static, ()>) {
+        Timers.wait_until(task);
+    }
+    fn now_ms(&self) -> f64 {
+        Timers.now_ms()
+    }
+    fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
+        Timers.sleep(if ms == fyrqo::defaults::JOBS_QUEUE_TIMEOUT { 20 } else { ms })
+    }
+}
+
 async fn soon<T>(what: &str, f: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(3), f).await.unwrap_or_else(|_| panic!("{what}: still waiting"))
 }
 
-/// The job `work`, two at a time, with this `run`.
-fn work(run: jobs::JobFn, options: serde_json::Value, stores: jobs::Stores, queue: Option<Arc<dyn JobQueue>>) -> Jobs {
-    let manifest: JobsManifest = serde_json::from_value(serde_json::json!({
+/// The options of the job `work`: two at a time.
+fn manifest() -> JobsManifest {
+    serde_json::from_value(serde_json::json!({
         "jobs": { "work": {
             "attempts": 1, "backoff": "fixed", "minDelay": 0, "maxDelay": 0, "timeout": 60_000, "concurrency": 2
         } }
     }))
-    .unwrap();
+    .unwrap()
+}
+
+/// The job `work` with this `run`.
+fn work(run: jobs::JobFn, options: serde_json::Value, stores: jobs::Stores, queue: Option<Arc<dyn JobQueue>>) -> Jobs {
     let options = serde_json::from_value(options).unwrap();
-    Jobs::new(manifest, HashMap::from([("work".to_string(), run)]), Some(&options), stores, queue)
+    Jobs::new(manifest(), HashMap::from([("work".to_string(), run)]), Some(&options), stores, queue)
 }
 
 /// Starts the runner, sends the job once, and gives back what stops it.
@@ -210,6 +232,26 @@ impl Platform for Ahead {
     }
 }
 
+/// [`Timers`] with a clock that shows this time.
+#[cfg(feature = "sqlite")]
+struct Still(AtomicU64);
+
+#[cfg(feature = "sqlite")]
+impl Platform for Still {
+    fn env(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn wait_until(&self, task: BoxFuture<'static, ()>) {
+        Timers.wait_until(task);
+    }
+    fn now_ms(&self) -> f64 {
+        self.0.load(Ordering::SeqCst) as f64
+    }
+    fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
+        Timers.sleep(ms)
+    }
+}
+
 /// A queue with one topic for each job, as a broker has them: `mail` has none.
 struct Broker(MemoryQueue);
 
@@ -298,7 +340,7 @@ async fn a_queue_that_fails_for_one_job_keeps_none_of_the_others_from_running() 
 async fn a_host_s_cron_makes_the_other_runs_when_the_queue_fails_for_one_schedule() {
     let (jobs, mut runs) = beside_mail();
     let platform: Arc<dyn Platform> = Arc::new(Timers);
-    let failed = jobs.tick(platform.now_ms()).await.unwrap_err();
+    let failed = jobs.tick(&platform, platform.now_ms()).await.unwrap_err();
     assert_eq!(failed.to_string(), "no topic \"mail\"");
     jobs.scheduled(platform.now_ms(), &platform).await;
     assert_eq!(runs.try_recv().ok(), Some("minutely"));
@@ -380,27 +422,56 @@ async fn jobs_and_requests_share_one_database() {
     assert!(jobs.queue().claim("work", 1, f64::MAX, f64::MAX).await.unwrap().is_empty(), "the job is done");
 }
 
-/// A database whose statement number `at` (from 0) fails, as when it is away for a moment.
+/// What becomes of a statement whose database is away for a moment.
 #[cfg(feature = "sqlite")]
-struct FailsOnce {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fate {
+    Works,
+    Fails,
+    /// It is done, and an error says it is not.
+    AnswerLost,
+    /// The connection is cut, and nobody says so.
+    NoAnswer,
+}
+
+/// A database that asks for the fate of each statement, by its number (from 0) and its text.
+#[cfg(feature = "sqlite")]
+struct Faulty<F> {
     db: Arc<dyn fyrqo::data::Database>,
-    at: u64,
     count: AtomicU64,
+    fate: F,
 }
 
 #[cfg(feature = "sqlite")]
-impl fyrqo::data::Database for FailsOnce {
-    fn query<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, Result<Vec<Value>>> {
-        if self.count.fetch_add(1, Ordering::SeqCst) == self.at {
-            return Box::pin(async { Err(fyrqo::other("connection reset")) });
+impl<F: Fn(u64, &str) -> Fate + Send + Sync> Faulty<F> {
+    fn new(db: &Arc<dyn fyrqo::data::Database>, fate: F) -> Faulty<F> {
+        Faulty { db: db.clone(), count: AtomicU64::new(0), fate }
+    }
+    fn statement<'a, T: Send + 'a>(
+        &self,
+        sql: &str,
+        run: impl FnOnce() -> BoxFuture<'a, Result<T>>,
+    ) -> BoxFuture<'a, Result<T>> {
+        let failed = || fyrqo::other("connection reset");
+        match (self.fate)(self.count.fetch_add(1, Ordering::SeqCst), sql) {
+            Fate::Works => run(),
+            Fate::Fails => Box::pin(async move { Err(failed()) }),
+            Fate::AnswerLost => {
+                let done = run();
+                Box::pin(async move { done.await.and_then(|_| Err(failed())) })
+            }
+            Fate::NoAnswer => Box::pin(std::future::pending()),
         }
-        self.db.query(sql, params)
+    }
+}
+
+#[cfg(feature = "sqlite")]
+impl<F: Fn(u64, &str) -> Fate + Send + Sync> fyrqo::data::Database for Faulty<F> {
+    fn query<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, Result<Vec<Value>>> {
+        self.statement(sql, || self.db.query(sql, params))
     }
     fn run<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, Result<Value>> {
-        if self.count.fetch_add(1, Ordering::SeqCst) == self.at {
-            return Box::pin(async { Err(fyrqo::other("connection reset")) });
-        }
-        self.db.run(sql, params)
+        self.statement(sql, || self.db.run(sql, params))
     }
 }
 
@@ -421,8 +492,8 @@ async fn queued(db: &Arc<dyn fyrqo::data::Database>, n: u32) {
 
 #[cfg(feature = "sqlite")]
 #[tokio::test(flavor = "multi_thread")]
-async fn whichever_statement_fails_once_each_job_starts_one_time_and_ends_well() {
-    for at in 0..9 {
+async fn whichever_statement_is_lost_each_job_starts_one_time_and_ends_well() {
+    for (at, fate) in (0..9).flat_map(|at| [(at, Fate::Fails), (at, Fate::NoAnswer)]) {
         let db: Arc<dyn fyrqo::data::Database> = Arc::new(fyrqo_server::sqlite::Sqlite::open(":memory:").unwrap());
         queued(&db, 3).await;
         let (ran, mut runs) = tokio::sync::mpsc::unbounded_channel();
@@ -430,12 +501,10 @@ async fn whichever_statement_fails_once_each_job_starts_one_time_and_ends_well()
             let _ = ran.send(payload.to_number());
             async { Ok(Value::Undefined) }
         });
-        let failing: Arc<dyn fyrqo::data::Database> =
-            Arc::new(FailsOnce { db: db.clone(), at, count: AtomicU64::new(0) });
-        let stores = jobs::Stores { db: Some(failing), ..jobs::Stores::default() };
+        let faulty = Faulty::new(&db, move |n, _: &str| if n == at { fate } else { Fate::Works });
+        let stores = jobs::Stores { db: Some(Arc::new(faulty)), ..jobs::Stores::default() };
         let jobs = Arc::new(work(run, serde_json::json!({ "driver": "database" }), stores, None));
-        let platform: Arc<dyn Platform> = Arc::new(Timers);
-        let (runner, look) = jobs::runner(jobs, platform, 5);
+        let (runner, look) = jobs::runner(jobs, Arc::new(Impatient), 5);
         let task = tokio::spawn(look);
         soon("the jobs", async {
             while !db.query("SELECT id FROM fyrqo_jobs", &[]).await.unwrap().is_empty() {
@@ -450,8 +519,108 @@ async fn whichever_statement_fails_once_each_job_starts_one_time_and_ends_well()
             seen.push(n);
         }
         seen.sort_by(f64::total_cmp);
-        assert_eq!(seen, [0.0, 1.0, 2.0], "statement {at} failed");
+        assert_eq!(seen, [0.0, 1.0, 2.0], "statement {at}: {fate:?}");
     }
+}
+
+/// The tick's lock is taken and nobody knows, or the job is not stored and the lock stays: it runs all the same, once.
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tick_the_queue_failed_at_is_queued_all_the_same_once() {
+    let cases: [&[(&str, Fate)]; 2] = [
+        &[("INSERT INTO fyrqo_job_locks", Fate::AnswerLost)],
+        &[("INSERT INTO fyrqo_jobs", Fate::Fails), ("DELETE FROM fyrqo_job_locks WHERE lock_key", Fate::Fails)],
+    ];
+    for case in cases {
+        let db: Arc<dyn fyrqo::data::Database> = Arc::new(fyrqo_server::sqlite::Sqlite::open(":memory:").unwrap());
+        let left = std::sync::Mutex::new(case.to_vec());
+        let faulty = Faulty::new(&db, move |_, sql: &str| {
+            let mut left = left.lock().unwrap();
+            match left.first() {
+                Some((text, fate)) if sql.starts_with(text) => {
+                    let fate = *fate;
+                    left.remove(0);
+                    fate
+                }
+                _ => Fate::Works,
+            }
+        });
+        let runs = Arc::new(AtomicU64::new(0));
+        let count = runs.clone();
+        let run = jobs::job_fn(move |_, _| {
+            count.fetch_add(1, Ordering::SeqCst);
+            async { Ok(Value::Undefined) }
+        });
+        let mut manifest = manifest();
+        manifest.jobs["work"].schedule = Some("* * * * *".into());
+        let options = serde_json::from_value(serde_json::json!({ "driver": "database" })).unwrap();
+        let stores = jobs::Stores { db: Some(Arc::new(faulty)), ..jobs::Stores::default() };
+        let jobs = Arc::new(Jobs::new(manifest, HashMap::from([("work".into(), run)]), Some(&options), stores, None));
+        // The clock stands still, 10 ms after a minute has begun, when the runner has started.
+        let clock = Arc::new(Still(AtomicU64::new(1_772_330_399_990)));
+        let (runner, look) = jobs::runner(jobs, clock.clone(), 5);
+        let task = tokio::spawn(look);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        clock.0.fetch_add(20, Ordering::SeqCst);
+        soon("the run", async {
+            while runs.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        runner.stop(100);
+        soon("the runner's end", task).await.unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "{case:?}");
+    }
+}
+
+/// A server is not ready while the queue of its jobs is away, and is again when it is back.
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread")]
+async fn readiness_tells_of_a_queue_that_does_not_answer() {
+    let db: Arc<dyn fyrqo::data::Database> = Arc::new(fyrqo_server::sqlite::Sqlite::open(":memory:").unwrap());
+    let away = Arc::new(AtomicU64::new(0));
+    let state = away.clone();
+    let faulty = Faulty::new(&db, move |_, _: &str| match state.load(Ordering::SeqCst) {
+        0 => Fate::Works,
+        1 => Fate::Fails,
+        _ => Fate::NoAnswer,
+    });
+    let app = fyrqo::App::builder()
+        .job("work", jobs::job_fn(|_, _| async { Ok(Value::Undefined) }))
+        .jobs_manifest(manifest())
+        .job_queue(Arc::new(jobs::DatabaseQueue::new(Arc::new(faulty))))
+        .build()
+        .unwrap();
+    let options = fyrqo_server::ServeOptions::from_json(r#"{"health":true}"#).unwrap();
+    let server = fyrqo_server::Server::new(Arc::new(app), options);
+    let ready = async || {
+        let request =
+            http::Request::builder().uri("/_fyrqo/ready").header("host", "x").body(fyrqo::Body::Empty).unwrap();
+        let answer = server.fetch(request, None).await;
+        let status = answer.status().as_u16();
+        (status, String::from_utf8(answer.into_body().bytes(None).await.unwrap().to_vec()).unwrap())
+    };
+    let turns = async |status: u16, body: &str| {
+        let wanted = (status, body.to_string());
+        soon(body, async {
+            while ready().await != wanted {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+    };
+    let (runner, look) = jobs::runner(server.app_jobs().unwrap(), Arc::new(Impatient), 5);
+    let task = tokio::spawn(look);
+    for state in [1, 2] {
+        away.store(state, Ordering::SeqCst);
+        turns(503, r#"{"status":"no queue"}"#).await;
+        away.store(0, Ordering::SeqCst);
+        turns(200, r#"{"status":"ready"}"#).await;
+    }
+    runner.stop(0);
+    soon("the runner's end", task).await.unwrap();
 }
 
 #[cfg(feature = "sqlite")]
@@ -485,8 +654,9 @@ async fn a_missed_run_is_made_up_once_where_all_instances_share_the_locks() {
         let stores = jobs::Stores { db: Some(db.clone()), ..jobs::Stores::default() };
         Jobs::new(manifest, HashMap::new(), Some(&options), stores, None)
     };
+    let platform: Arc<dyn Platform> = Arc::new(Timers);
     // 02:00 on 1 March 2026.
     let at = |minute: u32| 1_772_330_400_000.0 + f64::from(minute) * 60_000.0;
-    assert_eq!(instance().tick(at(7)).await.unwrap(), 1);
-    assert_eq!(instance().tick(at(8)).await.unwrap(), 0);
+    assert_eq!(instance().tick(&platform, at(7)).await.unwrap(), 1);
+    assert_eq!(instance().tick(&platform, at(8)).await.unwrap(), 0);
 }

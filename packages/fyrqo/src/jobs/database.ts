@@ -2,7 +2,7 @@
  * The `database` driver: jobs in a table of any `Database` (`ctx.db`: SQLite, D1, or the app's own driver), safe for
  * several workers and instances. A job is claimed with a conditional update, so two workers never take the same run.
  */
-import { SHARED_RUN_TIMEOUT } from '#config/defaults'
+import { JOBS_QUEUE_TIMEOUT } from '#config/defaults'
 import { SharedRun, shared } from '#config/shared-run'
 import type { Database } from '#data'
 import type { JobRecord } from '#spec'
@@ -64,7 +64,7 @@ export function databaseQueue(db: Database): JobQueue {
     shared(
       () => ready,
       () => {
-        ready = new SharedRun(create, SHARED_RUN_TIMEOUT)
+        ready = new SharedRun(create, JOBS_QUEUE_TIMEOUT)
         return ready
       },
     )

@@ -54,6 +54,7 @@ import type {
   AppLike,
   CompressionOptions,
   ExecutionContext,
+  JobsRunner,
   LogEntry,
   Platform,
   ServeOptions,
@@ -346,7 +347,7 @@ export function serverWith(
   let starting = false
   // Background jobs (`src/jobs`): their runner starts once `init` has run, unless this server is HTTP only
   // (`--jobs off`), and stops when the server drains: running jobs get the shutdown timeout, then go back to the queue.
-  let jobs: { stop(grace: number): Promise<void> } | undefined
+  let jobs: JobsRunner | undefined
   let jobsStopped: Promise<void> | undefined
   // They wait for `onStart` too (RFC 0031 §5), when the app has one: a job may use what it opened.
   let waitingFor = app.start ? 2 : 1
@@ -468,7 +469,9 @@ export function serverWith(
         { status: draining ? 503 : 200, headers: { 'cache-control': 'no-store' } },
       )
     if (import.meta.fyrqoHostHealth !== false && readyPath && url.pathname === readyPath && read) {
-      const status = draining ? 'draining' : starting ? 'starting' : init.state
+      let status: string = draining ? 'draining' : starting ? 'starting' : init.state
+      // The jobs of this server wait, and what a request sends is lost.
+      if (status === 'ready' && jobs?.away?.()) status = 'no queue'
       return Response.json(
         { status },
         { status: status === 'ready' ? 200 : 503, headers: { 'cache-control': 'no-store' } },

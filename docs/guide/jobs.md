@@ -66,6 +66,11 @@ the next worker records a dead letter without invoking the job again.
 A queue that fails for a moment costs no run: a job that has ended is noted again and again until that works, or until
 its lease is over (its `timeout` and 30 seconds).
 
+The queue has ten seconds for each answer. A database that fails over can lose a statement without a word, and a
+statement without an answer counts as failed then: the runner says so in the log and asks again, and
+`ctx.jobs.send()` throws `the queue did not answer in 10 s`. While the queue answers nothing at all, the server is
+[not ready](/docs/deployment#health-readiness-and-metrics). A server with `--jobs off` never asks, so it stays ready.
+
 After the last attempt the job is a dead letter, and [`handleError`](/docs/error-handling#reporting-errors) is called with `where: 'job'` and `job` (`id`, `name`, `attempt`, `attempts`):
 
 ```ts title="src/hooks.ts"

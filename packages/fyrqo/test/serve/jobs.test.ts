@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test'
-import { jobsHost } from '#jobs'
+import { type JobQueue, jobsHost, memoryQueue } from '#jobs'
 import { job } from '../../src/jobs/job.ts'
 import { parseArgs, withDeployArgs } from '../../src/serve/args.ts'
 import { createServer } from '../../src/serve/server.ts'
@@ -99,5 +99,48 @@ test('a stop waits for what the audit and handleError hooks still do, those of a
     expect(told).toEqual(['order.refunded', 'job'])
   } finally {
     error.mockRestore()
+  }
+})
+
+test('a server is not ready while the queue of its jobs is away, and is again when it is back', async () => {
+  const queue = memoryQueue()
+  let away = false
+  const own: JobQueue = {
+    ...queue,
+    claim: async (...input) => {
+      if (away) throw new Error('connection reset')
+      return queue.claim(...input)
+    },
+  }
+  const server = createServer(
+    createHandler({
+      manifest: { islands: {}, loader: '' },
+      routes: [],
+      hooks: { drivers: { queue: () => own } },
+      options: { jobs: { poll: 5 } },
+      jobs: { modules: { mail: job({ run() {} }) }, host: jobsHost },
+    }),
+    { health: true },
+  )
+  const answer = async () => {
+    const response = await server.fetch(new Request('http://x/_fyrqo/ready'))
+    return [response.status, await response.json()]
+  }
+  /** The answer, once its status is `status`. */
+  const turned = async (status: number) => {
+    for (let i = 0; i < 200 && (await answer())[0] !== status; i++) await Bun.sleep(5)
+    return answer()
+  }
+  const error = spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    expect(await turned(200)).toEqual([200, { status: 'ready' }])
+    away = true
+    expect(await turned(503)).toEqual([503, { status: 'no queue' }])
+    away = false
+    expect(await turned(200)).toEqual([200, { status: 'ready' }])
+  } finally {
+    error.mockRestore()
+    server.drain()
+    await server.idle()
   }
 })

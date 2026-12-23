@@ -49,7 +49,11 @@ impl Server {
                 // `onStart` (RFC 0031 §5) is running: the listeners are open, the app isn't ready yet.
                 "starting"
             } else {
-                self.init.status()
+                match self.init.status() {
+                    // The jobs of this server wait, and what a request sends is lost.
+                    "ready" if self.app.jobs().is_some_and(|jobs| jobs.queue_away()) => "no queue",
+                    status => status,
+                }
             };
             let code = if status == "ready" { 200 } else { 503 };
             return Some(uncached(fyrqo::json_status(&serde_json::json!({ "status": status }), code)));

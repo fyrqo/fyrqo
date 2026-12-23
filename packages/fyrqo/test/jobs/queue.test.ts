@@ -4,15 +4,18 @@ import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { JOBS_QUEUE_TIMEOUT } from '#config/defaults'
 import { type Database, memoryKv, sqlite } from '#data'
 import {
   createJobs,
   databaseQueue,
   drain,
+  enqueueTick,
   type JobQueue,
   type JobRecord,
   job,
   memoryQueue,
+  schedules,
   startRunner,
 } from '#jobs'
 import { memoryFiles } from '../../src/cli/testing/context.ts'
@@ -156,15 +159,29 @@ describe('memory driver bounds', () => {
 })
 
 describe('a database that is away for a moment', () => {
-  /** `db`, whose statement number `at` (from 0) fails. */
-  const failingOnce = (db: Database, at: number): Database => {
+  /**
+   * What becomes of one statement: an error, or no answer (the connection is cut, and nobody says so). The first three
+   * make the tables: who waits for those waits ten seconds by the clock.
+   */
+  const fates: [string, number, () => Promise<never>][] = [
+    ['an error', 0, () => Promise.reject(new Error('connection reset'))],
+    ['no answer', 3, () => new Promise(() => {})],
+  ]
+  /** `db`, with a fate for its statement number `at` (from 0). */
+  const losing = (db: Database, at: number, fate: () => Promise<never>): Database => {
     let count = 0
-    const statement = <T>(run: () => Promise<T>): Promise<T> =>
-      count++ === at ? Promise.reject(new Error('connection reset')) : run()
+    const statement = <T>(run: () => Promise<T>): Promise<T> => (count++ === at ? fate() : run())
     return {
       query: (...input) => statement(() => db.query(...input)),
       run: (...input) => statement(() => db.run(...input)),
     }
+  }
+  /** Timers that wait for the queue for 20 ms, not for ten seconds. */
+  const impatient = () => {
+    const set = globalThis.setTimeout
+    const hurried = (run: () => void, ms?: number, ...rest: unknown[]) =>
+      set(run, ms === JOBS_QUEUE_TIMEOUT ? 20 : ms, ...rest)
+    return spyOn(globalThis, 'setTimeout').mockImplementation(Object.assign(hurried, set))
   }
   const work = (run: (payload: unknown) => void) =>
     createJobs({
@@ -174,6 +191,7 @@ describe('a database that is away for a moment', () => {
           concurrency: 3,
           run: (_ctx, payload) => run(payload),
         }),
+        yearly: job({ schedule: '@yearly', run() {} }),
       },
       data: {
         kv: memoryKv(),
@@ -187,26 +205,66 @@ describe('a database that is away for a moment', () => {
     })
   let queue = memoryQueue()
 
-  test('whichever statement fails: each job starts, one time, and ends well', async () => {
-    const said = spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      for (let at = 0; at < 9; at++) {
-        const db = sqlite(':memory:')
-        const sender = databaseQueue(db)
-        for (let i = 0; i < 3; i++) await sender.push(record('work', { payload: i }))
-        const ran: unknown[] = []
-        queue = databaseQueue(failingOnce(db, at))
-        const runner = startRunner(
-          work((payload) => ran.push(payload)),
-          { platform: {}, poll: 5 },
-        )
-        const left = async () => (await db.query('SELECT id, state FROM fyrqo_jobs')).length
-        for (let i = 0; i < 200 && (await left()) > 0; i++) await Bun.sleep(5)
-        await runner.stop(100)
-        expect([at, ran.sort(), await left()]).toEqual([at, [0, 1, 2], 0])
+  for (const [name, first, fate] of fates)
+    test(`whichever statement is lost (${name}): each job starts, one time, and ends well`, async () => {
+      const quiet = [spyOn(console, 'error').mockImplementation(() => {}), impatient()]
+      try {
+        for (let at = first; at < 9; at++) {
+          const db = sqlite(':memory:')
+          const sender = databaseQueue(db)
+          for (let i = 0; i < 3; i++) await sender.push(record('work', { payload: i }))
+          const ran: unknown[] = []
+          queue = databaseQueue(losing(db, at, fate))
+          const runner = startRunner(
+            work((payload) => ran.push(payload)),
+            { platform: {}, poll: 5 },
+          )
+          const left = async () => (await db.query('SELECT id, state FROM fyrqo_jobs')).length
+          for (let i = 0; i < 200 && (await left()) > 0; i++) await Bun.sleep(5)
+          await runner.stop(100)
+          expect([at, ran.sort(), await left()]).toEqual([at, [0, 1, 2], 0])
+        }
+      } finally {
+        for (const spy of quiet) spy.mockRestore()
       }
+    })
+
+  test('what the queue gives too late goes back: a job of one attempt runs, and a tick is not lost', async () => {
+    const own = memoryQueue()
+    const late: (() => void)[] = []
+    /** Does what is asked at once, and tells of it later. */
+    const slow = async <T>(answer: T): Promise<T> => {
+      await new Promise<void>((tell) => late.push(tell))
+      return answer
+    }
+    let asked = 0
+    queue = {
+      ...own,
+      claim: async (...input) => {
+        const jobs = await own.claim(...input)
+        return asked++ === 0 ? slow(jobs) : jobs
+      },
+      lock: async (...input) => slow(await own.lock(...input)),
+    }
+    await queue.push(record('work', { payload: 'once' }))
+    const ran: unknown[] = []
+    const rt = work((payload) => ran.push(payload))
+    const quiet = [spyOn(console, 'error').mockImplementation(() => {}), impatient()]
+    try {
+      const runner = startRunner(rt, { platform: {}, poll: 5 })
+      const [ticking] = schedules(rt)
+      if (!ticking) throw new Error('no schedule')
+      await expect(enqueueTick(rt, ticking, 1000, 1000)).rejects.toThrow('did not answer in 10 s')
+      await Bun.sleep(30)
+      expect(ran).toEqual([])
+      for (const tell of late) tell()
+      for (let i = 0; i < 100 && ran.length === 0; i++) await Bun.sleep(5)
+      await runner.stop(100)
+      expect(ran).toEqual(['once'])
+      expect(await own.failed(10)).toEqual([])
+      expect(await own.lock('yearly@1000', 1000, 2000)).toBe(true)
     } finally {
-      said.mockRestore()
+      for (const spy of quiet) spy.mockRestore()
     }
   })
 

@@ -766,6 +766,13 @@ export const JOBS_FAILED_LIST = 100
 /** Milliseconds a claimed job is held past its `timeout`: a worker that died lets it go after that. */
 export const JOBS_LEASE_MARGIN = 30_000
 /**
+ * Milliseconds the queue has to answer a question. Less than the lease's margin: a claimed job must start while its
+ * lease still covers its `timeout`.
+ */
+export const JOBS_QUEUE_TIMEOUT = 10_000
+/** Milliseconds the runner waits for one answer of the queue before it asks the next question beside it. */
+export const JOBS_QUEUE_PATIENCE = 100
+/**
  * Milliseconds before the queue is asked again to note what a run did, when it failed: four times as long each time,
  * while the job is held.
  */

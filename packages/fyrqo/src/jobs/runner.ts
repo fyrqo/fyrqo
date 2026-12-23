@@ -3,7 +3,7 @@
  * schedules once across instances, and stops gracefully), and the calls hosts with their own scheduler or no long
  * life make instead (`tick` for a host's cron, `drain` in the background of a request).
  */
-import { JOBS_CRON_CATCHUP, JOBS_LOCK_TTL, JOBS_POLL } from '#config/defaults'
+import { JOBS_CRON_CATCHUP, JOBS_LOCK_TTL, JOBS_POLL, JOBS_QUEUE_PATIENCE } from '#config/defaults'
 import type { JobRecord, JobSpec } from '#spec'
 import { type Cron, nextRun, type OffsetAt, parseCron, utc } from './cron.ts'
 import { isShared } from './queue.ts'
@@ -31,18 +31,28 @@ export function schedules(rt: JobsRuntime): Schedule[] {
   return out
 }
 
+/** What the runner knows of a tick. */
+interface TickNotes {
+  /** Tells the locks of this runner from those of other instances (ms added to their time). */
+  mark: number
+  /** The queue has failed at this schedule. A lock may be left of it, taken for a job that is not there. */
+  again: boolean
+}
+
 /**
- * Queues the run of `name` for the schedule's `tick` (ms), unless another instance did: the queue's lock on
- * `<name>@<tick>` lets one through. True when this call queued it.
+ * Queues the run of `s` for its `tick` (ms), unless another instance did: the queue's lock on `<name>@<tick>` lets one
+ * through. True when this call queued it.
  */
 export async function enqueueTick(
   rt: JobsRuntime,
-  name: string,
+  { name }: Schedule,
   tick: number,
   now: number,
+  { mark, again }: TickNotes = { mark: 0, again: false },
 ): Promise<boolean> {
   const key = `${name}@${tick}`
-  const until = tick + JOBS_LOCK_TTL
+  const until = tick + JOBS_LOCK_TTL + mark
+  if (again) await rt.queue.unlock?.(key, until)
   if (!(await rt.queue.lock(key, now, until))) return false
   const job: JobRecord = { id: crypto.randomUUID(), name, attempts: 0, runAt: tick, createdAt: now }
   try {
@@ -55,13 +65,10 @@ export async function enqueueTick(
   return true
 }
 
-/** What failed, each text once, with its name: a refused connection has no message on Node. */
-const distinct = (failures: readonly unknown[]): Map<string, unknown> =>
-  new Map(failures.map((e) => [String(e), e]))
-
 /** Throws what failed while the rest went on, if anything did. */
 export function throwFailures(failures: readonly unknown[]): void {
-  const each = distinct(failures)
+  // Each text once, with its name: a refused connection has no message on Node.
+  const each = new Map(failures.map((e) => [String(e), e]))
   if (each.size > 1) throw new AggregateError(each.values(), [...each.keys()].join('\n'))
   for (const e of each.values()) throw e
 }
@@ -83,7 +90,7 @@ export async function tick(rt: JobsRuntime, time: number): Promise<number> {
     const due = nextRun(s.cron, minute - lookback * MINUTE, s.offsetAt)
     if (due === undefined || due > minute) continue
     try {
-      if (await enqueueTick(rt, s.name, latestDue(s, due, minute), time)) queued++
+      if (await enqueueTick(rt, s, latestDue(s, due, minute), time)) queued++
     } catch (e) {
       failures.push(e)
     }
@@ -176,7 +183,7 @@ export async function runDue(
 ): Promise<RunResult[]> {
   for (const s of schedules(rt)) {
     const due = nextRun(s.cron, since, s.offsetAt)
-    if (due !== undefined && due <= now) await enqueueTick(rt, s.name, latestDue(s, due, now), now)
+    if (due !== undefined && due <= now) await enqueueTick(rt, s, latestDue(s, due, now), now)
   }
   return drain(rt, platform)
 }
@@ -187,6 +194,18 @@ export interface Runner {
   wake(): void
   /** Stops taking jobs; running ones get `grace` ms to finish, then go back to the queue. */
   stop(grace: number): Promise<void>
+  /** Whether the queue answers nothing: every question of the last looks failed, and at least two of them. */
+  away(): boolean
+}
+
+/** Waits until `work` has ended, and for `ms` at most. */
+async function atMost(ms: number, work: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise((end) => {
+    timer = setTimeout(end, ms)
+  })
+  await Promise.race([work, late])
+  clearTimeout(timer)
 }
 
 /** Ticks missed while the process was away run once: the latest due at `now`, from the first missed `due`. */
@@ -207,18 +226,27 @@ export function startRunner(
   const poll = options.poll ?? JOBS_POLL
   const scheduled = schedules(rt)
   const started = Date.now()
+  const mark = Math.floor(Math.random() * MINUTE)
   const next = new Map<string, number | undefined>(
     scheduled.map((s) => [s.name, nextRun(s.cron, started, s.offsetAt)]),
   )
   /** Each run, also two of one job: a queue may give a job twice. */
   const running = new Set<{ job: JobRecord; done: Promise<unknown> }>()
   const busy = new Map<string, number>()
+  /** What the queue is asked at the moment. */
+  const asked = new Map<string, Promise<void>>()
+  /** What a look left out, because the queue had not answered it yet. */
+  const left = new Set<string>()
+  /** The questions it fails, and how. Each message is said once: a database that is down fails every look. */
+  const failing = new Map<string, string>()
+  /** When it answered last, since when it has only failed, and whether that is for longer than a look. */
+  let answeredAt = started
+  let failingSince: number | undefined
+  let away = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  let cycling = false
+  let looking = false
   let again = false
   let stopping = false
-  /** What failed in the last cycle, if anything: said once until it changes (a database that is down fails every poll). */
-  let failing: string | undefined
 
   const start = (job: JobRecord): void => {
     busy.set(job.name, (busy.get(job.name) ?? 0) + 1)
@@ -227,94 +255,120 @@ export function startRunner(
       done: runOf(rt, job, options.platform).finally(() => {
         busy.set(job.name, (busy.get(job.name) ?? 1) - 1)
         running.delete(run)
-        if (!stopping) wake()
+        wake()
       }),
     }
     running.add(run)
   }
 
-  const schedule = async (s: Schedule, now: number): Promise<void> => {
+  const answered = (question: string): void => {
+    failing.delete(question)
+    answeredAt = Date.now()
+    failingSince = undefined
+    away = false
+  }
+  const failed = (question: string, askedAt: number, e: unknown): void => {
+    const message = String(e)
+    if (![...failing.values()].includes(message))
+      console.error('[fyrqo] jobs: the queue failed:', e)
+    failing.set(question, message)
+    failingSince ??= Math.max(askedAt, answeredAt)
+    away = Date.now() - failingSince >= poll
+  }
+
+  /**
+   * Asks the queue, one question after the other. One that takes its time does not keep the others from being asked,
+   * and is not asked a second time meanwhile.
+   */
+  const ask = async (question: string, asking: () => Promise<void>): Promise<void> => {
+    if (asked.has(question)) {
+      left.add(question)
+      return
+    }
+    const askedAt = Date.now()
+    const answer = asking()
+      .then(
+        () => answered(question),
+        (e) => failed(question, askedAt, e),
+      )
+      .finally(() => {
+        asked.delete(question)
+        if (left.delete(question)) wake()
+        else arm()
+      })
+    asked.set(question, answer)
+    await atMost(JOBS_QUEUE_PATIENCE, answer)
+  }
+
+  const tickOf = (s: Schedule): string => `the schedule of ${s.name}`
+  const isDue = (s: Schedule, now: number): boolean => (next.get(s.name) ?? now + 1) <= now
+  const schedule = async (s: Schedule): Promise<void> => {
+    const now = Date.now()
     const due = next.get(s.name)
-    if (due === undefined || due > now) return
-    await enqueueTick(rt, s.name, latestDue(s, due, now), now)
+    if (due === undefined) return
+    const again = failing.has(tickOf(s))
+    await enqueueTick(rt, s, latestDue(s, due, now), now, { mark, again })
     next.set(s.name, nextRun(s.cron, now, s.offsetAt))
   }
 
-  const claim = async (name: string, spec: JobSpec, now: number): Promise<void> => {
-    const free = spec.concurrency - (busy.get(name) ?? 0)
-    if (free <= 0) return
-    const jobs = await rt.queue.claim(name, free, now, rt.leaseUntil(name, now))
-    for (const job of jobs) {
-      if (stopping) await rt.queue.release([job])
-      else start(job)
-    }
+  const free = (name: string, spec: JobSpec): number => spec.concurrency - (busy.get(name) ?? 0)
+  const claim = async (name: string, spec: JobSpec): Promise<void> => {
+    const now = Date.now()
+    const jobs = await rt.queue.claim(name, free(name, spec), now, rt.leaseUntil(name, now))
+    if (stopping && jobs.length > 0) await rt.queue.release(jobs)
+    else for (const job of jobs) start(job)
   }
 
-  const tell = (failures: readonly unknown[]): void => {
-    const each = distinct(failures)
-    const all = failures.length > 0 ? [...each.keys()].join('\n') : undefined
-    if (all !== failing)
-      for (const e of each.values()) console.error('[fyrqo] jobs: the queue failed:', e)
-    failing = all
-  }
-
+  /** The next look: after `poll`, or at the next tick. One that failed is tried again after `poll`. */
   const arm = (): void => {
-    if (stopping) return
+    if (stopping || looking) return
     const now = Date.now()
     let wait = poll
-    if (failing === undefined)
-      for (const t of next.values()) if (t !== undefined) wait = Math.min(wait, t - now)
+    for (const s of scheduled) {
+      const t = next.get(s.name)
+      if (t !== undefined && !asked.has(tickOf(s)) && !failing.has(tickOf(s)))
+        wait = Math.min(wait, t - now)
+    }
     clearTimeout(timer)
-    timer = setTimeout(() => void cycle(), Math.max(0, wait))
+    timer = setTimeout(() => void look(), Math.max(0, wait))
   }
 
-  const cycle = async (): Promise<void> => {
-    if (stopping) return
-    if (cycling) {
+  const look = async (): Promise<void> => {
+    if (looking) {
       again = true
       return
     }
-    cycling = true
-    const now = Date.now()
-    // Each on its own: a queue that fails for one job does not keep the others from running.
-    const failures: unknown[] = []
-    const failed = (e: unknown): void => void failures.push(e)
-    for (const s of scheduled) await schedule(s, now).catch(failed)
-    for (const [name, spec] of Object.entries(rt.specs)) await claim(name, spec, now).catch(failed)
-    cycling = false
-    tell(failures)
-    if (again) {
+    looking = true
+    do {
       again = false
-      return cycle()
-    }
+      for (const s of scheduled)
+        if (!stopping && isDue(s, Date.now())) await ask(tickOf(s), () => schedule(s))
+      for (const [name, spec] of Object.entries(rt.specs))
+        if (!stopping && free(name, spec) > 0) await ask(name, () => claim(name, spec))
+    } while (again)
+    looking = false
     arm()
   }
 
   const wake = (): void => {
     if (stopping) return
     clearTimeout(timer)
-    timer = setTimeout(() => void cycle(), 0)
+    timer = setTimeout(() => void look(), 0)
   }
 
   rt.onSend(() => wake())
   wake()
   return {
     wake,
+    away: () => away,
     async stop(grace) {
       stopping = true
       clearTimeout(timer)
       rt.onSend(undefined)
-      let waited: ReturnType<typeof setTimeout> | undefined
-      await Promise.race([
-        Promise.all([...running].map((r) => r.done)),
-        new Promise((resolve) => {
-          waited = setTimeout(resolve, grace)
-        }),
-      ])
-      clearTimeout(waited)
+      await atMost(grace, Promise.all([...asked.values(), ...[...running].map((r) => r.done)]))
       // What is still running goes back to the queue: another worker runs it (it may run twice, as at least once allows).
-      const left = [...new Map([...running].map((r) => [r.job.id, r.job])).values()]
-      if (left.length > 0) await rt.queue.release(left)
+      const held = [...new Map([...running].map((r) => [r.job.id, r.job])).values()]
+      if (held.length > 0) await rt.queue.release(held)
     },
   }
 }

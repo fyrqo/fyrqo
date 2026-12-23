@@ -11,7 +11,7 @@ mod runner;
 
 use std::collections::{HashMap, VecDeque};
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures_util::FutureExt;
@@ -156,6 +156,15 @@ impl Schedule {
     }
 }
 
+/// What the runner knows of a tick.
+#[derive(Clone, Copy, Default)]
+struct TickNotes {
+    /// Tells the locks of this runner from those of other instances (ms added to their time).
+    mark: u16,
+    /// The queue has failed at this schedule. A lock may be left of it, taken for a job that is not there.
+    again: bool,
+}
+
 /// The stores a job's context gets.
 #[derive(Clone, Default)]
 pub struct Stores {
@@ -179,8 +188,10 @@ pub struct Jobs {
     /// The driver's name (`memory`, `database`, `cloudflare-queues`, `custom`).
     pub driver: String,
     mode: AtomicU8,
-    /// The runner's wake-up, while it waits.
+    /// The runner's wake-up.
     waker: Mutex<Option<futures_channel::oneshot::Sender<()>>>,
+    /// Whether the queue has answered none of the runner's last questions.
+    queue_away: AtomicBool,
     /// What was sent, once [`Jobs::record_sends`] has been called (`fyrqo/test`).
     sent: Mutex<Option<Vec<JobRecord>>>,
 }
@@ -243,6 +254,7 @@ impl Jobs {
             driver: name,
             mode: AtomicU8::new(BACKGROUND),
             waker: Mutex::new(None),
+            queue_away: AtomicBool::new(false),
             sent: Mutex::new(None),
         }
     }
@@ -294,6 +306,21 @@ impl Jobs {
         {
             list.clear();
         }
+    }
+
+    /// Whether the queue answers nothing, as the runner of this process sees it: every question of its last looks
+    /// failed, and at least two of them.
+    pub fn queue_away(&self) -> bool {
+        self.queue_away.load(Ordering::Acquire)
+    }
+
+    /// Resolves at the next [`Jobs::wake`].
+    fn listen(&self) -> futures_channel::oneshot::Receiver<()> {
+        let (tx, rx) = futures_channel::oneshot::channel();
+        if let Ok(mut waker) = self.waker.lock() {
+            *waker = Some(tx);
+        }
+        rx
     }
 
     fn wake(&self) {
@@ -364,7 +391,7 @@ impl Jobs {
             error: None,
             failed_at: None,
         };
-        let id = self.queue.push(job.clone()).await?;
+        let id = in_time(platform, self.queue.push(job.clone())).await?;
         if id == job.id {
             self.log("queued", &job, None, None);
             if let Ok(mut sent) = self.sent.lock()
@@ -417,11 +444,42 @@ impl Jobs {
 
     /// `ctx.jobs.retry(id)`: a dead letter queued again.
     pub async fn retry(&self, platform: &Arc<dyn Platform>, id: &str) -> Result<bool> {
-        let ok = self.queue.retry(id, platform.now_ms().floor()).await?;
+        let ok = in_time(platform, self.queue.retry(id, platform.now_ms().floor())).await?;
         if ok && self.mode.load(Ordering::Acquire) == RUNNER {
             self.wake();
         }
         Ok(ok)
+    }
+
+    /// Takes up to `limit` jobs of `name` that are due at `now`. Those that the queue gives too late go back.
+    async fn claim(&self, platform: &Arc<dyn Platform>, name: &str, limit: usize, now: f64) -> Result<Vec<JobRecord>> {
+        let until = self.lease_until(name, now);
+        let (queue, name) = (self.queue.clone(), name.to_owned());
+        let asked = Box::pin(async move { queue.claim(&name, limit, now, until).await });
+        let queue = self.queue.clone();
+        let late = move |jobs: Vec<JobRecord>| -> BoxFuture<'static, ()> {
+            Box::pin(async move {
+                if !jobs.is_empty() {
+                    let _ = queue.release(&jobs).await;
+                }
+            })
+        };
+        in_time_or(platform, asked, late).await
+    }
+
+    /// Takes `key` until `until`. A lock that the queue gives too late is given back.
+    async fn lock(&self, platform: &Arc<dyn Platform>, key: &str, now: f64, until: f64) -> Result<bool> {
+        let (queue, own) = (self.queue.clone(), key.to_owned());
+        let asked = Box::pin(async move { queue.lock(&own, now, until).await });
+        let (queue, own) = (self.queue.clone(), key.to_owned());
+        let late = move |got: bool| -> BoxFuture<'static, ()> {
+            Box::pin(async move {
+                if got {
+                    let _ = queue.unlock(&own, until).await;
+                }
+            })
+        };
+        in_time_or(platform, asked, late).await
     }
 
     /// A job claimed until: now, plus its timeout and a margin.
@@ -485,7 +543,7 @@ impl Jobs {
         note: impl Fn() -> BoxFuture<'a, Result<()>>,
     ) {
         let mut pause = d::JOBS_NOTE_PAUSE;
-        while let Err(e) = note().await {
+        while let Err(e) = in_time(platform, note()).await {
             #[allow(clippy::cast_precision_loss)]
             if platform.now_ms() + pause as f64 > held {
                 eprintln!("[fyrqo] job {}: the queue failed: {e}", job.name);
@@ -587,23 +645,34 @@ impl Jobs {
         println!("{}", Value::object([("job", Value::object(fields))]).to_json().unwrap_or_default());
     }
 
-    /// Queues the run of `name` for its schedule's `tick` (ms), unless another instance did. True when this call did.
+    /// Queues the run of a schedule for its `tick` (ms), unless another instance did. True when this call did.
     #[allow(clippy::cast_precision_loss)]
-    async fn enqueue_tick(&self, name: &str, tick: i64, now: f64) -> Result<bool> {
-        let until = tick as f64 + d::JOBS_LOCK_TTL as f64;
+    async fn enqueue_tick(
+        &self,
+        platform: &Arc<dyn Platform>,
+        schedule: &Schedule,
+        tick: i64,
+        now: f64,
+        notes: TickNotes,
+    ) -> Result<bool> {
+        let name = &schedule.name;
+        let until = tick as f64 + d::JOBS_LOCK_TTL as f64 + f64::from(notes.mark);
         let key = format!("{name}@{tick}");
-        if !self.queue.lock(&key, now, until).await? {
+        if notes.again {
+            in_time(platform, self.queue.unlock(&key, until)).await?;
+        }
+        if !self.lock(platform, &key, now, until).await? {
             return Ok(false);
         }
         let job = JobRecord {
             id: crate::app::uuid(),
-            name: name.to_string(),
+            name: name.clone(),
             run_at: tick as f64,
             created_at: now,
             ..JobRecord::default()
         };
-        if let Err(e) = self.queue.push(job.clone()).await {
-            self.queue.unlock(&key, until).await?;
+        if let Err(e) = in_time(platform, self.queue.push(job.clone())).await {
+            in_time(platform, self.queue.unlock(&key, until)).await?;
             return Err(e);
         }
         self.log("queued", &job, None, None);
@@ -615,14 +684,14 @@ impl Jobs {
     /// call counts: nothing here can tell a missed run from one that another instance made. A queue that fails for one
     /// schedule does not keep the others from their run: what failed is the answer after them.
     #[allow(clippy::cast_possible_truncation)]
-    pub async fn tick(&self, time: f64) -> Result<usize> {
+    pub async fn tick(&self, platform: &Arc<dyn Platform>, time: f64) -> Result<usize> {
         let minute = (time as i64).div_euclid(60_000) * 60_000;
         let lookback = if self.queue.is_shared() { i64::try_from(d::JOBS_CRON_CATCHUP).unwrap_or(1) } else { 1 };
         let mut queued = 0;
         let mut failed = Vec::new();
         for s in &self.schedules {
             let Some(due) = s.next(minute - lookback * 60_000).filter(|due| *due <= minute) else { continue };
-            match self.enqueue_tick(&s.name, s.latest(due, minute), time).await {
+            match self.enqueue_tick(platform, s, s.latest(due, minute), time, TickNotes::default()).await {
                 Ok(new) => queued += usize::from(new),
                 Err(e) => runner::note(&mut failed, &e),
             }
@@ -639,7 +708,7 @@ impl Jobs {
             let mut runs = Vec::new();
             for (name, spec) in &self.specs {
                 let limit = usize::try_from(spec.concurrency).unwrap_or(1);
-                match self.queue.claim(name, limit, now, self.lease_until(name, now)).await {
+                match self.claim(platform, name, limit, now).await {
                     Ok(jobs) => runs.extend(jobs.into_iter().map(|job| self.run(job, platform))),
                     Err(e) => eprintln!("[fyrqo] jobs: the queue failed: {e}"),
                 }
@@ -697,20 +766,53 @@ impl Jobs {
         let at = now as i64;
         for s in &self.schedules {
             let Some(due) = s.next(since).filter(|k| *k <= at) else { continue };
-            self.enqueue_tick(&s.name, s.latest(due, at), now).await?;
+            self.enqueue_tick(platform, s, s.latest(due, at), now, TickNotes::default()).await?;
         }
         Ok(self.drain(platform).await)
     }
 
     /// A host's cron: the ticks, then (where the queue is this runtime's) the runs.
     pub async fn scheduled(self: &Arc<Self>, time: f64, platform: &Arc<dyn Platform>) {
-        if let Err(e) = self.tick(time).await {
+        if let Err(e) = self.tick(platform, time).await {
             eprintln!("[fyrqo] jobs: the schedule's tick failed: {e}");
         }
         if self.driver != "cloudflare-queues" {
             self.drain(platform).await;
         }
     }
+}
+
+fn no_answer() -> crate::Error {
+    crate::other(format!("the queue did not answer in {} s", d::JOBS_QUEUE_TIMEOUT / 1000))
+}
+
+/// What `asked` gives, if the queue answers in time. A database that fails over can lose a statement without a word, and
+/// whoever waits for its answer would stand still for good: all jobs of the server.
+pub(crate) async fn in_time<T>(platform: &Arc<dyn Platform>, asked: BoxFuture<'_, Result<T>>) -> Result<T> {
+    match select(asked, platform.sleep(d::JOBS_QUEUE_TIMEOUT)).await {
+        Either::Left((answer, _)) => answer,
+        Either::Right(_) => Err(no_answer()),
+    }
+}
+
+/// As [`in_time`]. `late` gets what comes after that, for as long as it is of use.
+async fn in_time_or<T: MaybeSend + 'static>(
+    platform: &Arc<dyn Platform>,
+    asked: BoxFuture<'static, Result<T>>,
+    late: impl FnOnce(T) -> BoxFuture<'static, ()> + MaybeSend + 'static,
+) -> Result<T> {
+    let asked = match select(asked, platform.sleep(d::JOBS_QUEUE_TIMEOUT)).await {
+        Either::Left((answer, _)) => return answer,
+        Either::Right(((), asked)) => asked,
+    };
+    let limit = platform.sleep(d::JOBS_LEASE_MARGIN);
+    let undo = async move {
+        if let Either::Left((Ok(answer), _)) = select(asked, limit).await {
+            late(answer).await;
+        }
+    };
+    crate::platform::background(platform, Box::pin(undo));
+    Err(no_answer())
 }
 
 /// A delay option: milliseconds, or a duration (`"30s"`, `"5m"`).

@@ -418,6 +418,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   JOBS_LEASE_MARGIN: fixed(
     "Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job.",
   ),
+  JOBS_QUEUE_TIMEOUT: fixed(
+    "How long one statement of the queue may take: under the margin of a job's lease, so a claimed job starts while its lease covers its `timeout`. A driver with a limit of its own fails sooner.",
+  ),
+  JOBS_QUEUE_PATIENCE: fixed(
+    'When the runner asks the queue its next question beside one that takes its time: long for a statement on an index, short for the jobs behind it.',
+  ),
   JOBS_NOTE_PAUSE: fixed(
     'The first pause before the queue is asked again to note what a run did. A job that has ended must not run again because its database was away for a moment.',
   ),

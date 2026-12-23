@@ -13,6 +13,13 @@ export interface FetchApp {
   ): Response | Promise<Response>
 }
 
+/** What runs an app's jobs. */
+export interface JobsRunner {
+  stop(grace: number): Promise<void>
+  /** Whether the queue answers nothing: the server is not ready then. */
+  away?(): boolean
+}
+
 /**
  * What an app may run before it answers requests: `init` in `src/hooks.ts`. Readiness waits for it, and the server calls
  * it again after a failure.
@@ -36,7 +43,7 @@ export interface Starts {
   /** Background jobs (`src/jobs`): the server starts their runner once `init` has run, and stops it on shutdown. */
   jobs?: {
     readonly driver: string
-    start(platform: unknown): { stop(grace: number): Promise<void> }
+    start(platform: unknown): JobsRunner
     queueOnly(): void
   }
 }
