@@ -173,14 +173,15 @@ impl Compiled {
             }
         }
         let mut row = vec![false; n + 1];
-        for want in crate::paths::rule_segments(&rule.path).into_iter().rev() {
+        let path = crate::paths::readable(&rule.path);
+        for want in crate::paths::rule_segments(&path).into_iter().rev() {
             row[n] = want == "**" && after[n];
             for j in (0..n).rev() {
                 let skip = row[j + 1];
                 let consume = after[j + 1];
                 row[j] = match &self.parts[j] {
                     _ if want == "**" => after[j] || skip,
-                    Part::Static(s) => consume && crate::paths::segment_matches(want, s),
+                    Part::Static(s) => consume && crate::paths::segment_matches(want, &crate::paths::readable(s)),
                     Part::Param => consume && (!cover || want == "*"),
                     Part::Optional if cover => skip && consume && want == "*",
                     Part::Optional => skip || consume,

@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import type { FileRule } from '#config/headers'
-import { hostPaths, overlap, pathRegex, type TrailingSlash } from '#config/paths'
+import { hostPaths, otherSpelling, overlap, pathRegex, type TrailingSlash } from '#config/paths'
 import { bundleServer } from './bundle.ts'
 import { fileRules, staticRules } from './rules.ts'
 
@@ -127,13 +127,21 @@ export function headersFile(ctx: HeadersContext = {}): string {
       before.some((r) =>
         Object.keys(r.set ?? {}).some((n) => n.toLowerCase() === name.toLowerCase()),
       )
-    const body: string[] = []
-    for (const [name, value] of Object.entries(rule.set ?? {})) {
-      if (setBefore(name)) body.push(`  ! ${name}`)
-      body.push(`  ${name}: ${value}`)
+    /** `again`: for the other spelling of the path before, which some hosts take for the same path. */
+    const add = (path: string, again: boolean): void => {
+      const body: string[] = []
+      for (const [name, value] of Object.entries(rule.set ?? {})) {
+        if (again || setBefore(name)) body.push(`  ! ${name}`)
+        body.push(`  ${name}: ${value}`)
+      }
+      for (const name of rule.remove ?? []) body.push(`  ! ${name}`)
+      if (body.length > 0) lines.push(path, ...body)
     }
-    for (const name of rule.remove ?? []) body.push(`  ! ${name}`)
-    if (body.length > 0) for (const path of hostPaths(rule)) lines.push(path, ...body)
+    for (const path of hostPaths(rule)) {
+      add(path, false)
+      const other = otherSpelling(path)
+      if (other) add(other, true)
+    }
   })
   return `${lines.join('\n')}\n`
 }
@@ -178,14 +186,18 @@ export interface NativeRenderJob {
   headers?: Record<string, string>
 }
 
-/** Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin). */
+/**
+ * Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin). `answers`: a file for the
+ * headers of the endpoints' answers, as JSON by the job's file.
+ */
 export async function renderNative(
   binary: string,
   outDir: string,
   out: string,
   jobs: readonly NativeRenderJob[],
+  answers?: string,
 ): Promise<void> {
-  const proc = Bun.spawn([binary, 'render', out], {
+  const proc = Bun.spawn([binary, 'render', out, ...(answers ? [answers] : [])], {
     env: { ...process.env, FYRQO_DIST: outDir },
     // Bytes, not a `Blob`: a DOM shim in the same process (tests) may have replaced `Blob`.
     stdin: new TextEncoder().encode(

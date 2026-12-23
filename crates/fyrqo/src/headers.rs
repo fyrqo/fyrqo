@@ -10,6 +10,15 @@ use http::{HeaderMap, HeaderName};
 #[derive(Clone, Debug, Default)]
 pub struct Defaulted(pub Vec<&'static str>);
 
+/// Nobody but the visitor keeps the answer: a CDN would follow the fields of its own (RFC 9213) before `Cache-Control`.
+pub(crate) fn kept_by_nobody(headers: &mut HeaderMap) {
+    headers.insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static("private, no-store"));
+    let own = |name: &HeaderName| name.as_str().ends_with("cdn-cache-control") || name == "surrogate-control";
+    for name in headers.keys().filter(|name| own(name)).cloned().collect::<Vec<_>>() {
+        headers.remove(name);
+    }
+}
+
 /// True if a rule's path covers `path`: the path and what is under it (`crate::paths`).
 pub fn path_matches(pattern: &str, path: &str) -> bool {
     crate::paths::path_matches(pattern, path, false)

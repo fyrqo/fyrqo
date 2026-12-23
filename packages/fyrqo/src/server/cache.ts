@@ -40,6 +40,13 @@ export function notShared(cacheControl: string | null | undefined): boolean {
   })
 }
 
+/** Textual bodies only: a cached copy is kept as text, which would garble an image or a download. */
+export function textual(contentType: string | null): boolean {
+  if (!contentType) return true
+  const t = contentType.toLowerCase()
+  return t.startsWith('text/') || /json|xml|javascript|ecmascript/.test(t)
+}
+
 /** The methods every `CacheStore` has. */
 export const CACHE_STORE_METHODS = ['get', 'set', 'delete'] as const
 
@@ -98,12 +105,21 @@ export interface AppCache {
   /** What each of its keys starts with: the build the copies belong to. */
   prefix: string
   /** The renders on their way into the store, by cache key: an invalidation takes a render out. */
-  renders: Map<string, unknown>
+  renders: Map<string, { tags: readonly string[] }>
   /** The copies on their way into the store, by cache key: an invalidation drops their `entry`. */
   writes: Map<string, Writing>
   /** The tags of each cached key (`revalidate.tags`), this instance's. */
   tagged: Map<string, readonly string[]>
-  uncacheable: Map<string, number>
+  /**
+   * `revalidateTag(tag)` was called now: from here on this instance takes older copies with the tag for missing, also
+   * those `tagged` does not know (a store may hold more copies than that, or copies of other instances).
+   */
+  changed(tag: string): void
+  /**
+   * By cache key, for copies that could not be shared: until when none is tried for, and whether a visitor's own answer
+   * has ended such a wait before (`tried`).
+   */
+  uncacheable: Map<string, { until: number; tried: boolean }>
   /** Copies the build rendered (`prerender` with `revalidate`), by path, until first used or invalidated. */
   seed: Map<string, CacheEntry>
   /** `app.cdn`: drops the CDN's copies of these tags too (never throws: a failure is logged). */
@@ -159,12 +175,26 @@ export function cacheKey(url: URL, locale?: string, maxHosts: number = CACHE_MAX
   return `${key}#${locale}`
 }
 
+/** Tells the other workers of this machine what to drop; none until the server has several (`joinWorkers`). */
+let others: ((what: 'path' | 'tag', name: string) => Promise<void>) | undefined
+
+/** Has the other workers of this machine told, through `tell`, of every path and tag revalidated here. */
+export function tellWorkers(tell: typeof others): void {
+  others = tell
+}
+
 /**
  * Drops the cached copy of `path` (and its query-string variants) for every host and locale, so the next
  * request renders it fresh. Call it after changing data, from an action or an endpoint: a render of the page
- * that is on its way when it is called read the data before, and is not cached.
+ * that is on its way when it is called read the data before, and is not cached. With several workers on this machine
+ * (`server.workers`), each drops its copy.
  */
 export async function revalidatePath(path: string): Promise<void> {
+  await Promise.all([dropPath(path), others?.('path', path)])
+}
+
+/** `revalidatePath` in this process. */
+export async function dropPath(path: string): Promise<void> {
   // First, before anything is awaited: a render that began before this call read the page as it was. Taken out
   // here, it no longer stores its result, and a request from now on starts a render of its own.
   for (const app of apps) {
@@ -194,16 +224,25 @@ export async function revalidatePath(path: string): Promise<void> {
 
 /**
  * Drops every cached copy whose route lists `tag` in `revalidate.tags`, in every app this instance serves, so
- * the next request renders it fresh. A render of such a copy on its way when it is called is not cached. The tags
- * are this instance's: with a store shared between instances, call it where the copies were made. With `app.cdn`,
- * the host's CDN drops its copies of the tag too (a failed purge is logged, not thrown).
+ * the next request renders it fresh. A render of such a copy on its way when it is called is not cached. This
+ * instance serves no older copy from then on, however many its store holds, and neither do the other workers of its
+ * machine. Other servers that share the store go on with the copies this one never saw. With `app.cdn`, the host's
+ * CDN drops its copies of the tag too (a failed purge is logged, not thrown).
  */
 export async function revalidateTag(tag: string): Promise<void> {
+  await Promise.all([dropTag(tag), others?.('tag', tag)])
+  // Last: a CDN asks again at once, and any worker may answer.
+  for (const app of apps) if (app.purge) await app.purge([tag])
+}
+
+/** `revalidateTag` in this process. */
+export async function dropTag(tag: string): Promise<void> {
   const drop: [AppCache, string[]][] = []
   for (const app of apps) {
+    app.changed(tag)
+    for (const [key, { tags }] of [...app.renders]) if (tags.includes(tag)) app.renders.delete(key)
     const keys = [...app.tagged].filter(([, tags]) => tags.includes(tag)).map(([key]) => key)
     for (const key of keys) {
-      app.renders.delete(key)
       const copy = app.writes.get(key)
       if (copy) copy.entry = undefined
       app.uncacheable.delete(key)
@@ -213,7 +252,6 @@ export async function revalidateTag(tag: string): Promise<void> {
     drop.push([app, keys])
   }
   for (const [app, keys] of drop) for (const key of keys) await app.store.delete(key)
-  for (const app of apps) if (app.purge) await app.purge([tag])
 }
 
 /** `path` under a locale's prefix: `/blog` → `/es/blog`, `/` → `/es`. */

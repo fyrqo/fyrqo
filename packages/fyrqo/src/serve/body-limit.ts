@@ -1,5 +1,7 @@
 /** `server.limits.bodyBytes`, for the built server and `fyrqo dev`: a body that is too large is a 413 in both. */
 
+import { errorJson } from '#config/http'
+
 /** A request whose body is counted as it is read. */
 export interface LimitedBody {
   request: Request
@@ -7,11 +9,11 @@ export interface LimitedBody {
   refused(): Response | undefined
 }
 
-const tooLarge = (limit: number): Response =>
-  Response.json(
-    { status: 413, message: `Request body is larger than ${limit} bytes` },
-    { status: 413, headers: { connection: 'close' } },
-  )
+const tooLarge = (limit: number): Response => {
+  const refused = errorJson(413, `Request body is larger than ${limit} bytes`)
+  refused.headers.set('connection', 'close')
+  return refused
+}
 
 /** The 413 for a body whose declared size is over the limit; else the request, its body counted where none is declared. */
 export function limitBody(request: Request, limit: number): LimitedBody | Response {

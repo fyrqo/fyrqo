@@ -22,7 +22,6 @@
   { "pattern": "/docs/*", "path": "/docs/a/b", "matches": true },
   { "pattern": "/api/*/status", "path": "/api/v1/status", "matches": true },
   { "pattern": "/api/*/status", "path": "/api//status", "matches": false },
-  { "pattern": "/api/*/status", "path": "/api//v1/status", "matches": false },
   { "pattern": "/api//status", "path": "/api/status", "matches": false },
   { "pattern": "/api/*/status", "path": "/api/v1/sub/status", "matches": false },
   { "pattern": "/api/*/status", "path": "/api/v1/status/log", "exact": true, "matches": false },

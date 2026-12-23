@@ -249,6 +249,8 @@ export const LOG_REDACT = [
 ]
 /** What a redacted value is written as. */
 export const LOG_REDACTED = '[redacted]'
+/** How many errors one entry of the log names: the one that was thrown, and those behind it (`cause`, `errors`). */
+export const LOG_ERRORS = 10
 /** `server.compression`: off unless the app turns it on (`true` or settings). */
 export const COMPRESSION = false
 /** Responses under this many bytes are sent uncompressed. */
@@ -435,6 +437,8 @@ export const CACHE_READ_TIMEOUT = 1000
 export const CACHE_WRITE_TIMEOUT = 10_000
 /** Milliseconds between two writes of one key: Workers KV takes one write per second to a key. */
 export const CACHE_WRITE_INTERVAL = 1000
+/** Milliseconds after an answer that could not be shared (`private`, a cookie) until the page is tried for a copy again. */
+export const CACHE_UNSHARED_TIME = 5000
 /** Times a session or the note of an `Idempotency-Key` is written before Workers KV's refusal counts as a failure. */
 export const KV_WRITE_TRIES = 3
 /** Milliseconds a request waits at most for a page that another one renders for both; past it, it renders the page. */

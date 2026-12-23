@@ -30,6 +30,17 @@ export const head = ({ data }: { data: Post }) => ({ title: `${data.title} · Bl
 
 Layouts and pages are merged from the root down. `title` and `description` are replaced by deeper levels, while `meta` and `links` accumulate.
 
+The function gets the page's `url` as well, for a canonical link or a link to share. A [prerendered](/docs/rendering) page
+is rendered once, by the build, which has to know where the site runs: it takes `i18n.site`, else `og.site`
+(`staticAdapter({ origin })` comes before both). Without one of them `url` starts with `http://localhost`. The build then
+names the pages whose links or tags hold that address. In an app with none of these settings, write the address yourself:
+
+```ts
+export const head = ({ url }: { url: URL }) => ({
+  links: [{ rel: 'canonical', href: `https://acme.dev${url.pathname}` }],
+})
+```
+
 ## Site-wide tags
 
 Favicons, theme colours and fonts go in `fyrqo.config.ts`:
@@ -114,7 +125,14 @@ export default function Card(p: { title: string; description: string; site: stri
 ```
 
 Its props are `title`, `description`, `path`, `site`, `lang`, `width` and `height`. Every element with more than one
-child needs `display:flex`. Fonts default to Inter 400 and 700; set `og.fonts` to TTF, OTF or WOFF files for others.
+child needs `display:flex`.
+
+Fonts default to Inter 400 and 700, with the Latin, Vietnamese, Greek and Cyrillic letters `@fontsource/inter` has. For
+other letters (Japanese, Arabic, emoji) or another look, list TTF, OTF or WOFF files in `og.fonts`, each like
+`{ path: 'src/fonts/NotoSansJP-Bold.ttf', name: 'Noto Sans JP', weight: 700 }`. The list replaces Inter. A letter that
+one file lacks comes from the next that has it.
+
+When no font has a letter, the picture shows a box in its place, and the build names the page and the letters.
 
 ## What Fyrqo adds for you
 

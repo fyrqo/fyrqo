@@ -93,3 +93,25 @@ describe.if(RUNTIMES.includes('deno') && RUNTIMES.includes('node'))('an answer t
     expect(await server.exited).toBe(0)
   }, 30_000)
 })
+
+describe.if(RUNTIMES.includes('deno'))('a channel', () => {
+  const server = join(import.meta.dir, '../../src/server/index.ts')
+  // Deno closes the request of an opened WebSocket: a step that reads its headers after that ends the connection.
+  test('opens over WebSocket', async () => {
+    const app = `(await import(${JSON.stringify(server)})).createHandler({
+      routes: [],
+      manifest: { islands: {}, loader: '' },
+      channels: { box: { echo: (_, data) => data } },
+    })`
+    const running = await serveProcess('deno', app, { workers: 1 })
+    expect((await running.pids(1)).size).toBe(1)
+    const ws = new WebSocket(`ws://127.0.0.1:${running.port}/_fyrqo/ch/box`)
+    const first = new Promise<string>((resolve) => {
+      ws.onmessage = ({ data }) => resolve(String(data))
+    })
+    expect(await Promise.race([first, Bun.sleep(5000)])).toContain('"t":"hello"')
+    ws.close()
+    running.signalAll('SIGTERM')
+    expect(await running.exited).toBe(0)
+  }, 30_000)
+})

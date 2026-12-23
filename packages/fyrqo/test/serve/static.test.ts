@@ -15,7 +15,10 @@ writeFileSync(join(dir, 'docs', 'intro.html'), '<h1>intro</h1>')
 writeFileSync(join(dir, '_fyrqo', 'a-123.js'), 'console.log(1)')
 writeFileSync(join(dir, 'data.bin'), '0123456789')
 writeFileSync(join(dir, 'model.glb'), 'glb')
-writeFileSync(join(dir, '.env'), 'SECRET=1')
+for (const folder of ['', '.well-known', '.well-known/.git', 'docs/.well-known']) {
+  mkdirSync(join(dir, folder), { recursive: true })
+  for (const file of ['.env', 'security.txt']) writeFileSync(join(dir, folder, file), 'SECRET=1')
+}
 writeFileSync(join(dir, 'noext'), 'plain')
 // Named as the build names a prerendered address, or by hand in public/.
 for (const file of [
@@ -155,6 +158,12 @@ for (const [name, files] of [
       expect(
         (await serve(get('/data.bin', { range: 'bytes=0-1' }), { ranges: false }))?.status,
       ).toBe(200)
+    })
+    test('/.well-known/ is no hidden folder; one inside it is', async () => {
+      expect((await serve(get('/.well-known/security.txt')))?.status).toBe(200)
+      for (const path of ['.well-known/.env', '.well-known/.git/security.txt', '.well-known'])
+        expect(await serve(get(`/${path}`))).toBeNull()
+      expect(await serve(get('/docs/.well-known/security.txt'))).toBeNull()
     })
     test('refuses traversal, NUL, backslashes, dotfiles, directories, other methods', async () => {
       for (const p of [

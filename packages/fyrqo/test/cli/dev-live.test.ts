@@ -119,9 +119,9 @@ test('dev refuses a body over the limit of the built server, and names the optio
     }
     for (const declared of [true, false]) {
       expect(await upload(100, declared)).toEqual([200, { got: 100 }])
-      expect(await upload(101, declared)).toEqual([
+      expect(await upload(101, declared)).toMatchObject([
         413,
-        { status: 413, message: 'Request body is larger than 100 bytes' },
+        { status: 413, detail: 'Request body is larger than 100 bytes' },
       ])
     }
     expect(said.mock.calls.map(([line]) => String(line).trim())).toEqual([

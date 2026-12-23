@@ -320,7 +320,10 @@ describe('audit events after the answer', () => {
       const { status, out, err } = await audited(hook)
       expect(status).toBe(200)
       expect(out).toEqual([])
-      expect(err[0]).toEqual(['[fyrqo] audit failed:', down])
+      expect(err[0]).toEqual([
+        expect.stringMatching(/^\[fyrqo\] audit failed \(request .+\):$/),
+        expect.stringContaining('Error: the audit store is away'),
+      ])
       expect(JSON.parse(String(err[1]?.[0]))).toMatchObject({
         audit: { event: 'order.refunded', details: { order: 7 } },
       })

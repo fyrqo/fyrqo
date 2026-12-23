@@ -267,13 +267,13 @@ fn errors_html_json_and_dev_messages() {
     assert!(body.contains("<h1>404</h1><p>Not found</p>"));
     let (status, h, body) = send(&a, req("GET", "/blog/boom", &[], ""));
     assert_eq!(status, 500);
-    assert_eq!(body, "{\"status\":500,\"message\":\"Something went wrong\"}");
-    assert_eq!(h["content-type"], "application/json; charset=utf-8");
+    assert!(body.contains(r#""status":500,"detail":"Something went wrong""#), "{body}");
+    assert_eq!(h["content-type"], "application/problem+json");
     let dev = app(AppOptions { dev: true, ..AppOptions::default() });
     let (_, _, body) = send(&dev, req("GET", "/blog/boom", &[], ""));
     assert!(body.contains("database down"));
     let (status, h, body) = send(&a, req("GET", "/nowhere", &[], ""));
-    assert_eq!((status, body.as_str()), (404, "{\"status\":404,\"message\":\"Not found\"}"));
+    assert_eq!((status, body.contains(r#""detail":"Not found""#)), (404, true));
     // The next release may have the address. An endpoint's own error is the app's to keep or not.
     assert_eq!(h["cache-control"], "no-store");
     assert!(!send(&a, req("GET", "/blog/boom", &[], "")).1.contains_key("cache-control"));
@@ -362,8 +362,8 @@ fn route_lists_from_options_or_env() {
     };
     let api = app(AppOptions { routes: lists(Some(vec![rule("/api", false)]), None), ..AppOptions::default() });
     // No page is served: errors are JSON, even for browsers.
-    let (status, _, body) = send(&api, req("GET", "/blog/hi", &[HTML], ""));
-    assert_eq!((status, body.as_str()), (404, "{\"status\":404,\"message\":\"Not found\"}"));
+    let (status, h, _) = send(&api, req("GET", "/blog/hi", &[HTML], ""));
+    assert_eq!((status, h["content-type"].to_str().unwrap()), (404, "application/problem+json"));
     assert_eq!(send(&api, req("GET", "/api/hello", &[], "")).0, 200);
     let some = app(AppOptions { routes: lists(None, Some(vec![rule("/api", false)])), ..AppOptions::default() });
     assert_eq!(send(&some, req("GET", "/api/hello", &[], "")).0, 404);
@@ -501,6 +501,100 @@ fn streaming_suspense_sends_the_shell_then_regions() {
         assert_eq!(next_chunk(&mut body).await.unwrap(), "</body></html>");
         assert!(next_chunk(&mut body).await.is_none());
     });
+}
+
+/// A platform whose timers end.
+struct KeepsTime;
+
+impl Platform for KeepsTime {
+    fn env(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn wait_until(&self, task: fyrqo::BoxFuture<'static, ()>) {
+        drop(task);
+    }
+    fn now_ms(&self) -> f64 {
+        real_now_ms()
+    }
+    #[allow(clippy::cast_precision_loss)]
+    fn sleep(&self, ms: u64) -> fyrqo::BoxFuture<'static, ()> {
+        let end = real_now_ms() + ms as f64;
+        Box::pin(std::future::poll_fn(move |cx| {
+            cx.waker().wake_by_ref();
+            if real_now_ms() < end { std::task::Poll::Pending } else { std::task::Poll::Ready(()) }
+        }))
+    }
+}
+
+/// A region that streams, and fails or never ends: `<Suspense><Await value={data.late}>…`.
+async fn late_region(r: fyrqo::Render, late: Value) -> fyrqo::Result<Value> {
+    r.suspense(
+        move |r| Box::pin(async move { Ok(Value::html(esc(&r.wait(late).await?))) }),
+        |_| async { Ok(Value::html("…")) },
+    )
+    .await
+}
+
+#[test]
+fn a_region_that_fails_while_it_streams_shows_what_the_boundary_around_it_shows() {
+    use fyrqo::BoxFuture;
+    type Shows = fn(fyrqo::Render, Value) -> BoxFuture<'static, fyrqo::Result<Value>>;
+    let says: Shows = |_, e| Box::pin(async move { Ok(Value::html(format!("[{}]", esc(&e.get("message"))))) });
+    let fails: Shows = |_, _| Box::pin(async { Err(fyrqo::other("worse")) });
+    // What the page has around its region, the inner one first, what takes the place of the region, and what is reported.
+    let cases: [(&[Shows], &str, Option<&str>, usize); 6] = [
+        (&[says], "/fails", Some("[down]"), 0),
+        (&[says, fails], "/fails", Some("[down]"), 0),
+        (&[fails, says], "/fails", Some("[worse]"), 0),
+        (&[says], "/hangs", Some("[The page took too long to load]"), 0),
+        (&[], "/fails", None, 1),
+        (&[], "/hangs", None, 1),
+    ];
+    for (around, path, shown, reported) in cases {
+        let mut route = Route::new("/[how]");
+        let around = around.to_vec();
+        route.page = Some(PageModule::new(Arc::new(move |r: fyrqo::Render, props: Value| {
+            let late = props.get("data").get("late");
+            let mut view: Box<dyn FnOnce(fyrqo::Render) -> BoxFuture<'static, fyrqo::Result<Value>> + Send> =
+                Box::new(move |r| Box::pin(late_region(r, late)));
+            for shows in around.clone() {
+                let inner = view;
+                view = Box::new(move |r| Box::pin(async move { r.error_boundary(inner, shows).await }));
+            }
+            view(r)
+        })));
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let told = heard.clone();
+        let a = App::builder()
+            .route(route)
+            .loader("/[how]", |ctx| async move {
+                let hangs = ctx.param("how") == Some("hangs");
+                let late = fyrqo::defer(async move {
+                    let mut asked = 0;
+                    std::future::poll_fn(move |cx| {
+                        asked += 1;
+                        cx.waker().wake_by_ref();
+                        if hangs || asked < 3 { std::task::Poll::Pending } else { std::task::Poll::Ready(()) }
+                    })
+                    .await;
+                    Err::<String, _>(fyrqo::other("down"))
+                });
+                Ok(HashMap::from([("late", late)]))
+            })
+            .on_error(fyrqo::app::error_fn(move |e: Value| {
+                told.lock().unwrap().push(e.get("where").to_js_string());
+                async { Ok(Value::Undefined) }
+            }))
+            .options(serde_json::from_str(r#"{ "renderTimeout": 40 }"#).unwrap())
+            .build()
+            .unwrap();
+        let (status, _, body) = send_on(&a, req("GET", path, &[HTML], ""), Arc::new(KeepsTime));
+        assert_eq!(status, 200);
+        assert!(body.contains("<fyrqo-suspense id=\"fq1\">…</fyrqo-suspense>"), "{body}");
+        let sent = body.split_once("<template data-fq=\"1\">").and_then(|(_, rest)| rest.split_once("</template>"));
+        assert_eq!(sent.map(|(html, _)| html), shown, "{path}");
+        assert_eq!(*heard.lock().unwrap(), vec!["stream"; reported], "{path}");
+    }
 }
 
 /// A one-shot signal usable from the test thread.
@@ -1321,8 +1415,8 @@ fn rate_limits_answer_429_before_the_handler() {
     assert_eq!(status, 200);
     let policies: Vec<&str> = h.get_all("ratelimit-policy").iter().map(|v| v.to_str().unwrap()).collect();
     assert_eq!(policies, ["\"/api/*\";q=5;w=60", "\"/api/login\";q=1;w=60"]);
-    let (status, h, body) = send(&a, req("POST", "/api/login", &[], ""));
-    assert_eq!((status, body.as_str()), (429, "Too Many Requests"));
+    let (status, h, _) = send(&a, req("POST", "/api/login", &[], ""));
+    assert_eq!(status, 429);
     assert_eq!(h["cache-control"], "no-store");
     assert!(h["retry-after"].to_str().unwrap().parse::<u64>().unwrap() <= 60);
 }
@@ -1466,6 +1560,29 @@ fn sri_puts_the_import_map_first_and_integrity_on_the_build_files() {
     let (_, _, body) = send(&a, req("GET", "/plain", &[HTML], ""));
     assert!(!body.contains("importmap"), "{body}");
     assert!(body.contains("integrity=\"sha384-BBB\""), "{body}");
+}
+
+/// `elements`: a page registers those of its route, and one drawn without a route has a loader of its own.
+#[test]
+fn a_page_drawn_without_a_route_loads_its_elements() {
+    let manifest: fyrqo::spec::ClientManifest = serde_json::from_value(serde_json::json!({
+        "islands": { ":elements:/": "/_fyrqo/home.js", ":elements:*": "/_fyrqo/missing.js" },
+        "loader": "",
+    }))
+    .unwrap();
+    let page = |html: &'static str| {
+        PageModule::new(Arc::new(move |_r: fyrqo::Render, _props: Value| {
+            Box::pin(async move { Ok(Value::html(html)) })
+        }))
+    };
+    let mut home = Route::new("/");
+    home.page = Some(page("<p>home</p>"));
+    let a = App::builder().manifest(manifest).route(home).not_found(page("<x-one></x-one>")).build().unwrap();
+    for (path, status, script) in [("/", 200, "home"), ("/nowhere", 404, "missing")] {
+        let (s, _, body) = send(&a, req("GET", path, &[HTML], ""));
+        let loader = format!("<fyrqo-island data-c=\"/_fyrqo/{script}.js\" data-e=\"Elements\"");
+        assert!(s == status && body.contains(&loader), "{path}: {s} {body}");
+    }
 }
 
 /// `css.split` (RFC 0009): a page links the shared sheet, then its route's own (inlined or linked), with its fonts,

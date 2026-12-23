@@ -81,21 +81,14 @@ export function rulesOf(options: {
   }
 }
 
-/** The 413 for a body over `bodyLimit`. */
-const tooLarge = (): Response =>
-  new Response('Payload Too Large', {
-    status: 413,
-    headers: { 'content-type': 'text/plain; charset=utf-8', connection: 'close' },
-  })
-
 /**
  * `bodyLimit`: the request as it may go on (`Content-Length` within the limit, or a body without one read here
- * whole, up to the limit), or the 413 for one over it.
+ * whole, up to the limit), or `undefined` for one whose body is larger.
  */
-export async function limitBody(request: Request, limit: number): Promise<Request | Response> {
+export async function limitBody(request: Request, limit: number): Promise<Request | undefined> {
   if (!request.body) return request
   const length = request.headers.get('content-length')
-  if (length !== null) return Number(length) > limit ? tooLarge() : request
+  if (length !== null) return Number(length) > limit ? undefined : request
   const reader = request.body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
@@ -105,7 +98,7 @@ export async function limitBody(request: Request, limit: number): Promise<Reques
     size += value.byteLength
     if (size > limit) {
       await reader.cancel()
-      return tooLarge()
+      return undefined
     }
     chunks.push(value)
   }

@@ -2980,6 +2980,12 @@ export class Emitter {
     return `{ ${this.captures(nodes, scope)} move |r: fyrqo::Render| -> fyrqo::BoxFuture<'static, fyrqo::Result<fyrqo::Value>> { Box::pin(async move { #[allow(unused_variables)] let r = r; Ok(${body()}) }) } }`
   }
 
+  /** The same for what an `<ErrorBoundary>` shows, once for each part of its children that fails with `e`. */
+  private onError(node: Node | undefined, scope: Scope, body: () => string): string {
+    const kept = this.captures([node], scope)
+    return `{ ${kept} move |r: fyrqo::Render, e: fyrqo::Value| -> fyrqo::BoxFuture<'static, fyrqo::Result<fyrqo::Value>> { ${kept} Box::pin(async move { #[allow(unused_variables)] let (r, e) = (r, e); Ok(${body()}) }) } }`
+  }
+
   private component(node: Node, scope: Scope): string {
     const name = jsxName(node.openingElement.name)
     const b = scope.get(name)
@@ -3092,15 +3098,15 @@ export class Emitter {
       }
       case 'ErrorBoundary': {
         const f = fallbackNode ? unwrapTs(fallbackNode) : undefined
-        let onErr = 'fyrqo::Value::Undefined'
-        if (f && isFn(f)) {
+        const shown = (): string => {
+          if (!f || !isFn(f)) return fallback(scope)
           const es = scope.child()
-          const eb = this.bindPattern(f.params[0], 'fyrqo::answers::caught(e)', es, THROWN)
+          const eb = this.bindPattern(f.params[0], 'e', es, THROWN)
           if (f.params[1]) es.set(f.params[1].name, { kind: 'closure', node: f })
-          onErr = `{ ${eb} ${this.fnBodyValue(f, es, [])} }`
-        } else if (f) onErr = this.expr(f, scope)
+          return `{ ${eb} ${this.fnBodyValue(f, es, [])} }`
+        }
         const kidNodes = kids.map((k) => k.node)
-        return `match (${this.region(kidNodes, scope, () => childrenValue(scope))})(r.clone()).await { Ok(v) => v, Err(e) => ${onErr} }`
+        return `r.error_boundary(${this.region(kidNodes, scope, () => childrenValue(scope))}, ${this.onError(fallbackNode ?? undefined, scope, shown)}).await?`
       }
     }
     return this.fail(node, `<${kind}> is not supported.`)

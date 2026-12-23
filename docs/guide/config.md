@@ -145,7 +145,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.static.ranges` | `boolean` | `true` | Answer `Range` requests. |
 | `server.static.etag` | `boolean` | `false` | `true`: an `ETag` from the size and date of each file, with a 304 when the request has it. |
 | `server.static.lastModified` | `boolean` | `true` | `Last-Modified` on each file, with a 304 for `If-Modified-Since`. |
-| `server.static.dotfiles` | `boolean` | `false` | Serve dotfiles. |
+| `server.static.dotfiles` | `boolean` | `false` | Serve dotfiles. `/.well-known/` is served without it. |
 | `server.static.types` | `object of string` | — | Media types by extension. |
 | `server.compression` | `boolean \| object` | `false` | Compression of text responses: `true`, or settings, turn it on. Now the `compression()` plugin (`fyrqo/plugins`); works until 1.0. |
 | `server.compression.enabled` | `boolean` | `true` | Compress (giving the settings turns it on). |
@@ -270,13 +270,13 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `og.mode` | `"render" \| "files"` | `"render"` | Draw cards or read existing local images and fill missing tags without rendering. |
 | `og.missing` | `"error" \| "warn"` | `"error"` | Fail or warn and skip pages with missing or invalid files in files mode. |
 | `og.template` | `string` | `"src/og.tsx"` | The card component (a default export taking `{ title, description, path, site, lang, width, height }`). |
-| `og.site` | `string` | — | Origin the image URLs are made absolute with (`https://acme.dev`). Default: each page's canonical link. |
+| `og.site` | `string` | — | Origin of the site (`https://acme.dev`): the image URLs are made absolute with it, and a prerendered page has it in its `url` (`i18n.site` comes first there). Default: each page's canonical link. |
 | `og.name` | `string` | — | Site name on the built-in card; also cut from the end of page titles. Default: what follows the last `\|`, `–` or `—` of the title. |
 | `og.logo` | `string` | — | Logo on the built-in card: an SVG or PNG file. |
 | `og.background` | `string` | — | Background colour of the built-in card. |
 | `og.foreground` | `string` | — | Text colour of the built-in card. |
 | `og.accent` | `string` | — | Accent colour of the built-in card. |
-| `og.fonts` | `object[]` | — | Fonts the card uses. Default: Inter 400 and 700. |
+| `og.fonts` | `object[]` | — | Fonts the card uses. Default: Inter 400 and 700, with its Latin, Greek and Cyrillic letters. |
 | `og.width` | `number` | `1200` | Image width. |
 | `og.height` | `number` | `630` | Image height. |
 | `og.dir` | `string` | `"og"` | Folder of the images in the output: the image of `/docs/routing` is served at `/og/docs/routing.png`. |
@@ -503,7 +503,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `i18n.scripts` | `string[]` | — | Globs enabling TS and JS source extraction and the script heuristic in render functions. |
 | `i18n.translatePaths` | `boolean` | `false` | Collect literal page segments as `route` messages. Accept either URL and generate translated links for prefix and domain routing. |
 | `i18n.switch` | `"swap" \| "reload"` | `"swap"` | `setLocale()`: swap the page in place, or load it. |
-| `i18n.site` | `string` | — | Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`). Default: the request's; prerendered pages without it get root-relative links. |
+| `i18n.site` | `string` | — | Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`), and in the `url` of a prerendered page. Default: the request's; prerendered pages without it get root-relative links. |
 | `i18n.crawlers` | `string[]` | `["bot","crawl","spider","slurp","facebookexternalhit","embedly","lighthouse","preview"]` | User agents never redirected by `Accept-Language`, as parts of the `User-Agent` (any case): crawlers index every locale from its own URL. Replaces the built-in list. A client that sends no `Accept-Language` is never redirected either way. |
 | `i18n.redirectStatus` | `number` | `302` | Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale: `301`, `302`, `303`, `307` or `308`. |
 | `preferences` | `object` | — | Reader preferences declared with `preference()` from `fyrqo/store`: where they are kept. |
@@ -675,6 +675,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `assetsPrefix` (catalog chunks are in its `i18n/` folder) |
 | `PROFILE_CPU_SECONDS` | `5` | the request: `?cpu=<seconds>` (this is `?cpu` alone) |
 | `VERCEL_ISR_RUNTIME` | `"nodejs22.x"` | `vercelAdapter({ isr: { runtime } })` chooses the Node runtime of public prerender functions. |
+| `PRERENDER_ORIGIN` | `"http://localhost"` | `i18n.site`, `og.site`, `staticAdapter({ origin })` |
 | `SERVICES_WORK_DIR` | `"services"` | `workDir`: each service works in `<workDir>/services/<name>`. |
 | `SERVICE_PARALLEL` | `2` | `--parallel=N` on dev, preview and build |
 | `I18N_MIN_COVERAGE` | `100` | `fyrqo i18n check --min <percent>` |
@@ -711,6 +712,7 @@ These can't be changed, and this is why.
 | `OTLP_RETRY_DELAY` | `1000` | The OTLP/HTTP specification asks for a growing pause after a failure. |
 | `OTLP_RETRY_MAX_DELAY` | `30000` | Bound that pause, so a collector that is back is found soon. |
 | `LOG_BUFFER_BYTES` | `16777216` | Bound the memory of log lines nobody reads. |
+| `LOG_ERRORS` | `10` | Bound one entry of the log when errors name each other as their cause. |
 | `ACCEPT_RETRY_MS` | `100` | Back off after a socket accept error to avoid a busy loop. |
 | `CONNECTION_RUNS` | `200` | A form or a write runs to its end on the Rust server when its visitor leaves. This bounds how many one connection leaves behind. |
 | `HTTP3_HEADER_BYTES` | `65536` | Bounds the memory of a request on the Rust server before the app sees it. Browsers and proxies keep headers far smaller. |
@@ -723,6 +725,11 @@ These can't be changed, and this is why.
 | `COMPRESS_INLINE_BYTES` | `16384` | A page or answer up to this size compresses in a fraction of a millisecond, which holds up no other request. |
 | `LOADER_PROMISE_VALUES` | `1000` | Bounds what the search for promises adds to a page with large data: about 5 microseconds. `defer` needs no search. |
 | `INIT_RETRY_MAX` | `30000` | Bounds how long an instance stays out of service after what its `init` needs is back. `server.restartDelay` sets the first pause. |
+| `WORKER_TELL_TIMEOUT` | `1000` | Bounds how long `revalidatePath()` waits for a worker that hangs. Workers of one machine answer in milliseconds. |
+| `WORKER_STORE_INTERVAL` | `50` | Keeps an `app` store that changes at every request from filling the line between the workers. The first change goes at once. |
+| `WORKER_CHANGES_INTERVAL` | `10` | Keeps stores with a key, of which every request may change another one, from filling that line. What one request changes goes at once. |
+| `WORKER_STORE_SIZE` | `65536` | Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size. |
+| `WORKER_STORES` | `1000` | Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first. |
 | `START_RETRY_AFTER` | `5` | Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it. |
 | `SHUTDOWN_AGAIN` | `500` | Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it. |
 | `PORTABLE_STRING_LIMIT` | `16777216` | Bound memory for a single string expansion in portable code. |
@@ -745,6 +752,7 @@ These can't be changed, and this is why.
 | `ENV_RUNTIME` | `"FYRQO_RUNTIME"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_STAGE` | `"FYRQO_ENV"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_WORKERS` | `"FYRQO_WORKERS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
+| `ENV_SUPERVISOR` | `"FYRQO_SUPERVISOR"` | Goes from a server to the workers it starts, and is read by them alone. |
 | `PROFILE_CPU_SAMPLE_US` | `1000` | V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes. |
 | `ENV_PORT` | `"PORT"` | The variable hosts set for the port to listen on. |
 | `ENV_TLS_CERT` | `"FYRQO_TLS_CERT"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
@@ -781,6 +789,7 @@ These can't be changed, and this is why.
 | `CACHE_READ_TIMEOUT` | `1000` | How many milliseconds a request waits for `app.cache.store`. Then the page is rendered. A store of your own can give up sooner. |
 | `CACHE_WRITE_TIMEOUT` | `10000` | How many milliseconds a write to `app.cache.store` may take before it counts as failed. No visitor waits for it. |
 | `CACHE_WRITE_INTERVAL` | `1000` | Workers KV takes one write per second to a key. The copies in every cache store get that pace, and the server answers from the newest one meanwhile. A session that KV refuses as too soon is written again after this many milliseconds. |
+| `CACHE_UNSHARED_TIME` | `5000` | After an answer that nobody may share, each visitor of that page gets a render of their own. After this many milliseconds, or after the first answer that could be shared, the server tries for a copy again. |
 | `KV_WRITE_TRIES` | `3` | How often a changed session, or the note of an `Idempotency-Key`, is written when Workers KV refuses it as too soon. Then the request fails. |
 | `SHARED_RUN_TIMEOUT` | `30000` | One request renders a page with `revalidate` for all who wait for it. After this many milliseconds, another one renders it anew. |
 | `SHARED_RUN_SILENCE` | `3000` | On a Rust Worker, one request does the work that several wait for (`init`, the render of a page with `revalidate`), and gives a sign of life every second. After this many milliseconds without one, another request begins the work anew. |

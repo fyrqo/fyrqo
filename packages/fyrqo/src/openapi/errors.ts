@@ -64,7 +64,8 @@ const field = (problem: unknown, key: string): string | undefined => {
 
 /**
  * A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
- * `null`). `isApiError<typeof getUser>(e)` types `problem` by `status`.
+ * `null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
+ * `isApiError<typeof getUser>(e)` types `problem` by `status`.
  */
 export class ApiError<
   F extends { status: number; problem: unknown } = { status: number; problem: ProblemBody | null },

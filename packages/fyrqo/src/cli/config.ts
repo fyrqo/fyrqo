@@ -640,7 +640,7 @@ export interface I18nConfig {
   /** Collect route segments and publish translated links with prefix or domain routing. */
   translatePaths?: boolean
   switch?: 'swap' | 'reload'
-  /** Absolute origin for alternate, canonical and sitemap URLs. */
+  /** Absolute origin for alternate, canonical and sitemap URLs, and in the `url` of prerendered pages. */
   site?: string
   /**
    * User agents never redirected by `Accept-Language`, as substrings (any case): crawlers index every locale from

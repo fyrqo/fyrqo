@@ -110,8 +110,8 @@ function effect(fn: () => void): () => void
 
 #### `ErrorBoundary`
 
-Renders `fallback` instead of `children` when they throw: while rendering on the server,
-or while rendering or updating in the browser. `reset()` renders `children` again.
+Renders `fallback` instead of `children` when they throw: while rendering on the server, also in a `Suspense`
+region that streams later, or while rendering or updating in the browser. `reset()` renders `children` again.
 
 ```ts
 function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element
@@ -1548,7 +1548,7 @@ Undo and redo for a store (`history()`); loaded only by apps that use it.
 | `routes?` | `string[]` | The paths the store lives on, as header rules match them: `/checkout` exactly, `/checkout/*` everything under it. Leaving them by client navigation ends the instance and clears its saved copy; in development, using it elsewhere is an error. |
 | `scope?` | `'request' \| 'session' \| 'app' \| 'browser'` | Which instance `useStore` gets on the server (RFC 0016). In the browser every scope is the page's one instance. |
 | `handoff?` | `boolean \| (keyof T & string)[]` | What goes to the browser with a page that uses the store: `true` (the default, except for `app`), `false`, or the fields that may (server-only fields such as tokens never reach the HTML). |
-| `sync?` | `boolean` | `true` on an `app` store: every server instance (process, server or isolate) keeps it in step through the app's pub/sub adapter (`drivers.pubsub` in src/hooks.ts). Each change is published, and of two changes to one field the later one wins on every instance. Without an adapter it warns, and each instance keeps its own. Default `false`. |
+| `sync?` | `boolean` | `true` on an `app` store: every server instance (process, server or isolate) keeps it in step through the app's pub/sub adapter (`drivers.pubsub` in src/hooks.ts). Each change is published, and of two changes to one field the later one wins on every instance. Without an adapter it warns, and only the workers of one server share it, as they do by default (`server.workers`), save for instances of classes and changes over 64 KB. `false`: each worker keeps its own. |
 
 #### `UseStoreOptions`
 
@@ -2121,7 +2121,8 @@ function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleResolution
 
 Drops the cached copy of `path` (and its query-string variants) for every host and locale, so the next
 request renders it fresh. Call it after changing data, from an action or an endpoint: a render of the page
-that is on its way when it is called read the data before, and is not cached.
+that is on its way when it is called read the data before, and is not cached. With several workers on this machine
+(`server.workers`), each drops its copy.
 
 ```ts
 function revalidatePath(path: string): Promise<void>
@@ -2130,9 +2131,10 @@ function revalidatePath(path: string): Promise<void>
 #### `revalidateTag`
 
 Drops every cached copy whose route lists `tag` in `revalidate.tags`, in every app this instance serves, so
-the next request renders it fresh. A render of such a copy on its way when it is called is not cached. The tags
-are this instance's: with a store shared between instances, call it where the copies were made. With `app.cdn`,
-the host's CDN drops its copies of the tag too (a failed purge is logged, not thrown).
+the next request renders it fresh. A render of such a copy on its way when it is called is not cached. This
+instance serves no older copy from then on, however many its store holds, and neither do the other workers of its
+machine. Other servers that share the store go on with the copies this one never saw. With `app.cdn`, the host's
+CDN drops its copies of the tag too (a failed purge is logged, not thrown).
 
 ```ts
 function revalidateTag(tag: string): Promise<void>
@@ -2264,7 +2266,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `SqlStatement` | One statement of a `batch`. |
 | `StoredFile` | A stored file. |
 | `TlsInfo` | `ctx.tls`. |
-| `TypedResponse` | A `Response` that remembers the type of its JSON body, for the typed API client (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). |
+| `TypedResponse` | A `Response` that remembers the type of its JSON body, as the client reads it, for the typed API client (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). |
 | `VerifyWebhookOptions` | `verifyWebhook()`'s options. |
 | `WebhookEvent` | A delivery that passed. |
 | `WebhookHeaders` | The headers of a signed delivery, to send with its body (a type, so it is a `HeadersInit` as is). |
@@ -3044,12 +3046,12 @@ A stored file: its bytes as a stream, and what is known about it.
 
 #### `TypedResponse`
 
-A `Response` that remembers the type of its JSON body, for the typed API client
+A `Response` that remembers the type of its JSON body, as the client reads it, for the typed API client
 (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). Types only.
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `~data?` | `() => T` |  |
+| `~data?` | `() => FromJson<T>` |  |
 
 #### `VerifyWebhookOptions`
 
@@ -3723,7 +3725,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `scripts?` | `string[]` |  |
 | `translatePaths?` | `boolean` | Collect route segments and publish translated links with prefix or domain routing. |
 | `switch?` | `'swap' \| 'reload'` |  |
-| `site?` | `string` | Absolute origin for alternate, canonical and sitemap URLs. |
+| `site?` | `string` | Absolute origin for alternate, canonical and sitemap URLs, and in the `url` of prerendered pages. |
 | `crawlers?` | `string[]` | User agents never redirected by `Accept-Language`, as substrings (any case): crawlers index every locale from its own URL. Replaces the built-in list of search and link-preview bots. A client that sends no `Accept-Language` is never redirected either way. |
 | `redirectStatus?` | `301 \| 302 \| 303 \| 307 \| 308` | Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale. Default 302. |
 
@@ -4108,7 +4110,8 @@ The typed client for the app's own endpoints. See [Serving some routes](/docs/ap
 #### `ApiError`
 
 A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
-`null`). `isApiError<typeof getUser>(e)` types `problem` by `status`.
+`null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
+`isApiError<typeof getUser>(e)` types `problem` by `status`.
 
 ```ts
 class ApiError<F extends {
@@ -4661,7 +4664,8 @@ function apiDts(doc: Json, module?: string): string
 #### `ApiError`
 
 A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
-`null`). `isApiError<typeof getUser>(e)` types `problem` by `status`.
+`null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
+`isApiError<typeof getUser>(e)` types `problem` by `status`.
 
 ```ts
 class ApiError<F extends {
@@ -8937,7 +8941,7 @@ function staticAdapter(options?: StaticAdapterOptions): {
 | Member | Type | What it is |
 | --- | --- | --- |
 | `dir?` | `string` | Output directory, relative to `outDir`. Default `static`. |
-| `origin?` | `string` | Origin used for prerender requests. Default `http://localhost`. |
+| `origin?` | `string` | Origin of the pages while they are rendered, which they read as their `url`. Default `i18n.site` or `og.site`, else `http://localhost`. |
 | `paths?` | `string[]` | Extra paths to render, e.g. pages only reachable by params without `prerender = { entries }`. |
 | `localeWorker?` | `boolean` | Bundle the locale Worker and concrete page rules for Cloudflare Pages. Off by default. |
 
@@ -9282,10 +9286,11 @@ function remoteRegex(pattern: string): string
 
 #### `renderNative`
 
-Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin).
+Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin). `answers`: a file for the
+headers of the endpoints' answers, as JSON by the job's file.
 
 ```ts
-function renderNative(binary: string, outDir: string, out: string, jobs: readonly NativeRenderJob[]): Promise<void>
+function renderNative(binary: string, outDir: string, out: string, jobs: readonly NativeRenderJob[], answers?: string): Promise<void>
 ```
 
 #### `staticPathRules`

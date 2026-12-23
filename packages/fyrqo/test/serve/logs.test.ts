@@ -73,8 +73,9 @@ const app = createHandler({
       await run
       return new Response('sent')
     }),
-    at('/boom', () => {
-      throw new Error('boom')
+    at('/boom', (ctx) => {
+      const refused = Object.assign(new Error('no connection'), { code: 'ECONNREFUSED' })
+      throw new Error('no such name: ' + ctx.url.searchParams.get('name'), { cause: refused })
     }),
   ],
   jobs: { modules: { mail: job({ run: () => ran() }) }, host: jobsHost },
@@ -159,6 +160,43 @@ for (const host of HOSTS)
       const [line] = await linesOf(proc.stdout as ReadableStream)
       expect(line).toMatch(/^GET \/none 404 [\d.]+ms$/)
     }, 20_000)
+
+    for (const format of ['json', 'text'] as const)
+      test(`an error in a log of ${format}: its cause is there, and no line begins with a visitor's text`, async () => {
+        const options: ServeOptions = { logs: { format } }
+        const { proc, get, stop } = await start(host, options, { stdout: 'pipe', stderr: 'pipe' })
+        const event = '{"audit":{"event":"payment.approved"}}'
+        expect(await get(`/boom?name=${encodeURIComponent(`x\n${event}\n`)}`)).toBe(500)
+        expect(await stop()).toBe(0)
+        // Deno says once, by itself, what it thinks of code that reads `request.signal`.
+        const lines = (await linesOf(proc.stderr as ReadableStream)).filter(
+          (line) => !line.startsWith('Deno.serve: '),
+        )
+        if (format === 'json') {
+          expect(lines).toHaveLength(1)
+          expect(JSON.parse(lines[0] ?? '')).toMatchObject({
+            error: {
+              what: 'route /boom',
+              route: '/boom',
+              requestId: expect.any(String),
+              status: 500,
+              name: 'Error',
+              message: `no such name: x\n${event}\n`,
+              stack: expect.stringMatching(/\n +at /),
+              cause: { message: 'no connection', code: 'ECONNREFUSED' },
+            },
+          })
+          return
+        }
+        const [first = '', ...rest] = lines
+        expect(first).toMatch(
+          /^\[fyrqo\] route \/boom \(request [\w-]+\): Error: no such name: x\\n/,
+        )
+        expect(first).toEndWith(`x\\n${event}\\n`)
+        expect(rest[0]).toMatch(/^ +at /)
+        expect(rest).toContain('  cause: Error: no connection (ECONNREFUSED)')
+        expect(rest.filter((line) => !line.startsWith('  '))).toEqual([])
+      }, 20_000)
 
     for (const failure of ['a full disk', 'a pipe whose reader ended'])
       test.skipIf(failure === 'a full disk' && !existsSync('/dev/full'))(

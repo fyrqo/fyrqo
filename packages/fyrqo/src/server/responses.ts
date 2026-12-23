@@ -67,11 +67,38 @@ export function redirect(
 }
 
 /**
- * A `Response` that remembers the type of its JSON body, for the typed API client
+ * `T` as whoever reads its JSON finds it: a `Date` is a string there, a `Map` or a `Set` an empty object. Seven levels
+ * down a type stays as it is, since one that holds itself (`type Json = … | Json[]`) would never end.
+ */
+type FromJson<T, Depth extends 0[] = []> = unknown extends T
+  ? T
+  : Depth['length'] extends 7
+    ? T
+    : T extends { toJSON(key?: never): infer J }
+      ? JsonOf<J, Depth>
+      : JsonOf<T, Depth>
+type JsonOf<T, Depth extends 0[]> = unknown extends T
+  ? T
+  : T extends string | number | boolean | null | undefined
+    ? T
+    : T extends bigint
+      ? never
+      : T extends symbol | ((...args: never[]) => unknown)
+        ? undefined
+        : T extends ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>
+          ? Record<never, never>
+          : T extends readonly unknown[]
+            ? number extends T['length']
+              ? FromJson<T[number], [...Depth, 0]>[]
+              : { [K in keyof T]: FromJson<T[K], [...Depth, 0]> }
+            : { [K in keyof T]: FromJson<T[K], [...Depth, 0]> }
+
+/**
+ * A `Response` that remembers the type of its JSON body, as the client reads it, for the typed API client
  * (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). Types only.
  */
 export interface TypedResponse<T> extends Response {
-  readonly '~data'?: () => T
+  readonly '~data'?: () => FromJson<T>
 }
 
 /** Creates a JSON `Response`; its body's type reaches the typed API client. */
@@ -91,6 +118,16 @@ export function htmlResponse(html: string, status: number, headers: Headers): Re
 
 /** Headers the framework set as defaults on a response, which `headers` rules may replace. */
 export const defaulted = new WeakMap<Response, Set<string>>()
+
+/** In `defaulted`: an answer with the session's cookie. No rule lets a cache keep it. */
+const PERSONAL: Set<string> = new Set()
+
+/** Nobody but the visitor keeps the answer: a CDN would follow the fields of its own (RFC 9213) before `Cache-Control`. */
+function keptByNobody(headers: Headers): void {
+  headers.set('cache-control', 'private, no-store')
+  for (const name of [...headers.keys()])
+    if (name.endsWith('cdn-cache-control') || name === 'surrogate-control') headers.delete(name)
+}
 
 /** `to` in place of `from`: the headers that were defaults on `from` are on `to` too. */
 function sameDefaults(from: Response, to: Response): Response {
@@ -121,6 +158,7 @@ export function withHeaderRules(
   const own = defaulted.get(response)
   const apply = (headers: Headers): void => {
     applyHeaderRules(headers, versioned === undefined ? path : [path, versioned], rules, own)
+    if (own === PERSONAL) keptByNobody(headers)
     if (nonce) nonce.apply(headers, nonce.value)
   }
   try {
@@ -166,18 +204,14 @@ export function finish(
   return response
 }
 
-/** `response` with a `Set-Cookie` added (on a copy when its headers can't change: `Response.redirect`'s). */
+/** `response` with the session's `Set-Cookie`: for this visitor alone, whatever the app says of caches. */
 export function withCookie(response: Response, cookie: string): Response {
-  try {
-    response.headers.set('cache-control', 'private, no-store')
-    response.headers.append('set-cookie', cookie)
-    return response
-  } catch {
-    const copy = new Response(response.body, response)
-    copy.headers.set('cache-control', 'private, no-store')
-    copy.headers.append('set-cookie', cookie)
-    return copy
-  }
+  const out = editHeaders(response, (headers) => {
+    keptByNobody(headers)
+    headers.append('set-cookie', cookie)
+  })
+  defaulted.set(out, PERSONAL)
+  return out
 }
 
 export function plainError(status: number, message: string, headers = new Headers()): Response {
@@ -228,6 +262,21 @@ export function endpointAnswer(
   return versionHeader ? varyOn(out, versionHeader) : out
 }
 
+/**
+ * What a server refuses a request with, to throw: an error like the app's, so an API gets JSON and a browser the error
+ * page. `fields` go on the answer, and no cache keeps it.
+ */
+export function refusal(
+  headers: Pick<Headers, 'set'>,
+  status: number,
+  message: string,
+  fields: Record<string, string> = {},
+): HttpError {
+  headers.set('cache-control', 'no-store')
+  for (const [name, value] of Object.entries(fields)) headers.set(name, value)
+  return error(status, message)
+}
+
 /** Copies headers set during the request (cookies, etc.) onto a response thrown or returned early. */
 export function withHeaders(response: Response, headers: Headers): Response {
   if ([...headers].length === 0) return response
@@ -259,6 +308,13 @@ export function clearPagesAhead(request: Request, response: Response): Response 
 }
 
 /**
+ * Whether the client router sent a form with this request, or a form's answer led here: a redirect after a post is
+ * asked for with `GET`, and with the key that only forms have.
+ */
+const ofForm = ({ method, headers }: Request): boolean =>
+  method === 'POST' || headers.has('idempotency-key')
+
+/**
  * What the client router has to be told, as its `fetch` follows a redirect without a word: a form that leads to another
  * origin, which only a document can follow without CORS, and (`session`) that the visitor's session ended or another one
  * began. The router then lets the document go to where the answer leads. (Not after a `307` or `308` to a form: that one
@@ -269,7 +325,8 @@ export function navigationRedirect(
   response: Response,
   session = false,
 ): Response {
-  if (request.headers.get(NAV_HEADER) !== '1') return response
+  // The answer first: on Deno nobody can read the headers of a request that has become a WebSocket.
+  if (isUpgrade(response) || request.headers.get(NAV_HEADER) !== '1') return response
   const target = response.headers.get('location')
   const leads = [301, 302, 303, ...(UNSAFE.has(request.method) ? [] : [307, 308])]
   const to =
@@ -277,7 +334,7 @@ export function navigationRedirect(
       ? new URL(target, request.url)
       : null
   const away = to?.origin !== new URL(request.url).origin
-  if (!to || !/^https?:$/.test(to.protocol) || !(session || (away && request.method === 'POST')))
+  if (!to || !/^https?:$/.test(to.protocol) || !(session || (away && ofForm(request))))
     return session ? editHeaders(response, (h) => h.set(NAV_HEADER, 'session')) : response
   const headers = new Headers(response.headers)
   headers.delete('content-length')

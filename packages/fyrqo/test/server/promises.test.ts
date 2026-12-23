@@ -143,7 +143,7 @@ describe('a promise of a loader that fails', () => {
         view: ({ data }: { data: { stats: unknown } }) => region(() => show(data.stats)),
       })
       expect((await page.get()).text).toContain('Loading')
-      expect(page.heard).toEqual(['stream 200 Timed out waiting for data while rendering'])
+      expect(page.heard).toEqual(['stream 200 The page took too long to load'])
       await sleep(50)
       expect(page.heard.slice(1)).toEqual(['stream 200 down'])
     }))

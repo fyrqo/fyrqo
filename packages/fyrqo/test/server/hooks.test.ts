@@ -430,7 +430,7 @@ describe('hooks on channel connections (RFC 0019 §6)', () => {
     expect([anon.status, await anon.text()]).toEqual([401, 'Sign in'])
     const banned = await open(h, '?banned')
     expect(banned.status).toBe(403)
-    expect(await banned.json()).toEqual({ status: 403, message: 'Banned' })
+    expect(await banned.json()).toMatchObject({ status: 403, detail: 'Banned' })
     expect(seen.map((s) => (s as unknown[])[0])).toEqual(['global', 'global', 'channel'])
   })
 
@@ -512,7 +512,7 @@ describe('init and onStart on a host that starts with its first request (Workers
         expect(first.map((r) => [r.status, r.headers.get('retry-after')])).toEqual(
           first.map(() => [503, '5']),
         )
-        expect(await first[0]?.json()).toEqual({ status: 503, message: 'Service Unavailable' })
+        expect(await first[0]?.json()).toMatchObject({ status: 503, detail: 'Service Unavailable' })
         expect([seen.runs, log.mock.calls.length]).toEqual([1, 1])
         expect(log.mock.calls.flat().map(String).join(' ')).toContain('no orders yet')
         expect((await visit(h)).status).toBe(503)

@@ -33,7 +33,9 @@ import {
 } from '#config/defaults'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { isRequestId } from '#config/http'
+import { logError } from '#config/log'
 import { sameSecret } from '#config/text'
+import { startTimer } from '#config/timer'
 import type { Observe } from '#config/timing'
 import type { TlsPeer } from '#spec'
 import { limitBody } from './body-limit.ts'
@@ -275,6 +277,7 @@ export function serverWith(
       ? (e: LogEntry) =>
           writeLine(`${e.method} ${e.path} ${e.status} ${e.ms}ms${e.id ? ` ${e.id}` : ''}`)
       : (e: LogEntry) => writeLine(JSON.stringify(e)))
+  const log = { writeLine, jsonLog: logs !== null && !logs.write && logs.format !== 'text' }
 
   /** `server.admin`: the internal endpoints move to the admin listener. */
   const admin = options.admin !== undefined
@@ -296,23 +299,22 @@ export function serverWith(
   let draining = false
   let inflight = 0
   /** The response cache's timers (`revalidate.every`) and the next try of `init`: cleared when the server drains. */
-  const timers = new Set<ReturnType<typeof setTimeout>>()
+  const timers = new Set<() => void>()
   const timer = (ms: number, run: () => void): (() => void) => {
     if (draining) return () => {}
-    const t = setTimeout(() => {
-      timers.delete(t)
-      run()
-    }, ms)
     // Never what keeps the process running.
-    const handle: unknown = t
-    if (typeof handle === 'object' && handle !== null && 'unref' in handle) {
-      const unref = handle.unref
-      if (typeof unref === 'function') unref.call(handle)
-    }
-    timers.add(t)
+    const stop = startTimer(
+      ms,
+      () => {
+        timers.delete(stop)
+        run()
+      },
+      false,
+    )
+    timers.add(stop)
     return () => {
-      clearTimeout(t)
-      timers.delete(t)
+      stop()
+      timers.delete(stop)
     }
   }
   const setting = (name: string): string | undefined => {
@@ -386,7 +388,7 @@ export function serverWith(
     ...(upgradeWebSocket ? { upgradeWebSocket } : {}),
     waitUntil(promise) {
       const p = Promise.resolve(promise)
-        .catch((e) => console.error('[fyrqo] waitUntil task failed:', e))
+        .catch((e) => logError(log, 'a waitUntil task failed', e))
         .finally(() => {
           tasks.delete(p)
           settle()
@@ -523,7 +525,7 @@ export function serverWith(
       trace,
       host,
       observe,
-      writeLine,
+      ...log,
       ...(peer ? { tls: { peer } } : {}),
     }
     let response: Response
@@ -532,7 +534,7 @@ export function serverWith(
     } catch (e) {
       const refused = body.refused()
       if (refused) return refused
-      console.error('[fyrqo] unhandled error:', e)
+      logError(log, 'unhandled error', e)
       response = new Response('Internal Server Error', {
         status: 500,
         headers: { 'content-type': 'text/plain; charset=utf-8' },
@@ -550,7 +552,7 @@ export function serverWith(
     },
     drain() {
       draining = true
-      for (const t of timers) clearTimeout(t)
+      for (const stop of timers) stop()
       timers.clear()
       jobsStopped ??= jobs?.stop(options.shutdown?.timeout ?? SHUTDOWN_TIMEOUT)
     },

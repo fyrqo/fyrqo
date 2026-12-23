@@ -104,3 +104,4 @@ export type {
   WebhookHeaders,
 } from './webhooks.ts'
 export { sign, verifyWebhook } from './webhooks.ts'
+export { joinWorkers } from './workers.ts'

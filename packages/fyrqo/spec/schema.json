@@ -2246,7 +2246,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Written by the build: what the app keeps in one process's memory, such as `cache`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker."
+          "description": "Written by the build: what the app keeps in one process's memory, such as `kv`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker."
         },
         "static": {
           "$ref": "#/$defs/StaticOptions",
@@ -2797,6 +2797,16 @@
         "trailingSlash": {
           "$ref": "#/$defs/TrailingSlash",
           "description": "Written by the build from `app.trailingSlash`: prerendered pages follow the app's rule. Default `never`."
+        },
+        "endpoints": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "description": "Written by the build: the prerendered endpoints by the path of their file (`/api/plans`), with the headers their answer had. The file is sent with them, and the route lists count for it."
         }
       }
     },

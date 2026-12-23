@@ -93,13 +93,37 @@ impl Inner {
             begins
         };
         if begins {
-            let mut work: BoxFuture<'static, ()> = Box::pin(self.clone().write_copies(key.to_string(), c.ctx.clone()));
-            // In memory it is done at once.
-            if poll_immediate(&mut work).await.is_none() {
-                c.ctx.platform.wait_until(work);
-            }
+            self.begin_writing(c).await;
         }
         true
+    }
+
+    /// Takes a copy out of the store, behind the answers: from here on this instance does not serve it any more.
+    /// `id`: the render that found the page gone.
+    pub(super) async fn drop_copy(self: &Arc<Self>, c: &Cached, id: u64) {
+        let begins = {
+            let mut index = locked(&self.index);
+            if let Some(path) = c.built() {
+                index.seed.remove(path.as_ref());
+            }
+            // The work on the copy before it goes on with this.
+            let begins = !index.writes.contains_key(&c.key);
+            let until = c.ctx.platform.now_ms() + WORK;
+            index.writes.insert(c.key.clone(), Writing { entry: None, id, ttl: 0.0, dropped: true, until });
+            self.writing.store(index.writes.len(), Relaxed);
+            begins
+        };
+        if begins {
+            self.begin_writing(c).await;
+        }
+    }
+
+    /// The work of `write_copies` behind the answer. In memory it is done at once.
+    async fn begin_writing(self: &Arc<Self>, c: &Cached) {
+        let mut work: BoxFuture<'static, ()> = Box::pin(self.clone().write_copies(c.key.clone(), c.ctx.clone()));
+        if poll_immediate(&mut work).await.is_none() {
+            c.ctx.platform.wait_until(work);
+        }
     }
 
     /// Gives the store the newest copy of `key`, one a second, until there is no newer one.
@@ -112,7 +136,12 @@ impl Inner {
                 ctx.platform.sleep(rest.min(INTERVAL).ceil() as u64).await;
             }
             let now = ctx.platform.now_ms();
-            let Some((id, entry, ttl)) = self.next_copy(&key, now) else { return };
+            let Some(next) = self.next_copy(&key, now) else { return };
+            let Some((id, entry, ttl)) = next else {
+                // Dropped before the store got it: an older one may be there.
+                race(self.store.delete(&key), ctx.platform.sleep(d::CACHE_WRITE_TIMEOUT)).await;
+                continue;
+            };
             let mut set = self.store.set_with_ttl(&key, entry, ttl.min(TTL_MAX));
             if poll_immediate(&mut set).await.is_none() {
                 {
@@ -133,16 +162,19 @@ impl Inner {
         }
     }
 
-    /// The copy of `key` to write now, with its render and its seconds; `None` when an invalidation dropped it.
-    fn next_copy(&self, key: &str, now: f64) -> Option<(u64, CacheEntry, f64)> {
+    /// The copy of `key` to write now, with its render and its seconds: `Some(None)` when it was dropped, so that the
+    /// store has none to keep; `None` when there is nothing left to do.
+    fn next_copy(&self, key: &str, now: f64) -> Option<Option<(u64, CacheEntry, f64)>> {
         let mut index = locked(&self.index);
         let w = index.writes.get_mut(key)?;
-        (w.dropped, w.until) = (false, now + WORK);
+        w.until = now + WORK;
+        let dropped = std::mem::take(&mut w.dropped);
         let next = w.entry.clone().map(|entry| (w.id, entry, w.ttl));
-        if next.is_none() {
+        if next.is_none() && !dropped {
             self.written(&mut index, key);
+            return None;
         }
-        next
+        Some(next)
     }
 
     /// After the write of render `id`'s copy: `None` when that was the last, else whether it was dropped meanwhile.

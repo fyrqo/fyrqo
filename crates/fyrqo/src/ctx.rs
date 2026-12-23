@@ -252,6 +252,19 @@ impl Ctx {
         }
         Ok(())
     }
+    /// What the server refuses a request with: an error like the app's, so an API gets JSON and a browser the error
+    /// page. `fields` go on the answer, and no cache keeps it.
+    pub(crate) fn refusal(&self, status: u16, message: &str, fields: &[(&str, &str)]) -> crate::Error {
+        for (name, value) in [("cache-control", "no-store")].iter().chain(fields) {
+            self.set_header(name, value);
+        }
+        crate::error(status, message)
+    }
+    /// The 413 of a body over the route's `bodyLimit`, whether its `Content-Length` says so or its bytes do once read.
+    /// The connection is closed: the rest of the body is not read.
+    pub(crate) fn too_large(&self) -> crate::Error {
+        self.refusal(413, "Payload Too Large", &[("connection", "close")])
+    }
     /// `ctx.cookies.set(name, value, options)`: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless `options`
     /// (`maxAge`, `expires` as ms, `path`, `domain`, `secure`, `httpOnly`, `sameSite`, `partitioned`, `priority`) says otherwise.
     pub fn set_cookie(&self, name: &str, value: &str, options: &Value) {
@@ -582,22 +595,29 @@ impl Ctx {
         let body = self.body.lock().ok().and_then(|mut b| b.take()).unwrap_or_default();
         let limit = self.body_limit();
         let read = body.bytes_while(limit, inspect).await;
-        read.map_err(|e| crate::body::unread(&e, limit.is_some(), &*self.platform))
+        read.map_err(|e| match crate::body::unread(&e, limit.is_some(), &*self.platform) {
+            crate::Error::Http { status: 413, .. } => self.too_large(),
+            e => e,
+        })
     }
     /// The body as text, decoded as `request.text()` decodes it (a leading byte-order mark is dropped).
     pub async fn text(&self) -> Result<String> {
         Ok(crate::body::utf8(&self.bytes().await?))
     }
-    /// The body as JSON; a parse error is a 400.
-    pub async fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
+    async fn parsed<T: serde::de::DeserializeOwned>(&self) -> Result<serde_json::Result<T>> {
         let bytes = self.bytes().await?;
         // `request.json()` decodes the text first, so a file saved with a byte-order mark parses.
-        serde_json::from_slice(crate::body::without_bom(&bytes))
-            .map_err(|e| crate::error(400, format!("Invalid JSON: {e}")))
+        Ok(serde_json::from_slice(crate::body::without_bom(&bytes)))
     }
-    /// The body as JSON, as a JS value (`await ctx.request.json()` in compiled TS).
+    /// The body as JSON; a parse error is a 400.
+    pub async fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
+        self.parsed().await?.map_err(|e| crate::error(400, format!("Invalid JSON: {e}")))
+    }
+    /// The body as JSON, as a JS value (`await ctx.request.json()` in compiled TS). A parse error is a 400 in the words
+    /// of the TypeScript server, which leaves out what its parser says: each JavaScript engine says it another way.
     pub async fn json_value(&self) -> Result<Value> {
-        Ok(Value::from(self.json::<serde_json::Value>().await?))
+        let value: serde_json::Value = self.parsed().await?.map_err(|_| crate::error(400, "Invalid JSON"))?;
+        Ok(Value::from(value))
     }
     /// A form body as name/value pairs: urlencoded, or the text fields of `multipart/form-data`
     /// (file parts skipped, as `route()` bodies do in TS). A broken multipart body is a 400.

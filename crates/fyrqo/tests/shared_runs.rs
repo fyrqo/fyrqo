@@ -481,11 +481,10 @@ fn a_key_whose_request_ended_while_the_handler_ran_is_in_use_for_five_minutes_at
     let first = send_key(&site);
     site.wait(60.0);
     site.isolate.end(first);
-    let in_use = "409 A request with this Idempotency-Key is in progress";
     for _ in 0..2 {
         send_key(&site);
         site.wait(5000.0);
-        assert_eq!(site.answers(), [in_use]);
+        assert!(matches!(site.answers().as_slice(), [one] if one.starts_with("409 ")));
     }
     site.wait(300_000.0);
     send_key(&site);

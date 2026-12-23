@@ -98,7 +98,8 @@ fn a_version_picked_by_header_has_its_timeout_and_the_504_is_the_operations_answ
     for headers in [&[][..], &[("api-version", "1")][..]] {
         let (status, h, _) = send(&a, req("GET", "/slow", headers, ""));
         assert_eq!(status, 504);
-        assert_eq!(h["vary"], "Api-Version");
+        // `Accept`: a browser gets the error page.
+        assert_eq!(h["vary"], "Accept, Api-Version");
         assert_eq!(h["deprecation"], "@1796083200");
     }
     let (status, _, body) = send(&a, req("GET", "/slow", &[("api-version", "2")], ""));

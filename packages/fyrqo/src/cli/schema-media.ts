@@ -72,7 +72,7 @@ export const mediaOptions: Record<string, Spec> = {
             d.OG_TEMPLATE,
           ),
           site: str(
-            "Origin the image URLs are made absolute with (`https://acme.dev`). Default: each page's canonical link.",
+            "Origin of the site (`https://acme.dev`): the image URLs are made absolute with it, and a prerendered page has it in its `url` (`i18n.site` comes first there). Default: each page's canonical link.",
           ),
           name: str(
             'Site name on the built-in card; also cut from the end of page titles. Default: what follows the last `|`, `–` or `—` of the title.',
@@ -92,7 +92,7 @@ export const mediaOptions: Record<string, Spec> = {
                 style: { type: 'enum', values: ['normal', 'italic'], doc: 'Style.' },
               },
             },
-            doc: 'Fonts the card uses. Default: Inter 400 and 700.',
+            doc: 'Fonts the card uses. Default: Inter 400 and 700, with its Latin, Greek and Cyrillic letters.',
           },
           width: { type: 'number', doc: 'Image width.', default: d.OG_WIDTH },
           height: { type: 'number', doc: 'Image height.', default: d.OG_HEIGHT },

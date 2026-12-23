@@ -353,6 +353,7 @@ export async function buildRust(
           log,
           { binary: out, outDir: config.outDir },
           report,
+          config.og?.site,
         )
   return { binary: out, prerendered, manifest: join(dir, 'Cargo.toml') }
 }

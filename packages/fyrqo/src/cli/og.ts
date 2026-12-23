@@ -29,7 +29,7 @@ import {
 import { realPath, within } from '#config/fs'
 import { missingPackages } from '#config/packages'
 import { fileAddress, fileFor } from '#config/paths'
-import { escapeHtml } from '#config/text'
+import { escapeHtml, firstOf } from '#config/text'
 import { loadResvg, renderPng } from './icons.ts'
 import { type Probe, probe } from './images/probe.ts'
 import { requirePackages, resolveFrom } from './packages.ts'
@@ -65,7 +65,7 @@ export interface OgOptions {
   missing?: 'error' | 'warn'
   /** The card component (default `src/og.tsx` when it exists, else the built-in card). */
   template?: string
-  /** Origin the image URLs are made absolute with (`https://acme.dev`); else each page's canonical link. */
+  /** Origin of the site (`https://acme.dev`), for the image URLs and the `url` of prerendered pages; else each page's canonical link. */
   site?: string
   /** Site name on the built-in card; also what is cut from the end of page titles. */
   name?: string
@@ -75,7 +75,7 @@ export interface OgOptions {
   background?: string
   foreground?: string
   accent?: string
-  /** Fonts for the card (default Inter 400 and 700). */
+  /** Fonts for the card (default Inter 400 and 700, with its Latin, Greek and Cyrillic letters). */
   fonts?: OgFont[]
   width?: number
   height?: number
@@ -317,15 +317,32 @@ async function appTemplate(
   return { render: mod.default as Template, source: readFileSync(file, 'utf8') }
 }
 
-const DEFAULT_FONTS: OgFont[] = [
-  { path: '@fontsource/inter/files/inter-latin-400-normal.woff', name: 'Inter', weight: 400 },
-  { path: '@fontsource/inter/files/inter-latin-700-normal.woff', name: 'Inter', weight: 700 },
-]
+/** What `@fontsource/inter` has files for, besides `latin`. */
+const INTER_FILES = ['latin-ext', 'vietnamese', 'greek', 'greek-ext', 'cyrillic', 'cyrillic-ext']
+
+/** The card's fonts when the app names none: Inter 400 and 700, with all the letters the installed package has. */
+function defaultFonts(root: string): OgFont[] {
+  const inter = (letters: string): OgFont[] =>
+    ([400, 700] as const).map((weight) => ({
+      path: `@fontsource/inter/files/inter-${letters}-${weight}-normal.woff`,
+      name: 'Inter',
+      weight,
+    }))
+  // The Latin files are in the list whether they are there or not: `checkOgPackages` says what to install.
+  const others = INTER_FILES.flatMap(inter).filter((font) => resolveFrom(root, font.path))
+  return [...inter('latin'), ...others]
+}
 
 /** satori's `satori(element, options)`: the part of it Fyrqo uses (the app installs satori). */
 type Satori = (
   element: Node,
-  options: { width: number; height: number; fonts: ReturnType<typeof loadFonts> },
+  options: {
+    width: number
+    height: number
+    fonts: ReturnType<typeof loadFonts>
+    /** Asked for the letters that none of the fonts has. */
+    loadAdditionalAsset: (language: string, letters: string) => Promise<[]>
+  },
 ) => Promise<string>
 
 const isSatori = (fn: unknown): fn is Satori => typeof fn === 'function'
@@ -354,6 +371,7 @@ export function checkOgPackages(root: string, fonts: readonly OgFont[]): void {
 }
 
 function loadFonts(root: string, fonts: OgFont[]) {
+  const files = new Map<string, number>()
   return fonts.map((f) => {
     const local = resolve(root, f.path)
     const file = existsSync(local) ? local : resolveFrom(root, f.path)
@@ -361,13 +379,26 @@ function loadFonts(root: string, fonts: OgFont[]) {
       throw new Error(
         `og.fonts: ${f.path} is neither a file in the project nor an installed package`,
       )
-    return {
-      name: f.name,
-      data: readFileSync(file),
-      weight: f.weight ?? 400,
-      style: f.style ?? 'normal',
-    }
+    const { name, weight = 400, style = 'normal' } = f
+    // satori asks one file per name, weight and style, and those of other names for the letters it lacks. So a
+    // family in several files (`latin`, `cyrillic`) has a name for each.
+    const face = `${name.toLowerCase()} ${weight} ${style}`
+    const nth = (files.get(face) ?? 0) + 1
+    files.set(face, nth)
+    return { name: nth > 1 ? `${name} ${nth}` : name, data: readFileSync(file), weight, style }
   })
+}
+
+/** Names the pages with letters that no font of the card has: their pictures show a box for each. */
+function sayMissingLetters(missing: ReadonlyMap<string, string>, log: (m: string) => void): void {
+  if (missing.size === 0) return
+  const pages = [...missing].map(([page, text]) => {
+    const letters = [...text]
+    return `${page} (${letters.slice(0, 12).join('')}${letters.length > 12 ? '…' : ''})`
+  })
+  log(
+    `warning: og: the fonts of the card do not have all letters of these pages, and their pictures show a box for each of them: ${firstOf(pages)}. Name a font that has them in \`og.fonts\` (a TTF, OTF or WOFF file)`,
+  )
 }
 
 /** The tags a page gets, leaving out every one it already has. */
@@ -417,15 +448,17 @@ async function renderer(opts: PreviewOptions) {
   const logo = o.logo ? dataUrl(resolve(root, o.logo)) : undefined
   const custom = await appTemplate(root, resolve(root, o.template ?? OG_TEMPLATE), cacheDir)
   const render = custom?.render ?? builtInCard(o, logo)
-  checkOgPackages(root, o.fonts ?? DEFAULT_FONTS)
-  const fonts = loadFonts(root, o.fonts ?? DEFAULT_FONTS)
+  const named = o.fonts ?? defaultFonts(root)
+  checkOgPackages(root, named)
+  const fonts = loadFonts(root, named)
   const version = createHash('sha256')
     .update(custom?.source ?? builtInCard.toString())
-    .update(JSON.stringify({ o, width, height }))
+    .update(JSON.stringify({ o, width, height, fonts: fonts.map((f) => f.name) }))
     .update(logo ?? '')
     .update(Buffer.concat(fonts.map((f) => f.data)))
     .digest('hex')
   const [satori, resvg] = await Promise.all([loadSatori(root), loadResvg(root, 'og')])
+  /** Draws a card into the file `target`. `missing`: the letters no font has. */
   return async (card: OgCard, target: string) => {
     const key = createHash('sha256')
       .update(version)
@@ -433,16 +466,29 @@ async function renderer(opts: PreviewOptions) {
       .digest('hex')
       .slice(0, 24)
     const cached = join(cacheDir, `${key}.png`)
+    // Next to the picture, so that a build which takes it from the cache says so too.
+    const note = join(cacheDir, `${key}.missing.txt`)
     const draw = !existsSync(cached)
     if (draw) {
       const markup = String(render(card))
-      const svg = await satori(toNodes(markup), { width, height, fonts })
+      let missing = ''
+      const svg = await satori(toNodes(markup), {
+        width,
+        height,
+        fonts,
+        loadAdditionalAsset: async (_language, letters) => {
+          // Nothing is drawn for spaces, soft hyphens and marks of direction. U+200D joins the parts of an emoji.
+          missing += letters.replace(/(?!\u200d)[\p{Z}\p{Cc}\p{Cf}]/gu, '')
+          return []
+        },
+      })
       const png = renderPng(new resvg.Resvg(svg, { fitTo: { mode: 'original' } }))
+      if (missing) writeFileSync(note, missing)
       writeFileSync(cached, png)
     }
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(cached, target)
-    return draw
+    return { draw, missing: existsSync(note) ? readFileSync(note, 'utf8') : '' }
   }
 }
 
@@ -491,6 +537,7 @@ export async function generatePreviews(opts: PreviewOptions): Promise<number> {
   const draw = (o.mode ?? OG_MODE) === 'files' ? undefined : await renderer(opts)
   const errors: string[] = []
   const cache = new Map<string, Probe>()
+  const letters = new Map<string, string>()
   let drawn = 0
   let pages = 0
   let warned = false
@@ -544,7 +591,11 @@ export async function generatePreviews(opts: PreviewOptions): Promise<number> {
       width: info?.width ?? o.width ?? OG_WIDTH,
       height: info?.height ?? o.height ?? OG_HEIGHT,
     }
-    if (draw && (await draw(card, join(clientDir, file)))) drawn++
+    if (draw) {
+      const picture = await draw(card, join(clientDir, file))
+      if (picture.draw) drawn++
+      if (picture.missing) letters.set(path, picture.missing)
+    }
     pages++
     const url = origin ? new URL(path, origin).href : undefined
     const tags = previewTags(head, card, image, url, draw ? 'png' : (info?.format ?? null))
@@ -559,6 +610,7 @@ export async function generatePreviews(opts: PreviewOptions): Promise<number> {
     if ((o.missing ?? OG_MISSING) === 'error') throw new Error(message)
     log(message)
   }
+  sayMissingLetters(letters, log)
   log(
     draw
       ? `og: ${pages} preview image${pages === 1 ? '' : 's'} (${drawn} drawn, ${pages - drawn} from cache)`

@@ -33,12 +33,24 @@ export interface Starts {
   served?(path: string, platform: unknown): boolean
   /** What the app knows of the prerendered page at `address`, in place of `served`; `null`: the app answers. */
   page?(request: Request, address: string, platform: unknown): PageFile | null
+  /** With several workers on one machine: the app's line to the others, awaited before this one listens. */
+  workers?(line: WorkerLine): Promise<void>
   /** Background jobs (`src/jobs`): the server starts their runner once `init` has run, and stops it on shutdown. */
   jobs?: {
     readonly driver: string
     start(platform: unknown): { stop(grace: number): Promise<void> }
     queueOnly(): void
   }
+}
+
+/** What a worker tells the other workers of its machine (`server.workers`), through the main process. */
+export interface WorkerLine {
+  /** Tells every other worker. Done once each has taken it in, after a second at the latest. */
+  tell(topic: string, text: string): Promise<void>
+  /** Asks the worker that joined first: its answer, `''` where there is no other. */
+  ask(topic: string): Promise<string>
+  /** Joins the others: what this worker does with what they tell or ask. What it returns is the answer. */
+  hear(handler: (topic: string, text: string) => unknown): void
 }
 
 /** A plain handler is accepted too: `(request, platform) => Response`. */
@@ -87,6 +99,8 @@ export interface Platform {
    * that can't be written is lost and counted (`fyrqo_log_lines_lost_total`), and the server goes on.
    */
   writeLine?: WriteLine | undefined
+  /** Between Fyrqo's own parts: the server writes its log as JSON (`logs()`), so an error is one line of it as well. */
+  jsonLog?: boolean
 }
 
 // The JSON shapes (`serve.json`, read by fyrqo-server too) come from `@fyrqo/spec`. Only what

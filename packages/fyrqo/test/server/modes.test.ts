@@ -47,10 +47,10 @@ describe('route lists (backend.routes)', () => {
     const page = await api(new Request('http://x/', { headers: html }))
     expect(page.status).toBe(404)
     // No page is served: errors are JSON, even for browsers.
-    expect(page.headers.get('content-type')).toContain('application/json')
-    expect(await page.json()).toEqual({ status: 404, message: 'Not found' })
+    expect(page.headers.get('content-type')).toBe('application/problem+json')
+    expect(await page.json()).toMatchObject({ status: 404, detail: 'Not found' })
     const unknown = await api(new Request('http://x/nope', { headers: html }))
-    expect(unknown.headers.get('content-type')).toContain('application/json')
+    expect(unknown.headers.get('content-type')).toBe('application/problem+json')
   })
   test('a served route with a page and an endpoint serves both', async () => {
     const both = createHandler({

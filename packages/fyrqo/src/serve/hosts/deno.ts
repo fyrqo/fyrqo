@@ -6,6 +6,7 @@ import type { CpuClock } from '../capacity.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
 import { keepLogging } from '../log.ts'
+import { workerLine, workerRelay } from '../relay.ts'
 import { type Connection, serverWith } from '../server.ts'
 import {
   drainAndClose,
@@ -137,6 +138,23 @@ function denoCpu(): CpuClock | undefined {
   }
 }
 
+/** A thread, as the main one writes to it. */
+type Peer = Pick<Worker, 'postMessage'>
+
+/**
+ * Gives the app of this thread its line to the other threads, before anybody can ask it something. The main thread is
+ * one of them, and passes on what any of them tells: it has the `relay`.
+ */
+async function joinThreads(app: AppLike, relay?: ReturnType<typeof workerRelay<Peer>>) {
+  const line = workerLine((m) => (relay ? relay.receive(main, m) : scope('postMessage', m)))
+  const main: Peer = { postMessage: line.receive }
+  if (!relay)
+    globalThis.addEventListener('message', (e) => {
+      if (e instanceof MessageEvent) line.receive(e.data)
+    })
+  await app.workers?.(line)
+}
+
 /**
  * Deno's parallel serving: `count - 1` worker threads run the main module again, each serving the same port
  * (`reusePort`, spread over them by Linux). One that fails is started again; `stop` drains them all.
@@ -146,6 +164,7 @@ function threads(
   main: string,
   timeout: number,
   delay: number,
+  relay: ReturnType<typeof workerRelay<Peer>>,
 ): { stop(): Promise<void> } {
   let stopping = false
   const live = new Set<Worker>()
@@ -153,9 +172,11 @@ function threads(
     if (stopping) return
     const worker = new Worker(main, { type: 'module', name: `${WORKER_NAME}${count}` })
     live.add(worker)
+    worker.addEventListener('message', (e) => relay.receive(worker, e.data))
     worker.addEventListener('error', (e) => {
       e.preventDefault()
       live.delete(worker)
+      relay.gone(worker)
       worker.terminate()
       if (stopping) return
       console.error('[fyrqo] a worker thread failed: starting another')
@@ -268,6 +289,8 @@ export async function serveDeno(
   // Deno has no heap snapshot API for a running program: readings only. CPU profiles come from its `node:inspector`
   // where that has a session; where not, the endpoint answers 501 with Deno's reason. The threads share one process,
   // so its CPU time is measured against every core.
+  const relay = workerRelay<Peer>((peer, m) => peer.postMessage(m))
+  if (count > 1) await joinThreads(app, inThread === undefined ? relay : undefined)
   const server = serverWith(app, opts, {
     host: 'deno',
     memory: { read: () => deno.memoryUsage() },
@@ -339,7 +362,7 @@ export async function serveDeno(
   }
   const others =
     inThread === undefined && count > 1 && deno.mainModule
-      ? threads(count, deno.mainModule, shutdownTimeout(opts), restartDelay(opts))
+      ? threads(count, deno.mainModule, shutdownTimeout(opts), restartDelay(opts), relay)
       : null
   if (inThread === undefined) removeSignals = onSignals(opts, running.stop)
   // A thread stops when the main one asks.

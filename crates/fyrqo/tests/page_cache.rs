@@ -42,17 +42,22 @@ impl Host {
     fn waiting(&self) -> usize {
         self.tasks.lock().unwrap().len()
     }
+    /// Lets the work behind the answers go on as far as it does now: how many tasks there were, and how many are left.
+    fn go_on(&self) -> (usize, usize) {
+        let mut tasks = std::mem::take(&mut *self.tasks.lock().unwrap());
+        let started = tasks.len();
+        for _ in 0..8 {
+            tasks.retain_mut(|t| t.as_mut().now_or_never().is_none());
+        }
+        let left = tasks.len();
+        self.tasks.lock().unwrap().append(&mut tasks);
+        (started, left)
+    }
     /// Runs the work behind the answers to its end: the clock moves to the next timer when nothing else goes on.
     fn settle(&self) {
         self.settling.store(true, SeqCst);
         loop {
-            let mut tasks = std::mem::take(&mut *self.tasks.lock().unwrap());
-            let started = tasks.len();
-            for _ in 0..8 {
-                tasks.retain_mut(|t| t.as_mut().now_or_never().is_none());
-            }
-            let left = tasks.len();
-            self.tasks.lock().unwrap().append(&mut tasks);
+            let (started, left) = self.go_on();
             if self.waiting() == 0 {
                 break;
             }
@@ -69,7 +74,12 @@ impl Host {
 
 impl Platform for Host {
     fn env(&self, name: &str) -> Option<String> {
-        (name == "REGION").then(|| "eu".to_string())
+        let value = match name {
+            "REGION" => "eu",
+            "SESSION_KEYS" => "k-0123456789abcdef-0123456789abcdef",
+            _ => return None,
+        };
+        Some(value.to_string())
     }
     fn wait_until(&self, task: BoxFuture<'static, ()>) {
         self.tasks.lock().unwrap().push(task);
@@ -185,6 +195,10 @@ struct Answer {
     cache: String,
     /// Its `Set-Cookie`, and its `X-Edition`.
     sets: [String; 2],
+    /// Its `RateLimit` and `RateLimit-Policy`.
+    limits: [String; 2],
+    /// What it says to a CDN alone.
+    cdn: [String; 3],
     body: String,
     shows: String,
 }
@@ -198,10 +212,12 @@ fn request<'a>(app: &'a App, host: &Arc<Host>, path: &str, headers: &[(&str, &st
     Box::pin(async move {
         let res: Response = app.fetch(r, host).await;
         let status = res.status().as_u16();
-        let [state, cache, cookie, edition] = ["x-fyrqo-cache", "cache-control", "set-cookie", "x-edition"]
-            .map(|name| res.headers().get(name).map_or("", |v| v.to_str().unwrap()).to_string());
+        let header = |name: &str| res.headers().get(name).map_or("", |v| v.to_str().unwrap()).to_string();
+        let [state, cache] = ["x-fyrqo-cache", "cache-control"].map(header);
+        let (sets, limits) = (["set-cookie", "x-edition"].map(header), ["ratelimit", "ratelimit-policy"].map(header));
+        let cdn = ["cdn-cache-control", "surrogate-control", "cloudflare-cdn-cache-control"].map(header);
         let body = String::from_utf8(res.into_body().bytes(None).await.unwrap().to_vec()).unwrap();
-        Answer { status, state, cache, sets: [cookie, edition], shows: shown(&body), body }
+        Answer { status, state, cache, sets, limits, cdn, shows: shown(&body), body }
     })
 }
 
@@ -435,6 +451,62 @@ fn what_an_endpoint_says_through_ctx_counts_for_the_copy() {
     for state in ["MISS", "HIT"] {
         let res = ask(&app, &host, GUEST);
         assert_eq!((res.state.as_str(), res.shows.as_str(), res.sets[1].as_str()), (state, "run 1", "7"));
+    }
+}
+
+#[test]
+fn what_a_hook_sets_for_one_visitor_stays_off_the_copy_everybody_gets() {
+    let visitor = hook_fn(|ctx: Arc<Ctx>, next: fyrqo::app::Next| async move {
+        ctx.set_header("x-edition", if is_member(&ctx) { "member" } else { "guest" });
+        Ok(next.resolve(ctx).await)
+    });
+    let limited = || options(r#"{ "rateLimit": { "/x": { "limit": 9, "window": 60 } } }"#);
+    for route in [page(says("news")), endpoint(says("news"))] {
+        let (app, host) = (built(route, |b| b.hooks(visitor.clone()).options(limited())), Host::new());
+        for state in ["MISS", "HIT"] {
+            let res = ask(&app, &host, MEMBER);
+            assert_eq!((res.state.as_str(), res.cache.as_str(), res.sets[1].as_str()), (state, PUBLIC, ""));
+            // Where they stand with the rate limit is what the server itself says to each.
+            assert!(res.limits[0].contains("r=") && res.limits[1].contains("q=9"), "{:?}", res.limits);
+        }
+    }
+    // It is on the answer that visitor alone gets.
+    let own = setting("cache-control", "private");
+    let res = ask(&built(own, |b| b.hooks(visitor).options(limited())), &Host::new(), MEMBER);
+    assert_eq!((res.state.as_str(), res.sets[1].as_str()), ("", "member"));
+}
+
+#[test]
+fn an_answer_with_the_sessions_cookie_is_for_one_visitor_whatever_else_says_that_caches_may_keep_it() {
+    const ALL: &str = "public, max-age=300, s-maxage=3600";
+    let signs_in = hook_fn(|ctx: Arc<Ctx>, next: fyrqo::app::Next| async move {
+        if is_member(&ctx) {
+            ctx.session_set("user", &Value::str("ada"))?;
+        }
+        Ok(next.resolve(ctx).await)
+    });
+    let plain = |cache: Option<&str>| {
+        let mut route = page(says("news"));
+        let p = route.page.as_mut().unwrap();
+        (p.revalidate, p.cache) = (None, cache.map(str::to_string));
+        route
+    };
+    let set = format!(
+        r#""CDN-Cache-Control": "{ALL}", "Surrogate-Control": "{ALL}", "Cloudflare-CDN-Cache-Control": "{ALL}""#
+    );
+    let config = |cache: &str| {
+        let session = r#""session": { "cookie": "sid", "secretEnv": "SESSION_KEYS" }"#;
+        options(&format!(r#"{{ {session}, "headers": [{{ "path": "/", "set": {{ {set}{cache} }} }}] }}"#))
+    };
+    let by_config = format!(r#", "Cache-Control": "{ALL}""#);
+    for (route, cache) in [(plain(None), by_config.as_str()), (plain(Some(ALL)), ""), (page(says("news")), "")] {
+        let (app, host) = (built(route, |b| b.hooks(signs_in.clone()).options(config(cache))), Host::new());
+        let everybody = ask(&app, &host, GUEST);
+        assert!(everybody.cache.starts_with("public") && everybody.sets[0].is_empty(), "{}", everybody.cache);
+        assert_eq!(everybody.cdn, [ALL; 3]);
+        let own = ask(&app, &host, MEMBER);
+        assert!(own.sets[0].starts_with("sid="), "{}", own.sets[0]);
+        assert_eq!((own.cache.as_str(), own.cdn), ("private, no-store", Default::default()));
     }
 }
 
@@ -802,6 +874,121 @@ fn a_refresh_behind_the_old_copy_that_fails_is_reported_once_and_the_copy_stays(
         host.settle();
         assert_eq!(*errors.lock().unwrap(), vec!["regenerate: no database"; n]);
     }
+}
+
+#[test]
+fn a_refresh_behind_the_old_copy_that_finds_the_page_gone_ends_the_copy() {
+    type Finds = fn() -> fyrqo::Error;
+    let gone: [(Finds, u16); 3] =
+        [(|| fyrqo::not_found(), 404), (|| fyrqo::error(410, "gone"), 410), (|| fyrqo::redirect("/archive", 303), 303)];
+    let old = |host: &Arc<Host>| copy("old", host.now_ms() - 120_000.0);
+    for (finds, status) in gone {
+        for by_the_build in [false, true] {
+            let host = Host::new();
+            let store = Remote::new(&host);
+            let mut seed = HashMap::new();
+            if by_the_build {
+                seed.insert("/x".to_string(), old(&host));
+            } else {
+                store.kept.lock().unwrap().insert("site.test/x".into(), old(&host));
+            }
+            let load = load_fn(move |_| async move { Err(finds()) });
+            let (b, errors) = reports(App::builder().route(page(load)).cache(store.clone()).seed(seed));
+            let app = b.build().unwrap();
+            let res = ask(&app, &host, GUEST);
+            assert_eq!((res.state.as_str(), res.shows.as_str()), ("STALE", "old"));
+            host.settle();
+            assert_eq!(ask(&app, &host, GUEST).status, status);
+            assert!(store.keys().is_empty());
+            assert!(errors.lock().unwrap().is_empty(), "{errors:?}");
+        }
+    }
+    // A server error is a failure: the copy stays.
+    let host = Host::new();
+    let load = load_fn(|_| async { Err(fyrqo::error(503, "later")) });
+    let (b, errors) = reports(App::builder().route(page(load)).seed(HashMap::from([("/x".to_string(), old(&host))])));
+    let app = b.build().unwrap();
+    for n in 1..=2 {
+        assert_eq!(ask(&app, &host, GUEST).shows, "old");
+        host.settle();
+        assert_eq!(errors.lock().unwrap().len(), n);
+    }
+}
+
+#[test]
+fn a_page_that_is_gone_leaves_the_store_also_while_its_last_copy_waits_to_be_written() {
+    let runs = Arc::new(AtomicU32::new(0));
+    let load = load_fn(move |_| {
+        let n = runs.fetch_add(1, SeqCst) + 1;
+        async move { if n < 3 { Ok(Value::str(format!("render {n}"))) } else { Err(fyrqo::not_found()) } }
+    });
+    let mut route = page(load);
+    route.page.as_mut().unwrap().revalidate = Some(Revalidate::after(0.1));
+    let host = Host::new();
+    let store = Remote::new(&host);
+    let app = built(route, |b| b.cache(store.clone()));
+    assert_eq!(ask(&app, &host, GUEST).shows, "render 1");
+    host.settle();
+    // The second copy waits for its second when the third render finds nothing.
+    for shows in ["render 1", "render 2"] {
+        host.wait(200.0);
+        let res = ask(&app, &host, GUEST);
+        assert_eq!((res.state.as_str(), res.shows.as_str()), ("STALE", shows));
+        host.go_on();
+    }
+    assert_eq!(ask(&app, &host, GUEST).status, 404);
+    host.settle();
+    assert!(store.keys().is_empty());
+}
+
+#[test]
+fn an_answer_that_could_not_be_shared_does_not_keep_the_next_ones_out_of_the_cache() {
+    // The loader finds no data the first times, and says that nobody keeps such an answer.
+    let without = |times: u32, revalidate: Revalidate| {
+        let runs = AtomicU32::new(0);
+        let mut route = page(load_fn(move |ctx: Arc<Ctx>| {
+            let n = runs.fetch_add(1, SeqCst) + 1;
+            if n <= times {
+                ctx.set_header("cache-control", "no-store");
+            }
+            async move { Ok(Value::str(format!("render {n}"))) }
+        }));
+        route.page.as_mut().unwrap().revalidate = Some(revalidate);
+        built(route, |b| b)
+    };
+    let tagged = || Revalidate { tags: vec!["news".into()], ..Revalidate::default() };
+    // The first good answer brings the cache back.
+    for revalidate in [Revalidate::after(3600.0), tagged()] {
+        let (app, host) = (without(2, revalidate), Host::new());
+        let states = [(); 5].map(|()| ask(&app, &host, GUEST).state);
+        assert_eq!(states, ["", "", "MISS", "HIT", "HIT"]);
+    }
+    // It is tried again after a few seconds, however long a copy is fresh.
+    let (app, host) = (without(4, tagged()), Host::new());
+    let before = [(); 2].map(|()| ask(&app, &host, GUEST).state);
+    host.wait(5000.0);
+    let after = [(); 3].map(|()| ask(&app, &host, GUEST).state);
+    assert_eq!((before, after), (["", ""].map(String::from), ["", "MISS", "HIT"].map(String::from)));
+}
+
+#[test]
+fn a_page_that_greets_a_new_visitor_with_a_cookie_is_not_rendered_twice_for_every_other_one() {
+    let runs = Arc::new(AtomicU32::new(0));
+    let count = runs.clone();
+    let mut route = page(load_fn(move |ctx: Arc<Ctx>| {
+        count.fetch_add(1, SeqCst);
+        if ctx.header("cookie").is_none() {
+            ctx.set_header("set-cookie", "known=1");
+        }
+        async { Ok(Value::Undefined) }
+    }));
+    route.page.as_mut().unwrap().revalidate = Some(Revalidate::after(3600.0));
+    let (app, host) = (built(route, |b| b), Host::new());
+    for _ in 0..10 {
+        ask(&app, &host, &[("cookie", "known=1")]);
+    }
+    // The render for everybody was tried twice.
+    assert_eq!(runs.load(SeqCst), 12);
 }
 
 #[test]

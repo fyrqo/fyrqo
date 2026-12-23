@@ -34,7 +34,7 @@ import { timed } from './observe.ts'
 import { fromThrown, type PageContext } from './pages.ts'
 import { platformEnv } from './platform.ts'
 import { clientAddress, crossSite, sessionId } from './request-context.ts'
-import { withHeaders } from './responses.ts'
+import { type HttpError, refusal, withHeaders } from './responses.ts'
 import type { securityCode } from './security.ts'
 
 const ENDPOINT_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
@@ -104,28 +104,25 @@ export function limitsOf(
   return limits
 }
 
-/** Apply matched limits before body parsing. A refusal carries only the limiter's response headers. */
+/** Counts a request against its limits, before its body is parsed: the error for one that is over them. */
 export async function applyLimits(
   code: BuiltinCode,
   limits: Limits,
   ctx: RequestContext,
   routeId: string,
   headers: Headers,
-): Promise<Response | undefined> {
-  const limiter = rateLimiter(code)
-  const limited = await limiter.check(
+): Promise<HttpError | undefined> {
+  const limited = await rateLimiter(code).check(
     limits,
     ctx.kv,
     (key) =>
       (key === 'session' ? sessionId(ctx) : undefined) ?? clientAddress(ctx.request, ctx.platform),
     Date.now(),
   )
-  if (limited.retryAfter !== undefined) {
-    ctx.audit('rate.limited', { route: routeId })
-    return limiter.refuse(limited)
-  }
   for (const [k, v] of limited.headers) headers.append(k, v)
-  return undefined
+  if (limited.retryAfter === undefined) return undefined
+  ctx.audit('rate.limited', { route: routeId })
+  return refusal(headers, 429, 'Too Many Requests', { 'retry-after': String(limited.retryAfter) })
 }
 
 /** `ctx.route` of a route: one object per route, made when first matched. */
@@ -176,6 +173,7 @@ export function hooksOf<T>(
  * `set`: the headers they set through `ctx`, which the caller puts on the answer.
  */
 async function answerEndpoint(
+  { page }: RouteDef,
   mod: EndpointModule,
   ctx: RequestContext,
   set: Headers,
@@ -186,8 +184,10 @@ async function answerEndpoint(
   const method = ENDPOINT_METHODS.find((m) => m === asked)
   const fn = method && mod[method]
   if (!fn) {
-    const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
-    return new Response('Method Not Allowed', { status: 405, headers: { allow } })
+    // A page beside it answers what the endpoint does not.
+    const byPage = (m: string): unknown => page && (m === 'GET' || (m === 'POST' && page.action))
+    const allow = ENDPOINT_METHODS.filter((m) => mod[m] || byPage(m)).join(', ')
+    throw refusal(set, 405, 'Method Not Allowed', { allow })
   }
   const response = await callEndpoint(fn, ctx)
   if (cache === undefined || response.headers.has('cache-control') || set.has('cache-control'))
@@ -212,7 +212,7 @@ export async function checkedAnswer(
   set: Headers,
   cache: string | undefined,
 ): Promise<Response> {
-  const response = await answerEndpoint(mod, ctx, set, cache)
+  const response = await answerEndpoint(route, mod, ctx, set, cache)
   const method = ctx.request.method
   return app.checkResponse && method !== 'HEAD'
     ? app.checkResponse(Reflect.get(mod, method), `${method} ${route.pattern}`, response)
@@ -220,11 +220,25 @@ export async function checkedAnswer(
 }
 
 async function callEndpoint(fn: EndpointHandler, ctx: RequestContext): Promise<Response> {
-  const out = unlessError(await timed(ctx.request, 'handler', async () => fn(ctx)))
+  const out: unknown = unlessError(await timed(ctx.request, 'handler', async () => fn(ctx)))
+  if (isResponse(out)) return answerFor(out, ctx.request)
   // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
-  const codecs = out instanceof Response ? undefined : codecsOf(ctx)
-  return codecs ? codecs.respond(out) : answerFor(out, ctx.request)
+  const codecs = codecsOf(ctx)
+  if (codecs) return codecs.respond(out)
+  throw new TypeError(
+    `${ctx.request.method} ${ctx.route.id} returned ${named(out)}, not a Response. For data, return json(data).`,
+  )
 }
+
+const named = (value: unknown): string => {
+  if (value == null) return 'nothing'
+  if (Array.isArray(value)) return 'an array'
+  return typeof value === 'object' ? 'an object' : `a ${typeof value}`
+}
+
+/** Whether a handler returned a `Response`: the host's own, or that of a package with another `fetch`. */
+const isResponse = (value: unknown): value is Response =>
+  value instanceof Response || Object.prototype.toString.call(value) === '[object Response]'
 
 /** A channel connection's `before` hooks: the answer of one that refused it, else `undefined`. */
 async function channelHooks(

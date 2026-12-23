@@ -16,6 +16,7 @@ import {
   pageScripts,
 } from '#server'
 import type { InventoryScript, ScriptInventory, ScriptReason } from '#spec'
+import { documentScripts } from './headers.ts'
 
 /** Where the inventory goes, under the build output. */
 export const INVENTORY_FILE = join('security', 'scripts.json')
@@ -114,17 +115,20 @@ function routeIslands(
   )
 }
 
+const absolute = (files: readonly (string | undefined)[]): string[] =>
+  files.flatMap((f) => (f === undefined ? [] : [resolve(f)]))
+
+/** The error and not-found pages nearest to this route, with the layouts around them. */
+export const boundaryFiles = ({ error, notFound }: RouteFile): string[] =>
+  absolute([error?.file, ...(error?.layouts ?? []), notFound?.file, ...(notFound?.layouts ?? [])])
+
 /** Only the layouts and boundaries that can render on this route. */
-export function routeFiles(route: RouteFile) {
+export function routeFiles(route: RouteFile): string[] {
   return [
-    route.page,
-    ...route.layouts,
-    route.error?.file,
-    ...(route.error?.layouts ?? []),
-    route.notFound?.file,
-    ...(route.notFound?.layouts ?? []),
-    route.loading,
-  ].flatMap((f) => (f === undefined ? [] : [resolve(f)]))
+    ...absolute([route.page, ...route.layouts]),
+    ...boundaryFiles(route),
+    ...absolute([route.loading]),
+  ]
 }
 
 /** Adds scripts to a route's list, each once (by URL, else by hash). */
@@ -207,7 +211,15 @@ export async function scriptInventory(input: InventoryInput): Promise<ScriptInve
   const routes: Record<string, InventoryScript[]> = {}
   for (const r of input.routes)
     if (r.page) routes[r.pattern] = listFor(routeIslands(r, graph, input.islands))
-  routes[ANY_ROUTE] = listFor([...input.islands.keys()])
+  // The API reference page has no route: its own scripts are among those of an address without one.
+  const documents = await Promise.all(
+    (input.options.builtins ?? []).flatMap(documentScripts).map(scriptHash),
+  )
+  const why = 'The API reference page, which `apiDocs()` serves.'
+  routes[ANY_ROUTE] = [
+    ...listFor([...input.islands.keys()]),
+    ...documents.map((hash) => ({ hash: hash.slice(1, -1), reason: 'app' as const, why })),
+  ]
   const body = {
     version: 1,
     reasons: REASONS,

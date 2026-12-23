@@ -120,6 +120,8 @@ export default ({ data }: PageProps<'/account'>) => <h1>Account of {data.userId}
 
 **The cookie** is named `__Host-fyrqo-session`. The `__Host-` prefix makes browsers require `Secure`, `Path=/` and
 no `Domain`, so a subdomain can't set or read it. `fyrqo dev` drops the prefix. Change the name with `cookie`.
+An answer that sets it says `Cache-Control: private, no-store`, whatever the app or the config's `headers` say, so no
+cache in front of the app keeps one visitor's cookie for another.
 
 **Type the values** through declaration merging:
 

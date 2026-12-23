@@ -1,22 +1,26 @@
 import { ISLAND_PROPS_WARN_BYTES, RENDER_TIMEOUT } from '#config/defaults'
 import { etag } from '#config/download'
 import { STATE_KEY } from '#config/keys'
-import { booleanText, cssProperty, escapeHtml } from '#config/text'
+import { logError } from '#config/log'
+import { booleanText, cssProperty, escapeHtml, unescapeHtml } from '#config/text'
 /**
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
  * the per-render context can live in a module variable for the duration of one render call.
  */
 import {
+  getOwner,
   isSignal,
   isThenable,
   runInScope,
+  runWithOwner,
   type Scope,
   SSR_HOOKS,
   setScopeLookup,
   settled,
   untrack,
 } from '#core'
-import { setScopeCarrier } from '#core/reactive'
+import { CAUGHT } from '#core/flow'
+import { type Owner, setScopeCarrier } from '#core/reactive'
 import { dataOf, isAnswer } from '#router/answers'
 import { asyncContext } from './async-context.ts'
 import { childrenTag } from './children-tag.ts'
@@ -168,6 +172,13 @@ export function ssrSpread(props: Record<string, unknown> | null | undefined, tag
 // Like islandDepth, this is scoped to one synchronous render. The callback covers nested optgroups.
 let selection: Set<string> | undefined
 
+/** What an option without a `value` stands for: its text as a browser reads it, white space collapsed. */
+const optionText = (html: string): string =>
+  unescapeHtml(html.split(/<[^>]*>/).join(''))
+    .split(/[\t\n\f\r ]+/)
+    .filter(Boolean)
+    .join(' ')
+
 /** Renders an intrinsic element with merged props or special HTML content rules. */
 export function ssrTag(
   tag: string,
@@ -192,19 +203,7 @@ export function ssrTag(
     else if (Object.hasOwn(attrs, 'children'))
       text =
         tag === 'textarea' || tag === 'title' ? esc(attrs.children, false) : hole(attrs.children)
-    // Compare option labels without hydration markers. Preserve the original HTML for rendering.
-    if (
-      tag === 'option' &&
-      selection?.has(
-        String(
-          read(attrs.value) ??
-            text
-              .split(/<!--[[\]{}]-->/)
-              .join('')
-              .trim(),
-        ),
-      )
-    )
+    if (tag === 'option' && selection?.has(String(read(attrs.value) ?? optionText(text))))
       start += ' selected'
     if (tag === 'style') text = text.replaceAll('</', '<\\/')
     if (tag === 'script' && /^application\/(?:ld\+)?json$/i.test(String(attrs.type)))
@@ -336,15 +335,15 @@ interface Region {
   pending: Set<PromiseLike<unknown>>
 }
 
-/** A Suspense region sent as its fallback, to be rendered again and streamed when ready. */
-interface Deferred {
-  id: number
+/** A part of the page that streams: a region, or what an `<ErrorBoundary>` shows in its place. */
+interface Part extends Position {
   render: () => unknown
-  path: string
-  counter: number
-  /** Inside an island: the region renders the same way when it streams. */
-  depth: number
   pending: Set<PromiseLike<unknown>>
+}
+
+/** A Suspense region sent as its fallback, to be rendered again and streamed when ready. */
+interface Deferred extends Part {
+  id: number
 }
 
 interface RenderState {
@@ -394,7 +393,7 @@ function boundary(render: () => unknown, fallback: () => unknown): SSRNode {
   const r = state as RenderState
   const outer = region
   const own: Region = { pending: new Set() }
-  const start = { path, counter, depth: islandDepth }
+  const start = { path, counter, depth: islandDepth, owner: getOwner() }
   region = own
   // Images in a region never take the automatic priority: it may stream after the shell.
   const image = SSR_HOOKS.image
@@ -417,11 +416,26 @@ function boundary(render: () => unknown, fallback: () => unknown): SSRNode {
   return new SSRNode(`<fyrqo-suspense id="fq${id}">${esc(fallback())}</fyrqo-suspense>`)
 }
 
-/** Where a render pass starts: its place in the tree and its island depth. */
+/** Where a render pass starts: its place in the tree, its island depth, and what is around it there. */
 interface Position {
   path: string
   counter: number
   depth: number
+  /** Contexts and `<ErrorBoundary>`s. */
+  owner: Owner | null
+}
+
+/** What the nearest `<ErrorBoundary>` around a part that failed shows in its place; nothing without one. */
+function caught({ path, counter, depth, owner }: Part, error: unknown): Part | undefined {
+  for (let o = owner; o; o = o.owner) {
+    const show = o.context?.get(CAUGHT)
+    if (typeof show !== 'function') continue
+    // It is outside of its boundary: an error of its own goes on to the next one. And its place in the tree is not the
+    // part's: what that one called there is not what it calls.
+    const at = { path: `${path}!`, counter, depth, owner: o.owner }
+    return { ...at, render: () => show(error), pending: new Set() }
+  }
+  return undefined
 }
 
 /**
@@ -450,7 +464,8 @@ function pass(
   ctx.scope ??= { data: new Map<unknown, unknown>([[STATE_KEY, new Map()]]) }
   try {
     const scope = ctx.scope
-    const run = (): string => runInScope(scope, () => esc(untrack(fn)))
+    const show = (): string => esc(untrack(fn))
+    const run = (): string => runInScope(scope, at ? () => runWithOwner(at.owner, show) : show)
     const html = storage ? storage.run(ctx, run) : run()
     return { html, pending: own.pending }
   } finally {
@@ -472,7 +487,7 @@ export class RenderTimeoutError extends Error {}
 const settle = (pending: Set<PromiseLike<unknown>>, deadline: number): Promise<void> =>
   new Promise((resolve, reject) => {
     const timer = setTimeout(
-      () => reject(new RenderTimeoutError('Timed out waiting for data while rendering')),
+      () => reject(new RenderTimeoutError('The page took too long to load')),
       Math.max(0, deadline - Date.now()),
     )
     Promise.allSettled(pending).then(() => {
@@ -553,7 +568,8 @@ export const SWAP_SCRIPT =
 
 /**
  * Renders the page shell (waiting only for data outside any Suspense region), then streams
- * each region as its data arrives. Regions that miss the timeout keep their fallback.
+ * each region as its data arrives. One that fails or misses the timeout shows what the nearest `<ErrorBoundary>`
+ * around it shows, and keeps its fallback without one.
  */
 export async function renderToStream(
   fn: () => unknown,
@@ -563,19 +579,28 @@ export async function renderToStream(
   const deadline = Date.now() + (options.timeout ?? RENDER_TIMEOUT)
   const r: RenderState = { stream: true, deferred: [], ids: 0, calls: new Map() }
   const shell = await complete(ctx, r, fn, deadline)
+  /** The HTML of a part, or of what an `<ErrorBoundary>` around it shows when it fails or takes too long. */
+  const finished = async (part: Part): Promise<string> => {
+    try {
+      await settle(part.pending, deadline)
+      return await complete(ctx, r, part.render, deadline, part)
+    } catch (e) {
+      const instead = caught(part, e)
+      if (!instead) throw e
+      return finished(instead)
+    }
+  }
   async function* chunks(): AsyncGenerator<string> {
     const running = new Map<number, Promise<{ id: number; html: string | null }>>()
     const start = (d: Deferred): void => {
-      const task = settle(d.pending, deadline)
-        .then(() => complete(ctx, r, d.render, deadline, d))
-        .then(
-          (html) => ({ id: d.id, html }),
-          (e) => {
-            if (options.onError) options.onError(e, d.id)
-            else console.error(`[fyrqo] streamed region ${d.id} failed:`, e)
-            return { id: d.id, html: null }
-          },
-        )
+      const task = finished(d).then(
+        (html) => ({ id: d.id, html }),
+        (e) => {
+          if (options.onError) options.onError(e, d.id)
+          else logError(null, `streamed region ${d.id} failed`, e)
+          return { id: d.id, html: null }
+        },
+      )
       running.set(d.id, task)
     }
     let next = 0
@@ -595,14 +620,19 @@ export async function renderToStream(
   return { shell, streaming: r.deferred.length > 0, chunks: chunks() }
 }
 
-/** The path to the first function inside a prop (dev only), which JSON.stringify drops without a word. */
-function functionIn(v: unknown, path: string, seen: Set<object>): string | undefined {
-  if (typeof v === 'function') return path
+/** What JSON.stringify changes in a prop without a word (dev only): the first such value inside, with its path. */
+function changedIn(v: unknown, path: string, seen: Set<object>): string | undefined {
+  if (typeof v === 'function')
+    return `${path} is a function, which JSON leaves out, so it is undefined on the client. Pass data (an id) and import the function in the island.`
+  if (v instanceof Map || v instanceof Set)
+    return `${path} is a ${v.constructor.name}: it arrives as {} on the client. Pass an array or a plain object.`
+  if (v instanceof Date)
+    return `${path} is a Date: it arrives as a string on the client. Pass \`date.toISOString()\`, and make a Date of it in the island where one is needed.`
   if (v === null || typeof v !== 'object' || seen.has(v) || seen.size > 2000) return undefined
   seen.add(v)
   if (typeof (v as { toJSON?: unknown }).toJSON === 'function') return undefined
   for (const [k, x] of Object.entries(v)) {
-    const found = functionIn(x, Array.isArray(v) ? `${path}[${k}]` : `${path}.${k}`, seen)
+    const found = changedIn(x, Array.isArray(v) ? `${path}[${k}]` : `${path}.${k}`, seen)
     if (found) return found
   }
   return undefined
@@ -684,17 +714,8 @@ function serializeProps(
         )
       continue
     }
-    if (dev && (v instanceof Map || v instanceof Set))
-      console.warn(
-        `[fyrqo] island <${name}> prop "${key}" is a ${v.constructor.name}: it arrives as {} on the client. Pass an array or a plain object.`,
-      )
-    else if (dev) {
-      const path = functionIn(v, key, new Set())
-      if (path)
-        console.warn(
-          `[fyrqo] island <${name}>: ${path} is a function, which JSON leaves out, so it is undefined on the client. Pass data (an id) and import the function in the island.`,
-        )
-    }
+    const changed = dev ? changedIn(v, key, new Set()) : undefined
+    if (changed) console.warn(`[fyrqo] island <${name}>: ${changed}`)
     out[key] = v
   }
   try {
@@ -708,6 +729,10 @@ function serializeProps(
     )
   }
 }
+
+/** The parts of a table or a select: the HTML parser lets no island stand around one. */
+const PART =
+  /^(?:\s|<!--[[\]{}]-->)*<(t(?:r|d|h|head|body|foot)|col(?:group)?|caption|opt(?:ion|group))(?=[\s>])/
 
 /**
  * Wraps a component the compiler marked as needing client JS. On the server it renders the
@@ -765,6 +790,11 @@ export function island<P extends object>(
         children = tag === undefined ? [etag(html)] : '{}'
       }
     }
+    const part = ctx.dev ? PART.exec(html)?.[1] : undefined
+    if (part)
+      console.warn(
+        `[fyrqo] island <${name}> draws <${part}>, and the browser takes it out of its place: an island has an element around it, which may not stand there. Make the whole ${part.startsWith('opt') ? 'select' : 'table'} the island.`,
+      )
     const catalog = ctx.resolveCatalog?.(id)
     ctx.islands.push(catalog ? { id, url, strategy, catalog } : { id, url, strategy })
     const data = escapeHtml(serializeProps(record, children, ctx.dev, name, ctx.propsWarn))

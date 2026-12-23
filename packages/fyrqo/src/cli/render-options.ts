@@ -1,8 +1,10 @@
 import { dirname, join } from 'node:path'
 import { CACHE_GUARDED, REVALIDATE_STALE } from '#config/defaults'
 import { hasMethods, isRecord } from '#config/guards'
+import { type HeaderRule, pathMatches, resolveHeaders } from '#config/headers'
+import { firstOf } from '#config/text'
 import { derivedCacheControl, type RouteDef, revalidateRule } from '#router'
-import { buildRules, type ResolvedRules } from '#router/rules'
+import { buildRules, type ResolvedRules, routeLevels } from '#router/rules'
 import type { RulesByPath } from '#spec'
 import type { ResolvedConfig } from './config.ts'
 
@@ -139,6 +141,14 @@ function securityOf(endpoint: RouteDef['endpoint']): string[] | undefined {
   return isRecord(spec) && Array.isArray(spec.security) ? spec.security.map(String) : undefined
 }
 
+/** What a route answers a visitor who only looks: its page and its GET, by the name a note gives them. */
+function* readable(routes: readonly RouteDef[]) {
+  for (const route of routes) {
+    if (route.page) yield { route, target: 'page', name: route.pattern }
+    if (route.endpoint?.GET) yield { route, target: 'GET', name: `GET ${route.pattern}` }
+  }
+}
+
 /** The build's lines about such routes, one for each `cache` they would say. */
 export function serverCachedNotes(
   routes: readonly RouteDef[],
@@ -146,23 +156,76 @@ export function serverCachedNotes(
   paths?: readonly RulesByPath[],
 ): string[] {
   const byCache = new Map<string, string[]>()
-  for (const route of routes)
-    for (const target of [route.page ? 'page' : '', route.endpoint?.GET ? 'GET' : '']) {
-      if (!target) continue
-      const gated: GatedRoute = {
-        ...route,
-        layouts: route.ruleLayouts ?? route.layouts,
-        security: securityOf(route.endpoint),
-      }
-      const found = serverCached(gated, target, buildRules(route, target, paths), app)
-      if (!found) continue
-      const names = byCache.get(found.cache) ?? []
-      names.push(target === 'page' ? route.pattern : `GET ${route.pattern}`)
-      byCache.set(found.cache, names)
+  for (const { route, target, name } of readable(routes)) {
+    const gated: GatedRoute = {
+      ...route,
+      layouts: route.ruleLayouts ?? route.layouts,
+      security: securityOf(route.endpoint),
     }
+    const found = serverCached(gated, target, buildRules(route, target, paths), app)
+    if (found) byCache.set(found.cache, [...(byCache.get(found.cache) ?? []), name])
+  }
   return [...byCache].map(
     ([cache, names]) =>
       `[fyrqo] ${names.join(', ')}: a guard, a hook or a credential comes before the answer and may refuse a request (\`fyrqo routes\` shows which), so only this server caches it: \`Cache-Control: ${CACHE_GUARDED}\`. If the answer is for everybody, let other caches keep it too: \`export const cache = '${cache}'\`.`,
+  )
+}
+
+/** Whether a cache in front of the app sends its copy for a while without asking the server. */
+const keptElsewhere = (cache: string | undefined): cache is string =>
+  cache !== undefined &&
+  !/\b(?:private|no-store|no-cache|s-maxage=0)\b/i.test(cache) &&
+  // `public` alone: for as long as that cache keeps what has no age.
+  (/\b(?:max-age|s-maxage|stale-while-revalidate)=[1-9]/i.test(cache) ||
+    (/\bpublic\b/i.test(cache) && !/\bmax-?age=/i.test(cache)))
+
+/**
+ * The `Cache-Control` that the config's `headers` give a route with others: `/*`, say. One for its own address, or for
+ * the folder it is in, is meant for it.
+ */
+function headerForAll(rules: readonly HeaderRule[], pattern: string) {
+  const named = rules.filter((rule) => resolveHeaders([rule], pattern).has('cache-control')).at(-1)
+  if (!named) return undefined
+  const { path } = named
+  const own = !/^\/\*{0,2}$/.test(path) && pathMatches(path, pattern, true)
+  return { path, value: own ? undefined : resolveHeaders([named], pattern).get('cache-control') }
+}
+
+/**
+ * The build's lines about pages and GETs behind a guard that other caches give to everybody, because a level the guard
+ * does not stand in says so: a path rule or `headers` of the config, or a layout further out. A `cache` that is written
+ * beside the guard or below it is meant for those routes.
+ */
+export function outerCacheNotes(
+  routes: readonly RouteDef[],
+  paths?: readonly RulesByPath[],
+  headers: readonly HeaderRule[] = [],
+): string[] {
+  const found = new Map<string, string[]>()
+  const beside = `Write \`export const cache = '${CACHE_GUARDED}'\` beside the guard. If the answer is for everybody, write the \`cache\` you want there.`
+  const after = `Write \`'Cache-Control': '${CACHE_GUARDED}'\` for their own paths after it. If the answer is for everybody, write the value you want there.`
+  for (const { route, target, name } of readable(routes)) {
+    const { cache, from, headers: ownHeaders } = buildRules(route, target, paths)
+    const own = target === 'page' ? route.page : route.endpoint
+    const levels = [...(route.ruleLayouts ?? route.layouts), own]
+    const guard = levels.map((level) => Boolean(level?.guard)).lastIndexOf(true)
+    const at = routeLevels(route, target).findIndex((level) => level.from === from.cache)
+    // They replace the `cache` of a page, and stand in for that of an endpoint. The route's own win over them.
+    const named = [...Object.keys(ownHeaders?.set ?? {}), ...(ownHeaders?.remove ?? [])]
+    const byHeaders =
+      (target === 'page' || cache === undefined) && !named.some((n) => /^cache-control$/i.test(n))
+        ? headerForAll(headers, route.pattern)
+        : undefined
+    const value = byHeaders ? (byHeaders.value ?? undefined) : cache
+    if (!keptElsewhere(value) || (byHeaders ? guard === -1 : at >= guard)) continue
+    const rule = at === -1 ? `\`rules['${from.cache}']\` in the config` : `\`${from.cache}\``
+    const where = byHeaders ? `the \`headers\` for \`${byHeaders.path}\` in the config` : rule
+    const said = `\`Cache-Control: ${value}\` from ${where} a cache in front of the app gives its copy to everybody. ${byHeaders ? after : beside}`
+    found.set(said, [...(found.get(said) ?? []), name])
+  }
+  return [...found].map(
+    ([said, names]) =>
+      `[fyrqo] warning: ${firstOf(names)}: a guard decides who may read the answer, but with ${said}`,
   )
 }
 
@@ -173,8 +236,13 @@ export async function buildNotes(
   serverEntry: string,
 ): Promise<string[]> {
   const app: { serverHooks?: Gate } = await import(join(dirname(serverEntry), 'app.js'))
+  const { options }: { options: { headers?: HeaderRule[] } } = await import(serverEntry)
   const gates = { ...configGates(config), before: app.serverHooks?.before }
-  return serverCachedNotes(routes, gates, config.app.rules)
+  const { rules } = config.app
+  return [
+    ...serverCachedNotes(routes, gates, rules),
+    ...outerCacheNotes(routes, rules, options.headers),
+  ]
 }
 
 /** Whether `app.cache.store` in the config is a store object: it can't reach a built server (`options.json`). */

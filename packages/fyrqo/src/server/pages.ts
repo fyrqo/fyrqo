@@ -1,5 +1,6 @@
 /** Run page actions and layout loaders, render the document and recover through the nearest boundary. */
 import { CACHE_PAGE, LANG, PRERENDER_HEADER, RENDER_TIMEOUT } from '#config/defaults'
+import { errorJson } from '#config/http'
 import { I18N_KEY, PREFS_KEY, PROMISES_KEY, STATE_KEY, URL_KEY } from '#config/keys'
 import type { TrailingSlash } from '#config/paths'
 import { currentScope, isThenable, type JSX, Suspense } from '#core'
@@ -37,10 +38,19 @@ import {
   seoTags,
   translateHead,
 } from './i18n.ts'
+import { ANY_ROUTE } from './inventory.ts'
 import { timed } from './observe.ts'
 import { PagePromises } from './promises.ts'
 import { crossSite, type requestObservers, wantsHtml } from './request-context.ts'
-import { defaulted, HttpError, htmlResponse, json, plainError, withHeaders } from './responses.ts'
+import {
+  defaulted,
+  HttpError,
+  htmlResponse,
+  plainError,
+  refusal,
+  varyOn,
+  withHeaders,
+} from './responses.ts'
 import {
   collectState,
   escapeHtml,
@@ -249,11 +259,9 @@ async function renderDocument(
       const children = node as JSX.Element
       node = dataOf(layout.default({ ...base, data: results[i] as never, children }))
     }
-    if (ctx.route.id !== null) {
-      const id = `:elements:${ctx.route.id}`
-      if (app.manifest.islands[id])
-        node = [node, island(id, 'Elements', () => null)({ 'client:load': true })]
-    }
+    const id = `:elements:${ctx.route.id ?? ANY_ROUTE}`
+    if (app.manifest.islands[id])
+      node = [node, island(id, 'Elements', () => null)({ 'client:load': true })]
     return node
   }
   const timeout = { timeout: app.options?.renderTimeout ?? RENDER_TIMEOUT }
@@ -338,11 +346,10 @@ async function answerPage(
   let status = 200
   const method = ctx.request.method
   if (method !== 'GET' && method !== 'HEAD') {
-    if (!page.action)
-      return new Response('Method Not Allowed', { status: 405, headers: { allow: 'GET, HEAD' } })
+    if (!page.action) throw refusal(headers, 405, 'Method Not Allowed', { allow: 'GET, HEAD' })
     if (csrf && crossSite(ctx, trusted)) {
       ctx.audit('csrf.refused', { path: ctx.url.pathname })
-      return new Response('Cross-site form submission', { status: 403 })
+      throw refusal(headers, 403, 'Cross-site form submission')
     }
     // An action made with `implement()` or `route()` validates the post: invalid input renders the page again,
     // with the values and field errors as `form`, and a 400 (RFC 0019).
@@ -555,16 +562,17 @@ export async function fromThrown(
   const { dev, report, pagesServed } = pages
   if (thrown instanceof Response) return withHeaders(thrown, headers)
   if (clientGone(thrown, ctx.request)) return goneResponse(ctx.request, dev)
-  const e =
-    thrown instanceof RenderTimeoutError
-      ? new HttpError(504, 'The page took too long to load')
-      : thrown
+  const e = thrown instanceof RenderTimeoutError ? new HttpError(504, thrown.message) : thrown
   const known = e instanceof HttpError
   const status = known ? e.status : 500
   if (!known) report(e, ctx, 'request', 500, route ? `route ${route.id}` : ctx.url.pathname)
   const message = known ? e.message : dev && e instanceof Error ? e.message : 'Something went wrong'
-  if (!wantsHtml(ctx.request) || (!route?.page && !pagesServed(ctx.platform)))
-    return withHeaders(json({ status, message }, { status }), headers)
+  const paged = Boolean(route?.page) || pagesServed(ctx.platform)
+  if (!paged || !wantsHtml(ctx.request)) {
+    const answer = withHeaders(errorJson(status, message), headers)
+    // A browser gets the error page: a cache that keeps a 404 must not give it this JSON.
+    return paged ? varyOn(answer, 'Accept') : answer
+  }
   const stack = !known && dev && e instanceof Error ? e.stack : undefined
   const page = await renderError(pages, status, message, ctx, headers, route, access, stack)
   // Whatever the hooks and the loaders around the page set: nobody keeps an error page.

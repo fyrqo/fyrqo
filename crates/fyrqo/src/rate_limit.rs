@@ -3,8 +3,8 @@
 
 use crate::data::{KvStore, MemoryKv, counted, too_soon};
 use crate::spec::{RateLimitKey, RateLimitRule};
-use crate::{Response, Result, Value};
-use http::{HeaderValue, header};
+use crate::{Result, Value};
+use http::HeaderValue;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -121,18 +121,6 @@ pub(crate) async fn check_in(
         }
     }
     Ok(out)
-}
-
-/// The 429 for a refused request.
-pub fn too_many_requests(limited: &Limited) -> Response {
-    let mut r = http::Response::new(crate::Body::from("Too Many Requests"));
-    *r.status_mut() = http::StatusCode::TOO_MANY_REQUESTS;
-    let h = r.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    h.insert(header::RETRY_AFTER, HeaderValue::from(limited.retry_after.unwrap_or(1)));
-    append(h, limited);
-    r
 }
 
 /// The limits' headers, added to `headers`.

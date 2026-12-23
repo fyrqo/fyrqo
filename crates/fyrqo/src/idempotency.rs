@@ -29,26 +29,17 @@ pub fn key_of(header: &str) -> Option<&str> {
     ok.then_some(key)
 }
 
-fn plain(status: u16, text: &'static str) -> Response {
-    let mut r = http::Response::new(Body::from(text));
-    *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
-    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
-    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    r
-}
-
 /// What `ctx.kv` holds for a key: the answer, under `ANSWERS`. While the request runs, a note with its fingerprint only,
 /// under `NOTES`: Workers KV takes one write per second to a key, and most requests are done sooner.
 const ANSWERS: &str = "fyrqo:idem:";
 const NOTES: &str = "fyrqo:idem-run:";
 
-fn conflict(changed: bool) -> Response {
+fn conflict(ctx: &Ctx, changed: bool) -> crate::Error {
     if changed {
-        return plain(422, "Idempotency-Key reused for a different request");
+        return ctx.refusal(422, "Idempotency-Key reused for a different request", &[]);
     }
-    let mut running = plain(409, "A request with this Idempotency-Key is in progress");
-    running.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(d::IDEMPOTENCY_RETRY_AFTER));
-    running
+    let wait = d::IDEMPOTENCY_RETRY_AFTER.to_string();
+    ctx.refusal(409, "A request with this Idempotency-Key is in progress", &[("retry-after", &wait)])
 }
 
 /// Runs `run` once per key in `scope`: a repeat of the same request gets the stored answer, one while the first
@@ -92,13 +83,13 @@ impl Drop for Claimed<'_> {
     }
 }
 
-fn replay(seen: &Value, fingerprint: &str) -> Result<Response> {
+fn replay(ctx: &Ctx, seen: &Value, fingerprint: &str) -> Result<Response> {
     let (changed, status) = (seen.get("f").to_js_string() != fingerprint, seen.get("s"));
     if changed || status.is_nullish() {
-        return Ok(conflict(changed));
+        return Err(conflict(ctx, changed));
     }
     if seen.get("stream").truthy() {
-        return Ok(plain(409, "Event streams cannot be replayed"));
+        return Err(ctx.refusal(409, "Event streams cannot be replayed", &[]));
     }
     let code = status.to_number() as u16;
     let message = seen.get("error");
@@ -218,14 +209,14 @@ impl Replay {
         }
     }
 
-    /// Takes `name` for this request, or gives the answer of one that repeats a request at work.
+    /// Takes `name` for this request. `Err` while the request that has it is at work: whether this is another one.
     async fn claim<'a>(
         &'a self,
         platform: &dyn Platform,
         name: &'a str,
         f: &str,
         life: &Life,
-    ) -> std::result::Result<Claimed<'a>, Response> {
+    ) -> std::result::Result<Claimed<'a>, bool> {
         loop {
             let (number, changed, held) = {
                 let mut claims = locked(&self.claims);
@@ -241,7 +232,7 @@ impl Replay {
                 (held.number, held.f != f, held.life.clone())
             };
             if held.goes_on(platform).await {
-                return Err(conflict(changed));
+                return Err(changed);
             }
             // The host ended its request on the way. The note in the store still says how long to wait.
             self.forget(name, number);
@@ -267,7 +258,7 @@ impl Replay {
         let Some(header) = ctx.header("idempotency-key").map(str::to_string).filter(|_| changes) else {
             return run().await;
         };
-        let Some(key) = key_of(&header) else { return Ok(plain(400, "Malformed Idempotency-Key")) };
+        let Some(key) = key_of(&header) else { return Err(ctx.refusal(400, "Malformed Idempotency-Key", &[])) };
         // The body, read for the fingerprint and put back for the handler.
         let body = ctx.bytes().await?;
         if let Ok(mut b) = ctx.body.lock() {
@@ -282,11 +273,11 @@ impl Replay {
         let life = Life::new(Some(&*ctx.platform));
         let _claimed = match self.claim(&*ctx.platform, &name, &record.f, &life).await {
             Ok(claimed) => claimed,
-            Err(refused) => return Ok(refused),
+            Err(changed) => return Err(conflict(ctx, changed)),
         };
         // Without an answer, another request found this one silent for long, and has the key now.
         let answer = life.keep(Some(ctx.platform.clone()), pin!(record.answer(run))).await;
-        answer.unwrap_or_else(|| Ok(conflict(false)))
+        answer.unwrap_or_else(|| Err(conflict(ctx, false)))
     }
 }
 
@@ -311,7 +302,7 @@ impl Record<'_> {
         let (answered, begun) = (answered?, begun?);
         let seen = if answered.is_nullish() { begun } else { answered };
         if !seen.is_nullish() {
-            return replay(&seen, &self.f);
+            return replay(self.ctx, &seen, &self.f);
         }
         let begun = Value::object([("f", Value::str(self.f.as_str()))]);
         let pending = Some(self.ttl.min(d::IDEMPOTENCY_PENDING_TTL) as f64);
@@ -432,20 +423,11 @@ mod replay_tests {
     #[test]
     fn a_claim_is_exclusive_and_cancellation_releases_it() {
         let (replay, host) = (Replay::new(None), TestPlatform::default());
-        let claim = |name: &'static str, f: &'static str| {
-            let claimed = block_on(replay.claim(&host, name, f, &Life::new(None)));
-            claimed.map_err(|refused| {
-                (
-                    refused.status().as_u16(),
-                    refused.headers().get("retry-after").map(|after| after.to_str().unwrap() == "1"),
-                )
-            })
-        };
+        let claim = |name: &'static str, f: &'static str| block_on(replay.claim(&host, name, f, &Life::new(None)));
         let guard = claim("one", "a");
         assert!(guard.is_ok());
-        // While the first still runs, a repeat hears when to come again.
-        assert_eq!(claim("one", "a").err(), Some((409, Some(true))));
-        assert_eq!(claim("one", "b").err(), Some((422, None)));
+        assert_eq!(claim("one", "a").err(), Some(false));
+        assert_eq!(claim("one", "b").err(), Some(true));
         assert!(claim("other", "a").is_ok());
         drop(guard);
         assert!(claim("one", "b").is_ok());
@@ -533,9 +515,8 @@ mod replay_tests {
                 .unwrap();
             assert_eq!(first.status(), 200);
             assert!(kv.get("fyrqo:idem:s:events").await.unwrap().get("b").is_nullish());
-            let again =
-                replay.once(&request("events"), &kv, "s", 60, || async { panic!("a retry ran") }).await.unwrap();
-            assert_eq!(again.status(), 409);
+            let again = replay.once(&request("events"), &kv, "s", 60, || async { panic!("a retry ran") }).await;
+            assert_eq!(again.err().and_then(|e| e.status()), Some(409));
         });
     }
 }

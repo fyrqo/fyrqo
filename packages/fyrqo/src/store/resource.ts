@@ -355,13 +355,15 @@ function sourced<S, T>(
     return value === undefined && keepPrevious && e.status.value === 'loading' ? previous : value
   })
   const status = computed<ResourceStatus>(() => current.value?.status.value ?? 'idle')
+  /** Fetches the current entry with this resource's fetcher. On the server there is none: nothing is fetched there. */
+  let own: ((force: boolean) => Promise<void>) | undefined
   const out: Resource<T> = {
     data,
     error: computed(() => current.value?.error.value),
     loading: computed(() => status.value === 'loading' || status.value === 'refreshing'),
     status,
     updatedAt: computed(() => current.value?.updatedAt.value ?? 0),
-    refetch: () => Promise.resolve(),
+    refetch: () => own?.(true) ?? Promise.resolve(),
   }
   const { key: named } = options
   // What names the entry of a value of the source (`true`: there is none): `key`, or `cacheKey` and the value.
@@ -405,7 +407,6 @@ function sourced<S, T>(
     e.stale || e.data.peek() === undefined || Date.now() - e.updatedAt.peek() >= staleTime
   let first = true
   let last: S | undefined
-  let own: ((force: boolean) => Promise<void>) | undefined
 
   const release = (e: Entry<T>): void => {
     if (--e.users > 0) return
@@ -413,11 +414,9 @@ function sourced<S, T>(
     e.load = undefined
     trim(maxEntries)
     const id = idOf(e.key)
-    if (cache.get(id) !== e) return
-    clearTimeout(e.gc)
-    e.gc = setTimeout(() => {
-      if (!e.users && cache.get(id) === e) drop(id, e)
-    }, gcTime)
+    // Whoever uses or drops it before then stops the timer. One of more than 24.8 days would end at once, so past 23
+    // (`Infinity` too) there is none.
+    if (cache.get(id) === e && gcTime < 2e9) e.gc = setTimeout(() => drop(id, e), gcTime)
   }
 
   const attach = (value: S | null | false | undefined): void => {
@@ -482,7 +481,6 @@ function sourced<S, T>(
     const value = source()
     untrack(() => attach(value))
   })
-  out.refetch = () => own?.(true) ?? Promise.resolve()
 
   const again = (): void => {
     const e = current.peek()

@@ -193,13 +193,15 @@ test('a refusal goes out with what the hooks around the guard set, whichever way
     }
     return all
   }
-  const alone = ['403 - -', '401 - -', '303 /login -', '303 /login -', '200 - -']
+  // A browser gets the error page in place of the JSON of a refusal, so that varies by `Accept` everywhere.
+  const alone = ['403 - Accept', '401 - Accept', '303 /login -', '303 /login -', '200 - -']
   expect(await answers('/page')).toEqual(alone)
   expect(await answers('/api')).toEqual(alone)
-  // A page and an endpoint at one address: the guard's own answer varies by `Accept`, as every other there.
-  const shared = ['403 - -', '401 - -', '303 /login Accept', '303 /login Accept']
+  // Beside an endpoint without `GET`, the page is the one answer.
+  expect(await answers('/post')).toEqual(alone)
+  // A page and an endpoint at one address: what a guard answers varies by `Accept`, as every other answer there.
+  const shared = ['403 - Accept', '401 - Accept', '303 /login Accept', '303 /login Accept']
   expect(await answers('/both')).toEqual([...shared, '200 - Accept'])
-  expect(await answers('/post')).toEqual([...shared, '405 - Accept'])
 })
 
 describe('in development, a check that reads what a later hook adds', () => {

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { endpointRules } from '#adapters/utils/endpoints'
 import {
   bundle,
   headersFile,
@@ -23,6 +24,9 @@ test('static rules: files and folders, prerendered pages by URL, server-rendered
       'blog/post.html',
       'blog/cover.png',
       '_fyrqo/x.js',
+      '.well-known/security.txt',
+      '.git/config',
+      '.env',
     ]) {
       mkdirSync(join(dir, f, '..'), { recursive: true })
       writeFileSync(join(dir, f), '')
@@ -30,6 +34,7 @@ test('static rules: files and folders, prerendered pages by URL, server-rendered
     expect(staticPathRules(dir, 90, ['/', '/about', '/blog/post']).sort()).toEqual(
       [
         '/',
+        '/.well-known/*',
         '/_fyrqo/*',
         '/about',
         '/blog/cover.png',
@@ -40,7 +45,15 @@ test('static rules: files and folders, prerendered pages by URL, server-rendered
     )
     // Without prerendered pages, folders are whole rules (and html files are plain files).
     expect(staticPathRules(dir).sort()).toEqual(
-      ['/_fyrqo/*', '/about.html', '/blog/*', '/favicon.svg', '/images/*', '/index.html'].sort(),
+      [
+        '/.well-known/*',
+        '/_fyrqo/*',
+        '/about.html',
+        '/blog/*',
+        '/favicon.svg',
+        '/images/*',
+        '/index.html',
+      ].sort(),
     )
     expect(staticPathRules(dir, 2).length).toBe(2)
   } finally {
@@ -133,6 +146,44 @@ test('headers file: hashed files cached for good, then the build rules; a later 
       // A path is a base on the servers, so the host gets what is under it too.
       '/feed.xml/*',
       '  X-C: 3',
+      '',
+    ].join('\n'),
+  )
+})
+
+test('a prerendered endpoint: a rule for what neither its name nor another rule tells the host', () => {
+  const type = (value: string): Record<string, string> => ({ 'content-type': value })
+  const rules = [{ path: '/', set: { 'X-A': '1' } }]
+  const said = endpointRules(
+    {
+      '/api/plans': type('application/json;charset=utf-8'),
+      '/data.json': { ...type('application/json'), 'x-a': '1' },
+      '/robots.txt': type('text/plain;charset=UTF-8'),
+      '/old.txt': type('text/plain; charset=iso-8859-1'),
+      '/feed.xml': { ...type('application/rss+xml'), 'cache-control': 'public, max-age=60' },
+      '/ar/حول': type('text/plain'),
+      '/tags/c++': type('text/plain'),
+      '/bytes': {},
+    },
+    rules,
+  )
+  expect(headersFile({ headers: said })).toBe(
+    [
+      `${IMMUTABLE}/api/plans`,
+      '  content-type: application/json;charset=utf-8',
+      '/old.txt',
+      '  content-type: text/plain; charset=iso-8859-1',
+      '/feed.xml',
+      '  content-type: application/rss+xml',
+      '  cache-control: public, max-age=60',
+      '/ar/%D8%AD%D9%88%D9%84',
+      '  content-type: text/plain',
+      '/tags/c++',
+      '  content-type: text/plain',
+      // Cloudflare asks for the escaped address; a host that takes both for one would send the type twice.
+      '/tags/c%2B%2B',
+      '  ! content-type',
+      '  content-type: text/plain',
       '',
     ].join('\n'),
   )

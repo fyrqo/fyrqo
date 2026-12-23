@@ -1,4 +1,5 @@
 import { START_RETRY_AFTER } from '#config/defaults'
+import { errorJson } from '#config/http'
 import { SharedRun, shared } from '#config/shared-run'
 import type { Init } from './app-types.ts'
 import { waitUntil } from './cache.ts'
@@ -51,10 +52,9 @@ export class Starting {
       return undefined
     } catch (e) {
       this.#failed(e, first)
-      return Response.json(
-        { status: 503, message: 'Service Unavailable' },
-        { status: 503, headers: { 'retry-after': String(START_RETRY_AFTER) } },
-      )
+      const refused = errorJson(503, 'Service Unavailable')
+      refused.headers.set('retry-after', String(START_RETRY_AFTER))
+      return refused
     }
   }
 }

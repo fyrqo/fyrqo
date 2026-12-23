@@ -2,11 +2,13 @@ import cluster, { type Worker } from 'node:cluster'
 import { availableParallelism } from 'node:os'
 import { cpuUsage } from 'node:process'
 import { ENV_WORKERS, SERVER_RESERVE } from '#config/defaults'
+import { ENV_SUPERVISOR } from '#config/defaults-hosts'
 import type { CpuClock } from '../capacity.ts'
 import { assertEnv } from '../env.ts'
 import type { Address } from '../listen.ts'
+import { workerLine, workerRelay } from '../relay.ts'
 import { onSignals, type Running, STOP_WORKER, shutdownTimeout } from '../shutdown.ts'
-import type { ServeOptions } from '../types.ts'
+import type { AppLike, ServeOptions } from '../types.ts'
 import { perProcessWarning, restartDelay, type Workers, workerCount } from '../workers.ts'
 import { availableCpu } from './allowance.ts'
 
@@ -76,6 +78,15 @@ export function plan(
   return { role: 'primary', count, cores: machine / count, cpu }
 }
 
+/** In a worker of this server: gives the app its line to the other workers, before anybody can ask it something. */
+export async function joinOthers(app: AppLike): Promise<void> {
+  if (!cluster.isWorker || process.env[ENV_SUPERVISOR] !== String(process.ppid)) return
+  // A supervisor that is gone ends its workers: what can't be sent then is lost with them.
+  const line = workerLine((m) => process.send?.(m, undefined, undefined, () => {}))
+  process.on('message', line.receive)
+  await app.workers?.(line)
+}
+
 /** A worker tells its supervisor it listens. */
 export function listening(): void {
   if (cluster.isWorker) process.send?.(LISTENING)
@@ -106,16 +117,21 @@ export function supervise(
     for (const w of alive()) w.process.kill('SIGKILL')
   }
   let allGone = (): void => {}
+  const relay = workerRelay<Worker>((worker, m) => worker.send(m, () => {}))
   const fork = (): void => {
-    const worker = cluster.fork({ [ENV_WORKERS]: String(count) })
+    const worker = cluster.fork({
+      [ENV_WORKERS]: String(count),
+      [ENV_SUPERVISOR]: String(process.pid),
+    })
     worker.on('message', (m: unknown) => {
-      if (m !== LISTENING) return
+      if (m !== LISTENING) return relay.receive(worker, m)
       served = true
       if (up.add(worker).size === count) ready()
     })
   }
   cluster.on('exit', (worker, code, signal) => {
     up.delete(worker)
+    relay.gone(worker)
     if (stopped) {
       if (alive().length === 0) allGone()
       return

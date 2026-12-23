@@ -235,7 +235,7 @@ impl Capacity {
 
 /// The 503 of a full queue, with `Retry-After: retry_after` seconds (`server.retryAfter`).
 pub fn busy(retry_after: u64) -> Response {
-    let mut r = fyrqo::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
+    let mut r = fyrqo::schema::error_json(503, "Service Unavailable");
     let h = r.headers_mut();
     h.insert(header::RETRY_AFTER, HeaderValue::from(retry_after));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
