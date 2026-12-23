@@ -236,11 +236,17 @@ fn sorted_folders(mut folders: Vec<BuiltFolder>) -> Vec<Folder> {
 /// Continues a request past `handle` in hooks.
 pub struct Next {
     app: Arc<Inner>,
+    /// Where the route's answer leads: that is in the request's locale already.
+    sent: Arc<Mutex<Option<HeaderValue>>>,
 }
 
 impl Next {
     pub async fn resolve(&self, ctx: Arc<Ctx>) -> Response {
-        self.app.run(ctx).await
+        let routed = self.app.run(ctx).await;
+        if self.app.i18n.is_some() {
+            *crate::cache::locked(&self.sent) = routed.headers().get(header::LOCATION).cloned();
+        }
+        routed
     }
 }
 
@@ -1846,25 +1852,32 @@ impl Inner {
 
     async fn handle(self: &Arc<Self>, ctx: Arc<Ctx>) -> Response {
         let Some(hook) = self.hooks.clone() else { return self.run(ctx).await };
-        match hook(ctx.clone(), Next { app: self.clone() }).await {
+        let sent = Arc::default();
+        let mut own = match hook(ctx.clone(), Next { app: self.clone(), sent: Arc::clone(&sent) }).await {
             Ok(r) => r,
             // `ctx.route` said which route would answer: none did.
             Err(e) => self.from_thrown(e, &ctx.routed(Params::new(), None), None).await,
+        };
+        if own.headers().get(header::LOCATION) != crate::cache::locked(&sent).as_ref() {
+            self.redirect_in_locale(&ctx, &mut own);
         }
+        own
+    }
+
+    /// With `i18n`, a redirect within the app leads to the page in the request's locale.
+    fn redirect_in_locale(&self, ctx: &Ctx, r: &mut Response) {
+        let Some(i18n) = self.i18n.as_ref().filter(|_| r.status().is_redirection()) else { return };
+        let Some(location) = header_str(r.headers(), "location").filter(|l| l.starts_with('/')) else { return };
+        let to = crate::i18n::localize_href(&i18n.options, location, &ctx.locale, &ctx.locale, &ctx.url.protocol);
+        set_header(r.headers_mut(), "location", &to);
     }
 
     /// Routes the request; with `i18n`, redirects stay in the request's locale and pages whose
     /// locale was detected say what it depended on (`Vary`).
     async fn run(self: &Arc<Self>, ctx: Arc<Ctx>) -> Response {
         let mut r = self.dispatch(ctx.clone()).await;
-        let (Some(i18n), Some(loc)) = (&self.i18n, &ctx.resolution) else { return r };
-        let status = r.status().as_u16();
-        if (300..400).contains(&status)
-            && let Some(location) = header_str(r.headers(), "location").filter(|l| l.starts_with('/'))
-        {
-            let to = crate::i18n::localize_href(&i18n.options, location, &ctx.locale, &ctx.locale, &ctx.url.protocol);
-            set_header(r.headers_mut(), "location", &to);
-        }
+        let Some(loc) = &ctx.resolution else { return r };
+        self.redirect_in_locale(&ctx, &mut r);
         if header_str(r.headers(), "content-type").is_some_and(|c| c.starts_with("text/html")) {
             for v in &loc.vary {
                 r.headers_mut().append(header::VARY, HeaderValue::from_static(v));

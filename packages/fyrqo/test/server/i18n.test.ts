@@ -5,7 +5,7 @@ import { compile } from '#compiler'
 import * as resolve from '#i18n/resolve'
 import type { LayoutModule, PageModule, RouteDef } from '#router'
 import type { I18nLocale, I18nOptions, I18nRouting, PreferencesOptions } from '#spec'
-import type { App, AppOptions } from '../../src/server/index.ts'
+import type { App, AppOptions, Handle } from '../../src/server/index.ts'
 import {
   type CacheEntry,
   type CacheStore,
@@ -207,6 +207,43 @@ describe('prefix-except-source', () => {
     // A loader's redirect stays in the request's locale.
     const r = await h(get('/es/go'))
     expect([r.status, r.headers.get('location')]).toEqual([303, '/es/about'])
+  })
+
+  test('a redirect of `handle` stays in the request’s locale, thrown or returned, as a loader’s does', async () => {
+    const pathTranslations = {
+      es: { '/login': '/entrar', '/about': '/datos', '/datos': '/cifras' },
+    }
+    const domains = { 'a.dev': 'en', 'a.es': 'es' }
+    const to = async (routing: I18nRouting, path: string, handle: Handle) => {
+      const o = options(routing, { pathTranslations, domains })
+      const res = await handler(o, { hooks: { handle } })(get(path, { cookie: 'fyrqo-locale=es' }))
+      return res.headers.get('location')
+    }
+    const thrown: Handle = () => {
+      throw redirect('/login?next=1')
+    }
+    const returned: Handle = () => redirect('/login?next=1')
+    for (const handle of [thrown, returned]) {
+      expect(await to('prefix-except-source', '/es/about', handle)).toBe('/es/entrar?next=1')
+      expect(await to('prefix-except-source', '/about', handle)).toBe('/login?next=1')
+      expect(await to('prefix', '/es/about', handle)).toBe('/es/entrar?next=1')
+      expect(await to('query', '/about?lang=es', handle)).toBe('/login?next=1&lang=es')
+      expect(await to('domain', 'http://a.es/about', handle)).toBe('/entrar?next=1')
+    }
+    // One that names its language, or the whole address, is left as it is.
+    const named =
+      (location: string): Handle =>
+      () =>
+        redirect(location)
+    for (const location of ['/en/login', 'https://id.example/login'])
+      expect(await to('prefix-except-source', '/es/about', named(location))).toBe(location)
+    // What a route sent is there already, also when the hook makes a new answer of it.
+    const again: Handle = async ({ ctx, resolve }) => {
+      const res = await resolve(ctx)
+      return new Response(null, { status: res.status, headers: res.headers })
+    }
+    expect(await to('domain', 'http://a.es/go', again)).toBe('/datos')
+    expect(await to('prefix-except-source', '/es/go', again)).toBe('/es/datos')
   })
 
   test('ctx.locale in endpoints; the prefix is stripped before matching', async () => {

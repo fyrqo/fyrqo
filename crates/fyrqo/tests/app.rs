@@ -952,6 +952,56 @@ fn the_source_language_has_an_address_for_the_home_page() {
     }
 }
 
+/// A redirect of `handle` stays in the request's locale, as a loader's does (`packages/fyrqo/test/server/i18n.test.ts`).
+#[test]
+fn a_redirect_of_the_hook_stays_in_the_locale() {
+    let app = |routing: &str| {
+        let mut options = serde_json::to_value(translated_paths(routing)).unwrap();
+        options["i18n"]["pathTranslations"]["es"] = serde_json::json!({ "/about": "/datos", "/datos": "/cifras" });
+        let mut go = Route::new("/go");
+        go.page = Some(page(|_| String::new()));
+        App::builder()
+            .options(serde_json::from_value(options).unwrap())
+            .route(go)
+            .loader("/go", |_| async { Err::<(), _>(fyrqo::redirect("/about", 303)) })
+            .hooks(Arc::new(|ctx, next| {
+                Box::pin(async move {
+                    let to = "/about?next=1";
+                    match ctx.query("by").as_deref() {
+                        Some("throw") => Err(fyrqo::redirect(to, 303)),
+                        Some("return") => Ok(fyrqo::response::redirect(to, 303)),
+                        Some("name") => Ok(fyrqo::response::redirect("/en/about", 303)),
+                        // A new answer with what the route's says.
+                        _ => {
+                            let routed = next.resolve(ctx).await;
+                            let mut own = Response::new(Body::Empty);
+                            *own.status_mut() = routed.status();
+                            own.headers_mut().clone_from(routed.headers());
+                            Ok(own)
+                        }
+                    }
+                })
+            }))
+            .build()
+            .unwrap()
+    };
+    let to = |app: &App, path: &str| {
+        let (status, h, _) = send(app, req("GET", path, &[HTML], ""));
+        assert_eq!(status, 303, "{path}");
+        h["location"].to_str().unwrap().to_string()
+    };
+    let (prefix, query, domain) = (app("prefix-except-source"), app("query"), app("domain"));
+    for by in ["throw", "return"] {
+        assert_eq!(to(&prefix, &format!("/es/go?by={by}")), "/es/datos?next=1");
+        assert_eq!(to(&prefix, &format!("/go?by={by}")), "/about?next=1");
+        assert_eq!(to(&query, &format!("/go?lang=es&by={by}")), "/about?next=1&lang=es");
+        assert_eq!(to(&domain, &format!("/go?by={by}")), "/datos?next=1");
+    }
+    assert_eq!(to(&prefix, "/es/go?by=name"), "/en/about");
+    assert_eq!(to(&prefix, "/es/go"), "/es/datos");
+    assert_eq!(to(&domain, "/go"), "/datos");
+}
+
 #[test]
 fn isr_regenerates_with_the_locale_and_typed_search_of_the_request() {
     let mut r = Route::new("/news");
