@@ -182,7 +182,8 @@ describe('navigation (document mode)', () => {
       const under = history.state
       expect(arrive({ fyrqoIndex: 5, fyrqoLayer: 2 }, under)).toEqual([true, 1])
       expect(dialog).toBe(0)
-      expect(arrive(under, { fyrqoIndex: 3 })).toEqual([false, 0])
+      // The page under it stays: the router has nothing to load.
+      expect(arrive(under, { fyrqoIndex: 3 })).toEqual([true, 0])
       expect(dialog).toBe(1)
     } finally {
       back.mockRestore()

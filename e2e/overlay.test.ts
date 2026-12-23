@@ -607,6 +607,19 @@ test('what is chosen in an open menu and written to the address stays there when
   await v.page.close()
 })
 
+test('Back closes a menu and loads nothing, also when the page was given another address before', async () => {
+  const v = await visit()
+  // As `searchParam()` writes it: the router is not told.
+  await v.page.evaluate(() => history.replaceState(history.state, '', '?sort=name'))
+  await show(v, '#open-menu')
+  const asked: string[] = []
+  v.page.on('request', (request) => asked.push(request.url()))
+  expect(await traverse(v, 'back')).toEqual(before)
+  expect(new URL(v.page.url()).search).toBe('?sort=name')
+  expect(asked).toEqual([])
+  await v.page.close()
+})
+
 test('two entries back from a page with an open menu is the page before', async () => {
   const v = await visit()
   await show(v, '#open-menu')

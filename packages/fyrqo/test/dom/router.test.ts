@@ -1062,6 +1062,24 @@ describe('client router', () => {
     ])
   })
 
+  test('Back closes an overlay and nothing else, also when the app gave the page another address before', async () => {
+    await navigate('/a')
+    // As `searchParam()` writes it: the router is not told.
+    history.replaceState(history.state, '', '/a?sort=name')
+    const page: Entry = history.state
+    let closed = 0
+    historyLayer(() => closed++)
+    let guards = 0
+    const off = beforeNavigate(() => void guards++)
+    const before = requests.length
+    history.replaceState(page, '')
+    dispatchEvent(new PopStateEvent('popstate', { state: page }))
+    await Bun.sleep(20)
+    off()
+    expect([closed, guards, requests.length - before]).toEqual([1, 0, 0])
+    expect([location.search, navigation.state.value]).toEqual(['?sort=name', 'idle'])
+  })
+
   test('a newer navigation started while one waits for the step wins: only it gets an entry', async () => {
     pages['/other'] = { html: doc_('Other', '<h1>Other</h1>') }
     await navigate('/a')

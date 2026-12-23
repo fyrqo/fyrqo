@@ -210,8 +210,8 @@ export function closeAbove(at = 0): void {
 }
 
 /**
- * What Back and Forward do to overlays, told the state of the entry arrived at. Returns true for a step that is not
- * the visitor's: our own, or one on the way past the entry of an overlay that had closed.
+ * What Back and Forward do to overlays, told the state of the entry arrived at. Returns true if the page stays: for
+ * our own step, and for one from the entry of an overlay to the one under it.
  */
 export function closeLayers(state: unknown): boolean {
   const from = shared.entry
@@ -231,13 +231,12 @@ export function closeLayers(state: unknown): boolean {
     settle()
     return true
   }
-  // Back from the entry of an overlay that had closed already, to the entry under it: the visitor sees no
-  // difference. So on to where Back leads.
-  const over = level(from) - at
-  const past = over > 0 && top() <= at && index(from) - index(entry) === over
-  if (past) history.back()
+  // Back from the entry of an overlay to the one under it: the page stays, whatever address it was given since.
+  const under = level(from) - at === 1 && index(from) - index(entry) === 1
+  // If the overlay had closed already, the visitor sees no difference. So on to where Back leads.
+  if (under && top() <= at) history.back()
   closeAbove(at)
-  return past
+  return under
 }
 
 if (typeof window !== 'undefined' && !(window as { __fyrqoLayers?: 1 }).__fyrqoLayers) {
