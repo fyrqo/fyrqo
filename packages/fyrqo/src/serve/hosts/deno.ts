@@ -16,7 +16,7 @@ import {
 import { tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { SocketShim } from '../websocket.ts'
-import { perProcessWarning, restartDelay, workerCount } from '../workers.ts'
+import { type Machine, perProcessWarning, restartDelay, workerCount } from '../workers.ts'
 import { availableCpu } from './allowance.ts'
 import { loadTls } from './certs.ts'
 import { inspectorProfiler } from './inspector.ts'
@@ -35,7 +35,10 @@ interface DenoSocket {
 }
 interface DenoLike {
   build: { os: string }
-  mainModule: string
+  /** Not in a worker thread. */
+  mainModule?: string
+  /** With `--unstable-net` only, as `reusePort`. */
+  listenDatagram?: unknown
   readTextFileSync(path: string): string
   memoryUsage(): { rss: number; heapTotal: number; heapUsed: number; external: number }
   upgradeWebSocket(request: Request): { socket: DenoSocket; response: Response }
@@ -60,7 +63,6 @@ const isDeno = (v: unknown): v is DenoLike =>
   isRecord(v) &&
   isRecord(v.build) &&
   typeof v.build.os === 'string' &&
-  typeof v.mainModule === 'string' &&
   hasMethods(v, 'readTextFileSync', 'memoryUsage', 'upgradeWebSocket', 'serve')
 
 /** The `Deno` global; `serveDeno` runs on Deno only. */
@@ -83,6 +85,19 @@ function threadCount(): number | undefined {
     : undefined
 }
 
+/** Whether servers in several threads can share a port. Without its flag, Deno ends a process that asks for it. */
+function sharedPort({ build, listenDatagram }: DenoLike): Pick<Machine, 'noSharedPort' | 'fix'> {
+  if (build.os !== 'linux')
+    return {
+      noSharedPort: `Deno on ${build.os} gives every connection to one of the servers sharing a port`,
+    }
+  if (typeof listenDatagram === 'function') return { noSharedPort: null }
+  return {
+    noSharedPort: 'Deno shares one with `--unstable-net` only',
+    fix: 'Start it with `deno run --unstable-net` to use every core.',
+  }
+}
+
 /** Compute the worker plan once, in the main thread, before opening shared listeners. */
 function mainThreadCount(
   opts: ReturnType<typeof withDeployArgs>,
@@ -92,13 +107,7 @@ function mainThreadCount(
   const plan = workerCount(
     opts.workers,
     opts.port,
-    {
-      cores: Math.max(1, Math.ceil(cores)),
-      noSharedPort:
-        deno.build.os === 'linux'
-          ? null
-          : `Deno on ${deno.build.os} gives every connection to one of the servers sharing a port`,
-    },
+    { cores: Math.max(1, Math.ceil(cores)), ...sharedPort(deno) },
     opts.perProcess,
   )
   if (plan.note) console.warn(plan.note)
@@ -140,6 +149,7 @@ function threads(
   let stopping = false
   const live = new Set<Worker>()
   const start = (): void => {
+    if (stopping) return
     const worker = new Worker(main, { type: 'module', name: `${WORKER_NAME}${count}` })
     live.add(worker)
     worker.addEventListener('error', (e) => {
@@ -313,7 +323,7 @@ export async function serveDeno(
       ),
   }
   const others =
-    inThread === undefined && count > 1
+    inThread === undefined && count > 1 && deno.mainModule
       ? threads(count, deno.mainModule, shutdownTimeout(opts), restartDelay(opts))
       : null
   if (inThread === undefined) removeSignals = onSignals(opts, running.stop)

@@ -18,6 +18,7 @@ import {
 } from '#core'
 import { dataOf, isAnswer } from '#router/answers'
 import { asyncContext } from './async-context.ts'
+import { promisesOf } from './promises.ts'
 
 export { mergeProps } from '#core'
 
@@ -198,7 +199,11 @@ export function c<P>(component: (props: P) => unknown, props: P): unknown {
     const cached = r.calls.get(key)
     if (cached) return cached
     const result = dataOf(untrack(() => component(props)))
-    if (isThenable(result)) r.calls.set(key, result)
+    if (isThenable(result)) {
+      r.calls.set(key, result)
+      // Listened to at once: a component beside it may throw before this one's place in the page is reached.
+      settled(result)
+    }
     return result
   } finally {
     ;[path, counter] = saved
@@ -310,8 +315,11 @@ function suspend<T>(value: T): T {
   if (state) {
     counter++
     const first = state.calls.get(key) as PromiseLike<unknown> | undefined
-    if (first) p = first
-    else state.calls.set(key, p)
+    if (first) {
+      // Made again by this pass and used by nobody: its failure is the first one's, and must not end the process.
+      if (first !== p && value instanceof Promise) settled(value)
+      p = first
+    } else state.calls.set(key, p)
   }
   let outcome = settled(p)
   // An answer in place of the value (`return error(404)`) fails it, as a thrown one does: from the next pass on.
@@ -321,6 +329,7 @@ function suspend<T>(value: T): T {
     outcome = settled(p)
   }
   if (outcome.status === 'pending') region?.pending.add(p)
+  else if (outcome.status === 'rejected') promisesOf(context?.scope)?.told(outcome.error)
   return p as T
 }
 

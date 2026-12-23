@@ -685,7 +685,9 @@ export const configSpec: Spec = {
           entry: str(
             "The start file, from the root (`services/billing/server.ts`). Its folder is the service's `srcDir`: its `routes`, `hooks.ts`, `channels` and `jobs` are found there.",
           ),
-          port: num("The production server's port. `--port` and `PORT` win at deploy time."),
+          port: num(
+            "The production server's port. Started alone, `--port` and `PORT` win. Without it: `server.port`, or 3000, and for apps started together the next free one from there.",
+          ),
           host: str("The production server's interface. `--host` and `HOST` win at deploy time."),
           tls: { ...tlsSpec, doc: 'HTTPS for this service, as `server.tls` takes it.' },
           runtime: {

@@ -7,6 +7,7 @@ import { HttpError } from '#router/answers'
 import { bodies, buffered } from '#router/codecs'
 import type * as Spec from '#spec'
 import { lifecycleOf, type Operation } from './contract.ts'
+import { listen } from './promises.ts'
 import { escapeHtml } from './runtime.ts'
 import { isUpgrade } from './upgrade.ts'
 
@@ -25,9 +26,12 @@ export function notFound(message = 'Not found'): HttpError {
 /**
  * Returns a loader value that streams: the page is sent without waiting for it, and
  * `<Await value={data.x}>` inside a `<Suspense>` (or with a fallback) renders it when it arrives.
+ * It may fail at any time: the page shows the error, or `handleError` hears it when the page does not.
  */
 export function defer<T>(promise: PromiseLike<T>): Promise<T> {
-  return Promise.resolve(promise)
+  const value = Promise.resolve(promise)
+  listen(value)
+  return value
 }
 
 /**

@@ -8,6 +8,7 @@ import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.
 import { bindingsFor, requiredServerEnv } from './env.ts'
 import { candidate, listen, listenAsync, movedNote, portAttempts } from './listen.ts'
 import { runApps } from './services.ts'
+import { onEachSignal } from './signals.ts'
 
 /**
  * What the static preview compresses with: a static host (Cloudflare, Netlify, Vercel…) always compresses, so the
@@ -181,11 +182,12 @@ function previewRust(config: ResolvedConfig, wanted: number, attempts: number, h
       stderr: 'inherit',
     },
   )
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => proc.kill(signal))
+  const remove = onEachSignal((signal) => proc.kill(signal))
   // The binary reports the URL only after binding, including TLS and the actual port.
   const stop = () => proc.kill()
   process.once('exit', stop)
   void proc.exited.then((code) => {
+    remove()
     process.off('exit', stop)
     if (code) process.exitCode = code
   })

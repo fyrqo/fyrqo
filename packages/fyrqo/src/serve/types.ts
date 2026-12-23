@@ -12,7 +12,10 @@ export interface FetchApp {
   ): Response | Promise<Response>
 }
 
-/** What an app may run once before it answers requests: `init` in `src/hooks.ts`. Readiness waits for it. */
+/**
+ * What an app may run before it answers requests: `init` in `src/hooks.ts`. Readiness waits for it, and the server calls
+ * it again after a failure.
+ */
 export interface Starts {
   init?(env: Record<string, unknown>): unknown
   /**

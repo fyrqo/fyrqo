@@ -3,6 +3,7 @@ import { availableParallelism, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 import { cgroupPaths, cpuAllowance, percentage } from '#config'
 import { bytes, type Resources } from './resource-options.ts'
+import { onEachSignal } from './signals.ts'
 
 export interface Capacity {
   cpu: number
@@ -164,15 +165,11 @@ export async function runLimited(
       stderr: 'inherit',
     },
   )
-  const interrupt = () => child.kill('SIGINT')
-  const terminate = () => child.kill('SIGTERM')
-  process.on('SIGINT', interrupt)
-  process.on('SIGTERM', terminate)
+  const remove = onEachSignal((signal) => child.kill(signal))
   try {
     process.exitCode = await child.exited
   } finally {
-    process.off('SIGINT', interrupt)
-    process.off('SIGTERM', terminate)
+    remove()
   }
   return true
 }

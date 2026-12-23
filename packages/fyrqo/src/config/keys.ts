@@ -9,6 +9,8 @@ export const STORES_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.store
 export const STATE_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.state')
 /** The request's URL, in its scope (route-scoped stores check it). */
 export const URL_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.url')
+/** What a page's loaders hand out as promises, in the request's scope. */
+export const PROMISES_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.promises')
 /** The locale, catalog and link options of a render, in its scope. */
 export const I18N_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.i18n')
 /** The reader's preference values for a render, in its scope. */

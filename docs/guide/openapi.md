@@ -971,8 +971,8 @@ export async function POST(ctx: RequestContext) {
 - **Rotating a secret:** pass a list, `verifyWebhook(request, [newSecret, oldSecret])`, while senders switch over. A delivery signed with any of them passes.
 - **Replays:** a delivery is its id and timestamp. Both are signed, so a copied request can't change either, and a copy that arrives while its timestamp is still within the window gets a `409`. A sender's retry of the same message is signed again with a new timestamp, so it passes. Deduplicate by `event.id` in your own data, inside the transaction that handles the event, if you must process a message only once.
 - **Where deliveries are remembered:**
-  - by default, in the process's memory, at most 10,000 at a time (the oldest are dropped first);
-  - `store: ctx.kv`, or any `KvStore`, when several instances serve the endpoint, each delivery kept only until its timestamp leaves the window;
+  - by default, in the process's memory, at most 10,000 at a time (the oldest are dropped first). A built TypeScript server runs [one process per core](/docs/deployment#capacity), and each knows only its own;
+  - `store: ctx.kv`, or any `KvStore`, when several processes or instances serve the endpoint, each delivery kept only until its timestamp leaves the window. They must share it: set `data.kv` to more than the default memory;
   - `store: false` turns the replay check off.
 
   A store has no atomic insert-if-absent, so two copies that arrive at the same instant may both pass. A secret that isn't `whsec_` and base64, or an empty list, is a mistake in the app and fails the request with a `500`.

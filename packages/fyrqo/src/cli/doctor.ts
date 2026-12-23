@@ -7,6 +7,7 @@ import { arch, platform, release } from 'node:os'
 import { join, relative } from 'node:path'
 import { resolveSecurity } from '#config/headers'
 import { describeLists } from '#config/paths'
+import { sharedInConfig } from './addresses.ts'
 import { oldKeyFix } from './builtins.ts'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { findCrates } from './crates.ts'
@@ -97,12 +98,15 @@ function inventory(config: ResolvedConfig) {
   }
 }
 
-async function targets(config: ResolvedConfig) {
-  const result = []
+/** The config of each service, or the app's own without any. */
+async function appConfigs(config: ResolvedConfig): Promise<ResolvedConfig[]> {
+  const result: ResolvedConfig[] = []
   for (const name of Object.keys(config.services))
-    result.push(inventory(await loadConfig(config.root, 'dev', {}, name)))
-  return result.length ? result : [inventory(config)]
+    result.push(await loadConfig(config.root, 'dev', {}, name))
+  return result.length ? result : [config]
 }
+
+const targets = async (config: ResolvedConfig) => (await appConfigs(config)).map(inventory)
 
 export async function projectInfo(root: string, version: string) {
   return {
@@ -115,9 +119,11 @@ export async function projectInfo(root: string, version: string) {
   }
 }
 
-async function checkCrates(config: ResolvedConfig, version: string, out: Finding[]) {
+async function checkServices(config: ResolvedConfig, version: string, out: Finding[]) {
   try {
-    for (const target of await targets(config)) {
+    const apps = await appConfigs(config)
+    for (const shared of sharedInConfig(config, apps)) out.push({ level: 'warning', ...shared })
+    for (const target of apps.map(inventory)) {
       for (const crate of target.crates) {
         if (crate.version && line(crate.version) !== line(version))
           out.push({
@@ -197,7 +203,7 @@ export async function doctor(
       fix: oldKeyFix(use),
     })
 
-  await checkCrates(config, version, out)
+  await checkServices(config, version, out)
   if (
     Object.keys(config.services).length &&
     !existsSync(join(config.workDir, 'types', 'services.d.ts'))

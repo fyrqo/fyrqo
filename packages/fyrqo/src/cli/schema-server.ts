@@ -137,7 +137,7 @@ export const serverSpec: Spec = {
       0,
     ),
     restartDelay: whole(
-      'Milliseconds before a TypeScript worker process (a thread on Deno) that died is started again: it keeps one that dies at once from restarting in a tight loop. Rust workers are threads of one process.',
+      'Milliseconds before a TypeScript worker process (a thread on Deno) that died is started again: it keeps one that dies at once from restarting in a tight loop. Rust workers are threads of one process. On both runtimes also the pause before an `init` that failed is tried again; each further pause is twice as long, up to 30 seconds.',
       d.WORKER_RESTART_DELAY,
       0,
     ),

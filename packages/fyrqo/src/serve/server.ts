@@ -27,6 +27,7 @@ import {
   SERVER_QUEUE,
   SERVER_RESERVE,
   SHUTDOWN_TIMEOUT,
+  START_RETRY_AFTER,
   TELEMETRY_SAMPLE,
   TELEMETRY_SERVICE_NAME,
 } from '#config/defaults'
@@ -39,6 +40,7 @@ import { busy, Capacity, type CpuClock, watchCpu } from './capacity.ts'
 import { type Compressor, compressor } from './compress.ts'
 import { assertEnv } from './env.ts'
 import { type Files, nodeFiles } from './files.ts'
+import { Init } from './init.ts'
 import { redactNames, redactQuery, writeLine } from './log.ts'
 import { Metrics } from './metrics.ts'
 import { type SlowEntry, slowEntry, timingAllowed, told, withServerTiming } from './observe.ts'
@@ -55,6 +57,7 @@ import type {
   ServeOptions,
 } from './types.ts'
 import { isUpgraded, type UpgradeWebSocket } from './websocket.ts'
+import { restartDelay } from './workers.ts'
 
 /** The server, independent of any host: a fetch function plus drain state. Hosts wire it to sockets. */
 export interface FyrqoServer {
@@ -295,7 +298,7 @@ export function serverWith(
 
   let draining = false
   let inflight = 0
-  /** The timers the app's response cache arms (`revalidate.every`): cleared when the server drains. */
+  /** The response cache's timers (`revalidate.every`) and the next try of `init`: cleared when the server drains. */
   const timers = new Set<ReturnType<typeof setTimeout>>()
   const timer = (ms: number, run: () => void): (() => void) => {
     if (draining) return () => {}
@@ -335,25 +338,13 @@ export function serverWith(
             : undefined,
         })
       : null
-  // `init` in `src/hooks.ts`: run once, now; readiness and every request wait for it. One that fails keeps the
-  // instance out of rotation (503) instead of serving half started.
-  let state: 'starting' | 'ready' | 'failed' = app.init ? 'starting' : 'ready'
+  // `init` in `src/hooks.ts`: run now; readiness and every request wait for it. One that fails keeps the instance out
+  // of rotation (503) instead of serving half started, until a later try works.
+  const init = new Init(app.init && (() => app.init?.(env)), restartDelay(options), timer, () =>
+    startJobs(),
+  )
   // `onStart` (RFC 0031 §5) running: the listeners are open, readiness says `starting` until it is done.
   let starting = false
-  const initialized: Promise<void> = app.init
-    ? Promise.resolve()
-        .then(() => app.init?.(env))
-        .then(
-          () => {
-            state = 'ready'
-            startJobs()
-          },
-          (e) => {
-            state = 'failed'
-            console.error('[fyrqo] init failed:', e)
-          },
-        )
-    : Promise.resolve().then(() => startJobs())
   // Background jobs (`src/jobs`): their runner starts once `init` has run, unless this server is HTTP only
   // (`--jobs off`), and stops when the server drains: running jobs get the shutdown timeout, then go back to the queue.
   let jobs: { stop(grace: number): Promise<void> } | undefined
@@ -473,7 +464,7 @@ export function serverWith(
         { status: draining ? 503 : 200, headers: { 'cache-control': 'no-store' } },
       )
     if (import.meta.fyrqoHostHealth !== false && readyPath && url.pathname === readyPath && read) {
-      const status = draining ? 'draining' : starting ? 'starting' : state
+      const status = draining ? 'draining' : starting ? 'starting' : init.state
       return Response.json(
         { status },
         { status: status === 'ready' ? 200 : 503, headers: { 'cache-control': 'no-store' } },
@@ -543,14 +534,9 @@ export function serverWith(
       )
       if (file) return file
     }
-    if (state !== 'ready') {
-      await initialized
-      if (state === 'failed')
-        return Response.json(
-          { status: 503, message: 'Service Unavailable' },
-          { status: 503, headers: { 'retry-after': '5' } },
-        )
-    }
+    // Closed: the next connection may reach a worker whose `init` has worked.
+    if (init.state !== 'ready' && !(await init.ready()))
+      return withHeaders(busy(START_RETRY_AFTER), [], true)
     const ctx = ctxFor(upgrade)
     const platform: Platform = {
       ...(upgrade ? { upgradeWebSocket: upgrade } : {}),

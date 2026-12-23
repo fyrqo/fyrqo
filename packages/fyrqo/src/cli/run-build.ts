@@ -7,7 +7,16 @@ import { join, resolve } from 'node:path'
 import { OUT_DIR } from '#config/defaults'
 import { SERVICE_FILE } from '#config/defaults-services'
 import { isRecord } from '#config/guards'
-import { type AppLike, type Running, type ServeOptions, serve, withDeployArgs } from '#serve'
+import {
+  type AppLike,
+  addressText,
+  type Running,
+  type ServeOptions,
+  serve,
+  withDeployArgs,
+} from '#serve'
+import { type ListeningApp, sharedAddresses } from './addresses.ts'
+import { onEachSignal } from './signals.ts'
 
 /** Where `start()` finds the service, and how it is deployed. */
 export interface StartOptions {
@@ -35,6 +44,12 @@ function readJson(file: string): Record<string, unknown> | undefined {
   if (!existsSync(file)) return undefined
   const value: unknown = JSON.parse(readFileSync(file, 'utf8'))
   return isRecord(value) ? value : undefined
+}
+
+/** The server options the build in `dir` wrote (`{}` without a build). */
+export function builtOptions(dir: string): ServeOptions {
+  const written = readJson(join(dir, 'server', 'serve.json'))
+  return isOptions(written) ? written : {}
 }
 
 /** The facts of the built service in `dir`, or why there are none. */
@@ -88,16 +103,21 @@ async function startRust(
   const file = join(dir, 'server', process.platform === 'win32' ? `${binary}.exe` : binary)
   if (!existsSync(file))
     throw new Error(`[fyrqo] No Rust server in ${dir}: run \`fyrqo build --runtime rust\` first.`)
-  const written = readJson(join(dir, 'server', 'serve.json'))
-  const deployed = withDeployArgs(isOptions(written) ? written : {}, argv)
+  const deployed = withDeployArgs(builtOptions(dir), argv)
   const { spawn } = await import('node:child_process')
   const child = spawn(file, [...argv], {
     env: { ...process.env, ...env, FYRQO_DIST: dir },
     stdio: 'inherit',
   })
-  const exited = new Promise<void>((done) => child.once('exit', () => done()))
-  for (const signal of ['SIGINT', 'SIGTERM'] as const)
-    process.once(signal, () => child.kill(signal))
+  const remove = onEachSignal((signal) => child.kill(signal))
+  const exited = new Promise<void>((done) => {
+    child.once('exit', (code, signal) => {
+      remove()
+      // A server that failed is a command that failed; one that a stop signal ended has not.
+      if (code !== 0 && signal !== 'SIGTERM' && signal !== 'SIGINT') process.exitCode = code ?? 1
+      done()
+    })
+  })
   const host = deployed.host === '0.0.0.0' || deployed.host === '::' ? 'localhost' : deployed.host
   return {
     url: new URL(`http://${host.includes(':') ? `[${host}]` : host}:${deployed.port}/`),
@@ -109,11 +129,44 @@ async function startRust(
   }
 }
 
+/** An app `start()` runs: its build, and the flags it was started with. */
+interface Started {
+  name: string
+  dir: string
+  argv: readonly string[]
+}
+
+/** The apps this process runs. */
+const started = new Set<Started>()
+
+/** Where an app listens, as the server reads it. */
+function listening({ name, dir, argv }: Started): ListeningApp {
+  const { addresses, host, admin, jobs } = withDeployArgs(builtOptions(dir), argv)
+  const listen = addresses.map(addressText)
+  return { name, server: { listen, host, jobs, ...(admin ? { admin } : {}) } }
+}
+
 /**
  * Launches the built service `name` (`dist/<name>/`, from `fyrqo build`) in this process: the TypeScript server with
  * its `serveOptions`, or its Rust binary. Its port, host and TLS are the config's; `argv` and `PORT` / `HOST` win.
+ * A second service needs an address of its own: `argv: ['--port', '4000']`, or a `port` in the config.
  */
 export async function start(name: string, options: StartOptions = {}): Promise<Running> {
   const dir = resolve(options.dist ?? OUT_DIR, name)
-  return startBuild(dir, builtService(dir, name), options.argv ?? [], options.env)
+  const built = builtService(dir, name)
+  const app: Started = { name, dir, argv: options.argv ?? [] }
+  const [shared] = started.size > 0 ? sharedAddresses([...started, app].map(listening)) : []
+  if (shared)
+    throw new Error(`[fyrqo] ${shared.message}, so start ${name} with \`argv: ['--port', …]\``)
+  started.add(app)
+  try {
+    const running = await startBuild(dir, built, app.argv, options.env)
+    return {
+      ...running,
+      stop: () => running.stop().finally(() => started.delete(app)),
+    }
+  } catch (e) {
+    started.delete(app)
+    throw e
+  }
 }

@@ -132,7 +132,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.queue` | `number` | `1024` | Requests that may wait while the server is at its limit. Past it: `503` with `Retry-After` (`retryAfter`), counted in the metrics. |
 | `server.reserveInterval` | `number` | `1000` | Milliseconds between two measurements of the CPU the server uses, for `reserve`: shorter follows a peak sooner, and measures more often. |
 | `server.retryAfter` | `number` | `1` | `Retry-After` seconds of the `503` a full `queue` answers. |
-| `server.restartDelay` | `number` | `1000` | Milliseconds before a TypeScript worker process (a thread on Deno) that died is started again: it keeps one that dies at once from restarting in a tight loop. Rust workers are threads of one process. |
+| `server.restartDelay` | `number` | `1000` | Milliseconds before a TypeScript worker process (a thread on Deno) that died is started again: it keeps one that dies at once from restarting in a tight loop. Rust workers are threads of one process. On both runtimes also the pause before an `init` that failed is tried again; each further pause is twice as long, up to 30 seconds. |
 | `server.static` | `object` | — | Static files (the build's client folder). |
 | `server.static.immutablePrefix` | `string` | — | URL prefix of the files cached for good (`immutableCacheControl`). Default: `assetsPrefix`. |
 | `server.static.immutableCacheControl` | `string` | `"public, max-age=31536000, immutable"` | `cache-control` for hashed assets. |
@@ -709,6 +709,10 @@ These can't be changed, and this is why.
 | `COMPRESS_COPY_BYTES` | `33554432` | Bounds the memory one file takes on the Rust server. A larger one is compressed for each visitor as it is sent. |
 | `COMPRESS_COPY_WAIT` | `1000` | How long a visitor waits on the Rust server for the best copy of a file, once after a start. Then the file comes at the dynamic quality. |
 | `COMPRESS_INLINE_BYTES` | `16384` | A page or answer up to this size compresses in a fraction of a millisecond, which holds up no other request. |
+| `LOADER_PROMISE_VALUES` | `1000` | Bounds what the search for promises adds to a page with large data: about 5 microseconds. `defer` needs no search. |
+| `INIT_RETRY_MAX` | `30000` | Bounds how long an instance stays out of service after what its `init` needs is back. `server.restartDelay` sets the first pause. |
+| `START_RETRY_AFTER` | `5` | Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it. |
+| `SHUTDOWN_AGAIN` | `500` | Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it. |
 | `PORTABLE_STRING_LIMIT` | `16777216` | Bound memory for a single string expansion in portable code. |
 | `WEBSOCKET_FRAGMENTS` | `1024` | WebSocket message fragment safety limit |
 | `IDEMPOTENCY_PENDING_TTL` | `300` | maximum age in seconds of a pending idempotency marker |

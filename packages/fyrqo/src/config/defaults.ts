@@ -127,8 +127,15 @@ export const ENV_WORKERS = 'FYRQO_WORKERS'
 export const CAPACITY_INTERVAL = 1000
 /** `server.retryAfter`: `Retry-After` seconds of the 503 a full queue answers. */
 export const CAPACITY_RETRY_AFTER = 1
-/** `server.restartDelay`: milliseconds before a TypeScript worker process that died is started again. */
+/**
+ * `server.restartDelay`: milliseconds before a TypeScript worker process that died is started again, and before an
+ * `init` that failed is tried again the first time.
+ */
 export const WORKER_RESTART_DELAY = 1000
+/** The longest pause between two tries of an `init` that keeps failing: each pause is twice the one before. */
+export const INIT_RETRY_MAX = 30_000
+/** `Retry-After` seconds of the 503 a server answers while `init` or `onStart` has not worked. */
+export const START_RETRY_AFTER = 5
 // Outbound HTTP: `fetch` in server code (RFC 0025, `server.fetch`)
 /** Milliseconds a whole exchange may take (redirects and reading the body included), unless its `signal` ends it sooner. */
 export const FETCH_TIMEOUT = 10_000
@@ -161,6 +168,11 @@ export const TLS_CLIENT_CERT = 'require' as const
 /** `server.tls.altSvcMaxAge`: how long `Alt-Svc` tells browsers HTTP/3 stays available, in seconds. */
 export const ALT_SVC_MAX_AGE = 86_400
 export const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const
+/**
+ * Milliseconds after a Ctrl+C from which the next one ends the server at once. Sooner, it is the same key press: a
+ * process gets it from the terminal and from the command that started it.
+ */
+export const SHUTDOWN_AGAIN = 500
 /** Health check path, when `health` is enabled. */
 export const HEALTH_PATH = '/_fyrqo/health'
 /** Readiness check path, when `health` is enabled: 503 until the app's `init` hook has finished. */
@@ -336,6 +348,8 @@ export const TRAILING_SLASH = 'never' as const
 // Rendering
 /** Milliseconds a page may wait for its data before 504 / keeping a streamed fallback. */
 export const RENDER_TIMEOUT = 10_000
+/** How many values of a loader's data are searched for promises that it returned without `defer`, outer ones first. */
+export const LOADER_PROMISE_VALUES = 1000
 /** `session.cookie`: the session cookie's name (`__Host-`: Secure, Path=/, no Domain; dropped in `fyrqo dev`). */
 export const SESSION_COOKIE = '__Host-fyrqo-session'
 /** `session.maxAge`: seconds a session lasts from when it starts (absolute timeout). */

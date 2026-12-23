@@ -28,6 +28,7 @@ import { BUILTIN_PLUGINS, isBuiltinName } from './builtins.ts'
 import { goneResponse } from './disconnect.ts'
 import type { App, Handler } from './handler.ts'
 import { envOf } from './request-context.ts'
+import { Starting } from './starting.ts'
 
 /** A Standard Schema (`s.object(…)`, Zod, Valibot…): the shape of a plugin's key in `rules`. */
 export type RuleSchema = StandardSchemaV1
@@ -423,8 +424,8 @@ export function lifecycle(
 
 /**
  * The app's `onStart` and `onStop` (RFC 0031 §5) around its handler: `start` and `stop` for the servers, and on hosts
- * that never call `start` (Workers, functions) the first request starts it. A start that failed keeps the instance
- * out of rotation (503), as on the Rust runtime.
+ * that never call `start` (Workers, functions) the first request starts it. A start that failed is a 503, as on the
+ * Rust runtime, and the next request tries again.
  */
 export function serverLifecycle(
   respond: Handler,
@@ -436,27 +437,18 @@ export function serverLifecycle(
   if (!life) return respond
   let env: Record<string, unknown> = {}
   const running = (): RunningApp => ({ env, ...stores(env) })
-  let started: Promise<void> | undefined
-  const start = (from?: Record<string, unknown>): Promise<void> => {
-    if (!started) {
-      env = from ?? {}
-      started = life.start(running())
-    }
-    return started
-  }
-  let told = false
-  /** A start that failed, said once. */
-  const failed = (e: unknown): false => {
-    if (!told) console.error(e instanceof Error ? e.message : e)
-    told = true
-    return false
-  }
+  const starting = new Starting(
+    (from) => {
+      env = from.env
+      return life.start(running())
+    },
+    (e, first) => {
+      if (first) console.error(e instanceof Error ? e.message : e)
+    },
+  )
   const wrapped: Handler = async (request, platform) => {
-    if (!(await start(envOf(platform)).then(() => true, failed)))
-      return Response.json(
-        { status: 503, message: 'Service Unavailable' },
-        { status: 503, headers: { 'retry-after': '5' } },
-      )
+    const refused = starting.done ? undefined : await starting.refusal(envOf(platform))
+    if (refused) return refused
     // A client that left while the first request waited for `onStart`: nobody reads an answer, so the app runs
     // nothing for it (a 499, as for a disconnect mid-request, and not an error of the app's).
     if (request.signal.aborted) return goneResponse(request, app.options?.dev ?? false)
@@ -466,7 +458,7 @@ export function serverLifecycle(
   wrapped.served = respond.served
   if (respond.init) wrapped.init = respond.init
   if (respond.jobs) wrapped.jobs = respond.jobs
-  wrapped.start = start
+  wrapped.start = (from) => starting.run(from)
   wrapped.stop = () => life.stop(running())
   return wrapped
 }

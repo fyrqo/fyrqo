@@ -138,7 +138,8 @@ import { isolationMessage, serviceOwners } from './service-run.ts'
 import { assertSources } from './sources.ts'
 import { validatorCode } from './validator-code.ts'
 import { warnOnce } from './warn-once.ts'
-import { perProcessState, serverlessJobsNotes, serverlessNote } from './workers.ts'
+import { perProcessState } from './worker-state.ts'
+import { serverlessJobsNotes, serverlessNote } from './workers.ts'
 
 /**
  * `rust:` imports in the TS server bundle: the dev addon, a release addon next to the
@@ -1428,7 +1429,6 @@ function writeHost(
   // What a TypeScript server with several workers would split (RFC 0026): said when it starts, not refused.
   const perProcess = perProcessState(
     config,
-    (needle) => routesUse(config.routesDir, needle),
     channelFiles(config.channelsDir).length,
     jobFiles(config).length,
   )

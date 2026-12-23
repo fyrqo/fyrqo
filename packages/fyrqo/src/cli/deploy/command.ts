@@ -5,6 +5,7 @@ import { isRecord } from '#config/guards'
 import { type ConfigOverrides, loadConfig } from '../config.ts'
 import { resourceFlags } from '../resource-options.ts'
 import { chooseApps, runApps } from '../services.ts'
+import { onEachSignal } from '../signals.ts'
 import {
   isAction,
   type Journal,
@@ -152,11 +153,7 @@ async function execute(
       ? { slot: change.to, revision: change.revision, generation: change.generation }
       : undefined
     const proxy = await serveProxy(dir, plan, initial, pending)
-    const stop = () => {
-      void proxy.stop()
-    }
-    process.once('SIGINT', stop)
-    process.once('SIGTERM', stop)
+    onEachSignal(() => void proxy.stop())
     return { service: plan.service, listening: plan.proxy?.listen }
   }
   if (op === 'logs') {

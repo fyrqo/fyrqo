@@ -1424,13 +1424,13 @@ const ServeOptions = s
     restartDelay: u64()
       .optional()
       .describe(
-        'Milliseconds before a TypeScript worker process (or Deno thread) that died is started again. Default 1000.',
+        'Milliseconds before a TypeScript worker process (or Deno thread) that died is started again, and before an `init` that failed is tried again; each further pause is twice as long, up to 30 seconds. Default 1000.',
       ),
     perProcess: s
       .array(s.string())
       .optional()
       .describe(
-        "Written by the build: what the app keeps in one process's memory (`cache`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker.",
+        "Written by the build: what the app keeps in one process's memory, such as `cache`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker.",
       ),
     static: StaticOptions.optional().describe('Static files, served before the app.'),
     compression: s

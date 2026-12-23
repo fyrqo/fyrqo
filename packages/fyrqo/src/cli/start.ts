@@ -1,19 +1,28 @@
 /**
  * `fyrqo start [name…]`: runs what `fyrqo build` wrote, as production does. Without `services`, the app's build;
  * with them, the service named (`fyrqo start billing`) in this process, or several (all without a name) each in a
- * process of its own, so one that stops leaves the others running. Deploy-time flags and `PORT` / `HOST` win.
+ * process and on an address of its own, so one that stops leaves the others running. Deploy-time flags and `PORT` /
+ * `HOST` win; with several, `--port` and `PORT` are where the ports of those without one start.
  */
 import cluster from 'node:cluster'
 import { join } from 'node:path'
+import { readEnv } from '#config'
+import { ENV_JOBS, ENV_PORT, SERVER_PORT } from '#config/defaults'
 import { START_PARENT_ENV } from '#config/defaults-services'
-import { loadConfig } from './config.ts'
+import { deployAddress, parseArgs } from '#serve'
+import {
+  type ListeningApp,
+  needsPort,
+  placeApps,
+  sharedAddresses,
+  withOwnPort,
+} from './addresses.ts'
+import { loadConfig, type ResolvedConfig } from './config.ts'
 import { bindingsFor } from './env.ts'
 import { runLimited } from './resource-host.ts'
 import { resourceArgs } from './resource-options.ts'
-import { start, startBuild } from './run-build.ts'
-
-/** Flags that name one server's address: with several services they would collide, so each keeps its own. */
-const ONE_SERVER = new Set(['--port', '--strict-port'])
+import { builtOptions, start, startBuild } from './run-build.ts'
+import { onEachSignal } from './signals.ts'
 
 /** The flags the server reads: the command's own, without the service names and the CLI's `--root <dir>`. */
 function serverFlags(argv: readonly string[]): string[] {
@@ -37,6 +46,72 @@ function stopWithParent(running: { stop(): Promise<void> }): void {
   process.stdin.on('end', stop)
   process.stdin.on('close', stop)
   process.stdin.resume()
+}
+
+/** Each app as its build serves it with these flags, on an address of its own; two with the same one are an error. */
+function placed(
+  config: ResolvedConfig,
+  names: readonly string[],
+  flags: readonly string[],
+): ListeningApp[] {
+  const args = parseArgs(flags)
+  const { port, host } = deployAddress(args)
+  const only = (args.jobs ?? readEnv(ENV_JOBS)) === 'only'
+  const apps = names.map((name) =>
+    withOwnPort(config, {
+      name,
+      server: {
+        ...builtOptions(join(config.outDir, name)),
+        ...(only ? { jobs: 'only' } : {}),
+        // As for one server: a host given now replaces the addresses of the build.
+        ...(host === undefined ? {} : { host, listen: [] }),
+      },
+    }),
+  )
+  if (port !== undefined && !only && !apps.some(needsPort))
+    console.warn(
+      `  [fyrqo] ${args.port === undefined ? 'PORT' : '--port'} ${port} is not used: ${names.join(', ')} have an address of their own`,
+    )
+  const all = placeApps(apps, port ?? config.server.port ?? SERVER_PORT)
+  const shared = sharedAddresses(all)
+  if (shared.length > 0)
+    throw new Error(shared.map(({ message, fix }) => `[fyrqo] ${message}, so ${fix}`).join('\n'))
+  return all
+}
+
+/** Runs several built services, a process each, until they have all ended. */
+async function startTogether(
+  config: ResolvedConfig,
+  names: readonly string[],
+  flags: readonly string[],
+): Promise<void> {
+  const apps = placed(config, names, flags)
+  // `--port` was for all of them: each gets its own.
+  const shared = flags.filter(
+    (f, i) => f !== '--port' && flags[i - 1] !== '--port' && !f.startsWith('--port='),
+  )
+  const bin = join(import.meta.dir, '..', '..', 'bin', 'fyrqo.ts')
+  const children = apps.map(({ name, server }) => {
+    const port = server.listen?.length ? '' : `${server.port ?? ''}`
+    const own = port ? ['--port', port] : []
+    return Bun.spawn(
+      [process.execPath, bin, 'start', name, ...shared, ...own, '--root', config.root],
+      {
+        // A pipe this process holds and never writes: it closes when this process ends, however it ends.
+        stdin: 'pipe',
+        stdout: 'inherit',
+        stderr: 'inherit',
+        // Empty for an app with a `listen`, which a `PORT` would replace (a `.env` file's too).
+        env: { ...process.env, [ENV_PORT]: port, [START_PARENT_ENV]: '1' },
+      },
+    )
+  })
+  onEachSignal((signal) => {
+    for (const c of children) c.kill(signal)
+  })
+  const codes = await Promise.all(children.map((c) => c.exited))
+  const failed = codes.findIndex((c) => c !== 0)
+  if (failed >= 0) process.exitCode = codes[failed] ?? 1
 }
 
 /** Runs one or more built services (or the app's build). `argv`: the command's own arguments. */
@@ -88,34 +163,5 @@ export async function startCommand(
     if (process.env[START_PARENT_ENV] === '1') stopWithParent(running)
     return
   }
-  // Several: a process each. `--port` would be the same for all, so each keeps its configured one.
-  const shared: string[] = []
-  for (let i = 0; i < flags.length; i++) {
-    const f = flags[i] ?? ''
-    if (ONE_SERVER.has(f) || f.startsWith('--port=')) {
-      console.warn(
-        `  [fyrqo] ${f} names one server: each of ${wanted.join(', ')} keeps its own port`,
-      )
-      if (f === '--port') i++
-      continue
-    }
-    shared.push(f)
-  }
-  const bin = join(import.meta.dir, '..', '..', 'bin', 'fyrqo.ts')
-  const children = wanted.map((name) =>
-    Bun.spawn([process.execPath, bin, 'start', name, ...shared, '--root', root], {
-      // A pipe this process holds and never writes: it closes when this process ends, however it ends.
-      stdin: 'pipe',
-      stdout: 'inherit',
-      stderr: 'inherit',
-      env: { ...process.env, [START_PARENT_ENV]: '1' },
-    }),
-  )
-  for (const signal of ['SIGINT', 'SIGTERM'] as const)
-    process.once(signal, () => {
-      for (const c of children) c.kill(signal)
-    })
-  const codes = await Promise.all(children.map((c) => c.exited))
-  const failed = codes.findIndex((c) => c !== 0)
-  if (failed >= 0) process.exitCode = codes[failed] ?? 1
+  return startTogether(config, wanted, flags)
 }

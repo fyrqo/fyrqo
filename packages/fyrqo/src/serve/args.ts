@@ -113,12 +113,22 @@ export type Deployed = Omit<ServeOptions, 'tls'> & {
   tls?: TlsOptions
 }
 
+/**
+ * `--port` / `PORT` and `--host` / `HOST`: the address given at deploy time, when one is. An empty variable is one
+ * that is not set, as on the Rust server.
+ */
+export function deployAddress(args: Args): { port: number | undefined; host: string | undefined } {
+  const port = readEnv(ENV_PORT)
+  return {
+    port: args.port ?? (port ? Number(port) : undefined),
+    host: args.host ?? (readEnv(ENV_HOST) || undefined),
+  }
+}
+
 /** Options with flags, then environment variables, then the given options, then defaults applied. */
 export function withDeployArgs(options: ServeOptions, argv: readonly string[] = []): Deployed {
   const args = parseArgs(argv)
-  const envPort = readEnv(ENV_PORT)
-  const deployPort = args.port ?? (envPort ? Number(envPort) : undefined)
-  const deployHost = args.host ?? readEnv(ENV_HOST)
+  const { port: deployPort, host: deployHost } = deployAddress(args)
   const { list, notes } = addresses({
     deployPort,
     deployHost,

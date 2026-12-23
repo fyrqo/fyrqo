@@ -1,10 +1,11 @@
 import type { Running } from './shutdown.ts'
 import type { AppLike, ServeOptions } from './types.ts'
 
-export { parseArgs, withDeployArgs } from './args.ts'
+export { deployAddress, parseArgs, withDeployArgs } from './args.ts'
 export { compressor, negotiate, streamCompress } from './compress.ts'
 export { assertEnv, missingEnv, missingEnvMessage } from './env.ts'
 export { type Files, nodeFiles } from './files.ts'
+export { type Address, addresses, addressText } from './listen.ts'
 export {
   type CpuProfiler,
   type Memory,

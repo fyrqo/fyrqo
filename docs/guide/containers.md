@@ -194,12 +194,13 @@ On a read-only root filesystem, mount a volume at that path.
 | Probe | Path | 200 | 503 |
 | --- | --- | --- | --- |
 | liveness | `/_fyrqo/health` | the process serves | shutdown has begun |
-| readiness | `/_fyrqo/ready` | `init` in `src/hooks.ts` has finished | before that, when `init` threw, and during shutdown |
+| readiness | `/_fyrqo/ready` | `init` in `src/hooks.ts` has finished | before that, after `init` threw until a later try works, and during shutdown |
 
 - **Probes don't wait in the queue.** At the CPU limit (`server.reserve`), requests wait in a queue, but probes,
   metrics and profiles answer at once. A busy pod is not restarted for being busy.
-- **A failed `init` doesn't restart the pod.** The pod stays alive and never becomes ready. A rollout then stops at
-  that pod. The server's log says why `init` failed.
+- **A failed `init` doesn't restart the pod.** The pod stays alive, is not ready, and tries `init` again: after
+  1 second, 2, 4 and so on, up to 30. It becomes ready when, say, the database is back. A rollout waits at that pod
+  meanwhile. The server's log says why `init` failed, once for each try.
 
 ### The admin port
 
@@ -236,6 +237,10 @@ On `SIGTERM` (or `SIGINT`), both runtimes:
 5. close what is left, and exit.
 
 All of it takes at most `server.shutdown.timeout` ms (10000). Jobs that didn't finish go back to the queue.
+
+A signal that comes again changes nothing: what is in flight still finishes. So it doesn't matter whether your service
+manager signals one process or all of them (systemd does by default), or signals twice. Only at a terminal does a
+second Ctrl+C end the server at once, with exit code 130.
 
 Kubernetes sends `SIGTERM` while the pod's endpoints are still being removed from Services. For a few seconds,
 new connections can still arrive, and the server has already stopped accepting them. A `preStop` sleep keeps the
@@ -357,6 +362,7 @@ work on any replica, as long as every replica has the same `SESSION_SECRET`. The
 | rate limits | each replica counts on its own, so a client gets up to `limit` requests on each replica | through `ctx.kv`, as above |
 | idempotency keys | a retry that lands on another replica runs again | through `ctx.kv`, as above |
 | sessions with `store: 'kv'` | a session exists on one replica only | use the default cookie sessions, or share `ctx.kv` |
+| webhook deliveries seen by `verifyWebhook()` | a copy that lands on another replica passes | `store: ctx.kv`, shared as above |
 | realtime channels | a message reaches the clients of its own replica only | `drivers.pubsub`, a broker every replica shares ([across instances](/docs/realtime#across-instances)) |
 | `app` stores | each replica has its own copy | `sync: true` and `drivers.pubsub` ([across server instances](/docs/state-management#across-server-instances)) |
 | jobs (`memory` driver) | each replica runs its own queue and its own schedules, so a schedule runs once per replica | `jobs.driver: 'database'` on a database every replica shares |

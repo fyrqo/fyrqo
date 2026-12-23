@@ -128,6 +128,55 @@ async fn a_failed_on_start_closes_the_listeners_and_stops_the_start() {
 }
 
 #[tokio::test]
+async fn an_init_that_fails_is_tried_again_until_it_works() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    let runs = Arc::new(AtomicUsize::new(0));
+    let counted = runs.clone();
+    let app = fyrqo::App::builder()
+        .init(Arc::new(move |_| {
+            let run = counted.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                match run {
+                    0 => Err(fyrqo::Error::Other("no database".into())),
+                    1 => panic!("no database, and a native hook that panics"),
+                    _ => Ok(fyrqo::Value::Undefined),
+                }
+            })
+        }))
+        .build()
+        .unwrap();
+    let json = serde_json::json!({
+        "listen": ["127.0.0.1:0"],
+        "health": true,
+        "restartDelay": 300,
+        "shutdown": { "signals": false },
+    });
+    let options = ServeOptions::from_json(&json.to_string()).unwrap();
+    let running = fyrqo_server::serve(Arc::new(app), options, Vec::new()).await.unwrap();
+    let port = running.addr.port();
+    let ready = async |status: u16, body: &str| {
+        let wanted = Some((status, format!(r#"{{"status":"{body}"}}"#)));
+        for _ in 0..400 {
+            if get(port, "/_fyrqo/ready").await == wanted {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("readiness never said {body}");
+    };
+    ready(503, "failed").await;
+    // Between the tries a request waits for nothing, and starts nothing.
+    let unavailable = r#"{"status":503,"message":"Service Unavailable"}"#.to_string();
+    assert_eq!(get(port, "/").await, Some((503, unavailable)));
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    ready(200, "ready").await;
+    assert_eq!(runs.load(Ordering::SeqCst), 3);
+    assert_eq!(get(port, "/").await.map(|r| r.0), Some(404));
+    running.stop().await;
+}
+
+#[tokio::test]
 async fn a_disconnected_mutation_finishes_and_the_retry_gets_its_result() {
     let calls = Arc::new(AtomicUsize::new(0));
     let gate = Arc::new(tokio::sync::Notify::new());

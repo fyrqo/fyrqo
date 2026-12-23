@@ -46,7 +46,18 @@ What the browser gets:
 1. **Right away:** the layout, the heading and "Loading stats…". The browser paints it, and islands in it become interactive.
 2. **When `getStats` resolves:** the table, which replaces the fallback in place.
 
-Start slow work without `await` and pass the promise to `defer`, so several requests run at the same time.
+Start slow work without `await` and pass the promise to `defer` at once, so several requests run at the same time:
+
+```tsx
+export async function loader(ctx: RequestContext) {
+  const stats = defer(getStats(ctx)) // runs while the user is read
+  return { user: await getUser(ctx), stats }
+}
+```
+
+`defer` listens to the promise from then on, so it may fail at any time, also before the page is rendered. A promise that
+the loader returns without `defer` streams too, but Fyrqo listens to it only when the loader has returned, and only in
+the first 1,000 values of its data. One that fails before that ends the server process.
 
 ## `<Suspense>` and `<Await>`
 
@@ -94,6 +105,10 @@ If a promise rejects, or gives an `error()` or another answer, which counts the 
 - `<Await error={(e) => …}>` shows that instead.
 - Otherwise the error goes to the nearest [`<ErrorBoundary>`](/docs/error-handling).
 - If nothing catches it, the region keeps its fallback and the error is logged on the server. The response status was already sent, so a region can't turn the page into a 500.
+
+A value the page doesn't show can fail too: the loader threw `notFound()`, a layout redirected, or no `<Await>` uses it.
+`handleError` then hears the error, with `where: 'stream'`. (The Rust runtime starts deferred work when the page shows
+it, so there it never runs.)
 
 Errors outside any region behave as usual: the `+error` page, with the right status.
 

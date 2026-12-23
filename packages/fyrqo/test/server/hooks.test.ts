@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { BACKGROUND_MAX_TASKS } from '../../src/config/defaults.ts'
 import { route } from '../../src/openapi/route.ts'
 import { s } from '../../src/openapi/schema.ts'
@@ -6,6 +6,7 @@ import type { Conn } from '../../src/realtime/server.ts'
 import type { After, Before, LayoutModule, RouteDef } from '../../src/router/index.ts'
 import { createHandler, type Hooks } from '../../src/server/handler.ts'
 import { background, error, sequence } from '../../src/server/index.ts'
+import { serverLifecycle } from '../../src/server/plugins.ts'
 
 /** An app with one route at `/x`, under one layout, and the hooks given. */
 function app(options: {
@@ -19,6 +20,7 @@ function app(options: {
     : []
   return createHandler({
     manifest: { islands: {}, loader: '' },
+    lifecycle: serverLifecycle,
     routes: [
       {
         id: '/x',
@@ -392,4 +394,68 @@ test('raw JSON decoding failures are 400 and ordinary syntax errors still reach 
     body: '{"ok":true}',
   })
   expect(await valid.json()).toEqual({ ok: true })
+})
+
+describe('init and onStart on a host that starts with its first request (Workers, functions)', () => {
+  /** A hook that throws the first `failures` times it runs. */
+  const flaky = (failures: number) => {
+    const seen = { runs: 0 }
+    const hook = async ({ env }: { env: Readonly<Record<string, unknown>> }) => {
+      await Bun.sleep(1)
+      if (++seen.runs <= failures) throw new Error(`no ${String(env.DB)} yet`)
+    }
+    return { seen, hook }
+  }
+  const visit = (h: ReturnType<typeof app>) =>
+    h(new Request('http://localhost/x'), { env: { DB: 'orders' } })
+
+  test.each(['init', 'onStart'] as const)(
+    '%s that failed runs again with the next request, and is logged once for each run',
+    async (name) => {
+      const { seen, hook } = flaky(2)
+      const log = spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const h = app({ hooks: { [name]: hook } })
+        // Requests that wait for the same run share its end.
+        const first = await Promise.all([visit(h), visit(h), visit(h)])
+        expect(first.map((r) => [r.status, r.headers.get('retry-after')])).toEqual(
+          first.map(() => [503, '5']),
+        )
+        expect(await first[0]?.json()).toEqual({ status: 503, message: 'Service Unavailable' })
+        expect([seen.runs, log.mock.calls.length]).toEqual([1, 1])
+        expect(log.mock.calls.flat().map(String).join(' ')).toContain('no orders yet')
+        expect((await visit(h)).status).toBe(503)
+        expect([seen.runs, log.mock.calls.length]).toEqual([2, 2])
+        expect((await visit(h)).status).toBe(200)
+        expect((await visit(h)).status).toBe(200)
+        expect([seen.runs, log.mock.calls.length]).toEqual([3, 2])
+      } finally {
+        log.mockRestore()
+      }
+    },
+  )
+
+  test('a hook that throws at once, without a promise, runs again too', async () => {
+    let runs = 0
+    const init = () => {
+      if (++runs === 1) throw new Error('not yet')
+    }
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const h = app({ hooks: { init } })
+      expect([(await visit(h)).status, (await visit(h)).status, runs]).toEqual([503, 200, 2])
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  test('in development every request that waited gives the dev server the error to show', async () => {
+    const h = app({ hooks: { init: flaky(1).hook }, options: { dev: true } })
+    const ends = await Promise.allSettled([visit(h), visit(h)])
+    expect(ends.map((end) => end.status === 'rejected' && String(end.reason))).toEqual([
+      'Error: no orders yet',
+      'Error: no orders yet',
+    ])
+    expect((await visit(h)).status).toBe(200)
+  })
 })

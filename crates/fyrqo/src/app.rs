@@ -40,6 +40,7 @@ use crate::timing::Phase;
 use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
 #[cfg(feature = "renderer")]
 use bytes::Bytes;
+use futures_util::FutureExt;
 #[cfg(feature = "renderer")]
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
@@ -297,7 +298,7 @@ struct Inner {
     on_error: Option<JobFn>,
     /// `audit` from `src/hooks.ts`.
     audit: Option<AuditFn>,
-    /// `init` from `src/hooks.ts`, and its one run once started (every caller awaits the same one).
+    /// `init` from `src/hooks.ts`, and its run.
     init: Option<InitFn>,
     started: starting::Starting,
     #[cfg(feature = "renderer")]
@@ -354,7 +355,7 @@ struct Inner {
     monitor: Option<Arc<crate::inventory::Monitor>>,
     /// The plugins (RFC 0031), in the config's order: empty, none of their code runs.
     plugins: Vec<Arc<dyn crate::plugin::Plugin>>,
-    /// `onStart` / `onStop` of the plugins and `src/hooks.ts`, and its one start (every caller awaits the same).
+    /// `onStart` / `onStop` of the plugins and `src/hooks.ts`, and their start.
     life: Arc<crate::plugin::Lifecycle>,
     life_started: starting::Starting,
 }
@@ -1444,8 +1445,8 @@ impl App {
         self.inner.init.is_some()
     }
 
-    /// Runs `init` from `src/hooks.ts` once, with `{ env }`: the first call starts it, every call awaits the same
-    /// run. `Err` carries the failure's message; servers then keep the instance out of rotation.
+    /// Runs `init` from `src/hooks.ts` with `{ env }`: the first call starts it, every call awaits the same run. `Err`
+    /// carries the failure's message; servers then keep the instance out of rotation, and the next call tries again.
     pub fn init(&self, env: Value) -> impl Future<Output = std::result::Result<(), String>> + use<> {
         let app = self.clone();
         self.inner.started.run(crate::platform::current(), move || app.run_init(env.clone()))
@@ -1477,7 +1478,7 @@ impl App {
     }
 
     /// Runs `onStart` of the plugins, then of `src/hooks.ts` (RFC 0031 §5), once: every call awaits the same run.
-    /// `Err` names the one that failed; what had started is stopped again.
+    /// `Err` names the one that failed; what had started is stopped again, and the next call tries again.
     pub fn start(&self, env: Value) -> impl Future<Output = std::result::Result<(), String>> + use<> {
         let app = self.clone();
         self.inner.life_started.run(crate::platform::current(), move || app.run_start(env.clone()))
@@ -1506,18 +1507,18 @@ impl App {
     }
 
     async fn answer(&self, request: Request, platform: Arc<dyn Platform>) -> Response {
-        let unavailable = || {
+        // Hosts that never called `start` or `init` (Workers, tests) run them with the first request, and again with
+        // the next one after a failure.
+        let (life, init) = (&self.inner.life_started, &self.inner.started);
+        let on_start = || self.run_start(platform.env_value());
+        let on_init = || self.run_init(platform.env_value());
+        if (self.inner.life.any() && !life.before(&platform, "", on_start).await)
+            || (self.inner.init.is_some() && !init.before(&platform, "[fyrqo] init failed: ", on_init).await)
+        {
             let mut r =
                 crate::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
-            r.headers_mut().insert(http::header::RETRY_AFTER, http::HeaderValue::from_static("5"));
-            r
-        };
-        // Hosts that never called `start` or `init` (Workers, tests) run them with the first request.
-        let (life, init) = (&self.inner.life_started, &self.inner.started);
-        if (self.inner.life.any() && !life.before(&platform, || self.run_start(platform.env_value())).await)
-            || (self.inner.init.is_some() && !init.before(&platform, || self.run_init(platform.env_value())).await)
-        {
-            return unavailable();
+            r.headers_mut().insert(http::header::RETRY_AFTER, d::START_RETRY_AFTER.into());
+            return r;
         }
         let inner = self.inner.clone();
         let (parts, body) = request.into_parts();

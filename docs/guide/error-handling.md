@@ -44,9 +44,9 @@ export default function ErrorPage({ status, message, stack, requestId }: ErrorPr
 ## Reporting errors
 
 `handleError` in `src/hooks.ts` hears of every unexpected error on the server: loaders, actions, endpoints,
-rendering, streamed regions, background regeneration, error pages that fail themselves, and [jobs](/docs/jobs#retries-and-dead-letters)
-that fail their last attempt (`where: 'job'`). Send them to Sentry or
-your own system:
+rendering, streamed regions, [deferred data](/docs/streaming#errors) that no page showed, background regeneration, error
+pages that fail themselves, and [jobs](/docs/jobs#retries-and-dead-letters) that fail their last attempt
+(`where: 'job'`). Send them to Sentry or your own system:
 
 ```ts
 // src/hooks.ts

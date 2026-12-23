@@ -112,8 +112,9 @@ export type Handle = (input: {
 }) => Response | Promise<Response>
 
 /**
- * `init` in `src/hooks.ts`: runs once before the first request is answered (connections, caches, checks). The
- * server's readiness check is 503 until it has finished; one that throws keeps the instance out of rotation.
+ * `init` in `src/hooks.ts`: runs before the first request is answered (connections, caches, checks). The server's
+ * readiness check is 503 until it has finished. One that throws keeps the instance out of rotation and runs again after
+ * a pause, until it works.
  */
 export type Init = (input: { env: Record<string, unknown> }) => unknown
 
@@ -193,7 +194,10 @@ export interface App {
 }
 
 export type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
-  /** Runs `init` from `src/hooks.ts` once (later calls get the same promise); servers call it at start. */
+  /**
+   * Runs `init` from `src/hooks.ts` once (later calls get the same promise); servers call it at start. After one that
+   * failed, the next call runs it again.
+   */
   init?(env?: Record<string, unknown>): Promise<void>
   /**
    * Runs `onStart` of the plugins, then of `src/hooks.ts` (once; later calls get the same promise). Servers call it

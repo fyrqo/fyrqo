@@ -207,11 +207,11 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     Ok(Running { addr, addresses, admin: admin_addr, server, stop: stop_tx, done })
 }
 
-/// Runs `init`, then the jobs and schedules (as `jobs_mode` says) once it has.
+/// Runs `init` until it works, then the jobs and schedules (as `jobs_mode` says).
 fn start_init(server: &Arc<Server>, jobs: Arc<crate::jobs::Jobs>, jobs_mode: crate::spec::JobsMode) {
     let starting = server.clone();
     tokio::spawn(async move {
-        if starting.start().await {
+        if starting.start_until_ready().await {
             jobs.start(&starting, jobs_mode);
         }
     });
@@ -227,10 +227,7 @@ fn jobs_only(
     let (stop, mut stop_rx) = tokio::sync::watch::channel(false);
     let srv = server.clone();
     let done = tokio::spawn(async move {
-        tokio::select! {
-            _ = stop_rx.changed() => {}
-            () = wait_signal(signals) => {}
-        }
+        let _interrupts = stop_or_signal(&mut stop_rx, &signals).await;
         let deadline = tokio::time::Instant::now() + shutdown_timeout;
         srv.drain();
         jobs.stop(shutdown_timeout).await;
@@ -441,10 +438,7 @@ async fn accept_loop(
             tokio::spawn(accept_on(bound, Arc::new(endpoint), shared.clone(), graceful.clone(), quit_rx.clone()))
         })
         .collect();
-    tokio::select! {
-        _ = stop_rx.changed() => {}
-        () = wait_signal(signals) => {}
-    }
+    let _interrupts = stop_or_signal(&mut stop_rx, &signals).await;
     let _ = quit_tx.send(true);
     for task in accepting {
         let _ = task.await;
@@ -594,15 +588,41 @@ fn https_uri(parts: &http::request::Parts) -> http::Uri {
         .unwrap_or_else(|| parts.uri.clone())
 }
 
-async fn wait_signal(signals: Vec<String>) {
-    if signals.is_empty() {
-        return futures_util::future::pending().await;
+/// Waits for a stop or one of `signals`. A signal that comes again changes nothing: a service manager sends it to every
+/// process of a group, and tokio's handlers stay. Only a second Ctrl+C at a terminal ends the process at once, for as
+/// long as the caller keeps what this returns.
+async fn stop_or_signal(stop: &mut tokio::sync::watch::Receiver<bool>, signals: &[String]) -> JoinSet<()> {
+    let pressed = tokio::select! {
+        _ = stop.changed() => None,
+        pressed = wait_signal(signals) => pressed,
+    };
+    let mut interrupts = JoinSet::new();
+    if signals.iter().any(|s| s == "SIGINT") {
+        interrupts.spawn(end_on_interrupt(pressed));
     }
+    interrupts
+}
+
+/// Ends the process on a Ctrl+C that comes after the first one, `pressed`. Sooner than `SHUTDOWN_AGAIN` it is the same
+/// key press: a process gets it from the terminal and from the command that started it.
+async fn end_on_interrupt(mut pressed: Option<std::time::Instant>) {
+    use std::io::IsTerminal;
+    while tokio::signal::ctrl_c().await.is_ok() {
+        let again = pressed.get_or_insert_with(std::time::Instant::now).elapsed();
+        let at_terminal = std::io::stdin().is_terminal() || std::io::stdout().is_terminal();
+        if again > Duration::from_millis(d::SHUTDOWN_AGAIN) && (at_terminal || std::io::stderr().is_terminal()) {
+            std::process::exit(130);
+        }
+    }
+}
+
+/// Waits for one of `signals`. When it was Ctrl+C: since when.
+async fn wait_signal(signals: &[String]) -> Option<std::time::Instant> {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
         let mut streams = Vec::new();
-        for s in &signals {
+        for s in signals {
             let kind = match s.as_str() {
                 "SIGTERM" => SignalKind::terminate(),
                 "SIGINT" => SignalKind::interrupt(),
@@ -611,14 +631,23 @@ async fn wait_signal(signals: Vec<String>) {
                 _ => continue,
             };
             if let Ok(st) = signal(kind) {
-                streams.push(st);
+                streams.push((st, kind == SignalKind::interrupt()));
             }
         }
-        let waits = streams.iter_mut().map(|s| Box::pin(async move { s.recv().await }));
-        let _ = futures_util::future::select_all(waits).await;
+        if !streams.is_empty() {
+            let waits = streams.iter_mut().map(|(st, interrupt)| {
+                Box::pin(async move {
+                    st.recv().await;
+                    *interrupt
+                })
+            });
+            let (interrupt, ..) = futures_util::future::select_all(waits).await;
+            return interrupt.then(std::time::Instant::now);
+        }
     }
     #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
+    if !signals.is_empty() && tokio::signal::ctrl_c().await.is_ok() {
+        return Some(std::time::Instant::now());
     }
+    futures_util::future::pending().await
 }

@@ -1,7 +1,7 @@
 //! The internal endpoints (health, readiness, the profile, the metrics): answered before the app, on the public
 //! addresses, or on the admin listener alone when `server.admin` is set (RFC 0031 §4).
 
-use super::{FAILED, READY, Server};
+use super::Server;
 use fyrqo::{Body, Response};
 use http::{HeaderValue, header};
 use std::sync::atomic::Ordering;
@@ -49,11 +49,7 @@ impl Server {
                 // `onStart` (RFC 0031 §5) is running: the listeners are open, the app isn't ready yet.
                 "starting"
             } else {
-                match self.state.load(Ordering::SeqCst) {
-                    READY => "ready",
-                    FAILED => "failed",
-                    _ => "starting",
-                }
+                self.init.status()
             };
             let code = if status == "ready" { 200 } else { 503 };
             return Some(uncached(fyrqo::json_status(&serde_json::json!({ "status": status }), code)));

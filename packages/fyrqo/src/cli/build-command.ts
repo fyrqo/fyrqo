@@ -7,6 +7,7 @@ import { join, relative } from 'node:path'
 import { BUILD_REPORT, CACHE_IMMUTABLE, SBOM_FILE } from '#config/defaults'
 import { SERVICE_DOCUMENT_FILE, SERVICE_FILE } from '#config/defaults-services'
 import type { RouteDef } from '#router'
+import { sharedInConfig } from './addresses.ts'
 import { build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
@@ -220,6 +221,8 @@ export async function buildServices(
   options: BuildCommandOptions,
 ): Promise<void> {
   const { app, services } = await loadServices(root, 'production', overrides, names)
+  for (const { message, fix } of sharedInConfig(app, services))
+    console.warn(`  [fyrqo] ${message}, so ${fix}`)
   // Each build writes local types. A partial build must never replace a complete client registry.
   if (!names.length) await writeServicesTypes(app, services)
   const read = new Map<string, string>()

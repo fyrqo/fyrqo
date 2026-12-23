@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio_util::task::TaskTracker;
 
+mod init;
 mod internal;
 
 /// What the listener knows of a request's connection.
@@ -95,11 +96,6 @@ impl Fetch for fyrqo::App {
     }
 }
 
-/// Where `init` stands: readiness answers 503 until it is `READY`.
-const STARTING: u8 = 0;
-const READY: u8 = 1;
-const FAILED: u8 = 2;
-
 /// Wraps an async function as a [`Fetch`] app.
 pub struct FetchFn<F>(pub F);
 
@@ -170,7 +166,8 @@ pub struct Server {
     capacity: Option<Arc<crate::capacity::Capacity>>,
     /// `telemetry`: the exporter, the share of new traces recorded, the send interval, and when counting began.
     pub(crate) telemetry: Option<Arc<Telemetry>>,
-    state: std::sync::atomic::AtomicU8,
+    /// Where the app's `init` stands.
+    init: init::Init,
     /// `onStart` (RFC 0031 §5) is running: readiness says `starting`, and requests wait for `life_done`.
     life_starting: AtomicBool,
     life_done: tokio::sync::Notify,
@@ -311,7 +308,7 @@ impl Server {
                 token,
             }
         });
-        let state = if app.has_init() { STARTING } else { READY };
+        let init = init::Init::new(app.has_init());
         let mut redact: Vec<String> = d::LOG_REDACT.iter().map(|n| n.to_ascii_lowercase()).collect();
         if let Some(extra) = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
             .and_then(|o| o.get("redact").and_then(|v| v.as_array()).cloned())
@@ -359,7 +356,7 @@ impl Server {
             admin: options.admin.is_some(),
             capacity: crate::capacity::Capacity::from_options(&options).map(Arc::new),
             telemetry: telemetry.map(Arc::new),
-            state: std::sync::atomic::AtomicU8::new(state),
+            init,
             life_starting: AtomicBool::new(false),
             life_done: tokio::sync::Notify::new(),
             outbound: Arc::new(crate::outbound::Client::new(options.fetch.as_ref())),
@@ -384,29 +381,6 @@ impl Server {
     pub fn with_slow_log(mut self, write: impl Fn(&crate::observe::SlowEntry) + Send + Sync + 'static) -> Server {
         self.slow_log = Arc::new(write);
         self
-    }
-
-    /// Runs the app's `init` (once; later calls await the same run) and records how it went.
-    pub async fn start(&self) -> bool {
-        if self.state.load(Ordering::SeqCst) == READY {
-            return true;
-        }
-        // What `init`, and code the app starts outside a request, call `fetch` through.
-        fyrqo::platform::set_current(Arc::new(self.background()));
-        let ok = match self.app.init(&self.env).await {
-            Ok(()) => true,
-            Err(e) => {
-                // Logged once: later callers find FAILED and don't run it again.
-                if self.state.swap(FAILED, Ordering::SeqCst) != FAILED {
-                    eprintln!("[fyrqo] init failed: {e}");
-                }
-                false
-            }
-        };
-        if ok {
-            self.state.store(READY, Ordering::SeqCst);
-        }
-        ok
     }
 
     /// Runs the app's `onStart` (RFC 0031 §5): servers await it once every listener is open, and readiness says
@@ -741,17 +715,17 @@ impl Server {
             return (file, id, ip, log_path);
         }
         // `onStart` (RFC 0031 §5) and `init`: a request that comes in while they run waits. An `init` that failed keeps
-        // the instance out of rotation.
+        // the instance out of rotation until a later try works.
         let ready = async {
             self.started().await;
-            self.state.load(Ordering::SeqCst) == READY || self.start().await
+            self.ready().await
         };
         match while_here(gone.as_ref(), ready).await {
             Some(true) => {}
             Some(false) => {
                 let mut r =
                     fyrqo::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
-                r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+                r.headers_mut().insert(header::RETRY_AFTER, d::START_RETRY_AFTER.into());
                 return (r, id, ip, log_path);
             }
             None => return (fyrqo::response::empty(499), id, ip, log_path),

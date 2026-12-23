@@ -276,8 +276,9 @@ typed on the TS side.
 
 ## Before the first request: `init`
 
-`init` in the same file runs **once**, before the first request is answered: open a connection, warm a cache, check
-that a service answers. Both runtimes run it.
+`init` in the same file runs before the first request is answered: open a connection, warm a cache, check that a
+service answers. It runs once in each process: the TypeScript server starts one per core
+([`server.workers`](/docs/deployment#capacity)). Both runtimes run it.
 
 ```ts title="src/hooks.ts"
 import type { Init } from 'fyrqo/server'
@@ -295,7 +296,9 @@ export const init: Init = async ({ env }) => {
 - With `server.health` on, the readiness check (`/_fyrqo/ready`) answers 503 until `init` has finished, so an
   orchestrator sends no traffic before then. See [Health, readiness and metrics](/docs/deployment#health-readiness-and-metrics).
 - When `init` throws, the error is logged, readiness stays 503 and requests get a 503: an instance that could not
-  start never serves half started.
+  start never serves half started. It then runs again after 1 second (`server.restartDelay`), 2, 4 and so on, up to 30,
+  until it works. Write it so that it can run twice: close what you opened before you throw. On hosts that start per
+  request, the next request runs it again.
 
 ## Notes
 

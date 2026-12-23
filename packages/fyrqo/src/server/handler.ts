@@ -95,6 +95,7 @@ import { jsonInput, limitBody, routeHeaderRules, rulesOf, targetOf, within } fro
 import { runInRequest } from './runtime.ts'
 import { securityCode } from './security.ts'
 import { type LoadedSession, noSession, sessionsCode } from './session.ts'
+import { Starting } from './starting.ts'
 import { isUpgrade } from './upgrade.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
@@ -626,14 +627,17 @@ export function createAppHandler(app: App): Handler {
       : out
   }
 
-  let initialized: Promise<void> | undefined
-  const init = (env?: Record<string, unknown>): Promise<void> => {
-    const hook = app.hooks?.init
-    initialized ??= hook
-      ? Promise.resolve().then(async () => void unlessError(await hook({ env: env ?? {} })))
-      : Promise.resolve()
-    return initialized
-  }
+  const onInit = app.hooks?.init
+  const init =
+    onInit &&
+    new Starting(
+      async (from) => void unlessError(await onInit(from)),
+      (e, first) => {
+        // In development it goes on to the dev server, whose page shows it.
+        if (dev) throw e
+        if (first) console.error('[fyrqo] init failed:', e)
+      },
+    )
   /** The CORS of a preflight: its path's, and the route's for the method it asks about. */
   const preflightCors = (request: Request, platform: unknown): Spec.CorsOptions | undefined => {
     const url = new URL(request.url)
@@ -654,7 +658,8 @@ export function createAppHandler(app: App): Handler {
   }
   const respond: Handler = async (request, platform) => {
     // On hosts that never call `init` first (Workers, functions), the first request runs it.
-    if (app.hooks?.init) await init(envOf(platform))
+    const refused = init && !init.done && (await init.refusal(envOf(platform)))
+    if (refused) return refused
     // A preflight is not a request of the app's: nothing to time or route, as on the Rust runtime.
     const corsAsked = code.cors?.isPreflight(request) ? preflightCors(request, platform) : undefined
     if (corsAsked && code.cors) return code.cors.preflight(request, corsAsked)
@@ -729,7 +734,7 @@ export function createAppHandler(app: App): Handler {
   }
   respond.served = isServed
   if (jobs) respond.jobs = jobs
-  if (app.hooks?.init) respond.init = init
+  if (init) respond.init = (env) => init.run(env)
   // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
   const life = app.lifecycle?.(respond, app, (env) => {
     // The app starts before the first request is handled: its stores may be bindings of this `env`.

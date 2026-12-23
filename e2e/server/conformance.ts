@@ -488,36 +488,93 @@ const checks: Check[] = [
   ],
 ]
 
+/** Starts a server and waits for its `ready <port>`. `terminal`: at a terminal of its own, which Ctrl+C is typed at. */
+async function launch(name: string, cmd: string[], terminal = false) {
+  const args = [...cmd, '--port', '0', '--include', '/']
+  const env = {
+    ...process.env,
+    CONFORMANCE_STATIC: site,
+    OTEL_EXPORTER_OTLP_ENDPOINT: collector.url.href,
+  }
+  const text = new TextDecoder()
+  const ready = Promise.withResolvers<number>()
+  let out = ''
+  const read = (chunk: Uint8Array): boolean => {
+    out += text.decode(chunk)
+    const port = /ready (\d+)\s/.exec(out)?.[1]
+    if (port) ready.resolve(Number(port))
+    return port !== undefined
+  }
+  const proc = terminal
+    ? Bun.spawn(args, { env, terminal: { data: (_, chunk) => read(chunk) } })
+    : Bun.spawn(args, { env, stdout: 'pipe', stderr: 'ignore' })
+  if (proc.stdout instanceof ReadableStream)
+    void (async (stdout) => {
+      // Nobody reads the server's log once it is ready: that changes no answer.
+      for await (const chunk of stdout) if (read(chunk)) break
+    })(proc.stdout)
+  void proc.exited.then((code) => ready.reject(new Error(`${name} exited with ${code}: ${out}`)))
+  const late = setTimeout(() => ready.reject(new Error(`${name} did not start: ${out}`)), 120_000)
+  const port = await ready.promise.finally(() => clearTimeout(late))
+  return { proc, port, base: `http://127.0.0.1:${port}` }
+}
+
+/** Signals come again and again (a service manager, then a supervisor) while a request is in flight. */
+async function drains(proc: Bun.Subprocess, base: string): Promise<true | string> {
+  const pending = fetch(`${base}/slow`).then((r) => r.text(), String)
+  await Bun.sleep(100)
+  for (const signal of ['SIGTERM', 'SIGTERM', 'SIGINT', 'SIGINT'] as const) {
+    proc.kill(signal)
+    await Bun.sleep(50)
+  }
+  const [text, code] = await Promise.all([pending, proc.exited])
+  return ok(text === 'done' && code === 0, `${text} exit ${code}`)
+}
+
+/** At a terminal the first Ctrl+C lets what is in flight finish, the second ends the server at once. */
+async function interrupted(name: string, cmd: string[]): Promise<true | string> {
+  const { proc, port, base } = await launch(name, cmd, true)
+  try {
+    // A request that waits for the rest of its body.
+    const open = await Bun.connect({ hostname: '127.0.0.1', port, socket: { data() {} } })
+    open.write('POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 9\r\n\r\nabc')
+    const pending = fetch(`${base}/slow`).then((r) => r.text(), String)
+    await Bun.sleep(100)
+    proc.terminal?.write('\x03')
+    const text = await pending
+    await Bun.sleep(600)
+    if (proc.exitCode !== null) return 'the first Ctrl+C ended it'
+    const pressed = performance.now()
+    proc.terminal?.write('\x03')
+    const code = await proc.exited
+    const took = Math.round(performance.now() - pressed)
+    return ok(
+      text === 'done' && code === 130 && took < 1000,
+      `${text} exit ${code} after ${took} ms`,
+    )
+  } finally {
+    proc.kill('SIGKILL')
+  }
+}
+
 async function run(name: string): Promise<boolean> {
   console.log(`\n== ${name}`)
   const cmd = await servers[name]?.()
   if (!cmd) throw new Error(`unknown server ${name}`)
   asked = 0
-  const proc = Bun.spawn([...cmd, '--port', '0', '--include', '/'], {
-    env: {
-      ...process.env,
-      CONFORMANCE_STATIC: site,
-      OTEL_EXPORTER_OTLP_ENDPOINT: collector.url.href,
-    },
-    stdout: 'pipe',
-    stderr: 'ignore',
-  })
-  const reader = proc.stdout.getReader()
-  let out = ''
-  const deadline = Date.now() + 120_000
-  while (!/ready (\d+)/.test(out)) {
-    if (Date.now() > deadline) throw new Error(`${name} did not start: ${out}`)
-    const { done, value } = await reader.read()
-    if (done) throw new Error(`${name} exited: ${out}`)
-    out += new TextDecoder().decode(value)
-  }
-  // Nobody reads the server's log from here on: that changes no answer.
-  await reader.cancel()
-  const port = /ready (\d+)/.exec(out)?.[1]
-  const base = `http://127.0.0.1:${port}`
+  const { proc, base } = await launch(name, cmd)
+  const all: Check[] = [
+    ...checks,
+    ['signals, again and again, drain in-flight requests', () => drains(proc, base)],
+    [
+      'a busy collector is asked once, and once more at the stop',
+      async () => ok(asked === 2, `${asked} times`),
+    ],
+    ['a second Ctrl+C at a terminal ends it at once', () => interrupted(name, cmd)],
+  ]
   let failed = 0
   try {
-    for (const [label, check] of checks) {
+    for (const [label, check] of all) {
       let result: true | string
       try {
         result = await check(base)
@@ -529,24 +586,6 @@ async function run(name: string): Promise<boolean> {
         failed++
         console.log(`✗ ${label}  — ${result}`)
       }
-    }
-    // Graceful shutdown: SIGTERM while a request is in flight; it must still complete.
-    const pending = fetch(`${base}/slow`).then(
-      (r) => r.text(),
-      (e) => String(e),
-    )
-    await Bun.sleep(100)
-    proc.kill('SIGTERM')
-    const [text, code] = await Promise.all([pending, proc.exited])
-    if (text === 'done' && code === 0) console.log('✓ SIGTERM drains in-flight requests')
-    else {
-      failed++
-      console.log(`✗ SIGTERM drains in-flight requests  — ${text} exit ${code}`)
-    }
-    if (asked === 2) console.log('✓ a busy collector is asked once, and once more at the stop')
-    else {
-      failed++
-      console.log(`✗ a busy collector is asked once, and once more at the stop  — ${asked} times`)
     }
   } finally {
     proc.kill('SIGKILL')

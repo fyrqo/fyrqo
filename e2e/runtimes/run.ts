@@ -58,6 +58,9 @@ function wranglerDev(out: string, port: number): string[] {
     : [process.execPath, join(tools, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), ...args]
 }
 
+/** The last line each adapter printed: its output, and the command that runs it. */
+const printed = new Map<string, string>()
+
 async function buildWith(name: string): Promise<string> {
   const mod = await import(`../../packages/fyrqo/src/adapters/${name}/index.ts`)
   const factory = Object.values(mod).find(
@@ -77,7 +80,7 @@ async function buildWith(name: string): Promise<string> {
     clientDir: result.clientDir,
     serverEntry: result.serverEntry,
     prerendered,
-    log: () => {},
+    log: (line: string) => printed.set(name, line),
   })
   return outDir
 }
@@ -462,9 +465,11 @@ const targets: Record<string, Target> = {
   deno: {
     port: 5104,
     start: async () => {
-      const out = await buildWith('deno')
-      return Bun.spawn(['deno', 'run', '-A', join(out, 'deno', 'server.js')], {
-        env: { ...process.env, PORT: '5104', FYRQO_WORKERS: '1', DENO_NO_UPDATE_CHECK: '1' },
+      await buildWith('deno')
+      // As the adapter says to, with a thread for each core.
+      const command = /\(run: (.+)\)$/.exec(printed.get('deno') ?? '')?.[1] ?? ''
+      return Bun.spawn(command.split(' '), {
+        env: { ...process.env, PORT: '5104', DENO_NO_UPDATE_CHECK: '1' },
         stdout: 'ignore',
         stderr: 'ignore',
       })

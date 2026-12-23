@@ -22,7 +22,7 @@ export default defineConfig({ adapter: cloudflareAdapter() })
 | --- | --- | --- | --- |
 | Bun *(default)* | `fyrqo/adapters/bun` | `dist/index.js` | `bun dist/index.js` |
 | Node | `fyrqo/adapters/node` | `dist/node/` | `node dist/node/index.js` |
-| Deno | `fyrqo/adapters/deno` | `dist/deno/` | `deno run -A dist/deno/server.js` |
+| Deno | `fyrqo/adapters/deno` | `dist/deno/` | `deno run -A --unstable-net dist/deno/server.js` |
 | Static | `fyrqo/adapters/static` | `dist/static/` | any static host, GitHub Pages, S3 |
 | Cloudflare | `fyrqo/adapters/cloudflare` | `dist/cloudflare/` | `wrangler deploy` ([Cloudflare](/docs/cloudflare)) |
 | Vercel | `fyrqo/adapters/vercel` | `.vercel/output/` | `vercel deploy --prebuilt` |
@@ -135,13 +135,14 @@ keeps part of the machine free, so a peak slows answers down instead of freezing
 | `server.queue` | `1024` | Requests that may wait while the server is at its limit |
 | `server.reserveInterval` | `1000` | Milliseconds between two measurements of the CPU the process used |
 | `server.retryAfter` | `1` | `Retry-After` seconds of the `503` a full queue answers |
-| `server.restartDelay` | `1000` | TypeScript: milliseconds before a worker that died is started again |
+| `server.restartDelay` | `1000` | TypeScript: milliseconds before a worker that died is started again. Both runtimes: the pause before a failed [`init`](/docs/middleware#before-the-first-request-init) is tried again, then twice as long each time, up to 30 seconds |
 
 **Sizing.** One machine, nothing else on it: keep `'auto'`. Several servers or other services on one machine: give
 each a count (`--workers 2`), or a container CPU limit. Processes need memory each (the app is loaded once in every
 TypeScript worker); threads on Rust don't. Bun spreads a shared port over processes on Linux only, and Deno serves
-on more threads on Linux only: elsewhere `'auto'` is 1, and a larger number prints why and runs 1. `fyrqo preview`
-on the TypeScript runtime runs one; port `0` (a free port) runs one.
+on more threads on Linux only: elsewhere `'auto'` is 1, and a larger number prints why and runs 1. Deno shares a port
+between threads only when it is started with `--unstable-net`: without it one thread serves, and the start says so.
+`fyrqo preview` on the TypeScript runtime runs one; port `0` (a free port) runs one.
 
 **SSE channels** require each POST to reach the worker holding the stream. A built TypeScript
 server with SSE channels uses one process on `'auto'`. Explicit counts still apply. For multiple
@@ -155,12 +156,24 @@ waits: the check is one comparison.
 **Its 503.** When the queue is full, a request gets `503` with `Retry-After: 1` (`server.retryAfter`) and
 `{"status":503,"message":"Service Unavailable"}`, counted in `fyrqo_requests_total{status="503"}`. It means this
 server is at its limit: add instances or cores, or find what made requests slower. A `503` with `Retry-After: 5` is
-something else: the app's `init` failed.
+something else: the app's `init` failed, and is tried again (the server's log says why, once for each try).
 
-**What each TypeScript worker keeps alone.** The in-memory response cache (`revalidate`), `ctx.kv`'s memory driver, rate limit counts
-and realtime channels live in one process each. With more than one worker the server says which of them the app uses
-when it starts, and starts: share them with a shared driver (`data.kv: { driver: 'sqlite', path: 'state.db' }`, a `cache({ store })`), or
-set `server.workers: 1`. Cloudflare, Vercel, Netlify and AWS Lambda start more instances by themselves: the options
+**What each TypeScript worker keeps alone.** With the default drivers this lives in the memory of one process, and the
+next request can reach another one:
+
+| What | With several workers | To share it |
+| --- | --- | --- |
+| [Idempotency keys](/docs/sessions#idempotency-keys) | a retry can run the order a second time | `data.kv: { driver: 'sqlite', path: 'state.db' }` |
+| Webhook deliveries already seen by [`verifyWebhook()`](/docs/openapi#receiving) | a copy passes at another worker | the same, and `store: ctx.kv` in the call |
+| Rate limit counts | a client gets the limit once per worker | the same `data.kv` |
+| Sessions with `store: 'kv'` | the visitor is signed out at another worker | the same `data.kv` (cookie sessions need nothing) |
+| `ctx.kv`'s memory driver | each worker has its own values | the same `data.kv` |
+| The response cache (`revalidate`) | each worker renders its own copy | a `cache({ store })` |
+| Realtime channels and [`app` stores](/docs/state-management#across-server-instances) | a message or a change stays in its worker | `drivers.pubsub` in `src/hooks.ts` |
+| The memory job queue | jobs wait, and schedules run, in every worker | `jobs: { driver: 'database' }` |
+
+When it starts more than one worker, the server names those of them that your app uses, and starts. Share them, or set
+`server.workers: 1`. Cloudflare, Vercel, Netlify and AWS Lambda start more instances by themselves: the options
 do nothing there, and the build says so when one is set.
 
 For shared SQLite state point each process at the same writable local file. The default
@@ -396,7 +409,7 @@ not counted. Two ways of writing are yours to guard:
 | Path | Answers | Use it as |
 | --- | --- | --- |
 | `/_fyrqo/health` (`health.path`) | 200 `{"status":"ok"}` while the process serves, 503 `{"status":"draining"}` once shutdown began | the liveness check |
-| `/_fyrqo/ready` (`health.readyPath`) | 503 `{"status":"starting"}` until `init` in `src/hooks.ts` has finished, then 200 `{"status":"ready"}`; 503 `{"status":"failed"}` when `init` threw, and while draining | the readiness check |
+| `/_fyrqo/ready` (`health.readyPath`) | 503 `{"status":"starting"}` until `init` in `src/hooks.ts` has finished, then 200 `{"status":"ready"}`; 503 `{"status":"failed"}` from an `init` that threw until a later try works, and 503 while draining | the readiness check |
 
 `init` is in [Middleware](/docs/middleware#before-the-first-request-init). In Kubernetes:
 

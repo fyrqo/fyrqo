@@ -135,7 +135,7 @@ export default defineConfig({
 - `regenerate()` and `destroy()` delete the old key themselves.
 - The key lives as long as the session can: it is written again with the cookie, at most the idle timeout ahead.
 
-Use a shared driver (`sqlite` with a shared file path on one server, `cloudflare-kv` on Workers) when more than one process serves the app.
+Use a shared driver (`sqlite` with a shared file path on one server, `cloudflare-kv` on Workers) when more than one process serves the app, as a built TypeScript server does [on every core](/docs/deployment#capacity).
 Both runtimes read and write the same keys.
 
 For server-stored sessions, a write rechecks the original record before committing. If another
@@ -367,8 +367,8 @@ export const rateLimit = { limit: 5, window: 60 }
 - Every matching rule counts: the config's, those of the layouts and the route's.
 - Addresses that do not exist count too, once a guard or hook of [their folder](/docs/error-handling#what-a-refused-visitor-sees)
   would be asked. Past the limit it is not, and the answer is the 404 page anybody gets there, not a `429`.
-- Counts live in `ctx.kv`. In memory (the default), that's per instance. Point `data.kv` at a shared store to count
-  across instances.
+- Counts live in `ctx.kv`. In memory (the default), that's per process, and a built TypeScript server runs one process
+  per core. Point `data.kv` at a shared store to count [across workers](/docs/deployment#capacity) and instances.
 
 **What it answers.**
 - Past the limit: a `429`, before any guard, loader or handler runs, with `Retry-After`.
@@ -403,6 +403,14 @@ A client sends an `Idempotency-Key` header (a fresh random value per operation).
 - **A malformed key** gets a `400`.
 - **A first answer that is a server error (5xx)** isn't kept, so the client can retry with the same key.
 - **Without the header,** or for `GET` and `HEAD`, the request runs as usual.
+
+**With several processes, share `ctx.kv`.** The keys are kept there, in memory by default. A built TypeScript server
+runs [one process per core](/docs/deployment#capacity), and a retry can reach another one, which runs the handler
+again. On one machine a file is enough:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({ data: { kv: { driver: 'sqlite', path: 'state.db' } } })
+```
 
 Keys are kept in `ctx.kv` per route and session, falling back to the visitor's address. The fingerprint is a
 digest. Credentials are never added to the storage key. Use a fresh unpredictable key per operation and

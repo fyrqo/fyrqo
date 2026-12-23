@@ -12,7 +12,8 @@ An app is one service by default. Use `services` to define several named apps. E
 ## Named apps in one config
 
 Set common options once. Select routes and override the options that differ inside each app.
-This example shares `src/routes` and builds three independent deployments.
+This example shares `src/routes` and builds three independent deployments. Started together, they listen
+on ports 3000, 3001 and 3002: see [the start](#fyrqo-build-and-fyrqo-start).
 
 ```ts title="fyrqo.config.ts"
 import { defineConfig } from 'fyrqo/config'
@@ -227,7 +228,26 @@ By default they share the dev port, one prefix each:
 
 `fyrqo build --all` writes each service into `dist/<name>/`, a build of its own: its server, client files, its adapter's output and a `service.json` naming its runtime. `fyrqo build billing search` builds those. A build is the one-app build: budgets, checks, the Rust compile with `runtime: 'rust'`, the adapter.
 
-`fyrqo start billing` runs a built service, on the TypeScript server or its Rust binary, with the port, host and TLS of its config entry. `fyrqo start` runs every built service, a process each, so one that stops leaves the others running (`--port` is left out there: each keeps its own). `fyrqo routes billing` lists one service's routes.
+`fyrqo start billing` runs a built service, on the TypeScript server or its Rust binary, with the port, host and TLS of its config entry. `fyrqo start` runs every built service, a process each, so one that stops leaves the others running. `fyrqo routes billing` lists one service's routes.
+
+Services started together never share an address:
+
+- A service with a `port` (or `server.listen`) keeps it, also when `PORT` is set.
+- The others get ports in a row, in the order of `services`: 3000, 3001, 3002 and so on. `--port`, `PORT` or
+  `server.port` at the top of the config sets the first one. A port that another service has is left out.
+- Two services with the same address stop the start, with both names. `fyrqo build` and `fyrqo doctor` warn about
+  them before. A `server.admin` at the top of the config is the same address for all of them: give each service its
+  own `server.admin.port`.
+
+The start prints where each one listens:
+
+```bash
+fyrqo start web at http://localhost:3000/
+fyrqo start admin at http://localhost:3001/
+```
+
+Alone, a service without a `port` listens on `PORT`, or 3000. So services that each have a container or a machine
+of their own need no ports in the config.
 
 `fyrqo preview --all` serves all builds locally, including static ones. `fyrqo preview billing` runs just that service.
 A service starts at its configured port, or at the preview port plus its position in the list.
@@ -243,6 +263,8 @@ const billing = await start('billing', { argv: ['--port', '4000'] })
 console.log(billing.url)
 await billing.stop()
 ```
+
+A second service in the same process needs an address of its own too: `start()` refuses one that is in use.
 
 A deployment takes `dist/billing/` alone: `bun dist/billing/index.js`, `dist/billing/server/app` for Rust (with `FYRQO_DIST` set to the folder), or the platform's output its adapter wrote. Two services behind one address are routed by your load balancer, by host or path.
 
@@ -346,7 +368,7 @@ A named app. Inherits the root options and can run directly from the shared sour
 | `excludePlugins?` | `readonly string[]` | Omit inherited plugins by name, before writing generated types and bundles. |
 | `entry?` | `string` | Optional start file, from the root. Its folder becomes the source directory. |
 | `i18n?` | `Partial<I18nConfig> \| false` | Override inherited localization settings or disable localization for this target. |
-| `port?` | `number` | The production server's port. `--port` and `PORT` win at deploy time. |
+| `port?` | `number` | The production server's port. Started alone, `--port` and `PORT` win. Without it: `server.port`, or 3000, and for apps started together the next free one from there. |
 | `host?` | `string` | The production server's interface. `--host` and `HOST` win at deploy time. |
 | `tls?` | `ServerOptions['tls']` | HTTPS, as `server.tls` takes it. |
 | `runtime?` | `Runtime` | `ts` or `rust`. `--runtime` and `FYRQO_RUNTIME` win. |
@@ -402,6 +424,7 @@ type ServiceApi<T> = {
 
 Launches the built service `name` (`dist/<name>/`, from `fyrqo build`) in this process: the TypeScript server with
 its `serveOptions`, or its Rust binary. Its port, host and TLS are the config's; `argv` and `PORT` / `HOST` win.
+A second service needs an address of its own: `argv: ['--port', '4000']`, or a `port` in the config.
 
 ```ts
 function start(name: string, options?: StartOptions): Promise<Running>

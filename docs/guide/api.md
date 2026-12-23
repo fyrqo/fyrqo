@@ -1921,6 +1921,7 @@ function bestFit(header: string, codes: readonly string[], policy?: MatchOptions
 
 Returns a loader value that streams: the page is sent without waiting for it, and
 `<Await value={data.x}>` inside a `<Suspense>` (or with a fallback) renders it when it arrives.
+It may fail at any time: the page shows the error, or `handleError` hears it when the page does not.
 
 ```ts
 function defer<T>(promise: PromiseLike<T>): Promise<T>
@@ -2591,8 +2592,9 @@ type HookRequestContext = RequestContext & {
 
 #### `Init`
 
-`init` in `src/hooks.ts`: runs once before the first request is answered (connections, caches, checks). The
-server's readiness check is 503 until it has finished; one that throws keeps the instance out of rotation.
+`init` in `src/hooks.ts`: runs before the first request is answered (connections, caches, checks). The server's
+readiness check is 503 until it has finished. One that throws keeps the instance out of rotation and runs again after
+a pause, until it works.
 
 ```ts
 type Init = (input: {
@@ -3284,6 +3286,7 @@ What `cache()` takes: `app.cache` (the response cache of routes with `revalidate
 
 Launches the built service `name` (`dist/<name>/`, from `fyrqo build`) in this process: the TypeScript server with
 its `serveOptions`, or its Rust binary. Its port, host and TLS are the config's; `argv` and `PORT` / `HOST` win.
+A second service needs an address of its own: `argv: ['--port', '4000']`, or a `port` in the config.
 
 ```ts
 function start(name: string, options?: StartOptions): Promise<Running>
@@ -3893,7 +3896,7 @@ A named app. Inherits the root options and can run directly from the shared sour
 | `excludePlugins?` | `readonly string[]` | Omit inherited plugins by name, before writing generated types and bundles. |
 | `entry?` | `string` | Optional start file, from the root. Its folder becomes the source directory. |
 | `i18n?` | `Partial<I18nConfig> \| false` | Override inherited localization settings or disable localization for this target. |
-| `port?` | `number` | The production server's port. `--port` and `PORT` win at deploy time. |
+| `port?` | `number` | The production server's port. Started alone, `--port` and `PORT` win. Without it: `server.port`, or 3000, and for apps started together the next free one from there. |
 | `host?` | `string` | The production server's interface. `--host` and `HOST` win at deploy time. |
 | `tls?` | `ServerOptions['tls']` | HTTPS, as `server.tls` takes it. |
 | `runtime?` | `Runtime` | `ts` or `rust`. `--runtime` and `FYRQO_RUNTIME` win. |
@@ -8766,7 +8769,8 @@ See [Deployment](/docs/deployment).
 
 #### `denoAdapter`
 
-Builds `dist/deno/server.js`. Run with `deno run --allow-net --allow-read --allow-env --allow-sys dist/deno/server.js`.
+Builds `dist/deno/server.js`. Run with `deno run --allow-net --allow-read --allow-env --allow-sys --unstable-net
+dist/deno/server.js`. Without `--unstable-net`, one thread serves.
 
 ```ts
 function denoAdapter(options?: DenoAdapterOptions): {

@@ -112,6 +112,18 @@ export const CLASSES: Record<string, DefaultClass> = {
   COMPRESS_INLINE_BYTES: fixed(
     'A page or answer up to this size compresses in a fraction of a millisecond, which holds up no other request.',
   ),
+  LOADER_PROMISE_VALUES: fixed(
+    'Bounds what the search for promises adds to a page with large data: about 5 microseconds. `defer` needs no search.',
+  ),
+  INIT_RETRY_MAX: fixed(
+    'Bounds how long an instance stays out of service after what its `init` needs is back. `server.restartDelay` sets the first pause.',
+  ),
+  START_RETRY_AFTER: fixed(
+    'Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it.',
+  ),
+  SHUTDOWN_AGAIN: fixed(
+    'Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it.',
+  ),
   PORTABLE_STRING_LIMIT: fixed('Bound memory for a single string expansion in portable code.'),
   WEBSOCKET_FRAGMENTS: fixed('WebSocket message fragment safety limit'),
   IDEMPOTENCY_PENDING_TTL: fixed('maximum age in seconds of a pending idempotency marker'),

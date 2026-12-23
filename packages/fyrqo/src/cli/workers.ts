@@ -1,56 +1,5 @@
-import {
-  CACHE_STORE_DRIVER,
-  JOBS_CRON_SECRET_ENV,
-  JOBS_DRIVER,
-  KV_DRIVER,
-  REALTIME_TRANSPORTS,
-  SQLITE_PATH,
-} from '#config/defaults'
+import { JOBS_CRON_SECRET_ENV, JOBS_DRIVER } from '#config/defaults'
 import type { ResolvedConfig } from './config.ts'
-
-/**
- * What the app keeps in one process's memory (RFC 0026), written to `serve.json` as `perProcess`: the TypeScript
- * server says so when it starts more than one worker. `uses` tells whether a route's source names something.
- */
-export function perProcessState(
-  config: ResolvedConfig,
-  uses: (needle: string) => boolean,
-  channels: number,
-  jobs = 0,
-): string[] {
-  const app = config.app
-  const local = (store: { driver: string; path?: string } | undefined) =>
-    !store ||
-    store.driver === 'memory' ||
-    (store.driver === 'sqlite' &&
-      (!store.path ||
-        store.path === SQLITE_PATH ||
-        store.path.startsWith('file::memory:') ||
-        /[?&]mode=memory(?:&|$)/.test(store.path)))
-  const memoryKv =
-    !config.rustDrivers?.some((d) => d.store === 'kv') &&
-    local(app.data?.kv ?? { driver: KV_DRIVER })
-  const out: string[] = []
-  const store = app.cache?.store
-  // `undefined`: the app's own store, shared or not as it says.
-  const driver =
-    store === undefined ? CACHE_STORE_DRIVER : 'driver' in store ? store.driver : undefined
-  if (driver === 'memory' && uses('revalidate')) out.push('cache')
-  if (memoryKv && (uses('.kv') || app.session?.store === 'kv')) out.push('kv')
-  if (memoryKv && (Object.keys(app.rateLimit ?? {}).length > 0 || uses('rateLimit')))
-    out.push('rateLimit')
-  if (channels > 0) {
-    out.push('channels')
-    if ((app.realtime?.transports ?? REALTIME_TRANSPORTS).includes('sse')) out.push('sse')
-  }
-  if (
-    jobs > 0 &&
-    ((app.jobs?.driver ?? JOBS_DRIVER) === 'memory' ||
-      (app.jobs?.driver === 'database' && local(app.data?.db)))
-  )
-    out.push('jobs')
-  return out
-}
 
 /** Hosts that scale by starting more instances, where `workers`, `reserve` and `queue` don't apply. */
 const SERVERLESS = ['cloudflare', 'vercel', 'netlify', 'aws-lambda']
