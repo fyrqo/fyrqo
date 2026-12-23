@@ -114,6 +114,22 @@ describe('the document and the reference page, where no guard runs', () => {
       expect(await at(path)).toEqual([path, 'src/hooks.ts:3'])
   })
 
+  test('links to them are the same in every language', async () => {
+    const api = `api: { openapi: { enabled: true }, docs: { enabled: true, clients: ['billing'] } }`
+    const page = `export default () => <nav>
+  <a href="/docs/api">API</a><a href="/docs/api/billing">Billing</a><a href="/docs/start">Start</a>
+</nav>`
+    const root = app("locales: ['en', 'es']", { 'src/routes/+page.tsx': page }, api)
+    const { serverEntry } = await buildApp(root)
+    const { handler }: { handler: (r: Request) => Promise<Response> } = await import(serverEntry)
+    const html = await (await handler(new Request('https://a.dev/es'))).text()
+    expect([...html.matchAll(/<a href="([^"]*)"/g)].map((link) => link[1])).toEqual([
+      '/docs/api',
+      '/docs/api/billing',
+      '/es/docs/start',
+    ])
+  })
+
   test("not at one that no stage serves: there the app's own endpoint can be", async () => {
     const root = app(
       "locales: ['en', 'es']",

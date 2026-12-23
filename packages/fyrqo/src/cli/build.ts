@@ -33,13 +33,7 @@ import { checkedByLibrary, portableError } from '#openapi/portable'
 import { type ChannelModule, type ContractSchemas, contractSchemas, unhandled } from '#realtime'
 import type { RouteDef } from '#router'
 import { buildRules, layoutSource, verifyHookLists } from '#router/rules'
-import {
-  type BoundaryFile,
-  endpointPrefixes,
-  importPath,
-  type ScanResult,
-  scanRoutes,
-} from '#router/scan'
+import { type BoundaryFile, importPath, type ScanResult, scanRoutes } from '#router/scan'
 import type { AppOptions, Builtin, ClientManifest } from '#server'
 import { checkImplementations } from './api-command.ts'
 import { apiDocsPages } from './api-docs-pages.ts'
@@ -107,7 +101,7 @@ import {
 } from './i18n/index.ts'
 import { writeLocaleManifest } from './i18n/manifest.ts'
 import { pathCheckWarning } from './i18n/path-checks.ts'
-import { translatedPatterns } from './i18n/paths.ts'
+import { translatedPatterns, unlocalizedPaths } from './i18n/paths.ts'
 import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
 import {
@@ -771,7 +765,6 @@ export async function build(
   // Translation: every message from the code, the catalogs brought in step (the build extracts),
   // then compiled. Each message's id is its place in the extraction, the same in both bundles.
   const i18n = config.i18n
-  // Links never localize the app's API folders, wherever they are (`/api`, `/v1`): found here, not assumed.
   const translated = i18n
     ? await scanRoutes(config.routesDir, {
         endpoints,
@@ -779,8 +772,8 @@ export async function build(
         routes: config.backend.routes,
       })
     : undefined
-  const unlocalized =
-    i18n && translated ? [...endpointPrefixes(translated.routes), ...i18n.unlocalized] : []
+  // What links never localize: found here, not assumed.
+  const unlocalized = i18n && translated ? unlocalizedPaths(config, i18n, translated.routes) : []
   let pathTranslations: ReturnType<typeof translatedPatterns>
   let extraction: Extraction | undefined
   let catalogs: Record<string, (Entry | null)[]> = {}

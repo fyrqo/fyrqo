@@ -1,10 +1,22 @@
 import { unlocalized } from '#i18n/resolve'
 import { byPrecedence } from '#router/match'
-import type { ResolvedI18n } from '../config.ts'
+import { endpointPrefixes } from '#router/scan'
+import { referencePages } from '../builtins.ts'
+import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import type { Entry, Extraction, Routes } from './index.ts'
 import { entryKey } from './po.ts'
 
 export const validSegment = (slug: string): boolean => /^[\p{L}\p{M}\p{N}_~-]+$/u.test(slug)
+
+/**
+ * The addresses that are the same in every language: the folders that hold endpoints alone, wherever they are (`/api`,
+ * `/v1`), the API's document and reference pages, and those the app names.
+ */
+export const unlocalizedPaths = (
+  config: ResolvedConfig,
+  i18n: ResolvedI18n,
+  routes: Parameters<typeof endpointPrefixes>[0],
+): string[] => [...endpointPrefixes(routes), ...referencePages(config.api), ...i18n.unlocalized]
 
 const keyOf = (msgid: string) => entryKey({ msgid, msgctxt: 'route' })
 
