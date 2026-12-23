@@ -1,5 +1,5 @@
 /**
- * Island loader, inlined into pages that contain islands (about 1.5 KB with Brotli).
+ * Island loader, inlined into pages that contain islands (about 1.6 KB with Brotli).
  *
  * Each `<fyrqo-island>` names its client chunk (`data-c`), component export (`data-e`),
  * serialized props (`data-p`) and strategy (`data-s`): `load`, `idle`, `visible` (default) or
@@ -31,6 +31,8 @@ interface Connection {
   loading?: Promise<void>
   /** Once settled, let events through. A failed island keeps its native HTML and has no disposer. */
   dispose?: (() => void) | null
+  /** The browser got a press that waited: what waits with it is not done when the code still comes. */
+  given?: boolean
 }
 /** (On the element, where the client router finds it too: an island that has not started has no state yet.) */
 interface Island extends HTMLElement {
@@ -142,10 +144,13 @@ function remember(
 }
 
 const INTENT = ['pointerover', 'touchstart']
-/** What each field said last: one event tells all that was typed. A custom element around a field that spoke has `null`. */
+/**
+ * What each field said last: one event tells all that was typed. A custom element around a field that spoke has `null`.
+ * And the last press of each button that sends a form, which is sent once, however often that was pressed.
+ */
 const last = new WeakMap<EventTarget, Event | null>()
 
-function capture(e: Event): void {
+function capture(e: Event & { submitter?: HTMLButtonElement | null }): void {
   const { target, type } = e
   const path = e.composedPath()
   // What was pressed. For an event from inside a custom element (an open shadow root), `target` is that element.
@@ -176,7 +181,14 @@ function capture(e: Event): void {
     if (type !== 'keydown') e.preventDefault()
     if (type !== 'focusin') e.stopPropagation()
   }
-  if (typed) last.set(part, e)
+  // What sends a form. (A button outside of the island can send one in it.)
+  const button = click
+    ? part.closest<HTMLButtonElement>('[type=submit],button:not([type])')
+    : e.submitter
+  const form = click ? button?.form : type === 'submit' ? part : null
+  // Of a field or such a button only the last event is told, and of anything else each one.
+  const key = typed ? part : form ? button || form : e
+  last.set(key, e)
   // A synchronous loading listener can replace the control. Remember it and its value first.
   const find = remember(part, island, click)
   const value = 'value' in part && part.value
@@ -185,18 +197,16 @@ function capture(e: Event): void {
   const found = hydrate(island, entry).then(find, () => undefined)
   /** The event once more, on `to`. While the code is not there, the browser gets one that sends a form with an address. */
   const replay = (to?: Element): void => {
-    if (!current(island, entry) || (typed && last.get(part) !== e)) return
-    const form = click
-      ? part.closest<HTMLButtonElement>('[type=submit],button:not([type])')?.form
-      : part
-    if (!entry.dispose && form?.matches('[action],[method=post]')) {
-      // Should the code still come, the island starts, but nothing that waited for it is done again.
-      island.$$live = { dispose: null }
-      hydrate(island, island.$$live)
+    if (!current(island, entry) || entry.given) return
+    // (An address without a path, as in `action="#"`, is for a form that only a script sends.)
+    if (!entry.dispose && form?.matches('[action*="/"],[method=post]')) {
+      entry.given = true
+      entry.dispose = island.ariaBusy = null
       to = part
-    }
+    } else if (last.get(key) !== e) return
     if (!to) return
-    if (type === 'submit') (to as HTMLFormElement).requestSubmit()
+    if (type === 'submit')
+      (to as HTMLFormElement).requestSubmit(button?.form === to ? button : null)
     else if (type === 'focusin') {
       if (document.activeElement === document.body) (to as HTMLElement).focus()
     } else {

@@ -8,9 +8,13 @@ Changes (Pages): while a press on an island waits for its code, `<fyrqo-island>`
 
 **What to do:**
 
-- Give each form in an island an `action` or `method="post"`. The browser sends only those.
+- Give each form in an island `method="post"` or an `action` with a path, such as `/search`. The browser sends only those. It leaves a form with `action="#"` to your code.
 - Style `fyrqo-island[aria-busy]`, for example with a paler button, so that visitors on a slow connection see that their press counts.
 - If your own code sets `aria-busy` on `<fyrqo-island>`, use a class or an attribute of your own instead.
+
+Changes (Pages): a form is sent once, however often its button is pressed before the island is ready. Before, each of the presses sent it as soon as the code was there. A button outside of the island that sends the form (`form="…"`) comes with it: its `name`, its `value` and its `formaction`.
+
+**What to do:** give `type="button"` to a button inside a form that does something else, such as `+`. Each press on it counts then.
 
 Changes (Pages): what was typed in a field before its island was ready is told as one `input` event for the field, with all of the text. If the visitor has left the field, a `change` follows. Before, there was one `input` event for each letter. A handler that reads `event.currentTarget.value` does the same as before.
 

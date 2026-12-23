@@ -126,8 +126,12 @@ fyrqo-island[aria-busy] button { opacity: 0.6; cursor: progress }
 ```
 
 If the code can't be loaded, or has not come after 5 seconds, the browser sends the form that the press was
-meant for by itself, as it does without JavaScript. The form needs an `action` or `method="post"` for that,
-so give one to every form that matters. A press on any other button goes on waiting.
+meant for by itself, as it does without JavaScript. The form needs `method="post"` or an `action` with a path
+for that, such as `/search`, so give one to every form that matters. A press on any other button goes on
+waiting, and so does a form with `action="#"`, which only a script can send.
+
+However often a visitor presses the button meanwhile, the form is sent once. A button that sends no form counts
+each press. So give `type="button"` to a button like that inside a form.
 
 **An early click goes only to what was pressed.** Mounting can change an island: a saved cart or a newer
 list puts other texts into its buttons, or other buttons in their place. The click is repeated on the

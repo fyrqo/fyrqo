@@ -66,12 +66,14 @@ export const BUDGETS = {
   // 1.46 KB until a press that waits for its code showed it (`aria-busy`), and one whose code does not come was given
   // to the browser, which sends the form (the busy mark 15 B, the time limit 11 B, which forms the browser can send
   // 20 B, the replay without an island 50 B): +97 B, 1,492 → 1,589 B. A form that nobody sends is a lost visitor.
-  loader: 1.56 * 1024,
+  // 1.56 KB until such a form was sent once, with the button that was pressed, and never by the browser when only a
+  // script is to send it: +38 B, 1,591 → 1,629 B.
+  loader: 1.6 * 1024,
   // It notes the markup and the shadow root of the custom elements before an island defines them, for the router
   // (50 B), and what is the page's before an island adds to it (40 B): +90 B.
-  'loader-router': 1.65 * 1024,
+  'loader-router': 1.69 * 1024,
   // RFC 0032. Only sites that opt in ship state reporting.
-  'loader-lifecycle': 1.62 * 1024,
+  'loader-lifecycle': 1.66 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
   // driver's failures were reported (finding 72, +10 B).

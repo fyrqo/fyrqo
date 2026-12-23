@@ -599,10 +599,10 @@ test('what was typed early is told once for each field, before a press, and the 
 describe('a press on an island whose code does not arrive', () => {
   let copies = 0
   /**
-   * Presses `button` twice in an island of `html`. `late`: runs what waits for the time to be over. `arrive`: the code
-   * comes, which does `more`, and what waited for it is done.
+   * Presses `button` twice in an island of `html`, or after it. `late`: runs what waits for the time to be over.
+   * `arrive`: the code comes, which does `more`, and what waited for it is done.
    */
-  const press = async (html: string, button: string, more = '') => {
+  const press = async (html: string, button: string, more = '', after = '') => {
     let come = (): void => {}
     const code = new Promise<void>((resolve) => {
       come = resolve
@@ -621,6 +621,9 @@ export const __fh = () => { globalThis.__started++; return () => {} }
     Reflect.set(globalThis, '__started', 0)
     const { island } = connect(` data-s="interaction">${html}`)
     Object.assign(island.dataset, { c: chunk, e: 'Late' })
+    island.insertAdjacentHTML('afterend', after)
+    let failed = 0
+    island.addEventListener('fyrqo:island-error', () => failed++)
     const sent: string[] = []
     const clicks: string[] = []
     island.querySelector('form')?.addEventListener('submit', (e) => {
@@ -630,7 +633,7 @@ export const __fh = () => { globalThis.__started++; return () => {} }
     island.addEventListener('click', ({ target }) => {
       if (target instanceof Element) clicks.push(target.textContent)
     })
-    const target = island.querySelector<HTMLElement>(button)
+    const target = island.parentElement?.querySelector<HTMLElement>(button)
     const timers = captureTimers(() => {
       for (let i = 0; i < 2; i++) target?.click()
     })
@@ -647,7 +650,7 @@ export const __fh = () => { globalThis.__started++; return () => {} }
       for (let i = 0; i < 100 && island.ariaBusy; i++) await settle()
       await settle()
     }
-    return { island, sent, clicks, late, arrive, started }
+    return { island, sent, clicks, late, arrive, started, failed: () => failed }
   }
   const form = (attributes: string): string =>
     `<form ${attributes}><button>Send</button><button type="button">Plus</button></form>`
@@ -660,6 +663,8 @@ export const __fh = () => { globalThis.__started++; return () => {} }
       expect(sent).toEqual([])
       late()
       expect(sent).toEqual(['Send'])
+      // The browser says what goes on now, or which field is missing.
+      expect(island.ariaBusy).toBeNull()
       // The code comes after all, while the server still answers: the island starts, and the form is not sent again.
       await arrive()
       expect(started()).toBe(1)
@@ -669,10 +674,13 @@ export const __fh = () => { globalThis.__started++; return () => {} }
     },
   )
 
-  test('waits on if it sends no form, or one without an address, and is done when the code comes', async () => {
+  test('waits on if it sends no form, or one only a script sends, and is done when the code comes', async () => {
     for (const [html, button] of [
       [form('action="/send"'), '[type=button]'],
       [form(''), 'button'],
+      // The browser would send these to the page itself, with what is in them in its address.
+      [form('action="#"'), 'button'],
+      [form('action=""'), 'button'],
     ] as const) {
       const { island, sent, clicks, late, arrive, started } = await press(html, button)
       late()
@@ -680,9 +688,27 @@ export const __fh = () => { globalThis.__started++; return () => {} }
       expect(island.ariaBusy).toBe('true')
       await arrive()
       expect(started()).toBe(1)
-      expect(clicks).toEqual(Array(2).fill(button === 'button' ? 'Send' : 'Plus'))
-      expect(sent).toEqual(button === 'button' ? ['Send', 'Send'] : [])
+      // However often its button was pressed, a form is sent once.
+      expect(clicks).toEqual(button === 'button' ? ['Send'] : ['Plus', 'Plus'])
+      expect(sent).toEqual(button === 'button' ? ['Send'] : [])
       island.remove()
+    }
+  })
+
+  test('sends the form with the button that was pressed, also one outside of the island', async () => {
+    for (const given of [true, false]) {
+      const { island, sent, late, arrive } = await press(
+        `<form id="far" ${given ? 'method="post"' : ''}><input name="who"></form>`,
+        '[form]',
+        '',
+        '<button form="far" name="how" value="fast">Far</button>',
+      )
+      if (given) late()
+      else await arrive()
+      expect(sent).toEqual(['Far'])
+      await arrive()
+      expect(sent).toEqual(['Far'])
+      island.parentElement?.remove()
     }
   })
 
@@ -690,7 +716,7 @@ export const __fh = () => { globalThis.__started++; return () => {} }
     const said = console.error
     console.error = () => {}
     try {
-      const { island, sent, arrive } = await press(
+      const { island, sent, arrive, failed } = await press(
         form('action="/send"'),
         'button',
         `throw Error('gone')`,
@@ -698,6 +724,7 @@ export const __fh = () => { globalThis.__started++; return () => {} }
       await arrive()
       expect(sent).toEqual(['Send'])
       expect(island.ariaBusy).toBeNull()
+      expect(failed()).toBe(1)
       island.remove()
     } finally {
       console.error = said
