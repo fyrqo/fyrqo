@@ -28,13 +28,16 @@
 #![cfg(target_arch = "wasm32")] // Workers only: an empty crate elsewhere.
 #![allow(clippy::arc_with_non_send_sync)] // Wasm is single-threaded: Arc is only for the API.
 
-use futures_util::StreamExt;
+use futures_util::task::AtomicWaker;
+use futures_util::{FutureExt, StreamExt};
 use fyrqo::data::{Database, DriverOptions, KvStore};
 use fyrqo::platform::{RawD1, RawKv, RawQueue, RawR2};
 use fyrqo::{App, AppBuilder, BoxFuture, Platform, Value};
 use std::cell::{Cell, RefCell};
+use std::future::poll_fn;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::task::{Context, Wake, Waker};
 use std::time::Duration;
 use worker::js_sys::{Array, JSON, Object, Reflect};
 use worker::wasm_bindgen::{JsCast, JsValue};
@@ -128,6 +131,17 @@ fn var_value(value: &JsValue) -> Option<Value> {
     fyrqo::js::parse(&json).ok()
 }
 
+/// The task that waits for a timer now. `worker::Delay` would wake the one that asked it first. Each read of a stream is
+/// a task of its own, so that one may have ended: an SSE client that got a message had no more heartbeats.
+#[derive(Default)]
+struct Waits(AtomicWaker);
+
+impl Wake for Waits {
+    fn wake(self: Arc<Self>) {
+        self.0.wake();
+    }
+}
+
 impl Platform for WorkerPlatform {
     fn env(&self, name: &str) -> Option<String> {
         self.env.var(name).map(|v| v.to_string()).or_else(|_| self.env.secret(name).map(|v| v.to_string())).ok()
@@ -159,7 +173,13 @@ impl Platform for WorkerPlatform {
         worker::js_sys::Date::now()
     }
     fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
-        Box::pin(worker::Delay::from(Duration::from_millis(ms)))
+        let mut delay = worker::Delay::from(Duration::from_millis(ms));
+        let waits = Arc::new(Waits::default());
+        let waker = Waker::from(waits.clone());
+        Box::pin(poll_fn(move |cx| {
+            waits.0.register(cx.waker());
+            delay.poll_unpin(&mut Context::from_waker(&waker))
+        }))
     }
     fn fetch(&self, request: fyrqo::fetch::Request) -> BoxFuture<'static, Result<fyrqo::fetch::Exchange, String>> {
         Box::pin(outbound::send(request))
