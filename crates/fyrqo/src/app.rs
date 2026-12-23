@@ -1135,11 +1135,29 @@ fn slash_redirect(url: &mut Url, mode: &str) -> Option<String> {
     }
 }
 
+/// Sent from another site. A browser that says so itself (`Sec-Fetch-Site`, which no page can set) is believed: it knows
+/// the address of the site, and a server behind a proxy may not. The `Origin` of the page decides for the others.
 fn cross_site(ctx: &Ctx, trusted: &[String]) -> bool {
-    if let Some(origin) = ctx.header("origin") {
-        return origin != ctx.url.origin() && !trusted.iter().any(|t| t == origin);
+    static TOLD: std::sync::Once = std::sync::Once::new();
+    let origin = ctx.header("origin");
+    if origin.is_some_and(|origin| trusted.iter().any(|t| t == origin)) {
+        return false;
     }
-    ctx.header("sec-fetch-site") == Some("cross-site")
+    let own = ctx.url.origin();
+    if let Some((origin, host)) = origin.zip(own.strip_prefix("http://"))
+        && origin.strip_prefix("https://") == Some(host)
+    {
+        TOLD.call_once(|| {
+            eprintln!(
+                "[fyrqo] the browser is at {origin} and this server sees {own}: a proxy in front ends HTTPS. Set `server.trustProxy` to the number of proxies, and let them send `X-Forwarded-Proto`. Until then `ctx.url` has the wrong address, and older browsers cannot post forms or open channels."
+            );
+        });
+    }
+    match ctx.header("sec-fetch-site") {
+        Some("same-origin" | "none") => false,
+        Some("cross-site") => true,
+        _ => origin.is_some_and(|origin| origin != own),
+    }
 }
 
 /// Copies headers set during the request (cookies...) onto an early response.

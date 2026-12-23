@@ -581,7 +581,7 @@ that none is left.
 | A `modulepreload` for each `client:load` island | `app.islands.preload: false` |
 | A preload for the stylesheet's basic-Latin fonts | `fontPreloads: 0` |
 | `fetchpriority="high"` on the first large image of a page | `images.priority: false` |
-| A 403 for a form posted from another site (CSRF) | `app.csrf: false` (or `app.trustedOrigins` for some sites) |
+| A 403 for a form posted from another site (CSRF) | `app.csrf: false` (or `app.trustedOrigins` for some sites). Is it a form of your own, behind a proxy? Set [`server.trustProxy`](/docs/deployment#forwarded-request-headers) instead |
 | A 308 from `/about/` to `/about` | `app.trailingSlash: 'ignore'` (both serve the page) or `'always'` (the other way) |
 | `Last-Modified`, and a 304, on static files | `server.static.lastModified: false` |
 | `Range` requests on static files | `server.static.ranges: false` |

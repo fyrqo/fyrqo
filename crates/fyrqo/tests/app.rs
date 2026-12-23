@@ -355,6 +355,26 @@ fn forms_actions_and_csrf() {
 }
 
 #[test]
+fn a_browser_that_says_where_the_page_is_from_is_believed_whatever_address_the_server_sees() {
+    let a = app(AppOptions { trusted_origins: vec!["https://pay.test".into()], ..AppOptions::default() });
+    let status = |origin: &str, site: Option<&str>| {
+        let form = ("content-type", "application/x-www-form-urlencoded");
+        let mut headers = vec![HTML, form, ("origin", origin)];
+        headers.extend(site.map(|site| ("sec-fetch-site", site)));
+        send(&a, req("POST", "/form", &headers, "x=1")).0
+    };
+    // A proxy that ends HTTPS, and `Referrer-Policy: no-referrer` on the page.
+    for origin in ["https://site.test", "null"] {
+        assert_eq!(status(origin, Some("same-origin")), 200, "{origin}");
+        assert_eq!(status(origin, None), 403, "{origin}");
+    }
+    assert_eq!(status("null", Some("cross-site")), 403);
+    assert_eq!(status("http://site.test", Some("cross-site")), 403);
+    assert_eq!(status("http://shop.site.test", Some("same-site")), 403);
+    assert_eq!(status("https://pay.test", Some("cross-site")), 200);
+}
+
+#[test]
 fn route_lists_from_options_or_env() {
     let rule = |path: &str, exact: bool| fyrqo::spec::PathRule { path: path.into(), exact };
     let lists = |include: Option<Vec<fyrqo::spec::PathRule>>, exclude: Option<Vec<fyrqo::spec::PathRule>>| {

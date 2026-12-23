@@ -542,13 +542,16 @@ test('Cloudflare: with the FYRQO_CHANNELS binding, a channel request goes to its
       locals: '{"user":"ann"}',
     },
   ])
-  // Cross-site connections are refused before forwarding.
-  const cross = await handler(
-    new Request('http://localhost/_fyrqo/ch/chat', { headers: { 'sec-fetch-site': 'cross-site' } }),
-    { env: { FYRQO_CHANNELS } },
-  )
-  expect(cross.status).toBe(403)
+  // Cross-site connections are refused before forwarding. One of the site's own is not, also behind a proxy that hides
+  // the address in the browser.
+  const from = (headers: Record<string, string>) =>
+    handler(new Request('http://localhost/_fyrqo/ch/chat', { headers }), {
+      env: { FYRQO_CHANNELS },
+    })
+  expect((await from({ 'sec-fetch-site': 'cross-site' })).status).toBe(403)
   expect(forwarded).toHaveLength(1)
+  const own = await from({ origin: 'https://app.example', 'sec-fetch-site': 'same-origin' })
+  expect(await own.text()).toBe('from the object')
 })
 
 test('a WebSocket upgrade (101) passes through untouched: header rules, CORS, hook headers', async () => {
