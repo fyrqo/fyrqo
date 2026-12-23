@@ -9,6 +9,7 @@
 // On wasm32 (single-threaded) the shared types hold non-Send JS values.
 #![cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
 
+pub mod answers;
 pub mod api_rules;
 pub mod app;
 pub mod body;

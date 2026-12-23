@@ -275,3 +275,16 @@ export default function P() { return <p /> }`)
     /`count` of store 'cart' is not a signal/,
   )
 })
+
+test('a function of a store throws an answer: returned there, it stops the build', () => {
+  const clear = (body: string): string =>
+    emitModule(
+      storeScan(
+        `import { error } from 'fyrqo/server'\n${STORE.replace("note.value = ''", () => body)}`,
+      ),
+      { resolve: () => undefined },
+    )
+  expect(clear('throw error(403)')).toContain('return Err(fyrqo::error(')
+  fails(() => clear('return error(403)'), /`error\(\)` must be thrown: `throw error\(…\)`/)
+  fails(() => clear('const denied = error(403)\nreturn denied'), /must be thrown:/)
+})

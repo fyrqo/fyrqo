@@ -21,6 +21,7 @@ import type {
   RouteDef,
 } from '#router'
 import { routed, runBefore } from '#router'
+import { dataOf, unlessError } from '#router/answers'
 import { RULE_KEYS } from '#router/rules'
 import type { RouteRules } from '#spec'
 import { BUILTIN_PLUGINS, isBuiltinName } from './builtins.ts'
@@ -89,7 +90,7 @@ export interface PluginRust {
   options?: unknown
 }
 
-/** What a `before` hook of a plugin returns: nothing, a `Response` to answer with, or `{ locals }`. */
+/** What a `before` hook of a plugin returns: nothing, a `Response` or `error()` to answer with, or `{ locals }`. */
 // biome-ignore lint/suspicious/noConfusingVoidType: a hook that returns nothing goes on.
 type PluginBeforeResult = BeforeResult | void | Promise<BeforeResult | void>
 // biome-ignore lint/suspicious/noConfusingVoidType: a hook that returns nothing keeps the response.
@@ -111,7 +112,8 @@ export interface PluginSpec<N extends string, D extends object, S> {
   derive?: (ctx: PluginContext) => D | Promise<D>
   /**
    * Runs after routing, before what is inside it: the effective value of its rule for this request is `rule`
-   * (`undefined` when no level sets it). Returns nothing to go on, a `Response` to answer, or `{ locals }`.
+   * (`undefined` when no level sets it). Returns nothing to go on, a `Response` or `error()` to answer, or
+   * `{ locals }`.
    */
   before?: (ctx: PluginContext & D, rule: RuleOf<S> | undefined) => PluginBeforeResult
   /** Runs on the response, plugins last first: may return another. */
@@ -228,8 +230,12 @@ function checker(plugin: Plugin): (value: unknown, where: string) => Promise<unk
   }
 }
 
-/** Adds what a plugin's `derive` returned to `ctx`; a key `ctx` already has is refused, never overwritten. */
-function addDerived(ctx: object, name: string, out: unknown): void {
+/**
+ * Adds what a plugin's `derive` returned to `ctx`. An answer or an error in its place is thrown; a key `ctx` already
+ * has is refused, never overwritten.
+ */
+function addDerived(ctx: object, name: string, returned: unknown): void {
+  const out = dataOf(unlessError(returned))
   if (out === undefined) return
   if (!isRecord(out)) throw new TypeError(`plugin ${name}: \`derive\` returns an object of values`)
   for (const key of Object.keys(out))
@@ -309,7 +315,7 @@ export function pluginHost(
       try {
         for (let i = mine.length - 1; i >= 0; i--) {
           const e = mine[i]
-          const out = await e?.plugin.after?.({ ctx, response: current, rule: e.rule })
+          const out = unlessError(await e?.plugin.after?.({ ctx, response: current, rule: e.rule }))
           if (out instanceof Response) current = out
         }
       } catch (e) {
@@ -377,7 +383,7 @@ export function lifecycle(
     started = []
     for (const p of stopping.reverse()) {
       try {
-        await p.onStop?.(app)
+        unlessError(await p.onStop?.(app))
       } catch (e) {
         console.error(`[fyrqo] onStop of ${label(p)} failed:`, e)
       }
@@ -387,7 +393,7 @@ export function lifecycle(
     async start(app) {
       for (const p of parts) {
         try {
-          await p.onStart?.(app)
+          unlessError(await p.onStart?.(app))
         } catch (e) {
           // What started stops again, last first: a failed start leaves nothing running.
           await stop(app)

@@ -72,6 +72,8 @@ export const AREAS = {
     docs: 'docs.ts',
     match: 'match.ts',
     codecs: 'codecs.ts',
+    // What an answer returned by app code counts as, in every area that calls the app.
+    answers: 'answers.ts',
   },
   // `types`: the server's options, for the config and `fyrqo/server`, without the index whose `serve()` imports
   // every host (a Workers app would type-check Node's modules).

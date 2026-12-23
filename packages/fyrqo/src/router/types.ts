@@ -5,6 +5,7 @@ import type { JSX } from '#core'
 import type { Database, DriverInput, FileStore, KvStore } from '#data'
 import type { Jobs } from '#jobs'
 import type { TlsPeer } from '#spec'
+import type { HttpError } from './answers.ts'
 import type { RouteDocs } from './docs.ts'
 import type { PluginValues } from './plugins.ts'
 
@@ -223,14 +224,20 @@ export type SearchInput<R extends string> = [SearchSchema<R>] extends [undefined
 /** A value `href` can put in a query string. */
 export type SearchValue = string | number | boolean
 
-/** Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module: what its `loader` resolves to. */
+/** An answer to the request, in place of data: it counts the same returned or thrown. */
+type Answer = Response | HttpError
+
+/**
+ * Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module: what its `loader` resolves to, minus the
+ * answers it may return (a `Response`, `error()`).
+ */
 export type LoaderData<Mod> = Mod extends `/${string}`
   ? ModuleLoaderData<PageOf<Mod>>
   : ModuleLoaderData<Mod>
 type ModuleLoaderData<Mod> = Mod extends { loader: (...a: never[]) => infer T }
-  ? Awaited<T>
+  ? Exclude<Awaited<T>, Answer>
   : undefined
-/** The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return. */
+/** The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the answers it may return. */
 export type ActionData<Mod> = Mod extends `/${string}`
   ? ModuleActionData<PageOf<Mod>>
   : ModuleActionData<Mod>
@@ -239,14 +246,14 @@ type ModuleActionData<Mod> = Mod extends {
 }
   ? FormOf<O>
   : Mod extends { action: (...a: never[]) => infer T }
-    ? Exclude<Awaited<T>, Response>
+    ? Exclude<Awaited<T>, Answer>
     : never
 /** What an action made with `implement()` or `route()` gives the page (RFC 0019): the form's state or its data. */
 type FormState = { readonly invalid: unknown } | { readonly value: unknown }
 type FormOf<O> = O extends { readonly invalid: infer I }
   ? I
   : O extends { readonly value: infer V }
-    ? Exclude<V, Response>
+    ? Exclude<V, Answer>
     : never
 
 /** `'/…'`: a route or layout id, not a data type. */
@@ -509,13 +516,13 @@ export interface AuditEvent {
 
 /**
  * `export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's
- * covers every route below it, outermost first). `false` answers 403; a thrown `redirect()` or `error()` answers
- * with that; anything else lets the request through.
+ * covers every route below it, outermost first). `false` answers 403; a `redirect()`, an `error()` or any other
+ * `Response`, thrown or returned, answers with that; anything else lets the request through.
  */
 export type Guard = (ctx: RequestContext) => unknown
 
-/** What a `before` hook returns: nothing to go on, a `Response` to answer with, or `{ locals }` to add. */
-export type BeforeResult = undefined | Response | { locals: Partial<Locals> }
+/** What a `before` hook returns: nothing to go on, a `Response` or `error()` to answer with, or `{ locals }` to add. */
+export type BeforeResult = undefined | Answer | { locals: Partial<Locals> }
 
 /**
  * What hooks get: a request past routing, so `ctx.route.id` is always set: a route's id, or a channel's path
@@ -531,8 +538,8 @@ export type PluginContext = OwnContext<Params> & { route: RouteInfo<AnyRouteId |
 
 /**
  * A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel):
- * runs after routing and the guards, before the handler. It goes on (returns nothing), answers (returns a
- * `Response`), stops (`throw error(…)`, `throw redirect(…)`) or adds to `ctx.locals` (returns `{ locals: { user } }`).
+ * runs after routing and the guards, before the handler. It goes on (returns nothing), answers (a `Response`,
+ * `redirect(…)` or `error(…)`, thrown or returned) or adds to `ctx.locals` (returns `{ locals: { user } }`).
  */
 export type Before = (
   ctx: HookRequestContext,
@@ -574,7 +581,7 @@ export interface PageModule {
   rateLimit?: RateLimit
   /** The action runs once per `Idempotency-Key`: a repeat gets the first answer. */
   idempotent?: Idempotent
-  /** Runs before the loaders and the action: `false` answers 403, a thrown `redirect()` or `error()` answers with it. */
+  /** Runs before the loaders and the action: `false` answers 403, a `redirect()` or `error()` answers with it. */
   guard?: Guard
   loader?: (ctx: RequestContext) => unknown
   action?: ((ctx: RequestContext) => unknown) & {
@@ -670,7 +677,7 @@ export interface EndpointModule {
   PATCH?: EndpointHandler
   DELETE?: EndpointHandler
   OPTIONS?: EndpointHandler
-  /** Runs before every method's handler: `false` answers 403, a thrown `redirect()` or `error()` answers with it. */
+  /** Runs before every method's handler: `false` answers 403, a `redirect()` or `error()` answers with it. */
   guard?: Guard
   /** Run in order after the guards, before the handler (RFC 0019 §6). */
   before?: readonly Before[]

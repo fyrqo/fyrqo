@@ -3,6 +3,7 @@
  * the server implements it, and islands, tests and other services import it.
  */
 import type { RequestContext } from '#router'
+import type { HttpError } from '#router/answers'
 import type { ActionForm, AnswersJson } from './form.ts'
 import type { HttpMethod } from './helpers.ts'
 import {
@@ -62,7 +63,7 @@ export interface ContractHandler<C extends Contract>
 export interface ContractAction<C, B, T> extends RouteHandler {
   readonly contract: C
   /** Types only: the page's `form`. */
-  readonly '~form'?: ActionForm<InferInput<B>, Exclude<T, Response>>
+  readonly '~form'?: ActionForm<InferInput<B>, Exclude<T, Response | HttpError>>
 }
 
 /**

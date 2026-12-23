@@ -89,7 +89,7 @@ A route with a [`+loading.tsx`](/docs/loading-states) streams automatically. If 
 
 ## Errors
 
-If a promise rejects:
+If a promise rejects, or gives an `error()` or another answer, which counts the same here:
 
 - `<Await error={(e) => …}>` shows that instead.
 - Otherwise the error goes to the nearest [`<ErrorBoundary>`](/docs/error-handling).

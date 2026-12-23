@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test'
-import { createHandler } from '#server'
+import { expect, spyOn, test } from 'bun:test'
+import { createHandler, error, redirect } from '#server'
 import fixture from '../../../../crates/fyrqo/tests/fixtures/rpc.json'
 import { contract, s, unaryRpc } from '../../src/openapi/index.ts'
 
@@ -210,4 +210,21 @@ test('Connect defaults omitted repeated values and reports unexpected handler fa
   expect(failure.status).toBe(500)
   expect(await failure.text()).not.toContain(error.message)
   expect(reported).toEqual([error])
+})
+
+test('an answer the handler returns is a failure, not an empty message', async () => {
+  const none = s.object({})
+  const { handle } = unaryRpc(
+    contract({ method: 'POST', path: '/test.Notes/Clear', body: none, responses: { 200: none } }),
+  )
+  const clear = (answer: () => object) =>
+    handle(request([...new TextEncoder().encode('{}')], 'application/json'), answer)
+  expect(await (await clear(() => ({}))).json()).toEqual({})
+  const log = spyOn(console, 'error').mockImplementation(() => {})
+  for (const refuse of [() => redirect('/login'), () => error(403, 'not yours')]) {
+    const refused = await clear(refuse)
+    expect(refused.status).toBe(500)
+    expect(await refused.json()).toEqual({ code: 'internal', message: 'internal' })
+  }
+  log.mockRestore()
 })

@@ -98,7 +98,7 @@ They run in this order:
 | Go on | return nothing |
 | Add to `locals` | `return { locals: { user } }` |
 | Answer itself | `return json({ error: 'busy' }, { status: 429 })`: the hooks after it and the handler don't run; every `after` still does |
-| Stop | `throw error(403)` or `throw redirect('/login')` |
+| Stop | `throw error(403)` or `throw redirect('/login')`; returned, they count the same |
 
 An `after` gets `{ ctx, response }`: change the response's headers, or return another response to send instead.
 
@@ -173,7 +173,7 @@ export const before = [member]
 
 Hooks compile to Rust like handlers when each one is a function declared in the same file and named in the list
 (`[auth, background(audit)]`). A `before` answers with `json()`, `problem()` or `new Response()`, or stops with
-`throw error(…)`/`throw redirect(…)`. A hook imported from another file, or a list built at runtime, fails the build
+`error(…)` or `redirect(…)`. A hook imported from another file, or a list built at runtime, fails the build
 with the line to change; put shared hooks in a layout, or wrap the import in a local function.
 
 ### Hooks written in Rust

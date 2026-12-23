@@ -17,7 +17,7 @@ import {
   type RouteInput,
   s,
 } from 'fyrqo/openapi'
-import { json, redirect } from 'fyrqo/server'
+import { type HttpError, json, redirect } from 'fyrqo/server'
 
 const signupBody = s.object({
   email: s.string(),
@@ -115,5 +115,8 @@ expectTypeOf<Extract<Form, { invalid: unknown }>['invalid']['taken']>().toEqualT
 expectTypeOf<Extract<Form, { value: unknown }>['value']>().toEqualTypeOf<
   FormSubmitted<{ taken: boolean }> | Response
 >()
+expectTypeOf<
+  ContractAction<SignupContract, typeof signupBody, { taken: boolean } | Response | HttpError>
+>().toEqualTypeOf<ContractAction<SignupContract, typeof signupBody, { taken: boolean }>>()
 // @ts-expect-error a json() answer is an endpoint's: as a page action it would replace the page
 implement(signup, async () => json({ ok: true }))

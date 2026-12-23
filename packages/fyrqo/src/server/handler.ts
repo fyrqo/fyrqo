@@ -28,6 +28,7 @@ import {
   runBefore,
   withPluginValues,
 } from '#router'
+import { unlessError } from '#router/answers'
 import { bindCodecs, bindErrors, bodies, buffered } from '#router/codecs'
 import { verifyHookLists } from '#router/rules'
 import type * as Spec from '#spec'
@@ -303,7 +304,7 @@ export function createAppHandler(app: App): Handler {
     const waitFor: Promise<unknown>[] = []
     const defer = (task: PromiseLike<unknown> | (() => unknown)): void => {
       const run = Promise.resolve()
-        .then(typeof task === 'function' ? task : () => task)
+        .then(async () => unlessError(await (typeof task === 'function' ? task() : task)))
         .catch((e) => report(e, base, 'background', 200, 'deferred work failed'))
         .finally(() => {
           pending--
@@ -362,7 +363,7 @@ export function createAppHandler(app: App): Handler {
     const answer = hook
       ? async (): Promise<Response> => {
           try {
-            return await hook({ ctx: base, resolve: run })
+            return unlessError(await hook({ ctx: base, resolve: run }))
           } catch (e) {
             return fromThrown(pages, e, unrouted(base), headers, null)
           }
@@ -649,7 +650,7 @@ export function createAppHandler(app: App): Handler {
   const init = (env?: Record<string, unknown>): Promise<void> => {
     const hook = app.hooks?.init
     initialized ??= hook
-      ? Promise.resolve().then(async () => void (await hook({ env: env ?? {} })))
+      ? Promise.resolve().then(async () => void unlessError(await hook({ env: env ?? {} })))
       : Promise.resolve()
     return initialized
   }

@@ -362,7 +362,7 @@ What `definePlugin()` takes.
 | `name` | `N` | The plugin's name: its key in `rules`, and how messages name it. Letters, digits and `_`, and not a built-in rule key (`cache`, `rateLimit`, …). |
 | `rules?` | `S` | The schema of its key in `rules` (`s.object({ required: s.boolean() })`): typed and checked at every level. |
 | `derive?` | `(ctx: PluginContext) => D \| Promise<D>` | Values put on `ctx` for everything inside the plugin (`ctx.tenant`), typed. Runs before its `before`. |
-| `before?` | `(ctx: PluginContext & D, rule: RuleOf<S> \| undefined) => PluginBeforeResult` | Runs after routing, before what is inside it: the effective value of its rule for this request is `rule` (`undefined` when no level sets it). Returns nothing to go on, a `Response` to answer, or `{ locals }`. |
+| `before?` | `(ctx: PluginContext & D, rule: RuleOf<S> \| undefined) => PluginBeforeResult` | Runs after routing, before what is inside it: the effective value of its rule for this request is `rule` (`undefined` when no level sets it). Returns nothing to go on, a `Response` or `error()` to answer, or `{ locals }`. |
 | `after?` | `(input: { ctx: PluginContext & D; response: Response; rule: RuleOf<S> \| undefined; }) => PluginAfterResult` | Runs on the response, plugins last first: may return another. |
 | `routes?` | `Readonly<Record<string, PluginRoute<PluginContext & D>>>` | Routes the plugin serves, by URL pattern (`'/_tenant/[id]'`): one handler (`GET`), or handlers by method. |
 | `onStart?` | `(app: RunningApp) => unknown` | Runs before the server accepts connections, in the list's order; a throw stops the start. |

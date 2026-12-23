@@ -3,6 +3,7 @@
  * (every request), a layout (every route below it), a page or endpoint, or given to one method in `route()`.
  */
 
+import { unlessError } from './answers.ts'
 import type { PluginValues } from './plugins.ts'
 import type {
   After,
@@ -51,7 +52,7 @@ export function sequence(...hooks: Before[]): (ctx: HookRequestContext) => Promi
   return async (ctx) => {
     const added: Partial<Locals> = {}
     for (const hook of hooks) {
-      const out = await hook(ctx)
+      const out = unlessError(await hook(ctx))
       if (out instanceof Response) return out
       if (hasLocals(out)) Object.assign(added, out.locals)
     }
@@ -89,20 +90,23 @@ export function routed(ctx: RequestContext): HookRequestContext {
   throw new TypeError('hooks run for a matched route: this context has no `route.id`')
 }
 
-/** Runs `before` hooks in order: the first `Response` is the answer; `{ locals }` is added to `ctx.locals`. */
+/**
+ * Runs `before` hooks in order: the first `Response` is the answer, a returned `error()` is thrown, and `{ locals }`
+ * is added to `ctx.locals`.
+ */
 export async function runBefore(
   hooks: readonly Before[],
   ctx: HookRequestContext,
 ): Promise<Response | undefined> {
   for (const hook of hooks) {
-    const out = await hook(ctx)
+    const out = unlessError(await hook(ctx))
     if (out instanceof Response) return out
     if (hasLocals(out)) Object.assign(ctx.locals, out.locals)
   }
   return undefined
 }
 
-/** Runs `after` hooks, last first: each may return a replacement for the response. */
+/** Runs `after` hooks, last first: each may return a replacement for the response (a returned `error()` is thrown). */
 export async function runAfter(
   hooks: readonly After[],
   ctx: HookRequestContext,
@@ -110,7 +114,7 @@ export async function runAfter(
 ): Promise<Response> {
   let current = response
   for (let i = hooks.length - 1; i >= 0; i--) {
-    const out = await hooks[i]?.({ ctx, response: current })
+    const out = unlessError(await hooks[i]?.({ ctx, response: current }))
     if (out instanceof Response) current = out
   }
   return current

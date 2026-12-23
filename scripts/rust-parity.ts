@@ -664,8 +664,9 @@ async function basicOnly(): Promise<void> {
   // Realtime channel (src/channels/chat.ts) over SSE + POST: the same frames on both runtimes.
   type Send = (path: string, init?: RequestInit) => Promise<Response>
   async function channelScript(send: Send): Promise<unknown[]> {
+    const sse = { headers: { accept: 'text/event-stream' } }
     const open = async () => {
-      const res = await send('/_fyrqo/ch/chat', { headers: { accept: 'text/event-stream' } })
+      const res = await send('/_fyrqo/ch/chat', sse)
       const reader = (res.body as ReadableStream<Uint8Array>).getReader()
       const dec = new TextDecoder()
       let buf = ''
@@ -718,15 +719,12 @@ async function basicOnly(): Promise<void> {
     ]
     await a.until(11)
     await b.until(5)
-    const refused = await send('/_fyrqo/ch/chat?blocked=1', {
-      headers: { accept: 'text/event-stream' },
-    })
-    const refusedBody = await refused.text()
-    // Refused by the channel's `before` hook, before `join`.
-    const gated = await send('/_fyrqo/ch/chat?gate=closed', {
-      headers: { accept: 'text/event-stream' },
-    })
-    const gatedAnswer = [gated.status, await gated.text()]
+    // Refused by `join`, which throws or returns its answer, and by the channel's `before` hook, before `join`.
+    const refusals: unknown[] = []
+    for (const query of ['blocked=1', 'blocked=returned', 'gate=closed']) {
+      const refused = await send(`/_fyrqo/ch/chat?${query}`, sse)
+      refusals.push([refused.status, await refused.text()])
+    }
     await b.close()
     await Bun.sleep(50)
     await a.until(12)
@@ -740,7 +738,7 @@ async function basicOnly(): Promise<void> {
           .replaceAll(a.token, '<TA>')
           .replaceAll(b.token, '<TB>'),
       )
-    return [ok, statuses, ids(a.frames), ids(b.frames), refused.status, refusedBody, gatedAnswer]
+    return [ok, statuses, ids(a.frames), ids(b.frames), refusals]
   }
   console.error = () => {}
   const tsFrames = await channelScript((p, init) =>

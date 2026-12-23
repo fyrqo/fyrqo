@@ -85,7 +85,9 @@ export const tenant = definePlugin({
   name: 'tenant',
   rules: s.object({ required: s.boolean() }), // a typed key in `rules`, at every level
   derive: async (ctx) => ({ tenant: await lookup(ctx.request.headers.get('host')) }), // typed `ctx.tenant`
-  before: async (ctx, rule) => (rule?.required && !ctx.tenant ? error(404) : undefined),
+  before: async (ctx, rule) => {
+    if (rule?.required && !ctx.tenant) throw error(404)
+  },
   after: (ctx, response) => response,
   routes: { '/_tenant/info': (ctx) => json(ctx.tenant) },
   onStart: async (app) => {},

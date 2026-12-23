@@ -89,6 +89,7 @@ import {
   type TlsPeer,
   type UnknownRoute,
 } from 'fyrqo/router'
+import { error, type HttpError, redirect } from 'fyrqo/server'
 
 // The types `fyrqo` re-exports are these.
 expectTypeOf<ActionData<{ action: () => 1 }>>().toEqualTypeOf<
@@ -202,7 +203,9 @@ expectTypeOf<Fallback>().toEqualTypeOf<{ pattern: string; error?: Boundary; notF
 export const noDefault: PageModule = {}
 
 // Hooks: a before hook goes on, answers or adds locals; an after hook may replace the response.
-expectTypeOf<BeforeResult>().toEqualTypeOf<undefined | Response | { locals: Partial<Locals> }>()
+expectTypeOf<BeforeResult>().toEqualTypeOf<
+  undefined | Response | HttpError | { locals: Partial<Locals> }
+>()
 // Hooks run past routing: their ctx has the matched route's id (a channel's path on a connection), never null.
 expectTypeOf<HookRequestContext>().toEqualTypeOf<
   RequestContext & { route: RouteInfo<string | `/_fyrqo/ch/${string}`> }
@@ -221,6 +224,8 @@ declare const info: RouteInfo<'/a'>
 // @ts-expect-error ctx.route is read-only
 info.id = '/a'
 export const addsUser: Before = () => ({ locals: { user: 'ada' } })
+export const refuses: Before = (ctx) => (ctx.locals.user ? undefined : error(401))
+export const sendsAway: Before = async (ctx) => (ctx.locals.user ? undefined : redirect('/login'))
 // @ts-expect-error a before hook answers with a Response, not a string
 export const answersText: Before = () => 'no'
 // What before hooks return types ctx.locals: HookLocals joins what each adds, sync or async.

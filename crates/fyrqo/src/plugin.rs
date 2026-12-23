@@ -17,6 +17,7 @@
 //! level's value, over the four levels of the route rules (config paths, layouts, the route, the method): `Undefined`
 //! when no level sets it; `null` turns its `before` and `after` off for that request (its `derive` still runs).
 
+use crate::answers::unless_error;
 pub use crate::app::Before;
 use crate::app::{HandlerFn, InitFn};
 use crate::js::Value;
@@ -80,9 +81,10 @@ pub fn rule_values(plugins: &[Arc<dyn Plugin>], rules: &crate::spec::RouteRules)
     plugins.iter().map(|p| rules.plugins.get(p.name()).map_or(Value::Undefined, |v| Value::from(v.clone()))).collect()
 }
 
-/// Adds what a plugin's `derive` gave to `ctx`; a key the context already has (its own, or another plugin's) is an
-/// error, never overwritten.
-fn add_derived(ctx: &Ctx, name: &str, out: Value) -> Result<()> {
+/// Adds what a plugin's `derive` gave to `ctx`. An answer in its place is thrown; a key the context already has (its
+/// own, or another plugin's) is an error, never overwritten.
+fn add_derived(ctx: &Ctx, name: &str, given: Value) -> Result<()> {
+    let out = crate::answers::data_of(given)?;
     let Value::Object(values) = out else {
         return match out {
             Value::Undefined => Ok(()),
@@ -133,15 +135,8 @@ pub(crate) async fn enter(plugins: &[Arc<dyn Plugin>], rules: &[Value], ctx: &Ar
         if let Ok(mut entered) = ctx.plugins_entered.lock() {
             entered.push(i);
         }
-        match plugin.before(ctx, rule).await? {
-            Before::Answer(r) => return Ok(Some(r)),
-            Before::Next(v) => {
-                if let Value::Object(add) = v.get("locals")
-                    && let Ok(mut locals) = ctx.locals.lock()
-                {
-                    locals.extend(add.iter().map(|(k, v)| (k.clone(), v.clone())));
-                }
-            }
+        if let Some(r) = crate::app::before_result(plugin.before(ctx, rule).await?, ctx).await? {
+            return Ok(Some(r));
         }
     }
     Ok(None)
@@ -200,7 +195,7 @@ impl Lifecycle {
         }
         self.set(self.plugins.len(), false);
         if let Some(hook) = &self.on_start
-            && let Err(e) = hook(Value::object([("env", app.env.clone())])).await
+            && let Err(e) = hook(Value::object([("env", app.env.clone())])).await.and_then(unless_error)
         {
             self.stop(app).await;
             return Err(format!("[fyrqo] onStart of src/hooks.ts failed: {e}"));
@@ -214,7 +209,7 @@ impl Lifecycle {
         let (plugins, hooks) = self.started.lock().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default();
         if hooks
             && let Some(hook) = &self.on_stop
-            && let Err(e) = hook(Value::object([("env", app.env.clone())])).await
+            && let Err(e) = hook(Value::object([("env", app.env.clone())])).await.and_then(unless_error)
         {
             eprintln!("[fyrqo] onStop of src/hooks.ts failed: {e}");
         }

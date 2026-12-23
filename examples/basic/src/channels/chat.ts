@@ -27,9 +27,11 @@ async function gate(ctx: RequestContext) {
 
 export const before = [gate]
 
-/** Runs when a connection opens (after hooks.ts); throw `error(401)` to refuse it. */
+/** Runs when a connection opens (after hooks.ts); an `error(401)` refuses it, thrown or returned. */
 export async function join(conn: Conn) {
-  if (conn.url.searchParams.get('blocked') === '1') throw error(403, 'Not allowed here')
+  const blocked = conn.url.searchParams.get('blocked')
+  if (blocked === '1') throw error(403, 'Not allowed here')
+  if (blocked === 'returned') return error(403, 'Not allowed here')
   conn.set({ id: conn.id, gate: conn.locals.gate })
   conn.join('lobby')
   conn.to('lobby').emit('presence', conn.presence('lobby'))

@@ -123,6 +123,8 @@ For a URL that matches nothing, Fyrqo uses the deepest folder the URL falls unde
 | `redirect('/login')` | 303 | (redirects) |
 | Any other exception | 500 | `Something went wrong` in production, the real message in dev |
 
+`error()`, `notFound()` and `redirect()` answer the same when a loader, an action, a guard, a hook, an endpoint or a channel's `join` returns them.
+
 Unexpected errors are logged on the server with the route id. Headers you set before the error (cookies, for example) are kept on the error response, and error pages are sent with `cache-control: no-store`.
 
 Requests that don't accept HTML (`fetch` calls, API clients) get JSON instead: `{ "status": 404, "message": "Not found" }`.

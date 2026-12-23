@@ -1,6 +1,6 @@
 import type { PageProps, RequestContext } from 'fyrqo'
 import { s } from 'fyrqo/openapi'
-import { redirect } from 'fyrqo/server'
+import { notFound, redirect } from 'fyrqo/server'
 
 export const search = s.object({
   page: s.integer().min(1).default(1),
@@ -13,6 +13,8 @@ export interface Post {
 }
 
 export async function loader(ctx: RequestContext<'/blog/[slug]'>) {
+  if (ctx.params.slug === 'gone') return notFound()
+  if (ctx.params.slug === 'moved') return redirect('/')
   const post: Post = { slug: ctx.params.slug, title: ctx.search.q ?? '' }
   return { post, page: ctx.search.page }
 }

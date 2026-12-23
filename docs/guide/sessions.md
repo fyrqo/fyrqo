@@ -62,7 +62,7 @@ export async function action(ctx: RequestContext) {
 // src/routes/account/+page.tsx
 export function loader(ctx: RequestContext) {
   const userId = ctx.session.get('userId')
-  if (!userId) return redirect('/login')
+  if (!userId) throw redirect('/login')
   return { userId }
 }
 ```
@@ -225,8 +225,7 @@ export function guard(ctx: RequestContext) {
 
 **What a guard returns.**
 - `false`: a 403, rendered by the nearest `+error` page.
-- A thrown `redirect()` or `error()`: that answer.
-- On the TypeScript runtime, a returned `Response` is the answer too. Throw instead to stay portable to Rust.
+- `redirect()`, `error()` or any `Response`, thrown or returned: that answer. Another error is a 500.
 - Anything else: the request goes on.
 
 `guard` is server-only: the compiler strips it from the browser bundle, like `loader`.
@@ -448,7 +447,7 @@ Fyrqo writes its own events too:
 | --- | --- | --- |
 | `session.regenerated` | `ctx.session.regenerate()` | |
 | `session.destroyed` | `ctx.session.destroy()` | |
-| `guard.denied` | a guard returned `false`, or a `Response` | `route`, `status` |
+| `guard.denied` | a guard refused: `false`, or an answer (`redirect()`, `error()`), thrown or returned | `route`, `status` |
 | `csrf.refused` | a form posted from another site | `path` |
 | `rate.limited` | a request over a rate limit | `route` |
 | `security.missing` | a request without the credential an operation's [`security`](/docs/openapi#security-schemes) asks for (a 401) | `route` |

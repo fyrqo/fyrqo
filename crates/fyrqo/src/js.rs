@@ -33,6 +33,8 @@ pub enum Value {
     File(Arc<File>),
     /// What `await fetch(…)` gives: a response whose body is still to read.
     Response(Arc<crate::fetch::Response>),
+    /// An error or an answer (`error()`, `redirect()`, `new Error()`), and what `catch (e)` binds.
+    Error(Arc<crate::answers::ErrorValue>),
 }
 
 /// A `File` of a posted form: its name, type and size, and its text (`await file.text()`).
@@ -111,7 +113,8 @@ impl Value {
             | Value::Html(_)
             | Value::Promise(_)
             | Value::File(_)
-            | Value::Response(_) => "object",
+            | Value::Response(_)
+            | Value::Error(_) => "object",
             Value::Bool(_) => "boolean",
             Value::Number(_) => "number",
             Value::String(_) => "string",
@@ -142,7 +145,8 @@ impl Value {
             | Value::Html(_)
             | Value::Promise(_)
             | Value::File(_)
-            | Value::Response(_) => string_to_number(&self.to_js_string()),
+            | Value::Response(_)
+            | Value::Error(_) => string_to_number(&self.to_js_string()),
         }
     }
 
@@ -163,6 +167,7 @@ impl Value {
             Value::Promise(_) => "[object Promise]".into(),
             Value::File(_) => "[object File]".into(),
             Value::Response(_) => "[object Response]".into(),
+            Value::Error(e) => e.to_string(),
         }
     }
 
@@ -196,6 +201,7 @@ impl Value {
                 _ => Value::Undefined,
             },
             Value::Response(r) => r.get(key),
+            Value::Error(e) => e.get(key),
             _ => Value::Undefined,
         }
     }
@@ -224,6 +230,7 @@ impl Value {
     pub fn entries(&self) -> Vec<(String, Value)> {
         match self {
             Value::Object(o) => own_properties(o).map(|(k, v)| (k.clone(), v.clone())).collect(),
+            Value::Error(e) => e.own().entries(),
             _ => Vec::new(),
         }
     }
@@ -272,6 +279,7 @@ impl Value {
             Value::Promise(_) | Value::File(_) | Value::Response(_) => {
                 serde_json::Value::Object(serde_json::Map::new())
             }
+            Value::Error(e) => e.own().to_json_value(),
         }
     }
 }
@@ -449,6 +457,7 @@ fn write_json(out: &mut String, v: &Value) {
             out.push(']');
         }
         Value::Promise(_) | Value::File(_) | Value::Response(_) => out.push_str("{}"),
+        Value::Error(e) => write_json(out, &e.own()),
         Value::Object(o) => {
             out.push('{');
             let mut first = true;
@@ -488,7 +497,8 @@ fn primitive(v: &Value) -> Value {
         | Value::Html(_)
         | Value::Promise(_)
         | Value::File(_)
-        | Value::Response(_) => Value::str(v.to_js_string()),
+        | Value::Response(_)
+        | Value::Error(_) => Value::str(v.to_js_string()),
         other => other.clone(),
     }
 }
@@ -535,6 +545,7 @@ pub fn strict_eq(a: &Value, b: &Value) -> bool {
         (Value::Object(x), Value::Object(y)) => Arc::ptr_eq(x, y),
         (Value::File(x), Value::File(y)) => Arc::ptr_eq(x, y),
         (Value::Response(x), Value::Response(y)) => Arc::ptr_eq(x, y),
+        (Value::Error(x), Value::Error(y)) => Arc::ptr_eq(x, y),
         _ => false,
     }
 }
@@ -1187,6 +1198,7 @@ impl Serialize for Value {
                 map.end()
             }
             Value::Promise(_) | Value::File(_) | Value::Response(_) => s.serialize_map(Some(0))?.end(),
+            Value::Error(e) => e.own().serialize(s),
         }
     }
 }
@@ -1209,7 +1221,12 @@ pub fn iterable(v: &Value) -> crate::Result<Value> {
         Value::Undefined | Value::Null | Value::Bool(_) | Value::Number(_) => {
             Err(crate::other(format!("TypeError: {} is not iterable", v.to_js_string())))
         }
-        Value::Object(_) | Value::Html(_) | Value::Promise(_) | Value::File(_) | Value::Response(_) => {
+        Value::Object(_)
+        | Value::Html(_)
+        | Value::Promise(_)
+        | Value::File(_)
+        | Value::Response(_)
+        | Value::Error(_) => {
             Err(crate::other("TypeError: an object is not iterable (loop over Object.keys, values or entries)"))
         }
     }
@@ -1248,6 +1265,7 @@ pub fn merge(parts: Vec<Value>) -> Value {
                     out.insert(i.to_string(), Value::str(c.to_string()));
                 }
             }
+            Value::Error(e) => out.extend(e.own().entries()),
             _ => {}
         }
     }
@@ -1307,17 +1325,14 @@ pub async fn settle_result(v: Value) -> Result<Value, String> {
     }
 }
 
-/// A deferred value from any future: `defer(load())` in compiled TS.
+/// A deferred value from any future: `defer(load())` in compiled TS. An answer it gives fails it, as a thrown one.
 pub fn defer_value<F>(future: F) -> Value
 where
     F: std::future::Future<Output = crate::Result<Value>> + crate::MaybeSend + 'static,
 {
-    Value::Promise(Promise::new(async move { future.await.map_err(|e| e.to_string()) }))
-}
-
-/// `new Error(message)` as a value: `{ name, message }`.
-pub fn error_value(message: &Value) -> Value {
-    Value::object([("name", Value::str("Error")), ("message", Value::str(message.to_js_string()))])
+    Value::Promise(Promise::new(
+        async move { future.await.and_then(crate::answers::data_of).map_err(|e| e.to_string()) },
+    ))
 }
 
 /// `map.get(key)` on a plain object (FormData, Headers): the value or `null`.
@@ -1581,7 +1596,7 @@ pub fn iso_string(ms: f64) -> String {
 }
 
 /// `await Promise.all([…])`: the calls run at once, and the first to fail fails the whole, as in JavaScript.
-pub async fn all(calls: Vec<crate::BoxFuture<'_, crate::Result<Value>>>) -> crate::Result<Value> {
+pub async fn all<E>(calls: Vec<crate::BoxFuture<'_, crate::Result<Value, E>>>) -> crate::Result<Value, E> {
     futures_util::future::try_join_all(calls).await.map(Value::array)
 }
 
@@ -1594,24 +1609,6 @@ pub async fn sleep(ms: &Value, value: Value) -> crate::Result<Value> {
         p.sleep(ms).await;
     }
     Ok(value)
-}
-
-/// The value `catch (e)` binds: `{ name, message }`, plus `status` for HTTP errors.
-pub fn caught(e: &crate::Error) -> Value {
-    match e {
-        crate::Error::Http { status, message } => Value::object([
-            ("name", Value::str("HttpError")),
-            ("status", Value::from(*status)),
-            ("message", Value::str(message.as_str())),
-        ]),
-        crate::Error::Response(r) => {
-            Value::object([("name", Value::str("Response")), ("status", Value::from(r.status().as_u16()))])
-        }
-        crate::Error::Thrown { name, message, .. } => {
-            Value::object([("name", Value::str(*name)), ("message", Value::str(message.as_str()))])
-        }
-        other => Value::object([("name", Value::str("Error")), ("message", Value::str(other.to_string()))]),
-    }
 }
 
 /// A module-level `let`: one value per process (like a JS module), behind a lock.

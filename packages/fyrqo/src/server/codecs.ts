@@ -4,6 +4,7 @@
  * names no type, or accepts any, gets JSON, as `json()` writes it. The Rust runtime does the same (`fyrqo::codec`).
  */
 import { mediaType, negotiate, problemJson, statusTitle } from '#config/http'
+import { unlessError } from '#router/answers'
 import type { Codec, RequestCodecs } from '#router/codecs'
 
 const JSON_TYPE = 'application/json'
@@ -105,7 +106,7 @@ export function requestCodecs(
         const body = new Uint8Array(await req.arrayBuffer())
         if (body.length === 0) return { value: undefined }
         try {
-          return { value: await codec.decode(body) }
+          return { value: unlessError(await codec.decode(body)) }
         } catch (e) {
           return { issue: `Invalid ${codec.type}: ${messageOf(e)}` }
         }
@@ -141,7 +142,7 @@ async function answer(
   if (data === undefined) return new Response(null, { status: 204 })
   const codec = offered.codecs[at]
   if (!codec) return write.json(data)
-  const body = await codec.encode(data)
+  const body = unlessError(await codec.encode(data))
   // Copied when bytes: a view of a shared buffer is no body.
   const init = { headers: { 'content-type': codec.type } }
   return write.buffered(typeof body === 'string' ? body : new Uint8Array(body), init)

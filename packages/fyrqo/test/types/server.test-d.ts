@@ -106,6 +106,8 @@ expectTypeOf(notFound()).toEqualTypeOf<HttpError>()
 expectTypeOf(HttpError).constructorParameters.toEqualTypeOf<[status: number, message: string]>()
 expectTypeOf<HttpError>().toHaveProperty('status').toEqualTypeOf<number>()
 expectTypeOf<HttpError>().toExtend<Error>()
+// Only an HttpError is one: a row with the same fields is data.
+expectTypeOf<{ name: string; message: string; status: number }>().not.toExtend<HttpError>()
 expectTypeOf(redirect('/login')).toEqualTypeOf<Response>()
 expectTypeOf(redirect).parameter(1).toEqualTypeOf<301 | 302 | 303 | 307 | 308 | undefined>()
 // @ts-expect-error 200 is no redirect

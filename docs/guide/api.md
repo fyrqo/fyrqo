@@ -344,7 +344,7 @@ function useContext<T>(ctx: Context<T>): T
 
 | Type | What it is |
 | --- | --- |
-| `ActionData` | The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return. |
+| `ActionData` | The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the answers it may return. |
 | `AuditEvent` | What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. |
 | `AwaitProps` |  |
 | `Component` | A function component. |
@@ -391,7 +391,7 @@ function useContext<T>(ctx: Context<T>): T
 
 #### `ActionData`
 
-The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return.
+The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the answers it may return.
 
 ```ts
 type ActionData<Mod> = Mod extends `/${string}` ? ModuleActionData<PageOf<Mod>> : ModuleActionData<Mod>
@@ -522,8 +522,8 @@ Props of a `+error` or `+404` page.
 #### `Guard`
 
 `export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's
-covers every route below it, outermost first). `false` answers 403; a thrown `redirect()` or `error()` answers
-with that; anything else lets the request through.
+covers every route below it, outermost first). `false` answers 403; a `redirect()`, an `error()` or any other
+`Response`, thrown or returned, answers with that; anything else lets the request through.
 
 ```ts
 type Guard = (ctx: RequestContext) => unknown
@@ -604,7 +604,8 @@ type LayoutProps<R = unknown, P extends Params = Params> = IsId<R> extends true 
 
 #### `LoaderData`
 
-Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module: what its `loader` resolves to.
+Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module: what its `loader` resolves to, minus the
+answers it may return (a `Response`, `error()`).
 
 ```ts
 type LoaderData<Mod> = Mod extends `/${string}` ? ModuleLoaderData<PageOf<Mod>> : ModuleLoaderData<Mod>
@@ -1875,9 +1876,9 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `defineDeploymentState` | Restore one bounded snapshot or delta into standby storage after authenticating the sender. |
 | `definePlugin` | Makes a plugin. |
 | `defineService` | Identity helper that types a service's start file; it keeps each plugin's own types, for `fyrqo sync`. |
-| `error` | Creates an `HttpError` to throw. |
+| `error` | Creates an `HttpError` to throw or return. |
 | `href` | A link to a route, checked by the compiler. |
-| `HttpError` | Throw from a loader, action or endpoint to respond with an HTTP error. |
+| `HttpError` | Throw or return it from a loader, action, guard, hook or endpoint to respond with an HTTP error. |
 | `json` | Creates a JSON `Response`; its body's type reaches the typed API client. |
 | `kvSessionStore` | A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id. |
 | `localeHandler` | Forward non-redirects to the host and apply locale policy after a successful page response. |
@@ -1886,7 +1887,7 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `memoryCache` | An in-memory store holding up to `max` responses, least recently used dropped first. |
 | `memoryPubSub` | A `PubSub` within one process. |
 | `memorySessionStore` | Sessions in this process's memory, for tests and one-instance servers. |
-| `notFound` | Creates a 404 `HttpError` to throw. |
+| `notFound` | Creates a 404 `HttpError` to throw or return. |
 | `redirect` | Creates a redirect `Response` to throw or return. |
 | `resolveLocale` | The request's locale and the path its routes are matched against. |
 | `revalidatePath` | Drops the cached copy of `path` (and its query-string variants) for every host and locale, so the next request renders it fresh. |
@@ -1975,7 +1976,7 @@ function defineService<const P extends readonly Plugin[] = readonly []>(service:
 
 #### `error`
 
-Creates an `HttpError` to throw.
+Creates an `HttpError` to throw or return.
 
 ```ts
 function error(status: number, message?: string): HttpError
@@ -1992,11 +1993,13 @@ function href<R extends PageId | EndpointId>(route: R, ...args: HrefArgs<R>): st
 
 #### `HttpError`
 
-Throw from a loader, action or endpoint to respond with an HTTP error.
+Throw or return it from a loader, action, guard, hook or endpoint to respond with an HTTP error.
 
 ```ts
 class HttpError extends Error {
     readonly status: number;
+    /** Types only: a row that has a `name`, a `message` and a `status` is data, not an `HttpError`. */
+    private readonly http;
     constructor(status: number, message: string);
 }
 ```
@@ -2081,7 +2084,7 @@ function memorySessionStore(): SessionStore
 
 #### `notFound`
 
-Creates a 404 `HttpError` to throw: renders the nearest `+404` page.
+Creates a 404 `HttpError` to throw or return: renders the nearest `+404` page.
 
 ```ts
 function notFound(message?: string): HttpError
@@ -2089,7 +2092,7 @@ function notFound(message?: string): HttpError
 
 #### `redirect`
 
-Creates a redirect `Response` to throw or return.
+Creates a redirect `Response` to throw or return: from a loader, action, guard, hook or endpoint.
 
 ```ts
 function redirect(location: string, status?: 301 | 302 | 303 | 307 | 308): Response
@@ -2294,8 +2297,8 @@ type AuditSink = (event: AuditEvent) => unknown
 #### `Before`
 
 A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel):
-runs after routing and the guards, before the handler. It goes on (returns nothing), answers (returns a
-`Response`), stops (`throw error(…)`, `throw redirect(…)`) or adds to `ctx.locals` (returns `{ locals: { user } }`).
+runs after routing and the guards, before the handler. It goes on (returns nothing), answers (a `Response`,
+`redirect(…)` or `error(…)`, thrown or returned) or adds to `ctx.locals` (returns `{ locals: { user } }`).
 
 ```ts
 type Before = (ctx: HookRequestContext) => BeforeResult | void | Promise<BeforeResult | void>
@@ -2303,10 +2306,10 @@ type Before = (ctx: HookRequestContext) => BeforeResult | void | Promise<BeforeR
 
 #### `BeforeResult`
 
-What a `before` hook returns: nothing to go on, a `Response` to answer with, or `{ locals }` to add.
+What a `before` hook returns: nothing to go on, a `Response` or `error()` to answer with, or `{ locals }` to add.
 
 ```ts
-type BeforeResult = undefined | Response | {
+type BeforeResult = undefined | Answer | {
     locals: Partial<Locals>;
 }
 ```
@@ -2733,7 +2736,7 @@ What `definePlugin()` takes.
 | `name` | `N` | The plugin's name: its key in `rules`, and how messages name it. Letters, digits and `_`, and not a built-in rule key (`cache`, `rateLimit`, …). |
 | `rules?` | `S` | The schema of its key in `rules` (`s.object({ required: s.boolean() })`): typed and checked at every level. |
 | `derive?` | `(ctx: PluginContext) => D \| Promise<D>` | Values put on `ctx` for everything inside the plugin (`ctx.tenant`), typed. Runs before its `before`. |
-| `before?` | `(ctx: PluginContext & D, rule: RuleOf<S> \| undefined) => PluginBeforeResult` | Runs after routing, before what is inside it: the effective value of its rule for this request is `rule` (`undefined` when no level sets it). Returns nothing to go on, a `Response` to answer, or `{ locals }`. |
+| `before?` | `(ctx: PluginContext & D, rule: RuleOf<S> \| undefined) => PluginBeforeResult` | Runs after routing, before what is inside it: the effective value of its rule for this request is `rule` (`undefined` when no level sets it). Returns nothing to go on, a `Response` or `error()` to answer, or `{ locals }`. |
 | `after?` | `(input: { ctx: PluginContext & D; response: Response; rule: RuleOf<S> \| undefined; }) => PluginAfterResult` | Runs on the response, plugins last first: may return another. |
 | `routes?` | `Readonly<Record<string, PluginRoute<PluginContext & D>>>` | Routes the plugin serves, by URL pattern (`'/_tenant/[id]'`): one handler (`GET`), or handlers by method. |
 | `onStart?` | `(app: RunningApp) => unknown` | Runs before the server accepts connections, in the list's order; a throw stops the start. |
@@ -5310,7 +5313,7 @@ A page `action` that implements a contract: `form` is the fields' state, or what
 | Member | Type | What it is |
 | --- | --- | --- |
 | `contract` | `C` |  |
-| `~form?` | `ActionForm<InferInput<B>, Exclude<T, Response>>` | Types only: the page's `form`. |
+| `~form?` | `ActionForm<InferInput<B>, Exclude<T, Response \| HttpError>>` | Types only: the page's `form`. |
 
 #### `ErrorOf`
 
@@ -5526,9 +5529,9 @@ The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Res
 the handler returns data (written by `Accept`, with `codecs` in `src/hooks.ts`).
 
 ```ts
-type ResponseData<T> = Awaited<T> extends Response ? Awaited<T> extends {
+type ResponseData<T> = Answered<T> extends Response ? Answered<T> extends {
     readonly '~data'?: () => infer D;
-} ? D : unknown : Awaited<T>
+} ? D : unknown : Answered<T>
 ```
 
 #### `ResponseOf`
@@ -7602,7 +7605,7 @@ function routed(ctx: RequestContext): HookRequestContext
 
 #### `runAfter`
 
-Runs `after` hooks, last first: each may return a replacement for the response.
+Runs `after` hooks, last first: each may return a replacement for the response (a returned `error()` is thrown).
 
 ```ts
 function runAfter(hooks: readonly After[], ctx: HookRequestContext, response: Response): Promise<Response>
@@ -7610,7 +7613,8 @@ function runAfter(hooks: readonly After[], ctx: HookRequestContext, response: Re
 
 #### `runBefore`
 
-Runs `before` hooks in order: the first `Response` is the answer; `{ locals }` is added to `ctx.locals`.
+Runs `before` hooks in order: the first `Response` is the answer, a returned `error()` is thrown, and `{ locals }`
+is added to `ctx.locals`.
 
 ```ts
 function runBefore(hooks: readonly Before[], ctx: HookRequestContext): Promise<Response | undefined>
@@ -7649,7 +7653,7 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 
 | Type | What it is |
 | --- | --- |
-| `ActionData` | The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return. |
+| `ActionData` | The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the answers it may return. |
 | `After` | An `after` hook. |
 | `ApiStatus` | `live` (the default), `beta`, `experimental`, `deprecated` or `retired`. |
 | `AppDatabase` | `ctx.db`. |
@@ -7729,7 +7733,7 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 
 #### `ActionData`
 
-The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return.
+The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the answers it may return.
 
 ```ts
 type ActionData<Mod> = Mod extends `/${string}` ? ModuleActionData<PageOf<Mod>> : ModuleActionData<Mod>
@@ -7812,8 +7816,8 @@ What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
 #### `Before`
 
 A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel):
-runs after routing and the guards, before the handler. It goes on (returns nothing), answers (returns a
-`Response`), stops (`throw error(…)`, `throw redirect(…)`) or adds to `ctx.locals` (returns `{ locals: { user } }`).
+runs after routing and the guards, before the handler. It goes on (returns nothing), answers (a `Response`,
+`redirect(…)` or `error(…)`, thrown or returned) or adds to `ctx.locals` (returns `{ locals: { user } }`).
 
 ```ts
 type Before = (ctx: HookRequestContext) => BeforeResult | void | Promise<BeforeResult | void>
@@ -7821,10 +7825,10 @@ type Before = (ctx: HookRequestContext) => BeforeResult | void | Promise<BeforeR
 
 #### `BeforeResult`
 
-What a `before` hook returns: nothing to go on, a `Response` to answer with, or `{ locals }` to add.
+What a `before` hook returns: nothing to go on, a `Response` or `error()` to answer with, or `{ locals }` to add.
 
 ```ts
-type BeforeResult = undefined | Response | {
+type BeforeResult = undefined | Answer | {
     locals: Partial<Locals>;
 }
 ```
@@ -7977,7 +7981,7 @@ type EndpointId = {
 | `PATCH?` | `EndpointHandler` |  |
 | `DELETE?` | `EndpointHandler` |  |
 | `OPTIONS?` | `EndpointHandler` |  |
-| `guard?` | `Guard` | Runs before every method's handler: `false` answers 403, a thrown `redirect()` or `error()` answers with it. |
+| `guard?` | `Guard` | Runs before every method's handler: `false` answers 403, a `redirect()` or `error()` answers with it. |
 | `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
 | `after?` | `readonly After[]` | Run on the response, last first. |
 | `rules?` | `Rules` | Route rules for every method (RFC 0019 §7), and the plugins' keys (RFC 0031); one method's own go in its `route({ rules })`. |
@@ -8022,8 +8026,8 @@ Error pages for URLs that match no route, chosen by URL prefix (deepest first).
 #### `Guard`
 
 `export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's
-covers every route below it, outermost first). `false` answers 403; a thrown `redirect()` or `error()` answers
-with that; anything else lets the request through.
+covers every route below it, outermost first). `false` answers 403; a `redirect()`, an `error()` or any other
+`Response`, thrown or returned, answers with that; anything else lets the request through.
 
 ```ts
 type Guard = (ctx: RequestContext) => unknown
@@ -8128,7 +8132,8 @@ interface Layouts {
 
 #### `LoaderData`
 
-Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module: what its `loader` resolves to.
+Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module: what its `loader` resolves to, minus the
+answers it may return (a `Response`, `error()`).
 
 ```ts
 type LoaderData<Mod> = Mod extends `/${string}` ? ModuleLoaderData<PageOf<Mod>> : ModuleLoaderData<Mod>
@@ -8197,7 +8202,7 @@ type PageId = {
 | `rules?` | `Rules` | Route rules for this page (RFC 0019 §7), and the plugins' keys (RFC 0031): over the config's and its layouts', under a POST's action's own and what the handler sets. |
 | `rateLimit?` | `RateLimit` | Limits requests to this page; past the limit, a 429 before anything runs. The same as `rules.rateLimit`. |
 | `idempotent?` | `Idempotent` | The action runs once per `Idempotency-Key`: a repeat gets the first answer. |
-| `guard?` | `Guard` | Runs before the loaders and the action: `false` answers 403, a thrown `redirect()` or `error()` answers with it. |
+| `guard?` | `Guard` | Runs before the loaders and the action: `false` answers 403, a `redirect()` or `error()` answers with it. |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
 | `action?` | `((ctx: RequestContext) => unknown) & { /** An action made with `implement()` or `route()`: validates the post, invalid input being the form's state. */ '~submit'?: (ctx: RequestContext) => Promise<FormState>; }` |  |
 | `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |

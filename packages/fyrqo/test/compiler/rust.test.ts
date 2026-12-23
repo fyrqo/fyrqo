@@ -156,9 +156,11 @@ test('compiles an app: routes, layouts, endpoints, hooks, prerender list', async
   expect(app.code).toContain('e.handlers.insert("GET".to_string()')
   expect(app.code).toContain('b.hooks(fyrqo::app::hook_fn(')
   expect(app.code).toContain('b = b.on_error(fyrqo::app::error_fn(|v| async move {')
-  expect(app.code).toContain('b = b.audit(fyrqo::app::error_fn(m_src_hooks::f_audit));')
   expect(app.code).toContain(
-    'b = b.init(fyrqo::app::error_fn(|v| async move { m_src_hooks::f_init(v) }));',
+    'b = b.audit(fyrqo::app::error_fn(|v| async move { Ok(m_src_hooks::f_audit(v).await?) }));',
+  )
+  expect(app.code).toContain(
+    'b = b.init(fyrqo::app::error_fn(|v| async move { Ok(m_src_hooks::f_init(v)?) }));',
   )
   // Guards: the layout's, the endpoint's; pages without one get `None`.
   expect(app.code).toMatch(/guard: Some\(fyrqo::app::load_fn\(/)
@@ -208,8 +210,8 @@ test('ctx.kv / ctx.db calls and try/catch', () => {
   expect(code).toContain('ctx.db_query(&')
   expect(code).toContain('ctx.kv_get(&')
   expect(code).toContain('ctx.kv_delete(&')
-  expect(code).toMatch(/Err\(__err\d+\) =>/)
-  expect(code).toMatch(/return Err\(__err\d+\);/)
+  expect(code).toMatch(/Err\(fyrqo::answers::Exit::Thrown\(__err\d+\)\) =>/)
+  expect(code).toMatch(/return Err\(__err\d+\.into\(\)\);/)
 })
 
 test('named stores, batches and the dialect compile; a transaction says what is portable', () => {
@@ -749,7 +751,7 @@ test('try: the catch handler runs before the finalizer, and a finalizer return w
         console.log('cleaned')
       }
     }`)
-  const handler = rethrow.search(/return Err\(__err\d+\);/)
+  const handler = rethrow.search(/return Err\(fyrqo::answers::thrown\(&v_e/)
   expect(handler).toBeGreaterThan(-1)
   expect(handler).toBeLessThan(rethrow.search(/match __try\d+ \{ Ok\(Some/))
   // A `return` in the finalizer applies after the pending completion was settled, so it wins.
@@ -1196,9 +1198,11 @@ test('plugin rules, plugins and onStart / onStop (RFC 0031): wired only where wr
   expect(app.code).not.toContain('with_hooks')
   // `ctx.tenant`: what the plugins derived, read as any ctx key.
   expect(app.code).toContain('.get("tenant")')
-  expect(app.code).toContain('b = b.on_start(fyrqo::app::error_fn(m_src_hooks::f_onStart));')
   expect(app.code).toContain(
-    'b = b.on_stop(fyrqo::app::error_fn(|v| async move { m_src_hooks::f_onStop(v) }));',
+    'b = b.on_start(fyrqo::app::error_fn(|v| async move { Ok(m_src_hooks::f_onStart(v).await?) }));',
+  )
+  expect(app.code).toContain(
+    'b = b.on_stop(fyrqo::app::error_fn(|v| async move { Ok(m_src_hooks::f_onStop(v)?) }));',
   )
   // Nothing for routes without rules, and no plugin lines without plugins.
   expect(ruleSet('plain')).toBeUndefined()

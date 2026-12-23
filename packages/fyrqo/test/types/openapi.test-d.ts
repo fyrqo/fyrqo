@@ -83,7 +83,7 @@ import {
   validate,
 } from 'fyrqo/openapi'
 import type { RequestContext, RouteDef } from 'fyrqo/router'
-import { json } from 'fyrqo/server'
+import { type HttpError, json, type TypedResponse } from 'fyrqo/server'
 
 // s: schemas whose type is inferred.
 const User = s.object({
@@ -231,6 +231,9 @@ expectTypeOf<RouteInput<undefined, undefined, typeof User>['body']>().toEqualTyp
 >()
 expectTypeOf<RouteTypes<undefined, undefined, undefined, string>['response']>().toBeString()
 expectTypeOf<ResponseData<Promise<ReturnType<typeof json<{ a: 1 }>>>>>().toEqualTypeOf<{ a: 1 }>()
+// An error the handler may return is no data of the client's.
+expectTypeOf<ResponseData<Promise<TypedResponse<{ a: 1 }> | HttpError>>>().toEqualTypeOf<{ a: 1 }>()
+expectTypeOf<ResponseData<Promise<{ a: 1 } | HttpError>>>().toEqualTypeOf<{ a: 1 }>()
 expectTypeOf<ResponseTypes<{ 200: typeof User; 404: typeof Problem }>>().toEqualTypeOf<{
   200: Infer<typeof User>
   404: Infer<typeof Problem>

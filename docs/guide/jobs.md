@@ -56,7 +56,7 @@ export async function POST(ctx) {
 
 ## Retries and dead letters
 
-Delivery is at least once: a run that throws, or passes its `timeout`, runs again after the backoff, until its attempts are spent. Make a job safe to run twice (check what it already did, or use `key`).
+Delivery is at least once: a run that throws, returns an error or passes its `timeout`, runs again after the backoff, until its attempts are spent. Make a job safe to run twice (check what it already did, or use `key`).
 
 Each expired lease counts as an attempt, including when a worker stops abruptly. After the limit,
 the next worker records a dead letter without invoking the job again.
