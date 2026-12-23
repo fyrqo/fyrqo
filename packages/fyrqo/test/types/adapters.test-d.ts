@@ -164,7 +164,7 @@ expectTypeOf<AdapterContext>().toExtend<{ root: string; outDir: string; serverEn
 expectTypeOf(remotePattern('https://cms.example.com/**')).toEqualTypeOf<{
   protocol: string
   hostname: string
-  port?: string
+  port: string
   pathname: string
 }>()
 expectTypeOf(remoteRegex).toEqualTypeOf<(pattern: string) => string>()
