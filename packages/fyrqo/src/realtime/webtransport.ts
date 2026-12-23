@@ -200,13 +200,12 @@ export function webTransport(options: Options = {}) {
         ? options.create(url)
         : new WebTransport(url)
       let link: ReturnType<typeof channelStream> | undefined
-      let closed = false
+      const over = new AbortController()
       /** The session is over, or never began. */
       const close = (): void => {
-        if (closed) return
-        closed = true
+        if (over.signal.aborted) return
+        over.abort()
         clearTimeout(timer)
-        signal?.removeEventListener('abort', cancel)
         link?.stop()
         transport.close()
         onClose()
@@ -214,12 +213,21 @@ export function webTransport(options: Options = {}) {
       const cancel = (): void => (link ? link.close() : close())
       const timer = setTimeout(close, timeout)
       void transport.closed.then(close, close)
-      signal?.addEventListener('abort', cancel, { once: true })
+      signal?.addEventListener('abort', cancel, { signal: over.signal })
+      /**
+       * The page goes away. Chrome sometimes drops its sessions then without a word to the server, so the stream ends
+       * here, behind the page's own last messages: a page that was visible tells its `visibilitychange` listeners next,
+       * and the one added now comes last.
+       */
+      const leave = (): void => {
+        if (document.hidden) cancel()
+        else document.addEventListener('visibilitychange', cancel, { signal: over.signal })
+      }
       try {
         await transport.ready
-        if (closed) throw new Error('WebTransport closed')
+        if (over.signal.aborted) throw new Error('WebTransport closed')
         const stream = await transport.createBidirectionalStream()
-        if (closed) throw new Error('WebTransport closed')
+        if (over.signal.aborted) throw new Error('WebTransport closed')
         link = channelStream(
           stream,
           limits,
@@ -229,6 +237,7 @@ export function webTransport(options: Options = {}) {
           },
           close,
         )
+        globalThis.addEventListener?.('pagehide', leave, { signal: over.signal })
         return link
       } catch (error) {
         close()

@@ -152,6 +152,13 @@ the queue before sending fails with 413. A stream whose write queue is full take
 what it has still arrives and is answered, then it closes, and the rest leaves over the next
 connection.
 
+When its page goes away, the client ends the session, and `leave` runs at once. What the page
+sends in its own `pagehide` and `visibilitychange` functions goes out before that. Keep it small: a
+browser gives a page that closes little time. A page that comes back from the browser's cache (the
+Back button) connects again. A client that vanishes without a word, because its network is gone, is
+let go when the connection has been silent for the idle time of the host or of the browser,
+whichever is shorter. In Chrome that is 30 seconds.
+
 ```ts title="src/server/web-transport.ts"
 import { acceptWebTransport } from 'fyrqo/realtime'
 import { handler } from '../../dist/server/entry.js'
