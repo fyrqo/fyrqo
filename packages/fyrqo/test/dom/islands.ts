@@ -117,3 +117,8 @@ export function mismatches(el: Element): string[] {
 export const click = (el: Element | null | undefined): void => {
   el?.dispatchEvent(new Event('click', { bubbles: true }))
 }
+
+/** A double click: an event that the loader leaves to an island it has not started. */
+export const press = (el: Element | null | undefined): void => {
+  el?.dispatchEvent(new Event('dblclick', { bubbles: true }))
+}

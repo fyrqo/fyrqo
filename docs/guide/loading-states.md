@@ -74,4 +74,4 @@ While a form posts in client mode, `navigation.state` is `submitting` and `<html
 
 ## Errors
 
-A failed page load shows the nearest [`+error.tsx`](/docs/error-handling), inside its layouts. A failed island keeps its server HTML. A network failure during client navigation falls back to a normal page load.
+A failed page load shows the nearest [`+error.tsx`](/docs/error-handling), inside its layouts. A failed island keeps its server HTML. A network failure during client navigation falls back to a normal page load. A form that got no answer stays, and is marked with [`data-nav-error`](/docs/navigation#a-form-without-an-answer).

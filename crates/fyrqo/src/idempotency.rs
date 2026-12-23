@@ -11,7 +11,7 @@ use crate::response::{header_value, latin1};
 use crate::spec::{ApiOptions, SecurityCheckIn};
 use crate::{Body, Ctx, Response, Result};
 use futures_util::future::join;
-use http::{HeaderValue, Method, StatusCode, header};
+use http::{HeaderValue, StatusCode, header};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
@@ -44,10 +44,11 @@ const NOTES: &str = "fyrqo:idem-run:";
 
 fn conflict(changed: bool) -> Response {
     if changed {
-        plain(422, "Idempotency-Key reused for a different request")
-    } else {
-        plain(409, "A request with this Idempotency-Key is in progress")
+        return plain(422, "Idempotency-Key reused for a different request");
     }
+    let mut running = plain(409, "A request with this Idempotency-Key is in progress");
+    running.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(d::IDEMPOTENCY_RETRY_AFTER));
+    running
 }
 
 /// Runs `run` once per key in `scope`: a repeat of the same request gets the stored answer, one while the first
@@ -123,6 +124,33 @@ fn replay(seen: &Value, fingerprint: &str) -> Result<Response> {
     Ok(r)
 }
 
+/// What a request sent: its type, and its body in one part. A form with files has a boundary in both, which a client
+/// makes anew each time it sends the form: its type is without it here, and its body in the parts between.
+fn sent<'a>(content_type: &str, body: &'a [u8]) -> (String, Vec<&'a [u8]>) {
+    let form = content_type.split_once("boundary=").filter(|(kind, _)| kind.starts_with("multipart/form-data;"));
+    let (kind, value) = form.unwrap_or_default();
+    let value = value.strip_prefix('"').unwrap_or(value);
+    let (boundary, rest) = value.split_at(value.find(['"', ';']).unwrap_or(value.len()));
+    if boundary.is_empty() {
+        return (content_type.to_string(), vec![body]);
+    }
+    let marker = format!("\n--{boundary}").into_bytes();
+    let (mut parts, mut from) = (Vec::new(), 0);
+    // (The one that begins the body has no line before it.)
+    if body.starts_with(&marker[1..]) {
+        parts.push(&body[..2]);
+        from = marker.len() - 1;
+    }
+    for line in (0..body.len()).filter(|line| body[*line] == b'\n') {
+        if body[line..].starts_with(&marker) {
+            parts.push(&body[from..line + 3]);
+            from = line + marker.len();
+        }
+    }
+    parts.push(&body[from..]);
+    (format!("{kind}{rest}"), parts)
+}
+
 impl Replay {
     pub(crate) fn new(api: Option<&ApiOptions>) -> Self {
         if !cfg!(feature = "idempotency") {
@@ -158,18 +186,28 @@ impl Replay {
             format!("{}{}", ctx.url.pathname, ctx.url.search),
             ctx.tls_peer().map(|p| p.fingerprint256.clone()).unwrap_or_default(),
         ];
+        let (content_type, parts) = sent(ctx.header("content-type").unwrap_or_default(), body);
         for name in &self.headers {
             values.push(format!("h{name}"));
-            values.push(ctx.header(name).unwrap_or_default().to_string());
+            values.push(match name.as_str() {
+                "content-type" => content_type.clone(),
+                _ => ctx.header(name).unwrap_or_default().to_string(),
+            });
         }
         for name in &self.cookies {
             values.push(format!("c{name}"));
             values.push(ctx.cookie(name).unwrap_or_default());
         }
+        // Where the boundary stood: a line of a file that looks like the end of a part is not one.
+        if parts.len() > 1 {
+            values.push(parts.iter().map(|part| part.len().to_string()).collect::<Vec<_>>().join(","));
+        }
         let mut hash = Sha256::new();
         hash.update(serde_json::to_vec(&values).map_err(|e| crate::Error::Other(e.to_string()))?);
         hash.update(b"\n");
-        hash.update(body);
+        for part in parts {
+            hash.update(part);
+        }
         Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
     }
 
@@ -225,8 +263,8 @@ impl Replay {
         if !cfg!(feature = "idempotency") {
             return Err(crate::Error::Other("idempotency() requires the idempotency Cargo feature".into()));
         }
-        let unsafe_method = matches!(ctx.method, Method::POST | Method::PUT | Method::PATCH | Method::DELETE);
-        let Some(header) = ctx.header("idempotency-key").map(str::to_string).filter(|_| unsafe_method) else {
+        let changes = crate::response::changes(&ctx.method);
+        let Some(header) = ctx.header("idempotency-key").map(str::to_string).filter(|_| changes) else {
             return run().await;
         };
         let Some(key) = key_of(&header) else { return Ok(plain(400, "Malformed Idempotency-Key")) };
@@ -396,12 +434,18 @@ mod replay_tests {
         let (replay, host) = (Replay::new(None), TestPlatform::default());
         let claim = |name: &'static str, f: &'static str| {
             let claimed = block_on(replay.claim(&host, name, f, &Life::new(None)));
-            claimed.map_err(|refused| refused.status().as_u16())
+            claimed.map_err(|refused| {
+                (
+                    refused.status().as_u16(),
+                    refused.headers().get("retry-after").map(|after| after.to_str().unwrap() == "1"),
+                )
+            })
         };
         let guard = claim("one", "a");
         assert!(guard.is_ok());
-        assert_eq!(claim("one", "a").err(), Some(409));
-        assert_eq!(claim("one", "b").err(), Some(422));
+        // While the first still runs, a repeat hears when to come again.
+        assert_eq!(claim("one", "a").err(), Some((409, Some(true))));
+        assert_eq!(claim("one", "b").err(), Some((422, None)));
         assert!(claim("other", "a").is_ok());
         drop(guard);
         assert!(claim("one", "b").is_ok());
@@ -434,6 +478,43 @@ mod replay_tests {
             assert_eq!(again.status(), 205);
             assert!(again.body().is_empty());
         });
+    }
+
+    #[test]
+    fn a_form_with_files_is_the_same_request_whatever_its_boundary() {
+        let send = |parts: &[&str], boundary: &str, kind: &str| {
+            let body = format!("--{boundary}\r\n{}--{boundary}--\r\n", parts.join(&format!("--{boundary}\r\n")));
+            let (head, ()) = http::Request::builder()
+                .uri("/save")
+                .method("POST")
+                .header("idempotency-key", "k")
+                .header("content-type", format!("multipart/form-data; {kind}"))
+                .body(())
+                .unwrap()
+                .into_parts();
+            let url = Url::new("https", "a.test", "/save");
+            let ctx = Ctx::new(head, url, Body::Empty, Arc::new(TestPlatform::default()));
+            Replay::new(None).fingerprint(&ctx, "/save:", body.as_bytes()).unwrap()
+        };
+        let item = "Content-Disposition: form-data; name=\"item\"\r\n\r\nlamp\r\n";
+        let file = |content: &str| {
+            let head = "Content-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: image/png";
+            format!("{head}\r\n\r\n{content}\r\n")
+        };
+        let picture = file("\0PNG\n\r\n--\r\n");
+        let first = send(&[item, &picture], "----WebKitFormBoundaryAAAA", "boundary=----WebKitFormBoundaryAAAA");
+        // (Browsers make boundaries of different lengths.)
+        assert_eq!(send(&[item, &picture], "----geckoformboundary7", "boundary=----geckoformboundary7"), first);
+        // The TypeScript runtime hashes this same request.
+        assert_eq!(first, "cae1e665b61a6a1eca919c90522338c543fe1e1481055df39d2f393a74fdc42e");
+        // Another file, a part more, and a file with a line that only looks like the end of a part.
+        let joined = format!("{item}--\r\n{picture}");
+        for other in [vec![item, &file("\0PNG")], vec![item, &picture, item], vec![&joined]] {
+            assert_ne!(send(&other, "x", "boundary=x"), first);
+        }
+        let quoted = send(&[item, &picture], "x", "charset=utf-8; boundary=\"x\"");
+        assert_ne!(quoted, first);
+        assert_eq!(send(&[item, &picture], "yy", "charset=utf-8; boundary=\"yy\""), quoted);
     }
 
     #[test]

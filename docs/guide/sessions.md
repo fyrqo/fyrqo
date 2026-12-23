@@ -439,14 +439,15 @@ A client sends an `Idempotency-Key` header (a fresh random value per operation).
 - **A repeat** with the same key and the same request gets the first answer again, without running the handler.
   Replayed responses carry `Idempotency-Replayed: true` and omit `Set-Cookie`.
   A thrown 4xx is raised again through error handling. A returned redirect keeps its status and location.
-- **While the first still runs,** a repeat gets a `409`. The first runs to its end when its visitor has left, so a
+- **While the first still runs,** a repeat gets a `409` with `Retry-After: 1`. The first runs to its end when its visitor has left, so a
   repeat after that gets its answer. If the server or the host ends the first on its way, nobody knows how much it
   did: repeats get the `409` for five minutes, and then the next one runs.
 - **The answer reaches the client** also when `ctx.kv` fails to store it (the log says so). A key that cannot be
   noted before the handler runs is a `500`, and the handler has not run.
 - **The same key with a changed fingerprint** gets a `422`. The fingerprint covers the visitor scope, method,
   host, path, query, body bytes, `Content-Type`, `Accept`, `Authorization`, configured version and API key
-  headers or cookies, and the verified client certificate fingerprint. Keep the request identical on a retry.
+  headers or cookies, and the verified client certificate fingerprint. Keep the request identical on a retry. The
+  boundary of a `multipart/form-data` body does not count: a client makes a new one each time it sends the same form.
 - **An event stream** is delivered immediately. A repeat gets a `409` until the key expires.
 - **A malformed key** gets a `400`.
 - **A first answer that is a server error (5xx)** isn't kept, so the client can retry with the same key.
@@ -472,8 +473,9 @@ writes use a transaction with a unique operation key at the database, including 
 Persist the key and the operation together. A key saved before the fingerprint change can give `422` until it
 expires. Check the operation's status before issuing another key. A `205` replay has [no content](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.6).
 
-Forms enhanced by client navigation send a fresh key with each submission. They also ignore a second click while
-the first submission is on its way.
+With client navigation, each posted form has a key of its own. One that got no answer is sent again
+[with the same key](/docs/navigation#a-form-without-an-answer), and a second click while the first is on its way sends
+nothing.
 
 **In tests,** `createContext({ session: { userId: 'u1' } })` from [`fyrqo/test`](/docs/testing) gives a session in
 memory.

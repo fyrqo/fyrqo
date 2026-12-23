@@ -112,6 +112,31 @@ server, as Lit's do, stays in.
 - Import it in an island. The code of a page without one never reaches the browser, and neither does the element. The
   build warns about that: name the tag in `elements`.
 
+## From page to page
+
+With [client navigation](/docs/navigation#client-mode) an element in a layout stays when another page opens, and takes
+what the server changed in its markup. Its `connectedCallback` does not run again. An element that reads the address,
+to mark the current link for example, looks again after each page:
+
+```ts title="src/elements/side-nav.ts"
+class SideNav extends HTMLElement {
+  connectedCallback() {
+    document.addEventListener('fyrqo:navigate-end', this)
+    this.handleEvent()
+  }
+  disconnectedCallback() {
+    document.removeEventListener('fyrqo:navigate-end', this)
+  }
+  handleEvent() {
+    for (const link of this.querySelectorAll('a'))
+      link.toggleAttribute('data-current', link.pathname === location.pathname)
+  }
+}
+customElements.define('side-nav', SideNav)
+```
+
+An element in the page itself starts again when its markup changes.
+
 ## Types and events
 
 Run `fyrqo sync`. When the package declares a local `customElements` manifest, Fyrqo writes

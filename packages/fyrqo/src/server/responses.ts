@@ -1,5 +1,5 @@
 /** HTTP responses and header handling shared by endpoints, pages and error boundaries. */
-import { LANG, REDIRECT_STATUS, VIEWPORT } from '#config/defaults'
+import { CLEAR_PAGES_AHEAD, LANG, REDIRECT_STATUS, VIEWPORT } from '#config/defaults'
 import { NAV_HEADER } from '#config/defaults-navigation'
 import { applyHeaderRules } from '#config/headers'
 import { noneMatch, varyWith } from '#config/http'
@@ -244,6 +244,18 @@ export function withHeaders(response: Response, headers: Headers): Response {
   for (const [k, v] of headers) if (!merged.has(k) || k === 'set-cookie') merged.append(k, v)
   const { status, statusText } = response
   return inPlaceOf(response, new Response(response.body, { status, statusText, headers: merged }))
+}
+
+/** The methods that may change something (all but the safe ones, RFC 9110 §9.2.1). */
+export const UNSAFE: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+/**
+ * The answer to a change lets go of the pages the browser made ahead: they show what was there before it. An app's own
+ * `Clear-Site-Data` stays.
+ */
+export function clearPagesAhead(request: Request, response: Response): Response {
+  if (!UNSAFE.has(request.method) || response.status >= 400) return response
+  return editHeaders(response, (h) => h.append('clear-site-data', CLEAR_PAGES_AHEAD))
 }
 
 /** A browser fetch cannot follow a cross-origin POST redirect without CORS. Let the document navigate instead. */

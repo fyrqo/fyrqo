@@ -1092,7 +1092,8 @@ export async function build(
 
   // 3. Island loader, inlined into pages that use islands.
   const loader = islands.size
-    ? (live && options.previous?.styles.manifest.loader) || (await islandLoader(config))
+    ? (live && options.previous?.styles.manifest.loader) ||
+      (await islandLoader(config, router !== undefined))
     : ''
 
   browserOnly.check(clientInputs)

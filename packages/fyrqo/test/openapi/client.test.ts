@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { NAVIGATION_KEY } from '#config/keys'
 import { MISSING_CREDENTIAL_TYPE } from '../../src/config/api.ts'
 import { type AuthScheme, challenges, credentials } from '../../src/openapi/auth.ts'
 import {
@@ -126,6 +127,42 @@ describe('typed errors', () => {
     const api = createClient<any>({ baseUrl: 'http://x', fetch })
     expect(await api.delete('/a')).toBeUndefined()
     expect(await api.get('/b')).toBe('hi')
+  })
+})
+
+describe('pages fetched ahead of a change', () => {
+  test('are let go of when a request that changes something has worked', async () => {
+    const before = Reflect.get(globalThis, NAVIGATION_KEY)
+    let dropped = 0
+    Reflect.set(globalThis, NAVIGATION_KEY, { drop: () => dropped++ })
+    const { fetch } = scripted([
+      Response.json({}),
+      problemJson(422, { type: 'about:blank', title: 'No', status: 422 }),
+      Response.json({}),
+      new Response(null, { status: 204 }),
+      problemJson(409, { type: 'about:blank', title: 'No', status: 409 }),
+      Response.json({}),
+    ])
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({ baseUrl: 'http://x', fetch })
+    const counts: number[] = []
+    const change = { throw: false }
+    try {
+      for (const call of [
+        () => api.get('/votes'),
+        () => api.post('/votes', change),
+        () => api.post('/votes', change),
+        () => api.put('/votes'),
+        () => api.patch('/votes', change),
+        () => api.delete('/votes'),
+      ]) {
+        await call()
+        counts.push(dropped)
+      }
+    } finally {
+      Reflect.set(globalThis, NAVIGATION_KEY, before)
+    }
+    expect(counts).toEqual([0, 0, 1, 2, 2, 3])
   })
 })
 

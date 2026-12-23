@@ -112,6 +112,50 @@ fn pages_render_inside_layouts_with_head_and_no_header_unasked() {
     assert!(h["etag"].to_str().unwrap().starts_with("W/\""));
 }
 
+/// The answer to a change lets go of the pages the browser made ahead, where it makes any.
+#[test]
+fn a_change_lets_go_of_the_pages_the_browser_made_ahead() {
+    let cleared = |options: AppOptions, with_page: bool| {
+        let answer = |status: u16, own: Option<&'static str>| {
+            move |_ctx| async move {
+                let mut r = fyrqo::http::Response::builder().status(status);
+                if let Some(own) = own {
+                    r = r.header("clear-site-data", own);
+                }
+                Ok(r.body(Body::Empty).unwrap())
+            }
+        };
+        let mut b = App::builder().options(options);
+        if with_page {
+            let mut r = Route::new("/");
+            r.page = Some(page(|_| "hello".into()));
+            b = b.route(r);
+        }
+        let a = b
+            .api(Method::GET, "/api/votes", answer(200, None))
+            .api(Method::POST, "/api/votes", answer(200, None))
+            .api(Method::PUT, "/api/votes", answer(303, None))
+            .api(Method::PATCH, "/api/votes", answer(422, None))
+            .api(Method::DELETE, "/api/votes", answer(200, Some("\"cookies\"")))
+            .build()
+            .unwrap();
+        ["GET", "POST", "PUT", "PATCH", "DELETE"].map(|method| {
+            let (_, h, _) = send(&a, req(method, "/api/votes", &[], ""));
+            h.get_all("clear-site-data").iter().map(|v| v.to_str().unwrap()).collect::<Vec<_>>().join(", ")
+        })
+    };
+    let ahead = "\"prefetchCache\", \"prerenderCache\"";
+    let own = format!("\"cookies\", {ahead}");
+    assert_eq!(cleared(AppOptions::default(), true), ["", ahead, ahead, "", own.as_str()]);
+    let nothing = ["", "", "", "", "\"cookies\""];
+    let client = Some(serde_json::Value::String("client".into()));
+    assert_eq!(cleared(AppOptions { navigation: client, ..AppOptions::default() }, true), nothing);
+    assert_eq!(cleared(AppOptions { dev: true, ..AppOptions::default() }, true), nothing);
+    let off = Some(fyrqo::spec::Toggle::Off);
+    assert_eq!(cleared(AppOptions { prerender: off, ..AppOptions::default() }, true), nothing);
+    assert_eq!(cleared(AppOptions::default(), false), nothing);
+}
+
 /// RFC 0020: what a page gets without being asked has a switch (`app.viewport`, `app.islands.preload`); the `ETag` is
 /// opt-in (`app.etag`, RFC 0031).
 #[test]

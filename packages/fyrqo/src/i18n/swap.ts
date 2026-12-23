@@ -7,8 +7,10 @@
 
 import { NAV_HEADER, NAV_SHOW_AFTER } from '#config/defaults-navigation'
 import { NAVIGATION_KEY, SWAP_KEY } from '#config/keys'
-import { mergeHead, morph } from '#dom/morph'
-import { trustedHTML } from '#dom/trusted'
+import { dropPrefetched } from '#config/prefetched'
+import { leave } from '#dom/leave'
+import { mergeHead, morph, ready } from '#dom/morph'
+import { parsePage } from '#dom/trusted'
 import type { I18nConfig, SwapHooks } from './index.ts'
 import { type LinkOptions, localizeHref, routeSpelling, splitPrefix } from './link.ts'
 
@@ -27,16 +29,15 @@ export async function switchLocale(
     path = routeSpelling(links, path, current, true)
   const url = localizeHref(links, path + search + hash, code, current, location.protocol)
   const to = new URL(url, href)
-  // One address for all languages (`none` routing): the page again, with no entry of its own in history.
-  const same = to.href === href
-  if (config.switch === 'reload' || to.origin !== location.origin)
-    // The address that is open would only scroll to its fragment.
-    return same && hash ? location.reload() : location.assign(url)
+  if (config.switch === 'reload' || to.origin !== location.origin) return leave(to.href)
   const go = (globalThis as Record<symbol, { go?: (u: string, o: object) => Promise<void> }>)[
     NAVIGATION_KEY
   ]?.go
-  if (go) return go(url, { type: 'code', replace: same })
-  return swap(url)
+  if (!go) return swap(url)
+  // One address for all languages (`none` routing): the page again, with no entry of its own in history. The pages
+  // fetched ahead are in the language that is left.
+  dropPrefetched()
+  return go(url, { type: 'code', replace: to.href === href })
 }
 
 /** Swaps the current page for `url`'s (the same page in another locale). */
@@ -49,11 +50,12 @@ export async function swap(url: string): Promise<void> {
       credentials: 'same-origin',
     })
     if (!res.ok || !(res.headers.get('content-type') ?? '').includes('text/html'))
-      return location.assign(url)
-    const next = new DOMParser().parseFromString(trustedHTML(await res.text()), 'text/html')
+      return leave(new URL(url, location.href).href)
+    const next = parsePage(await res.text())
     const final = new URL(res.url || url, location.href)
     // Fetch omits the fragment from response.url.
     final.hash ||= new URL(url, location.href).hash
+    if (!ready(next, res.headers)) return leave(final.href)
     const hooks = (globalThis as Record<symbol, SwapHooks | undefined>)[SWAP_KEY]
     await hooks?.prepare(next, final)
     const run = (): void => {
@@ -69,9 +71,14 @@ export async function swap(url: string): Promise<void> {
     const doc = document as Document & {
       startViewTransition?: (fn: () => void) => { updateCallbackDone: Promise<void> }
     }
-    if (doc.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches)
-      await doc.startViewTransition(run).updateCallbackDone
-    else run()
+    try {
+      if (doc.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+        await doc.startViewTransition(run).updateCallbackDone
+      else run()
+    } catch {
+      // Half of the page is there: the browser loads all of it.
+      return leave(final.href)
+    }
     if (final.href === location.href) return
     history.pushState(null, '', final.href)
     // Back to the page in the old locale: load it (there is no router to swap it in).

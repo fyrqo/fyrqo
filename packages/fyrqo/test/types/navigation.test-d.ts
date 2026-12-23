@@ -5,6 +5,7 @@ import {
   afterNavigate,
   beforeNavigate,
   closeLayers,
+  dropPrefetched,
   type Guard,
   type HrefArgs,
   type HrefOptions,
@@ -44,6 +45,7 @@ expectTypeOf<NavigateOptions>().toEqualTypeOf<{ replace?: boolean; keepScroll?: 
 // @ts-expect-error an unknown option is a typo
 navigate('/', { scroll: false })
 expectTypeOf(refresh).toEqualTypeOf<() => Promise<void>>()
+expectTypeOf(dropPrefetched).toEqualTypeOf<() => void>()
 expectTypeOf<Navigation>().toEqualTypeOf<{
   from: URL
   to: URL

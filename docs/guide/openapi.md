@@ -655,6 +655,9 @@ The client preserves a caller’s `Accept` header. It decodes `application/json`
 Missing required path parameters and dot segments fail before fetching. A malformed
 JSON error body still produces an `ApiError` with the HTTP status.
 
+A call that may change something (any method but `GET`) and worked also lets go of the pages that
+[client navigation](/docs/navigation#client-mode) fetched ahead, so the next click shows the change.
+
 ### Typed errors
 
 An answer that isn't 2xx throws `ApiError`, with `status`, `problem` (the RFC 9457 body, `null` when the answer isn't JSON) and `response`. Its `problem` is typed by the statuses the endpoint declares in `responses`: `isApiError` narrows it for the endpoint you name, the way `ErrorOf` takes one.

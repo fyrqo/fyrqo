@@ -1,6 +1,6 @@
 import '../dom/setup.ts'
 import { describe, expect, test } from 'bun:test'
-import { STORES_KEY } from '#config/keys'
+import { NAVIGATION_KEY, STORES_KEY } from '#config/keys'
 import { createRoot, effect, runInScope, signal } from '#core'
 import { invalidate, mutation, resource } from '../../src/store/index.ts'
 
@@ -423,6 +423,23 @@ describe('mutation', () => {
     expect(await done).toBe(2)
     expect([items.value, add.pending.value, add.data.value]).toEqual([['a', 'b'], false, 2])
     expect(r.data.value).toEqual(['a', 'b'])
+  })
+
+  test('a write that worked lets go of the pages fetched ahead of it', async () => {
+    const before = Reflect.get(globalThis, NAVIGATION_KEY)
+    let dropped = 0
+    Reflect.set(globalThis, NAVIGATION_KEY, { drop: () => dropped++ })
+    try {
+      const save = mutation(async (ok: boolean) => {
+        if (!ok) throw new Error('refused')
+      })
+      await save.run(true)
+      expect(dropped).toBe(1)
+      await save.run(false)
+      expect(dropped).toBe(1)
+    } finally {
+      Reflect.set(globalThis, NAVIGATION_KEY, before)
+    }
   })
 
   test('a failed write undoes its own change only, after another one worked', async () => {

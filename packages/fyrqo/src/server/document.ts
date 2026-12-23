@@ -105,10 +105,15 @@ function loaderScript(app: App, streaming: boolean): string {
   return `<script type="module"${early ? ' async' : ''}>${loaderBody(app.manifest)}</script>`
 }
 
-/** The Speculation Rules of every page, or `undefined` when there are none (client navigation, dev, `prerender: false`). */
-function speculationRules(o: AppOptions): string | undefined {
+/** Whether pages have Speculation Rules, so browsers make the next one ahead: not with `prerender: false` or in dev. */
+export function pagesAhead(o: AppOptions): boolean {
   // Client navigation fetches pages itself (on hover); browser prerendering would double the work.
-  if (o.prerender === false || o.dev || clientNavigation(o)) return undefined
+  return o.prerender !== false && !o.dev && !clientNavigation(o)
+}
+
+/** The Speculation Rules of every page, or `undefined` when there are none. */
+function speculationRules(o: AppOptions): string | undefined {
+  if (!pagesAhead(o)) return undefined
   return JSON.stringify({
     prerender: [
       {

@@ -4,6 +4,7 @@ import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { ISLAND_IDLE_TIMEOUT } from '#config/defaults'
 import { type Signal, signal } from '#core'
+import { morph, type Noted } from '../../src/dom/morph.ts'
 import { growth, MAX_GROWTH } from '../core/leak.ts'
 
 /*
@@ -213,6 +214,32 @@ test('an island removed and put back hydrates again; a same-turn move keeps its 
   host.append(island)
   await settle()
   expect(mounts(island)).toBe(2)
+})
+
+test('in another language an island that waits is the one of that page, and one that has started stays', async () => {
+  const page = (lang: string, text: string): HTMLElement => {
+    const el = document.createElement('div')
+    for (const p of [1, 2])
+      el.innerHTML += `<fyrqo-island data-c="${chunk}" data-e="Chrome" data-p="${p}" data-s="interaction" data-l="${chunk}?${lang}"><button>${text}</button></fyrqo-island>`
+    return el
+  }
+  const host = page('en', 'Open')
+  document.body.append(host)
+  const press = async (el?: Element): Promise<number | undefined> => {
+    el?.querySelector('button')?.click()
+    await settle()
+    return el && mounts(el)
+  }
+  const [started, waits] = host.children
+  expect(await press(started)).toBe(1)
+  morph(host, page('en', 'Open'))
+  expect([...host.children]).toEqual([started, waits] as Element[])
+  morph(host, page('es', 'Abrir'))
+  // (The one that has started writes its texts by itself.)
+  expect([...host.children].map((el) => el.textContent)).toEqual(['Open', 'Abrir'])
+  expect(host.children[0] === started).toBe(true)
+  expect([await press(host.children[0]), await press(host.children[1])]).toEqual([1, 1])
+  host.remove()
 })
 
 test('the loader given to the page a second time leaves a live island with its one mount', async () => {
@@ -529,4 +556,20 @@ test('typing and links keep their native defaults while the island module is loa
   island.querySelector('a')?.dispatchEvent(click)
   expect(click.defaultPrevented).toBe(false)
   island.remove()
+})
+
+test('with the client router, it notes what the server sent for the elements of an app, and not the page around them', async () => {
+  document.body.innerHTML =
+    '<x-noted-app>Shop<fyrqo-outlet><x-noted-card>1</x-noted-card></fyrqo-outlet></x-noted-app>'
+  await import('../../src/dom/loader-router.ts')
+  const noted = [...document.querySelectorAll<Noted>('body *')].map((el) => [
+    el.localName,
+    el.$$html === el.outerHTML,
+  ])
+  document.body.innerHTML = ''
+  expect(noted).toEqual([
+    ['x-noted-app', true],
+    ['fyrqo-outlet', false],
+    ['x-noted-card', true],
+  ])
 })

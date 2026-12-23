@@ -294,8 +294,8 @@ Island props are serialized to JSON in the HTML, so they must be JSON values, an
 ## Static children
 
 Place server-rendered content in an island with `{props.children}`. The server writes it once.
-Hydration keeps the existing nodes, including form values and focus. Only a short revision of
-the rendered HTML travels with the other props so navigation can detect changed content.
+Hydration keeps the existing nodes, including form values and focus. Only a short tag of the
+children travels with the island, so client navigation can tell whether they changed.
 
 ```tsx
 'use island'
@@ -317,6 +317,24 @@ render it though: a panel that is closed in the server HTML has no children to s
 For the island this is static markup. A component among the children that needs the browser
 becomes an island of its own. A render callback or a client-only page needs its own data and
 browser component instead.
+
+**From page to page.** [Client navigation](/docs/navigation#client-mode) keeps an island whose props
+are the same, with its state, and puts the children of the new page in it. They change as the rest
+of the page does: what was typed in a field among them, the focus and the scroll positions stay
+where the server sends the same. So an app shell can be an island that a layout renders around
+the page, `<Shell client:load>{props.children}</Shell>`: its menu stays open from page to page. A
+panel that the visitor closed stays closed, and opens with the children of the page that is open.
+Children that the server sends as before are not touched. What to know:
+
+- **An island with the same props stays the same island on the page of another record.** A count,
+  the chosen tab or the selected rows of the record before are still there. Pass the record as a
+  prop to start it again for each one, such as `<Gallery product={product.id}>`.
+- The island is not told. Code that looked for elements among its children when it started has to
+  look again when it needs them.
+- A `+layout.tsx` that is an island itself starts again on every page, since the address is one of
+  its props. Move its state into a component around the page, like `<Shell>`.
+- An island that shows its children twice, or a text among them in an attribute too, such as
+  `title={props.children}`, starts again when they change.
 
 An island that draws the part around its children again takes their nodes along. If it
 can't find them, the server HTML stays as it is, and the island reports

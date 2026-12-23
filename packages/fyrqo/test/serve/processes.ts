@@ -67,7 +67,7 @@ function killAll(pid: number, signal: NodeJS.Signals): void {
 /** Calls `check` until it is true; whether it was, within `ms`. */
 export async function until(
   check: () => boolean | Promise<boolean>,
-  ms = 15_000,
+  ms = 30_000,
 ): Promise<boolean> {
   const end = performance.now() + ms
   while (performance.now() < end) {

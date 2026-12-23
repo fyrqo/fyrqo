@@ -984,7 +984,8 @@ function move<U>(target: Writable<U[]>, from: number, to: number): void
 #### `mutation`
 
 A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own
-change, even with others on the page), and the resources it makes stale.
+change, even with others on the page), and the resources it makes stale. One that worked also lets go of the pages
+that client navigation fetched ahead of it.
 
 ```ts
 const save = mutation((todo: Todo) => api.save(todo), {
@@ -3668,7 +3669,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `budgets?` | `Budgets` | Size budgets enforced by `fyrqo build`. |
 | `sourcemap?` | `boolean \| 'hidden'` | Source maps of a production build. `'hidden'`: written to `dist/sourcemaps/`, never served or linked, for an error reporter to read stacks with; `true`: next to the files, linked, so anyone can read the source. The dev server always has them. |
 | `sbom?` | `boolean` | Write the app's SBOM (CycloneDX JSON) to `dist/sbom.cdx.json` on every production build: its npm packages, those bundled into the browser build, and the crates of the Rust server binary. `fyrqo build --sbom` turns it on for one build. |
-| `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 6 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
+| `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 8 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
 | `port?` | `number` | Dev server port; preview uses the next one. Taken ports fall through to the next free one. |
 | `portAttempts?` | `number` | How many ports dev/preview try when the port is taken. |
 | `services?` | `Record<string, ServiceConfig>` | Named applications. Each inherits the root config and can set routes, CORS, plugins, localization, adapter and other app options inline or in an optional `defineService()` file. `fyrqo build` writes `dist/<name>/` for each, `fyrqo dev` runs them all, `fyrqo start <name>` runs one. Default: none (the app is one service). |

@@ -27,7 +27,10 @@ interface Connection {
   /** Once settled, let events through. A failed island keeps its native HTML and has no disposer. */
   dispose?: (() => void) | null
 }
-const active = new WeakMap<Element, Connection>()
+/** (On the element, where the client router finds it too: an island that has not started has no state yet.) */
+interface Island extends HTMLElement {
+  $$live?: Connection | undefined
+}
 declare const __FYRQO_ISLAND_LIFECYCLE__: boolean | undefined
 // Test the build flag directly so Bun removes each call and the reporter from the default loader.
 
@@ -37,11 +40,11 @@ function state(island: HTMLElement, state: IslandState): void {
 }
 
 const ISLAND = 'fyrqo-island'
-const current = (host: Element, entry: Connection) => host.isConnected && active.get(host) === entry
+const current = (host: Island, entry: Connection) => host.isConnected && host.$$live === entry
 
 /** Hydrates a connected island when the browser is idle, and in any case within ISLAND_IDLE_TIMEOUT. */
-const idle = (island: HTMLElement): void => {
-  const entry = active.get(island)
+const idle = (island: Island): void => {
+  const entry = island.$$live
   const fn = () => entry && current(island, entry) && hydrate(island, entry)
   const ric = 'requestIdleCallback' in window
   if (ric) requestIdleCallback(fn, { timeout: ISLAND_IDLE_TIMEOUT })
@@ -50,7 +53,7 @@ const idle = (island: HTMLElement): void => {
   setTimeout(fn, ric ? ISLAND_IDLE_TIMEOUT : ISLAND_IDLE_FALLBACK)
 }
 
-function hydrate(island: HTMLElement, entry: Connection): Promise<void> {
+function hydrate(island: Island, entry: Connection): Promise<void> {
   if (!entry.loading) {
     const { c, e, p: props, l, u } = island.dataset
     // `data-l`: the island's catalog chunk for the page's locale (`fyrqo/i18n`), loaded alongside.
@@ -145,9 +148,9 @@ function capture(e: Event): void {
   // What was pressed. For an event from inside a custom element (an open shadow root), `target` is that element.
   const [part] = path
   if (!(target instanceof Element && part instanceof Element)) return
-  const island = target.closest<HTMLElement>(ISLAND)
-  const entry = island && active.get(island)
-  if (!entry || entry.dispose !== undefined) return
+  const island = target.closest<Island>(ISLAND)
+  const entry = island?.$$live
+  if (!island || !entry || entry.dispose !== undefined) return
   const click = type === 'click'
   // Let the browser edit text, drive focus and activate plain links even if the import never arrives.
   if (
@@ -208,7 +211,7 @@ if (!customElements.get(ISLAND)) {
         // No box at all (`display: none`, such as a custom element hidden until it is defined, which
         // only the island defines): it can never intersect, so it hydrates when idle instead.
         if (!entry.isIntersecting && entry.target.getClientRects().length) continue
-        const island = entry.target.parentElement?.closest<HTMLElement>(ISLAND)
+        const island = entry.target.parentElement?.closest<Island>(ISLAND)
         if (!island || island.dataset.s === 'interaction') continue
         unobserve(island)
         idle(island)
@@ -224,10 +227,11 @@ if (!customElements.get(ISLAND)) {
   customElements.define(
     ISLAND,
     class extends HTMLElement {
+      declare $$live?: Connection | undefined
       connectedCallback(): void {
-        if (active.has(this)) return
+        if (this.$$live) return
         const entry: Connection = {}
-        active.set(this, entry)
+        this.$$live = entry
         if (typeof __FYRQO_ISLAND_LIFECYCLE__ !== 'undefined' && __FYRQO_ISLAND_LIFECYCLE__)
           state(this, 'waiting')
         const strategy = this.dataset.s
@@ -244,8 +248,8 @@ if (!customElements.get(ISLAND)) {
         queueMicrotask(() => {
           if (this.isConnected) return
           unobserve(this)
-          const entry = active.get(this)
-          active.delete(this)
+          const entry = this.$$live
+          this.$$live = undefined
           if (typeof __FYRQO_ISLAND_LIFECYCLE__ !== 'undefined' && __FYRQO_ISLAND_LIFECYCLE__)
             delete this.dataset.fyrqoState
           entry?.dispose?.()

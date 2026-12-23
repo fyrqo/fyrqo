@@ -142,7 +142,13 @@ export const CLASSES: Record<string, DefaultClass> = {
   BODY_READ_PAUSE: fixed(
     'Work after the answer may read on; a body nobody reads any more holds up the next request on the connection.',
   ),
+  CLEAR_PAGES_AHEAD: fixed(
+    '`Clear-Site-Data` of the answer to a `POST`, `PUT`, `PATCH` or `DELETE` in document mode',
+  ),
   IDEMPOTENCY_PENDING_TTL: fixed('maximum age in seconds of a pending idempotency marker'),
+  IDEMPOTENCY_RETRY_AFTER: fixed(
+    '`Retry-After` in seconds while the first request with the key runs',
+  ),
   IDEMPOTENCY_TTL: option('`export const idempotent = { ttl }` in the route'),
   WEBHOOK_TOLERANCE: option('`verifyWebhook(request, secret, { tolerance })`'),
   WEBHOOK_REPLAY_MAX_ENTRIES: option(

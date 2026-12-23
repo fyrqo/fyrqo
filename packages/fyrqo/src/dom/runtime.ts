@@ -347,10 +347,18 @@ export function c<P>(component: (props: P) => Value, props: P): Value {
   return untrack(() => component(props))
 }
 
+/** The nodes from the mark `n` before the children of an island through the one after them. */
+const marked = (n: Node | null | undefined, all: Node[] = []): Node[] | undefined => {
+  for (; n; n = n.nextSibling) {
+    all.push(n)
+    if (isMark(n, '}')) return all
+  }
+}
+
 /**
  * The children of the island being mounted, which the server rendered between `<!--{-->` and `<!--}-->`. Its code
  * never draws them: they are a function that gives those nodes, taken where they stand and read again each time,
- * since a navigation can change them. `tag`: what the server sent of them, in a list if its HTML has no such marks.
+ * since a stream and a navigation can change them. `tag`: a list if the server's HTML has no such marks.
  */
 export function staticSlot(tag: string | string[]): () => Node[] {
   const own = root as Element & ParentNode
@@ -363,27 +371,22 @@ export function staticSlot(tag: string | string[]): () => Node[] {
   if (!start && tag[1]) throw mismatch()
   const before = start?.previousSibling
   const take = (): Node[] => {
-    const all: Node[] = []
     const at = left?.at(-1)
     // An island can show them more than once: each place has its own.
     if (isMark(at, '{')) start = at
-    for (let n = start; n; n = n.nextSibling) {
-      all.push(n)
-      if (left?.at(-1) === n) left.pop()
-      if (isMark(n, '}')) {
-        nodes = all
-        break
-      }
-    }
+    nodes = marked(start) ?? nodes
+    for (const n of nodes) if (left?.at(-1) === n) left.pop()
     return nodes
   }
-  // Now too: an island that starts without them takes them off the page, and can show them later.
+  // Now too: an island that starts without them takes them off the page, and can show them later. A navigation asks
+  // for them when it finds none there.
   take()
+  Reflect.set(own, '$$kids', take)
   onCleanup(() => {
     // Back to where the server had them, should the island not be drawn after all: behind the mark of their region,
     // or first in the container. If it has ended, that keeps them: put back into the page, it starts again.
-    if (before) before.after(...nodes)
-    else own.prepend(...nodes)
+    if (before) before.after(...take())
+    else own.prepend(...take())
     queueMicrotask(() => own.firstChild || own.append(...nodes))
   })
   return take
@@ -460,7 +463,12 @@ export function insert(
           }
         }
         // The first one first: browsers take much longer from the end. One that leaves may take another along.
-        for (const n of old.reverse()) if (!keep.has(n) && here(n)) parent.removeChild(n)
+        for (const n of old.reverse()) {
+          if (keep.has(n)) continue
+          // The children of the island stay together, also those that came between their marks since.
+          if (isMark(n, '{')) document.createDocumentFragment().append(...(marked(n) ?? []))
+          else if (here(n)) parent.removeChild(n)
+        }
         ref = end
         for (const n of next) {
           if (!here(n) || n.nextSibling !== ref) parent.insertBefore(n, ref)

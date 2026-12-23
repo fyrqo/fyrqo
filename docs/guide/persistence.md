@@ -587,7 +587,8 @@ function invalidate(filter: KeyFilter): Promise<void>
 ### `mutation`
 
 A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own
-change, even with others on the page), and the resources it makes stale.
+change, even with others on the page), and the resources it makes stale. One that worked also lets go of the pages
+that client navigation fetched ahead of it.
 
 ```ts
 const save = mutation((todo: Todo) => api.save(todo), {

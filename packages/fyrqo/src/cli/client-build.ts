@@ -39,9 +39,9 @@ function loaderTiming(islands: NonNullable<ResolvedConfig['app']['islands']>): B
   }
 }
 
-export async function islandLoader(config: ResolvedConfig): Promise<string> {
+export async function islandLoader(config: ResolvedConfig, router: boolean): Promise<string> {
   const loaderBuild = await Bun.build({
-    entrypoints: [Bun.resolveSync('#dom/loader', here)],
+    entrypoints: [Bun.resolveSync(router ? '#dom/loader-router' : '#dom/loader', here)],
     target: 'browser',
     format: 'esm',
     minify: true,

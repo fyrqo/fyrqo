@@ -25,7 +25,8 @@
   "sideEffects": [
     "./bin/**",
     "./src/cli/**",
-    "./src/dom/loader.ts"
+    "./src/dom/loader.ts",
+    "./src/dom/loader-router.ts"
   ],
   "repository": {
     "type": "git",

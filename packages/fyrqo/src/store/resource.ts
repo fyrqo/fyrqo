@@ -12,6 +12,7 @@ import {
   RESOURCE_STALE_TIME,
 } from '#config/defaults'
 import { trust } from '#config/guards'
+import { dropPrefetched } from '#config/prefetched'
 import {
   batch,
   computed,
@@ -573,7 +574,8 @@ export interface Mutation<I, R> {
 
 /**
  * A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own
- * change, even with others on the page), and the resources it makes stale.
+ * change, even with others on the page), and the resources it makes stale. One that worked also lets go of the pages
+ * that client navigation fetched ahead of it.
  *   const save = mutation((todo: Todo) => api.save(todo), {
  *     optimistic: (todo) => todos.update((list) => list.map((t) => t.id === todo.id ? todo : t)),
  *     invalidate: [['todos']],
@@ -606,6 +608,7 @@ export function mutation<I, R>(
       })
       try {
         const result = await write(input)
+        dropPrefetched()
         batch(() => {
           data.value = result
           if (layer) settle(layer)

@@ -19,6 +19,7 @@ import {
 import { setScopeCarrier } from '#core/reactive'
 import { dataOf, isAnswer } from '#router/answers'
 import { asyncContext } from './async-context.ts'
+import { childrenTag } from './children-tag.ts'
 import { promisesOf } from './promises.ts'
 
 export { mergeProps } from '#core'
@@ -725,6 +726,7 @@ export function island<P extends object>(
     if (only) strategy = 'load'
     let html: string
     let children: unknown
+    let tag: string | undefined
     // A client-only page's fallback is replaced, not hydrated: it renders as outside the island.
     if (only) html = typeof only === 'function' ? esc(only()) : ''
     else {
@@ -741,15 +743,18 @@ export function island<P extends object>(
         : props
       // The browser renders the island again without the document's state: no automatic priority.
       html = within(1, undefined, () => esc(component(own)))
-      // The children are HTML already. A navigation can compare them without serializing or evaluating them twice.
-      // In a list: this HTML has no marks of them, so that the browser does not miss any (`staticSlot`).
-      children = nothing(kids) ? kids : html.includes('<!--{-->') ? etag(html) : [etag(html)]
+      // The children are HTML already: the browser finds them by their marks (`staticSlot`). A list: do not expect any.
+      if (nothing(kids)) children = kids
+      else {
+        tag = childrenTag(html)
+        children = tag === undefined ? [etag(html)] : '{}'
+      }
     }
     const catalog = ctx.resolveCatalog?.(id)
     ctx.islands.push(catalog ? { id, url, strategy, catalog } : { id, url, strategy })
     const data = escapeHtml(serializeProps(record, children, ctx.dev, name, ctx.propsWarn))
     const l = catalog ? ` data-l="${escapeHtml(catalog)}"` : ''
-    const s = `${strategy === 'visible' ? '' : ` data-s="${strategy}"`}${only ? ' data-u' : ''}`
+    const s = `${strategy === 'visible' ? '' : ` data-s="${strategy}"`}${only ? ' data-u' : ''}${tag === undefined ? '' : ` data-k="${tag}"`}`
     return new SSRNode(
       `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="${data}"${l}${s}>${html}</fyrqo-island>`,
     )

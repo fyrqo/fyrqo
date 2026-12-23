@@ -84,7 +84,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.navigation.prefetchMaxEntries` | `number` | `32` | Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch. |
 | `app.navigation.prefetchMaxBytes` | `number` | `8000000` | Maximum retained HTML in bytes, two per character. Zero disables prefetch. |
 | `app.navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
-| `app.navigation.fetchTimeout` | `number` | `30000` | Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline. |
+| `app.navigation.fetchTimeout` | `number` | `30000` | Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline. A posted form has none unless you set one. |
 | `app.navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `app.renderTimeout` | `number` | `10000` | Milliseconds a page may wait for its data. |
 | `app.deferMaxTasks` | `number` | `1024` | `ctx.defer` tasks running at once per instance. Past it a response waits for its own deferred work: back-pressure, nothing dropped. `0`: every response waits for its own. |
@@ -556,7 +556,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `navigation.prefetchMaxEntries` | `number` | `32` | Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch. |
 | `navigation.prefetchMaxBytes` | `number` | `8000000` | Maximum retained HTML in bytes, two per character. Zero disables prefetch. |
 | `navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
-| `navigation.fetchTimeout` | `number` | `30000` | Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline. |
+| `navigation.fetchTimeout` | `number` | `30000` | Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline. A posted form has none unless you set one. |
 | `navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `port` | `number` | `3977` | Dev server port; preview uses the next one. |
 | `portAttempts` | `number` | `20` | Ports dev/preview try when the port is taken. |
@@ -726,7 +726,9 @@ These can't be changed, and this is why.
 | `WEBSOCKET_FRAGMENTS` | `1024` | WebSocket message fragment safety limit |
 | `REALTIME_MESSAGE_COST` | `64` | About what a waiting message costs in memory, however short it is. |
 | `BODY_READ_PAUSE` | `1000` | Work after the answer may read on; a body nobody reads any more holds up the next request on the connection. |
+| `CLEAR_PAGES_AHEAD` | `"\"prefetchCache\", \"prerenderCache\""` | `Clear-Site-Data` of the answer to a `POST`, `PUT`, `PATCH` or `DELETE` in document mode |
 | `IDEMPOTENCY_PENDING_TTL` | `300` | maximum age in seconds of a pending idempotency marker |
+| `IDEMPOTENCY_RETRY_AFTER` | `1` | `Retry-After` in seconds while the first request with the key runs |
 | `PREVIEW_HOST` | `"127.0.0.1"` | Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable. |
 | `LOG_REDACTED` | `"[redacted]"` | What log readers search for; the same from both servers. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |

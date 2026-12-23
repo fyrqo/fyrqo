@@ -1,5 +1,5 @@
 import './setup.ts'
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import {
   NAV_CSS_TIMEOUT,
   NAV_FETCH_TIMEOUT,
@@ -10,6 +10,7 @@ import {
 import {
   afterNavigate,
   beforeNavigate,
+  dropPrefetched,
   historyLayer,
   navigate,
   navigation,
@@ -24,6 +25,7 @@ interface Page {
   url?: string
   cacheControl?: string
   disposition?: string
+  retryAfter?: string
 }
 const pages: Record<string, Page> = {
   '/_fyrqo/loading.json': {
@@ -39,7 +41,16 @@ let loadingFetched = (): void => {}
 const loadingReady = new Promise<void>((r) => {
   loadingFetched = r
 })
-const requests: { path: string; method: string; nav: string | null; body?: string }[] = []
+const requests: {
+  path: string
+  method: string
+  nav: string | null
+  body?: string
+  key?: string | null
+  type?: string | null
+}[] = []
+/** Addresses that nobody answers. */
+const down = new Set(['/boom'])
 /** The signal each path was last fetched with: an aborted one is a request the router gave up. */
 const signals: Record<string, AbortSignal | null | undefined> = {}
 /** Resolves once the last response for a path has been read to its end. */
@@ -74,18 +85,23 @@ afterAll(() => {
 
 beforeAll(async () => {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input), location.href)
-    const body = init?.body ? String(init.body) : undefined
+    const request =
+      input instanceof Request ? input : new Request(new URL(String(input), location.href), init)
+    const { method, headers } = request
+    const url = new URL(request.url)
+    const body = request.body ? await request.text() : undefined
     if (url.pathname === '/_fyrqo/loading.json') loadingFetched()
     else
       requests.push({
         path: url.pathname + url.search,
-        method: init?.method ?? 'GET',
-        nav: new Headers(init?.headers).get('x-fyrqo-nav'),
-        ...(body ? { body } : {}),
+        method,
+        nav: headers.get('x-fyrqo-nav'),
+        ...(body
+          ? { body, key: headers.get('idempotency-key'), type: headers.get('content-type') }
+          : {}),
       })
     signals[url.pathname] = init?.signal
-    if (url.pathname === '/boom') throw new TypeError('network down')
+    if (down.has(url.pathname)) throw new TypeError('network down')
     if (gate && url.pathname !== '/_fyrqo/loading.json') await gate
     // Fails once it has made the visitor wait: after the `+loading` page showed.
     if (url.pathname === '/late-boom') throw new TypeError('network down')
@@ -119,6 +135,7 @@ beforeAll(async () => {
         'content-type': page.type ?? 'text/html; charset=utf-8',
         ...(page.cacheControl ? { 'cache-control': page.cacheControl } : {}),
         ...(page.disposition ? { 'content-disposition': page.disposition } : {}),
+        ...(page.retryAfter ? { 'retry-after': page.retryAfter } : {}),
       }),
       body: stream,
       blob: () => new Response(page.html).blob(),
@@ -778,6 +795,20 @@ describe('client router', () => {
     expect(document.querySelector('h1')?.textContent).toBe('B again')
   })
 
+  test('a link that is clicked as soon as it is pointed at is asked for once', async () => {
+    pages['/quick'] = { html: doc_('Quick', '<h1>Quick</h1>') }
+    document
+      .querySelector('fyrqo-outlet')
+      ?.insertAdjacentHTML('beforeend', '<a id="to-quick" href="/quick">Quick</a>')
+    const link = document.getElementById('to-quick') as HTMLAnchorElement
+    const done = ended()
+    link.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+    link.click()
+    await done
+    await Bun.sleep(90)
+    expect(requests.filter((r) => r.path === '/quick').length).toBe(1)
+  })
+
   test('a prefetched no-store page is not reused: the click fetches it again', async () => {
     pages['/fresh'] = { html: doc_('Fresh', '<h1>Fresh 1</h1>'), cacheControl: 'private, no-store' }
     document
@@ -818,6 +849,47 @@ describe('client router', () => {
     await done
     expect(fetchesOfC()).toBe(2)
     expect(document.querySelector('h1')?.textContent).toBe('C signed in')
+  })
+
+  test('a page fetched ahead of a change, or while a form is on its way, is asked for again', async () => {
+    const fetches = () => requests.filter((r) => r.path === '/votes').length
+    const point = async (): Promise<void> => {
+      document
+        .querySelector('a[href="/votes"]')
+        ?.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+      await Bun.sleep(90)
+    }
+    const link = '<h1>Home</h1><a href="/votes">Votes</a>'
+    const vote = `${link}<form method="post" action="/vote"><input name="for" value="ada"></form>`
+    pages['/home'] = { html: doc_('Home', vote) }
+    pages['/vote'] = { html: doc_('Home', vote) }
+    let votes = 0
+    const changes: (() => unknown)[] = [
+      () => dropPrefetched(),
+      () => refresh(),
+      async () => {
+        // The page is fetched ahead once the form is sent, and answered before the server has the vote.
+        delays['/vote'] = 150
+        const done = ended()
+        submit(document.querySelector('form') as HTMLFormElement)
+        await point()
+        await done
+        delete delays['/vote']
+      },
+    ]
+    for (const change of changes) {
+      await navigate('/home')
+      pages['/votes'] = { html: doc_('Votes', `<h1>${votes} votes</h1>`) }
+      const before = fetches()
+      await point()
+      expect(fetches()).toBe(before + 1)
+      await change()
+      pages['/votes'] = { html: doc_('Votes', `<h1>${++votes} votes</h1>`) }
+      const done = ended()
+      ;(document.querySelector('a[href="/votes"]') as HTMLAnchorElement).click()
+      await done
+      expect(document.querySelector('h1')?.textContent).toBe(`${votes} votes`)
+    }
   })
 
   test('popovers get a history entry while open', () => {
@@ -1148,8 +1220,258 @@ describe('client router', () => {
     pages['/data'] = { html: '{}', type: 'application/json' }
     await navigate('/new')
     await navigate('/data')
+    // It can be a file, which leaves this page on screen: nothing is on its way then.
+    expect(navigation.state.value).toBe('idle')
     Object.defineProperty(location, 'assign', { value: original, configurable: true })
     expect(assigned.map((u) => new URL(u).pathname)).toEqual(['/new', '/data'])
+  })
+
+  test('the progress shows on until the page that the browser loads is there', async () => {
+    const assigned: string[] = []
+    const assign = spyOn(location, 'assign').mockImplementation((url) => {
+      assigned.push(new URL(url).pathname)
+    })
+    /** What waits for as long as a page may take. */
+    const waiting = new Map<unknown, () => void>()
+    const [set, clear] = [globalThis.setTimeout, globalThis.clearTimeout]
+    const timers = [
+      spyOn(globalThis, 'setTimeout').mockImplementation(
+        Object.assign((run: () => void, ms?: number, ...rest: unknown[]) => {
+          const id = set(run, ms, ...rest)
+          if (ms === NAV_FETCH_TIMEOUT) waiting.set(id, run)
+          return id
+        }, set),
+      ),
+      spyOn(globalThis, 'clearTimeout').mockImplementation((id) => {
+        waiting.delete(id)
+        clear(Number(id))
+      }),
+    ]
+    const shown = () => [navigation.state.value, document.documentElement.dataset.nav]
+    pages['/new'] = { html: doc_('New', '<h1>new</h1>').replace('"build":"b1"', '"build":"b2"') }
+    try {
+      for (const path of ['/boom', '/new']) {
+        await navigate(path)
+        await Bun.sleep(5)
+        expect([assigned.pop(), ...shown()]).toEqual([path, 'loading', 'loading'])
+        // Back at this page, as the browser kept it.
+        dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        expect(shown()).toEqual(['idle', undefined])
+      }
+      // What came was a file, and this page stayed.
+      await navigate('/boom')
+      await Bun.sleep(5)
+      expect(shown()).toEqual(['loading', 'loading'])
+      for (const end of waiting.values()) end()
+      expect(shown()).toEqual(['idle', undefined])
+      // The next navigation has a progress of its own.
+      await navigate('/boom')
+      expect(waiting.size).toBe(1)
+      await navigate('/a')
+      expect([waiting.size, ...shown()]).toEqual([0, 'idle', undefined])
+    } finally {
+      for (const spy of [assign, ...timers]) spy.mockRestore()
+    }
+  })
+
+  test('the page of the open address is loaded again, not scrolled to, whatever its fragment', async () => {
+    const calls: string[] = []
+    const assign = spyOn(location, 'assign').mockImplementation((url) => {
+      calls.push(`assign ${new URL(url).pathname}`)
+    })
+    const reload = spyOn(location, 'reload').mockImplementation(() => {
+      calls.push(`reload ${location.pathname}${location.hash}`)
+    })
+    const asked = (path: string): number => requests.filter((r) => r.path === path).length
+    try {
+      pages['/place'] = {
+        html: doc_('Place', '<h1>Place</h1>').replace('"build":"b1"', '"build":"b2"'),
+      }
+      for (const path of ['/place', '/boom']) {
+        const before = asked(path)
+        // A browser moves to the entry first, and tells of a step to a fragment as of any other.
+        const back = { fyrqo: 1, fyrqoIndex: 0, fyrqoScroll: [0, 120] }
+        history.replaceState(back, '', `${path}#here`)
+        dispatchEvent(new PopStateEvent('popstate', { state: back }))
+        while (!calls.length) await Bun.sleep(1)
+        expect(calls.splice(0)).toEqual([`reload ${path}#here`])
+        expect(asked(path)).toBe(before + 1)
+        // The entry keeps its reading position for the page that is loaded.
+        expect(history.state).toEqual(back)
+        // `refresh()`, and a call to another place of the page.
+        for (const hash of ['#here', '#there']) {
+          await navigate(path + hash, { replace: true })
+          expect(calls.splice(0)).toEqual([`reload ${path}${hash}`])
+        }
+        await navigate(`${path}?page=2#here`)
+        expect(calls.splice(0)).toEqual([`assign ${path}`])
+      }
+    } finally {
+      assign.mockRestore()
+      reload.mockRestore()
+      history.replaceState({ fyrqo: 1, fyrqoIndex: 0 }, '', '/a')
+    }
+  })
+
+  test('a form has the time it needs: only pages that are asked for are given up', async () => {
+    pages['/upload'] = { html: doc_('Sent', '<h1>Sent</h1>') }
+    const prior = globalThis.setTimeout
+    const limits: string[] = []
+    let asking = ''
+    Object.defineProperty(globalThis, 'setTimeout', {
+      configurable: true,
+      writable: true,
+      value: (run: () => void, ms: number, ...rest: unknown[]) => {
+        if (ms === NAV_FETCH_TIMEOUT) limits.push(asking)
+        return prior(run, ms, ...rest)
+      },
+    })
+    try {
+      for (const type of ['multipart/form-data', 'application/x-www-form-urlencoded']) {
+        asking = type
+        document.body.innerHTML = `<form method="post" action="/upload" enctype="${type}"><input name="a" value="b"></form>`
+        const form = document.querySelector('form')
+        if (form) submit(form)
+        await ended()
+        expect(document.querySelector('h1')?.textContent).toBe('Sent')
+      }
+      asking = 'page'
+      await navigate('/a')
+      expect([...new Set(limits)]).toEqual(['page'])
+    } finally {
+      globalThis.setTimeout = prior
+    }
+  })
+
+  test('a form that gets no answer stays, says so, and is the same request when it is sent again', async () => {
+    const page = doc_(
+      'Order',
+      '<form method="post" action="/order" enctype="multipart/form-data"><input name="item" value="lamp"><input type="file" name="note"><button>Order</button></form>',
+    )
+    pages['/order'] = { html: page }
+    await navigate('/order')
+    const form = document.querySelector('form')
+    const item = document.querySelector<HTMLInputElement>('[name=item]')
+    if (!form || !item) throw new Error('no form')
+    const errors: string[] = []
+    const heard = (e: Event): void => void errors.push(String((e as CustomEvent).detail.error))
+    document.addEventListener('fyrqo:navigate-error', heard)
+    /** Sends the form, and gives its request once the router is done with it. */
+    const send = async () => {
+      submit(form)
+      // Sent again, it says nothing until this one fails as well.
+      expect(form.hasAttribute('data-nav-error')).toBe(false)
+      while (navigation.state.value !== 'idle') await Bun.sleep(1)
+      await Bun.sleep(1)
+      return requests.at(-1)
+    }
+    try {
+      down.add('/order')
+      const first = await send()
+      expect(document.querySelector('form')).toBe(form)
+      expect(form.hasAttribute('data-nav-error')).toBe(true)
+      expect(navigation.error.value).toBeInstanceOf(TypeError)
+      // The same key and the same bytes, the boundary between the fields included.
+      expect(first?.key).toMatch(/^"[\w-]{36}"$/)
+      expect(await send()).toEqual(first)
+      // Something else is another order.
+      item.value = 'chair'
+      const other = await send()
+      expect(other?.body).toContain('chair')
+      expect(other?.key).not.toBe(first?.key)
+      // So is another file, an empty one too. (Each press makes the empty file for none chosen anew.)
+      const { FormData } = globalThis
+      const keys: unknown[] = []
+      for (const [name, lastModified] of [
+        ['a.txt', 1],
+        ['a.txt', 1],
+        ['b.txt', 1],
+        ['', 1],
+        ['', 2],
+      ] as const) {
+        globalThis.FormData = class extends FormData {
+          constructor(form?: HTMLFormElement, submitter?: HTMLElement | null) {
+            super(form, submitter)
+            this.set('note', new File([], name, { lastModified }))
+          }
+        }
+        keys.push((await send())?.key)
+        globalThis.FormData = FormData
+      }
+      expect(keys.map((key) => keys.indexOf(key))).toEqual([0, 0, 2, 3, 3])
+      const last = requests.at(-1)
+      down.delete('/order')
+      // The first one still runs, a proxy answers for the server, the server has too much to do.
+      for (const [status, type, retryAfter] of [
+        [409, 'text/plain', '1'],
+        [502, 'text/html', undefined],
+        [429, 'application/json', '30'],
+      ] as const) {
+        pages['/order'] = { html: 'not now', status, type, ...(retryAfter ? { retryAfter } : {}) }
+        expect(await send()).toEqual(last)
+        expect([document.querySelector('form'), form.hasAttribute('data-nav-error')]).toEqual([
+          form,
+          true,
+        ])
+        expect(errors.at(-1)).toBe(`Error: HTTP ${status}`)
+      }
+      // The page may be loaded again meanwhile: that does not answer the form.
+      pages['/order'] = { html: page }
+      await refresh()
+      expect([
+        document.querySelector('form') === form,
+        form.hasAttribute('data-nav-error'),
+      ]).toEqual([true, true])
+      // An answer ends it, also one that calls a field wrong: the next one is an order of its own.
+      pages['/order'] = { html: page, status: 422 }
+      expect(await send()).toEqual(last)
+      expect(document.querySelector('form')).toBe(form)
+      expect(form.hasAttribute('data-nav-error')).toBe(false)
+      item.value = 'chair'
+      const next = await send()
+      expect(next?.body).toContain('chair')
+      expect(next?.key).not.toBe(last?.key)
+    } finally {
+      down.delete('/order')
+      document.removeEventListener('fyrqo:navigate-error', heard)
+      await navigate('/a')
+    }
+  })
+
+  test('a page that cannot be put in is loaded by its own address, also the one after a form', async () => {
+    pages['/half'] = { html: doc_('Half', '<h1>Half</h1><script>1</script>') }
+    pages['/half-order'] = { ...pages['/half'], url: '/half' }
+    const calls: string[] = []
+    const assign = spyOn(location, 'assign').mockImplementation(() => {})
+    const reload = spyOn(location, 'reload').mockImplementation(() => {
+      calls.push(location.pathname)
+    })
+    const refused = spyOn(Range.prototype, 'createContextualFragment').mockImplementation(() => {
+      throw new TypeError('refused')
+    })
+    // An app that shows its own message for a failed navigation has a whole page for it: not here.
+    const own = (e: Event): void => e.preventDefault()
+    document.addEventListener('fyrqo:navigate-error', own)
+    try {
+      await navigate('/half')
+      expect(calls.splice(0)).toEqual(['/half'])
+      document.body.innerHTML =
+        '<form method="post" action="/half-order"><button>Order</button></form>'
+      const form = document.querySelector('form')
+      if (form) submit(form)
+      while (!calls.length) await Bun.sleep(1)
+      // The page the form led to, by GET: the order is not sent again.
+      expect(calls.splice(0)).toEqual(['/half'])
+      // It was answered, so nothing says that it was not sent.
+      await Bun.sleep(1)
+      expect(form?.hasAttribute('data-nav-error')).toBe(false)
+      expect(requests.filter((r) => r.path === '/half-order')).toHaveLength(1)
+      expect(assign).not.toHaveBeenCalled()
+    } finally {
+      document.removeEventListener('fyrqo:navigate-error', own)
+      for (const spy of [assign, reload, refused]) spy.mockRestore()
+      await navigate('/a')
+    }
   })
 
   test('a form answered with something that is not a page is shown from that answer: no second request', async () => {
@@ -1723,5 +2045,20 @@ describe('each page its own stylesheet (`css.split`)', () => {
     }
     expect(document.title).toBe('All')
     expect(linked(name)?.hasAttribute('media')).toBe(false)
+  })
+
+  test('scroll positions are read while the page still has its own sheet', async () => {
+    const page = (name: string): string =>
+      doc_(name, `<div id="box"><x-row>${name}</x-row></div>`, sheet(name))
+    pages['/rows-a'] = { html: page('rows-a') }
+    pages['/rows-b'] = { html: page('rows-b') }
+    await navigate('/rows-a')
+    const read: unknown[] = []
+    Object.defineProperty(document.getElementById('box'), 'scrollTop', {
+      get: () => read.push(linked('rows-a')?.media, linked('rows-b')?.media) && 0,
+    })
+    await navigate('/rows-b')
+    expect(read).toEqual(['', 'not all'])
+    expect(document.querySelector('x-row')?.textContent).toBe('rows-b')
   })
 })

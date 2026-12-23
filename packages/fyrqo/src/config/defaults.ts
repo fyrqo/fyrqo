@@ -332,6 +332,8 @@ export const STATIC_DOTFILES = false
 // Documents
 export const LANG = 'en'
 export const SPECULATION_EAGERNESS = 'moderate' as const
+/** `Clear-Site-Data` of the answer to a change: the pages the browser made ahead go, and nothing else. */
+export const CLEAR_PAGES_AHEAD = '"prefetchCache", "prerenderCache"'
 export const VIEW_TRANSITIONS = true
 /** `content` of the `<meta name="viewport">` of every page (`app.viewport`; `false` leaves the tag out). */
 export const VIEWPORT = 'width=device-width, initial-scale=1'
@@ -384,6 +386,8 @@ export const CDN_NETLIFY_SITE_ENV = 'NETLIFY_SITE_ID'
 export const IDEMPOTENCY_TTL = 86_400
 /** Bound an interrupted write's pending marker independently of completed response retention. */
 export const IDEMPOTENCY_PENDING_TTL = 300
+/** Seconds (`Retry-After`) after which to repeat a request whose `Idempotency-Key` is in use by one that still runs. */
+export const IDEMPOTENCY_RETRY_AFTER = 1
 /** Seconds a `webhook-timestamp` may be from now, either way (`verifyWebhook(…, { tolerance })`): Standard Webhooks' 5 min. */
 export const WEBHOOK_TOLERANCE = 300
 /**

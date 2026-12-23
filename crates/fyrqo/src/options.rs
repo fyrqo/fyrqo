@@ -22,6 +22,13 @@ impl AppOptions {
             Some(v) => Some(crate::js::Value::from(v.clone())),
         }
     }
+    /// Whether pages have Speculation Rules, so browsers make the next one ahead: not with `prerender: false`, in dev
+    /// or with client navigation, which fetches pages itself.
+    pub fn pages_ahead(&self) -> bool {
+        !self.prerender.as_ref().is_some_and(crate::spec::Toggle::is_off)
+            && !self.dev
+            && self.client_navigation().is_none()
+    }
 }
 
 impl ClientManifest {

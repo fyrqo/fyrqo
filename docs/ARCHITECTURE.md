@@ -106,11 +106,11 @@ An expression is *dynamic* if it contains a call, member access or JSX outside a
 
 ## Islands at runtime
 
-The server wraps island output in `<fyrqo-island data-c=chunk data-e=export data-p=props data-s=strategy>` and records it. The document then gets:
+The server wraps island output in `<fyrqo-island data-c=chunk data-e=export data-p=props data-s=strategy>` and records it (`data-k` is a tag of its children, for client navigation). The document then gets:
 
 - `fyrqo-island{display:contents}`
 - a `modulepreload` for `client:load` islands
-- the inlined loader, under 1.47 KB
+- the inlined loader, under 1.46 KB
 
 Pages without islands get none of these.
 

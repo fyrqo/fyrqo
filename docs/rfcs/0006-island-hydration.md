@@ -45,8 +45,9 @@ fragment). Inside an island (`islandDepth > 0`, `island_depth > 0`) the output g
 - The children of an island (`props.children`, which only the server renders) go between `<!--{-->` and `<!--}-->`,
   wherever the island places them. The browser finds its slot by them. They are not the region marks, because a
   region ends at the first `<!--]-->` beside its start. Children that show nothing reach the island as they are.
-  Of others it gets a tag of the island's HTML, in a list if that HTML has no such marks: the island did not show
-  them, or only their text, in an attribute or a `<textarea>`.
+  Of others it gets the text `{}`, and its element a tag of their HTML, `data-k`, which is empty while a part of that
+  is still to come. It gets a tag of all its HTML instead, in a list, if that has no such marks (the island did not
+  show them, or only their text, in an attribute or a `<textarea>`), or has their text elsewhere as well.
 - `fyrqo/vite` renders its root like the inside of an island, so `hydrate` works there too.
 - Raw text elements (`textarea`, `title`, `style`, `script`, …) get no markers: a comment there would be text.
 - A client-only page's fallback (`client:only`, `data-u`) is rendered outside the island depth: it is replaced,
@@ -106,8 +107,10 @@ While an island hydrates, a module-level list is set: the server nodes that are 
   templates of a module have the same tags, but not the same attributes with a value from the state, these are in the
   HTML with a space as their value. They count if they are there, whatever their value is.
 - **Children.** They are claimed where they stand and never drawn. An island that draws the part around them takes
-  their nodes along, also if it shows them later. If the server showed them and they cannot be found, the server HTML
-  stays and the loader reports `fyrqo:island-error`.
+  their nodes along, with those that came between the marks since, also if it shows them later. If the server showed
+  them and they cannot be found, the server HTML stays and the loader reports `fyrqo:island-error`. Client navigation
+  keeps an island that has started and has the same inputs, and morphs its children when `data-k` is another or empty.
+  Those that the island hides at that time are changed as well: it hands them out (`$$kids`).
 - **Fields.** A field that differs from its own default was changed by the visitor or filled in by the browser: the
   first write of its binding is skipped, and the field sends one `input` and one `change` event once the island is
   live. A field that still has its default gets the state's value. Chrome restores fields after the page is parsed,

@@ -125,7 +125,8 @@ test('changes of a session within a second are all kept, the later ones a second
 test('a session goes on when KV refuses to prolong it', async () => {
   const ask = await visitor()
   jest.advanceTimersByTime((SESSION_IDLE / 4) * 1000)
-  const all = await during(Promise.all([ask(), ask(), ask()]))
+  // All in one moment: nothing in them waits for the time to go on.
+  const all = await Promise.all([ask(), ask(), ask()])
   expect(statuses(all)).toEqual([200, 200, 200])
   // The first of them to write prolongs it, whichever that is.
   expect(all.filter((r) => r.headers.getSetCookie().length)).toHaveLength(1)

@@ -6,6 +6,7 @@
  * frontends (api mode) and Tauri apps.
  */
 
+import { dropPrefetched } from '#config/prefetched'
 import {
   buildPath,
   type EndpointId,
@@ -510,10 +511,12 @@ function transport(
             const stream = decode?.(response)
             if (stream) limit?.stop?.()
             const data = stream ?? (await read(response))
-            if (response.ok)
+            if (response.ok) {
+              if (method !== 'GET') dropPrefetched()
               return args.throw === false
                 ? { ok: true, status: response.status, data, response }
                 : data
+            }
             failure = new ApiError<{ status: number; problem: unknown }>(
               response.status,
               typeof data === 'object' ? data : null,

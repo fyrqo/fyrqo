@@ -207,8 +207,9 @@ export default defineConfig({
   A browser refuses a file whose bytes differ from its hash. The import map is an inline script: its hash is added
   to the policy with the others. Both runtimes do the same.
 - **Trusted Types** make the browser refuse a string written into an HTML sink (`innerHTML`, `DOMParser`…), the way
-  most DOM XSS happens. Fyrqo's own sinks (compiled templates, pages the client router fetched, the address of the
-  [`pwa`](/docs/pwa#offline) service worker) go through a policy named `fyrqo`, so turning them on is two directives:
+  most DOM XSS happens. Fyrqo's own sinks (compiled templates, pages the client router fetched with their scripts,
+  the address of the [`pwa`](/docs/pwa#offline) service worker) go through a policy named `fyrqo`, so turning them on
+  is two directives:
 
   ```ts
   securityHeaders({

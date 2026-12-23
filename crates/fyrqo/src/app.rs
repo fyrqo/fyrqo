@@ -277,6 +277,8 @@ impl HeadData {
 }
 
 struct Inner {
+    /// Whether browsers make pages of this app ahead: the answer to a change lets those go.
+    pages_ahead: bool,
     replay: crate::idempotency::Replay,
     counts: crate::builtins::Counts,
     matcher: Matcher<Arc<Route>>,
@@ -995,6 +997,7 @@ impl AppBuilder {
             .map(|o| Arc::new(crate::inventory::Monitor::new(o, self.security_report.clone())));
         Ok(App {
             inner: Arc::new(Inner {
+                pages_ahead: self.options.pages_ahead() && self.routes.iter().any(|r| r.page.is_some()),
                 replay: crate::idempotency::Replay::new(self.options.api.as_ref()),
                 counts: Default::default(),
                 #[cfg(feature = "security-headers")]
@@ -1358,8 +1361,7 @@ fn document_start(
             nonce,
         ));
     }
-    let prerender_off = o.prerender.as_ref().is_some_and(crate::spec::Toggle::is_off);
-    if !prerender_off && !o.dev && nav.is_none() {
+    if o.pages_ahead() {
         let eagerness =
             o.prerender.as_ref().and_then(crate::spec::Toggle::on).map_or(d::SPECULATION_EAGERNESS, |p| p.as_str());
         h.push_str(&with_nonce(&format!(
@@ -1682,6 +1684,9 @@ impl App {
         let rules = ruled::route_header_rules(rules, own.as_deref());
         let paths = RequestPath { asked: &path, versioned: answered.and_then(|a| a.versioned.as_deref()) };
         crate::headers::apply_header_rules(response.headers_mut(), paths, &rules, &defaulted);
+        if inner.pages_ahead {
+            crate::response::clear_pages_ahead(&method, &mut response);
+        }
         if let Some(i) = &inner.i18n {
             crate::i18n::finish_page(&i.options, &mut response);
         }

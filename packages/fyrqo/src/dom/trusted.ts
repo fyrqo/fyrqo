@@ -26,3 +26,7 @@ export function trustedHTML(html: string): string {
   Reflect.set(globalThis, TRUSTED_TYPES_KEY, policy)
   return policy.createHTML(html)
 }
+
+/** `html` as a document of its own: nothing in it runs or loads. */
+export const parsePage = (html: string): Document =>
+  new DOMParser().parseFromString(trustedHTML(html), 'text/html')

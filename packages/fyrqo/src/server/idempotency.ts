@@ -3,7 +3,7 @@
  * `Idempotency-Key` gets the first answer again instead of running twice. Stored in `ctx.kv`; the Rust runtime
  * stores and answers the same (crates/fyrqo/src/idempotency.rs).
  */
-import { IDEMPOTENCY_PENDING_TTL, IDEMPOTENCY_TTL } from '#config/defaults'
+import { IDEMPOTENCY_PENDING_TTL, IDEMPOTENCY_RETRY_AFTER, IDEMPOTENCY_TTL } from '#config/defaults'
 import { SharedRun } from '#config/shared-run'
 import { base64url, toHex, unbase64url } from '#config/text'
 import { paced } from '#data'
@@ -11,7 +11,7 @@ import type { EndpointModule, RequestContext } from '#router'
 import type { ApiOptions } from '#spec'
 import { waitUntil } from './cache.ts'
 import { cookieNamed } from './cookies.ts'
-import { HttpError } from './responses.ts'
+import { HttpError, UNSAFE } from './responses.ts'
 
 type Idempotent = NonNullable<EndpointModule['idempotent']>
 type Replay = (
@@ -37,8 +37,6 @@ interface Stored {
   b?: string
 }
 
-const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
-
 /** The key of an `Idempotency-Key` header (a structured-field string, or bare), or `null` if malformed. */
 export function idempotencyKey(header: string): string | null {
   const key = /^"(.*)"$/.exec(header.trim())?.[1] ?? header.trim()
@@ -51,12 +49,37 @@ const plain = (status: number, text: string): Response =>
     headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
   })
 
-const conflict = (changed: boolean) =>
-  changed
-    ? plain(422, 'Idempotency-Key reused for a different request')
-    : plain(409, 'A request with this Idempotency-Key is in progress')
+const conflict = (changed: boolean) => {
+  if (changed) return plain(422, 'Idempotency-Key reused for a different request')
+  const running = plain(409, 'A request with this Idempotency-Key is in progress')
+  running.headers.set('retry-after', String(IDEMPOTENCY_RETRY_AFTER))
+  return running
+}
 
 const empty = (status: number) => status === 204 || status === 205 || status === 304
+
+/**
+ * What a request sent: its type, and its body in one part. A form with files has a boundary in both, which a client
+ * makes anew each time it sends the form: its type is without it here, and its body in the parts between.
+ */
+function sent(type: string, body: Uint8Array): { type: string; parts: Uint8Array[] } {
+  const [, kind, boundary, rest] =
+    /^(multipart\/form-data;.*?)boundary="?([^";]+)(.*)$/.exec(type) ?? []
+  if (!boundary) return { type, parts: [body] }
+  const marker = new TextEncoder().encode(`\n--${boundary}`)
+  const parts: Uint8Array[] = []
+  let from = 0
+  // (The one that begins the body has no line before it.)
+  let line = -1
+  do {
+    if (marker.every((byte, i) => i === 0 || body[line + i] === byte)) {
+      parts.push(body.subarray(from, line + 3))
+      from = line + marker.length
+    }
+    line = body.indexOf(10, line + 1)
+  } while (line >= 0)
+  return { type: `${kind}${rest}`, parts: [...parts, body.subarray(from)] }
+}
 
 /** Identity-bearing fields and the representation, in the same order on each runtime. */
 function identity(api?: ApiOptions) {
@@ -70,8 +93,9 @@ function identity(api?: ApiOptions) {
   }
   const fields = [...headers].sort()
   const credentials = [...cookies].sort()
-  return (ctx: RequestContext, scope: string) => {
+  return (ctx: RequestContext, scope: string, body: Uint8Array): Uint8Array<ArrayBuffer> => {
     const { request, url } = ctx
+    const { type, parts } = sent(request.headers.get('content-type') ?? '', body)
     const values = [
       scope,
       request.method,
@@ -79,10 +103,21 @@ function identity(api?: ApiOptions) {
       url.pathname + url.search,
       ctx.tls.peer?.fingerprint256 ?? '',
     ]
-    for (const name of fields) values.push(`h${name}`, request.headers.get(name) ?? '')
+    for (const name of fields)
+      values.push(`h${name}`, name === 'content-type' ? type : (request.headers.get(name) ?? ''))
     for (const name of credentials)
       values.push(`c${name}`, cookieNamed(request.headers.get('cookie'), name) ?? '')
-    return new TextEncoder().encode(`${JSON.stringify(values)}\n`)
+    // Where the boundary stood: a line of a file that looks like the end of a part is not one.
+    if (parts.length > 1) values.push(parts.map((part) => part.length).join())
+    const head = new TextEncoder().encode(`${JSON.stringify(values)}\n`)
+    const all = new Uint8Array(head.length + body.length)
+    all.set(head)
+    let size = head.length
+    for (const part of parts) {
+      all.set(part, size)
+      size += part.length
+    }
+    return all.subarray(0, size)
   }
 }
 
@@ -116,12 +151,8 @@ export function idempotencyCode(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL):
     const ttl = options.ttl ?? defaultTtl
     if (!Number.isSafeInteger(ttl) || ttl <= 0)
       throw new Error('[fyrqo] idempotent.ttl must be a positive integer in seconds')
-    const body = await request.clone().arrayBuffer()
-    const head = identify(ctx, scope)
-    const all = new Uint8Array(head.length + body.byteLength)
-    all.set(head)
-    all.set(new Uint8Array(body), head.length)
-    const f = toHex(await crypto.subtle.digest('SHA-256', all))
+    const body = new Uint8Array(await request.clone().arrayBuffer())
+    const f = toHex(await crypto.subtle.digest('SHA-256', identify(ctx, scope, body)))
     const name = `${scope}:${key}`
     for (let held = claims.get(name); held; held = claims.get(name)) {
       if (await held.run.goesOn()) return conflict(held.f !== f)

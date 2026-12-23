@@ -39,6 +39,7 @@ import { type Operation, operationOf, unauthorized } from './contract.ts'
 import { cookieNamed, createCookies, headerSetter } from './cookies.ts'
 import { corsCode } from './cors.ts'
 import { clientGone, goneResponse } from './disconnect.ts'
+import { pagesAhead } from './document.ts'
 import { answerElsewhere } from './elsewhere.ts'
 import { etagCode } from './etag.ts'
 import { type I18nRuntime, pageFile, requestLocale } from './i18n.ts'
@@ -61,6 +62,7 @@ import {
   wantsHtml,
 } from './request-context.ts'
 import {
+  clearPagesAhead,
   endpointAnswer,
   error,
   finish,
@@ -137,6 +139,8 @@ export function createAppHandler(app: App): Handler {
   const cors = app.options?.cors || null
   // Without rules from the build (an app made by hand), no headers: security headers are sent only when asked for.
   const headerRules = app.options?.headers ?? []
+  /** Whether browsers make pages of this app ahead: the answer to a change lets those go. */
+  const ahead = pagesAhead(app.options ?? {}) && app.routes.some((r) => r.page)
   const code = builtinCode(app)
   if (cors) code.cors?.check(cors)
   /** Route rules (RFC 0019 §7): `backend.cors`, the config's path rules, then each route's own. */
@@ -680,6 +684,7 @@ export function createAppHandler(app: App): Handler {
           resolvedPaths.get(request),
           versionedPaths?.get(request),
         )
+      if (ahead) response = clearPagesAhead(request, response)
       const page = localePages?.get(request)
       if (i18n && page) {
         localePages?.delete(request)

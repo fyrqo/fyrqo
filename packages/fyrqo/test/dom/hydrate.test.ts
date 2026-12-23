@@ -315,7 +315,7 @@ export function Chart(props) {
   })
 })
 
-test('a static slot adopts its exact server nodes once and invalidates on navigation', async () => {
+test('a static slot adopts its exact server nodes once, and is no input of the island', async () => {
   const source = `'use island'
     export function Frame({children}) { return <section><i>before</i>{children}<i>after</i></section> }`
   let reads = 0
@@ -331,8 +331,9 @@ test('a static slot adopts its exact server nodes once and invalidates on naviga
   const dispose = hydrate(() => Comp(JSON.parse(data)), el)
   expect(el.textContent).toBe('beforeserver-only textafter')
   expect(identical(nodes(el), before)).toBe(true)
+  // With other children a navigation keeps the island: these have a tag of their own (morph-children.test.ts).
   const next = await serve(source, 'Frame', { children: 'changed' })
-  expect(data).not.toBe(next.data)
+  expect(next.data).toBe(data)
   dispose()
   el.remove()
   next.el.remove()

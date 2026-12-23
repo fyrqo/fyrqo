@@ -185,6 +185,21 @@ pub fn stream(events: &crate::Value) -> Result<Response> {
     Ok(response)
 }
 
+/// Whether a request with this method may change something (all but the safe ones, RFC 9110 §9.2.1).
+pub(crate) fn changes(method: &http::Method) -> bool {
+    use http::Method;
+    matches!(*method, Method::POST | Method::PUT | Method::PATCH | Method::DELETE)
+}
+
+/// The answer to a change lets go of the pages the browser made ahead: they show what was there before it. An app's
+/// own `Clear-Site-Data` stays.
+pub(crate) fn clear_pages_ahead(method: &http::Method, response: &mut Response) {
+    if changes(method) && response.status().as_u16() < 400 {
+        let value = HeaderValue::from_static(crate::defaults::CLEAR_PAGES_AHEAD);
+        response.headers_mut().append("clear-site-data", value);
+    }
+}
+
 pub(crate) fn navigation_redirect(
     method: &http::Method,
     headers: &http::HeaderMap,

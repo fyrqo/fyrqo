@@ -163,7 +163,7 @@ export const navigation: Spec = {
         ),
         prefetchTtl: num('Milliseconds a prefetched page stays fresh.', d.NAV_PREFETCH_TTL),
         fetchTimeout: whole(
-          'Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline.',
+          'Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline. A posted form has none unless you set one.',
           d.NAV_FETCH_TIMEOUT,
           0,
         ),

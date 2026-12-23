@@ -365,13 +365,22 @@ impl Render {
                 catalog: catalog.clone(),
             });
         }
+        // The browser finds the children by their marks. A list: do not expect any.
+        let shown = !only && !shows_nothing(&props.get("children"));
+        let tag = if shown { children_tag(&html) } else { None };
+        let children = match (&tag, shown) {
+            (Some(_), _) => Value::str("{}"),
+            (None, true) => Value::array(vec![Value::from(crate::download::etag(&html))]),
+            (None, false) => Value::Undefined,
+        };
         let data =
-            escape(&serialize_props(&props, &html, only, name, self.dev.then_some(self.props_warn))?).into_owned();
+            escape(&serialize_props(&props, children, only, name, self.dev.then_some(self.props_warn))?).into_owned();
         let l = catalog.map(|c| format!(" data-l=\"{}\"", escape(&c))).unwrap_or_default();
         let s = format!(
-            "{l}{}{}",
+            "{l}{}{}{}",
             if strategy == "visible" { String::new() } else { format!(" data-s=\"{strategy}\"") },
-            if only { " data-u" } else { "" }
+            if only { " data-u" } else { "" },
+            tag.map(|k| format!(" data-k=\"{k}\"")).unwrap_or_default()
         );
         Ok(Value::html(format!(
             "<fyrqo-island data-c=\"{}\" data-e=\"{}\" data-p=\"{data}\"{s}>{html}</fyrqo-island>",
@@ -386,8 +395,27 @@ fn shows_nothing(v: &Value) -> bool {
     !v.truthy() || matches!(v, Value::Bool(_)) || matches!(v, Value::Array(items) if items.is_empty())
 }
 
-/// `warn`: in dev, the size of props that gets a warning.
-fn serialize_props(props: &Value, html: &str, only: bool, name: &str, warn: Option<usize>) -> Result<String> {
+/// A tag of the children in the HTML of an island (`data-k`): a navigation keeps the island and puts in only what is new
+/// among them. Empty while some of the HTML is still to come: then they are compared each time. `None` if the HTML has
+/// no marks of them, or their text elsewhere too, in a label for example: the browser cannot write that, so the island
+/// starts again when they change. As `childrenTag` in the TS runtime.
+fn children_tag(html: &str) -> Option<String> {
+    let mark = "<!--{-->";
+    let start = html.find(mark)?;
+    let end = html.rfind("<!--}-->")?;
+    let children = html.get(start + mark.len()..end)?;
+    // (Around them only: a long text takes a while to find in itself.)
+    if !children.is_empty() && (html[..start].contains(children) || html[end..].contains(children)) {
+        return None;
+    }
+    if html.contains("<fyrqo-suspense ") {
+        return Some(String::new());
+    }
+    Some(crate::download::etag(children).trim_start_matches("W/\"").trim_end_matches('"').to_string())
+}
+
+/// `children`: what the browser gets in place of HTML. `warn`: in dev, the size of props that gets a warning.
+fn serialize_props(props: &Value, children: Value, only: bool, name: &str, warn: Option<usize>) -> Result<String> {
     let dev = warn.is_some();
     let mut out = Vec::new();
     for (key, v) in props.entries() {
@@ -396,19 +424,7 @@ fn serialize_props(props: &Value, html: &str, only: bool, name: &str, warn: Opti
         }
         if key == "children" {
             if !only {
-                let tag = || Value::from(crate::download::etag(html));
-                // In a list: this HTML has no marks of them, so that the browser does not miss any.
-                let marked = html.contains("<!--{-->");
-                out.push((
-                    key,
-                    if shows_nothing(&v) {
-                        v
-                    } else if marked {
-                        tag()
-                    } else {
-                        Value::array(vec![tag()])
-                    },
-                ));
+                out.push((key, if shows_nothing(&v) { v } else { children.clone() }));
             }
             continue;
         }
@@ -507,8 +523,8 @@ mod tests {
             show(Value::array(vec![p(), Value::str("a > b"), Value::from(2)])).1,
             "<!--[--><!--{--><p>x</p>a &gt; b2<!--}--><!--]--><p>x</p>a &gt; b2"
         );
-        // The browser gets a tag of the HTML, in a list if that has no marks of the children.
-        assert!(show(p()).0.starts_with("{&quot;children&quot;:&quot;W/"), "{}", show(p()).0);
+        // Their text is in the HTML a second time: a tag of all of it, in a list.
+        assert!(show(p()).0.starts_with("{&quot;children&quot;:[&quot;W/"), "{}", show(p()).0);
         let html = futures_executor::block_on(r.island(
             "/box.tsx",
             "Box",
@@ -520,6 +536,29 @@ mod tests {
             html.unwrap().to_js_string(),
             "<fyrqo-island data-c=\"/_fyrqo/box.js\" data-e=\"Box\" data-p=\"{&quot;children&quot;:[&quot;W/\\&quot;d-113g45i\\&quot;&quot;]}\"><b>closed</b></fyrqo-island>"
         );
+        // Shown once, between the marks: these have a tag of their own.
+        let once = |children: Value| {
+            let props = Value::object([("children", children)]);
+            let own = r.island_props("/box.tsx", &props);
+            let slot = move |r: Render| async move {
+                let mut out = String::from("<b>");
+                r.hole(&mut out, &own.get("children"));
+                Ok(Value::html(out + "</b>"))
+            };
+            let html = futures_executor::block_on(r.island("/box.tsx", "Box", props, slot, None));
+            html.unwrap().to_js_string()
+        };
+        let box_of = |tag: &str, children: &str| {
+            format!(
+                "<fyrqo-island data-c=\"/_fyrqo/box.js\" data-e=\"Box\" data-p=\"{{&quot;children&quot;:&quot;{{}}&quot;}}\" data-k=\"{tag}\"><b><!--[--><!--{{-->{children}<!--}}--><!--]--></b></fyrqo-island>"
+            )
+        };
+        assert_eq!(once(p()), box_of("8-keeiu0", "<p>x</p>"));
+        // A component among them that shows nothing here, and something on the next page.
+        assert_eq!(once(Value::html("")), box_of("0-ztntfp", ""));
+        // Some of it is still to come: no tag tells whether they are the same.
+        let late = "<fyrqo-suspense id=\"fq1\">…</fyrqo-suspense>";
+        assert_eq!(once(Value::html(late)), box_of("", late));
         // A text is an attribute too, as it was.
         assert_eq!(show(Value::str("a > b")).1, "<!--[--><!--{-->a &gt; b<!--}--><!--]--> title=\"a &gt; b\"a &gt; b");
         // Nothing to show: no marks, and the island gets the value itself.

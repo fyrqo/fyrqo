@@ -1,6 +1,9 @@
 import '../dom/setup.ts'
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { renderToString, SSRNode } from '#server/runtime'
+import { hydrate } from '../../src/dom/index.ts'
 import type { I18nConfig, SwapHooks } from '../../src/i18n/index.ts'
+import { type Component, islands, press } from '../dom/islands.ts'
 
 // Pages with one address for all their languages (`query` and `none` routing), as the client router and the switch
 // change them in the browser. `e2e/locale-files.test.ts` walks a built site in a real one.
@@ -9,6 +12,8 @@ const SWAP = Symbol.for('fyrqo.swap')
 const NAV = Symbol.for('fyrqo.navigation')
 const real = globalThis.fetch
 const before = location.href
+
+const { load: compiled } = islands('language-switch')
 
 let copies = 0
 /** `fyrqo/i18n` as an app with this routing loads it, on a page in Spanish. */
@@ -133,13 +138,18 @@ describe('a page that comes in another language than the reader’s', () => {
 
 describe('the switch on such a page', () => {
   test('asks the router for the same address in place of the open one', async () => {
-    const calls: [string, object][] = []
-    g[NAV] = { go: async (url: string, o: object) => void calls.push([url, o]) }
+    const calls: [string, object?][] = []
+    g[NAV] = {
+      go: async (url: string, o: object) => void calls.push([url, o]),
+      drop: () => void calls.push(['the pages fetched ahead go']),
+    }
     history.replaceState(null, '', '/about?x=1#team')
     await (await load('none')).i18n.setLocale('de')
     await (await load('query')).i18n.setLocale('de')
     expect(calls).toEqual([
+      ['the pages fetched ahead go'],
       ['/about?x=1#team', { type: 'code', replace: true }],
+      ['the pages fetched ahead go'],
       ['/about?x=1&lang=de#team', { type: 'code', replace: false }],
     ])
   })
@@ -154,17 +164,66 @@ describe('the switch on such a page', () => {
     expect([location.pathname + location.hash, history.length]).toEqual(['/about#team', entries])
   })
 
-  test('with `switch: reload` the page loads again, also at an address with a fragment', async () => {
-    const { i18n } = await load('none', { switch: 'reload' })
+  test('keeps the state of an island, whose children come in the other language', async () => {
+    const source = `import { signal } from 'fyrqo'
+export function Panel(props) {
+  'use island'
+  const count = signal(0)
+  return <section><button onDblClick={() => count.value++}>{count.value}</button>{props.children}</section>
+}`
+    const [server, browser] = [await compiled(source, 'ssr'), await compiled(source, 'dom')]
+    const ctx = { resolveIsland: () => '/island.js', islands: [], dev: false }
+    const page = (lang: string) =>
+      html(lang, '/about').replace(/<p>.*<\/p>/, (p) =>
+        renderToString(() => (server.Panel as Component)({ children: new SSRNode(p) }), ctx),
+      )
+    const { i18n } = await load('none')
+    history.replaceState(null, '', '/about')
+    document.body.innerHTML = page('es').replace(/^.*<body>|<\/body>.*$/g, '')
+    const island = document.querySelector('fyrqo-island') as HTMLElement
+    hydrate(() => (browser.__fi_Panel as Component)(JSON.parse(island.dataset.p ?? '')), island)
+    press(island.querySelector('button'))
+    files['/about.de.html'] = page('de')
+    await i18n.setLocale('de')
+    expect(document.querySelector('fyrqo-island') === island).toBe(true)
+    expect(island.textContent).toBe('1de')
+    press(island.querySelector('button'))
+    expect(island.textContent).toBe('2de')
+  })
+
+  test('without the router: a page that cannot be put in is loaded', async () => {
+    const reload = spyOn(location, 'reload').mockImplementation(() => {})
+    const refused = spyOn(Range.prototype, 'createContextualFragment').mockImplementation(() => {
+      throw new TypeError('refused')
+    })
+    files['/about.de.html'] = html('de', '/about').replace('</p>', '</p><script>1</script>')
+    try {
+      const { i18n } = await load('none')
+      history.replaceState(null, '', '/about#team')
+      await i18n.setLocale('de')
+      expect(reload).toHaveBeenCalledTimes(1)
+    } finally {
+      reload.mockRestore()
+      refused.mockRestore()
+    }
+  })
+
+  test('with `switch: reload`, and where the page cannot be fetched, the browser loads it, also at a place in it', async () => {
     const reload = spyOn(location, 'reload').mockImplementation(() => {})
     const assign = spyOn(location, 'assign').mockImplementation(() => {})
     try {
-      history.replaceState(null, '', '/about#team')
-      await i18n.setLocale('de')
-      expect([reload.mock.calls.length, assign.mock.calls]).toEqual([1, []])
-      history.replaceState(null, '', '/about')
-      await i18n.setLocale('de')
-      expect([reload.mock.calls.length, assign.mock.calls]).toEqual([1, [['/about']]])
+      for (const [how, page] of [
+        ['reload', '/about'],
+        ['swap', '/not-there'],
+      ] as const) {
+        const { i18n } = await load('none', { switch: how })
+        for (const place of ['#team', '']) {
+          history.replaceState(null, '', page + place)
+          await i18n.setLocale('de')
+          expect([reload.mock.calls.length, assign.mock.calls]).toEqual([1, []])
+          reload.mockClear()
+        }
+      }
     } finally {
       reload.mockRestore()
       assign.mockRestore()
