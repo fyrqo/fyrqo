@@ -252,6 +252,22 @@ test('switching an unmodified starter to a generated theme keeps token rules wit
   }
 })
 
+test('the stylesheet of an older starter, with no layer, gets the tokens too', async () => {
+  const parts = await starterParts()
+  const older = parts
+    .appStyles(false)
+    .replace(/^\/\*.*\n/m, '')
+    .replace(/@layer base \{\n([\s\S]*?)\n\}/g, (_, rules: string) => rules.replace(/^ {2}/gm, ''))
+  expect(older).not.toContain('@layer')
+  const { read, add } = app('export default {}', { 'src/app.css': older })
+  await add('prismora')
+  expect(read('src/app.css')).toBe(parts.appStyles(true))
+  const own = older.replace('42rem', '60rem')
+  const authored = app('export default {}', { 'src/app.css': own })
+  await authored.add('prismora')
+  expect(authored.read('src/app.css')).toBe('@import "@prismora/elements/css/theme.css";\n' + own)
+})
+
 test('only real theme imports count, including ordered layers and quoted URLs', async () => {
   for (const suffix of ['', '/foundation.css', '/foundation-core.css', '/core.css', '/theme.css']) {
     const css = `@layer base, page;\n@import url("@prismora/elements/css${suffix}") layer(base);`

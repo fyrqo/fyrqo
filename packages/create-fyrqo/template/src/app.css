@@ -1,26 +1,29 @@
-:root {
-  color-scheme: light dark;
-  line-height: 1.6;
-}
+/* In a layer, so that every rule of your own, and those of a design system, win over these. */
+@layer base {
+  :root {
+    color-scheme: light dark;
+    line-height: 1.6;
+  }
 
-body {
-  margin: 0;
-}
+  body {
+    margin: 0;
+  }
 
-main {
-  max-inline-size: 42rem;
-  margin-inline: auto;
-  padding: 2rem 1.25rem;
-}
+  main {
+    max-inline-size: 42rem;
+    margin-inline: auto;
+    padding: 2rem 1.25rem;
+  }
 
-button {
-  font: inherit;
-  min-block-size: 2.75rem;
-  padding: 0.4rem 1rem;
-  cursor: pointer;
-}
+  button {
+    font: inherit;
+    min-block-size: 2.75rem;
+    padding: 0.4rem 1rem;
+    cursor: pointer;
+  }
 
-button:focus-visible {
-  outline: 2px solid CanvasText;
-  outline-offset: 3px;
+  button:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 3px;
+  }
 }

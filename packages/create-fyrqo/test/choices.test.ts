@@ -224,6 +224,11 @@ test('theme selection keeps the layout and focus indicator with no component scr
     expect(css.includes('--pm-color-accent-on-solid')).toBe(themed)
     expect(css.includes('#ff6a00')).toBe(!themed)
     expect(css.includes('@import')).toBe(themed)
+    // Rules of the app's own and of a design system win over the starter's, which are all in a layer before those.
+    expect(css.replace(/@layer base \{\n(?: {2}.*\n|\n)*\}\n/g, '').trim()).toBe(
+      (themed ? '@layer base;\n@import "@prismora/elements/css/theme.css";\n\n\n' : '') +
+        '/* In a layer, so that every rule of your own, and those of a design system, win over these. */',
+    )
     const pkg = readFileSync(join(root, 'package.json'), 'utf8')
     for (const [name, version] of Object.entries(libraries.prismora))
       expect(pkg.includes(`"${name}": "${version}"`)).toBe(themed)

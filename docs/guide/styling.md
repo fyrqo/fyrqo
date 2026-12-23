@@ -155,6 +155,11 @@ or `app.css`. With a theme in the layout it can drop the default import from an 
 starter and keep the button and focus rules. Review the plan, then apply it without `--dry-run`.
 For customized styles or indirect imports, keep just one palette in the files you maintain.
 
+The starter's own rules, such as the width of `main` and the look of `button`, are in `@layer base` in `src/app.css`.
+Rules outside a layer and Prismora's win over them, whatever the selector. A page that brings a whole application
+frame has a `<main>` of its own, and a document takes one: put `<main>` in a layout that the page is not under,
+for example `src/routes/(site)/+layout.tsx` for the others.
+
 Prismora's elements write their HTML through [Trusted Types](/docs/security) policies: `lit-html`, from the
 library they are built with, and `prismora`. With `securityHeaders({ preset: 'strict' })`, which every new
 app has, the browser accepts only the policies on a list, and an element whose policy is not there does not
