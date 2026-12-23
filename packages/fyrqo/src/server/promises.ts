@@ -5,6 +5,7 @@
  */
 import { LOADER_PROMISE_VALUES } from '#config/defaults'
 import { PROMISES_KEY } from '#config/keys'
+import { logError } from '#config/log'
 import { currentScope, type Scope } from '#core'
 
 /** A class instance may do work when it is read (a database row, a response), so only plain objects are searched. */
@@ -114,6 +115,6 @@ export function listen(promise: Promise<unknown>): void {
   promise.catch((error) => {
     const page = promisesOf(scope)
     if (page) page.failed(error)
-    else console.error('[fyrqo] a deferred promise failed outside a page:', error)
+    else logError(null, 'a deferred promise failed outside a page', error)
   })
 }

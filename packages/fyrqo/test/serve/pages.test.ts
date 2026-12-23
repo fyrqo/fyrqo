@@ -173,6 +173,84 @@ describe('what names a page counts for its address in every language', () => {
   })
 })
 
+describe('an address that names no language, where the others have a prefix', () => {
+  const spanish = { 'accept-language': 'es-MX,en;q=0.5' }
+  const saved = { 'accept-language': 'es', cookie: 'fyrqo-locale=de' }
+  type Answer = Awaited<ReturnType<ReturnType<typeof server>>>
+  const said = (r: Answer) => [r.status, r.file ?? r.headers.get('location'), r.headers.get('vary')]
+
+  test('the home page: its file for a reader of the source, the way to their own for others', async () => {
+    const ask = server(options('prefix-except-source'))
+    for (const [path, headers, answer] of [
+      ['/', {}, [200, 'index.html', 'Cookie, Accept-Language']],
+      ['/?from=mail', spanish, [302, '/es?from=mail', 'Cookie, Accept-Language']],
+      ['/', saved, [302, '/de', 'Cookie']],
+      ['/', { ...spanish, cookie: 'fyrqo-locale=en' }, [200, 'index.html', 'Cookie']],
+      // These name a language: the source's own, and Spanish.
+      ['/about', saved, [200, 'about.html', null]],
+      ['/es', saved, [200, 'es.html', null]],
+    ] as const)
+      expect([path, ...said(await ask(path, headers))]).toEqual([path, ...answer])
+  })
+
+  test('with a prefix for every language, the page the build has at `/` is for static hosts', async () => {
+    const ask = server(options('prefix'), { own: ['/index.html'] })
+    for (const [headers, to] of [
+      [{}, '/en?from=mail'],
+      [spanish, '/es?from=mail'],
+      [saved, '/de?from=mail'],
+    ] as const)
+      expect(said(await ask('/?from=mail', headers)).slice(0, 2)).toEqual([302, to])
+  })
+
+  test('`neutralPaths` count for files, whose answer is then one reader’s', async () => {
+    const ask = server(options('prefix-except-source', { neutralPaths: ['/about'] }))
+    expect(said(await ask('/about', saved)).slice(0, 2)).toEqual([302, '/de/%C3%BCber'])
+    const own = await ask('/about')
+    expect(said(own)).toEqual([200, 'about.html', 'Cookie, Accept-Language'])
+    expect(own.headers.get('cache-control')).toBe('private, no-store')
+    // Left out of the list, and a file by its own name: the language they are written in.
+    for (const path of ['/', '/docs/intro', '/about.html']) {
+      const r = await ask(path, saved)
+      expect([path, r.status, r.headers.get('vary')]).toEqual([path, 200, null])
+      expect(r.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate')
+    }
+  })
+
+  test('an endpoint has no language', async () => {
+    const i18n = options('prefix')
+    const routes: RouteDef[] = [
+      { id: '/plans', pattern: '/plans', endpoint: { GET: () => new Response() }, layouts: [] },
+      { id: '/', pattern: '/', page, layouts: [] },
+    ]
+    const manifest = { islands: {}, loader: '' }
+    const handler = createHandler({ routes, manifest, options: { i18n }, i18n: resolve })
+    const request = new Request('http://acme.test/plans', { headers: saved })
+    expect(handler.page(request, '/plans')).toEqual({ path: '/plans' })
+    expect(handler.page(request, '/')).toBeNull()
+  })
+
+  test('a language the country suggests is kept by the app, which can set the cookie', () => {
+    const i18n = options('prefix-except-source', {
+      detect: ['url', 'cookie', 'country'],
+      countries: { US: 'en', ES: 'es' },
+      persistCountry: true,
+    })
+    const handler = createHandler({
+      routes,
+      manifest: { islands: {}, loader: '' },
+      options: { i18n },
+      i18n: resolve,
+    })
+    const at = (country: string, headers: Record<string, string> = {}) =>
+      handler.page(new Request('http://acme.test/', { headers }), '/', { country })
+    expect(at('US')).toBeNull()
+    expect(at('ES')).toBeNull()
+    expect(at('FR')).toEqual({ path: '/', vary: ['*'], noStore: true })
+    expect(at('ES', { cookie: 'fyrqo-locale=en' })).toMatchObject({ vary: ['Cookie'] })
+  })
+})
+
 describe('one address for every language', () => {
   const spanish = { 'accept-language': 'es-MX,en;q=0.5' }
   const saved = { 'accept-language': 'es', cookie: 'fyrqo-locale=de' }

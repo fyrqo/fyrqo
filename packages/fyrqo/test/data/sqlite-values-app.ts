@@ -26,8 +26,8 @@ for (const { sql, several } of vectors.texts) {
   const ways = [
     db.run(sql),
     db.query(sql),
-    db.batch([{ sql }]),
-    db.transaction((tx) => tx.run(sql)),
+    db.batch?.([{ sql }]),
+    db.transaction?.((tx) => tx.run(sql)),
   ]
   for (const way of await Promise.allSettled(ways))
     refused.push(way.status === 'rejected' ? String(way.reason) : `ran: ${sql}`)

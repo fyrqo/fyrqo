@@ -20,6 +20,8 @@ writeFileSync(join(site, 'file.txt'), '0123456789')
 writeFileSync(join(site, 'about.html'), '<h1>about</h1>')
 writeFileSync(join(site, '_fyrqo', 'app-1.js'), `console.log(${JSON.stringify('x'.repeat(2000))})`)
 writeFileSync(join(site, '.secret'), 'no')
+mkdirSync(join(site, '.well-known'))
+for (const name of ['security.txt', '.secret']) writeFileSync(join(site, '.well-known', name), name)
 
 async function bundle(target: 'node'): Promise<string> {
   const out = join(work, 'bundle')
@@ -228,6 +230,14 @@ const checks: Check[] = [
       const a = await fetch(`${b}/.secret`)
       const c = await fetch(`${b}/%2e%2e/%2e%2e/etc/passwd`)
       return ok(a.status === 404 && c.status === 404, [a.status, c.status])
+    },
+  ],
+  [
+    '/.well-known/ served, a dotfile in it refused',
+    async (b) => {
+      const open = await fetch(`${b}/.well-known/security.txt`)
+      const inside = await fetch(`${b}/.well-known/.secret`)
+      return ok(open.status === 200 && inside.status === 404, [open.status, inside.status])
     },
   ],
   [

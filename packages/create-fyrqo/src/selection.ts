@@ -12,9 +12,42 @@ export interface RouteLists {
 /** Patterns as regexes, made once each: patterns come from the config, so there are as many as it has. */
 const compiled = new Map<string, RegExp>()
 
-/** True if `path` is the pattern's path or under it (see the module's comment); with `exact`, that path alone. */
+/**
+ * A path or a pattern as it reads: `/caf%C3%A9` is `/café`, `/users/%40me` is `/users/@me`, as a route gets its params.
+ * `%25`, `%2F` and `%2A` stay, because `%`, `/` and `*` mean something else here.
+ */
+export function readable(path: string): string {
+  if (!path.includes('%')) return path
+  return path
+    .split('/')
+    .map((segment) => {
+      try {
+        return decodeURIComponent(
+          segment.replace(
+            /%(?:(2[5af])|(?![\da-f]{2}))/gi,
+            (_, kept = '25') => `%25${String(kept).toUpperCase()}`,
+          ),
+        )
+      } catch {
+        return segment
+      }
+    })
+    .join('/')
+}
+
+const reads = (pattern: string, path: string, exact: boolean): boolean =>
+  pathExpression(readable(pattern), exact).test(path)
+
+/**
+ * True if `path` is the pattern's path or under it (see the module's comment); with `exact`, that path alone. However
+ * the two are escaped; and a param with an encoded `/` (`/files/a%2Fb`) is under `/files/a` too: the app reads `a/b`.
+ */
 export function pathMatches(pattern: string, path: string, exact = false): boolean {
-  return pathExpression(pattern, exact).test(path)
+  const asked = readable(path)
+  return (
+    reads(pattern, asked, exact) ||
+    (asked.includes('%2F') && reads(pattern, asked.replaceAll('%2F', '/'), exact))
+  )
 }
 
 /** The compiled path rule for serialized static detection. */
@@ -55,6 +88,15 @@ export function matchesAny(patterns: readonly PathPattern[], path: string): bool
 
 /** True if the lists serve `path`: in `include` (when given), and not in `exclude`. */
 export function served(lists: RouteLists | undefined, path: string): boolean {
-  if (lists?.include && !matchesAny(lists.include, path)) return false
-  return !(lists?.exclude && matchesAny(lists.exclude, path))
+  const { include, exclude } = lists ?? {}
+  // `include` opens: an encoded `/` brings nothing in that is not under one of its paths as it was asked for.
+  if (include) {
+    const asked = readable(path)
+    const names = (p: PathPattern): boolean => {
+      const { path: pattern, exact } = patternOf(p)
+      return reads(pattern, asked, exact)
+    }
+    if (!include.some(names)) return false
+  }
+  return !(exclude && matchesAny(exclude, path))
 }

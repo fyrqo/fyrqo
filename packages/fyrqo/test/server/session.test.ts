@@ -2,7 +2,7 @@ import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { compile } from '#compiler'
-import type { PageModule } from '#router'
+import type { PageModule, RouteDef } from '#router'
 import { SERVER_EXPORTS } from '../../src/compiler/server-exports.ts'
 import { securityRule } from '../../src/config/headers.ts'
 import {
@@ -12,6 +12,7 @@ import {
   serializeCookie,
 } from '../../src/server/cookies.ts'
 import { createHandler, redirect } from '../../src/server/handler.ts'
+import { SSRNode } from '../../src/server/runtime.ts'
 import {
   loadSession,
   memorySessionStore,
@@ -438,6 +439,76 @@ describe('the handler', () => {
       delete process.env.FYRQO_TEST_SESSION
       error.mockRestore()
       warn.mockRestore()
+    }
+  })
+
+  test('an answer with its cookie is for one visitor, whatever else says that caches may keep it', async () => {
+    process.env.FYRQO_TEST_SESSION = KEY
+    const cache = 'public, max-age=300, s-maxage=3600'
+    const cdn = ['CDN-Cache-Control', 'Cloudflare-CDN-Cache-Control', 'Surrogate-Control']
+    const page = (over: Partial<PageModule>): PageModule => ({
+      default: () => new SSRNode('<p>news</p>') as never,
+      ...over,
+    })
+    const leaves: Record<string, Partial<RouteDef>> = {
+      '/config': { page: page({}) },
+      '/own': { page: page({ cache }) },
+      '/copy': { page: page({ revalidate: 60 }) },
+      '/loader': {
+        page: page({
+          loader: (ctx) => {
+            for (const name of ['Cache-Control', ...cdn]) ctx.setHeader(name, cache)
+          },
+        }),
+      },
+      '/api': {
+        endpoint: { GET: () => new Response('news', { headers: { [cdn[0] ?? '']: cache } }) },
+      },
+    }
+    const handle = createHandler({
+      manifest,
+      routes: Object.entries(leaves).map(([id, leaf]) => ({
+        id,
+        pattern: id,
+        layouts: [],
+        ...leaf,
+      })),
+      hooks: {
+        handle: ({ ctx, resolve }) => {
+          if (ctx.url.search) ctx.session.set('userId', 'u1')
+          return resolve(ctx)
+        },
+      },
+      options: {
+        session: { cookie: 'sid', secretEnv: 'FYRQO_TEST_SESSION' },
+        headers: [
+          { path: '/', set: Object.fromEntries(cdn.map((name) => [name, cache])) },
+          { path: '/config', set: { 'Cache-Control': cache } },
+        ],
+      },
+    })
+    try {
+      for (const path of Object.keys(leaves)) {
+        const said = async (search: string) => {
+          const accept = path === '/api' ? '*/*' : 'text/html'
+          const res = await handle(
+            new Request(`http://localhost${path}${search}`, { headers: { accept } }),
+          )
+          return {
+            cookie: res.headers.has('set-cookie'),
+            cache: res.headers.get('cache-control')?.split(',')[0] ?? null,
+            cdn: cdn.filter((name) => res.headers.has(name)),
+          }
+        }
+        const everybody = { cookie: false, cache: path === '/api' ? null : 'public', cdn }
+        expect([path, await said('')]).toEqual([path, everybody])
+        expect([path, await said('?sign-in')]).toEqual([
+          path,
+          { cookie: true, cache: 'private', cdn: [] },
+        ])
+      }
+    } finally {
+      delete process.env.FYRQO_TEST_SESSION
     }
   })
 

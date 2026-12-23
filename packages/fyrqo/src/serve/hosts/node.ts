@@ -9,6 +9,7 @@ import {
   REALTIME_MAX_MESSAGE_BYTES,
   REQUEST_TIMEOUT,
 } from '#config/defaults'
+import { logError } from '#config/log'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { endSocket } from '../end-socket.ts'
 import { serveJobsOnly } from '../jobs.ts'
@@ -30,7 +31,7 @@ import { type TlsMaterial, tlsNotes, watchCertificate } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { acceptKey, nodeWebSocket, upgradedResponse } from '../websocket.ts'
 import { loadTls } from './certs.ts'
-import { listening, plan, supervise } from './cluster.ts'
+import { joinOthers, listening, plan, supervise } from './cluster.ts'
 import { inspectorProfiler } from './inspector.ts'
 import {
   adminFront,
@@ -274,7 +275,7 @@ export function nodeListener(
         if (body?.tooLong()) res.setHeader('connection', 'close')
         await writeResponse(response, res, req.method === 'HEAD')
       } catch (e) {
-        console.error('[fyrqo]', e)
+        logError(null, 'a request failed', e)
         if (!res.headersSent)
           res.writeHead(500, undefined, { 'content-type': 'text/plain; charset=utf-8' })
         res.end('Internal Server Error')
@@ -496,6 +497,7 @@ export async function serveNode(
     await ready
     return running
   }
+  await joinOthers(app)
   const server = serverWith(app, opts, {
     host: 'node',
     memory: nodeMemory,

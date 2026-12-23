@@ -56,7 +56,8 @@ describe('what one process keeps for itself', () => {
       '/blog/**': { revalidate: 60 },
       '/api/**': { rateLimit: { limit: 9, window: 60 } },
     }
-    expect(await state({ rules })).toEqual(['cache', 'rateLimit'])
+    // The workers of one machine tell each other what is revalidated: the cache is no state of one alone.
+    expect(await state({ rules })).toEqual(['rateLimit'])
   })
 
   test('`kv` by any way of writing it, and named stores', async () => {
@@ -86,22 +87,19 @@ export const received = (ctx: any, kv: any, more: any, own: any) => ${name}(ctx.
       expect(await state(shared, hook(options))).toEqual([])
   })
 
-  test('stores for everyone, channels and jobs, until something carries them to the others', async () => {
+  test('channels and jobs, until something carries them to the others; never stores for everyone', async () => {
     const files = {
       'stores/flags.ts': `import { defineStore } from 'fyrqo/store'
-export const flags = defineStore('flags', () => ({}), { scope: 'app', sync: true, handoff: false })`,
+export const flags = defineStore('flags', () => ({}), { scope: 'app', handoff: false })`,
       'channels/chat.ts': 'export default {}',
       'jobs/mail.ts': 'export default {}',
     }
     const realtime = { realtime: { transports: ['websocket'] } }
-    expect(await state(realtime, files)).toEqual(['stores', 'channels', 'jobs'])
+    expect(await state(realtime, files)).toEqual(['channels', 'jobs'])
     const hooks = "import { redis } from './redis.ts'\nexport const drivers = { pubsub: redis }"
     const database = { db: { driver: 'sqlite', path: 'app.db' } }
     const all = { ...realtime, jobs: { driver: 'database' }, data: database }
     expect(await state(all, { ...files, 'hooks.ts': hooks })).toEqual([])
-    // Only a store that syncs is carried.
-    const alone = { 'stores/flags.ts': files['stores/flags.ts'].replace(' sync: true,', '') }
-    expect(await state(all, { ...files, ...alone, 'hooks.ts': hooks })).toEqual(['stores'])
     expect(await state({}, files)).toContain('sse')
   })
 
@@ -127,17 +125,14 @@ test('the start has words for every name', async () => {
     {
       'routes/orders/+server.ts': `export const idempotent = {}
 export const rateLimit = { limit: 5, window: 60 }
-export const revalidate = 60
 export const GET = ({ db, kv }) => new Response()`,
       'lib/hooks.ts':
         "import { verifyWebhook } from 'fyrqo/server'\nexport const seen = (r) => verifyWebhook(r, 'x')",
-      'stores/flags.ts':
-        "import { defineStore } from 'fyrqo/store'\ndefineStore('flags', () => ({}), { scope: 'app' })",
       'channels/chat.ts': 'export default {}',
       'jobs/mail.ts': 'export default {}',
     },
   )
-  expect(names).toHaveLength(11)
+  expect(names).toHaveLength(9)
   const said = names.map((name) => perProcessWarning(2, [name]))
   expect(said.filter((text) => text === undefined)).toEqual([])
   const orders = perProcessWarning(4, ['idempotency', 'webhooks']) ?? ''

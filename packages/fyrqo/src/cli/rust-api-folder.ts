@@ -9,6 +9,7 @@
  */
 import { join, relative } from 'node:path'
 import { routeKept } from '#config/paths'
+import { firstOf } from '#config/text'
 import {
   basePrefix,
   endpointPattern,
@@ -319,10 +320,9 @@ export function endpointFolders(config: Config): {
     return home.at
   }
   const warnings = (): string[] =>
-    [...left.values()].map(({ layout, endpoints, text }) => {
-      const more = endpoints.length - LISTED
-      const list = endpoints.slice(0, LISTED).join(', ') + (more > 0 ? ` and ${more} more` : '')
-      return `${layout} does not cover the Rust endpoint${endpoints.length > 1 ? 's' : ''} ${list}.${text}`
-    })
+    [...left.values()].map(
+      ({ layout, endpoints, text }) =>
+        `${layout} does not cover the Rust endpoint${endpoints.length > 1 ? 's' : ''} ${firstOf(endpoints, LISTED)}.${text}`,
+    )
   return { folderOf, warnings }
 }

@@ -17,6 +17,24 @@ export function escapeHtml(s: string): string {
   return /[&<>"']/.test(s) ? s.replace(/[&<>"']/g, (c) => ESC[c] ?? c) : s
 }
 
+const CHARS: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+}
+
+/** The text behind what `escapeHtml` wrote. */
+export const unescapeHtml = (html: string): string =>
+  html.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => CHARS[e] ?? e)
+
+/** The first items of a list for a message, and how many more there are: `/a, /b and 7 more`. */
+export function firstOf(items: readonly string[], shown = 5): string {
+  const more = items.length - shown
+  return items.slice(0, shown).join(', ') + (more > 0 ? ` and ${more} more` : '')
+}
+
 /** Lowercase hex of bytes. */
 export function toHex(bytes: ArrayBuffer | Uint8Array): string {
   let out = ''

@@ -10,8 +10,10 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { bunAdapter } from '../../../src/adapters/bun/index.ts'
 import { denoAdapter } from '../../../src/adapters/deno/index.ts'
 import { netlifyAdapter } from '../../../src/adapters/netlify/index.ts'
+import { nodeAdapter } from '../../../src/adapters/node/index.ts'
 import { bundle } from '../../../src/adapters/utils/index.ts'
 
 const roots: string[] = []
@@ -97,6 +99,27 @@ test('Netlify packs the copies with the function, and none of an earlier build',
     })
     expect(existsSync(join(ctx.root, functions, 'node_modules/@scope/pkg/index.js'))).toBe(packages)
     expect(existsSync(join(ctx.root, functions, 'node_modules/old'))).toBe(false)
+  }
+})
+
+test('a start file sends a prerendered endpoint as its answer was', async () => {
+  const feed = { 'content-type': 'application/rss+xml', 'x-own': '$& 1' }
+  const ctx = built(false, {
+    'dist/client/feed': '<rss/>',
+    'dist/server/serve.json': JSON.stringify({ static: { endpoints: { '/feed': feed } } }),
+  })
+  for (const adapter of [bunAdapter(), nodeAdapter(), denoAdapter()]) await adapter.build(ctx)
+  expect(readFileSync(join(ctx.outDir, 'deno/server.js'), 'utf8')).toContain('$& 1')
+  // Bun runs Node's too.
+  for (const file of ['index.js', 'node/index.js']) {
+    const args = [process.execPath, join(ctx.outDir, file), '--port', '0', '--host', '127.0.0.1']
+    const server = Bun.spawn(args, { stdout: 'pipe' })
+    const { value } = await server.stdout.getReader().read()
+    const url = /http:\S+/.exec(new TextDecoder().decode(value))?.[0]
+    const { headers } = await fetch(new URL('/feed', url))
+    server.kill('SIGKILL')
+    expect([headers.get('content-type'), headers.get('x-own')]).toEqual(Object.values(feed))
+    await server.exited
   }
 })
 

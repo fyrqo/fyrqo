@@ -16,7 +16,7 @@ import type { EndpointModule, RequestContext } from '#router'
 import type { ApiOptions } from '#spec'
 import { waitUntil } from './cache.ts'
 import { cookieNamed } from './cookies.ts'
-import { UNSAFE } from './responses.ts'
+import { type HttpError, refusal, UNSAFE } from './responses.ts'
 
 type Idempotent = NonNullable<EndpointModule['idempotent']>
 type Replay = (
@@ -47,18 +47,15 @@ export function idempotencyKey(header: string): string | null {
   return key.length > 0 && key.length <= 255 && /^[\x21\x23-\x5b\x5d-\x7e]+$/.test(key) ? key : null
 }
 
-const plain = (status: number, text: string): Response =>
-  new Response(text, {
-    status,
-    headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
-  })
+const refused = (ctx: RequestContext, ...why: [number, string, Record<string, string>?]) =>
+  refusal({ set: ctx.setHeader }, ...why)
 
-const conflict = (changed: boolean) => {
-  if (changed) return plain(422, 'Idempotency-Key reused for a different request')
-  const running = plain(409, 'A request with this Idempotency-Key is in progress')
-  running.headers.set('retry-after', String(IDEMPOTENCY_RETRY_AFTER))
-  return running
-}
+const conflict = (ctx: RequestContext, changed: boolean): HttpError =>
+  changed
+    ? refused(ctx, 422, 'Idempotency-Key reused for a different request')
+    : refused(ctx, 409, 'A request with this Idempotency-Key is in progress', {
+        'retry-after': String(IDEMPOTENCY_RETRY_AFTER),
+      })
 
 const empty = (status: number) => status === 204 || status === 205 || status === 304
 
@@ -154,7 +151,7 @@ export function idempotencyCode(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL):
     const header = request.headers.get('idempotency-key')
     if (header === null || !UNSAFE.has(request.method)) return run()
     const key = idempotencyKey(header)
-    if (key === null) return plain(400, 'Malformed Idempotency-Key')
+    if (key === null) throw refused(ctx, 400, 'Malformed Idempotency-Key')
     const ttl = options.ttl ?? defaultTtl
     if (!Number.isSafeInteger(ttl) || ttl <= 0)
       throw new Error('[fyrqo] idempotent.ttl must be a positive integer in seconds')
@@ -162,7 +159,7 @@ export function idempotencyCode(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL):
     const f = toHex(await crypto.subtle.digest('SHA-256', identify(ctx, scope, body)))
     const name = `${scope}:${key}`
     for (let held = claims.get(name); held; held = claims.get(name)) {
-      if (await held.run.goesOn()) return conflict(held.f !== f)
+      if (await held.run.goesOn()) throw conflict(ctx, held.f !== f)
       // The host ended its request on the way. The note in the store still says how long to wait.
       if (claims.get(name) === held) claims.delete(name)
     }
@@ -185,20 +182,21 @@ export function idempotencyCode(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL):
 }
 
 async function replay(
-  { kv, platform }: RequestContext,
+  ctx: RequestContext,
   name: string,
   f: string,
   ttl: number,
   run: () => Promise<Response>,
 ): Promise<Response> {
+  const { kv, platform } = ctx
   const id = ANSWERS + name
   const note = NOTES + name
   const [answered, begun] = await Promise.all([kv.get<Stored>(id), kv.get<Stored>(note)])
   // (Up to 0.23 a store got refusals too.)
   const seen = answered && !failed(answered.s ?? 0) ? answered : begun
   if (seen) {
-    if (seen.f !== f || seen.s === undefined) return conflict(seen.f !== f)
-    if (seen.stream) return plain(409, 'Event streams cannot be replayed')
+    if (seen.f !== f || seen.s === undefined) throw conflict(ctx, seen.f !== f)
+    if (seen.stream) throw refused(ctx, 409, 'Event streams cannot be replayed')
     const headers = new Headers(seen.h ?? [])
     headers.set('idempotency-replayed', 'true')
     return new Response(empty(seen.s) ? null : unbase64url(seen.b ?? ''), {

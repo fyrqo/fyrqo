@@ -146,7 +146,7 @@ The server's own limit comes before a route's, and is 10 MB. Files of 20 MB need
 | `headers` | Response headers by name; `null` removes one | none |
 | `cors` | Cross-origin access in place of `cors()`'s; `false` turns it off | the [`cors()` plugin](/docs/plugins#built-in-plugins) |
 | `bodyLimit` | Largest request body in bytes: a 413 above it (within `server.limits.bodyBytes`, which the server checks first) | none |
-| `timeout` | Milliseconds (or `'30s'`) the route may take to answer: the 504 error page past it. With `revalidate`, the render goes on and the next visitors get its copy | none |
+| `timeout` | Milliseconds (or `'30s'`) the route may take to answer: the 504 error page past it. Only the answer ends: a handler in TypeScript goes on to its end, the Rust server drops it at its next `await`. With `revalidate`, the render goes on and the next visitors get its copy | none |
 | `revalidate` | The [response cache](/docs/caching#cached-routes-revalidate): `60`, or `{ after, every, stale, tags }` | none |
 | `prerender` | Rendered at build time | `false` |
 

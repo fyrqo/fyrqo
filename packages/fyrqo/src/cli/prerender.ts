@@ -2,9 +2,18 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { checkOutputFiles, renderNative } from '#adapters/utils'
+import { type EndpointHeaders, fileAnswer, noteEndpoints } from '#adapters/utils/endpoints'
+import {
+  buildAddress,
+  holdsLocalhost,
+  jobsAt,
+  sayLocalhost,
+  siteOrigin,
+} from '#adapters/utils/origin'
 import { renderPath } from '#adapters/utils/paths'
 import { indexingReport, type RenderReport, renderNativeFiles } from '#adapters/utils/report'
 import { PRERENDER_HEADER } from '#config/defaults'
+import type { HeaderRule } from '#config/headers'
 import type { TrailingSlash } from '#config/paths'
 import { type PrefixRoot, prefixRoot, type StaticPage, sitemap, staticPages } from '#i18n/static'
 import { buildPath, fileFor, prerenderEntries, type RouteDef } from '#router'
@@ -16,7 +25,12 @@ import { freshModule } from './fresh.ts'
 interface ServerEntry {
   handler: (request: Request) => Promise<Response>
   routes: RouteDef[]
-  options?: { trailingSlash?: TrailingSlash; i18n?: I18nOptions; rules?: RulesByPath[] }
+  options?: {
+    trailingSlash?: TrailingSlash
+    i18n?: I18nOptions
+    rules?: RulesByPath[]
+    headers?: HeaderRule[]
+  }
 }
 
 /** The files of a prerendered page: one per locale with `i18n`. */
@@ -124,7 +138,8 @@ const seedKey = (job: Job): string | undefined =>
  * files: `/about` → `about.html`. Hosts serve them without running the server; the server still renders them if a
  * host doesn't. A route with `revalidate` is rendered too, into `seed.js` / `seed.json` next to the server entry:
  * the server's cache starts with that copy and refreshes it on its schedule. `native`: the Rust build renders the
- * same pages with its binary. Returns the URL paths of the pages written as files.
+ * same pages with its binary. `ogSite`: `og.site`, where the site runs if `i18n.site` doesn't say. Returns the URL paths
+ * of the pages written as files.
  */
 export async function prerenderPages(
   serverEntry: string,
@@ -132,9 +147,11 @@ export async function prerenderPages(
   log: (message: string) => void,
   native?: NativeRenderer,
   output?: RenderReport,
+  ogSite?: string,
 ): Promise<string[]> {
   const { handler, routes, options } = (await import(freshModule(serverEntry))) as ServerEntry
   const i18n = options?.i18n
+  const site = siteOrigin(i18n?.site, ogSite)
   const { report, excluded } = indexingReport(i18n, output)
   const pages = await prerenderList(routes, log, options?.rules)
   const all = jobsOf(pages, i18n)
@@ -151,6 +168,7 @@ export async function prerenderPages(
   // Before writing anything: a file two routes (or a route and `public/`) would both write.
   checkOutputFiles(root ? [...files, root] : files, clientDir)
   const seed: Record<string, CacheEntry> = {}
+  const endpoints: EndpointHeaders = {}
   if (native) {
     const jobs = (list: Job[]) =>
       list.map((f) => ({
@@ -160,16 +178,16 @@ export async function prerenderPages(
         page: f.page,
         ...(f.headers ? { headers: f.headers } : {}),
       }))
-    await renderNativeFiles(native.binary, native.outDir, clientDir, jobs(files), report)
-    // Pages only: the binary writes a body, and an endpoint's type is its own to say.
+    const how = { ...native, site, rules: options?.headers, report }
+    Object.assign(endpoints, await renderNativeFiles(how, clientDir, jobs(files)))
     const pageSeeds = seeds.filter((j) => j.page)
     if (pageSeeds.length > 0) {
       const dir = mkdtempSync(join(tmpdir(), 'fyrqo-seed-'))
       try {
-        await renderNative(native.binary, native.outDir, dir, jobs(pageSeeds))
+        await renderNative(native.binary, native.outDir, dir, jobsAt(jobs(pageSeeds), site))
         for (const job of pageSeeds) {
           const body = readFileSync(join(dir, job.file), 'utf8')
-          seed[seedKey(job) ?? ''] = seedEntry('text/html; charset=utf-8', body)
+          seed[seedKey(job) ?? ''] = seedEntry({ 'content-type': 'text/html; charset=utf-8' }, body)
           report?.rendered(job.url, true, body, true, job.pattern)
         }
       } finally {
@@ -179,9 +197,8 @@ export async function prerenderPages(
   } else
     for (const job of [...files, ...seeds]) {
       const path = renderPath(job.url, options?.trailingSlash)
-      const url = path.startsWith('http') ? path : `http://localhost${path}`
       const res = await handler(
-        new Request(url, {
+        new Request(buildAddress(path, site), {
           headers: {
             accept: job.page ? 'text/html' : '*/*',
             [PRERENDER_HEADER]: '1',
@@ -190,19 +207,35 @@ export async function prerenderPages(
         }),
       )
       if (res.status !== 200) throw new Error(`Prerendering ${job.url} returned ${res.status}`)
+      const { blob, headers } = await fileAnswer(res, job.page, job.url, options?.headers)
       if (job.seed) {
-        const body = await res.text()
-        seed[seedKey(job) ?? ''] = seedEntry(res.headers.get('content-type'), body)
+        const body = await blob.text()
+        seed[seedKey(job) ?? ''] = seedEntry(headers, body)
         report?.rendered(path, job.page, body, true, job.pattern)
         continue
       }
+      if (!job.page) endpoints[`/${job.file}`] = headers
       const file = join(clientDir, job.file)
       mkdirSync(dirname(file), { recursive: true })
-      const body = new Uint8Array(await res.arrayBuffer())
+      const body = new Uint8Array(await blob.arrayBuffer())
       writeFileSync(file, body)
       report?.rendered(path, job.page, body, false, job.pattern)
     }
+  if (!site) {
+    const html = (job: Job): string =>
+      job.seed
+        ? (seed[seedKey(job) ?? '']?.body ?? '')
+        : readFileSync(join(clientDir, job.file), 'utf8')
+    const local = all.filter((job) => job.page && holdsLocalhost(html(job)))
+    const setting = i18n ? '`i18n.site`' : '`og.site`'
+    sayLocalhost(
+      local.map((job) => job.url),
+      setting,
+      log,
+    )
+  }
   writeSeed(dirname(serverEntry), seed)
+  noteEndpoints(dirname(serverEntry), endpoints)
   const n = paths.length
   if (n > 0)
     log(
@@ -223,11 +256,11 @@ export async function prerenderPages(
 }
 
 /**
- * A copy the build rendered, as the cache keeps it: its body and type. What else the server adds to an answer
- * (security headers, `ETag`) it adds to this one when it serves it.
+ * A copy the build rendered, as the cache keeps it. What the server adds to an answer (security headers, `ETag`) it
+ * adds to this one when it serves it.
  */
-function seedEntry(type: string | null, body: string): CacheEntry {
-  return { body, status: 200, headers: type ? [['content-type', type]] : [], time: Date.now() }
+function seedEntry(headers: Record<string, string>, body: string): CacheEntry {
+  return { body, status: 200, headers: Object.entries(headers), time: Date.now() }
 }
 
 /**

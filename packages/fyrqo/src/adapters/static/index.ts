@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   checkOutputFiles,
@@ -6,23 +6,31 @@ import {
   type NativeRenderJob,
   writeHeaders,
 } from '#adapters/utils'
+import {
+  type EndpointHeaders,
+  endpointRules,
+  fileAnswer,
+  noteEndpoints,
+} from '#adapters/utils/endpoints'
+import { buildAddress, holdsLocalhost, sayLocalhost, siteOrigin } from '#adapters/utils/origin'
 import { renderPath, STATIC_OUTPUT, staticFolder } from '#adapters/utils/paths'
 import { indexingReport, type RenderReport, renderNativeFiles } from '#adapters/utils/report'
 import { sayHeaderLimit } from '#adapters/utils/rules'
 import { PRERENDER_HEADER } from '#config/defaults'
+import type { FileRule, HeaderRule } from '#config/headers'
 import type { TrailingSlash } from '#config/paths'
 import { localizedRules, prefixRoot, sitemap, staticPages } from '#i18n/static'
 import { builtJobs } from '#jobs'
 import type { RouteDef } from '#router'
 import { buildPath, fileFor, prerenderEntries } from '#router'
 import { buildRules, routeTargets } from '#router/rules'
-import type { RateLimitRule, RulesByPath } from '#spec'
+import type { I18nOptions, RateLimitRule, RulesByPath } from '#spec'
 import { writeLocaleWorker } from './locale-worker.ts'
 
 export interface StaticAdapterOptions {
   /** Output directory, relative to `outDir`. Default `static`. */
   dir?: string
-  /** Origin used for prerender requests. Default `http://localhost`. */
+  /** Origin of the pages while they are rendered, which they read as their `url`. Default `i18n.site` or `og.site`, else `http://localhost`. */
   origin?: string
   /** Extra paths to render, e.g. pages only reachable by params without `prerender = { entries }`. */
   paths?: string[]
@@ -32,6 +40,8 @@ export interface StaticAdapterOptions {
 
 interface ContextLike extends HeadersContext {
   report?: RenderReport
+  /** `og.site`: where the site runs, if neither `origin` nor `i18n.site` says. */
+  ogSite?: string
   trailingSlash?: TrailingSlash
   outDir: string
   clientDir: string
@@ -56,6 +66,7 @@ interface ServerEntry {
     i18n?: Parameters<typeof sitemap>[0]
     rules?: RulesByPath[]
     rateLimit?: Record<string, RateLimitRule>
+    headers?: HeaderRule[]
   }
 }
 
@@ -150,41 +161,53 @@ function sayUnnamed(jobs: readonly Job[], log: (message: string) => void): void 
     )
 }
 
+/** Says which endpoints a host only sends as what they are if it reads `_headers`: their names have no ending for it. */
+function sayUntyped(rules: readonly FileRule[], log: (message: string) => void): void {
+  const typed = rules.flatMap(({ path, set }) => {
+    const type = set?.['content-type']
+    return type ? [`${path} (${type})`] : []
+  })
+  if (typed.length > 0)
+    log(
+      `static: the type of these is in _headers alone, and a host that does not read it (GitHub Pages) sends them as downloads. An ending in the route's name (\`plans.json\`) tells every host:\n  ${typed.join(', ')}`,
+    )
+}
+
+/** Writes the files, and gives the headers the endpoints among them answered with. */
 async function renderFiles(
   ctx: ContextLike,
   out: string,
   all: Job[],
-  handler: ServerEntry['handler'],
-  origin: string,
-) {
+  { handler, options }: ServerEntry,
+  site: string | undefined,
+): Promise<EndpointHeaders> {
   ctx.log(`rendering ${all.length} static files`)
-  if (ctx.rust) await renderNativeFiles(ctx.rust.binary, ctx.outDir, out, all, ctx.report)
-  else
-    for (const job of all) {
-      const res = await handler(
-        new Request(job.path.startsWith('http') ? job.path : origin + job.path, {
-          // Files must be complete: wait for streamed (Suspense) content too.
-          headers: {
-            accept: job.page ? 'text/html' : '*/*',
-            [PRERENDER_HEADER]: '1',
-            ...job.headers,
-          },
-        }),
-      )
-      if (res.status !== 200 && !job.anyStatus)
-        throw new Error(`Prerender ${job.path} returned ${res.status}`)
-      const file = join(out, job.file)
-      mkdirSync(dirname(file), { recursive: true })
-      const body = new Uint8Array(await res.arrayBuffer())
-      writeFileSync(file, body)
-      ctx.report?.rendered(
-        job.anyStatus ? '404.html' : job.path,
-        job.page,
-        body,
-        false,
-        job.pattern,
-      )
-    }
+  const { headers: rules } = options ?? {}
+  const { outDir, report, rust } = ctx
+  if (rust) return renderNativeFiles({ ...rust, outDir, site, rules, report }, out, all)
+  const endpoints: EndpointHeaders = {}
+  for (const job of all) {
+    const res = await handler(
+      new Request(buildAddress(job.path, site), {
+        // Files must be complete: wait for streamed (Suspense) content too.
+        headers: {
+          accept: job.page ? 'text/html' : '*/*',
+          [PRERENDER_HEADER]: '1',
+          ...job.headers,
+        },
+      }),
+    )
+    if (res.status !== 200 && !job.anyStatus)
+      throw new Error(`Prerender ${job.path} returned ${res.status}`)
+    const { blob, headers } = await fileAnswer(res, job.page, job.path, rules)
+    if (!job.page) endpoints[`/${job.file}`] = headers
+    const file = join(out, job.file)
+    mkdirSync(dirname(file), { recursive: true })
+    const body = new Uint8Array(await blob.arrayBuffer())
+    writeFileSync(file, body)
+    ctx.report?.rendered(job.anyStatus ? '404.html' : job.path, job.page, body, false, job.pattern)
+  }
+  return endpoints
 }
 
 // Resolve dynamic entries before clearing the previous site's output.
@@ -209,6 +232,27 @@ async function staticJobs(routes: readonly RouteDef[], paths: readonly string[] 
   return jobs
 }
 
+/** The files of the jobs, translated: every page once per locale (RFC 0007 §6). Then the 404 page. */
+function staticFiles(
+  jobs: Awaited<ReturnType<typeof staticJobs>>,
+  i18n: I18nOptions | undefined,
+): Job[] {
+  const files: Job[] = jobs.flatMap(({ path, isPage, owner, pattern }) =>
+    i18n && isPage
+      ? staticPages(i18n, path).map((p) => ({
+          path: p.url,
+          file: p.file,
+          page: true,
+          pattern,
+          owner: p.url === path ? owner : `${owner} (${p.url})`,
+          ...(p.headers ? { headers: p.headers } : {}),
+        }))
+      : [{ path, file: fileFor(path, isPage), page: isPage, owner, pattern }],
+  )
+  const notFound = { file: '404.html', page: true, anyStatus: true, owner: 'the 404 page' }
+  return [...files, { path: '/__fyrqo_404__', ...notFound }]
+}
+
 /** Prerenders every page (and static GET endpoints) to files that any static host can serve. */
 export function staticAdapter(options: StaticAdapterOptions = {}): {
   name: string
@@ -225,7 +269,8 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
     async build(ctx) {
       // Emptied first: it must be a folder of its own inside outDir.
       const out = staticFolder(ctx.outDir, output)
-      const { handler, routes, options: app } = (await import(ctx.serverEntry)) as ServerEntry
+      const entry = (await import(ctx.serverEntry)) as ServerEntry
+      const { routes, options: app } = entry
       checkStaticRules(routes, app, ctx.log)
       const jobs = await staticJobs(routes, options.paths)
       const i18n = app?.i18n
@@ -235,36 +280,9 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         )
       rmSync(out, { recursive: true, force: true })
       cpSync(ctx.clientDir, out, { recursive: true })
-      const origin = options.origin ?? 'http://localhost'
+      const site = siteOrigin(options.origin, app?.i18n?.site, ctx.ogSite)
 
-      // Translated: every page once per locale (RFC 0007 §6).
-      const all: Job[] = jobs.flatMap((j) =>
-        i18n && j.isPage
-          ? staticPages(i18n, j.path).map((p) => ({
-              path: p.url,
-              file: p.file,
-              page: true,
-              pattern: j.pattern,
-              owner: p.url === j.path ? j.owner : `${j.owner} (${p.url})`,
-              ...(p.headers ? { headers: p.headers } : {}),
-            }))
-          : [
-              {
-                path: j.path,
-                file: fileFor(j.path, j.isPage),
-                page: j.isPage,
-                owner: j.owner,
-                pattern: j.pattern,
-              },
-            ],
-      )
-      all.push({
-        path: '/__fyrqo_404__',
-        file: '404.html',
-        page: true,
-        anyStatus: true,
-        owner: 'the 404 page',
-      })
+      const all = staticFiles(jobs, i18n)
       // Pages written as files: link preview images (`og`) are drawn from them; with i18n, the
       // prefix root page and the sitemap list them.
       const written = all
@@ -278,7 +296,16 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       sayUnnamed(all, ctx.log)
       for (const job of all) job.path = renderPath(job.path, ctx.trailingSlash)
       const { report, excluded } = indexingReport(i18n, ctx.report, ctx.log)
-      await renderFiles(report ? { ...ctx, report } : ctx, out, all, handler, origin)
+      const endpoints = await renderFiles(report ? { ...ctx, report } : ctx, out, all, entry, site)
+      if (!site) {
+        const holds = ({ page, anyStatus, file }: Job): boolean =>
+          page && !anyStatus && holdsLocalhost(readFileSync(join(out, file), 'utf8'))
+        sayLocalhost(
+          all.filter(holds).map((job) => job.path),
+          '`staticAdapter({ origin })`',
+          ctx.log,
+        )
+      }
       if (ctx.previews) await ctx.previews(out, written)
       let headers = ctx.headers ?? []
       if (i18n) {
@@ -299,7 +326,11 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         if (map) writeFileSync(join(out, 'sitemap.xml'), map)
       }
       // Cloudflare Pages and Netlify: caching for hashed assets, then `security` and `headers` from the config.
-      writeHeaders(out, { ...ctx, headers })
+      const typed = endpointRules(endpoints, headers)
+      writeHeaders(out, { ...ctx, headers: [...headers, ...typed] })
+      sayUntyped(typed, ctx.log)
+      // `fyrqo preview` sends the files as such a host does.
+      noteEndpoints(dirname(ctx.serverEntry), endpoints)
       sayHeaderLimit(out, (m) => ctx.log(`static: ${m}`))
       // Include copied public files, dotfiles, previews and host metadata. Count only the
       // deployable directory and never read file contents or walk directory symlinks.

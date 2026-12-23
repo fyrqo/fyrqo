@@ -120,10 +120,11 @@ test('statements in a row, each awaited, leave the timers and the requests their
     query: async (more) => {
       while (more()) await db.query('SELECT 1')
     },
-    transaction: (more) =>
-      db.transaction(async (tx) => {
+    transaction: async (more) => {
+      await db.transaction?.(async (tx) => {
         while (more()) await tx.run(insert)
-      }),
+      })
+    },
     kv: async (more) => {
       while (more()) await kv.set('a', 1)
     },

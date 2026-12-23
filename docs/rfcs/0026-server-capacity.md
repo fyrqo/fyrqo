@@ -65,9 +65,12 @@ starts; it can't stop another process on the machine from using the rest.
 - Where the platform doesn't spread connections over processes that share a port (Bun on macOS and Windows
   today), `'auto'` is `1` and a number above 1 is
   refused at start with the reason.
-- **What is per process, and says so:** the in-memory ISR cache, `ctx.kv`'s memory driver, rate limits and realtime
+- **What is per process, and says so:** `ctx.kv`'s memory driver, rate limits and realtime
   channels live in one worker each. With more than one worker the start check requires a shared driver for the
   ones the app uses (SQLite or Redis/Valkey, RFC 0018 and RFC 0023), or `workers: 1`. Nothing is silently split.
+- **What the workers tell each other**, through the supervisor: `revalidatePath()` and `revalidateTag()` drop the
+  copies of all workers before they return, and a change in an `app` store (RFC 0016) reaches all, also a worker that
+  starts later. Nothing to set up. Other machines need the app's broker.
 
 ### Serverless hosts
 

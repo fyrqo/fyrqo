@@ -70,7 +70,7 @@ describe('error pages', () => {
       expect(await res.text()).toContain('docs-404:404')
     }
     const res = await handler(get('/docs/a', 'application/json'), platform)
-    expect(res.headers.get('content-type')).toContain('application/json')
+    expect(res.headers.get('content-type')).toBe('application/problem+json')
   })
 
   test('nobody keeps the 404 of an address no route has: the next release may have it', async () => {
@@ -205,7 +205,7 @@ describe('error pages', () => {
       },
     })(get('/docs/a', 'application/json'))
     expect(res.status).toBe(422)
-    expect(await res.json()).toEqual({ status: 422, message: 'Bad input' })
+    expect(await res.json()).toMatchObject({ status: 422, detail: 'Bad input' })
   })
 
   test('without any error page, a plain page is returned', async () => {

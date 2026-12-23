@@ -34,11 +34,14 @@ function rulesFirst(
     const own = rulesFor(folder, 'page', path)
     const limits = limitsOf(app, code, own, path).filter(([name]) => !counted.has(name))
     for (const [name] of limits) counted.add(name)
-    if (limits.length > 0 && (await applyLimits(code, limits, ctx, folder.id, headers)))
-      return false
+    if (limits.length > 0) {
+      const counts = new Headers()
+      if (await applyLimits(code, limits, ctx, folder.id, counts)) return false
+      for (const [name, value] of counts) headers.append(name, value)
+    }
     if (own.bodyLimit !== undefined) {
       const limited = await limitBody(ctx.request, own.bodyLimit)
-      if (limited instanceof Response) return false
+      if (!limited) return false
       ctx.request = limited
     }
     jsonInput(ctx.request)

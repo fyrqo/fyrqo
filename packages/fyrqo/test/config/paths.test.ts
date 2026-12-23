@@ -16,6 +16,20 @@ const cases: { pattern: string; path: string; exact?: boolean; matches: boolean 
   readFileSync(join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures/paths.json'), 'utf8'),
 )
 
+/** Paths as browsers and others escape them. `included`: what an `include` list says, where it is not `matches`. */
+const escaped: {
+  pattern: string
+  path: string
+  exact?: boolean
+  matches: boolean
+  included?: boolean
+}[] = JSON.parse(
+  readFileSync(
+    join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures/encoded-paths.json'),
+    'utf8',
+  ),
+)
+
 const filters: { route: string; pattern: string; exact?: boolean; some: boolean; all: boolean }[] =
   JSON.parse(
     readFileSync(
@@ -53,6 +67,27 @@ describe('one path rule for every option (crates/fyrqo/src/paths.rs takes the sa
     expect(routeKept({ exclude: [rule] }, c.path)).toBe(!c.matches)
     expect(unmatched(include, [c.path])).toEqual(c.matches ? [] : [c.pattern])
     expect(new RegExp(pathRegex(rule)).test(c.path)).toBe(c.matches)
+  })
+  test.each(escaped)('escaped: $pattern $path exact=$exact', (c) => {
+    const rule = { path: c.pattern, exact: c.exact ?? false }
+    expect(pathMatches(c.pattern, c.path, c.exact)).toBe(c.matches)
+    expect(served({ include: [rule] }, c.path)).toBe(c.included ?? c.matches)
+    expect(served({ exclude: [rule] }, c.path)).toBe(!c.matches)
+  })
+  test('a folder with other letters: its routes, and the rules of the hosts', () => {
+    for (const route of ['/caf%C3%A9/menu', '/caf%C3%A9/[dish]'])
+      for (const written of ['/café/*', '/caf%C3%A9/*'])
+        expect(routeKept({ exclude: [written] }, route)).toBe(false)
+    expect(hostPaths('/café')).toEqual(['/caf%C3%A9', '/caf%C3%A9/*'])
+    expect(hostPaths('/caf%C3%A9')).toEqual(['/caf%C3%A9', '/caf%C3%A9/*'])
+    expect(hostPaths('/über uns/**/x')).toEqual([
+      '/%C3%BCber%20uns/x',
+      '/%C3%BCber%20uns/x/*',
+      '/%C3%BCber%20uns/*/x',
+      '/%C3%BCber%20uns/*/x/*',
+    ])
+    expect(new RegExp(pathRegex('/café')).test('/caf%C3%A9/menu')).toBe(true)
+    expect(new RegExp(pathRegex('/100%')).test('/100%25')).toBe(true)
   })
   test('`_headers` paths: a base and its splat; a `*` segment is a placeholder', () => {
     expect(hostPaths('/api')).toEqual(['/api', '/api/*'])

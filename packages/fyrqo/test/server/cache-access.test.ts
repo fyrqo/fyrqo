@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { currentScope } from '#core'
 import type { LayoutModule, PageModule, RequestContext, RouteDef } from '#router'
 import { CACHE_TTL_MAX } from '../../src/config/defaults.ts'
+import { URL_KEY } from '../../src/config/keys.ts'
 import { route } from '../../src/openapi/route.ts'
 import type { CacheEntry, CacheStore } from '../../src/server/cache.ts'
 import { createHandler, type Hooks } from '../../src/server/handler.ts'
@@ -341,6 +343,76 @@ describe('the render everybody gets', () => {
     const h = app({ page: page({ loader: (ctx) => ctx.session.get('user') }) })
     expect((await ask(h)).status).toBe(500)
     expect(String(logged.mock.calls[0]?.[1])).toContain('rendered for everybody')
+  })
+})
+
+describe('the address the render everybody gets sees', () => {
+  const seen = (ctx: Pick<RequestContext, 'url' | 'request'>) => [
+    ctx.url.pathname,
+    new URL(ctx.request.url).pathname,
+    Object(currentScope()?.data.get(URL_KEY)).pathname,
+  ]
+  /** What `/x/[id]` says of its address in each way to write it: as a page, then as an endpoint. */
+  const asked = async (trailingSlash: 'never' | 'always' | 'ignore', path: string) => {
+    const leaves: Pick<RouteDef, 'page' | 'endpoint'>[] = [
+      { page: page({ loader: (ctx) => seen(ctx).join() }) },
+      { endpoint: { revalidate: 60, GET: (ctx) => new Response(`<p>${seen(ctx).join()}</p>`) } },
+    ]
+    return Promise.all(
+      leaves.map(async (leaf) => {
+        const h = createHandler({
+          manifest: { islands: {}, loader: '' },
+          routes: [{ id: '/x/[id]', pattern: '/x/[id]', layouts: [], ...leaf }],
+          options: { trailingSlash },
+        })
+        const res = await h(
+          new Request(`http://localhost${path}`, { headers: { accept: 'text/html' } }),
+        )
+        return [state(res), await text(res)]
+      }),
+    )
+  }
+  const named = ['MISS', '/x/k1,/x/k1,/x/k1']
+
+  test('is the one that names the copy, however the first visitor wrote it', async () => {
+    expect(await asked('never', '/x/%6b1')).toEqual([named, named])
+    expect(await asked('always', '/x/k1/')).toEqual([named, named])
+    expect(await asked('ignore', '/x/k1/')).toEqual([named, named])
+    expect(await asked('ignore', '/x/%6B1')).toEqual([named, named])
+  })
+})
+
+describe('what a hook sets for one visitor', () => {
+  const hooks: Hooks = {
+    handle: ({ ctx, resolve }) => {
+      ctx.setHeader('x-visitor', ctx.request.headers.get('x-member') ?? 'guest')
+      return resolve(ctx)
+    },
+  }
+  const options: Options = { rateLimit: { '/x': { limit: 9, window: 60 } } }
+
+  test('stays off the copy everybody gets, which says how many requests are left', async () => {
+    const leaves: Pick<RouteDef, 'page' | 'endpoint'>[] = [
+      { page: page({}) },
+      { endpoint: { revalidate: 60, GET: () => Response.json(1) } },
+    ]
+    for (const leaf of leaves) {
+      const h = app(leaf, { hooks, options })
+      for (const said of ['MISS', 'HIT']) {
+        const res = await ask(h, MEMBER)
+        expect([state(res), res.headers.get('cache-control')]).toEqual([said, PUBLIC])
+        expect(res.headers.get('x-visitor')).toBeNull()
+        expect(res.headers.get('ratelimit')).toContain('r=')
+        expect(res.headers.get('ratelimit-policy')).toContain('q=9')
+      }
+    }
+  })
+
+  test('is on the answer that visitor alone gets', async () => {
+    const loader: PageModule['loader'] = (ctx) => ctx.setHeader('cache-control', 'private')
+    const h = app({ page: page({ loader }) }, { hooks, options })
+    const res = await ask(h, MEMBER)
+    expect([state(res), res.headers.get('x-visitor')]).toEqual([null, 'yes'])
   })
 })
 

@@ -70,11 +70,7 @@ fn part_issue(s: &Json, part: &Part, size: usize, seen: &HashSet<String>) -> Opt
     violation(rule.get("maxBytes").and_then(Json::as_u64), &allowed(rule), size, &media)
 }
 
-pub(super) async fn read(
-    s: &Json,
-    ctx: &crate::Ctx,
-    issues: &mut Vec<Issue>,
-) -> Result<Option<Value>, crate::Response> {
+pub(super) async fn read(s: &Json, ctx: &crate::Ctx, issues: &mut Vec<Issue>) -> crate::Result<Option<Value>> {
     let invalid = || Issue { path: "/body".into(), message: "Invalid multipart form".into() };
     let Some(boundary) = ctx.header("content-type").and_then(crate::multipart::boundary) else {
         issues.push(invalid());
@@ -106,7 +102,7 @@ pub(super) async fn read(
         .await;
     let body = match bytes {
         Ok(bytes) => bytes,
-        Err(e) => return Err(super::unread(&e)),
+        Err(e) => return Err(super::unread(e)),
     };
     if let Some(e) = failure {
         issues.push(e);

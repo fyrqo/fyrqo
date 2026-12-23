@@ -243,7 +243,7 @@ metrics and profile endpoints answer at once, so an orchestrator still sees a li
 waits: the check is one comparison.
 
 **Its 503.** When the queue is full, a request gets `503` with `Retry-After: 1` (`server.retryAfter`) and
-`{"status":503,"message":"Service Unavailable"}`, counted in `fyrqo_requests_total{status="503"}`. It means this
+`Service Unavailable` as [JSON](/docs/error-handling), counted in `fyrqo_requests_total{status="503"}`. It means this
 server is at its limit: add instances or cores, or find what made requests slower. A `503` with `Retry-After: 5` is
 something else: the app's `init` failed, and is tried again (the server's log says why, once for each try).
 
@@ -257,11 +257,13 @@ next request can reach another one:
 | Rate limit counts | a client gets the limit once per worker | the same `data.kv` |
 | Sessions with `store: 'kv'` | the visitor is signed out at another worker | the same `data.kv` (cookie sessions need nothing) |
 | `ctx.kv`'s memory driver | each worker has its own values | the same `data.kv` |
-| The response cache (`revalidate`) | each worker renders its own copy | a [store of your own](/docs/rendering#where-the-cache-lives), in a handler you make |
-| Realtime channels and [`app` stores](/docs/state-management#across-server-instances) | a message or a change stays in its worker | `drivers.pubsub` in `src/hooks.ts` |
+| [Realtime channels](/docs/realtime#across-instances) | a message stays in its worker | `drivers.pubsub` in `src/hooks.ts` |
 | The memory job queue | jobs wait, and schedules run, in every worker | `jobs: { driver: 'database' }` |
 
-When it starts more than one worker, the server names those of them that your app uses, and starts. Share them, or set
+The workers tell each other the rest: [`revalidatePath()` and `revalidateTag()`](/docs/rendering#refresh-on-demand) drop
+the copies of all workers, and an [`app` store](/docs/state-management#across-server-instances) is the same in all.
+
+When it starts more than one worker, the server names what your app uses of the table, and starts. Share them, or set
 `server.workers: 1`. Cloudflare, Vercel, Netlify and AWS Lambda start more instances by themselves: the options
 do nothing there, and the build says so when one is set.
 
@@ -534,6 +536,17 @@ written as `[redacted]`, in any case. `server.logs.redact` adds more names. Head
 writes it (`/blog/[slug]`), and is left out when none matched; `traceId` and `spanId` are there when
 `server.telemetry` is.
 `format: 'text'` writes `GET /path 200 4.1ms` instead.
+
+An unexpected error of the app is then one JSON line as well, on standard error:
+
+```json
+{"error":{"at":"2026-12-13T09:30:00.120Z","what":"route /orders","requestId":"4bf9…","route":"/orders","where":"request","status":500,"name":"Error","message":"get failed","stack":"Error: get failed\n    at …","cause":{"name":"Error","message":"connect ECONNREFUSED 10.0.0.5:6379","code":"ECONNREFUSED"}}}
+```
+
+`cause` and `errors` hold the errors behind it, and `where` and `status` are what
+[`handleError`](/docs/error-handling#reporting-errors) gets. The Rust binary writes the same line without a `stack`.
+Without `logs()`, and with `format: 'text'`, the log has the error, its stack and its causes as text. A line break in a
+message is written as `\n` there, so that a text a visitor sent never begins a line of the log.
 
 A line that can't be written is lost, and the server goes on answering: the disk is full, or the program that reads
 the log has ended (on Node also when it is so slow that 16 MB of lines wait). `fyrqo_log_lines_lost_total` in the

@@ -5,11 +5,19 @@
  * A pattern is a base: `/api` is `/api` and every path under it (`/api/users/1`), by whole segments, so never
  * `/apiary`. `/` and `/*` are every path. Elsewhere `*` is any one segment (`/users/*` is every path under `/users`,
  * not `/users` itself), and inside a segment any run of characters (`/feeds/*.xml`). `exact` matches the pattern's own
- * path alone.
+ * path alone. How a path is escaped makes no difference (`readable`): `/café` is what a browser asks for as
+ * `/caf%C3%A9`.
  */
 
 import { CHANNEL_PREFIX } from './defaults.ts'
-import { type PathPattern, pathMatches, patternOf, type RouteLists, served } from './selection.ts'
+import {
+  type PathPattern,
+  pathMatches,
+  patternOf,
+  type RouteLists,
+  readable,
+  served,
+} from './selection.ts'
 
 export {
   matchesAny,
@@ -18,6 +26,7 @@ export {
   pathMatches,
   patternOf,
   type RouteLists,
+  readable,
   served,
 } from './selection.ts'
 
@@ -110,6 +119,8 @@ export interface PageFile {
   locale?: string
   /** The request headers that language depends on (`Vary`). */
   vary?: readonly string[]
+  /** One reader's answer, which no cache keeps: `i18n.neutralPaths` and `persistCountry` ask for it. */
+  noStore?: boolean
 }
 
 /** The address a browser asks for a file by, from its path: escaped as the browser does it (`/é 1.pdf`, `/50%.pdf`). */
@@ -126,7 +137,7 @@ export const builtAddress = (file: string): string =>
  */
 function partsOf(p: PathPattern): { parts: string[]; exact: boolean } {
   const { path, exact } = patternOf(p)
-  const parts = path === '/*' ? [] : path.split('/')
+  const parts = path === '/*' ? [] : readable(path).split('/')
   if (parts[0] === '') parts.shift()
   while (parts.at(-1) === '') parts.pop()
   const descendants = parts.at(-1) === '**'
@@ -165,9 +176,17 @@ export function overlap(a: PathPattern, b: PathPattern): boolean {
   return true
 }
 
+/** Stands for a splat inside a path of `_headers`. */
+const SPLAT = '\u0000'
+
+/** The segments of a pattern as a browser sends them, for the hosts' own rules (as the router writes a folder's). */
+const sent = (parts: readonly string[]): string[] =>
+  parts.map((s) => (s === SPLAT ? s : s.replace(/[^!-~]|[?#]/gu, encodeURIComponent)))
+
 /** The pattern as a regular expression's source, anchored (`^…$`), for hosts that take routes as regexes. */
 export function pathRegex(p: PathPattern): string {
-  const { parts, exact } = partsOf(p)
+  const { parts: own, exact } = partsOf(p)
+  const parts = sent(own)
   // A last `*` is the paths under the base: one or more segments, the rest of the path.
   const under = !exact && parts.at(-1) === '*'
   const body = (under ? parts.slice(0, -1) : parts).map(segmentRegex).join('')
@@ -181,14 +200,15 @@ export function pathRegex(p: PathPattern): string {
  * `:name` is one segment: a base is its own path and the splat under it; a `*` segment is a placeholder.
  */
 export function hostPaths(p: PathPattern): string[] {
-  const { parts, exact } = partsOf(p)
+  const { parts: own, exact } = partsOf(p)
+  const parts = sent(own)
   // `**` inside: the path without it, and with a splat in its place (`*` takes any run of characters there).
   const deep = parts.indexOf('**')
   if (deep >= 0) {
     const without = [...parts.slice(0, deep), ...parts.slice(deep + 1)]
-    const splat = [...parts.slice(0, deep), '\u0000', ...parts.slice(deep + 1)]
+    const splat = [...parts.slice(0, deep), SPLAT, ...parts.slice(deep + 1)]
     const at = (xs: string[]): string[] =>
-      hostPaths({ path: `/${xs.join('/')}`, exact }).map((h) => h.replace('/\u0000', '/*'))
+      hostPaths({ path: `/${xs.join('/')}`, exact }).map((h) => h.replace(`/${SPLAT}`, '/*'))
     return [...new Set([...at(without), ...at(splat)])]
   }
   const under = !exact && parts.at(-1) === '*'

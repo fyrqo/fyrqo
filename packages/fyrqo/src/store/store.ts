@@ -127,7 +127,7 @@ export interface StoreOptions<T> {
    *   - `'request'` (default): one per request, the same in hooks, guards, loaders, actions, endpoints and rendering;
    *   - `'session'`: one per session (`session` in the config), loaded from it on first use and saved to it when the
    *     response is ready, if it changed;
-   *   - `'app'`: one per server instance (process or isolate), shared by every request and user; never sent to the
+   *   - `'app'`: one per server (its workers share it) or isolate, for every request and user; never sent to the
    *     browser unless `handoff` says what may go. `persist` with a `storage` driver saves it on the server;
    *   - `'browser'`: none: the server renders the defaults, and sends nothing.
    */
@@ -140,7 +140,8 @@ export interface StoreOptions<T> {
   /**
    * `true` on an `app` store: every server instance (process, server or isolate) keeps it in step through the app's
    * pub/sub adapter (`drivers.pubsub` in src/hooks.ts). Each change is published, and of two changes to one field the
-   * later one wins on every instance. Without an adapter it warns, and each instance keeps its own. Default `false`.
+   * later one wins on every instance. Without an adapter it warns, and only the workers of one server share it, as they
+   * do by default (`server.workers`). `false`: each worker keeps its own.
    */
   sync?: boolean
 }

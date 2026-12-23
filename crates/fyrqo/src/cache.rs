@@ -81,8 +81,17 @@ pub fn textual(content_type: Option<&str>) -> bool {
 pub struct Indexes {
     /// The tags of each cached key (`revalidate.tags`), this instance's; bounded like the store.
     pub tagged: IndexMap<String, Vec<String>>,
+    /// When `revalidate_tag` was last called for a tag (ms): from then on this instance takes older copies with the tag
+    /// for missing, also those `tagged` does not know (a store may hold more copies than that, or other instances').
+    pub(crate) changes: IndexMap<String, f64>,
     /// Only a retry deadline. A visitor-specific response never enters this map.
     pub uncacheable: IndexMap<String, f64>,
+    /// The copies of `every` routes somebody asked for since their timer last ran.
+    pub(crate) asked: IndexMap<String, ()>,
+    /// The routes a plugin's `derive` failed for without a visitor, by pattern: each is reported once, until it works.
+    pub(crate) underived: HashSet<String>,
+    /// How many entries each of these holds at most (`cache.maxEntries`).
+    pub(crate) max: usize,
     /// Copies the build rendered (`prerender` with `revalidate`), by path, until a newer one is there. They stay in
     /// memory: each instance has them all.
     pub seed: HashMap<String, CacheEntry>,
@@ -108,6 +117,28 @@ pub(crate) struct Writing {
 
 /// An app's [`Indexes`], shared with its requests.
 pub type Index = Arc<Mutex<Indexes>>;
+
+impl Indexes {
+    /// `revalidate_tag(tag)` is called at `now`: the keys of the copies known to have the tag.
+    fn change(&mut self, tag: &str, now: f64) -> HashSet<String> {
+        self.changes.shift_remove(tag);
+        self.changes.insert(tag.to_string(), now);
+        bound(&mut self.changes, self.max);
+        self.tagged.iter().filter(|(_, tags)| tags.iter().any(|t| t == tag)).map(|(key, _)| key.clone()).collect()
+    }
+
+    /// Whether `revalidate_tag` was called for one of `tags` since `copy` was made, wherever it is kept.
+    pub(crate) fn changed_since(&self, copy: &CacheEntry, tags: &[String]) -> bool {
+        !self.changes.is_empty() && tags.iter().any(|tag| self.changes.get(tag).is_some_and(|at| copy.time < *at))
+    }
+}
+
+/// Drops the oldest entries of a map past `max`.
+pub(crate) fn bound<V>(map: &mut IndexMap<String, V>, max: usize) {
+    while map.len() > max {
+        map.shift_remove_index(0);
+    }
+}
 
 pub(crate) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -219,13 +250,15 @@ impl Ctx {
     }
 
     /// Drops every cached copy whose route lists `tag` in `revalidate.tags`: `revalidateTag('news')`. A render of
-    /// such a copy on its way is not cached. The tags are this instance's. With `app.cdn`, the CDN's copies are
-    /// purged too (a failure is logged).
+    /// such a copy on its way is not cached. This instance serves no older copy from then on, however many its store
+    /// holds; other instances that share the store go on with the copies this one never saw. With `app.cdn`, the CDN's
+    /// copies are purged too (a failure is logged).
     pub async fn revalidate_tag(&self, tag: &str) {
-        let keys: HashSet<String> = self.cache_index.as_ref().map_or_else(HashSet::new, |index| {
-            let has = |tags: &Vec<String>| tags.iter().any(|t| t == tag);
-            locked(index).tagged.iter().filter(|(_, tags)| has(tags)).map(|(key, _)| key.clone()).collect()
-        });
+        let now = self.platform.now_ms();
+        let mut keys = self.cache_index.as_ref().map_or_else(HashSet::new, |index| locked(index).change(tag, now));
+        if let Some(renders) = &self.regenerating {
+            keys.extend(locked(renders).iter().filter(|(_, r)| r.has_tag(tag)).map(|(key, _)| key.clone()));
+        }
         self.forget(|key| keys.contains(key));
         if let Some(store) = &self.store {
             for key in &keys {

@@ -484,6 +484,7 @@ export function serverLifecycle(
   if (respond.init) wrapped.init = respond.init
   if (respond.jobs) wrapped.jobs = respond.jobs
   if (respond.closeChannels) wrapped.closeChannels = respond.closeChannels
+  if (respond.workers) wrapped.workers = respond.workers
   wrapped.start = (from) => starting.run(from)
   wrapped.stop = () => life.stop(running())
   return wrapped

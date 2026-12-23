@@ -97,6 +97,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   OTLP_RETRY_DELAY: fixed('The OTLP/HTTP specification asks for a growing pause after a failure.'),
   OTLP_RETRY_MAX_DELAY: fixed('Bound that pause, so a collector that is back is found soon.'),
   LOG_BUFFER_BYTES: fixed('Bound the memory of log lines nobody reads.'),
+  LOG_ERRORS: fixed('Bound one entry of the log when errors name each other as their cause.'),
   ACCEPT_RETRY_MS: fixed('Back off after a socket accept error to avoid a busy loop.'),
   CONNECTION_RUNS: fixed(
     'A form or a write runs to its end on the Rust server when its visitor leaves. This bounds how many one connection leaves behind.',
@@ -133,6 +134,18 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   INIT_RETRY_MAX: fixed(
     'Bounds how long an instance stays out of service after what its `init` needs is back. `server.restartDelay` sets the first pause.',
+  ),
+  WORKER_TELL_TIMEOUT: fixed(
+    'Bounds how long `revalidatePath()` waits for a worker that hangs. Workers of one machine answer in milliseconds.',
+  ),
+  WORKER_STORE_INTERVAL: fixed(
+    'Keeps an `app` store that changes at every request from filling the line between the workers. The first change goes at once.',
+  ),
+  WORKER_STORE_SIZE: fixed(
+    'Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size.',
+  ),
+  WORKER_STORES: fixed(
+    'Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first.',
   ),
   START_RETRY_AFTER: fixed(
     'Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it.',
@@ -232,6 +245,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   ENV_RUNTIME: fixed(ENV_NAME),
   ENV_STAGE: fixed(ENV_NAME),
   ENV_WORKERS: fixed(ENV_NAME),
+  ENV_SUPERVISOR: fixed('Goes from a server to the workers it starts, and is read by them alone.'),
   PROFILE_CPU_SECONDS: option('the request: `?cpu=<seconds>` (this is `?cpu` alone)'),
   PROFILE_CPU_SAMPLE_US: fixed(
     "V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes.",
@@ -283,6 +297,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   PUBSUB_CHANNEL_TOPIC: fixed(PUBSUB_TOPICS),
   CHANNEL_LOCALS_HEADER: fixed(CHANNEL_PROTOCOL),
   PRERENDER_HEADER: fixed(OWN_PARTS),
+  PRERENDER_ORIGIN: option('`i18n.site`, `og.site`, `staticAdapter({ origin })`'),
   CACHE_STATE_HEADER: fixed(OWN_PARTS),
   ISR_STATES: fixed(OWN_PARTS),
   ROUTE_HEADER: fixed(OWN_PARTS),
@@ -298,6 +313,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   CACHE_WRITE_INTERVAL: fixed(
     'Workers KV takes one write per second to a key. The copies in every cache store get that pace, and the server answers from the newest one meanwhile. A session that KV refuses as too soon is written again after this many milliseconds.',
+  ),
+  CACHE_UNSHARED_TIME: fixed(
+    'After an answer that nobody may share, each visitor of that page gets a render of their own. After this many milliseconds, or after the first answer that could be shared, the server tries for a copy again.',
   ),
   KV_WRITE_TRIES: fixed(
     'How often a changed session, or the note of an `Idempotency-Key`, is written when Workers KV refuses it as too soon. Then the request fails.',

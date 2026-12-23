@@ -216,7 +216,7 @@ describe.each([...RUNTIMES])('a server on %s with open channels', (runtime) => {
     expect(await server.exited).toBe(0)
     expect(performance.now() - asked).toBeLessThan(3000)
     const said = server.log().match(/^(left|saved a note|onStop ran)$/gm) ?? []
-    expect(said.toSorted()).toEqual([
+    expect([...said].sort()).toEqual([
       ...Array.from({ length: 6 }, () => 'left'),
       'onStop ran',
       'saved a note',

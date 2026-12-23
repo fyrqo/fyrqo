@@ -176,14 +176,18 @@ export interface NativeRenderJob {
   headers?: Record<string, string>
 }
 
-/** Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin). */
+/**
+ * Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin). `answers`: a file for the
+ * headers of the endpoints' answers, as JSON by the job's file.
+ */
 export async function renderNative(
   binary: string,
   outDir: string,
   out: string,
   jobs: readonly NativeRenderJob[],
+  answers?: string,
 ): Promise<void> {
-  const proc = Bun.spawn([binary, 'render', out], {
+  const proc = Bun.spawn([binary, 'render', out, ...(answers ? [answers] : [])], {
     env: { ...process.env, FYRQO_DIST: outDir },
     // Bytes, not a `Blob`: a DOM shim in the same process (tests) may have replaced `Blob`.
     stdin: new TextEncoder().encode(

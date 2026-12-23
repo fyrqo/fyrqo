@@ -1,3 +1,5 @@
+import { errorJson } from '#config/http'
+
 /**
  * Admission (RFC 0026): while the server's CPU share is above `1 - reserve`, a new request waits in a bounded
  * queue instead of starting; running ones go on. Below it nothing waits: `admit` is one comparison. The limit on
@@ -81,13 +83,10 @@ export class Capacity {
 
 /** The 503 of a full queue, with `Retry-After: retryAfter` seconds (`server.retryAfter`). */
 export function busy(retryAfter: number): Response {
-  return Response.json(
-    { status: 503, message: 'Service Unavailable' },
-    {
-      status: 503,
-      headers: { 'retry-after': String(retryAfter), 'cache-control': 'no-store' },
-    },
-  )
+  const refused = errorJson(503, 'Service Unavailable')
+  refused.headers.set('retry-after', String(retryAfter))
+  refused.headers.set('cache-control', 'no-store')
+  return refused
 }
 
 /** How a host reads the CPU time its process has used, in microseconds (`process.cpuUsage`). */

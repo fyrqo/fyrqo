@@ -278,7 +278,7 @@ async fn an_init_that_fails_is_tried_again_until_it_works() {
     };
     ready(503, "failed").await;
     // Between the tries a request waits for nothing, and starts nothing.
-    let unavailable = r#"{"status":503,"message":"Service Unavailable"}"#.to_string();
+    let unavailable = r#"{"type":"about:blank","title":"Service Unavailable","status":503,"detail":"Service Unavailable","message":"Service Unavailable"}"#.to_string();
     assert_eq!(get(port, "/").await, Some((503, unavailable)));
     assert_eq!(runs.load(Ordering::SeqCst), 1);
     ready(200, "ready").await;

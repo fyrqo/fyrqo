@@ -21,7 +21,7 @@ import { isUpgraded, SocketShim, type UpgradeWebSocket, upgradedResponse } from 
 import { idleLimit, keepAliveSeconds } from './bun-idle.ts'
 import type { BunServer } from './bun-reads.ts'
 import { loadTls } from './certs.ts'
-import { listening, plan, supervise } from './cluster.ts'
+import { joinOthers, listening, plan, supervise } from './cluster.ts'
 import { inspectorProfiler } from './inspector.ts'
 import { clearSocketFile } from './listeners.ts'
 import { processReading } from './memory.ts'
@@ -299,6 +299,7 @@ export async function serveBun(
     ready.catch(() => {})
     return running
   }
+  await joinOthers(app)
   const server = serverWith(app, opts, {
     files: bunFiles,
     host: 'bun',

@@ -64,7 +64,9 @@ export const GET = async ({ params }: RequestContext<'/products/[id]'>) =>
   json(await publicProduct(params.id))
 ```
 
-Browsers asking for HTML get the page; `fetch('/products/42')` gets the JSON. Both answers carry `Vary: Accept`, so a CDN or browser cache keeps them apart.
+Browsers asking for HTML get the page; `fetch('/products/42')` gets the JSON. Both answers carry `Vary: Accept`, so a CDN or browser cache keeps them apart. Beside an endpoint without a `GET`, the page answers every `GET`.
+
+An endpoint returns a `Response`: `json(data)` for data. Data alone is an error (500) that says so, unless the app has [codecs](/docs/openapi#body-codecs).
 
 ## Actions (forms)
 
@@ -170,7 +172,7 @@ export const POST = async ({ request }: RequestContext<'/api/hello'>) => {
 }
 ```
 
-The typed API client reads these handlers' `json()` types by route id: `createClient().get('/api/hello')` (see [API client](/docs/openapi)). `HEAD` falls back to `GET`, and unknown methods get a `405` with an `Allow` header. With the static adapter, `GET` endpoints are prerendered to files (this site's `/search.json` is one).
+The typed API client reads these handlers' `json()` types by route id: `createClient().get('/api/hello')` (see [API client](/docs/openapi)). They are typed as they arrive: what is a `Date` here is a `string` there. `HEAD` falls back to `GET`, and unknown methods get a `405` with an `Allow` header. With the static adapter, `GET` endpoints are prerendered to files (this site's `/search.json` is one).
 
 ## Helpers
 

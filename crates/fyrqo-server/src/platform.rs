@@ -24,6 +24,8 @@ pub struct ServerPlatform {
     pub gone: Option<CancellationToken>,
     /// The process's HTTP client, behind `fetch` in compiled TS (RFC 0025): one for every request.
     pub outbound: Arc<crate::outbound::Client>,
+    /// Whether the server writes its log as JSON.
+    pub json_log: bool,
 }
 
 impl ServerPlatform {
@@ -43,11 +45,15 @@ impl ServerPlatform {
             peer: None,
             gone: None,
             outbound,
+            json_log: false,
         }
     }
 }
 
 impl Platform for ServerPlatform {
+    fn json_log(&self) -> bool {
+        self.json_log
+    }
     fn env(&self, name: &str) -> Option<String> {
         self.env.get(name).cloned().or_else(|| std::env::var(name).ok())
     }

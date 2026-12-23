@@ -14,6 +14,7 @@ import {
 } from '#config/defaults'
 import { duration } from '#config/duration'
 import { logLine } from '#config/log'
+import { startTimer } from '#config/timer'
 import { type Data, type Database, deferredDb } from '#data'
 import { resolveSchema } from '#openapi'
 import { contextStores, hostPlatform } from '#router'
@@ -392,13 +393,13 @@ async function timed(
   ms: number,
   controller: AbortController,
 ): Promise<{ error: unknown } | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let stop: (() => void) | undefined
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
+    stop = startTimer(ms, () => {
       const e = new Error(`timed out after ${ms} ms`)
       controller.abort(e)
       reject(e)
-    }, ms)
+    })
   })
   try {
     unlessError(await Promise.race([Promise.resolve().then(fn), timeout]))
@@ -406,6 +407,6 @@ async function timed(
   } catch (error) {
     return { error }
   } finally {
-    clearTimeout(timer)
+    stop?.()
   }
 }

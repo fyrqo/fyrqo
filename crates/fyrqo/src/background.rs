@@ -21,7 +21,7 @@ pub(crate) fn run(
     let task = async move {
         match AssertUnwindSafe(task).catch_unwind().await {
             Ok(Ok(_)) => return,
-            Ok(Err(e)) => eprintln!("[fyrqo] {name} failed: {e}"),
+            Ok(Err(e)) => eprintln!("[fyrqo] {name} failed: {}", crate::log::one_line(&e.to_string())),
             Err(_) => eprintln!("[fyrqo] {name} panicked"),
         }
         lost();

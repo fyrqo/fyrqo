@@ -7,6 +7,7 @@ import { hostRoot } from '#adapters/utils/paths'
 import { unremovable } from '#adapters/utils/rules'
 import { CHANNEL_PREFIX, JOBS_CRON_PATH } from '#config/defaults'
 import { VERCEL_STATIC_HEADERS } from '#config/defaults-hosts'
+import { firstOf } from '#config/text'
 import { builtJobs, hostCrons, jobsManifest } from '#jobs'
 import { fileFor } from '#router'
 import { checkPrerenders, writePrerenders } from './prerenders.ts'
@@ -35,6 +36,15 @@ function cdnPath(page: string): string {
   }
 }
 
+/** The files of prerendered endpoints whose name doesn't tell the CDN their type (`/api/plans`): the build has a rule. */
+const endpointTypes = (ctx: AdapterContext): Record<string, { contentType: string }> =>
+  Object.fromEntries(
+    (ctx.headers ?? []).flatMap(({ path, exact, set }) => {
+      const contentType = exact && set?.['content-type']
+      return contentType ? [[fileFor(path, false), { contentType }]] : []
+    }),
+  )
+
 /** The URLs the CDN serves from `dir`: every file by its path, a prerendered page by the page's (`/about`). */
 function staticUrls(dir: string, prerendered: readonly string[]): string[] {
   const pages = new Map(prerendered.map((p) => [fileFor(p), p]))
@@ -56,10 +66,9 @@ function staticUrls(dir: string, prerendered: readonly string[]): string[] {
  */
 function checkRemovals(ctx: AdapterContext): void {
   const urls = staticUrls(ctx.clientDir, ctx.prerendered ?? [])
-  const shown = 5
   const lines = unremovable(ctx, urls, VERCEL_STATIC_HEADERS).map(
     (r) =>
-      `headers[${JSON.stringify(r.path)}] removes ${r.header}, which Vercel adds to the static files it serves and a route cannot take away: ${r.urls.slice(0, shown).join(', ')}${r.urls.length > shown ? ` and ${r.urls.length - shown} more` : ''}`,
+      `headers[${JSON.stringify(r.path)}] removes ${r.header}, which Vercel adds to the static files it serves and a route cannot take away: ${firstOf(r.urls)}`,
   )
   if (lines.length > 0)
     throw new Error(
@@ -124,15 +133,18 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
                   },
                 }
               : {}),
-            // Prerendered pages: serve `about.html` at `/about`, straight from the CDN.
-            overrides: Object.fromEntries(
-              (ctx.prerendered ?? [])
-                .filter((p) => p !== '/')
-                .map((p) => [
-                  fileFor(p),
-                  { path: cdnPath(p), contentType: 'text/html; charset=utf-8' },
-                ]),
-            ),
+            overrides: {
+              ...endpointTypes(ctx),
+              // Prerendered pages: serve `about.html` at `/about`, straight from the CDN.
+              ...Object.fromEntries(
+                (ctx.prerendered ?? [])
+                  .filter((p) => p !== '/')
+                  .map((p) => [
+                    fileFor(p),
+                    { path: cdnPath(p), contentType: 'text/html; charset=utf-8' },
+                  ]),
+              ),
+            },
             routes: [
               // Hashed build files: cached for good, before anything else.
               ...headerRoutes(ctx).slice(0, 1),

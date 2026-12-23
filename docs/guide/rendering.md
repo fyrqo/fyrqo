@@ -49,7 +49,7 @@ export default function Post({ params }: PageProps<'/blog/[slug]'>) {
 
 Paths not in `entries` still work: the server renders them on request, and a dynamic route without `entries` is rendered on its first request. A file has the decoded name of its address: `/%C3%BCber-uns` is `über-uns.html` ([what stays escaped](/docs/deployment#static)). Two pages that would write the same file (`/` and `/index` both write `index.html`, or a page and a file in `public/`) stop the build with both names. Pages with an `action` aren't prerendered (a form post needs the server).
 
-A `GET` endpoint prerenders the same way: `export const prerender = true` in `src/routes/feed.json/+server.ts` writes `feed.json` with what `GET` returns.
+A `GET` endpoint prerenders the same way: `export const prerender = true` in `src/routes/feed.json/+server.ts` writes `feed.json` with what `GET` returns. The build also keeps the headers of the answer, such as its type and its `Cache-Control`: Fyrqo's servers send the file with them, and hosts get them as header rules. A cookie, an `ETag` and `Vary` are left out, because one file answers everybody.
 
 > [!WARNING]
 > A prerendered page is a public file: hosts serve it without running your app, so [middleware](/docs/middleware) and loaders don't run for it. Don't prerender pages that need a login.
@@ -75,6 +75,8 @@ export default function News({ data }: PageProps<'/news'>) {
 1. The first visitor renders the page; it's cached (`x-fyrqo-cache: MISS`).
 2. For the next 60 seconds every visitor gets the cached copy instantly (`HIT`).
 3. After that, a visitor still gets the cached copy right away (`STALE`), and **one** fresh render starts in the background. On Cloudflare, Vercel and Netlify it runs under `waitUntil`, so it finishes after the response. On AWS Lambda the function ends when the fresh render is done, so the visitor who starts it waits for it, unless the function [streams](/docs/deployment#aws-lambda).
+   - When that render fails (a database that is down, an `error(503)`), the copy stays, the error is logged, and the next visitor's request tries again.
+   - When it finds that the page is gone or has moved (a 404, a 410 or a redirect), the copy ends: the next visitor gets that answer.
 4. A copy older than `after` + `stale` (default a day) is never served: the next visitor waits for a fresh render (`MISS`).
 
 The response also carries `Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=86400`, so CDNs in front of your app cache it with the same rules. [`cache`](#the-header-cache) replaces it. A route [behind a guard or a hook](#behind-a-guard-or-a-hook) is kept by your server alone.
@@ -85,7 +87,7 @@ The object form says more:
 export const revalidate = { after: 60, stale: 600 }    // stale after 60 s; a stale copy may be served up to 600 s while it refreshes
 
 // To use an alternative, replace the export above.
-// export const revalidate = { every: 60 }                 // refreshed on a timer every 60 s, requests or not
+// export const revalidate = { every: 60 }                 // refreshed on a timer every 60 s, as long as it is asked for
 // export const revalidate = { after: 60, stale: false }   // never serve stale: the visitor waits for the fresh copy
 // export const revalidate = { after: 3600, tags: ['news'] } // revalidateTag('news') refreshes it
 ```
@@ -93,13 +95,13 @@ export const revalidate = { after: 60, stale: 600 }    // stale after 60 s; a st
 | Key | What it does |
 | --- | --- |
 | `after` | Seconds a copy is fresh. The first request after that refreshes it. |
-| `every` | Seconds between refreshes on a timer, whether requests come or not. A copy is fresh for that long, as with `after`. |
+| `every` | Seconds between refreshes on a timer, so visitors find a fresh copy. A copy that nobody asked for since its last refresh is not refreshed again until its next request. A copy is fresh for that long, as with `after`. |
 | `stale` | Seconds past `after` a stale copy may still be served while the fresh one renders, or `false`: the request waits for the fresh one (requests arriving during that render share it, so it still renders once, and `Cache-Control` drops `stale-while-revalidate`). Default `app.revalidate.stale`, a day. |
 | `tags` | Names [`revalidateTag()`](#refresh-on-demand) refreshes this route's copies by. |
 
 With neither `after` nor `every` (`{ tags: ['news'] }`), a copy stays until `revalidatePath` or `revalidateTag` drops it.
 
-**`every` needs something that keeps time.** On `fyrqo/serve` (the `bun`, `node` and `deno` adapters) and on `fyrqo-server` (Rust), each cached path gets a timer that refreshes it in the background. Serverless hosts (Cloudflare, Vercel, Netlify, AWS Lambda) start the app per request and keep no timers: the build warns, naming the route, and there a copy is refreshed by the first request after `every` seconds, like `after`.
+**`every` needs something that keeps time.** On `fyrqo/serve` (the `bun`, `node` and `deno` adapters) and on `fyrqo-server` (Rust), each cached path that is asked for gets a timer that refreshes it in the background. Serverless hosts (Cloudflare, Vercel, Netlify, AWS Lambda) start the app per request and keep no timers: the build warns, naming the route, and there a copy is refreshed by the first request after `every` seconds, like `after`.
 
 **The app's default `stale`** is `app.revalidate.stale`:
 
@@ -129,7 +131,9 @@ export async function POST(ctx: RequestContext<'/admin/publish'>) {
 }
 ```
 
-Change the data first, then call `revalidatePath` or `revalidateTag`. A render that was already on its way read the data as it was: the visitor it was for gets that copy, but it is not put in the cache, and the next request renders anew. The server that runs them knows its own renders and tags only: with a store shared between instances (Workers KV), call `revalidateTag` where the copies were made, and a render that another instance began before the call can still store its copy, which then lives until it is stale.
+Change the data first, then call `revalidatePath` or `revalidateTag`. A render that was already on its way read the data as it was: the visitor it was for gets that copy, but it is not put in the cache, and the next request renders anew. 
+
+**Several servers.** All workers of one machine (`server.workers`) have dropped their copies when the call returns, on either runtime. Another machine or container isn't told: publish the path through your own broker (the one of [`drivers.pubsub`](/docs/state-management#across-server-instances)) and call `revalidatePath` in its subscriber on each server, or wait until `after` is over there. A server knows its own renders and tags only: with a store shared between instances (Workers KV), call `revalidateTag` where the copies were made, and a render that another instance began before the call can still store its copy, which then lives until it is stale.
 
 ### Behind a guard or a hook
 
@@ -148,6 +152,8 @@ export const cache = 'public, max-age=0, s-maxage=60, stale-while-revalidate=864
 ```
 
 `fyrqo build` and [`fyrqo routes`](/docs/routing#route-rules) name these routes, what comes before their answer, and the line to write.
+
+A `cache` counts wherever it is written, so `rules: { '/**': { cache: 'public, max-age=60' } }` in the config makes guarded pages public too. The build warns when such a `cache` comes from outside the guard: from the config, or from a layout further out. Write `export const cache = 'private, no-cache'` beside the guard.
 
 The `before` of a single method (`route({ before })`) is not counted: it is part of the handler. It runs when the copy is rendered, without the visitor, and not for an answer from the cache. Put a check of the visitor in the endpoint's `guard`.
 
@@ -182,6 +188,8 @@ What's never stored in the shared cache, so it can't leak one visitor's page to 
 - `POST` and other non-`GET` requests
 - anything in `fyrqo dev`
 
+While a route gives such an answer, each visitor gets a render of their own. The next answer that can be shared goes into the cache.
+
 **Taking one request out.** Whether a request is answered from the shared copy is decided before the cache is read, from what the hooks have set by then. A request whose hooks called `ctx.setHeader('cache-control', 'private')` (or `no-store`) or set a cookie before `resolve(ctx)` is rendered for that visitor alone, with their `ctx.locals`: it is not answered from the cache and its copy is not stored. Everyone else keeps getting the shared copy:
 
 ```ts title="src/hooks.ts"
@@ -194,7 +202,7 @@ export const handle: Handle = async ({ ctx, resolve }) => {
 }
 ```
 
-A header changed on the response after `resolve(ctx)` comes too late for that choice: the body is already the shared copy, and only what caches in front of the app do with the answer changes. Other headers the hooks set with `ctx.setHeader` are not added to a cached copy.
+A header changed on the response after `resolve(ctx)` comes too late for that choice: the body is already the shared copy, and only what caches in front of the app do with the answer changes. Other headers the hooks set with `ctx.setHeader` are not added to a cached copy, on its first answer either; only `RateLimit` and `RateLimit-Policy` of a [rate limit](/docs/sessions#rate-limits) are.
 
 Each query string is its own cache entry (`/news?page=2`).
 

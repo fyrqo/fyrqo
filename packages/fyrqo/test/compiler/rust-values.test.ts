@@ -226,9 +226,7 @@ test('a caught error has a name, a message and a status, and a check on another 
     page(`<ErrorBoundary fallback={(e) => <p>{${use}}</p>}><b>{data.x}</b></ErrorBoundary>`)
   const awaited = (use: string): string =>
     page(`<Await value={data.x} error={(e) => <p>{${use}}</p>}>{(x) => <b>{x}</b>}</Await>`)
-  expect(emit(boundary('e.message'))).toContain(
-    'let v_e: fyrqo::Value = fyrqo::answers::caught(e);',
-  )
+  expect(emit(boundary('e.message'))).toContain('let v_e: fyrqo::Value = e;')
   expect(refused(boundary('e.digest'))).toMatch(/`digest` of a caught error/)
   expect(refused(awaited('e.message'))).toBeUndefined()
   expect(refused(awaited('e.status'))).toMatch(/`status` of an error is not portable/)

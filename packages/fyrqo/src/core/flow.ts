@@ -1,6 +1,8 @@
 import type { JSX } from './jsx.ts'
 import { batch, Computation, createRoot, ERROR, onCleanup, Signal, untrack } from './reactive.ts'
 
+declare const __FYRQO_BROWSER__: true | undefined
+
 type Accessor<T> = () => T
 
 /** A rendered row: its output, how to give it a new item and position, and its disposal. */
@@ -162,8 +164,14 @@ const resolveLazy = (out: unknown): unknown => {
 }
 
 /**
- * Renders `fallback` instead of `children` when they throw: while rendering on the server,
- * or while rendering or updating in the browser. `reset()` renders `children` again.
+ * Server only: the context key of what an `ErrorBoundary` shows for an error. The server asks for it when a region
+ * inside fails that went out as its fallback before.
+ */
+export const CAUGHT: unique symbol = Symbol('fyrqo.caught')
+
+/**
+ * Renders `fallback` instead of `children` when they throw: while rendering on the server, also in a `Suspense`
+ * region that streams later, or while rendering or updating in the browser. `reset()` renders `children` again.
  */
 export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
   // `[error]` after an update failed, `[]` otherwise. `reset()` writes a new `[]`, which always differs, so it
@@ -189,7 +197,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
       return fallback(err)
     }
   }, false)
-  view.context = new Map([
+  view.context = new Map<symbol, unknown>([
     [
       ERROR,
       (e: unknown) => {
@@ -197,6 +205,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
       },
     ],
   ])
+  if (typeof __FYRQO_BROWSER__ === 'undefined') view.context.set(CAUGHT, fallback)
   return () => view.value
 }
 /* ---------------------------------------------------------------- async */

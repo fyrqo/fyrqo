@@ -68,9 +68,9 @@ export function requestLocale(
 }
 
 /**
- * What a server needs to know of the prerendered page at `address` before it sends a file. Where a page has one
- * address for all its languages, it is the request that says which file: the same rules as for a rendered page.
- * `null`: the app answers.
+ * What a server needs to know of the prerendered page at `address` before it sends a file. Where an address names no
+ * language, it is the request that says which one: the same rules as for a rendered page. `null`: the app answers, with
+ * a redirect to the page in the reader's language or with a page the build did not write.
  */
 export function pageFile(
   i18n: { o: Spec.I18nOptions; rt: I18nRuntime },
@@ -80,15 +80,20 @@ export function pageFile(
 ): PageFile | null {
   const { o, rt } = i18n
   const { path, locale } = rt.pageAt(o, address)
-  if (locale || !besideSource(o)) return { path }
   const url = new URL(request.url)
+  const beside = besideSource(o)
+  // The address names the language, or its host does. `/about.html` names a file, and no other address stands for it.
+  if (locale || o.routing === 'domain' || (!beside && url.pathname.endsWith('.html')))
+    return { path }
   url.pathname = path
   const found = requestLocale(i18n, request, url, platform)
-  if (found.notFound) return null
+  // The app also keeps the language a country suggests in a cookie.
+  const suggested = o.persistCountry && found.matched === 'country'
+  if (found.redirect || (beside && found.notFound) || suggested) return null
   return {
     path,
     ...(found.locale === o.source ? {} : { locale: found.locale }),
-    ...(found.vary ? { vary: found.vary } : {}),
+    ...(found.vary ? { vary: found.vary, noStore: !!(o.neutralPaths || o.persistCountry) } : {}),
   }
 }
 

@@ -1234,6 +1234,12 @@ const StaticOptions = s
     trailingSlash: TrailingSlash.optional().describe(
       "Written by the build from `app.trailingSlash`: prerendered pages follow the app's rule. Default `never`.",
     ),
+    endpoints: s
+      .record(s.record(s.string()))
+      .optional()
+      .describe(
+        'Written by the build: the prerendered endpoints by the path of their file (`/api/plans`), with the headers their answer had. The file is sent with them, and the route lists count for it.',
+      ),
   })
   .named('StaticOptions')
 
@@ -1434,7 +1440,7 @@ const ServeOptions = s
       .array(s.string())
       .optional()
       .describe(
-        "Written by the build: what the app keeps in one process's memory, such as `cache`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker.",
+        "Written by the build: what the app keeps in one process's memory, such as `kv`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker.",
       ),
     static: StaticOptions.optional().describe('Static files, served before the app.'),
     compression: s

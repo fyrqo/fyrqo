@@ -137,7 +137,15 @@ For a URL that matches nothing, Fyrqo uses the deepest folder the URL falls unde
 
 Unexpected errors are logged on the server with the route id. Headers you set before the error (cookies, for example) are kept on the error response, and error pages are sent with `cache-control: no-store`.
 
-Requests that don't accept HTML (`fetch` calls, API clients) get JSON instead: `{ "status": 404, "message": "Not found" }`.
+What the server itself refuses is such an error too: a wrong method (405), a form from another site (403), a body over `bodyLimit` (413), a request past a rate limit (429).
+
+Requests that don't accept HTML (`fetch` calls, API clients) get JSON instead, an RFC 9457 problem (`application/problem+json`). `error(404, 'No such order')` is:
+
+```json
+{ "type": "about:blank", "title": "Not Found", "status": 404, "detail": "No such order", "message": "No such order" }
+```
+
+`message` repeats `detail`. The [typed client](/docs/openapi#typed-errors) has the text as its error's `message`.
 
 ### What a refused visitor sees
 

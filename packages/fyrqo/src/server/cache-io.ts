@@ -21,6 +21,9 @@ export interface Writing {
   until: number
 }
 
+/** How long the work on one write can take (ms): its turn, the write, and a delete after it. */
+const WORK = 2 * CACHE_WRITE_TIMEOUT + CACHE_WRITE_INTERVAL
+
 export interface CacheIo {
   /** The copies on their way into the store, by cache key: until they are there, this instance answers from them. */
   writes: Map<string, Writing>
@@ -28,6 +31,8 @@ export interface CacheIo {
   read(key: string, ctx: RequestContext): CacheEntry | undefined | Promise<CacheEntry | undefined>
   /** Stores a copy behind the answer; `ttl`: the seconds it can still be served. */
   write(key: string, entry: CacheEntry, ttl: number, ctx: RequestContext): void
+  /** Takes a copy out of the store, behind the answers. This instance does not serve it any more. */
+  drop(key: string, ctx: RequestContext): void
 }
 
 /** `work`, or an error when it takes more than `ms`. */
@@ -140,8 +145,7 @@ export function cacheIo(store: CacheStore, max: number, report: Report): CacheIo
       for (const [k, w] of writes) if (now >= w.until) writes.delete(k)
       const before = writes.get(key)
       if (!before && writes.size > max) return
-      const until = now + 2 * CACHE_WRITE_TIMEOUT + CACHE_WRITE_INTERVAL
-      const mine: Writing = { entry, done: Promise.resolve(), until }
+      const mine: Writing = { entry, done: Promise.resolve(), until: now + WORK }
       let sent: Promise<void> | undefined
       if (!before && !last.has(key)) {
         try {
@@ -168,6 +172,20 @@ export function cacheIo(store: CacheStore, max: number, report: Report): CacheIo
         worked('write')
       }
       mine.done = run()
+        .catch((e) => failed('write', e, ctx))
+        .finally(() => {
+          if (writes.get(key) === mine) writes.delete(key)
+        })
+      waitUntil(ctx.platform, mine.done)
+    },
+    drop(key, ctx) {
+      const before = writes.get(key)
+      if (before) before.entry = undefined
+      const mine: Writing = { entry: undefined, done: Promise.resolve(), until: Date.now() + WORK }
+      // Until the store is done with it, this instance knows that there is no copy.
+      if (before || writes.size <= max) writes.set(key, mine)
+      mine.done = turn(key, before)
+        .then(() => remove(key))
         .catch((e) => failed('write', e, ctx))
         .finally(() => {
           if (writes.get(key) === mine) writes.delete(key)

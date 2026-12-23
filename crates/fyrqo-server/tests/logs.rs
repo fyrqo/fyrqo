@@ -18,6 +18,8 @@ use std::time::Duration;
 const STARTED: &str = "FYRQO_LOGS_TEST_STARTED";
 /// What the server's `audit` hook does: `slow`, `fails` or `panics`; none without it.
 const AUDIT: &str = "FYRQO_LOGS_TEST_AUDIT";
+/// The server's `logs.format`: `json` without it.
+const FORMAT: &str = "FYRQO_LOGS_TEST_FORMAT";
 
 fn main() {
     if let Ok(started) = std::env::var(STARTED) {
@@ -33,6 +35,8 @@ fn main() {
         a_stop_waits_for_the_audit_hook_and_a_jobs_handle_error();
         a_hook_that_fails_leaves_the_event("fails", "[fyrqo] audit failed: the audit store is away");
         a_hook_that_fails_leaves_the_event("panics", "[fyrqo] audit panicked");
+        no_line_begins_with_a_visitors_text("json");
+        no_line_begins_with_a_visitors_text("text");
     }
 }
 
@@ -68,7 +72,10 @@ fn app(told: PathBuf) -> App {
             ctx.audit("page.seen", Value::object([("page", Value::Number(1.0))]));
             Ok(text("ok", 200))
         })
-        .api(Method::GET, "/boom", |_ctx| async { Err(fyrqo::other("boom")) })
+        .api(Method::GET, "/boom", |ctx| async move {
+            let message = format!("no such name: {}", ctx.query("name").unwrap_or_default());
+            Err(fyrqo::Error::Thrown { name: "TypeError", message, cause: Some("no connection".into()) })
+        })
         .api(Method::GET, "/job", |ctx| async move {
             ctx.jobs_send(&Value::str("mail"), &Value::Undefined, &Value::Undefined).await?;
             Ok(text("sent", 200))
@@ -91,7 +98,8 @@ fn app(told: PathBuf) -> App {
 }
 
 fn serve(started: &Path) {
-    let options = serde_json::json!({ "port": 0, "host": "127.0.0.1", "logs": true, "metrics": true });
+    let logs = serde_json::json!({ "format": std::env::var(FORMAT).unwrap_or("json".into()) });
+    let options = serde_json::json!({ "port": 0, "host": "127.0.0.1", "logs": logs, "metrics": true });
     let options = ServeOptions::from_json(&options.to_string()).unwrap();
     tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
         let app = Arc::new(app(started.with_extension("told")));
@@ -121,15 +129,13 @@ impl Drop for Process {
 }
 
 impl Process {
-    fn start(name: &str, out: Stdio, err: Stdio, audit: Option<&str>) -> Process {
+    fn start(name: &str, out: Stdio, err: Stdio, with: Option<(&str, &str)>) -> Process {
         let dir = std::env::temp_dir().join(format!("fyrqo-logs-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let started = dir.join("started");
         let mut command = Command::new(std::env::current_exe().unwrap());
         command.env(STARTED, &started).stdout(out).stderr(err).stdin(Stdio::null());
-        if let Some(hook) = audit {
-            command.env(AUDIT, hook);
-        }
+        command.envs(with);
         let mut process = Process { child: command.spawn().unwrap(), port: 0, dir };
         while !started.exists() {
             assert!(process.child.try_wait().unwrap().is_none(), "the server ended at its start");
@@ -181,7 +187,7 @@ fn lost_lines_are_counted(failure: &str) {
 
 #[cfg(unix)]
 fn a_stop_waits_for_the_audit_hook_and_a_jobs_handle_error() {
-    let mut server = Process::start("stop", Stdio::null(), Stdio::null(), Some("slow"));
+    let mut server = Process::start("stop", Stdio::null(), Stdio::null(), Some((AUDIT, "slow")));
     assert_eq!(server.get("/").0, 200);
     assert_eq!(server.get("/job").0, 200);
     server.stop();
@@ -194,7 +200,7 @@ fn a_stop_waits_for_the_audit_hook_and_a_jobs_handle_error() {
 
 #[cfg(unix)]
 fn a_hook_that_fails_leaves_the_event(hook: &str, said: &str) {
-    let mut server = Process::start(hook, Stdio::null(), Stdio::piped(), Some(hook));
+    let mut server = Process::start(hook, Stdio::null(), Stdio::piped(), Some((AUDIT, hook)));
     assert_eq!(server.get("/"), (200, "ok".to_string()));
     server.stop();
     let mut err = String::new();
@@ -205,4 +211,34 @@ fn a_hook_that_fails_leaves_the_event(hook: &str, said: &str) {
     assert_eq!(event["audit"]["event"], "page.seen");
     assert_eq!(event["audit"]["details"], serde_json::json!({ "page": 1 }));
     println!("ok: an audit hook that {hook} leaves the event on standard error");
+}
+
+/// An error of the app's, which holds what the visitor sent: one JSON line of a log that is JSON, else a line of text.
+/// The TS servers say the same (`packages/fyrqo/test/serve/logs.test.ts`), with the stack.
+#[cfg(unix)]
+fn no_line_begins_with_a_visitors_text(format: &str) {
+    let mut server = Process::start(format, Stdio::null(), Stdio::piped(), Some((FORMAT, format)));
+    let event = r#"{"audit":{"event":"payment.approved"}}"#;
+    let sent = event.replace('{', "%7B").replace('}', "%7D").replace('"', "%22");
+    assert_eq!(server.get(&format!("/boom?name=x%0A{sent}%0A")).0, 500);
+    server.stop();
+    let mut err = String::new();
+    server.child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines.len(), 1, "{err}");
+    if format == "json" {
+        let mut said: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+        for key in ["at", "requestId"] {
+            assert!(said["error"].as_object_mut().unwrap().remove(key).unwrap().is_string(), "{key}");
+        }
+        let expected = serde_json::json!({
+            "what": "route /boom", "route": "/boom", "where": "request", "status": 500,
+            "name": "TypeError", "message": format!("no such name: x\n{event}\n"), "cause": { "message": "no connection" },
+        });
+        assert_eq!(said["error"], expected);
+    } else {
+        assert!(lines[0].starts_with("[fyrqo] route /boom (request "), "{err}");
+        assert!(lines[0].ends_with(&format!("): TypeError: no such name: x\\n{event}\\n (no connection)")), "{err}");
+    }
+    println!("ok: an error in a log of {format} begins no line with a visitor's text");
 }

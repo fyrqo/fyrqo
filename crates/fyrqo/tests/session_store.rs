@@ -277,7 +277,7 @@ fn a_store_that_fails_is_told_to_handle_error_once_and_a_browser_gets_the_apps_e
             (status, cache, body, std::mem::take(&mut *heard.lock().unwrap()))
         })
     };
-    let json = r#"{"status":500,"message":"Something went wrong"}"#;
+    let json = r#"{"type":"about:blank","title":"Internal Server Error","status":500,"detail":"Something went wrong","message":"Something went wrong"}"#;
     store.fail_get.store(true, Ordering::SeqCst);
     let (status, cache, body, told) = ask("GET", "/nowhere", "read-1", "text/html");
     assert_eq!((status, cache.as_deref()), (500, Some("no-store")));

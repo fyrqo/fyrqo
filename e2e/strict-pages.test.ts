@@ -58,6 +58,9 @@ const fixture = {
   // The same script without the nonce, and an attribute that no script may write where Trusted Types are on.
   'src/routes/loose/[id]/+page.tsx': `export default (props) => <><h1>loose {props.params.id}</h1><script src={'/widget.js?' + props.params.id} /></>`,
   'src/routes/handler/[id]/+page.tsx': `export default (props) => <><h1>handler {props.params.id}</h1><p onclick={'void ' + props.params.id}>Press</p></>`,
+  // An address of the app that leads out of it, as one that begins a payment does.
+  'src/routes/leave/+server.ts': `import { redirect } from 'fyrqo/server'
+  export const GET = (ctx) => redirect(ctx.url.searchParams.get('to'), 303)`,
   // A form that goes on to any page, or answers with one.
   'src/routes/order/+page.tsx': `import { redirect } from 'fyrqo/server'
   import { Counter } from '../../components/Counter.tsx'
@@ -82,11 +85,16 @@ const CLIENT = `navigation: { mode: 'client', prefetch: 'none', viewTransition: 
 const DYNAMIC = `cspNonce: true, csp: { 'script-src': ["'strict-dynamic'"] }`
 
 /** Starts an app with the strict preset and these options of it: its address. */
-async function serve(security: string, options = CLIENT, files: object = fixture): Promise<string> {
-  const config = `import { securityHeaders } from 'fyrqo/plugins'
+async function serve(
+  security: string,
+  options = CLIENT,
+  files: object = fixture,
+  plugins = '',
+): Promise<string> {
+  const config = `import { apiDocs, openapi, securityHeaders } from 'fyrqo/plugins'
     export default {
       ${options},
-      plugins: [securityHeaders({ preset: 'strict', hsts: false, report: false, ${security} })],
+      plugins: [securityHeaders({ preset: 'strict', hsts: false, report: false, ${security} }), ${plugins}],
     }`
   const app = linkFyrqo(apps.create({ ...files, 'fyrqo.config.ts': config }))
   const { serverEntry, clientDir: dir, headers } = await buildApp(app)
@@ -302,6 +310,33 @@ test('a language switch without the router puts the whole page in, and obeys its
   }
 }, 60_000)
 
+test('the API reference page works, and only its own policy names its scripts', async () => {
+  const files = {
+    'public/favicon.ico': '',
+    'src/routes/+page.tsx': 'export default () => <h1>Home</h1>',
+    'src/routes/api/orders/+server.ts': `import { route } from 'fyrqo/openapi'
+    import { json } from 'fyrqo/server'
+    export const GET = route({ operationId: 'orders' }, () => json([]))
+    export const POST = route({ operationId: 'place' }, () => json({}))`,
+  }
+  for (const security of ['', DYNAMIC, `csp: { 'style-src': ["'self'"] }`]) {
+    const origin = await serve(security, 'app: {}', files, 'openapi(), apiDocs()')
+    const { page, problems } = await watched(origin, '/docs/api')
+    // Its script shows the buttons, and searches.
+    await page.waitForSelector('.fq-copy:not([hidden])')
+    await page.keyboard.press('/')
+    await page.keyboard.type('place')
+    expect(await page.locator('#fq-count').textContent()).toBe('1 result')
+    expect(await page.locator('.fq').evaluate((e) => getComputedStyle(e).display)).toBe('grid')
+    expect(problems).toEqual([])
+    const policy = async (path: string) =>
+      (await fetch(origin + path)).headers.get('content-security-policy')?.match(/'sha256-/g)
+        ?.length
+    expect(await policy('/docs/api')).toBeGreaterThan((await policy('/')) ?? 0)
+    await page.close()
+  }
+}, 60_000)
+
 test('a page that cannot be put in is loaded: no half of it stays', async () => {
   const origin = servers[0]?.url.origin ?? ''
   const { page } = await watched(origin, '/handler/1')
@@ -313,5 +348,26 @@ test('a page that cannot be put in is loaded: no half of it stays', async () => 
   expect(await page.evaluate(() => history.length)).toBe(length + 1)
   await page.goBack()
   await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'handler 1')
+  await page.close()
+}, 60_000)
+
+test('a form that reaches another site over an address of the app ends there', async () => {
+  const shop = servers[0]?.url.origin ?? ''
+  const asked: string[] = []
+  const bank = Bun.serve({
+    port: 0,
+    fetch: (request) => {
+      asked.push(request.method)
+      return new Response('<h1>the bank</h1>', { headers: { 'content-type': 'text/html' } })
+    },
+  })
+  servers.push(bank)
+  const { page } = await watched(shop, '/order')
+  const there = `http://localhost:${bank.port}/pay`
+  await page.fill('[name=next]', `/leave?to=${there}`)
+  await page.click('#send')
+  await page.waitForURL(there)
+  expect(await page.textContent('h1')).toBe('the bank')
+  expect(asked.filter((method) => method !== 'GET')).toEqual([])
   await page.close()
 }, 60_000)

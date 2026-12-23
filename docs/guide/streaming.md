@@ -103,7 +103,7 @@ A route with a [`+loading.tsx`](/docs/loading-states) streams automatically. If 
 If a promise rejects, or gives an `error()` or another answer, which counts the same here:
 
 - `<Await error={(e) => …}>` shows that instead.
-- Otherwise the error goes to the nearest [`<ErrorBoundary>`](/docs/error-handling).
+- Otherwise the error goes to the nearest [`<ErrorBoundary>`](/docs/error-handling), inside the region or around it. One around a `<Suspense>` shows its fallback in the region's place; what it holds beside the region stays.
 - If nothing catches it, the region keeps its fallback and the error is logged on the server. The response status was already sent, so a region can't turn the page into a 500.
 
 A value the page doesn't show can fail too: the loader threw `notFound()`, a layout redirected, or no `<Await>` uses it.
@@ -121,7 +121,7 @@ Data gets 10 seconds by default. Change it with `renderTimeout` (milliseconds) i
 export default defineConfig({ app: { renderTimeout: 5000 } })
 ```
 
-Past the timeout, a region keeps its fallback. Data outside any region fails the page with **504**.
+Past the timeout, a region shows what the nearest `<ErrorBoundary>` shows, and keeps its fallback without one. Data outside any region fails the page with **504**.
 
 ## Where streaming happens
 

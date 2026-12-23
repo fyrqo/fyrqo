@@ -2,7 +2,7 @@
 import { parseTraceparent, processEnv, readEnv } from '#config'
 import { ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE, REQUEST_ID_HEADER } from '#config/defaults'
 import { isRequestId } from '#config/http'
-import { logLine } from '#config/log'
+import { logError, logLine } from '#config/log'
 import { deployLists, type RouteLists, routeKept, servedByAll } from '#config/paths'
 import type { AuditEvent, RequestContext } from '#router'
 import type { App, HookContext } from './app-types.ts'
@@ -155,7 +155,7 @@ export function requestObservers(app: App) {
       platform,
       () => sink(entry),
       (e) => {
-        console.error('[fyrqo] audit failed:', e)
+        logError(platform, 'audit failed', e, { requestId })
         // The hook lost it: the log still has the event.
         logLine(platform, auditLine(entry), 'error')
       },
@@ -171,16 +171,22 @@ export function requestObservers(app: App) {
   ): void => {
     // A stream cut short by its client: not the app's error (a request's is answered in `fromThrown`).
     if (where === 'stream' && clientGone(error, ctx.request)) return
-    console.error(
-      `[fyrqo] ${label} (request ${ctx.requestId}):`,
-      !app.options?.dev && error instanceof Error ? (error.stack ?? error.message) : error,
-    )
+    const { platform, requestId } = ctx
+    if (app.options?.dev) console.error(`[fyrqo] ${label} (request ${requestId}):`, error)
+    else
+      logError(platform, label, error, {
+        requestId,
+        traceId: traceIdOf(platform),
+        route: ctx.route.id ?? undefined,
+        where,
+        status,
+      })
     const hook = app.hooks?.handleError
     if (!hook) return
     inBackground(
-      ctx.platform,
+      platform,
       () => hook({ error, ctx, status, where }),
-      (e) => console.error('[fyrqo] handleError failed:', e),
+      (e) => logError(platform, 'handleError failed', e, { requestId }),
     )
   }
 

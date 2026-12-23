@@ -33,7 +33,8 @@ export default defineConfig({
 
 - A path is a base: `/docs` matches `/docs` and everything under it, by whole segments (never `/docsx`). `/docs/*`
   matches what is under `/docs` but not `/docs` itself, `/` and `/*` every path, `*` elsewhere one segment, and `**`
-  any number of segments (`/docs/**/edit`). The same rule as [route lists](/docs/api-mode), `rateLimit` and `rules`.
+  any number of segments (`/docs/**/edit`). The same rule as [route lists](/docs/api-mode), `rateLimit` and `rules`,
+  however a request escapes its address (`/café` is `/caf%C3%A9` too).
 - `headers` is a shorthand for the `headers` of [route rules](/docs/routing#route-rules) by path: a layout, a route or
   a method can set its own headers the same way.
 - Rules apply in the order written, after `security`. For one header, the last matching rule wins.

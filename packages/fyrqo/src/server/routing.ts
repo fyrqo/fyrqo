@@ -49,12 +49,13 @@ export function routeFinder(app: App, isServed: (path: string, platform: unknown
   /** The route of a request for `path`, served or not. A malformed escape in a param throws a `URIError`. */
   const at = (request: Request, path: string, platform: unknown): Found | null =>
     versionOf(request, path, platform) ?? match(path)
-  /** Whether a route has `path`, served or not. */
-  const has = (path: string): boolean => {
+  /** What is at `path`, served or not: a page, or an endpoint alone. `undefined`: no route has it. */
+  const kind = (path: string): 'page' | 'endpoint' | undefined => {
     try {
-      return match(path) !== null
+      const found = match(path)
+      return found ? (found.route.page ? 'page' : 'endpoint') : undefined
     } catch {
-      return true
+      return 'page'
     }
   }
   /** The route that answers a request; `null` for none, a 404. Throws as `at` does. */
@@ -107,5 +108,5 @@ export function routeFinder(app: App, isServed: (path: string, platform: unknown
       },
     })
   }
-  return { channel, builtin, at, has, find, ahead }
+  return { channel, builtin, at, kind, find, ahead }
 }

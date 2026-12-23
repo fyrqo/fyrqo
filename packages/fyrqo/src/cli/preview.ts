@@ -50,13 +50,14 @@ function previewOptions(config: ResolvedConfig, host: string) {
     compress: compressor,
   }
   // The header rules the build resolved (`security`, with the CSP hashes, and `headers`), as production has them.
-  const built = (builtJson(config, 'serve.json') as ServeOptions | undefined)?.static?.headers
+  const built = (builtJson(config, 'serve.json') as ServeOptions | undefined)?.static
   // Static files as production serves them: the build's files are cached for good wherever `assetsPrefix` puts them.
   const files = {
     ...config.server.static,
     ...(config.app.trailingSlash ? { trailingSlash: config.app.trailingSlash } : {}),
     immutablePrefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
-    ...(built ? { headers: built } : {}),
+    ...(built?.headers ? { headers: built.headers } : {}),
+    ...(built?.endpoints ? { endpoints: built.endpoints } : {}),
   }
   return { base, files }
 }

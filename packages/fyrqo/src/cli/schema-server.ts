@@ -166,7 +166,7 @@ export const serverSpec: Spec = {
           '`Last-Modified` on each file, with a 304 for `If-Modified-Since`.',
           d.STATIC_LAST_MODIFIED,
         ),
-        dotfiles: bool('Serve dotfiles.', d.STATIC_DOTFILES),
+        dotfiles: bool('Serve dotfiles. `/.well-known/` is served without it.', d.STATIC_DOTFILES),
         types: { type: 'record', of: { type: 'string' }, doc: 'Media types by extension.' },
       },
     },

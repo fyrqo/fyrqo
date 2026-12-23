@@ -313,7 +313,9 @@ fn a_channel_connection_runs_the_global_hooks_then_the_channels_and_they_may_ref
     assert_eq!(banned.status(), 403);
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&text(banned)).unwrap(),
-        json!({ "status": 403, "message": "Banned" })
+        json!({
+            "type": "about:blank", "title": "Forbidden", "status": 403, "detail": "Banned", "message": "Banned"
+        })
     );
     assert_eq!(*seen.lock().unwrap(), ["global /_fyrqo/ch/chat GET", "global /_fyrqo/ch/chat GET", "channel ada"]);
 }
@@ -586,6 +588,7 @@ fn a_refusal_goes_out_with_what_the_hooks_around_the_guard_set() {
     };
     assert_eq!(answers("/page"), ["403 - -", "401 - -", "303 /login -", "200 - -"]);
     assert_eq!(answers("/api"), ["403 - -", "401 - -", "303 /login -", "200 - -"]);
-    assert_eq!(answers("/both"), ["403 - -", "401 - -", "303 /login Accept", "200 - Accept"]);
-    assert_eq!(answers("/post"), ["403 - -", "401 - -", "303 /login Accept", "405 - Accept"]);
+    // Beside an endpoint without `GET`, the page is the one answer.
+    assert_eq!(answers("/post"), ["403 - -", "401 - -", "303 /login -", "200 - -"]);
+    assert_eq!(answers("/both"), ["403 - Accept", "401 - Accept", "303 /login Accept", "200 - Accept"]);
 }

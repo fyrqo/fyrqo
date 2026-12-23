@@ -1,9 +1,10 @@
 import type { ISR_STATES } from '#config/defaults'
-import { CACHE_STATE_HEADER, SHARED_RUN_TIMEOUT } from '#config/defaults'
+import { CACHE_STATE_HEADER, CACHE_UNSHARED_TIME, SHARED_RUN_TIMEOUT } from '#config/defaults'
 import { STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
 import { LOST, SharedRun, shared } from '#config/shared-run'
 import { isThenable } from '#core'
 import type { RequestContext, RevalidateRule } from '#router'
+import { isAnswer } from '#router/answers'
 import {
   type AppCache,
   type CacheEntry,
@@ -15,7 +16,6 @@ import {
   waitUntil,
 } from './cache.ts'
 import { cacheIo } from './cache-io.ts'
-import { withHeaders } from './responses.ts'
 import { runInRequest } from './runtime.ts'
 
 /** One app's response cache: what `createHandler` makes it with. */
@@ -70,6 +70,7 @@ interface Render {
    * begun beside it. Each from here on may store what it gives.
    */
   since: number
+  tags: readonly string[]
 }
 
 /** A timer the host keeps (`fyrqo/serve`): runs `run` after `ms`, and gives back how to cancel it. */
@@ -116,6 +117,17 @@ const shareable = (res: Response): boolean =>
   !notShared(res.headers.get('cache-control')) &&
   textual(res.headers.get('content-type'))
 
+/**
+ * Whether a refresh found that the page is gone (404, 410) or has moved (a redirect): an answer, and no failure. Any
+ * other error may be passed on from a service that is away for a moment.
+ */
+const ends = (found: unknown): boolean =>
+  isAnswer(found) &&
+  (found.status === 404 || found.status === 410 || (found.status >= 300 && found.status < 400))
+
+/** What the server itself tells each visitor beside the copy: where they stand with the rate limits. */
+const OWN_HEADERS = ['ratelimit-policy', 'ratelimit']
+
 /** Where the build's copy of this URL is (`GET <path>` for an endpoint); nowhere with a query, or in a codec's type. */
 function builtPath(route: CachedRoute, url: URL): string | undefined {
   if (url.search !== '') return undefined
@@ -140,6 +152,7 @@ export function responseCache(o: ResponseCacheOptions): {
   let renders = 0
   const tagged = new Map<string, readonly string[]>()
   const uncacheable = new Map<string, number>()
+  const changes = new Map<string, number>()
   /** The build's copies, until a newer one is there. They stay in memory: each instance has them all. */
   const seed = new Map(Object.entries(o.seed ?? {}))
   const io = cacheIo(o.store, o.maxEntries, o.report)
@@ -150,6 +163,11 @@ export function responseCache(o: ResponseCacheOptions): {
     renders: regenerating,
     writes: io.writes,
     tagged,
+    changed(tag) {
+      changes.delete(tag)
+      changes.set(tag, Date.now())
+      bound(changes, o.maxEntries)
+    },
     uncacheable,
     seed,
     purge: o.purge,
@@ -157,6 +175,8 @@ export function responseCache(o: ResponseCacheOptions): {
   registerCache(cache)
   /** The `every` timers, by cache key. */
   const timers = new Map<string, () => void>()
+  /** The copies somebody asked for since their timer last ran. */
+  const asked = new Map<string, true>()
 
   function rememberTags(key: string, route: CachedRoute) {
     if (!route.rule.tags.length) return
@@ -165,26 +185,33 @@ export function responseCache(o: ResponseCacheOptions): {
     bound(tagged, o.maxEntries)
   }
 
+  /** Whether `revalidateTag()` came for one of the route's tags since the copy was made, wherever it is kept. */
+  const changedSince = (copy: CacheEntry, { tags }: RevalidateRule): boolean =>
+    changes.size > 0 && tags.some((tag) => copy.time < (changes.get(tag) ?? 0))
+
   /** Renders a copy behind the answers. When that fails, the copy there is stays, and who began it reports it. */
   function refresh(key: string, route: CachedRoute, ctx: RequestContext): Promise<unknown> {
     let mine = false
     const begin = (): Render['run'] => {
       mine = true
-      return regenerate(key, route, ctx)
+      return regenerate(key, route, ctx, true)
     }
     return shared(() => regenerating.get(key)?.run, begin).catch((e) => {
-      if (mine) o.report(e, ctx, `regenerating ${key.slice(prefix.length)} failed`)
+      if (mine && !ends(e)) o.report(e, ctx, `regenerating ${key.slice(prefix.length)} failed`)
     })
   }
 
-  /** Refreshes `key` on the host's timer, `every` seconds from now; nothing on a host without timers. */
+  /**
+   * Refreshes `key` on the host's timer, `every` seconds from now; nothing on a host without timers. A copy nobody
+   * asked for meanwhile goes stale: the next request refreshes it, and has the timer run again.
+   */
   function arm(key: string, route: CachedRoute, ctx: RequestContext): void {
     const every = route.rule.every
     const timer = timerOf(ctx.platform)
     if (every === undefined || !timer || timers.has(key)) return
     const cancel = timer(every * 1000, () => {
       timers.delete(key)
-      void refresh(key, route, ctx)
+      if (asked.delete(key)) void refresh(key, route, ctx)
     })
     timers.set(key, cancel)
     bound(timers, o.maxEntries, (c) => c())
@@ -196,22 +223,41 @@ export function responseCache(o: ResponseCacheOptions): {
     return render !== undefined && id >= render.since
   }
 
-  /** Renders the copy for everybody, or `null` if it must not be stored. */
+  /** The page is gone: its copy goes too, and the next request gets what the route answers now. */
+  function forget(key: string, route: CachedRoute, ctx: RequestContext): void {
+    const built = builtPath(route, ctx.url)
+    if (built) seed.delete(built)
+    io.drop(key, ctx)
+  }
+
+  /** Renders the copy for everybody, or `null` if it must not be stored. `behind`: an older copy is there. */
   async function render(
     id: number,
     key: string,
     route: CachedRoute,
     ctx: RequestContext,
+    behind: boolean,
   ): Promise<CacheEntry | null> {
     // Both cold fills and background refreshes get independent request stores.
     const data = new Map<unknown, unknown>()
-    data.set(URL_KEY, new URL(ctx.request.url))
+    data.set(URL_KEY, new URL(ctx.url))
     data.set(STORES_KEY, new Map())
     data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(ctx.platform, task))
-    const res = await runInRequest({ data }, route.render)
+    const gone = (found: unknown): void => {
+      if (behind && ends(found) && current(key, id)) forget(key, route, ctx)
+    }
+    let res: Response | undefined
+    try {
+      res = await runInRequest({ data }, route.render)
+    } catch (e) {
+      gone(e)
+      throw e
+    }
     if (!res || !shareable(res)) {
+      gone(res)
       if ((!res || res.status === 200) && current(key, id)) {
-        uncacheable.set(key, Date.now() + route.rule.fresh * 1000)
+        const wait = Math.min(route.rule.fresh * 1000, CACHE_UNSHARED_TIME)
+        uncacheable.set(key, Date.now() + wait)
         bound(uncacheable, o.maxEntries)
       }
       void res?.body?.cancel().catch(() => {})
@@ -236,7 +282,12 @@ export function responseCache(o: ResponseCacheOptions): {
   }
 
   /** Begins a render into the cache. The caller has the host keep it alive for all who wait for it. */
-  function regenerate(key: string, route: CachedRoute, ctx: RequestContext): Render['run'] {
+  function regenerate(
+    key: string,
+    route: CachedRoute,
+    ctx: RequestContext,
+    behind = false,
+  ): Render['run'] {
     rememberTags(key, route)
     const id = ++renders
     // Those lost when the host ended their requests, and asked for by nobody since.
@@ -244,13 +295,14 @@ export function responseCache(o: ResponseCacheOptions): {
       for (const [k, { run }] of regenerating) if (run.over) regenerating.delete(k)
     const run = new SharedRun(async () => {
       try {
-        return await render(id, key, route, ctx)
+        return await render(id, key, route, ctx, behind)
       } finally {
         // Not the render a later request started for the same copy.
         if (regenerating.get(key)?.id === id) regenerating.delete(key)
       }
     }, SHARED_RUN_TIMEOUT)
-    regenerating.set(key, { run, id, since: regenerating.get(key)?.since ?? id })
+    const since = regenerating.get(key)?.since ?? id
+    regenerating.set(key, { run, id, since, tags: route.rule.tags })
     return run
   }
 
@@ -269,10 +321,18 @@ export function responseCache(o: ResponseCacheOptions): {
           headers.set('age', String(Math.max(0, Math.floor((Date.now() - entry.time) / 1000))))
         }
         headers.set('cache-control', route.cacheControl)
-        return withHeaders(
-          o.buffered(entry.body, { status: entry.status, headers }),
-          requestHeaders,
-        )
+        // What the hooks set for this visitor stays off: caches in front of the app give the copy to others.
+        for (const name of OWN_HEADERS) {
+          const value = requestHeaders.get(name)
+          if (value !== null && !headers.has(name)) headers.set(name, value)
+        }
+        return o.buffered(entry.body, { status: entry.status, headers })
+      }
+      /** For this visitor alone. The first such answer that could be shared ends the wait for the next try. */
+      const alone = async (): Promise<Response> => {
+        const res = await route.alone()
+        if (shareable(res)) uncacheable.delete(key)
+        return res
       }
       const running = (): Render['run'] | undefined => regenerating.get(key)?.run
       // A render goes on for the others and the cache when the route's `timeout` answers the request that began it.
@@ -285,12 +345,17 @@ export function responseCache(o: ResponseCacheOptions): {
         const made = await shared(running, begin)
         return made ? send(made) : route.alone()
       }
+      if (rule.every !== undefined) {
+        asked.set(key, true)
+        bound(asked, o.maxEntries)
+      }
       for (;;) {
         const read = io.read(key, ctx)
         const stored = isThenable(read) ? await read : read
         const built = seed.size > 0 ? builtPath(route, ctx.url) : undefined
         if (stored && built) seed.delete(built)
-        const entry = stored ?? (built ? seed.get(built) : undefined)
+        const found = stored ?? (built ? seed.get(built) : undefined)
+        const entry = found && !changedSince(found, rule) ? found : undefined
         const age = entry ? Date.now() - entry.time : Number.POSITIVE_INFINITY
         if (entry && age < (rule.fresh + rule.stale) * 1000) {
           rememberTags(key, route)
@@ -302,13 +367,13 @@ export function responseCache(o: ResponseCacheOptions): {
           waitUntil(ctx.platform, refresh(key, route, ctx))
           return send(entry, 'STALE')
         }
-        if ((uncacheable.get(key) ?? 0) > Date.now()) return route.alone()
+        if ((uncacheable.get(key) ?? 0) > Date.now()) return alone()
         const other = running()
         const fresh = await (other && !other.over ? other.joined() : begin().result())
         // Another request's render is lost, or takes too long: there may be a copy by now, else this request renders.
         if (fresh === LOST) continue
         // Not cacheable (an error, a cookie was set, a binary body): answered for this visitor alone.
-        return fresh ? send(fresh, 'MISS') : route.alone()
+        return fresh ? send(fresh, 'MISS') : alone()
       }
     },
   }

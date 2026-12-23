@@ -427,16 +427,20 @@ export function builtinsEntry(use: BuiltinUse, ttl?: number): { imports: string[
 
 /**
  * What the server entry of `config`'s app imports, passes to `createAppHandler` and exports as `compressor` (the
- * `compression()` plugin's code, for the production server's `serveOptions.compress`; never a Worker's).
+ * `compression()` plugin's code, for the production server's `serveOptions.compress`; never a Worker's). A server of
+ * its own gets what joins its workers too.
  */
 export function serverEntryBuiltins(
   config: ResolvedConfig,
 ): ReturnType<typeof builtinsEntry> & { compressor: string } {
   const use = builtinUse(config)
-  const server = use.compression && config.adapter?.serverTarget !== 'browser'
+  // Vercel's and Cloudflare's hosts start no workers of their own.
+  const own = config.adapter?.serverTarget !== 'browser'
+  const { imports, arg } = builtinsEntry(use, config.idempotency?.ttl)
   return {
-    ...builtinsEntry(use, config.idempotency?.ttl),
-    compressor: `/** The compression() plugin's code, for the production server. */\n${server ? "export { compressor } from '@fyrqo/serve/compress'" : 'export const compressor = undefined'}`,
+    imports: own ? [...imports, "import { joinWorkers } from '@fyrqo/server'"] : imports,
+    arg: own ? `, workers: joinWorkers${arg}` : arg,
+    compressor: `/** The compression() plugin's code, for the production server. */\n${own && use.compression ? "export { compressor } from '@fyrqo/serve/compress'" : 'export const compressor = undefined'}`,
   }
 }
 

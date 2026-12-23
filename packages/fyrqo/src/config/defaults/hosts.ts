@@ -1,6 +1,6 @@
 /**
- * Defaults for the build of an app's crates, static hosting, Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003), AWS
- * Lambda, Vercel and Tauri.
+ * Defaults for the build of an app's crates, static hosting, the workers of one server, Cloudflare
+ * (`fyrqo/adapters/cloudflare`, RFC 0003), AWS Lambda, Vercel and Tauri.
  * Imported directly (`#config/defaults-<area>`), not re-exported.
  */
 
@@ -9,6 +9,23 @@ export const ENV_RUST_FOUND = 'FYRQO_RUST_FOUND'
 
 /** Static adapter's publish folder under `outDir`, shared with local preview. */
 export const STATIC_DIR = 'static'
+/** Where a build says its pages are when the config does not name the site's address (`i18n.site`, `og.site`). */
+export const PRERENDER_ORIGIN = 'http://localhost'
+
+// What the workers of one server tell each other
+/**
+ * What a server with several workers tells each of them: its process id. A worker passes what it has to say only to
+ * the process that started it with this (another process manager would not know the messages).
+ */
+export const ENV_SUPERVISOR = 'FYRQO_SUPERVISOR'
+/** Milliseconds a worker waits for the others to take in what it tells them (a page was revalidated). */
+export const WORKER_TELL_TIMEOUT = 1000
+/** Milliseconds from one message about an `app` store to the next, between the workers of one machine. */
+export const WORKER_STORE_INTERVAL = 50
+/** The longest change of an `app` store, in characters, that goes to the other workers without `sync: true`. */
+export const WORKER_STORE_SIZE = 65_536
+/** The `app` stores whose latest changes each worker keeps, for the workers and the stores that start later. */
+export const WORKER_STORES = 1000
 
 // Cloudflare (fyrqo/adapters/cloudflare; RFC 0003)
 /** `workers` (Workers with static assets) or `pages`. */
