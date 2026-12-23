@@ -79,13 +79,17 @@ export function contractSchemas(contract: Contract, sent = false): ContractSchem
   }
 }
 
+/** Whether `name` is an export of a channel module that takes no messages. */
+export const isReserved = (name: string): boolean =>
+  name === 'join' || name === 'leave' || name === 'contract'
+
 /** What the contract of a channel module names and the module has no function for: whoever sends it gets a 404. */
 export function unhandled(mod: ChannelModule): string[] {
   const names = [
     ...Object.keys(mod.contract?.client ?? {}),
     ...Object.keys(mod.contract?.rpc ?? {}),
   ]
-  return names.filter((name) => typeof mod[name] !== 'function')
+  return names.filter((name) => isReserved(name) || typeof mod[name] !== 'function')
 }
 
 /* Types for `connect()`. */

@@ -116,6 +116,9 @@ test('the build knows what a contract names and nobody handles', () => {
   const handled = { contract, read() {}, list: () => [], latest: 'today' }
   expect(unhandled(handled)).toEqual(['latest'])
   expect(unhandled({ red() {} })).toEqual([])
+  // The channel's own functions take no messages.
+  const own = channel({ client: { join: s.string(), read: item } })
+  expect(unhandled({ contract: own, join() {}, read() {} })).toEqual(['join'])
 })
 
 test('the schemas of what is sent go to the Rust runtime when it compares them', () => {

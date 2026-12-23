@@ -19,7 +19,7 @@ import { resolveSchema } from '#openapi'
 import type { Before, Platform } from '#router'
 import { dataOf, unlessError } from '#router/answers'
 import type { RealtimeOptions } from '#spec'
-import type { Contract, Sent, ServerEvents } from './channel.ts'
+import { type Contract, isReserved, type Sent, type ServerEvents } from './channel.ts'
 import { type Comparison, comparison } from './check.ts'
 import {
   CHANNEL_TOKEN_HEADER,
@@ -311,8 +311,7 @@ export class Session {
     const name = frame.t === 'rpc' ? frame.m : frame.e
     const contract = this.mod.contract
     const schemas = frame.t === 'rpc' ? contract?.rpc : contract?.client
-    const reserved = name === 'join' || name === 'leave' || name === 'contract'
-    const fn = !reserved && Object.hasOwn(this.mod, name) ? this.mod[name] : undefined
+    const fn = !isReserved(name) && Object.hasOwn(this.mod, name) ? this.mod[name] : undefined
     if ((contract && !(schemas && Object.hasOwn(schemas, name))) || typeof fn !== 'function')
       return this.fail(
         problemOf(404, `Unknown ${frame.t === 'rpc' ? 'call' : 'event'} "${name}"`),
