@@ -113,6 +113,7 @@ function pageScope(
             search: ctx.url.search,
             origin: prerender ? null : ctx.url.origin,
             protocol: ctx.url.protocol,
+            slashes: pages.slashes,
           },
           (head.links ?? []).some((l) => l.rel === 'canonical'),
         )

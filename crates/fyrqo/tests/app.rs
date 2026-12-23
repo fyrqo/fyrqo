@@ -934,6 +934,22 @@ fn i18n_locales_render_and_route() {
     assert_eq!(body, "{\"locale\":\"es\"}");
 }
 
+/// `trailingSlash: 'always'`: the links to a page in every language are addresses that answer, as
+/// `packages/fyrqo/test/server/i18n.test.ts` checks on the TS runtime.
+#[test]
+fn i18n_links_have_the_slash_that_pages_have() {
+    let mut options = translated_options();
+    options.trailing_slash = Some(fyrqo::spec::TrailingSlash::Always);
+    let a = translated_with(options);
+    let (status, _, body) = send(&a, req("GET", "/es/about/?q=1", &[HTML], ""));
+    assert_eq!(status, 200);
+    let links = "<link rel=\"alternate\" hreflang=\"en\" href=\"https://acme.dev/about/?q=1\"><link rel=\"alternate\" hreflang=\"es\" href=\"https://acme.dev/es/about/?q=1\"><link rel=\"alternate\" hreflang=\"ar\" href=\"https://acme.dev/ar/about/?q=1\"><link rel=\"alternate\" hreflang=\"x-default\" href=\"https://acme.dev/about/?q=1\"><link rel=\"canonical\" href=\"https://acme.dev/es/about/?q=1\">";
+    assert!(body.contains(links), "{body}");
+    let (_, _, body) = send(&a, req("GET", "/es/", &[HTML], ""));
+    let links = "<link rel=\"alternate\" hreflang=\"x-default\" href=\"https://acme.dev/\"><link rel=\"canonical\" href=\"https://acme.dev/es/\">";
+    assert!(body.contains(links), "{body}");
+}
+
 #[test]
 fn isr_regenerates_with_the_locale_and_typed_search_of_the_request() {
     let mut r = Route::new("/news");

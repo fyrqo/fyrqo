@@ -3,7 +3,7 @@
  * `prefix` root page and `sitemap.xml` with every locale's alternates.
  */
 
-import { builtAddress, fileFor, pathMatches } from '#config/paths'
+import { builtAddress, fileFor, pathMatches, slashHref, type TrailingSlash } from '#config/paths'
 import { escapeHtml } from '#config/text'
 import type { I18nOptions } from '#spec'
 import {
@@ -57,12 +57,15 @@ export interface PrefixRoot {
  * redirects by the reader's language instead). `paths`: the root-relative pages written. Known before a page is
  * rendered, so a build reserves the file with its other output and never finds another one there afterwards.
  */
-export function prefixRoot(i18n: I18nOptions, paths: readonly string[]): PrefixRoot | undefined {
+export function prefixRoot(
+  i18n: I18nOptions,
+  paths: readonly string[],
+  slashes?: TrailingSlash,
+): PrefixRoot | undefined {
   const languages = publishedLocales(i18n, '/')
   const target = (languages.find((l) => l.code === i18n.source) ?? languages[0])?.code
-  if (!target) return undefined
-  const to = `/${target}`
-  if (i18n.routing !== 'prefix' || !paths.includes(to)) return undefined
+  if (!target || i18n.routing !== 'prefix' || !paths.includes(`/${target}`)) return undefined
+  const to = slashHref(`/${target}`, slashes)
   return {
     file: 'index.html',
     owner: `the page that opens ${to} from / (i18n routing 'prefix')`,
@@ -81,6 +84,7 @@ export function sitemap(
   i18n: I18nOptions,
   paths: readonly string[],
   excluded?: ReadonlySet<string>,
+  slashes?: TrailingSlash,
 ): string | undefined {
   const site = i18n.site
   if (!site || i18n.routing === 'none') return undefined
@@ -100,7 +104,7 @@ export function sitemap(
     '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n'
   let any = false
   for (const base of bases) {
-    const page = localePage(i18n, base)
+    const page = localePage(i18n, base, '', '', 'https:', slashes)
     if (!page.index) continue
     const visible = page.languages.filter((l) => !excluded?.has(indexKey(l.code, base)))
     const first = visible.find((l) => l.code === i18n.source) ?? visible[0]

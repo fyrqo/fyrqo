@@ -8,7 +8,7 @@
 import { PRERENDER_HEADER } from '#config/defaults'
 import { I18N_CRAWLERS, I18N_NEUTRAL_PATHS, I18N_REDIRECT_STATUS } from '#config/defaults-i18n'
 import { isCookieName, mediaType, negotiate, readCookie, varyWith } from '#config/http'
-import { fileFor, pathMatches } from '#config/paths'
+import { fileFor, pathMatches, slashHref, type TrailingSlash } from '#config/paths'
 import { compilePattern } from '#router/match'
 import type { I18nCookie, I18nOptions, I18nPage, I18nRouting } from '#spec'
 import {
@@ -153,13 +153,17 @@ export function publishedLocales<T extends { code: string }>(
   return only ? o.locales.filter((l) => only.includes(l.code)) : o.locales
 }
 
-/** Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools. */
+/**
+ * Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools. `slashes`: the
+ * app's `trailingSlash`, so that each link is an address that answers without a redirect.
+ */
 export function localePage(
   o: LocaleManifest,
   path: string,
   origin = '',
   search = '',
   protocol = 'https:',
+  slashes?: TrailingSlash,
 ) {
   const policy = pagePolicy(o, path)
   const query = new URLSearchParams(search)
@@ -169,13 +173,8 @@ export function localePage(
   const links = { ...linkOptions(o), unlocalized: [] }
   const base = (o.site ?? origin).replace(/\/$/, '')
   const languages = publishedLocales(o, path).map((l) => {
-    const local = localizeHref(
-      links,
-      href,
-      l.code,
-      '',
-      o.site?.startsWith('https:') ? 'https:' : protocol,
-    )
+    const scheme = o.site?.startsWith('https:') ? 'https:' : protocol
+    const local = slashHref(localizeHref(links, href, l.code, '', scheme), slashes)
     return {
       code: l.code,
       og: l.og,

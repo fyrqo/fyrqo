@@ -2616,6 +2616,7 @@ impl Inner {
                         search: &ctx.url.search,
                         origin: (!prerender).then_some(origin.as_str()),
                         protocol: &ctx.url.protocol,
+                        slashes: crate::paths::slash_mode(self.options.trailing_slash),
                     },
                     canonical,
                 );

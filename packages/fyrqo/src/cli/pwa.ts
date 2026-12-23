@@ -16,6 +16,7 @@ import {
   SERVICE_WORKER_PATH,
 } from '#config/defaults-media'
 import { TRUSTED_TYPES_KEY } from '#config/keys'
+import { slashHref, type TrailingSlash } from '#config/paths'
 import { scriptJson } from '#config/text'
 import type { ManifestIcon } from './icons.ts'
 
@@ -70,10 +71,13 @@ export interface ResolvedPwa {
     | { fallback?: string; precache: string[]; path: string; scope: string; cachePrefix: string }
 }
 
-/** The config's `pwa` with defaults (`name` from package.json); `undefined` when off. */
+/**
+ * The config's `pwa` with defaults (`name` from package.json); `undefined` when off. Pages are named as the app's
+ * `trailingSlash` has them: the service worker keeps a page under the address that a visit asks for.
+ */
 export function resolvePwa(
   pwa: boolean | PwaConfig | undefined,
-  defaults: { name?: string; lang?: string },
+  defaults: { name?: string; lang?: string; trailingSlash?: TrailingSlash },
 ): ResolvedPwa | undefined {
   if (!pwa) return undefined
   const o = pwa === true ? {} : pwa
@@ -85,12 +89,13 @@ export function resolvePwa(
   const scope =
     o.scope ?? (o.serviceWorker && directory && o.offline !== false ? directory : PWA_SCOPE)
   const startUrl = o.startUrl ?? (o.serviceWorker ? scope : PWA_START_URL)
+  const address = (page: string): string => slashHref(page, defaults.trailingSlash)
   const manifest: Record<string, unknown> = {
     id: o.id ?? startUrl,
     name,
     short_name: o.shortName ?? name,
     ...(o.description ? { description: o.description } : {}),
-    start_url: startUrl,
+    start_url: address(startUrl),
     scope,
     display: o.display ?? PWA_DISPLAY,
     ...(o.themeColor ? { theme_color: o.themeColor } : {}),
@@ -108,8 +113,8 @@ export function resolvePwa(
       off === false
         ? false
         : {
-            ...(off.fallback ? { fallback: off.fallback } : {}),
-            precache: off.precache ?? [startUrl],
+            ...(off.fallback ? { fallback: address(off.fallback) } : {}),
+            precache: (off.precache ?? [startUrl]).map(address),
             path,
             scope,
             cachePrefix: off.cachePrefix ?? SERVICE_WORKER_CACHE,

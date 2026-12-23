@@ -273,7 +273,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         .filter((j) => j.file === fileFor(j.path.split('?')[0] as string, true))
         .map((j) => j.path)
       // A file of the build's own, planned with the pages: nothing of the app's is replaced by it unseen.
-      const root = i18n && prefixRoot(i18n, written)
+      const root = i18n && prefixRoot(i18n, written, ctx.trailingSlash)
       // Before writing anything: a file two inputs (or an input and `public/`) would both write.
       checkOutputFiles(root ? [...all, root] : all, out)
       const folders = folderPages(all, ctx.trailingSlash)
@@ -298,7 +298,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         if (options.localeWorker) await writeLocaleWorker(out, i18n, paths, ctx.trailingSlash)
         const map = existsSync(join(out, 'sitemap.xml'))
           ? undefined
-          : sitemap(i18n, paths, excluded)
+          : sitemap(i18n, paths, excluded, ctx.trailingSlash)
         if (map) writeFileSync(join(out, 'sitemap.xml'), map)
       }
       // Cloudflare Pages and Netlify: caching for hashed assets, then `security` and `headers` from the config.

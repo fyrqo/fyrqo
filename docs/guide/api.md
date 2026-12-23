@@ -2042,10 +2042,11 @@ function localeHandler(manifest: LocaleManifest): (request: Request, next: (requ
 
 #### `localePage`
 
-Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools.
+Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools. `slashes`: the
+app's `trailingSlash`, so that each link is an address that answers without a redirect.
 
 ```ts
-function localePage(o: LocaleManifest, path: string, origin?: string, search?: string, protocol?: string): {
+function localePage(o: LocaleManifest, path: string, origin?: string, search?: string, protocol?: string, slashes?: TrailingSlash): {
     languages: {
         code: string;
         og: string;

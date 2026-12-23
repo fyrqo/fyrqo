@@ -145,6 +145,22 @@ pub fn trailing_slash(path: &str, mode: &str) -> Option<Slash> {
         .then(|| Slash::Redirect(format!("{bare}/")))
 }
 
+/// A link to a page as it is answered without a redirect: with `always`, `/about?q=1` → `/about/?q=1`. `href` is
+/// root-relative, or absolute for a language on a domain of its own (`slashHref` in `fyrqo/config/paths`).
+pub(crate) fn slash_href(href: String, mode: &str) -> String {
+    if mode != "always" {
+        return href;
+    }
+    let absolute = href.starts_with("http:") || href.starts_with("https:");
+    let start = if absolute { href.match_indices('/').nth(2).map_or(href.len(), |(at, _)| at) } else { 0 };
+    let end = href[start..].find(['?', '#']).map_or(href.len(), |at| start + at);
+    let path = if start == end { "/" } else { &href[start..end] };
+    match trailing_slash(path, mode) {
+        Some(Slash::Redirect(to)) => format!("{}{to}{}", &href[..start], &href[end..]),
+        _ => href,
+    }
+}
+
 /// Normalize equivalent URL spellings without decoding reserved separators.
 pub fn normalized_path(path: &str) -> String {
     let mut out = String::with_capacity(path.len());

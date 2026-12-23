@@ -3,7 +3,6 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { SOURCEMAP_DIR } from '#config/defaults'
 import { STATIC_DIR } from '#config/defaults-hosts'
 import { within } from '#config/fs'
-import { type TrailingSlash, trailingSlash } from '#config/paths'
 import type { AdapterContext } from './index.ts'
 
 /** A file or folder a recursive removal must leave alone, with the name to report it by. */
@@ -108,10 +107,4 @@ export function staticFolder(outDir: string, adapter: object): string {
 }
 
 /** The renderer requests the canonical page directly. The output file and cache key stay slashless. */
-export function renderPath(path: string, mode?: TrailingSlash): string {
-  if (mode !== 'always') return path
-  const url = new URL(path, 'http://localhost')
-  const next = trailingSlash(url.pathname, mode)
-  if (!next || !('redirect' in next)) return path
-  return (path.startsWith('http') ? url.origin : '') + next.redirect + url.search
-}
+export { slashHref as renderPath } from '#config/paths'

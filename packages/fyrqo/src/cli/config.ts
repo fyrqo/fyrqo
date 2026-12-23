@@ -1655,6 +1655,7 @@ async function resolveConfig(
   const pwa = config.pwa
     ? resolvePwa(config.pwa, {
         ...(config.app?.lang ? { lang: config.app.lang } : {}),
+        ...(config.app?.trailingSlash ? { trailingSlash: config.app.trailingSlash } : {}),
         ...(await packageName(root)),
       })
     : undefined

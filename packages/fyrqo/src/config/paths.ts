@@ -51,6 +51,18 @@ export function trailingSlash(
   return { redirect: `${bare}/` }
 }
 
+/**
+ * A link to a page as it is answered without a redirect: with `always`, `/about?q=1` → `/about/?q=1`. `href` is
+ * root-relative, or absolute for a language on a domain of its own (`slash_href` in crates/fyrqo/src/paths.rs).
+ */
+export function slashHref(href: string, mode?: TrailingSlash): string {
+  if (mode !== 'always') return href
+  const [, origin = '', path = '', rest = ''] =
+    /^(https?:\/\/[^/?#]+)?([^?#]*)(.*)$/s.exec(href) ?? []
+  const slash = trailingSlash(path || '/', mode)
+  return slash && 'redirect' in slash ? origin + slash.redirect + rest : href
+}
+
 /** Normalize equivalent spellings without decoding reserved path separators or nested escapes. */
 export function normalizedPath(path: string): string {
   if (!path.includes('%')) return path

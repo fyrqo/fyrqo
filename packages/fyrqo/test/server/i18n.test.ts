@@ -136,6 +136,23 @@ describe('prefix-except-source', () => {
     )
   })
 
+  test("SEO with trailingSlash 'always': every link is an address that answers", async () => {
+    const i18n = options('prefix-except-source')
+    const always = createHandler({
+      routes,
+      manifest,
+      options: { i18n, trailingSlash: 'always' },
+      i18n: resolve,
+    })
+    const about = await (await always(get('/es/about/?q=1'))).text()
+    expect(about).toContain(
+      '<link rel="alternate" hreflang="en" href="https://acme.dev/about/?q=1"><link rel="alternate" hreflang="es" href="https://acme.dev/es/about/?q=1"><link rel="alternate" hreflang="ar" href="https://acme.dev/ar/about/?q=1"><link rel="alternate" hreflang="x-default" href="https://acme.dev/about/?q=1"><link rel="canonical" href="https://acme.dev/es/about/?q=1">',
+    )
+    expect(await (await always(get('/es/'))).text()).toContain(
+      '<link rel="alternate" hreflang="x-default" href="https://acme.dev/"><link rel="canonical" href="https://acme.dev/es/">',
+    )
+  })
+
   test('404s preserve explicit robots metadata without canonical or language links', async () => {
     const notFound =
       await load<PageModule>(`export const head={meta:[{name:'robots',content:'noindex'}]}
