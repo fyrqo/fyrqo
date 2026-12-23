@@ -153,11 +153,11 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.compression.brotliQuality.static` | `number` | `11` | Brotli quality for a hashed asset: compressed once, then kept. |
 | `server.compression.gzipLevel.dynamic` | `number` | `6` | Gzip level (1 to 9) for a response compressed as it is sent. |
 | `server.compression.gzipLevel.static` | `number` | `9` | Gzip level for a hashed asset: compressed once, then kept. |
-| `server.compression.cacheEntries` | `number` | `1000` | Hashed assets kept compressed in memory. |
+| `server.compression.cacheEntries` | `number` | `1000` | Compressed copies of files kept in memory (`0`: none). |
 | `server.limits` | `object` | — | Request limits. |
 | `server.limits.bodyBytes` | `number` | `10485760` | Largest request body (413 above). |
-| `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers on the Node listener. Bun and Deno use their native listener policies. |
-| `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request on the Node listener. Bun and Deno use their native listener policies. |
+| `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers on the Node listener and the Rust server. Bun and Deno use their native listener policies. |
+| `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request on the Node listener and the Rust server. Bun and Deno use their native listener policies. |
 | `server.limits.keepAliveTimeout` | `number` | `5` | Seconds an idle connection stays open. |
 | `server.fetch` | `object` | — | `fetch` in server code (loaders, actions, endpoints, hooks), on both runtimes. |
 | `server.fetch.timeoutMs` | `number` | `10000` | Milliseconds a whole call may take, redirects and reading the body included; a `signal` may end it sooner. |
@@ -640,6 +640,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `CROSS_ORIGIN_RESOURCE_POLICY` | `"same-origin"` | `security.crossOriginResourcePolicy` (the value `true` stands for) |
 | `PERMISSIONS_POLICY` | `["camera=()","microphone=()","geolocation=()","payment=()…` | `security.permissionsPolicy` (the value `true` stands for) |
 | `CSP_DIRECTIVES` | `["default-src 'self'","script-src 'self'","style-src 'sel…` | `security.csp` (the policy `true` stands for) |
+| `COMPRESS_CACHE_ENTRY_BYTES` | `65536` | `server.compression.cacheEntries`: more copies may take more memory |
 | `IDEMPOTENCY_TTL` | `86400` | `export const idempotent = { ttl }` in the route |
 | `WEBHOOK_TOLERANCE` | `300` | `verifyWebhook(request, secret, { tolerance })` |
 | `WEBHOOK_REPLAY_MAX_ENTRIES` | `10000` | `verifyWebhook(request, secret, { store })`: a store of the app's own (`ctx.kv`) keeps as many as it holds |
@@ -701,6 +702,13 @@ These can't be changed, and this is why.
 | `OTLP_RETRY_MAX_DELAY` | `30000` | Bound that pause, so a collector that is back is found soon. |
 | `LOG_BUFFER_BYTES` | `16777216` | Bound the memory of log lines nobody reads. |
 | `ACCEPT_RETRY_MS` | `100` | Back off after a socket accept error to avoid a busy loop. |
+| `CONNECTION_RUNS` | `200` | A form or a write runs to its end on the Rust server when its visitor leaves. This bounds how many one connection leaves behind. |
+| `HTTP3_HEADER_BYTES` | `65536` | Bounds the memory of a request on the Rust server before the app sees it. Browsers and proxies keep headers far smaller. |
+| `HTTP3_HEADERS_AT_ONCE` | `8` | Bounds the memory of unfinished headers on the Rust server. A header block is there in a few packets, so a turn is short. |
+| `HTTP3_RECEIVE_BYTES` | `8388608` | Bounds what one connection holds in memory on the Rust server. It limits no upload that the app reads. |
+| `COMPRESS_COPY_BYTES` | `33554432` | Bounds the memory one file takes on the Rust server. A larger one is compressed for each visitor as it is sent. |
+| `COMPRESS_COPY_WAIT` | `1000` | How long a visitor waits on the Rust server for the best copy of a file, once after a start. Then the file comes at the dynamic quality. |
+| `COMPRESS_INLINE_BYTES` | `16384` | A page or answer up to this size compresses in a fraction of a millisecond, which holds up no other request. |
 | `PORTABLE_STRING_LIMIT` | `16777216` | Bound memory for a single string expansion in portable code. |
 | `WEBSOCKET_FRAGMENTS` | `1024` | WebSocket message fragment safety limit |
 | `IDEMPOTENCY_PENDING_TTL` | `300` | maximum age in seconds of a pending idempotency marker |

@@ -394,7 +394,8 @@ A client sends an `Idempotency-Key` header (a fresh random value per operation).
 - **A repeat** with the same key and the same request gets the first answer again, without running the handler.
   Replayed responses carry `Idempotency-Replayed: true` and omit `Set-Cookie`.
   A thrown 4xx is raised again through error handling. A returned redirect keeps its status and location.
-- **While the first still runs,** a repeat gets a `409`.
+- **While the first still runs,** a repeat gets a `409`. The first runs to its end when its visitor has left, so a
+  repeat after that gets its answer.
 - **The same key with a changed fingerprint** gets a `422`. The fingerprint covers the visitor scope, method,
   host, path, query, body bytes, `Content-Type`, `Accept`, `Authorization`, configured version and API key
   headers or cookies, and the verified client certificate fingerprint. Keep the request identical on a retry.

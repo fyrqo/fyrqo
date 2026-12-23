@@ -1,8 +1,9 @@
 //! A `tower::Service`, to mount a Fyrqo app inside axum or any tower stack.
 
 use crate::server::{Fetch, ServerPlatform};
+use crate::visitor::{Gone, only_reads, to_its_end};
 use futures_util::StreamExt;
-use fyrqo::{Body, Response};
+use fyrqo::{Body, Request, Response};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -24,6 +25,12 @@ impl FetchService {
             tasks: tokio_util::task::TaskTracker::new(),
             outbound: Arc::new(crate::outbound::Client::new(None)),
         }
+    }
+
+    fn run(&self, mut request: Request) -> fyrqo::BoxFuture<'static, Response> {
+        let gone = request.extensions_mut().remove::<Gone>().map(|visitor| visitor.0);
+        let platform = ServerPlatform::background(self.env.clone(), self.tasks.clone(), self.outbound.clone());
+        self.app.fetch(request, Arc::new(ServerPlatform { gone, ..platform }))
     }
 }
 
@@ -49,9 +56,12 @@ where
             }
         });
         let request = http::Request::from_parts(parts, Body::stream(stream));
-        let platform =
-            Arc::new(ServerPlatform::background(self.env.clone(), self.tasks.clone(), self.outbound.clone()));
-        let fut = self.app.fetch(request, platform);
-        Box::pin(async move { Ok(fut.await) })
+        let service = self.clone();
+        Box::pin(async move {
+            if only_reads(&request) {
+                return Ok(service.run(request).await);
+            }
+            Ok(to_its_end(&service.tasks, request, |request| service.run(request)).await)
+        })
     }
 }

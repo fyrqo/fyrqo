@@ -46,3 +46,28 @@ async fn files_under_the_apps_prefix_are_cached_for_good_and_the_default_folder_
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn a_file_is_compressed_once_however_its_url_is_written() {
+    let dir = std::env::temp_dir().join(format!("fyrqo-assets-once-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("_fyrqo")).unwrap();
+    let script = "console.log(1)//".repeat(600);
+    std::fs::write(dir.join("_fyrqo/app-abc.js"), &script).unwrap();
+    let s = server(&serde_json::json!({
+        "static": { "dir": dir.to_string_lossy(), "dotfiles": true },
+        "compression": true,
+    }));
+    let mut copies = Vec::new();
+    let spellings = ["app-abc.js", "%61pp-abc.js", "a%70p-abc.js", "./app-abc.js", "././app-abc.js"];
+    for path in spellings.map(String::from).into_iter().chain((0..20).map(|n| format!("app-abc.js?{n}"))) {
+        let mut request = get(&format!("/_fyrqo/{path}"));
+        request.headers_mut().insert("accept-encoding", "gzip".parse().unwrap());
+        let r = s.fetch(request, None).await;
+        assert_eq!((r.status().as_u16(), r.headers()["content-encoding"].to_str().unwrap()), (200, "gzip"), "{path}");
+        let Body::Full(bytes) = r.into_body() else { panic!("{path}: a whole body") };
+        copies.push(bytes);
+    }
+    // Not only equal: the very same bytes in memory, which nobody compressed again.
+    assert!(copies.iter().all(|c| c.as_ptr() == copies[0].as_ptr()));
+    let _ = std::fs::remove_dir_all(dir);
+}

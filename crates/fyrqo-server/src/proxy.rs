@@ -1,10 +1,11 @@
 //! Client address, protocol and host behind reverse proxies (RFC 7239 `Forwarded`, or
-//! `X-Forwarded-*`), exactly like `@fyrqo/serve`.
+//! `X-Forwarded-*`), exactly like `@fyrqo/serve`: `crates/fyrqo/tests/fixtures/forwarded.json` holds the cases.
 
 use http::HeaderMap;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Forwarded {
+    /// One entry per element of the header, so that proxies can be counted: empty where it names nothing.
     pub for_: Vec<String>,
     pub proto: Option<String>,
     pub host: Option<String>,
@@ -14,19 +15,18 @@ fn unquote(v: &str) -> &str {
     v.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(v)
 }
 
+/// Strips the port, the IPv6 brackets and the zone: `"[2001:db8::1]:4711"` → `2001:db8::1`.
 fn address(value: &str) -> String {
     let v = unquote(value.trim());
-    if let Some(rest) = v.strip_prefix('[')
-        && let Some((ip, _)) = rest.split_once(']')
-    {
-        return ip.to_string();
-    }
-    match v.rsplit_once(':') {
-        Some((ip, port)) if !ip.contains(':') && port.bytes().all(|b| b.is_ascii_digit()) && !port.is_empty() => {
-            ip.to_string()
-        }
-        _ => v.to_string(),
-    }
+    let port = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    let bare = match v.strip_prefix('[').and_then(|v| v.split_once(']')) {
+        Some((ip, rest)) if rest.is_empty() || rest.strip_prefix(':').is_some_and(port) => ip,
+        _ => match v.rsplit_once(':') {
+            Some((ip, p)) if !ip.contains(':') && port(p) => ip,
+            _ => v,
+        },
+    };
+    bare.split('%').next().unwrap_or(bare).to_string()
 }
 
 pub fn read_forwarded(h: &HeaderMap) -> Forwarded {
@@ -38,11 +38,16 @@ pub fn trusted_forwarded(h: &HeaderMap, trust: Trust, standard_family: bool) -> 
         Trust::Hops(hops) => n.saturating_sub(hops),
         _ => 0,
     };
-    // A hop can append a field line instead of adding to an existing comma list.
-    let get = |k: &str| h.get_all(k).iter().filter_map(|v| v.to_str().ok()).collect::<Vec<_>>().join(",");
+    // A hop can append a field line instead of adding to an existing comma list. The bytes are Latin-1, as in Fetch:
+    // one outside ASCII does not hide the rest of its line.
+    let get = |k: &str| {
+        let text = |v: &http::HeaderValue| v.as_bytes().iter().copied().map(char::from).collect::<String>();
+        let lines: Vec<String> = h.get_all(k).iter().map(text).collect();
+        (!lines.is_empty()).then(|| lines.join(","))
+    };
     if standard_family {
-        let standard = get("forwarded");
         let mut out = Forwarded::default();
+        let Some(standard) = get("forwarded") else { return out };
         let selected = pick(standard.split(',').count());
         for (index, element) in standard.split(',').enumerate() {
             let mut ip = None;
@@ -57,37 +62,33 @@ pub fn trusted_forwarded(h: &HeaderMap, trust: Trust, standard_family: bool) -> 
                     _ => {}
                 }
             }
-            if let Some(ip) = ip {
-                out.for_.push(ip);
-            } else if index == selected {
-                out.for_.clear();
-            }
+            out.for_.push(ip.unwrap_or_default());
         }
         return out;
     }
     let first = |k: &str| {
-        let list = get(k);
+        let list = get(k)?;
         list.split(',').nth(pick(list.split(',').count())).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
     };
     Forwarded {
-        for_: get("x-forwarded-for").split(',').map(str::trim).filter(|s| !s.is_empty()).map(address).collect(),
+        for_: get("x-forwarded-for").map_or_else(Vec::new, |list| list.split(',').map(address).collect()),
         proto: first("x-forwarded-proto").map(|p| p.to_ascii_lowercase()),
         host: first("x-forwarded-host"),
     }
 }
 
-/// `true` trusts the leftmost address; `n` trusts `n` proxies (spoof-resistant).
+/// `true` trusts the leftmost element; `n` trusts `n` proxies (spoof-resistant). `None` when that element is no IP
+/// address: the socket's would be the proxy's. A request without the header did not pass the proxy, and has the
+/// socket's address.
 pub fn client_address(f: &Forwarded, socket: Option<&str>, trust: Trust) -> Option<String> {
-    match trust {
-        Trust::None => socket.map(str::to_string),
-        _ if f.for_.is_empty() => socket.map(str::to_string),
-        Trust::All => f.for_.first().cloned(),
-        Trust::Hops(n) => {
-            let mut chain: Vec<Option<String>> = f.for_.iter().cloned().map(Some).collect();
-            chain.push(socket.map(str::to_string));
-            let i = chain.len().saturating_sub(1).saturating_sub(n);
-            chain.get(i).cloned().flatten()
-        }
+    let element = match trust {
+        Trust::None => None,
+        Trust::All => f.for_.first(),
+        Trust::Hops(n) => f.for_.get(f.for_.len().saturating_sub(n)),
+    };
+    match element {
+        Some(ip) => ip.parse::<std::net::IpAddr>().is_ok().then(|| ip.clone()),
+        None => socket.map(str::to_string),
     }
 }
 
@@ -160,7 +161,8 @@ mod tests {
             "forwarded",
             "for=192.0.2.60:4711;proto=HTTPS;host=\"app.example\", for=\"[2001:db8::1]:80\", for=10.0.0.1, bad",
         )]));
-        assert_eq!(f.for_, ["192.0.2.60", "2001:db8::1", "10.0.0.1"]);
+        // An element without an address keeps its place: proxies are counted by position.
+        assert_eq!(f.for_, ["192.0.2.60", "2001:db8::1", "10.0.0.1", ""]);
         assert_eq!(f.proto.as_deref(), Some("https"));
         assert_eq!(f.host.as_deref(), Some("app.example"));
         let x = read_forwarded(&headers(&[

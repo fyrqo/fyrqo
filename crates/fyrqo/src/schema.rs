@@ -226,10 +226,16 @@ pub async fn read_form_input(
     read_input_coded(op, ctx, None, &Program::default()).await
 }
 
-/// The 413 of a body read past the route's `bodyLimit` (`ctx.bytes()` stops there), as the answer: a body without a
-/// `Content-Length` is only measured as it is read, here. Any other failure to read is no body, as before.
-fn over_limit(e: &crate::Error) -> Option<crate::Response> {
-    matches!(e, crate::Error::Http { status: 413, .. }).then(crate::response::payload_too_large)
+/// The answer to a request whose body could not be read to its end. The handler does not run: part of a body is not
+/// "no body". The 413 is that of a body without a `Content-Length`, which is only measured as it is read, here.
+fn unread(e: &crate::Error) -> crate::Response {
+    match e {
+        crate::Error::Http { status: 413, .. } => crate::response::payload_too_large(),
+        crate::Error::Http { status, message } => crate::response::text(message.as_str(), *status),
+        // The visitor left while sending it: nobody reads this.
+        crate::Error::Thrown { name: "AbortError", .. } => crate::response::empty(499),
+        _ => crate::response::text("Bad Request", 400),
+    }
 }
 
 /// The body by the app's codecs: `Ok(None)` for the built-in types (or no codecs), else its value or why it could
@@ -247,10 +253,7 @@ async fn coded_body(
     let bytes = if ours {
         match ctx.bytes().await {
             Ok(b) => b,
-            Err(e) => match over_limit(&e) {
-                Some(r) => return Err(r),
-                None => bytes::Bytes::new(),
-            },
+            Err(e) => return Err(unread(&e)),
         }
     } else {
         bytes::Bytes::new()
@@ -336,7 +339,7 @@ async fn built_in_body(
                 Ok((value, true, None))
             }
             Err(crate::Error::Http { status: 400, message }) => Ok((Value::Undefined, true, Some(message))),
-            Err(e) => over_limit(&e).map_or(Ok((Value::Undefined, true, None)), Err),
+            Err(e) => Err(unread(&e)),
         };
     }
     Ok(match ctx.text().await {
@@ -345,7 +348,7 @@ async fn built_in_body(
             Ok(j) => (Value::from(j), false, None),
             Err(_) => (Value::Undefined, false, Some("Invalid JSON".to_string())),
         },
-        Err(e) => return over_limit(&e).map_or(Ok((Value::Undefined, false, None)), Err),
+        Err(e) => return Err(unread(&e)),
     })
 }
 

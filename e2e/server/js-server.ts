@@ -4,6 +4,9 @@ import { compressor, serve } from '../../packages/fyrqo/src/serve/index.ts'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/** What `/order` has written: twice for each order, with time in between. */
+const orders = { first: 0, second: 0 }
+
 const app = async (
   request: Request,
   platform: {
@@ -43,6 +46,13 @@ const app = async (
     case '/slow':
       await sleep(400)
       return new Response('done')
+    case '/order':
+      orders.first++
+      await sleep(300)
+      orders.second++
+      return new Response('ordered')
+    case '/orders':
+      return Response.json(orders)
     case '/cookies': {
       const h = new Headers()
       h.append('set-cookie', 'a=1')

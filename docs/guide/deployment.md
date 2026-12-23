@@ -175,6 +175,12 @@ uses only `X-Forwarded-*`. Select `server.forwardedHeaders: 'forwarded'` when th
 RFC 7239 `Forwarded`. Both runtimes ignore the other family. The TCP PROXY protocol has its
 own listener setting.
 
+The client's address is the element your proxies vouch for: with `trustProxy: 2` the second from the end, with `true`
+the first. When it is no IP address (`unknown`, a name, nothing), the request has no client address:
+`ctx.platform.clientAddress` is `undefined`, and [IP rate limits](/docs/sessions#rate-limits) count such requests
+together and warn. The server never puts the proxy's own address in its place. A request without the header did not
+come through the proxy, such as a check on the machine itself, and has the address of its connection.
+
 ### Where it listens
 
 By default the server listens on `server.port` and `server.host` (`3000` on `0.0.0.0`). `server.listen` names the
@@ -281,6 +287,10 @@ During graceful shutdown the Rust server stops accepting QUIC connections and se
 `GOAWAY`. In-flight responses can finish under the same `server.shutdown.timeout` deadline as
 TCP traffic. A client still receiving data should close the connection once it finishes reading.
 The server cancels any requests that remain when the deadline expires.
+
+On the Rust server `server.limits` holds for HTTP/3 too. A request whose headers are not complete
+after `headersTimeout` ends, and so does a connection whose handshake takes longer. Headers may
+have 64 KB. The server answers larger ones with a `431`.
 
 Bun's experimental HTTP/3 listener also accepts HTTP/2 and HTTP/1.1 on TCP. Bun sets the
 advertisement lifetime itself. Use Rust to customize `altSvcMaxAge`. Fyrqo uses a single Bun

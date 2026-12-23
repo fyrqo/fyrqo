@@ -105,13 +105,7 @@ pub(super) async fn read(
         .await;
     let body = match bytes {
         Ok(bytes) => bytes,
-        Err(e) => {
-            if let Some(response) = super::over_limit(&e) {
-                return Err(response);
-            }
-            issues.push(invalid());
-            return Ok(None);
-        }
+        Err(e) => return Err(super::unread(&e)),
     };
     if let Some(e) = failure {
         issues.push(e);

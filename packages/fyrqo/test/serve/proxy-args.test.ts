@@ -10,8 +10,9 @@ describe('Forwarded (RFC 7239) and X-Forwarded-*', () => {
           'for=192.0.2.60:4711;proto=HTTPS;host="app.example", for="[2001:db8::1]:80", for=10.0.0.1, bad',
       }),
     )
+    // An element without an address keeps its place: proxies are counted by position.
     expect(f).toEqual({
-      for: ['192.0.2.60', '2001:db8::1', '10.0.0.1'],
+      for: ['192.0.2.60', '2001:db8::1', '10.0.0.1', ''],
       proto: 'https',
       host: 'app.example',
     })
@@ -35,6 +36,7 @@ describe('Forwarded (RFC 7239) and X-Forwarded-*', () => {
     expect(clientAddress(f, '127.0.0.1', 2)).toBe('203.0.113.1')
     expect(clientAddress(f, '127.0.0.1', 99)).toBe('6.6.6.6')
     expect(clientAddress({ ...f, for: [] }, '127.0.0.1', true)).toBe('127.0.0.1')
+    expect(clientAddress({ ...f, for: ['203.0.113.1', ''] }, '127.0.0.1', 1)).toBeUndefined()
   })
 })
 

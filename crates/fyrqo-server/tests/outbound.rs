@@ -405,9 +405,9 @@ fn reports() -> (Arc<std::sync::Mutex<Vec<String>>>, fyrqo::app::ErrorFn) {
     (seen, f)
 }
 
-/// RFC 0031 §9: a client that goes away mid-request ends the handler (on the Rust runtime a request's signal is its
-/// future: dropped with the connection), and so the outbound call it waits on, which the upstream sees closed. That
-/// is not an error of the app's: `handleError` is not told.
+/// RFC 0031 §9: a client that goes away while a handler reads ends it (its future is dropped with the connection),
+/// and so the outbound call it waits on, which the upstream sees closed. That is not an error of the app's:
+/// `handleError` is not told.
 #[tokio::test]
 async fn a_client_that_disconnects_aborts_the_handler_and_its_outbound_call() {
     use tokio::io::AsyncWriteExt;
@@ -440,12 +440,12 @@ async fn a_client_that_disconnects_aborts_the_handler_and_its_outbound_call() {
     let mut endpoint = fyrqo::EndpointModule::default();
     endpoint.handlers.insert(
         "GET".into(),
-        fyrqo::app::handler_fn(move |_ctx| {
+        fyrqo::app::handler_fn(move |ctx| {
             let (target, tx) = (target.clone(), handler_tx.lock().unwrap().take());
             async move {
                 let _guard = OnDrop(tx);
                 // As compiled `await fetch(url, { signal: ctx.request.signal })` calls it.
-                fyrqo::fetch::fetch(&Value::str(target), &Value::Undefined, &Value::Undefined).await?;
+                fyrqo::fetch::fetch_for(&ctx, &Value::str(target), &Value::Undefined).await?;
                 Ok(fyrqo::text("answered", 200))
             }
         }),
@@ -477,6 +477,65 @@ async fn a_client_that_disconnects_aborts_the_handler_and_its_outbound_call() {
     assert_eq!(srv.server.inflight(), 0);
     assert_eq!(up.server.inflight(), 0);
     srv.stop().await;
+    up.stop().await;
+}
+
+/// A handler that writes goes on after its client left. A call it makes with `ctx.request.signal` ends then, with an
+/// `AbortError` that is not the app's error (a 499, as on the TS runtime); a call without it goes on.
+#[tokio::test]
+async fn a_client_that_leaves_ends_the_calls_made_with_its_signal_not_the_handler() {
+    use tokio::io::AsyncWriteExt;
+    let (up, base) = plain().await;
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+    let (calls_tx, calls_rx) = tokio::sync::oneshot::channel();
+    let once = Arc::new(std::sync::Mutex::new(Some((started_tx, calls_tx))));
+    let mut route = fyrqo::Route::new("/order");
+    let mut endpoint = fyrqo::EndpointModule::default();
+    endpoint.handlers.insert(
+        "POST".into(),
+        fyrqo::app::handler_fn(move |ctx| {
+            let (base, once) = (base.clone(), once.lock().unwrap().take());
+            async move {
+                let (started, calls) = once.expect("one request");
+                let _ = started.send(());
+                // As compiled `await fetch(url, { signal: ctx.request.signal })` calls it.
+                let payment = fyrqo::fetch::fetch_for(&ctx, &s(&format!("{base}/slow?5000")), &Value::Undefined).await;
+                let ended = Instant::now();
+                let later = fyrqo::fetch::fetch_for(&ctx, &s(&format!("{base}/json")), &Value::Undefined).await;
+                let own =
+                    fyrqo::fetch::fetch(&s(&format!("{base}/json")), &Value::Undefined, &Value::Undefined).await?;
+                let _ = calls.send((ended, thrown(later.unwrap_err()).0, own.get("status").to_number()));
+                payment.map(|_| fyrqo::text("ordered", 200))
+            }
+        }),
+    );
+    route.endpoint = Some(endpoint);
+    let (reported, on_error) = reports();
+    let app = fyrqo::App::builder().route(route).on_error(on_error).build().unwrap();
+    let statuses = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = statuses.clone();
+    let app = FetchFn(move |req: Request, p: Arc<dyn Platform>| {
+        let (app, seen) = (app.clone(), seen.clone());
+        async move {
+            let res = app.fetch(req, p).await;
+            seen.lock().unwrap().push(res.status().as_u16());
+            res
+        }
+    });
+    let options = ServeOptions::from_json(r#"{ "shutdown": { "signals": false } }"#).unwrap();
+    let srv = fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap();
+    let mut client = tokio::net::TcpStream::connect(srv.addr).await.unwrap();
+    client.write_all(b"POST /order HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), started_rx).await.unwrap().unwrap();
+    let left = Instant::now();
+    drop(client);
+    let calls = tokio::time::timeout(Duration::from_secs(3), calls_rx).await;
+    let (ended, later, own) = calls.expect("the handler waits for the upstream after its client left").unwrap();
+    assert!(ended.duration_since(left) < Duration::from_secs(1));
+    assert_eq!((later.as_str(), own), ("AbortError", 200.0));
+    srv.stop().await;
+    assert_eq!(*statuses.lock().unwrap(), [499]);
+    assert_eq!(*reported.lock().unwrap(), Vec::<String>::new(), "a client that left is not the app's error");
     up.stop().await;
 }
 

@@ -7,6 +7,7 @@
  *   bun e2e/server/conformance.ts rust bun       # some
  */
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
@@ -70,6 +71,19 @@ type Check = [string, (base: string) => Promise<true | string>]
 const ok = (cond: boolean, why: unknown): true | string => (cond ? true : String(why))
 /** `FYRQO_PROFILE_TOKEN` in both apps' `env`: `Server-Timing` goes to requests that carry it. */
 const PROFILE_TOKEN = 'conformance-profile'
+/** One GET whose header lines go out byte for byte, one character each: `fetch` would encode or refuse some. */
+const rawGet = (base: string, path: string, ...lines: string[]) =>
+  new Promise<string>((resolve, reject) => {
+    const head = [`GET ${path} HTTP/1.1`, 'Host: internal', 'Connection: close', ...lines]
+    let answer = ''
+    const socket = connect(Number(new URL(base).port), '127.0.0.1')
+    socket.write(Buffer.from(`${head.join('\r\n')}\r\n\r\n`, 'latin1'))
+    socket.on('data', (d) => {
+      answer += d.toString()
+    })
+    socket.on('close', () => resolve(answer))
+    socket.on('error', reject)
+  })
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 const checks: Check[] = [
@@ -376,6 +390,17 @@ const checks: Check[] = [
     },
   ],
   [
+    "the proxy's element of X-Forwarded-For: its address past any byte, or none",
+    async (b) => {
+      const named = await rawGet(b, '/whoami', 'X-Forwarded-For: caf\xe9, 203.0.113.7')
+      const unknown = await rawGet(b, '/whoami', 'X-Forwarded-For: 203.0.113.7, unknown')
+      return ok(named.includes('"ip":"203.0.113.7"') && unknown.includes('"ip":null'), [
+        named,
+        unknown,
+      ])
+    },
+  ],
+  [
     '--include reaches the app as an env binding',
     async (b) => {
       const j = await (await fetch(`${b}/env`)).json()
@@ -431,6 +456,22 @@ const checks: Check[] = [
     async (b) => {
       const r = await fetch(`${b}/panic`)
       return ok(r.status === 500 && (await r.text()) === 'Internal Server Error', r.status)
+    },
+  ],
+  [
+    'a visitor who leaves does not stop a write half-way',
+    async (b) => {
+      const socket = connect(Number(new URL(b).port), '127.0.0.1')
+      socket.on('error', () => {})
+      socket.write('POST /order HTTP/1.1\r\nHost: internal\r\nContent-Length: 0\r\n\r\n')
+      await Bun.sleep(100)
+      socket.destroy()
+      let seen = ''
+      for (let i = 0; i < 40 && !seen.includes('"second":1'); i++) {
+        await Bun.sleep(50)
+        seen = await (await fetch(`${b}/orders`)).text()
+      }
+      return ok(Bun.deepEquals(JSON.parse(seen), { first: 1, second: 1 }), seen)
     },
   ],
   [

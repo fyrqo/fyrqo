@@ -73,8 +73,8 @@ export function localCrates(option?: string): string | undefined {
   return undefined
 }
 
-/** What the Rust translator writes for a `fetch` call (`compiler/rust/fetch.ts`). */
-const FETCH_CALL = 'fyrqo::fetch::fetch('
+/** What the Rust translator writes for a `fetch` call (`compiler/rust/fetch.ts`): `fetch(…)`, `fetch_for(…)`. */
+const FETCH_CALL = 'fyrqo::fetch::fetch'
 
 /** The native and Worker manifests depend on the same emitted module, even when a page was filtered out. */
 function runtimeFeatures(config: ResolvedConfig, code: string): BuiltinFeatures {

@@ -8,6 +8,7 @@ use crate::files::serve_static;
 use crate::options::{ServeOptions, feature};
 pub use crate::platform::ServerPlatform;
 use crate::proxy::{Trust, client_address, trusted_forwarded, valid_host};
+use crate::visitor::{Gone, while_here};
 use bytes::Bytes;
 use futures_util::{FutureExt, StreamExt};
 use fyrqo::defaults as d;
@@ -153,9 +154,6 @@ pub struct Server {
     trust: Trust,
     #[cfg(feature = "compression")]
     compressor: Option<Compressor>,
-    /// Where hashed assets are: compressed once, then kept.
-    #[cfg(feature = "compression")]
-    immutable_prefix: String,
     id_header: Option<String>,
     health_path: Option<String>,
     /// `health.readyPath`: 503 until `init` has run, and while draining.
@@ -352,12 +350,6 @@ impl Server {
             trust: Trust::from_option(options.trust_proxy.as_ref()),
             #[cfg(feature = "compression")]
             compressor: options.compression().map(|c| Compressor::new(&c)),
-            #[cfg(feature = "compression")]
-            immutable_prefix: options
-                .r#static
-                .as_ref()
-                .and_then(|s| s.immutable_prefix.clone())
-                .unwrap_or_else(|| d::ASSETS_PREFIX.to_string()),
             id_header,
             health_path,
             ready_path,
@@ -571,7 +563,7 @@ impl Server {
         }
         #[cfg(feature = "compression")]
         if let Some(c) = &self.compressor {
-            response = c.compress(&method, &path, &req_headers, response, &self.immutable_prefix).await;
+            response = c.compress(&method, &req_headers, response).await;
         }
         if let (Some(id), Some(h)) = (&id, &self.id_header)
             && let (Ok(k), Ok(v)) = (http::HeaderName::try_from(h.as_str()), HeaderValue::from_str(id))
@@ -701,15 +693,17 @@ impl Server {
         if conn.admin {
             return (fyrqo::text("Not Found", 404), id, ip, log_path);
         }
+        let gone = parts.extensions.remove::<Gone>().map(|visitor| visitor.0);
         // Past the internal endpoints, which answer at once: the reserve (RFC 0026). The permit is held until the
         // response is ready.
         let _permit = match &self.capacity {
-            Some(c) => match c.admit().await {
-                Some(p) => Some(p),
-                None => {
+            Some(c) => match while_here(gone.as_ref(), c.admit()).await {
+                Some(Some(p)) => Some(p),
+                Some(None) => {
                     let retry_after = self.options.retry_after.unwrap_or(d::CAPACITY_RETRY_AFTER);
                     return (crate::capacity::busy(retry_after), id, ip, log_path);
                 }
+                None => return (fyrqo::response::empty(499), id, ip, log_path),
             },
             None => None,
         };
@@ -746,14 +740,21 @@ impl Server {
         {
             return (file, id, ip, log_path);
         }
-        // `onStart` (RFC 0031 §5): a request the listeners took while it runs waits for it.
-        self.started().await;
-        // `init`: a request that comes in while it runs waits; one that failed keeps the instance out of rotation.
-        if self.state.load(Ordering::SeqCst) != READY && !self.start().await {
-            let mut r =
-                fyrqo::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
-            r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
-            return (r, id, ip, log_path);
+        // `onStart` (RFC 0031 §5) and `init`: a request that comes in while they run waits. An `init` that failed keeps
+        // the instance out of rotation.
+        let ready = async {
+            self.started().await;
+            self.state.load(Ordering::SeqCst) == READY || self.start().await
+        };
+        match while_here(gone.as_ref(), ready).await {
+            Some(true) => {}
+            Some(false) => {
+                let mut r =
+                    fyrqo::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
+                r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+                return (r, id, ip, log_path);
+            }
+            None => return (fyrqo::response::empty(499), id, ip, log_path),
         }
         let platform: Arc<dyn Platform> = Arc::new(ServerPlatform {
             client: ip.clone(),
@@ -761,6 +762,7 @@ impl Server {
             trace_id,
             observe,
             peer: conn.peer,
+            gone,
             ..self.background()
         });
         let request = http::Request::from_parts(parts, body);

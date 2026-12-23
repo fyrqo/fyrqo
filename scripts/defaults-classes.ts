@@ -88,6 +88,30 @@ export const CLASSES: Record<string, DefaultClass> = {
   OTLP_RETRY_MAX_DELAY: fixed('Bound that pause, so a collector that is back is found soon.'),
   LOG_BUFFER_BYTES: fixed('Bound the memory of log lines nobody reads.'),
   ACCEPT_RETRY_MS: fixed('Back off after a socket accept error to avoid a busy loop.'),
+  CONNECTION_RUNS: fixed(
+    'A form or a write runs to its end on the Rust server when its visitor leaves. This bounds how many one connection leaves behind.',
+  ),
+  HTTP3_HEADER_BYTES: fixed(
+    'Bounds the memory of a request on the Rust server before the app sees it. Browsers and proxies keep headers far smaller.',
+  ),
+  HTTP3_HEADERS_AT_ONCE: fixed(
+    'Bounds the memory of unfinished headers on the Rust server. A header block is there in a few packets, so a turn is short.',
+  ),
+  HTTP3_RECEIVE_BYTES: fixed(
+    'Bounds what one connection holds in memory on the Rust server. It limits no upload that the app reads.',
+  ),
+  COMPRESS_CACHE_ENTRY_BYTES: option(
+    '`server.compression.cacheEntries`: more copies may take more memory',
+  ),
+  COMPRESS_COPY_BYTES: fixed(
+    'Bounds the memory one file takes on the Rust server. A larger one is compressed for each visitor as it is sent.',
+  ),
+  COMPRESS_COPY_WAIT: fixed(
+    'How long a visitor waits on the Rust server for the best copy of a file, once after a start. Then the file comes at the dynamic quality.',
+  ),
+  COMPRESS_INLINE_BYTES: fixed(
+    'A page or answer up to this size compresses in a fraction of a millisecond, which holds up no other request.',
+  ),
   PORTABLE_STRING_LIMIT: fixed('Bound memory for a single string expansion in portable code.'),
   WEBSOCKET_FRAGMENTS: fixed('WebSocket message fragment safety limit'),
   IDEMPOTENCY_PENDING_TTL: fixed('maximum age in seconds of a pending idempotency marker'),

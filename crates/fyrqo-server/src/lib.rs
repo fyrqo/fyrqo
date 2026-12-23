@@ -57,6 +57,7 @@ pub mod start;
 pub mod test_hooks;
 #[cfg(feature = "tls")]
 pub mod tls;
+mod visitor;
 pub mod x509;
 
 /// With `memory-profile` (`server.profile: { heap: true }`), every allocation goes through dhat, which counts it by

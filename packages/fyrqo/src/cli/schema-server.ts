@@ -218,7 +218,10 @@ export const serverSpec: Spec = {
                 ),
               },
             },
-            cacheEntries: num('Hashed assets kept compressed in memory.', d.COMPRESS_CACHE_ENTRIES),
+            cacheEntries: num(
+              'Compressed copies of files kept in memory (`0`: none).',
+              d.COMPRESS_CACHE_ENTRIES,
+            ),
           },
         },
       ],
@@ -229,11 +232,11 @@ export const serverSpec: Spec = {
       keys: {
         bodyBytes: num('Largest request body (413 above).', d.BODY_LIMIT),
         headersTimeout: num(
-          'Milliseconds to receive the headers on the Node listener. Bun and Deno use their native listener policies.',
+          'Milliseconds to receive the headers on the Node listener and the Rust server. Bun and Deno use their native listener policies.',
           d.HEADERS_TIMEOUT,
         ),
         requestTimeout: num(
-          'Milliseconds to receive the whole request on the Node listener. Bun and Deno use their native listener policies.',
+          'Milliseconds to receive the whole request on the Node listener and the Rust server. Bun and Deno use their native listener policies.',
           d.REQUEST_TIMEOUT,
         ),
         keepAliveTimeout: num('Seconds an idle connection stays open.', d.KEEP_ALIVE_TIMEOUT),

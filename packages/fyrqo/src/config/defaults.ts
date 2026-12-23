@@ -101,6 +101,14 @@ export const MULTIPART_HEADERS = 16 * 1024
 export const HEADERS_TIMEOUT = 30_000
 /** Milliseconds a client may take to send the whole request. */
 export const REQUEST_TIMEOUT = 60_000
+/** Rust: requests that may change something, run at once for one connection. As many as HTTP/2 has open. */
+export const CONNECTION_RUNS = 200
+/** Rust, HTTP/3: bytes of a request's headers, decoded. More is a 431. HTTP/2 takes 16 KB there. */
+export const HTTP3_HEADER_BYTES = 65_536
+/** Rust, HTTP/3: header blocks the server reads at once from one connection. The others wait, in `HEADERS_TIMEOUT`. */
+export const HTTP3_HEADERS_AT_ONCE = 8
+/** Rust, HTTP/3: bytes one connection may send, over all its requests, before the server has read them. */
+export const HTTP3_RECEIVE_BYTES = 8 * 1024 * 1024
 /** Seconds an idle keep-alive connection stays open. */
 export const KEEP_ALIVE_TIMEOUT = 5
 /** Family the reverse proxy supplies when trust is enabled. */
@@ -236,8 +244,16 @@ export const BROTLI_QUALITY_STATIC = 11
 /** Gzip level for dynamic responses / for hashed assets. */
 export const GZIP_LEVEL = 6
 export const GZIP_LEVEL_STATIC = 9
-/** Hashed assets kept compressed in memory. */
+/** Compressed files kept in memory (the Rust server keeps as many pages, apart from them). */
 export const COMPRESS_CACHE_ENTRIES = 1000
+/** Their memory in all: this many bytes for each of `COMPRESS_CACHE_ENTRIES`, or of `cacheEntries` when it is more. */
+export const COMPRESS_CACHE_ENTRY_BYTES = 65_536
+/** Rust: a file over this many bytes is compressed as it is sent, and no copy of it is kept. */
+export const COMPRESS_COPY_BYTES = 32 * 1024 * 1024
+/** Rust: milliseconds a request waits for a file's first copy. After them it gets the file at the dynamic quality. */
+export const COMPRESS_COPY_WAIT = 1000
+/** Rust: a page or answer over this many bytes is compressed off the threads that serve requests, as files are. */
+export const COMPRESS_INLINE_BYTES = 16_384
 /** Media types worth compressing. */
 export const COMPRESSIBLE =
   '^(text/|application/(javascript|json|xml|rss\\+xml|atom\\+xml|manifest\\+json|problem\\+json|ld\\+json|wasm)|image/svg\\+xml)'

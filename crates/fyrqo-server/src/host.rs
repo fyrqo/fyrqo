@@ -84,7 +84,7 @@ fn incoming_body(body: Incoming, request_timeout: Duration) -> Body {
         match tokio::time::timeout_at(deadline, s.next()).await {
             Ok(Some(item)) => Some((item, (s, deadline))),
             Ok(None) => None,
-            Err(_) => Some((Err("request timeout".into()), (s, deadline))),
+            Err(_) => Some((Err(fyrqo::body::TOO_SLOW.into()), (s, deadline))),
         }
     });
     Body::stream(timed)
@@ -175,7 +175,7 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     };
     for b in &bound {
         let alt_svc = match (&secure, b.local_addr()) {
-            (Some(sec), Some(addr)) => sec.http3(addr, &server, limits.request_timeout, quit_rx.clone(), &mut quic)?,
+            (Some(sec), Some(addr)) => sec.http3(addr, &server, limits, quit_rx.clone(), &mut quic)?,
             _ => None,
         };
         endpoints.push(Endpoint { secure: secure.clone(), alt_svc, admin: false });
@@ -249,11 +249,11 @@ async fn stop_app(srv: &Server, deadline: tokio::time::Instant) {
     srv.stop_telemetry(deadline.saturating_duration_since(tokio::time::Instant::now())).await;
 }
 
-/// Timeouts the TCP side applies.
+/// Timeouts the listeners apply.
 #[derive(Clone, Copy)]
-struct Limits {
-    headers_timeout: Duration,
-    request_timeout: Duration,
+pub(crate) struct Limits {
+    pub headers_timeout: Duration,
+    pub request_timeout: Duration,
     keep_alive: Duration,
     shutdown_timeout: Duration,
 }
@@ -345,7 +345,7 @@ impl Secure {
         &self,
         addr: SocketAddr,
         server: &Arc<Server>,
-        request_timeout: Duration,
+        limits: Limits,
         stop: tokio::sync::watch::Receiver<bool>,
         tasks: &mut JoinSet<()>,
     ) -> std::io::Result<Option<http::HeaderValue>> {
@@ -353,7 +353,7 @@ impl Secure {
             return Ok(None);
         }
         let endpoint = crate::h3::endpoint(addr, (*self.config).clone()).map_err(std::io::Error::other)?;
-        tasks.spawn(crate::h3::serve(endpoint, server.clone(), request_timeout, stop, self.client.clone()));
+        tasks.spawn(crate::h3::serve(endpoint, server.clone(), limits, stop, self.client.clone()));
         Ok(Some(crate::tls::alt_svc(addr.port(), &self.tls)))
     }
 }
@@ -364,7 +364,7 @@ impl Secure {
         &self,
         _addr: SocketAddr,
         _server: &Arc<Server>,
-        _request_timeout: Duration,
+        _limits: Limits,
         _stop: tokio::sync::watch::Receiver<bool>,
         _tasks: &mut JoinSet<()>,
     ) -> std::io::Result<Option<http::HeaderValue>> {
@@ -563,10 +563,12 @@ fn service(
     Error = Infallible,
     Future = impl std::future::Future<Output = Result<http::Response<Body>, Infallible>> + Send,
 > + Clone {
+    let runs = crate::visitor::runs();
     hyper::service::service_fn(move |mut req: hyper::Request<Incoming>| {
         let srv = srv.clone();
         let secure = secure.clone();
         let conn = conn.clone();
+        let runs = runs.clone();
         async move {
             let on_upgrade = hyper::upgrade::on(&mut req);
             let key = req.headers().get("sec-websocket-key").cloned();
@@ -575,28 +577,7 @@ fn service(
                 parts.uri = https_uri(&parts);
             }
             let request = http::Request::from_parts(parts, incoming_body(body, request_timeout));
-            let mut response = if !request.method().is_safe() && request.headers().contains_key("idempotency-key") {
-                // Losing this stream must not cancel a half-completed mutation. The task participates in
-                // graceful shutdown and retains the normal request deadline. HTTP/3 already owns each request.
-                let owner = srv.clone();
-                let done = srv
-                    .tasks
-                    .spawn(async move { tokio::time::timeout(request_timeout, owner.fetch_on(request, conn)).await });
-                match done.await {
-                    Ok(Ok(response)) => response,
-                    failed => {
-                        let mut response = http::Response::new(Body::Empty);
-                        *response.status_mut() = if failed.is_err() {
-                            http::StatusCode::INTERNAL_SERVER_ERROR
-                        } else {
-                            http::StatusCode::GATEWAY_TIMEOUT
-                        };
-                        response
-                    }
-                }
-            } else {
-                srv.fetch_on(request, conn).await
-            };
+            let mut response = srv.answer(request, conn, &runs).await;
             if let Some(Some(alt)) = &secure {
                 response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
             }

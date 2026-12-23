@@ -155,6 +155,8 @@ struct Deadline {
     /// The `signal`'s (`AbortSignal.timeout(ms)`): the platform's own `TimeoutError` message, not ours.
     signal: bool,
     ms: u64,
+    /// The `signal` is `ctx.request.signal`: the call also ends when the request's visitor has gone.
+    visitor: bool,
 }
 
 impl Deadline {
@@ -167,17 +169,23 @@ impl Deadline {
         Error::Thrown { name: "TimeoutError", message, cause: None }
     }
 
-    /// `work`, unless the deadline comes first.
+    /// `work`, unless the deadline comes first, or the visitor's leaving.
     async fn within<T>(self, platform: &dyn crate::Platform, work: BoxFuture<'_, T>) -> Result<T> {
+        use futures_util::future::{Either, pending, select};
         let left = self.at - platform.now_ms();
         if left <= 0.0 {
             return Err(self.error());
         }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let sleep = platform.sleep(left.ceil() as u64);
-        match futures_util::future::select(work, sleep).await {
-            futures_util::future::Either::Left((t, _)) => Ok(t),
-            futures_util::future::Either::Right(_) => Err(self.error()),
+        let gone: BoxFuture<'static, ()> = if self.visitor { platform.gone() } else { Box::pin(pending()) };
+        // `work` last: a visitor who has gone already gets no call at all.
+        match select(select(gone, sleep), work).await {
+            Either::Right((t, _)) => Ok(t),
+            Either::Left((Either::Right(_), _)) => Err(self.error()),
+            Either::Left((Either::Left(_), _)) => {
+                Err(Error::Thrown { name: "AbortError", message: "The operation was aborted.".into(), cause: None })
+            }
         }
     }
 }
@@ -187,10 +195,17 @@ fn platform() -> Result<Arc<dyn crate::Platform>> {
 }
 
 /// `await fetch(url, { method, headers, body })` in portable code; `signal_ms`: the `ms` of an
-/// `AbortSignal.timeout(ms)` given as its `signal` (`undefined` for none, or for `ctx.request.signal`, which ends the
-/// call by dropping it).
+/// `AbortSignal.timeout(ms)` given as its `signal` (`undefined` for none).
 pub async fn fetch(url: &Value, init: &Value, signal_ms: &Value) -> Result<Value> {
     fetch_on(platform()?, &limits(), url, init, signal_ms).await
+}
+
+/// [`fetch`] with `signal: ctx.request.signal`: the call ends with an `AbortError` when the request's visitor has
+/// gone, and with the request where the host drops that.
+pub async fn fetch_for(ctx: &crate::Ctx, url: &Value, init: &Value) -> Result<Value> {
+    let (platform, limits) = (ctx.platform.clone(), limits());
+    let deadline = Deadline { visitor: true, ..deadline(&*platform, &limits, &Value::Undefined) };
+    call(platform, &limits, url, init, deadline).await
 }
 
 /// [`fetch`] through this platform, with these limits: what a host's tests call.
@@ -201,8 +216,18 @@ pub async fn fetch_on(
     init: &Value,
     signal_ms: &Value,
 ) -> Result<Value> {
-    let mut request = request(url, init)?;
     let deadline = deadline(&*platform, limits, signal_ms);
+    call(platform, limits, url, init, deadline).await
+}
+
+async fn call(
+    platform: Arc<dyn crate::Platform>,
+    limits: &Limits,
+    url: &Value,
+    init: &Value,
+    deadline: Deadline,
+) -> Result<Value> {
+    let mut request = request(url, init)?;
     check_target(&request.url, limits)?;
     for hops in 0.. {
         let sent = request.clone();
@@ -236,13 +261,13 @@ pub async fn fetch_on(
 
 fn deadline(platform: &dyn crate::Platform, limits: &Limits, signal_ms: &Value) -> Deadline {
     let start = platform.now_ms();
-    let own = Deadline { at: start + limits.timeout_ms as f64, signal: false, ms: limits.timeout_ms };
+    let own = Deadline { at: start + limits.timeout_ms as f64, signal: false, ms: limits.timeout_ms, visitor: false };
     let n = signal_ms.to_number();
     if matches!(signal_ms, Value::Undefined) || !n.is_finite() || n < 0.0 || n >= limits.timeout_ms as f64 {
         return own;
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    Deadline { at: start + n, signal: true, ms: n as u64 }
+    Deadline { at: start + n, signal: true, ms: n as u64, visitor: false }
 }
 
 /// Bytes as a JavaScript ByteString reads them: each byte a character (Fetch's isomorphic decode).

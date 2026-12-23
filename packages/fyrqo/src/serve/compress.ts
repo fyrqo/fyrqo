@@ -9,6 +9,7 @@ import {
   BROTLI_QUALITY,
   BROTLI_QUALITY_STATIC,
   COMPRESS_CACHE_ENTRIES,
+  COMPRESS_CACHE_ENTRY_BYTES,
   COMPRESS_ENCODINGS,
   COMPRESS_MIN_BYTES,
   COMPRESSIBLE,
@@ -62,7 +63,22 @@ export function compressor(options: CompressionOptions = {}): Compressor {
   const gzDynamic = options.gzipLevel?.dynamic ?? GZIP_LEVEL
   const gzStatic = options.gzipLevel?.static ?? GZIP_LEVEL_STATIC
   const max = options.cacheEntries ?? COMPRESS_CACHE_ENTRIES
+  // More copies may take more memory, fewer never less than the default ones: a few large files still fit.
+  const maxBytes = Math.max(max, COMPRESS_CACHE_ENTRIES) * COMPRESS_CACHE_ENTRY_BYTES
   const cache = new Map<string, Uint8Array<ArrayBuffer>>()
+  let bytes = 0
+
+  /** Keeps a copy. The oldest ones make room for it. */
+  const keep = (key: string, copy: Uint8Array<ArrayBuffer>): void => {
+    if (copy.length > maxBytes) return
+    for (const [old, { length }] of cache) {
+      if (cache.size < max && bytes + copy.length <= maxBytes) break
+      cache.delete(old)
+      bytes -= length
+    }
+    cache.set(key, copy)
+    bytes += copy.length
+  }
 
   const sync = (raw: Uint8Array, encoding: Encoding, hashed: boolean): Uint8Array<ArrayBuffer> =>
     new Uint8Array(
@@ -93,10 +109,11 @@ export function compressor(options: CompressionOptions = {}): Compressor {
         return encoded(response, null, encoding)
       }
       if (!response.body) return response
-      const path = new URL(request.url).pathname
-      const key = path.startsWith(immutablePrefix)
-        ? cacheKey(request, response, encoding, path)
-        : null
+      const path = filePath(request.url)
+      const key =
+        max > 0 && path.startsWith(immutablePrefix)
+          ? cacheKey(request, response, encoding, path)
+          : null
       // Do not wait for an unknown-length stream to end, even without a proxy buffering hint.
       if (length === null && key === null && !bodies.has(response))
         return encoded(
@@ -112,13 +129,22 @@ export function compressor(options: CompressionOptions = {}): Compressor {
       const raw = new Uint8Array(await response.arrayBuffer())
       if (raw.byteLength < minBytes)
         return withVary(new Response(raw as Uint8Array<ArrayBuffer>, response))
-      const body = sync(raw, encoding, key !== null)
-      if (key && max > 0) {
-        if (cache.size >= max) cache.delete(cache.keys().next().value as string)
-        cache.set(key, body)
-      }
+      // Another request may have made the copy while this one read the file.
+      const made = key ? cache.get(key) : undefined
+      const body = made ?? sync(raw, encoding, key !== null)
+      if (key && !made) keep(key, body)
       return encoded(response, body, encoding)
     },
+  }
+}
+
+/** The path as the file server reads it: another spelling (`/_fyrqo/%61pp.js`) is the same file. */
+function filePath(url: string): string {
+  const { pathname } = new URL(url)
+  try {
+    return decodeURIComponent(pathname)
+  } catch {
+    return pathname
   }
 }
 

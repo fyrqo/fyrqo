@@ -2837,6 +2837,14 @@ impl Inner {
         route: Option<&'a Route>,
     ) -> BoxFuture<'a, Response> {
         Box::pin(async move {
+            // The visitor has left, and the work made with `ctx.request.signal` ended with that: not an error of the
+            // app's, and nobody reads the answer.
+            if matches!(e, Error::Thrown { name: "AbortError", .. }) && ctx.platform.gone().now_or_never().is_some() {
+                if self.dev() {
+                    println!("[fyrqo] {} {}: the client disconnected", ctx.method, ctx.url.pathname);
+                }
+                return crate::response::empty(499);
+            }
             self.report_thrown(&e, ctx, route);
             let (status, message) = match e {
                 Error::Response(r) => return with_headers(r, &Self::out_headers(ctx)),

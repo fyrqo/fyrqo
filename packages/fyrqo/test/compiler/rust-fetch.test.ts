@@ -42,14 +42,16 @@ return { rates: await res.json(), type: res.headers.get('content-type') }`)
   expect(code).toContain('fyrqo::fetch::header(&')
 })
 
-test('a bare fetch passes no options, and the request signal nothing', () => {
+test('a bare fetch passes no options, and the request signal goes with its request', () => {
+  const target = '&fyrqo::Value::str("https://a.test"), &fyrqo::Value::Undefined'
   const code = loader(
     "const res = await fetch('https://a.test', { signal: ctx.request.signal })\nreturn { t: await res.text() }",
   )
-  expect(code).toContain(
-    'fyrqo::fetch::fetch(&fyrqo::Value::str("https://a.test"), &fyrqo::Value::Undefined, &fyrqo::Value::Undefined).await?',
-  )
+  expect(code).toContain(`fyrqo::fetch::fetch_for(&ctx, ${target}).await?`)
   expect(code).toContain('fyrqo::fetch::text(&')
+  expect(loader("await fetch('https://a.test')\nreturn {}")).toContain(
+    `fyrqo::fetch::fetch(${target}, &fyrqo::Value::Undefined).await?`,
+  )
 })
 
 test('Promise.all over fetches runs them at once, and its items are responses', () => {

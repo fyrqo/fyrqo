@@ -70,6 +70,11 @@ pub trait Platform: MaybeSend + MaybeSync {
         let _ = request;
         Box::pin(async { Err(crate::fetch::NO_CLIENT.to_string()) })
     }
+    /// Resolves when the visitor of this request has left and the request goes on without them: what
+    /// `ctx.request.signal` says. Never (the default) on hosts that drop the request with its visitor.
+    fn gone(&self) -> BoxFuture<'static, ()> {
+        Box::pin(futures_util::future::pending())
+    }
     /// The client's address, when the host knows it.
     fn client_address(&self) -> Option<String> {
         None

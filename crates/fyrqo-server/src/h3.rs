@@ -1,13 +1,16 @@
 //! HTTP/3 (QUIC, over UDP) on the TCP port: the same server, the same app, the same certificate. Each connection
 //! carries many requests at once; each request is its own task.
 
+use crate::host::Limits;
 use crate::server::{Conn, Server};
 use bytes::{Buf, Bytes};
 use fyrqo::Body;
+use fyrqo::defaults as d;
 use http_body_util::BodyExt;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 /// A QUIC endpoint on `addr` that speaks HTTP/3 with this TLS config.
@@ -15,16 +18,19 @@ pub fn endpoint(addr: SocketAddr, mut tls: rustls::ServerConfig) -> Result<quinn
     tls.alpn_protocols = vec![b"h3".to_vec()];
     tls.max_early_data_size = 0;
     let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).map_err(|e| format!("[fyrqo] HTTP/3: {e}"))?;
-    let config = quinn::ServerConfig::with_crypto(Arc::new(crypto));
+    let mut config = quinn::ServerConfig::with_crypto(Arc::new(crypto));
+    let mut transport = quinn::TransportConfig::default();
+    transport.receive_window(quinn::VarInt::from_u64(d::HTTP3_RECEIVE_BYTES).unwrap_or(quinn::VarInt::MAX));
+    config.transport_config(Arc::new(transport));
     quinn::Endpoint::server(config, addr).map_err(|e| format!("[fyrqo] HTTP/3 on UDP {addr}: {e}"))
 }
 
 /// Stop accepting connections on shutdown. Each existing connection drains under the host's deadline.
 /// `client`: mutual TLS's verifier, for `ctx.tls.peer`.
-pub async fn serve(
+pub(crate) async fn serve(
     endpoint: quinn::Endpoint,
     server: Arc<Server>,
-    request_timeout: Duration,
+    limits: Limits,
     mut stop: tokio::sync::watch::Receiver<bool>,
     client: Option<Arc<dyn rustls::server::danger::ClientCertVerifier>>,
 ) {
@@ -36,7 +42,7 @@ pub async fn serve(
             _ = connections.join_next(), if !connections.is_empty() => {}
             incoming = endpoint.accept() => {
                 let Some(incoming) = incoming else { break };
-                connections.spawn(connection(incoming, server.clone(), request_timeout, client.clone(), stop.clone()));
+                connections.spawn(connection(incoming, server.clone(), limits, client.clone(), stop.clone()));
             }
         }
     }
@@ -49,27 +55,28 @@ pub async fn serve(
 async fn connection(
     incoming: quinn::Incoming,
     server: Arc<Server>,
-    request_timeout: Duration,
+    limits: Limits,
     client: Option<Arc<dyn rustls::server::danger::ClientCertVerifier>>,
     mut stop: tokio::sync::watch::Receiver<bool>,
 ) {
-    let conn = tokio::select! {
+    let opening = tokio::time::timeout(limits.headers_timeout, async {
+        let conn = incoming.await.ok()?;
+        let mut builder = h3::server::builder();
+        builder.max_field_section_size(d::HTTP3_HEADER_BYTES);
+        let h3 = builder.build::<_, Bytes>(h3_quinn::Connection::new(conn.clone())).await.ok()?;
+        Some((conn, h3))
+    });
+    let (conn, mut h3) = tokio::select! {
         _ = stop.changed() => return,
-        accepted = incoming => match accepted { Ok(conn) => conn, Err(_) => return },
+        opened = opening => match opened { Ok(Some(open)) => open, _ => return },
     };
     let certificate = client.as_ref().and_then(|verifier| {
         let chain = conn.peer_identity()?.downcast::<Vec<rustls_pki_types::CertificateDer<'static>>>().ok()?;
         crate::tls::peer_of_chain(&chain, verifier).map(Arc::new)
     });
     let peer = Conn { remote: Some(conn.remote_address().ip().to_string()), peer: certificate, admin: false };
-    let builder = h3::server::builder();
-    let mut h3 = tokio::select! {
-        _ = stop.changed() => return,
-        built = builder.build::<_, Bytes>(h3_quinn::Connection::new(conn.clone())) => {
-            let Ok(h3) = built else { return };
-            h3
-        }
-    };
+    let turns = Arc::new(Semaphore::new(usize::try_from(d::HTTP3_HEADERS_AT_ONCE).unwrap_or(1)));
+    let runs = crate::visitor::runs();
     let mut requests = JoinSet::new();
     loop {
         let resolver = tokio::select! {
@@ -83,9 +90,18 @@ async fn connection(
         };
         let server = server.clone();
         let peer = peer.clone();
+        let (turns, runs) = (turns.clone(), runs.clone());
         requests.spawn(async move {
-            let Ok((request, stream)) = resolver.resolve_request().await else { return };
-            let _ = respond(request, stream, &server, peer, request_timeout).await;
+            // A header block is in memory as a whole before its size is known, so a connection has few of them there
+            // at once. What its other requests have sent waits in the transport, within `HTTP3_RECEIVE_BYTES`.
+            let headers = async {
+                let _turn = turns.acquire().await.ok()?;
+                resolver.resolve_request().await.ok()
+            };
+            let Ok(Some((request, stream))) = tokio::time::timeout(limits.headers_timeout, headers).await else {
+                return;
+            };
+            let _ = respond(request, stream, &server, peer, &runs, limits.request_timeout).await;
         });
     }
     // GOAWAY names the first unaccepted stream. Sending FIN queues bytes in Quinn, so an
@@ -101,8 +117,9 @@ async fn connection(
 async fn respond<S>(
     request: http::Request<()>,
     stream: h3::server::RequestStream<S, Bytes>,
-    server: &Server,
+    server: &Arc<Server>,
     peer: Conn,
+    runs: &Arc<Semaphore>,
     request_timeout: Duration,
 ) -> Result<(), h3::error::StreamError>
 where
@@ -116,11 +133,11 @@ where
             Ok(Ok(Some(mut data))) => Some((Ok(data.copy_to_bytes(data.remaining())), recv)),
             Ok(Ok(None)) => None,
             Ok(Err(e)) => Some((Err(Box::new(e) as fyrqo::body::BoxError), recv)),
-            Err(_) => Some((Err("request timeout".into()), recv)),
+            Err(_) => Some((Err(fyrqo::body::TOO_SLOW.into()), recv)),
         }
     });
     let (parts, ()) = request.into_parts();
-    let response = server.fetch_on(http::Request::from_parts(parts, Body::stream(chunks)), peer).await;
+    let response = server.answer(http::Request::from_parts(parts, Body::stream(chunks)), peer, runs).await;
     let (parts, mut body) = response.into_parts();
     send.send_response(http::Response::from_parts(parts, ())).await?;
     while let Some(frame) = body.frame().await {

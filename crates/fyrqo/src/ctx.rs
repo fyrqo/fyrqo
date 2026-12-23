@@ -566,10 +566,8 @@ impl Ctx {
     pub(crate) async fn bytes_while(&self, inspect: impl FnMut(&[u8]) -> bool) -> Result<Bytes> {
         let body = self.body.lock().ok().and_then(|mut b| b.take()).unwrap_or_default();
         let limit = self.body_limit();
-        body.bytes_while(limit, inspect).await.map_err(|e| match limit {
-            Some(_) if e.to_string() == crate::body::TOO_LARGE => crate::error(413, "Payload Too Large"),
-            _ => Error::Other(e.to_string()),
-        })
+        let read = body.bytes_while(limit, inspect).await;
+        read.map_err(|e| crate::body::unread(&e, limit.is_some(), &*self.platform))
     }
     /// The body as text, decoded as `request.text()` decodes it (a leading byte-order mark is dropped).
     pub async fn text(&self) -> Result<String> {

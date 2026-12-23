@@ -53,6 +53,36 @@ fn extension(path: &str) -> String {
 use fyrqo::download::parse_http_date;
 pub use fyrqo::download::{file_etag, http_date, if_range_holds, parse_range};
 
+/// A whole file of the `static` folder, on its answer: what the compressor keeps one copy of (`compress.rs`).
+#[derive(Clone, Debug)]
+#[cfg_attr(not(feature = "compression"), allow(dead_code))]
+pub(crate) struct WholeFile {
+    pub path: PathBuf,
+    pub size: u64,
+    /// When it last changed, in milliseconds: with the size, its version.
+    pub mtime: u64,
+    /// Under `immutablePrefix`: its name changes with its content.
+    pub hashed: bool,
+}
+
+#[cfg(feature = "compression")]
+impl WholeFile {
+    /// Its bytes, or `None` when the disk has another version by now.
+    pub fn read(&self) -> Option<Vec<u8>> {
+        let mut file = std::fs::File::open(&self.path).ok()?;
+        let meta = file.metadata().ok()?;
+        let mut raw = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut raw).ok()?;
+        (meta.len() == self.size && mtime(&meta) == self.mtime && raw.len() as u64 == self.size).then_some(raw)
+    }
+}
+
+/// When a file last changed, in milliseconds since the epoch.
+fn mtime(meta: &std::fs::Metadata) -> u64 {
+    let since = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+    since.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
+}
+
 /// The route path of a prerendered page's file: `/about.html` → `/about`, `/blog/index.html` → `/blog`.
 fn page_path(file: &str, index: Option<&str>) -> String {
     let path = match index {
@@ -123,7 +153,8 @@ pub async fn serve_static(
         if policy_path.as_deref().is_some_and(|path| !served(path)) {
             return None;
         }
-        let full = root.join(rel);
+        // Its parts, not its text: `a/./b` is `a/b`.
+        let full = root.join(rel.components().collect::<PathBuf>());
         let Ok(meta) = tokio::fs::metadata(&full).await else { continue };
         if !meta.is_file() {
             continue;
@@ -139,15 +170,8 @@ pub async fn serve_static(
             }
             return Some(r);
         }
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
-        return Some(
-            respond(method, &full, meta.len(), mtime, policy_path.as_deref().unwrap_or(&pathname), headers, options)
-                .await,
-        );
+        let path = policy_path.as_deref().unwrap_or(&pathname);
+        return Some(respond(method, &full, meta.len(), mtime(&meta), path, headers, options).await);
     }
     None
 }
@@ -174,7 +198,8 @@ async fn respond(
         }
     };
     set(&mut h, "content-type", o.types.get(&ext).map_or(media_type(&ext), String::as_str));
-    let cc = if pathname.starts_with(prefix) {
+    let hashed = pathname.starts_with(prefix);
+    let cc = if hashed {
         o.immutable_cache_control.as_deref().unwrap_or(d::CACHE_IMMUTABLE)
     } else {
         o.cache_control.as_deref().unwrap_or(d::CACHE_REVALIDATE)
@@ -241,13 +266,17 @@ async fn respond(
     if method == Method::HEAD || len == 0 {
         return build(status, Body::Empty, h);
     }
-    build(status, file_body(path.to_path_buf(), start, len).await, h)
+    let mut r = build(status, file_body(path, start, len).await, h);
+    if range.is_none() {
+        r.extensions_mut().insert(WholeFile { path: path.to_path_buf(), size, mtime, hashed });
+    }
+    r
 }
 
 /// Small files are read at once; larger ones stream.
-async fn file_body(path: PathBuf, start: u64, len: u64) -> Body {
+async fn file_body(path: &Path, start: u64, len: u64) -> Body {
     const SMALL: u64 = 64 * 1024;
-    let Ok(mut file) = tokio::fs::File::open(&path).await else { return Body::Empty };
+    let Ok(mut file) = tokio::fs::File::open(path).await else { return Body::Empty };
     if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
         return Body::Empty;
     }
