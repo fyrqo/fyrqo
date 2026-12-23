@@ -237,8 +237,8 @@ export class Computation<T> extends Owner implements Source {
     }
   }
 
-  /** Brings it up to date, and returns when its value last changed. */
-  update(): number {
+  /** Brings it up to date, and returns when its value last changed. `rounds`: how often it asked its sources so far. */
+  update(rounds = 0): number {
     if (this.running) throw cycle([this])
     // Nothing marks a request's computed: it looks again after any write.
     if (this.seen > 0 && (!server || this.linked || this.seen === clock)) return this.at
@@ -253,9 +253,10 @@ export class Computation<T> extends Owner implements Source {
         if (run) break
       }
     // A computed among them wrote a signal, which may come before it here, or before one asked earlier: once more.
-    if (!run && now !== clock) return this.update()
+    const again = !run && now !== clock
+    if (again && rounds < 100) return this.update(rounds + 1)
     this.seen = clock
-    if (run) this.run()
+    if (run || again) this.run(again)
     return this.at
   }
 
@@ -273,17 +274,19 @@ export class Computation<T> extends Owner implements Source {
     if (this.sources.size) this.sources = new Set()
   }
 
-  private run(): void {
+  /** `stuck`: its sources write what another of them reads, without an end. It keeps them, for the next change. */
+  private run(stuck: boolean): void {
     const prevOwner = currentOwner
     const prevObserver = currentObserver
     const prevWriter = writer
     const before = server ? asked : 0
     let failure: { error: unknown } | undefined
     let next = this._value
-    this.detach()
+    if (!stuck) this.detach()
     // Its cleanups' writes are its own too.
     writer = this
     try {
+      if (stuck) throw cycle([this])
       this.reset()
       this.running = true
       currentOwner = this
