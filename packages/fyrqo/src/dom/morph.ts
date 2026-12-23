@@ -101,30 +101,46 @@ const said = (el: Element): string =>
       : ''
 
 /**
- * What is noted on the nodes of the document (there, as the dev server's client has a copy of this module). `$$page`: a
- * page brought it (a script can put it into `<body>` later). `$$tag`, on `<body>`: its tag as the server sent it last.
+ * What is noted on the nodes of the document (there, as the dev server's client has a copy of this module). `$$page`:
+ * the element in which a page brought it. `$$tag`, on `<body>`: its tag as the server sent it last.
  */
-export type Marked = Node & { $$page?: boolean; $$tag?: Element }
+export type Marked = Node & { $$page?: (Element & Marked) | null | undefined; $$tag?: Element }
 const page = (): Marked => document.body
 
 /**
- * Whether another script put `n` into `<head>` or `<body>`: a chat, a consent banner, the styles of a library. It stays
- * when the page changes. Before `begin` nobody knows, and all of it is the page's.
+ * The island or the custom element in which a page brought `n`: what one of them takes out of itself is its own. (The
+ * page is no part of an element around its outlet.)
  */
-const foreign = (n: Marked): boolean =>
-  (n.parentNode === document.head || n.parentNode === document.body) && !!page().$$tag && !n.$$page
-
-const brought = (n: Marked): void => {
-  n.$$page = true
+function home(n: Marked): Element | null | undefined {
+  let up = n.$$page
+  while (up && !dashed(up)) up = up.$$page
+  return up?.localName === 'fyrqo-outlet' ? null : up
 }
 
 /**
- * The page as the browser loaded it: all that is in it now came with it.
+ * Whether another script put `n` into `<head>` or `<body>`: a chat, a consent banner, the styles of a library, or what
+ * an island took out of itself. It stays when the page changes. Before `begin` nobody knows, and all of it is the
+ * page's.
+ */
+const foreign = (n: Marked): boolean =>
+  (n.parentNode === document.head || n.parentNode === document.body) &&
+  !!page().$$tag &&
+  (!n.$$page || !!home(n))
+
+/**
+ * The page as the browser loaded it: what is in it now came with it. The loader of the islands has noted what was there
+ * before one of them started. What came after that at the end of `<head>` or `<body>` is of an island or a script that
+ * was faster than the router, or it is how a stream brings its parts.
  * @internal
  */
 export function begin(): void {
-  for (const n of [...document.querySelectorAll('*'), ...nodesOf(document.body)]) brought(n)
-  page().$$tag = document.importNode(document.body)
+  if (page().$$tag)
+    for (const { lastChild } of [document.head, document.body])
+      for (let n: Marked | null = lastChild; n && n.$$page !== n.parentNode; n = n.previousSibling)
+        if (n.nodeName !== 'SCRIPT') n.$$page ??= null
+  const all: Marked[] = [...document.querySelectorAll('*'), ...nodesOf(document.body)]
+  for (const n of all) if (n.$$page === undefined) n.$$page = n.parentElement
+  page().$$tag ??= document.importNode(document.body)
   remember()
 }
 
@@ -282,12 +298,13 @@ export function ready(next: Document, headers: Headers): boolean {
  */
 function adopt(node: Node): Node {
   const copy = document.importNode(node, true)
-  let whole: Node = copy
+  let whole: Marked = copy
   if (isElement(node) && isElement(copy)) {
     const sent = [node, ...node.querySelectorAll('*')]
     // (The copy is the same tree. All of it is read before a script in it is made again.)
-    for (const [i, el] of [copy, ...copy.querySelectorAll<Noted>('*')].entries()) {
-      brought(el)
+    const all: (Noted & Marked)[] = [copy, ...copy.querySelectorAll('*')]
+    for (const [i, el] of all.entries()) {
+      el.$$page = el.parentElement
       const from = sent[i]
       if (from && own(el)) el.$$html = from.outerHTML
       const root = from && roots.get(from)
@@ -299,7 +316,7 @@ function adopt(node: Node): Node {
       }
     }
   }
-  brought(whole)
+  whole.$$page = document.body
   return whole
 }
 
@@ -558,6 +575,11 @@ const put = (parent: Node, n: Node, ref: Node | null): void =>
     [n, ref],
   )
 
+/** Takes `n` out, unless it has the mark of what stays (announcers, overlays). */
+function take(n: Node): void {
+  if (!(isElement(n) && n.hasAttribute('data-fyrqo-keep'))) n.parentNode?.removeChild(n)
+}
+
 /**
  * Morphs `old`, neighbours in `parent`, into `nodes`. `was`: what the server sent for each of `old`, where that is not
  * what is on screen.
@@ -572,10 +594,8 @@ function merge(
   const used = new Set(found)
   const gone = new Set(old.filter((_, i) => !used.has(i)))
   // What goes makes room first: a node that is moved for it instead starts again (a frame, a video, the focus).
-  // Nodes that scripts added stay beside the page's (`foreign`), and with a mark anywhere (announcers, overlays).
-  for (const n of gone)
-    if (!foreign(n) && !(isElement(n) && n.hasAttribute('data-fyrqo-keep')))
-      n.parentNode?.removeChild(n)
+  // Nodes that scripts added stay beside the page's.
+  for (const n of gone) if (!foreign(n)) take(n)
   let ref = old.find((n) => n.parentNode === parent) ?? null
   for (const [i, b] of nodes.entries()) {
     const at = found[i] ?? -1
@@ -617,6 +637,9 @@ export function morph(
     }
   }
   merge(nodesOf(current), nodesOf(next), current)
+  // What an island or a custom element took out of itself goes with it.
+  for (const el of [...document.head.children, ...current.children])
+    if (home(el)?.isConnected === false) take(el)
   // A field tied to a form that is another one now, or holds another record: it is that record's.
   for (const [a, b, before] of tied) {
     const now = owner(a)
@@ -649,12 +672,12 @@ export function mergeHead(next: Document): void {
   for (const el of [...head.children]) {
     const key = identity(el)
     if (kept.get(key) === null) kept.set(key, el)
-    else if (!foreign(el) && !el.hasAttribute('data-fyrqo-keep')) el.remove()
+    else if (!foreign(el)) take(el)
   }
   let prev: Element | null = null
   for (const want of next.head.children) {
     const key = identity(want)
-    let el = kept.get(key)
+    let el: (Element & Marked) | null | undefined = kept.get(key)
     kept.delete(key)
     el ||=
       (want.tagName === 'SCRIPT' && !ranBefore(want) && runnable(want)) ||
@@ -664,7 +687,7 @@ export function mergeHead(next: Document): void {
     let ref: Element | null = prev ? prev.nextElementSibling : head.firstElementChild
     while (ref && foreign(ref)) ref = ref.nextElementSibling
     if (el !== ref) put(head, el, ref)
-    brought(el)
+    el.$$page = head
     prev = el
   }
   if (document.title !== next.title) document.title = next.title

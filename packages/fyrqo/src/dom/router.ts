@@ -824,7 +824,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     if (other) {
       for (const el of next.querySelectorAll('script:not([type*=json])')) el.remove()
       // Its styles are still to load. Those of the page that is open stay beside them.
-      for (const el of headLinks(document)) el.$$page = false
+      for (const el of headLinks(document)) el.$$page = null
       outdated()
     }
     if ((theirs !== build && !other) || !ready(next, headers)) {

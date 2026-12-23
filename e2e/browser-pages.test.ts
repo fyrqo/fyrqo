@@ -115,6 +115,19 @@ const app = {
     <x-panel id="panel"><template shadowrootmode="open"><p>from the server</p><button>Inside</button><a href="/long/a">Out</a><slot /></template>
     {props.children}</x-panel></>`,
   'src/routes/panel/[name]/+page.tsx': `export default ({ params }) => <h1>Panel {params.name}</h1>`,
+  // An island that adds styles, and moves a part of itself to the end of the page, as it starts.
+  'src/components/Menu.tsx': `import { onMount, signal } from 'fyrqo'
+  export function Menu() {
+    const opened = signal(0)
+    onMount(() => {
+      document.head.append(Object.assign(document.createElement('style'), { id: 'menu-styles' }))
+      document.body.append(document.getElementById('menu'))
+    })
+    return <nav><button id="open-menu" onClick={() => opened.value++}>Menu</button><p id="menu">Opened {opened.value}</p></nav>
+  }`,
+  'src/routes/menu/+layout.tsx': `import { Menu } from '../../components/Menu.tsx'
+  export default (props) => <><Menu client:load />{props.children}</>`,
+  'src/routes/menu/[name]/+page.tsx': `export default ({ params }) => <h1>Menu {params.name}</h1>`,
   // Two frames, in the order the address says.
   'src/routes/frames/[order]/+page.tsx': `export default ({ params }) => <><h1>Frames {params.order}</h1>
     <div id="frames">{params.order.split('').map((name) => <iframe id={name} title={name} srcdoc={'<p>' + name + '</p>'} />)}</div></>`,
@@ -506,6 +519,37 @@ test('what other scripts put on the page stays: elements, styles, and what they 
     await follow(page, path, title)
     expect(await kept()).toEqual(all)
   }
+  expect(await inPlace(page)).toBe(true)
+  await page.close()
+})
+
+test('what an island of a layout added or moved stays with it, also when it was faster than the router', async () => {
+  const page = await browser.newPage({ baseURL: `http://localhost:${server?.port}` })
+  page.setDefaultTimeout(5000)
+  // The router comes last, as it can on a slow network.
+  const started = Promise.withResolvers<void>()
+  await page.route(/fyrqo-router/, async (route) => {
+    await started.promise
+    await route.continue()
+  })
+  await page.goto('/menu/a', { waitUntil: 'commit' })
+  await page.waitForSelector('body > #menu')
+  started.resolve()
+  await page.waitForFunction(() => history.state?.fyrqo === 1)
+  await mark(page)
+  const menus = () =>
+    page.evaluate(() => [
+      document.querySelectorAll('#menu-styles').length,
+      ...[...document.querySelectorAll('#menu')].map((el) => el.textContent),
+    ])
+  for (const [i, name] of ['b', 'c'].entries()) {
+    await follow(page, `/menu/${name}`, `Menu ${name}`)
+    await page.click('#open-menu')
+    expect(await menus()).toEqual([1, `Opened ${i + 1}`])
+  }
+  // Without its layout the menu is gone. The styles are for the island to take away.
+  await follow(page, '/long/a', 'A')
+  expect(await menus()).toEqual([1])
   expect(await inPlace(page)).toBe(true)
   await page.close()
 })
