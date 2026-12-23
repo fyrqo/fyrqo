@@ -42,6 +42,39 @@ export interface PoFile {
 export const entryKey = (e: { msgctxt?: string | undefined; msgid: string }): string =>
   e.msgctxt ? `${e.msgctxt}\u0004${e.msgid}` : e.msgid
 
+const translated = (e: PoEntry): boolean => e.msgstr.length > 0 && e.msgstr.every((s) => s !== '')
+
+/** How much an entry's translation counts: what a person approved, what a person rejected, a draft, none. */
+const standing = (e: PoEntry): number =>
+  translated(e)
+    ? e.flags.some((f) => f === 'ai' || f === 'fuzzy')
+      ? 1
+      : 3
+    : e.flags.includes('rejected')
+      ? 2
+      : 0
+
+/**
+ * Each message once. A merge of two branches can leave one twice: in use (one moved it) and as removed text (the other
+ * removed it). The text in use wins, unless only the removed one holds what a person approved.
+ */
+function single(entries: PoEntry[]): PoEntry[] {
+  const out = new Map<string, PoEntry>()
+  for (const entry of entries) {
+    const key = entryKey(entry)
+    const other = out.get(key)
+    // Of two removed ones, the later counts.
+    const [used, removed] = other && !other.obsolete ? [other, entry] : [entry, other]
+    if (!removed || standing(used) >= standing(removed)) out.set(key, used)
+    else {
+      const { obsolete: _o, ...kept } = removed
+      const { references, notes, obsolete } = used
+      out.set(key, { ...kept, references, notes, ...(obsolete ? { obsolete } : {}) })
+    }
+  }
+  return [...out.values()]
+}
+
 const unescapePo = (s: string): string =>
   s.replace(/\\(.)/g, (_, c: string) =>
     c === 'n' ? '\n' : c === 't' ? '\t' : c === 'r' ? '\r' : c === '"' ? '"' : c,
@@ -171,7 +204,7 @@ export function parsePo(text: string, path = 'catalog.po'): PoFile {
     else invalid('Expected a gettext keyword, comment or quoted continuation')
   }
   finish()
-  return file
+  return { ...file, entries: single(file.entries) }
 }
 
 /** `keyword "text"`, wrapped at the fixed width as gettext's tools do. */
@@ -231,14 +264,16 @@ export function parseJsonCatalog(text: string): PoFile {
   const data = JSON.parse(text) as { header?: Record<string, string>; entries?: PoEntry[] }
   return {
     header: Object.entries(data.header ?? {}),
-    entries: (data.entries ?? []).map((e) => ({
-      ...e,
-      msgstr: e.msgstr ?? [],
-      references: e.references ?? [],
-      notes: e.notes ?? [],
-      comments: e.comments ?? [],
-      flags: e.flags ?? [],
-    })),
+    entries: single(
+      (data.entries ?? []).map((e) => ({
+        ...e,
+        msgstr: e.msgstr ?? [],
+        references: e.references ?? [],
+        notes: e.notes ?? [],
+        comments: e.comments ?? [],
+        flags: e.flags ?? [],
+      })),
+    ),
   }
 }
 
@@ -341,8 +376,6 @@ function suggestions(gone: PoEntry[], threshold: number) {
     return best
   }
 }
-
-const translated = (e: PoEntry): boolean => e.msgstr.length > 0 && e.msgstr.every((s) => s !== '')
 
 /** Sorts by first reference (file, then line), then context and text: what makes extraction deterministic. */
 function byReference(a: PoEntry, b: PoEntry): number {

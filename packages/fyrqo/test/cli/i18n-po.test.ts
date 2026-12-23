@@ -4,6 +4,7 @@ import { evalPlural, pluralRule } from '../../src/cli/i18n/plural.ts'
 import {
   mergeCatalog,
   type PoFile,
+  parseJsonCatalog,
   parsePo,
   pruneCatalog,
   similarity,
@@ -74,15 +75,15 @@ describe('.po files', () => {
   })
 })
 
-describe('merging the code into a catalog', () => {
-  const msg = (msgid: string, ref: string, extra: object = {}) => ({
-    key: msgid,
-    msgid,
-    notes: [],
-    references: [ref],
-    ...extra,
-  })
+const msg = (msgid: string, ref: string, extra: object = {}) => ({
+  key: msgid,
+  msgid,
+  notes: [],
+  references: [ref],
+  ...extra,
+})
 
+describe('merging the code into a catalog', () => {
   test('human translations are kept; references follow the code; order is by first reference', () => {
     const file = parsePo(PO)
     const merged = mergeCatalog(
@@ -236,6 +237,52 @@ test('catalog conflicts fail with the file and line, including repeated or malfo
     expect(() => parsePo(`msgid "Save"\nmsgstr "Guardar"\n${bad}\n`, 'es.po')).toThrow('es.po:3')
   }
   expect(parsePo('msgid "Save"\nmsgstr "Guar"\n"dar"').entries[0]?.msgstr).toEqual(['Guardar'])
+})
+
+describe('a message that a merge of two branches left twice', () => {
+  const used = (text: string, flags = '') =>
+    `${flags && `#, ${flags}\n`}#: src/b.tsx:4\nmsgid "Save changes"\nmsgstr "${text}"\n`
+  const removed = (text: string, flags = '') =>
+    `${flags && `#, ${flags}\n`}#~ msgid "Save changes"\n#~ msgstr "${text}"\n`
+  const read = (...entries: string[]) => {
+    const messages = [msg('Save changes', 'src/b.tsx:9')]
+    const { entries: after } = mergeCatalog(parsePo(entries.join('\n'), 'es.po'), messages, 3)
+    return after.map((e) => [e.msgstr[0], e.flags.join(), !!e.obsolete, e.references.join()])
+  }
+  const cases: [string, string, string, string, string][] = [
+    ['the correction in use, not the removed text', 'Guardar cambios', '', 'Salvar cambios', ''],
+    ['a draft in use, not a removed draft', 'Guardar', 'ai', 'Salvar', 'ai'],
+    ['a rejected draft stays rejected', '', 'rejected', 'Salvar', 'ai'],
+  ]
+  for (const [name, text, flags, old, oldFlags] of cases)
+    test(name, () => {
+      const kept = [[text, flags, false, 'src/b.tsx:9']]
+      expect(read(used(text, flags), removed(old, oldFlags))).toEqual(kept)
+      expect(read(removed(old, oldFlags), used(text, flags))).toEqual(kept)
+    })
+  test('what a person approved, though it is the removed one, before a draft or nothing', () => {
+    for (const [text, flags] of [
+      ['Guardar', 'ai'],
+      ['Guardar', 'fuzzy'],
+      ['', ''],
+    ] as const) {
+      const kept = [['Salvar cambios', '', false, 'src/b.tsx:9']]
+      expect(read(used(text, flags), removed('Salvar cambios'))).toEqual(kept)
+      expect(read(removed('Salvar cambios'), used(text, flags))).toEqual(kept)
+    }
+  })
+  test('in a JSON catalog too, and once when both are removed', () => {
+    const entry = (text: string, obsolete: boolean) => ({
+      msgid: 'Save changes',
+      msgstr: [text],
+      ...(obsolete ? { obsolete } : {}),
+    })
+    const json = (...entries: object[]) =>
+      parseJsonCatalog(JSON.stringify({ entries })).entries.map((e) => [e.msgstr[0], !!e.obsolete])
+    expect(json(entry('Guardar', false), entry('Salvar', true))).toEqual([['Guardar', false]])
+    expect(json(entry('Salvar', true), entry('Guardar', false))).toEqual([['Guardar', false]])
+    expect(json(entry('Salvar', true), entry('Guardar', true))).toEqual([['Guardar', true]])
+  })
 })
 
 test('bounded fuzzy matching preserves exact distance decisions and always keeps exact translations', () => {
