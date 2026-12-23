@@ -715,6 +715,10 @@ function serializeProps(
   }
 }
 
+/** The parts of a table or a select: the HTML parser lets no island stand around one. */
+const PART =
+  /^(?:\s|<!--[[\]{}]-->)*<(t(?:r|d|h|head|body|foot)|col(?:group)?|caption|opt(?:ion|group))(?=[\s>])/
+
 /**
  * Wraps a component the compiler marked as needing client JS. On the server it renders the
  * component's HTML inside `<fyrqo-island>` with everything the loader needs to bring it to life.
@@ -771,6 +775,11 @@ export function island<P extends object>(
         children = tag === undefined ? [etag(html)] : '{}'
       }
     }
+    const part = ctx.dev ? PART.exec(html)?.[1] : undefined
+    if (part)
+      console.warn(
+        `[fyrqo] island <${name}> draws <${part}>, and the browser takes it out of its place: an island has an element around it, which may not stand there. Make the whole ${part.startsWith('opt') ? 'select' : 'table'} the island.`,
+      )
     const catalog = ctx.resolveCatalog?.(id)
     ctx.islands.push(catalog ? { id, url, strategy, catalog } : { id, url, strategy })
     const data = escapeHtml(serializeProps(record, children, ctx.dev, name, ctx.propsWarn))

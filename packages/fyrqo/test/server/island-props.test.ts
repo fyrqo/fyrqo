@@ -54,6 +54,31 @@ test('what JSON changes in a prop gets a warning with its path, in development',
   }
 })
 
+test('an island that is a part of a table gets a warning in development: the browser moves it out', () => {
+  const warned = spyOn(console, 'warn').mockImplementation(() => {})
+  const said = (html: string, dev = true): unknown[] => {
+    warned.mockClear()
+    const Row = island('i', 'Row', () => new SSRNode(html))
+    renderToString(() => Row({}), { resolveIsland: () => '/i.js', islands: [], dev })
+    return warned.mock.calls.flat()
+  }
+  try {
+    for (const [html, start, end] of [
+      ['<tr><td>1</td></tr>', 'draws <tr>', 'Make the whole table the island.'],
+      ['<!--[--><thead class="a"></thead><!--]-->', 'draws <thead>', 'the whole table'],
+      ['<option>1</option>', 'draws <option>', 'the whole select'],
+    ] as const) {
+      expect(said(html)).toEqual([expect.stringContaining(`[fyrqo] island <Row> ${start}`)])
+      expect(said(html)).toEqual([expect.stringContaining(end)])
+      expect(said(html, false)).toEqual([])
+    }
+    for (const html of ['<table><tr></tr></table>', '<track>', '<th-price></th-price>', 'text'])
+      expect(said(html)).toEqual([])
+  } finally {
+    warned.mockRestore()
+  }
+})
+
 test('the size is `app.islands.propsWarn`: another number of bytes, or 0 for never', () => {
   expect(largeProps('Chart', 'x'.repeat(40 * 1024), 64 * 1024)).toBeUndefined()
   expect(largeProps('Chart', 'x'.repeat(3000), 2048)).toContain(
