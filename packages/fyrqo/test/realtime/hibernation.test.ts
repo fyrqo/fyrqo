@@ -3,7 +3,8 @@
  * the runtime: `WebSocketPair`, `DurableObjectState` (hibernatable sockets, attachments, storage)
  * and a namespace that routes `idFromName` to one object per name.
  */
-import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test'
+import { afterAll, beforeAll, expect, jest, spyOn, test } from 'bun:test'
+import { REALTIME_CLOSE_TIMEOUT } from '#config/defaults'
 import { s } from '../../src/openapi/index.ts'
 import { channel } from '../../src/realtime/channel.ts'
 import {
@@ -357,11 +358,21 @@ test('messages that wait for a handler have a limit: above it the socket is clos
   const object = world.object(roomObjectName('chat', 'busy'))
   void object.webSocketMessage(a, rpc(1, 'hang', null))
   const shout = JSON.stringify({ t: 'emit', e: 'shout', d: 'x'.repeat(60_000) })
-  let sent = 0
-  for (; !a.closed && sent < 100; sent++) void object.webSocketMessage(a, shout)
-  expect({ code: a.code, sent }).toEqual({ code: 1008, sent: 18 })
+  const gone = () => left.filter((url) => url.endsWith('room=busy')).length
+  let [sent, last] = [0, Promise.resolve()]
+  jest.useFakeTimers()
+  try {
+    for (; !a.closed && sent < 100; sent++) last = object.webSocketMessage(a, shout)
+    expect({ code: a.code, sent, gone: gone() }).toEqual({ code: 1008, sent: 18, gone: 0 })
+    // The handler has its time.
+    jest.advanceTimersByTime(REALTIME_CLOSE_TIMEOUT)
+    await last
+  } finally {
+    jest.useRealTimers()
+  }
+  expect(gone()).toBe(1)
   // The socket's last events, one of them after the object has slept.
   await object.webSocketMessage(a, shout)
   await world.wake(roomObjectName('chat', 'busy')).webSocketClose(a, 1008, '')
-  expect(left.filter((url) => url.endsWith('room=busy'))).toHaveLength(1)
+  expect(gone()).toBe(1)
 })

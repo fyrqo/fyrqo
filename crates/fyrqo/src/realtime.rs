@@ -494,7 +494,13 @@ impl Session {
             && let Some(host) = self.host()
         {
             let s = self.clone();
-            background(&host, Box::pin(async move { s.leave().await }));
+            background(
+                &host,
+                Box::pin(async move {
+                    s.finish().await;
+                    s.leave().await;
+                }),
+            );
         }
     }
 
@@ -830,10 +836,8 @@ impl Session {
         }
     }
 
-    /// The client has left. What it sent before that is handled first. A handler that takes too long holds nobody up,
-    /// and what waits behind it is let go.
-    pub async fn left(self: &Arc<Self>) {
-        *locked(&self.sink) = Sink::Nobody;
+    /// Resolves when what waits is handled, or when one handler takes too long for the others.
+    async fn finish(&self) {
         let host = self.host();
         let late = || host.as_ref().map_or_else(|| boxed(pending()), |h| h.sleep(REALTIME_CLOSE_TIMEOUT));
         // Frames that came with requests of their own are handled there.
@@ -858,12 +862,23 @@ impl Session {
                 background(host, Box::pin(work));
             }
         }
-        self.close().await;
     }
 
-    /// Ends it at once: it is out of every room when `leave` runs, so that sees the presence without it.
+    /// The client has left. What it sent before that is handled first. A handler that takes too long holds nobody up,
+    /// and what waits behind it is let go.
+    pub async fn left(self: &Arc<Self>) {
+        *locked(&self.sink) = Sink::Nobody;
+        self.finish().await;
+        if self.detach() == OPEN {
+            self.leave().await;
+        }
+    }
+
+    /// Ends it at once: what waits is let go. It is out of every room when `leave` runs, so that sees the presence
+    /// without it, and a handler that works has finished.
     pub async fn close(self: &Arc<Self>) {
         if self.detach() == OPEN {
+            self.finish().await;
             self.leave().await;
         }
     }

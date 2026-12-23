@@ -250,19 +250,15 @@ export class Session {
         if (!this.closed) this.afterFrame?.()
       } catch (e) {
         console.error('[fyrqo] channel delivery:', e)
-        await this.hub.close(this)
+        // `Hub.close` would wait for this work.
+        if (this.hub.remove(this)) await this.leave()
       }
     }
     this.work = undefined
   }
 
-  /**
-   * The client has left. What it sent before that is handled first. A handler that takes too long holds nobody up, and
-   * what waits behind it is let go.
-   */
-  async left(): Promise<void> {
-    this.buffer = null
-    this.sink = null
+  /** Resolves when what waits is handled, or when one handler takes too long for the others. */
+  async finish(): Promise<void> {
     for (let waiting = -1; this.work && waiting !== this.inbox.length; ) {
       waiting = this.inbox.length
       let late: ReturnType<typeof setTimeout> | undefined
@@ -272,11 +268,21 @@ export class Session {
       await Promise.race([this.handled(), timeout])
       clearTimeout(late)
     }
+  }
+
+  /**
+   * The client has left. What it sent before that is handled first. A handler that takes too long holds nobody up, and
+   * what waits behind it is let go.
+   */
+  async left(): Promise<void> {
+    this.buffer = null
+    this.sink = null
+    await this.finish()
     if (this.inbox.length > 0)
       console.warn(
         `[fyrqo] channel ${this.url.pathname}: ${this.inbox.length} messages of a client that left were let go: the one before them takes more than ${REALTIME_CLOSE_TIMEOUT} ms.`,
       )
-    await this.hub.close(this)
+    if (this.hub.remove(this)) await this.leave()
   }
 
   /** The connection is over: what still waits is let go, a handler that never ends or not. */
@@ -433,9 +439,14 @@ export class Hub {
     if (!this.sessions.size) this.relay?.empty?.()
     return true
   }
-  /** Ends a session at once. It is out of every room when `leave` runs, so that sees the presence without it. */
+  /**
+   * Ends a session at once: what waits is let go. It is out of every room when `leave` runs, so that sees the presence
+   * without it, and a handler that works has finished.
+   */
   async close(s: Session): Promise<void> {
-    if (this.remove(s) && !s.joining) await s.leave()
+    if (!this.remove(s) || s.joining) return
+    await s.finish()
+    await s.leave()
   }
 }
 

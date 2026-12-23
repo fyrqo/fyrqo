@@ -4,7 +4,7 @@
 
 use futures_channel::oneshot;
 use futures_util::{FutureExt, StreamExt};
-use fyrqo::realtime::{Channel, Conn, ContractSchemas, Hub, PING, Session, handler_fn, open_with};
+use fyrqo::realtime::{Channel, Conn, ContractSchemas, Hub, PING, Session, WsUpgrade, handler_fn, open_with};
 use fyrqo::{App, AppOptions, Body, BoxFuture, Platform, Request, Response, Result, Url, Value};
 use serde_json::{Value as Json, json};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -378,6 +378,48 @@ fn a_client_gets_one_frame_larger_than_what_may_wait_and_is_let_go_when_it_takes
     let (frames, ended) = read(&mut events);
     assert_eq!((frames.len(), ended), (1, true));
     assert_eq!(say(one), 404);
+}
+
+#[test]
+fn leave_waits_for_the_handler_that_works_when_the_server_ends_the_connection() {
+    let (host, log) = (Arc::new(Host::default()), Log::default());
+    let tells = {
+        let work = slow(&host, &log, 20, "told");
+        handler_fn(move |conn: Conn, data| {
+            for _ in 0..3 {
+                conn.emit(&Value::str("board"), &Value::str("x".repeat(5000)));
+            }
+            work(conn, data)
+        })
+    };
+    let channel = Channel::new("notes")
+        .handler("save", slow(&host, &log, 20, "saved"))
+        .handler("tell", tells)
+        .handler("leave", slow(&host, &log, 0, "left"));
+    let app = app(channel, json!({ "realtime": { "maxQueuedBytes": 1000 } }));
+    let headers = [("upgrade", "websocket"), ("origin", "https://site.test")];
+
+    // The host ends it, for its client sent more than may wait.
+    let mut answer = ask(&app, &host, request("GET", "notes", &headers, ""));
+    let ws = answer.extensions_mut().remove::<WsUpgrade>().unwrap().0;
+    for text in [emit("save", "one"), emit("save", "two")] {
+        ws.session.accept(&text, 1024);
+    }
+    let session = ws.session.clone();
+    host.wait_until(Box::pin(async move { session.close().await }));
+    host.pass(0);
+    assert_eq!((noted(&log), ws.session.is_open()), (vec![], false));
+    host.pass(20);
+    assert_eq!(noted(&log), [r#"saved "one""#, "left"]);
+
+    // Its client reads less than comes.
+    let mut answer = ask(&app, &host, request("GET", "notes", &headers, ""));
+    let ws = answer.extensions_mut().remove::<WsUpgrade>().unwrap().0;
+    ws.session.accept(&emit("tell", "all"), 1024);
+    host.pass(0);
+    assert_eq!((noted(&log), ws.session.is_open()), (vec![], false));
+    host.pass(20);
+    assert_eq!(noted(&log), [r#"told "all""#, "left"]);
 }
 
 #[test]

@@ -148,12 +148,12 @@ for (const transport of ['websocket', 'sse'] as const) {
 }
 
 /** A WebSocket of a host that hands on what it read at once, message and end together. */
-function socketOf(mod: ChannelModule, hub: Hub, bufferedAmount = 0) {
+function socketOf(mod: ChannelModule, hub: Hub, unsent = 0) {
   const listeners: { message?: (e: { data: unknown }) => void; close?: () => void } = {}
   const sent: string[] = []
   let code: number | undefined
-  const socket: UpgradedSocket = {
-    bufferedAmount,
+  const socket: UpgradedSocket & { bufferedAmount: number } = {
+    bufferedAmount: unsent,
     addEventListener: (type: string, fn: (e: { data: unknown }) => void) => {
       Object.assign(listeners, { [type]: fn })
     },
@@ -176,6 +176,7 @@ function socketOf(mod: ChannelModule, hub: Hub, bufferedAmount = 0) {
   return {
     opened,
     sent,
+    socket,
     code: () => code,
     message: (data: unknown) => listeners.message?.({ data: JSON.stringify(data) }),
     close: () => listeners.close?.(),
@@ -270,6 +271,47 @@ test('a client for which too much waits is let go, and the log says so once', as
     warned.mockRestore()
   }
 })
+
+type Ended = [why: string, code: number, end: (c: ReturnType<typeof socketOf>, hub: Hub) => void]
+test.each<Ended>([
+  [
+    'sends more than may wait',
+    1008,
+    (c) => {
+      for (const d of ['x'.repeat(2 ** 20), 'more']) c.message({ t: 'emit', e: 'save', d })
+    },
+  ],
+  [
+    'reads less than comes',
+    1013,
+    (c, hub) => {
+      c.socket.bufferedAmount = 2 ** 20 + 1
+      hub.toAll({ t: 'emit', e: 'board', d: 'news' })
+    },
+  ],
+])(
+  'a client that %s is let go with %i, and `leave` waits for the handler that works',
+  async (_, code, end) => {
+    const warned = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const hub = new Hub()
+      const client = socketOf(slowly, hub)
+      await client.opened
+      client.message({ t: 'emit', e: 'save', d: 'a draft' })
+      // The handler has begun.
+      await Bun.sleep(1)
+      end(client, hub)
+      expect([client.code(), hub.sessions.size]).toEqual([code, 0])
+      // Its socket tells of the end, too.
+      client.close()
+      await until(() => log.length > 1)
+      await Bun.sleep(5)
+      expect(log).toEqual(['a draft', 'left'])
+    } finally {
+      warned.mockRestore()
+    }
+  },
+)
 
 test('a ping is answered while a handler works', async () => {
   const hub = new Hub()
