@@ -1,11 +1,8 @@
-/**
- * Route files without the component they are there for: drawing one is an error. `fyrqo build` refuses those that each
- * request draws and warns of the others, `fyrqo dev` warns of all (the other pages go on), and `fyrqo check` names them.
- */
+/** Route files without the component they are there for: drawing one is an error. */
 import { basename, relative } from 'node:path'
 import type { BoundaryFile, ScanResult } from '#router/scan'
 import { mayExport, mayHaveDefault } from './module-exports.ts'
-import { warnOnce } from './warn-once.ts'
+import type { FileIssue } from './route-checks.ts'
 
 /** What to write, by the kind of file. */
 const COMPONENTS: Record<string, string> = {
@@ -19,23 +16,19 @@ const COMPONENTS: Record<string, string> = {
 /** What can answer for a page before it is drawn, with a redirect for one. */
 const ANSWERS = ['loader', 'action', 'guard', 'before']
 
-/** `error`: each request needs the component. `warning`: the app can do without it. */
-interface Missing {
-  level: 'error' | 'warning'
-  /** The file, and what to write in it. */
-  message: string
-}
-
-/** The route files that have no component, by name; read from the sources, without running them. */
-export function withoutComponent(scan: ScanResult, root: string): Missing[] {
+/**
+ * The route files that have no component, by name; read from the sources, without running them. An `error` where each
+ * request needs it, a `warning` where the app can do without it.
+ */
+export function withoutComponent(scan: ScanResult, root: string): FileIssue[] {
   const read = new Map<string, boolean>()
   const hasOne = (file: string): boolean => {
     const has = read.get(file) ?? mayHaveDefault(file)
     read.set(file, has)
     return has
   }
-  const levels = new Map<string, Missing['level']>()
-  const draw = (files: readonly string[], level: Missing['level']): void => {
+  const levels = new Map<string, FileIssue['level']>()
+  const draw = (files: readonly string[], level: FileIssue['level']): void => {
     for (const file of files)
       if (!hasOne(file) && levels.get(file) !== 'error') levels.set(file, level)
   }
@@ -62,14 +55,4 @@ export function withoutComponent(scan: ScanResult, root: string): Missing[] {
       const kind = basename(file).replace(/\.\w+$/, '')
       return { level, message: `${name} has no component, its default export: ${COMPONENTS[kind]}` }
     })
-}
-
-/** Stops a build at the files each request needs, and warns of the others. `fyrqo dev` only warns. */
-export function checkComponents(scan: ScanResult, root: string, dev: boolean): void {
-  const errors: string[] = []
-  for (const { level, message } of withoutComponent(scan, root)) {
-    if (level === 'error' && !dev) errors.push(message)
-    else warnOnce(root, message)
-  }
-  if (errors.length > 0) throw new Error(errors.join('\n'))
 }
