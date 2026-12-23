@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { compileRustApp } from '#compiler/rust'
 import { openapiDocument } from '#openapi'
 import { scanRoutes } from '#router/scan'
@@ -73,6 +73,16 @@ test('Rust-first endpoints join route discovery, client types, route reports and
   expect(native.code).toContain('test_server::__fyrqo_export_save')
   expect(native.code).toContain('test_server::__fyrqo_export_ping')
   expect(native.code).not.toContain('test_server::__fyrqo_export_local')
+})
+
+test('a path that the crate has no longer leaves no generated module', async () => {
+  const { config, root } = await fixture()
+  const [item, ping] = [...rustApiFiles(config).values()] as [string, string]
+  writeFileSync(join(root, 'server/src/lib.rs'), source.replaceAll('/items/[id]', '/things/[id]'))
+  const [thing, same] = [...rustApiFiles(config).values()] as [string, string]
+  expect([thing, ping].map(existsSync)).toEqual([true, true])
+  expect(same).toBe(ping)
+  expect(existsSync(dirname(item))).toBe(false)
 })
 
 test('the generated handlers validate HTTP input before dispatch and describe JSON output', async () => {
