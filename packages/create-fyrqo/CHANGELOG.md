@@ -1,5 +1,40 @@
 # create-fyrqo
 
+## 0.12.0
+
+### Minor Changes
+
+- 1ccba2b: Fyrqo needs Bun 1.4.5 or newer, and its tests run on that version too, not only on the newest one. Older ones never
+  worked completely: with Bun 1.4.0 `fyrqo dev` answered with build errors after an edit.
+  
+  Changes (Build): with a Bun older than 1.4.5, every command starts with a line that says so.
+  
+  **What to do:** `bun upgrade`.
+
+### Patch Changes
+
+- b114233: Changes (Pages): Prismora's elements work in a production build with `securityHeaders({ preset: 'strict' })`, which every new app has. They are built with Lit, which makes a Trusted Types policy named `lit-html`. The strict preset allows only the policy `fyrqo`, so the browser stopped the elements, and dev showed nothing because it sends no such list. `bun create fyrqo --with prismora` and `fyrqo add prismora` now put `lit-html` and `prismora` on the list.
+  
+  **What to do:** in an app that has Prismora already, run `fyrqo add prismora` once.
+  
+  `fyrqo build` warns when a library or your own browser code makes a Trusted Types policy that your Content-Security-Policy does not allow. The warning names the policy, the file and the line to add. An app that uses Lit in another way sees it too: add the name to `csp: { 'trusted-types': [...] }`, and keep `fyrqo` there.
+- b114233: Register the service worker of `pwa` under `securityHeaders({ preset: 'strict' })`, which every new app has: it goes through the `fyrqo` Trusted Types policy, which accepts the address of that worker and no other. Apps with `pwa` and the strict preset work offline from the next build on. With a `trusted-types` list of your own, keep `fyrqo` in it.
+  
+  `bun create fyrqo --with pwa` and `fyrqo add pwa` now set an icon too, `public/favicon.svg`, with `@resvg/resvg-wasm` as a dev dependency: browsers offer to install an app only when it has one.
+  
+  Changes (Apps): the build warns when `pwa` has no icon.
+  
+  **What to do:** run `fyrqo add pwa` again in an app made before. Or set `icon`, or `pwa: { display: 'browser' }` for an app that only has to open offline.
+  
+  Changes (Apps): an app with a PWA has another inline script to register its worker (`<script>if("serviceWorker"in navigator)…`).
+  
+  **What to do:** nothing. If you wrote its hash into a Content-Security-Policy yourself, write the new one.
+  
+  A page whose text shows something like `(//[a-z])` no longer stops the worker from installing.
+- 6c5980f: The starters' `AGENTS.md` says that a row of `<For>` follows its object, and that a list whose data is fetched again needs a `key`, set on the list.
+- 428041d: The project notes of a new app say to start the built server with `bunx fyrqo start` or `NODE_ENV=production bun dist/index.js`, so that it reads `.env.production`.
+- 93d9752: New apps start with TypeScript 7.1, Biome 2.6.11 and the types of Bun 1.5.
+
 ## 0.11.9
 
 ### Patch Changes
