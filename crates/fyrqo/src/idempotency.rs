@@ -2,14 +2,21 @@
 //! `Idempotency-Key` gets the first answer again instead of running twice. Stored in `ctx.kv` in the same shape as
 //! the TypeScript runtime (`packages/fyrqo/src/server/idempotency.ts`).
 
-use crate::data::KvStore;
+use crate::cache::locked;
+use crate::data::{KvStore, paced, too_soon};
+use crate::defaults as d;
 use crate::js::Value;
+use crate::platform::{Life, Platform, background};
+use crate::response::{header_value, latin1};
 use crate::spec::{ApiOptions, SecurityCheckIn};
 use crate::{Body, Ctx, Response, Result};
+use futures_util::future::join;
 use http::{HeaderValue, Method, StatusCode, header};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
+use std::pin::pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// The key of an `Idempotency-Key` header (a structured-field string, or bare), or `None` if malformed.
@@ -30,6 +37,19 @@ fn plain(status: u16, text: &'static str) -> Response {
     r
 }
 
+/// What `ctx.kv` holds for a key: the answer, under `ANSWERS`. While the request runs, a note with its fingerprint only,
+/// under `NOTES`: Workers KV takes one write per second to a key, and most requests are done sooner.
+const ANSWERS: &str = "fyrqo:idem:";
+const NOTES: &str = "fyrqo:idem-run:";
+
+fn conflict(changed: bool) -> Response {
+    if changed {
+        plain(422, "Idempotency-Key reused for a different request")
+    } else {
+        plain(409, "A request with this Idempotency-Key is in progress")
+    }
+}
+
 /// Runs `run` once per key in `scope`: a repeat of the same request gets the stored answer, one while the first
 /// still runs a 409, a key reused for another request a 422. Without a key, or for a safe method, just `run`.
 pub async fn once<F, Fut>(ctx: &Arc<Ctx>, kv: &dyn KvStore, scope: &str, ttl: u64, run: F) -> Result<Response>
@@ -41,33 +61,40 @@ where
     DIRECT.get_or_init(|| Replay::new(None)).once(ctx, kv, scope, ttl, run).await
 }
 
-/// One registry per app. A claim covers the asynchronous get and set, even with a slow driver.
-/// It is released on cancellation too, without ever holding a mutex across await.
+/// The requests with a key that this app runs, one registry per app.
 #[derive(Default)]
 pub(crate) struct Replay {
-    active: Mutex<BTreeMap<String, String>>,
+    claims: Mutex<HashMap<String, Claim>>,
+    /// Numbers the claims, to tell one from a later one of its key.
+    next: AtomicU64,
     headers: Vec<String>,
     cookies: Vec<String>,
 }
 
-struct Claim<'a> {
-    owner: &'a Replay,
-    id: &'a str,
+/// A request with a key, from before the first look into the store until its answer is kept there.
+struct Claim {
+    f: String,
+    number: u64,
+    life: Life,
 }
 
-impl Drop for Claim<'_> {
+/// Ends a claim, without ever holding a mutex across await: the request is done, failed, or was dropped on its way.
+struct Claimed<'a> {
+    owner: &'a Replay,
+    name: &'a str,
+    number: u64,
+}
+
+impl Drop for Claimed<'_> {
     fn drop(&mut self) {
-        self.owner.active.lock().unwrap_or_else(|e| e.into_inner()).remove(self.id);
+        self.owner.forget(self.name, self.number);
     }
 }
 
 fn replay(seen: &Value, fingerprint: &str) -> Result<Response> {
-    if seen.get("f").to_js_string() != fingerprint {
-        return Ok(plain(422, "Idempotency-Key reused for a different request"));
-    }
-    let status = seen.get("s");
-    if status.is_nullish() {
-        return Ok(plain(409, "A request with this Idempotency-Key is in progress"));
+    let (changed, status) = (seen.get("f").to_js_string() != fingerprint, seen.get("s"));
+    if changed || status.is_nullish() {
+        return Ok(conflict(changed));
     }
     if seen.get("stream").truthy() {
         return Ok(plain(409, "Event streams cannot be replayed"));
@@ -86,10 +113,9 @@ fn replay(seen: &Value, fingerprint: &str) -> Result<Response> {
         for pair in pairs.iter() {
             let Value::Array(kv) = pair else { continue };
             let (Some(k), Some(v)) = (kv.first(), kv.get(1)) else { continue };
-            if let (Ok(k), Ok(v)) =
-                (http::HeaderName::from_bytes(k.to_js_string().as_bytes()), HeaderValue::from_str(&v.to_js_string()))
-            {
-                r.headers_mut().append(k, v);
+            let (k, v) = (k.to_js_string(), v.to_js_string());
+            if let (Ok(name), Some(v)) = (http::HeaderName::from_bytes(k.as_bytes()), header_value(&k, &v)) {
+                r.headers_mut().append(name, v);
             }
         }
     }
@@ -147,13 +173,41 @@ impl Replay {
         Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
     }
 
-    fn claim<'a>(&'a self, id: &'a str, f: &str) -> std::result::Result<Claim<'a>, bool> {
-        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(old) = active.get(id) {
-            return Err(old != f);
+    fn forget(&self, name: &str, number: u64) {
+        let mut claims = locked(&self.claims);
+        if claims.get(name).is_some_and(|claim| claim.number == number) {
+            claims.remove(name);
         }
-        active.insert(id.to_string(), f.to_string());
-        Ok(Claim { owner: self, id })
+    }
+
+    /// Takes `name` for this request, or gives the answer of one that repeats a request at work.
+    async fn claim<'a>(
+        &'a self,
+        platform: &dyn Platform,
+        name: &'a str,
+        f: &str,
+        life: &Life,
+    ) -> std::result::Result<Claimed<'a>, Response> {
+        loop {
+            let (number, changed, held) = {
+                let mut claims = locked(&self.claims);
+                let Some(held) = claims.get(name) else {
+                    if platform.io_per_request() && claims.len() == claims.capacity() {
+                        // Those whose requests the host ended, and nobody has asked for since.
+                        claims.retain(|_, claim| claim.life.seen(platform, d::IDEMPOTENCY_PENDING_TTL * 1000));
+                    }
+                    let number = self.next.fetch_add(1, Ordering::Relaxed);
+                    claims.insert(name.to_string(), Claim { f: f.to_string(), number, life: life.clone() });
+                    return Ok(Claimed { owner: self, name, number });
+                };
+                (held.number, held.f != f, held.life.clone())
+            };
+            if held.goes_on(platform).await {
+                return Err(conflict(changed));
+            }
+            // The host ended its request on the way. The note in the store still says how long to wait.
+            self.forget(name, number);
+        }
     }
 
     pub(crate) async fn once<F, Fut>(
@@ -182,46 +236,65 @@ impl Replay {
             *b = Some(Body::from(body.clone()));
         }
         let f = self.fingerprint(ctx, scope, &body)?;
-        let id = format!("fyrqo:idem:{scope}:{key}");
         if ttl == 0 {
             return Err(crate::Error::Other("idempotent.ttl must be a positive integer in seconds".into()));
         }
-        let _claim = match self.claim(&id, &f) {
-            Ok(claim) => claim,
-            Err(true) => return Ok(plain(422, "Idempotency-Key reused for a different request")),
-            Err(false) => return Ok(plain(409, "A request with this Idempotency-Key is in progress")),
+        let name = format!("{scope}:{key}");
+        let record = Record { ctx, kv, id: format!("{ANSWERS}{name}"), note: format!("{NOTES}{name}"), f, ttl };
+        let life = Life::new(Some(&*ctx.platform));
+        let _claimed = match self.claim(&*ctx.platform, &name, &record.f, &life).await {
+            Ok(claimed) => claimed,
+            Err(refused) => return Ok(refused),
         };
-        let seen = kv.get(&id).await?;
+        // Without an answer, another request found this one silent for long, and has the key now.
+        let answer = life.keep(Some(ctx.platform.clone()), pin!(record.answer(run))).await;
+        answer.unwrap_or_else(|| Ok(conflict(false)))
+    }
+}
+
+/// What is kept of a request with a key.
+struct Record<'a> {
+    ctx: &'a Ctx,
+    kv: &'a dyn KvStore,
+    id: String,
+    note: String,
+    f: String,
+    ttl: u64,
+}
+
+impl Record<'_> {
+    /// The answer kept for the key, or the one `run` gives.
+    async fn answer<F, Fut>(&self, run: F) -> Result<Response>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Response>>,
+    {
+        let (answered, begun) = join(self.kv.get(&self.id), self.kv.get(&self.note)).await;
+        let (answered, begun) = (answered?, begun?);
+        let seen = if answered.is_nullish() { begun } else { answered };
         if !seen.is_nullish() {
-            return replay(&seen, &f);
+            return replay(&seen, &self.f);
         }
-        kv.set(
-            &id,
-            &Value::object([("f", Value::str(f.as_str()))]),
-            Some(ttl.min(crate::defaults::IDEMPOTENCY_PENDING_TTL) as f64),
-        )
-        .await?;
+        let begun = Value::object([("f", Value::str(self.f.as_str()))]);
+        let pending = Some(self.ttl.min(d::IDEMPOTENCY_PENDING_TTL) as f64);
+        paced(too_soon, || self.kv.set(&self.note, &begun, pending)).await?;
         let response = match run().await {
             Ok(r) | Err(crate::Error::Response(r)) => r,
             Err(crate::Error::Http { status, message }) if (400..500).contains(&status) => {
-                let stored = Value::object([
-                    ("f", Value::str(f.as_str())),
-                    ("s", Value::Number(f64::from(status))),
-                    ("error", Value::str(message.as_str())),
-                ]);
-                kv.set(&id, &stored, Some(ttl as f64)).await?;
+                self.keep(status, [("error", Value::str(message.as_str()))]).await;
                 return Err(crate::Error::Http { status, message });
             }
             Err(e) => {
-                kv.delete(&id).await?;
+                self.release().await;
                 return Err(e);
             }
         };
         // A server error may pass: the client can try again with the same key.
         if response.status().is_server_error() {
-            kv.delete(&id).await?;
+            self.release().await;
             return Ok(response);
         }
+        let status = response.status().as_u16();
         if matches!(response.body(), Body::Trailers(_))
             || response
                 .headers()
@@ -230,12 +303,7 @@ impl Replay {
                 .and_then(|v| v.split(';').next())
                 .is_some_and(|v| v.trim().eq_ignore_ascii_case("text/event-stream"))
         {
-            let stored = Value::object([
-                ("f", Value::str(f.as_str())),
-                ("s", Value::Number(f64::from(response.status().as_u16()))),
-                ("stream", Value::Bool(true)),
-            ]);
-            kv.set(&id, &stored, Some(ttl as f64)).await?;
+            self.keep(status, [("stream", Value::Bool(true))]).await;
             return Ok(response);
         }
         let (parts, body) = response.into_parts();
@@ -245,17 +313,41 @@ impl Replay {
             .headers
             .iter()
             .filter(|(k, _)| *k != header::SET_COOKIE)
-            .map(|(k, v)| Value::Array(Arc::new(vec![Value::str(k.as_str()), Value::str(v.to_str().unwrap_or(""))])))
+            .map(|(k, v)| Value::Array(Arc::new(vec![Value::str(k.as_str()), Value::str(latin1(v.as_bytes()))])))
             .collect();
-        let stored = Value::object([
-            ("f", Value::str(f.as_str())),
-            ("s", Value::Number(f64::from(parts.status.as_u16()))),
-            ("h", Value::Array(Arc::new(headers))),
-            ("b", Value::str(crate::session::b64url(&bytes))),
-        ]);
-        kv.set(&id, &stored, Some(ttl as f64)).await?;
+        let headers = Value::Array(Arc::new(headers));
+        self.keep(status, [("h", headers), ("b", Value::str(crate::session::b64url(&bytes)))]).await;
         let empty = crate::response::null_body_status(parts.status);
         Ok(http::Response::from_parts(parts, if empty { Body::Empty } else { Body::from(bytes) }))
+    }
+
+    /// Keeps the answer for a repeat. The request has run, so its client gets the answer whatever the store does.
+    async fn keep<const N: usize>(&self, status: u16, answer: [(&str, Value); N]) {
+        let known = [("f", Value::str(self.f.as_str())), ("s", Value::Number(f64::from(status)))];
+        let kept = self.kv.set(&self.id, &Value::object(known.into_iter().chain(answer)), Some(self.ttl as f64)).await;
+        if let Err(e) = kept {
+            eprintln!(
+                "[fyrqo] the answer to an Idempotency-Key was not kept, so a repeat gets a 409 and later runs again: {e}"
+            );
+        }
+    }
+
+    /// Frees the key after an error: the client can try again. Workers KV may take that a second later only, and then
+    /// the answer does not wait for it.
+    async fn release(&self) {
+        if self.kv.delete(&self.note).await.is_ok() {
+            return;
+        }
+        let own = self.ctx.kv.clone().filter(|own| std::ptr::addr_eq(Arc::as_ptr(own), self.kv));
+        let Some(kv) = own else { return free(self.kv, &self.note).await };
+        let note = self.note.clone();
+        background(&self.ctx.platform, Box::pin(async move { free(&*kv, &note).await }));
+    }
+}
+
+async fn free(kv: &dyn KvStore, note: &str) {
+    if let Err(e) = paced(too_soon, || kv.delete(note)).await {
+        eprintln!("[fyrqo] an Idempotency-Key stays in use for a while after an error: {e}");
     }
 }
 
@@ -301,13 +393,18 @@ mod replay_tests {
 
     #[test]
     fn a_claim_is_exclusive_and_cancellation_releases_it() {
-        let replay = Replay::new(None);
-        let guard = replay.claim("one", "a").unwrap();
-        assert!(matches!(replay.claim("one", "a"), Err(false)));
-        assert!(matches!(replay.claim("one", "b"), Err(true)));
-        assert!(replay.claim("other", "a").is_ok());
+        let (replay, host) = (Replay::new(None), TestPlatform::default());
+        let claim = |name: &'static str, f: &'static str| {
+            let claimed = block_on(replay.claim(&host, name, f, &Life::new(None)));
+            claimed.map_err(|refused| refused.status().as_u16())
+        };
+        let guard = claim("one", "a");
+        assert!(guard.is_ok());
+        assert_eq!(claim("one", "a").err(), Some(409));
+        assert_eq!(claim("one", "b").err(), Some(422));
+        assert!(claim("other", "a").is_ok());
         drop(guard);
-        assert!(replay.claim("one", "b").is_ok());
+        assert!(claim("one", "b").is_ok());
     }
 
     #[test]

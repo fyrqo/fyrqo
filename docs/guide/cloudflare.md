@@ -162,6 +162,71 @@ KV has limits, and the response cache keeps within them:
 
 The copies the build made (`prerender` with `revalidate`) are in the Worker itself, and take no write. A Rust Worker doesn't have them: it renders such a page at the first request. Workers keep no timers between requests, so `revalidate: { every }` is refreshed by requests there (the build says so).
 
+### Exact counts
+
+Workers KV is not made for counting: a key takes one write a second, and other locations see a write up to a minute later. With `data.kv` on `cloudflare-kv` no request fails because KV refuses a count, but three things are not exact. `fyrqo build` and `fyrqo dev` say so when your app uses one of them:
+
+- [`rateLimit`](/docs/sessions#rate-limits): each isolate goes by what it counted itself and by what KV shows of the others. More requests get through than the limit says.
+- [`idempotent`](/docs/sessions#idempotency-keys): a repeat that reaches another location within a minute can run again.
+- `verifyWebhook()` with `store: ctx.kv`: a delivery can be taken twice in the same way.
+
+A limit alone can use Cloudflare's [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/). It counts in each location and needs no store:
+
+```ts title="src/routes/login/+server.ts"
+// wrangler.jsonc: "ratelimits": [{ "name": "LOGINS", "namespace_id": "1", "simple": { "limit": 5, "period": 60 } }]
+import { type Before, error } from 'fyrqo/server'
+
+const limited: Before = async ({ request, platform }) => {
+  const key = request.headers.get('cf-connecting-ip') ?? ''
+  const { success } = await platform.env.LOGINS.limit({ key })
+  if (!success) throw error(429, 'Too many attempts')
+}
+
+export const before = [limited]
+```
+
+All three are exact when `ctx.kv` is a store that counts, such as this one over D1, where each change is one statement:
+
+```ts title="src/lib/d1-kv.ts"
+// migrations/0001_kv.sql: CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, until INTEGER)
+import type { KvStore } from 'fyrqo/server'
+
+const LIVE = '(kv.until IS NULL OR kv.until > unixepoch())'
+const GET = `SELECT value FROM kv WHERE key = ? AND ${LIVE}`
+const SET = 'INSERT OR REPLACE INTO kv VALUES (?, ?, unixepoch() + ?)'
+const COUNT = `INSERT INTO kv VALUES (?, '1', unixepoch() + ?) ON CONFLICT (key) DO UPDATE SET
+  value = iif(${LIVE}, value + 1, 1), until = iif(${LIVE}, until, excluded.until) RETURNING value`
+
+/** `ctx.kv` in D1. Remove old rows with a job: `DELETE FROM kv WHERE until < unixepoch()`. */
+export function d1Kv(db: D1Database): KvStore {
+  return {
+    async get(key) {
+      const row = await db.prepare(GET).bind(key).first<{ value: string }>()
+      return row ? JSON.parse(row.value) : null
+    },
+    async set(key, value, options) {
+      await db.prepare(SET).bind(key, JSON.stringify(value), options?.ttl ?? null).run()
+    },
+    async increment(key, { ttl }) {
+      const row = await db.prepare(COUNT).bind(key, ttl).first<{ value: string }>()
+      return Number(row?.value)
+    },
+    async delete(key) {
+      await db.prepare('DELETE FROM kv WHERE key = ?').bind(key).run()
+    },
+  }
+}
+```
+
+```ts title="src/hooks.ts"
+import type { Drivers } from 'fyrqo/server'
+import { d1Kv } from './lib/d1-kv.ts'
+
+export const drivers = { kv: ({ env }) => d1Kv(env.DB as D1Database) } satisfies Drivers
+```
+
+On the Rust runtime, the store is a type of your crate that implements `increment`, named by a factory ([your own driver](/docs/storage#on-the-rust-runtime)).
+
 ## The Rust runtime
 
 With `--runtime rust`, `dist/cloudflare/worker/` holds `index.js` (a small loader) and `index.wasm`: your pages and API compiled to Wasm, with no JavaScript rendering. Deploy it the same way. It needs `wasm-bindgen-cli` at the version the build names.
@@ -205,6 +270,8 @@ impl worker::DurableObject for Counter {
 ```
 
 The crate needs `worker` (the version in the generated crate, with the `queue` feature for queues) as a `wasm32` dependency, plus `wasm-bindgen` when it defines Durable Objects (workers-rs's macro expects it). Anything workers-rs has no handler for (`email`, `tail`, Workflows) can still go in `src/worker.ts`: the build bundles it next to the Wasm and exports its classes and handlers too, as long as the two don't define the same one. Channels run on the Rust runtime's own `FyrqoChannels` class.
+
+In all of these, `fyrqo::Ctx::detached()` and the `#[fyrqo::export]` functions you call have the Worker's bindings and variables, without a visitor.
 
 ## Environments
 

@@ -307,6 +307,7 @@ export function channelsObject(
         url,
         locals,
         platform: this.platform((request as { cf?: unknown }).cf),
+        waitUntil: (task) => this.state.waitUntil(task),
         hub,
         hibernate: (socket, s) => {
           const ws = socket as HibernatingSocket

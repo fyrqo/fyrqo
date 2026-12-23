@@ -321,7 +321,8 @@ export const init: Init = async ({ env }) => {
 
 - `env` holds the variables of the server's process, and on Cloudflare the Worker's `env`: its vars, secrets and bindings.
 - A request that arrives while `init` runs waits for it. On hosts that start per request (Workers, functions),
-  the first request runs it.
+  the first request runs it, to its end when that visitor leaves. If the host ends that request on the way, one of
+  those that wait runs `init` again.
 - With `server.health` on, the readiness check (`/_fyrqo/ready`) answers 503 until `init` has finished, so an
   orchestrator sends no traffic before then. See [Health, readiness and metrics](/docs/deployment#health-readiness-and-metrics).
 - When `init` throws, the error is logged, readiness stays 503 and requests get a 503: an instance that could not

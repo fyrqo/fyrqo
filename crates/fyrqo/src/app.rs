@@ -11,6 +11,7 @@ pub(crate) use access::Access;
 #[cfg(feature = "renderer")]
 use access::{Admission, Folder, at_home, drawn_with, hand_back, pages_of, root_of};
 use access::{Check, checks_of};
+pub(crate) use cached::Regenerating;
 pub(crate) use routing::Found;
 pub(crate) use ruled::AnsweredBy;
 pub use ruled::rule_set;
@@ -32,7 +33,6 @@ use crate::options::{AppOptions, ClientManifest};
 #[cfg(feature = "renderer")]
 use crate::options::{Css, RouteCss};
 use crate::paths::RequestPath;
-use crate::platform::Joint;
 #[cfg(feature = "renderer")]
 use crate::render::IslandUse;
 use crate::response::{Buffered, html, json_status, redirect, text};
@@ -49,16 +49,6 @@ use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
-
-/// Pages regenerating right now, by cache key: each render with its number, one render per page however many
-/// requests arrive. The request context shares it, so `revalidate_path` takes a page's render out: that render
-/// began before the change and is not stored, and the next request renders anew. A page is in it only while
-/// it renders, so it is as large as the renders running at once, never as the traffic so far.
-pub(crate) type Regenerating = Arc<Mutex<HashMap<String, (u64, Joint<Rendered>)>>>;
-
-/// What a render for the cache gave everybody who waited for it: a copy, `None` when it must not be shared, or its
-/// error.
-pub(crate) type Rendered = std::result::Result<Option<CacheEntry>, Arc<Mutex<Error>>>;
 
 macro_rules! shared_fn {
     ($(#[$m:meta])* $name:ident = $($sig:tt)*) => {
@@ -288,6 +278,7 @@ impl HeadData {
 
 struct Inner {
     replay: crate::idempotency::Replay,
+    counts: crate::builtins::Counts,
     matcher: Matcher<Arc<Route>>,
     /// `app.cdn`: purged by `revalidate_tag`, its tag header on the answers of routes with `revalidate.tags`.
     cdn: Option<Arc<crate::spec::CdnOptions>>,
@@ -1005,6 +996,7 @@ impl AppBuilder {
         Ok(App {
             inner: Arc::new(Inner {
                 replay: crate::idempotency::Replay::new(self.options.api.as_ref()),
+                counts: Default::default(),
                 #[cfg(feature = "security-headers")]
                 monitor,
                 matcher: Matcher::new(self.routes.into_iter().map(|r| (r.pattern.clone(), Arc::new(r)))),

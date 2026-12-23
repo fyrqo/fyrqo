@@ -20,6 +20,39 @@ export const expiresAt = (ttl: number | undefined): number | null =>
 export const expired = (expires: number | null): boolean =>
   expires !== null && expires <= Date.now()
 
+/**
+ * Values in memory that expire. Each write also looks at two old ones, so those that nobody reads again go too,
+ * without a timer.
+ */
+export class Expiring<V> {
+  readonly #kept = new Map<string, { value: V; expires: number | null }>()
+  #sweep = this.#kept.entries()
+
+  get(key: string): V | undefined {
+    const e = this.#kept.get(key)
+    if (e && expired(e.expires)) {
+      this.#kept.delete(key)
+      return undefined
+    }
+    return e?.value
+  }
+
+  /** `ttl`: seconds. */
+  set(key: string, value: V, ttl: number | undefined): void {
+    // Faster than values come.
+    for (let n = 0; n < 2; n++) {
+      const item = this.#sweep.next()
+      if (item.done) this.#sweep = this.#kept.entries()
+      else if (expired(item.value[1].expires)) this.#kept.delete(item.value[0])
+    }
+    this.#kept.set(key, { value, expires: expiresAt(ttl) })
+  }
+
+  delete(key: string): void {
+    this.#kept.delete(key)
+  }
+}
+
 /** `text()` and `json()` over a file's body stream. */
 export function readers(body: ReadableStream<Uint8Array>): Pick<StoredFile, 'text' | 'json'> {
   return {

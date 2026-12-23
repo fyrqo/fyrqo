@@ -373,6 +373,8 @@ describe('a client that leaves', () => {
 
   test('during the onStart wait: a 499, and the app runs nothing for it', async () => {
     let started = (): void => {}
+    let entered = (): void => {}
+    const inside = new Promise<void>((resolve) => (entered = resolve))
     let ran = 0
     const routes: RouteDef[] = [
       {
@@ -386,10 +388,17 @@ describe('a client that leaves', () => {
       manifest,
       routes,
       lifecycle: serverLifecycle,
-      hooks: { onStart: () => new Promise<void>((resolve) => (started = resolve)) },
+      hooks: {
+        onStart: () =>
+          new Promise<void>((resolve) => {
+            started = resolve
+            entered()
+          }),
+      },
     })
     const client = new AbortController()
     const answer = h(new Request('http://localhost/x', { signal: client.signal }))
+    await inside
     client.abort()
     started()
     expect([(await answer).status, ran]).toEqual([499, 0])

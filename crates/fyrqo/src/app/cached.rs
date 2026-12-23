@@ -3,16 +3,17 @@
 //! else MISS (rendered fresh for the request, once however many requests wait). With `every`, a timer the host keeps
 //! refreshes each copy.
 
-use super::{Inner, Rendered, Route, set_header};
+use super::{Inner, Route, set_header};
 use crate::cache::{CacheEntry, Rule, cache_key, locked, not_shared, variant_key};
 use crate::defaults as d;
 use crate::platform::Joint;
-use crate::response::html;
+use crate::response::{header_value, html, latin1};
 use crate::{Body, BoxFuture, Ctx, Error, Response, Result};
 use futures_util::FutureExt;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use indexmap::IndexMap;
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -20,6 +21,26 @@ use std::sync::{Arc, Mutex};
 /// Why `ctx.session` can't be used in the render everybody gets.
 const NOBODYS_SESSION: &str = "[fyrqo] ctx.session: a route with `revalidate` is rendered for everybody, so it has \
                                no session (read it in an island, or remove `revalidate`)";
+
+/// Pages regenerating right now, by cache key: one render per page however many requests arrive. The request context
+/// shares it, so `revalidate_path` takes a page's render out: that render began before the change and is not stored,
+/// and the next request renders anew. A page is in it only while it renders, so it is as large as the renders running
+/// at once, never as the traffic so far.
+pub(crate) type Regenerating = Arc<Mutex<HashMap<String, Render>>>;
+
+/// What a render for the cache gave everybody who waited for it: a copy, `None` when it must not be shared, or its
+/// error.
+type Rendered = std::result::Result<Option<CacheEntry>, Arc<Mutex<Error>>>;
+
+/// A render on its way into the cache.
+pub(crate) struct Render {
+    run: Joint<Rendered>,
+    /// Later renders have higher numbers.
+    id: u64,
+    /// The first render of this copy since it was last invalidated: this one, or one that took so long that another was
+    /// begun beside it. Each from here on may store what it gives.
+    pub(super) since: u64,
+}
 
 /// A request answered from the cache: the copy it gets, how that is rendered, and how long it is kept.
 pub(super) struct Cached {
@@ -121,36 +142,42 @@ impl Inner {
     /// every request gets the render production would keep, and nothing is kept.
     pub(super) async fn from_cache(self: &Arc<Self>, cached: Cached) -> Result<Response> {
         let c = Arc::new(cached);
-        if self.dev() {
-            return match self.copy(&c).await.map_err(|e| again(&e))? {
-                Some(made) => Ok(Self::send(&c, made, None, 0.0)),
-                None => self.rendered(&c, &c.ctx).await,
-            };
-        }
-        let entry = match self.stored(&c).await {
-            Some(entry) => Some(entry),
-            None => c.built().and_then(|path| locked(&self.index).seed.get(path.as_ref()).cloned()),
-        };
-        let now = c.ctx.platform.now_ms();
-        if let Some(entry) = entry {
-            let age = (now - entry.time) / 1000.0;
-            if age < c.rule.fresh + c.rule.stale {
-                self.remember_tags(&c);
-                if age < c.rule.fresh {
-                    // A copy the build made, or another instance stored: this instance's timer takes it over.
-                    self.arm(&c);
-                    return Ok(Self::send(&c, entry, Some("HIT"), now));
+        let mut now = 0.0;
+        // Again when another request's render is lost, or takes too long: there may be a copy by now, else this request
+        // renders it.
+        let made = loop {
+            if !self.dev() {
+                let entry = match self.stored(&c).await {
+                    Some(entry) => Some(entry),
+                    None => c.built().and_then(|path| locked(&self.index).seed.get(path.as_ref()).cloned()),
+                };
+                now = c.ctx.platform.now_ms();
+                if let Some(entry) = entry {
+                    let age = (now - entry.time) / 1000.0;
+                    if age < c.rule.fresh + c.rule.stale {
+                        self.remember_tags(&c);
+                        if age < c.rule.fresh {
+                            // A copy the build made, or another instance stored: this instance's timer takes it over.
+                            self.arm(&c);
+                            return Ok(Self::send(&c, entry, Some("HIT"), now));
+                        }
+                        c.ctx.platform.wait_until(self.refresh(&c));
+                        return Ok(Self::send(&c, entry, Some("STALE"), now));
+                    }
                 }
-                c.ctx.platform.wait_until(self.refresh(&c));
-                return Ok(Self::send(&c, entry, Some("STALE"), now));
+                if locked(&self.index).uncacheable.get(&c.key).is_some_and(|until| *until > now) {
+                    break None;
+                }
             }
+            if let Some(made) = self.copy(&c).await {
+                break made.map_err(|e| again(&e))?;
+            }
+        };
+        match made {
+            Some(made) => Ok(Self::send(&c, made, (!self.dev()).then_some("MISS"), now)),
+            // Not cacheable (a cookie was set, a binary body): answered for this visitor alone.
+            None => self.rendered(&c, &c.ctx).await,
         }
-        let unshared = locked(&self.index).uncacheable.get(&c.key).is_some_and(|until| *until > now);
-        if !unshared && let Some(fresh) = self.copy(&c).await.map_err(|e| again(&e))? {
-            return Ok(Self::send(&c, fresh, Some("MISS"), now));
-        }
-        // Not cacheable (a cookie was set, a binary body): answered for this visitor alone.
-        self.rendered(&c, &c.ctx).await
     }
 
     /// The answer made of a copy; `state` and its age where a cache keeps it.
@@ -159,8 +186,8 @@ impl Inner {
         let headers = r.headers_mut();
         headers.clear();
         for (k, v) in &entry.headers {
-            if let (Ok(k), Ok(v)) = (HeaderName::try_from(k.as_str()), HeaderValue::from_str(v)) {
-                headers.append(k, v);
+            if let (Ok(name), Some(v)) = (HeaderName::try_from(k.as_str()), header_value(k, v)) {
+                headers.append(name, v);
             }
         }
         if let Some(state) = state {
@@ -265,20 +292,17 @@ impl Inner {
         })
     }
 
-    /// What one render gives everybody who asks while it runs.
-    async fn copy(self: &Arc<Self>, c: &Arc<Cached>) -> Rendered {
+    /// What one render gives everybody who asks while it runs; `None` when it is lost, or takes too long.
+    async fn copy(self: &Arc<Self>, c: &Arc<Cached>) -> Option<Rendered> {
         let platform = &c.ctx.platform;
-        loop {
-            let (render, first) = self.regenerate(c);
-            let got = Arc::new(AtomicBool::new(false));
-            if first && render.work().now_or_never().is_none() {
-                platform.wait_until(self.behind(c, &render, got.clone()));
-            }
-            if let Some(made) = render.wait(&**platform, first).await {
-                got.store(true, Relaxed);
-                return made;
-            }
+        let (render, first) = self.regenerate(c);
+        let got = Arc::new(AtomicBool::new(false));
+        if first && render.work().now_or_never().is_none() {
+            platform.wait_until(self.behind(c, &render, got.clone()));
         }
+        let made = render.wait(&**platform, first).await?;
+        got.store(true, Relaxed);
+        Some(made)
     }
 
     /// A render goes on for the others and the cache when its request is answered before, by the route's `timeout`.
@@ -302,11 +326,17 @@ impl Inner {
     /// Renders a copy into the cache, once however many requests ask at the same time; `None` when it must not be
     /// stored. With whether this call began the render.
     fn regenerate(self: &Arc<Self>, c: &Arc<Cached>) -> (Joint<Rendered>, bool) {
+        let platform = &*c.ctx.platform;
         let mut renders = locked(&self.regenerating);
-        if let Some((_, running)) = renders.get(&c.key).filter(|(_, render)| !render.lost(&*c.ctx.platform)) {
-            return (running.clone(), false);
+        if let Some(render) = renders.get(&c.key).filter(|render| !render.run.over(platform)) {
+            return (render.run.clone(), false);
         }
         let id = self.renders.fetch_add(1, Relaxed);
+        let since = renders.get(&c.key).map_or(id, |overtaken| overtaken.since);
+        if renders.len() >= self.max_entries {
+            // Those lost when the host ended their requests, and asked for by nobody since.
+            renders.retain(|_, render| !render.run.over(platform));
+        }
         self.remember_tags(c);
         let (this, copy) = (self.clone(), c.clone());
         let run: BoxFuture<'static, Rendered> = Box::pin(async move {
@@ -318,22 +348,24 @@ impl Inner {
             let made = AssertUnwindSafe(work).catch_unwind().await;
             let made = made.unwrap_or_else(|_| Err(crate::other("the route panicked")));
             let made = made.map_err(|e| Arc::new(Mutex::new(e)));
-            // Not the render a later request started for the same copy after an invalidation.
-            if this.renders_still(&copy.key, id) {
-                locked(&this.regenerating).remove(&copy.key);
+            let mut renders = locked(&this.regenerating);
+            // Not the render a later request started for the same copy.
+            if renders.get(&copy.key).is_some_and(|render| render.id == id) {
+                renders.remove(&copy.key);
             }
             made
         });
         // On the host of the request that caused it, without its visitor: the copy is for everyone.
         let host = crate::platform::unvisited(&c.ctx.platform);
         let run = Joint::new(Some(host.clone()), crate::platform::scope(host, run));
-        renders.insert(c.key.clone(), (id, run.clone()));
+        let run = run.within(platform, d::SHARED_RUN_TIMEOUT);
+        renders.insert(c.key.clone(), Render { run: run.clone(), id, since });
         (run, true)
     }
 
-    /// Whether render `id` is still the one on its way for `key`: an invalidation has not taken it out.
+    /// Whether render `id` may store its copy: no invalidation has come since it began.
     fn renders_still(&self, key: &str, id: u64) -> bool {
-        locked(&self.regenerating).get(key).is_some_and(|(n, _)| *n == id)
+        locked(&self.regenerating).get(key).is_some_and(|render| id >= render.since)
     }
 
     /// The answer everybody gets, with what the plugins derive in its context, as loaders and handlers expect. None
@@ -366,7 +398,7 @@ impl Inner {
         locked(&self.index).uncacheable.shift_remove(&c.key);
         // Everything but its `Cache-Control`, which each answer gets from its route.
         let headers = r.headers().iter().filter(|(k, _)| *k != header::CACHE_CONTROL);
-        let headers = headers.map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string())).collect();
+        let headers = headers.map(|(k, v)| (k.to_string(), latin1(v.as_bytes()))).collect();
         let status = r.status().as_u16();
         let body = r.into_body().bytes(None).await.ok().map(|b| String::from_utf8_lossy(&b).into_owned())?;
         let entry = CacheEntry { body, status, headers, time: c.ctx.platform.now_ms() };

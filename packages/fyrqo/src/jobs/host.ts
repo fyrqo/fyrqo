@@ -22,6 +22,8 @@ export interface JobsHostOptions extends Omit<JobsRuntimeOptions, 'queue'> {
   bind(platform: unknown): void
   /** Keeps a task alive past the response (`waitUntil`), where the host has it. */
   waitUntil(platform: unknown, task: Promise<unknown>): void
+  /** The host's own part of a request's platform, without what is its visitor's. */
+  unvisited(platform: unknown): unknown
   /** `data.db` is set: the `cloudflare-queues` driver keeps its dead letters there. */
   hasDb: boolean
 }
@@ -80,7 +82,8 @@ export function jobsHost(o: JobsHostOptions): JobsHost {
   // Where no runner lives (serverless hosts), a send runs what is due in the background of its request; a server's
   // runner takes this over when it starts. Cloudflare's consumer runs the queue's jobs itself.
   const background = (platform: unknown): void => {
-    if (!cf) o.waitUntil(platform, drain(runtime, platform))
+    // Whoever sent them: they are no jobs of this visitor's.
+    if (!cf) o.waitUntil(platform, drain(runtime, o.unvisited(platform)))
   }
   runtime.onSend(background)
   const scheduled = async (time: number, platform: unknown, jobsCron = true): Promise<void> => {
@@ -113,7 +116,7 @@ export function jobsHost(o: JobsHostOptions): JobsHost {
       const given = request.headers.get('authorization') ?? ''
       if (!sameSecret(given, `Bearer ${secret}`))
         return Promise.resolve(new Response('Unauthorized', { status: 401 }))
-      return scheduled(Date.now(), platform).then(
+      return scheduled(Date.now(), o.unvisited(platform)).then(
         () => new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } }),
       )
     },

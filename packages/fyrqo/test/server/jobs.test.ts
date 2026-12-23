@@ -136,3 +136,30 @@ test('the cron path ticks the schedules with the bearer secret, and is not there
   await p.settled()
   expect(runs).toBe(1)
 })
+
+test('a job that runs behind a request gets the host, nothing of the visitor who sent it or something else', async () => {
+  const seen: unknown[] = []
+  const handler = createHandler({
+    manifest,
+    routes: [
+      {
+        id: '/api',
+        pattern: '/api',
+        layouts: [],
+        endpoint: { POST: async (ctx) => json({ id: await ctx.jobs.send('who', {}) }) },
+      },
+    ],
+    jobs: {
+      modules: { who: job({ schedule: '* * * * *', run: (ctx) => void seen.push(ctx.platform) }) },
+      host: jobsHost,
+    },
+  })
+  const p = platform({ CRON_SECRET: 's3cret' })
+  const visitor = { ...p, clientAddress: '192.0.2.7', cf: { country: 'NO' }, tls: { peer: {} } }
+  await handler(new Request('http://localhost/api', { method: 'POST' }), visitor)
+  const headers = { authorization: 'Bearer s3cret' }
+  await handler(new Request('http://localhost/_fyrqo/jobs/cron', { headers }), visitor)
+  await p.settled()
+  const host = { env: { CRON_SECRET: 's3cret' }, waitUntil: expect.any(Function) }
+  expect(seen).toEqual([host, host])
+})

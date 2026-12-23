@@ -61,7 +61,8 @@ pub async fn broken(ctx: &Ctx) -> usize {
     run
 }
 
-/// `../run.ts` limits it to five a minute, counted in Workers KV: requests that come at once take turns.
+/// `../run.ts` limits it to five a minute. Workers KV takes one write of the requests that come at once, and each of them
+/// counts all the same.
 #[fyrqo::api(GET, "/worker/limited")]
 pub fn limited() -> bool {
     true

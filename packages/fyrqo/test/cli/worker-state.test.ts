@@ -1,23 +1,29 @@
 /** What an app keeps in one process's memory, read from its config and its sources. */
 import { afterAll, describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { channelFiles } from '../../src/cli/build.ts'
 import { loadConfig } from '../../src/cli/config.ts'
 import { jobFiles } from '../../src/cli/jobs-build.ts'
-import { perProcessState } from '../../src/cli/worker-state.ts'
+import { perProcessState, workersKvNote } from '../../src/cli/worker-state.ts'
 import { perProcessWarning } from '../../src/serve/workers.ts'
 import { projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
 afterAll(remove)
 
+/** The config of an app with these files in `src`. */
+const app = (config: object, files: Record<string, string> = {}) =>
+  loadConfig(
+    create({
+      'fyrqo.config.ts': `export default ${JSON.stringify(config)}`,
+      'src/routes/+page.tsx': 'export default () => <p>Hello</p>',
+      ...Object.fromEntries(Object.entries(files).map(([f, text]) => [`src/${f}`, text])),
+    }),
+  )
 /** The names for an app with `config` and these files in `src`. */
 async function state(config: object, files: Record<string, string> = {}): Promise<string[]> {
-  const root = create({
-    'fyrqo.config.ts': `export default ${JSON.stringify(config)}`,
-    'src/routes/+page.tsx': 'export default () => <p>Hello</p>',
-    ...Object.fromEntries(Object.entries(files).map(([f, text]) => [`src/${f}`, text])),
-  })
-  const loaded = await loadConfig(root)
+  const loaded = await app(config, files)
   return perProcessState(loaded, channelFiles(loaded.channelsDir).length, jobFiles(loaded).length)
 }
 
@@ -135,4 +141,40 @@ export const GET = ({ db, kv }) => new Response()`,
   expect(orders).toContain('`store: ctx.kv` in `verifyWebhook()`')
   // One setting that shares several is named once.
   expect(orders.split("driver: 'sqlite'")).toHaveLength(2)
+})
+
+describe('what Workers KV cannot tell exactly', () => {
+  const kv = { driver: 'cloudflare-kv', binding: 'KV' }
+  const limited = { 'routes/login/+server.ts': `export const rateLimit = { limit: 5 }\n${POST}` }
+  const paid = { 'routes/pay/+server.ts': `export const idempotent = {}\n${POST}` }
+  const note = async (config: object, files: Record<string, string> = {}) =>
+    workersKvNote(await app(config, files))
+
+  test('is named, with where to read about a store that can', async () => {
+    const both = await note({ data: { kv } }, { ...limited, ...paid })
+    expect(both).toContain(
+      '`rateLimit` can let more requests through than its limit, and a request',
+    )
+    expect(both).toContain('can run twice')
+    expect(both).toContain('https://www.fyrqo.com/docs/cloudflare#exact-counts')
+    const guide = readFileSync(
+      join(import.meta.dir, '../../../../docs/guide/cloudflare.md'),
+      'utf8',
+    )
+    expect(guide).toContain('\n### Exact counts\n')
+    const rules = { '/api/**': { rateLimit: { limit: 9, window: 60 } } }
+    expect(await note({ data: { kv }, rules })).toContain('`rateLimit`')
+    const hook = `import { verifyWebhook } from 'fyrqo/server'
+export const received = (ctx: any) => verifyWebhook(ctx.request, 'secret', { store: ctx.kv })`
+    expect(await note({ data: { kv } }, { 'lib/hook.ts': hook })).toContain('a delivery twice')
+  })
+
+  test('nothing to say: another store, a driver of the app, or an app that counts nothing', async () => {
+    expect(await note({ data: { kv } })).toBeUndefined()
+    expect(
+      await note({ data: { kv: { driver: 'sqlite', path: 'a.db' } } }, limited),
+    ).toBeUndefined()
+    const drivers = { 'hooks.ts': 'export const drivers = { kv: ({ env }) => env.KV }' }
+    expect(await note({ data: { kv } }, { ...limited, ...drivers })).toBeUndefined()
+  })
 })

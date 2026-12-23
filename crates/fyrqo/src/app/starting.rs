@@ -28,7 +28,7 @@ impl Starting {
     ) -> (Joint<Outcome>, bool) {
         let mut run = locked(&self.run);
         let over = |run: &Joint<Outcome>| {
-            matches!(run.work().peek(), Some(Some(Err(_)))) || platform.is_some_and(|p| run.lost(&**p))
+            matches!(run.work().peek(), Some(Some(Err(_)))) || platform.is_some_and(|p| run.over(&**p))
         };
         if let Some(run) = run.as_ref().filter(|run| !over(run)) {
             return (run.clone(), false);

@@ -641,7 +641,7 @@ export function createAppHandler(app: App): Handler {
   }
   const respond: Handler = async (request, platform) => {
     // On hosts that never call `init` first (Workers, functions), the first request runs it.
-    const refused = init && !init.done && (await init.refusal(envOf(platform)))
+    const refused = init && !init.done && (await init.refusal(envOf(platform), platform))
     if (refused) return refused
     // A preflight is not a request of the app's: nothing to time or route, as on the Rust runtime.
     const corsAsked = code.cors?.isPreflight(request) ? preflightCors(request, platform) : undefined

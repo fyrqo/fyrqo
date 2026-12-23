@@ -4,7 +4,7 @@
  */
 import { Database as BunSqlite } from 'bun:sqlite'
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -38,6 +38,7 @@ export function sqliteD1() {
       const stmt = () => db.query(sql)
       return {
         all: async () => ({ results: stmt().all(...(values as never[])) }),
+        first: async () => stmt().get(...(values as never[])),
         run: async () => {
           const r = stmt().run(...(values as never[]))
           return { meta: { changes: r.changes, last_row_id: Number(r.lastInsertRowid) } }
@@ -67,6 +68,35 @@ describe('cloudflare-kv', () => {
   const KV = fakeKv()
   // Workers KV keeps a value at least 60 seconds: the expiry is not waited for.
   run(kvConformance(() => cloudflareKv(() => ({ KV }), 'KV'), { ttl: false }))
+})
+
+describe("the Cloudflare guide's kv over D1, as printed", () => {
+  const guide = readFileSync(join(import.meta.dir, '../../../../docs/guide/cloudflare.md'), 'utf8')
+  const code = guide.split('title="src/lib/d1-kv.ts"\n')[1]?.split('\n```')[0] ?? ''
+  const file = join(mkdtempSync(join(tmpdir(), 'fyrqo-d1-kv-')), 'd1-kv.ts')
+  writeFileSync(file, code)
+  const make = async (): Promise<KvStore> => {
+    const db = sqliteD1()
+    await db
+      .prepare(/CREATE TABLE.*/.exec(code)?.[0] ?? '')
+      .bind()
+      .run()
+    return (await import(file)).d1Kv(db)
+  }
+  run(kvConformance(make, { ttl: 1 }))
+
+  test('counts each of the requests that come at once, and anew after its time', async () => {
+    const kv = await make()
+    const counts = await Promise.all(
+      Array.from({ length: 5 }, () => kv.increment?.('hits', { ttl: 60 })),
+    )
+    expect(counts).toEqual([1, 2, 3, 4, 5])
+    await kv.set('old', 7, { ttl: -1 })
+    expect([
+      await kv.increment?.('old', { ttl: 60 }),
+      await kv.increment?.('old', { ttl: 60 }),
+    ]).toEqual([1, 2])
+  })
 })
 
 describe('sqlite db', () => run(databaseConformance(() => sqlite())))

@@ -11,6 +11,7 @@ import {
   REALTIME_MESSAGE_COST,
 } from '#config/defaults'
 import { problemJson } from '#config/http'
+import { SharedRun, shared } from '#config/shared-run'
 import { randomHex, sameSecret } from '#config/text'
 import type { PubSub } from '#data'
 import { resolveSchema } from '#openapi'
@@ -89,7 +90,7 @@ export class Session {
   /** Received messages whose turn has not come, oldest first, and how much of `maxQueued` they take. */
   private inbox: string[] = []
   private waiting = 0
-  private work: Promise<void> | null = null
+  private work: SharedRun<void> | undefined
   closed = false
   /** SSE sessions: the secret their POSTs must carry, sent only to this client in `hello`. */
   token: string | null = null
@@ -168,17 +169,23 @@ export class Session {
     )
   }
 
-  /** Frames are handled one at a time, in order. Resolves once none waits. */
+  /**
+   * Frames are handled one at a time, in order. Resolves once none waits. The request that brought one handles those
+   * that come meanwhile too; when the host ends it, the request of the next one goes on.
+   */
   receive(text: string, max: number): Promise<void> {
     this.inbox.push(text)
     this.waiting += text.length + REALTIME_MESSAGE_COST
-    this.work ??= this.handleAll(max)
-    return this.work
+    return shared(
+      () => this.work,
+      () => {
+        this.work = new SharedRun(() => this.handleAll(max))
+        return this.work
+      },
+    )
   }
 
   private async handleAll(max: number): Promise<void> {
-    // Never within the host's own event.
-    await undefined
     for (let text = this.inbox.shift(); text !== undefined; text = this.inbox.shift()) {
       this.waiting -= text.length + REALTIME_MESSAGE_COST
       try {
@@ -189,7 +196,7 @@ export class Session {
         await this.hub.close(this)
       }
     }
-    this.work = null
+    this.work = undefined
   }
 
   /** The connection is over: what still waits is let go, a handler that never ends or not. */
@@ -427,6 +434,8 @@ export interface ChannelRequest {
   locals: Record<string, unknown>
   /** `ctx.platform` of the request (whatever the host passed); handlers see it as `conn.platform`. */
   platform?: unknown
+  /** Keeps the handlers of POSTed frames alive after the answer, on a host that ends a request with it. */
+  waitUntil?: (task: Promise<unknown>) => void
   upgrade?: UpgradeWebSocket | undefined
   /** The hub to use instead of this process's one for the channel (a Durable Object's). */
   hub?: Hub
@@ -531,7 +540,8 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
     if (!s?.token || !sameSecret(token, s.token)) return problemResponse(404, 'Unknown session')
     const lines = (await r.request.text()).split('\n').filter((line) => line.trim())
     if (!s.takes(lines)) return problemResponse(429, TOO_MANY)
-    for (const line of lines) void s.receive(line, max)
+    const work = Promise.all(lines.map((line) => s.receive(line, max)))
+    r.waitUntil?.(work)
     return new Response(null, { status: 204 })
   }
   if (method !== 'GET')

@@ -471,7 +471,7 @@ export function serverLifecycle(
     },
   )
   const wrapped: Handler = async (request, platform) => {
-    const refused = starting.done ? undefined : await starting.refusal(envOf(platform))
+    const refused = starting.done ? undefined : await starting.refusal(envOf(platform), platform)
     if (refused) return refused
     // A client that left while the first request waited for `onStart`: nobody reads an answer, so the app runs
     // nothing for it (a 499, as for a disconnect mid-request, and not an error of the app's).

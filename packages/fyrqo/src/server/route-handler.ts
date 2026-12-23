@@ -27,6 +27,7 @@ import type * as Spec from '#spec'
 import { rateLimiter } from './app-options.ts'
 import type { App, HookContext } from './app-types.ts'
 import type { BuiltinCode } from './builtins.ts'
+import { waitUntil } from './cache.ts'
 import { ANY_ROUTE, type ReportTarget } from './inventory.ts'
 import { timed } from './observe.ts'
 import { fromThrown, type PageContext } from './pages.ts'
@@ -272,6 +273,7 @@ export async function channelResponse(
     url,
     locals: ctx.locals,
     platform: ctx.platform,
+    waitUntil: (task) => waitUntil(ctx.platform, task),
     upgrade,
     pubsub,
     ...(app.options?.realtime ? { options: app.options.realtime } : {}),

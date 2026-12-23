@@ -8,8 +8,11 @@
 //!   - a store change, on `fyrqo:store:<id>`: `{"f":1,"i":"<instance>","t":<time>,"v":<version>,"d":<fields>}`;
 //!   - a channel frame, on `fyrqo:ch:<channel>`: `{"f":1,"i":"<instance>","r":"<room>"|null,"m":"<frame>"}`.
 
+use crate::cache::locked;
 use crate::js::Value;
+use crate::platform::{Life, Platform};
 use crate::{BoxFuture, MaybeSend, MaybeSync, Result};
+use futures_util::FutureExt;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -205,11 +208,13 @@ pub fn instance_id() -> String {
     crate::random::hex(8).unwrap_or_else(|| format!("{:016x}", FALLBACK.fetch_add(1, Ordering::Relaxed)))
 }
 
-/// What waits to be published, and whether a send is under way.
+/// What waits to be published, and the send under way.
 #[derive(Default)]
 struct Queue {
     waiting: std::collections::VecDeque<String>,
-    busy: bool,
+    /// How many are no longer in it.
+    left: u64,
+    sending: Option<Life>,
 }
 
 /// Messages to one topic, published one after another in the order given: a broker that answers later (in the
@@ -229,34 +234,59 @@ impl Outbox {
 
     /// Queues `message`, and starts sending unless a send is under way (it takes it next).
     pub(crate) fn push(self: &Arc<Self>, message: String) {
-        {
-            let mut q = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        let number = {
+            let mut q = locked(&self.queue);
             q.waiting.push_back(message);
-            if q.busy {
-                return;
+            q.left + q.waiting.len() as u64
+        };
+        self.send(crate::platform::current(), number);
+    }
+
+    /// Sends what waits, up to message `number` at least.
+    fn send(self: &Arc<Self>, platform: Option<Arc<dyn Platform>>, number: u64) {
+        let (me, mine) = (self.clone(), Life::new(platform.as_deref()));
+        let other = {
+            let mut q = locked(&self.queue);
+            let other = q.sending.clone().filter(|other| !other.ended());
+            if other.is_none() {
+                q.sending = Some(mine.clone());
             }
-            q.busy = true;
+            other
+        };
+        if let Some(other) = other {
+            // Where a request's work ends with it, this one sends what the other can't send any more.
+            if let Some(platform) = platform.filter(|p| p.io_per_request()) {
+                let host = platform.clone();
+                platform.wait_until(Box::pin(async move {
+                    if other.over_before(&*host, || locked(&me.queue).left >= number).await {
+                        me.send(Some(host), number);
+                    }
+                }));
+            }
+            return;
         }
-        let me = self.clone();
         // It sends what other requests queue meanwhile too, so it is the process's work, not this request's.
         let task: BoxFuture<'static, ()> = Box::pin(async move { me.drain().await });
-        let mut task = crate::platform::outside(task);
+        let mut task = Box::pin(mine.keep(platform.clone(), crate::platform::outside(task)).map(drop));
         // At once when the broker answers at once (in process); else in the background.
-        if futures_util::FutureExt::now_or_never(&mut task).is_none()
-            && let Some(p) = crate::platform::current()
+        if (&mut task).now_or_never().is_none()
+            && let Some(p) = platform
         {
-            p.wait_until(Box::pin(task));
+            p.wait_until(task);
         }
     }
 
     async fn drain(&self) {
         loop {
             let next = {
-                let mut q = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut q = locked(&self.queue);
                 match q.waiting.pop_front() {
-                    Some(m) => m,
+                    Some(m) => {
+                        q.left += 1;
+                        m
+                    }
                     None => {
-                        q.busy = false;
+                        q.sending = None;
                         return;
                     }
                 }

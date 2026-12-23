@@ -1,5 +1,7 @@
 import { START_RETRY_AFTER } from '#config/defaults'
+import { SharedRun, shared } from '#config/shared-run'
 import type { Init } from './app-types.ts'
+import { waitUntil } from './cache.ts'
 
 /**
  * What the app runs before it answers: `init` in `src/hooks.ts`, or `onStart`. Servers call `run` as they start; hosts
@@ -10,41 +12,44 @@ export class Starting {
   done = false
   readonly #start: Init
   readonly #failed: (error: unknown, first: boolean) => void
-  #run: Promise<void> | undefined
-  #told: Promise<void> | undefined
+  #run: SharedRun<void> | undefined
 
   /**
-   * `failed` hears of a run that failed from each request that waited for it; `first` is true for one of them. It logs
-   * the error, or throws it for the host to show.
+   * `failed` hears of a run that failed from each request that waited for it; `first` is true for the one that began
+   * it. It logs the error, or throws it for the host to show.
    */
   constructor(start: Init, failed: (error: unknown, first: boolean) => void) {
     this.#start = start
     this.#failed = failed
   }
 
-  /** Runs it once: later calls get the same promise. A run that failed is forgotten, so the next call tries again. */
-  run(env: Record<string, unknown> = {}): Promise<void> {
-    if (this.#run) return this.#run
-    const run = (async () => {
-      await this.#start({ env })
-      this.done = true
-    })()
-    this.#run = run
-    run.catch(() => {
-      this.#run = undefined
-    })
-    return run
+  /** Runs it once, however long it takes. A run that failed or was lost is forgotten, so the next call tries again. */
+  run(env: Record<string, unknown> = {}, begun?: (run: SharedRun<void>) => void): Promise<void> {
+    return shared(
+      () => this.#run,
+      () => {
+        const run = new SharedRun(async () => {
+          await this.#start({ env })
+          this.done = true
+        })
+        this.#run = run
+        begun?.(run)
+        return run
+      },
+    )
   }
 
   /** For a request that came before it was `done`: the 503 it gets when this run fails. */
-  async refusal(env: Record<string, unknown>): Promise<Response | undefined> {
-    const run = this.run(env)
+  async refusal(env: Record<string, unknown>, platform: unknown): Promise<Response | undefined> {
+    let first = false
     try {
-      await run
+      await this.run(env, (run) => {
+        first = true
+        // Others wait for it too: it goes on when its visitor leaves.
+        waitUntil(platform, run.done)
+      })
       return undefined
     } catch (e) {
-      const first = this.#told !== run
-      this.#told = run
       this.#failed(e, first)
       return Response.json(
         { status: 503, message: 'Service Unavailable' },

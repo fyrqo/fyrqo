@@ -91,7 +91,7 @@ pub(crate) fn check_cors(_: &crate::spec::CorsOptions) -> Result<(), String> {
 }
 
 #[cfg(feature = "rate-limit")]
-pub(crate) use crate::rate_limit::{append, check, too_many_requests};
+pub(crate) use crate::rate_limit::{Counts, append, check_in, too_many_requests};
 
 /// The config's rate limits whose path matches `path`: the same with or without the feature, so a limit is seen.
 /// Named by their path, so all the ways to ask for an endpoint share a count.
@@ -114,9 +114,15 @@ pub(crate) struct Limited {
     pub retry_after: Option<u64>,
 }
 
+/// Without `rate-limit`: no counts.
+#[cfg(not(feature = "rate-limit"))]
+#[derive(Default)]
+pub(crate) struct Counts;
+
 /// Without `rate-limit`: a request a limit covers is refused with an error, never let through uncounted.
 #[cfg(not(feature = "rate-limit"))]
-pub(crate) async fn check(
+pub(crate) async fn check_in(
+    _: &Counts,
     _: &[(String, crate::spec::RateLimitRule)],
     _: &dyn crate::data::KvStore,
     _: impl Fn(&crate::spec::RateLimitKey) -> Option<String>,
@@ -127,7 +133,7 @@ pub(crate) async fn check(
     ))
 }
 
-/// Without `rate-limit`: never reached (`check` refuses first).
+/// Without `rate-limit`: never reached (`check_in` refuses first).
 #[cfg(not(feature = "rate-limit"))]
 pub(crate) fn too_many_requests(_: &Limited) -> crate::Response {
     let mut r = http::Response::new(crate::Body::Empty);

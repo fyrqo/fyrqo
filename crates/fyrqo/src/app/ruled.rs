@@ -118,7 +118,7 @@ impl Inner {
             RateLimitKey::Session => ctx.known_session_id().or_else(|| ctx.platform.client_address()),
             _ => ctx.platform.client_address(),
         };
-        let limited = crate::builtins::check(limits, kv.as_ref(), who, ctx.platform.now_ms()).await?;
+        let limited = crate::builtins::check_in(&self.counts, limits, kv.as_ref(), who, ctx.platform.now_ms()).await?;
         if limited.retry_after.is_some() {
             ctx.audit("rate.limited", Value::object([("route", Value::str(route))]));
             return Ok(Some(crate::builtins::too_many_requests(&limited)));

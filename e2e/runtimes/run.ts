@@ -422,6 +422,24 @@ async function checkShared(origin: string): Promise<boolean> {
   return ok
 }
 
+/** examples/cloudflare: letters outside ASCII in the bytes of a header, of a cookie and of an answer's header. */
+async function checkWords(origin: string): Promise<boolean> {
+  // In a header, JavaScript has a character for each byte.
+  const bytes = (text: string): string => Buffer.from(text).toString('latin1')
+  const r = await fetch(`${origin}/api/words`, {
+    headers: { 'x-city': bytes('Zürich'), cookie: bytes('city=Zürich') },
+  })
+  const got = [r.status, await r.text(), r.headers.get('content-disposition')]
+  const ok = Bun.deepEquals(got, [
+    200,
+    '{"header":"Zürich","cookie":"Zürich"}',
+    bytes('attachment; filename="café.pdf"'),
+  ])
+  console.log(`${ok ? '✓' : '✗'} letters outside ASCII in headers and cookies`)
+  if (!ok) console.log(got)
+  return ok
+}
+
 const targets: Record<string, Target> = {
   node: {
     port: 5101,
@@ -600,7 +618,11 @@ for (const name of wanted) {
     await waitFor(target.visitors ? origin + CRON : origin, proc)
     if (target.bindings) {
       homes.set(name, await (await fetch(origin, { headers: { accept: 'text/html' } })).text())
-      if (!(await checkBindings(origin)) || (target.channels && !(await checkChannels(origin))))
+      if (
+        !(await checkBindings(origin)) ||
+        !(await checkWords(origin)) ||
+        (target.channels && !(await checkChannels(origin)))
+      )
         failed.push(name)
       continue
     }

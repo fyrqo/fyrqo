@@ -64,7 +64,7 @@ impl Inner {
         let begins = {
             // In one step, so that an invalidation either took the render out before it or finds its copy here.
             let renders = locked(&self.regenerating);
-            if renders.get(key).is_none_or(|(n, _)| *n != id) {
+            if renders.get(key).is_none_or(|render| id < render.since) {
                 return false;
             }
             let mut index = locked(&self.index);

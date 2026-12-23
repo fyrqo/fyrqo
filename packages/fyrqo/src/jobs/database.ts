@@ -2,6 +2,8 @@
  * The `database` driver: jobs in a table of any `Database` (`ctx.db`: SQLite, D1, or the app's own driver), safe for
  * several workers and instances. A job is claimed with a conditional update, so two workers never take the same run.
  */
+import { SHARED_RUN_TIMEOUT } from '#config/defaults'
+import { SharedRun, shared } from '#config/shared-run'
 import type { Database } from '#data'
 import type { JobRecord } from '#spec'
 import { type JobQueue, scopedKey } from './queue.ts'
@@ -39,21 +41,21 @@ function record(row: Row): JobRecord {
 
 /** Jobs in `db` (tables `fyrqo_jobs` and `fyrqo_job_locks`, made on first use). */
 export function databaseQueue(db: Database): JobQueue {
-  let ready: Promise<void> | undefined
-  const init = (): Promise<void> => {
-    if (!ready) {
-      ready = (async () => {
-        await db.run(SQL.createJobs)
-        await db.run(SQL.createIndex)
-        await db.run(SQL.createLocks)
-      })()
-      // A failed start is tried again on the next use, not kept.
-      ready.catch(() => {
-        ready = undefined
-      })
-    }
-    return ready
+  let ready: SharedRun<void> | undefined
+  const create = async (): Promise<void> => {
+    await db.run(SQL.createJobs)
+    await db.run(SQL.createIndex)
+    await db.run(SQL.createLocks)
   }
+  /** Those who come at once share it. One that failed, or whose request the host ended, is tried again. */
+  const init = (): Promise<void> =>
+    shared(
+      () => ready,
+      () => {
+        ready = new SharedRun(create, SHARED_RUN_TIMEOUT)
+        return ready
+      },
+    )
   const insert = (job: JobRecord) =>
     db.run(SQL.insert, [
       job.id,

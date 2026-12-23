@@ -2988,7 +2988,7 @@ Where sessions' data lives when it is not in the cookie: `app.session.store` tak
 
 The id is 128 random bits Fyrqo draws, never one a client chose: the cookie that carries it is encrypted with the
 app's keys. A store that throws fails the request (a 500), so a session is never trusted, or reported ended, when
-the store could not say.
+the store could not say. Only a session that nobody changed goes on without its longer life.
 
 | Member | Type | What it is |
 | --- | --- | --- |

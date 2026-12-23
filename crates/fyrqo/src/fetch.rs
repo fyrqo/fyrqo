@@ -6,6 +6,7 @@
 //! and defaults, redirects (counted, each target checked against `allow`, credentials dropped on the way to another
 //! origin), one deadline for the whole call, and the cap on what `text()` and `json()` read.
 
+use crate::response::latin1;
 use crate::{BoxFuture, Error, MaybeSend, Result, Value};
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
@@ -268,11 +269,6 @@ fn deadline(platform: &dyn crate::Platform, limits: &Limits, signal_ms: &Value) 
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     Deadline { at: start + n, signal: true, ms: n as u64, visitor: false }
-}
-
-/// Bytes as a JavaScript ByteString reads them: each byte a character (Fetch's isomorphic decode).
-fn latin1(bytes: &[u8]) -> String {
-    bytes.iter().map(|&b| char::from(b)).collect()
 }
 
 /// The address a redirect names: its bytes past ASCII are UTF-8.

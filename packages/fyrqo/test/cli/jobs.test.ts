@@ -88,6 +88,7 @@ test('fyrqo jobs lists the jobs, their options and next runs', () => {
     bindings: () => undefined,
     bind: () => {},
     waitUntil: () => {},
+    unvisited: (platform) => platform,
     hasDb: false,
     log: () => {},
   })

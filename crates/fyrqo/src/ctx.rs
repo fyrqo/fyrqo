@@ -199,7 +199,7 @@ impl Ctx {
         let bytes = self.headers.get(name)?.as_bytes();
         Some(match std::str::from_utf8(bytes) {
             Ok(text) => Value::str(text),
-            Err(_) => Value::str(bytes.iter().copied().map(char::from).collect::<String>()),
+            Err(_) => Value::str(crate::response::latin1(bytes)),
         })
     }
     /// A query string value.

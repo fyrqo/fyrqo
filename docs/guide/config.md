@@ -770,9 +770,11 @@ These can't be changed, and this is why.
 | `SERVER_TIMING_PHASES` | `["hooks","guard","load","render","handler","total"]` | The names browsers and tools show for a request's phases; both runtimes write the same ones, in this order. |
 | `CACHE_READ_TIMEOUT` | `1000` | How many milliseconds a request waits for `app.cache.store`. Then the page is rendered. A store of your own can give up sooner. |
 | `CACHE_WRITE_TIMEOUT` | `10000` | How many milliseconds a write to `app.cache.store` may take before it counts as failed. No visitor waits for it. |
-| `CACHE_WRITE_INTERVAL` | `1000` | Workers KV takes one write per second to a key. Every store gets that pace, and the server answers from the newest copy meanwhile. |
+| `CACHE_WRITE_INTERVAL` | `1000` | Workers KV takes one write per second to a key. The copies in every cache store get that pace, and the server answers from the newest one meanwhile. A session that KV refuses as too soon is written again after this many milliseconds. |
+| `KV_WRITE_TRIES` | `3` | How often a changed session, or the note of an `Idempotency-Key`, is written when Workers KV refuses it as too soon. Then the request fails. |
+| `SHARED_RUN_TIMEOUT` | `30000` | One request renders a page with `revalidate` for all who wait for it. After this many milliseconds, another one renders it anew. |
 | `SHARED_RUN_SILENCE` | `3000` | On a Rust Worker, one request does the work that several wait for (`init`, the render of a page with `revalidate`), and gives a sign of life every second. After this many milliseconds without one, another request begins the work anew. |
-| `WRITE_TURN_TIMEOUT` | `5000` | On a Rust Worker, how many milliseconds a request may keep other writes of the same session or counter waiting. Then the next one goes on. |
+| `WRITE_TURN_TIMEOUT` | `5000` | How many milliseconds a request may keep other writes of the same session waiting. Then the next one goes on. |
 | `CACHE_TTL_MAX` | `2592000` | How many seconds a store that expires its entries keeps a copy that has no end, so the copies of old builds leave it. |
 | `CACHE_BUILTIN` | `"no-cache"` | The documents change with each build: browsers ask again every time, and get a 304 when unchanged. |
 | `DEV_BATCH_MS` | `8` | The dev watcher groups notifications for one save without delaying continuous edits indefinitely. |

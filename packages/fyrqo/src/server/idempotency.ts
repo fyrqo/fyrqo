@@ -4,10 +4,12 @@
  * stores and answers the same (crates/fyrqo/src/idempotency.rs).
  */
 import { IDEMPOTENCY_PENDING_TTL, IDEMPOTENCY_TTL } from '#config/defaults'
+import { SharedRun } from '#config/shared-run'
 import { base64url, toHex, unbase64url } from '#config/text'
-import type { KvStore } from '#data'
+import { paced } from '#data'
 import type { EndpointModule, RequestContext } from '#router'
 import type { ApiOptions } from '#spec'
+import { waitUntil } from './cache.ts'
 import { cookieNamed } from './cookies.ts'
 import { HttpError } from './responses.ts'
 
@@ -19,7 +21,13 @@ type Replay = (
   run: () => Promise<Response>,
 ) => Promise<Response>
 
-/** What `ctx.kv` holds for a key: the request's fingerprint, and the answer once there is one. */
+/**
+ * What `ctx.kv` holds for a key: the answer, under `ANSWERS`. While the request runs, a note with its fingerprint only,
+ * under `NOTES`: Workers KV takes one write per second to a key, and most requests are done sooner.
+ */
+const ANSWERS = 'fyrqo:idem:'
+const NOTES = 'fyrqo:idem-run:'
+
 interface Stored {
   f: string
   s?: number
@@ -78,9 +86,26 @@ function identity(api?: ApiOptions) {
   }
 }
 
+/** A request with a key that this handler runs. */
+interface Claim {
+  f: string
+  run: SharedRun<Response>
+}
+
+/** Drops the oldest claim when its request was ended by the host, long ago, and nobody has asked for it since. */
+function sweep(claims: Map<string, Claim>): void {
+  for (const [name, claim] of claims) {
+    if (claim.run.over)
+      void claim.run.goesOn().then((on) => {
+        if (!on && claims.get(name) === claim) claims.delete(name)
+      })
+    return
+  }
+}
+
 /** Reserve a key on this handler before the first asynchronous KV lookup, even for an external driver. */
 export function idempotencyCode(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL): Replay {
-  const active = new Map<string, string>()
+  const claims = new Map<string, Claim>()
   const identify = identity(api)
   return async (ctx, scope, options, run) => {
     const { request } = ctx
@@ -97,26 +122,41 @@ export function idempotencyCode(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL):
     all.set(head)
     all.set(new Uint8Array(body), head.length)
     const f = toHex(await crypto.subtle.digest('SHA-256', all))
-    const id = `fyrqo:idem:${scope}:${key}`
-    const claimed = active.get(id)
-    if (claimed) return conflict(claimed !== f)
-    active.set(id, f)
-    try {
-      return await replay(ctx.kv, id, f, ttl, run)
-    } finally {
-      active.delete(id)
+    const name = `${scope}:${key}`
+    for (let held = claims.get(name); held; held = claims.get(name)) {
+      if (await held.run.goesOn()) return conflict(held.f !== f)
+      // The host ended its request on the way. The note in the store still says how long to wait.
+      if (claims.get(name) === held) claims.delete(name)
     }
+    sweep(claims)
+    const mine: Claim = {
+      f,
+      run: new SharedRun(async () => {
+        try {
+          return await replay(ctx, name, f, ttl, run)
+        } finally {
+          if (claims.get(name) === mine) claims.delete(name)
+        }
+      }, IDEMPOTENCY_PENDING_TTL * 1000),
+    }
+    claims.set(name, mine)
+    // The client that lost its connection comes again for this answer.
+    waitUntil(ctx.platform, mine.run.done)
+    return mine.run.result()
   }
 }
 
 async function replay(
-  kv: KvStore,
-  id: string,
+  { kv, platform }: RequestContext,
+  name: string,
   f: string,
   ttl: number,
   run: () => Promise<Response>,
 ): Promise<Response> {
-  const seen = await kv.get<Stored>(id)
+  const id = ANSWERS + name
+  const note = NOTES + name
+  const [answered, begun] = await Promise.all([kv.get<Stored>(id), kv.get<Stored>(note)])
+  const seen = answered ?? begun
   if (seen) {
     if (seen.f !== f || seen.s === undefined) return conflict(seen.f !== f)
     if (seen.error !== undefined) throw new HttpError(seen.s, seen.error)
@@ -128,24 +168,39 @@ async function replay(
       headers,
     })
   }
-  await kv.set(id, { f } satisfies Stored, { ttl: Math.min(ttl, IDEMPOTENCY_PENDING_TTL) })
+  const pending = { ttl: Math.min(ttl, IDEMPOTENCY_PENDING_TTL) }
+  await paced(() => kv.set(note, { f } satisfies Stored, pending))
+  // From here on the request has run: its client gets the answer, whatever the store does with the record.
+  const keep = (answer: Omit<Stored, 'f'>): Promise<void> =>
+    kv.set(id, { f, ...answer } satisfies Stored, { ttl }).catch((e) => {
+      console.error(
+        '[fyrqo] the answer to an Idempotency-Key was not kept, so a repeat gets a 409 and later runs again:',
+        e,
+      )
+    })
+  // A server error may pass: the client can try again with the same key. Workers KV may take that a second later only.
+  const release = (): Promise<void> =>
+    kv.delete(note).catch(() => {
+      const later = paced(() => kv.delete(note)).catch((e) => {
+        console.error('[fyrqo] an Idempotency-Key stays in use for a while after an error:', e)
+      })
+      waitUntil(platform, later)
+    })
   let response: Response
   try {
     response = await run()
   } catch (e) {
     // Redirects and deliberate client errors are completed operations, even when thrown.
     if (e instanceof Response) response = e
-    else if (e instanceof HttpError && e.status >= 400 && e.status < 500) {
-      await kv.set(id, { f, s: e.status, error: e.message } satisfies Stored, { ttl })
-      throw e
-    } else {
-      await kv.delete(id)
+    else {
+      if (e instanceof HttpError && e.status >= 400 && e.status < 500)
+        await keep({ s: e.status, error: e.message })
+      else await release()
       throw e
     }
   }
-  // A server error may pass: the client can try again with the same key.
   if (response.status >= 500) {
-    await kv.delete(id)
+    await release()
     return response
   }
   // A stream may never end. Keep a marker so a retry cannot repeat a completed side effect.
@@ -153,13 +208,13 @@ async function replay(
     response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ===
     'text/event-stream'
   ) {
-    await kv.set(id, { f, s: response.status, stream: true } satisfies Stored, { ttl })
+    await keep({ s: response.status, stream: true })
     return response
   }
   // Preserve the original body and status text. Only read a copy to populate the replay record.
   const bytes = new Uint8Array(await response.clone().arrayBuffer())
   // A session cookie is the first caller's, never replayed.
   const h = [...response.headers].filter(([k]) => k !== 'set-cookie')
-  await kv.set(id, { f, s: response.status, h, b: base64url(bytes) } satisfies Stored, { ttl })
+  await keep({ s: response.status, h, b: base64url(bytes) })
   return response
 }

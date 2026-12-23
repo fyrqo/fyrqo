@@ -420,11 +420,15 @@ export const CACHE_MAX_HOSTS = 256
 export const CACHE_READ_TIMEOUT = 1000
 /** Milliseconds the cache's store gets to take a copy, behind the answer. */
 export const CACHE_WRITE_TIMEOUT = 10_000
-/** Milliseconds between two writes of one copy by an instance: Workers KV takes one write per second to a key. */
+/** Milliseconds between two writes of one key: Workers KV takes one write per second to a key. */
 export const CACHE_WRITE_INTERVAL = 1000
+/** Times a session or the note of an `Idempotency-Key` is written before Workers KV's refusal counts as a failure. */
+export const KV_WRITE_TRIES = 3
+/** Milliseconds a request waits at most for a page that another one renders for both; past it, it renders the page. */
+export const SHARED_RUN_TIMEOUT = 30_000
 /** Milliseconds without a sign of life after which others begin anew what a Rust Worker's request did for them too. */
 export const SHARED_RUN_SILENCE = 3000
-/** Milliseconds a Rust Worker's request keeps the other writes of a session or a counter waiting at most. */
+/** Milliseconds a request keeps the other writes of the same session waiting at most. */
 export const WRITE_TURN_TIMEOUT = 5000
 /** Most seconds a copy stays in a store that expires, so those of earlier builds leave it: 30 days. */
 export const CACHE_TTL_MAX = 2_592_000

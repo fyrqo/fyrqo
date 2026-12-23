@@ -1,237 +1,43 @@
-//! Requests that wait for the same work on a host where each has its I/O for itself, as on Cloudflare Workers. The
-//! runtime here follows workerd's rules: whatever a timer wakes runs in the request that armed it, a request that
-//! waits without I/O of its own is ended, and one that ends takes its work along without dropping it. What holds for
-//! every host is also tested on one whose requests share their I/O.
+//! Requests that wait for the same work on a host where each has its I/O for itself, as on Cloudflare Workers. What
+//! holds for every host is also tested on one whose requests share their I/O.
+
+mod isolate;
 
 use futures_util::future::BoxFuture;
 use fyrqo::app::{EndpointModule, handler_fn};
 use fyrqo::data::KvStore;
-use fyrqo::{App, Body, Platform, Request, Response, Result, Revalidate, Route, Value};
-use std::collections::VecDeque;
-use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::task::{Context, Poll, Wake, Waker};
-
-struct Timer {
-    at: f64,
-    request: usize,
-    rang: Arc<AtomicBool>,
-    waker: Option<Waker>,
-}
-
-#[derive(Default)]
-struct Isolate {
-    now: Mutex<f64>,
-    /// The request whose I/O has just ended: all that this wakes runs in it.
-    running: AtomicUsize,
-    timers: Mutex<Vec<Timer>>,
-    /// Every request's tasks, with the first of each: its answer.
-    tasks: Mutex<Vec<Task>>,
-    /// One queue for all of them, as wasm-bindgen has.
-    woken: Mutex<VecDeque<usize>>,
-    answers: Mutex<Vec<(usize, String)>>,
-    /// The request of each timer there was.
-    slept: Mutex<Vec<usize>>,
-    /// Requests can wait for each other's I/O.
-    shares: AtomicBool,
-}
-
-struct Task {
-    request: usize,
-    answers: bool,
-    work: Option<BoxFuture<'static, ()>>,
-}
-
-struct Woken(Arc<Isolate>, usize);
-
-impl Wake for Woken {
-    fn wake(self: Arc<Self>) {
-        self.0.woken.lock().unwrap().push_back(self.1);
-    }
-}
-
-/// Of one request: a timer that rings in another one is what workerd refuses.
-struct Sleep {
-    isolate: Arc<Isolate>,
-    request: usize,
-    rang: Arc<AtomicBool>,
-}
-
-impl Future for Sleep {
-    type Output = ();
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let (running, shares) = (self.isolate.running.load(SeqCst), self.isolate.shares.load(SeqCst));
-        assert!(shares || running == self.request, "I/O of request {} used in request {running}", self.request);
-        if self.rang.load(SeqCst) {
-            return Poll::Ready(());
-        }
-        let mut timers = self.isolate.timers.lock().unwrap();
-        let mine = timers.iter_mut().find(|t| Arc::ptr_eq(&t.rang, &self.rang)).unwrap();
-        mine.waker = Some(cx.waker().clone());
-        Poll::Pending
-    }
-}
-
-impl Isolate {
-    fn sleep(self: &Arc<Self>, ms: u64) -> BoxFuture<'static, ()> {
-        let (request, rang) = (self.running.load(SeqCst), Arc::new(AtomicBool::new(false)));
-        let at = *self.now.lock().unwrap() + ms as f64;
-        self.slept.lock().unwrap().push(request);
-        self.timers.lock().unwrap().push(Timer { at, request, rang: rang.clone(), waker: None });
-        Box::pin(Sleep { isolate: self.clone(), request, rang })
-    }
-    fn spawn(&self, request: usize, answers: bool, work: BoxFuture<'static, ()>) {
-        let mut tasks = self.tasks.lock().unwrap();
-        tasks.push(Task { request, answers, work: Some(work) });
-        self.woken.lock().unwrap().push_back(tasks.len() - 1);
-    }
-    /// Runs what is woken, in the request that runs.
-    fn turn(self: &Arc<Self>) {
-        while let Some(id) = { self.woken.lock().unwrap().pop_front() } {
-            let Some(mut work) = self.tasks.lock().unwrap()[id].work.take() else { continue };
-            let waker = Waker::from(Arc::new(Woken(self.clone(), id)));
-            if work.as_mut().poll(&mut Context::from_waker(&waker)).is_pending() {
-                self.tasks.lock().unwrap()[id].work = Some(work);
-            }
-        }
-    }
-    /// The thread is busy for `ms`: no timer rings, and all that were due meanwhile ring after it.
-    fn compute(&self, ms: f64) {
-        *self.now.lock().unwrap() += ms;
-    }
-    /// Nothing of this request goes on for `ms`.
-    fn hold(&self, request: usize, ms: f64) {
-        self.timers.lock().unwrap().iter_mut().filter(|t| t.request == request).for_each(|t| t.at += ms);
-    }
-    /// The request ends here: its work stops where it is, and nothing of it is dropped.
-    fn end(&self, request: usize) {
-        self.timers.lock().unwrap().retain(|t| t.request != request);
-        for task in self.tasks.lock().unwrap().iter_mut().filter(|t| t.request == request) {
-            std::mem::forget(task.work.take());
-        }
-    }
-    /// Runs to the time `until` (ms).
-    fn run(self: &Arc<Self>, until: f64) {
-        loop {
-            self.turn();
-            // Waits for an answer without I/O of its own: "your Worker's code had hung".
-            let waits: Vec<usize> = {
-                let (tasks, timers) = (self.tasks.lock().unwrap(), self.timers.lock().unwrap());
-                let waits = tasks.iter().filter(|t| t.answers && t.work.is_some() && !self.shares.load(SeqCst));
-                let waits = waits.map(|t| t.request);
-                waits.filter(|r| timers.iter().all(|t| t.request != *r)).collect()
-            };
-            for request in waits {
-                self.end(request);
-                self.answers.lock().unwrap().push((request, "hung".into()));
-            }
-            let next = {
-                let mut timers = self.timers.lock().unwrap();
-                let first = (0..timers.len()).min_by(|a, b| timers[*a].at.total_cmp(&timers[*b].at));
-                first.filter(|i| timers[*i].at <= until).map(|i| timers.remove(i))
-            };
-            let Some(timer) = next else { break };
-            let now = self.now.lock().unwrap().max(timer.at);
-            *self.now.lock().unwrap() = now;
-            self.running.store(timer.request, SeqCst);
-            timer.rang.store(true, SeqCst);
-            if let Some(waker) = timer.waker {
-                waker.wake();
-            }
-        }
-        let now = self.now.lock().unwrap().max(until);
-        *self.now.lock().unwrap() = now;
-    }
-}
-
-/// What one request has of its isolate.
-struct Worker {
-    isolate: Arc<Isolate>,
-    request: usize,
-}
-
-impl Platform for Worker {
-    fn env(&self, _name: &str) -> Option<String> {
-        None
-    }
-    fn wait_until(&self, task: BoxFuture<'static, ()>) {
-        self.isolate.spawn(self.request, false, task);
-    }
-    fn io_per_request(&self) -> bool {
-        !self.isolate.shares.load(SeqCst)
-    }
-    fn now_ms(&self) -> f64 {
-        *self.isolate.now.lock().unwrap()
-    }
-    fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
-        self.isolate.sleep(ms)
-    }
-}
-
-/// An app in an isolate of its own. One test at a time: the turns to write are the process's.
-struct Site {
-    app: Arc<App>,
-    isolate: Arc<Isolate>,
-    requests: AtomicUsize,
-    _alone: MutexGuard<'static, ()>,
-}
-
-impl Site {
-    fn new(app: impl FnOnce(&Arc<Isolate>) -> App) -> Self {
-        static ALONE: Mutex<()> = Mutex::new(());
-        let alone = ALONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let isolate = Arc::new(Isolate::default());
-        Site { app: Arc::new(app(&isolate)), isolate, requests: AtomicUsize::new(1), _alone: alone }
-    }
-    /// An event arrives now; its number.
-    fn arrives(&self) -> usize {
-        let event = self.requests.fetch_add(1, SeqCst);
-        self.isolate.running.store(event, SeqCst);
-        event
-    }
-    /// A request arrives now; its number.
-    fn ask(&self, path: &str) -> usize {
-        let request = self.arrives();
-        let platform = Arc::new(Worker { isolate: self.isolate.clone(), request });
-        let asked: Request = fyrqo::http::Request::builder().uri(path).body(Body::Empty).unwrap();
-        let (app, isolate) = (self.app.clone(), self.isolate.clone());
-        let answer = Box::pin(async move {
-            let response = app.fetch(asked, platform).await;
-            let status = response.status().as_u16();
-            let cache = response.headers().get("x-fyrqo-cache").map_or("", |v| v.to_str().unwrap()).to_string();
-            let body = response.into_body().bytes(None).await.unwrap();
-            let text = format!("{status} {cache} {}", String::from_utf8(body.to_vec()).unwrap());
-            isolate.answers.lock().unwrap().push((request, text.replace("  ", " ")));
-        });
-        self.isolate.spawn(request, true, answer);
-        self.isolate.turn();
-        request
-    }
-    fn wait(&self, ms: f64) {
-        let now = *self.isolate.now.lock().unwrap();
-        self.isolate.run(now + ms);
-    }
-    /// The answers since the last look, in the order of their requests.
-    fn answers(&self) -> Vec<String> {
-        let mut answers = std::mem::take(&mut *self.isolate.answers.lock().unwrap());
-        answers.sort();
-        answers.into_iter().map(|(_, text)| text).collect()
-    }
-}
+use fyrqo::pubsub::{Handler, PubSub, Unsubscribe};
+use fyrqo::realtime::{self, Channel, Conn, Session};
+use fyrqo::{App, AppBuilder, Body, Response, Result, Revalidate, Route, Value};
+use isolate::{Isolate, Namespace, Site, Worker};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
 
 /// A GET endpoint at `/count` that answers how often it ran, `takes` ms after it was asked.
 fn counted(isolate: &Arc<Isolate>, takes: u64, revalidate: Option<Revalidate>) -> Route {
+    counting(isolate, move |_run| takes, revalidate)
+}
+
+/// The same, where each run takes a time of its own.
+fn counting(
+    isolate: &Arc<Isolate>,
+    takes: impl Fn(usize) -> u64 + Send + Sync + 'static,
+    revalidate: Option<Revalidate>,
+) -> Route {
     let (runs, isolate) = (Arc::new(AtomicUsize::new(0)), isolate.clone());
-    let mut endpoint = EndpointModule { revalidate, ..Default::default() };
     let answer = handler_fn(move |_ctx| {
-        let (run, pause) = (runs.fetch_add(1, SeqCst) + 1, isolate.sleep(takes));
+        let run = runs.fetch_add(1, SeqCst) + 1;
+        let pause = isolate.sleep(takes(run));
         async move {
             pause.await;
             Ok::<Response, fyrqo::Error>(fyrqo::text(format!("run {run}"), 200))
         }
     });
-    endpoint.handlers.insert("GET".to_string(), answer);
+    let mut endpoint = EndpointModule { revalidate, ..Default::default() };
+    // `POST` with a key runs once.
+    endpoint.idempotent = Some(3600);
+    endpoint.handlers.insert("GET".to_string(), answer.clone());
+    endpoint.handlers.insert("POST".to_string(), answer);
     let mut route = Route::new("/count");
     route.endpoint = Some(endpoint);
     route
@@ -239,6 +45,10 @@ fn counted(isolate: &Arc<Isolate>, takes: u64, revalidate: Option<Revalidate>) -
 
 /// An app whose `init` takes `takes` ms, and works `works` times.
 fn starting(isolate: &Arc<Isolate>, runs: &Arc<AtomicUsize>, takes: u64, works: usize) -> App {
+    begun(App::builder(), isolate, runs, takes, works).route(counted(isolate, 100, None)).build().unwrap()
+}
+
+fn begun(app: AppBuilder, isolate: &Arc<Isolate>, runs: &Arc<AtomicUsize>, takes: u64, works: usize) -> AppBuilder {
     let (inside, runs) = (isolate.clone(), runs.clone());
     let init = Arc::new(move |_input: Value| -> BoxFuture<'static, Result<Value>> {
         let run = runs.fetch_add(1, SeqCst) + 1;
@@ -248,7 +58,7 @@ fn starting(isolate: &Arc<Isolate>, runs: &Arc<AtomicUsize>, takes: u64, works: 
             if run > works { Err(fyrqo::other("it has started already")) } else { Ok(Value::Undefined) }
         })
     });
-    App::builder().route(counted(isolate, 100, None)).init(init).build().unwrap()
+    app.init(init)
 }
 
 #[test]
@@ -398,6 +208,29 @@ fn a_render_whose_request_ended_begins_anew() {
     assert_eq!(site.answers(), ["200 MISS run 2", "200 HIT run 2"]);
 }
 
+#[test]
+fn a_render_past_thirty_seconds_is_waited_for_no_more() {
+    for shares in [false, true] {
+        let site = Site::new(|isolate| {
+            let takes = |run| if run == 1 { 40_000 } else { 100 };
+            App::builder().route(counting(isolate, takes, Some(Revalidate::after(60.0)))).build().unwrap()
+        });
+        site.isolate.shares.store(shares, SeqCst);
+        site.ask("/count");
+        site.wait(20.0);
+        site.ask("/count");
+        site.wait(29_000.0);
+        assert!(site.answers().is_empty(), "shares: {shares}");
+        site.wait(1500.0);
+        site.ask("/count");
+        assert_eq!(site.answers(), ["200 MISS run 2", "200 HIT run 2"], "shares: {shares}");
+        // Who began it waits for it, and it keeps the newer copy.
+        site.wait(10_000.0);
+        site.ask("/count");
+        assert_eq!(site.answers(), ["200 MISS run 1", "200 HIT run 2"], "shares: {shares}");
+    }
+}
+
 /// `revalidate`, and `timeout: '3s'`.
 fn kept_with_a_timeout() -> fyrqo::spec::RouteRuleSet {
     fyrqo::app::rule_set(
@@ -527,6 +360,8 @@ fn a_refresh_whose_request_ended_begins_anew() {
 struct Remote {
     isolate: Arc<Isolate>,
     kept: Mutex<Value>,
+    /// How long its first write takes (ms).
+    first: AtomicU64,
 }
 
 impl KvStore for Remote {
@@ -538,7 +373,7 @@ impl KvStore for Remote {
         })
     }
     fn set<'a>(&'a self, _key: &'a str, value: &'a Value, _ttl: Option<f64>) -> BoxFuture<'a, Result<()>> {
-        let pause = self.isolate.sleep(20);
+        let pause = self.isolate.sleep(self.first.swap(20, SeqCst));
         Box::pin(async move {
             pause.await;
             *self.kept.lock().unwrap() = value.clone();
@@ -552,7 +387,16 @@ impl KvStore for Remote {
 
 /// Counts each visit in the store.
 fn visits(isolate: &Arc<Isolate>) -> App {
-    let kv = Arc::new(Remote { isolate: isolate.clone(), kept: Mutex::new(Value::Null) });
+    visits_after(isolate, 20)
+}
+
+/// The same, where the store's first write takes `first` ms.
+fn visits_after(isolate: &Arc<Isolate>, first: u64) -> App {
+    App::builder().route(visited(isolate, first)).build().unwrap()
+}
+
+fn visited(isolate: &Arc<Isolate>, first: u64) -> Route {
+    let kv = Arc::new(Remote { isolate: isolate.clone(), kept: Mutex::new(Value::Null), first: first.into() });
     let visit = handler_fn(move |_ctx| {
         let kv = kv.clone();
         async move { Ok(fyrqo::text(format!("visit {}", kv.increment("visits", 60).await?), 200)) }
@@ -561,7 +405,7 @@ fn visits(isolate: &Arc<Isolate>) -> App {
     endpoint.handlers.insert("GET".to_string(), visit);
     let mut route = Route::new("/visit");
     route.endpoint = Some(endpoint);
-    App::builder().route(route).build().unwrap()
+    route
 }
 
 #[test]
@@ -588,4 +432,238 @@ fn a_request_that_ended_keeps_its_turn_for_five_seconds_at_most() {
     assert!(site.answers().is_empty());
     site.wait(200.0);
     assert_eq!(site.answers(), ["200 visit 1"]);
+}
+
+#[test]
+fn a_write_that_never_ends_holds_up_the_others_for_five_seconds_at_most() {
+    for shares in [false, true] {
+        let site = Site::new(|isolate| visits_after(isolate, 600_000));
+        site.isolate.shares.store(shares, SeqCst);
+        for _ in 0..3 {
+            site.ask("/visit");
+            site.wait(10.0);
+        }
+        site.wait(4900.0);
+        assert!(site.answers().is_empty(), "shares: {shares}");
+        site.wait(500.0);
+        let mut answers = site.answers();
+        answers.sort();
+        assert_eq!(answers, ["200 visit 1", "200 visit 2"], "shares: {shares}");
+    }
+}
+
+/// `POST /count` with an `Idempotency-Key`: each run takes 100 ms.
+fn keyed(isolate: &Arc<Isolate>) -> App {
+    App::builder().kv(Namespace::new(isolate)).route(counted(isolate, 100, None)).build().unwrap()
+}
+
+fn send_key(site: &Site) -> usize {
+    let request = fyrqo::http::Request::builder().method("POST").uri("/count").header("idempotency-key", "order-7");
+    site.send(request.body(Body::Empty).unwrap())
+}
+
+#[test]
+fn a_key_whose_request_ended_before_the_handler_ran_is_free() {
+    let site = Site::new(keyed);
+    let first = send_key(&site);
+    site.wait(10.0);
+    site.isolate.end(first);
+    // Nothing tells that it ended, until it has been silent for a while.
+    site.wait(3000.0);
+    send_key(&site);
+    site.wait(5000.0);
+    assert_eq!(site.answers(), ["200 run 1"]);
+}
+
+#[test]
+fn a_key_whose_request_ended_while_the_handler_ran_is_in_use_for_five_minutes_at_most() {
+    let site = Site::new(keyed);
+    let first = send_key(&site);
+    site.wait(60.0);
+    site.isolate.end(first);
+    let in_use = "409 A request with this Idempotency-Key is in progress";
+    for _ in 0..2 {
+        send_key(&site);
+        site.wait(5000.0);
+        assert_eq!(site.answers(), [in_use]);
+    }
+    site.wait(300_000.0);
+    send_key(&site);
+    site.wait(5000.0);
+    assert_eq!(site.answers(), ["200 run 2"]);
+}
+
+#[test]
+fn whenever_the_host_ends_a_request_those_who_come_after_it_are_answered() {
+    type Ask = fn(&Site) -> usize;
+    let (copy, turn): (Ask, Ask) = (|site| site.ask("/count"), |site| site.ask("/visit"));
+    for (what, ask) in [("a copy", copy), ("a turn", turn), ("a key", send_key)] {
+        for at in (0..250).step_by(5) {
+            let site = Site::new(|isolate| {
+                let app = begun(App::builder().kv(Namespace::new(isolate)), isolate, &Arc::default(), 30, 2);
+                let kept = counted(isolate, 100, Some(Revalidate::after(60.0)));
+                app.route(kept).route(visited(isolate, 20)).build().unwrap()
+            });
+            let first = ask(&site);
+            site.wait(f64::from(at));
+            site.isolate.end(first);
+            site.answers();
+            for _ in 0..2 {
+                ask(&site);
+                site.wait(5.0);
+            }
+            site.wait(20_000.0);
+            let answers = site.answers();
+            // The note of a key says that its handler may have run.
+            let answered = |a: &String| a.starts_with("200 ") || (what == "a key" && a.starts_with("409 "));
+            assert!(answers.len() == 2 && answers.iter().all(answered), "{what}, ended after {at} ms: {answers:?}");
+        }
+    }
+}
+
+/// A broker 20 ms away, or further, that keeps what it was sent.
+struct Broker {
+    isolate: Arc<Isolate>,
+    takes: AtomicU64,
+    sent: Mutex<Vec<String>>,
+}
+
+impl Broker {
+    fn new(isolate: &Arc<Isolate>) -> Arc<Self> {
+        Arc::new(Broker { isolate: isolate.clone(), takes: AtomicU64::new(20), sent: Mutex::default() })
+    }
+}
+
+impl PubSub for Broker {
+    fn publish<'a>(&'a self, _topic: &'a str, message: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.isolate.sleep(self.takes.load(SeqCst)).await;
+            self.sent.lock().unwrap().push(message.to_string());
+            Ok(())
+        })
+    }
+    fn subscribe(&self, _topic: &str, _handler: Handler) -> Unsubscribe {
+        Box::new(|| {})
+    }
+}
+
+/// An app whose channel `chat` tells everybody what it is sent, 100 ms later, with an open session of it.
+struct Chat {
+    site: Site,
+    broker: Arc<Broker>,
+    session: Arc<Session>,
+    /// What the session was opened on.
+    opened: Arc<Worker>,
+}
+
+impl Chat {
+    fn new() -> Self {
+        let broker = Mutex::new(None);
+        let site = Site::new(|isolate| {
+            let (inside, sent) = (isolate.clone(), Broker::new(isolate));
+            *broker.lock().unwrap() = Some(sent.clone());
+            let say = realtime::handler_fn(move |conn: Conn, said: Value| {
+                let pause = inside.sleep(100);
+                async move {
+                    pause.await;
+                    conn.broadcast(&Value::str("said"), &said);
+                    Ok(Value::Undefined)
+                }
+            });
+            App::builder().pubsub(sent).channel(Channel::new("chat").handler("say", say)).build().unwrap()
+        });
+        let broker = broker.lock().unwrap().take().unwrap();
+        let opened = Arc::new(Worker { isolate: site.isolate.clone(), request: site.arrives() });
+        let url = fyrqo::Url::parse("http://a.test/_fyrqo/ch/chat").unwrap();
+        let (channel, nobody) = (site.app.channel("chat").unwrap(), Value::object(Vec::<(&str, Value)>::new()));
+        let opening = std::pin::pin!(realtime::connect(&channel, url, nobody, 0.0));
+        let opening = fyrqo::platform::scope(opened.clone(), opening);
+        let (session, _) = futures_executor::block_on(opening).ok().unwrap();
+        Chat { site, broker, session, opened }
+    }
+    /// A frame of the session arrives now, in a request of its own; its number.
+    fn say(&self, text: &str) -> usize {
+        let request = self.site.arrives();
+        self.say_on(Arc::new(Worker { isolate: self.site.isolate.clone(), request }), text)
+    }
+    fn say_on(&self, platform: Arc<Worker>, text: &str) -> usize {
+        let (isolate, session, request) = (self.site.isolate.clone(), self.session.clone(), platform.request);
+        let frame = format!(r#"{{"t":"emit","e":"say","d":"{text}"}}"#);
+        let handled = Box::pin(async move {
+            let received = std::pin::pin!(session.receive(&frame, 1024));
+            fyrqo::platform::scope(platform, received).await;
+            isolate.answers.lock().unwrap().push((request, "handled".into()));
+        });
+        self.site.isolate.spawn(request, true, handled);
+        self.site.isolate.turn();
+        request
+    }
+    /// What the broker was sent, in its order.
+    fn told(&self) -> Vec<String> {
+        let sent = self.broker.sent.lock().unwrap();
+        let frame = |text: &String| {
+            let message = fyrqo::pubsub::RelayMessage::decode(text).unwrap();
+            fyrqo::js::parse(&message.m).unwrap().get("d").to_js_string()
+        };
+        sent.iter().map(frame).collect()
+    }
+}
+
+#[test]
+fn frames_that_come_at_once_are_handled_one_after_another() {
+    // In a Durable Object, all frames are the object's.
+    for (shares, object) in [(false, false), (false, true), (true, false)] {
+        let chat = Chat::new();
+        chat.site.isolate.shares.store(shares, SeqCst);
+        for text in ["a", "b", "c"] {
+            if object {
+                chat.say_on(chat.opened.clone(), text)
+            } else {
+                chat.say(text)
+            };
+        }
+        chat.site.wait(1000.0);
+        assert_eq!(chat.site.answers(), ["handled"; 3], "shares: {shares}, object: {object}");
+        assert_eq!(chat.told(), ["a", "b", "c"], "shares: {shares}, object: {object}");
+    }
+}
+
+#[test]
+fn a_frame_whose_request_ended_does_not_hold_up_the_next() {
+    let chat = Chat::new();
+    let first = chat.say("a");
+    chat.site.wait(50.0);
+    chat.site.isolate.end(first);
+    chat.say("b");
+    chat.site.wait(5000.0);
+    assert_eq!((chat.site.answers(), chat.told()), (vec!["handled".to_string()], vec!["b".to_string()]));
+}
+
+#[test]
+fn messages_to_the_other_instances_go_out_though_the_request_that_sent_them_ended() {
+    let chat = Chat::new();
+    let first = chat.say("a");
+    // It is on its way to the broker.
+    chat.site.wait(110.0);
+    assert_eq!(chat.site.answers(), ["handled"]);
+    chat.site.isolate.end(first);
+    chat.say("b");
+    chat.say("c");
+    chat.site.wait(6000.0);
+    assert_eq!((chat.site.answers().len(), chat.told()), (2, vec!["b".to_string(), "c".to_string()]));
+}
+
+#[test]
+fn a_request_looks_after_its_message_until_that_has_left() {
+    let chat = Chat::new();
+    chat.broker.takes.store(1000, SeqCst);
+    let all = ["a", "b", "c"].map(|text| chat.say(text));
+    // The first message leaves after 100 ms, the second a second later, and the third after another one.
+    chat.site.wait(1500.0);
+    chat.site.isolate.slept.lock().unwrap().clear();
+    chat.site.wait(1000.0);
+    let looks = all.map(|n| chat.site.isolate.slept.lock().unwrap().contains(&n));
+    assert_eq!((looks, chat.told()), ([true, false, true], vec!["a".to_string(), "b".to_string()]));
+    chat.site.wait(1000.0);
+    assert_eq!(chat.told(), ["a", "b", "c"]);
 }

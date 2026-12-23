@@ -158,9 +158,17 @@ export default defineConfig({
 Use a shared driver (`sqlite` with a shared file path on one server, `cloudflare-kv` on Workers) when more than one process serves the app, as a built TypeScript server does [on every core](/docs/deployment#capacity).
 Both runtimes read and write the same keys.
 
-For server-stored sessions, a write rechecks the original record before committing. If another
-request changed or removed it, the delayed request discards its update. Concurrent processes need
-a store with conditional writes or transaction isolation for a cross-worker guarantee.
+**Requests that change one stored session at the same time** (two tabs, a page and its islands) are all kept: each
+applies its own changes, the keys it set or deleted, to the newest stored data. For one key, the later request wins.
+
+- `regenerate()` and `destroy()` happen whatever another request has written meanwhile.
+- A change that comes after another request ended the session (a sign-out, or a `regenerate()` that gave it a new id)
+  is not kept, so a session that ended never comes back. The log says so. A request that calls `regenerate()` and sets
+  values, as the second sign-in of a double click does, gets a session of its own with these values.
+- Requests wait for each other within one server, five seconds at most. Servers that share a store do not: of two
+  changes within the same few milliseconds, the last one wins.
+- Workers KV takes one write per second to a key, so there the second change is written a second later. When KV
+  refuses to prolong a session that nobody changed, the request goes on and a later one prolongs it.
 
 ### Your own session store
 
@@ -371,8 +379,10 @@ the one opaque account ID for the authenticated method. Reject conflicting heade
 
 The built-in memory and SQLite drivers increment counters atomically. A custom `KvStore` can
 implement `increment(key, { ttl })`, returning the new count and setting the expiry in seconds
-when creating a counter. With only `get` and `set`, updates serialize within one worker. Use
-an atomic shared driver to enforce a common limit across workers.
+when creating a counter. With only `get` and `set`, and when the store fails, each server goes by what it
+counted itself and by what the store shows of the others: a request is never refused because a count could not
+be stored, and the log says so once. Use an atomic shared driver to enforce a common limit across workers
+([on Cloudflare](/docs/cloudflare#exact-counts)).
 
 Limit requests by path with the [`rateLimit()` plugin](/docs/plugins#built-in-plugins) (`app.rateLimit` before), or
 in the route itself:
@@ -428,7 +438,10 @@ A client sends an `Idempotency-Key` header (a fresh random value per operation).
   Replayed responses carry `Idempotency-Replayed: true` and omit `Set-Cookie`.
   A thrown 4xx is raised again through error handling. A returned redirect keeps its status and location.
 - **While the first still runs,** a repeat gets a `409`. The first runs to its end when its visitor has left, so a
-  repeat after that gets its answer.
+  repeat after that gets its answer. If the server or the host ends the first on its way, nobody knows how much it
+  did: repeats get the `409` for five minutes, and then the next one runs.
+- **The answer reaches the client** also when `ctx.kv` fails to store it (the log says so). A key that cannot be
+  noted before the handler runs is a `500`, and the handler has not run.
 - **The same key with a changed fingerprint** gets a `422`. The fingerprint covers the visitor scope, method,
   host, path, query, body bytes, `Content-Type`, `Accept`, `Authorization`, configured version and API key
   headers or cookies, and the verified client certificate fingerprint. Keep the request identical on a retry.

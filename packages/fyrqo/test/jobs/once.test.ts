@@ -76,6 +76,7 @@ describe('Cloudflare, whose isolates come and go', () => {
         bindings: () => env,
         bind() {},
         waitUntil() {},
+        unvisited: (platform) => platform,
         log() {},
       }).scheduled(night + minute * MINUTE, { env }, jobsCron)
     return { sent, event }

@@ -257,6 +257,7 @@ The options of `fyrqo.config.ts` reach the built server as JSON, so a store obje
 - A copy is written behind the answer (under `waitUntil`, where the host has it), so no visitor waits for a slow store. Meanwhile this server gives out the copy it made.
 - One copy is written once a second at most. The newest wins.
 - A failure is reported once, to [`handleError`](/docs/error-handling) or the log, and again only after the store has worked.
+- Requests that come while a page is rendered for the cache wait for it and share its copy, also when the visitor who began it has left. After 30 seconds, or when the host ends that render, one of them renders the page anew.
 - When `revalidatePath` comes while a copy is being written, this server stops giving it out at once, and deletes it when the store is done with it. A late answer can't bring it back.
 
 **A copy belongs to the build that made it.** Its HTML names that build's files, so another build's copy counts as missing: a new build renders its pages anew, also when it shares a store with the servers of the last one, which go on with their own. The same app built twice counts as one build. `revalidatePath` drops the copies of every build, in a store with `keys`.

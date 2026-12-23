@@ -255,6 +255,7 @@ describe('jobsHost', () => {
       bindings: () => bindings,
       bind() {},
       waitUntil() {},
+      unvisited: (platform) => platform,
       hasDb: false,
       log() {},
     })

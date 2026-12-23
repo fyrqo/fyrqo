@@ -9,7 +9,7 @@ mod shared;
 pub use current::forget_running;
 pub use current::{Scoped, current, inherit, scope, set_current};
 pub(crate) use current::{SharedRun, adopt, background, outside, running, unvisited};
-pub(crate) use shared::{Joint, TURN_PAUSE, look_for};
+pub(crate) use shared::{Joint, Life, TURN_PAUSE, look_for};
 
 /// Cancels a timer `Platform::timer` armed.
 pub type Cancel = Box<dyn FnOnce() + Send>;

@@ -116,9 +116,8 @@ const local = (store: { driver: string; path?: string | undefined } | undefined)
       store.path.startsWith('file::memory:') ||
       /[?&]mode=memory(?:&|$)/.test(store.path)))
 
-/** The names `serve/workers.ts` has words for, of what this app keeps in one process's memory. */
-export function perProcessState(config: ResolvedConfig, channels: number, jobs = 0): string[] {
-  const { app } = config
+/** What the app's sources and its config say about its stores. */
+function usesOf(config: ResolvedConfig) {
   const kept: Kept = {
     idempotency: false,
     webhooks: false,
@@ -136,7 +135,39 @@ export function perProcessState(config: ResolvedConfig, channels: number, jobs =
     return texts.some((text) => pattern.test(text))
   }
   const own = ownDrivers(config.hooksFile)
-  const ownKv = own('kv') || config.rustDrivers?.some((d) => d.store === 'kv')
+  return {
+    kept,
+    names,
+    own,
+    ownKv: own('kv') || config.rustDrivers?.some((d) => d.store === 'kv') === true,
+    limits:
+      Object.keys(config.app.rateLimit ?? {}).length > 0 ||
+      ruled(config, 'rateLimit') ||
+      names('rateLimit'),
+  }
+}
+
+/**
+ * What the app wants to know exactly and Workers KV can't tell, for `fyrqo build` and the start of `fyrqo dev`:
+ * `undefined` when there is nothing, or `ctx.kv` is another store.
+ */
+export function workersKvNote(config: ResolvedConfig): string | undefined {
+  if (config.app.data?.kv?.driver !== 'cloudflare-kv') return undefined
+  const { kept, limits, ownKv } = usesOf(config)
+  if (ownKv) return undefined
+  const effects = [
+    limits && '`rateLimit` can let more requests through than its limit',
+    kept.idempotency && 'a request with an `Idempotency-Key` can run twice',
+    kept.webhooksInKv && '`verifyWebhook()` can take a delivery twice',
+  ].filter((effect) => effect !== false)
+  if (!effects.length) return undefined
+  return `data.kv: Workers KV takes one write per second to a key, and other locations see it up to a minute later. So ${effects.join(', and ')}. A store that counts exactly: https://www.fyrqo.com/docs/cloudflare#exact-counts`
+}
+
+/** The names `serve/workers.ts` has words for, of what this app keeps in one process's memory. */
+export function perProcessState(config: ResolvedConfig, channels: number, jobs = 0): string[] {
+  const { app } = config
+  const { kept, names, own, ownKv, limits } = usesOf(config)
   const kv = !ownKv && local(app.data?.kv ?? { driver: KV_DRIVER })
   const db = !own('db') && app.data?.db !== undefined && local(app.data.db)
   const store = app.cache?.store
@@ -149,11 +180,7 @@ export function perProcessState(config: ResolvedConfig, channels: number, jobs =
     cache: cache === 'memory' && (ruled(config, 'revalidate') || names('revalidate')),
     kv: (kv && names('kv')) || Object.values(app.data?.kvs ?? {}).some(local),
     db: (db && names('db')) || Object.values(app.data?.dbs ?? {}).some(local),
-    rateLimit:
-      kv &&
-      (Object.keys(app.rateLimit ?? {}).length > 0 ||
-        ruled(config, 'rateLimit') ||
-        names('rateLimit')),
+    rateLimit: kv && limits,
     idempotency: kv && kept.idempotency,
     sessions: kv && app.session?.store === 'kv',
     webhooks: kept.webhooks || (kv && kept.webhooksInKv),

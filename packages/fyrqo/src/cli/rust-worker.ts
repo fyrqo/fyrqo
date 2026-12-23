@@ -231,7 +231,7 @@ static BUILD: fyrqo_worker::Build = fyrqo_worker::Build {
 
 #[worker::event(fetch)]
 async fn fetch(
-    req: worker::HttpRequest,
+    req: fyrqo_worker::Incoming,
     env: worker::Env,
     ctx: worker::Context,
 ) -> worker::Result<fyrqo::Response> {
@@ -283,6 +283,7 @@ export function workerShim(
   for (const h of rust.handlers) defaults += handler(h, event[h] as string, 'imports')
   for (const h of user?.handlers ?? []) defaults += handler(h, event[h] as string, 'user')
   return [
+    `import { env } from 'cloudflare:workers'`,
     `import * as imports from './index_bg.js'`,
     `import wasmModule from './index.wasm'`,
     ...(user ? [`import * as user from './${RUST_USER_WORKER}'`] : []),
@@ -294,6 +295,7 @@ export function workerShim(
     '})',
     'imports.__wbg_set_wasm(instance.exports)',
     'instance.exports.__wbindgen_start?.()',
+    `imports.__fyrqo_begin(env)`,
     '',
     ...(rust.classes.length ? [`export { ${rust.classes.join(', ')} } from './index_bg.js'`] : []),
     ...(user?.classes.length

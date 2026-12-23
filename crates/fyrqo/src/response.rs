@@ -82,6 +82,12 @@ pub(crate) fn header_value(name: &str, value: &str) -> Option<HeaderValue> {
     HeaderValue::from_bytes(&bytes).ok()
 }
 
+/// Bytes as a JavaScript ByteString holds them, each a character (Fetch's isomorphic decode). `header_value` gives a
+/// header's bytes back.
+pub(crate) fn latin1(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| char::from(b)).collect()
+}
+
 /// A redirect response.
 pub fn redirect(location: &str, status: u16) -> Response {
     let mut r = empty(status);

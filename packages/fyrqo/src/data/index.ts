@@ -7,9 +7,10 @@
  */
 
 import type { DataOptions, DriverOptions } from '#spec'
+import { tooSoon } from './pace.ts'
 import { bind } from './sqlite.ts'
 import type { Database, FileStore, KvStore, RunResult } from './types.ts'
-import { encode, expired, expiresAt, readers } from './values.ts'
+import { Expiring, encode, readers } from './values.ts'
 
 export {
   checksOnAccess,
@@ -23,9 +24,11 @@ export {
   deferredKv,
 } from './drivers.ts'
 export { fsFiles } from './fs-files.ts'
+export { paced, tooSoon } from './pace.ts'
 export { memoryPubSub, type PubSub } from './pubsub.ts'
 export { sqlite, sqliteKv } from './sqlite.ts'
 export type { Database, FileStore, KvStore, RunResult, SqlStatement, StoredFile } from './types.ts'
+export { Expiring } from './values.ts'
 
 export type { DataOptions, DriverOptions }
 
@@ -210,8 +213,8 @@ export function kvCache<T = CachedPage>(
       try {
         await kv().put(prefix + key, JSON.stringify(entry), kvTtl(options?.ttl))
       } catch (e) {
-        // KV takes one write per second to a key. Refused for that, another isolate has just stored its copy.
-        if (!/\b429\b/.test(String(e))) throw e
+        // Refused as too soon, another isolate has just stored its copy.
+        if (!tooSoon(e)) throw e
       }
     },
     async delete(key) {
@@ -232,44 +235,23 @@ export function kvCache<T = CachedPage>(
 
 /** KV in memory, per process. */
 export function memoryKv(): KvStore {
-  const map = new Map<string, { text: string; expires: number | null }>()
-  // Advance faster than insertions, including keys no client ever reads again. No global timer.
-  let sweep = map.entries()
-  function prune() {
-    for (let n = 0; n < 2; n++) {
-      const item = sweep.next()
-      if (item.done) {
-        sweep = map.entries()
-        continue
-      }
-      const [key, entry] = item.value
-      if (expired(entry.expires)) map.delete(key)
-    }
-  }
+  const kept = new Expiring<string>()
   return {
     async get(key) {
-      const e = map.get(key)
-      if (!e) return null
-      if (expired(e.expires)) {
-        map.delete(key)
-        return null
-      }
-      return JSON.parse(e.text)
+      const text = kept.get(key)
+      return text === undefined ? null : JSON.parse(text)
     },
     async set(key, value, options) {
-      prune()
-      map.set(key, { text: encode(value), expires: expiresAt(options?.ttl) })
+      kept.set(key, encode(value), options?.ttl)
     },
     async increment(key, { ttl }) {
-      prune()
-      const old = map.get(key)
-      const count = (old && !expired(old.expires) ? Number(old.text) : 0) + 1
+      const count = Number(kept.get(key) ?? 0) + 1
       if (!Number.isSafeInteger(count)) throw new TypeError('Expected an integer counter')
-      map.set(key, { text: String(count), expires: expiresAt(ttl) })
+      kept.set(key, String(count), ttl)
       return count
     },
     async delete(key) {
-      map.delete(key)
+      kept.delete(key)
     },
   }
 }

@@ -13,7 +13,7 @@
 //! };
 //!
 //! #[worker::event(fetch)]
-//! async fn fetch(req: worker::HttpRequest, env: worker::Env, ctx: worker::Context) -> worker::Result<fyrqo::Response> {
+//! async fn fetch(req: fyrqo_worker::Incoming, env: worker::Env, ctx: worker::Context) -> worker::Result<fyrqo::Response> {
 //!     Ok(fyrqo_worker::fetch(app::app, &BUILD, req, env, ctx).await)
 //! }
 //! ```
@@ -45,11 +45,13 @@ mod channels;
 mod events;
 mod outbound;
 pub use channels::{ChannelsObject, room_object_name};
-pub use events::own_handler;
+pub use events::{begin, own_handler};
 mod jobs;
+mod wire;
 /// Includes `.fyrqo/rust/bindings.rs`, the typed bindings `fyrqo sync` writes from `wrangler.jsonc`.
 pub use fyrqo::__bindings as bindings;
 pub use jobs::{CloudflareQueue, queue as jobs_queue, scheduled};
+pub use wire::Incoming;
 
 /// The build's JSON files, embedded with `include_str!` (Workers have no file system).
 pub struct Build {
@@ -353,10 +355,11 @@ pub(crate) fn app_for(app: fn() -> AppBuilder, build_data: &Build, env: &worker:
 pub async fn fetch(
     app: fn() -> AppBuilder,
     build_data: &Build,
-    request: worker::HttpRequest,
+    request: impl Into<Incoming>,
     env: worker::Env,
     ctx: worker::Context,
 ) -> fyrqo::Response {
+    let Incoming(request) = request.into();
     let app = match app_for(app, build_data, &env) {
         Ok(a) => a,
         Err(e) => {
@@ -374,7 +377,7 @@ pub async fn fetch(
     if fyrqo::response::null_body_status(response.status()) {
         *response.body_mut() = fyrqo::Body::Empty;
     }
-    response
+    wire::outgoing(response)
 }
 
 /// Workers KV for `ctx.kv`: JSON values; `ttl` in seconds (KV's minimum is 60).
@@ -391,6 +394,10 @@ fn kv_ttl(seconds: f64) -> u64 {
 }
 
 impl KvStore for WorkersKv {
+    /// One write per second to a key, and no count.
+    fn counts(&self) -> bool {
+        false
+    }
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<Value>> {
         Box::pin(async move {
             match self.0.get(key).text().await.map_err(other)? {

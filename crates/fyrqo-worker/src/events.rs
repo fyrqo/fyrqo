@@ -24,6 +24,14 @@ pub(crate) fn keep_alive(task: impl Future<Output = ()> + 'static) {
     }
 }
 
+/// What code outside every request has before the app is built (the app's own Durable Object may be the first to wake):
+/// the Worker's bindings, no visitor. The generated Worker calls it when it is loaded.
+#[doc(hidden)]
+#[wasm_bindgen(js_name = "__fyrqo_begin", wasm_bindgen = worker::wasm_bindgen)]
+pub fn begin(env: worker::Env) {
+    fyrqo::platform::set_current(Arc::new(WorkerPlatform::new(env, Waiter::Isolate)));
+}
+
 /// Runs the app's own `#[fyrqo::scheduled]` or `#[fyrqo::queue]` handler on the platform of its event: the Worker's
 /// bindings, no visitor, and `wait_until` keeps this event alive. The generated Worker calls it.
 #[doc(hidden)]

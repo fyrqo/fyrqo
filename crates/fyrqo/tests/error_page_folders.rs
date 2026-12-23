@@ -331,10 +331,14 @@ impl KvStore for Down {
 }
 
 #[test]
-fn a_limit_that_cannot_be_counted_closes_the_folders() {
+fn a_limit_whose_store_is_down_is_counted_by_the_server_and_closes_the_folders_past_it() {
     let calls = Calls::default();
     let app = site(&kept(LIMITED), &[], &calls, |b| b.kv(Arc::new(Down)));
-    assert_eq!((ask(&app, "/admin/a", &RIGHT).shown.as_str(), take(&calls)), ("+404 404", vec![]));
+    for path in ["/admin/a", "/admin/b"] {
+        assert_eq!(ask(&app, path, &RIGHT).shown, "root > admin > admin/+404 404");
+    }
+    take(&calls);
+    assert_eq!((ask(&app, "/admin/c", &RIGHT).shown.as_str(), take(&calls)), ("+404 404", vec![]));
 }
 
 #[test]
