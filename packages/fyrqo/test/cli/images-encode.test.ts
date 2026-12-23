@@ -10,12 +10,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { resolveImages } from '../../src/cli/config.ts'
 import { jsquash } from '../../src/cli/images/codecs.ts'
 import { ImagePipeline, type ResolvedImages } from '../../src/cli/images/index.ts'
-import { atOnce } from '../../src/cli/images/memory.ts'
-import { EncoderPool } from '../../src/cli/images/pool.ts'
+import { memoryFor, memoryNote } from '../../src/cli/images/memory.ts'
+import { EncoderPool, type EncodeTask } from '../../src/cli/images/pool.ts'
 import { probe } from '../../src/cli/images/probe.ts'
 
 const fixtures = join(import.meta.dir, 'fixtures', 'images')
@@ -117,19 +117,17 @@ describe('image pipeline', () => {
     }
   })
 
-  test('encodes no more pictures at once than the free memory holds, unless the app chose a number', async () => {
-    const photo = 6000 * 4000
-    expect(atOnce([photo, 100], 8, 16e9)).toEqual({ jobs: 8, note: '' })
-    expect(atOnce([100, photo, photo], 8, 3e9)).toEqual({
-      jobs: 2,
-      note: ', 2 pictures at a time: one of 24.0 megapixels takes 1.4 GB, and 3.0 GB is free (images.jobs)',
-    })
-    // One picture needs one worker, however much more there is room for.
-    expect(atOnce([photo], 8, 2e9)).toEqual({ jobs: 1, note: '' })
-    expect(atOnce([photo], 8, 1e9)).toEqual({
-      jobs: 1,
-      note: ', one at a time. This can end for lack of memory: one of 24.0 megapixels takes 1.4 GB, and 1.0 GB is free',
-    })
+  test('says when the free memory holds fewer pictures at once than there are jobs', async () => {
+    const photo = { pixels: 24e6, memory: memoryFor(24e6, 2560 * 1707) }
+    const small = { pixels: 2e6, memory: memoryFor(2e6, 2e6) }
+    expect(memoryNote([small, photo, photo], 8, 4e9)).toBe('')
+    expect(memoryNote([small, photo, photo], 1, 2e9)).toBe('')
+    expect(memoryNote([small, photo, photo], 8, 3e9)).toBe(
+      ', as many at once as the free memory holds: one of 24.0 megapixels takes 1.6 GB, and 3.0 GB is free (images.jobs)',
+    )
+    expect(memoryNote([photo], 8, 1e9)).toBe(
+      '. This can end for lack of memory: one of 24.0 megapixels takes 1.6 GB, and 1.0 GB is free',
+    )
     const said = async (more: Partial<ResolvedImages>): Promise<string> => {
       const work = mkdtempSync(join(root, 'memory-'))
       const images = { ...settings(), ...more, cacheDir: join(work, 'cache') }
@@ -145,31 +143,62 @@ describe('image pipeline', () => {
       return lines.join('\n')
     }
     expect(await said({ jobs: 2, jobsFit: true })).toMatch(
-      /^images: encoding \d+ files, 1 picture at a time: one of 0\.0 megapixels takes 0\.1 GB, and 0\.1 GB is free \(images\.jobs\)$/,
+      /^images: encoding \d+ files, as many at once as the free memory holds: one of 0\.0 megapixels takes 0\.1 GB, and 0\.1 GB is free \(images\.jobs\)$/,
     )
     expect(await said({ jobs: 2, jobsFit: false })).toMatch(/^images: encoding \d+ files$/)
     expect(resolveImages(root, { jobs: 3 })).toMatchObject({ jobs: 3, jobsFit: false })
   })
 
-  test('a pool that gets smaller ends the workers that are too many', async () => {
+  test('encodes as many pictures at once as the free memory holds, small ones beside a large one', async () => {
     const pool = new EncoderPool(3)
-    const task = (name: string) => ({
-      root: import.meta.dir,
-      file: join(fixtures, 'rotated.jpg'),
-      decode: 'jpeg' as const,
-      orientation: 1,
-      settings: settings(),
-      outputs: [{ format: 'webp' as const, width: 8, height: 8, file: join(root, name) }],
+    const taken = new Map<string, number>()
+    let most = 0
+    const started: string[] = []
+    const post = Worker.prototype.postMessage
+    const begins = spyOn(Worker.prototype, 'postMessage').mockImplementation(function (
+      this: Worker,
+      task: EncodeTask,
+    ) {
+      const name = basename(task.outputs[0]?.file ?? '')
+      started.push(name)
+      taken.set(name, task.memory)
+      // Later: the end of the task before is only known then.
+      setTimeout(() => {
+        most = Math.max(
+          most,
+          [...taken.values()].reduce((a, b) => a + b, 0),
+        )
+      })
+      post.call(this, task)
     })
     const ended = spyOn(Worker.prototype, 'terminate')
+    const run = (name: string, memory: number) =>
+      pool
+        .run({
+          root: import.meta.dir,
+          file: join(fixtures, 'rotated.jpg'),
+          decode: 'jpeg',
+          orientation: 1,
+          settings: settings(),
+          outputs: [{ format: 'webp', width: 8, height: 8, file: join(root, name) }],
+          memory,
+        })
+        .finally(() => taken.delete(name))
     try {
-      await Promise.all(['a', 'b', 'c'].map((name) => pool.run(task(name))))
+      pool.limit(900)
+      await Promise.all([run('a', 600), run('b', 600), run('c', 200), run('d', 200), run('e', 200)])
+      expect(started.slice(0, 2)).toEqual(['a', 'c'])
+      expect(started.toSorted()).toEqual(['a', 'b', 'c', 'd', 'e'])
+      expect(most).toBeLessThanOrEqual(900)
+      // One that needs more than there is runs alone, and gives its memory back.
       expect(ended).toHaveBeenCalledTimes(0)
-      pool.limit(1)
-      expect(ended).toHaveBeenCalledTimes(2)
-      await Promise.all(['d', 'e'].map((name) => pool.run(task(name))))
+      most = 0
+      await Promise.all([run('f', 2e9), run('g', 200), run('h', 2e9)])
+      expect(started.slice(5)).toEqual(['f', 'g', 'h'])
+      expect(most).toBe(2e9)
       expect(ended).toHaveBeenCalledTimes(2)
     } finally {
+      begins.mockRestore()
       ended.mockRestore()
       pool.close()
     }
