@@ -261,6 +261,10 @@ test('drivers in src/hooks.ts are a build error for the Rust runtime that says w
   ).toThrow(
     '`drivers` in src/hooks.ts are TS-runtime drivers. On the Rust runtime a driver is a Rust type',
   )
+  // A queue for jobs is no option of `data`.
+  expect(() =>
+    scanModule('/app/src/hooks.ts', 'src/hooks.ts', 'export const drivers = { queue: {} }'),
+  ).toThrow("set `jobs.driver` to 'database'")
   // Elsewhere the name means nothing special.
   expect(() =>
     scanModule('/app/src/lib/x.ts', 'src/lib/x.ts', 'export const drivers = []'),

@@ -3,7 +3,7 @@ import { isRustFactory } from '#config/guards'
 import { type AnyNode, asNode, asNodes, unwrapTs } from '../ast.ts'
 import { stripServerExports } from '../server-exports.ts'
 import { rustStr } from './emit.ts'
-import { PortableError } from './errors.ts'
+import { PortableError, TS_ONLY_DRIVERS } from './errors.ts'
 
 /** A factory path resolved by the build. The factory returns an Arc implementing the slot's trait. */
 export type RustDriver = { maker: string } & (
@@ -78,8 +78,11 @@ export function nativeHooks(file: string, source: string, drivers: readonly Rust
       if (!group && (name === 'dbs' || name === 'kvs')) {
         inspect(value, `${name}.`)
       } else if (!keys.has(group + name)) {
+        const instead = group ? undefined : TS_ONLY_DRIVERS.get(name)
         throw new PortableError(
-          `drivers.${group}${name} has no Rust implementation. Set data.${group}${name}.driver.rust to a factory in your crate, or use portable: false for a TypeScript-only app.`,
+          instead
+            ? `drivers.${name} works on the TypeScript servers only: the generated Rust server takes none. ${instead} Or use portable: false for a TypeScript-only app.`
+            : `drivers.${group}${name} has no Rust implementation. Set data.${group}${name}.driver.rust to a factory in your crate, or use portable: false for a TypeScript-only app.`,
           file,
           source,
           property.start,

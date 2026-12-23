@@ -90,6 +90,10 @@ test('configuration accepts only a Rust path in a linked application crate', asy
 test('unpaired and ambiguous TS drivers are rejected, and unrelated hooks stay checked', async () => {
   for (const [hooks, reason] of [
     ['export const drivers={kvs:{lookup: {}, missing: {}}}', 'drivers.kvs.missing'],
+    // A store may have these names; the app's queue and broker have no option in `data`.
+    ['export const drivers={kvs:{lookup: {}, queue: {}}}', 'Set data.kvs.queue.driver.rust'],
+    ['export const drivers={kvs:{lookup: {}}, queue: {}}', "set `jobs.driver` to 'database'"],
+    ['export const drivers={kvs:{lookup: {}}, pubsub: {}}', '`App::builder().pubsub(…)`'],
     ['export const drivers={...all}', 'explicit keys'],
     ["export {drivers} from './lookup.ts'", 'explicit keys'],
     [`${custom['src/hooks.ts']}\nexport class NonPortable {}`, 'Classes are not portable'],
