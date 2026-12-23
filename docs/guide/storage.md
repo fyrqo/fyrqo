@@ -46,7 +46,13 @@ export default defineConfig({
 A relative `path`, such as `data/app.db`, starts in the folder the server is started in, on both runtimes. In a
 container that is its `WORKDIR`. `fyrqo dev`, `fyrqo preview`, `fyrqo start` and `loadApp()` in tests use the app's
 folder. The build itself stores no path of the machine it ran on. If a service manager starts your server in another
-folder, set its working directory, or write an absolute path.
+folder, set its working directory, or write an absolute path. Do not start it in `dist`, which the next build replaces.
+
+A server that finds no file at the path begins an empty database, and says so in the log with the whole path:
+
+```text
+[fyrqo] new, empty database: /srv/shop/data/app.db
+```
 
 ## Transactions and batches
 

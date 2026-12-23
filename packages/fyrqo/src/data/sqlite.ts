@@ -171,11 +171,18 @@ async function connect(path: string): Promise<Opened> {
     const [main] = rows<{ file: string | null }>(c, 'PRAGMA database_list', [])
     const file = main?.file ?? ''
     const start = performance.now()
-    if (file)
-      await patiently(
+    if (file) {
+      const isNew = await patiently(
         () => waitFrom(start),
-        () => c.prepare('PRAGMA journal_mode = WAL').all(),
+        () => {
+          const [size] = rows<{ page_count: number }>(c, 'PRAGMA page_count', [])
+          c.prepare('PRAGMA journal_mode = WAL').all()
+          return size?.page_count === 0
+        },
       )
+      // A server started in another folder than before begins with one.
+      if (isNew) console.warn(`[fyrqo] new, empty database: ${file}`)
+    }
     return { c, file }
   } catch (error) {
     c.close()

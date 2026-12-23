@@ -101,6 +101,29 @@ describe('a build takes the place of the last one when all of it has succeeded',
     expect(readFileSync(join(root, 'host/app.js'), 'utf8')).toBe('old')
   }, 60_000)
 
+  test('one never takes the data with it that a server keeps there', async () => {
+    const root = create({
+      'fyrqo.config.ts': `export default { data: {
+  dbs: { shop: { driver: 'sqlite', path: 'data/shop.db' } },
+  files: { driver: 'fs', path: 'server' },
+} }`,
+      'src/routes/+page.tsx': page('one'),
+    })
+    expect((await build(root)).error).toBe('')
+    // The name is one of the build's: nothing keeps the next one from it.
+    expect((await build(root)).error).toBe('')
+    // A server that is started in `dist` begins a new database there.
+    mkdirSync(join(root, 'dist/data'))
+    write(root, 'dist/data/shop.db', 'orders')
+    write(root, 'src/routes/+page.tsx', page('two'))
+    const { error } = await build(root)
+    expect(error).toStartWith(
+      '[fyrqo] dist/data/shop.db is the data of a server that was started in dist, and a build replaces all of that folder.',
+    )
+    expect(readFileSync(join(root, 'dist/data/shop.db'), 'utf8')).toBe('orders')
+    expect(served(root)).toContain('one')
+  }, 60_000)
+
   test('no path of the folder it was made in is said or written', async () => {
     const adapter = `{ name: 'mine', build: async (ctx) => {
       await Bun.write(ctx.root + '/start.sh', 'bun ' + ctx.finalPath(ctx.serverEntry))

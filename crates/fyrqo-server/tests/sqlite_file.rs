@@ -234,3 +234,37 @@ async fn a_new_file_gets_its_folder_which_a_fresh_checkout_lacks() {
     let error = Sqlite::open(below.to_str().unwrap()).err().expect("no folder below a file").to_string();
     assert!(error.contains("notes"), "{error}");
 }
+
+/// The test starts itself again as a server in a folder of its own, with relative paths, and reads what that says.
+#[tokio::test]
+async fn a_server_says_where_it_begins_with_empty_data() {
+    const STARTED: &str = "FYRQO_TEST_STARTED_WITH_DATA";
+    if std::env::var(STARTED).is_ok() {
+        let data = serde_json::json!({
+            "kv": { "driver": "sqlite" },
+            "db": { "driver": "sqlite", "path": "data/app.db" },
+            "files": { "driver": "fs", "path": ".data/files" },
+        });
+        fyrqo_server::start::with_data(fyrqo::App::builder(), serde_json::from_value(data).unwrap()).unwrap();
+        return;
+    }
+    let file = TempFile::new("started");
+    let start = || {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "a_server_says_where_it_begins_with_empty_data", "--nocapture"])
+            .current_dir(&file.0)
+            .env(STARTED, "1")
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stdout));
+        let said = String::from_utf8(child.stderr).unwrap();
+        said.lines().filter(|line| line.starts_with("[fyrqo] ")).map(String::from).collect::<Vec<_>>()
+    };
+    let at = file.0.canonicalize().unwrap();
+    let folder = format!("[fyrqo] new, empty folder for ctx.files: {}/.data/files", at.display());
+    assert_eq!(start(), [format!("[fyrqo] new, empty database: {}/data/app.db", at.display()), folder.clone()]);
+    // The folder is made with the first file.
+    assert_eq!(start(), [folder]);
+    std::fs::create_dir_all(file.0.join(".data/files")).unwrap();
+    assert_eq!(start(), [""; 0]);
+}

@@ -19,7 +19,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { physicalPath } from '#adapters/utils/paths'
 import { SERVICE_FILE } from '#config/defaults-services'
 import type { ResolvedConfig } from './config.ts'
-import { checkOutDir } from './out-dir.ts'
+import { checkNoData, checkOutDir } from './out-dir.ts'
 import { isRunning } from './sessions.ts'
 import { onEachSignal } from './signals.ts'
 
@@ -148,6 +148,7 @@ export function stageOutput(config: ResolvedConfig): Output {
   // Judged by where it really is, when the build starts and again before anything in it is replaced.
   const target = (): string => {
     checkOutDir(config, outDir)
+    checkNoData(config, outDir)
     return physicalPath(outDir)
   }
   const real = target()
@@ -229,6 +230,7 @@ export function removeSingleBuild(app: ResolvedConfig): void {
     )
     return
   }
+  checkNoData(app, outDir)
   for (const entry of old) rmSync(join(outDir, entry), { recursive: true, force: true })
   console.log(
     `  ${shown}: removed the build from before the app had services (${old.join(', ')}). Start the service instead: fyrqo start ${services[0]}\n`,

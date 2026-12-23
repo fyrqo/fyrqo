@@ -234,12 +234,16 @@ impl Sqlite {
     /// Opens (or creates) a database file, and makes its folder where it is missing; `:memory:` for a temporary one.
     pub fn open(path: &str) -> Result<Sqlite> {
         let conn = connect(path)?;
+        // By the real path. A temporary database has none, and a turn of its own.
+        let file = conn.path().filter(|file| !file.is_empty());
         if !path.is_empty() && path != fyrqo::defaults::SQLITE_PATH {
             conn.busy_timeout(WAIT).map_err(err)?;
-            wal(&conn).map_err(err)?;
+            if let (0, Some(file)) = (wal(&conn).map_err(err)?, file) {
+                // A server started in another folder than before begins with one.
+                eprintln!("[fyrqo] new, empty database: {file}");
+            }
         }
-        // By the real path. A temporary database has none, and a turn of its own.
-        let turn = conn.path().filter(|file| !file.is_empty()).map(turn_of).unwrap_or_default();
+        let turn = file.map(turn_of).unwrap_or_default();
         Ok(Sqlite { conn: Arc::new(Mutex::new(conn)), gate: Arc::default(), turn })
     }
 
@@ -286,11 +290,13 @@ impl Sqlite {
 }
 
 /// WAL, so that reads and the one writer of a file don't wait for each other. SQLite's own wait does not cover this
-/// change, which needs the file for itself: several programs that open a new file at once try again here.
-fn wal(conn: &rusqlite::Connection) -> rusqlite::Result<String> {
+/// change, which needs the file for itself: several programs that open a new file at once try again here. Returns how
+/// many pages the file had before: a new one has none.
+fn wal(conn: &rusqlite::Connection) -> rusqlite::Result<i64> {
     let start = Instant::now();
+    let change = |pages: i64| conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(pages));
     loop {
-        match conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0)) {
+        match conn.query_row("PRAGMA page_count", [], |row| row.get(0)).and_then(change) {
             Err(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) && start.elapsed() < WAIT => {
                 std::thread::sleep(Duration::from_millis(fyrqo::defaults::SQLITE_BUSY_PAUSE));
             }
