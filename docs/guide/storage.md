@@ -81,6 +81,11 @@ export async function move(db: AppDatabase, from: string, to: string, amount: nu
 }
 ```
 
+For thousands of rows, use `batch` in place of a loop of `await ctx.db.run(…)`: it writes them in one go, much faster.
+On the TypeScript runtime SQLite works in the server's own process. A loop lets other requests in every 10 ms, and a
+`batch` keeps them waiting until it is done, so split a large one (1000 statements, say). A [job](/docs/jobs#where-jobs-run)
+that writes a lot is best run in a process of its own (`--jobs only`).
+
 Stores may share a SQLite file (`ctx.kv` and `ctx.db` in `data/app.db`), and the file has one writer at a time. While a
 `ctx.db` transaction is open, `ctx.kv` still reads, and its writes wait for the end, at most five seconds. So keep slow
 calls, to other services too, out of a transaction. A `ctx.kv` write made inside one would wait for itself: after the

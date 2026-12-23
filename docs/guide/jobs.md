@@ -153,7 +153,7 @@ bun dist/index.js --jobs off     # HTTP only: jobs it sends wait in the queue
 bun dist/index.js --jobs only    # the jobs and schedules, no HTTP
 ```
 
-With the `database` driver, run as many of each as you need. `--jobs off` on the `memory` driver is a warning: what that server queues stays in its memory.
+With the `database` driver, run as many of each as you need. Do this when a job works for long without a pause (images, many rows): on the TypeScript runtime it shares its thread with the requests of that process, and they wait. `--jobs off` on the `memory` driver is a warning: what that server queues stays in its memory.
 
 **Shutdown.** On a stop signal the runner takes no new jobs; running ones get the shutdown timeout (`server.shutdown.timeout`) to finish, then go back to the queue for another instance.
 

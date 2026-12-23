@@ -108,6 +108,36 @@ test('sqlite database: run and query', async () => {
   ])
 })
 
+test('statements in a row, each awaited, leave the timers and the requests their turns', async () => {
+  const db = sqlite(':memory:')
+  const kv = sqliteKv()
+  await db.run('CREATE TABLE seen (n INTEGER)')
+  const insert = 'INSERT INTO seen VALUES (1)'
+  const loops: Record<string, (more: () => boolean) => Promise<unknown>> = {
+    run: async (more) => {
+      while (more()) await db.run(insert)
+    },
+    query: async (more) => {
+      while (more()) await db.query('SELECT 1')
+    },
+    transaction: (more) =>
+      db.transaction(async (tx) => {
+        while (more()) await tx.run(insert)
+      }),
+    kv: async (more) => {
+      while (more()) await kv.set('a', 1)
+    },
+  }
+  for (const [name, loop] of Object.entries(loops)) {
+    let ran = 0
+    const timer = setInterval(() => ran++, 1)
+    const until = performance.now() + 100
+    await loop(() => performance.now() < until)
+    clearInterval(timer)
+    expect([name, ran > 3]).toEqual([name, true])
+  }
+})
+
 test('createData: defaults and errors', async () => {
   const d = createData()
   await d.kv.set('x', 1)

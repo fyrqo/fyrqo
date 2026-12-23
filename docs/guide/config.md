@@ -796,6 +796,7 @@ These can't be changed, and this is why.
 | `SQLITE_KV_SWEEP_WRITES` | `64` | Amortize indexed cleanup of expired keys in both runtimes. |
 | `SQLITE_BUSY_TIMEOUT` | `5000` | How long a write to a SQLite file waits for another writer. |
 | `SQLITE_BUSY_PAUSE` | `25` | The longest pause between two tries while another process writes to a SQLite file. |
+| `SQLITE_LOOP_TURN` | `10` | How long statements in a row keep the event loop, before the requests have their turn. |
 | `DATA_FILES_TEMP_AGE` | `3600000` | From this age on, a temporary file of `ctx.files` was left by a crash and is removed. |
 | `SCHEMA_MAX_ISSUES` | `100` | Bounded error response on both runtimes. |
 | `SCHEMA_MAX_DEPTH` | `64` | How many lists and objects inside each other a check goes through, on both runtimes. |

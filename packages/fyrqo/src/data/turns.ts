@@ -5,7 +5,7 @@
  * another process holds is asked for again after a pause.
  */
 
-import { SQLITE_BUSY_PAUSE } from '#config/defaults'
+import { SQLITE_BUSY_PAUSE, SQLITE_LOOP_TURN } from '#config/defaults'
 
 /** Those who wait for their turn, in the order they came. Short work (a statement) goes before a transaction. */
 interface Line {
@@ -78,4 +78,28 @@ export async function patiently<T>(left: () => number, f: () => T): Promise<T> {
     }
     await pause(ms)
   }
+}
+
+/** Calls `next` when the event loop has had a turn. Deno has the global since 2.4. */
+const afterTurn = (next: () => void): unknown =>
+  typeof setImmediate === 'function' ? setImmediate(next) : setTimeout(next)
+
+/** When the first statement ran since the event loop had a turn; 0 when none did. */
+let since = 0
+
+/**
+ * The answer `value` of a statement. A statement is done when it returns, so a loop that awaits one after the other
+ * would keep the event loop, and all requests with it, until its end: from time to time the answer waits for a turn.
+ */
+export function inLoop<T>(value: T): T | Promise<T> {
+  const now = performance.now()
+  if (since === 0) {
+    since = now
+    afterTurn(() => {
+      since = 0
+    })
+  }
+  return now - since < SQLITE_LOOP_TURN
+    ? value
+    : new Promise((next) => afterTurn(() => next(value)))
 }

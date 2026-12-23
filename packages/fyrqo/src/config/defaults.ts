@@ -625,6 +625,8 @@ export const SCHEMA_MAX_DEPTH = 64
 export const SQLITE_BUSY_TIMEOUT = 5000
 /** The longest pause (ms) between two tries while another process writes to a SQLite file. */
 export const SQLITE_BUSY_PAUSE = 25
+/** How long (ms) statements in a row, which never wait for anything, keep the event loop of a TypeScript server. */
+export const SQLITE_LOOP_TURN = 10
 /** Write interval for bounded expiry collection in SQLite KV. */
 export const SQLITE_KV_SWEEP_WRITES = 64
 /** How far back (minutes) a call of the host's scheduler looks for a missed run, where all instances share the locks. */

@@ -453,6 +453,7 @@ pub const SPECULATION_EAGERNESS: &str = "moderate";
 pub const SQLITE_BUSY_PAUSE: u64 = 25;
 pub const SQLITE_BUSY_TIMEOUT: u64 = 5_000;
 pub const SQLITE_KV_SWEEP_WRITES: u64 = 64;
+pub const SQLITE_LOOP_TURN: u64 = 10;
 pub const SQLITE_PATH: &str = ":memory:";
 pub const SRC_DIR: &str = "src";
 pub const START_PARENT_ENV: &str = "FYRQO_START_PARENT";

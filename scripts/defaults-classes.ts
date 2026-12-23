@@ -323,6 +323,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   SQLITE_BUSY_PAUSE: fixed(
     'The longest pause between two tries while another process writes to a SQLite file.',
   ),
+  SQLITE_LOOP_TURN: fixed(
+    'How long statements in a row keep the event loop, before the requests have their turn.',
+  ),
   DATA_FILES_TEMP_AGE: fixed(
     'From this age on, a temporary file of `ctx.files` was left by a crash and is removed.',
   ),
