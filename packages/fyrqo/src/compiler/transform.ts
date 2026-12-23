@@ -24,8 +24,11 @@ import {
   decodeEntities,
   escapeAttr,
   escapeText,
+  type Foreign,
+  foreignIn,
+  foreignOf,
+  isProperty,
   RAW_TEXT_ELEMENTS,
-  SVG_ELEMENTS,
   VOID_ELEMENTS,
 } from './html.ts'
 import { type ExtractedMessage, type LocalizeOptions, localize } from './i18n.ts'
@@ -142,6 +145,9 @@ function thunk(code: string): string {
   return /^\s*\{/.test(code) ? `() => (${code})` : `() => ${code}`
 }
 
+const tagOf = (child: JSXChild): string[] =>
+  child.type === 'JSXElement' ? [jsxName(child.openingElement.name)] : []
+
 class Transformer {
   readonly src: string
   readonly mode: CompileMode
@@ -151,6 +157,8 @@ class Transformer {
   readonly components = new Set<string>()
   readonly delegated = new Set<string>()
   private uid = 0
+  /** What the JSX that is compiled now stands in: elements of a drawing or a formula are made as such. */
+  private around: Foreign = ''
 
   constructor(src: string, mode: CompileMode) {
     this.src = src
@@ -268,6 +276,15 @@ class Transformer {
 
   // ---------------------------------------------------------------- dom mode
 
+  /** Compiles JSX that stands in `around`. */
+  private within(around: Foreign, compile: () => string): string {
+    const outer = this.around
+    this.around = around
+    const code = compile()
+    this.around = outer
+    return code
+  }
+
   domElement(node: JSXElement): string {
     const id = this.uid++
     const root = `_el$${id}`
@@ -287,10 +304,10 @@ class Transformer {
       return name
     }
 
-    const build = (el: JSXElement, path: number[], inSvg: boolean): string => {
+    const build = (el: JSXElement, path: number[], around: Foreign): string => {
       const tag = jsxName(el.openingElement.name)
       if (/^(?:input|textarea|select)$/.test(tag)) this.helper('fields')
-      const svg = inSvg || tag === 'svg'
+      const inside = foreignIn(tag, around)
       let html = `<${tag}`
       // A <select>'s value picks one of its options: it is set once they are in (a dynamic list of them included).
       const own: string[] = tag === 'select' ? [] : ops
@@ -309,7 +326,7 @@ class Transformer {
       html += '>'
       const names = attrs.map((a) => (a.type === 'JSXSpreadAttribute' ? '...' : jsxAttrName(a)))
       if (canBeFilled(tag, kids.length ? [] : names)) filled = true
-      else if (!kids.length && !svg) empty = true
+      else if (!kids.length && !around && !inside) empty = true
       // `noscript` is for browsers that never run this.
       if (!selfClosing && tag !== 'noscript') {
         if (RAW_TEXT_ELEMENTS.has(tag) && kids.some((k) => k.kind !== 'text')) {
@@ -335,15 +352,11 @@ class Transformer {
           }
           lastText = false
           if (kid.kind === 'element') {
-            html += build(
-              kid.node as JSXElement,
-              [...path, index],
-              svg && jsxName((kid.node as JSXElement).openingElement.name) !== 'foreignObject',
-            )
+            html += build(kid.node as JSXElement, [...path, index], inside)
             index++
             continue
           }
-          const value = this.childValue(kid)
+          const value = this.within(inside, () => this.childValue(kid))
           html += k === last && !index ? ALONE : '<!>'
           if (k === last) {
             ops.push(`${this.helper('insert')}(${ref(path)}, ${value})`)
@@ -359,11 +372,11 @@ class Transformer {
     }
 
     const tag = jsxName(node.openingElement.name)
-    const svg = SVG_ELEMENTS.has(tag)
-    let html = build(node, [], svg)
+    const foreign = foreignOf(tag, this.around, node.children.flatMap(tagOf))
+    let html = build(node, [], foreign)
     // A space at the end says that what has no place for a value in this template shows nothing.
     html = empty && !filled ? `${html.replaceAll(ALONE, '<!>')} ` : html.replaceAll(ALONE, '')
-    if (svg) html = ` <svg>${html}</svg>`
+    if (foreign) html = ` <${foreign}>${html}</${foreign}>`
     this.hoisted.set(html, tag)
     const tmpl = `_tmpl$${[...this.hoisted.keys()].indexOf(html)}`
     // `n` walks the template's child indexes; in server HTML it steps over dynamic regions.

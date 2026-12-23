@@ -55,6 +55,10 @@ insert(el, () => count.value) // only this text node updates
 
 Expressions that read reactive state (calls, member access) are wrapped automatically. Writing `{count.value}` keeps the text in sync, and you can also pass a signal directly: `{count}`.
 
+### Drawings and formulas
+
+A component can return a part of an SVG drawing or of a MathML formula, such as `<g>`, `<linearGradient>` or `<mfrac>`: the compiler knows their elements by name. HTML has `<a>`, `<title>`, `<style>` and `<script>` too. Write those inside of an element of the drawing. An `<a>` around parts of a drawing, `<a href="/"><circle r="4" /></a>`, is a link of the drawing.
+
 ### Text and valid nesting
 
 Use text children for trusted CSS and `<script type="application/ld+json">{JSON.stringify(data)}</script>` for structured data. The server preserves quotes and ampersands while protecting the closing tag. Keep executable script out of dynamic JSX children. A title, style or textarea with several child expressions updates as a single text binding, so hydration markers never appear in its text.

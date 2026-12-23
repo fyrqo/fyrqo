@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { cleanJsxText, decodeEntities } from '../../src/compiler/html.ts'
+import {
+  cleanJsxText,
+  decodeEntities,
+  MATHML_ELEMENTS,
+  SVG_ELEMENTS,
+} from '../../src/compiler/html.ts'
 import { CompileError, compile } from '../../src/compiler/index.ts'
 
 const dom = (src: string) => compile(src, 'x.tsx', { mode: 'dom', id: 'src/x.tsx' })
@@ -157,9 +162,28 @@ describe('dom mode', () => {
     expect(code).toContain('_$insert(_el$0, () => p.c) })')
   })
 
-  test('svg roots are parsed in the svg namespace', () => {
+  test('a part of a drawing or of a formula is parsed as one', () => {
     const { code } = dom('export const A = () => <path d="M0" />')
     expect(code).toContain('_$template(" <svg><path d=\\"M0\\"></path></svg>")')
+    const around = (jsx: string) =>
+      dom(`export const A = (p) => ${jsx}`)
+        .code.split('_$template("')
+        .slice(1)
+        .map((html) => /^ <(\w+)>/.exec(html)?.[1] ?? 'html')
+    for (const tag of SVG_ELEMENTS) expect([tag, around(`<${tag} />`)]).toEqual([tag, ['svg']])
+    for (const tag of MATHML_ELEMENTS) expect([tag, around(`<${tag} />`)]).toEqual([tag, ['math']])
+    expect(around('<svg><g /></svg>')).toEqual(['html'])
+    // A link is one of what is around it, or of what is in it.
+    expect(around('<a href="/" />')).toEqual(['html'])
+    expect(around('<a href="/"><circle r="1" /></a>')).toEqual(['svg'])
+    expect(around('<a href="/"><mi>x</mi></a>')).toEqual(['math'])
+    expect(around('<svg>{p.on && <a href="/">{p.x}</a>}</svg>')).toEqual(['svg', 'html'])
+    expect(around('<svg><Show when={p.on}><a href="/" /></Show></svg>')).toEqual(['svg', 'html'])
+    expect(around('<math>{p.on && <a href="/" />}</math>')).toEqual(['math', 'html'])
+    expect(around('<svg><foreignObject>{p.on && <a href="/" />}</foreignObject></svg>')).toEqual([
+      'html',
+      'html',
+    ])
   })
 
   test('parts are compared where one can stand in the place of another', () => {
