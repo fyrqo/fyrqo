@@ -366,7 +366,7 @@ pub fn compress_all(raw: &[u8], enc: Encoding, level: u32) -> Vec<u8> {
 /// Compresses `raw` as long as `wanted` says so: at the best quality a large file takes many seconds.
 fn compress_while(raw: &[u8], enc: Encoding, level: u32, wanted: impl Fn() -> bool) -> Option<Vec<u8>> {
     let mut encoder = Encoder::new(enc, level, window(raw.len()));
-    for part in raw.chunks(256 * 1024) {
+    for part in raw.chunks(usize::try_from(d::COMPRESS_COPY_PIECE).unwrap_or(usize::MAX)) {
         if !wanted() {
             return None;
         }

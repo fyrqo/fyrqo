@@ -1,11 +1,11 @@
-import { promisify } from 'node:util'
+import type { Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { setTimeout as pause } from 'node:timers/promises'
 import {
-  brotliCompress,
   brotliCompressSync,
   constants,
   createBrotliCompress,
   createGzip,
-  gzip,
   gzipSync,
 } from 'node:zlib'
 import {
@@ -14,6 +14,7 @@ import {
   COMPRESS_CACHE_ENTRIES,
   COMPRESS_CACHE_ENTRY_BYTES,
   COMPRESS_COPY_BYTES,
+  COMPRESS_COPY_PIECE,
   COMPRESS_COPY_RUNS,
   COMPRESS_COPY_WAIT,
   COMPRESS_ENCODINGS,
@@ -29,9 +30,15 @@ import { Capacity } from './capacity.ts'
 import type { CompressionOptions } from './types.ts'
 
 type Encoding = 'br' | 'gzip'
+type Copy = Uint8Array<ArrayBuffer>
 
-const brotli = promisify(brotliCompress)
-const gzipped = promisify(gzip)
+/** A file's copy that is being made. Neither promise fails: without a copy, each visitor's own file says why. */
+interface Making {
+  /** At the best quality, for the next visitors too. */
+  best: Promise<Copy | undefined>
+  /** At the dynamic quality: one for all visitors who would wait too long for the best. */
+  quick(): Promise<Copy | undefined>
+}
 
 /** RFC 9110 §12.5.3: highest client weight, breaking ties in server preference order. */
 export function negotiate(accept: string, offered: readonly Encoding[]): Encoding | null {
@@ -62,69 +69,95 @@ export interface Compressor {
   compress(request: Request, response: Response, immutablePrefix?: string): Promise<Response>
 }
 
+/** The quality of each encoding: for an answer of one visitor, and for a file's copy that many get. */
+type Levels = Record<Encoding, { dynamic: number; static: number }>
+
+const brotliAt = (level: number) => ({ params: { [constants.BROTLI_PARAM_QUALITY]: level } })
+const encoder = (encoding: Encoding, level: number) =>
+  encoding === 'br' ? createBrotliCompress(brotliAt(level)) : createGzip({ level })
+
+/** The copies of files: `max` are kept, those on their way are made beside the requests. */
+function fileCopies(levels: Levels, minBytes: number, max: number) {
+  // More copies may take more memory, fewer never less than the default ones: a few large files still fit.
+  const maxBytes = Math.max(max, COMPRESS_CACHE_ENTRIES) * COMPRESS_CACHE_ENTRY_BYTES
+  const kept = new Map<string, Copy>()
+  let bytes = 0
+
+  /** Keeps a copy. The oldest ones make room for it. */
+  const keep = (key: string, copy: Copy): void => {
+    if (copy.length > maxBytes) return
+    for (const [old, { length }] of kept) {
+      if (kept.size < max && bytes + copy.length <= maxBytes) break
+      kept.delete(old)
+      bytes -= length
+    }
+    kept.set(key, copy)
+    bytes += copy.length
+  }
+
+  /** The copies on their way: whoever asks for one meanwhile waits for it. */
+  const making = new Map<string, Making>()
+  // Two lines: whoever would wait too long must not stand behind the long runs.
+  const [bestRuns, quickRuns] = [inTurn(), inTurn()]
+  /** Makes a file's copy beside the requests: at the best quality it takes long, and the next visitors get it too. */
+  const make = (key: string, file: Promise<Uint8Array>, encoding: Encoding): Making => {
+    const best = async (): Promise<Copy | undefined> => {
+      const raw = await file
+      if (raw.byteLength < minBytes) return
+      const copy = await bestRuns(() => inPieces(raw, encoder(encoding, levels[encoding].static)))
+      keep(key, copy)
+      return copy
+    }
+    const quick = async (): Promise<Copy | undefined> => {
+      const raw = await file
+      if (raw.byteLength < minBytes) return
+      return quickRuns(() => inPieces(raw, encoder(encoding, levels[encoding].dynamic)))
+    }
+    let shared: Promise<Copy | undefined> | undefined
+    const one: Making = {
+      best: best()
+        .catch(() => undefined)
+        .finally(() => making.delete(key)),
+      quick: () => {
+        shared ??= quick().catch(() => undefined)
+        return shared
+      },
+    }
+    making.set(key, one)
+    return one
+  }
+
+  /** The copy under `key`, made of what `file` reads when there is none. `undefined` when none could be made. */
+  return async (
+    key: string,
+    encoding: Encoding,
+    file: () => Promise<Uint8Array>,
+  ): Promise<Copy | undefined> => {
+    const ready = kept.get(key)
+    if (ready) return ready
+    const one = making.get(key) ?? make(key, file(), encoding)
+    return (await soon(one.best)) ?? (await one.quick())
+  }
+}
+
 /** Compresses text responses: streams chunk by chunk (flushed), small bodies are left alone. */
 export function compressor(options: CompressionOptions = {}): Compressor {
   const offered = options.encodings ?? [...COMPRESS_ENCODINGS]
   const types =
     options.types instanceof RegExp ? options.types : new RegExp(options.types ?? COMPRESSIBLE)
   const minBytes = options.minBytes ?? COMPRESS_MIN_BYTES
-  const brDynamic = options.brotliQuality?.dynamic ?? BROTLI_QUALITY
-  const brStatic = options.brotliQuality?.static ?? BROTLI_QUALITY_STATIC
-  const gzDynamic = options.gzipLevel?.dynamic ?? GZIP_LEVEL
-  const gzStatic = options.gzipLevel?.static ?? GZIP_LEVEL_STATIC
+  const levels: Levels = {
+    br: {
+      dynamic: options.brotliQuality?.dynamic ?? BROTLI_QUALITY,
+      static: options.brotliQuality?.static ?? BROTLI_QUALITY_STATIC,
+    },
+    gzip: {
+      dynamic: options.gzipLevel?.dynamic ?? GZIP_LEVEL,
+      static: options.gzipLevel?.static ?? GZIP_LEVEL_STATIC,
+    },
+  }
   const max = options.cacheEntries ?? COMPRESS_CACHE_ENTRIES
-  // More copies may take more memory, fewer never less than the default ones: a few large files still fit.
-  const maxBytes = Math.max(max, COMPRESS_CACHE_ENTRIES) * COMPRESS_CACHE_ENTRY_BYTES
-  const cache = new Map<string, Uint8Array<ArrayBuffer>>()
-  let bytes = 0
-
-  /** Keeps a copy. The oldest ones make room for it. */
-  const keep = (key: string, copy: Uint8Array<ArrayBuffer>): void => {
-    if (copy.length > maxBytes) return
-    for (const [old, { length }] of cache) {
-      if (cache.size < max && bytes + copy.length <= maxBytes) break
-      cache.delete(old)
-      bytes -= length
-    }
-    cache.set(key, copy)
-    bytes += copy.length
-  }
-
-  const quality = (value: number) => ({ params: { [constants.BROTLI_PARAM_QUALITY]: value } })
-  const now = (raw: Uint8Array, encoding: Encoding): Uint8Array<ArrayBuffer> =>
-    new Uint8Array(
-      encoding === 'br'
-        ? brotliCompressSync(raw, quality(brDynamic))
-        : gzipSync(raw, { level: gzDynamic }),
-    )
-
-  /** The copies on their way: whoever asks for one meanwhile waits for it. */
-  const making = new Map<string, Promise<Uint8Array<ArrayBuffer> | undefined>>()
-  const turns = new Capacity(0, Number.POSITIVE_INFINITY)
-  turns.setLimit(COMPRESS_COPY_RUNS)
-  /** Makes a file's copy beside the requests: at the best quality it takes long, and the next visitors get it too. */
-  const make = (key: string, file: Promise<Uint8Array>, encoding: Encoding) => {
-    const made = (async () => {
-      const raw = await file
-      if (raw.byteLength < minBytes) return
-      await turns.admit()
-      try {
-        const copy = new Uint8Array(
-          encoding === 'br'
-            ? await brotli(raw, quality(brStatic))
-            : await gzipped(raw, { level: gzStatic }),
-        )
-        keep(key, copy)
-        return copy
-      } finally {
-        turns.release()
-      }
-    })()
-      .catch(() => undefined)
-      .finally(() => making.delete(key))
-    making.set(key, made)
-    return made
-  }
+  const copyOf = fileCopies(levels, minBytes, max)
 
   return {
     async compress(request, response, immutablePrefix = ASSETS_PREFIX) {
@@ -156,29 +189,62 @@ export function compressor(options: CompressionOptions = {}): Compressor {
       if (large || (length === null && key === null && !bodies.has(response)))
         return encoded(
           response,
-          streamCompress(response.body, encoding, brDynamic, gzDynamic),
+          streamCompress(response.body, encoding, levels.br.dynamic, levels.gzip.dynamic),
           encoding,
         )
-      let read: Promise<Uint8Array<ArrayBuffer>> | undefined
+      let read: Promise<Copy> | undefined
       const file = () => {
         read ??= response.arrayBuffer().then((bytes) => new Uint8Array(bytes))
         return read
       }
-      if (key) {
-        const copy = cache.get(key) ?? (await soon(making.get(key) ?? make(key, file(), encoding)))
-        if (copy) {
-          if (!read) await response.body.cancel().catch(() => {})
-          return encoded(response, copy, encoding)
-        }
+      const copy = key ? await copyOf(key, encoding, file) : undefined
+      if (copy) {
+        if (!read) await response.body.cancel().catch(() => {})
+        return encoded(response, copy, encoding)
       }
       const raw = await file()
       if (raw.byteLength < minBytes) return withVary(new Response(raw, response))
-      return encoded(response, now(raw, encoding), encoding)
+      const level = levels[encoding].dynamic
+      const out =
+        encoding === 'br' ? brotliCompressSync(raw, brotliAt(level)) : gzipSync(raw, { level })
+      return encoded(response, new Uint8Array(out), encoding)
     },
   }
 }
 
-/** What `copy` gives, when it is there in time. It never fails. */
+/** Runs a few pieces of work at once (`COMPRESS_COPY_RUNS`): each takes a thread and some megabytes. Others wait. */
+function inTurn(): <T>(work: () => Promise<T>) => Promise<T> {
+  const turns = new Capacity(0, Number.POSITIVE_INFINITY)
+  turns.setLimit(COMPRESS_COPY_RUNS)
+  return async (work) => {
+    await turns.admit()
+    try {
+      return await work()
+    } finally {
+      turns.release()
+    }
+  }
+}
+
+/**
+ * Compresses `raw` in short pieces of work, so that a copy holds up no stop: Node ends after the piece it has begun,
+ * and the pause before the next one keeps no process alive that has nothing else to do.
+ */
+async function inPieces(raw: Uint8Array, z: Transform): Promise<Copy> {
+  const pieces = async function* () {
+    for (let at = 0; at < raw.byteLength; at += COMPRESS_COPY_PIECE) {
+      if (at > 0) await pause(0, undefined, { ref: false })
+      yield raw.subarray(at, at + COMPRESS_COPY_PIECE)
+    }
+  }
+  const out: Uint8Array[] = []
+  await pipeline(pieces, z, async (parts: AsyncIterable<Uint8Array>) => {
+    for await (const part of parts) out.push(part)
+  })
+  return new Uint8Array(Buffer.concat(out))
+}
+
+/** What `copy` gives, when it is there in time. */
 const soon = <T>(copy: Promise<T>): Promise<T | undefined> =>
   new Promise((resolve) => {
     const late = setTimeout(() => resolve(undefined), COMPRESS_COPY_WAIT)
@@ -252,10 +318,7 @@ export function streamCompress(
   brotliQuality: number = BROTLI_QUALITY,
   gzipLevel: number = GZIP_LEVEL,
 ): ReadableStream<Uint8Array> {
-  const z =
-    encoding === 'br'
-      ? createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: brotliQuality } })
-      : createGzip({ level: gzipLevel })
+  const z = encoder(encoding, encoding === 'br' ? brotliQuality : gzipLevel)
   let open = true
   /** The client got something since `pull` was asked: the stream only asks again after that. */
   let given = false

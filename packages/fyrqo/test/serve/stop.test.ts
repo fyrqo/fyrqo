@@ -1,5 +1,6 @@
 /** How several workers stop, on real processes: what is in flight finishes, however often a signal comes. */
 import { afterAll, describe, expect, test } from 'bun:test'
+import { join } from 'node:path'
 import { endProcesses, RUNTIMES, serveProcess, until } from './processes.ts'
 
 afterAll(endProcesses)
@@ -139,5 +140,45 @@ describe.if(process.platform === 'linux').each([...RUNTIMES])(
       expect(await server.exited).toBe(0)
       expect(server.log().match(/onStop ran/g)).toHaveLength(1)
     }, 30_000)
+  },
+)
+
+/** A script of 9.8 MB. Node takes ten seconds and more for its copy at the best quality. */
+const LARGE = `await (async () => {
+  const { compressor } = await import(${JSON.stringify(join(import.meta.dir, '../../src/serve/compress.ts'))})
+  const { compress } = compressor()
+  const line = (_, i) => 'const v' + i + ' = f(' + ((i * 7919) % 104_729) + ')'
+  const file = new TextEncoder().encode(Array.from({ length: 400_000 }, line).join('\\n'))
+  return (request) => {
+    if (new URL(request.url).pathname === '/stop') {
+      void globalThis.running.stop()
+      return new Response('stopping')
+    }
+    const headers = { 'content-type': 'text/javascript', etag: '"v1"' }
+    return compress(request, new Response(file, { headers }))
+  }
+})()`
+
+describe.each([...RUNTIMES])(
+  'a server on %s that still makes the copy of a large file',
+  (runtime) => {
+    test.each(['a signal', 'its own stop()'])(
+      'does not finish it first when %s ends it',
+      async (how) => {
+        const server = await serveProcess(runtime, LARGE, { workers: 1 })
+        expect((await server.pids(1)).size).toBe(1)
+        const got = await fetch(`${server.url}/_fyrqo/large.js`, {
+          headers: { 'accept-encoding': 'br', connection: 'close' },
+        })
+        expect(got.headers.get('content-encoding')).toBe('br')
+        expect((await got.arrayBuffer()).byteLength).toBeGreaterThan(9_000_000)
+        const asked = performance.now()
+        if (how === 'a signal') server.signalAll('SIGTERM')
+        else expect(await answer(`${server.url}/stop`)).toBe('stopping')
+        expect(await server.exited).toBe(0)
+        expect(performance.now() - asked).toBeLessThan(5000)
+      },
+      60_000,
+    )
   },
 )

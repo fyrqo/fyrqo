@@ -268,8 +268,13 @@ export const COMPRESS_CACHE_ENTRY_BYTES = 65_536
 export const COMPRESS_COPY_BYTES = 32 * 1024 * 1024
 /** Milliseconds a request waits for a file's first copy. After them it gets the file at the dynamic quality. */
 export const COMPRESS_COPY_WAIT = 1000
-/** TypeScript: copies made at once. Node has four threads for zlib, file reads and DNS (Rust: half of the cores). */
+/**
+ * TypeScript: best copies made at once, and as many quick ones. Node has four threads for zlib, file reads and DNS
+ * (Rust: half of the cores).
+ */
 export const COMPRESS_COPY_RUNS = 2
+/** Bytes of a file that one piece of work compresses. A server that stops waits for the piece it has begun. */
+export const COMPRESS_COPY_PIECE = 256 * 1024
 /** Rust: a page or answer over this many bytes is compressed off the threads that serve requests, as files are. */
 export const COMPRESS_INLINE_BYTES = 16_384
 /** Media types worth compressing. */

@@ -9,7 +9,6 @@ import {
   gzipSync,
 } from 'node:zlib'
 import {
-  BROTLI_QUALITY,
   BROTLI_QUALITY_STATIC,
   COMPRESS_CACHE_ENTRIES,
   COMPRESS_CACHE_ENTRY_BYTES,
@@ -148,13 +147,61 @@ describe('compressor', () => {
     test('whoever waits too long gets it at the dynamic quality; the copy is for the next', async () => {
       jest.useFakeTimers()
       const cold = compressor()
-      const [first, second] = [ask(cold), ask(cold)]
+      const visitors = [ask(cold), ask(cold)]
       jest.advanceTimersByTime(COMPRESS_COPY_WAIT)
-      const quick = atQuality(text, BROTLI_QUALITY)
-      expect(await bytes(await first)).toEqual(quick)
-      expect(await bytes(await second)).toEqual(quick)
+      const best = atQuality(text, BROTLI_QUALITY_STATIC)
+      for (const visitor of visitors) {
+        const got = await bytes(await visitor)
+        expect(brotliDecompressSync(got).toString()).toBe(text)
+        expect(got.length).toBeGreaterThan(best.length)
+      }
       jest.useRealTimers()
-      expect(await bytes(await ask(cold))).toEqual(atQuality(text, BROTLI_QUALITY_STATIC))
+      expect(await bytes(await ask(cold))).toEqual(best)
+    })
+    test('all who wait too long get one copy, and other requests go on while it is made', async () => {
+      jest.useFakeTimers()
+      const cold = compressor()
+      const file = new TextEncoder().encode(text.repeat(10))
+      let opened = 0
+      const visitors = Array.from({ length: 5 }, () => {
+        const body = new ReadableStream<Uint8Array>(
+          {
+            pull(ctrl) {
+              opened++
+              ctrl.enqueue(file)
+              ctrl.close()
+            },
+          },
+          { highWaterMark: 0 },
+        )
+        return cold.compress(
+          req('br', '/_fyrqo/long.js'),
+          res(body, 'text/javascript', { etag: '"v1"' }),
+        )
+      })
+      jest.advanceTimersByTime(COMPRESS_COPY_WAIT)
+      jest.useRealTimers()
+      const order: string[] = []
+      setTimeout(() => order.push('another request'), 0)
+      for (const visitor of visitors) {
+        const got = await bytes(await visitor)
+        order.push('a visitor')
+        expect(brotliDecompressSync(got).equals(file)).toBe(true)
+        expect(got.length).toBeGreaterThan(atQuality(text.repeat(10), BROTLI_QUALITY_STATIC).length)
+      }
+      expect(order).toEqual(['another request', ...visitors.map(() => 'a visitor')])
+      expect(opened).toBe(1)
+    })
+    test('a file that cannot be read fails for that visitor, not for those who wait with it', async () => {
+      const cold = compressor()
+      const gone = new ReadableStream<Uint8Array>({ pull: (ctrl) => ctrl.error(new Error('gone')) })
+      const first = cold.compress(
+        req('br', '/_fyrqo/long.js'),
+        res(gone, 'text/javascript', { etag: '"v1"' }),
+      )
+      const second = ask(cold)
+      await expect(first).rejects.toThrow('gone')
+      expect(brotliDecompressSync(await bytes(await second)).toString()).toBe(text)
     })
   })
   test('a very large file is compressed as it is sent, and no copy is kept', async () => {

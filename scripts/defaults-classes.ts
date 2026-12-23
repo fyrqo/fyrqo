@@ -120,7 +120,10 @@ export const CLASSES: Record<string, DefaultClass> = {
     'How long a visitor waits for the best copy of a file, once after a start. Then the file comes at the dynamic quality.',
   ),
   COMPRESS_COPY_RUNS: fixed(
-    'Leaves half of the threads Node has for zlib, file reads and DNS to other requests while copies are made after a start.',
+    'Leaves half of the threads Node has for zlib, file reads and DNS to other requests while the best copies are made after a start.',
+  ),
+  COMPRESS_COPY_PIECE: fixed(
+    'How long a stop waits for a copy that is being made: a piece takes less than half a second at the best quality.',
   ),
   COMPRESS_INLINE_BYTES: fixed(
     'A page or answer up to this size compresses in a fraction of a millisecond, which holds up no other request.',

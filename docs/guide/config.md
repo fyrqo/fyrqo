@@ -717,7 +717,8 @@ These can't be changed, and this is why.
 | `HTTP3_RECEIVE_BYTES` | `8388608` | Bounds what one connection holds in memory on the Rust server. It limits no upload that the app reads. |
 | `COMPRESS_COPY_BYTES` | `33554432` | Bounds the memory one file takes. A larger one is compressed for each visitor as it is sent. |
 | `COMPRESS_COPY_WAIT` | `1000` | How long a visitor waits for the best copy of a file, once after a start. Then the file comes at the dynamic quality. |
-| `COMPRESS_COPY_RUNS` | `2` | Leaves half of the threads Node has for zlib, file reads and DNS to other requests while copies are made after a start. |
+| `COMPRESS_COPY_RUNS` | `2` | Leaves half of the threads Node has for zlib, file reads and DNS to other requests while the best copies are made after a start. |
+| `COMPRESS_COPY_PIECE` | `262144` | How long a stop waits for a copy that is being made: a piece takes less than half a second at the best quality. |
 | `COMPRESS_INLINE_BYTES` | `16384` | A page or answer up to this size compresses in a fraction of a millisecond, which holds up no other request. |
 | `LOADER_PROMISE_VALUES` | `1000` | Bounds what the search for promises adds to a page with large data: about 5 microseconds. `defer` needs no search. |
 | `INIT_RETRY_MAX` | `30000` | Bounds how long an instance stays out of service after what its `init` needs is back. `server.restartDelay` sets the first pause. |
