@@ -257,6 +257,8 @@ Reconnecting starts at `waiting`.
 
 An island **hydrates**: its code adopts the HTML the server sent instead of rendering it again. Event handlers, effects and refs attach to the nodes already on the page, so nothing is removed or rebuilt. CSS entrance animations and `@starting-style` transitions play once, images and custom elements inside stay as they are, and focus, scroll position and text selection survive.
 
+The code of an island and the start of each island are tasks of their own for the browser. It can answer a click or draw a frame between two of them, so a page with several small islands reacts sooner than one with a single island around all of them.
+
 To make that possible, the server wraps each dynamic child inside an island in a pair of comments, `<!--[-->…<!--]-->`, and the [children](#static-children) of the island in `<!--{-->…<!--}-->`. Static pages and the static parts of a page carry none.
 
 The page can differ from what the island renders. Then this happens:

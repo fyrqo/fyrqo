@@ -13,6 +13,7 @@ import { build } from '../packages/fyrqo/src/cli/build.ts'
 import { loadConfig } from '../packages/fyrqo/src/cli/config.ts'
 import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
 import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
+import { withPendingRouter } from './pending-router.ts'
 
 const root = join(import.meta.dir, 'fixtures', 'workflow')
 const temp = mkdtempSync(join(tmpdir(), 'fyrqo-workflow-e2e-'))
@@ -256,6 +257,24 @@ test('a toolbar island that stays mounted follows the filter in the URL', async 
   // Back and Forward, as before.
   expect(await traverse(page, 'back')).toBe('end')
   expect(await shown()).toBe('paid')
+  await page.close()
+})
+
+test('a filter chosen in a menu stays when that closes, also in an island that started before the router', async () => {
+  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } })
+  await withPendingRouter(page, `${origin}/filters`, async () => {
+    await page.waitForFunction(() => document.documentElement.dataset.toolbar === 'live')
+  })
+  await page.waitForFunction(() => history.state?.fyrqo === 1)
+  await page.click('[popovertarget=choose]')
+  await page.waitForFunction(() => history.state?.fyrqoLayer === 1)
+  await page.click('#choose button')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !history.state?.fyrqoLayer)
+  // The island reads the address a moment after the step.
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 50)))
+  expect(new URL(page.url()).search).toBe('?filter=open')
+  expect(await page.textContent('.toolbar output')).toBe('open')
   await page.close()
 })
 
