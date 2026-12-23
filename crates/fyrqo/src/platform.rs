@@ -96,6 +96,10 @@ pub trait Platform: MaybeSend + MaybeSync {
     fn request_id(&self) -> Option<String> {
         None
     }
+    /// Whether the host writes its log as JSON (`logs()`): an error of the app is one line `{"error":{…}}` then.
+    fn json_log(&self) -> bool {
+        false
+    }
     /// The request's trace id, when the host traces requests (`fyrqo-server`'s `telemetry`).
     fn trace_id(&self) -> Option<String> {
         None

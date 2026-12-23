@@ -289,6 +289,7 @@ pub const LAMBDA_ANSWER_MARGIN: u64 = 500;
 pub const LANG: &str = "en";
 pub const LOADER_PROMISE_VALUES: u64 = 1_000;
 pub const LOG_BUFFER_BYTES: u64 = 16_777_216;
+pub const LOG_ERRORS: u64 = 10;
 pub const LOG_REDACT: &[&str] = &[
     "token",
     "access_token",

@@ -185,6 +185,8 @@ pub struct Server {
     /// The client every request's `fetch` shares (RFC 0025).
     pub(crate) outbound: Arc<crate::outbound::Client>,
     logs: Option<LogWriter>,
+    /// Whether the log is JSON: errors are lines of it too.
+    json_log: bool,
     /// Where slow-request lines go (`profile.slow`): stderr by default.
     slow_log: crate::observe::SlowWriter,
     /// Query parameters whose values the access log never writes, lowercased.
@@ -323,8 +325,10 @@ impl Server {
         {
             redact.extend(extra.iter().filter_map(|v| v.as_str()).map(str::to_lowercase));
         }
+        let mut json_log = false;
         let logs: Option<LogWriter> = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs"))).map(|o| {
             let text = o.get("format").and_then(|v| v.as_str()) == Some("text");
+            json_log = !text;
             Arc::new(move |e: &LogEntry| {
                 if text {
                     println!(
@@ -369,6 +373,7 @@ impl Server {
             life_done: tokio::sync::Notify::new(),
             outbound: Arc::new(crate::outbound::Client::new(options.fetch.as_ref())),
             logs,
+            json_log,
             slow_log: crate::observe::stderr_writer(),
             redact,
             options,
@@ -382,6 +387,7 @@ impl Server {
     /// Replaces the log writer (tests, custom sinks).
     pub fn with_logs(mut self, write: impl Fn(&LogEntry) + Send + Sync + 'static) -> Server {
         self.logs = Some(Arc::new(write));
+        self.json_log = false;
         self
     }
 
@@ -426,7 +432,8 @@ impl Server {
 
     /// The platform of work outside a request: `init`, and what a request's platform starts from.
     fn background(&self) -> ServerPlatform {
-        ServerPlatform::background(self.env.clone(), self.tasks.clone(), self.outbound.clone())
+        let platform = ServerPlatform::background(self.env.clone(), self.tasks.clone(), self.outbound.clone());
+        ServerPlatform { json_log: self.json_log, ..platform }
     }
 
     pub fn draining(&self) -> bool {

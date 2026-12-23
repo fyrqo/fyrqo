@@ -249,6 +249,8 @@ export const LOG_REDACT = [
 ]
 /** What a redacted value is written as. */
 export const LOG_REDACTED = '[redacted]'
+/** How many errors one entry of the log names: the one that was thrown, and those behind it (`cause`, `errors`). */
+export const LOG_ERRORS = 10
 /** `server.compression`: off unless the app turns it on (`true` or settings). */
 export const COMPRESSION = false
 /** Responses under this many bytes are sent uncompressed. */

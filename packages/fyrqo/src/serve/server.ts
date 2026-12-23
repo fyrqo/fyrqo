@@ -33,6 +33,7 @@ import {
 } from '#config/defaults'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { isRequestId } from '#config/http'
+import { logError } from '#config/log'
 import { sameSecret } from '#config/text'
 import { startTimer } from '#config/timer'
 import type { Observe } from '#config/timing'
@@ -276,6 +277,7 @@ export function serverWith(
       ? (e: LogEntry) =>
           writeLine(`${e.method} ${e.path} ${e.status} ${e.ms}ms${e.id ? ` ${e.id}` : ''}`)
       : (e: LogEntry) => writeLine(JSON.stringify(e)))
+  const log = { writeLine, jsonLog: logs !== null && !logs.write && logs.format !== 'text' }
 
   /** `server.admin`: the internal endpoints move to the admin listener. */
   const admin = options.admin !== undefined
@@ -386,7 +388,7 @@ export function serverWith(
     ...(upgradeWebSocket ? { upgradeWebSocket } : {}),
     waitUntil(promise) {
       const p = Promise.resolve(promise)
-        .catch((e) => console.error('[fyrqo] waitUntil task failed:', e))
+        .catch((e) => logError(log, 'a waitUntil task failed', e))
         .finally(() => {
           tasks.delete(p)
           settle()
@@ -523,7 +525,7 @@ export function serverWith(
       trace,
       host,
       observe,
-      writeLine,
+      ...log,
       ...(peer ? { tls: { peer } } : {}),
     }
     let response: Response
@@ -532,7 +534,7 @@ export function serverWith(
     } catch (e) {
       const refused = body.refused()
       if (refused) return refused
-      console.error('[fyrqo] unhandled error:', e)
+      logError(log, 'unhandled error', e)
       response = new Response('Internal Server Error', {
         status: 500,
         headers: { 'content-type': 'text/plain; charset=utf-8' },

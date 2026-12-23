@@ -2858,14 +2858,11 @@ impl Inner {
 
     /// Reports what a request's code threw, unless that is an answer (a redirect, `error(404)`, a timeout).
     fn report_thrown(&self, e: &Error, ctx: &Arc<Ctx>, route: Option<&Route>) {
-        let message = match e {
-            Error::Response(_) | Error::Timeout | Error::Http { .. } => return,
-            Error::Other(message) => message.clone(),
-            Error::Thrown { name, message, cause: None } => format!("{name}: {message}"),
-            Error::Thrown { name, message, cause: Some(cause) } => format!("{name}: {message} ({cause})"),
-        };
+        if matches!(e, Error::Response(_) | Error::Timeout | Error::Http { .. }) {
+            return;
+        }
         let label = route.map_or_else(|| ctx.url.pathname.clone(), |r| format!("route {}", r.id));
-        self.report(&message, ctx, "request", 500, &label);
+        report_failure(self.on_error.as_ref(), e, ctx, "request", 500, &label);
     }
 
     fn from_thrown<'a>(
@@ -2980,10 +2977,40 @@ pub(crate) fn report_error(
     status: u16,
     label: &str,
 ) {
-    eprintln!("[fyrqo] {label} (request {}): {message}", ctx.request_id());
+    report_failure(on_error, &crate::other(message), ctx, place, status, label);
+}
+
+fn report_failure(
+    on_error: Option<&JobFn>,
+    error: &Error,
+    ctx: &Arc<Ctx>,
+    place: &'static str,
+    status: u16,
+    label: &str,
+) {
+    let (name, message, cause) = match error {
+        Error::Thrown { name, message, cause } => (*name, message.clone(), cause.as_deref()),
+        error => ("Error", error.to_string(), None),
+    };
+    let text = cause.map_or_else(|| error.to_string(), |cause| format!("{error} ({cause})"));
+    if ctx.platform.json_log() {
+        let mut entry = vec![
+            ("at", Value::str(crate::js::iso_string(ctx.platform.now_ms()))),
+            ("what", Value::str(label)),
+            ("requestId", Value::str(ctx.request_id())),
+        ];
+        entry.extend(ctx.platform.trace_id().map(|id| ("traceId", Value::from(id))));
+        entry.extend(ctx.route_id.as_deref().map(|id| ("route", Value::str(id))));
+        entry.extend([("where", Value::str(place)), ("status", Value::from(status))]);
+        entry.extend([("name", Value::str(name)), ("message", Value::from(message))]);
+        entry.extend(cause.map(|cause| ("cause", Value::object([("message", Value::str(cause))]))));
+        eprintln!("{}", Value::object([("error", Value::object(entry))]).to_json().unwrap_or_default());
+    } else {
+        eprintln!("[fyrqo] {label} (request {}): {}", ctx.request_id(), crate::log::one_line(&text));
+    }
     let Some(hook) = on_error.cloned() else { return };
     let input = Value::object([
-        ("error", crate::answers::caught(crate::other(message))),
+        ("error", crate::answers::caught(crate::other(text))),
         (
             "ctx",
             Value::object([

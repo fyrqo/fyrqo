@@ -710,6 +710,7 @@ These can't be changed, and this is why.
 | `OTLP_RETRY_DELAY` | `1000` | The OTLP/HTTP specification asks for a growing pause after a failure. |
 | `OTLP_RETRY_MAX_DELAY` | `30000` | Bound that pause, so a collector that is back is found soon. |
 | `LOG_BUFFER_BYTES` | `16777216` | Bound the memory of log lines nobody reads. |
+| `LOG_ERRORS` | `10` | Bound one entry of the log when errors name each other as their cause. |
 | `ACCEPT_RETRY_MS` | `100` | Back off after a socket accept error to avoid a busy loop. |
 | `CONNECTION_RUNS` | `200` | A form or a write runs to its end on the Rust server when its visitor leaves. This bounds how many one connection leaves behind. |
 | `HTTP3_HEADER_BYTES` | `65536` | Bounds the memory of a request on the Rust server before the app sees it. Browsers and proxies keep headers far smaller. |

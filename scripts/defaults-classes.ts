@@ -97,6 +97,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   OTLP_RETRY_DELAY: fixed('The OTLP/HTTP specification asks for a growing pause after a failure.'),
   OTLP_RETRY_MAX_DELAY: fixed('Bound that pause, so a collector that is back is found soon.'),
   LOG_BUFFER_BYTES: fixed('Bound the memory of log lines nobody reads.'),
+  LOG_ERRORS: fixed('Bound one entry of the log when errors name each other as their cause.'),
   ACCEPT_RETRY_MS: fixed('Back off after a socket accept error to avoid a busy loop.'),
   CONNECTION_RUNS: fixed(
     'A form or a write runs to its end on the Rust server when its visitor leaves. This bounds how many one connection leaves behind.',

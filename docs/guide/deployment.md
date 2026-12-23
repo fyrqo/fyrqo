@@ -502,6 +502,17 @@ writes it (`/blog/[slug]`), and is left out when none matched; `traceId` and `sp
 `server.telemetry` is.
 `format: 'text'` writes `GET /path 200 4.1ms` instead.
 
+An unexpected error of the app is then one JSON line as well, on standard error:
+
+```json
+{"error":{"at":"2026-12-13T09:30:00.120Z","what":"route /orders","requestId":"4bf9…","route":"/orders","where":"request","status":500,"name":"Error","message":"get failed","stack":"Error: get failed\n    at …","cause":{"name":"Error","message":"connect ECONNREFUSED 10.0.0.5:6379","code":"ECONNREFUSED"}}}
+```
+
+`cause` and `errors` hold the errors behind it, and `where` and `status` are what
+[`handleError`](/docs/error-handling#reporting-errors) gets. The Rust binary writes the same line without a `stack`.
+Without `logs()`, and with `format: 'text'`, the log has the error, its stack and its causes as text. A line break in a
+message is written as `\n` there, so that a text a visitor sent never begins a line of the log.
+
 A line that can't be written is lost, and the server goes on answering: the disk is full, or the program that reads
 the log has ended (on Node also when it is so slow that 16 MB of lines wait). `fyrqo_log_lines_lost_total` in the
 [metrics](#health-readiness-and-metrics) counts the lost lines: requests,

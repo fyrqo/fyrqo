@@ -3,6 +3,7 @@
  * the generated entry, which passes `jobsHost` when the app has a `src/jobs` module: an app without jobs bundles none.
  */
 import { readEnv } from '#config'
+import { logError } from '#config/log'
 import type { Data } from '#data'
 import type { Job, JobQueue, Jobs, JobsConfig, JobsHost, jobsHost } from '#jobs'
 import type { Hooks } from './app-types.ts'
@@ -51,7 +52,7 @@ export function appJobs(o: {
       inBackground(
         ctx.platform,
         () => o.hooks?.handleError?.({ error, ctx, status: 500, where: 'job', job: ctx.job }),
-        (e) => console.error('[fyrqo] handleError failed:', e),
+        (e) => logError(ctx.platform, 'handleError failed', e),
       ),
     dev: o.dev,
   })

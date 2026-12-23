@@ -1,6 +1,7 @@
 import { ISLAND_PROPS_WARN_BYTES, RENDER_TIMEOUT } from '#config/defaults'
 import { etag } from '#config/download'
 import { STATE_KEY } from '#config/keys'
+import { logError } from '#config/log'
 import { booleanText, cssProperty, escapeHtml, unescapeHtml } from '#config/text'
 /**
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
@@ -581,7 +582,7 @@ export async function renderToStream(
         (html) => ({ id: d.id, html }),
         (e) => {
           if (options.onError) options.onError(e, d.id)
-          else console.error(`[fyrqo] streamed region ${d.id} failed:`, e)
+          else logError(null, `streamed region ${d.id} failed`, e)
           return { id: d.id, html: null }
         },
       )

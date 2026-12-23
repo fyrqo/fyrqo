@@ -87,6 +87,8 @@ export interface Platform {
    * that can't be written is lost and counted (`fyrqo_log_lines_lost_total`), and the server goes on.
    */
   writeLine?: WriteLine | undefined
+  /** Between Fyrqo's own parts: the server writes its log as JSON (`logs()`), so an error is one line of it as well. */
+  jsonLog?: boolean
 }
 
 // The JSON shapes (`serve.json`, read by fyrqo-server too) come from `@fyrqo/spec`. Only what

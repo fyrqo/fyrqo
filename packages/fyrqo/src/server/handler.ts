@@ -9,6 +9,7 @@ import {
 } from '#config/defaults'
 import { wantsNonce } from '#config/headers'
 import { END_KEY, SESSION_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
+import { logError } from '#config/log'
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
 import { createData, createPubSub, createQueue, deferredKv } from '#data'
 import {
@@ -716,7 +717,8 @@ export function createAppHandler(app: App): Handler {
     } catch (e) {
       if (e instanceof Response) return e
       if (clientGone(e, request)) return goneResponse(request, dev)
-      console.error('[fyrqo]', !dev && e instanceof Error ? (e.stack ?? e.message) : e)
+      if (dev) console.error('[fyrqo]', e)
+      else logError(platform, 'a request failed', e)
       // Still with the security headers: an error page is a page.
       const failed = plainError(500, dev && e instanceof Error ? e.message : 'Something went wrong')
       return headerRules.length > 0
