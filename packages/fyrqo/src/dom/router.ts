@@ -13,6 +13,7 @@
 import {
   NAV_CSS_TIMEOUT,
   NAV_FETCH_TIMEOUT,
+  NAV_FOCUS_MAX_ENTRIES,
   NAV_FRAME_TIMEOUT,
   NAV_HEADER,
   NAV_PREFETCH_MAX_BYTES,
@@ -21,9 +22,19 @@ import {
   NAV_SHOW_AFTER,
   NAV_STEP_TIMEOUT,
 } from '#config/defaults-navigation'
-import { STORES_KEY, SWAP_KEY } from '#config/keys'
+import { RESOURCE_COPY, STORES_KEY, SWAP_KEY } from '#config/keys'
 import { leave } from './leave.ts'
-import { attr, mergeHead, morph, type Noted, ready, remember, scrolls, served } from './morph.ts'
+import {
+  attr,
+  begin,
+  type Marked,
+  mergeHead,
+  morph,
+  type Noted,
+  ready,
+  scrolls,
+  served,
+} from './morph.ts'
 import {
   closeLayers,
   historyLayer,
@@ -54,11 +65,14 @@ interface Config {
 
 interface Loaded {
   url: string
-  type: string
-  html: string
+  /** The page, if it is one. */
+  html?: string
+  /** What else a form was answered with. That of a link is unread: the browser asks for it. */
+  file?: Blob
   /** The response's `Cache-Control` said `no-store`: never kept for later. */
   noStore: boolean
-  /** The response itself. Its body is unread unless it was HTML. */
+  /** When the server answered (`performance.now()`). */
+  at: number
   res: Response
 }
 
@@ -105,6 +119,27 @@ const meta = (doc: Document): Config => {
   }
 }
 const config = meta(document)
+/** The rules for the page's policy, in the mark of its build (`build#rules`). */
+const policyOf = (build = ''): string => build.split('#')[1] ?? ''
+/** From now on the browser loads the pages: this one is of an older version of the app, or of another session. */
+const outdated = (): void => {
+  config.build = `#${policyOf(config.build)}`
+}
+
+/** Whether this page is of a session that is over. */
+let over = false
+/** The session ended or another one began: the copies that `resource` saved are not for the next visitor. */
+function forget(): void {
+  outdated()
+  over = true
+  try {
+    for (const storage of [sessionStorage, localStorage])
+      for (const key of Object.keys(storage))
+        if (key.startsWith(RESOURCE_COPY)) storage.removeItem(key)
+  } catch {
+    // The browser gives the page no storage.
+  }
+}
 const SHOW_AFTER = config.showAfter ?? NAV_SHOW_AFTER
 const PREFETCH_TTL = config.prefetchTtl ?? NAV_PREFETCH_TTL
 const maxPages = config.prefetchMaxEntries ?? NAV_PREFETCH_MAX_ENTRIES
@@ -135,6 +170,8 @@ let skeleton: ReturnType<typeof setTimeout> | undefined
 let handed: ReturnType<typeof setTimeout> | undefined
 
 const keyOf = (url: URL): string => url.pathname + url.search
+/** The addresses that turned out to be no pages (a file): links to them are the browser's. */
+const files = new Set<string>()
 
 /* ---------------------------------------------------------------- stylesheets */
 
@@ -146,7 +183,7 @@ const keyOf = (url: URL): string => url.pathname + url.search
 declare const __FYRQO_CSS_SPLIT__: boolean | undefined
 
 const headLinks = (doc: Document) =>
-  doc.head.querySelectorAll<HTMLLinkElement>('link[rel=stylesheet]')
+  doc.head.querySelectorAll<HTMLLinkElement & Marked>('link[rel=stylesheet]')
 
 /** Sheets loading for the next page, and the media each had: off (`not all`) until the swap. */
 let loadingSheets: [HTMLLinkElement, string | null][] = []
@@ -321,11 +358,13 @@ function finish(): void {
 
 /**
  * Lets the browser load a page. What shows that it is on its way does so until it is there, but not for ever: what the
- * server sends can be a file, which leaves this page on screen.
+ * server sends can be a file, which leaves this page on screen. `answered`: a form was, or the session is another one.
+ * Then what was typed here goes, which Firefox puts back when the open address is loaded again.
  */
-function browse(href: string): void {
+function browse(href: string, answered?: unknown): void {
   handed = setTimeout(finish, NAV_FETCH_TIMEOUT)
-  leave(href)
+  if (answered && !href.includes('#')) location.assign(href)
+  else leave(href)
 }
 
 const emit = (name: string, detail: unknown): boolean =>
@@ -366,28 +405,53 @@ async function receive(
     body: form?.text ?? null,
   })
   reset()
-  const received = res.headers
-  const type = received.get('content-type') ?? ''
+  const { headers, body } = res
+  // (Also when nobody waits for this answer any more, or it was fetched ahead.)
+  if (headers.get(NAV_HEADER) === 'session') forget()
   // Exact progress only for uncompressed bodies: otherwise the length is of the compressed bytes.
-  const total = received.get('content-encoding') ? 0 : Number(received.get('content-length')) || 0
-  let html = ''
-  if (
-    type.includes('text/html') &&
-    !/^attachment/i.test(received.get('content-disposition') ?? '') &&
-    res.body
-  ) {
-    // Read as it arrives: exact progress, and streamed pages show up as soon as they're complete.
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      reset()
-      html += value
-      if (total) setProgress(Math.max(shared.progress.value, 0.2 + (0.75 * html.length) / total))
-    }
+  const total = headers.get('content-encoding') ? 0 : Number(headers.get('content-length'))
+  let size = 0
+  const whole = (): Response =>
+    new Response(
+      body?.pipeThrough(
+        new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+          transform(chunk, out) {
+            reset()
+            size += chunk.length
+            if (total) setProgress(Math.max(shared.progress.value, 0.2 + (0.75 * size) / total))
+            out.enqueue(chunk)
+          },
+        }),
+      ),
+      { headers },
+    )
+  const loaded: Loaded = {
+    url: res.url || url.href,
+    noStore: /no-store/i.test(headers.get('cache-control') ?? ''),
+    at: performance.now(),
+    res,
   }
-  const noStore = /no-store/i.test(received.get('cache-control') ?? '')
-  return { url: res.url || url.href, type, html, noStore, res }
+  if (headers.get('content-type')?.includes('text/html') && !kept(headers))
+    loaded.html = await whole().text()
+  else if (form) loaded.file = await whole().blob()
+  else files.add(keyOf(url))
+  return loaded
+}
+
+const disposition = (headers: Headers): string => headers.get('content-disposition') ?? ''
+/** Whether the answer is a file to keep, whatever is in it. */
+const kept = (headers: Headers): boolean => /^attachment/i.test(disposition(headers))
+
+/** The name of a file as browsers read it: `filename*` first, which can hold any letter. */
+function nameOf(headers: Headers): string | undefined {
+  const text = disposition(headers)
+  try {
+    const name = /filename\*=utf-8'[^']*'([^\s;]+)/i.exec(text)?.[1]
+    if (name) return decodeURIComponent(name)
+  } catch {
+    // It is not what it says: the plain one.
+  }
+  return /filename="?([^";]+)/i.exec(text)?.[1]
 }
 
 /** Lets go of a prefetched page. Unless a navigation `took` it, its request stops too: nothing waits for it. */
@@ -422,11 +486,12 @@ function prefetch(url: URL): void {
     timer: setTimeout(() => drop(key), PREFETCH_TTL),
   }
   prefetched.set(key, hit)
-  // Once it has answered: counted by its size, or let go when it failed or is `no-store` (such a page is used only
-  // by a navigation already waiting for it). Not if it went meanwhile (expired, pushed out, taken).
+  // Once it has answered: counted by its size, or let go when it failed, is a file (which stops there) or is
+  // `no-store` (such a page is used only by a navigation already waiting for it). Not if it went meanwhile (expired,
+  // pushed out, taken).
   const settle = (p?: Loaded): void => {
     if (prefetched.get(key) !== hit) return
-    if (!p || p.noStore) drop(key)
+    if (!p?.html || p.noStore) drop(key)
     else {
       prefetchedBytes += hit.size = p.html.length * 2
       trim()
@@ -438,24 +503,27 @@ function prefetch(url: URL): void {
 
 /* ---------------------------------------------------------------- render */
 
+/** The elements of the page in their order, each before those in its shadow root. */
+const deep = (root: ParentNode): (Noted & HTMLElement)[] =>
+  [...root.querySelectorAll<HTMLElement>('*')].flatMap((el) =>
+    el.shadowRoot ? [el, ...deep(el.shadowRoot)] : el,
+  )
+
 /**
  * Closes what the visitor opened over the page in the shadow roots of its elements, which may stay. What is open because
  * the server says so (`open` on the element) is part of the page, and a manual popover (messages) closes by itself.
  */
-function closeInside(root: ParentNode): void {
-  for (const { shadowRoot: inside, $$html } of root.querySelectorAll<Noted>('*')) {
-    if (!inside) continue
-    if (!/^<[^>]* open\b/.test($$html ?? ''))
-      for (const over of inside.querySelectorAll<HTMLDialogElement>(
+function closeInside(): void {
+  for (const { shadowRoot, $$html } of deep(document))
+    if (shadowRoot && !/^<[^>]* open\b/.test($$html ?? ''))
+      for (const over of shadowRoot.querySelectorAll<HTMLDialogElement>(
         'dialog:modal,:popover-open:not([popover=manual])',
       ))
         over.matches(':modal') ? over.close() : over.hidePopover()
-    closeInside(inside)
-  }
 }
 
-/** Puts `next` in. `same`: it is the page that is open, loaded again. */
-function swap(next: Document, same: boolean): void {
+/** Puts `next` in. `same`: it is the page that is open, answered again. `left`: what it had open is done with. */
+function swap(next: Document, same: boolean, left: boolean): void {
   // Read while the page is as it was drawn: with the next page's sheets in, all of it would be styled again for that.
   const restore = scrolls(document.body)
   // Overlays belong to the page being left. A dialog the server sent open is not one: it is part of the page,
@@ -463,7 +531,7 @@ function swap(next: Document, same: boolean): void {
   for (const el of document.querySelectorAll<HTMLElement>(':popover-open')) el.hidePopover()
   for (const el of document.querySelectorAll<HTMLDialogElement>('dialog[open]'))
     if (!served.get(el)) el.close()
-  if (!same) closeInside(document)
+  if (left) closeInside()
   if (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__) settleSheets()
   mergeHead(next)
   // The language and its direction (`fyrqo/i18n`): a page in another locale brings both.
@@ -477,8 +545,9 @@ function swap(next: Document, same: boolean): void {
   // The `+loading` page was a placeholder: the page under it is morphed into the new one, as it would have been
   // without it. What both have (an island with the same inputs) lives on; what goes is disposed, once.
   restoreContent()
-  morph(document.body, next.body, restore)
-  // New server state for stores created on this page (live stores keep their values).
+  files.clear()
+  morph(document.body, next.body, restore, same)
+  // The stores read what this page brought.
   const reg = (globalThis as Record<symbol, { serverState?: unknown }>)[STORES_KEY]
   if (reg) reg.serverState = undefined
 }
@@ -499,11 +568,43 @@ function announce(): void {
 
 const find = (selector: string): HTMLElement | null => document.querySelector<HTMLElement>(selector)
 
-/** Moves the focus to `target`, and the page with it unless `preventScroll`. */
-function placeFocus(target: HTMLElement | null, preventScroll: boolean): void {
-  if (!target) return
-  if (!target.matches('[tabindex],a,button,input,select,textarea')) target.tabIndex = -1
-  target.focus({ preventScroll })
+/** Moves the focus to `target`, and the page with it unless `preventScroll`. Gives whether it has the focus. */
+function placeFocus(target: unknown, preventScroll: boolean): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const focus = (): void => target.focus({ preventScroll })
+  focus()
+  // What takes no focus by itself (a heading, a section) does so while it has it. Longer, and each click in a section
+  // would give the section the focus, and Tab would leave out what is in the shadow root of one. (One that has it from
+  // the page before loses it a moment later, as this page brought no `tabindex`. An element that passed it on to a field
+  // in it would leave out that field.)
+  if (
+    !target.matches('[tabindex],a[href],button,input,select,textarea') &&
+    !target.shadowRoot?.activeElement
+  ) {
+    target.tabIndex = 0
+    target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true })
+    focus()
+  }
+  // It was not the visitor who pointed at a link.
+  clearTimeout(pointed)
+  return document.activeElement === target
+}
+
+/** Finds what had the focus on the pages that were left, by the place of their entry. */
+const focused = new Map<number, () => Element | undefined>()
+
+/** Notes what has the focus on the page that is left. The pages left first are forgotten first. */
+function noteFocus(): void {
+  const { activeElement: el } = document
+  if (!el) return
+  // A link by its address: the list that it is in can be another one by then. (Not the start of the page, which only the
+  // router gave the focus.)
+  const href = attr(el, 'href')
+  const like = href ? `[href=${JSON.stringify(href)}]` : `${el.localName}:not(h1,main)`
+  const alike = (): Element[] => [...document.body.querySelectorAll(like)]
+  const nth = alike().indexOf(el)
+  focused.set(at, () => alike()[nth])
+  for (const old of focused.keys()) if (focused.size > NAV_FOCUS_MAX_ENTRIES) focused.delete(old)
 }
 
 // Instant, like a real page load, even when the site sets `scroll-behavior: smooth`.
@@ -535,7 +636,12 @@ function owe(at: [number, number] | undefined): void {
   growing.observe(root)
 }
 
-function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): void {
+/** Scrolls to where the page of `to` opens. Gives the element that its #fragment names. */
+function scroll(
+  to: URL,
+  saved: [number, number] | undefined,
+  keep: boolean,
+): HTMLElement | null | undefined {
   owe(undefined)
   if (saved) {
     jump(...saved)
@@ -552,6 +658,7 @@ function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): vo
   const anchor = id ? document.getElementById(id) : null
   if (anchor) anchor.scrollIntoView({ behavior: 'instant' })
   else jump(0, 0)
+  return anchor
 }
 
 function saveScroll(): void {
@@ -606,6 +713,9 @@ async function leaveLayers(stay?: unknown): Promise<void> {
 }
 
 async function go(href: string, options: GoOptions): Promise<void> {
+  // The app can have changed the address of its page (`history.replaceState`). After Back or Forward it is that of the
+  // page to come.
+  if (!options.pop && !(pendingPop && controller)) current = pageUrl()
   const to = new URL(href, location.href)
   const from = current
   let cancelled = false
@@ -643,14 +753,16 @@ async function go(href: string, options: GoOptions): Promise<void> {
     // Only now may a `+loading` page take the place of what is on screen. Taking a page out disposes its
     // islands, and a guard that says no (an editor with unsaved changes) must find it as the visitor left it.
     if (!options.form) skeleton = setTimeout(() => showLoading(to), SHOW_AFTER)
+    const { build } = config
     const page = options.form
       ? load(to, signal, options.form)
       : (drop(keyOf(to), signal) ?? load(to, signal))
     const loaded = await page
+    const { html, file } = loaded
     const { status, headers } = loaded.res
     if (options.form) {
       // Nobody answered for the app (a proxy's `502`), or it asks to come again (`Retry-After`): no answer yet.
-      if (!/fyrqo-nav/.test(loaded.html) && (status > 501 || headers.has('retry-after')))
+      if (!html?.includes('fyrqo-nav') && (status > 501 || headers.has('retry-after')))
         throw Error(`HTTP ${status}`)
       options.form.fields = ''
       shared.drop?.()
@@ -659,54 +771,65 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const final = new URL(loaded.url)
     final.hash ||= to.hash
     const out = headers.get('location')
-    if (options.form && status === 204 && headers.get(NAV_HEADER) === 'redirect' && out) {
+    if (status === 204 && headers.has(NAV_HEADER) && out) {
+      // It leads to where only the document can go.
       const target = new URL(out, final)
       if (!/^https?:$/.test(target.protocol)) throw Error('Unsupported redirect protocol')
-      finish()
-      leave(target.href)
+      browse(target.href, true)
       return
     }
-    const keep = headers.get('content-disposition') ?? ''
-    const attachment = /^attachment/i.test(keep)
-    const next =
-      !attachment && loaded.type.includes('text/html') && final.origin === location.origin
-        ? parsePage(loaded.html)
-        : null
-    if (!next && (options.form || attachment || status === 204)) {
-      // A form answered with something that is not a page (JSON, a file). Asking the browser to load its URL
-      // would be a second request, and a GET where the form had posted: show the answer that is here, as the
-      // browser would have. One it is told to keep is downloaded, and the visitor stays on the page; so they do
-      // when there is nothing to show (204).
+    if (html === undefined || final.origin !== location.origin) {
+      // No page: the one on screen stays, also when there is nothing to show (204).
+      finish()
+      emit('navigate-cancel', nav)
+      if (status === 204) return
+      if (!file) {
+        // The browser asks for it: it shows how far a file is, and can stop it. Nothing more of it comes here.
+        ctl.abort()
+        leave(final.href)
+        return
+      }
+      // A form's answer that is no page (JSON, a file). Asking the browser to load its URL would be a second request,
+      // and a GET where the form had posted: show the answer that is here, as the browser would have. One it is told
+      // to keep is downloaded.
       // Only what cannot run a script is opened from the copy held here (JSON, text, a PDF, a picture). Anything
       // else (SVG, XML) would run as a page of the app without the headers its response came with: downloaded.
-      const show = /^(text\/(plain|csv)|application\/(pdf|\S*json)|image\/(?!svg))/i.test(
-        loaded.type,
-      )
-      if (status !== 204) {
-        const file = URL.createObjectURL(await loaded.res.blob())
-        if (signal.aborted) {
-          URL.revokeObjectURL(file)
-          return
-        }
-        if (show && !attachment) {
-          finish()
-          location.assign(file)
-          return
-        }
-        const a = document.createElement('a')
-        a.href = file
-        a.download = /filename="?([^";]*)/i.exec(keep)?.[1] ?? ''
-        a.click()
-        // The download has the bytes by then: let go of the page's copy.
-        setTimeout(URL.revokeObjectURL, 4e4, file)
+      const copy = URL.createObjectURL(file)
+      if (
+        /^(text\/(plain|csv)|application\/(pdf|\S*json)|image\/(?!svg))/i.test(file.type) &&
+        !kept(headers)
+      ) {
+        location.assign(copy)
+        return
       }
-      finish()
+      const a = document.createElement('a')
+      a.href = copy
+      a.download = nameOf(headers) || final.pathname.replace(/.*\//, '')
+      a.click()
+      // The download has the bytes by then: let go of the page's copy.
+      setTimeout(URL.revokeObjectURL, 4e4, copy)
       return
     }
-    if (!next || meta(next).build !== config.build || !ready(next, headers)) {
-      // Not a page, a new deploy, or scripts that only the browser can judge: let it load the page.
-      if (!next) finish()
-      browse(final.href)
+    const next = parsePage(html)
+    const theirs = meta(next).build
+    // What another version of the app answers to a form is in this answer only: it is shown, without the scripts of
+    // that version. Not under another policy, nor after a redirect: the page it led to can be loaded again. HTML that
+    // says no version is no page of the app.
+    const other =
+      theirs &&
+      theirs !== build &&
+      options.form &&
+      !loaded.res.redirected &&
+      policyOf(theirs) === policyOf(build)
+    if (other) {
+      for (const el of next.querySelectorAll('script:not([type*=json])')) el.remove()
+      // Its styles are still to load. Those of the page that is open stay beside them.
+      for (const el of headLinks(document)) el.$$page = null
+      outdated()
+    }
+    if ((theirs !== build && !other) || !ready(next, headers)) {
+      // A new deploy, or scripts that only the browser can judge: let it load the page.
+      browse(final.href, options.form)
       return
     }
     arrived = final
@@ -739,11 +862,17 @@ async function go(href: string, options: GoOptions): Promise<void> {
       if (replace) history.replaceState(state, '', final)
       else history.pushState(state, '', final)
     }
+    noteFocus()
     at = entry().fyrqoIndex ?? at
     current = pageUrl()
     const run = (): void => {
       if (signal.aborted) return
-      swap(next, same)
+      // What is open over the page is done with, unless the app loads its page again or a form was refused on it.
+      const stays = same && (options.form || options.type === 'code') && !loaded.res.redirected
+      swap(next, same, !stays)
+      shared.answered = loaded.at
+      // For the stores in use, before an island of the new page starts. (Another version's can be of another shape.)
+      if (!other) emit('state', null)
       swapHooks()?.apply(next)
     }
     const doc = document as Document & { startViewTransition?: (fn: () => void) => ViewTransition }
@@ -763,14 +892,26 @@ async function go(href: string, options: GoOptions): Promise<void> {
       clearTimeout(late)
       if (signal.aborted) return
     } else run()
-    scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll || inPlace)
+    const place = scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll || inPlace)
     if (inPlace) {
       // The reading position and the focus (the field, the button) stay, unless the answer marks where to
-      // look: the first field it calls invalid, or else an `autofocus` it did not have before.
+      // look: the first field it calls invalid, or else an `autofocus` it did not have before. The field of a
+      // component library has the mark in its shadow root, once it is drawn: a moment later.
+      await new Promise((drawn) => setTimeout(drawn))
+      if (signal.aborted) return
       const auto = find('[autofocus]')
-      placeFocus(find('[aria-invalid="true"]') ?? (auto === had ? null : auto), false)
-    } else if (!options.keepScroll)
-      placeFocus(find('[autofocus]') ?? find('main h1') ?? find('h1') ?? find('main'), true)
+      placeFocus(
+        deep(document).find((el) => el.matches('[aria-invalid="true"]')) ??
+          (auto === had ? null : auto),
+        false,
+      )
+    } else if (!options.keepScroll) {
+      // Tab goes on from there: from what had the focus when the page was left, or from the place the link names. The
+      // start of the page would take a visitor who reads further down back to its top.
+      const last = options.pop && focused.get(at)?.()
+      const top = options.pop && scrollY ? [] : ['[autofocus]', 'main h1', 'h1', 'main']
+      void [last, place, ...top.map(find)].some((el) => placeFocus(el, true))
+    }
     announce()
     finish()
     // Where it ended: after a redirect that is not where it was asked to go.
@@ -815,7 +956,14 @@ function linkTarget(e: Event | Element, ahead = false): URL | null {
   if (!a || a.hasAttribute('download')) return null
   if (a.target && a.target !== '_self') return null
   const url = new URL(a.href, location.href)
-  if (url.origin !== location.origin || (ahead && keyOf(url) === keyOf(current))) return null
+  const key = keyOf(url)
+  // (Ahead, not the page that is open, nor the one that is on its way.)
+  if (
+    url.origin !== location.origin ||
+    files.has(key) ||
+    (ahead && [current, shared.to.value].some((to) => to && keyOf(to) === key))
+  )
+    return null
   // Files (images, PDFs, feeds) load natively.
   if (/\.\w+$/.test(url.pathname) && !/\.html?$/.test(url.pathname)) return null
   return url
@@ -914,7 +1062,8 @@ window.addEventListener('submit', (e) => {
             headers: {
               ...HEADERS,
               // One key per submission: a server that keeps them (`export const idempotent`) runs a retried one once.
-              'idempotency-key': `"${crypto.randomUUID()}"`,
+              // (Pages over plain http, on a network address, have no `crypto.randomUUID`.)
+              'idempotency-key': `"${crypto.getRandomValues(new Uint32Array(4)).join('-')}"`,
               // As a form sends it: a request adds a charset to its own.
               ...(text && { 'content-type': 'application/x-www-form-urlencoded' }),
             },
@@ -965,7 +1114,9 @@ window.addEventListener('popstate', (e) => {
 
 // A link to a #hash of this page: the browser adds the entry. Give it its place, so a step over it is counted.
 addEventListener('hashchange', () => {
-  if (!history.state) history.replaceState({ fyrqo: 1, fyrqoIndex: ++at }, '')
+  if (history.state) return
+  current = pageUrl()
+  history.replaceState({ fyrqo: 1, fyrqoIndex: ++at }, '')
 })
 
 // Popovers and dialogs get a history entry while open, so the back button (Android back,
@@ -1022,9 +1173,12 @@ window.addEventListener('pagehide', (e) => e.persisted || noteScroll())
 for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown'])
   addEventListener(type, () => owe(undefined), { capture: true, passive: true })
 
-// Restored from the back/forward cache: nothing is loading any more.
-addEventListener('pageshow', (e) => {
-  if ((e as PageTransitionEvent).persisted && shared.state.value !== 'idle') finish()
+// Restored from the back/forward cache: nothing is loading any more. What it shows of a session that is over is not for
+// the next visitor.
+window.addEventListener('pageshow', (e) => {
+  if (!e.persisted) return
+  if (over) location.reload()
+  else if (shared.state.value !== 'idle') finish()
 })
 
 /* ---------------------------------------------------------------- prefetch */
@@ -1061,8 +1215,8 @@ if (maxPages && maxBytes && config.prefetch !== 'none' && !saveData) {
   }
 }
 
-// What the server sent for this page's forms, disclosures and dialogs, before the visitor changes anything.
-remember()
+// What the server sent, before the visitor changes anything: its nodes, forms, disclosures and dialogs.
+begin()
 history.scrollRestoration = 'manual'
 history.replaceState({ ...entry(), fyrqo: 1, fyrqoIndex: at }, '')
 // Loaded again (a reload, or Back from another site): the entry says where the visitor was, and the browser

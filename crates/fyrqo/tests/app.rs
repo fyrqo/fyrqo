@@ -1256,6 +1256,11 @@ fn sessions_carry_between_requests_and_guards_refuse_without_one() {
     assert_eq!(send_on(&app, req("GET", "/me", &[], ""), keys.clone()).0, 403);
     let (status, _, body) = send_on(&app, req("GET", "/me", &[("cookie", session)], ""), keys.clone());
     assert_eq!((status, body.as_str()), (200, r#"{"user":"ada"}"#));
+    // The client router is told that another session began, and nothing while one goes on.
+    let told = |r| send_on(&app, r, keys.clone()).1.get("x-fyrqo-nav").map(|v| v.to_str().unwrap().to_owned());
+    let sign_in = req("POST", "/login", &[("content-type", "application/json"), ("x-fyrqo-nav", "1")], "{}");
+    assert_eq!(told(sign_in).as_deref(), Some("session"));
+    assert_eq!(told(req("GET", "/me", &[("cookie", session), ("x-fyrqo-nav", "1")], "")), None);
     // A cookie sealed with another key is no session.
     let other = platform(&[("SESSION_SECRET", "z-0123456789abcdef-0123456789abcdef")]);
     assert_eq!(send_on(&app, req("GET", "/me", &[("cookie", session)], ""), other).0, 403);

@@ -152,6 +152,8 @@ pub struct State {
     touched: BTreeSet<String>,
     /// `destroy` ended the session the request came with: one that is written after all has nothing of it.
     ended: bool,
+    /// `regenerate` or `destroy` ran: what a browser keeps for the session before is not this one's.
+    pub(crate) other: bool,
 }
 
 /// A session's values, by key.
@@ -386,22 +388,9 @@ impl State {
             (!expired).then_some((id, data, created, active, regenerated, stored))
         });
         match live {
-            Some((id, data, created, active, regenerated, stored)) => State {
-                stored,
-                gone: Vec::new(),
-                original: None,
-                touched: BTreeSet::new(),
-                ended: false,
-                id,
-                data,
-                created,
-                active,
-                regenerated,
-                is_new: false,
-                dirty: false,
-                destroyed: false,
-                had_cookie: true,
-            },
+            Some((id, data, created, active, regenerated, stored)) => {
+                State { stored, id, data, created, active, regenerated, is_new: false, ..State::fresh(now, true) }
+            }
             None => State::fresh(now, raw.is_some()),
         }
     }
@@ -414,6 +403,7 @@ impl State {
             original: None,
             touched: BTreeSet::new(),
             ended: false,
+            other: false,
             id: String::new(),
             data: serde_json::Map::new(),
             created: now,
@@ -459,6 +449,7 @@ impl State {
     pub fn regenerate(&mut self, now: i64) {
         self.forget_id();
         self.id = new_id();
+        self.other = true;
         self.regenerated = Some(now);
         self.dirty = true;
         self.destroyed = false;
@@ -470,6 +461,7 @@ impl State {
         self.active = now;
         self.regenerated = None;
         self.ended = true;
+        self.other = true;
         self.destroyed = true;
         self.dirty = false;
     }

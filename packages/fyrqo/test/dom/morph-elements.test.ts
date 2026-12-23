@@ -1,6 +1,6 @@
 import './setup.ts'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { morph, remember } from '../../src/dom/morph.ts'
+import { morph, ready, remember } from '../../src/dom/morph.ts'
 
 /*
  * Custom elements that hold a layout, such as the app shell of a component library, over page changes: they and what
@@ -306,6 +306,87 @@ describe('a custom element in a layout', () => {
     expect(typed()).toEqual(['', ''])
     expect($(tag)).toBe(element)
   })
+})
+
+describe('a shadow root that the server writes', () => {
+  /** The page as the browser parses it when it loads one: the root is there, and its `<template>` is not. */
+  const load = (html: string): void => {
+    document.body.innerHTML = html
+    for (const t of document.querySelectorAll('template')) {
+      t.parentElement?.attachShadow({ mode: 'open' }).append(t.content)
+      t.remove()
+    }
+    remember()
+  }
+  const open = (html: string): void => {
+    const next = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html')
+    expect(ready(next, new Headers())).toBe(true)
+    morph(document.body, next.body)
+  }
+
+  test('is told from another one by what the server sent, not by what its element made of it', () => {
+    const tag = `x-shell-${++made}`
+    const page = (text: string, root = 'waits'): string =>
+      `<${tag}><template shadowrootmode="open"><i>${root}</i><slot></slot></template>` +
+      `<fyrqo-outlet>${text}</fyrqo-outlet></${tag}>`
+    load(page('one'))
+    const shell = $(tag)
+    const root = (): string | null | undefined => $(tag).shadowRoot?.querySelector('i')?.textContent
+    customElements.define(
+      tag,
+      class extends HTMLElement {
+        connectedCallback() {
+          const i = this.shadowRoot?.querySelector('i')
+          if (i) i.textContent = 'started'
+        }
+      },
+    )
+    for (const text of ['two', 'three']) {
+      open(page(text))
+      expect([$(tag) === shell, root(), $(tag).textContent]).toEqual([true, 'started', text])
+    }
+    open(page('four', 'waits again'))
+    expect([$(tag) === shell, $(tag).textContent]).toEqual([false, 'four'])
+  })
+
+  test('stays with its element inside another element of the layout', () => {
+    const [outer, inner] = [`x-shell-${++made}`, `x-shell-${++made}`]
+    const page = (text: string, root = 'menu'): string =>
+      `<${outer}><${inner}><template shadowrootmode="open"><i>${root}</i></template></${inner}>` +
+      `<fyrqo-outlet>${text}</fyrqo-outlet></${outer}>`
+    load(page('one'))
+    for (const tag of [outer, inner]) customElements.define(tag, class extends HTMLElement {})
+    for (const root of ['menu', 'other']) {
+      // (The second time for elements that came with a page change.)
+      open(page('two', root))
+      const [shell, menu] = [$(outer), $(inner)]
+      for (const text of ['three', 'four']) {
+        open(page(text, root))
+        expect([$(outer) === shell, $(inner) === menu, shell.textContent]).toEqual([
+          true,
+          true,
+          text,
+        ])
+      }
+      expect(menu.shadowRoot?.textContent).toBe(root)
+    }
+  })
+})
+
+test('an element that is to be kept stays, also with another shadow root from the server', () => {
+  const page = (text: string): string => `<section data-persist="player">${text}</section>`
+  document.body.innerHTML = page('one')
+  const player = $('section')
+  player.attachShadow({ mode: 'open' }).innerHTML = '<i>one</i>'
+  const template = '<template shadowrootmode="open"><i>two</i></template>'
+  const next = new DOMParser().parseFromString(page(template), 'text/html')
+  expect(ready(next, new Headers())).toBe(true)
+  morph(document.body, next.body)
+  expect([$('section') === player, player.textContent, player.shadowRoot?.textContent]).toEqual([
+    true,
+    'one',
+    'one',
+  ])
 })
 
 describe('any other custom element', () => {

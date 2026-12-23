@@ -222,6 +222,14 @@ describe('persist.source', () => {
     done = page(id, null, { items: ['offline'] })
     expect(useStore(cart(id, 'server')).items.value).toEqual(['offline'])
     done()
+    // The first visit: there is no copy yet, and a prerendered page may be next.
+    const first = uid('cart-first')
+    done = page(first, { items: ['server'] }, {})
+    localStorage.removeItem(`fyrqo:${first}`)
+    useStore(cart(first, 'server'))
+    await new Promise((r) => setTimeout(r, 5))
+    expect(saved(first)).toEqual({ items: ['server'] })
+    done()
   })
 
   test('a function decides from both, and what it chose is saved', async () => {

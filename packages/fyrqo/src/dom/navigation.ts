@@ -50,6 +50,8 @@ interface Shared {
   go?: (href: string, options: NavigateOptions & { type: Navigation['type'] }) => Promise<void>
   /** Set by it as well: lets go of the pages it fetched ahead. */
   drop?: () => void
+  /** Set by it: when the server answered with the page on screen (`performance.now()`). */
+  answered?: number
 }
 
 const KEY = NAVIGATION_KEY

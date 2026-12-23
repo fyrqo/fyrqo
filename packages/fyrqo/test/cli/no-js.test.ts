@@ -30,7 +30,7 @@ const DATA_BLOCKS: Record<string, string> = {
 const EXCEPTIONS: { script: string; bytes: number; pages: string[]; reason: string }[] = [
   {
     script: SWAP_SCRIPT,
-    bytes: 280,
+    bytes: 379,
     pages: ['/report', '/es/report'],
     reason:
       'Streaming (`<Suspense>`, `defer`): a region that finishes after the first bytes arrives later in the same response, and HTML alone cannot move it into the place of its fallback. This element does that, once per streamed page; a page that waits for nothing does not get it.',

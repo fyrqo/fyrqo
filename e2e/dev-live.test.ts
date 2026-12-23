@@ -459,6 +459,50 @@ test('an edited store has its new fields and functions in the open page', async 
   await shop.close()
 })
 
+test('with the client router, links open their page in place after an edit to the CSS', async () => {
+  const own = join(temp, 'router')
+  cpSync(join(root, 'packages', 'create-fyrqo', 'template'), own, { recursive: true })
+  writeFileSync(join(own, 'package.json'), '{"type":"module","private":true}')
+  symlinkSync(join(root, 'examples', 'basic', 'node_modules'), join(own, 'node_modules'), 'dir')
+  const settings = "{ inlineCssLimit: 0, app: { navigation: 'client' } }"
+  writeFileSync(join(own, 'fyrqo.config.ts'), `export default ${settings}`)
+  const route = (name: string, to: string, html: string): void => {
+    mkdirSync(join(own, 'src/routes', name), { recursive: true })
+    writeFileSync(
+      join(own, 'src/routes', name, '+page.tsx'),
+      `export default () => <><h1>${html}</h1><a href="${to}">Go</a></>`,
+    )
+  }
+  route('one', '/two', 'One')
+  route('two', '/one', 'Two')
+  const dev = Bun.spawn(
+    ['bun', join(root, 'packages', 'fyrqo', 'bin', 'fyrqo.ts'), 'dev', '--port', String(port + 1)],
+    { cwd: own, stdout: 'ignore', stderr: 'ignore' },
+  )
+  const at = `http://localhost:${port + 1}/one`
+  await until(async () => (await fetch(at, { headers: { accept: 'text/html' } })).ok)
+  const tab = await browser.newPage()
+  let loads = 0
+  tab.on('load', () => loads++)
+  await tab.goto(at)
+  await tab.waitForFunction(() => history.state?.fyrqo === 1)
+  const sheet = join(own, 'src', 'app.css')
+  for (const [i, title] of ['Two', 'One'].entries()) {
+    const spacing = `${i + 3}px`
+    await change(
+      sheet,
+      (css) => `${css}\nh1 { letter-spacing: ${spacing}; }\n`,
+      async () => (await tab.$eval('h1', (h) => getComputedStyle(h).letterSpacing)) === spacing,
+    )
+    await tab.click('a')
+    await until(async () => (await tab.textContent('h1')) === title)
+    expect(await tab.$eval('h1', (h) => getComputedStyle(h).letterSpacing)).toBe(spacing)
+  }
+  expect(loads).toBe(1)
+  await tab.close()
+  dev.kill()
+})
+
 test('a page whose connection for live updates is refused stays as it is', async () => {
   // Like a proxy that passes on pages, and no WebSocket.
   const proxy = Bun.serve({

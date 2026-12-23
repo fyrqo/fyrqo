@@ -340,10 +340,14 @@ export function setStoreSync(sync: StoreSync | undefined): void {
   registry().sync = sync
 }
 
-function serverSnapshot(id: string): Data | undefined {
+/**
+ * What the page on screen brought for a store that starts as `made`. `whole`: all of the page is there, so it is read
+ * once for all stores.
+ */
+function serverSnapshot(id: string, made: Data, whole?: boolean): Data | undefined {
   const reg = registry()
   // Read again on a miss: a streamed page adds state for its later regions as they arrive.
-  if (!reg.serverState?.[id] && typeof document !== 'undefined') {
+  if (!(whole ? reg.serverState : reg.serverState?.[id]) && typeof document !== 'undefined') {
     const state: Data = {}
     for (const el of document.querySelectorAll('#fyrqo-state,[data-fyrqo-state]')) {
       try {
@@ -355,8 +359,16 @@ function serverSnapshot(id: string): Data | undefined {
     }
     reg.serverState = state
   }
-  return reg.serverState?.[id] as Data | undefined
+  const sent = reg.serverState?.[id] as Data | undefined
+  // One that is made for every visitor says nothing of a field that nobody filled: this visitor may have something there.
+  if (!sent || !document.querySelector('#fyrqo-state[data-everybody]')) return sent
+  const filled = others(sent, made)
+  return filled.length ? only(sent, filled) : undefined
 }
+
+/** The fields of `data` that are otherwise in `than`. */
+const others = (data: Data, than: Data): string[] =>
+  Object.keys(data).filter((k) => !deep(data[k], than[k]))
 
 /** The fields a store saves and restores: its signals, and its `reactive` objects. */
 function signalFields(state: object): Fields {
@@ -621,7 +633,7 @@ function create<T extends object>(
     // What the store waits for: an async schema, and the read of the saved copy from an async storage.
     let reading: Promise<void> | undefined
     let forget: (() => void) | undefined
-    const fromServer = browser ? serverSnapshot(id) : undefined
+    const fromServer = browser ? serverSnapshot(id, defaults) : undefined
     if (fromServer) reading = arrive(fromServer, 'the server snapshot', undefined, known)
     const persist = def.options.persist === true ? {} : def.options.persist
     // On the server only an `app` store is saved, to the driver the app chose; other tabs are the browser's.
@@ -653,6 +665,32 @@ function create<T extends object>(
             if (to) reflect(document.documentElement, to, f.value)
           }
         })
+    }
+    // The next page of client navigation brings what the server says by then. A field takes it when that is not what the
+    // server said before, and nobody has changed the field here since (`$dirty`). Whose state it is counts as at the
+    // start (`persist.source`): of what the device saved, a field that is not the server's stays.
+    if (browser) {
+      const source = persist && (persist.source ?? 'storage')
+      const choose = typeof source === 'function' ? source : undefined
+      const said = { ...(source !== 'server' && defaults), ...fromServer }
+      listen(document, 'fyrqo:state', () => {
+        const sent = serverSnapshot(id, defaults, true) ?? {}
+        const now = values(fields)
+        const own = choose ? now : source === 'storage' ? said : baseline.peek()
+        const news = others(sent, said).filter((k) => deep(now[k], own[k]) || deep(now[k], sent[k]))
+        if (!news.length) return
+        const fresh = only(sent, news)
+        Object.assign(said, fresh)
+        const taken: Data = {}
+        const settle = (): void => {
+          baseline.value = { ...baseline.peek(), ...taken }
+        }
+        const next = { ...fresh, ...choose?.(sent, now) }
+        batch(() => {
+          void arrive(next, 'the server snapshot', undefined, taken)?.then(settle)
+          settle()
+        })
+      })
     }
     // The request's session, and other server instances (`sync`): the browser's build has neither.
     if (server && request) reading = fromSession(id, request, fields, arrive)
@@ -1042,8 +1080,9 @@ function setupPersistence(
         const { w } = Object(raw)
         taken = merge(data, (back && w) || 1, 'the saved copy')
       }
-      // The store holds something other than the saved copy (the server's, or what `source` chose): save it.
-      if (data !== saved) edited = true
+      // The store holds something other than the saved copy (the server's, also where there is none yet, or what
+      // `source` chose): save it.
+      if (data !== saved || (server && source === 'server')) edited = true
     } catch (e) {
       // A failing `migrate` (or odd saved data) drops the saved copy instead of breaking the page.
       reportError(e)

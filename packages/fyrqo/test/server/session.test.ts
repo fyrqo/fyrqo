@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { compile } from '#compiler'
-import type { PageModule } from '#router'
+import type { PageModule, Session } from '#router'
 import { SERVER_EXPORTS } from '../../src/compiler/server-exports.ts'
 import { securityRule } from '../../src/config/headers.ts'
 import {
@@ -378,6 +378,74 @@ describe('the handler', () => {
     } finally {
       delete process.env.FYRQO_TEST_SESSION
     }
+  })
+
+  test('the client router is told that the session is another one, and leaves the redirect to the browser', async () => {
+    const act =
+      (change: (session: Session) => unknown, to?: string, status = 303) =>
+      async (ctx: { session: Session }): Promise<Response> => {
+        await change(ctx.session)
+        return to ? new Response(null, { status, headers: { location: to } }) : new Response('here')
+      }
+    const paths = {
+      '/in': act((s) => s.regenerate(), '/me'),
+      '/out': act((s) => s.destroy(), 'https://other.example/'),
+      '/stay': act((s) => s.destroy()),
+      '/keep': act((s) => s.set('a', 1), '/me'),
+      '/again': act((s) => s.destroy(), '/me', 307),
+    }
+    const handle = createHandler({
+      manifest,
+      routes: Object.entries(paths).map(([path, GET]) => ({
+        id: path,
+        pattern: path,
+        layouts: [],
+        endpoint: { GET, POST: GET },
+      })),
+      options: {
+        session: { cookie: 'sid', secretEnv: 'FYRQO_TEST_SESSION' },
+        builtins: [],
+        trustedOrigins: [],
+        dev: false,
+      },
+    })
+    const answers = async (nav?: string) => {
+      const out: unknown[] = []
+      for (const method of ['GET', 'POST'])
+        for (const path of Object.keys(paths)) {
+          const { status, headers } = await handle(
+            new Request(`http://localhost${path}`, {
+              method,
+              headers: { origin: 'http://localhost', ...(nav ? { 'x-fyrqo-nav': nav } : {}) },
+            }),
+            { env: { FYRQO_TEST_SESSION: KEY } },
+          )
+          out.push([path, status, headers.get('location'), headers.get('x-fyrqo-nav')])
+        }
+      return out
+    }
+    const told = [
+      ['/in', 204, '/me', 'session'],
+      ['/out', 204, 'https://other.example/', 'session'],
+      ['/stay', 200, null, 'session'],
+      ['/keep', 303, '/me', null],
+    ]
+    // A `307` keeps the method: the router sends the form again to where it leads.
+    expect(await answers('1')).toEqual([
+      ...told,
+      ['/again', 204, '/me', 'session'],
+      ...told,
+      ['/again', 307, '/me', 'session'],
+    ])
+    // Without the router the browser follows the redirects itself.
+    const plain = [
+      ['/in', 303, '/me', null],
+      ['/out', 303, 'https://other.example/', null],
+      ['/stay', 200, null, null],
+      ['/keep', 303, '/me', null],
+      ['/again', 307, '/me', null],
+    ]
+    expect(await answers()).toEqual([...plain, ...plain])
   })
 
   test('without app.session, ctx.session says how to turn it on', async () => {

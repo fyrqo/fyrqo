@@ -93,8 +93,8 @@ function fontLinks(fonts: readonly string[]): string {
   return html
 }
 
-const stateScript = (state: Record<string, unknown>, first: boolean): string =>
-  `<script type="application/json" ${first ? 'id="fyrqo-state"' : 'data-fyrqo-state'}>${scriptJson(serialize(state))}</script>`
+const stateScript = (state: Record<string, unknown>, first: boolean, everybody = false): string =>
+  `<script type="application/json" ${first ? 'id="fyrqo-state"' : 'data-fyrqo-state'}${everybody ? ' data-everybody' : ''}>${scriptJson(serialize(state))}</script>`
 
 const loaderBody = (manifest: ClientManifest): string =>
   manifest.loader.replace(/<\/script/gi, '<\\/script')
@@ -175,6 +175,10 @@ export interface PageExtras {
   seo: string
 }
 
+/**
+ * A page that is whole. `everybody`: it is made for every visitor (`prerender`, `revalidate`), which its state says: in a
+ * field that nobody filled is not what this visitor has there.
+ */
 export function document(
   app: App,
   head: HeadData,
@@ -185,10 +189,12 @@ export function document(
   path: string,
   nonce: string | undefined,
   own: RouteCss | undefined,
+  everybody = false,
 ): string {
   const tail =
     islands.length > 0
-      ? (state ? stateScript(state, true) : '') + withNonce(loaderScript(app, false), nonce)
+      ? (state ? stateScript(state, true, everybody) : '') +
+        withNonce(loaderScript(app, false), nonce)
       : ''
   return `${documentStart(app, head, islands, false, extras, path, nonce, own)}${body}${tail}</body></html>`
 }

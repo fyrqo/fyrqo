@@ -12,7 +12,8 @@ import {
   RESOURCE_STALE_TIME,
 } from '#config/defaults'
 import { trust } from '#config/guards'
-import { dropPrefetched } from '#config/prefetched'
+import { RESOURCE_COPY } from '#config/keys'
+import { dropPrefetched, pageTime } from '#config/prefetched'
 import {
   batch,
   computed,
@@ -134,6 +135,11 @@ interface Entry<T> extends Common {
   run: number
   abort?: AbortController | undefined
   pending?: Promise<void> | undefined
+  /** When its last fetch began, and when what it holds was asked for (`performance.now()`). */
+  began: number
+  asOf: number
+  /** The `initial` it took last. */
+  seed?: T
 }
 
 const cache = new Map<string, Common>()
@@ -163,6 +169,8 @@ function entry<T>(key: readonly unknown[], data: Signal<T | undefined>): Entry<T
     users: 0,
     stale: false,
     run: 0,
+    began: 0,
+    asOf: -1,
   }
 }
 
@@ -235,6 +243,8 @@ function start<T>(e: Entry<T>, how: Fetching<T>, force: boolean): Promise<void> 
   const controller = new AbortController()
   e.abort = controller
   const run = ++e.run
+  const began = performance.now()
+  e.began = began
   e.stale = false
   batch(() => {
     e.status.value = e.data.peek() === undefined ? 'loading' : 'refreshing'
@@ -251,6 +261,7 @@ function start<T>(e: Entry<T>, how: Fetching<T>, force: boolean): Promise<void> 
           e.updatedAt.value = Date.now()
           e.status.value = 'success'
         })
+        e.asOf = began
         return
       } catch (error) {
         if (!latest()) return
@@ -364,7 +375,7 @@ function sourced<S, T>(
     if (!cacheKey) return entry(key, signal<T | undefined>(seed))
     const name = named === undefined && value === true ? cacheKey : `${cacheKey}:${idOf(key)}`
     const copy = persistedStore<T | undefined>(
-      `resource:${name}`,
+      RESOURCE_COPY + name,
       seed,
       {
         storage: options.storage ?? 'session',
@@ -418,14 +429,27 @@ function sourced<S, T>(
       return
     }
     const key = keyFor(value)
-    const seeded = (): Entry<T> => {
-      const e = make(value, first ? initial : undefined, key)
-      // `initial` is fresh for `staleTime`: with none, it is fetched again once, as before.
-      if (first && initial !== undefined && staleTime > 0) e.updatedAt.value = Date.now()
-      return e
-    }
-    const e = key ? shared(idOf(key), seeded, maxEntries) : seeded()
+    const seed = first ? initial : undefined
     first = false
+    const seeded = (): Entry<T> => make(value, seed, key)
+    const e = key ? shared(idOf(key), seeded, maxEntries) : seeded()
+    // What a page brings is newer than what was asked for before the page was. (An `initial` that is always the same
+    // and is not fresh, such as an empty list, only stands in until the first answer.)
+    const at = pageTime()
+    if (seed !== undefined && at > e.asOf && (staleTime > 0 || !deep(seed, e.seed))) {
+      if (e.began < at) stop(e)
+      batch(() => {
+        e.data.value = how.merge(e.data.peek(), seed)
+        e.error.value = undefined
+        e.status.value = e.pending ? 'refreshing' : 'success'
+        // `initial` is fresh for `staleTime`: with none, it is fetched again once, as before. A page that was fetched
+        // ahead has it from then.
+        if (staleTime > 0) e.updatedAt.value = Date.now() - (at && performance.now() - at)
+      })
+      e.asOf = at
+      e.seed = seed
+      e.stale = false
+    }
     // `refetch` uses this resource's fetcher; `invalidate` the latest reader's.
     own = (force) => start(e, { ...how, fetch: (signal) => fetcher(value, { signal }) }, force)
     e.load = own

@@ -9,3 +9,9 @@ export function dropPrefetched(): void {
   const router: { drop?: () => void } | undefined = Reflect.get(globalThis, NAVIGATION_KEY)
   router?.drop?.()
 }
+
+/** When the server answered with the page on screen (`performance.now()`); 0 for the page the browser loaded. */
+export function pageTime(): number {
+  const router: { answered?: number } | undefined = Reflect.get(globalThis, NAVIGATION_KEY)
+  return router?.answered ?? 0
+}

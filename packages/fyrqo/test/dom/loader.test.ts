@@ -1,10 +1,10 @@
 import './setup.ts'
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { ISLAND_IDLE_TIMEOUT } from '#config/defaults'
 import { type Signal, signal } from '#core'
-import { morph, type Noted } from '../../src/dom/morph.ts'
+import { begin, mergeHead, morph, type Noted } from '../../src/dom/morph.ts'
 import { growth, MAX_GROWTH } from '../core/leak.ts'
 
 /*
@@ -558,18 +558,63 @@ test('typing and links keep their native defaults while the island module is loa
   island.remove()
 })
 
-test('with the client router, it notes what the server sent for the elements of an app, and not the page around them', async () => {
-  document.body.innerHTML =
-    '<x-noted-app>Shop<fyrqo-outlet><x-noted-card>1</x-noted-card></fyrqo-outlet></x-noted-app>'
-  await import('../../src/dom/loader-router.ts')
-  const noted = [...document.querySelectorAll<Noted>('body *')].map((el) => [
-    el.localName,
-    el.$$html === el.outerHTML,
-  ])
-  document.body.innerHTML = ''
-  expect(noted).toEqual([
-    ['x-noted-app', true],
-    ['fyrqo-outlet', false],
-    ['x-noted-card', true],
-  ])
+describe('with the client router', () => {
+  const { head, body } = document
+  // (Another copy of the module each time: a page runs it once.)
+  const load = (name: string): Promise<unknown> => import(`../../src/dom/loader-router.ts?${name}`)
+  afterEach(() => {
+    // Other test files share this document.
+    body.innerHTML = ''
+    for (const name of ['class', 'data-theme']) body.removeAttribute(name)
+    for (const note of ['$$page', '$$tag']) Reflect.deleteProperty(body, note)
+  })
+
+  test('it notes what the server sent for the elements of an app, and not the page around them', async () => {
+    body.innerHTML =
+      '<x-noted-app>Shop<fyrqo-outlet><x-noted-card>1</x-noted-card></fyrqo-outlet></x-noted-app>'
+    await load('elements')
+    const noted = [...body.querySelectorAll<Noted>('*')].map((el) => [
+      el.localName,
+      el.$$html === el.outerHTML,
+    ])
+    expect(noted).toEqual([
+      ['x-noted-app', true],
+      ['fyrqo-outlet', false],
+      ['x-noted-card', true],
+    ])
+  })
+
+  test('what an island adds before the router starts is not of the page, and stays when the page changes', async () => {
+    const page = (menu: string, html: string): string =>
+      `<fyrqo-island data-s="interaction">${menu}</fyrqo-island><main>${html}</main>`
+    body.innerHTML = page('<i>Menu</i>', '<p>one</p>')
+    await load('first')
+    const add = (to: Element, tag: string): Element => {
+      const el = to.appendChild(document.createElement(tag))
+      el.className = 'added'
+      return el
+    }
+    const styles = add(head, 'style')
+    add(body, 'ul')
+    body.className = 'ready'
+    body.dataset.theme = 'dark'
+    // It takes its menu out of itself. A part of the page that a script moves is still the page's, and so is what the
+    // stream brings last: the state of the stores.
+    for (const part of ['i', 'p']) body.append(body.querySelector(part) ?? '')
+    add(body, 'script').setAttribute('type', 'application/json')
+    begin()
+    const next = document.implementation.createHTMLDocument('')
+    next.body.innerHTML = page('<i>Menu</i>', 'two')
+    // (A page that comes later can bring the loader once more.)
+    for (const again of [false, true]) {
+      if (again) await load('again')
+      mergeHead(next)
+      morph(body, next.body)
+      expect(body.outerHTML).toBe(
+        `<body class="ready" data-theme="dark">${page('', 'two')}<ul class="added"></ul><i>Menu</i></body>`,
+      )
+      expect(styles.isConnected).toBe(true)
+    }
+    styles.remove()
+  })
 })

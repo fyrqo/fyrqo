@@ -258,22 +258,31 @@ export function clearPagesAhead(request: Request, response: Response): Response 
   return editHeaders(response, (h) => h.append('clear-site-data', CLEAR_PAGES_AHEAD))
 }
 
-/** A browser fetch cannot follow a cross-origin POST redirect without CORS. Let the document navigate instead. */
-export function navigationRedirect(request: Request, response: Response): Response {
-  if (
-    request.method !== 'POST' ||
-    ![301, 302, 303].includes(response.status) ||
-    request.headers.get(NAV_HEADER) !== '1'
-  )
-    return response
+/**
+ * What the client router has to be told, as its `fetch` follows a redirect without a word: a form that leads to another
+ * origin, which only a document can follow without CORS, and (`session`) that the visitor's session ended or another one
+ * began. The router then lets the document go to where the answer leads. (Not after a `307` or `308` to a form: that one
+ * is sent again there.)
+ */
+export function navigationRedirect(
+  request: Request,
+  response: Response,
+  session = false,
+): Response {
+  if (request.headers.get(NAV_HEADER) !== '1') return response
   const target = response.headers.get('location')
-  if (!target || !URL.canParse(target, request.url)) return response
-  const url = new URL(target, request.url)
-  if (url.origin === new URL(request.url).origin || !/^https?:$/.test(url.protocol)) return response
+  const leads = [301, 302, 303, ...(UNSAFE.has(request.method) ? [] : [307, 308])]
+  const to =
+    leads.includes(response.status) && target && URL.canParse(target, request.url)
+      ? new URL(target, request.url)
+      : null
+  const away = to?.origin !== new URL(request.url).origin
+  if (!to || !/^https?:$/.test(to.protocol) || !(session || (away && request.method === 'POST')))
+    return session ? editHeaders(response, (h) => h.set(NAV_HEADER, 'session')) : response
   const headers = new Headers(response.headers)
   headers.delete('content-length')
-  headers.set('location', url.href)
-  headers.set(NAV_HEADER, 'redirect')
+  if (away) headers.set('location', to.href)
+  headers.set(NAV_HEADER, session ? 'session' : 'redirect')
   headers.set('cache-control', 'private, no-store')
   void response.body?.cancel().catch(() => {})
   return new Response(null, { status: 204, headers })

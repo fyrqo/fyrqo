@@ -200,17 +200,26 @@ pub(crate) fn clear_pages_ahead(method: &http::Method, response: &mut Response) 
     }
 }
 
+/// What the client router has to be told, as its `fetch` follows a redirect without a word: a form that leads to another
+/// origin, which only a document can follow without CORS, and (`session`) that the visitor's session ended or another
+/// one began. The router then lets the document go to where the answer leads. (Not after a `307` or `308` to a form:
+/// that one is sent again there.) `origin`: the request's.
 pub(crate) fn navigation_redirect(
     method: &http::Method,
     headers: &http::HeaderMap,
     origin: &str,
+    session: bool,
     response: &mut Response,
 ) {
     let name = crate::defaults::NAV_HEADER;
-    if method != http::Method::POST
-        || !matches!(response.status().as_u16(), 301..=303)
-        || !headers.get(name).is_some_and(|v| v == "1")
-    {
+    if !headers.get(name).is_some_and(|v| v == "1") {
+        return;
+    }
+    if session {
+        response.headers_mut().insert(name, HeaderValue::from_static("session"));
+    }
+    let status = response.status().as_u16();
+    if !(matches!(status, 301..=303) || matches!(status, 307 | 308) && !changes(method)) {
         return;
     }
     let Some(raw) = response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()) else { return };
@@ -219,32 +228,61 @@ pub(crate) fn navigation_redirect(
     } else {
         raw.to_string()
     };
-    let Some(to) = crate::Url::parse(&target) else { return };
-    if !matches!(to.protocol.as_str(), "http:" | "https:") || to.origin() == origin {
-        return;
-    }
-    let Ok(location) = HeaderValue::from_str(&target) else { return };
+    let leaves = match crate::Url::parse(&target) {
+        Some(to) => {
+            matches!(to.protocol.as_str(), "http:" | "https:")
+                && (session || (method == http::Method::POST && to.origin() != origin))
+        }
+        // A path of the app.
+        None => session,
+    };
+    let Some(location) = HeaderValue::from_str(&target).ok().filter(|_| leaves) else { return };
     *response.status_mut() = StatusCode::NO_CONTENT;
     *response.body_mut() = Body::Empty;
     let h = response.headers_mut();
     h.remove(header::CONTENT_LENGTH);
     h.insert(header::LOCATION, location);
-    h.insert(name, HeaderValue::from_static("redirect"));
+    if !session {
+        h.insert(name, HeaderValue::from_static("redirect"));
+    }
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
 }
 
 #[cfg(test)]
 mod navigation {
     use super::*;
-    #[test]
-    fn only_external_navigation_posts_are_handed_to_the_document() {
+    fn router() -> http::HeaderMap {
         let mut h = http::HeaderMap::new();
         h.insert(crate::defaults::NAV_HEADER, HeaderValue::from_static("1"));
+        h
+    }
+    #[test]
+    fn only_external_navigation_posts_are_handed_to_the_document() {
         for (url, code) in [("/ok", 303), ("https://one.test/done", 303), ("https://two.test/checkout", 204)] {
             let mut response = redirect(url, 303);
-            navigation_redirect(&http::Method::POST, &h, "https://one.test", &mut response);
+            navigation_redirect(&http::Method::POST, &router(), "https://one.test", false, &mut response);
             assert_eq!(response.status().as_u16(), code);
             assert_eq!(response.headers()["location"], url);
         }
+    }
+    #[test]
+    fn a_session_that_ended_or_began_is_told_and_its_redirect_is_the_documents() {
+        let told = |headers: &http::HeaderMap, mut response: Response| {
+            navigation_redirect(&http::Method::GET, headers, "https://one.test", true, &mut response);
+            let h = response.headers();
+            let word = h.get(crate::defaults::NAV_HEADER).map(|v| v.to_str().unwrap().to_owned());
+            (response.status().as_u16(), word)
+        };
+        for url in ["/", "https://one.test/done", "https://two.test/checkout"] {
+            assert_eq!(told(&router(), redirect(url, 303)), (204, Some("session".into())));
+        }
+        assert_eq!(told(&router(), Response::default()), (200, Some("session".into())));
+        // One that keeps the method: a form is sent again to where it leads, by the router.
+        assert_eq!(told(&router(), redirect("/", 307)), (204, Some("session".into())));
+        let mut again = redirect("/", 308);
+        navigation_redirect(&http::Method::POST, &router(), "https://one.test", true, &mut again);
+        assert_eq!(again.status().as_u16(), 308);
+        // Without the router the browser follows the redirect itself.
+        assert_eq!(told(&http::HeaderMap::new(), redirect("/", 303)), (303, None));
     }
 }

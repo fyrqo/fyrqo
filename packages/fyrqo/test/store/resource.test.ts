@@ -127,6 +127,70 @@ describe('resource: shared cache', () => {
     expect(once.data.value).toBe('fetched')
   })
 
+  test('the data of a page that opens later is newer than what is in memory, until something newer comes', async () => {
+    const key = uid('price')
+    let price = 110
+    const api = server(5, () => price)
+    /** An island of the page that is open, with the data of its loader. */
+    const mount = (initial?: number) =>
+      createRoot(() =>
+        resource(() => 1, api.fetch, {
+          key: [key],
+          staleTime: 60_000,
+          ...(initial === undefined ? {} : { initial }),
+        }),
+      )
+    const router = Reflect.get(globalThis, NAVIGATION_KEY)
+    /** Client navigation puts in a page that the server answered with at this time. */
+    const opens = (answered = performance.now()) =>
+      Reflect.set(globalThis, NAVIGATION_KEY, { answered })
+    try {
+      const shown = mount(100)
+      // A page that was fetched ahead: what it brings is as old as its answer.
+      opens(performance.now() - 50)
+      mount(80)
+      expect([shown.data.value, shown.status.value, api.calls.length]).toEqual([80, 'success', 0])
+      expect(Date.now() - shown.updatedAt.value).toBeGreaterThanOrEqual(50)
+      // Asked for after the page came: newer than the page, also for an island that starts later on it.
+      const page = performance.now()
+      await tick(1)
+      await shown.refetch()
+      expect(mount(80).data.value).toBe(110)
+      // So it is than a page that was fetched ahead before.
+      opens(page)
+      expect(mount(90).data.value).toBe(110)
+      // An answer that was asked for before the page is older, though it comes later.
+      price = 70
+      const late = shown.refetch()
+      expect(shown.status.value).toBe('refreshing')
+      await tick(1)
+      opens()
+      mount(60)
+      await late
+      await tick(10)
+      expect([shown.data.value, shown.status.value]).toEqual([60, 'success'])
+      expect(api.calls.at(-1)?.signal.aborted).toBe(true)
+    } finally {
+      Reflect.set(globalThis, NAVIGATION_KEY, router)
+    }
+  })
+
+  test('an `initial` that only stands in for the data does not take the place of data', async () => {
+    const key = uid('orders')
+    const api = server(5, () => ['chair'])
+    const mount = () => createRoot(() => resource(() => 1, api.fetch, { key: [key], initial: [] }))
+    const router = Reflect.get(globalThis, NAVIGATION_KEY)
+    try {
+      mount()
+      await tick(15)
+      Reflect.set(globalThis, NAVIGATION_KEY, { answered: performance.now() })
+      const next = mount()
+      expect([next.data.value, next.status.value]).toEqual([['chair'], 'refreshing'])
+    } finally {
+      Reflect.set(globalThis, NAVIGATION_KEY, router)
+    }
+  })
+
   test('invalidate by prefix or test refetches the entries in use, and marks the rest stale', async () => {
     const key = uid('todos')
     let version = 1

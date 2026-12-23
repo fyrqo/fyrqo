@@ -427,6 +427,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   JOBS_ZONE_YEARS: fixed(
     "How far ahead the build writes a time zone's offsets for the Rust runtime; the next build writes them again.",
   ),
+  NAV_FOCUS_MAX_ENTRIES: fixed(
+    "How many pages back the client router remembers what had the focus. A browser keeps about as many entries of a tab's history, so more would never be asked for.",
+  ),
   NAV_STEP_TIMEOUT: fixed(
     'How long the client router waits for a history step of its own that the browser never delivered. It only ends a wait that would otherwise never end; a browser delivers the step within a few milliseconds.',
   ),

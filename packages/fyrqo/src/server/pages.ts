@@ -263,8 +263,9 @@ async function renderDocument(
   if (prerender) {
     const body = await renderToStringAsync(render, renderCtx, timeout)
     const state = renderCtx.scope ? collectState(renderCtx.scope) : null
+    const { islands } = renderCtx
     return htmlResponse(
-      document(app, head, body, renderCtx.islands, state, extras, ctx.url.pathname, ctx.nonce, own),
+      document(app, head, body, islands, state, extras, ctx.url.pathname, ctx.nonce, own, true),
       status,
       headers,
     )
