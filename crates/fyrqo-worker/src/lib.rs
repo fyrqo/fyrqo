@@ -423,7 +423,7 @@ impl KvStore for WorkersKv {
     }
     fn set<'a>(&'a self, key: &'a str, value: &'a Value, ttl: Option<f64>) -> BoxFuture<'a, fyrqo::Result<()>> {
         Box::pin(async move {
-            let mut put = self.0.put(key, fyrqo::data::encode(value)?).map_err(other)?;
+            let mut put = self.0.put(key, fyrqo::data::encode(key, value)?).map_err(other)?;
             if let Some(t) = ttl {
                 put = put.expiration_ttl(kv_ttl(t));
             }

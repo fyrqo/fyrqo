@@ -95,7 +95,7 @@ export function cloudflareKv(bindings: Bindings, name?: string): KvStore {
       return text === null ? null : JSON.parse(text)
     },
     async set(key, value, options) {
-      await kv().put(key, encode(value), kvTtl(options?.ttl))
+      await kv().put(key, encode(key, value), kvTtl(options?.ttl))
     },
     async delete(key) {
       await kv().delete(key)
@@ -245,7 +245,7 @@ export function memoryKv(clients?: ClientKeys): KvStore {
       return text === undefined ? null : JSON.parse(text)
     },
     async set(key, value, options) {
-      of(key).set(key, encode(value), options?.ttl)
+      of(key).set(key, encode(key, value), options?.ttl)
     },
     async increment(key, { ttl }) {
       const count = Number(of(key).get(key) ?? 0) + 1

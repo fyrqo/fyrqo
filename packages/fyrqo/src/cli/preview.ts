@@ -67,6 +67,8 @@ const exported = (path: string): string =>
   existsSync(path) ? path : path.replace(/\.html$/, '/index.html')
 
 const exportedFiles: Files = {
+  // The folder has no `about.html` where `stat` finds one: ask it each time.
+  has: () => true,
   stat: (path) => bunFiles.stat(exported(path)),
   body: (path, start, end) => bunFiles.body(exported(path), start, end),
 }

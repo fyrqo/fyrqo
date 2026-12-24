@@ -145,7 +145,14 @@ fn expand_export(mark: &str, f: ItemFn) -> TokenStream {
         });
         call_args.push(if by_ref { quote!(&#var) } else { quote!(#var) });
     }
-    let awaited = if f.sig.asyncness.is_some() { quote!(.await) } else { quote!() };
+    let called = if f.sig.asyncness.is_some() {
+        quote!(#name(#(#call_args),*).await)
+    } else {
+        quote! {{
+            static __QUICK: ::std::sync::atomic::AtomicU32 = ::std::sync::atomic::AtomicU32::new(0);
+            ::fyrqo::bridge::call_plain(&__QUICK, || #name(#(#call_args),*))
+        }}
+    };
     let unwrap = if is_result(&f.sig.output) { quote!(.map_err(|e| e.to_string())?) } else { quote!() };
     let missing = found::check(mark, name);
     let expanded = quote! {
@@ -159,7 +166,7 @@ fn expand_export(mark: &str, f: ItemFn) -> TokenStream {
         ) -> ::fyrqo::BoxFuture<'static, ::std::result::Result<::fyrqo::serde_json::Value, ::std::string::String>> {
             ::std::boxed::Box::pin(async move {
                 #(#binds)*
-                let __out = #name(#(#call_args),*) #awaited #unwrap;
+                let __out = #called #unwrap;
                 ::fyrqo::serde_json::to_value(&__out).map_err(|e| e.to_string())
             })
         }
@@ -206,14 +213,13 @@ fn hook(which: &str, attr: TokenStream, item: TokenStream) -> TokenStream {
     let wrapper = format_ident!("{}{}", EXPORT_WRAPPER_PREFIX, name);
     let call = if which == "before" {
         quote! {
-            let __out = #name(__ctx.clone()).await.map_err(|e| e.to_string())?;
+            let __out = #name(__ctx.clone()).await;
             ::fyrqo::hook_bridge::before_json(__out, &__ctx).await
         }
     } else {
         quote! {
             let __response = ::fyrqo::hook_bridge::response_from_json(__args.get(1).unwrap_or(&::fyrqo::serde_json::Value::Null));
-            let __out = #name(__ctx, __response).await.map_err(|e| e.to_string())?;
-            ::fyrqo::hook_bridge::after_json(__out).await
+            ::fyrqo::hook_bridge::after_json(#name(__ctx, __response).await).await
         }
     };
     let missing = found::check(which, name);

@@ -188,7 +188,7 @@ fn route_dispatch_serves_the_same_payload_without_html() {
             http::Request::builder().uri("/not-found").header("accept", "text/html").body(Body::Empty).unwrap();
         let response = block_on(app.fetch(missing, platform));
         assert_eq!(response.status(), 404);
-        assert!(response.headers()["content-type"].to_str().unwrap().starts_with("application/json"));
+        assert_eq!(response.headers()["content-type"], "application/problem+json");
     }
 }
 

@@ -44,6 +44,9 @@ test('Rust runtime: custom scheme, IPC commands, bundled app data, linked crates
   expect(lib).toContain('#[path = "../../dist/tauri/app.rs"]')
   expect(lib).toContain('register_asynchronous_uri_scheme_protocol(fyrqo_tauri::SCHEME')
   expect(lib).toContain('generate_handler![fyrqo_open, fyrqo_send, fyrqo_close]')
+  // The user's own folder for what the app stores, and an end for its jobs.
+  expect(lib).toContain('Handler::load_in(app::app(), &dist, &data)')
+  expect(lib).toContain('handler.stop()')
   const cap = JSON.parse(f['capabilities/default.json'] as string)
   expect(cap.permissions).toContain('core:app:allow-exit')
   expect(cap.remote.urls).toContain('fyrqo://localhost/*')

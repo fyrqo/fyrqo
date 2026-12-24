@@ -100,9 +100,20 @@ async fn http3_server(
     app: Arc<dyn fyrqo_server::Fetch>,
     limits: &str,
 ) -> (fyrqo_server::Running, CertificateDer<'static>) {
+    http3_server_that_stops(name, app, limits, 10_000).await
+}
+
+/// The same with a time for its stop, in milliseconds.
+async fn http3_server_that_stops(
+    name: &str,
+    app: Arc<dyn fyrqo_server::Fetch>,
+    limits: &str,
+    timeout: u64,
+) -> (fyrqo_server::Running, CertificateDer<'static>) {
     let (cert, key, der) = certificate(&tempdir(name), "a");
     let options = ServeOptions::from_json(&format!(
-        r#"{{ "tls": {{ "cert": {cert:?}, "key": {key:?}, "http3": true }}, "limits": {limits}, "shutdown": {{ "signals": false }} }}"#,
+        r#"{{ "tls": {{ "cert": {cert:?}, "key": {key:?}, "http3": true }}, "limits": {limits},
+            "shutdown": {{ "signals": false, "timeout": {timeout} }} }}"#,
     ))
     .unwrap();
     (fyrqo_server::serve(app, options, local()).await.unwrap(), der)
@@ -186,7 +197,9 @@ async fn stopping_drains_an_accepted_http3_response() {
             tokio::task::yield_now().await;
         }
         release.notify_one();
-        assert_eq!(stream.recv_response().await.unwrap().status(), 200);
+        let response = stream.recv_response().await.unwrap();
+        // Over HTTP/1.1 it says `Connection: close` now. A client refuses an HTTP/3 answer with that.
+        assert_eq!((response.status().as_u16(), response.headers().get("connection")), (200, None));
         let mut body = Vec::new();
         while let Some(mut chunk) = stream.recv_data().await.unwrap() {
             body.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining()));
@@ -197,6 +210,102 @@ async fn stopping_drains_an_accepted_http3_response() {
     })
     .await
     .unwrap();
+}
+
+/// The port of a slow line to the server on `port`: a datagram of the server takes a millisecond or two.
+async fn slow_line(port: u16) -> u16 {
+    let near = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let far = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    far.connect(("127.0.0.1", port)).await.unwrap();
+    let line = near.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut up, mut down) = ([0; 2048], [0; 2048]);
+        let mut client = None;
+        loop {
+            tokio::select! {
+                Ok((size, from)) = near.recv_from(&mut up) => {
+                    client = Some(from);
+                    let _ = far.send(&up[..size]).await;
+                }
+                Ok(size) = far.recv(&mut down) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                    let _ = near.send_to(&down[..size], client.unwrap()).await;
+                }
+                else => return,
+            }
+        }
+    });
+    line
+}
+
+/// The handler is done and QUIC has all of the answer, but the line is slow: most of it still waits on the server when
+/// that stops.
+#[tokio::test]
+async fn a_stop_waits_for_an_http3_answer_that_is_still_on_its_way() {
+    const LARGE: usize = 1_000_000;
+    let app = FetchFn(|_: Request, _: Arc<dyn Platform>| async { fyrqo::text("x".repeat(LARGE), 200) });
+    let (running, der) = http3_server("h3-tail", Arc::new(app), "{}").await;
+    let (peer, mut http) = http3_client(slow_line(running.addr.port()).await, &der).await;
+    let mut stream = http.send_request(http::Request::get("https://localhost/").body(()).unwrap()).await.unwrap();
+    stream.finish().await.unwrap();
+    assert_eq!(stream.recv_response().await.unwrap().status(), 200);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let stopped = tokio::spawn(running.stop());
+    let mut got = 0;
+    while let Some(chunk) = stream.recv_data().await.expect("the server left in the middle of its answer") {
+        got += chunk.remaining();
+    }
+    assert_eq!(got, LARGE);
+    // The client says nothing more and keeps its connection: the stop does not wait for that until its deadline.
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(6), stopped).await;
+    ended.expect("the stop still waits for a client that has everything").unwrap();
+    drop(peer);
+}
+
+/// A server that can't wait any longer says so. Its process ends then, and over UDP no system tells the clients.
+#[tokio::test]
+async fn a_stop_at_its_deadline_tells_its_http3_clients() {
+    let (listens, server) = tokio::sync::oneshot::channel();
+    let (stop, asked) = tokio::sync::oneshot::channel::<()>();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let start = entered.clone();
+    // Like a process: nothing of it runs any more once its stop is over.
+    let process = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().event_interval(1).enable_all().build().unwrap();
+        runtime.block_on(async {
+            let app = FetchFn(move |_: Request, _: Arc<dyn Platform>| {
+                start.notify_one();
+                std::future::pending()
+            });
+            let (running, der) = http3_server_that_stops("h3-deadline", Arc::new(app), "{}", 300).await;
+            listens.send((running.addr.port(), der)).unwrap();
+            asked.await.unwrap();
+            running.stop().await;
+        });
+    });
+    let (port, der) = server.await.unwrap();
+    let (_endpoint, conn) = quic(port, &der).await;
+    let (mut driver, mut http) = h3::client::new(h3_quinn::Connection::new(conn.clone())).await.unwrap();
+    tokio::spawn(async move { driver.wait_idle().await });
+    let mut stream = http.send_request(http::Request::get("https://localhost/").body(()).unwrap()).await.unwrap();
+    stream.finish().await.unwrap();
+    entered.notified().await;
+    stop.send(()).unwrap();
+    let told = tokio::time::timeout(std::time::Duration::from_secs(5), conn.closed()).await;
+    assert!(matches!(told, Ok(quinn::ConnectionError::ApplicationClosed(_))), "{told:?}");
+    process.join().unwrap();
+}
+
+/// RFC 9114, section 4.2: an answer has none of the fields that speak of an HTTP/1.1 connection. This one does there.
+#[tokio::test]
+async fn an_http3_answer_has_no_fields_of_an_http1_connection() {
+    let (running, der) = http3_server("h3-fields", echo(), r#"{ "bodyBytes": 10 }"#).await;
+    let port = running.addr.port();
+    let (_endpoint, mut http) = http3_client(port, &der).await;
+    let large = http::Request::post("https://localhost/").header("content-length", "11").body(()).unwrap();
+    let response = http.send_request(large).await.unwrap().recv_response().await.unwrap();
+    assert_eq!((response.status().as_u16(), response.headers().get("connection")), (413, None));
+    running.stop().await;
 }
 
 #[tokio::test]
@@ -327,30 +436,38 @@ async fn a_lost_http3_connection_does_not_stop_a_write() {
     running.stop().await;
 }
 
-#[tokio::test]
-async fn a_renewed_certificate_is_used_without_a_restart() {
+#[test]
+fn a_renewed_certificate_is_used_without_a_restart() {
+    use fyrqo_server::tls::Certs;
+    use std::path::Path;
     let dir = tempdir("renew");
     let (cert, key, old) = certificate(&dir, "live");
-    let tls = fyrqo_server::spec::TlsOptions {
-        cert: Some(cert.to_str().unwrap().into()),
-        key: Some(key.to_str().unwrap().into()),
-        ..Default::default()
-    };
-    let certs = fyrqo_server::tls::Certs::new(tls).unwrap();
-    let served = |c: &fyrqo_server::tls::Certs| c.current_der();
-    assert_eq!(served(&certs), Some(old));
-    // A renewal: new files (a later modification time), then a check.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     let (fresh_cert, fresh_key, fresh) = certificate(&dir, "next");
-    std::fs::rename(fresh_cert, &cert).unwrap();
-    std::fs::rename(fresh_key, &key).unwrap();
-    certs.refresh();
-    assert_eq!(served(&certs), Some(fresh.clone()));
+    let load = |cert: &Path, key: &Path| {
+        let file = |path: &Path| Some(path.to_str().unwrap().to_string());
+        Certs::new(fyrqo_server::spec::TlsOptions { cert: file(cert), key: file(key), ..Default::default() })
+    };
+    // No client could connect to a server with such a pair.
+    let refused = load(&fresh_cert, &key).unwrap_err();
+    assert_eq!(refused, "[fyrqo] server.tls: the certificate and the key do not belong together");
+    let certs = load(&cert, &key).unwrap();
+    assert_eq!(certs.current_der(), Some(old.clone()));
+    let mut seconds = 0;
+    // Puts a file in place of another, later than the last one, then checks.
+    let mut renewed = |from: &Path, to: &Path| {
+        seconds += 1;
+        std::fs::copy(from, to).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(seconds);
+        std::fs::File::options().write(true).open(to).unwrap().set_modified(later).unwrap();
+        certs.refresh();
+        certs.current_der()
+    };
+    // The certificate comes first: until its key is there, the pair in use stays.
+    assert_eq!(renewed(&fresh_cert, &cert), Some(old));
+    assert_eq!(renewed(&fresh_key, &key), Some(fresh.clone()));
     // A broken file keeps the certificate in use.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    std::fs::write(&cert, "not a certificate").unwrap();
-    certs.refresh();
-    assert_eq!(served(&certs), Some(fresh.clone()));
+    std::fs::write(&fresh_cert, "not a certificate").unwrap();
+    assert_eq!(renewed(&fresh_cert, &cert), Some(fresh));
 }
 
 #[tokio::test]
@@ -409,6 +526,10 @@ fn a_self_signed_certificate_is_kept_and_renewed() {
     let (renamed, _, made) = self_signed_files(&dir, &more, 90).unwrap();
     assert!(made);
     assert_ne!(renamed, cert);
+    // The key of another certificate beside it: a new pair.
+    std::fs::write(dir.join("key.pem"), rcgen::KeyPair::generate().unwrap().serialize_pem()).unwrap();
+    assert!(self_signed_files(&dir, &more, 90).unwrap().2);
+    assert!(!self_signed_files(&dir, &more, 90).unwrap().2);
     // Expired: a new one. (One made to expire at once, as a kept one would.)
     let mut params = rcgen::CertificateParams::new(more.clone()).unwrap();
     params.not_after = rcgen::date_time_ymd(2020, 1, 1);

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, test } from 'bun:test'
-import { gzipSync } from 'node:zlib'
+import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync } from 'node:zlib'
 import { allowedHost, configureFetch, fetch } from '../../src/server/outbound.ts'
 
 // The upstream: what each path answers. The messages checked here are the Rust runtime's
@@ -31,6 +31,22 @@ const upstream = Bun.serve({
     if (url.pathname === '/slow') {
       await Bun.sleep(Number(url.search.slice(1) || 2000))
       return new Response('late')
+    }
+    if (url.pathname === '/length') return new Response(req.headers.get('content-length'))
+    // Two files after each other, as a log server joins them; and `deflate` without its zlib header.
+    if (url.pathname === '/joined')
+      return new Response(Buffer.concat([gzipSync('one '), gzipSync('two')]), {
+        headers: { 'content-encoding': 'gzip' },
+      })
+    if (url.pathname === '/raw')
+      return new Response(deflateRawSync('one two'), { headers: { 'content-encoding': 'deflate' } })
+    // A body with zeros after it, up to a full block.
+    if (url.pathname === '/padded') {
+      const coding = url.search.slice(1)
+      const coded = { gzip: gzipSync, deflate: deflateSync }[coding] ?? brotliCompressSync
+      return new Response(Buffer.concat([coded('one two'), Buffer.alloc(500)]), {
+        headers: { 'content-encoding': coding },
+      })
     }
     if (url.pathname === '/big') return new Response('x'.repeat(2000))
     if (url.pathname === '/gzip')
@@ -101,6 +117,23 @@ test('the request carries method, headers, body and the defaults', async () => {
   expect((await thrown(fetch('file:///etc/passwd'))).message).toBe(
     'fetch: file: URLs are not supported in server code',
   )
+})
+
+test('an empty POST, a joined answer, and an address with a password', async () => {
+  for (const method of ['POST', 'PUT', 'PATCH'])
+    expect([method, await (await fetch(`${base}/length`, { method })).text()]).toEqual([
+      method,
+      '0',
+    ])
+  for (const path of ['/joined', '/raw', '/padded?gzip', '/padded?deflate', '/padded?br'])
+    expect([path, await (await fetch(`${base}${path}`)).text()]).toEqual([path, 'one two'])
+  const named = `http://user:secret@127.0.0.1:${upstream.port}/echo`
+  for (const url of [named, `${base}/to?302&${named}`])
+    expect(await thrown(fetch(url))).toEqual({
+      name: 'TypeError',
+      message:
+        'fetch: an address cannot have a user name or a password in it: send an `authorization` header',
+    })
 })
 
 test('redirects follow the Fetch standard', async () => {

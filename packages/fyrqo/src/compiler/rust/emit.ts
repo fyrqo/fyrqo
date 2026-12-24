@@ -16,6 +16,7 @@ import {
   VOID_ELEMENTS,
 } from '../html.ts'
 import { ANSWERS, EXIT, leavingNames, outcomes } from './answers.ts'
+import { logged } from './console.ts'
 import { readIsoDate } from './date.ts'
 import {
   ENUM,
@@ -39,6 +40,7 @@ import {
   responseRead,
 } from './fetch.ts'
 import { formFields, isFormType, type ObjectTypes } from './form-types.ts'
+import { growing } from './growing.ts'
 import { fits, isFresh, isPlain, type Known, knownOf } from './known.ts'
 import {
   BINDING_RESULTS,
@@ -58,7 +60,8 @@ import {
   withContextFields,
 } from './members.ts'
 import { inherited, type Method, methodOf, notPortableMethod } from './methods.ts'
-import { type Origin, onlyReads } from './reads.ts'
+import { callsGiven, notWaitedFor, PROMISE_METHODS, shownIn } from './promises.ts'
+import type { Origin } from './reads.ts'
 import { boxedName } from './recursion.ts'
 import { stateTransform } from './state.ts'
 import {
@@ -71,6 +74,7 @@ import {
   storeUse,
   storeValueError,
 } from './store.ts'
+import { tableOf } from './tables.ts'
 import { notOnServers } from './top-level.ts'
 import { webhookCall } from './webhooks.ts'
 
@@ -101,6 +105,8 @@ export type Binding =
       known?: Known
       /** `rust` borrows it: a constant of a module, one value for the whole app. */
       shared?: true
+      /** The `fyrqo::js::Text` it is kept as, which `rust` reads. */
+      text?: string
     }
   | { kind: 'signal'; rust: string }
   /** A keyed `<For>` row's item or position (`todo()`, `index()`): its value, read by calling it. */
@@ -152,8 +158,9 @@ type Ret =
   | { kind: 'fn' } // `return Ok(v)`
   | { kind: 'own' } // a function of the app: `return fyrqo::answers::given(v)`
   | { kind: 'endpoint' } // `return Ok(response)`
-  | { kind: 'label'; label: string } // inside a callback: `break 'l v`
-  | { kind: 'try'; response: boolean } // inside `try`: `return Ok(Some(v))`, a response as a `Result`
+  | { kind: 'label'; label: string; shown: boolean } // inside a callback: `break 'l v`. `shown`: the page shows it
+  // inside `try`: `return Ok(Some(v))`, a response as a `Result`. `last`: in a `catch` with no `finally` after it
+  | { kind: 'try'; response: boolean; last: boolean }
   | { kind: 'before' } // a `before` hook: `return Ok(Before::Answer(response))` or `Ok(Before::Next(v))`
 
 export interface FnState {
@@ -171,6 +178,9 @@ const BUILTIN_FLOW = new Set(['Suspense', 'Await', 'Show', 'For', 'ErrorBoundary
 const REACTIVE = new Set(['signal', 'computed'])
 const IGNORED_CALLS = new Set(['effect', 'onMount', 'onCleanup', 'batch', 'untrack'])
 
+/** The marks that turn the direction of the text after them. `rustc` refuses them in a literal, as they can hide code. */
+const TURNS = /[\u202a-\u202e\u2066-\u2069]/
+
 /** A Rust string literal. */
 export function rustStr(s: string): string {
   let out = '"'
@@ -181,7 +191,7 @@ export function rustStr(s: string): string {
     else if (ch === '\n') out += '\\n'
     else if (ch === '\r') out += '\\r'
     else if (ch === '\t') out += '\\t'
-    else if (c < 0x20 || c === 0x7f) out += `\\u{${c.toString(16)}}`
+    else if (c < 0x20 || c === 0x7f || TURNS.test(ch)) out += `\\u{${c.toString(16)}}`
     else out += ch
   }
   return `${out}"`
@@ -230,11 +240,16 @@ export interface About {
   form?: boolean
 }
 
+/** The Rust variable of a local, which code that runs apart gets a clone of. A text that a loop adds to is read through it. */
+const variableOf = (b: { rust: string; text?: string }): string => b.text ?? b.rust
+
 /** Whether a name is the app's, a package's, or neither. */
-const originOf = (scope: Scope, name: string): Origin => {
-  const b = scope.get(name)
-  return b && (b.kind === 'npm' ? 'package' : 'app')
-}
+const originIn =
+  (scope: Scope) =>
+  (name: string): Origin => {
+    const b = scope.get(name)
+    return b && (b.kind === 'npm' ? 'package' : 'app')
+  }
 
 const FORM_FIELDS =
   "A form's fields are read by name in portable code: `form.get(name)`. A FormData has no members for them, and going through all of its fields is not portable."
@@ -341,6 +356,8 @@ export interface EmitContext {
   codecs?: boolean
   /** The object types the module declares, for the fields that hold a posted form. */
   types?: ObjectTypes
+  /** What only the TypeScript runtime does as the code has it, for the build's warnings. Filled in. */
+  tsOnly?: string[] | undefined
 }
 
 /** Compiles expressions and statements of one function. */
@@ -354,6 +371,10 @@ export class Emitter {
   private kept = new Set<AnyNode>()
   /** The calls whose iterator goes no further than the loop, the spread or the pattern that reads it. */
   private iterated = new Set<AnyNode>()
+  /** The calls of async functions whose promise something waits for: see `waits`. */
+  private waited = new Set<AnyNode>()
+  /** The declarators whose text a loop adds to: see `growing.ts`. */
+  private grows = new Set<AnyNode>()
   /** The variables the function returns or throws, read at its first block. */
   private leaving: Set<unknown> | undefined
   /** The function calls one of the app, or renders a component: so it may be on its way to itself. */
@@ -404,6 +425,7 @@ export class Emitter {
     if (params.length > 0) this.fail(arg, 'The function given to `ctx.defer` takes no parameters.')
     const em = new Emitter(this.ctx, { async: true, ret: [{ kind: 'fn' }], island: false })
     const inner = scope.child()
+    em.waits(fnArg ? arg.body : arg)
     const body = fnArg
       ? arg.body.type === 'BlockStatement' || arg.body.type === 'FunctionBody'
         ? `${em.block(arg.body.body, inner)}\n#[allow(unreachable_code)] Ok(fyrqo::Value::Undefined)`
@@ -425,7 +447,7 @@ export class Emitter {
     const clones = [...names]
       .map((name) => scope.get(name))
       .flatMap((b) =>
-        b && (b.kind === 'value' || b.kind === 'ctx' || b.kind === 'store') ? [b.rust] : [],
+        b && (b.kind === 'value' || b.kind === 'ctx' || b.kind === 'store') ? [variableOf(b)] : [],
       )
       // Only the handler's own variables: a module constant is a call, read again inside the task.
       .filter((r, i, all) => all.indexOf(r) === i && r !== c && /^[A-Za-z_]\w*$/.test(r))
@@ -434,14 +456,43 @@ export class Emitter {
     return `{ let __task = { let ${c} = ${c}.clone(); ${clones} Box::pin(async move { ${body} }) }; ${c}.defer(__task).await; fyrqo::Value::Undefined }`
   }
 
-  private await(code: string): string {
-    return `${this.settled(code)}?`
+  /** The `Result` of an async function's call `e`, which something has to wait for. */
+  private settled(e: Node, code: string): string {
+    if (!this.fn.async || !this.waited.has(e))
+      this.fail(e, notWaitedFor(unwrapTs(e.callee).name, this.fn.async))
+    return `${code}.await`
   }
 
-  /** The `Result` of a future. */
-  private settled(code: string): string {
-    if (!this.fn.async) throw new Error('await in sync context')
-    return `${code}.await`
+  /** Notes that something waits for the promise that `node` gives, in this function or in the one it is handed to. */
+  waits(node: Node | null | undefined): void {
+    for (const call of callsGiven(node)) this.waited.add(call)
+  }
+
+  /** The same for a value that the page shows: it waits for each promise in it. */
+  private shows(node: Node | null | undefined): void {
+    for (const given of shownIn(node)) this.waited.add(given)
+  }
+
+  /** The same for what the function gives: its caller waits, or the page that shows a component. */
+  gives(node: Node | null | undefined): void {
+    if (this.fn.render) this.shows(node)
+    else this.waits(node)
+  }
+
+  /** The same for a `return`. A `try` around it does not wait: its `catch` never hears of what fails later. */
+  private returns(node: Node | null | undefined): void {
+    const from = [...this.fn.ret].reverse().find((r) => r.kind !== 'try' || !r.last)
+    if (from?.kind === 'label') {
+      if (from.shown) this.shows(node)
+    } else if (from?.kind !== 'try') this.gives(node)
+  }
+
+  /** Whether `node` gives the promise of an async function, of the app or a Rust one. */
+  private promised(node: Node, scope: Scope): boolean {
+    return callsGiven(node).some((call: Node) => {
+      const b = scope.get(unwrapTs(call.callee).name)
+      return (b?.kind === 'fn' && b.async) || (b?.kind === 'rust' && b.wrapper !== undefined)
+    })
   }
 
   /**
@@ -1022,7 +1073,7 @@ export class Emitter {
     const args = this.args(e, scope)
     while (args.length < fn.params) args.push(U)
     const call = `${fn.boxed ? boxedName(fn.path) : fn.path}(${args.join(', ')})`
-    return fn.async ? this.settled(call) : call
+    return fn.async ? this.settled(e, call) : call
   }
 
   private call(e: Node, scope: Scope): string {
@@ -1044,14 +1095,8 @@ export class Emitter {
       if (b?.kind === 'rust') {
         this.ctx.uses.add(b.path)
         const args = this.args(e, scope)
-        if (b.wrapper) {
-          if (!this.fn.async)
-            this.fail(
-              e,
-              '`rust:` functions are async: call them with `await` in an async function.',
-            )
-          return this.await(`fyrqo::bridge::call_export(${b.wrapper}, &[${args.join(', ')}])`)
-        }
+        if (b.wrapper)
+          return `${this.settled(e, `fyrqo::bridge::call_export(${b.wrapper}, &[${args.join(', ')}])`)}?`
         return `fyrqo::Value::from_serde(&${b.path}(${args.map((a) => `fyrqo::bridge::arg(&${a})?`).join(', ')}))`
       }
       if (b?.kind === 'builtin') return this.builtinCall(b.name, e, scope)
@@ -1133,8 +1178,11 @@ export class Emitter {
       const portable = methodOf(method)
       if (portable) return this.methodCall(e, callee, portable, scope)
       if (method === 'get') return this.formGet(e, callee, scope)
+      const instead = PROMISE_METHODS.get(method)
+      if (instead) this.waits(obj)
       // Report a non-portable receiver (a regex, an npm value...) before the method.
       this.expr(obj, scope)
+      if (instead) this.fail(callee.property, `\`.${method}()\` is not portable: ${instead}`)
       if (method === 'text') this.fail(callee.property, HINT.text)
       if (method === 'arrayBuffer' || method === 'bytes' || method === 'stream')
         this.fail(
@@ -1245,7 +1293,7 @@ export class Emitter {
     }
     if (obj === 'Date' || obj === 'performance')
       this.fail(e, `\`${obj}.${method}()\` is not portable. ${HINT.date}`)
-    if (obj === 'console') return `{ ${this.logged(e, scope)} ${U} }`
+    if (obj === 'console') return `{ ${logged(this, e, scope, originIn(scope))} ${U} }`
     const lacking = `${obj}.${method}`
     if (hasInstead(lacking)) this.fail(e, instead(`\`${name}\` is not portable`, lacking))
     return undefined
@@ -1380,9 +1428,7 @@ export class Emitter {
         return this.defer(e, scope)
       case 'sleep': {
         const args = a()
-        return this.await(
-          `fyrqo::js::sleep(&${args[0] ?? 'fyrqo::Value::Undefined'}, ${args[1] ?? 'fyrqo::Value::Undefined'})`,
-        )
+        return `${this.settled(e, `fyrqo::js::sleep(&${args[0] ?? U}, ${args[1] ?? U})`)}?`
       }
       case 'json':
         return this.fail(e, '`json()` is only portable as the return value of an endpoint.')
@@ -1504,6 +1550,7 @@ export class Emitter {
     const inner = e.arguments[0]
     if (!inner) this.fail(e, '`defer()` needs a value.')
     if (!this.fn.async) this.fail(e, '`defer()` is only portable in async code (loaders).')
+    this.waits(inner)
     const body = this.expr(inner, scope)
     return `{ ${this.captures([inner], scope)} fyrqo::js::defer_value(async move { Ok::<fyrqo::Value, fyrqo::Error>(${body}) }) }`
   }
@@ -1576,7 +1623,34 @@ export class Emitter {
     }
   }
 
+  /** The name of a constant, or of a field of one (`Unit.Kg`): it has the same value wherever it stands. */
+  private constant(node: Node, scope: Scope): string | undefined {
+    const e = unwrapTs(node)
+    if (e.type === 'MemberExpression' && !e.computed) {
+      const of = this.constant(e.object, scope)
+      return of && `${of}.${e.property.name}`
+    }
+    if (e.type !== 'Identifier') return undefined
+    const b = scope.get(e.name)
+    const same = b ? b.kind === 'value' && !b.mutable : e.name === 'undefined'
+    return same ? e.name : undefined
+  }
+
+  /** A long literal, which goes into the program as data. `undefined` for any other. */
+  private table(e: Node, scope: Scope): string | undefined {
+    const table = tableOf(e, (part) => this.constant(part, scope))
+    if (!table) return undefined
+    const json = rustStr(table.json)
+    if (table.parts.length === 0) return `fyrqo::js::from_json(${json})`
+    // Each on a line of its own: one `vec!` of 500 parts that can fail takes `rustc` minutes.
+    const parts = this.uid('__parts')
+    const each = table.parts.map((p) => `${parts}.push(${this.expr(p, scope)});`)
+    return `{ let mut ${parts} = Vec::new();\n${each.join('\n')}\nfyrqo::js::from_json_with(${json}, ${parts}) }`
+  }
+
   private object(e: Node, scope: Scope): string {
+    const table = this.table(e, scope)
+    if (table) return table
     const groups: string[] = []
     let entries: string[] = []
     let spread = false
@@ -1613,6 +1687,8 @@ export class Emitter {
   }
 
   private array(e: Node, scope: Scope): string {
+    const table = this.table(e, scope)
+    if (table) return table
     const parts: string[] = []
     let spread = false
     for (const el of e.elements as (Node | null)[]) {
@@ -1715,6 +1791,7 @@ export class Emitter {
         '`await` is only portable inside async functions. What a constant of the module would wait for, load in the function that uses it.',
       )
     const arg = unwrapTs(withContextFields(e.argument, scope))
+    this.waits(arg)
     const binding = this.bindingCall(arg, scope)
     if (binding) return binding
     if (isFetchCall(arg, scope)) return fetchCall(this, arg, scope)
@@ -1924,6 +2001,12 @@ export class Emitter {
               : undefined
         if (type && t !== 'json' && t !== 'text')
           this.fail(type, "Only the `'text'` and `'json'` types of `KV.get` are portable.")
+        const key: Node | undefined = call.arguments[0]
+        if (key && knownOf(key, scope) === 'list')
+          this.fail(
+            key,
+            'One key at a time is portable: `await Promise.all([KV.get(a), KV.get(b)])` reads several.',
+          )
         const found = t === 'json' ? 'fyrqo::js::json_parse(&t)?' : 'fyrqo::Value::str(t)'
         return `match ${b('binding_kv')}.get(${str(a[0])}).await? { Some(t) => ${found}, None => fyrqo::Value::Null }`
       }
@@ -2086,10 +2169,13 @@ export class Emitter {
    */
   fnBodyValue(fn: Node, scope: Scope, _args: string[], inLoop = false): string {
     void inLoop
-    if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody')
+    const shown = this.waited.has(fn)
+    if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
+      if (shown) this.shows(fn.body)
       return this.expr(fn.body, scope)
+    }
     const label = this.uid('__cb')
-    this.fn.ret.push({ kind: 'label', label })
+    this.fn.ret.push({ kind: 'label', label, shown })
     try {
       const stmts = this.block(fn.body.body, scope.child())
       return `'${label}: { ${stmts} #[allow(unreachable_code)] fyrqo::Value::Undefined }`
@@ -2221,6 +2307,7 @@ export class Emitter {
 
   block(stmts: Node[], scope: Scope): string {
     this.leaving ??= leavingNames(stmts)
+    for (const declarator of growing(stmts)) this.grows.add(declarator)
     return stmts.map((s) => this.stmt(s, scope)).join('\n')
   }
 
@@ -2260,8 +2347,8 @@ export class Emitter {
     const err = this.uid('__err')
     const ty = response ? 'fyrqo::Result<fyrqo::Response>' : 'fyrqo::Value'
     /** A block that completes with `Ok(None)`, `Ok(Some(returned))` or `Err(exit)`: only what is thrown is caught. */
-    const completion = (emit: () => string): string => {
-      this.fn.ret.push({ kind: 'try', response })
+    const completion = (emit: () => string, last = false): string => {
+      this.fn.ret.push({ kind: 'try', response, last })
       let body: string
       try {
         // The block is a closure: a `break` inside can't leave an enclosing switch.
@@ -2280,7 +2367,7 @@ export class Emitter {
       const param = s.handler.param as Node | undefined
       // Before the handler's block, which may be async: it can borrow the value, not the error (it is not `Sync`).
       const bind = this.bindPattern(param, `fyrqo::answers::caught(${err})`, inner, THROWN)
-      const caught = completion(() => this.block(s.handler.body.body, inner))
+      const caught = completion(() => this.block(s.handler.body.body, inner), !s.finalizer)
       handle = `let ${t} = match ${t} { Err(${EXIT}::Thrown(${err})) => { ${bind} ${caught} } done => done };`
     }
     const fin = s.finalizer ? this.block(s.finalizer.body, scope.child()) : ''
@@ -2303,6 +2390,14 @@ export class Emitter {
     })
     this.markHeld(id, init, scope)
     return bound
+  }
+
+  /** Declares a text that a loop adds to: see `growing.ts`. */
+  private growingText(name: string, init: Node, scope: Scope): string {
+    const text = ident(name)
+    const start = this.expr(init, scope)
+    scope.set(name, { kind: 'value', rust: `${text}.value()`, text, shared: true, known: 'text' })
+    return `let mut ${text} = fyrqo::js::Text::new(&${start});`
   }
 
   /** Notes what a declaration's names hold: a posted form, one of its fields, or a `fetch` response. */
@@ -2362,6 +2457,8 @@ export class Emitter {
                 return `let mut ${rust} = __next.resolve(${c}.clone()).await;`
               }
             }
+            if (this.grows.has(d) && knownOf(init, scope) === 'text')
+              return this.growingText(d.id.name, init, scope)
             if (d.id.type === 'ArrayPattern') this.checkIterable(init, scope)
             this.held(d.id, init)
             return this.declare(d.id, init, scope, s.kind !== 'const')
@@ -2369,6 +2466,7 @@ export class Emitter {
           .join('\n')
       case 'ReturnStatement': {
         if (this.answersByReturn()) this.keep(s.argument)
+        this.returns(s.argument)
         // A `before` hook answers with a response, or goes on with what it returns (`{ locals }`).
         if (
           this.fn.ret[this.fn.ret.length - 1]?.kind === 'before' &&
@@ -2484,6 +2582,7 @@ export class Emitter {
   /** The `fyrqo::Error` of any value thrown. What a function of the app gives (`throw denied()`) is thrown as well. */
   private thrown(arg: Node, scope: Scope): string {
     const call = arg.type === 'AwaitExpression' ? unwrapTs(arg.argument) : arg
+    if (call !== arg) this.waits(call)
     const callee = call.type === 'CallExpression' ? unwrapTs(call.callee) : undefined
     const b = callee?.type === 'Identifier' ? scope.get(callee.name) : undefined
     return b?.kind === 'fn'
@@ -2519,7 +2618,7 @@ export class Emitter {
       if (callee.type === 'MemberExpression' && !callee.computed) {
         const obj = unwrapTs(callee.object)
         if (obj.type === 'Identifier' && obj.name === 'console' && !scope.get('console'))
-          return this.logged(e, scope)
+          return logged(this, e, scope, originIn(scope))
         // ctx.setHeader(name, value)
         if (
           obj.type === 'Identifier' &&
@@ -2547,28 +2646,9 @@ export class Emitter {
       return `let _ = ${this.call(e, scope)};`
     }
     if (e.type === 'UnaryExpression' && e.operator === 'delete') return this.unary(e, scope)
+    if (e.type === 'UnaryExpression' && e.operator === 'void')
+      return this.exprStmt(e.argument, scope)
     return this.fail(e, 'Expression statements without effects are not portable.')
-  }
-
-  /**
-   * `console.log(a, b)` writes nothing on the Rust runtime. What its arguments do happens all the same: a call runs,
-   * and a member of `null` throws. One that portable code can't run, and only reads (`new Date()`), is left out.
-   */
-  private logged(e: Node, scope: Scope): string {
-    const given: Node[] = e.arguments
-    return given
-      .map((a) => {
-        const value = a.type === 'SpreadElement' ? a.argument : a
-        if (isPlain(value, scope) || isFn(unwrapTs(value))) return ''
-        try {
-          return `let _ = ${this.expr(value, scope)};`
-        } catch (error) {
-          if (error instanceof PortableError && onlyReads(value, (name) => originOf(scope, name)))
-            return ''
-          throw error
-        }
-      })
-      .join(' ')
   }
 
   /**
@@ -2628,6 +2708,7 @@ export class Emitter {
       if (!op) this.fail(e, `\`${e.operator}\` is not portable on module state.`)
       return `${b.rust}.update(${b.init}, fyrqo::js::${op}, &${v});`
     }
+    if (b?.kind === 'value' && b.text) return `${b.text}.push(&${this.expr(e.right, scope)});`
     if (b?.kind !== 'value' || !b.mutable)
       this.fail(e, `\`${target.name}\` can't be assigned (declare it with \`let\`).`)
     const v = this.expr(e.right, scope)
@@ -2755,8 +2836,10 @@ export class Emitter {
   /** A child as a value: text as a string, everything else compiled. */
   childValue(p: Child, scope: Scope): string {
     if (p.kind === 'text') return `fyrqo::Value::str(${rustStr(decodeEntities(p.text ?? ''))})`
-    if (p.node.type === 'JSXExpressionContainer' || p.node.type === 'JSXSpreadChild')
+    if (p.node.type === 'JSXExpressionContainer' || p.node.type === 'JSXSpreadChild') {
+      this.shows(p.node.expression)
       return this.expr(p.node.expression, scope)
+    }
     return this.jsx(p.node, scope)
   }
 
@@ -2927,10 +3010,20 @@ export class Emitter {
     return `fyrqo::js::merge(vec![${groups.join(', ')}])`
   }
 
+  /** Whether the value of an `on…` prop is a function, or may be one. The server has no use for it: it is left out. */
   private callbackProp(expr: Node, scope: Scope): boolean {
-    const prop = unwrapTs(expr)
-    if (isFn(prop)) return true
-    const b = prop.type === 'Identifier' ? scope.get(prop.name) : undefined
+    const e = unwrapTs(expr)
+    if (isFn(e)) return true
+    const oneOf = (nodes: Node[]): boolean => nodes.some((n) => this.callbackProp(n, scope))
+    if (e.type === 'ConditionalExpression') return oneOf([e.consequent, e.alternate])
+    if (e.type === 'LogicalExpression') return oneOf([e.left, e.right])
+    if (e.type === 'CallExpression') {
+      // `debounce(save, 200)` and `save.bind(null, 1)` make a function of another; `price(item)` gives data.
+      const callee = unwrapTs(e.callee)
+      if (callee.type !== 'MemberExpression') return oneOf(e.arguments)
+      return callee.property.name === 'bind' && this.callbackProp(callee.object, scope)
+    }
+    const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
     return b?.kind === 'closure' || b?.kind === 'fn' || b?.kind === 'rust'
   }
 
@@ -2949,6 +3042,7 @@ export class Emitter {
     const kids = children(node.children)
     if (kids.length !== 1 || kids[0]?.node.type !== 'JSXExpressionContainer') return undefined
     const e = unwrapTs(kids[0].node.expression)
+    this.shows(e)
     return isFn(e) ? e : undefined
   }
 
@@ -2966,9 +3060,9 @@ export class Emitter {
           b.kind === 'signal' ||
           b.kind === 'accessor' ||
           b.kind === 'store') &&
-        /^[A-Za-z_]\w*$/.test(b.rust)
+        /^[A-Za-z_]\w*$/.test(variableOf(b))
       )
-        out += `let ${b.rust} = ${b.rust}.clone();`
+        out += `let ${variableOf(b)} = ${variableOf(b)}.clone();`
       if (b?.kind === 'ctx' && !out.includes(`let ${b.rust} =`))
         out += `let ${b.rust} = ${b.rust}.clone();`
     }
@@ -3018,6 +3112,7 @@ export class Emitter {
           : `fyrqo::Value::array(vec![${values.join(', ')}])`
     }
     const fallbackNode = this.attr(node, 'fallback')
+    this.shows(fallbackNode)
     const fallback = (s: Scope): string =>
       fallbackNode ? this.expr(fallbackNode, s) : 'fyrqo::Value::Undefined'
     switch (kind) {
@@ -3028,9 +3123,11 @@ export class Emitter {
       case 'Await': {
         const value = this.attr(node, 'value')
         if (!value) this.fail(node, '<Await> needs a `value`.')
+        this.waits(value)
         const render = this.renderFn(node)
         if (!render) this.fail(node, '<Await> needs a render function child: `{(value) => …}`.')
         const errorFn = this.attr(node, 'error')
+        this.shows(errorFn)
         const body = (s: Scope): string => {
           const inner = s.child()
           const v = this.uid('__v')
@@ -3048,7 +3145,11 @@ export class Emitter {
             )
             onErr = `Err(e) => { ${eb} ${this.fnBodyValue(ef, es, [])} }`
           }
-          return `match fyrqo::js::settle_result(${this.expr(value, s)}).await { Ok(${v}) => { ${bind} ${this.fnBodyValue(render, inner, [])} } ${onErr} }`
+          // The error of a call goes to `error`, as that of a promise in a variable does.
+          const given = this.promised(value, s)
+            ? this.defer({ ...node, arguments: [value] }, s)
+            : this.expr(value, s)
+          return `match fyrqo::js::settle_result(${given}).await { Ok(${v}) => { ${bind} ${this.fnBodyValue(render, inner, [])} } ${onErr} }`
         }
         if (fallbackNode === undefined) return body(scope)
         return `r.suspense(${this.region([value, render, errorFn], scope, () => body(scope))}, ${this.region([fallbackNode], scope, () => fallback(scope))}).await?`

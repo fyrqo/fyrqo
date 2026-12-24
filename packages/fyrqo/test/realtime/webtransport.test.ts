@@ -58,6 +58,7 @@ test('WebTransport carries ordered channel RPCs over split frames with hook loca
       await Promise.resolve()
       return data
     },
+    history: () => 'é'.repeat(50_000),
     leave() {
       calls.push('left')
     },
@@ -80,6 +81,10 @@ test('WebTransport carries ordered channel RPCs over split frames with hook loca
     expect(values).toEqual(['é🍃', 'b'])
     // A channel without a contract can dispatch only the functions its module exports.
     await expect(c.call('toString')).rejects.toMatchObject({ problem: { status: 404 } })
+    // One message of a client has a limit, and an answer has none, as over every transport.
+    expect(await c.call('history')).toBe('é'.repeat(50_000))
+    const large = c.call('echo', 'x'.repeat(70_000))
+    await expect(large).rejects.toMatchObject({ problem: { status: 413 } })
     expect(c.transport).toBe('webtransport')
     expect(c.id).toBeTruthy()
   } finally {

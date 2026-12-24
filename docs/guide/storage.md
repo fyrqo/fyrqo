@@ -55,6 +55,19 @@ A server that finds no file at the path begins an empty database, and says so in
 [fyrqo] new, empty database: /srv/shop/data/app.db
 ```
 
+## The files of a SQLite database
+
+A new database gets SQLite's WAL mode, in which reads and the one writer do not wait for each other. A database that
+exists keeps the mode it has, and one that can only be read is read. In WAL mode:
+
+- The latest changes are in `app.db-wal`, beside `app.db-shm`. The server needs a folder that it can write to, on a local
+  disk: WAL does not work on a network file system.
+- **A copy of `app.db` alone is no backup.** Let SQLite write one while the server runs, into a new file:
+  `sqlite3 data/app.db ".backup data/backup.db"`, or `await ctx.db.run("VACUUM INTO 'data/backup.db'")` in a
+  [job](/docs/jobs).
+
+To change the mode of a file, stop the server and run `sqlite3 data/app.db "PRAGMA journal_mode = WAL"` (or `DELETE`).
+
 ## Transactions and batches
 
 `batch` runs statements in order, all of them or none. It is portable (both runtimes, SQLite and D1). `ctx.db` has the

@@ -619,10 +619,12 @@ function loaderModule(loader: RustLoader): string {
 
 /**
  * How a crate's hooks are called from the TS runtime: the context goes as JSON (its request's head, params, `locals`,
- * `route.id`, locale and request id), and `{ locals }`, an answer, or the `after` hook's response come back. A
- * response with no body keeps the original's (an `after` hook gets the status and headers only).
+ * `route.id`, locale and request id), and `{ locals }`, an answer, or the `after` hook's response come back. A response
+ * with no body keeps the original's (an `after` hook gets the status and headers only). What the hook gave as an `Err`
+ * is thrown here.
  */
-const HOOK_BRIDGE = `const hookContext = (ctx) => ({
+const HOOK_BRIDGE = `import { error } from 'fyrqo/server'
+const hookContext = (ctx) => ({
   method: ctx.request.method,
   url: ctx.request.url,
   headers: [...ctx.request.headers],
@@ -633,15 +635,19 @@ const HOOK_BRIDGE = `const hookContext = (ctx) => ({
   requestId: ctx.requestId,
 })
 const NULL_BODY = new Set([101, 103, 204, 205, 304])
-const answer = (r, original) =>
-  new Response(r.body ?? (original && !NULL_BODY.has(r.status) ? original.body : null), {
-    status: r.status,
-    headers: r.headers,
-  })
+const answer = ({ status, headers, body }, original) =>
+  new Response(NULL_BODY.has(status) ? null : (body ?? original?.body ?? null), { status, headers })
+const thrown = ({ response, status, message }) =>
+  response ? answer(response) : status ? error(status, message) : new Error(message)
 const fromBefore = (ctx, out) => {
   for (const [k, v] of out.headers ?? []) ctx.setHeader(k, v)
+  if (out.thrown) throw thrown(out.thrown)
   if (out.response) return answer(out.response)
   return out.locals && typeof out.locals === 'object' ? { locals: out.locals } : undefined
+}
+const fromAfter = (response, out) => {
+  if (out.thrown) throw thrown(out.thrown)
+  return answer(out, response)
 }
 `
 
@@ -679,7 +685,7 @@ export function rustImportPlugin(crates: CrateInfo[], loader: RustLoader): BunPl
               e.hook === 'before'
                 ? `async (ctx) => fromBefore(ctx, await call(${id}, [hookContext(ctx)]))`
                 : e.hook === 'after'
-                  ? `async ({ ctx, response }) => answer(await call(${id}, [hookContext(ctx), { status: response.status, headers: [...response.headers] }]), response)`
+                  ? `async ({ ctx, response }) => fromAfter(response, await call(${id}, [hookContext(ctx), { status: response.status, headers: [...response.headers] }]))`
                   : `(...args) => call(${id}, args)`
             // Its own name only in the list: a function may be called `delete`.
             return `const fn${i} = ${code}\nexport { fn${i} as ${e.name} }`

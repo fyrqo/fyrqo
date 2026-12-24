@@ -69,6 +69,44 @@ pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
     Ok(value)
 }
 
+/// Data that the app has written out, from the JSON the build made of it: a large table, an imported `.json` file, the
+/// `ImageSource` of an imported image.
+pub fn from_json(text: &str) -> Value {
+    parse(text).unwrap_or_default()
+}
+
+/// Begins the text that stands for a part in the JSON of a table: this character, which no text has, and its number.
+const PART: char = '\u{10ffff}';
+
+/// The same for a large table with some code in it (`unit: KG`): `parts` are the values of that code.
+pub fn from_json_with(text: &str, parts: Vec<Value>) -> Value {
+    let mut value = from_json(text);
+    fill(&mut value, &parts);
+    value
+}
+
+fn fill(value: &mut Value, parts: &[Value]) {
+    match value {
+        Value::String(text) => {
+            let at = text.strip_prefix(PART).and_then(|at| at.parse::<usize>().ok());
+            if let Some(part) = at.and_then(|at| parts.get(at)) {
+                *value = part.clone();
+            }
+        }
+        Value::Array(items) => {
+            for item in Arc::get_mut(items).into_iter().flat_map(|items| items.iter_mut()) {
+                fill(item, parts);
+            }
+        }
+        Value::Object(fields) => {
+            for field in Arc::get_mut(fields).into_iter().flat_map(|fields| fields.values_mut()) {
+                fill(field, parts);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// `JSON.parse(text)` in compiled code, and `await res.json()`.
 ///
 /// # Errors
@@ -95,6 +133,19 @@ mod tests {
             let error = json_parse(text).unwrap_err().to_string();
             assert!(error.starts_with("SyntaxError: "), "{text}: {error}");
         }
+    }
+
+    #[test]
+    fn the_parts_of_a_table_stand_in_their_places() {
+        let text = r##"[{"id":1,"unit":"#0","tags":["#","#2"]},{"unit":"#1","unit":"#3","at":"#1"}]"##;
+        let parts = vec![Value::str("kg"), Value::Number(-0.0), Value::Undefined, Value::object([("a", Value::Null)])];
+        let table = from_json_with(&text.replace('#', "\u{10ffff}"), parts);
+        let (first, second) = (table.get("0"), table.get("1"));
+        assert_eq!(first.to_json().unwrap(), "{\"id\":1,\"unit\":\"kg\",\"tags\":[\"\u{10ffff}\",null]}");
+        assert!(matches!(first.get("tags").get("1"), Value::Undefined));
+        // Of two fields with one name the last one counts.
+        assert_eq!(second.get("unit").to_json().unwrap(), r#"{"a":null}"#);
+        assert!(second.get("at").to_number().is_sign_negative());
     }
 
     #[test]

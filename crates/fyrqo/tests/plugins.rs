@@ -56,11 +56,15 @@ impl Plugin for Recording {
     }
     fn on_start<'a>(&'a self, app: &'a RunningApp) -> BoxFuture<'a, fyrqo::Result<()>> {
         self.seen.lock().unwrap().push(format!("start {} {}", self.name, app.env.get("MODE").to_js_string()));
-        let fail = self.name == "fails";
-        Box::pin(async move { if fail { Err(fyrqo::Error::Other("no database".into())) } else { Ok(()) } })
+        let name = self.name;
+        Box::pin(async move {
+            assert!(name != "panics", "no file");
+            if name == "fails" { Err(fyrqo::Error::Other("no database".into())) } else { Ok(()) }
+        })
     }
     fn on_stop<'a>(&'a self, _app: &'a RunningApp) -> BoxFuture<'a, fyrqo::Result<()>> {
         self.seen.lock().unwrap().push(format!("stop {}", self.name));
+        assert!(self.name != "panics at the end", "no disk");
         Box::pin(async { Ok(()) })
     }
 }
@@ -304,6 +308,24 @@ fn on_start_in_order_then_hooks_on_stop_in_reverse_once_and_a_failed_start_stops
 
     let plain = App::builder().build().unwrap();
     assert!(!plain.has_lifecycle());
+}
+
+#[test]
+fn a_plugin_that_panics_at_the_start_or_the_end_leaves_the_others_theirs() {
+    let seen: Seen = Arc::default();
+    let env = Value::object([("MODE", Value::str("test"))]);
+    let app = App::builder().plugin(plugin("a", &seen)).plugin(plugin("panics", &seen)).build().unwrap();
+    let err = block_on(app.start(env.clone())).unwrap_err();
+    assert!(err.contains("onStart of plugin panics failed: it panicked: no file"), "{err}");
+    assert_eq!(taken(&seen), ["start a test", "start panics test", "stop a"]);
+
+    let app = App::builder().plugin(plugin("a", &seen)).plugin(plugin("panics at the end", &seen)).build().unwrap();
+    block_on(async {
+        app.start(env.clone()).await.unwrap();
+        app.stop(env).await;
+    });
+    let stops = taken(&seen).split_off(2);
+    assert_eq!(stops, ["stop panics at the end", "stop a"]);
 }
 
 #[test]

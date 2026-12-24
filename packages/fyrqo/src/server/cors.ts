@@ -1,5 +1,5 @@
 import { CORS_MAX_AGE, CORS_METHODS, CORS_PROBE_HEADER } from '#config/defaults'
-
+import { varyWith } from '#config/http'
 import type { CorsOptions } from '#spec'
 import { isUpgrade } from './upgrade.ts'
 
@@ -57,13 +57,9 @@ export function withCors(request: Request, response: Response, cors: CorsOptions
   // On Deno nobody can read the headers of its request any more.
   if (isUpgrade(response)) return response
   const origin = allowedOrigin(request, cors)
-  const vary = response.headers.get('vary')
-  const varies = vary
-    ?.toLowerCase()
-    .split(/\s*,\s*/)
-    .includes('origin')
+  const vary = varyWith(response.headers.get('vary'), 'origin')
   if (!origin) {
-    if (!varies) setHeader(response, 'vary', vary ? `${vary}, origin` : 'origin')
+    if (vary !== null) setHeader(response, 'vary', vary)
     return response
   }
   const out = mutable(response)
@@ -71,7 +67,7 @@ export function withCors(request: Request, response: Response, cors: CorsOptions
   if (cors.credentials) setHeader(out, 'access-control-allow-credentials', 'true')
   if (cors.exposeHeaders?.length)
     setHeader(out, 'access-control-expose-headers', cors.exposeHeaders.join(', '))
-  if (!varies) setHeader(out, 'vary', vary ? `${vary}, origin` : 'origin')
+  if (vary !== null) setHeader(out, 'vary', vary)
   return out
 }
 

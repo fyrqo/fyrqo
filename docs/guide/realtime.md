@@ -156,8 +156,9 @@ const chat = connect('chat', {
 The client accepts `webTransport({ create, maxMessageBytes, maxQueuedBytes, timeout })`.
 `create(url)` can construct a host-native session. The default calls `new WebTransport(url)`.
 The default connection deadline is 60 seconds. The default message and outgoing queue limits
-are 64 KiB and 1 MiB. Configure both sides if changing those limits. A client call that exceeds
-the queue before sending fails with 413. A stream whose write queue is full takes no more:
+are 64 KiB and 1 MiB. Configure both sides if changing those limits. `maxMessageBytes` is for what a
+client sends: an answer or an event of the server may be larger, as over every transport. A client call
+that exceeds the queue before sending fails with 413. A stream whose write queue is full takes no more:
 what it has still arrives and is answered, then it closes, and the rest leaves over the next
 connection.
 

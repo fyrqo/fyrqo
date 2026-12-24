@@ -314,6 +314,10 @@ gets the response's status and headers: a response it returns with no body keeps
 as `#[fyrqo::before]` / `#[fyrqo::after]` (the build finds the hooks by it). What a Rust hook adds to `locals` is not
 typed on the TS side.
 
+A hook that refuses a request returns the error: `Err(fyrqo::error(401, "Sign in"))`, `Err(fyrqo::not_found())` or
+`Err(fyrqo::redirect("/login", 303))`. The visitor gets the same answer on both runtimes. Any other `Err` is a 500, and
+its text is [for the log](/docs/rust-backend#errors-of-a-rust-function).
+
 ## Before the first request: `init`
 
 `init` in the same file runs before the first request is answered: open a connection, warm a cache, check that a

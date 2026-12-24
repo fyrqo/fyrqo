@@ -6,6 +6,7 @@
 use super::{Inner, Route, set_header};
 use crate::cache::{CacheEntry, Rule, Unshared, bound, cache_key, locked, not_shared, variant_key};
 use crate::defaults as d;
+use crate::error::unless_panic;
 use crate::platform::Joint;
 use crate::response::{header_value, html, latin1};
 use crate::{Body, BoxFuture, Ctx, Error, Response, Result};
@@ -13,7 +14,6 @@ use futures_util::FutureExt;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
@@ -383,9 +383,7 @@ impl Inner {
                 Ok(this.keep(&copy, id, answer?).await)
             };
             // A panic fails this render alone: an error to all who wait for it, and the next request renders anew.
-            let made = AssertUnwindSafe(work).catch_unwind().await;
-            let made = made.unwrap_or_else(|_| Err(crate::other("the route panicked")));
-            let made = made.map_err(|e| Arc::new(Mutex::new(e)));
+            let made = unless_panic("the route", work).await.map_err(|e| Arc::new(Mutex::new(e)));
             let mut renders = locked(&this.regenerating);
             // Not the render a later request started for the same copy.
             if renders.get(&copy.key).is_some_and(|render| render.id == id) {

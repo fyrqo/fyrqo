@@ -14,6 +14,8 @@ pub struct Url {
     pub pathname: String,
     /// `?q=1`, or empty.
     pub search: String,
+    /// The address ends with a `?` that nothing follows: only its `href` has it.
+    bare_query: bool,
 }
 
 impl Url {
@@ -23,8 +25,8 @@ impl Url {
         let parsed = rewritten(target).then(|| escaped(target)).flatten();
         let target = parsed.as_deref().unwrap_or(target);
         let (path, query) = match target.split_once('?') {
-            Some((p, q)) => (p, q),
-            None => (target, ""),
+            Some((p, q)) => (p, Some(q)),
+            None => (target, None),
         };
         let path = path.split('#').next().unwrap_or("/");
         let protocol = format!("{}:", scheme.trim_end_matches(':').to_ascii_lowercase());
@@ -38,7 +40,8 @@ impl Url {
             protocol,
             host: host.to_ascii_lowercase(),
             pathname: normalize(path),
-            search: if query.is_empty() { String::new() } else { format!("?{query}") },
+            search: query.filter(|q| !q.is_empty()).map_or_else(String::new, |q| format!("?{q}")),
+            bare_query: query == Some(""),
         }
     }
 
@@ -55,7 +58,8 @@ impl Url {
         format!("{}//{}", self.protocol, self.host)
     }
     pub fn href(&self) -> String {
-        format!("{}//{}{}{}", self.protocol, self.host, self.pathname, self.search)
+        let query = if self.bare_query && self.search.is_empty() { "?" } else { &self.search };
+        format!("{}//{}{}{query}", self.protocol, self.host, self.pathname)
     }
     /// The host without its port; an IPv6 address keeps its brackets.
     pub fn hostname(&self) -> &str {
@@ -97,6 +101,11 @@ impl Url {
     pub(crate) fn pairs(&self) -> Vec<(String, String)> {
         query_pairs(self.search.strip_prefix('?').unwrap_or(&self.search))
     }
+}
+
+/// The path of a request's target as `new URL()` gives it: `/./a` is `/a`.
+pub fn pathname(path: &str) -> String {
+    normalize(rewritten(path).then(|| escaped(path)).flatten().as_deref().unwrap_or(path))
 }
 
 /// Whether the URL parser writes a byte of this path and query another way (an escape, or `\` as `/`). It looks at every
@@ -254,6 +263,10 @@ mod tests {
         assert_eq!(Url::new("https", "h", "/a/b/..").pathname, "/a/");
         assert_eq!(Url::parse("https://h.dev/p?q").unwrap().href(), "https://h.dev/p?q");
         assert_eq!(Url::parse("https://h.dev").unwrap().pathname, "/");
+        // A `?` that nothing follows is in `href` alone.
+        let bare = Url::new("https", "h.dev", "/p?");
+        assert_eq!((bare.href().as_str(), bare.search.as_str()), ("https://h.dev/p?", ""));
+        assert_eq!(pathname("/a/./b/../c d/%2e"), "/a/c%20d/");
     }
 
     #[test]

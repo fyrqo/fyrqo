@@ -4,6 +4,7 @@ use fyrqo::platform::inherit;
 use fyrqo::{BoxFuture, Platform};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -71,6 +72,9 @@ impl Platform for ServerPlatform {
     }
     fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
         Box::pin(tokio::time::sleep(std::time::Duration::from_millis(ms)))
+    }
+    fn block(&self, quick: &AtomicU32, call: &mut dyn FnMut()) {
+        crate::lookout::block(quick, call);
     }
     fn fetch(&self, request: fyrqo::fetch::Request) -> BoxFuture<'static, Result<fyrqo::fetch::Exchange, String>> {
         self.outbound.send(request)

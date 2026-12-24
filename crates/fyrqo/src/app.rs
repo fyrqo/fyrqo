@@ -23,6 +23,7 @@ use crate::answers::{caught, decision, unless_error};
 use crate::builtins::{is_preflight, preflight, with_cors};
 use crate::cache::{CacheEntry, CacheStore, MemoryCache, Revalidate};
 use crate::defaults as d;
+use crate::error::unless_panic;
 #[cfg(feature = "renderer")]
 use crate::html::escape;
 #[cfg(feature = "renderer")]
@@ -1173,18 +1174,13 @@ fn cross_site(ctx: &Ctx, trusted: &[String]) -> bool {
     }
 }
 
-/// Copies headers set during the request (cookies...) onto an early response.
 /// Adds `field` to the response's `Vary` unless it's there (or `*`).
 fn vary_on(mut r: Response, field: &str) -> Response {
-    let vary: Vec<&str> = r.headers().get_all(header::VARY).iter().filter_map(|v| v.to_str().ok()).collect();
-    if let Some(v) = crate::http_rules::vary_with(Some(&vary.join(", ")), field)
-        && let Ok(v) = HeaderValue::from_str(&v)
-    {
-        r.headers_mut().insert(header::VARY, v);
-    }
+    crate::http_rules::add_vary(r.headers_mut(), field);
     r
 }
 
+/// Copies headers set during the request (cookies...) onto an early response.
 fn with_headers(mut r: Response, set: &HeaderMap) -> Response {
     // What the response had before: a header set several times (`RateLimit-Policy`) keeps all its values.
     let had: Vec<http::HeaderName> = set.keys().filter(|k| r.headers().contains_key(*k)).cloned().collect();
@@ -1601,7 +1597,8 @@ impl App {
             return r;
         }
         let inner = self.inner.clone();
-        let (parts, body) = request.into_parts();
+        let (mut parts, body) = request.into_parts();
+        crate::http_rules::one_line_each(&mut parts.headers);
         // A preflight gets its path's CORS, and the route's for the method it asks about.
         if is_preflight(&parts.method, &parts.headers)
             && let Some(c) = inner.preflight_cors(
@@ -1915,7 +1912,8 @@ impl Inner {
     async fn handle(self: &Arc<Self>, ctx: Arc<Ctx>) -> Response {
         let Some(hook) = self.hooks.clone() else { return self.run(ctx).await };
         let sent = Arc::default();
-        let mut own = match hook(ctx.clone(), Next { app: self.clone(), sent: Arc::clone(&sent) }).await {
+        let (given, next) = (ctx.clone(), Next { app: self.clone(), sent: Arc::clone(&sent) });
+        let mut own = match unless_panic("the `handle` hook", async move { hook(given, next).await }).await {
             Ok(r) => r,
             // `ctx.route` said which route would answer: none did.
             Err(e) => self.failed(e, &ctx).await,
@@ -1988,7 +1986,8 @@ impl Inner {
         let negotiated = read && route.page.is_some() && answers(&route, "GET");
         let keyed = |r: Response| if negotiated { vary_on(r, "Accept") } else { r };
         let failed = async |e: Error| keyed(self.from_thrown(e, &ctx, Some(&route)).await);
-        let serving = self.serve_route(&route, &ctx);
+        // A panic of the app's code gets the error page, and `handleError` hears of it, as of what TypeScript throws.
+        let serving = unless_panic("the route", self.serve_route(&route, &ctx));
         let response = match self.within_timeout(&rules, &ctx, serving).await {
             Ok(r) => keyed(r),
             Err(e) => failed(e).await,
@@ -2006,16 +2005,17 @@ impl Inner {
                 for hook in after.into_iter().rev() {
                     r = hook(ctx.clone(), r).await?;
                 }
-                Ok::<_, Error>(r)
+                Ok(r)
             };
-            match ctx.timed(Phase::Hooks, run).await {
+            match ctx.timed(Phase::Hooks, unless_panic("an `after` hook", run)).await {
                 Ok(r) => r,
                 Err(e) => failed(e).await,
             }
         };
         // The plugins' `after` hooks (RFC 0031), outside the app's: those that entered, last first.
         if !self.plugins.is_empty() {
-            response = match self.leave_plugins(&route, &ctx, response).await {
+            let leaving = self.leave_plugins(&route, &ctx, response);
+            response = match unless_panic("a plugin's `after` hook", leaving).await {
                 Ok(r) => r,
                 Err(e) => failed(e).await,
             };
@@ -2055,7 +2055,8 @@ impl Inner {
         if ctx.method == Method::GET {
             let hooks: Vec<BeforeFn> = self.before.iter().chain(channel.before.iter()).cloned().collect();
             if !hooks.is_empty() {
-                match ctx.timed(Phase::Hooks, run_befores(&hooks, ctx)).await {
+                let run = unless_panic("a `before` hook", run_befores(&hooks, ctx));
+                match ctx.timed(Phase::Hooks, run).await {
                     Ok(None) => {}
                     Ok(Some(r)) => return with_headers(r, &Self::out_headers(ctx)),
                     Err(e) => return self.from_thrown(e, ctx, None).await,

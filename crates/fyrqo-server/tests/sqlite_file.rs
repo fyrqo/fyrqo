@@ -195,6 +195,47 @@ fn several_programs_open_a_new_file_at_once() {
     }
 }
 
+/// What the copy of a file has, alone, without the ones SQLite keeps beside it.
+async fn titles_in_a_copy(file: &str) -> Vec<Value> {
+    let copy = format!("{file}.copy");
+    std::fs::copy(file, &copy).unwrap();
+    Sqlite::open(&copy).unwrap().query("SELECT title FROM posts", &[]).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_file_that_exists_keeps_its_journal_mode_and_one_that_can_only_be_read_is_read() {
+    let file = TempFile::new("mode");
+    let path = file.path();
+    let first = rusqlite::Connection::open(&path).unwrap();
+    first.execute_batch("CREATE TABLE posts (title TEXT)").unwrap();
+    drop(first);
+    let db = Sqlite::open(&path).unwrap();
+    db.run("INSERT INTO posts VALUES ('hello')", &[]).await.unwrap();
+    let mode = db.query("PRAGMA journal_mode", &[]).await.unwrap();
+    assert_eq!(mode[0].get("journal_mode").as_str(), Some("delete"));
+    // So a plain copy of the file has everything, as it always had.
+    assert_eq!(titles_in_a_copy(&path).await[0].get("title").as_str(), Some("hello"));
+    drop(db);
+    let mut only_read = std::fs::metadata(&path).unwrap().permissions();
+    only_read.set_readonly(true);
+    std::fs::set_permissions(&path, only_read).unwrap();
+    let rows = Sqlite::open(&path).unwrap().query("SELECT title FROM posts", &[]).await.unwrap();
+    assert_eq!(rows[0].get("title").as_str(), Some("hello"));
+}
+
+#[tokio::test]
+async fn a_new_file_is_in_wal_mode_and_sqlite_writes_a_whole_copy_of_it_while_it_is_in_use() {
+    let file = TempFile::new("backup");
+    let db = Sqlite::open(&file.path()).unwrap();
+    db.run("CREATE TABLE posts (title TEXT)", &[]).await.unwrap();
+    db.run("INSERT INTO posts VALUES ('hello')", &[]).await.unwrap();
+    let mode = db.query("PRAGMA journal_mode", &[]).await.unwrap();
+    assert_eq!(mode[0].get("journal_mode").as_str(), Some("wal"));
+    let backup = file.0.join("backup.db").to_str().unwrap().to_string();
+    db.run(&format!("VACUUM INTO '{backup}'"), &[]).await.unwrap();
+    assert_eq!(titles_in_a_copy(&backup).await[0].get("title").as_str(), Some("hello"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_kv_write_inside_a_transaction_on_the_same_file_fails_instead_of_waiting_for_ever() {
     let file = TempFile::new("inside");

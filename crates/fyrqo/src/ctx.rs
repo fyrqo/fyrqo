@@ -4,8 +4,9 @@ use crate::js::{Object, Value};
 use crate::router::Params;
 use crate::{Body, Error, Platform, Result, Url};
 use bytes::Bytes;
-use futures_util::FutureExt;
+use futures_util::future::{FutureExt, Shared};
 use http::{HeaderMap, Method};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
 /// One request. Shared (`Arc<Ctx>`) between the layout loaders and the page loader, which run
@@ -420,8 +421,12 @@ impl Ctx {
     /// Past `app.deferMaxTasks` at once, it is awaited here instead: back-pressure, not an unbounded queue.
     pub async fn defer(self: &Arc<Self>, task: crate::BoxFuture<'static, Result<Value>>) {
         let ctx = self.clone();
-        let run = async move {
-            if let Err(e) = task.await.and_then(crate::answers::unless_error)
+        let full = DEFERRED.fetch_add(1, Relaxed) >= self.defer_max;
+        let place = Place;
+        let run: crate::BoxFuture<'static, ()> = Box::pin(async move {
+            let _place = place;
+            let done = crate::error::unless_panic("the task", task).await;
+            if let Err(e) = done.and_then(crate::answers::unless_error)
                 && !ctx.ended_with_visitor(&e)
             {
                 crate::app::report_error(
@@ -433,13 +438,15 @@ impl Ctx {
                     "deferred work failed",
                 );
             }
-            DEFERRED.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-        };
-        if DEFERRED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= self.defer_max {
-            run.await;
-        } else {
-            crate::platform::background(&self.platform, Box::pin(run));
+        });
+        if !full {
+            return crate::platform::background(&self.platform, run);
         }
+        let mut awaited = Awaited(&self.platform, Some(run.shared()));
+        if let Some(run) = &awaited.1 {
+            run.clone().await;
+        }
+        awaited.1 = None;
     }
 
     /// Whether `e` says that the visitor has left, and work made with `ctx.request.signal` ended with that: not an error
@@ -718,6 +725,26 @@ impl Ctx {
 
 /// Deferred work (`ctx.defer`) running at once, in this process.
 static DEFERRED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One of [`DEFERRED`], given back however its task ends.
+struct Place;
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        DEFERRED.fetch_sub(1, Relaxed);
+    }
+}
+
+/// Deferred work that its request waits for. When that ends first, because the visitor left, the host does the rest.
+struct Awaited<'a>(&'a Arc<dyn Platform>, Option<Shared<crate::BoxFuture<'static, ()>>>);
+
+impl Drop for Awaited<'_> {
+    fn drop(&mut self) {
+        if let Some(rest) = self.1.take() {
+            crate::platform::background(self.0, Box::pin(rest));
+        }
+    }
+}
 
 #[cfg(test)]
 mod response_changes {

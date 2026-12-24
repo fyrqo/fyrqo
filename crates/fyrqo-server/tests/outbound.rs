@@ -43,6 +43,7 @@ async fn upstream(req: Request) -> fyrqo::Response {
                 ("type", header(&req, "content-type")),
                 ("agent", header(&req, "user-agent")),
                 ("accept", header(&req, "accept")),
+                ("length", header(&req, "content-length")),
             ]);
             let bytes = req.into_body().bytes(None).await.unwrap_or_default();
             let body = String::from_utf8_lossy(&bytes).into_owned();
@@ -60,6 +61,52 @@ async fn upstream(req: Request) -> fyrqo::Response {
             gz.write_all("y".repeat(4000).as_bytes()).unwrap();
             let mut res = http::Response::new(fyrqo::Body::from(gz.finish().unwrap()));
             res.headers_mut().insert("content-encoding", "gzip".parse().unwrap());
+            res
+        }
+        // Two files after each other, as a log server joins them.
+        "/joined" => {
+            let mut all = Vec::new();
+            for part in ["one ", "two"] {
+                let mut gz = flate2::write::GzEncoder::new(&mut all, flate2::Compression::default());
+                gz.write_all(part.as_bytes()).unwrap();
+                gz.finish().unwrap();
+            }
+            let mut res = http::Response::new(fyrqo::Body::from(all));
+            res.headers_mut().insert("content-encoding", "gzip".parse().unwrap());
+            res
+        }
+        // `deflate` without its zlib header.
+        "/raw" => {
+            let mut raw = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+            raw.write_all(b"one two").unwrap();
+            let mut res = http::Response::new(fyrqo::Body::from(raw.finish().unwrap()));
+            res.headers_mut().insert("content-encoding", "deflate".parse().unwrap());
+            res
+        }
+        // A body with zeros after it, up to a full block: some of them in its last piece, and a piece of their own.
+        "/padded" => {
+            let quick = flate2::Compression::default();
+            let coded = match query.as_str() {
+                "gzip" => {
+                    let mut to = flate2::write::GzEncoder::new(Vec::new(), quick);
+                    to.write_all(b"one two").unwrap();
+                    to.finish().unwrap()
+                }
+                "deflate" => {
+                    let mut to = flate2::write::ZlibEncoder::new(Vec::new(), quick);
+                    to.write_all(b"one two").unwrap();
+                    to.finish().unwrap()
+                }
+                _ => {
+                    let mut to = brotli::CompressorWriter::new(Vec::new(), 4096, 5, 20);
+                    to.write_all(b"one two").unwrap();
+                    to.into_inner()
+                }
+            };
+            let pieces = [[coded, vec![0; 100]].concat(), vec![0; 400]];
+            let pieces = pieces.map(|piece| Ok::<_, fyrqo::body::BoxError>(Bytes::from(piece)));
+            let mut res = http::Response::new(fyrqo::Body::stream(futures_util::stream::iter(pieces)));
+            res.headers_mut().insert("content-encoding", query.parse().unwrap());
             res
         }
         "/to" => {
@@ -169,6 +216,32 @@ async fn the_request_carries_method_headers_body_and_defaults() {
     running.stop().await;
 }
 
+/// As `packages/fyrqo/test/server/outbound.test.ts` checks it on the TypeScript runtime.
+#[tokio::test]
+async fn an_empty_post_a_joined_answer_and_an_address_with_a_password() {
+    let (running, base) = plain().await;
+    let (p, _) = platform(Client::new(None));
+    let limits = Limits::default();
+    // Some servers answer 411 to a POST that does not say how long it is.
+    for (method, length) in [("POST", "0"), ("PUT", "0"), ("PATCH", "0"), ("GET", "null"), ("DELETE", "null")] {
+        let init = Value::object(vec![("method", s(method))]);
+        let res = call(&p, &limits, &format!("{base}/echo"), init).await.unwrap();
+        let seen = fyrqo::fetch::json(&res).await.unwrap();
+        assert_eq!(seen.get("length").to_js_string(), length, "{method}");
+    }
+    for path in ["/joined", "/raw", "/padded?gzip", "/padded?deflate", "/padded?br"] {
+        let res = call(&p, &limits, &format!("{base}{path}"), Value::Undefined).await.unwrap();
+        assert_eq!(fyrqo::fetch::text(&res).await.unwrap().to_js_string(), "one two", "{path}");
+    }
+    let named = format!("http://user:secret@127.0.0.1:{}/echo", running.addr.port());
+    let message = "fetch: an address cannot have a user name or a password in it: send an `authorization` header";
+    for url in [format!("{base}/to?302&{named}"), named] {
+        let e = call(&p, &limits, &url, Value::Undefined).await.unwrap_err();
+        assert_eq!(thrown(e), ("TypeError".into(), message.into()));
+    }
+    running.stop().await;
+}
+
 #[tokio::test]
 async fn redirects_follow_the_fetch_standard() {
     let (running, base) = plain().await;
@@ -247,6 +320,11 @@ async fn limits_time_size_and_failures() {
     assert_eq!(message, "fetch: the response is over 1000 bytes (server.fetch.responseBytes)");
     let res = call(&p, &small, &format!("{base}/gzip"), Value::Undefined).await.unwrap();
     assert!(thrown(fyrqo::fetch::text(&res).await.unwrap_err()).1.contains("over 1000 bytes"));
+    // Several gzip parts count together: "one " fits, "two" after it does not.
+    let tiny = Limits { response_bytes: 5, ..Limits::default() };
+    let res = call(&p, &tiny, &format!("{base}/joined"), Value::Undefined).await.unwrap();
+    let (_, message) = thrown(fyrqo::fetch::text(&res).await.unwrap_err());
+    assert_eq!(message, "fetch: the response is over 5 bytes (server.fetch.responseBytes)");
     let res = call(&p, &Limits::default(), &format!("{base}/gzip"), Value::Undefined).await.unwrap();
     assert_eq!(fyrqo::fetch::text(&res).await.unwrap().to_js_string(), "y".repeat(4000));
     // Nothing listening: `TypeError: fetch failed`, the reason as the cause.

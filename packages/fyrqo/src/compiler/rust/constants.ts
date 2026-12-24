@@ -6,7 +6,9 @@
  */
 import { isNode, unwrapTs } from '../ast.ts'
 import { type Binding, type EmitContext, Emitter, type Node, rustStr, Scope } from './emit.ts'
+import { PortableError } from './errors.ts'
 import { knownOf } from './known.ts'
+import { dataJson } from './tables.ts'
 
 const VALUE = 'fyrqo::Value'
 const safe = (name: string): string => name.replace(/\$/g, '_d')
@@ -83,24 +85,36 @@ export function constantBinding(
   }
 }
 
-/** `import photo from './photo.jpg'`: the build's `ImageSource`, a constant that is written out. */
-export function imageConstant(
-  module: string,
-  name: string,
-  image: unknown,
+/**
+ * What an import names of a file the build reads, as a constant that is written out: `import photo from './photo.jpg'`
+ * is the image's `ImageSource`, `import plans from './plans.json'` what the file holds, `import { free }` a field of it.
+ */
+export function fileConstant(
+  module: { rust: string; file: string; source: string },
+  spec: Node,
+  file: unknown,
 ): { items: string[]; binding: Binding } {
-  const [fn, cell] = [`img_${safe(name)}`, `IMG_${safe(name)}`]
-  // Unknown in a check of the code alone.
-  const value =
-    image === undefined
+  if (spec.type === 'ImportNamespaceSpecifier')
+    throw new PortableError(
+      "`import * as` of a file is not portable. Import its value: `import data from './data.json'`.",
+      module.file,
+      module.source,
+      spec.start,
+    )
+  const key: string = spec.imported?.name ?? spec.imported?.value ?? 'default'
+  const isObject = typeof file === 'object' && file !== null
+  const value: unknown = key === 'default' ? file : isObject ? Reflect.get(file, key) : undefined
+  const [fn, cell] = [`file_${safe(spec.local.name)}`, `FILE_${safe(spec.local.name)}`]
+  const code =
+    value === undefined
       ? `${VALUE}::Undefined`
-      : `fyrqo::image::source(${rustStr(JSON.stringify(image))})`
+      : `fyrqo::js::from_json(${rustStr(dataJson(value))})`
   return {
     items: [
       `pub static ${cell}: fyrqo::js::Constant = fyrqo::js::Constant::new();`,
-      `pub fn ${fn}() -> fyrqo::Result<&'static ${VALUE}> { Ok(${cell}.data(|| ${value})) }`,
+      `pub fn ${fn}() -> fyrqo::Result<&'static ${VALUE}> { Ok(${cell}.data(|| ${code})) }`,
     ],
-    binding: { kind: 'value', rust: `super::${module}::${fn}()?`, shared: true },
+    binding: { kind: 'value', rust: `super::${module.rust}::${fn}()?`, shared: true },
   }
 }
 

@@ -27,8 +27,8 @@ pub fn endpoint(addr: SocketAddr, mut tls: rustls::ServerConfig) -> Result<quinn
     quinn::Endpoint::server(config, addr).map_err(|e| format!("[fyrqo] HTTP/3 on UDP {addr}: {e}"))
 }
 
-/// Stop accepting connections on shutdown. Each existing connection drains under the host's deadline.
-/// `client`: mutual TLS's verifier, for `ctx.tls.peer`.
+/// Stop accepting connections on shutdown. Each existing connection drains under the host's deadline, at which `stop`
+/// changes once more. `client`: mutual TLS's verifier, for `ctx.tls.peer`.
 pub(crate) async fn serve(
     endpoint: quinn::Endpoint,
     server: Arc<Server>,
@@ -49,8 +49,12 @@ pub(crate) async fn serve(
         }
     }
     endpoint.set_server_config(None);
-    while connections.join_next().await.is_some() {}
+    tokio::select! {
+        () = async { while connections.join_next().await.is_some() {} } => {}
+        _ = stop.changed() => {}
+    }
     endpoint.close(0u32.into(), b"shutting down");
+    // Each client hears of the end, also at the deadline: over UDP nobody else tells it.
     endpoint.wait_idle().await;
 }
 
@@ -80,6 +84,7 @@ async fn connection(
     let turns = Arc::new(Semaphore::new(usize::try_from(d::HTTP3_HEADERS_AT_ONCE).unwrap_or(1)));
     let runs = crate::visitor::runs();
     let mut requests = JoinSet::new();
+    let mut asked = false;
     loop {
         let resolver = tokio::select! {
             biased;
@@ -90,6 +95,7 @@ async fn connection(
                 resolver
             }
         };
+        asked = true;
         let server = server.clone();
         let peer = peer.clone();
         let (turns, runs) = (turns.clone(), runs.clone());
@@ -106,12 +112,25 @@ async fn connection(
             let _ = respond(request, stream, &server, peer, &runs, limits.request_timeout).await;
         });
     }
-    // GOAWAY names the first unaccepted stream. Sending FIN queues bytes in Quinn, so an
-    // active peer must be able to read the tail of its response before we drop the connection.
+    // GOAWAY names the first unaccepted stream.
     let _ = h3.shutdown(1).await;
-    if !requests.is_empty() {
+    if asked {
         while requests.join_next().await.is_some() {}
-        conn.closed().await;
+        arrived(&conn).await;
+    }
+}
+
+/// Waits until the client has what it was sent, also of answers whose tasks are done: their bytes wait in Quinn, which
+/// lets them go with the connection. The client closes then, or has nothing more to acknowledge.
+async fn arrived(conn: &quinn::Connection) {
+    const LOOKS: u32 = 8;
+    let pause = Duration::from_millis(d::HTTP3_SILENCE) / LOOKS;
+    let heard = || conn.stats().udp_rx.datagrams;
+    let (mut last, mut silent) = (heard(), 0);
+    while silent < LOOKS && tokio::time::timeout(pause, conn.closed()).await.is_err() {
+        let now = heard();
+        silent = if now == last { silent + 1 } else { 0 };
+        last = now;
     }
 }
 
@@ -140,7 +159,12 @@ where
     });
     let (parts, ()) = request.into_parts();
     let response = server.answer(http::Request::from_parts(parts, Body::stream(chunks)), peer, runs).await;
-    let (parts, mut body) = response.into_parts();
+    let (mut parts, mut body) = response.into_parts();
+    // They say something of an HTTP/1.1 connection. A client refuses an HTTP/3 answer that has one (RFC 9114, section
+    // 4.2). hyper leaves them out over HTTP/2.
+    for name in ["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"] {
+        parts.headers.remove(name);
+    }
     send.send_response(http::Response::from_parts(parts, ())).await?;
     while let Some(frame) = body.frame().await {
         let Ok(frame) = frame else {

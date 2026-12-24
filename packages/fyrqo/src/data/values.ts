@@ -5,10 +5,11 @@
 
 import type { StoredFile } from './types.ts'
 
-/** A value as JSON text; one that has none (a function, `undefined`) is refused. */
-export const encode = (value: unknown): string => {
+/** The value of `key` as JSON text; one that has none (a function, `undefined`) is refused. */
+export const encode = (key: string, value: unknown): string => {
   const text = JSON.stringify(value)
-  if (text === undefined) throw new Error('ctx.kv: the value is not JSON-serializable')
+  if (text === undefined)
+    throw new Error(`ctx.kv.set(${JSON.stringify(key)}): the value is not JSON-serializable`)
   return text
 }
 
