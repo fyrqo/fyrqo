@@ -21,53 +21,69 @@ function read(body: unknown, returned: unknown[], own: Map<string, Node>): void 
   for (const [key, child] of Object.entries(node)) if (key !== 'parent') read(child, returned, own)
 }
 
-/** Whether `fn` gives a function when it is called with `args`, which are looked at in `scope`. */
+/** The names in scope at a place of `file`. */
+interface Place {
+  scope: Scope
+  file: string
+}
+
+/** Whether `fn`, a function of the place `own`, gives a function when it is called with `args` at the place `at`. */
 function givesCallback(
   fn: AnyNode,
   args: readonly AnyNode[],
-  scope: Scope,
+  at: Place,
+  own: Place = at,
   name?: string,
 ): boolean {
-  const inner = new Scope(scope)
+  const inner = new Scope(own.scope)
   // A function that calls itself is not looked into again.
   if (name !== undefined) inner.set(name, { kind: 'type' })
   for (const [i, p] of asNodes(fn.params).entries()) {
     const arg = args[i]
     if (p.type !== 'Identifier') continue
-    const made = arg !== undefined && isCallback(arg, scope)
+    const made = arg !== undefined && isCallback(arg, at)
     inner.set(String(p.name), made ? { kind: 'closure', node: arg } : { kind: 'type' })
   }
-  if (isNode(fn.body) && fn.body.type !== 'BlockStatement') return isCallback(fn.body, inner)
+  const body: Place = { scope: inner, file: own.file }
+  if (isNode(fn.body) && fn.body.type !== 'BlockStatement') return isCallback(fn.body, body)
   const returned: unknown[] = []
-  const own = new Map<string, Node>()
-  read(fn.body, returned, own)
-  for (const [local, node] of own) inner.set(local, { kind: 'closure', node })
-  return returned.some((r) => isNode(r) && isCallback(r, inner))
+  const declared = new Map<string, Node>()
+  read(fn.body, returned, declared)
+  for (const [local, node] of declared) inner.set(local, { kind: 'closure', node })
+  return returned.some((r) => isNode(r) && isCallback(r, body))
 }
 
 /** Whether `expr` is a function, or may be one. */
-export function isCallback(expr: AnyNode, scope: Scope): boolean {
+export function isCallback(expr: AnyNode, at: Place): boolean {
+  const { scope, file } = at
   const e: Node = unwrapTs(expr)
   if (isFunction(e)) return true
   if (e.type === 'ConditionalExpression' || e.type === 'LogicalExpression')
-    return [e.left, e.right, e.consequent, e.alternate].some(
-      (n) => isNode(n) && isCallback(n, scope),
-    )
+    return [e.left, e.right, e.consequent, e.alternate].some((n) => isNode(n) && isCallback(n, at))
   if (e.type === 'Identifier') return /^(closure|fn|rust)$/.test(scope.get(e.name)?.kind ?? '')
   if (e.type !== 'CallExpression') return false
   const callee: Node = unwrapTs(e.callee)
   if (callee.type === 'MemberExpression')
-    return callee.property.name === 'bind' && isCallback(callee.object, scope)
+    return callee.property.name === 'bind' && isCallback(callee.object, at)
   const b = callee.type === 'Identifier' ? scope.get(callee.name) : undefined
   const args = asNodes(e.arguments)
   const first = args[0]
   if (b?.kind === 'closure' && isFunction(b.node))
-    return givesCallback(b.node, args, scope, callee.name)
+    return givesCallback(b.node, args, at, at, callee.name)
+  if (b?.kind === 'fn' && b.source && !b.async) {
+    const { fn, file: of } = b.source
+    return givesCallback(
+      fn,
+      args,
+      at,
+      of === file ? at : { scope: new Scope(), file: of },
+      callee.name,
+    )
+  }
   // Nobody can tell what other code gives: a function, when it takes one first (`debounce(save, 200)`).
   if (b?.kind === 'npm' || b?.kind === 'value' || b?.kind === 'closure')
-    return first !== undefined && isCallback(first, scope)
+    return first !== undefined && isCallback(first, at)
   if (b?.kind === 'builtin' && (b.name === 'untrack' || b.name === 'batch'))
-    return isFunction(first) && givesCallback(first, [], scope)
-  // A function of a module, too: portable code can't return a function.
+    return isFunction(first) && givesCallback(first, [], at)
   return false
 }

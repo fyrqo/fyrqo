@@ -1426,6 +1426,8 @@ test('a handler that is chosen, or made of another function, is left out like an
     emit(`import debounce from 'lodash/debounce'
  function Badge(p) { return <i>{p.onSale}</i> }
  const price = (item) => item * 2
+ const later = (fn, _ms) => fn
+ const soon = (fn) => later(fn, 1)
  export default function Page(p) { const go = (n) => n; return <Badge onSale={price(4)} ${attrs}/> }`)
   const plain = page('')
   expect(plain).toMatch(/"onSale"\.to_string\(\), [\w:]*f_price\(/)
@@ -1434,6 +1436,8 @@ test('a handler that is chosen, or made of another function, is left out like an
     'p.can && (() => go(1))',
     'debounce(() => go(1), 200)',
     'debounce(go, 200)',
+    'later(() => go(1), 200)',
+    'soon(go)',
     'go.bind(null, 1)',
     'p.onClick ?? (() => {})',
   ])

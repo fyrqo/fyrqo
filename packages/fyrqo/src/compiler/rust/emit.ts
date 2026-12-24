@@ -3008,7 +3008,8 @@ export class Emitter {
         const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
         if (expr.type === 'JSXEmptyExpression') value = 'fyrqo::Value::Undefined'
         else if (name === 'ref') continue
-        else if (/^on[A-Z:]/.test(name) && isCallback(expr, scope)) continue
+        else if (/^on[A-Z:]/.test(name) && isCallback(expr, { scope, file: this.ctx.file }))
+          continue
         else value = this.expr(expr, scope)
       }
       entries.push(`(${rustStr(name)}.to_string(), ${value})`)
