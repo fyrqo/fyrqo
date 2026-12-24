@@ -36,6 +36,7 @@ async function bundle(
     define: {
       ...builtInEnv(false),
       ...(server ? {} : BROWSER_DEFINE),
+      __FYRQO_I18N_ON__: 'false',
       __FYRQO_I18N_PATHS__: 'false',
       __FYRQO_I18N_PAGES__: 'false',
       __FYRQO_I18N_ONE_ADDRESS__: 'false',
@@ -165,6 +166,11 @@ export default function Count() {
     const router = join(SRC, 'dom/router.ts')
     const css = { __FYRQO_CSS_SPLIT__: 'false' }
     expect(within(await modules('router', router, false, css), OPTIONAL.i18n)).toEqual([])
+    // Nor what an app with `i18n` needs at a change of language: its hooks and the texts of islands.
+    const hooks = /SWAP_KEY\]|\[data-l\]/
+    expect(await bundle('router', router, false, css)).not.toMatch(hooks)
+    const translated = { ...css, __FYRQO_I18N_ON__: 'true' }
+    expect(await bundle('router', router, false, translated)).toMatch(hooks)
     const found = await modules('router-one-address', router, false, {
       ...css,
       __FYRQO_I18N_ONE_ADDRESS__: 'true',

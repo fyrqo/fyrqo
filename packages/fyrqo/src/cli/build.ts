@@ -746,6 +746,7 @@ export async function build(
     writeIfChanged(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(i18n))
   }
   const i18nDefine = {
+    __FYRQO_I18N_ON__: String(!!i18n),
     __FYRQO_I18N_PATHS__: String(!!pathTranslations),
     __FYRQO_I18N_PAGES__: String(!!i18n && Object.keys(i18n.pages).length > 0),
     __FYRQO_I18N_ONE_ADDRESS__: String(!!i18n && besideSource(i18n)),

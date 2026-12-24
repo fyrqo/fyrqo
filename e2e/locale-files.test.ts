@@ -230,6 +230,42 @@ const follow = (page: Page, href: string): Promise<void> =>
     link.click()
   }, href)
 
+/** Holds back the code of the island on the page at `address`, until the function that comes back is called. */
+async function holdIsland(page: Page, address: string): Promise<() => void> {
+  const html = await (await page.request.get(address)).text()
+  const island = html.match(/<fyrqo-island[^>]* data-c="([^"]+)"/)?.[1] ?? ''
+  expect(island).toEndWith('.js')
+  let come = (): void => {}
+  const late = new Promise<void>((done) => {
+    come = done
+  })
+  await page.route(`**${island}`, async (route) => {
+    await late
+    await route.continue()
+  })
+  return come
+}
+
+/** Follows a link from one to the other, and back, each while the code of the island is on its way. */
+async function lateIsland(origin: string, english: string, spanish: string): Promise<void> {
+  for (const [from, to, lang] of [
+    [english, spanish, 'es'],
+    [spanish, english, 'en'],
+  ] as const)
+    await reader('en-US', async (page) => {
+      const come = await holdIsland(page, origin + from)
+      await page.goto(origin + from, { waitUntil: 'commit' })
+      await page.waitForFunction(() => history.state?.fyrqo === 1)
+      // A press waits for the code, also over the change of page.
+      await page.click('#add')
+      await follow(page, to)
+      await page.waitForFunction((code) => document.documentElement.lang === code, lang)
+      come()
+      await page.waitForFunction(() => document.querySelector('output')?.textContent === '1')
+      await shows(page, to, lang)
+    })
+}
+
 for (const routing of ['none', 'query'])
   for (const [host, navigation] of [
     ['static', 'document'],
@@ -336,17 +372,7 @@ for (const routing of ['none', 'query'])
       if (navigation === 'client')
         test('a link opens in the reader’s language before the code of the islands is there', async () => {
           await reader('es-ES', async (page) => {
-            const html = await (await page.request.get(`${origin}/about`)).text()
-            const island = html.match(/<fyrqo-island[^>]* data-c="([^"]+)"/)?.[1] ?? ''
-            expect(island).toEndWith('.js')
-            let come = (): void => {}
-            const late = new Promise<void>((done) => {
-              come = done
-            })
-            await page.route(`**${island}`, async (route) => {
-              await late
-              await route.continue()
-            })
+            const come = await holdIsland(page, `${origin}/about`)
             await page.goto(`${origin}/about`, { waitUntil: 'commit' })
             await shows(page, '/about', 'es')
             await page.waitForFunction(() => history.state?.fyrqo === 1)
@@ -363,6 +389,10 @@ for (const routing of ['none', 'query'])
             await shows(page, at('/', 'es'), 'es')
           })
         })
+
+      if (navigation === 'client' && query)
+        test('an island whose code comes after a link to another language starts in that one', () =>
+          lateIsland(origin, '/about', '/?lang=es'))
     })
 
 test('after a page that is in English for everybody, the next one is in the reader’s language', async () => {
@@ -380,4 +410,9 @@ test('after a page that is in English for everybody, the next one is in the read
       await shows(page, '/about', 'es')
     }
   })
+}, 120_000)
+
+test('an island that comes late is in the page’s language too where each has an address of its own', async () => {
+  const origin = await serve('prefix-except-source', 'client', 'static')
+  await lateIsland(origin, '/', '/es/about')
 }, 120_000)

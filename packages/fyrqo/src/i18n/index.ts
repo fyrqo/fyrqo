@@ -190,7 +190,10 @@ export function l(href: unknown, target?: unknown): unknown {
   return localizeHref(o, href, named ?? cur, cur, protocol, !!named)
 }
 
-/** What the client router (or the swap) calls around a page swap: catalogs first, then the locale. */
+/**
+ * What is called around a page swap: `prepare` loads the catalogs of the next page, `apply` sets its locale. The client
+ * router loads catalogs by itself, as it can change pages before an island has loaded this module.
+ */
 export interface SwapHooks {
   prepare: (next: Document, url: URL) => Promise<unknown> | undefined
   apply: (next: Document) => void

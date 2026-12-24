@@ -80,14 +80,15 @@ interface Loaded {
   res: Response
 }
 
-/** Set by `fyrqo/i18n`: the next page's catalogs load before the swap, the locale changes with it. */
+/** Set by `fyrqo/i18n`, once an island has loaded it: the locale changes with the page. */
 interface SwapHooks {
   path?: (pathname: string) => string
-  prepare: (next: Document, url: URL) => Promise<unknown> | undefined
   apply: (next: Document) => void
 }
 const swapHooks = (): SwapHooks | undefined =>
-  (globalThis as Record<symbol, SwapHooks | undefined>)[SWAP_KEY]
+  typeof __FYRQO_I18N_ON__ !== 'undefined' && __FYRQO_I18N_ON__
+    ? (globalThis as Record<symbol, SwapHooks | undefined>)[SWAP_KEY]
+    : undefined
 
 /** What a form sends. Sent again unchanged without an answer, it is the same request, with the same key. */
 interface Sent {
@@ -182,6 +183,8 @@ const files = new Set<string>()
  * it is read: a constant holding it would be kept, and the code with it.
  */
 declare const __FYRQO_CSS_SPLIT__: boolean | undefined
+/** The app has `i18n`. */
+declare const __FYRQO_I18N_ON__: boolean | undefined
 /** The languages of a page share its address (`i18n.routing` `query` or `none`). */
 declare const __FYRQO_I18N_ONE_ADDRESS__: boolean | undefined
 
@@ -525,6 +528,16 @@ function closeInside(): void {
         over.matches(':modal') ? over.close() : over.hidePopover()
 }
 
+/**
+ * Loads the texts of the islands of `next`, if it is in another language. Not by `fyrqo/i18n`, which comes with the
+ * first island: one whose code is still on its way stays over the change of page, and starts in the new language.
+ */
+function loadTexts(next: Document): Promise<unknown> | undefined {
+  if (attr(next.documentElement, 'lang') === attr(root, 'lang')) return
+  const islands = next.querySelectorAll('fyrqo-island[data-l]')
+  return Promise.all([...islands].map((el) => import(`${attr(el, 'data-l')}`)))
+}
+
 /** Puts `next` in. `same`: it is the page that is open, answered again. `left`: what it had open is done with. */
 function swap(next: Document, same: boolean, left: boolean): void {
   // Read while the page is as it was drawn: with the next page's sheets in, all of it would be styled again for that.
@@ -841,11 +854,13 @@ async function go(href: string, options: GoOptions): Promise<void> {
       return
     }
     arrived = final
-    // Nothing changes on screen until what the new page needs is here (a locale's catalogs, its stylesheets).
-    // (Written twice so that without `css.split` it is the one call it always was.)
+    // Nothing changes on screen until what the new page needs is here (its islands' texts, its stylesheets).
+    // (Written out where it is used, so that nothing of it is left in an app without it.)
+    const texts =
+      typeof __FYRQO_I18N_ON__ !== 'undefined' && __FYRQO_I18N_ON__ ? loadTexts(next) : undefined
     await (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__
-      ? Promise.all([swapHooks()?.prepare(next, final), loadSheets(next, signal)])
-      : swapHooks()?.prepare(next, final))
+      ? Promise.all([texts, loadSheets(next, signal)])
+      : texts)
     if (signal.aborted) return
     // Overlays belong to the page being left, and so do their history entries: this page gets its own, on top
     // of the entry of the page it was chosen on.

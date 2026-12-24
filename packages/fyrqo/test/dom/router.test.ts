@@ -2262,6 +2262,31 @@ describe('each page its own stylesheet (`css.split`)', () => {
   })
 })
 
+test('the texts of the islands come before a page in another language, also while no island has started', async () => {
+  // The code of the first one is still on its way, and `fyrqo/i18n` with it: nobody else loads them.
+  Object.assign(globalThis, { __FYRQO_I18N_ON__: true, saw: [] })
+  const page = (lang: string, name: string): string => {
+    const texts = `data:text/javascript,saw.push("${name} "+document.documentElement.lang)`
+    const island = `<fyrqo-island data-c="/i.js" data-l='${texts}'></fyrqo-island>`
+    return doc_(name, `<h1>${name}</h1>${island}`).replace('lang="en"', `lang="${lang}"`)
+  }
+  pages['/one'] = { html: page('en', 'One') }
+  pages['/es/uno'] = { html: page('es', 'Uno') }
+  pages['/es/dos'] = { html: page('es', 'Dos') }
+  document.documentElement.lang = 'en'
+  try {
+    await navigate('/es/uno')
+    expect(document.documentElement.lang).toBe('es')
+    // In the same language the islands load them by themselves, once they start.
+    await navigate('/es/dos')
+    expect(document.querySelector('h1')?.textContent).toBe('Dos')
+    await navigate('/one')
+    expect(Reflect.get(globalThis, 'saw')).toEqual(['Uno en', 'One es'])
+  } finally {
+    for (const name of ['__FYRQO_I18N_ON__', 'saw']) Reflect.deleteProperty(globalThis, name)
+  }
+})
+
 describe('a page that a host answers with in the source language', () => {
   // `routing: 'query'` as the build defines it. The files in the other languages are beside the page.
   const rules: FileRules = {
