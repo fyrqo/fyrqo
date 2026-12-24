@@ -2,6 +2,10 @@
 import { ISLAND_PROPS_WARN_BYTES } from '#config/defaults'
 import { isSignal, isThenable } from '#core'
 
+/** An array or an object with fields of its own, not a date, an address or a file. */
+export const isData = (v: object): boolean =>
+  Array.isArray(v) || [Object.prototype, null].includes(Object.getPrototypeOf(v))
+
 /** The JSON of an island's props. Its children are HTML in the page already: `children` stands for them. */
 export function serializeProps(
   props: Record<string, unknown>,

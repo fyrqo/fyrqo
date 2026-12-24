@@ -31,6 +31,22 @@ export interface RenderContext {
   late?: LateValues
 }
 
+export interface RenderOptions {
+  /** Milliseconds to wait for data before giving up. Default 10 000. */
+  timeout?: number
+  /** Report a delayed region without discarding the already delivered shell. */
+  onError?: (cause: unknown, id: number) => void
+}
+
+export interface RenderStream {
+  /** The page with each pending Suspense region showing its fallback. */
+  shell: string
+  /** True if regions follow in `chunks`. */
+  streaming: boolean
+  /** Each finished region as HTML that replaces its fallback, in the order they finish. */
+  chunks: AsyncGenerator<string>
+}
+
 /** Collects `{ storeId: snapshot }` for stores used during a render. */
 export function collectState(scope: Scope): Record<string, unknown> | null {
   const entries = scope.data.get(STATE_KEY) as Map<string, () => unknown> | undefined
@@ -44,6 +60,22 @@ export function collectState(scope: Scope): Record<string, unknown> | null {
 export interface Region {
   pending: Set<PromiseLike<unknown>>
 }
+
+/** Thrown when data a page waits for takes longer than the render timeout. */
+export class RenderTimeoutError extends Error {}
+
+/** Waits for what a region waits for, until `deadline`. */
+export const settle = (pending: Set<PromiseLike<unknown>>, deadline: number): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new RenderTimeoutError('The page took too long to load')),
+      Math.max(0, deadline - Date.now()),
+    )
+    Promise.allSettled(pending).then(() => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
 
 /** A part of the page that streams: a region, or what an `<ErrorBoundary>` shows in its place. */
 export interface Part extends Position {

@@ -1,5 +1,14 @@
 import { expect, test } from 'bun:test'
-import { Await, createContext, ErrorBoundary, For, provide, Suspense, useContext } from '#core'
+import {
+  Await,
+  createContext,
+  ErrorBoundary,
+  For,
+  provide,
+  Show,
+  Suspense,
+  useContext,
+} from '#core'
 import type { LayoutModule, PageModule } from '#router'
 import { createHandler } from '../../src/server/index.ts'
 import {
@@ -12,6 +21,8 @@ import {
   renderToStream,
   renderToStringAsync,
   SSRNode,
+  ssrAttr,
+  ssrTag,
 } from '../../src/server/runtime.ts'
 
 // Markup that an async component returns, or makes before its first `await`, may still wait for something itself.
@@ -152,6 +163,116 @@ test('raw HTML and text elements get it too', async () => {
     return () => html(`${raw(node)}<title>${esc(later('t'), false)}</title>`)
   }
   expect(await complete(() => c(Page, {}))).toBe('<p><li>1</li></p><title>t</title>')
+})
+
+test('a child that fails while its parent still waits ends nothing', async () => {
+  const Fails = async () => {
+    await later(0, 1)
+    throw new Error('gone')
+  }
+  const Page = async (p: { shows: boolean }) => {
+    const child = c(Fails, {})
+    // Nobody has placed the child yet. A rejection without a listener would end the process here.
+    const title = await later('T', 20)
+    if (!p.shows) return tag('p', title)
+    const boundary = {
+      fallback: html('<i>caught</i>') as never,
+      get children() {
+        return child as never
+      },
+    }
+    return tag('p', title, c(ErrorBoundary, boundary as never))
+  }
+  expect(await complete(() => c(Page, { shows: false }))).toBe('<p>T</p>')
+  expect(await complete(() => c(Page, { shows: true }))).toBe('<p>T<i>caught</i></p>')
+})
+
+test('what stands in a list, a condition or a provider after an `await` has its contexts', async () => {
+  const Theme = createContext('none')
+  const Leaf = () => html(useContext(Theme))
+  const Late = async () => {
+    await later(0)
+    return tag('i', c(Leaf, {}))
+  }
+  const Page = async () => {
+    await later(0)
+    const region = {
+      fallback: 'wait',
+      get children() {
+        return c(Leaf, {})
+      },
+    }
+    return tag(
+      'p',
+      c(For<number, never>, { each: [1, 2], children: () => c(Leaf, {}) as never } as never),
+      c(Show<number>, { when: 1, children: (_: number) => c(Leaf, {}) as never }),
+      provide(Theme, 'red', () => [c(Late, {}), c(Suspense, region as never)]),
+    )
+  }
+  expect(await complete(() => provide(Theme, 'dark', () => c(Page, {})))).toBe(
+    '<p>darkdarkdark<i>red</i>red</p>',
+  )
+  // A page that is rendered from there is another one.
+  const Mail = async () => {
+    await later(0)
+    return html(await complete(() => c(Late, {})))
+  }
+  expect(await complete(() => provide(Theme, 'dark', () => c(Mail, {})))).toBe('<i>none</i>')
+})
+
+test('markup that becomes a text keeps no places: HTML there would end an attribute or a script', async () => {
+  const Named = async () => html(`<b title="${await later('x onfocus=run() ')}"></b>`)
+  const node = () => tag('u', 'a', c(Named, {}))
+  const Card = island('/card.tsx', 'Card', () => 'card')
+  const Page = async () => {
+    await later(0)
+    return html(
+      [
+        `<iframe${ssrAttr('srcdoc', String(node()))}></iframe>`,
+        `<x-y${ssrAttr('data', { a: node() }, true)}></x-y>`,
+        esc(c(Card, { icon: node() } as never)),
+        ssrTag('script', {
+          type: 'application/json',
+          innerHTML: JSON.stringify([String(node())]),
+        }),
+      ].join('\n'),
+    )
+  }
+  expect((await complete(() => c(Page, {}))).split('\n')).toEqual([
+    '<iframe srcdoc="&lt;u&gt;a&lt;/u&gt;"></iframe>',
+    '<x-y data="{&quot;a&quot;:{&quot;t&quot;:&quot;&lt;u&gt;a&lt;/u&gt;&quot;}}"></x-y>',
+    '<fyrqo-island data-c="/_fyrqo/i.js" data-e="Card" data-p="{&quot;icon&quot;:{&quot;t&quot;:&quot;&lt;u&gt;a&lt;/u&gt;&quot;}}">card</fyrqo-island>',
+    '<script type="application/json">["\\u003cu>a\\u003c/u>"]</script>',
+  ])
+  // In a pass the text is whole.
+  const Shown = async () => {
+    await later(0)
+    const made = tag('u', later('v'))
+    return () => String(made)
+  }
+  expect(await complete(() => c(Shown, {}))).toBe('&lt;u&gt;v&lt;/u&gt;')
+})
+
+test('no visitor sees the places of markup that an app keeps for the next one', async () => {
+  let kept: SSRNode | undefined
+  const Nav = async () => {
+    await later(0)
+    kept ??= tag('nav', 'a', c(Post, { id: 1 }))
+    return kept
+  }
+  expect(await complete(() => c(Nav, {}))).toBe('<nav>a<li>1</li></nav>')
+  expect(await complete(() => c(Nav, {}))).toBe('<nav>a</nav>')
+})
+
+test('an option is chosen by a text that comes late', async () => {
+  const Page = async () => {
+    await later(0)
+    const option = (text: string) => ssrTag('option', {}, () => hole(later(text)))
+    return html(ssrTag('select', { value: 'b' }, () => option('a') + option('b')))
+  }
+  expect(await complete(() => c(Page, {}))).toBe(
+    '<select><option>a</option><option selected>b</option></select>',
+  )
 })
 
 test('visitors at the same time each get their own', async () => {

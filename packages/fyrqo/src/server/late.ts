@@ -50,6 +50,10 @@ export function fillPlaces(
   return out
 }
 
+/** `html` without the places of what is still to come: nobody would fill them. */
+export const dropPlaces = (html: string): string =>
+  html.includes('fyrqo-late-') ? html.replace(/fyrqo-late-[\da-f-]{36}-\d+;/g, '') : html
+
 const AsyncFunction = (async () => {}).constructor
 
 /** An `async` function. What it returns is made once, so nothing in it may be drawn as this one pass sees it. */

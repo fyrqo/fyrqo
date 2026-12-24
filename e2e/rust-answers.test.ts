@@ -413,6 +413,7 @@ export default async function Nested() {
     <Deep id={3} />
     <ErrorBoundary fallback={(e) => <i>{e.message}</i>}><Fails /></ErrorBoundary>
     <Suspense fallback={<i>wait</i>}><Own id={-9} /></Suspense>
+    <select value="n2"><option>{load(1)}</option><option>{load(2)}</option></select>
   </article>
 }
 `,
@@ -744,6 +745,7 @@ test.skipIf(!cargo)('a page waits for each promise that it shows', async () => {
   )
   expect(nested).toContain('<ul title="n3"><li>n4</li></ul><i>n4</i>')
   expect(nested).toContain('<li>n-9</li>')
+  expect(nested).toContain('<option>n1</option><option selected>n2</option>')
 })
 
 test.skipIf(!cargo)('a function that keeps its thread holds up no other request', async () => {

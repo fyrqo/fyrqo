@@ -27,17 +27,20 @@ import { type Owner, setScopeCarrier } from '#core/reactive'
 import { dataOf, isAnswer } from '#router/answers'
 import { asyncContext } from './async-context.ts'
 import { childrenTag } from './children-tag.ts'
-import { serializeProps, warnOfPart } from './island-props.ts'
-import { fillPlaces, isAsync, keepPlace, Late, type LateValue } from './late.ts'
+import { isData, serializeProps, warnOfPart } from './island-props.ts'
+import { dropPlaces, fillPlaces, isAsync, keepPlace, Late, type LateValue } from './late.ts'
 import { promisesOf } from './promises.ts'
-import type {
-  Deferred,
-  IslandStrategy,
-  Part,
-  Position,
-  Region,
-  RenderContext,
-  RenderState,
+import {
+  type Deferred,
+  type IslandStrategy,
+  type Part,
+  type Position,
+  type Region,
+  type RenderContext,
+  type RenderOptions,
+  type RenderState,
+  type RenderStream,
+  settle,
 } from './render-context.ts'
 
 export { mergeProps } from '#core'
@@ -46,6 +49,9 @@ export {
   type IslandStrategy,
   type IslandUse,
   type RenderContext,
+  type RenderOptions,
+  type RenderStream,
+  RenderTimeoutError,
 } from './render-context.ts'
 export { SWAP_SCRIPT } from './swap-script.ts'
 
@@ -55,8 +61,12 @@ export class SSRNode {
   constructor(html: string) {
     this.t = html
   }
+  /** As a text it can end anywhere (an attribute, JSON), where no place may be filled with HTML later. */
   toString(): string {
-    return this.t
+    return dropPlaces(filled(this.t))
+  }
+  toJSON(): { t: string } {
+    return { t: this.toString() }
   }
 }
 
@@ -115,7 +125,7 @@ function shown(value: unknown, marks: boolean): string {
     if (after) {
       // Listened to at once: the pass that waits for it comes later.
       if (waits) settled(v)
-      return keepPlace(after, { value: v, marks, depth: islandDepth, selection, owner: around() })
+      return place(after, v, marks)
     }
     if (!waits) return esc(v.render, marks)
     // An async component's result, or a promise placed in JSX: like <Await> without a fallback.
@@ -138,6 +148,16 @@ const late = (): RenderContext | undefined => (context ? undefined : storage?.ge
 
 /** The contexts and `<ErrorBoundary>`s around the code that runs, also after an `await`. */
 const around = (): Owner | null => getOwner() ?? (late() && owners?.getStore()) ?? null
+
+/** Keeps the place of a value here. */
+const place = (after: RenderContext, value: unknown, marks: boolean): string =>
+  keepPlace(after, { value, marks, depth: islandDepth, selection, owner: around() })
+
+/** The render that `html` waits for: something in it came late, and no pass is active. */
+function waiting(html: string): RenderContext | undefined {
+  const after = late()
+  return after?.late && html.includes(after.late.mark) ? after : undefined
+}
 
 /** Shows a value that came late, in the pass that is active now. */
 function showLate({ value, marks, depth, selection: chosen, owner }: LateValue): string {
@@ -168,12 +188,8 @@ export function hole(value: unknown): string {
 /** Renders a value as raw HTML (for `innerHTML`). */
 export function raw(value: unknown): string {
   const v = read(value)
-  return v == null ? '' : filled(String(v))
+  return v == null ? '' : v instanceof SSRNode ? filled(v.t) : String(v)
 }
-
-/** An array or an object with fields of its own, not a date, an address or a file. */
-const isData = (v: object): boolean =>
-  Array.isArray(v) || [Object.prototype, null].includes(Object.getPrototypeOf(v))
 
 /** Renders one attribute, including its leading space, or nothing. `own`: it belongs to a custom element. */
 export function ssrAttr(name: string, value: unknown, own = false): string {
@@ -271,6 +287,10 @@ export function ssrTag(
     else if (Object.hasOwn(attrs, 'children'))
       text =
         tag === 'textarea' || tag === 'title' ? esc(attrs.children, false) : hole(attrs.children)
+    // What follows depends on the whole text.
+    const after = /^(?:option|textarea|style|script)$/.test(tag) && waiting(text)
+    if (after)
+      return place(after, new Late(() => new SSRNode(ssrTag(tag, props, () => filled(text)))), true)
     if (tag === 'option' && selection?.has(String(read(attrs.value) ?? optionText(text))))
       start += ' selected'
     if (tag === 'style') text = text.replaceAll('</', '<\\/')
@@ -294,15 +314,25 @@ function outside<T>(fn: () => T): T {
   }
 }
 
+/** Runs `fn`, whose contexts are those of `owner` also after its `await`s. */
+const under = <T>(owner: Owner | null, fn: () => T): T =>
+  owners && (owners.getStore() ?? null) !== owner ? owners.run(owner, fn) : fn()
+
 const PARTS = new Set<unknown>([Suspense, Await, ErrorBoundary])
 
 /** Calls a component without tracking. An answer it returns (`return notFound()`) is thrown, never rendered. */
 export function c<P>(component: (props: P) => unknown, props: P): unknown {
   const r = state
   if (!r) {
+    const own = (): unknown => dataOf(untrack(() => component(props)))
+    if (!late()) return own()
+    const owner = around()
     // These need a pass to wait in, or to catch what fails in it.
-    if (PARTS.has(component) && late()) return new Late(() => c(component, props))
-    return dataOf(untrack(() => component(props)))
+    if (PARTS.has(component)) return new Late(() => runWithOwner(owner, () => c(component, props)))
+    const result = under(owner, () => runWithOwner(owner, own))
+    // Listened to at once, as below: what called it may still wait for something else, or never show it.
+    if (isThenable(result)) settled(result)
+    return result
   }
   // Each call gets a key from its place in the tree, the same in every render pass, so an
   // async component is called once: later passes reuse its promise.
@@ -317,8 +347,7 @@ export function c<P>(component: (props: P) => unknown, props: P): unknown {
     if (cached) return cached
     const own = (): unknown => dataOf(untrack(() => component(props)))
     const call = storage && isAsync(component) ? () => outside(own) : own
-    const owner = getOwner()
-    const result = owner && owners && owners.getStore() !== owner ? owners.run(owner, call) : call()
+    const result = under(getOwner(), call)
     if (isThenable(result)) {
       r.calls.set(key, result)
       // Listened to at once: a component beside it may throw before this one's place in the page is reached.
@@ -353,7 +382,7 @@ function within<T>(depth: number, image: typeof SSR_HOOKS.image, fn: () => T): T
  */
 const storage = asyncContext<RenderContext | undefined>()
 /** The contexts around an async component, for what it renders after an `await`. */
-const owners = asyncContext<Owner>()
+const owners = asyncContext<Owner | null>()
 /** The request a call belongs to, across its `await`s: hooks, loaders, actions and endpoints share its stores. */
 const requests = asyncContext<Scope | undefined>()
 if (storage && requests) {
@@ -541,7 +570,8 @@ function pass(
     const show = (): string => esc(untrack(fn))
     const run = (): string => runInScope(scope, at ? () => runWithOwner(at.owner, show) : show)
     const html = storage ? storage.run(ctx, run) : run()
-    return { html, pending: own.pending }
+    // (Markup that an app kept from another visitor's page has the places of that one.)
+    return { html: dropPlaces(html), pending: own.pending }
   } finally {
     ;({ context, state, region } = saved)
     ;({ path, counter, slot, islandDepth } = place)
@@ -556,21 +586,6 @@ function pass(
 export function renderToString(fn: () => unknown, ctx: RenderContext): string {
   return pass(ctx, null, fn).html
 }
-
-/** Thrown when data a page waits for takes longer than the render timeout. */
-export class RenderTimeoutError extends Error {}
-
-const settle = (pending: Set<PromiseLike<unknown>>, deadline: number): Promise<void> =>
-  new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new RenderTimeoutError('The page took too long to load')),
-      Math.max(0, deadline - Date.now()),
-    )
-    Promise.allSettled(pending).then(() => {
-      clearTimeout(timer)
-      resolve()
-    })
-  })
 
 /** Renders again and again until nothing is pending. */
 async function complete(
@@ -607,13 +622,6 @@ async function completeLoop(
   }
 }
 
-export interface RenderOptions {
-  /** Milliseconds to wait for data before giving up. Default 10 000. */
-  timeout?: number
-  /** Report a delayed region without discarding the already delivered shell. */
-  onError?: (cause: unknown, id: number) => void
-}
-
 /** Renders everything, waiting for all data: complete HTML (for prerendering and crawlers). */
 export function renderToStringAsync(
   fn: () => unknown,
@@ -622,15 +630,6 @@ export function renderToStringAsync(
 ): Promise<string> {
   const r: RenderState = { stream: false, deferred: [], ids: 0, calls: new Map() }
   return complete(ctx, r, fn, Date.now() + (options.timeout ?? RENDER_TIMEOUT))
-}
-
-export interface RenderStream {
-  /** The page with each pending Suspense region showing its fallback. */
-  shell: string
-  /** True if regions follow in `chunks`. */
-  streaming: boolean
-  /** Each finished region as HTML that replaces its fallback, in the order they finish. */
-  chunks: AsyncGenerator<string>
 }
 
 /**
@@ -791,8 +790,6 @@ export function island<P extends object>(
       )
     }
     // Its tag is that of the whole children: with what came late among them.
-    return late() && ctx.late && html.includes(ctx.late.mark)
-      ? new Late(() => write(filled(html)))
-      : write(html)
+    return waiting(html) ? new Late(() => write(filled(html))) : write(html)
   }
 }
