@@ -71,6 +71,7 @@ const CONTEXT_USES: Uses<RequestContext> = {
   params: true,
   search: true,
   url: true,
+  path: true,
   locals: true,
   locale: true,
   route: true,

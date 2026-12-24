@@ -396,6 +396,12 @@ export const SESSION_SECRET_ENV = 'SESSION_SECRET'
 export const SESSION_STORE = 'cookie'
 /** `app.session.store: 'kv'`: the `ctx.kv` key of a session's data is this and its id. */
 export const SESSION_KV_PREFIX = 'fyrqo:session:'
+/** `regenerate({ owner })`: the `ctx.kv` key of an owner's mark is this and the owner. A new mark ends their sessions. */
+export const SESSION_OWNER_PREFIX = 'fyrqo:session-owner:'
+/** The longest owner of a session, in characters. */
+export const SESSION_OWNER_LENGTH = 256
+/** Seconds an owner's mark is kept longer than a session can live: the clocks of two servers can differ. */
+export const SESSION_CLOCK_SKEW = 3600
 /** Bytes of name and value a browser takes in one cookie (RFC 6265bis); it drops a larger one and keeps the last. */
 export const COOKIE_MAX_BYTES = 4096
 /** Bytes from which `fyrqo dev` says that the session's cookie is getting full. */
@@ -411,6 +417,10 @@ export const CDN_PURGE_NETLIFY = 'https://api.netlify.com/api/v1/purge'
 export const CDN_CLOUDFLARE_TAG_HEADER = 'Cache-Tag'
 export const CDN_VERCEL_TAG_HEADER = 'Vercel-Cache-Tag'
 export const CDN_NETLIFY_TAG_HEADER = 'Netlify-Cache-Tag'
+/** Tells Netlify's cache which query parameters make a copy of their own (`revalidate.query`). */
+export const CDN_NETLIFY_VARY_HEADER = 'Netlify-Vary'
+/** The header needs a parameter's name: this one, which no address has, says that none counts. */
+export const CDN_NETLIFY_NO_QUERY = 'fyrqo-no-query'
 export const CDN_CLOUDFLARE_TOKEN_ENV = 'CLOUDFLARE_API_TOKEN'
 export const CDN_CLOUDFLARE_ZONE_ENV = 'CLOUDFLARE_ZONE_ID'
 export const CDN_VERCEL_TOKEN_ENV = 'VERCEL_TOKEN'

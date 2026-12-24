@@ -21,7 +21,8 @@ framework, because the framework holds the session, the connection, the route an
 
 A string: the path by which routes and their rules are chosen. It has the source language's names, no language
 prefix, no trailing slash and no needless escapes. `/es/precios/`, `/%70ricing` and `/pricing` give `/pricing`.
-Hooks, guards, loaders, actions, endpoints and a channel's `before` have it. `ctx.url` stays the address as sent.
+Hooks, guards, loaders, actions, endpoints and a channel's `before` have it. `ctx.url` stays
+the address that was asked for, with its language and its names.
 
 ### 2. All sessions of a person
 
@@ -37,10 +38,19 @@ await endSessions(ctx, user.id)                      // an admin, a webhook, a j
   mark. To end the sessions is to write a new mark. A session with another one is as if there were none.
 - Only a session with an owner costs a read of `ctx.kv` per request, together with the read of its data if the data
   is in a store.
-- The mark is kept as long as a session can live (`maxAge`). No mark means that nothing was ended since.
+- The mark is kept as long as a session can live (`maxAge`), and an hour more: the clocks of two servers can differ. No
+  mark means that nothing was ended since.
 - A store that fails fails the request, as `SessionStore` does. An ended session is never taken for a live one.
+- A session with an owner is written (changed, or prolonged) only after a second look at the mark: a request that began
+  before the sessions ended does not bring its own back. For the same reason `regenerate()` with `others` or
+  `owner` fails for a session that has ended meanwhile.
+- `destroy({ everywhere: true })` writes the mark before the answer goes out. If that fails, the request fails.
+- `others` and `everywhere` for a session without an owner are an error: nobody knows which the others are.
 - With sessions in cookies and `data.kv` in memory, a restart would bring ended sessions back, and other workers
-  would not know that they ended. `regenerate({ owner })` then throws outside development and says what to set.
+  would not know that they ended. `regenerate({ owner })` then throws outside development and says what to set. So do the
+  other calls, and all of them with an app's own `SessionStore` too: its sessions outlive that memory as cookies do.
+  SQLite without a file is memory. A session that has an owner from before is none on such a server.
+- On Workers KV another place sees the new mark within a minute, not at once.
 
 ### 3. Channels from anywhere on the server
 
@@ -84,7 +94,16 @@ export const connections = { limit: 5 }              // open at once, of one vis
 
 `revalidate: { after: 300, query: ['page', 'sort'] }`: only these parameters make a copy of their own. The render for
 the cache sees a `ctx.url` and a `ctx.search` with these alone, so nothing else a visitor sent can end up in a copy
-for everybody. Without `query` each address has its own copy, as today. Netlify and Vercel get the same list.
+for everybody. Without `query` each address has its own copy, as today.
+
+- The copy has the parameters in the order of the list. A repeated one keeps its values in their order. `query: []`
+  makes one copy.
+- `revalidatePath()` with a query clears the copy which that address gets.
+- Where the `search` schema refuses the named parameters alone, no copy is made and each visitor gets a render.
+- Netlify gets the list with each answer (`Netlify-Vary`). It reads names without their escapes undone and can't say in
+  the header what a repeated parameter means, so it is told to keep no copy of such an address.
+- Vercel takes a list only for the pages of `isr.pages`, so these get it. Its cache for other answers keys on the whole
+  address: right, with more copies.
 
 ### 7. Checks and numbers
 

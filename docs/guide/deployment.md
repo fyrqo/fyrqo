@@ -174,7 +174,8 @@ export default defineConfig({
 
 This writes [Vercel prerender functions](https://vercel.com/docs/build-output-api/primitives#prerender-functions)
 for these paths. They use the Node launcher, a canonical HTTPS origin, and a cache key independent
-of cookies and query strings. The first request fills the cache. Other routes keep the Edge handler. Set `isr.runtime` to a supported Vercel Node runtime to override `nodejs22.x`.
+of cookies and query strings. When the page's [`revalidate`](/docs/rendering#which-parameters-count-query) has `query`, the parameters it names
+make a copy of their own. The first request fills the cache. Other routes keep the Edge handler. Set `isr.runtime` to a supported Vercel Node runtime to override `nodejs22.x`.
 Use simple segment names containing letters, digits, hyphens or underscores. The build rejects
 dynamic routes, actions, endpoints, prerendered files and the reserved paths `/index` and `/render`.
 

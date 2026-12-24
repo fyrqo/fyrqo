@@ -1,0 +1,385 @@
+[
+  {
+    "name": "no languages",
+    "options": {},
+    "cases": [
+      [
+        "/",
+        "/"
+      ],
+      [
+        "/pricing",
+        "/pricing"
+      ],
+      [
+        "/%70ricing",
+        "/pricing"
+      ],
+      [
+        "/pricing?page=2",
+        "/pricing"
+      ],
+      [
+        "/teams/a%2fb",
+        "/teams/a%2Fb"
+      ],
+      [
+        "/teams/caf%c3%a9",
+        "/teams/caf%C3%A9"
+      ],
+      [
+        "/teams/%252F",
+        "/teams/%252F"
+      ],
+      [
+        "/teams/%E0",
+        "/teams/%E0"
+      ],
+      [
+        "/teams/%zz",
+        "/teams/%zz"
+      ],
+      [
+        "/nothing/here",
+        "/nothing/here"
+      ]
+    ]
+  },
+  {
+    "name": "always a slash",
+    "options": {
+      "trailingSlash": "always"
+    },
+    "cases": [
+      [
+        "/pricing/",
+        "/pricing"
+      ],
+      [
+        "/",
+        "/"
+      ],
+      [
+        "/teams/a%2F/",
+        "/teams/a%2F"
+      ]
+    ]
+  },
+  {
+    "name": "either form",
+    "options": {
+      "trailingSlash": "ignore"
+    },
+    "cases": [
+      [
+        "/pricing/",
+        "/pricing"
+      ],
+      [
+        "/pricing",
+        "/pricing"
+      ]
+    ]
+  },
+  {
+    "name": "a language prefix and translated names",
+    "options": {
+      "trailingSlash": "ignore",
+      "i18n": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en",
+            "name": "en",
+            "dir": "ltr",
+            "og": "en",
+            "plural": {
+              "categories": [
+                "one",
+                "other"
+              ],
+              "expr": "n == 1 ? 0 : 1"
+            }
+          },
+          {
+            "code": "es",
+            "name": "es",
+            "dir": "ltr",
+            "og": "es",
+            "plural": {
+              "categories": [
+                "one",
+                "other"
+              ],
+              "expr": "n == 1 ? 0 : 1"
+            }
+          }
+        ],
+        "routing": "prefix-except-source",
+        "queryParam": "lang",
+        "detect": [
+          "cookie"
+        ],
+        "cookie": {
+          "name": "lang",
+          "maxAge": 60
+        },
+        "catalogs": {
+          "en": [],
+          "es": []
+        },
+        "pathTranslations": {
+          "es": {
+            "/pricing": "/precios",
+            "/teams/[id]": "/equipos/[id]"
+          }
+        }
+      }
+    },
+    "cases": [
+      [
+        "/es/precios/",
+        "/pricing"
+      ],
+      [
+        "/es/precios",
+        "/pricing"
+      ],
+      [
+        "/es/pricing",
+        "/pricing"
+      ],
+      [
+        "/pricing",
+        "/pricing"
+      ],
+      [
+        "/es",
+        "/"
+      ],
+      [
+        "/es/",
+        "/"
+      ],
+      [
+        "/%65s/%70recios",
+        "/pricing"
+      ],
+      [
+        "/es/equipos/a%2Fb",
+        "/teams/a%2Fb"
+      ],
+      [
+        "/es/equipos/%E0",
+        "/teams/%E0"
+      ],
+      [
+        "/es-xx/pricing",
+        "/es-xx/pricing"
+      ]
+    ]
+  },
+  {
+    "name": "every language has a prefix",
+    "options": {
+      "i18n": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en",
+            "name": "en",
+            "dir": "ltr",
+            "og": "en",
+            "plural": {
+              "categories": [
+                "one",
+                "other"
+              ],
+              "expr": "n == 1 ? 0 : 1"
+            }
+          },
+          {
+            "code": "es",
+            "name": "es",
+            "dir": "ltr",
+            "og": "es",
+            "plural": {
+              "categories": [
+                "one",
+                "other"
+              ],
+              "expr": "n == 1 ? 0 : 1"
+            }
+          }
+        ],
+        "routing": "prefix",
+        "queryParam": "lang",
+        "detect": [
+          "cookie"
+        ],
+        "cookie": {
+          "name": "lang",
+          "maxAge": 60
+        },
+        "catalogs": {
+          "en": [],
+          "es": []
+        },
+        "pathTranslations": {
+          "es": {
+            "/pricing": "/precios",
+            "/teams/[id]": "/equipos/[id]"
+          }
+        }
+      }
+    },
+    "cases": [
+      [
+        "/en/pricing",
+        "/pricing"
+      ],
+      [
+        "/es/precios",
+        "/pricing"
+      ],
+      [
+        "/pricing",
+        "/pricing"
+      ]
+    ]
+  },
+  {
+    "name": "a domain for each language",
+    "options": {
+      "i18n": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en",
+            "name": "en",
+            "dir": "ltr",
+            "og": "en",
+            "plural": {
+              "categories": [
+                "one",
+                "other"
+              ],
+              "expr": "n == 1 ? 0 : 1"
+            }
+          },
+          {
+            "code": "es",
+            "name": "es",
+            "dir": "ltr",
+            "og": "es",
+            "plural": {
+              "categories": [
+                "one",
+                "other"
+              ],
+              "expr": "n == 1 ? 0 : 1"
+            }
+          }
+        ],
+        "routing": "domain",
+        "queryParam": "lang",
+        "detect": [
+          "cookie"
+        ],
+        "cookie": {
+          "name": "lang",
+          "maxAge": 60
+        },
+        "catalogs": {
+          "en": [],
+          "es": []
+        },
+        "pathTranslations": {
+          "es": {
+            "/pricing": "/precios",
+            "/teams/[id]": "/equipos/[id]"
+          }
+        },
+        "domains": {
+          "site.test": "en",
+          "sitio.test": "es"
+        }
+      }
+    },
+    "cases": [
+      [
+        "http://sitio.test/precios",
+        "/pricing"
+      ],
+      [
+        "http://site.test/pricing",
+        "/pricing"
+      ],
+      [
+        "http://sitio.test/equipos/7",
+        "/teams/7"
+      ]
+    ]
+  },
+  {
+    "name": "a language in the query",
+    "options": {
+      "i18n": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en",
+            "name": "en",
+            "dir": "ltr",
+            "og": "en",
+            "plural": {
+              "categories": [
+                "one",
+                "other"
+              ],
+              "expr": "n == 1 ? 0 : 1"
+            }
+          },
+          {
+            "code": "es",
+            "name": "es",
+            "dir": "ltr",
+            "og": "es",
+            "plural": {
+              "categories": [
+                "one",
+                "other"
+              ],
+              "expr": "n == 1 ? 0 : 1"
+            }
+          }
+        ],
+        "routing": "query",
+        "queryParam": "lang",
+        "detect": [
+          "cookie"
+        ],
+        "cookie": {
+          "name": "lang",
+          "maxAge": 60
+        },
+        "catalogs": {
+          "en": [],
+          "es": []
+        },
+        "pathTranslations": {
+          "es": {
+            "/pricing": "/precios",
+            "/teams/[id]": "/equipos/[id]"
+          }
+        }
+      }
+    },
+    "cases": [
+      [
+        "/pricing?lang=es",
+        "/pricing"
+      ]
+    ]
+  }
+]

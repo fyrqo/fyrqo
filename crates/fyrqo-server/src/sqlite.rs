@@ -395,7 +395,16 @@ pub struct SqliteKv {
     /// A connection of their own for reads: a write that waits for another writer does not hold them up. (A temporary
     /// database has one connection.)
     reads: Sqlite,
+    temporary: bool,
     writes: std::sync::atomic::AtomicU64,
+}
+
+/// Whether SQLite keeps the database at `path` in memory.
+fn in_memory(path: &str) -> bool {
+    path.is_empty()
+        || path == fyrqo::defaults::SQLITE_PATH
+        || path.starts_with("file::memory:")
+        || path.split(['?', '&']).skip(1).any(|option| option == "mode=memory")
 }
 
 impl SqliteKv {
@@ -409,9 +418,9 @@ impl SqliteKv {
                 CREATE INDEX IF NOT EXISTS fyrqo_kv_expiry ON fyrqo_kv(expires) WHERE expires IS NOT NULL",
             )
             .map_err(err)?;
-        let temporary = path.is_empty() || path == fyrqo::defaults::SQLITE_PATH;
+        let temporary = in_memory(path);
         let reads = if temporary { db.clone() } else { Sqlite::open(path)? };
-        Ok(SqliteKv { db, reads, writes: std::sync::atomic::AtomicU64::new(0) })
+        Ok(SqliteKv { db, reads, temporary, writes: std::sync::atomic::AtomicU64::new(0) })
     }
 
     fn sweep_due(&self) -> bool {
@@ -429,6 +438,9 @@ impl SqliteKv {
 }
 
 impl KvStore for SqliteKv {
+    fn in_memory(&self) -> bool {
+        self.temporary
+    }
     #[allow(clippy::cast_precision_loss)]
     fn increment<'a>(&'a self, key: &'a str, ttl: u64) -> BoxFuture<'a, Result<u64>> {
         let key = key.to_owned();

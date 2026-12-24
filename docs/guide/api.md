@@ -769,8 +769,8 @@ type SearchParams<R extends string> = [SearchSchema<R>] extends [undefined] ? Re
 | `has` | `(key: string): boolean` |  |
 | `set` | `<K extends keyof SessionValues & string>(key: K, value: SessionValues[K]): void` | Values must be JSON. |
 | `delete` | `(key: string): void` |  |
-| `regenerate` | `(): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
-| `destroy` | `(): void` | Ends the session: its data is cleared and the cookie expired. |
+| `regenerate` | `(options?: { /** Whose session it is, up to 256 characters: `endSessions(ctx, owner)` ends all of theirs. A later call keeps it. */ owner?: string; /** Ends the owner's sessions on all other devices. This one stays: call it after a new password. */ others?: 'end'; }): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
+| `destroy` | `(options?: { everywhere?: boolean; }): void` | Ends the session: its data is cleared and the cookie expired. `everywhere`: on all devices of its owner. |
 | `authAge` | `(): number \| undefined` | Seconds since the last `regenerate()` (the sign-in), for step-up checks; `undefined` if never. |
 
 #### `SessionData`
@@ -1916,6 +1916,7 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `defineDeploymentState` | Restore one bounded snapshot or delta into standby storage after authenticating the sender. |
 | `definePlugin` | Makes a plugin. |
 | `defineService` | Identity helper that types a service's start file; it keeps each plugin's own types, for `fyrqo sync`. |
+| `endSessions` | Ends all sessions of `owner`, as `regenerate({ owner })` named them, on every device. |
 | `error` | Creates an `HttpError` to throw or return. |
 | `href` | A link to a route, checked by the compiler. |
 | `HttpError` | Throw or return it from a loader, action, guard, hook or endpoint to respond with an HTTP error. |
@@ -2013,6 +2014,18 @@ function defineService<const P extends readonly Plugin[] = readonly []>(service:
 }): ServiceOptions & {
     plugins?: P;
 }
+```
+
+#### `endSessions`
+
+Ends all sessions of `owner`, as `regenerate({ owner })` named them, on every device: their next request has none. It
+works wherever there is a `ctx.kv`: in an action, a webhook, a job. `ctx.session.regenerate({ others: 'end' })` keeps
+the visitor's own.
+
+```ts
+function endSessions(ctx: {
+    readonly kv: Pick<KvStore, 'get' | 'set'>;
+}, owner: string): Promise<void>
 ```
 
 #### `error`
@@ -2882,6 +2895,7 @@ type Revalidate = number | RevalidateOptions
 | `every?` | `number` | Seconds between refreshes on a timer, requests or not (servers that keep time; a build warning elsewhere). |
 | `stale?` | `number \| false` | Seconds past `after` (or `every`) a stale copy may be served while a fresh one renders; `false`: never, the request waits for the fresh one. Default `app.revalidate.stale`. |
 | `tags?` | `readonly string[]` | Names `revalidateTag()` refreshes this route's copies by. |
+| `query?` | `readonly string[]` | The query parameters that make a copy of their own: `/news?page=2&utm_source=x` gets the copy of `/news?page=2`. The render of a copy sees these alone in `ctx.url` and `ctx.search`. `[]`: one copy whatever the query. Without `query` each query string has its own copy. |
 
 #### `RouteDocs`
 
@@ -3537,6 +3551,7 @@ What a deployment adapter receives after `fyrqo build`.
 | `workDir?` | `string` | Fyrqo's work folder (`workDir`, `.fyrqo` by default), absolute: generated files and caches go here. |
 | `serverEntry` | `string` | ES module exporting `handler: (Request, platform?) => Promise<Response>` and `routes`. |
 | `pagePaths?` | `readonly string[]` | Fixed pages without actions or endpoints, before static output is removed from consideration. |
+| `pageQueries?` | `Readonly<Record<string, readonly string[]>>` | The query parameters that make a cached copy of their own (`revalidate.query`), by the path of a fixed page. |
 | `prerendered` | `string[]` | URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). |
 | `headers` | `Required<HeaderRule>[]` | Response header rules (`security`, with the CSP hashes, and `headers`): for a `_headers` file or the like. |
 | `immutable` | `{ prefix: string; cacheControl: string; }` | Files cached for good: their URL prefix and `Cache-Control` (`server.static`; the prefix is `assetsPrefix` unless set). |
@@ -6807,10 +6822,11 @@ function memoryFiles(): FileStore
 
 #### `memorySession`
 
-A session in memory, for tests: what it holds is `values`, and `regenerate` and `destroy` act on it.
+A session in memory, for tests: what it holds is `values`, and `regenerate` and `destroy` act on it. With `kv`, the
+sessions of an owner end there as they do in an app.
 
 ```ts
-function memorySession(values?: Partial<SessionValues>): Session
+function memorySession(values?: Partial<SessionValues>, kv?: Pick<AppKv, 'get' | 'set'>): Session
 ```
 
 #### `mockFetch`
@@ -6954,6 +6970,7 @@ type ContextJobs = Jobs | Record<string, Job>
 | Member | Type | What it is |
 | --- | --- | --- |
 | `url?` | `string \| URL` | Default `http://localhost/`. A path is taken relative to it. |
+| `path?` | `string` | `ctx.path`. Default: the URL's path. A page's address in another language needs it: a context knows no languages. |
 | `method?` | `string` | Default `GET`, or `POST` with a `body`. |
 | `headers?` | `HeadersInit` |  |
 | `body?` | `BodyInit \| Record<string, unknown> \| unknown[]` | A plain object is sent as JSON; `FormData`, `URLSearchParams` and strings as they are. |
@@ -8487,6 +8504,7 @@ type Revalidate = number | RevalidateOptions
 | `every?` | `number` | Seconds between refreshes on a timer, requests or not (servers that keep time; a build warning elsewhere). |
 | `stale?` | `number \| false` | Seconds past `after` (or `every`) a stale copy may be served while a fresh one renders; `false`: never, the request waits for the fresh one. Default `app.revalidate.stale`. |
 | `tags?` | `readonly string[]` | Names `revalidateTag()` refreshes this route's copies by. |
+| `query?` | `readonly string[]` | The query parameters that make a copy of their own: `/news?page=2&utm_source=x` gets the copy of `/news?page=2`. The render of a copy sees these alone in `ctx.url` and `ctx.search`. `[]`: one copy whatever the query. Without `query` each query string has its own copy. |
 
 #### `RevalidateRule`
 
@@ -8498,6 +8516,7 @@ A route's `revalidate`, resolved: how long a copy is fresh, how long stale, its 
 | `stale` | `number` | Seconds past `fresh` a stale copy may be served; 0 with `stale: false`. |
 | `every?` | `number` | Seconds between timed refreshes. |
 | `tags` | `readonly string[]` |  |
+| `query?` | `readonly string[]` | The query parameters that make a copy of their own; all of them without it. |
 
 #### `RouteDef`
 
@@ -8648,8 +8667,8 @@ type SearchValue = string | number | boolean
 | `has` | `(key: string): boolean` |  |
 | `set` | `<K extends keyof SessionValues & string>(key: K, value: SessionValues[K]): void` | Values must be JSON. |
 | `delete` | `(key: string): void` |  |
-| `regenerate` | `(): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
-| `destroy` | `(): void` | Ends the session: its data is cleared and the cookie expired. |
+| `regenerate` | `(options?: { /** Whose session it is, up to 256 characters: `endSessions(ctx, owner)` ends all of theirs. A later call keeps it. */ owner?: string; /** Ends the owner's sessions on all other devices. This one stays: call it after a new password. */ others?: 'end'; }): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
+| `destroy` | `(options?: { everywhere?: boolean; }): void` | Ends the session: its data is cleared and the cookie expired. `everywhere`: on all devices of its owner. |
 | `authAge` | `(): number \| undefined` | Seconds since the last `regenerate()` (the sign-in), for step-up checks; `undefined` if never. |
 
 #### `SessionData`
@@ -9379,6 +9398,7 @@ function writeHeaders(out: string, ctx?: HeadersContext): void
 | `clientDir` | `string` |  |
 | `serverEntry` | `string` |  |
 | `pagePaths?` | `readonly string[]` | Fixed pages without actions or endpoints, before static output is removed from consideration. |
+| `pageQueries?` | `Readonly<Record<string, readonly string[]>>` | The query parameters that make a cached copy of their own (`revalidate.query`), by the path of a fixed page. |
 | `prerendered?` | `string[]` | URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). |
 | `srcDir?` | `string` | The app's sources (`src` by default). |
 | `workDir?` | `string` | Fyrqo's work folder (`workDir` in the config), absolute. Default `<root>/.fyrqo`. |

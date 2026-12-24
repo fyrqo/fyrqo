@@ -13,6 +13,8 @@ interface Prerender {
   name: string
   url: string
   expiration: number
+  /** The parameters that make a copy of their own (`revalidate.query` of the page). */
+  query: readonly string[]
 }
 
 /**
@@ -73,18 +75,23 @@ export async function checkPrerenders(
         )
       seen.add(name.toLowerCase())
       const slash = path !== '/' && ctx.trailingSlash === 'always' ? '/' : ''
-      entries.push({ name, url: origin.origin + path + slash, expiration })
+      const query = ctx.pageQueries?.[page] ?? []
+      entries.push({ name, url: origin.origin + path + slash, expiration, query })
     }
   }
   return entries
 }
+
+/** A field of each page by its function's path, as code. */
+const byPath = (entries: Prerender[], key: 'url' | 'query'): string =>
+  JSON.stringify(Object.fromEntries(entries.map((entry) => [`/${entry.name}`, entry[key]])))
 
 /** The function's entry: the app behind `isrFunction`, for the canonical URLs of the pages. */
 const entry = (entries: Prerender[]): string =>
   `import { handler } from __SERVER_ENTRY__
 import { isrFunction } from ${JSON.stringify(join(import.meta.dir, 'isr.ts'))}
 
-export default isrFunction(handler, ${JSON.stringify(Object.fromEntries(entries.map(({ name, url }) => [`/${name}`, url])))})
+export default isrFunction(handler, ${byPath(entries, 'url')}, ${byPath(entries, 'query')})
 `
 
 /** One Node function shared across the public pages, with independent CDN regeneration windows. */
@@ -95,7 +102,7 @@ export async function writePrerenders(
   runtime: string = VERCEL_ISR_RUNTIME,
 ) {
   let first: string | undefined
-  for (const { name, expiration } of entries) {
+  for (const { name, expiration, query } of entries) {
     const base = join(output, 'functions', name)
     const fn = base + '.func'
     mkdirSync(dirname(fn), { recursive: true })
@@ -117,8 +124,8 @@ export async function writePrerenders(
       base + '.prerender-config.json',
       JSON.stringify({
         expiration,
-        allowQuery: [],
-        passQuery: false,
+        allowQuery: query,
+        passQuery: query.length > 0,
         allowHeader: [],
       }),
     )

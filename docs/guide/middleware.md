@@ -82,6 +82,31 @@ and its `loader` does not run for them. A 403 shows the
 When other code needs to know the route, read `ctx.route.id`, in `handle` and in every other hook. It is
 `'/admin/users'` whatever the address was.
 
+To compare paths, read `ctx.path`. It is the path that Fyrqo finds the route by, and the same for each address of a
+page: it has the source language's names, no language prefix and no slash at the end.
+
+| Address | `ctx.url.pathname` | `ctx.path` |
+| --- | --- | --- |
+| `/pricing` | `/pricing` | `/pricing` |
+| `/%70ricing` | `/pricing` | `/pricing` |
+| `/es/precios` | `/es/precios` | `/pricing` |
+| `/es/equipos/a%2Fb` | `/es/equipos/a%2Fb` | `/teams/a%2Fb` |
+
+```ts title="src/hooks.ts"
+import type { Handle } from 'fyrqo/server'
+
+/** The pages of the shop are never framed, in any language. */
+export const handle: Handle = async ({ ctx, resolve }) => {
+  const response = await resolve(ctx)
+  if (ctx.path === '/shop' || ctx.path.startsWith('/shop/'))
+    response.headers.set('x-frame-options', 'DENY')
+  return response
+}
+```
+
+Every hook has it, and so do guards, loaders, actions and endpoints. A letter outside ASCII stays escaped, as browsers
+send it: `/caf%C3%A9`. With a [version header](/docs/openapi#versions) it is the path that was asked for (`/users`).
+
 The OpenAPI document and the [API reference page](/docs/openapi#the-reference-page) are the exception: they are not
 routes, so no `guard` and no `before` hook runs for them. Each has one address. There, comparing `ctx.url.pathname` in
 `handle` is the right check, and the only one.
@@ -104,7 +129,7 @@ holds for only one of the two.
 | Show an error page | `throw error(503, 'Back in an hour')`: renders the nearest `+error` page |
 | Change the response | `const res = await resolve(ctx)`, then `res.headers.set(…)` |
 
-`ctx` has `request`, `url`, `route`, `locals`, `platform` (Cloudflare bindings and the like, typed by `fyrqo sync`) and `setHeader`. Route `params` don't exist yet: `resolve` reads them.
+`ctx` has `request`, `url`, `path`, `route`, `locals`, `platform` (Cloudflare bindings and the like, typed by `fyrqo sync`) and `setHeader`. Route `params` don't exist yet: `resolve` reads them.
 
 After `resolve`, `ctx.locals` has what the route's hooks added. An error or a redirect that `handle` throws then goes out
 with the headers and cookies the route set through `ctx`.

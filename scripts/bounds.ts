@@ -101,6 +101,9 @@ export const BOUNDS: Record<string, Bound> = {
   'server/outbound.ts:origins': emptied(
     'The origins `fetch` calls are in flight to or waiting for; one leaves when its last call ends.',
   ),
+  'server/session-owner.ts:homes': keys(
+    'The owners of sessions, one per app with sessions that the process serves.',
+  ),
   'server/session.ts:unusable': keys(
     'Why sessions have no usable keys: the few messages `sessionKeys` gives (none set, too short), per variable name.',
   ),

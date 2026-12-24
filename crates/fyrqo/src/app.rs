@@ -993,7 +993,13 @@ impl AppBuilder {
                 Arc::new(crate::session::KvSessionStore::new(kv.clone()))
             })
         });
-        let named = Arc::new(self.named);
+        let mut named = self.named;
+        if let Some(session) = &self.options.session {
+            // Sessions in the memory that `ctx.kv` is in end with it.
+            let outlive = session_store.as_ref().is_none_or(|store| !store.in_memory());
+            named.sessions = crate::session::Life { max_age: session.max_age, outlive, dev: self.options.dev };
+        }
+        let named = Arc::new(named);
         let jobs = (!self.job_fns.is_empty()).then(|| {
             let stores = crate::jobs::Stores {
                 kv: Some(kv.clone()),
@@ -1013,6 +1019,8 @@ impl AppBuilder {
             .clone()
             .map(|o| Arc::new(crate::inventory::Monitor::new(o, self.security_report.clone())));
         let i18n = self.options.i18n.clone().map(|o| Arc::new(crate::i18n::I18n::new(o)));
+        let queries = ruled::query_lists(&self.routes, self.options.rules.as_deref().unwrap_or(&[]));
+        let index = crate::cache::Indexes { seed: self.seed, max, i18n: i18n.clone(), queries, ..Default::default() };
         Ok(App {
             inner: Arc::new(Inner {
                 pages_ahead: self.options.pages_ahead() && self.routes.iter().any(|r| r.page.is_some()),
@@ -1061,7 +1069,7 @@ impl AppBuilder {
                 renders: std::sync::atomic::AtomicU64::new(0),
                 writing: Default::default(),
                 failing: Default::default(),
-                index: Arc::new(Mutex::new(crate::cache::Indexes { seed: self.seed, max, i18n, ..Default::default() })),
+                index: Arc::new(Mutex::new(index)),
                 timers: Mutex::new(IndexMap::new()),
                 max_entries: max,
                 life: Arc::new(crate::plugin::Lifecycle::new(self.plugins.clone(), self.on_start, self.on_stop)),
@@ -1681,7 +1689,7 @@ impl App {
                     cfg.stored = store.is_some();
                     let now = (ctx.platform.now_ms() / 1000.0).floor() as i64;
                     let raw = ctx.sent_cookie(&cfg.cookie);
-                    crate::session::load(raw.as_deref(), &cfg, store, now).await.map(|state| {
+                    crate::session::load_owned(raw.as_deref(), &cfg, store, now, ctx.owners()).await.map(|state| {
                         let state = Arc::new(std::sync::Mutex::new(state));
                         ctx.session = Some(state.clone());
                         Some((cfg, state))
@@ -1714,7 +1722,7 @@ impl App {
             inner.look_ahead(&mut ctx);
         }
         let ctx = Arc::new(ctx);
-        let path = ctx.route_path().to_owned();
+        let path = ctx.path().to_owned();
         let session = session.map(|(cfg, state)| (cfg, state, ctx.clone()));
         let mut answer = match (slash, unread) {
             (Some(to), _) => redirect(&to, 308),
@@ -1735,7 +1743,7 @@ impl App {
             // Before the session is written: `session` stores that changed save into it.
             stores.save_sessions();
             let now = (now_ms / 1000.0).floor() as i64;
-            match crate::session::save(&state, &cfg, store, now).await {
+            match crate::session::save_owned(&state, &cfg, store, now, ctx.owners()).await {
                 Ok(Some(line)) => {
                     if let Ok(v) = http::HeaderValue::from_str(&line) {
                         personal = true;
@@ -2875,7 +2883,7 @@ impl Inner {
         let folders = match route {
             // A route without an error page has none around it either.
             Some(r) => own.as_ref().map(|_| Folder::of(r, &self.folders)).unwrap_or_default(),
-            None => Folder::at(ctx.route_path(), &self.folders),
+            None => Folder::at(ctx.path(), &self.folders),
         };
         // One copy after the other: the body goes along.
         let mut at = ctx.clone();
@@ -3119,6 +3127,7 @@ fn report_failure(
             Value::object([
                 ("requestId", Value::str(ctx.request_id())),
                 ("url", ctx.url.to_value()),
+                ("path", Value::str(ctx.path())),
                 ("request", Value::object([("method", Value::str(ctx.method.as_str()))])),
                 ("params", ctx.params_value()),
             ]),

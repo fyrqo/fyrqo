@@ -97,6 +97,10 @@ impl Url {
     pub fn query(&self, name: &str) -> Option<String> {
         self.pairs().into_iter().find(|(k, _)| k == name).map(|(_, v)| v)
     }
+    /// The address with the query parameters `names` alone.
+    pub(crate) fn named(&self, names: &[String]) -> Url {
+        Url { search: named_query(&self.search, names), bare_query: false, ..self.clone() }
+    }
     /// Each name and value of the query. Only its first `?` opens it: a second one belongs to a name.
     pub(crate) fn pairs(&self) -> Vec<(String, String)> {
         query_pairs(self.search.strip_prefix('?').unwrap_or(&self.search))
@@ -230,6 +234,18 @@ pub(crate) fn search_params(pairs: &[(String, String)]) -> String {
         crate::router::form_encode(v, &mut out);
     }
     out
+}
+
+/// The query string with the parameters `names` alone, in their order and in one spelling, whatever the visitor sent.
+/// The values of a repeated one stay in the order they came in. As `namedQuery` in TS.
+pub(crate) fn named_query(search: &str, names: &[String]) -> String {
+    let mut sent = query_pairs(search.strip_prefix('?').unwrap_or(search));
+    let mut kept = Vec::new();
+    for name in names {
+        // Taken out, so a name that is listed twice counts once.
+        kept.extend(sent.extract_if(.., |(k, _)| k == name));
+    }
+    if kept.is_empty() { String::new() } else { format!("?{}", search_params(&kept)) }
 }
 
 /// `URLSearchParams.set`: the first pair with the name gets the value, the others go.

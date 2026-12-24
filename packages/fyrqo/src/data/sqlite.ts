@@ -11,6 +11,7 @@ import {
   SQLITE_PATH,
 } from '#config/defaults'
 import { makeFolder } from './fs-files.ts'
+import { keptInMemory, sqliteInMemory } from './in-memory.ts'
 import { oneStatement } from './one-statement.ts'
 import { enter, inLoop, isBusy, leave, patiently, pause } from './turns.ts'
 import type { Database, KvStore, RunResult, SqlStatement } from './types.ts'
@@ -332,7 +333,7 @@ export function sqliteKv(path = SQLITE_PATH): KvStore {
       return f(c)
     })
   }
-  return {
+  const kv: KvStore = {
     /** Only reads, so it never waits for a writer: an expired row stays until a write removes it. */
     async get(key) {
       await init()
@@ -375,4 +376,5 @@ export function sqliteKv(path = SQLITE_PATH): KvStore {
       await statement((c) => exec(c, 'DELETE FROM fyrqo_kv WHERE key = ?', [key]))
     },
   }
+  return sqliteInMemory(path) ? keptInMemory(kv) : kv
 }

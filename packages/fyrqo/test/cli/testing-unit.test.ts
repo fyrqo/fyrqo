@@ -7,6 +7,7 @@ import { mockFetch } from '../../src/cli/testing/fetch.ts'
 import { cleanup, render, user, within } from '../../src/cli/testing/render.ts'
 import { testStore } from '../../src/cli/testing/store.ts'
 import { signal } from '../../src/core/index.ts'
+import { memoryKv } from '../../src/data/index.ts'
 import { defineStore, useStore } from '../../src/store/index.ts'
 
 afterEach(() => {
@@ -63,6 +64,35 @@ test('memoryFiles: put, get, list, delete', async () => {
   expect(await files.get('a/1.txt')).toBeNull()
   await files.put('j.json', '{"x":1}')
   expect(await (await files.get('j.json'))?.json()).toEqual({ x: 1 })
+})
+
+describe('all sessions of a person in a test', () => {
+  const session = { user: 'ann' }
+
+  test('the owner and the marks act as in an app', async () => {
+    const kv = memoryKv()
+    const phone = createContext({ session, kv })
+    await phone.session.regenerate({ owner: 'ann' })
+    const laptop = createContext({ session, kv })
+    await laptop.session.regenerate({ owner: 'ann' })
+    await phone.session.regenerate({ others: 'end' })
+    expect(await kv.get('fyrqo:session-owner:ann')).toMatch(/^[\w-]{22}$/)
+    // The laptop's session has ended, so it cannot end the phone's.
+    expect(laptop.session.regenerate({ others: 'end' })).rejects.toThrow('ended this session')
+    const mark = await kv.get('fyrqo:session-owner:ann')
+    phone.session.destroy({ everywhere: true })
+    await Bun.sleep(1)
+    expect(await kv.get('fyrqo:session-owner:ann')).not.toBe(mark)
+    expect(phone.session.get('user')).toBeUndefined()
+  })
+
+  test('and the same calls are errors', async () => {
+    const ctx = createContext({ session })
+    expect(ctx.session.regenerate({ others: 'end' })).rejects.toThrow('no owner')
+    expect(ctx.session.regenerate({ owner: '' })).rejects.toThrow('1 to 256 characters')
+    expect(() => ctx.session.destroy({ everywhere: true })).toThrow('no owner')
+    expect(ctx.session.get('user')).toBe('ann')
+  })
 })
 
 describe('testClient', () => {

@@ -63,6 +63,7 @@ import { inherited, type Method, methodOf, notPortableMethod } from './methods.t
 import { callsGiven, notWaitedFor, PROMISE_METHODS, shownIn } from './promises.ts'
 import type { Origin } from './reads.ts'
 import { boxedName } from './recursion.ts'
+import { sessionWait } from './session.ts'
 import { stateTransform } from './state.ts'
 import {
   type StoreMember,
@@ -801,9 +802,14 @@ export class Emitter {
       'session.set': `${c}.session_set(${key}, &${a[1] ?? u})?`,
       'session.delete': `${c}.session_delete(${key})?`,
       'session.regenerate': `${c}.session_regenerate()?`,
-      'session.destroy': `${c}.session_destroy()?`,
+      'session.destroy': `${c}.session_destroy${a[0] ? `_with(&${a[0]})` : '()'}?`,
       'session.authAge': `${c}.session_auth_age()?`,
     }
+    if (which === 'session' && m === 'regenerate' && a[0])
+      this.fail(
+        e,
+        '`regenerate()` with options must be awaited: `await ctx.session.regenerate(…)`.',
+      )
     const call = calls[`${which}.${m}`]
     if (!call)
       this.fail(callee.property, `\`ctx.${which}.${m}()\` is not portable to the Rust runtime.`)
@@ -874,6 +880,7 @@ export class Emitter {
     if (a === 'locals' && field) return `${c}.local(${rustStr(field)})`
     if (a === 'nonce' && path.length === 1) return `${c}.nonce()`
     if (a === 'requestId' && path.length === 1) return `fyrqo::Value::str(${c}.request_id())`
+    if (a === 'path' && path.length === 1) return `fyrqo::Value::str(${c}.path())`
     if (a === 'route' && path.length === 1) return `${c}.route_value()`
     if (a === 'route' && field === 'id') return `${c}.route_value().get("id")`
     if (a === 'job' && field) return `${c}.to_value().get("job").read(${rustStr(field)})?`
@@ -1446,6 +1453,7 @@ export class Emitter {
         const args = a()
         return `fyrqo::Value::str(fyrqo::router::href(&${args[0] ?? 'fyrqo::Value::Undefined'}, &${args[1] ?? 'fyrqo::Value::Undefined'}, &${args[2] ?? 'fyrqo::Value::Undefined'})?)`
       }
+      case 'endSessions':
       case 'revalidatePath':
       case 'revalidateTag':
       case 'sign':
@@ -1799,6 +1807,8 @@ export class Emitter {
     const read = arg.type === 'CallExpression' ? responseRead(this, arg, scope) : undefined
     if (read) return read
     if (arg.type === 'CallExpression') {
+      const session = sessionWait(this, arg, scope)
+      if (session) return session
       const callee = unwrapTs(arg.callee)
       if (callee.type === 'Identifier') {
         const b = scope.get(callee.name)

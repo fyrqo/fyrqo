@@ -100,6 +100,7 @@ export const revalidate = { after: 60, stale: 600 }    // stale after 60 s; a st
 | `every` | Seconds between refreshes on a timer, so visitors find a fresh copy. A copy that nobody asked for since its last refresh is not refreshed again until its next request, which gets the old copy when that is no older than `every` + `stale`: with `stale: 300` nobody sees one that is more than five minutes late. A copy is fresh for that long, as with `after`. |
 | `stale` | Seconds past `after` a stale copy may still be served while the fresh one renders, or `false`: the request waits for the fresh one (requests arriving during that render share it, so it still renders once, and `Cache-Control` drops `stale-while-revalidate`). Default `app.revalidate.stale`, a day. |
 | `tags` | Names [`revalidateTag()`](#refresh-on-demand) refreshes this route's copies by. |
+| `query` | The query parameters that [make a copy of their own](#which-parameters-count-query). Default: the whole query string does. |
 
 With neither `after` nor `every` (`{ tags: ['news'] }`), a copy stays until `revalidatePath` or `revalidateTag` drops it.
 
@@ -116,6 +117,36 @@ export default defineConfig({
 **`GET` endpoints** take the same `revalidate`: the answer is kept (text and JSON; a binary body is not stored) and served as a page's would be, apart from a page at the same URL. Only `GET` and `HEAD` requests are answered from the cache.
 
 **With `prerender`.** `prerender` and `revalidate` together: the build renders the copy (once per `entries` item) and the server's cache starts with it, then refreshes it on its schedule. The copy is not a static file, so hosts never serve it past its schedule. A copy older than `after` + `stale` when the server starts is rendered anew on its first request.
+
+### Which parameters count: `query`
+
+Each query string has a copy of its own: `/news?page=2` and `/news?page=2&utm_source=mail` are rendered twice. Name the
+parameters that change the page, and the others make no copy:
+
+```ts
+export const revalidate = { after: 300, query: ['page', 'sort'] }
+```
+
+| Address | Its copy |
+| --- | --- |
+| `/news?sort=new&utm_source=mail&page=2` | `/news?page=2&sort=new`: in the order of the list, whatever the visitor sent |
+| `/news?page=2&page=3` | `/news?page=2&page=3`: the values of a repeated one stay in their order |
+| `/news?Page=2` | `/news`: names are compared letter by letter |
+
+With `query: []` the page has one copy, whatever the query.
+
+The render for the cache sees the named parameters only, in `ctx.url` and in `ctx.search`. A parameter that you did not
+name gets its default from the [`search` schema](/docs/routing#search-params). So nothing else that a visitor
+wrote into the address ends up in a page for everybody. Where the schema needs a parameter that isn't named, no copy
+can be made, and each visitor gets a render of their own: name it. An island reads the whole address in the browser.
+
+`revalidatePath('/news?sort=new&page=2&x=1')` drops the copy that this address gets, and `revalidatePath('/news')` all
+of them.
+
+**In front of the app.** On Netlify the answers carry the list (`Netlify-Vary`), so its CDN keeps as few copies as the
+app. An address that repeats a counted parameter, or writes its name with escapes, is not kept there. On Vercel the pages of
+[`isr.pages`](/docs/deployment#vercel-incremental-static-regeneration) take the list from `revalidate`. Every other CDN
+still keeps a copy for each query string: the page is right there, and your server renders it once.
 
 ### Refresh on demand
 
@@ -168,7 +199,7 @@ The copy is for everyone, so it is rendered for no one in particular. Its loader
 
 | What a loader reads | In the render that is stored |
 | --- | --- |
-| `ctx.url`, `ctx.params`, `ctx.search`, `ctx.locale` | The request's: they are what names the copy (host, path, query string, locale) |
+| `ctx.url`, `ctx.path`, `ctx.params`, `ctx.search`, `ctx.locale` | The request's: they are what names the copy (host, path, query string, locale). With [`query`](#which-parameters-count-query), its parameters alone |
 | `ctx.request` | A `GET` for the same URL with no cookie, no `Authorization` and no other header of the visitor's |
 | `ctx.cookies`, `ctx.tls` | No cookie, no client certificate |
 | `ctx.session` | An error that says why: the render has no session |

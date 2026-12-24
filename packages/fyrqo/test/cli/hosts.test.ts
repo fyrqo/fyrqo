@@ -229,6 +229,40 @@ export default { adapter: ${host}Adapter(), rules: { '/me': { rateLimit: { limit
   },
 )
 
+describe('`revalidate.query` reaches the cache of the host', () => {
+  const site = (config: string) =>
+    app({
+      'fyrqo.config.ts': config,
+      'src/routes/+page.tsx': `export const revalidate = { after: 60, query: ['page'] }
+export default function Home({ url }) { return <p>{url.search}</p> }
+`,
+    })
+
+  test('Netlify: each answer names the parameters', async () => {
+    const root = site(`import { netlifyAdapter } from 'fyrqo/adapters/netlify'
+export default { adapter: netlifyAdapter() }
+`)
+    await build(root)
+    const file = join(root, '.netlify/functions-internal/fyrqo-server.mjs')
+    const { default: call } = await import(file)
+    const answer: Response = await call(new Request('https://a.test/?x=1&page=2'), {})
+    expect(answer.headers.get('netlify-vary')).toBe('query=page')
+    expect(await answer.text()).toContain('?page=2')
+  })
+
+  test('Vercel: the pages of `isr.pages` do', async () => {
+    const root = site(`import { vercelAdapter } from 'fyrqo/adapters/vercel'
+export default { adapter: vercelAdapter({ isr: { origin: 'https://a.test', pages: { '/': 60 } } }) }
+`)
+    await build(root)
+    const file = join(root, '.vercel/output/functions/index.prerender-config.json')
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({
+      allowQuery: ['page'],
+      passQuery: true,
+    })
+  })
+})
+
 describe('two services on one host', () => {
   /** A shop: its site and its API, both on `host`. */
   const shop = (

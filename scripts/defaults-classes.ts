@@ -41,6 +41,10 @@ export const CLASSES: Record<string, DefaultClass> = {
   CDN_PURGE_CLOUDFLARE: fixed("Cloudflare's purge-by-tag API (`app.cdn`)."),
   CDN_PURGE_VERCEL: fixed("Vercel's invalidate-by-tag API (`app.cdn`)."),
   CDN_PURGE_NETLIFY: fixed("Netlify's purge API (`app.cdn`)."),
+  CDN_NETLIFY_VARY_HEADER: fixed("The name of Netlify's header."),
+  CDN_NETLIFY_NO_QUERY: fixed(
+    "Netlify's header can't say that no parameter counts, so it names one that no address has.",
+  ),
   STARTER_API_DIR: option('`--api-dir` during project setup, `create.apiDir` for generators.'),
   MULTIPART_HEADERS: fixed(
     'Per-part header limit shared by both multipart parsers. The request body and file limits can be lowered separately.',
@@ -268,6 +272,13 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   SESSION_KV_PREFIX: fixed(
     'Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys.',
+  ),
+  SESSION_OWNER_PREFIX: fixed(
+    "Where the mark of a person's sessions is; both runtimes and every server of the app use the same keys.",
+  ),
+  SESSION_OWNER_LENGTH: fixed('An owner is an id. It is in the cookie of each of their sessions.'),
+  SESSION_CLOCK_SKEW: fixed(
+    'More than the clocks of two servers of an app differ, so that no ended session outlives the mark that ends it.',
   ),
   SOURCEMAP_DIR: fixed(
     "A folder of `outDir` that is never served; error reporters' upload steps look for it there.",

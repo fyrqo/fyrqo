@@ -78,7 +78,7 @@ A page module can export:
 | `head` | `{ title, description, meta, links }` or a function of `{ data, params, url }` |
 | `cache` | `Cache-Control` for the HTML: a string, `{ public, maxAge, … }` or `false` (default `no-cache`; [The header](/docs/rendering#the-header-cache)) |
 | `prerender` | `true`, or `{ entries }` with a dynamic route's params: render once at build time ([Rendering modes](/docs/rendering#prerender)) |
-| `revalidate` | Seconds, or `{ after, every, stale, tags }`: cache the page and refresh it ([Cached and refreshed](/docs/rendering#cached-and-refreshed-revalidate)) |
+| `revalidate` | Seconds, or `{ after, every, stale, tags, query }`: cache the page and refresh it ([Cached and refreshed](/docs/rendering#cached-and-refreshed-revalidate)) |
 | `ssr` | `false`: render the page in the browser only ([Client-only pages](/docs/rendering#client-only-pages)) |
 
 ## Layouts
@@ -162,7 +162,7 @@ The server's own limit comes before a route's, and is 10 MB. Files of 20 MB need
 | `cors` | Cross-origin access in place of `cors()`'s; `false` turns it off | the [`cors()` plugin](/docs/plugins#built-in-plugins) |
 | `bodyLimit` | Largest request body in bytes: a 413 above it (within `server.limits.bodyBytes`, which the server checks first) | none |
 | `timeout` | Milliseconds (or `'30s'`) the route may take to answer: the 504 error page past it. Only the answer ends: a handler in TypeScript goes on to its end, the Rust server drops it at its next `await`. With `revalidate`, the render goes on and the next visitors get its copy | none |
-| `revalidate` | The [response cache](/docs/caching#cached-routes-revalidate): `60`, or `{ after, every, stale, tags }` | none |
+| `revalidate` | The [response cache](/docs/caching#cached-routes-revalidate): `60`, or `{ after, every, stale, tags, query }` | none |
 | `prerender` | Rendered at build time | `false` |
 
 - **Precedence.** The config's path rules, then the layouts from the outside in, then the route (`+page` or

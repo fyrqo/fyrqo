@@ -188,7 +188,9 @@ export function renderOptionOf(
   const v = literalValue(e)
   if (name === 'revalidate') {
     const revalidate = revalidateOf(v)
-    return revalidate ? { revalidate } : fail('`60` or `{ after: 60, stale: 600, tags: ["news"] }`')
+    return revalidate
+      ? { revalidate }
+      : fail('`60` or `{ after: 60, stale: 600, tags: ["news"], query: ["page"] }`')
   }
   const cache = cacheControlOf(cacheHeaderOf(v))
   return cache === undefined

@@ -218,6 +218,10 @@ const RuleRevalidate = s
         'Seconds past fresh a stale copy may be served; `false`: never. Default `app.revalidate.stale`.',
       ),
     tags: s.array(s.string()).default([]).describe('Names `revalidateTag()` drops the copies by.'),
+    query: s
+      .array(s.string())
+      .optional()
+      .describe('The query parameters that make a copy of their own. Default: all of them.'),
   })
   .named('RuleRevalidate')
   .describe('`revalidate` as an object (`60` is `{ after: 60 }`).')

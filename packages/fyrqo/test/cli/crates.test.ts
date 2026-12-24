@@ -510,7 +510,8 @@ test("a crate's hooks called from the TS runtime: the context goes as JSON, loca
   if (!tenant || !stamp) throw new Error('the hooks are not exported')
   const set: [string, string][] = []
   const ctx = {
-    request: new Request('http://site.test/posts/a', { headers: { 'x-a': '1' } }),
+    request: new Request('http://site.test/es/posts/a', { headers: { 'x-a': '1' } }),
+    path: '/posts/a',
     params: { slug: 'a' },
     locals: { user: 'ada' },
     route: { id: '/posts/[slug]' },
@@ -525,7 +526,8 @@ test("a crate's hooks called from the TS runtime: the context goes as JSON, loca
     [
       {
         method: 'GET',
-        url: 'http://site.test/posts/a',
+        url: 'http://site.test/es/posts/a',
+        path: '/posts/a',
         headers: [['x-a', '1']],
         params: { slug: 'a' },
         locals: { user: 'ada' },

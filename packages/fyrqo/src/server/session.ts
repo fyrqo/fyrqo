@@ -9,6 +9,8 @@
  *
  * With a store (`app.session.store`: `'kv'`, or the app's own `SessionStore`), the data lives there under the
  * session's id, and the cookie holds the same envelope with no data in it (`"d":{}` and `"s":1`).
+ *
+ * A session with an owner has `"o"` and the owner's mark `"m"` in the envelope too (`session-owner.ts`).
  */
 
 import { readEnv } from '#config'
@@ -24,14 +26,18 @@ import {
 } from '#config/defaults'
 import { hasMethods, isRecord } from '#config/guards'
 import { base64url, unbase64url } from '#config/text'
-import { type KvStore, memoryKv, paced } from '#data'
+import { inMemory, type KvStore, memoryKv, paced } from '#data'
 import type { CookieOptions, Session, SessionValues } from '#router'
 import type { SessionOptions } from '#spec'
 import { serializeCookie } from './cookies.ts'
 import { keyedWrite } from './keyed-write.ts'
 import { platformEnv } from './platform.ts'
+import { Claim, newId, type Owners, ownersOf, type Whose } from './session-owner.ts'
 
-interface Payload {
+// For `createContext()` of fyrqo/test.
+export { Claim, Owners } from './session-owner.ts'
+
+interface Payload extends Whose {
   i: string
   d: SessionValues
   c: number
@@ -119,7 +125,6 @@ export async function openSession(
   return null
 }
 
-const newId = (): string => base64url(crypto.getRandomValues(new Uint8Array(16)))
 const now = (): number => Math.floor(Date.now() / 1000)
 
 /**
@@ -145,7 +150,7 @@ export const isSessionStore = (v: unknown): v is SessionStore =>
 
 /** A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id: what `store: 'kv'` uses. */
 export function kvSessionStore(kv: KvStore, prefix: string = SESSION_KV_PREFIX): SessionStore {
-  return {
+  const store: SessionStore = {
     async get(id) {
       const data = await kv.get<unknown>(prefix + id)
       return isRecord(data) ? data : null
@@ -153,7 +158,12 @@ export function kvSessionStore(kv: KvStore, prefix: string = SESSION_KV_PREFIX):
     set: (id, data, { ttl }) => kv.set(prefix + id, data, { ttl }),
     delete: (id) => kv.delete(prefix + id),
   }
+  if (inMemory(kv)) forgetful.add(store)
+  return store
 }
+
+/** The stores of sessions that end with the process. */
+const forgetful = new WeakSet<SessionStore>()
 
 /** Sessions in this process's memory, for tests and one-instance servers: they end when it restarts. */
 export function memorySessionStore(): SessionStore {
@@ -213,8 +223,16 @@ export function sessionStoreOf(
   return kvSessionStore(kv)
 }
 
+/** Whose sessions these are (`regenerate({ owner })`), in the app's `ctx.kv`: made once per handler. */
+const sessionOwners = ({ store, maxAge, dev }: SessionConfig, kv: () => KvStore): Owners =>
+  ownersOf(kv, {
+    maxAge,
+    dev: dev === true,
+    outlive: store === 'cookie' || (store !== 'kv' && !forgetful.has(store)),
+  })
+
 /** The stores that failed to prolong a session, told once each. */
-const unprolonged = new WeakSet<SessionStore>()
+const unprolonged = new WeakSet<object>()
 
 /**
  * The newest stored data with this request's own changes: the keys it set or deleted (`touched`), and the values it
@@ -350,17 +368,19 @@ export function requestSession(
   onEvent: (event: string) => void = () => {},
   /** Where the data is (`sessionStoreOf`); none: in the cookie. */
   store?: SessionStore,
+  /** Whose sessions they are (`sessionOwners`). */
+  owners?: Owners,
 ): LoadedSession | Promise<LoadedSession> {
   const secrets = sessionKeys(config, platform, dev)
   // Without keys nothing is read: not the cookies, and no promise to wait for.
   if (typeof secrets === 'string') return unavailable(secrets)
   const raw = cookie(config.cookie)
   if (raw)
-    return opened(raw, config, secrets, onEvent, store).catch(
+    return opened(raw, config, secrets, onEvent, store, owners).catch(
       (failure): LoadedSession => ({ session: unreadSession, commit: () => null, failure }),
     )
   // A visitor without a session: one is made if the request reads it, else nothing is.
-  return new Unopened(() => sessionOf(null, undefined, config, secrets, onEvent, store))
+  return new Unopened(() => sessionOf(null, undefined, config, secrets, onEvent, store, owners))
 }
 
 /** A new session, made when it is first read: most requests without one never read it. */
@@ -416,10 +436,12 @@ export function loadSession(
   onEvent: (event: string) => void = () => {},
   /** Where the data is (`sessionStoreOf`); none: in the cookie. */
   store?: SessionStore,
+  /** Whose sessions they are (`sessionOwners`). */
+  owners?: Owners,
 ): LoadedSession | Promise<LoadedSession> {
   const raw = cookies[config.cookie]
-  if (!raw) return sessionOf(null, raw, config, secrets, onEvent, store)
-  return opened(raw, config, secrets, onEvent, store)
+  if (!raw) return sessionOf(null, raw, config, secrets, onEvent, store, owners)
+  return opened(raw, config, secrets, onEvent, store, owners)
 }
 
 /** The session a cookie carries. */
@@ -429,9 +451,10 @@ const opened = (
   secrets: readonly string[],
   onEvent: (event: string) => void,
   store: SessionStore | undefined,
+  owners: Owners | undefined,
 ): Promise<LoadedSession> =>
-  openPayload(raw, config, secrets, store).then((payload) =>
-    sessionOf(payload, raw, config, secrets, onEvent, store),
+  openPayload(raw, config, secrets, store, owners).then((payload) =>
+    sessionOf(payload, raw, config, secrets, onEvent, store, owners),
   )
 
 /** The payload of a session cookie, or `null` when it is invalid, timed out or ended on the server. */
@@ -440,17 +463,20 @@ async function openPayload(
   config: SessionConfig,
   secrets: readonly string[],
   store: SessionStore | undefined,
+  owners: Owners | undefined,
 ): Promise<Payload | null> {
   const t = now()
   const payload = await openSession(raw, secrets, config.cookie)
   // Past the absolute or the idle timeout: as if there were none.
   if (!payload || t - payload.c >= config.maxAge || t - payload.a >= config.idle) return null
-  if (!store) return payload
-  // The data of a stored session: none there means it was ended on the server. A cookie without `s` (written
-  // before the store) carries data the store never held: it is not trusted.
-  if (payload.s !== 1) return null
-  const data = await guarded('get', () => store.get(payload.i))
-  return isRecord(data) ? { ...payload, d: data } : null
+  // A cookie without `s` (written before the store) carries data the store never held: it is not trusted.
+  if (store && payload.s !== 1) return null
+  /** Whether the owner's sessions were not ended since. Only a session with an owner costs a look. */
+  const holds = payload.o === undefined ? true : (owners?.holds(payload) ?? false)
+  if (!store) return holds === true || (await holds) ? payload : null
+  // The data of a stored session: none there means it was ended on the server.
+  const [data, live] = await Promise.all([guarded('get', () => store.get(payload.i)), holds])
+  return live && isRecord(data) ? { ...payload, d: data } : null
 }
 
 let toldFull = false
@@ -503,6 +529,24 @@ async function stored(store: SessionStore, state: Payload, live: number): Promis
   return { ...state, d: {}, s: 1 }
 }
 
+const COOKIE: CookieOptions = { httpOnly: true, secure: true, sameSite: 'lax', path: '/' }
+
+/** Keeps `state`, seen now: the `Set-Cookie` value for it. */
+async function setCookie(
+  state: Payload,
+  config: SessionConfig,
+  secrets: readonly string[],
+  store: SessionStore | undefined,
+): Promise<string> {
+  state.i ||= newId()
+  state.a = now()
+  const left = Math.max(0, state.c + config.maxAge - state.a)
+  const sealed = store ? await stored(store, state, Math.min(left, config.idle)) : state
+  const value = await sealSession(sealed, secrets[0] ?? '', config.cookie)
+  if (!store) checkSize(config.cookie.length + value.length, state.d, config.dev)
+  return serializeCookie(config.cookie, value, { ...COOKIE, maxAge: left })
+}
+
 /** The session over `payload` (a new one when `null`), and what it writes to the response. */
 function sessionOf(
   payload: Payload | null,
@@ -511,7 +555,9 @@ function sessionOf(
   secrets: readonly string[],
   onEvent: (event: string) => void,
   store: SessionStore | undefined,
+  owners: Owners | undefined,
 ): LoadedSession {
+  const claim = new Claim(owners, payload)
   /** Ids whose stored data goes when the answer is written: replaced by `regenerate`, or ended by `destroy`. */
   const gone: string[] = []
   const original =
@@ -524,7 +570,6 @@ function sessionOf(
   const touched = new Set<string>()
   /** `destroy` ended the session the request came with: one that is written after all has nothing of it. */
   let ended = false
-  const isNew = !payload
   const t = now()
   // A new session's id is drawn when something reads it or it is written: '' until then.
   let state: Payload = payload ?? { i: '', d: {}, c: t, a: t }
@@ -538,7 +583,7 @@ function sessionOf(
     get id() {
       return idOf()
     },
-    isNew,
+    isNew: !payload,
     get: (key) => read(state.d, key),
     has: (key) => Object.hasOwn(state.d, key),
     set(key, value) {
@@ -555,14 +600,16 @@ function sessionOf(
         dirty = true
       }
     },
-    async regenerate() {
+    async regenerate(options) {
+      const whose = options ? await claim.renew(options) : undefined
       onEvent('session.regenerated')
       if (state.i) gone.push(state.i)
-      state = { ...state, i: newId(), r: now() }
+      state = { ...state, i: newId(), r: now(), ...whose }
       dirty = true
       destroyed = false
     },
-    destroy() {
+    destroy(options) {
+      claim.drop(options?.everywhere)
       onEvent('session.destroyed')
       if (state.i) gone.push(state.i)
       state = { i: '', d: {}, c: now(), a: now() }
@@ -572,29 +619,27 @@ function sessionOf(
     },
     authAge: () => (state.r === undefined ? undefined : now() - state.r),
   }
-  const options: CookieOptions = { httpOnly: true, secure: true, sameSite: 'lax', path: '/' }
-  const seal = async (): Promise<string> => {
-    idOf()
-    state.a = now()
-    const left = Math.max(0, state.c + config.maxAge - state.a)
-    const sealed = store ? await stored(store, state, Math.min(left, config.idle)) : state
-    const value = await sealSession(sealed, secrets[0] ?? '', config.cookie)
-    if (!store) checkSize(config.cookie.length + value.length, state.d, config.dev)
-    return serializeCookie(config.cookie, value, { ...options, maxAge: left })
-  }
   // Kept alive: written again once a quarter of the idle time has passed, so busy sessions don't time out.
   const stale = () => now() - state.a >= Math.floor(config.idle / 4)
   // Synchronous when there is nothing to write, the common case: no promise for the response to wait on.
   const write = (): string | null | Promise<string> => {
-    if (destroyed) return raw ? serializeCookie(config.cookie, '', { ...options, maxAge: 0 }) : null
+    if (destroyed) return raw ? serializeCookie(config.cookie, '', { ...COOKIE, maxAge: 0 }) : null
     const empty = Object.keys(state.d).length === 0
     if (empty && !raw) return null
     if (!dirty && !stale()) return null
-    return seal()
+    return setCookie(state, config, secrets, store)
   }
   // The replaced or ended ids go first: a failure fails the request, so a signed-out session is never left
   // alive in the store behind an expired cookie.
-  const commit = () => (store && gone.length ? forget(store, gone).then(write) : write())
+  const settle = () => claim.settle().then(() => (store ? forget(store, gone) : undefined))
+  const commit = () => (claim.ending || (store && gone.length) ? settle().then(write) : write())
+  /** `commit`, unless the owner's sessions were ended meanwhile: a late answer must not bring this one back. */
+  const commitOwned = async (): Promise<string | null> => {
+    if (!(await claim.overtaken())) return commit()
+    if (dirty) console.warn(ENDED)
+    await settle()
+    return null
+  }
   const known = payload ? { used: false } : undefined
   return {
     get session() {
@@ -603,7 +648,10 @@ function sessionOf(
     },
     known,
     commit() {
-      if (!store || !original) return commit()
+      if (!store || !original) {
+        if (!claim.owned || (!dirty && !stale())) return commit()
+        return dirty || !owners ? commitOwned() : prolonged(owners, commitOwned())
+      }
       const changed = dirty || gone.length > 0 || destroyed
       if (!changed && !stale()) return null
       const own: Own = { ...original, data: state.d, touched, changed }
@@ -613,7 +661,7 @@ function sessionOf(
           if (!newest) return null
           state.d = newest
         }
-        return commit()
+        return commitOwned()
       }
       if (changed) return keyedWrite(store, own.id, () => paced(update))
       return prolonged(store, keyedWrite(store, own.id, update))
@@ -622,7 +670,7 @@ function sessionOf(
 }
 
 /** The session was read as it is, so the request goes on when keeping it alive fails. The next one tries again. */
-const prolonged = (store: SessionStore, written: Promise<string | null>): Promise<string | null> =>
+const prolonged = (store: object, written: Promise<string | null>): Promise<string | null> =>
   written.catch((e) => {
     if (!unprolonged.has(store)) console.error('[fyrqo] a session was not prolonged:', e)
     unprolonged.add(store)
@@ -666,12 +714,17 @@ async function newestWith(
   if (isRecord(newest)) return merged(own.read, own.data, own.touched, newest)
   const values = Object.entries(own.data).filter(([key]) => own.touched.has(key))
   if (renewed && !own.signedIn && values.length) return Object.fromEntries(values)
-  if (own.changed)
-    console.warn(
-      '[fyrqo] ctx.session: another request ended the session while this one changed it, so the change is not kept',
-    )
+  if (own.changed) console.warn(ENDED)
   return null
 }
 
+const ENDED =
+  '[fyrqo] ctx.session: another request ended the session while this one changed it, so the change is not kept'
+
 /** Linked into an app's server entry only when it configures sessions. */
-export const sessionsCode = { config: sessionConfig, store: sessionStoreOf, read: requestSession }
+export const sessionsCode = {
+  config: sessionConfig,
+  store: sessionStoreOf,
+  owners: sessionOwners,
+  read: requestSession,
+}

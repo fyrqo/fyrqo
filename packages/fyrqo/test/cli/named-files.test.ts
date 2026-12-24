@@ -144,7 +144,7 @@ export { text as PUT }`,
     expect(await said(Object.fromEntries(files))).toEqual([
       `error: src/routes/a/+page.tsx:2: ${shape}`,
       `error: src/routes/b/+page.tsx:2: ${shape}`,
-      'error: src/routes/c/+page.tsx:2: `rules.revalidate` is seconds or `{ after, every, stale, tags }`.',
+      'error: src/routes/c/+page.tsx:2: `rules.revalidate` is seconds or `{ after, every, stale, tags, query }`.',
       'error: src/routes/d/+page.tsx:2: `rules.ratelimit` is not a rule (cache, rateLimit, headers, cors, bodyLimit, timeout, revalidate, prerender).',
     ])
   })

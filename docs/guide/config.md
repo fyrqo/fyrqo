@@ -703,6 +703,8 @@ These can't be changed, and this is why.
 | `CDN_PURGE_CLOUDFLARE` | `"https://api.cloudflare.com/client/v4/zones/{zone}/purge_…` | Cloudflare's purge-by-tag API (`app.cdn`). |
 | `CDN_PURGE_VERCEL` | `"https://api.vercel.com/v1/edge-cache/invalidate-by-tags"` | Vercel's invalidate-by-tag API (`app.cdn`). |
 | `CDN_PURGE_NETLIFY` | `"https://api.netlify.com/api/v1/purge"` | Netlify's purge API (`app.cdn`). |
+| `CDN_NETLIFY_VARY_HEADER` | `"Netlify-Vary"` | The name of Netlify's header. |
+| `CDN_NETLIFY_NO_QUERY` | `"fyrqo-no-query"` | Netlify's header can't say that no parameter counts, so it names one that no address has. |
 | `MULTIPART_HEADERS` | `16384` | Per-part header limit shared by both multipart parsers. The request body and file limits can be lowered separately. |
 | `TEST_HOOKS_PATH` | `"/_fyrqo/test"` | Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it. |
 | `TEST_KEY_ENV` | `"FYRQO_TEST_KEY"` | Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it. |
@@ -767,6 +769,9 @@ These can't be changed, and this is why.
 | `COOKIE_MAX_BYTES` | `4096` | What browsers take in one cookie (RFC 6265bis). `sessions({ store: 'kv' })` keeps larger sessions on the server. |
 | `SESSION_COOKIE_FULL` | `3000` | When `fyrqo dev` warns, before a session is too large for its cookie. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |
+| `SESSION_OWNER_PREFIX` | `"fyrqo:session-owner:"` | Where the mark of a person's sessions is; both runtimes and every server of the app use the same keys. |
+| `SESSION_OWNER_LENGTH` | `256` | An owner is an id. It is in the cookie of each of their sessions. |
+| `SESSION_CLOCK_SKEW` | `3600` | More than the clocks of two servers of an app differ, so that no ended session outlives the mark that ends it. |
 | `SOURCEMAP_DIR` | `"sourcemaps"` | A folder of `outDir` that is never served; error reporters' upload steps look for it there. |
 | `SBOM_FILE` | `"sbom.cdx.json"` | A file of `outDir` that is never served; a CI step that attests or uploads the SBOM looks for it there. |
 | `CSP_NONCE_SOURCE` | `"'nonce-{fyrqo}'"` | The placeholder both runtimes replace with each request's nonce; not a valid nonce, so a host that doesn't replace it drops only that source. |

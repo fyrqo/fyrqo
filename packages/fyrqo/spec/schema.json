@@ -2016,6 +2016,13 @@
           },
           "default": [],
           "description": "Names `revalidateTag()` drops the copies by."
+        },
+        "query": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The query parameters that make a copy of their own. Default: all of them."
         }
       },
       "description": "`revalidate` as an object (`60` is `{ after: 60 }`)."

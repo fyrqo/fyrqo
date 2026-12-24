@@ -3,7 +3,9 @@
 
 use super::{Inner, Route, wants_page};
 use crate::paths::RequestPath;
-use crate::spec::{HeaderRule, NamedRateLimit, RateLimitKey, RateLimitRule, RouteRules, RuleRevalidate, Toggle};
+use crate::spec::{
+    HeaderRule, NamedRateLimit, RateLimitKey, RateLimitRule, RouteRules, RuleRevalidate, RulesByPath, Toggle,
+};
 use crate::{Ctx, Platform, Response, Result, Value};
 use http::{HeaderMap, Method};
 use std::sync::Arc;
@@ -19,7 +21,7 @@ impl Ctx {
     /// The paths that the config's rules match this request by.
     pub(super) fn paths(&self) -> RequestPath<'_> {
         let versioned = self.answered_by.get().and_then(|a| a.versioned.as_deref());
-        RequestPath { asked: self.route_path(), versioned }
+        RequestPath { asked: self.path(), versioned }
     }
 
     /// `bodyLimit` of the rules that answer this request.
@@ -67,9 +69,16 @@ fn own_rules(route: &Route, page: bool, method: &str) -> Option<RouteRules> {
         every: r.every,
         stale: r.stale.map(Toggle::On),
         tags: r.tags.clone(),
+        query: r.query.clone(),
     });
     out.cache.clone_from(cache);
     Some(out)
+}
+
+/// The `revalidate.query` lists of an app's rules: what its cached copies can be counted by.
+pub(super) fn query_lists(routes: &[Route], paths: &[RulesByPath]) -> Vec<Vec<String>> {
+    let own = routes.iter().flat_map(|r| [own_rules(r, true, "GET"), own_rules(r, false, "GET")]).flatten();
+    paths.iter().map(|p| p.rules.clone()).chain(own).filter_map(|rules| rules.revalidate?.query).collect()
 }
 
 impl Inner {
@@ -140,7 +149,7 @@ impl Inner {
         let by = ctx.answered_by.get_or_init(|| {
             let page = wants_page(route, ctx) || route.endpoint.is_none();
             let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
-            let path = RequestPath { asked: ctx.route_path(), versioned: versioned.as_deref() };
+            let path = RequestPath { asked: ctx.path(), versioned: versioned.as_deref() };
             let rules = Arc::new(self.rules_at(Some(route), page, &method, path));
             AnsweredBy { rules, versioned }
         });

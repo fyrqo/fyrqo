@@ -3,7 +3,6 @@ import {
   CACHE_BUILTIN,
   CSRF,
   ETAG,
-  INVALID_SEARCH,
   LANG,
   TRAILING_SLASH,
 } from '#config/defaults'
@@ -90,6 +89,7 @@ import {
   reportChanges,
   routeInfo,
   routeOfRequest,
+  typedSearch,
   unrouted,
 } from './route-handler.ts'
 import { type Found, routeFinder } from './routing.ts'
@@ -216,6 +216,7 @@ export function createAppHandler(app: App): Handler {
         deferredKv(() => data.kv),
       )
     : undefined
+  const owners = sessions && code.sessions?.owners(sessions, () => data.kv)
   /** `api`: the security schemes and versions requests are checked and routed by (RFC 0019). */
   const apiOptions = app.options?.api
   const retry = code.idempotency?.replays(apiOptions, code.idempotencyTtl)
@@ -332,12 +333,16 @@ export function createAppHandler(app: App): Handler {
             audit(event)
           },
           sessionStore,
+          owners,
         )
       : undefined
     const loaded = reading instanceof Promise ? await reading : reading
     const base: HookContext = {
       request,
       url,
+      get path() {
+        return loc?.path ?? base.url.pathname
+      },
       // Whatever the host passed (or nothing); its shape is the generated `Platform`.
       platform: hostPlatform(platform),
       tls: platformTls(platform),
@@ -447,6 +452,9 @@ export function createAppHandler(app: App): Handler {
       return response
     }
     const routePath = loc?.path ?? url.pathname
+    // A `handle` may pass a context of its own on, with another address: its `path` is that one's too.
+    if (base.path !== routePath)
+      Object.defineProperty(base, 'path', { value: routePath, enumerable: true })
     let found: Found | null
     try {
       found = routes.find(base, loc)
@@ -499,13 +507,8 @@ export function createAppHandler(app: App): Handler {
     const failed = async (e: unknown, letIn: Access | undefined): Promise<Response> =>
       keyed(await fromThrown(pages, e, ctx, headers, route, letIn))
     const answered = async (): Promise<Response> => {
-      // The route's `search` schema (the page's, else the endpoint's), as on the Rust runtime.
-      const schema = leaf?.search
-      if (schema !== undefined) {
-        if (!app.parseSearch)
-          throw new Error(`route ${route.id} exports \`search\`, but no parser was passed`)
-        const strict = (app.options?.invalidSearch ?? INVALID_SEARCH) === '400'
-        const parsed = await app.parseSearch(schema, url.searchParams, strict)
+      if (leaf?.search !== undefined) {
+        const parsed = await typedSearch(app, route, leaf.search, url.searchParams)
         if ('response' in parsed) return withHeaders(parsed.response, headers)
         ctx.search = parsed.value
       }

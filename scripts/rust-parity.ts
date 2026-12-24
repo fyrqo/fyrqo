@@ -11,6 +11,7 @@ import {
   TIMING_HEADER,
 } from '../packages/fyrqo/src/config/defaults.ts'
 import type { ClientManifest } from '../packages/fyrqo/src/spec/types.ts'
+import { compareOwners } from './parity-owners.ts'
 import { apiCases, builtinCases, type Case, headersToCompare, json } from './rust-parity-api.ts'
 import { channelScript, socketFrames } from './rust-parity-channel.ts'
 
@@ -153,6 +154,12 @@ const basicCases: Case[] = [
   // The children of an island between their marks: one, several, text, an island, nothing, and where only text can be.
   { path: '/panels', headers: html },
   { path: '/news', headers: html },
+  // `revalidate.query`: a copy for the named parameters, whatever else the address has and in which order.
+  { path: '/news/archive?ref=mail&sort=old&page=2', headers: html },
+  { path: '/news/archive?page=2&sort=old&utm_source=x', headers: html },
+  { path: '/news/archive?page=2&sort=old', headers: { ...html, 'x-fyrqo-nav': '1' } },
+  { path: '/news/archive?sort=a%20b&sort=%C3%BC&ref=mail', headers: html },
+  { path: '/news/archive?ref=mail', headers: html },
   { path: '/stream?slow=40', headers: html },
   { path: '/stream/async', headers: html },
   { path: '/chart', headers: html },
@@ -331,6 +338,9 @@ const i18nCases: Case[] = [
   { path: '/es/about', method: 'POST', headers: form, body: 'x=1' },
   { path: '/api/hello' },
   { path: '/es/api/hello' },
+  // `ctx.path`: one for each address of a page.
+  { path: '/%65s/ab%6fut', headers: html },
+  { path: '/es/a%2Fb', headers: html },
 ]
 const cases = basic ? basicCases : translated ? i18nCases : rustAppCases
 
@@ -430,6 +440,11 @@ if (basic) await sessionStores()
 if (basic) await serverTiming()
 if (basic) failed += await compareOutbound(handler, origin, upstream.url)
 if (translated) await i18nOnly()
+if (dir.endsWith(join('examples', 'rust-app')))
+  failed += await compareOwners(
+    (path, init) => handler(new Request(`http://localhost${path}`, init)),
+    askRust,
+  )
 
 /**
  * The build's files: the Rust server serves every URL the manifest names, cached for good, wherever the app's

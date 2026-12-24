@@ -22,6 +22,8 @@ export interface AdapterContext extends HeadersContext {
   serverEntry: string
   /** Fixed pages without actions or endpoints, before static output is removed from consideration. */
   pagePaths?: readonly string[]
+  /** The query parameters that make a cached copy of their own (`revalidate.query`), by the path of a fixed page. */
+  pageQueries?: Readonly<Record<string, readonly string[]>>
   /** URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). */
   prerendered?: string[]
   /** The app's sources (`src` by default). */

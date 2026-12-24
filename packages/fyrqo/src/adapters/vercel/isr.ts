@@ -5,7 +5,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { background } from '#adapters/utils/background'
 import { CACHE_PAGE, CACHE_REVALIDATE, CACHE_STATE_HEADER } from '#config/defaults'
-import { notShared } from '#server/cache'
+import { namedQuery, notShared } from '#server/cache'
 
 /** Why an answer is not stored for everybody, or `undefined`. */
 function refusal(page: Response): string | undefined {
@@ -19,24 +19,35 @@ function refusal(page: Response): string | undefined {
   return notShared(control) ? `its Cache-Control is ${control}` : undefined
 }
 
-/** A `(req, res)` function that answers `pages`: function path (`/index`, `/news`) → the page's public URL. */
+/**
+ * A `(req, res)` function that answers `pages`: function path (`/index`, `/news`) → the page's public URL. `queries`: the
+ * parameters that make a copy of their own, by function path (the page's `revalidate.query`).
+ */
 export function isrFunction(
   app: (request: Request, platform: unknown) => Promise<Response>,
   pages: Readonly<Record<string, string>>,
+  queries: Readonly<Record<string, readonly string[]>> = {},
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   const urls = new Map(Object.entries(pages))
+  const counted = new Map(Object.entries(queries))
   return async (req, res) => {
-    // Only the path counts: the caller's headers and query can't change what is stored.
-    const path = (req.url ?? '').replace(/\?.*$/s, '').replace(/\/$/, '') || '/index'
+    // Only the path counts, and the parameters the page names: nothing else of the caller's can change what is stored.
+    const [, asked = '', search = ''] = /^([^?]*)(.*)$/s.exec(req.url ?? '') ?? []
+    const path = asked.replace(/\/$/, '') || '/index'
     const url = urls.get(path)
     if (url === undefined || (req.method !== 'GET' && req.method !== 'HEAD')) {
       res.writeHead(404).end()
       return
     }
     const work = background()
-    const page = await app(new Request(url, { headers: { accept: 'text/html' } }), {
-      waitUntil: work.waitUntil,
-    })
+    const page = await app(
+      new Request(url + namedQuery(search, counted.get(path) ?? []), {
+        headers: { accept: 'text/html' },
+      }),
+      {
+        waitUntil: work.waitUntil,
+      },
+    )
     const why = refusal(page)
     if (why !== undefined) {
       await page.body?.cancel()

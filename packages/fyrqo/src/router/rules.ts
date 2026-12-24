@@ -177,7 +177,7 @@ export function parseRules(v: unknown, where: string, plugins?: readonly string[
         break
       case 'revalidate': {
         const r = revalidateOf(value)
-        out.revalidate = r ?? fail(key, 'seconds or `{ after, every, stale, tags }`')
+        out.revalidate = r ?? fail(key, 'seconds or `{ after, every, stale, tags, query }`')
         break
       }
       case 'prerender':
@@ -237,6 +237,7 @@ function revalidateSpec(r: Revalidate): Spec.RuleRevalidate {
     ...(o.every === undefined ? {} : { every: o.every }),
     ...(o.stale === undefined ? {} : { stale: o.stale }),
     tags: [...(o.tags ?? [])],
+    ...(o.query === undefined ? {} : { query: [...o.query] }),
   }
 }
 
@@ -466,6 +467,19 @@ export function buildRules(
   let out: ResolvedRules = NO_RULES
   for (const p of paths ?? []) if (pathMatches(p.path, route.pattern)) out = overlay(out, p.rules)
   return overlay(out, mergeRules(routeLevels(route, target, method)))
+}
+
+/** The `revalidate.query` lists an app's rules hold: what its cached copies can be counted by. */
+export function queryLists(
+  routes: readonly Parameters<typeof routeLevels>[0][],
+  paths: readonly Spec.RulesByPath[] = [],
+): (readonly string[])[] {
+  const own = routes.flatMap((route) =>
+    ['page', 'GET'].map((target) => mergeRules(routeLevels(route, target))),
+  )
+  return [...paths.map((p) => p.rules), ...own].flatMap((rules) =>
+    rules.revalidate?.query ? [rules.revalidate.query] : [],
+  )
 }
 
 /** The target of a POST to a page (its `action`): the page's rules, then the action's own `route({ rules })`. */

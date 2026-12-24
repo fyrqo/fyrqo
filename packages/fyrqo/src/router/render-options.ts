@@ -21,6 +21,12 @@ export interface RevalidateOptions {
   stale?: number | false
   /** Names `revalidateTag()` refreshes this route's copies by. */
   tags?: readonly string[]
+  /**
+   * The query parameters that make a copy of their own: `/news?page=2&utm_source=x` gets the copy of `/news?page=2`. The
+   * render of a copy sees these alone in `ctx.url` and `ctx.search`. `[]`: one copy whatever the query. Without `query`
+   * each query string has its own copy.
+   */
+  query?: readonly string[]
 }
 
 /** `export const revalidate`: seconds (the same as `{ after }`), or the object. */
@@ -97,8 +103,12 @@ export function revalidateOf(v: unknown): RevalidateOptions | undefined {
     if (value === undefined) continue
     if ((key === 'after' || key === 'every') && typeof value === 'number') out[key] = value
     else if (key === 'stale' && (typeof value === 'number' || value === false)) out.stale = value
-    else if (key === 'tags' && Array.isArray(value) && value.every((t) => typeof t === 'string'))
-      out.tags = value
+    else if (
+      (key === 'tags' || key === 'query') &&
+      Array.isArray(value) &&
+      value.every((t) => typeof t === 'string')
+    )
+      out[key] = value
     else return undefined
   }
   return out
@@ -113,6 +123,8 @@ export interface RevalidateRule {
   /** Seconds between timed refreshes. */
   every?: number
   tags: readonly string[]
+  /** The query parameters that make a copy of their own; all of them without it. */
+  query?: readonly string[]
 }
 
 /** Resolves `export const revalidate` with the app's default `stale` (`app.revalidate.stale`). */
@@ -128,6 +140,7 @@ export function revalidateRule(
     stale: stale === false ? 0 : stale,
     ...(o.every === undefined ? {} : { every: o.every }),
     tags: o.tags ?? [],
+    ...(o.query === undefined ? {} : { query: o.query }),
   }
 }
 
