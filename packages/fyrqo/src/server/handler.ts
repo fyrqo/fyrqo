@@ -11,6 +11,7 @@ import { wantsNonce } from '#config/headers'
 import { BROKEN_ANSWER, logError } from '#config/log'
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
 import { createData, createPubSub, createQueue, deferredKv } from '#data'
+import { channelSenders } from '#realtime/senders'
 import { closeChannels } from '#realtime/server'
 import {
   type Cookies,
@@ -45,7 +46,7 @@ import { etagCode } from './etag.ts'
 import { type I18nRuntime, pageFile, redirectTo, requestLocale } from './i18n.ts'
 import { idempotencyCode } from './idempotency.ts'
 import { askedOf, inRequest } from './in-request.ts'
-import { appJobs, envReader, noJobs } from './jobs.ts'
+import { appChannels, appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
 import { fromThrown, renderPage } from './pages.ts'
@@ -116,6 +117,7 @@ type Resolution = ReturnType<I18nRuntime['resolveLocale']>
 export function createHandler(app: App): Handler {
   return createAppHandler({
     workers: joinWorkers,
+    senders: channelSenders,
     ...app,
     builtins: {
       cors: corsCode,
@@ -178,6 +180,7 @@ export function createAppHandler(app: App): Handler {
   // The broker between instances (`drivers.pubsub`), if the app has one: `sync` stores and channel rooms use it.
   const pubsub = createPubSub(app.hooks?.drivers, () => bindings)
   installStoreSync(pubsub)
+  const channelsFor = appChannels(app, pubsub)
   // `codecs` in src/hooks.ts: checked now, bound to each endpoint's context (`route()` reads bodies with them).
   const codecs = app.hooks?.codecs === undefined ? undefined : checkCodecs(app.hooks.codecs)
   const withCodecs = <C extends RequestContext>(ctx: C): C => {
@@ -194,8 +197,7 @@ export function createAppHandler(app: App): Handler {
     return ctx
   }
   const jobs = appJobs({
-    jobs: app.jobs,
-    options: app.options?.jobs,
+    app,
     data,
     hasDb: app.options?.data?.db !== undefined || app.hooks?.drivers?.db !== undefined,
     queue: createQueue(app.hooks?.drivers, () => bindings),
@@ -203,7 +205,7 @@ export function createAppHandler(app: App): Handler {
     bind: (platform) => {
       bindings = platformEnv(platform) ?? bindings
     },
-    hooks: app.hooks,
+    channels: channelsFor,
     dev,
   })
   const sessions = app.options?.session
@@ -364,6 +366,9 @@ export function createAppHandler(app: App): Handler {
       },
       get jobs() {
         return jobs ? jobs.client(platform, idOf()) : noJobs
+      },
+      get channels() {
+        return channelsFor(platform)
       },
     }
     // Set, not spread in: no object made per request for a CSP that is off.
@@ -744,8 +749,7 @@ export function createAppHandler(app: App): Handler {
     return i18n && kind === 'page' ? pageFile(i18n, request, address, platform) : { path }
   }
   if (jobs) respond.jobs = jobs
-  const { channels } = app
-  if (channels) respond.closeChannels = () => closeChannels(channels)
+  if (app.channels) respond.closeChannels = () => closeChannels(app.channels ?? {})
   if (init) respond.init = (env) => init.run(env)
   if (app.workers) respond.workers = app.workers
   respond.failed = (error, where, what) => {

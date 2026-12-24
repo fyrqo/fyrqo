@@ -1706,7 +1706,13 @@ const ServerFrame = s
     }),
     s.object({ t: s.literal('emit'), e: s.string(), d: s.unknown() }),
     s.object({ t: s.literal('rpc'), id: nonNeg(), d: s.unknown() }),
-    s.object({ t: s.literal('error'), id: nonNeg().optional(), problem: Problem }),
+    s.object({
+      t: s.literal('error'),
+      id: nonNeg().optional(),
+      problem: Problem,
+      // The server ends the connection (`conn.close(error(401))`), and the client does not open it again by itself.
+      end: s.boolean().optional(),
+    }),
     s.object({ t: s.literal('pong') }),
   ])
   .named('ServerFrame')

@@ -334,7 +334,7 @@ struct Inner {
     /// `codecs` (RFC 0031 §6): `None` without them, so bodies and answers are as they always were.
     codecs: Option<crate::codec::Codecs>,
     /// `src/channels/<name>.ts`, by name.
-    channels: HashMap<String, Arc<crate::realtime::Channel>>,
+    channels: Option<crate::realtime::Channels>,
     /// The rules of every channel's address: CORS for the origins whose connections it takes.
     channel_rules: Arc<crate::spec::RouteRules>,
     /// `src/jobs/<name>.ts`: `ctx.jobs`, and what the hosts run.
@@ -994,12 +994,14 @@ impl AppBuilder {
             })
         });
         let named = Arc::new(self.named);
+        let channels = opened(self.channels, self.channel_schemas, realtime, self.pubsub);
         let jobs = (!self.job_fns.is_empty()).then(|| {
             let stores = crate::jobs::Stores {
                 kv: Some(kv.clone()),
                 db: self.db.clone(),
                 files: self.files.clone(),
                 named: named.clone(),
+                channels: channels.clone(),
             };
             let manifest = self.jobs_manifest.unwrap_or_default();
             let jobs =
@@ -1056,7 +1058,7 @@ impl AppBuilder {
                 operations: crate::schema::compiled::link(self.operations, self.validators),
                 codecs: self.codecs.map(Into::into),
                 channel_rules,
-                channels: opened(self.channels, self.channel_schemas, realtime, self.pubsub),
+                channels,
                 regenerating: Arc::new(Mutex::new(HashMap::new())),
                 renders: std::sync::atomic::AtomicU64::new(0),
                 writing: Default::default(),
@@ -1072,13 +1074,13 @@ impl AppBuilder {
     }
 }
 
-/// The app's channels by name, each with its contract, the app's `realtime` options and its broker.
+/// The app's channels by name, each with its contract, the app's `realtime` options and its broker. `None`: it has none.
 fn opened(
     channels: Vec<crate::realtime::Channel>,
     mut schemas: HashMap<String, crate::realtime::ContractSchemas>,
     options: Option<crate::spec::RealtimeOptions>,
     pubsub: Option<Arc<dyn crate::pubsub::PubSub>>,
-) -> HashMap<String, Arc<crate::realtime::Channel>> {
+) -> Option<crate::realtime::Channels> {
     // `sync` stores and rooms reach the other instances through the app's broker, if it has one.
     crate::store::set_pubsub(pubsub.clone());
     let open = |mut channel: crate::realtime::Channel| {
@@ -1092,7 +1094,7 @@ fn opened(
         };
         (channel.name.clone(), Arc::new(channel))
     };
-    channels.into_iter().map(open).collect()
+    (!channels.is_empty()).then(|| Arc::new(channels.into_iter().map(open).collect()))
 }
 
 /// Channels answer the pages of the origins the app trusts, whatever its own `cors` says.
@@ -1469,12 +1471,13 @@ impl App {
 
     /// The server stops: ends the connections to every channel, each with its `leave`.
     pub async fn close_channels(&self) {
-        futures_util::future::join_all(self.inner.channels.values().map(|channel| channel.close())).await;
+        let all = self.inner.channels.iter().flat_map(|channels| channels.values());
+        futures_util::future::join_all(all.map(|channel| channel.close())).await;
     }
 
     /// A realtime channel by name (`src/channels/<name>.ts`), for in-process transports.
     pub fn channel(&self, name: &str) -> Option<Arc<crate::realtime::Channel>> {
-        self.inner.channels.get(name).cloned()
+        self.inner.channels.as_ref()?.get(name).cloned()
     }
 
     pub fn builder() -> AppBuilder {
@@ -1664,6 +1667,7 @@ impl App {
         ctx.files = inner.files.clone();
         ctx.named = inner.named.clone();
         ctx.jobs = inner.jobs.clone();
+        ctx.channels = inner.channels.clone();
         ctx.audit_sink = inner.audit.clone();
         ctx.on_error = inner.on_error.clone();
         if let Some(max) = inner.options.defer_max_tasks {

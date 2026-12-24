@@ -2702,6 +2702,9 @@
             },
             "problem": {
               "$ref": "#/$defs/Problem"
+            },
+            "end": {
+              "type": "boolean"
             }
           },
           "required": ["t", "problem"]

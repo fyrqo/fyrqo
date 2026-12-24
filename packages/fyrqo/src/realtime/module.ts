@@ -1,6 +1,7 @@
 /** The types of a channel: what `src/channels/<name>.ts` exports, and what its functions receive. */
 
 import type { Before, Platform } from '#router'
+import type { HttpError } from '#router/answers'
 import type { Contract, Given, Sent, ServerEvents } from './channel.ts'
 
 /**
@@ -28,8 +29,13 @@ export interface Conn<T = Contract> {
   ): void
   join(room: string): void
   leave(room: string): void
-  /** Sends to everyone in a room (this connection too, if it is in it). */
-  to(room: string): Pick<Conn<T>, 'emit'>
+  /** Everyone in a room (this connection too, if it is in it): sends to them, or closes their connections. */
+  to(room: string): Pick<Conn<T>, 'emit' | 'close'>
+  /**
+   * Ends the connection for good: `conn.close(error(401, 'Signed out'))`. The client gets the problem in `onError`, its
+   * `state` is `closed`, and it asks again only after its next navigation. What still waits is let go, and `leave` runs.
+   */
+  close(why: HttpError): void
   /** Sends to every connection of this channel. */
   broadcast<K extends keyof ServerEvents<T> & string>(
     event: K,

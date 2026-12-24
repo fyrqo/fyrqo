@@ -4,10 +4,12 @@
  * client → server: `{ t: 'emit', e, d }`, `{ t: 'rpc', id, m, d }`, `{ t: 'ping' }`
  * server → client: `{ t: 'hello', id, token?, heartbeat? }` (SSE only: `token` for its POSTs, and how often the stream
  *                  says something), `{ t: 'emit', e, d }`, `{ t: 'rpc', id, d }`, `{ t: 'error', id?, problem }`
- *                  (RFC 9457 body), `{ t: 'pong' }`
+ *                  (RFC 9457 body), `{ t: 'pong' }`. An `error` with `end: true` is the last one: the server closes the
+ *                  connection for that reason, and the client does not ask again before its next navigation
  */
 import { statusTitle } from '#config/http'
-import type { ClientFrame, Issue, Problem } from '#spec'
+import type { HttpError } from '#router/answers'
+import type { ClientFrame, Issue, Problem, ServerFrame } from '#spec'
 
 export const webTransportHost = Symbol('fyrqo.webtransport')
 export { CHANNEL_PREFIX, CHANNEL_TOKEN_HEADER } from '#config/defaults'
@@ -27,6 +29,17 @@ export function problemOf(status: number, detail?: string, errors?: Issue[]): Pr
     ...(errors ? { errors } : {}),
   }
 }
+
+/** The last frame of a connection that the app closes (`conn.close(error(401))`). */
+export const closing = (why: HttpError): ServerFrame => ({
+  t: 'error',
+  problem: problemOf(why.status, why.message),
+  end: true,
+})
+
+/** What a frame closes connections for, if it does. */
+export const closes = (frame: ServerFrame): Problem | undefined =>
+  frame.t === 'error' && frame.end ? frame.problem : undefined
 
 /** Parses a client frame; `null` when it is not one. */
 export function parseFrame(text: string): ClientFrame | null {

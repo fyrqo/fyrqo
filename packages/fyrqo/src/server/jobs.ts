@@ -1,12 +1,14 @@
 /**
- * The jobs of an app, as the handler holds them (RFC 0023). The `#jobs` code reaches the server bundle only through
- * the generated entry, which passes `jobsHost` when the app has a `src/jobs` module: an app without jobs bundles none.
+ * The jobs of an app, as the handler holds them (RFC 0023), and what it sends to its channels (RFC 0045). The code of
+ * both reaches the server bundle only through the generated entry, which passes `jobsHost` when the app has a
+ * `src/jobs` module, and `channelSenders` when it has a `src/channels` one: an app without them bundles none.
  */
 import { readEnv } from '#config'
 import { logError } from '#config/log'
-import type { Data } from '#data'
-import type { Job, JobQueue, Jobs, JobsConfig, JobsHost, jobsHost } from '#jobs'
-import type { Hooks } from './app-types.ts'
+import type { Data, PubSub } from '#data'
+import type { Job, JobQueue, Jobs, JobsHost, jobsHost } from '#jobs'
+import { noChannels, type ServerChannels } from '#realtime/senders'
+import type { App } from './app-types.ts'
 import { inBackground } from './background.ts'
 import { waitUntil } from './cache.ts'
 import { telling } from './in-request.ts'
@@ -28,10 +30,20 @@ const none = (): Promise<never> =>
 /** `ctx.jobs` of an app without jobs: sending says so. */
 export const noJobs: Jobs = { send: none, failed: async () => [], retry: async () => false }
 
+/** What `ctx.channels` is, by the platform of the request or the job. */
+export function appChannels(
+  app: App,
+  pubsub: () => PubSub | undefined,
+): (platform: unknown) => ServerChannels {
+  const { channels, senders, channelsHost: host } = app
+  if (!channels || !senders) return () => noChannels
+  const check = app.checkResponse !== undefined
+  return senders({ channels, pubsub, env: platformEnv, waitUntil, host, check })
+}
+
 /** The jobs host of an app, or `undefined` when it has none. */
 export function appJobs(o: {
-  jobs: AppJobs | undefined
-  options: JobsConfig | undefined
+  app: App
   data: Data
   /** `data.db` or `drivers.db` is set. */
   hasDb: boolean
@@ -39,15 +51,16 @@ export function appJobs(o: {
   queue: (() => JobQueue) | undefined
   bindings: () => Record<string, unknown> | undefined
   bind: (platform: unknown) => void
-  hooks: Hooks | undefined
+  channels: (platform: unknown) => ServerChannels
   dev: boolean
 }): JobsHost | undefined {
-  if (!o.jobs) return undefined
-  return o.jobs.host({
-    jobs: o.jobs.modules,
-    names: o.jobs.names,
-    others: o.jobs.others,
-    options: o.options,
+  const { jobs, options, hooks } = o.app
+  if (!jobs) return undefined
+  return jobs.host({
+    jobs: jobs.modules,
+    names: jobs.names,
+    others: jobs.others,
+    options: options?.jobs,
     data: o.data,
     bindings: o.bindings,
     bind: o.bind,
@@ -55,12 +68,13 @@ export function appJobs(o: {
     unvisited: sharedPlatform,
     hasDb: o.hasDb,
     own: o.queue,
+    channels: o.channels,
     report: (error, ctx) =>
       inBackground(
         ctx.platform,
         () =>
           telling(() =>
-            o.hooks?.handleError?.({ error, ctx, status: 500, where: 'job', job: ctx.job }),
+            hooks?.handleError?.({ error, ctx, status: 500, where: 'job', job: ctx.job }),
           ),
         (e) => logError(ctx.platform, 'handleError failed', e),
       ),

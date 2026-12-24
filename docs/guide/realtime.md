@@ -64,7 +64,7 @@ Channel names are typed from `src/channels` (`.fyrqo/types/routes.d.ts`): `conne
 - **Closing:** `close()` returns at once. What was sent over an open connection still reaches the server, on every transport, and then the connection ends. What waited for a connection is dropped, and calls without an answer reject. A server that takes nothing for 5 seconds is left.
 - **`leave`** runs once for each connection that `join` let in, after the last of its messages, also when the visitor left while `join` ran. A handler that takes more than 5 seconds then holds `leave` up no longer. It runs to its end, and the messages behind it are dropped, with a line in the server's log.
 - **Hooks:** opening a connection runs `src/hooks.ts`'s `before` hooks, then the `before` the channel exports (`export const before = [member]`). One can refuse the connection (return a `Response`, `throw error(401)`) before `join` runs, or add to `locals`. See [channel connections](/docs/middleware#channel-connections).
-- **`conn`:** `id`, `locals` (from the `before` hooks), `url` (the address the connection was opened with), `platform` (the host's bindings, as `ctx.platform`; not in [portable code](/docs/rust-backend#portable-ts)), `data`/`set()` (shown in presence), `emit`, `join`/`leave`, `to(room).emit`, `broadcast`, `presence(room)`. Each connection is also in the room `conn:<id>`.
+- **`conn`:** `id`, `locals` (from the `before` hooks), `url` (the address the connection was opened with), `platform` (the host's bindings, as `ctx.platform`; not in [portable code](/docs/rust-backend#portable-ts)), `data`/`set()` (shown in presence), `emit`, `join`/`leave`, `to(room).emit`, `broadcast`, `presence(room)`, `close`. Each connection is also in the room `conn:<id>`.
 - **Validation:** every incoming message is checked against the contract; bad ones get an error frame with an RFC 9457 problem (RPC calls reject with `ChannelError`). Data whose schema is `.optional()` may be left out, and the handler gets `undefined`. With `.default(…)` it gets the default.
 - **What the channel sends** is held to the contract too. `Conn<typeof contract>` takes only the events of `server`, each with its data. `fyrqo sync`, `dev` and `build` write the comparison of every channel with its contract to `.fyrqo/types/channels.ts`, so a missing handler, or one that takes or replies something else, is a type error there. `fyrqo dev` also compares what is sent (`api.validateResponses`, as for [endpoints](/docs/openapi#response-validation)): a reply that differs fails its call with a 500 that names the fields, an event that differs goes out, and the log says so.
 - **A handler that fails** answers its own message only: `throw error(403)` (an `Err(error(403, …))` in Rust) with that status, anything else, a Rust panic included, with a 500 and a line in the server's log. [`handleError`](/docs/error-handling#reporting-errors) hears of the second kind (`where: 'channel'`). The connection stays open, and other visitors notice nothing. A `join` that fails refuses the connection.
@@ -84,6 +84,67 @@ Channel names are typed from `src/channels` (`.fyrqo/types/routes.d.ts`): `conne
 **Migrating an existing app** requires adding the membership check above wherever clients used the URL to subscribe. Reconnect established clients, including hibernating sockets, to apply the new checks. Restrict `broadcast` to information every connected client may see.
 
 **SSE requires affinity.** Each POST must reach the process holding that stream. An automatic TypeScript worker count selects one process when the built app offers SSE channels. Explicit worker counts still apply. Run one worker per sticky upstream, or configure `realtime: { transports: ['websocket'] }` for a non-sticky pool. Room pub/sub does not route SSE POSTs. The client reports refused POSTs to `onError` and opens the connection again.
+
+## Send from anywhere on the server
+
+Loaders, actions, endpoints, hooks and [jobs](/docs/jobs) have `ctx.channels`, with the app's channels and the events of
+their contracts:
+
+```ts title="src/routes/api/support/+server.ts"
+import { error, json, type RequestContext } from 'fyrqo/server'
+
+export async function POST(ctx: RequestContext) {
+  if (!ctx.locals.user) throw error(401)
+  ctx.channels.chat.to('lobby').emit('message', { from: 'support', text: 'We are here' })
+  ctx.channels.chat.broadcast('message', { from: 'support', text: 'Back in five minutes' })
+  return json({ sent: true })
+}
+```
+
+It goes the way `conn.to(room)` and `conn.broadcast` go in a handler: to the connections of this process, through the
+[broker](#across-instances) to those of the others, on Cloudflare Workers to the room's Durable Object. The calls return
+at once and do not say who heard them. `join` decides who is in a room: `conn.join('user:' + conn.locals.user.id)` gives a
+person's connections one.
+
+- **Several workers or instances** without `drivers.pubsub` reach only their own connections. A process that runs only
+  jobs has none, so it needs the broker.
+- **On Cloudflare Workers** `to(room)` reaches the connections that were opened with that `room`
+  (`connect('chat', { room })`), and `to('conn:<id>')` throws: outside of the connection's object nothing knows where it is.
+- **Where channels do not run**, a call throws and names the reason: an app without channels, a channel that this server
+  does not serve, and Vercel, Netlify and AWS Lambda without `drivers.pubsub`. With it they reach the servers that keep
+  the connections.
+- **In a test** `createContext()` has nobody connected: a call does nothing. Give it `channels` of your own to see what
+  the code sends.
+- **In portable code** write the channel's name out: `ctx.channels.chat`, not `ctx.channels[name]`. In Rust it is
+  `ctx.channel("chat")?.to(&room)?.emit(&event, &data)`.
+
+## End a connection
+
+`close(error(…))` ends connections from the server, for example those of a person who signed out:
+
+```ts title="src/routes/api/sign-out/+server.ts"
+import { error, json, type RequestContext } from 'fyrqo/server'
+
+export async function POST(ctx: RequestContext) {
+  const { user } = ctx.locals
+  if (!user) throw error(401)
+  // End the session here, then the connections that it opened.
+  ctx.channels.chat.to(`user:${user.id}`).close(error(401, 'Signed out'))
+  return json({ signedOut: true })
+}
+```
+
+In a handler `conn.close(error(…))` ends the connection itself, and `conn.to(room).close(error(…))` those of a room.
+
+- **The client** treats it as a refusal: `onError` gets the problem, `state` is `closed`, calls reject with it, and it
+  does not connect again by itself. When the client router has shown the next page, it asks once more. This holds on
+  every transport.
+- **The server** sends that connection nothing more. Messages that still wait for their turn are dropped, and `leave`
+  runs once, as always.
+- **A client can connect again at any time**, so end the session first and have `before` or `join` refuse it. A page
+  that was loaded before you updated to 0.25 reports the problem and then reconnects, with backoff, until it is refused.
+- **WebRTC:** a call between two browsers does not run through the server. Closing the signalling connection ends no
+  call that is already open. Tell the clients to hang up with an event of your own.
 
 ## Where channels run
 

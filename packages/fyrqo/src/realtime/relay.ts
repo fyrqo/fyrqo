@@ -53,11 +53,12 @@ export function pubsubRelay(
 ): { relay: Relay; stop: () => void } {
   const instance = randomHex(8)
   const topic = PUBSUB_CHANNEL_TOPIC + name
-  const send = (r: string | null, text: string): void => {
-    ps.publish(topic, encodeRelay({ i: instance, r, m: text })).catch((e: unknown) =>
-      console.error(`[fyrqo] channel ${name}: relaying a message failed:`, e),
-    )
-  }
+  const send = (r: string | null, text: string): Promise<void> =>
+    ps
+      .publish(topic, encodeRelay({ i: instance, r, m: text }))
+      .catch((e: unknown) =>
+        console.error(`[fyrqo] channel ${name}: relaying a message failed:`, e),
+      )
   const stop = ps.subscribe(topic, (text) => {
     const m = decodeRelay(text)
     if (m && m.i !== instance) deliver(m.r, m.m)

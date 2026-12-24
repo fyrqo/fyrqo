@@ -36,6 +36,9 @@ const subscriptions = new Map<string, () => void>()
 /** Why a connection that sends faster than its handlers work is closed, or its POST refused. */
 const TOO_MANY = 'Too many messages waiting'
 
+/** What the WebSocket of a connection says that the app has closed. The frame before it has the problem. */
+export const REFUSED = 'Refused'
+
 /** The room a connection asked for (`connect(name, { room })`), never proof of membership. */
 export const ROOM_PARAM = 'room'
 
@@ -87,7 +90,8 @@ export async function open(
   }
   if (!s.closed) return s
   await s.leave()
-  return problemResponse(503, CLOSED)
+  // Closed by the app, it is refused as by an error of `join`.
+  return s.refusal ? problemJson(s.refusal, s.refusal.status) : problemResponse(503, CLOSED)
 }
 
 /** A WebSocket's message gets its turn, or ends the connection when too many wait already. */
@@ -107,7 +111,7 @@ export async function receiveOr(
 }
 
 /** The process's hub of channel `name`, relayed through `pubsub` when the app has one. */
-function hubFor(name: string, pubsub?: () => PubSub | undefined): Hub {
+export function hubFor(name: string, pubsub?: () => PubSub | undefined): Hub {
   const known = hubs.get(name)
   if (known) return known
   const ps = pubsub?.()
@@ -177,7 +181,7 @@ function openFor(
   const { signal } = r.request
   const hub = r.hub ?? hubFor(name, r.pubsub)
   const compared = comparison(r.check, name, mod.contract)
-  const options = { maxQueued, heartbeat, report, comparison: compared, signal }
+  const options = { maxQueued, heartbeat, report, comparison: compared, signal, keep: r.waitUntil }
   const opening = open(name, mod, locals, url, platform, hub, options)
   r.waitUntil?.(opening)
   return opening
@@ -216,7 +220,7 @@ function socketFor(
     const close = (code: number, reason: string): void => socket.close(code, reason)
     socket.addEventListener('message', (e) => void receiveOr(close, s, e.data, max))
     socket.addEventListener('close', () => gone(r, s))
-    s.hangUp = () => socket.close(1001, 'Going away')
+    s.hangUp = () => (s.refusal ? close(1008, REFUSED) : close(1001, 'Going away'))
     s.attach((text) => {
       // Known on hosts that report what is still unsent.
       if ((socket.bufferedAmount ?? 0) > maxQueued) {

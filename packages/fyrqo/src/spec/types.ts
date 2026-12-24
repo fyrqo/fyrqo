@@ -1010,6 +1010,7 @@ export type ServerFrame =
       t: 'error'
       id?: number
       problem: Problem
+      end?: boolean
     }
   | {
       t: 'pong'

@@ -4,6 +4,7 @@ import type { CHANNEL_PREFIX } from '#config/defaults'
 import type { JSX } from '#core'
 import type { Database, DriverInput, FileStore, KvStore } from '#data'
 import type { Jobs } from '#jobs'
+import type { ServerChannels } from '#realtime/senders'
 import type { TlsPeer } from '#spec'
 import type { HttpError } from './answers.ts'
 import type { RouteDocs } from './docs.ts'
@@ -424,6 +425,12 @@ interface ContextBase<P, S, R = unknown> {
    * with backoff, carrying this request's id. The same on both runtimes.
    */
   jobs: Jobs
+  /**
+   * The app's channels (`src/channels/<name>.ts`): `ctx.channels.orders.to(room).emit('status', data)` sends to a room,
+   * `broadcast` to every connection, and `to(room).close(error(401))` ends the connections of a room. The same on both
+   * runtimes.
+   */
+  channels: ServerChannels
   /** The request's locale (`i18n`, RFC 0007): from the URL, else the reader's choice. Without `i18n`, `lang`. */
   locale: Locale
   /** The request's cookies, and the ones the response sets. */

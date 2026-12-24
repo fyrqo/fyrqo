@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { expect, spyOn, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { jobsHost } from '#jobs'
@@ -91,6 +91,7 @@ test('serverless builds say what their host does with jobs', () => {
 test('a build for a host without channels names those of the app', async () => {
   const { create, remove } = projects()
   const said: string[] = []
+  const entries: string[] = []
   const warn = spyOn(console, 'warn').mockImplementation((line) => void said.push(String(line)))
   try {
     for (const host of ['vercel', 'netlify', 'aws-lambda', 'bun']) {
@@ -104,6 +105,7 @@ export const contract = channel({ client: {}, server: {} })
         }),
       )
       await buildApp(root)
+      entries.push(readFileSync(join(root, 'dist/server/app.js'), 'utf8'))
     }
   } finally {
     warn.mockRestore()
@@ -113,6 +115,26 @@ export const contract = channel({ client: {}, server: {} })
   expect(notes).toHaveLength(3)
   for (const [at, host] of ['vercel', 'netlify', 'aws-lambda'].entries())
     expect(notes[at]).toContain(`chat will not work on ${host}`)
+  // `ctx.channels` names that host when a call can reach nobody.
+  const named = entries.map((code) => /channelsHost:\s*["'`]([\w-]+)/.exec(code)?.[1])
+  expect(named).toEqual(['vercel', 'netlify', 'aws-lambda', undefined])
+})
+
+test('only an app with channels has the code of `ctx.channels`', async () => {
+  const { create, remove } = projects()
+  const has: boolean[] = []
+  try {
+    for (const files of [{}, { 'src/channels/chat.ts': 'export const join = () => {}\n' }]) {
+      const page = 'export default () => <p>Hello</p>\n'
+      const root = linkFyrqo(create({ 'src/routes/+page.tsx': page, ...files }))
+      await buildApp(root)
+      const code = readFileSync(join(root, 'dist/server/app.js'), 'utf8')
+      has.push(code.includes('this server does not serve that channel'))
+    }
+  } finally {
+    remove()
+  }
+  expect(has).toEqual([false, true])
 })
 
 test('fyrqo jobs send and retry only queue the job: a server runs it', async () => {

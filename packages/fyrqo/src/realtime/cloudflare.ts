@@ -17,6 +17,7 @@ import {
   type ChannelModule,
   Hub,
   problemResponse,
+  REFUSED,
   type Relay,
   receiveOr,
   type Session,
@@ -148,6 +149,13 @@ const internal = (stub: Stub, message: Internal): Promise<Response> =>
     }),
   )
 
+/** Sends to one room's object. A room nobody hears from is said in the log, and stops nobody. */
+export const tellRoom = (ns: ChannelsNamespace, room: string, message: Internal): Promise<void> =>
+  internal(ns.get(ns.idFromName(roomObjectName(message.channel, room))), message).then(
+    () => {},
+    (e: unknown) => console.error('[fyrqo] channel relay:', e),
+  )
+
 /** Options of the generated class. */
 export interface ChannelsObjectOptions {
   /** The binding name of the namespace (for `to()` and `broadcast` across rooms). */
@@ -210,11 +218,7 @@ export function channelsObject(
 
     private send(room: string, message: Internal): void {
       const ns = this.ns()
-      if (!ns) return
-      const stub = ns.get(ns.idFromName(roomObjectName(this.channel, room)))
-      this.state.waitUntil(
-        internal(stub, message).catch((e: unknown) => console.error('[fyrqo] channel relay:', e)),
-      )
+      if (ns) this.state.waitUntil(tellRoom(ns, room, message))
     }
 
     private hubFor(channel: string, room: string): Hub {
@@ -228,10 +232,12 @@ export function channelsObject(
         room: (target, frame) => {
           // The room's own object has its members; this object delivered to its own already.
           if (target !== this.room) this.send(target, { op: 'room', channel, room: target, frame })
+          return undefined
         },
         all: (frame) => {
           if (this.room === '') void this.fanOut(frame, '')
           else this.send('', { op: 'all', channel, from: this.room, frame })
+          return undefined
         },
       }
       this.hub = new Hub(relay)
@@ -245,7 +251,23 @@ export function channelsObject(
         if (room !== from) this.send(room, { op: 'local-all', channel: this.channel, frame })
     }
 
+    /** The session has its socket, and keeps what it must know after hibernation with it. */
+    private bind(s: Session, ws: HibernatingSocket): void {
+      s.hangUp = () => {
+        this.forget(ws)
+        ws.close(1008, REFUSED)
+      }
+      s.afterFrame = () => this.save(s, ws)
+      s.attach((text) => ws.send(text))
+    }
+
+    /** The connection is over: the socket's last events don't bring it back. */
+    private forget(ws: HibernatingSocket): void {
+      ws.serializeAttachment(null)
+    }
+
     private save(s: Session, ws: HibernatingSocket): void {
+      if (s.closed) return
       const attachment: Attachment = {
         id: s.id,
         channel: this.channel,
@@ -282,9 +304,9 @@ export function channelsObject(
       const s = hub.restore(a.id, mod, a.locals, new URL(a.url), this.platform(), a.data, a.rooms, {
         maxQueued: options.realtime?.maxQueuedBytes,
         comparison: comparison(options.check, a.channel, mod.contract),
+        keep: (work) => this.state.waitUntil(work),
       })
-      s.attach((text) => ws.send(text))
-      s.afterFrame = () => this.save(s, ws)
+      this.bind(s, ws)
       return s
     }
 
@@ -316,8 +338,7 @@ export function channelsObject(
         hibernate: (socket, s) => {
           const ws = socket as HibernatingSocket
           this.state.acceptWebSocket(ws)
-          s.attach((text) => ws.send(text))
-          s.afterFrame = () => this.save(s, ws)
+          this.bind(s, ws)
           this.save(s, ws)
         },
         ...(options.realtime ? { options: options.realtime } : {}),
@@ -359,8 +380,7 @@ export function channelsObject(
       const s = this.session(ws)
       if (!s) return
       const close = (code: number, reason: string): void => {
-        // The connection is over: the socket's last events don't bring it back.
-        ws.serializeAttachment(null)
+        this.forget(ws)
         ws.close(code, reason)
       }
       await receiveOr(close, s, message, max)

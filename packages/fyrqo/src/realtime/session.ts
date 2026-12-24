@@ -15,7 +15,14 @@ import { dataOf, unlessError } from '#router/answers'
 import { isReserved } from './channel.ts'
 import type { Comparison } from './check.ts'
 import type { ChannelModule, Conn } from './module.ts'
-import { type Problem, parseFrame, problemOf, type ServerFrame } from './protocol.ts'
+import {
+  closes,
+  closing,
+  type Problem,
+  parseFrame,
+  problemOf,
+  type ServerFrame,
+} from './protocol.ts'
 import { Room, type Way } from './way.ts'
 
 type HttpLike = { status: number; message: string }
@@ -34,6 +41,31 @@ export interface SessionOptions {
   maxQueued?: number | undefined
   report?: ChannelReport | undefined
   comparison?: Comparison | undefined
+  /** Keeps the host up for work that no request waits for. */
+  keep?: ((work: Promise<unknown>) => void) | undefined
+}
+
+const emitted = (comparison: Comparison | undefined, e: string, d: unknown): ServerFrame => {
+  comparison?.event(e, d)
+  return { t: 'emit', e, d: d ?? null }
+}
+
+/** What goes to other connections of the channel, from one of them (`conn`) and from anywhere else (`ctx.channels`). */
+export const outward = (
+  hub: Hub,
+  comparison: Comparison | undefined,
+  keep: ((work: Promise<unknown>) => void) | undefined,
+): Pick<Conn, 'to' | 'broadcast'> => {
+  const kept = (sent: Promise<void> | undefined): void => {
+    if (sent) keep?.(sent)
+  }
+  return {
+    to: (room) => ({
+      emit: (e, d) => kept(hub.toRoom(room, emitted(comparison, e, d))),
+      close: (why) => kept(hub.toRoom(room, closing(why))),
+    }),
+    broadcast: (e, d) => kept(hub.toAll(emitted(comparison, e, d))),
+  }
 }
 
 /** @internal One connection. Exported for the Durable Object host (`./cloudflare.ts`). */
@@ -53,6 +85,8 @@ export class Session {
   private max = 0
   private work: SharedRun<void> | undefined
   closed = false
+  /** Why the app closed it (`conn.close(error(401))`). */
+  refusal: Problem | undefined
   /** SSE sessions: the secret their POSTs must carry, sent only to this client in `hello`. */
   token: string | null = null
   /** Runs after each frame is handled (the Durable Object host saves the connection's state). */
@@ -109,13 +143,49 @@ export class Session {
   }
 
   attach(sink: (text: string) => void, way?: Way): void {
-    this.sink = sink
-    this.room.begin(way)
+    // It may have ended just before its transport was there: the client is told why, and no more.
+    const over = this.closed
+    if (!over) {
+      this.sink = sink
+      this.room.begin(way)
+    }
     for (const text of this.buffer ?? []) {
-      if (this.closed) break
+      if (this.closed !== over) break
       sink(text)
     }
     this.buffer = null
+    if (over) this.cut()
+  }
+
+  /** Ends the transport, behind what is on its way to the client. */
+  private cut(): void {
+    try {
+      this.hangUp?.()
+    } catch {
+      // The client has left at the same moment.
+    }
+  }
+
+  /**
+   * The app closes the connection. It is out of its rooms at once, `text` (the frame that says why) goes to the client,
+   * and the transport ends behind that. `leave` follows, also when the client can't be told any more.
+   */
+  refuse(problem: Problem, text: string): void {
+    if (this.closed) return
+    this.refusal = problem
+    const left = this.hub.close(this)
+    this.options.keep?.(left)
+    // Its transport is not there yet: `attach` tells it.
+    if (this.buffer) {
+      this.buffer.push(text)
+      return
+    }
+    try {
+      this.sink?.(text)
+    } catch {
+      // Nobody hears it.
+    }
+    this.cut()
   }
 
   conn(): Conn {
@@ -128,21 +198,16 @@ export class Session {
       get data() {
         return s.data
       },
-      emit: (e, d) => s.send(s.event(e, d)),
+      emit: (e, d) => s.send(emitted(s.options.comparison, e, d)),
       join: (room) => s.hub.join(s, room),
       leave: (room) => s.hub.leave(s, room),
-      to: (room) => ({ emit: (e, d) => s.hub.toRoom(room, s.event(e, d)) }),
-      broadcast: (e, d) => s.hub.toAll(s.event(e, d)),
+      ...outward(s.hub, s.options.comparison, s.options.keep),
+      close: (why) => s.refuse(problemOf(why.status, why.message), JSON.stringify(closing(why))),
       presence: (room) => s.hub.presence(room),
       set: (data) => {
         s.data = data ?? null
       },
     }
-  }
-
-  private event(e: string, d: unknown): ServerFrame {
-    this.options.comparison?.event(e, d)
-    return { t: 'emit', e, d: d ?? null }
   }
 
   /**
@@ -239,11 +304,7 @@ export class Session {
     // While `join` runs, `leave` follows that.
     const { joining } = this
     if (!this.hub.remove(this) || joining) return
-    try {
-      this.hangUp?.()
-    } catch {
-      // The client has left at the same moment.
-    }
+    this.cut()
     await this.leave()
   }
 
@@ -321,8 +382,9 @@ export class Session {
  */
 export interface Relay {
   empty?(): void
-  room(room: string, frame: ServerFrame): void
-  all(frame: ServerFrame): void
+  /** What it gives back resolves when the frame is on its way. */
+  room(room: string, frame: ServerFrame): Promise<void> | undefined
+  all(frame: ServerFrame): Promise<void> | undefined
   /** Whether `to('conn:<id>')` for a connection this hub doesn't have goes through it too. */
   readonly conns?: boolean
 }
@@ -352,26 +414,31 @@ export class Hub {
     s.rooms.delete(room)
   }
   /** Sends to the room's connections here; `relayed` is false when the frame came from a relay. */
-  toRoom(room: string, frame: ServerFrame, relayed = true): void {
+  toRoom(room: string, frame: ServerFrame, relayed = true): Promise<void> | undefined {
     const here = this.rooms.get(room)
     if (here) this.write(here, frame)
     // A connection's own room is relayed only to find it on another instance.
     const conn = room.startsWith('conn:')
-    if (relayed && (!conn || (this.relay?.conns && !here))) this.relay?.room(room, frame)
+    return relayed && (!conn || (this.relay?.conns && !here))
+      ? this.relay?.room(room, frame)
+      : undefined
   }
   /** A frame from another instance: to this hub's connections of `room`, or all of them (`null`). */
   deliver(room: string | null, text: string): void {
     const to = room === null ? this.sessions.values() : (this.rooms.get(room) ?? [])
-    for (const s of to) s.write(text)
+    // Of all that is sent to a room, only what closes its connections begins like this.
+    const why = text.startsWith('{"t":"error"') ? closes(JSON.parse(text)) : undefined
+    for (const s of to) why ? s.refuse(why, text) : s.write(text)
   }
-  toAll(frame: ServerFrame, relayed = true): void {
+  toAll(frame: ServerFrame, relayed = true): Promise<void> | undefined {
     this.write(this.sessions.values(), frame)
-    if (relayed) this.relay?.all(frame)
+    return relayed ? this.relay?.all(frame) : undefined
   }
   /** One text for all of them, however many there are. */
   private write(to: Iterable<Session>, frame: ServerFrame): void {
     const text = JSON.stringify(frame)
-    for (const s of to) s.write(text)
+    const why = closes(frame)
+    for (const s of to) why ? s.refuse(why, text) : s.write(text)
   }
   presence(room: string): unknown[] {
     return [...(this.rooms.get(room) ?? [])].map((s) => s.data)

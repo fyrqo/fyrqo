@@ -70,11 +70,11 @@ fn frame_value(text: &str) -> serde_json::Value {
 }
 
 /// Posts a message to another room object of the channel (in the background).
-fn post(state: &worker::State, env: &worker::Env, channel: &str, room: &str, message: &Internal) {
+fn post(waiter: &Waiter, env: &worker::Env, channel: &str, room: &str, message: &Internal) {
     let Ok(body) = serde_json::to_string(message) else { return };
     let env = env.clone();
     let name = room_object_name(channel, room);
-    state.wait_until(async move {
+    waiter.wait_until(async move {
         let sent = async move {
             let ns = env.durable_object(fyrqo::defaults::CLOUDFLARE_CHANNELS_BINDING)?;
             let stub = ns.id_from_name(&name)?.get_stub()?;
@@ -89,17 +89,22 @@ fn post(state: &worker::State, env: &worker::Env, channel: &str, room: &str, mes
     });
 }
 
+/// The connection is over: the socket's last events don't bring it back.
+fn forget(ws: &worker::WebSocket) -> worker::Result<()> {
+    ws.serialize_attachment(None::<Attachment>)
+}
+
 /// The index (the channel's own object) sends a frame to every room object but `from`.
 fn fan_out(state: &Rc<worker::State>, env: &worker::Env, channel: &str, frame: serde_json::Value, from: &str) {
     let storage = state.storage();
     let env = env.clone();
     let (channel, from) = (channel.to_string(), from.to_string());
-    let state2 = Rc::clone(state);
+    let waiter = Waiter::Object(Rc::clone(state));
     state.wait_until(async move {
         let rooms: Vec<String> = storage.get("rooms").await.ok().flatten().unwrap_or_default();
         for room in rooms.into_iter().filter(|r| *r != from) {
             post(
-                &state2,
+                &waiter,
                 &env,
                 &channel,
                 &room,
@@ -109,39 +114,51 @@ fn fan_out(state: &Rc<worker::State>, env: &worker::Env, channel: &str, frame: s
     });
 }
 
-struct ObjectRelay {
-    state: Rc<worker::State>,
+/// The way from a room's object, or from a Worker (`ctx.channels`), to the objects of the channel's other rooms.
+pub(crate) struct ObjectRelay {
+    waiter: Waiter,
     env: worker::Env,
     channel: String,
-    room: String,
+    /// The object's own room. `None` for a Worker, which has no connection.
+    room: Option<(Rc<worker::State>, String)>,
+}
+
+impl ObjectRelay {
+    pub(crate) fn of_worker(platform: &WorkerPlatform, channel: &str) -> ObjectRelay {
+        ObjectRelay {
+            waiter: platform.waiter.clone(),
+            env: platform.env.clone(),
+            channel: channel.to_string(),
+            room: None,
+        }
+    }
+    fn post(&self, room: &str, message: &Internal) {
+        post(&self.waiter, &self.env, &self.channel, room, message);
+    }
 }
 
 impl Relay for ObjectRelay {
     fn empty(&self) {
-        if !self.room.is_empty() {
-            post(
-                &self.state,
-                &self.env,
-                &self.channel,
-                "",
-                &Internal::Unregister { channel: self.channel.clone(), room: self.room.clone() },
-            );
+        if let Some((_, room)) = self.room.as_ref().filter(|(_, room)| !room.is_empty()) {
+            self.post("", &Internal::Unregister { channel: self.channel.clone(), room: room.clone() });
         }
     }
     fn room(&self, target: &str, frame: &str) {
         // The room's own object delivers to its members; this one already delivered to its own.
-        if target != self.room {
-            let m =
-                Internal::Room { channel: self.channel.clone(), room: target.to_string(), frame: frame_value(frame) };
-            post(&self.state, &self.env, &self.channel, target, &m);
+        if self.room.as_ref().is_none_or(|(_, room)| target != room) {
+            let (channel, room) = (self.channel.clone(), target.to_string());
+            self.post(target, &Internal::Room { channel, room, frame: frame_value(frame) });
         }
     }
     fn all(&self, frame: &str) {
-        if self.room.is_empty() {
-            fan_out(&self.state, &self.env, &self.channel, frame_value(frame), "");
-        } else {
-            let m = Internal::All { channel: self.channel.clone(), from: self.room.clone(), frame: frame_value(frame) };
-            post(&self.state, &self.env, &self.channel, "", &m);
+        match &self.room {
+            Some((state, room)) if room.is_empty() => {
+                fan_out(state, &self.env, &self.channel, frame_value(frame), "");
+            }
+            own => {
+                let from = own.as_ref().map(|(_, room)| room.clone()).unwrap_or_default();
+                self.post("", &Internal::All { channel: self.channel.clone(), from, frame: frame_value(frame) });
+            }
         }
     }
 }
@@ -202,10 +219,10 @@ impl ChannelsObject {
         }
         let channel = self.app.as_ref()?.channel(name)?;
         let relay = ObjectRelay {
-            state: Rc::clone(&self.state),
+            waiter: Waiter::Object(Rc::clone(&self.state)),
             env: self.env.clone(),
             channel: name.to_string(),
-            room: room.to_string(),
+            room: Some((Rc::clone(&self.state), room.to_string())),
         };
         let place =
             Place { channel, name: name.to_string(), room: room.to_string(), hub: Hub::new(Some(Arc::new(relay))) };
@@ -214,14 +231,24 @@ impl ChannelsObject {
     }
 
     fn attach(s: &Arc<Session>, ws: &worker::WebSocket) {
-        let ws = ws.clone();
-        s.attach_fn(Box::new(move |text| {
+        let (ws, ends) = (ws.clone(), ws.clone());
+        let send = move |text| {
             let _ = ws.send_with_str(text);
-        }));
+        };
+        s.attach_socket(
+            Box::new(send),
+            Box::new(move || {
+                let _ = forget(&ends);
+                let _ = ends.close(Some(1008), Some(realtime::REFUSED));
+            }),
+        );
     }
 
     /// Keeps the session's state on its socket, for after hibernation.
     fn save(&self, s: &Arc<Session>, ws: &worker::WebSocket) {
+        if !s.is_open() {
+            return;
+        }
         let Some(place) = self.place.borrow().clone() else { return };
         // Kept in memory until the object hibernates; past that, the last state that fit.
         let too_large = || {
@@ -270,7 +297,8 @@ impl ChannelsObject {
     fn register(&self, op: fn(String, String) -> Internal) {
         let Some(place) = self.place.borrow().clone() else { return };
         if !place.room.is_empty() {
-            post(&self.state, &self.env, &place.name, "", &op(place.name.clone(), place.room.clone()));
+            let waiter = Waiter::Object(Rc::clone(&self.state));
+            post(&waiter, &self.env, &place.name, "", &op(place.name.clone(), place.room.clone()));
         }
     }
 
@@ -400,17 +428,14 @@ impl ChannelsObject {
         };
         if let Some(s) = self.session(&ws) {
             if text != realtime::PING && !s.takes(&[&text]) {
-                // The connection is over: the socket's last events don't bring it back.
-                ws.serialize_attachment(None::<Attachment>)?;
+                forget(&ws)?;
                 ws.close(Some(1008), Some(realtime::TOO_MANY))?;
                 scope(self.platform.clone(), pin!(s.close())).await;
                 return Ok(());
             }
             let max = realtime::max_message_bytes(self.options());
             scope(self.platform.clone(), pin!(s.receive(&text, max))).await;
-            if s.is_open() {
-                self.save(&s, &ws);
-            }
+            self.save(&s, &ws);
         }
         Ok(())
     }

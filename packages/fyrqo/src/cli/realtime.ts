@@ -3,6 +3,7 @@ export type {
   ChannelContract,
   ChannelFunctions,
   ChannelId,
+  ChannelSender,
   Channels,
   Conn,
   Connection,
@@ -10,6 +11,7 @@ export type {
   IpcTransport,
   PeerOptions,
   Problem,
+  ServerChannels,
   State,
   Transport,
 } from '#realtime'

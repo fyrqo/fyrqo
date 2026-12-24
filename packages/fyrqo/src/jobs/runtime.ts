@@ -16,6 +16,7 @@ import { logLine } from '#config/log'
 import { startTimer } from '#config/timer'
 import { type Data, type Database, deferredDb } from '#data'
 import { resolveSchema } from '#openapi'
+import { noChannels, type ServerChannels } from '#realtime/senders'
 import { contextStores, hostPlatform } from '#router'
 import { unlessError } from '#router/answers'
 import type { JobDriver, JobRecord, JobSpec, JobsOptions } from '#spec'
@@ -71,6 +72,8 @@ export interface JobsRuntimeOptions {
   jobs: Record<string, Job>
   options?: JobsConfig | undefined
   data: Data
+  /** `ctx.channels` of a run, for its platform. */
+  channels?: ((platform: unknown) => ServerChannels) | undefined
   /** A queue for drivers this module doesn't make (`cloudflare-queues`, made by its host). */
   queue?: JobQueue
   /** Told of a job that became a dead letter (`handleError`). */
@@ -182,6 +185,9 @@ function runContext(
     platform: hostPlatform(platform),
     ...contextStores(o.data),
     jobs: client(platform, requestId),
+    get channels() {
+      return o.channels?.(platform) ?? noChannels
+    },
     signal,
   }
 }

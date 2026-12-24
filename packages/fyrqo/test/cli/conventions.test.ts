@@ -165,11 +165,13 @@ describe('conventions are defaults: every folder Fyrqo reads or writes can be re
     expect((await file('/robots.txt'))?.headers.get('cache-control')).not.toBe(CACHE_IMMUTABLE)
 
     // Nothing in the output names the default folder. The one `/_fyrqo/` left is the realtime endpoint in the
-    // server bundle (`/_fyrqo/ch/<name>`): clients built elsewhere connect to it, so it is fixed by design.
+    // server bundle (`/_fyrqo/ch/<name>`): clients built elsewhere connect to it, so it is fixed by design. No visitor
+    // can ask for the name a Worker has for its Durable Objects (`ctx.channels`).
     const named: string[] = []
     const channels: string[] = []
     for (const name of filesIn(join(root, 'out'))) {
-      const text = readFileSync(join(root, 'out', name), 'utf8')
+      const written = readFileSync(join(root, 'out', name), 'utf8')
+      const text = written.replaceAll('https://fyrqo.internal/_fyrqo/channels', '')
       if (text.includes(CHANNEL_PREFIX)) channels.push(name)
       if (text.replaceAll(CHANNEL_PREFIX, '').includes(ASSETS_PREFIX.slice(1))) named.push(name)
     }

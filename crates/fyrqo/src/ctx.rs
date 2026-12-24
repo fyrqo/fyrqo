@@ -58,6 +58,8 @@ pub struct Ctx {
     pub named: Arc<crate::data::Named>,
     /// `ctx.jobs` (`src/jobs`).
     pub jobs: Option<Arc<crate::jobs::Jobs>>,
+    /// `ctx.channels` (`src/channels`).
+    pub channels: Option<crate::realtime::Channels>,
     /// `ctx.job`: in a job's run, which job and which attempt.
     pub job: Option<crate::jobs::JobInfo>,
     /// Validated `route()` input: `{ params, query, body }`.
@@ -126,6 +128,7 @@ impl Ctx {
             files: None,
             named: Arc::default(),
             jobs: None,
+            channels: None,
             job: None,
             input: std::sync::OnceLock::new(),
             search: std::sync::OnceLock::new(),
@@ -528,6 +531,10 @@ impl Ctx {
             .get(name)
             .map(|db| crate::data::DbCalls(db.as_ref()))
             .ok_or_else(|| crate::other(format!("ctx.dbs.{name} is not configured: set `data.dbs.{name}`")))
+    }
+    /// `ctx.channels.<name>`: sends to the channel's connections from anywhere on the server.
+    pub fn channel(&self, name: &str) -> Result<crate::realtime::Sender> {
+        crate::realtime::Sender::of(self.channels.as_ref(), name, &*self.platform)
     }
     fn jobs_of(&self) -> Result<&Arc<crate::jobs::Jobs>> {
         self.jobs.as_ref().ok_or_else(|| crate::other("[fyrqo] ctx.jobs: this app has no jobs (a module in src/jobs/)"))

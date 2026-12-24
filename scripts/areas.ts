@@ -90,7 +90,13 @@ export const AREAS = {
     // The API reference page's: `$ref`s resolved as the document's other readers do.
     types: 'types.ts',
   },
-  realtime: { client: 'client.ts', server: 'server.ts', cloudflare: 'cloudflare.ts' },
+  realtime: {
+    client: 'client.ts',
+    server: 'server.ts',
+    cloudflare: 'cloudflare.ts',
+    // `ctx.channels`, which the build links only into an app with channels.
+    senders: 'senders.ts',
+  },
   // `docs` and `match`: the statuses and URL patterns the OpenAPI document and the reference page read, without the
   // scanner (which reads files) or the public `fyrqo/router` entry.
   router: {
