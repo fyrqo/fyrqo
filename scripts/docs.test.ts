@@ -102,6 +102,7 @@ test('the sizes the README and the guide quote are the budgets the size check en
     ['docs/guide/navigation.md', `(about ${router} KB, compressed)`],
     ['README.md', `cookie consent if you need to. About ${about(BUDGETS.store)} KB.`],
     ['docs/guide/i18n.md', `the runtime is about ${about(BUDGETS.i18n)} KB`],
+    ['docs/guide/streaming.md', `script, under ${kb(BUDGETS['stream-swap'])} KB compressed`],
     ['docs/ARCHITECTURE.md', `the inlined loader, under ${kb(BUDGETS.loader)} KB`],
   ]
   const missing = quoted.filter(

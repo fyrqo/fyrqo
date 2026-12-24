@@ -132,6 +132,6 @@ Past the timeout, a region shows what the nearest `<ErrorBoundary>` shows, and k
 | Static sites and prerendered pages | Complete HTML: the build waits for every region. |
 | Client navigation | The router reads the whole response, with the progress bar, then shows it. |
 
-Streamed regions are put in place by a tiny inline script, about 140 bytes, added only to pages that stream. Without JavaScript, readers see the fallbacks, so don't defer content that matters to search engines. Prerendered and static pages are always complete.
+Streamed regions are put in place by a tiny inline script, under 0.25 KB compressed, added only to pages that stream. Without JavaScript, readers see the fallbacks, so don't defer content that matters to search engines. Prerendered and static pages are always complete.
 
 If you run behind nginx or another proxy, Fyrqo sets `X-Accel-Buffering: no` so the proxy doesn't hold the stream back.
