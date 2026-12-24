@@ -260,23 +260,25 @@ test('a toolbar island that stays mounted follows the filter in the URL', async 
   await page.close()
 })
 
-test('a filter chosen in a menu stays when that closes, also in an island that started before the router', async () => {
-  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } })
-  await withPendingRouter(page, `${origin}/filters`, async () => {
-    await page.waitForFunction(() => document.documentElement.dataset.toolbar === 'live')
+for (const close of ['Escape', 'Back'])
+  test(`a filter chosen in a menu stays when ${close} closes it, also in an island that started before the router`, async () => {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 800 } })
+    await withPendingRouter(page, `${origin}/filters`, async () => {
+      await page.waitForFunction(() => document.documentElement.dataset.toolbar === 'live')
+    })
+    await page.waitForFunction(() => history.state?.fyrqo === 1)
+    await page.click('[popovertarget=choose]')
+    await page.waitForFunction(() => history.state?.fyrqoLayer === 1)
+    await page.click('#choose button')
+    if (close === 'Back') await page.evaluate(() => history.back())
+    else await page.keyboard.press(close)
+    await page.waitForFunction(() => !document.querySelector('#choose:popover-open'))
+    // The island reads the address a moment after a step.
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 100)))
+    expect(new URL(page.url()).search).toBe('?filter=open')
+    expect(await page.textContent('.toolbar output')).toBe('open')
+    await page.close()
   })
-  await page.waitForFunction(() => history.state?.fyrqo === 1)
-  await page.click('[popovertarget=choose]')
-  await page.waitForFunction(() => history.state?.fyrqoLayer === 1)
-  await page.click('#choose button')
-  await page.keyboard.press('Escape')
-  await page.waitForFunction(() => !history.state?.fyrqoLayer)
-  // The island reads the address a moment after the step.
-  await page.evaluate(() => new Promise((done) => setTimeout(done, 50)))
-  expect(new URL(page.url()).search).toBe('?filter=open')
-  expect(await page.textContent('.toolbar output')).toBe('open')
-  await page.close()
-})
 
 /** Clicks `selector` and waits for the navigation it starts to end. */
 async function follow(page: Page, selector: string): Promise<void> {

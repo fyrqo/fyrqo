@@ -158,9 +158,12 @@ export function buildPath(pattern: string, params: Params): string {
 const insideFolder = (regex: RegExp): RegExp =>
   new RegExp(regex.source.replace(/\\\/\?\$$/, '(?:/|$)'))
 
+/** The regex of the pathnames inside the folder with this pattern. */
+export const folderRegex = (pattern: string): RegExp => insideFolder(compilePattern(pattern).regex)
+
 /** Builds a test for "this pathname is inside the folder with this pattern". */
 export function createPrefixMatcher(pattern: string): (pathname: string) => boolean {
-  const prefix = insideFolder(compilePattern(pattern).regex)
+  const prefix = folderRegex(pattern)
   return (pathname) => prefix.test(pathname)
 }
 

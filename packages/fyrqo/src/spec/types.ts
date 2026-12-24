@@ -185,7 +185,7 @@ export interface ClientManifest {
   build?: string
   /** What the keys of the response cache start with. Changes whenever anything of the build does, so no build answers with another's copies. */
   cacheId?: string
-  /** Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON). */
+  /** Prerendered `+loading` pages for the router: `[{ test, html }]`, deepest first (JSON); `test` is the regex of the paths a page is for. */
   loading?: string
   /** Island module id → locale → the island's catalog chunk (only islands with text, only locales that translate it). */
   i18n?: Record<string, Record<string, string>>

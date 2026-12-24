@@ -50,10 +50,10 @@ export const BOUNDS: Record<string, Bound> = {
   'dom/morph.ts:modules': keys(
     "The texts of the inline module scripts of the app's pages (the island loader, and any a page has).",
   ),
-  'dom/navigation.ts:g[KEY].layers': emptied(
+  'dom/navigation.ts:g[NAVIGATION_KEY].layers': emptied(
     'The overlays open on the page (a dialog, a drawer), each with its history entry; one leaves as it closes.',
   ),
-  'dom/navigation.ts:g[KEY].held': emptied(
+  'dom/navigation.ts:g[NAVIGATION_KEY].held': emptied(
     "History entries an overlay waits to add while a step back is still on its way; they're added when it lands.",
   ),
   'serve/failures.ts:hearers': emptied(
