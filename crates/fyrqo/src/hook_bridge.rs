@@ -5,7 +5,7 @@
 use crate::app::Before;
 use crate::js::Value;
 use crate::response::{header_value, latin1};
-use crate::{Body, Ctx, Response, Url};
+use crate::{Body, Ctx, Error, Response, Url};
 use http::{HeaderMap, HeaderName, Method, StatusCode};
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
@@ -77,13 +77,25 @@ async fn response_json(r: Response) -> Result<Json, String> {
     Ok(json!({ "status": status, "headers": headers, "body": body }))
 }
 
-/// What a crate's `before` hook gave, as its TS bridge reads it: `{ locals }` or `{ response }`, with the headers it
-/// set (`ctx.set_header`).
-pub async fn before_json(out: Before, ctx: &Ctx) -> Result<Json, String> {
+/// The `Err` of a hook, which the bridge throws again: an HTTP error as `{ status, message }`, a response as
+/// `{ response }`, any other as `{ message }`.
+async fn thrown_json(e: Error) -> Result<Json, String> {
+    Ok(match e {
+        Error::Http { status, message } => json!({ "status": status, "message": message }),
+        Error::Timeout => json!({ "status": 504, "message": e.to_string() }),
+        Error::Response(r) => json!({ "response": response_json(r).await? }),
+        Error::Other(_) | Error::Thrown { .. } => json!({ "message": e.to_string() }),
+    })
+}
+
+/// What a crate's `before` hook gave, as its TS bridge reads it: `{ locals }`, `{ response }` or `{ thrown }`, with the
+/// headers it set (`ctx.set_header`).
+pub async fn before_json(out: crate::Result<Before>, ctx: &Ctx) -> Result<Json, String> {
     let headers = header_pairs(&ctx.out_headers.lock().map(|h| h.clone()).unwrap_or_default());
     match out {
-        Before::Answer(r) => Ok(json!({ "response": response_json(r).await?, "headers": headers })),
-        Before::Next(v) => {
+        Err(e) => Ok(json!({ "thrown": thrown_json(e).await?, "headers": headers })),
+        Ok(Before::Answer(r)) => Ok(json!({ "response": response_json(r).await?, "headers": headers })),
+        Ok(Before::Next(v)) => {
             let locals = v.get("locals").json_tree().map_err(|e| e.to_string())?;
             Ok(json!({ "locals": locals, "headers": headers }))
         }
@@ -100,7 +112,10 @@ pub fn response_from_json(v: &Json) -> Response {
     r
 }
 
-/// What a crate's `after` hook gave, as its TS bridge reads it: `{ status, headers, body }`.
-pub async fn after_json(r: Response) -> Result<Json, String> {
-    response_json(r).await
+/// What a crate's `after` hook gave, as its TS bridge reads it: `{ status, headers, body }` or `{ thrown }`.
+pub async fn after_json(out: crate::Result<Response>) -> Result<Json, String> {
+    match out {
+        Ok(r) => response_json(r).await,
+        Err(e) => Ok(json!({ "thrown": thrown_json(e).await? })),
+    }
 }
