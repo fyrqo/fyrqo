@@ -3947,6 +3947,23 @@
       "expect": "/en/help/start"
     },
     {
+      "name": "a listed neutral page with escapes in small letters",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "neutralPaths": ["/", "/café"]
+      },
+      "locale": "es",
+      "href": "/caf%c3%a9",
+      "hreflang": "en",
+      "expect": "/en/caf%c3%a9"
+    },
+    {
       "name": "nothing to detect, so no prefix",
       "options": {
         "source": "en",

@@ -108,10 +108,11 @@ type NeutralOptions = Pick<ResolveOptions, 'routing' | 'detect' | 'neutralPaths'
  */
 export function neutralPages(o: NeutralOptions): string | undefined {
   if (o.routing !== 'prefix-except-source' || o.detect.every((d) => d === 'url')) return undefined
-  // As a link may write the page (`/café`) and as a browser asks for it (`/caf%C3%A9`).
+  // As a link may write the page (`/café`, `/caf%c3%a9`) and as a browser asks for it (`/caf%C3%A9`).
   const spellings = (o.neutralPaths ?? I18N_NEUTRAL_PATHS).flatMap((p) => {
     const read = readable(p)
-    return [read, encodeURI(read)]
+    const asked = encodeURI(read)
+    return [read, asked, asked.replace(/%../g, (code) => code.toLowerCase())]
   })
   return [...new Set(spellings)].map((p) => pathExpression(p, true).source).join('|') || undefined
 }
