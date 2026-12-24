@@ -244,7 +244,11 @@ export class Session {
       console.warn(
         `[fyrqo] channel ${this.url.pathname}: ${this.inbox.length} messages of a client that left were let go: the one before them takes more than ${REALTIME_CLOSE_TIMEOUT} ms.`,
       )
-    if (this.hub.remove(this)) await this.leave()
+    if (!this.hub.remove(this)) return
+    // A connection may turn out to be dead in the middle of what is sent to a room. The others get that first, and what
+    // `leave` tells them after it.
+    await Promise.resolve()
+    await this.leave()
   }
 
   /**

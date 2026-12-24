@@ -341,6 +341,34 @@ test('who comes right after a visitor left does not meet them', async () => {
   expect([hub.sessions.size, hub.presence('lobby').length]).toEqual([0, 0])
 })
 
+test('a room hears what was sent to it first, and then who turned out to be gone', async () => {
+  const hub = new Hub()
+  const mod: ChannelModule = {
+    join: (conn: Conn) => conn.join('lobby'),
+    say: (conn: Conn, text: string) => conn.to('lobby').emit('said', text),
+    leave: (conn: Conn) => conn.to('lobby').emit('there', conn.presence('lobby').length),
+  }
+  const enter = async () => {
+    const client = socketOf(mod, hub)
+    await client.opened
+    return client
+  }
+  const [one, gone, goneToo, last] = [await enter(), await enter(), await enter(), await enter()]
+  // Their connections have died, and the server hears of it when it sends something.
+  for (const { socket } of [gone, goneToo])
+    socket.send = () => {
+      throw new Error('The socket is not open')
+    }
+  one.message({ t: 'emit', e: 'say', d: 'hello' })
+  await until(() => last.sent.length === 4)
+  for (const { sent } of [one, last])
+    expect(sent.slice(1)).toEqual([
+      '{"t":"emit","e":"said","d":"hello"}',
+      '{"t":"emit","e":"there","d":2}',
+      '{"t":"emit","e":"there","d":2}',
+    ])
+})
+
 test('an SSE stream tells how often it says something', async () => {
   const url = new URL('http://x/_fyrqo/ch/notes')
   const answer = (request: Request, transports: readonly string[]) =>
