@@ -342,7 +342,8 @@ Requests without an address share one [IP limit](/docs/sessions#rate-limits), an
 
 A client that keeps the server waiting too long loses its connection:
 
-- **Between two requests** a connection may be silent for `server.limits.keepAliveTimeout` (5 seconds).
+- **Between two requests** a connection may be silent for `server.limits.keepAliveTimeout` (5 seconds), over HTTP/2 as
+  well.
 - **In the middle of a request** it has `headersTimeout` (30 seconds) and `requestTimeout` (60 seconds). Raise the
   second one for long uploads over slow lines. On Node and in Rust it counts from the start of the request, so read a
   large body before you do other slow work.
@@ -351,6 +352,10 @@ A client that keeps the server waiting too long loses its connection:
 - **While your code works or a stream has nothing to send** nothing is closed, however long it takes.
 
 The [config reference](/docs/config) says how Bun and Deno count each limit.
+
+Every connection is an open file for the system, and a process may have only so many. The server uses all that its system
+lets it: `LimitNOFILE` in a systemd unit, `ulimit -Hn` in a shell. When they are used up, new visitors wait until others
+leave. The Rust server says so in the log.
 
 nginx keeps up to 1 GB of an answer for a slow visitor. Then it reads nothing until the visitor has taken that. If your
 app sends larger files through nginx, set `proxy_max_temp_file_size 0;` there.

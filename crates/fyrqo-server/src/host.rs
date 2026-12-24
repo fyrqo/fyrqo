@@ -1,6 +1,7 @@
 //! The socket side: hyper (HTTP/1.1 and HTTP/2) on tokio, timeouts and graceful shutdown.
 
 use crate::args::{parse_args, with_deploy_args};
+use crate::idle::OpenStreams;
 use crate::options::ServeOptions;
 use crate::server::{Conn, Fetch, Server};
 use futures_util::{FutureExt, StreamExt};
@@ -16,6 +17,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 /// A running server.
 pub struct Running {
@@ -450,11 +453,11 @@ async fn accept_loop(
     jobs: Arc<crate::jobs::Jobs>,
     mut quic: JoinSet<()>,
 ) {
-    let graceful = Arc::new(hyper_util::server::graceful::GracefulShutdown::new());
+    let open = Connections::default();
     let accepting: Vec<_> = listeners
         .into_iter()
         .map(|(bound, endpoint)| {
-            tokio::spawn(accept_on(bound, Arc::new(endpoint), shared.clone(), graceful.clone(), quit_rx.clone()))
+            tokio::spawn(accept_on(bound, Arc::new(endpoint), shared.clone(), open.clone(), quit_rx.clone()))
         })
         .collect();
     let _interrupts = stop_or_signal(&mut stop_rx, &signals).await;
@@ -469,9 +472,9 @@ async fn accept_loop(
     // Before the connections still open (keep-alive, WebSocket, a stream) close; all within the shutdown timeout.
     wind_down(srv, &jobs, limits.shutdown_timeout, deadline).await;
     let tcp = async {
-        if let Ok(g) = Arc::try_unwrap(graceful) {
-            g.shutdown().await;
-        }
+        open.end.cancel();
+        open.tasks.close();
+        open.tasks.wait().await;
     };
     // A response can still have a streaming body after the handler has returned. Keep both
     // transports alive until they drain. Dropping the QUIC task set cancels any stragglers.
@@ -489,25 +492,56 @@ async fn accept_loop(
     }
 }
 
+/// The connections of every TCP and Unix listener, and what tells them to end once their answers are out.
+#[derive(Clone, Default)]
+struct Connections {
+    tasks: TaskTracker,
+    end: CancellationToken,
+}
+
+/// The line in the log on a connection that could not be accepted.
+fn not_accepted(address: &str, e: &std::io::Error) -> String {
+    // `EMFILE` and `ENFILE`.
+    let no_file_left = cfg!(unix) && matches!(e.raw_os_error(), Some(23 | 24));
+    let help = if no_file_left {
+        ". New visitors wait until others leave: let the process open more files (`LimitNOFILE` in a systemd unit, `ulimit -n` in a shell)"
+    } else {
+        ""
+    };
+    format!("[fyrqo] can't accept connections on {address}: {e}{help}")
+}
+
 /// Accepts on one listener until `quit`, then closes it (a Unix socket's file goes too).
 async fn accept_on(
     bound: crate::listeners::Bound,
     endpoint: Arc<Endpoint>,
     shared: Arc<Shared>,
-    graceful: Arc<hyper_util::server::graceful::GracefulShutdown>,
+    open: Connections,
     mut quit: tokio::sync::watch::Receiver<bool>,
 ) {
+    use std::io::ErrorKind::{ConnectionAborted, ConnectionReset, Interrupted};
+    let mut told: Option<tokio::time::Instant> = None;
     loop {
         tokio::select! {
             accepted = bound.accept() => {
-                let Ok((stream, peer)) = accepted else {
-                    tokio::select! {
-                        () = tokio::time::sleep(Duration::from_millis(d::ACCEPT_RETRY_MS)) => continue,
-                        _ = quit.changed() => break,
+                let (stream, peer) = match accepted {
+                    Ok(accepted) => accepted,
+                    // A client that left before its turn.
+                    Err(e) if matches!(e.kind(), ConnectionAborted | ConnectionReset | Interrupted) => continue,
+                    Err(e) => {
+                        if told.is_none_or(|at| at.elapsed() >= Duration::from_millis(d::ACCEPT_LOG_MS)) {
+                            told = Some(tokio::time::Instant::now());
+                            eprintln!("{}", not_accepted(&bound.text(), &e));
+                        }
+                        tokio::select! {
+                            () = tokio::time::sleep(Duration::from_millis(d::ACCEPT_RETRY_MS)) => continue,
+                            _ = quit.changed() => break,
+                        }
                     }
                 };
-                let watcher = graceful.watcher();
-                tokio::spawn(connection(stream, peer, endpoint.clone(), shared.clone(), watcher));
+                // A token of its own: asking a shared one takes a lock that all connections share.
+                let end = open.end.child_token();
+                open.tasks.spawn(connection(stream, peer, endpoint.clone(), shared.clone(), end));
             }
             _ = quit.changed() => break,
         }
@@ -522,7 +556,7 @@ async fn connection(
     peer: Option<SocketAddr>,
     endpoint: Arc<Endpoint>,
     shared: Arc<Shared>,
-    watcher: hyper_util::server::graceful::Watcher,
+    end: CancellationToken,
 ) {
     let mut stream = crate::listeners::Taken::new(stream, shared.limits.request_timeout);
     let mut conn = Conn { remote: peer.map(|p| p.ip().to_string()), peer: None, admin: endpoint.admin };
@@ -535,9 +569,6 @@ async fn connection(
             Err(_) => return,
         }
     }
-    let srv = shared.srv.clone();
-    let request_timeout = shared.limits.request_timeout;
-    let builder = builder(shared.limits);
     match &endpoint.secure {
         #[cfg(feature = "tls")]
         Some(t) => {
@@ -548,18 +579,38 @@ async fn connection(
             if let Some(verifier) = &t.client {
                 conn.peer = crate::tls::peer(stream.get_ref().1, verifier).map(Arc::new);
             }
-            let service = service(srv, conn, request_timeout, Some(endpoint.alt_svc.clone()));
-            let served = builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
-            let _ = watcher.watch(served.into_owned()).await;
+            let h2 = stream.get_ref().1.alpn_protocol() == Some(b"h2");
+            requests(stream, conn, &shared, Some(endpoint.alt_svc.clone()), h2, end).await;
         }
         #[cfg(not(feature = "tls"))]
         Some(t) => match **t {},
-        None => {
-            let service = service(srv, conn, request_timeout, None);
-            let served = builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
-            let _ = watcher.watch(served.into_owned()).await;
-        }
+        None => requests(stream, conn, &shared, None, false, end).await,
     }
+}
+
+/// Answers the requests of a connection until it closes. It ends once its answers are out when the server stops, and when
+/// it has been idle over HTTP/2 for too long. `h2`: the handshake chose HTTP/2. `secure`: as for [`service`].
+async fn requests(
+    stream: impl crate::listeners::Io,
+    conn: Conn,
+    shared: &Shared,
+    secure: Option<Option<http::HeaderValue>>,
+    h2: bool,
+    end: CancellationToken,
+) {
+    let limits = shared.limits;
+    let streams = OpenStreams::new(h2, limits.headers_timeout, limits.keep_alive);
+    let service = service(shared.srv.clone(), conn, limits.request_timeout, secure, streams.clone());
+    let builder = builder(limits);
+    let mut served = std::pin::pin!(builder.serve_connection_with_upgrades(TokioIo::new(stream), service));
+    tokio::select! {
+        biased;
+        _ = served.as_mut() => return,
+        () = end.cancelled() => {}
+        () = streams.idle() => {}
+    }
+    served.as_mut().graceful_shutdown();
+    let _ = served.await;
 }
 
 /// One connection's service. Over TLS, an HTTP/1.1 request's URL is `https` (its request line has no scheme), and
@@ -569,6 +620,7 @@ fn service(
     conn: Conn,
     request_timeout: Duration,
     secure: Option<Option<http::HeaderValue>>,
+    streams: OpenStreams,
 ) -> impl hyper::service::Service<
     hyper::Request<Incoming>,
     Response = http::Response<Body>,
@@ -581,6 +633,7 @@ fn service(
         let secure = secure.clone();
         let conn = conn.clone();
         let runs = runs.clone();
+        let stream = streams.open(req.version());
         async move {
             let on_upgrade = hyper::upgrade::on(&mut req);
             let key = req.headers().get("sec-websocket-key").cloned();
@@ -592,6 +645,9 @@ fn service(
             let mut response = srv.answer(request, conn, &runs).await;
             if let Some(Some(alt)) = &secure {
                 response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
+            }
+            if let Some(stream) = stream {
+                response = stream.until_sent(response);
             }
             Ok::<_, Infallible>(crate::ws::finish_upgrade(response, key, on_upgrade, &srv.sockets))
         }

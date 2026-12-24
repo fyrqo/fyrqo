@@ -100,6 +100,7 @@ pub fn threads() -> tokio::runtime::Builder {
 
 /// The tokio runtime a server runs on: `workers` worker threads. Flag errors are reported by `serve`.
 pub fn runtime(options: &ServeOptions, argv: &[String]) -> std::io::Result<tokio::runtime::Runtime> {
+    crate::open_files::raise();
     let args = parse_args(argv.to_vec()).unwrap_or_default();
     threads().worker_threads(worker_threads(options, &args)).build()
 }

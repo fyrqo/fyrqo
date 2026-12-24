@@ -33,6 +33,8 @@ fn main() -> ExitCode {
     {
         lost_lines_are_counted("a full disk");
         lost_lines_are_counted("a pipe whose reader ended");
+        a_server_opens_as_many_files_as_it_may();
+        a_server_that_can_open_no_more_files_says_so();
     }
     #[cfg(unix)]
     {
@@ -161,6 +163,15 @@ impl Process {
         Process::run(name, command)
     }
 
+    /// As a shell starts it that has set these limits on its open files (`ulimit`).
+    #[cfg(target_os = "linux")]
+    fn limited(name: &str, limits: &str) -> Process {
+        let mut command = Command::new("sh");
+        command.args(["-c", &format!("ulimit {limits} && exec \"$0\"")]).arg(std::env::current_exe().unwrap());
+        command.stdout(Stdio::null()).stderr(Stdio::piped());
+        Process::run(name, command)
+    }
+
     fn run(name: &str, mut command: Command) -> Process {
         let dir = std::env::temp_dir().join(format!("fyrqo-logs-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -204,6 +215,38 @@ fn a_server_that_does_not_start_says_why_in_one_line() {
     assert!(said.starts_with(&format!("[fyrqo] can't listen on {address}: ")), "{said}");
     assert_eq!(said.lines().count(), 1, "{said}");
     println!("ok: a server that does not start says why, in one line");
+}
+
+/// Linux gives a program 1024 at first, and lets it have more.
+#[cfg(target_os = "linux")]
+fn a_server_opens_as_many_files_as_it_may() {
+    let mut server = Process::limited("files", "-S -n 40");
+    let limits = std::fs::read_to_string(format!("/proc/{}/limits", server.child.id())).unwrap();
+    let files = limits.lines().find_map(|line| line.strip_prefix("Max open files")).unwrap();
+    let [now, most] = [0, 1].map(|n| files.split_whitespace().nth(n).unwrap());
+    assert!(now == most && now != "40", "{files}");
+    server.stop();
+    println!("ok: a server opens as many files as its system lets it");
+}
+
+#[cfg(target_os = "linux")]
+fn a_server_that_can_open_no_more_files_says_so() {
+    use std::net::TcpStream;
+    let mut server = Process::limited("no-files", "-n 40");
+    let visitor = || TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    let visitors: Vec<TcpStream> = (0..60).map(|_| visitor()).collect();
+    std::thread::sleep(Duration::from_millis(500));
+    drop(visitors);
+    // Its places are free again.
+    assert_eq!(server.get("/"), (200, "ok".to_string()));
+    server.stop();
+    let mut err = String::new();
+    server.child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+    let said: Vec<&str> = err.lines().filter(|line| line.contains("can't accept connections")).collect();
+    // It tries ten times a second.
+    assert_eq!(said.len(), 1, "{err}");
+    assert!(said[0].contains("Too many open files") && said[0].contains("LimitNOFILE"), "{err}");
+    println!("ok: a server that can open no more files says so, once");
 }
 
 #[cfg(target_os = "linux")]

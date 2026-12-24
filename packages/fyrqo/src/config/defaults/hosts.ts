@@ -35,6 +35,8 @@ export const WORKER_STORES = 1000
  * arrives, so one that says nothing has its answers, or is gone.
  */
 export const HTTP3_SILENCE = 2_000
+/** Milliseconds between two lines in the log on connections that it can't accept. */
+export const ACCEPT_LOG_MS = 60_000
 
 /** How often (ms) a WebSocket on Deno is asked whether its client has taken something, while a message waits for that. */
 export const DENO_DRAIN_INTERVAL = 20

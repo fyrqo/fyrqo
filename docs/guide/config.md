@@ -717,6 +717,7 @@ These can't be changed, and this is why.
 | `LOG_BUFFER_BYTES` | `16777216` | Bound the memory of log lines nobody reads. |
 | `LOG_ERRORS` | `10` | Bound one entry of the log when errors name each other as their cause. |
 | `ACCEPT_RETRY_MS` | `100` | Back off after a socket accept error to avoid a busy loop. |
+| `ACCEPT_LOG_MS` | `60000` | Such errors come many times a second. One line a minute says all of it. |
 | `CONNECTION_RUNS` | `200` | A form or a write runs to its end on the Rust server when its visitor leaves. This bounds how many one connection leaves behind. |
 | `HTTP3_HEADER_BYTES` | `65536` | Bounds the memory of a request on the Rust server before the app sees it. Browsers and proxies keep headers far smaller. |
 | `HTTP3_HEADERS_AT_ONCE` | `8` | Bounds the memory of unfinished headers on the Rust server. A header block is there in a few packets, so a turn is short. |

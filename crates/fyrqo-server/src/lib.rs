@@ -33,11 +33,13 @@ pub mod files;
 #[cfg(feature = "tls")]
 pub mod h3;
 pub mod host;
+mod idle;
 pub mod jobs;
 pub mod listen;
 pub mod listeners;
 pub mod metrics;
 pub mod observe;
+mod open_files;
 pub mod options;
 pub mod otlp;
 pub mod outbound;
