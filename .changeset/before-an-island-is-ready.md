@@ -18,9 +18,11 @@ Changes (Pages): a form is sent once, however often its button is pressed before
 
 Changes (Pages): what was typed in a field before its island was ready is told as one `input` event for the field, with all of the text. If the visitor has left the field, a `change` follows. Before, there was one `input` event for each letter. A handler that reads `event.currentTarget.value` does the same as before.
 
-Changes (Pages): the `url` of a page, a layout or an error page that is an island is a `URL` in the browser too, and so is a prop named `url` that you pass on, `<Nav url={url} />`. Such an island has `data-u="1"` in the HTML. Before, the browser got the address as text, so `url.searchParams` stopped the island there.
+Changes (Pages): the `url` of a page, a layout or an error page that is an island is a `URL` in the browser too, and so is a prop named `url` that you pass on, `<Nav url={url} />`. Before, the browser got the address as text, so `url.searchParams` stopped the island there.
 
 **What to do:** remove `new URL(url)` in islands if you like; it still works. An island that used `url` as text in the browser, as in `url.startsWith('/')`, reads `url.pathname` or `url.href` now. The type said `URL` before, too.
+
+Changes (Pages): in the HTML, such an island has one more attribute, `data-u="1"`.
 
 The loader that wakes islands grows by 0.1 KB (Brotli). It is inline in each page that has one, as before.
 
