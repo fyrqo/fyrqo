@@ -771,7 +771,7 @@ const boxedFn = (rustName: string, params: readonly string[], result: string): s
 function fnBody(em: Emitter, fn: Node, scope: Scope, binds = ''): string {
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
     em.keep(fn.body)
-    em.waits(fn.body)
+    em.gives(fn.body)
     return em.guarded(`${binds} ${em.result(em.expr(fn.body, scope))}`)
   }
   return em.guarded(

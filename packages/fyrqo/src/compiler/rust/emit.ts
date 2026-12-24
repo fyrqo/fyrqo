@@ -60,7 +60,7 @@ import {
   withContextFields,
 } from './members.ts'
 import { inherited, type Method, methodOf, notPortableMethod } from './methods.ts'
-import { callsGiven, notWaitedFor } from './promises.ts'
+import { callsGiven, notWaitedFor, PROMISE_METHODS, shownIn } from './promises.ts'
 import type { Origin } from './reads.ts'
 import { boxedName } from './recursion.ts'
 import { stateTransform } from './state.ts'
@@ -158,7 +158,7 @@ type Ret =
   | { kind: 'fn' } // `return Ok(v)`
   | { kind: 'own' } // a function of the app: `return fyrqo::answers::given(v)`
   | { kind: 'endpoint' } // `return Ok(response)`
-  | { kind: 'label'; label: string } // inside a callback: `break 'l v`
+  | { kind: 'label'; label: string; shown: boolean } // inside a callback: `break 'l v`. `shown`: the page shows it
   // inside `try`: `return Ok(Some(v))`, a response as a `Result`. `last`: in a `catch` with no `finally` after it
   | { kind: 'try'; response: boolean; last: boolean }
   | { kind: 'before' } // a `before` hook: `return Ok(Before::Answer(response))` or `Ok(Before::Next(v))`
@@ -466,6 +466,25 @@ export class Emitter {
   /** Notes that something waits for the promise that `node` gives, in this function or in the one it is handed to. */
   waits(node: Node | null | undefined): void {
     for (const call of callsGiven(node)) this.waited.add(call)
+  }
+
+  /** The same for a value that the page shows: it waits for each promise in it. */
+  private shows(node: Node | null | undefined): void {
+    for (const given of shownIn(node)) this.waited.add(given)
+  }
+
+  /** The same for what the function gives: its caller waits, or the page that shows a component. */
+  gives(node: Node | null | undefined): void {
+    if (this.fn.render) this.shows(node)
+    else this.waits(node)
+  }
+
+  /** The same for a `return`. A `try` around it does not wait: its `catch` never hears of what fails later. */
+  private returns(node: Node | null | undefined): void {
+    const from = [...this.fn.ret].reverse().find((r) => r.kind !== 'try' || !r.last)
+    if (from?.kind === 'label') {
+      if (from.shown) this.shows(node)
+    } else if (from?.kind !== 'try') this.gives(node)
   }
 
   /** Whether `node` gives the promise of an async function, of the app or a Rust one. */
@@ -1159,8 +1178,11 @@ export class Emitter {
       const portable = methodOf(method)
       if (portable) return this.methodCall(e, callee, portable, scope)
       if (method === 'get') return this.formGet(e, callee, scope)
+      const instead = PROMISE_METHODS.get(method)
+      if (instead) this.waits(obj)
       // Report a non-portable receiver (a regex, an npm value...) before the method.
       this.expr(obj, scope)
+      if (instead) this.fail(callee.property, `\`.${method}()\` is not portable: ${instead}`)
       if (method === 'text') this.fail(callee.property, HINT.text)
       if (method === 'arrayBuffer' || method === 'bytes' || method === 'stream')
         this.fail(
@@ -2122,10 +2144,13 @@ export class Emitter {
    */
   fnBodyValue(fn: Node, scope: Scope, _args: string[], inLoop = false): string {
     void inLoop
-    if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody')
+    const shown = this.waited.has(fn)
+    if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
+      if (shown) this.shows(fn.body)
       return this.expr(fn.body, scope)
+    }
     const label = this.uid('__cb')
-    this.fn.ret.push({ kind: 'label', label })
+    this.fn.ret.push({ kind: 'label', label, shown })
     try {
       const stmts = this.block(fn.body.body, scope.child())
       return `'${label}: { ${stmts} #[allow(unreachable_code)] fyrqo::Value::Undefined }`
@@ -2416,8 +2441,7 @@ export class Emitter {
           .join('\n')
       case 'ReturnStatement': {
         if (this.answersByReturn()) this.keep(s.argument)
-        // The caller waits. A `try` around it does not: its `catch` never hears of what fails later.
-        if (this.fn.ret.slice(1).every((r) => r.kind === 'try' && r.last)) this.waits(s.argument)
+        this.returns(s.argument)
         // A `before` hook answers with a response, or goes on with what it returns (`{ locals }`).
         if (
           this.fn.ret[this.fn.ret.length - 1]?.kind === 'before' &&
@@ -2788,8 +2812,7 @@ export class Emitter {
   childValue(p: Child, scope: Scope): string {
     if (p.kind === 'text') return `fyrqo::Value::str(${rustStr(decodeEntities(p.text ?? ''))})`
     if (p.node.type === 'JSXExpressionContainer' || p.node.type === 'JSXSpreadChild') {
-      // A page waits for a promise placed in it.
-      this.waits(p.node.expression)
+      this.shows(p.node.expression)
       return this.expr(p.node.expression, scope)
     }
     return this.jsx(p.node, scope)
@@ -2994,6 +3017,7 @@ export class Emitter {
     const kids = children(node.children)
     if (kids.length !== 1 || kids[0]?.node.type !== 'JSXExpressionContainer') return undefined
     const e = unwrapTs(kids[0].node.expression)
+    this.shows(e)
     return isFn(e) ? e : undefined
   }
 
@@ -3063,6 +3087,7 @@ export class Emitter {
           : `fyrqo::Value::array(vec![${values.join(', ')}])`
     }
     const fallbackNode = this.attr(node, 'fallback')
+    this.shows(fallbackNode)
     const fallback = (s: Scope): string =>
       fallbackNode ? this.expr(fallbackNode, s) : 'fyrqo::Value::Undefined'
     switch (kind) {
@@ -3077,6 +3102,7 @@ export class Emitter {
         const render = this.renderFn(node)
         if (!render) this.fail(node, '<Await> needs a render function child: `{(value) => …}`.')
         const errorFn = this.attr(node, 'error')
+        this.shows(errorFn)
         const body = (s: Scope): string => {
           const inner = s.child()
           const v = this.uid('__v')

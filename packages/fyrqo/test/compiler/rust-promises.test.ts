@@ -5,7 +5,7 @@ const RUST = new Map([['photos.resize', 'photos::__fyrqo_export_resize']])
 
 /** The Rust of a page's module, which has an async function `load` and one that gives an answer. */
 const emit = (source: string): string => {
-  const head = `import { Await } from 'fyrqo'
+  const head = `import { Await, For, Show } from 'fyrqo'
 import { defer, error, sleep } from 'fyrqo/server'
 import { resize } from 'rust:photos'
 async function load(id) { return id }
@@ -98,4 +98,43 @@ test('a call whose promise is waited for or handed on compiles', () => {
   expect(
     inPage('<Await value={load(1)} error={() => <i>!</i>}>{(v) => <b>{v}</b>}</Await>'),
   ).toMatch(/settle_result\(\{ *fyrqo::js::defer_value\(async move \{ Ok::<[^>]+>\(\S+f_load\(/)
+})
+
+test('a page waits for each promise that it shows, alone or in a list', () => {
+  for (const code of [
+    '<ul>{data.ids.map((id) => load(id))}</ul>',
+    '<ul>{data.ids.filter((id) => id > 1).map((id) => { const n = twice(id); return n ? load(n) : null })}</ul>',
+    '<ul>{data.user && data.ids?.map((id) => data.user && load(id))}</ul>',
+    '<ul>{data.lists.map((ids) => ids.map((id) => [id, load(id)]))}</ul>',
+    '<ul>{[load(1), ...data.ids.flatMap((id) => [load(id)])]}</ul>',
+    '<For each={data.ids}>{(id) => load(id)}</For>',
+    '<Show when={data.user} fallback={load(1)}>{(user) => load(user)}</Show>',
+    '<Await value={load(1)} fallback={load(2)} error={() => load(3)}>{(v) => load(v)}</Await>',
+  ])
+    expect([code, refusal(() => inPage(code))]).toEqual([code, 'compiles'])
+  const rows = 'props.ids.map((id) => load(id))'
+  for (const body of [rows, `{ return ${rows} }`])
+    expect(refusal(() => emit(`const Rows = (props) => ${body}\n${PAGE}`))).toBe('compiles')
+  // What JavaScript asks of the promise itself, and not of its value.
+  for (const code of [
+    '<ul>{data.ids.filter((id) => load(id))}</ul>',
+    "<p>{data.ids.map((id) => load(id)).join(', ')}</p>",
+    '<p>{data.ids.map((id) => twice(load(id)))}</p>',
+    '<ul>{data.ids.map((id) => { try { return load(id) } catch { return null } })}</ul>',
+    '<p title={data.ids.map((id) => load(id))}>x</p>',
+  ])
+    expect([code, refusal(() => inPage(code))]).toEqual([
+      code,
+      expect.stringContaining('Nothing waits for `load()` here.'),
+    ])
+})
+
+test('what is done with a promise in place of `await` is named', () => {
+  for (const [code, instead] of [
+    ['return await load(1).then((x) => x)', '`.then()` is not portable: `await` the call'],
+    ['return await load(1).catch(() => 2)', '`.catch()` is not portable: `await` the call in a'],
+    ['load(1).catch(() => {})', '`.catch()` is not portable: `await` the call in a `try`'],
+    ['await resize(1).finally(() => 2)', '`.finally()` is not portable: `await` the call in a'],
+  ] as const)
+    expect([code, refusal(() => inLoader(code))]).toEqual([code, expect.stringContaining(instead)])
 })
