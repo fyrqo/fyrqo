@@ -104,20 +104,22 @@ pub(super) async fn read(s: &Json, ctx: &crate::Ctx, issues: &mut Vec<Issue>) ->
         Ok(bytes) => bytes,
         Err(e) => return Err(super::unread(e)),
     };
+    let read_at = ctx.platform.now_ms().floor();
+    let pairs = |parts: Vec<Part>| {
+        let sent = |part: &Part| part.filename.as_deref() != Some("") || !part.content.is_empty();
+        parts.into_iter().filter(sent).map(move |part| part.field(read_at))
+    };
     if let Some(e) = failure {
+        // What was read before a file that is refused goes back into the form.
+        let whole = e.path == "/body";
         issues.push(e);
-        return Ok(None);
+        return Ok((!whole).then(|| super::fields::form(s, pairs(scan.complete(&body)), &mut Vec::new())));
     }
     let Some(parts) = scan.finish(&body) else {
         issues.push(invalid());
         return Ok(None);
     };
-    let read_at = ctx.platform.now_ms().floor();
-    let pairs = parts
-        .into_iter()
-        .filter(|part| part.filename.as_deref() != Some("") || !part.content.is_empty())
-        .map(|part| part.field(read_at));
-    Ok(Some(super::fields::form(s, pairs, issues)))
+    Ok(Some(super::fields::form(s, pairs(parts), issues)))
 }
 
 #[cfg(test)]

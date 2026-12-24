@@ -144,11 +144,11 @@ The post is read and checked before the action runs, with the same rules and mes
 
 | Field | What it holds |
 | --- | --- |
-| `form.values` | What was sent, as text, by field name: put it back in the inputs |
+| `form.values` | What was sent, as text, by field name: put it back in the inputs. A field that takes a list, such as checkboxes with one name, has a list of texts |
 | `form.errors` | The first message of each invalid field: `form.errors.email` |
 | `form.issues` | Every issue, as `{ path, message }`, like a `400` problem's `errors`: also those of the params, the query and the body as a whole |
 
-`PageProps<'/signup'>` types all of it from the schema: `form.errors.emial` is a type error, and `form.values.age` is a `string`. Each side's fields read as `undefined` on the other: `form.errors` on what the action returned, `form.taken` on the invalid state. So `form?.errors?.email` and `form?.taken` work without narrowing.
+`PageProps<'/signup'>` types all of it from the schema: `form.errors.emial` is a type error, `form.values.age` is a `string`, and `form.values.tags` a list of them where the schema has a list. Each side's fields read as `undefined` on the other: `form.errors` on what the action returned, `form.taken` on the invalid state. So `form?.errors?.email` and `form?.taken` work without narrowing.
 
 It works without JavaScript: the browser posts the form and gets the page back with the errors. With [client navigation](/docs/navigation#forms), the same answer is swapped in place.
 

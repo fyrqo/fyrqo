@@ -118,6 +118,25 @@ describe('any schema in route()', () => {
     expect((await post(ctx('http://x/', json({ name: '' })))).status).toBe(400)
   })
 
+  test('validation only: a repeated field of a form or a query is a list', async () => {
+    const tags = library<{ tag: string[] }>((v) => {
+      const { tag } = v as { tag: unknown }
+      return Array.isArray(tag) ? { value: { tag } } : { issues: [{ message: 'No list' }] }
+    })
+    const post = route({ body: tags, query: tags }, (_c, input) => Response.json(input))
+    const form = new FormData()
+    form.append('tag', 'a')
+    form.append('tag', 'b')
+    for (const body of [form, new URLSearchParams('tag=a&tag=b')]) {
+      const answer = await post(ctx('http://x/?tag=a&tag=b', { method: 'POST', body }))
+      expect(await answer.json()).toEqual({
+        params: {},
+        query: { tag: ['a', 'b'] },
+        body: { tag: ['a', 'b'] },
+      })
+    }
+  })
+
   test('type<T>(): no validation, the type only', async () => {
     const post = route({ body: type<{ id: string }>() }, async (_c, { body }) => {
       const id: string = body.id
@@ -296,9 +315,90 @@ describe("a library's JSON Schema says what its values are, the library checks t
   })
 })
 
+describe('a body with many wrong values', () => {
+  /** A library that makes an issue for each item that `wrong` refuses, and counts the items it looks at. */
+  function items(wrong: (x: unknown) => boolean) {
+    let seen = 0
+    const schema = library(
+      (v) => {
+        const { list, name } = v as { list: unknown[]; name?: unknown }
+        const issues = list.flatMap((x, i) => {
+          seen++
+          return wrong(x) ? [{ message: `No text: ${x}`, path: ['list', i] }] : []
+        })
+        if (!name) issues.push({ message: 'No name', path: ['name'] })
+        return issues.length ? { issues } : { value: v }
+      },
+      {
+        type: 'object',
+        properties: {
+          list: { type: 'array', items: { type: 'string' } },
+          name: { type: 'string' },
+        },
+        required: ['list', 'name'],
+      },
+    )
+    const post = route({ body: schema }, () => new Response())
+    return async (list: unknown[]) => {
+      seen = 0
+      const answer = await post(ctx('http://x/', json({ list, name: 'a' })))
+      const { errors = [] } = answer.status === 400 ? await answer.json() : {}
+      return { status: answer.status, seen, errors }
+    }
+  }
+  const numbers = Array(40_000).fill(1)
+
+  test('the library is asked about the first hundred, and answers in its own words', async () => {
+    const send = items((x) => typeof x !== 'string')
+    const all = await send(numbers)
+    expect([all.status, all.seen, all.errors.length]).toEqual([400, 100, 100])
+    // The name after them is not missing: it was only not looked at.
+    expect(all.errors.at(-1)).toEqual({ path: '/body/list/99', message: 'No text: 1' })
+    const late = await send([...Array(300).fill('a'), ...numbers])
+    expect([late.status, late.seen, late.errors[0].path]).toEqual([400, 400, '/body/list/300'])
+    // Fewer than an answer lists: the library sees them all.
+    expect(await send([...Array(20_000).fill('a'), 1])).toMatchObject({ status: 400, seen: 20_001 })
+    // A body of a usual size is the library's alone.
+    expect(await send(Array(500).fill(1))).toMatchObject({ status: 400, seen: 500 })
+  })
+
+  test('what the library takes although its JSON Schema does not is taken', async () => {
+    const takesAll = items(() => false)
+    expect(await takesAll(numbers)).toEqual({ status: 200, seen: 40_100, errors: [] })
+  })
+})
+
 describe('the document and the Rust runtime', () => {
   const routes = (endpoint: Record<string, unknown>): RouteDef[] =>
     [{ pattern: '/x', endpoint }] as unknown as RouteDef[]
+
+  test('a query of several shapes: each field with what every shape says about it', () => {
+    const query = s.union([
+      s.object({ kind: s.literal('a'), v: s.integer(), page: s.integer().optional() }),
+      s.object({ kind: s.literal('b'), v: s.string(), page: s.integer().optional() }),
+      s.object({ kind: s.literal('c'), w: s.string() }),
+    ])
+    const doc = openapiDocument(routes({ GET: route({ query }, () => new Response()) }), {
+      info: { title: 't', version: '1' },
+    }) as { paths: Record<string, { get: { parameters: unknown[] } }> }
+    const text = (name: string) => ({ type: 'string', const: name })
+    expect(doc.paths['/x']?.get.parameters).toEqual([
+      {
+        name: 'kind',
+        in: 'query',
+        required: true,
+        schema: { anyOf: [text('a'), text('b'), text('c')] },
+      },
+      {
+        name: 'v',
+        in: 'query',
+        required: false,
+        schema: { anyOf: [{ type: 'integer' }, { type: 'string' }] },
+      },
+      { name: 'page', in: 'query', required: false, schema: { type: 'integer' } },
+      { name: 'w', in: 'query', required: false, schema: { type: 'string' } },
+    ])
+  })
 
   test('a library schema with JSON Schema documents it; one without is {} and a gap for the Rust runtime', () => {
     const r = routes({

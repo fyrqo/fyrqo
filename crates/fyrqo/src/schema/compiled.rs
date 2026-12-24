@@ -49,6 +49,11 @@ pub fn coerce(types: &[&str], v: &Value) -> Value {
     v.clone()
 }
 
+/// The value of a field that holds a list: a single text of a URL or a form is a list of one.
+pub fn listed(v: &Value, strings: bool) -> Value {
+    if strings && matches!(v, Value::String(_)) { Value::array(vec![v.clone()]) } else { v.clone() }
+}
+
 pub fn object(
     obj: &Object,
     path: &Path,

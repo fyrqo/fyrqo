@@ -147,6 +147,9 @@ export function parseRules(v: unknown, where: string, plugins?: readonly string[
           isRecord(value) &&
           typeof value.limit === 'number' &&
           typeof value.window === 'number' &&
+          // Not `NaN`, from a variable that is not set: no count ever comes to it.
+          value.limit >= 0 &&
+          value.window > 0 &&
           (value.key === undefined || ['ip', 'session', 'global'].includes(String(value.key)))
         if (!ok) fail(key, '`{ limit, window, key? }` (`key`: ip, session or global)')
         out.rateLimit = rateLimitOf(value)
@@ -532,8 +535,25 @@ export function fileRoute(
   }
 }
 
-/** Validate the runtime shape too, including JavaScript projects and generated route modules. */
-export function verifyHookLists(
+/** What a route module exports besides `rules` that is a rule. */
+export const RULE_SHORTHANDS = ['cache', 'rateLimit', 'revalidate', 'prerender'] as const
+
+/** A route module's rules have the shape of their types: a limit without its `window` would limit nothing. */
+function verifyRules(mod: object, from: string, plugins: readonly string[] | undefined): void {
+  // `prerender: { entries }`: the build asks for them.
+  const checked = (rules: unknown): unknown =>
+    isRecord(rules) && isRecord(rules.prerender) ? { ...rules, prerender: true } : rules
+  const own: unknown = Reflect.get(mod, 'rules')
+  const short = RULE_SHORTHANDS.map((key) => [key, Reflect.get(mod, key)] as const)
+  for (const rules of [own ?? {}, Object.fromEntries(short)])
+    parseRules(checked(rules), `[fyrqo] ${from}`, plugins)
+}
+
+/**
+ * Validate the runtime shape too, including JavaScript projects, generated route modules and values that only running
+ * a module gives. `plugins`: the names of the listed plugins, where they are known.
+ */
+export function verifyModules(
   routes: readonly {
     id: string
     page?: object
@@ -543,6 +563,7 @@ export function verifyHookLists(
   }[],
   hooks?: object,
   channels?: Record<string, object>,
+  plugins?: readonly string[],
 ) {
   const seen = new Set<object>()
   function verify(mod: object | undefined, from: string) {
@@ -559,11 +580,22 @@ export function verifyHookLists(
         )
     }
   }
+  function verifyRoute(mod: object | undefined, from: string) {
+    if (!mod || seen.has(mod)) return
+    verify(mod, from)
+    const guard: unknown = Reflect.get(mod, 'guard')
+    if (guard !== undefined && guard !== null && typeof guard !== 'function')
+      throw new Error(
+        `[fyrqo] ${from}: export guard as one function. A list of checks is \`before\`.`,
+      )
+    verifyRules(mod, from, plugins)
+  }
   verify(hooks, 'hooks')
   for (const route of routes) {
-    verify(route.page, route.id + ' page')
-    verify(route.endpoint, route.id + ' endpoint')
-    for (const layout of route.ruleLayouts ?? route.layouts) verify(layout, route.id + ' layout')
+    verifyRoute(route.page, route.id + ' page')
+    verifyRoute(route.endpoint, route.id + ' endpoint')
+    for (const layout of route.ruleLayouts ?? route.layouts)
+      verifyRoute(layout, route.id + ' layout')
   }
   if (channels) for (const [name, mod] of Object.entries(channels)) verify(mod, 'channel ' + name)
 }

@@ -1,12 +1,13 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { compile, routeFileId, routeIdIssues } from '#compiler'
 import { scanRoutes } from '#router/scan'
 import type { ResolvedConfig } from './config.ts'
 import { doctor, type Finding } from './doctor.ts'
+import { syntaxError } from './module-exports.ts'
+import { fileIssues } from './named-files.ts'
 import { appModules, type HooksFound, hookIssues, reactiveModules } from './reactive-modules.ts'
-import { withoutComponent } from './route-components.ts'
 import { checkPortable } from './rust.ts'
 import { rustApiFiles } from './rust-api.ts'
 import { loadServices } from './service-run.ts'
@@ -21,24 +22,59 @@ interface IslandFile {
   names: string[]
 }
 
-/** Use route ids and island detection from the compiler without writing a build. */
-export async function projectCheck(root: string, version: string, files?: string[]) {
+/** `path` from the project's root, however it is given: from the root, with `./`, absolute, with `\\`. */
+function fromRoot(root: string, path: string): string {
+  const file = resolve(root, path.split('\\').join('/'))
+  const own = relative(root, file)
+  // An absolute path can go through a link to the project, or past one.
+  const real = own.startsWith('..') && existsSync(file)
+  return (real ? relative(realpathSync(root), realpathSync(file)) : own).split('\\').join('/')
+}
+
+/** The files a check is asked for, by their path from the root, and those it came to. */
+interface Asked {
+  files: ReadonlyMap<string, string>
+  seen: Set<string>
+}
+
+/**
+ * Use route ids and island detection from the compiler without writing a build. `files`: the compile errors, ids and
+ * islands of these alone.
+ */
+export async function projectCheck(root: string, version: string, files: string[] = []) {
   const issues: Finding[] = await doctor(root, version, { bun: Bun.version, redact: true })
   const islands: IslandFile[] = []
   const result = { issues, islands }
-  if (issues.some((i) => i.level === 'error')) return result
+  const asked: Asked | undefined = files.length
+    ? { files: new Map(files.map((f) => [fromRoot(root, f), f])), seen: new Set() }
+    : undefined
+  let apps: ResolvedConfig[]
   try {
-    for (const config of await targets(root)) {
-      await checkTarget(root, config, issues, islands, files)
-    }
+    apps = await targets(root)
   } catch {
-    issues.push({
-      level: 'error',
-      message: 'Could not check the project configuration',
-      fix: 'Run fyrqo doctor and check the service entries locally',
-    })
+    // `doctor` has said it where the config itself cannot be loaded.
+    if (!issues.some((i) => i.level === 'error')) issues.push(NO_CONFIG)
+    return result
   }
+  try {
+    for (const config of apps) await checkTarget(root, config, issues, islands, asked)
+  } catch {
+    issues.push(NO_CONFIG)
+  }
+  for (const [file, given] of asked?.files ?? [])
+    if (!asked?.seen.has(file))
+      issues.push({
+        level: 'warning',
+        message: `Not a source file of this app, so not checked: ${given}`,
+        fix: 'Give the path from the project root, such as src/components/Card.tsx',
+      })
   return result
+}
+
+const NO_CONFIG: Finding = {
+  level: 'error',
+  message: 'Could not check the project configuration',
+  fix: 'Run fyrqo doctor and check the service entries locally',
 }
 
 async function checkTarget(
@@ -46,7 +82,7 @@ async function checkTarget(
   config: ResolvedConfig,
   issues: Finding[],
   islands: IslandFile[],
-  files?: string[],
+  asked: Asked | undefined,
 ) {
   const warn = (message: string) =>
     issues.push({ level: 'warning', message, fix: 'Check the route tree' })
@@ -56,8 +92,9 @@ async function checkTarget(
       routes: config.backend.routes,
       endpoints: rustApiFiles(config, undefined, warn),
     })
-    for (const missing of withoutComponent(scan, root))
-      issues.push({ ...missing, fix: 'Export the component' })
+    for (const issue of fileIssues(config, scan))
+      if (!issues.some((i) => i.message === issue.message))
+        issues.push({ ...issue, fix: 'Change the file as the message says' })
   } catch (e) {
     issues.push({
       level: 'error',
@@ -77,10 +114,13 @@ async function checkTarget(
     })) {
       const file = join(config.srcDir, path)
       const id = relative(root, file).split('\\').join('/')
-      if (path.endsWith('.d.ts') || (files && !files.includes(id))) continue
+      if (asked?.files.has(id)) asked.seen.add(id)
+      if (path.endsWith('.d.ts') || (asked && !asked.files.has(id))) continue
       const routeFile = routeFileId(config.routesDir, file)
-      if (!routeFile && !file.endsWith('.tsx')) continue
       try {
+        const broken = file.endsWith('.tsx') ? undefined : syntaxError(file)
+        if (broken) throw new Error(broken)
+        if (!routeFile && !file.endsWith('.tsx')) continue
         const source = readFileSync(file, 'utf8')
         const output = file.endsWith('.tsx')
           ? compile(source, file, {

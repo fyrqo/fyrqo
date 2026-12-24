@@ -2,7 +2,7 @@
  * Type assertions over the generated `.fyrqo/types/clients/*.d.ts`; `clients.test.ts` writes them from the fixture
  * documents and runs tsc on this app. Each `@ts-expect-error` is a misuse the types must refuse.
  */
-import { type Clients, type ClientSchemas, createClient } from 'fyrqo/client'
+import { type Clients, type ClientSchemas, createClient, createDataClient } from 'fyrqo/client'
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
 type Expect<T extends true> = T
@@ -35,6 +35,52 @@ export type Checks = [
 const shop = createClient<Clients['shop']>({ baseUrl: 'https://eu.shop.example/v2' })
 const tree = createClient<Clients['tree']>({ baseUrl: 'https://tree.example/api' })
 const users = createClient<Clients['users']>({ baseUrl: 'https://users.example' })
+
+/** Calls the test really makes: it compares what they send with what the document asks for. */
+export async function sent(options: { baseUrl: string; fetch: typeof fetch }): Promise<void> {
+  const api = createClient<Clients['shop']>(options)
+  const data = createDataClient<Clients['shop']>(options)
+  // Each filter by the name it has on the wire; a list in one value as its text.
+  const found = await api.get('/customers', {
+    query: { 'created[gte]': 5, 'metadata[plan]': 'pro', 'expand[]': ['a', 'b'], fields: 'id,email' },
+  })
+  await api.get('/customers', { query: { created: 5, limit: 2, where: '{"id":1}' } })
+  await api.get('/customers')
+  // The body is optional, `id` is the server's to fill, and `password` never comes back.
+  await api.post('/customers')
+  const made = await api.post('/customers', { body: { email: 'a@b.co', password: 'x' } })
+  await api.patch('/customers', {
+    body: { email: null },
+    headers: { 'content-type': 'application/merge-patch+json' },
+  })
+  // A file, and a form the client can't make from an object.
+  const pdf = await data.post('/files', { body: { file: new Blob(['x']), name: 'x' } })
+  const files = new FormData()
+  files.append('files', new Blob(['x']))
+  await data.put('/files', { body: files })
+  type _ = [
+    Expect<Equal<typeof found, Shop['Customer'][] | { retryAfter: number }>>,
+    Expect<Equal<typeof made, { id: string; email: string; password?: string }>>,
+    Expect<Equal<typeof pdf, Blob>>,
+  ]
+}
+
+export async function refused(): Promise<void> {
+  // @ts-expect-error: the client sends JSON, and the operation takes another type only.
+  await shop.put('/customers', { body: { email: 'a@b.co' } })
+  // @ts-expect-error: an object is written field by field.
+  await shop.get('/customers', { query: { created: { gte: 5 } } })
+  // @ts-expect-error: this list is one value.
+  await shop.get('/customers', { query: { fields: ['id'] } })
+  // @ts-expect-error: a GET has no body.
+  await shop.get('/customers', { body: {} })
+  // @ts-expect-error: `password` is required in what is sent.
+  await shop.post('/customers', { body: { email: 'a@b.co' } })
+  // @ts-expect-error: the plain client sends no file.
+  await shop.post('/files', { body: { file: new Blob([]) } })
+  // @ts-expect-error: nor a form.
+  await shop.put('/files', { body: new FormData() })
+}
 
 export async function calls(): Promise<unknown[]> {
   // Path-level parameters (by `$ref`), an array query of enum values, the 2xx body.

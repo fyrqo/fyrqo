@@ -78,6 +78,7 @@ export function cacheHeaderOf(v: unknown): CacheHeader | undefined {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return undefined
   const out: CacheDirectives = {}
   for (const [key, value] of Object.entries(v)) {
+    if (value === undefined) continue
     const flag = FLAGS.find(([k]) => k === key)
     const seconds = SECONDS.find(([k]) => k === key)
     if (flag && typeof value === 'boolean') out[flag[0]] = value
@@ -93,6 +94,7 @@ export function revalidateOf(v: unknown): RevalidateOptions | undefined {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return undefined
   const out: RevalidateOptions = {}
   for (const [key, value] of Object.entries(v)) {
+    if (value === undefined) continue
     if ((key === 'after' || key === 'every') && typeof value === 'number') out[key] = value
     else if (key === 'stale' && (typeof value === 'number' || value === false)) out.stale = value
     else if (key === 'tags' && Array.isArray(value) && value.every((t) => typeof t === 'string'))

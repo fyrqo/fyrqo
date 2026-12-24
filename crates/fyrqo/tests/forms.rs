@@ -78,7 +78,43 @@ fn each_control_becomes_the_same_as_on_the_ts_runtime() {
         } else {
             let form: Json = serde_json::from_str(&form).unwrap();
             assert_eq!((status, &form["errors"]), (400, &c["errors"]), "{name}");
+            if let Some(values) = c.get("values") {
+                assert_eq!(&form["values"], values, "{name}");
+            }
         }
+    }
+}
+
+#[test]
+fn a_name_that_is_a_list_in_one_branch_of_a_union_and_one_value_in_another() {
+    let all: Json = serde_json::from_str(include_str!("fixtures/form-fields.json")).unwrap();
+    let unions = &all["unions"];
+    let read = |schema: &Json, query: &str, body: &str| {
+        let query_schema = (!query.is_empty()).then(|| schema.clone());
+        let op = Operation { query: query_schema, body: Some(schema.clone()), ..Operation::default() };
+        let r = fyrqo::http::Request::builder()
+            .uri(format!("http://site.test/signup?{query}"))
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(())
+            .unwrap();
+        let ctx = fyrqo::Ctx::new(
+            r.into_parts().0,
+            fyrqo::Url::new("http", "site.test", &format!("/signup?{query}")),
+            Body::from(body.to_string()),
+            Arc::new(TestPlatform::default()),
+        );
+        let (input, issues) = block_on(fyrqo::schema::read_input(&op, &ctx));
+        assert_eq!(issues, [], "{query} {body}");
+        (input.get("query").to_json().unwrap(), input.get("body").to_json().unwrap())
+    };
+    for schema in unions["schemas"].as_array().unwrap() {
+        for c in unions["cases"].as_array().unwrap() {
+            let fields = c["fields"].as_str().unwrap();
+            let value = c["value"].to_string();
+            assert_eq!(read(schema, fields, fields), (value.clone(), value), "{}", c["name"]);
+        }
+        let form = &unions["form"];
+        assert_eq!(read(schema, "", form["fields"].as_str().unwrap()).1, form["value"].to_string());
     }
 }
 

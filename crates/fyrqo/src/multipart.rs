@@ -187,8 +187,12 @@ impl Scan {
     }
 
     pub(crate) fn finish(self, body: &Bytes) -> Option<Vec<Part>> {
-        matches!(self.step, Step::Done)
-            .then(|| self.fields.into_iter().map(|(part, range)| Part { content: body.slice(range), ..part }).collect())
+        matches!(self.step, Step::Done).then(|| self.complete(body))
+    }
+
+    /// The parts that were read to their end.
+    pub(crate) fn complete(self, body: &Bytes) -> Vec<Part> {
+        self.fields.into_iter().map(|(part, range)| Part { content: body.slice(range), ..part }).collect()
     }
 }
 

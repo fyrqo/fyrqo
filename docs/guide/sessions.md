@@ -465,7 +465,14 @@ For a write that clients may retry, mark the endpoint or the page whose action i
 
 ```ts
 // src/routes/api/orders/+server.ts
+import { json, type RequestContext } from 'fyrqo/server'
+
 export const idempotent = { ttl: 86_400 } // seconds a first answer is kept; one day by default
+
+export const POST = async (ctx: RequestContext) => {
+  const { lastInsertRowid } = await ctx.db.run('INSERT INTO orders (total) VALUES (?)', [29])
+  return json({ id: String(lastInsertRowid) })
+}
 ```
 
 The build includes support automatically for routes marked this way. For a shared default, list

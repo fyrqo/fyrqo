@@ -19,29 +19,51 @@ pub struct Args {
     pub jobs: Option<crate::spec::JobsMode>,
 }
 
-/// Parses `--port 8080`, `--host=127.0.0.1`, `--include /api`, `--workers 4`; other arguments are ignored.
+const FLAGS: &str = "--port, --host, --include, --exclude, --workers, --usage and --jobs";
+
+/// Whether an argument is an option: `--name` or `-n`, with or without a value. A word or a number is none.
+fn is_option(arg: &str) -> bool {
+    let name = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')).unwrap_or_default();
+    name.starts_with(|c: char| c.is_ascii_alphabetic())
+}
+
+/// Two lists of paths as one: both count when an option is given twice.
+fn joined(before: Option<String>, list: String) -> String {
+    before.map_or(list.clone(), |b| format!("{b},{list}"))
+}
+
+/// Parses `--port 8080`, `--host=127.0.0.1`, `--include /api`, `--workers 4`. Words are ignored. An option it does not
+/// know is an error, since `--exlude /admin` would serve what it should leave out. What follows `--` is the app's.
 pub fn parse_args<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, String> {
-    let argv: Vec<String> = argv.into_iter().collect();
+    let argv: Vec<String> = argv.into_iter().take_while(|arg| arg != "--").collect();
     let mut out = Args::default();
     let mut i = 0;
     while i < argv.len() {
         let arg = &argv[i];
+        if !is_option(arg) {
+            i += 1;
+            continue;
+        }
         let (name, inline) = match arg.split_once('=') {
-            Some((n, v)) if arg.starts_with("--") => (n.to_string(), Some(v.to_string())),
-            _ => (arg.clone(), None),
+            Some((n, v)) => (n.to_string(), Some(v.to_string())),
+            None => (arg.clone(), None),
         };
         let mut value = || -> Result<String, String> {
-            if let Some(v) = inline.clone() {
-                return Ok(v);
-            }
-            i += 1;
-            argv.get(i).cloned().ok_or_else(|| format!("[fyrqo] {name} needs a value"))
+            let given = inline.clone().or_else(|| {
+                i += 1;
+                argv.get(i).filter(|v| !v.starts_with("--")).cloned()
+            });
+            // An empty one is a variable that is not set. Commas alone are an empty list.
+            let lists = name == "--include" || name == "--exclude";
+            given
+                .filter(|v| !v.is_empty() && !(lists && v.split(',').all(|path| path.trim().is_empty())))
+                .ok_or_else(|| format!("[fyrqo] {name} needs a value"))
         };
         match name.as_str() {
             "--port" => out.port = Some(value()?.parse().map_err(|_| "[fyrqo] invalid --port".to_string())?),
             "--host" => out.host = Some(value()?),
-            "--include" => out.include = Some(value()?),
-            "--exclude" => out.exclude = Some(value()?),
+            "--include" => out.include = Some(joined(out.include, value()?)),
+            "--exclude" => out.exclude = Some(joined(out.exclude, value()?)),
             "--mode" => {
                 return Err(
                     "[fyrqo] --mode is gone: --include <paths> or --exclude <paths> narrow the routes this server serves"
@@ -68,7 +90,11 @@ pub fn parse_args<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, Strin
                         .ok_or_else(|| "[fyrqo] --workers must be auto or a whole number from 1".to_string())?,
                 );
             }
-            _ => {}
+            _ => {
+                return Err(format!(
+                    "[fyrqo] unknown option {name}: a server reads {FLAGS}. What follows `--` is the app's own."
+                ));
+            }
         }
         i += 1;
     }
@@ -164,6 +190,19 @@ mod tests {
         assert_eq!(parse_args(s(&["--jobs", "only"])).unwrap().jobs, Some(crate::spec::JobsMode::Only));
         assert!(parse_args(s(&["--jobs=sometimes"])).unwrap_err().contains("--jobs must be"));
         assert_eq!(parse_args(s(&["--host"])).unwrap_err(), "[fyrqo] --host needs a value");
+        for args in
+            [&["--exclude", ""][..], &["--exclude="], &["--exclude", " , "], &["--exclude", "--port"], &["--exclude"]]
+        {
+            assert_eq!(parse_args(s(args)).unwrap_err(), "[fyrqo] --exclude needs a value");
+        }
+        assert_eq!(
+            parse_args(s(&["--exlude=/admin"])).unwrap_err(),
+            "[fyrqo] unknown option --exlude: a server reads --port, --host, --include, --exclude, --workers, --usage \
+             and --jobs. What follows `--` is the app's own."
+        );
+        assert!(parse_args(s(&["-p", "80"])).unwrap_err().contains("unknown option -p:"));
+        let both = parse_args(s(&["--exclude", "/a=b", "-5", "--exclude=/c=d", "--", "--own"])).unwrap();
+        assert_eq!(both, Args { exclude: Some("/a=b,/c=d".into()), ..Default::default() });
         let (o, port, host) = with_deploy_args(
             ServeOptions { port: Some(4000), ..Default::default() },
             &parse_args(s(&["--port", "6000", "--include", "/api"])).unwrap(),

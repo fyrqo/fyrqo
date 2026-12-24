@@ -41,7 +41,8 @@ import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
 import { type DataConfig, resolveData } from './native-data.ts'
 import type { OgOptions } from './og.ts'
-import { CONFIG_FILE, checkOutDir } from './out-dir.ts'
+import { withBuildLists } from './options.ts'
+import { CONFIG_FILE, checkOutDir, otherConfigs } from './out-dir.ts'
 import { checkPlugins } from './plugins.ts'
 import { type PublicAssets, type PublicAssetsConfig, publicAssets } from './public-assets.ts'
 import { type PwaConfig, type ResolvedPwa, resolvePwa } from './pwa.ts'
@@ -970,6 +971,8 @@ export interface ConfigOverrides {
   runtime?: string | undefined
   /** `--allow-host`: names besides `dev.hosts`. */
   hosts?: string[] | undefined
+  /** `fyrqo build --include / --exclude`: besides `backend.routes`. */
+  routes?: RouteLists | undefined
 }
 
 /**
@@ -1456,7 +1459,13 @@ function appChecks(config: FyrqoConfig, file: string): void {
 /** `fyrqo.config.ts` in `root` as written, checked against the options; `{}` without one. */
 async function readConfigFile(root: string, prepare: typeof freshModule): Promise<FyrqoConfig> {
   const file = join(root, CONFIG_FILE)
-  if (!existsSync(file)) return {}
+  if (!existsSync(file)) {
+    const [other] = existsSync(root) ? otherConfigs(root) : []
+    if (!other) return {}
+    throw new Error(
+      `[fyrqo] ${other} is not read, so none of its options count: rename it to ${CONFIG_FILE}.`,
+    )
+  }
   const mod = (await import(prepare(file))) as { default?: FyrqoConfig }
   // An empty file, or one of comments, is a config without options. Anything else would be left out unsaid.
   const comments = /\/\*[\s\S]*?\*\/|\/\/.*/g
@@ -1640,7 +1649,7 @@ async function resolveConfig(
 ): Promise<ResolvedConfig> {
   const { config, plugins, oldKeys, idempotency } = resolvePlugins(input, root)
   const { runtime } = resolveBackend(config.backend, overrides)
-  const routes = routeLists(config.backend?.routes)
+  const routes = routeLists(withBuildLists(config.backend?.routes, overrides.routes))
   const workspace = Object.keys(input.services ?? {}).length > 0
   if (!workspace) checkAdapter(config.adapter, runtime)
   if (!workspace && runtime === 'rust' && config.portable === false)

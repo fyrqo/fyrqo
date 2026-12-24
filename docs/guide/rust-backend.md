@@ -181,9 +181,9 @@ or boolean returns 400 before the function runs. Run `fyrqo build --runtime rust
 | --- | --- |
 | `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `OPTIONS` | A literal absolute path with static segments and required `[name]` parameters. It can name a [route group](#the-layouts-of-an-endpoint). Give each method and path one owner. |
 | Parameter matching `[name]` | Required path value. Use `String`, `&str`, `bool`, `f32`, `f64`, or a signed or unsigned 8, 16, 32 or 64-bit integer. Use strings for IDs beyond JavaScript's safe integer range. `usize` and `isize` inputs use portable 32-bit bounds. |
-| `body` on POST, PUT or PATCH | JSON payload. Supports the scalar types above, `Vec<T>`, `Option<T>` and public named structs in the same crate. Use public fields or derive `fyrqo::Data`. Simple serde `rename`, `rename_all`, `default` and `skip` are supported. |
+| `body` on POST, PUT or PATCH | JSON payload. Supports the scalar types above, `Vec<T>`, `Option<T>` and public named structs in the same crate. Use public fields or derive `fyrqo::Data`. Of serde, `rename`, `rename_all`, `default`, `skip`, `skip_serializing_if` and `deny_unknown_fields` are supported; the build stops at others, such as `alias`, `flatten` or an `impl Deserialize`. A body can leave out an `Option<T>` and a field with `default`. |
 | Other parameters | Scalar query values. `Option<T>` makes one optional. A leading `&fyrqo::Ctx` has the same detached platform context as a Rust export. |
-| Return type | JSON with status 200, using the body types above. A unit result maps to `null`. An `Err` is a 500, and its text is [for the log](#errors-of-a-rust-function). |
+| Return type | JSON with status 200, using the body types above. A unit result maps to `null`. The client gets every field, unless it has `skip_serializing_if`. An `Err` is a 500, and its text is [for the log](#errors-of-a-rust-function). |
 
 Use the attribute on a public, non-generic function in `backend.crate` or a
 workspace member under it. One in any other crate is not served, and the build says so.

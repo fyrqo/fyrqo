@@ -63,6 +63,7 @@
               "$ref": "#/$defs/Prerender"
             },
             {
+              "type": "boolean",
               "const": false
             }
           ],
@@ -78,6 +79,7 @@
               "type": "string"
             },
             {
+              "type": "boolean",
               "const": false
             }
           ],
@@ -154,6 +156,7 @@
               "description": "Cross-origin access (CORS) for browsers on other origins. Off unless configured."
             },
             {
+              "type": "boolean",
               "const": false
             }
           ],
@@ -369,6 +372,7 @@
           "type": "object",
           "properties": {
             "t": {
+              "type": "string",
               "const": "emit"
             },
             "e": {
@@ -382,6 +386,7 @@
           "type": "object",
           "properties": {
             "t": {
+              "type": "string",
               "const": "rpc"
             },
             "id": {
@@ -399,6 +404,7 @@
           "type": "object",
           "properties": {
             "t": {
+              "type": "string",
               "const": "ping"
             }
           },
@@ -509,6 +515,7 @@
       "type": "object",
       "properties": {
         "mode": {
+          "type": "string",
           "const": "client"
         },
         "prefetch": {
@@ -967,6 +974,7 @@
               "$ref": "#/$defs/I18nCookie"
             },
             {
+              "type": "boolean",
               "const": false
             }
           ],
@@ -1794,6 +1802,7 @@
               "maximum": 9007199254740991
             },
             {
+              "type": "boolean",
               "const": false
             }
           ],
@@ -1868,6 +1877,7 @@
               "$ref": "#/$defs/CorsOptions"
             },
             {
+              "type": "boolean",
               "const": false
             }
           ],
@@ -1983,6 +1993,7 @@
               "minimum": 0
             },
             {
+              "type": "boolean",
               "const": false
             }
           ],
@@ -2217,6 +2228,7 @@
         "workers": {
           "anyOf": [
             {
+              "type": "string",
               "const": "auto"
             },
             {
@@ -2617,6 +2629,7 @@
           "type": "object",
           "properties": {
             "t": {
+              "type": "string",
               "const": "hello"
             },
             "id": {
@@ -2637,6 +2650,7 @@
           "type": "object",
           "properties": {
             "t": {
+              "type": "string",
               "const": "emit"
             },
             "e": {
@@ -2650,6 +2664,7 @@
           "type": "object",
           "properties": {
             "t": {
+              "type": "string",
               "const": "rpc"
             },
             "id": {
@@ -2664,6 +2679,7 @@
           "type": "object",
           "properties": {
             "t": {
+              "type": "string",
               "const": "error"
             },
             "id": {
@@ -2680,6 +2696,7 @@
           "type": "object",
           "properties": {
             "t": {
+              "type": "string",
               "const": "pong"
             }
           },
@@ -2731,6 +2748,7 @@
               }
             },
             {
+              "type": "boolean",
               "const": false
             }
           ],
@@ -2774,6 +2792,7 @@
               "type": "string"
             },
             {
+              "type": "boolean",
               "const": false
             }
           ],

@@ -13,6 +13,7 @@ import {
   SERVER_PORT,
   SERVER_WORKERS,
 } from '#config/defaults'
+import { listOf } from '#config/paths'
 import type { TlsOptions } from '#spec'
 import { type Address, addresses } from './listen.ts'
 import type { ServeOptions } from './types.ts'
@@ -35,20 +36,28 @@ export interface Args {
   jobs?: JobsMode
 }
 
+const FLAGS = '--port, --host, --include, --exclude, --workers, --usage and --jobs'
+
 /**
  * Command line flags a built server understands: `--port`, `--host`, `--workers`, `--jobs on|off|only`, and
- * `--include` / `--exclude` (comma-separated paths: they narrow the build's route lists).
+ * `--include` / `--exclude` (comma-separated paths: they narrow the build's route lists; given twice, both count).
+ * Any other stops it, since `--exlude /admin` would serve what it should leave out. What follows `--` is the app's.
  */
 export function parseArgs(argv: readonly string[]): Args {
   const out: Args = {}
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i] as string
-    const [name, inline] =
-      arg.startsWith('--') && arg.includes('=') ? arg.split('=', 2) : [arg, undefined]
+  for (let i = 0; i < argv.length && argv[i] !== '--'; i++) {
+    const [, name, inline] = /^(--?[a-z][^=]*)(?:=(.*))?$/is.exec(argv[i] ?? '') ?? []
+    if (!name) continue
     const value = (): string => {
       const v = inline ?? argv[++i]
-      if (v === undefined) throw new Error(`[fyrqo] ${name} needs a value`)
+      if (!v || (inline === undefined && v.startsWith('--')))
+        throw new Error(`[fyrqo] ${name} needs a value`)
       return v
+    }
+    const paths = (before: string | undefined): string => {
+      const list = value()
+      if (!listOf(list)) throw new Error(`[fyrqo] ${name} needs a value`)
+      return before ? `${before},${list}` : list
     }
     if (name === '--port') {
       const port = Number(value())
@@ -56,8 +65,8 @@ export function parseArgs(argv: readonly string[]): Args {
         throw new Error(`[fyrqo] invalid --port`)
       out.port = port
     } else if (name === '--host') out.host = value()
-    else if (name === '--include') out.include = value()
-    else if (name === '--exclude') out.exclude = value()
+    else if (name === '--include') out.include = paths(out.include)
+    else if (name === '--exclude') out.exclude = paths(out.exclude)
     else if (name === '--mode')
       throw new Error(
         '[fyrqo] --mode is gone: --include <paths> or --exclude <paths> narrow the routes this server serves',
@@ -75,7 +84,10 @@ export function parseArgs(argv: readonly string[]): Args {
       const mode = value()
       if (!isJobsMode(mode)) throw new Error('[fyrqo] --jobs must be on, off or only')
       out.jobs = mode
-    }
+    } else
+      throw new Error(
+        `[fyrqo] unknown option ${name}: a server reads ${FLAGS}. What follows \`--\` is the app's own.`,
+      )
   }
   return out
 }

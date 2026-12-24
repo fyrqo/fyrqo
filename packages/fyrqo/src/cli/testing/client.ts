@@ -1,12 +1,6 @@
 import { SESSION_COOKIE, SESSION_SECRET_ENV } from '#config/defaults'
 import { base64url } from '#config/text'
-import {
-  type ApiPaths,
-  type Client,
-  type ClientOptions,
-  createClient,
-  type RoutePaths,
-} from '#openapi/client'
+import { type AppPaths, type Client, type ClientOptions, createClient } from '#openapi/client'
 import type { SessionValues } from '#router'
 import { sealSession } from '#server/session'
 import type { TestSession } from './app.ts'
@@ -97,10 +91,7 @@ function keepCookies(jar: Map<string, string>, response: Response): void {
  * Calls the app in-process, through real routing, hooks, validation and rules, with no port. Typed like
  * `createClient`: `await testClient(app).get('/api/posts/{id}', { params: { id: 1 } })`.
  */
-export function testClient<P = ApiPaths & RoutePaths>(
-  app: App,
-  options: TestClientOptions = {},
-): TestClient<P> {
+export function testClient<P = AppPaths>(app: App, options: TestClientOptions = {}): TestClient<P> {
   return clientWith<P>(app, options, new Map(), Promise.resolve())
 }
 

@@ -9,6 +9,7 @@ import {
 } from '#config/defaults'
 import { SERVICE_PARALLEL } from '#config/defaults-services'
 import { FEATURE_PACKAGES } from '#config/packages'
+import { deployLists } from '#config/paths'
 import { add } from './add.ts'
 import { apiCommand } from './api-command.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
@@ -34,11 +35,12 @@ import { jobsCommand } from './jobs-command.ts'
 import { migrateTypedRoutes } from './migrate.ts'
 import { dataForTypes } from './native-data.ts'
 import { migrateOnePackage } from './one-package.ts'
+import { checkOptions, pathsOption, VALUE_FLAGS } from './options.ts'
 import { writePluginTypes } from './plugins.ts'
 import { preview } from './preview.ts'
 import { findingText } from './project-needs.ts'
 import { configGates } from './render-options.ts'
-import { resourceArgs, resourceFlags } from './resource-options.ts'
+import { resourceArgs } from './resource-options.ts'
 import { formatRouteReport, routeReport } from './routes.ts'
 import { cargoBin, fyrqoDep, localCrates, writeRustTypes } from './rust.ts'
 import { rustApiFiles } from './rust-api.ts'
@@ -58,25 +60,6 @@ function field(value: unknown, key: string): string | undefined {
   const v: unknown = Reflect.get(value, key)
   return typeof v === 'string' ? v : undefined
 }
-
-/** The flags that take a value: the word after one is never a positional argument. */
-const VALUE_FLAGS = new Set([
-  ...resourceFlags,
-  '--release',
-  '--report',
-  '--service',
-  '--root',
-  '--port',
-  '--host',
-  '--allow-host',
-  '--runtime',
-  '--include',
-  '--exclude',
-  '--cf-env',
-  '--identifier',
-  '--workers',
-  '--jobs',
-])
 
 /** The arguments that are neither flags nor their values: `fyrqo build billing search` names two services. */
 export function positionals(args: readonly string[]): string[] {
@@ -119,6 +102,7 @@ export async function run(args: string[], enter: (root: string) => void = () => 
     console.log(VERSION)
     return
   }
+  checkOptions(args)
   // `doctor` and `check` list it with what else they find.
   const old = command === 'doctor' || command === 'check' ? undefined : oldBun(Bun.version)
   if (old) console.warn(`  ${colour('yellow', `${old.message}: run \`${old.fix}\``)}`)
@@ -149,7 +133,11 @@ export async function run(args: string[], enter: (root: string) => void = () => 
   const portArg = flag(args, '--port')
   const port = portArg ? Number(portArg) : undefined
   const strict = args.includes('--strict-port')
+  const include = pathsOption(args, '--include')
+  const exclude = pathsOption(args, '--exclude')
   const overrides = {
+    // A build holds what the lists serve. Everywhere else they narrow what is served, as on a built server.
+    ...(command === 'build' ? { routes: deployLists(include, exclude) } : {}),
     runtime: flag(args, '--runtime'),
     hosts: flag(args, '--allow-host')?.split(','),
     ...(['dev', 'build', 'preview', 'start', 'resources', 'deploy', 'config'].includes(
@@ -158,11 +146,8 @@ export async function run(args: string[], enter: (root: string) => void = () => 
       ? { resources: resourceArgs(args.slice(1)) }
       : {}),
   }
-  // Deploy-time route lists, as a built server takes them: they narrow what `backend.routes` serves.
-  const include = flag(args, '--include')
-  const exclude = flag(args, '--exclude')
-  if (include) process.env[ENV_ROUTES_INCLUDE] = include
-  if (exclude) process.env[ENV_ROUTES_EXCLUDE] = exclude
+  if (include && !overrides.routes) process.env[ENV_ROUTES_INCLUDE] = include
+  if (exclude && !overrides.routes) process.env[ENV_ROUTES_EXCLUDE] = exclude
   // Read by the Cloudflare adapter, under the name Cloudflare's own tools use.
   const cfEnv = flag(args, '--cf-env')
   if (cfEnv) process.env.CLOUDFLARE_ENV = cfEnv
@@ -314,6 +299,7 @@ export async function run(args: string[], enter: (root: string) => void = () => 
           data: dataForTypes(config),
         },
         Object.keys(config.app.api?.security ?? {}),
+        config.api.document !== undefined,
       )
       writePluginTypes(config.workDir, root, config.plugins)
       if (config.plugins.length > 0)
@@ -357,7 +343,9 @@ export async function run(args: string[], enter: (root: string) => void = () => 
     for (const c of await syncClients(config, { offline: false })) {
       if (c.warning) console.warn(`  clients.${c.name}: ${c.warning}`)
       if (c.operations > 0 || !c.warning)
-        console.log(`  ${shown('types', 'clients', `${c.name}.d.ts`)}: ${c.operations} operations`)
+        console.log(
+          `  ${shown('types', 'clients', `${c.name}.d.ts`)}: ${c.operations} operations${c.unsent}`,
+        )
     }
     await config.adapter?.types?.({
       root,
@@ -483,7 +471,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
   }
   if (command === 'routes') {
     const app = await loadConfig(root, 'production', overrides)
-    const named = positionals(args.slice(1))
+    const { names: named } = appArguments(args.slice(1))
     const names = named.length > 0 ? named : Object.keys(app.services)
     // Without services, the app's routes; with them, each service's, under its name.
     for (const name of names.length > 0 ? names : [undefined]) {

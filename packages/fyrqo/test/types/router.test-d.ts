@@ -217,9 +217,11 @@ expectTypeOf<BeforeResult>().toEqualTypeOf<
   undefined | Response | HttpError | { locals: Partial<Locals> }
 >()
 // Hooks run past routing: their ctx has the matched route's id (a channel's path on a connection), never null.
-expectTypeOf<HookRequestContext>().toEqualTypeOf<
-  RequestContext & { route: RouteInfo<string | `/_fyrqo/ch/${string}`> }
+// One type, not the intersection of two: TypeScript would pair each route id with every other, too many in a large app.
+expectTypeOf<HookRequestContext['route']>().toEqualTypeOf<
+  RouteInfo<string | `/_fyrqo/ch/${string}`>
 >()
+expectTypeOf<Omit<HookRequestContext, 'route'>>().toEqualTypeOf<Omit<RequestContext, 'route'>>()
 expectTypeOf<HookRequestContext['route']['id']>().toBeString()
 expectTypeOf<RequestContext['route']['id']>().toEqualTypeOf<string | null>()
 expectTypeOf<Before>().parameter(0).toEqualTypeOf<HookRequestContext>()

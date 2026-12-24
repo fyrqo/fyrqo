@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test'
+import { route } from '../../src/openapi/route.ts'
 import { s } from '../../src/openapi/schema.ts'
+import { createHandler } from '../../src/server/handler.ts'
 
 test('every builder emits its JSON Schema keyword', () => {
   const cases: [{ toJsonSchema(): unknown }, unknown][] = [
@@ -37,7 +39,8 @@ test('every builder emits its JSON Schema keyword', () => {
     [s.boolean(), { type: 'boolean' }],
     [s.null(), { type: 'null' }],
     [s.unknown(), {}],
-    [s.literal('x'), { const: 'x' }],
+    [s.literal('x'), { type: 'string', const: 'x' }],
+    [s.literal(null), { type: 'null', const: null }],
     [s.enum(['a', 1]), { type: ['string', 'number'], enum: ['a', 1] }],
     [
       s.array(s.string()).min(1).max(2),
@@ -49,6 +52,49 @@ test('every builder emits its JSON Schema keyword', () => {
     [s.integer().default(3), { type: 'integer', default: 3 }],
   ]
   for (const [schema, json] of cases) expect(schema.toJsonSchema()).toEqual(json)
+})
+
+test('every builder reads its value from the text of a path, a query and a form', async () => {
+  const kinds: [{ toJsonSchema(): unknown } & Parameters<typeof s.array>[0], string, unknown][] = [
+    [s.string(), '1', '1'],
+    [s.number(), '1.5', 1.5],
+    [s.integer(), '1', 1],
+    [s.boolean(), 'true', true],
+    [s.null(), '', null],
+    [s.enum([1, 2]), '2', 2],
+    [s.literal('1'), '1', '1'],
+    [s.literal(1), '1', 1],
+    [s.literal(true), 'on', true],
+    [s.literal(null), '', null],
+    [s.union([s.literal(1), s.literal('a')]), '1', 1],
+    [s.array(s.integer()), '1', [1]],
+    [s.unknown(), '1', '1'],
+  ]
+  for (const [kind, text, value] of kinds) {
+    const v = s.object({ v: kind })
+    const POST = route({ params: v, query: v, body: v }, (_, input) => Response.json(input))
+    const handle = createHandler({
+      routes: [{ id: '/[v]', pattern: '/[v]', layouts: [], endpoint: { POST } }],
+      manifest: { islands: {}, loader: '' },
+    })
+    // A path has no empty segment.
+    const request = new Request(`https://host/${text || '-'}?v=${text}`, {
+      method: 'POST',
+      body: new URLSearchParams({ v: text }),
+    })
+    const got = await (await handle(request)).json()
+    const label = JSON.stringify(kind.toJsonSchema())
+    if (text)
+      expect([label, got]).toEqual([
+        label,
+        { params: { v: value }, query: { v: value }, body: { v: value } },
+      ])
+    else
+      expect([label, got.errors]).toEqual([
+        label,
+        [{ path: '/params/v', message: 'Expected null' }],
+      ])
+  }
 })
 
 test('builders validate what they describe', () => {

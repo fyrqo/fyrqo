@@ -55,7 +55,11 @@ href('/nope')
 expectTypeOf<HrefOptions>().toEqualTypeOf<{ search?: SearchInput<string>; hash?: string }>()
 // An id with no params takes no params, then the options.
 expectTypeOf<HrefArgs<'/x'>>().toEqualTypeOf<[params?: never, options?: HrefOptions<'/x'>]>()
-expectTypeOf<SearchInput<'/x'>>().toEqualTypeOf<Partial<Record<string, never>>>()
+// Without a `search` schema, any value that fits in a query string.
+type QueryValue = string | number | boolean
+expectTypeOf<SearchInput<'/x'>>().toEqualTypeOf<
+  Record<string, QueryValue | readonly QueryValue[] | undefined>
+>()
 expectTypeOf<SearchParams<'/x'>>().toEqualTypeOf<Record<string, never>>()
 
 // Params and RouteParams: the matcher's strings.

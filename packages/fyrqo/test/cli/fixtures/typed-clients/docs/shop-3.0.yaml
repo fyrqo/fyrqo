@@ -1,5 +1,5 @@
 # A hand-written OpenAPI 3.0 document, in YAML: `nullable`, `allOf`, `oneOf`, enums, maps, and `$ref`s to
-# parameters, request bodies and responses.
+# parameters, request bodies and responses. Below `/customers`: styles, media types and optional bodies.
 openapi: 3.0.3
 info:
   title: Shop
@@ -92,6 +92,160 @@ paths:
                   next:
                     type: string
                     nullable: true
+  /customers:
+    get:
+      # Some generators give a GET an empty body.
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+      parameters:
+        - name: created
+          in: query
+          style: deepObject
+          explode: true
+          schema:
+            anyOf:
+              - type: object
+                properties:
+                  gte:
+                    type: integer
+                  lt:
+                    type: integer
+              - type: integer
+        - name: metadata
+          in: query
+          style: deepObject
+          schema:
+            type: object
+            additionalProperties:
+              type: string
+        - name: expand
+          in: query
+          style: deepObject
+          schema:
+            type: array
+            items:
+              type: string
+        - name: fields
+          in: query
+          explode: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: paging
+          in: query
+          schema:
+            type: object
+            properties:
+              limit:
+                type: integer
+        - name: where
+          in: query
+          content:
+            application/json:
+              schema:
+                type: object
+      responses:
+        '200':
+          description: The customers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Customer'
+        '202':
+          description: Not counted yet
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [retryAfter]
+                properties:
+                  retryAfter:
+                    type: integer
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Customer'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+    patch:
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  nullable: true
+      responses:
+        '204':
+          description: Changed
+    put:
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+      responses:
+        '204':
+          description: Changed
+  /files:
+    post:
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                name:
+                  type: string
+      responses:
+        '200':
+          description: The file as a PDF
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+    put:
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                files:
+                  type: array
+                  items:
+                    type: string
+                    format: binary
+      responses:
+        '204':
+          description: Kept
 components:
   parameters:
     OrderId:
@@ -161,6 +315,18 @@ components:
               type: object
               additionalProperties:
                 type: string
+    Customer:
+      type: object
+      required: [id, email, password]
+      properties:
+        id:
+          type: string
+          readOnly: true
+        email:
+          type: string
+        password:
+          type: string
+          writeOnly: true
     Entity:
       type: object
       required: [id]

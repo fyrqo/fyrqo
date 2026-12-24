@@ -25,6 +25,10 @@ export type InputDirs = Pick<
 /** The config file's name in the project root. */
 export const CONFIG_FILE = 'fyrqo.config.ts'
 
+/** Configs under another extension, such as `fyrqo.config.js`: nothing reads them. */
+export const otherConfigs = (root: string): string[] =>
+  [...new Bun.Glob('fyrqo.config.{js,mjs,cjs,mts,cts,tsx,jsx}').scanSync({ cwd: root })].sort()
+
 /** Where a server that is started in `dir` keeps the app's data. */
 function dataOf({ app: { data } }: InputDirs, dir: string): string[] {
   const stores = [data?.kv, data?.db, data?.files, ...Object.values({ ...data?.kvs, ...data?.dbs })]
