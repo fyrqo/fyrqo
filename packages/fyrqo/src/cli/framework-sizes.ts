@@ -58,10 +58,10 @@ export const BUDGETS = {
   // with a `<For>` 210 B, one with a spread 120 B, and one whose spread reads a signal 415 B. Asking a computed's
   // sources again when one of them wrote a signal, and telling two drawings with one title apart: +17 B, 6,532 B.
   // 6.38 KB until the data of a custom element had one place: +8 B, 6,532 → 6,540 B.
-  // 6.39 KB until a choice in a `<select>` could be taken back (57 B), a row that moves in Safari kept the focus (36 B),
+  // 6.39 KB until a choice in a `<select>` could be taken back (72 B), a row that moves in Safari kept the focus (36 B),
   // two computeds that never agree ended with an error (12 B), the rows that stay were found at once in a long list
-  // (10 B) and a new text beside a drawing was seen as an island starts (14 B): +118 B, 6,540 → 6,658 B.
-  runtime: 6.51 * 1024,
+  // (10 B) and a new text beside a drawing was seen as an island starts (14 B): +133 B, 6,540 → 6,673 B.
+  runtime: 6.52 * 1024,
   // Preserve native editing, links and keyboard focus while an island loads.
   // 1.03 KB until an early click reached only the element that was pressed, whatever mounting put in its place, and
   // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.

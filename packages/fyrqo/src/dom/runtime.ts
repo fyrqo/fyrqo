@@ -622,7 +622,11 @@ export function select(el: Field, value: Value): void {
     )
     const observer = new MutationObserver(apply)
     observer.observe(el, { childList: true, subtree: true, attributeFilter: ['value'] })
-    onCleanup(() => observer.disconnect())
+    onCleanup(() => {
+      observer.disconnect()
+      // The form may stay, as when a row of it goes.
+      el.form?.removeEventListener('reset', later)
+    })
   }
 }
 

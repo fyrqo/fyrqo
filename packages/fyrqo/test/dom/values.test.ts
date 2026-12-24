@@ -111,6 +111,42 @@ describe('a choice that somebody takes back', () => {
   })
 })
 
+test('a select in a row that goes leaves nothing on its form', async () => {
+  const { all } = (await load(
+    `import { For, Show } from 'fyrqo'
+    const City = (p) => <select value={p.value}><option value="ber">b</option><option value="par">p</option></select>
+    export const all = {
+      Rows: (p) => <form><For each={p.rows.value}>{(r) => <p><City value={r} /></p>}</For></form>,
+      One: (p) => <form><Show when={p.rows.value.length}><City value="ber" /></Show></form>,
+    }`,
+    'dom',
+  )) as unknown as { all: Record<string, Component> }
+  for (const name of ['Rows', 'One']) {
+    const rows = signal(['ber', 'par'])
+    document.body.replaceChildren()
+    render(() => all[name]?.({ rows }), document.body)
+    const form = document.querySelector('form') as HTMLFormElement
+    const heard = new Set<unknown>()
+    const { addEventListener, removeEventListener } = form
+    form.addEventListener = (...args: Parameters<typeof addEventListener>) => {
+      heard.add(args[1])
+      addEventListener.apply(form, args)
+    }
+    form.removeEventListener = (...args: Parameters<typeof removeEventListener>) => {
+      heard.delete(args[1])
+      removeEventListener.apply(form, args)
+    }
+    for (const select of form.querySelectorAll('select'))
+      for (const value of ['par', 'ber', 'par']) {
+        select.value = value
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      }
+    expect([name, heard.size]).toEqual([name, name === 'Rows' ? 2 : 1])
+    rows.value = []
+    expect([name, form.querySelectorAll('select').length, heard.size]).toEqual([name, 0, 0])
+  }
+})
+
 test('a value that is no number, or none, does not stop an island', async () => {
   const source = `export function Bars(p) {
     'use island'
