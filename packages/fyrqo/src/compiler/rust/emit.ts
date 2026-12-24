@@ -40,6 +40,7 @@ import {
   responseRead,
 } from './fetch.ts'
 import { formFields, isFormType, type ObjectTypes } from './form-types.ts'
+import { growing } from './growing.ts'
 import { fits, isFresh, isPlain, type Known, knownOf } from './known.ts'
 import {
   BINDING_RESULTS,
@@ -104,6 +105,8 @@ export type Binding =
       known?: Known
       /** `rust` borrows it: a constant of a module, one value for the whole app. */
       shared?: true
+      /** The `fyrqo::js::Text` it is kept as, which `rust` reads. */
+      text?: string
     }
   | { kind: 'signal'; rust: string }
   /** A keyed `<For>` row's item or position (`todo()`, `index()`): its value, read by calling it. */
@@ -237,6 +240,9 @@ export interface About {
   form?: boolean
 }
 
+/** The Rust variable of a local, which code that runs apart gets a clone of. A text that a loop adds to is read through it. */
+const variableOf = (b: { rust: string; text?: string }): string => b.text ?? b.rust
+
 /** Whether a name is the app's, a package's, or neither. */
 const originIn =
   (scope: Scope) =>
@@ -367,6 +373,8 @@ export class Emitter {
   private iterated = new Set<AnyNode>()
   /** The calls of async functions whose promise something waits for: see `waits`. */
   private waited = new Set<AnyNode>()
+  /** The declarators whose text a loop adds to: see `growing.ts`. */
+  private grows = new Set<AnyNode>()
   /** The variables the function returns or throws, read at its first block. */
   private leaving: Set<unknown> | undefined
   /** The function calls one of the app, or renders a component: so it may be on its way to itself. */
@@ -439,7 +447,7 @@ export class Emitter {
     const clones = [...names]
       .map((name) => scope.get(name))
       .flatMap((b) =>
-        b && (b.kind === 'value' || b.kind === 'ctx' || b.kind === 'store') ? [b.rust] : [],
+        b && (b.kind === 'value' || b.kind === 'ctx' || b.kind === 'store') ? [variableOf(b)] : [],
       )
       // Only the handler's own variables: a module constant is a call, read again inside the task.
       .filter((r, i, all) => all.indexOf(r) === i && r !== c && /^[A-Za-z_]\w*$/.test(r))
@@ -2249,6 +2257,7 @@ export class Emitter {
 
   block(stmts: Node[], scope: Scope): string {
     this.leaving ??= leavingNames(stmts)
+    for (const declarator of growing(stmts)) this.grows.add(declarator)
     return stmts.map((s) => this.stmt(s, scope)).join('\n')
   }
 
@@ -2333,6 +2342,14 @@ export class Emitter {
     return bound
   }
 
+  /** Declares a text that a loop adds to: see `growing.ts`. */
+  private growingText(name: string, init: Node, scope: Scope): string {
+    const text = ident(name)
+    const start = this.expr(init, scope)
+    scope.set(name, { kind: 'value', rust: `${text}.value()`, text, shared: true, known: 'text' })
+    return `let mut ${text} = fyrqo::js::Text::new(&${start});`
+  }
+
   /** Notes what a declaration's names hold: a posted form, one of its fields, or a `fetch` response. */
   private markHeld(id: Node, init: Node, scope: Scope): void {
     const b = id.type === 'Identifier' ? scope.get(id.name) : undefined
@@ -2390,6 +2407,8 @@ export class Emitter {
                 return `let mut ${rust} = __next.resolve(${c}.clone()).await;`
               }
             }
+            if (this.grows.has(d) && knownOf(init, scope) === 'text')
+              return this.growingText(d.id.name, init, scope)
             if (d.id.type === 'ArrayPattern') this.checkIterable(init, scope)
             this.held(d.id, init)
             return this.declare(d.id, init, scope, s.kind !== 'const')
@@ -2640,6 +2659,7 @@ export class Emitter {
       if (!op) this.fail(e, `\`${e.operator}\` is not portable on module state.`)
       return `${b.rust}.update(${b.init}, fyrqo::js::${op}, &${v});`
     }
+    if (b?.kind === 'value' && b.text) return `${b.text}.push(&${this.expr(e.right, scope)});`
     if (b?.kind !== 'value' || !b.mutable)
       this.fail(e, `\`${target.name}\` can't be assigned (declare it with \`let\`).`)
     const v = this.expr(e.right, scope)
@@ -2991,9 +3011,9 @@ export class Emitter {
           b.kind === 'signal' ||
           b.kind === 'accessor' ||
           b.kind === 'store') &&
-        /^[A-Za-z_]\w*$/.test(b.rust)
+        /^[A-Za-z_]\w*$/.test(variableOf(b))
       )
-        out += `let ${b.rust} = ${b.rust}.clone();`
+        out += `let ${variableOf(b)} = ${variableOf(b)}.clone();`
       if (b?.kind === 'ctx' && !out.includes(`let ${b.rust} =`))
         out += `let ${b.rust} = ${b.rust}.clone();`
     }
