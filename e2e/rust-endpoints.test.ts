@@ -1,8 +1,9 @@
 /**
  * End-to-end: Rust endpoints (`#[fyrqo::api]`) with the request they answer (RFC 0045 §8), behind the TypeScript server
- * (Bun, the crate as an addon) and on the Rust server. The same app is built for each, and both get the same requests.
+ * (Bun, the crate as an addon) and on the Rust server, and what `fetchPublic` (§9) refuses on both. The same app is built for each, and both get the same requests.
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { hostname } from 'node:os'
 import type { Subprocess } from 'bun'
 import { CRATE_VERSION, cargoBin } from '../packages/fyrqo/src/cli/rust.ts'
 import { linkFyrqo, projects } from '../packages/fyrqo/test/cli/fixtures/app.ts'
@@ -143,6 +144,16 @@ async function who(ctx: RequestContext) {
 export const before = [who]
 const last: After = async ({ response }) => { response.headers.set('x-last', '1'); return response }
 export const after = [last]
+`,
+  'src/routes/api/public/+server.ts': `import { fetchPublic, json, type RequestContext } from 'fyrqo/server'
+export async function GET(ctx: RequestContext) {
+  try {
+    const res = await fetchPublic(ctx.url.searchParams.get('at') ?? '')
+    return json({ status: res.status, message: '' })
+  } catch (e) {
+    return json({ status: 0, message: (e as Error).message })
+  }
+}
 `,
   'src/routes/+page.tsx': 'export default () => <h1>root</h1>\n',
 }
@@ -368,4 +379,24 @@ test.skipIf(!cargo)('an audit event says who and where, on both', async () => {
       details: { shelf: 7 },
     })
   }
+})
+
+test.skipIf(!cargo)('`fetchPublic` reaches no address of this machine, on both', async () => {
+  const said = async (at: string): Promise<unknown> =>
+    JSON.parse((await both('GET', `/api/public?at=${encodeURIComponent(at)}`)).text)
+  // Both servers listen there, and would answer.
+  const ports = servers.map(({ origin }) => new URL(origin).port)
+  for (const host of ['127.0.0.1', '2130706433', '0x7f.1', 'localhost', '[::1]', '[::ffff:7f00:1]'])
+    for (const port of ports) {
+      const at = `http://${host}:${port}/api/shared`
+      const message = `fetchPublic: ${new URL(at).hostname} does not lead to a public address`
+      expect(await said(at)).toEqual({ status: 0, message })
+    }
+  // The system's resolver knows this name: an address of this machine, or of its own network.
+  expect(await said(`http://${hostname()}:${ports[0]}/api/shared`)).toMatchObject({ status: 0 })
+  expect(await said('file:///etc/hostname')).toEqual({
+    status: 0,
+    message: 'fetch: file: URLs are not supported in server code',
+  })
+  expect(await said('')).toEqual({ status: 0, message: 'fetch:  is not a valid URL' })
 })

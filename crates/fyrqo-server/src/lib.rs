@@ -47,6 +47,8 @@ pub mod otlp;
 pub mod outbound;
 #[cfg(feature = "fetch")]
 mod outbound_body;
+#[cfg(feature = "fetch")]
+mod outbound_names;
 pub mod platform;
 pub mod profile;
 pub mod proxy;

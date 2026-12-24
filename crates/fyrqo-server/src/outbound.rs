@@ -9,6 +9,8 @@
 //! counts decoded bytes. Everything else (redirects, the deadline, the checks) is `fyrqo::fetch`'s, the same on
 //! every host.
 
+#[cfg(feature = "fetch")]
+use crate::outbound_names::Names;
 use fyrqo::BoxFuture;
 use fyrqo::fetch::{Exchange, Request};
 use fyrqo::spec::FetchOptions;
@@ -23,6 +25,9 @@ pub struct Client {
     /// `fetch` at run time (or not yet) shouldn't pay.
     #[cfg(feature = "fetch")]
     inner: Arc<std::sync::OnceLock<Arc<native::Inner>>>,
+    /// The connections of `fetchPublic`, apart from the others: those may lead anywhere.
+    #[cfg(feature = "fetch")]
+    public: Arc<std::sync::OnceLock<Arc<native::Inner>>>,
     #[cfg(feature = "fetch")]
     options: Option<FetchOptions>,
     /// A TLS configuration of the app's own; Mozilla's roots when none.
@@ -35,7 +40,7 @@ impl Client {
     pub fn new(options: Option<&FetchOptions>) -> Client {
         #[cfg(feature = "fetch")]
         {
-            Client { inner: Arc::default(), options: options.cloned(), tls: None }
+            Client { inner: Arc::default(), public: Arc::default(), options: options.cloned(), tls: None }
         }
         #[cfg(not(feature = "fetch"))]
         {
@@ -47,7 +52,15 @@ impl Client {
     /// The same, with a TLS configuration of your own (a private CA, client certificates). ALPN is set here.
     #[cfg(feature = "fetch")]
     pub fn with_tls(options: Option<&FetchOptions>, tls: rustls::ClientConfig) -> Client {
-        Client { inner: Arc::default(), options: options.cloned(), tls: Some(tls) }
+        Client { inner: Arc::default(), public: Arc::default(), options: options.cloned(), tls: Some(tls) }
+    }
+
+    /// A client whose `fetchPublic` finds names this way.
+    #[cfg(all(test, feature = "fetch"))]
+    pub(crate) fn public_with(names: Names, tls: Option<rustls::ClientConfig>) -> Client {
+        let client = Client::new(None);
+        let _ = client.public.set(Arc::new(native::Inner::new(None, tls.unwrap_or_else(native::default_tls), names)));
+        client
     }
 
     /// The pool, made on first use.
@@ -55,7 +68,7 @@ impl Client {
     fn inner(&self) -> &Arc<native::Inner> {
         self.inner.get_or_init(|| {
             let tls = self.tls.clone().unwrap_or_else(native::default_tls);
-            Arc::new(native::Inner::new(self.options.as_ref(), tls))
+            Arc::new(native::Inner::new(self.options.as_ref(), tls, Names::new(false)))
         })
     }
 
@@ -64,6 +77,27 @@ impl Client {
         #[cfg(feature = "fetch")]
         {
             native::send(self.inner().clone(), request)
+        }
+        #[cfg(not(feature = "fetch"))]
+        {
+            let _ = request;
+            Box::pin(async { Err(fyrqo::fetch::NO_CLIENT.to_string()) })
+        }
+    }
+
+    /// Sends one request to a public address ([`fyrqo::Platform::fetch_public`]).
+    pub fn send_public(&self, request: Request) -> BoxFuture<'static, Result<Exchange, String>> {
+        #[cfg(feature = "fetch")]
+        {
+            // `HttpConnector` asks no resolver about an address in the URL.
+            if !fyrqo::fetch::may_be_public(&request.url) {
+                return Box::pin(async { Err(fyrqo::fetch::REFUSED.to_string()) });
+            }
+            let pool = self.public.get_or_init(|| {
+                let tls = self.tls.clone().unwrap_or_else(native::default_tls);
+                Arc::new(native::Inner::new(self.options.as_ref(), tls, Names::new(true)))
+            });
+            native::send(pool.clone(), request)
         }
         #[cfg(not(feature = "fetch"))]
         {
@@ -83,6 +117,7 @@ impl Client {
 mod native {
     use super::{Arc, FetchOptions, HashMap, Mutex};
     use crate::outbound_body::Decoded;
+    use crate::outbound_names::{Names, NotPublic};
     use bytes::Bytes;
     use fyrqo::defaults as d;
     use fyrqo::fetch::{Exchange, Request};
@@ -93,7 +128,7 @@ mod native {
     use std::time::Duration;
     use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-    type Https = hyper_rustls::HttpsConnector<HttpConnector>;
+    type Https = hyper_rustls::HttpsConnector<HttpConnector<Names>>;
 
     pub(super) struct Inner {
         pool: Pool<Https, Full<Bytes>>,
@@ -117,8 +152,8 @@ mod native {
     }
 
     impl Inner {
-        pub(super) fn new(options: Option<&FetchOptions>, tls: rustls::ClientConfig) -> Inner {
-            let mut http = HttpConnector::new();
+        pub(super) fn new(options: Option<&FetchOptions>, tls: rustls::ClientConfig, names: Names) -> Inner {
+            let mut http = HttpConnector::new_with_resolver(names);
             http.enforce_http(false);
             http.set_nodelay(true);
             let https = hyper_rustls::HttpsConnectorBuilder::new()
@@ -206,6 +241,9 @@ mod native {
         let mut out = e.to_string();
         let mut source = std::error::Error::source(e);
         while let Some(s) = source {
+            if s.is::<NotPublic>() {
+                return fyrqo::fetch::REFUSED.to_string();
+            }
             out.push_str(": ");
             out.push_str(&s.to_string());
             source = s.source();
