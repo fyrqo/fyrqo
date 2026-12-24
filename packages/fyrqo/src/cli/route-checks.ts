@@ -5,16 +5,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { relative } from 'node:path'
-import {
-  type AnyNode,
-  asNode,
-  asNodes,
-  FUNCTIONS,
-  nameOf,
-  unwrapTs,
-  visit,
-  walkCode,
-} from '#compiler'
+import { type AnyNode, asNode, FUNCTIONS, nameOf, unwrapTs, visit, walkCode } from '#compiler'
 import { rulesValue } from '#compiler/rust'
 import { nearestName } from '#config'
 import type { EndpointModule, ErrorModule, LayoutModule, LoadingModule, PageModule } from '#router'
@@ -130,10 +121,25 @@ interface Read extends ModuleExports {
 
 const isMethod = (name: string): boolean => ENDPOINT_METHODS.some((m) => m === name)
 
+/** Whether an export is a component (`Before`, `Guard`, `Loader`): it starts with a capital and gives back markup. */
+function isComponent({ name, value }: Exported): boolean {
+  if (!/^[A-Z]/.test(name) || !value || !FUNCTIONS.has(value.type)) return false
+  let draws = false
+  const look = (node: AnyNode): undefined => {
+    draws ||= node.type.startsWith('JSX') || nameOf(node) === 'children'
+  }
+  for (const out of returned(value)) {
+    look(out)
+    visit(out, look)
+  }
+  return draws
+}
+
 function* nameIssues({ kind, named, id }: Read): Generator<FileIssue> {
   const names = NAMES[kind]
-  for (const { name, line, value } of named) {
-    if (names.includes(name)) continue
+  for (const exported of named) {
+    const { name, line, value } = exported
+    if (names.includes(name) || isComponent(exported)) continue
     const where = `${id}:${line} exports \`${name}\``
     if (names.includes('rules') && RULE_KEYS.some((key) => key === name)) {
       const own = `write it in \`rules\`, \`export const rules = { ${name}: … }\``

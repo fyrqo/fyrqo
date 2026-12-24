@@ -54,6 +54,26 @@ describe('the names of exports', () => {
     ])
   })
 
+  test('a component is no check, whatever its name', async () => {
+    const shown = `export const Before = () => <img src="a.png" alt="" />
+export function Guard({ children }) { return children }
+export function Loader({ rows }) {
+  if (!rows) return null
+  return rows.map((row) => <li>{row}</li>)
+}
+export const Cache = () => new Map()
+${page}`
+    expect(
+      await said({
+        'src/routes/a/+page.tsx': shown,
+        'src/routes/b/+page.tsx': `export const Guard = () => false\n${page}`,
+      }),
+    ).toEqual([
+      'warning: src/routes/a/+page.tsx:7 exports `Cache`: the name that Fyrqo reads is `cache`.',
+      'error: src/routes/b/+page.tsx:1 exports `Guard`: the name that Fyrqo reads is `guard`.',
+    ])
+  })
+
   test('a rule that a file has no name for goes in `rules`', async () => {
     const limit = 'export const rateLimit = { limit: 2, window: 60 }'
     expect(
@@ -252,6 +272,74 @@ describe('the names of files', () => {
         'src/jobs/lib/send.ts': 'export const send = () => {}',
       }),
     ).toEqual([])
+  })
+
+  test('a file is imported by its path, not by its name', async () => {
+    const check = 'export const guard = () => false\nexport default ({ children }) => children'
+    expect(
+      await said({
+        'node_modules/shelf/package.json': '{ "name": "shelf" }',
+        'node_modules/shelf/middleware.js': 'export const persist = 1',
+        'src/middleware.ts': `import { persist } from 'shelf/middleware'\n${check}`,
+        // A package, a type, a comment and a test: none of them runs it.
+        'src/cart.ts': `import { persist } from 'shelf/middleware'
+import type { Check } from './middleware.ts'
+// import './middleware.ts'
+export const cart: Check = persist`,
+        'src/middleware.test.ts': "import './middleware.ts'",
+        'src/routes/a/+page.tsx': `import './page.tsx'\n${page}`,
+        'src/routes/a/page.tsx': page,
+        'src/routes/b/page.tsx': page,
+        'src/routes/b/Card.tsx': page,
+        'src/routes/b/Card.test.tsx': "import Card from './Card.tsx'",
+        'src/routes/c/layout.tsx': check,
+        'src/routes/c/layout.test.tsx': "const layout = await import('./layout.tsx')",
+      }),
+    ).toEqual([
+      'error: src/middleware.ts is not read, so nothing in it runs: the hooks of every request are in src/hooks.ts.',
+      "warning: src/routes/b/page.tsx is no route, and nothing imports it: a route's file is src/routes/b/+page.tsx.",
+      "error: src/routes/c/layout.tsx is no route, and only tests and types import it: a route's file is src/routes/c/+layout.tsx.",
+    ])
+  })
+
+  test('a file that exports what others do, and imports by an alias', async () => {
+    const files = {
+      'tsconfig.json':
+        '{ "compilerOptions": { "paths": { "@hooks": ["./src/hooks/index.ts"], "~/*": ["./src/*"] } } }',
+      'src/routes/b/index.ts': "export * from './Card.tsx'\nexport * from './index.ts'",
+      'src/routes/b/Card.tsx': 'export const Card = () => <p>Here</p>',
+      'src/hooks/index.ts': "export * from './useCart.ts'",
+      'src/hooks/useCart.ts': 'export const useCart = () => 1',
+    }
+    expect(await said(files)).toEqual([])
+    const checks = {
+      ...files,
+      'src/hooks/useCart.ts': 'export const before = []',
+      'src/routes/b/Card.tsx': 'export const GET = () => new Response()',
+    }
+    expect(await said(checks)).toEqual([
+      'error: src/hooks/index.ts is not read, so nothing in it runs: the hooks of every request are in src/hooks.ts.',
+      "warning: src/routes/b/index.ts is no route, and nothing imports it: a route's file is src/routes/b/+server.ts.",
+    ])
+    const uses = `import { before } from '@hooks'\nimport { GET } from '~/routes/b'\n${page}`
+    expect(await said({ ...checks, 'src/routes/+page.tsx': uses })).toEqual([])
+  })
+
+  test('a file with a syntax error', async () => {
+    const broken = 'export default () => <p>{</p>'
+    expect(
+      await said({
+        'src/routes/a/draft.tsx': broken,
+        // This one may hold the check of the routes in its folder.
+        'src/routes/b/layout.tsx': broken,
+        // What it imports is known all the same.
+        'src/routes/c/+page.tsx': `import Card from './Card.tsx'\n${broken}`,
+        'src/routes/c/Card.tsx': page,
+      }),
+    ).toEqual([
+      'warning: src/routes/a/draft.tsx is no route, nothing imports it, and it cannot be read: Unexpected token.',
+      "error: src/routes/b/layout.tsx is no route, and nothing imports it: a route's file is src/routes/b/+layout.tsx.",
+    ])
   })
 })
 

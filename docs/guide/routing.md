@@ -110,7 +110,8 @@ Fyrqo finds files and exports by their names. One that is a step off would be le
   `{ … }` instead of `json({ … })`, and `window` or `document` in code that a server runs.
 
 The build stops where an access check would not run (`guard`, `before`, `handle`), where a rule has the wrong shape and
-where an endpoint has no answer. It warns of the rest, and `fyrqo dev` warns of everything.
+where an endpoint has no answer. It warns of the rest. `fyrqo dev` only warns, except for a rule or a `guard` of the wrong
+shape: the app answers with that message until it is right.
 
 ## Route rules
 
