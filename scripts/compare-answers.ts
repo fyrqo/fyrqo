@@ -296,8 +296,9 @@ function ask(port: number, path: string, what: Ask, from: string): Promise<Answe
       const live = res.headers['content-type']?.startsWith('text/event-stream') ?? false
       const enough = (): void => {
         const read = soFar()
+        // Before the end of the request: that fails the answer, and would be taken for it.
+        resolve(new Promise((later) => setTimeout(() => later(read), LEAVING)))
         req.destroy()
-        setTimeout(() => resolve(read), LEAVING)
       }
       if (live) setTimeout(enough, FIRST_EVENT)
       res.on('data', (part: Buffer) => {
