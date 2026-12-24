@@ -17,13 +17,18 @@ type Operations<E> = E extends keyof RoutePaths
     : never
 
 /** One operation's types: a contract's or handler's own, else the endpoint's for `M`. */
-type Op<E, M extends HttpMethod> = E extends { readonly '~types'?: infer T }
+type Found<E, M extends HttpMethod> = E extends { readonly '~types'?: infer T }
   ? NonNullable<T>
   : Lowercase<M> extends keyof Operations<E>
     ? Operations<E>[Lowercase<M>]
     : never
+/** An operation as its handler gets it: defaults filled in, transforms done. */
+type Validated<O> = O extends { validated: infer T } ? T & Omit<O, keyof T | 'validated'> : O
+type Op<E, M extends HttpMethod> = Validated<Found<E, M>>
+/** An operation as a call sends it. */
+type Sent<O> = O extends { input: infer I } ? I : O
 
-type Field<O, K extends string, Else> = O extends { readonly [P in K]: infer X } ? X : Else
+type Field<O, K extends string, Else> = K extends keyof O ? O[K] : Else
 
 /** The responses by status. */
 type Responses<O> = Field<O, 'responses', Record<never, never>>
@@ -64,11 +69,11 @@ export type ErrorOf<E, M extends HttpMethod = 'GET'> = {
     : { status: S; problem: Responses<Op<E, M>>[S] }
 }[keyof Responses<Op<E, M>>]
 
-/** Everything a call sends. */
+/** Everything a call sends: a field with a default may be left out, and a transform is still to come. */
 export interface RequestOf<E, M extends HttpMethod = 'GET'> {
   params: Params<E, M>
-  query: Query<E, M>
-  body: Body<E, M>
+  query: Field<Sent<Found<E, M>>, 'query', Record<string, never>>
+  body: Field<Sent<Found<E, M>>, 'body', undefined>
   headers: Headers
 }
 

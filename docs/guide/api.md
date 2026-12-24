@@ -2600,9 +2600,7 @@ What hooks get: a request past routing, so `ctx.route.id` is always set: a route
 (`'/_fyrqo/ch/chat'`) when the request opens a channel connection.
 
 ```ts
-type HookRequestContext = RequestContext & {
-    route: RouteInfo<AnyRouteId | ChannelPath>;
-}
+type HookRequestContext = PluginContext & PluginValues
 ```
 
 #### `Init`
@@ -2715,11 +2713,9 @@ What a plugin's build step is told.
 What a plugin's hooks get (`definePlugin`): a routed request's context without what other plugins add, so a
 plugin's types never depend on the app's list. Its own `derive` result is added to it.
 
-```ts
-type PluginContext = OwnContext<Params> & {
-    route: RouteInfo<AnyRouteId | ChannelPath>;
-}
-```
+| Member | Type | What it is |
+| --- | --- | --- |
+| `route` | `RouteInfo<AnyRouteId \| ChannelPath>` | The route the request matched, or the channel it opens: `ctx.route.id` is always set. |
 
 #### `PluginRoute`
 
@@ -4155,7 +4151,7 @@ Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI pat
 hooks apply to every call; a call's own `timeout` and `retry` win.
 
 ```ts
-function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
+function createClient<P = AppPaths>(options?: ClientOptions): Client<P>
 ```
 
 #### `createDataClient`
@@ -4163,7 +4159,7 @@ function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Clien
 Create the opt-in data client. JSON-only clients tree-shake the file, cursor and event code.
 
 ```ts
-function createDataClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): DataClient<P>
+function createDataClient<P = AppPaths>(options?: ClientOptions): DataClient<P>
 ```
 
 #### `credentials`
@@ -4197,6 +4193,7 @@ function isApiError<E = never, M extends HttpMethod = 'GET'>(error: unknown): er
 | `ApiResult` | What a call with `throw. |
 | `ApiSchemas` | Named schemas (`components.schemas`), filled in by the generated declarations. |
 | `ApiWebhooks` | The payload of each webhook the document lists (`api.webhooks`), by event name. |
+| `AppPaths` | Every path of the app's own API. |
 | `AuthHook` | The credential for `scheme` (a token, a key), or nothing to send none. |
 | `AuthScheme` | A scheme an operation asked for (a 401's `WWW-Authenticate`). |
 | `BackoffOptions` |  |
@@ -4225,7 +4222,7 @@ function isApiError<E = never, M extends HttpMethod = 'GET'>(error: unknown): er
 | `Result` | What a call with `throw. |
 | `RetryContext` | What a retry policy is told about a try that failed. |
 | `RetryPolicy` | Milliseconds to wait before the next try, or `undefined` to stop and fail with what the last try got. |
-| `RoutePaths` | The app's endpoints by route id, typed from their modules; when the OpenAPI document describes the same path, its schema-derived types win. |
+| `RoutePaths` | The app's endpoints by route id, typed from their modules. |
 | `ServiceApi` | One service's endpoints (RFC 0031 §3), by route id. |
 | `Services` | This repository's services (RFC 0031 §3), by the name `services` gives each in the config. |
 | `SuccessStatus` | Every 2xx status. |
@@ -4272,6 +4269,14 @@ Filled in by the generated declarations.
 ```ts
 interface ApiWebhooks {
 }
+```
+
+#### `AppPaths`
+
+Every path of the app's own API: a route id, or a path as its OpenAPI document spells it.
+
+```ts
+type AppPaths = RoutePaths & Omit<ApiPaths, keyof RoutePaths>
 ```
 
 #### `AuthHook`
@@ -4493,13 +4498,13 @@ type RequestHook = (request: ClientRequest) => unknown
 
 #### `RequestOf`
 
-Everything a call sends.
+Everything a call sends: a field with a default may be left out, and a transform is still to come.
 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `params` | `Params<E, M>` |  |
-| `query` | `Query<E, M>` |  |
-| `body` | `Body<E, M>` |  |
+| `query` | `Field<Sent<Found<E, M>>, 'query', Record<string, never>>` |  |
+| `body` | `Field<Sent<Found<E, M>>, 'body', undefined>` |  |
 | `headers` | `Headers` |  |
 
 #### `ResponseHook`
@@ -4557,12 +4562,12 @@ type RetryPolicy = (failure: RetryContext) => number | undefined
 
 #### `RoutePaths`
 
-The app's endpoints by route id, typed from their modules; when the OpenAPI document
-describes the same path, its schema-derived types win.
+The app's endpoints by route id, typed from their modules: the same on every machine, whether or not a build has
+written the OpenAPI document's types (`ApiPaths`, by `/api/users/{id}`) there.
 
 ```ts
 type RoutePaths = {
-    [R in EndpointId]: OpenApiPath<R> extends keyof ApiPaths ? ApiPaths[OpenApiPath<R>] : EndpointOps<R>;
+    [R in EndpointId]: EndpointOps<R>;
 }
 ```
 
@@ -4754,7 +4759,7 @@ Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI pat
 hooks apply to every call; a call's own `timeout` and `retry` win.
 
 ```ts
-function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
+function createClient<P = AppPaths>(options?: ClientOptions): Client<P>
 ```
 
 #### `EnumSchema`
@@ -4782,10 +4787,10 @@ function file(source: Response | Blob, options?: Download): Response
 The server side of a contract: validated, typed input, and a response that must match the contract's 2xx body
 (a `json()` of another type is a type error). The build checks the contract's method and path are the route's.
 As a page `action`, invalid input renders the page again with typed `form.values` and `form.errors` (a 400), and
-the handler may return data for the page.
+the handler may return data for the page. `(ctx: RequestContext<'/teams/[id]'>, input)` types `ctx.locals`.
 
 ```ts
-function implement<M extends HttpMethod, Path extends string, P extends SchemaSource | undefined, Q extends SchemaSource | undefined, B extends SchemaSource | undefined, Rs extends Responses>(c: Contract<M, Path, P, Q, B, Rs>, handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Answer<Rs> | Promise<Answer<Rs>>): TypedRouteHandler<P, Q, B, OkBody<Rs>, ResponseTypes<Rs>> & {
+function implement<M extends HttpMethod, Path extends string, P extends SchemaSource | undefined, Q extends SchemaSource | undefined, B extends SchemaSource | undefined, Rs extends Responses, C extends RequestContext = RequestContext>(c: Contract<M, Path, P, Q, B, Rs>, handler: (ctx: C, input: RouteInput<P, Q, B>) => Answer<Rs> | Promise<Answer<Rs>>): TypedRouteHandler<P, Q, B, OkBody<Rs>, ResponseTypes<Rs>> & {
     readonly contract: Contract<M, Path, P, Q, B, Rs>;
 }
 ```
@@ -4945,7 +4950,7 @@ const Problem: import("./schema.ts").ObjectSchema<{
 An RFC 9457 problem response.
 
 ```ts
-function problem(status: number, details?: ProblemDetails): Response
+function problem(status: number, details?: ProblemDetails): ProblemResponse
 ```
 
 #### `RawSchema`
@@ -5004,9 +5009,10 @@ function resolveSchema(source: SchemaSource | object): Resolved
 
 An endpoint with typed, validated input:
 `export const GET = route({ params: s.object({ id: s.string() }) }, async (ctx, { params }) => json(…))`
+`(ctx: RequestContext<'/teams/[id]'>, { body })` types what the layouts' and the file's hooks add to `ctx.locals`.
 
 ```ts
-function route<P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Returned = Response, H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[]>(spec: RouteSpec<P, Q, B, Rs, H>, handler: (ctx: HookRequestContext & {
+function route<P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Returned = Response, H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[], C extends RequestContext = HookRequestContext>(spec: RouteSpec<P, Q, B, Rs, H>, handler: (ctx: C & {
     locals: HookLocals<H[number]>;
 }, input: RouteInput<P, Q, B>) => Promise<Res> | (Res & Response)): TypedRouteHandler<P, Q, B, [
     OkBody<Rs>
@@ -5304,7 +5310,7 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `ResponseTypes` | Each declared response's body, by status (`{ 200. |
 | `RouteHandler` | What an endpoint built with `route()` carries for the document generator. |
 | `RouteInput` |  |
-| `RoutePaths` | The app's endpoints by route id, typed from their modules; when the OpenAPI document describes the same path, its schema-derived types win. |
+| `RoutePaths` | The app's endpoints by route id, typed from their modules. |
 | `RouteSpec` |  |
 | `RouteTypes` | What the typed client reads from a `route()` endpoint. |
 | `SchemaSource` | What a schema can be given as, wherever one goes. |
@@ -5580,13 +5586,13 @@ type Query<E, M extends HttpMethod = 'GET'> = Field<Op<E, M>, 'query', Record<st
 
 #### `RequestOf`
 
-Everything a call sends.
+Everything a call sends: a field with a default may be left out, and a transform is still to come.
 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `params` | `Params<E, M>` |  |
-| `query` | `Query<E, M>` |  |
-| `body` | `Body<E, M>` |  |
+| `query` | `Field<Sent<Found<E, M>>, 'query', Record<string, never>>` |  |
+| `body` | `Field<Sent<Found<E, M>>, 'body', undefined>` |  |
 | `headers` | `Headers` |  |
 
 #### `ResponseData`
@@ -5638,12 +5644,12 @@ What an endpoint built with `route()` carries for the document generator.
 
 #### `RoutePaths`
 
-The app's endpoints by route id, typed from their modules; when the OpenAPI document
-describes the same path, its schema-derived types win.
+The app's endpoints by route id, typed from their modules: the same on every machine, whether or not a build has
+written the OpenAPI document's types (`ApiPaths`, by `/api/users/{id}`) there.
 
 ```ts
 type RoutePaths = {
-    [R in EndpointId]: OpenApiPath<R> extends keyof ApiPaths ? ApiPaths[OpenApiPath<R>] : EndpointOps<R>;
+    [R in EndpointId]: EndpointOps<R>;
 }
 ```
 
@@ -5678,6 +5684,7 @@ What the typed client reads from a `route()` endpoint. Types only.
 | `params` | `In<P>` |  |
 | `query` | `In<Q>` |  |
 | `body` | `Body<B>` |  |
+| `input` | `{ params: [P] extends [undefined] ? Record<string, never> : InferInput<P>; query: [Q] extends [undefined] ? Record<string, never> : InferInput<Q>; body: [B] extends [undefined] ? undefined : InferInput<B>; }` | What a call sends for the three: a field with a default may be missing, and a transform is still to come. |
 | `response` | `R` | The 2xx schema of `responses`, else what the handler's `json()` returns. |
 | `responses` | `Rs` | Every declared response's body, by status. |
 
@@ -6781,7 +6788,7 @@ A key without an origin matches any origin. Keys of the app's own operations are
 request no key matches fails with a 501 that names it, so a missing mock is never a silent network call.
 
 ```ts
-function mockFetch<P = ApiPaths & RoutePaths>(routes: MockRoutes<P>): MockedFetch
+function mockFetch<P = AppPaths>(routes: MockRoutes<P>): MockedFetch
 ```
 
 #### `pluginConformance`
@@ -6820,7 +6827,7 @@ Calls the app in-process, through real routing, hooks, validation and rules, wit
 `createClient`: `await testClient(app).get('/api/posts/{id}', { params: { id: 1 } })`.
 
 ```ts
-function testClient<P = ApiPaths & RoutePaths>(app: App, options?: TestClientOptions): TestClient<P>
+function testClient<P = AppPaths>(app: App, options?: TestClientOptions): TestClient<P>
 ```
 
 #### `testStore`
@@ -6997,7 +7004,7 @@ must answer with its response type; any other key (another service, a path the a
 answer.
 
 ```ts
-type MockRoutes<P = ApiPaths & RoutePaths> = {
+type MockRoutes<P = AppPaths> = {
     [Key in OperationKey<P>]?: MockAnswer<ResponseOf<P, Key>>;
 } & Record<string, MockAnswer>
 ```
@@ -8182,9 +8189,7 @@ What hooks get: a request past routing, so `ctx.route.id` is always set: a route
 (`'/_fyrqo/ch/chat'`) when the request opens a channel connection.
 
 ```ts
-type HookRequestContext = RequestContext & {
-    route: RouteInfo<AnyRouteId | ChannelPath>;
-}
+type HookRequestContext = PluginContext & PluginValues
 ```
 
 #### `HooksFile`
@@ -8365,11 +8370,9 @@ interface Platform extends ServerPlatform {
 What a plugin's hooks get (`definePlugin`): a routed request's context without what other plugins add, so a
 plugin's types never depend on the app's list. Its own `derive` result is added to it.
 
-```ts
-type PluginContext = OwnContext<Params> & {
-    route: RouteInfo<AnyRouteId | ChannelPath>;
-}
-```
+| Member | Type | What it is |
+| --- | --- | --- |
+| `route` | `RouteInfo<AnyRouteId \| ChannelPath>` | The route the request matched, or the channel it opens: `ctx.route.id` is always set. |
 
 #### `PluginRegistry`
 

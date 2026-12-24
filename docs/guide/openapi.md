@@ -624,7 +624,11 @@ Inside the app, the client also takes **route ids**, typed from `.fyrqo/types/ro
 const user = await api.get('/api/users/[id]', { params: { id } })
 ```
 
-A `route()` handler is typed from its schemas; a plain `GET = () => json(data)` endpoint from what it passes to `json()`. Arguments are required when the route has params or a body. Where both name the same URL, the OpenAPI path (`{id}`) and the route id (`[id]`) give the same types.
+A `route()` handler and a contract's endpoint are typed from their schemas; a plain `GET = () => json(data)` endpoint from what it passes to `json()`. A `problem()` beside that changes nothing in the type, since the call throws it.
+
+The client asks for what the schemas take, before validation. Params, a body and a required query field must be given. A field with a default may be left out, and one that a schema transforms has its type from before that: a text for `z.string().transform(…)`.
+
+A route id is always typed from the endpoint's own module. A path with `{id}` has the types of the document that the last `fyrqo build` or `fyrqo dev` wrote. After a change in a schema, build again or use the route id.
 
 `call` needs the method and path at runtime. Pass the imported contract directly, or use its type
 with a checked method and path to keep the schema library out of the island:
@@ -654,7 +658,7 @@ type All = RequestOf<typeof getUser>            // { params; query; body; header
 
 Pages have the same by route id: `LoaderData<'/blog/[slug]'>` and `ActionData<'/cart'>`, as well as `LoaderData<typeof import('./+page.tsx')>`.
 
-The client preserves a caller’s `Accept` header. It decodes `application/json` and
+The client keeps a caller’s `Accept` and `Content-Type` headers. It decodes `application/json` and
 `+json` media as JSON, text and NDJSON as strings, and binary media as `Blob`.
 Missing required path parameters and dot segments fail before fetching. A malformed
 JSON error body still produces an `ApiError` with the HTTP status.
@@ -753,7 +757,10 @@ type Invoice = ClientSchemas['billing']['Invoice'] // a named schema of its docu
 - **Builds stay offline.** Only `fyrqo sync` fetches a URL. It keeps a copy in `clients/<name>.json` (`cache` moves it); commit it. `fyrqo build` and `fyrqo dev` type the client from that copy and never fetch, so a build is reproducible. When the service can't be reached, `fyrqo sync` says so and keeps the last copy.
 - **The base URL** is the client's `baseUrl` option, usually from the environment, since each deployment calls its own. The document's first `servers` URL, with its variables set to their defaults, is shown in the generated file.
 - **What is read:** `$ref`s inside the document (schemas, parameters, request bodies, responses, and pointers into a schema), `oneOf`/`anyOf` (a union), `allOf` (an intersection), `nullable` (3.0) and `type: [..., 'null']` (3.1), `enum` and `const`, `additionalProperties`, tuples (`prefixItems`), and schemas that contain themselves. A schema with no TypeScript form (`not`, `if`, a `pattern`) is left wider, never wrong.
-- **What a caller sends:** a field with a `default` is optional. Bodies are sent as JSON, so an operation's JSON media type is the one typed. A `$ref` to another file is `unknown`: bundle the document first.
+- **What a caller sends:** a field with a `default` is optional, and so is a `readOnly` one (in an answer, a `writeOnly` one). A body may be left out unless the document says `required`. A `$ref` to another file is `unknown`: bundle the document first.
+- **Bodies are sent as JSON.** For another JSON type, such as `application/merge-patch+json`, give it as the `content-type` header of the call. A multipart form with a file is an object with a `Blob`, any other one a `FormData`, and [`createDataClient`](#uploads-downloads-and-streams) sends both. An operation that takes none of these, such as `application/x-www-form-urlencoded`, has `body: never`: use `fetch` for it. `fyrqo sync` says how many of them a client has.
+- **A query has the names of the URL.** An object is a name for each field: `'created[gte]'` where the document says `deepObject`. A list that goes into one value (`explode: false`) is a text, `fields: 'id,name'`, and so is a parameter with a media type of its own.
+- **An answer** has the type of every 2xx status that the document declares.
 - **Not typed:** header and cookie parameters (pass them as `headers`), range statuses (`4XX`) and `default` (they get the plain problem), and the methods the client has no call for (`HEAD`, `OPTIONS`, `TRACE`, `QUERY`).
 
 ### Contracts across repositories

@@ -3,7 +3,8 @@
  * `createClient<Clients['billing']>()`. Type-only: the file holds no code.
  */
 import { record, records } from '#config/guards'
-import { pathsTs, schemasTs, type TsContext } from './types.ts'
+import { namedTs, pathsTs, unsendable } from './paths-ts.ts'
+import { CLIENT_METHODS, comment, deref } from './types.ts'
 
 type Json = Record<string, unknown>
 
@@ -45,9 +46,19 @@ export function serverUrlOf(server: Json, from?: string): string | undefined {
   }
 }
 
-/** Text from the document or the config, safe in a comment on one line. */
-const comment = (text: string): string =>
-  text.replaceAll('*/', '* /').replace(/[\r\n\u2028\u2029]+/g, ' ')
+/** How many operations a client of the document has, and in words how many of them take a body it can't send. */
+export function operationsOf(doc: Json): { operations: number; unsent: string } {
+  const ops = Object.values(record(doc.paths) ?? {}).flatMap((item) =>
+    CLIENT_METHODS.flatMap((m) => records([deref(doc, item)?.[m]]).map((op) => ({ m, op }))),
+  )
+  // A GET is sent without a body, whatever the document says.
+  const types = ops.flatMap(({ m, op }) => (m === 'get' ? [] : (unsendable(doc, op) ?? [])))
+  const names = [...new Set(types)].slice(0, 3).join(', ')
+  return {
+    operations: ops.length,
+    unsent: types.length ? `, ${types.length} with a body the client does not send (${names})` : '',
+  }
+}
 
 /** The declarations for client `name`, from its document (`source` is what the config names, for the header). */
 export function clientDts(
@@ -55,13 +66,8 @@ export function clientDts(
   doc: Json,
   options: { source: string; baseUrl?: string | undefined; module?: string },
 ): string {
-  const ctx: TsContext = {
-    doc,
-    named: (n) => `Schemas[${JSON.stringify(n)}]`,
-    // A caller sends what the schema allows: a field with a default may be left out.
-    defaults: false,
-    open: new Set(),
-  }
+  // Another service may leave out a field with a default, too.
+  const { ctx, named, sent } = namedTs(doc, 'Schemas', false)
   const info = record(doc.info)
   const title = typeof info?.title === 'string' ? `${info.title} ` : ''
   const version = typeof info?.version === 'string' ? `${info.version} ` : ''
@@ -71,9 +77,9 @@ export function clientDts(
 export {}
 
 interface Schemas {
-${schemasTs(ctx, '  ')}}
+${named('  ')}}
 
-declare module '${options.module ?? 'fyrqo/client'}' {
+${sent}declare module '${options.module ?? 'fyrqo/client'}' {
   interface Clients {
     /** ${comment(`${title}${version}(${JSON.stringify(options.source)}${where}).`)} */
     ${label}: ${pathsTs(ctx, '    ')}

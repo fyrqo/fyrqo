@@ -157,6 +157,12 @@ export interface RouteTypes<P, Q, B, R, Rs = Record<never, never>> {
   params: In<P>
   query: In<Q>
   body: Body<B>
+  /** What a call sends for the three: a field with a default may be missing, and a transform is still to come. */
+  input: {
+    params: [P] extends [undefined] ? Record<string, never> : InferInput<P>
+    query: [Q] extends [undefined] ? Record<string, never> : InferInput<Q>
+    body: [B] extends [undefined] ? undefined : InferInput<B>
+  }
   /** The 2xx schema of `responses`, else what the handler's `json()` returns. */
   response: R
   /** Every declared response's body, by status. */
@@ -170,8 +176,10 @@ export interface TypedRouteHandler<P, Q, B, R, Rs = Record<never, never>> extend
   readonly '~form'?: FormOutcome<FormInvalid<InferInput<B>>, Response>
 }
 
+/** `T` without `problem()`'s answers: the caller gets those as an `ApiError`. */
+export type WithoutProblem<T> = T extends unknown ? ('~problem' extends keyof T ? never : T) : never
 /** What a handler answers with when it succeeds: an `error()` it may return instead is no data of the client's. */
-type Answered<T> = Exclude<Awaited<T>, HttpError>
+type Answered<T> = WithoutProblem<Exclude<Awaited<T>, HttpError>>
 
 /**
  * The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`, and the data itself when
@@ -192,7 +200,7 @@ type In<S> = S extends { readonly '~output': infer O }
     : InferSource<S>
 
 /** The body a schema parses to, `undefined` without one. */
-type Body<B> = [B] extends [undefined] ? undefined : InferSource<B>
+type Body<B> = [B] extends [undefined] ? undefined : In<B>
 
 export interface RouteInput<P, Q, B> {
   params: In<P>
@@ -226,8 +234,13 @@ export interface ProblemDetails {
   [extension: string]: unknown
 }
 
+/** A `problem()` answer. The mark is for types only: beside a `json()` answer, the data's type still counts. */
+export interface ProblemResponse extends Response {
+  readonly '~problem'?: true
+}
+
 /** An RFC 9457 problem response. */
-export function problem(status: number, details: ProblemDetails = {}): Response {
+export function problem(status: number, details: ProblemDetails = {}): ProblemResponse {
   const body = {
     type: details.type ?? 'about:blank',
     title: details.title ?? statusTitle(status),
@@ -476,6 +489,7 @@ type Returned = NonNullable<unknown> | null
 /**
  * An endpoint with typed, validated input:
  * `export const GET = route({ params: s.object({ id: s.string() }) }, async (ctx, { params }) => json(…))`
+ * `(ctx: RequestContext<'/teams/[id]'>, { body })` types what the layouts' and the file's hooks add to `ctx.locals`.
  */
 export function route<
   P extends SchemaSource | undefined = undefined,
@@ -484,10 +498,11 @@ export function route<
   Rs extends Responses = Record<never, never>,
   Res extends Returned = Response,
   H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[],
+  C extends RequestContext = HookRequestContext,
 >(
   spec: RouteSpec<P, Q, B, Rs, H>,
   handler: (
-    ctx: HookRequestContext & { locals: HookLocals<H[number]> },
+    ctx: C & { locals: HookLocals<H[number]> },
     input: RouteInput<P, Q, B>,
   ) => Promise<Res> | (Res & Response),
 ): TypedRouteHandler<

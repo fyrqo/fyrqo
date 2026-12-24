@@ -587,3 +587,25 @@ test('Accept survives overrides, bytes stay binary and malformed problem JSON st
   expect(await api.get('/feed')).toBe('one\ntwo')
   await expect(api.get('/bytes')).rejects.toBeInstanceOf(ApiError)
 })
+
+test("a body is JSON unless the call's or the client's headers name another type", async () => {
+  const { fetch, seen } = scripted([1, 2, 3, 4].map(() => new Response(null, { status: 204 })))
+  type Paths = {
+    '/m': { patch: { body: { a: null }; response: unknown }; post: { response: unknown } }
+  }
+  const patch = 'application/merge-patch+json'
+  const body = { a: null }
+  const options = { baseUrl: 'https://x.example', fetch }
+  const api = createClient<Paths>(options)
+  await api.patch('/m', { body })
+  await api.patch('/m', { body, headers: { 'Content-Type': patch } })
+  const own = createClient<Paths>({ ...options, headers: [['content-type', patch]] })
+  await own.patch('/m', { body })
+  await api.post('/m')
+  expect(seen.map(({ init }) => new Headers(init.headers).get('content-type'))).toEqual([
+    'application/json',
+    patch,
+    patch,
+    null,
+  ])
+})

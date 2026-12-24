@@ -189,6 +189,10 @@ export async function client(): Promise<void> {
   const user = await api.get('/api/users/[id]', { params: { id: '1' }, query: { fields: 'name' } })
   const item = await api.post('/api/items', { body: { name: 'x' } })
   const list = await api.get('/api/items', { query: { limit: 5 } })
+  // `limit` has a default.
+  await api.get('/api/items')
+  // A contract's endpoint, which can also answer `problem()`; `days` has a default.
+  const invited = await api.post('/api/users/[id]', { params: { id: '1' }, body: { email: 'a@b.c' } })
   // Its `route()` has no `params` schema.
   const renamed = await api.patch('/api/users/[id]', { params: { id: '1' }, body: { name: 'x' } })
   const types: [
@@ -196,7 +200,8 @@ export async function client(): Promise<void> {
     Expect<Equal<typeof item, { id: number; name: string }>>,
     Expect<Equal<typeof list, { limit: number }>>,
     Expect<Equal<typeof renamed, { renamed: string }>>,
-  ] = [true, true, true, true]
+    Expect<Equal<typeof invited, { until: number }>>,
+  ] = [true, true, true, true, true]
   void types
   // @ts-expect-error: not an endpoint
   await api.get('/api/nope')

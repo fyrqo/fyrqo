@@ -183,7 +183,7 @@ test('pagination preserves filters and uses opaque cursors, never a response URL
   expect(query).not.toHaveProperty('cursor')
   const repeating = client(() => Response.json({ items: [], next: 'again' }))
   const run = async () => {
-    for await (const _ of repeating.pages('/items')) {
+    for await (const _ of repeating.pages('/items', { query })) {
       /* exhaust */
     }
   }

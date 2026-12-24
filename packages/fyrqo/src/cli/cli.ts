@@ -299,6 +299,7 @@ export async function run(args: string[], enter: (root: string) => void = () => 
           data: dataForTypes(config),
         },
         Object.keys(config.app.api?.security ?? {}),
+        config.api.document !== undefined,
       )
       writePluginTypes(config.workDir, root, config.plugins)
       if (config.plugins.length > 0)
@@ -342,7 +343,9 @@ export async function run(args: string[], enter: (root: string) => void = () => 
     for (const c of await syncClients(config, { offline: false })) {
       if (c.warning) console.warn(`  clients.${c.name}: ${c.warning}`)
       if (c.operations > 0 || !c.warning)
-        console.log(`  ${shown('types', 'clients', `${c.name}.d.ts`)}: ${c.operations} operations`)
+        console.log(
+          `  ${shown('types', 'clients', `${c.name}.d.ts`)}: ${c.operations} operations${c.unsent}`,
+        )
     }
     await config.adapter?.types?.({
       root,

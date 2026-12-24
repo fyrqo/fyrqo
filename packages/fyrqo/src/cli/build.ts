@@ -719,6 +719,7 @@ export async function build(
       data: dataForTypes(config),
     },
     Object.keys(config.app.api?.security ?? {}),
+    config.api.document !== undefined,
   )
   writePluginTypes(
     config.workDir,

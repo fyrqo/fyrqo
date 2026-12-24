@@ -8,7 +8,7 @@ import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { CLIENTS_DIR, FETCH_TIMEOUT } from '#config/defaults'
 import { writeIfChanged } from '#config/fs'
 import { record } from '#config/guards'
-import { clientDts, openapiVersion, serverUrl } from '#openapi/client-types'
+import { clientDts, openapiVersion, operationsOf, serverUrl } from '#openapi/client-types'
 import type { ClientConfig, ResolvedConfig } from './config.ts'
 
 type Json = Record<string, unknown>
@@ -121,16 +121,11 @@ export interface ClientSync {
   file: string
   /** Operations typed. */
   operations: number
+  /** Which of them take a body that the client can't send, in words (`''` when it can send all). */
+  unsent: string
   /** Why the client has no (new) types, when that is so. */
   warning?: string
 }
-
-const OPS = ['get', 'post', 'put', 'patch', 'delete']
-const countOps = (doc: Json): number =>
-  Object.values(record(doc.paths) ?? {}).reduce<number>(
-    (n, item) => n + OPS.filter((m) => record(item)?.[m] !== undefined).length,
-    0,
-  )
 
 /**
  * Writes `.fyrqo/types/clients/<name>.d.ts` for each client and removes those of clients no longer configured.
@@ -145,7 +140,7 @@ export async function syncClients(
   const results: ClientSync[] = []
   for (const [name, client] of Object.entries(config.clients)) {
     const file = join(dir, `${name}.d.ts`)
-    const result: ClientSync = { name, file, operations: 0 }
+    const result: ClientSync = { name, file, operations: 0, unsent: '' }
     results.push(result)
     let loaded: LoadedDocument | undefined
     try {
@@ -163,7 +158,7 @@ export async function syncClients(
     const { doc, from } = loaded
     const dts = clientDts(name, doc, { source: client.openapi, baseUrl: serverUrl(doc, from) })
     writeIfChanged(file, dts)
-    result.operations = countOps(doc)
+    Object.assign(result, operationsOf(doc))
   }
   // A client taken out of the config takes its types with it.
   if (existsSync(dir))
