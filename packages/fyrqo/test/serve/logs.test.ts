@@ -4,7 +4,16 @@
  * events, jobs and errors go the same way.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  constants,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ServeOptions } from '../../src/serve/types.ts'
@@ -272,7 +281,11 @@ setInterval(() => {}, 1000)
 `,
     )
     const file = join(work, crypto.randomUUID())
-    const proc = Bun.spawn(command, { env: { ...process.env, TOLD: file }, stdout: 'pipe' })
+    // A pipe that nobody reads. Bun reads one of its own ahead, as far as it gets.
+    const pipe = join(work, crypto.randomUUID())
+    expect(Bun.spawnSync(['mkfifo', pipe]).exitCode).toBe(0)
+    const fd = openSync(pipe, constants.O_RDWR | constants.O_NONBLOCK)
+    const proc = Bun.spawn(command, { env: { ...process.env, TOLD: file }, stdout: fd })
     try {
       const { lost, held } = JSON.parse(await told(file, proc))
       expect(held).toBeGreaterThan(8 * 1024 * 1024)
@@ -280,6 +293,7 @@ setInterval(() => {}, 1000)
       expect(lost).toBeGreaterThan(40 * 1024)
     } finally {
       proc.kill('SIGKILL')
+      closeSync(fd)
     }
   },
   20_000,
