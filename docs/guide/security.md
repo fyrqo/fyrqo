@@ -125,8 +125,9 @@ sent across sites without CORS, so it is not checked. Each refusal is a `csrf.re
   `same-origin` passes and `cross-site` is refused. That also holds behind a proxy that hides the address from the
   server, and on pages with `Referrer-Policy: no-referrer`, whose forms send `Origin: null`.
 - **Else the `Origin` decides.** Older browsers (Safari before 16.4), and all of them on plain HTTP, send no
-  `Sec-Fetch-Site`. Their `Origin` has to be the address that the server sees. Behind a proxy that ends HTTPS that takes
-  [`server.trustProxy`](/docs/deployment#forwarded-request-headers). When it is missing, the log says so.
+  `Sec-Fetch-Site`. Chrome sends none with a WebSocket. Their `Origin` has to be the address that the server sees. Behind
+  a proxy that ends HTTPS that takes [`server.trustProxy`](/docs/deployment#forwarded-request-headers). When it is
+  missing, the log says so, and [channels](/docs/realtime) use their event stream.
 
 On an endpoint the check comes right after a missing credential's 401 (`api.securityCheck`) and before the body
 limit, the guards and the hooks: a post without the credential acts as no one, and one with it (a cookie scheme sends

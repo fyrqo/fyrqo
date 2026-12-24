@@ -90,7 +90,7 @@ export function crossSite(ctx: RequestContext, trusted: string[] = []): boolean 
   if (!toldHttps && ctx.url.protocol === 'http:' && origin === `https://${ctx.url.host}`) {
     toldHttps = true
     console.warn(
-      `[fyrqo] the browser is at ${origin} and this server sees ${ctx.url.origin}: a proxy in front ends HTTPS. Set \`server.trustProxy\` to the number of proxies, and let them send \`X-Forwarded-Proto\`. Until then \`ctx.url\` has the wrong address, and older browsers cannot post forms or open channels.`,
+      `[fyrqo] the browser is at ${origin} and this server sees ${ctx.url.origin}: a proxy in front ends HTTPS. Set \`server.trustProxy\` to the number of proxies, and let them send \`X-Forwarded-Proto\`. Until then \`ctx.url\` has the wrong address, channels open no WebSocket, and older browsers cannot post forms.`,
     )
   }
   const site = headers.get('sec-fetch-site')
