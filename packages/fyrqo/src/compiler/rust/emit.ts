@@ -16,6 +16,7 @@ import {
   VOID_ELEMENTS,
 } from '../html.ts'
 import { ANSWERS, EXIT, leavingNames, outcomes } from './answers.ts'
+import { logged } from './console.ts'
 import { readIsoDate } from './date.ts'
 import {
   ENUM,
@@ -59,7 +60,7 @@ import {
 } from './members.ts'
 import { inherited, type Method, methodOf, notPortableMethod } from './methods.ts'
 import { callsGiven, notWaitedFor } from './promises.ts'
-import { type Origin, onlyReads } from './reads.ts'
+import type { Origin } from './reads.ts'
 import { boxedName } from './recursion.ts'
 import { stateTransform } from './state.ts'
 import {
@@ -233,10 +234,12 @@ export interface About {
 }
 
 /** Whether a name is the app's, a package's, or neither. */
-const originOf = (scope: Scope, name: string): Origin => {
-  const b = scope.get(name)
-  return b && (b.kind === 'npm' ? 'package' : 'app')
-}
+const originIn =
+  (scope: Scope) =>
+  (name: string): Origin => {
+    const b = scope.get(name)
+    return b && (b.kind === 'npm' ? 'package' : 'app')
+  }
 
 const FORM_FIELDS =
   "A form's fields are read by name in portable code: `form.get(name)`. A FormData has no members for them, and going through all of its fields is not portable."
@@ -343,6 +346,8 @@ export interface EmitContext {
   codecs?: boolean
   /** The object types the module declares, for the fields that hold a posted form. */
   types?: ObjectTypes
+  /** What only the TypeScript runtime does as the code has it, for the build's warnings. Filled in. */
+  tsOnly?: string[] | undefined
 }
 
 /** Compiles expressions and statements of one function. */
@@ -1254,7 +1259,7 @@ export class Emitter {
     }
     if (obj === 'Date' || obj === 'performance')
       this.fail(e, `\`${obj}.${method}()\` is not portable. ${HINT.date}`)
-    if (obj === 'console') return `{ ${this.logged(e, scope)} ${U} }`
+    if (obj === 'console') return `{ ${logged(this, e, scope, originIn(scope))} ${U} }`
     const lacking = `${obj}.${method}`
     if (hasInstead(lacking)) this.fail(e, instead(`\`${name}\` is not portable`, lacking))
     return undefined
@@ -2531,7 +2536,7 @@ export class Emitter {
       if (callee.type === 'MemberExpression' && !callee.computed) {
         const obj = unwrapTs(callee.object)
         if (obj.type === 'Identifier' && obj.name === 'console' && !scope.get('console'))
-          return this.logged(e, scope)
+          return logged(this, e, scope, originIn(scope))
         // ctx.setHeader(name, value)
         if (
           obj.type === 'Identifier' &&
@@ -2562,27 +2567,6 @@ export class Emitter {
     if (e.type === 'UnaryExpression' && e.operator === 'void')
       return this.exprStmt(e.argument, scope)
     return this.fail(e, 'Expression statements without effects are not portable.')
-  }
-
-  /**
-   * `console.log(a, b)` writes nothing on the Rust runtime. What its arguments do happens all the same: a call runs,
-   * and a member of `null` throws. One that portable code can't run, and only reads (`new Date()`), is left out.
-   */
-  private logged(e: Node, scope: Scope): string {
-    const given: Node[] = e.arguments
-    return given
-      .map((a) => {
-        const value = a.type === 'SpreadElement' ? a.argument : a
-        if (isPlain(value, scope) || isFn(unwrapTs(value))) return ''
-        try {
-          return `let _ = ${this.expr(value, scope)};`
-        } catch (error) {
-          if (error instanceof PortableError && onlyReads(value, (name) => originOf(scope, name)))
-            return ''
-          throw error
-        }
-      })
-      .join(' ')
   }
 
   /**

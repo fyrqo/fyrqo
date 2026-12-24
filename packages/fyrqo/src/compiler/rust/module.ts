@@ -405,6 +405,8 @@ export interface EmitOptions {
   resolve: (scan: ModuleScan, source: string) => ModuleScan | undefined
   /** Islands that failed to translate: rendered client-only. Filled in. */
   clientOnlyIslands?: string[]
+  /** See `EmitContext`. Filled in. */
+  tsOnly?: string[]
   /** `#[fyrqo::export]` functions by `crate.name` → wrapper path. */
   rustExports?: Map<string, string>
   /** Cloudflare bindings by name → kind, for `platform.env.X`. */
@@ -467,6 +469,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     source: scan.source,
     types: objectTypes(scan.program),
     uses: new Set(),
+    tsOnly: options.tsOnly,
     ...(options.bindings ? { bindings: options.bindings } : {}),
     ...(options.codecs ? { codecs: true } : {}),
   }

@@ -24,6 +24,7 @@ pub mod cache;
 #[cfg(feature = "cache")]
 pub mod cdn;
 pub mod codec;
+pub mod console;
 #[cfg(feature = "cors")]
 pub mod cors;
 pub mod ctx;

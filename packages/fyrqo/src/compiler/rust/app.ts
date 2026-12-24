@@ -85,8 +85,8 @@ export interface RustApp {
   /** Prerender pages the Rust build leaves to the server, with the reason. */
   prerenderSkipped: string[]
   /**
-   * What of the app runs on the TypeScript runtime only (`cdn` in src/hooks.ts, a codec with no Rust half), for a
-   * warning.
+   * What of the app runs on the TypeScript runtime only (`cdn` in src/hooks.ts, a codec with no Rust half, an argument
+   * of `console.log` that is not portable), for a warning.
    */
   tsOnly: string[]
 }
@@ -219,6 +219,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   nameModules([...modules.values()])
 
   const clientOnlyIslands: string[] = []
+  const tsOnly: string[] = []
   const rustExports = options.crates
     ? new Map(
         options.crates.flatMap((c) =>
@@ -239,6 +240,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
         browser,
         schemaConstants: descriptors,
         clientOnlyIslands,
+        tsOnly,
         ...(options.image
           ? {
               image: (from: ModuleScan, spec: string) =>
@@ -602,6 +604,7 @@ ${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${registratio
         ? ['`cdn` in src/hooks.ts: the custom CDN purge runs only on the TypeScript runtime']
         : []),
       ...(listed ? codecWarnings(listed, rustCodecs) : []),
+      ...tsOnly,
     ],
   }
 }

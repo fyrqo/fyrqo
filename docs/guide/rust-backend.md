@@ -39,7 +39,7 @@ constants. Give a constant its whole value where it is declared (`const PLANS = 
 - a branch only browsers take (`if (typeof window !== 'undefined') { … }`, `typeof window !== 'undefined' && setup()`),
   or only `fyrqo dev` (`if (import.meta.env.DEV) …`, `if (process.env.NODE_ENV !== 'production') …`,
   `if (import.meta.hot) …`)
-- a line for the log that calls no function of yours (`console.log('loaded', PLANS.length)`)
+- a line for the log that calls no function of yours (`console.log('loaded', PLANS.length)`): the Rust server leaves it out
 - in a file with an island, and in a file that only such files import, what concerns packages alone
   (`import 'chart.js/auto'`, `Chart.register(BarController)`)
 
@@ -74,7 +74,7 @@ The compiler translates the TypeScript you'd write in loaders, endpoints and com
 - `head({ data, params, search, url, route, locals, locale })`. What depends on a cookie, the session or a header comes from the loader, through `data`
 - a posted form, in a variable or as an argument of your function, whose type has to say so: `(form: FormData)`, `({ form }: { form: FormData })`. `form.get(name)` is the first value of that name, a string, or a file for a file field of a `multipart/form-data` form. Fields are read by name only: `form.email`, `{ ...form }`, `form.entries()` and `form.getAll(name)` stop the build. Name them in an answer too, `json({ email: form.get('email') })`: the JSON of a whole form is `{}` on Node and has the fields on Bun. A file has `name`, `type`, `size` and `lastModified`, and its contents are read as text with `await file.text()`. Its bytes stay in the request body, which [`server.limits.bodyBytes`](/docs/config) bounds; `arrayBuffer()`, `bytes()`, `stream()` and `instanceof File` stop the build
 - stores (`defineStore`, `useStore`) with their signals, computeds, getters and synchronous actions, in every scope: see [stores on the Rust runtime](/docs/state-management#stores-on-the-rust-runtime)
-- `console.log(…)` and the like, which print nothing on the Rust server. What their arguments call runs all the same. An argument that calls no function of yours may use what portable code lacks, such as `new Date()`
+- `console.log`, `info` and `debug`, which write a line to the standard output of the server, and `console.warn` and `error`, which write one to its standard error. A text is written as it is, with what `%s`, `%d`, `%i`, `%f`, `%j` and `%o` in the first one stand for, an object or a list as JSON, and an error as its name and message. An argument that calls no function of yours may use what portable code lacks, such as `new Date()`: the line has the code of that argument in place of its value, and the build says so. The other methods of `console` print nothing
 - `fyrqo/fmt` (`date`, `number`, `plural`, `bytes`) and `route()` from `fyrqo/openapi`. `date` and `toTime` read a number, or text (trimmed) in one grammar on both runtimes: `YYYY-MM-DD`, optionally `T` or a space and `HH:mm`, `:ss` and a fraction, optionally `Z`, `±HH:mm` or `±HHmm`, in UTC unless an offset is given. Anything else is `Invalid Date`
 
 Anything else is a compile error with a code frame and a way out. That includes a member that only the TypeScript runtime has, on a value Fyrqo gives you (`ctx`, `conn`, a URL, a hook's argument, an error, a D1 result): the build stops, so your code never reads `undefined` there. A function of your own that takes a URL can use the same members. The compiler can't check them there, and `searchParams` without `.get(name)` throws when it runs.
