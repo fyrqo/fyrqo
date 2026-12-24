@@ -6,4 +6,4 @@ Changes (Languages): where all languages share one address (`routing: 'query'` a
 
 Changes (Languages): on a host that serves files, a page with languages of its own (`i18n.pages`) keeps to them when its path has letters such as `é`. The browser asked for a file in a language the page is not published in.
 
-The router of such an app is 0.7 KB larger, and `fyrqo/i18n` is a little smaller. Apps with an address for each language, or with one language, load what they loaded before.
+The router of such an app is 0.8 KB larger, and `fyrqo/i18n` is a little smaller. Apps with an address for each language, or with one language, load what they loaded before.
