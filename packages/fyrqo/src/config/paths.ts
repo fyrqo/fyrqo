@@ -60,13 +60,6 @@ export function trailingSlash(
   return { redirect: `${bare}/` }
 }
 
-/**
- * A path that is written with its letters, as a request has it: `/café` → `/caf%C3%A9`. Escapes that are there stay, and
- * so does one half of a character (a lone surrogate), for which there is no escape.
- */
-export const escapedPath = (path: string): string =>
-  path.replace(/[^!-~\ud800-\udfff]|#/gu, encodeURIComponent)
-
 /** Normalize equivalent spellings without decoding reserved path separators or nested escapes. */
 export function normalizedPath(path: string): string {
   if (!path.includes('%')) return path
@@ -137,6 +130,13 @@ export const fileAddress = (file: string): string =>
 /** The address the build named a file after (`fileFor` the other way round): `/a%3Ab` → `/a%3Ab`, `/über` → `/%C3%BCber`. */
 export const builtAddress = (file: string): string =>
   fileAddress(file).replace(/%25(?=[\dA-F]{2})/g, '%')
+
+/**
+ * A path that is written with its letters, as a request has it: `/café` → `/caf%C3%A9`. Escapes that are there stay, and
+ * so does one half of a character (a lone surrogate), for which there is no escape.
+ */
+export const escapedPath = (path: string): string =>
+  path.replace(/[^!-~\ud800-\udfff]|#/gu, encodeURIComponent)
 
 /**
  * A trailing `/**` covers descendants even with `exact`. Represent it as a base for the build
