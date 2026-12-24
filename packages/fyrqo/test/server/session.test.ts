@@ -510,6 +510,41 @@ describe('the handler', () => {
     }
   })
 
+  test('an answer that a failed session takes the place of is given up: its stream ends', async () => {
+    const ended: unknown[] = []
+    const stream = () =>
+      new ReadableStream({
+        pull: (to) => to.enqueue(new TextEncoder().encode('a row\n')),
+        cancel: (why) => void ended.push(why),
+      })
+    const handle = createHandler({
+      manifest,
+      routes: [
+        {
+          id: '/export',
+          pattern: '/export',
+          layouts: [],
+          endpoint: {
+            GET(ctx) {
+              ctx.session.set('filter', 'x'.repeat(5000))
+              return new Response(stream(), { headers: { 'X-Rows': 'many' } })
+            },
+          },
+        },
+      ],
+      options: { session: { cookie: 'sid', secretEnv: 'FYRQO_TEST_SESSION' } },
+    })
+    const error = spyOn(console, 'error').mockImplementation(() => {})
+    process.env.FYRQO_TEST_SESSION = KEY
+    try {
+      const res = await handle(new Request('http://localhost/export'))
+      expect([res.status, res.headers.get('x-rows'), ended.length]).toEqual([500, null, 1])
+    } finally {
+      delete process.env.FYRQO_TEST_SESSION
+      error.mockRestore()
+    }
+  })
+
   test('an answer with its cookie is for one visitor, whatever else says that caches may keep it', async () => {
     process.env.FYRQO_TEST_SESSION = KEY
     const cache = 'public, max-age=300, s-maxage=3600'

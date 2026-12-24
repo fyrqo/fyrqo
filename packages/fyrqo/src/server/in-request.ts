@@ -78,6 +78,8 @@ export async function inRequest(
     const cookie = committing instanceof Promise ? await committing : committing
     return cookie ? withCookie(response, cookie) : response
   } catch (e) {
+    // Nobody reads that answer: what writes it can stop.
+    void response.body?.cancel().catch(() => {})
     return runInRequest(scope, () => failed(e, new Headers()))
   }
 }
