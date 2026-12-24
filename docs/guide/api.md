@@ -2719,7 +2719,7 @@ A plugin: what `definePlugin()` returns, and what `plugins` lists.
 | `onStop?` | `(app: RunningApp): unknown` |  |
 | `build?` | `PluginBuild \| undefined` |  |
 | `validate?` | `(config: Readonly<Record<string, unknown>>): Findings` |  |
-| `rust?` | `PluginRust \| undefined` |  |
+| `rust?` | `PluginRust \| false \| undefined` |  |
 
 #### `PluginBuild`
 
@@ -2797,7 +2797,7 @@ What `definePlugin()` takes.
 | `onStop?` | `(app: RunningApp) => unknown` | Runs after the server stops accepting, in reverse order, within `server.shutdown.timeout`. |
 | `build?` | `PluginBuild` | Build steps: files to emit. |
 | `validate?` | `(config: Readonly<Record<string, unknown>>) => Findings` | Checks the config as written (`fyrqo.config.ts`) when it is read: returned messages are warnings; a throw stops the build or the dev server with its message. |
-| `rust?` | `PluginRust` | Its Rust half, with the same hooks. Without one, a Rust build warns and the server runs without the plugin. |
+| `rust?` | `PluginRust \| false` | Its Rust half, with the same hooks. Without one, the Rust server runs without the plugin: a Rust build warns, and stops when the plugin has a `before`. `false` says that this is meant. |
 
 #### `PluginValues`
 
