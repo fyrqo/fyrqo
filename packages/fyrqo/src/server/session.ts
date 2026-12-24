@@ -471,6 +471,27 @@ function checkSize(size: number, data: SessionValues, dev: boolean | undefined):
   console.warn(message)
 }
 
+/** Reads a value of a session's data. */
+type ReadValue = (data: SessionValues, key: string) => unknown
+const valueIn: ReadValue = (data, key) => data[key]
+
+/**
+ * Gives `payload` data of its own, and reads from it: a value that can change is a copy, made when it is first read. Most
+ * requests read an id alone, and a copy of a large session takes longer than the rest of the read.
+ */
+function copying(payload: Payload, json: string): ReadValue {
+  const given = payload.d
+  payload.d = { ...given }
+  let copy: SessionValues | undefined
+  return (data, key) => {
+    const value = data[key]
+    if (typeof value !== 'object' || value === null || value !== given[key]) return value
+    copy ??= JSON.parse(json)
+    data[key] = copy?.[key]
+    return data[key]
+  }
+}
+
 /** The session over `payload` (a new one when `null`), and what it writes to the response. */
 function sessionOf(
   payload: Payload | null,
@@ -487,7 +508,7 @@ function sessionOf(
       ? { id: payload.i, read: JSON.stringify(payload.d), signedIn: payload.r !== undefined }
       : undefined
   // A store may give the object it keeps. This request changes one of its own, and the store learns of it at the end.
-  if (original && payload) payload.d = JSON.parse(original.read)
+  const read = original && payload ? copying(payload, original.read) : valueIn
   /** The keys this request set or deleted. */
   const touched = new Set<string>()
   /** `destroy` ended the session the request came with: one that is written after all has nothing of it. */
@@ -507,7 +528,7 @@ function sessionOf(
       return idOf()
     },
     isNew,
-    get: (key) => state.d[key],
+    get: (key) => read(state.d, key),
     has: (key) => Object.hasOwn(state.d, key),
     set(key, value) {
       state.d[key] = value
