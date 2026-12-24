@@ -297,6 +297,11 @@ fn a_body_that_streams_late_runs_on_the_platform_of_its_request() {
     }
 }
 
+async fn broken_chunk() -> Result<bytes::Bytes, fyrqo::body::BoxError> {
+    meanwhile().await;
+    panic!("in a body")
+}
+
 #[test]
 fn a_request_made_while_another_runs_gives_the_platform_back() {
     let inner = App::builder()
@@ -312,14 +317,13 @@ fn a_request_made_while_another_runs_gives_the_platform_back() {
                 Ok(fyrqo::text(format!("{nested}, then {}", ask().await), 200))
             }
         })
-        .api(Method::GET, "/panic", |_ctx| async move {
-            meanwhile().await;
-            panic!("in a handler")
+        .api(Method::GET, "/panic", |_ctx| async {
+            Ok(Response::new(Body::stream(futures_util::stream::once(broken_chunk()))))
         })
         .build()
         .unwrap();
     assert_eq!(block_on(get(&app, "/outer", &host("ada"))), "grace grace, then ada");
-    // A handler that panics leaves nothing behind on the thread either: the server goes on with the next request.
+    // A body that panics leaves nothing behind on the thread either: the server goes on with the next request.
     let run = std::panic::AssertUnwindSafe(|| block_on(get(&app, "/panic", &host("ada"))));
     assert!(std::panic::catch_unwind(run).is_err());
     assert_eq!(block_on(ask()), "nobody");

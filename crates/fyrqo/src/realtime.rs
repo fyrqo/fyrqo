@@ -6,6 +6,7 @@
 use crate::answers::{data_of, decision, unless_error};
 use crate::cache::locked;
 use crate::defaults::REALTIME_CLOSE_TIMEOUT;
+use crate::error::unless_panic;
 use crate::jobs::JobFn;
 use crate::js::{Object, Value};
 use crate::platform::{Life, background};
@@ -20,7 +21,6 @@ use outgoing::Outgoing;
 use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::future::Future;
-use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -49,13 +49,9 @@ where
     Arc::new(move |c, v| Box::pin(f(c, v)))
 }
 
-/// Runs a handler. One that panics, while it makes its future or while the future runs, fails like one that throws
-/// on the TypeScript runtime: the connection and its host serve other messages and visitors.
+/// Runs a handler. One that panics fails alone: the connection and its host serve other messages and visitors.
 async fn call(handler: &ChannelHandler, conn: Conn, data: Value) -> Result<Value> {
-    AssertUnwindSafe(async { handler(conn, data).await })
-        .catch_unwind()
-        .await
-        .unwrap_or_else(|_| Err(crate::Error::Other("the handler panicked".into())))
+    unless_panic("the handler", async { handler(conn, data).await }).await
 }
 
 pub use crate::spec::{ContractSchemas, RealtimeOptions, Transport};

@@ -340,7 +340,7 @@ On the Rust runtime `ctx.platform` also tells what the host knows of the visitor
 
 ### Errors of a Rust function
 
-An `Err` is a thrown `Error` with that text, on both runtimes. A `catch` in TypeScript sees it in `e.message`. When nothing catches it, the visitor gets a 500 that says "Something went wrong", and the text goes to the log and to [`handleError`](/docs/error-handling#reporting-errors): it may name a host, a query or a file. `fyrqo dev` shows it on the page. So `.map_err(|e| e.to_string())?` is safe for everything that should not happen.
+An `Err` is a thrown `Error` with that text, on both runtimes. A `catch` in TypeScript sees it in `e.message`. When nothing catches it, the visitor gets a 500 that says "Something went wrong", and the text goes to the log and to [`handleError`](/docs/error-handling#reporting-errors): it may name a host, a query or a file. `fyrqo dev` shows it on the page. So `.map_err(|e| e.to_string())?` is safe for everything that should not happen. A panic (an `unwrap()` that finds nothing) is treated as such an `Err`.
 
 What the visitor should hear is not an `Err`. Return it as a value, and answer with `error()`:
 

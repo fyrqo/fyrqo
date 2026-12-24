@@ -23,6 +23,7 @@ use crate::answers::{caught, decision, unless_error};
 use crate::builtins::{is_preflight, preflight, with_cors};
 use crate::cache::{CacheEntry, CacheStore, MemoryCache, Revalidate};
 use crate::defaults as d;
+use crate::error::unless_panic;
 #[cfg(feature = "renderer")]
 use crate::html::escape;
 #[cfg(feature = "renderer")]
@@ -1899,7 +1900,8 @@ impl Inner {
 
     async fn handle(self: &Arc<Self>, ctx: Arc<Ctx>) -> Response {
         let Some(hook) = self.hooks.clone() else { return self.run(ctx).await };
-        match hook(ctx.clone(), Next { app: self.clone() }).await {
+        let (given, next) = (ctx.clone(), Next { app: self.clone() });
+        match unless_panic("the `handle` hook", async move { hook(given, next).await }).await {
             Ok(r) => r,
             // `ctx.route` said which route would answer: none did.
             Err(e) => self.failed(e, &ctx).await,
@@ -1957,7 +1959,8 @@ impl Inner {
         let negotiated = read && route.page.is_some() && answers(&route, "GET");
         let keyed = |r: Response| if negotiated { vary_on(r, "Accept") } else { r };
         let failed = async |e: Error| keyed(self.from_thrown(e, &ctx, Some(&route)).await);
-        let serving = self.serve_route(&route, &ctx);
+        // A panic of the app's code gets the error page, and `handleError` hears of it, as of what TypeScript throws.
+        let serving = unless_panic("the route", self.serve_route(&route, &ctx));
         let response = match self.within_timeout(&rules, &ctx, serving).await {
             Ok(r) => keyed(r),
             Err(e) => failed(e).await,
@@ -1975,16 +1978,17 @@ impl Inner {
                 for hook in after.into_iter().rev() {
                     r = hook(ctx.clone(), r).await?;
                 }
-                Ok::<_, Error>(r)
+                Ok(r)
             };
-            match ctx.timed(Phase::Hooks, run).await {
+            match ctx.timed(Phase::Hooks, unless_panic("an `after` hook", run)).await {
                 Ok(r) => r,
                 Err(e) => failed(e).await,
             }
         };
         // The plugins' `after` hooks (RFC 0031), outside the app's: those that entered, last first.
         if !self.plugins.is_empty() {
-            response = match self.leave_plugins(&route, &ctx, response).await {
+            let leaving = self.leave_plugins(&route, &ctx, response);
+            response = match unless_panic("a plugin's `after` hook", leaving).await {
                 Ok(r) => r,
                 Err(e) => failed(e).await,
             };

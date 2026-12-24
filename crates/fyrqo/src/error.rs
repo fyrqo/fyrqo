@@ -1,7 +1,9 @@
 //! Errors loaders, actions and endpoints return: HTTP errors, redirects, anything else.
 
 use crate::Response;
+use futures_util::FutureExt;
 use std::fmt;
+use std::panic::AssertUnwindSafe;
 
 /// What a handler can fail with. `?` converts any `std::error::Error` into a 500.
 pub enum Error {
@@ -80,4 +82,14 @@ pub fn redirect(location: &str, status: u16) -> Error {
 /// A plain error (500) with a message.
 pub fn other(message: impl Into<String>) -> Error {
     Error::Other(message.into())
+}
+
+/// Runs code of the app, `what` it is. When it panics, while it makes its future or while the future runs, it fails like
+/// code that throws on the TypeScript runtime: for its own caller alone.
+pub(crate) async fn unless_panic<T>(what: &str, run: impl Future<Output = Result<T>>) -> Result<T> {
+    AssertUnwindSafe(run).catch_unwind().await.unwrap_or_else(|panic| {
+        let text = panic.downcast_ref::<String>().map(String::as_str);
+        let why = text.or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("no message");
+        Err(other(format!("{what} panicked: {why}")))
+    })
 }
