@@ -1,6 +1,7 @@
 //! The socket side: hyper (HTTP/1.1 and HTTP/2) on tokio, timeouts and graceful shutdown.
 
 use crate::args::{parse_args, with_deploy_args};
+use crate::http2::{Sent, Streams};
 use crate::options::ServeOptions;
 use crate::server::{Conn, Fetch, Server};
 use futures_util::{FutureExt, StreamExt};
@@ -8,7 +9,7 @@ use fyrqo::defaults as d;
 use fyrqo::{Body, BoxFuture};
 use hyper::body::Incoming;
 use hyper::rt::Timer;
-use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -360,8 +361,8 @@ impl Timer for HeaderTimer {
     }
 }
 
-fn builder(limits: Limits) -> Builder<TokioExecutor> {
-    let mut builder = Builder::new(TokioExecutor::new());
+fn builder(limits: Limits) -> Builder<Streams> {
+    let mut builder = Builder::new(Streams(limits.request_timeout));
     builder
         .http1()
         .timer(HeaderTimer { reused: AtomicBool::new(false), keep_alive: limits.keep_alive })
@@ -598,9 +599,9 @@ fn service(
     secure: Option<Option<http::HeaderValue>>,
 ) -> impl hyper::service::Service<
     hyper::Request<Incoming>,
-    Response = http::Response<Body>,
+    Response = http::Response<Sent>,
     Error = Infallible,
-    Future = impl std::future::Future<Output = Result<http::Response<Body>, Infallible>> + Send,
+    Future = impl std::future::Future<Output = Result<http::Response<Sent>, Infallible>> + Send,
 > + Clone {
     let runs = crate::visitor::runs();
     hyper::service::service_fn(move |mut req: hyper::Request<Incoming>| {
@@ -615,12 +616,14 @@ fn service(
             if secure.is_some() && parts.uri.scheme().is_none() {
                 parts.uri = https_uri(&parts);
             }
+            let version = parts.version;
             let request = http::Request::from_parts(parts, incoming_body(body, request_timeout));
             let mut response = srv.answer(request, conn, &runs).await;
             if let Some(Some(alt)) = &secure {
                 response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
             }
-            Ok::<_, Infallible>(crate::ws::finish_upgrade(response, key, on_upgrade, &srv.sockets))
+            let response = crate::ws::finish_upgrade(response, key, on_upgrade, &srv.sockets);
+            Ok::<_, Infallible>(response.map(|body| Sent::new(body, version)))
         }
     })
 }

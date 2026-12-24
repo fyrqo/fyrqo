@@ -609,14 +609,12 @@ async fn each_part_of_a_request_has_the_limit_that_is_set_for_it() {
     assert_eq!(counts, (2, 2, 2, 2));
 }
 
-/// A client that takes nothing of an answer for `requestTimeout` loses its connection. A slow one keeps it, and so does
-/// one whose answer has nothing to send for longer.
-#[tokio::test]
-async fn a_client_that_takes_nothing_of_an_answer_is_let_go() {
-    const LARGE: usize = 30_000_000;
-    let app = FetchFn(|request: Request, _: Arc<dyn Platform>| async move {
+/// Serves `/large`, a text of that many bytes, and `/quiet`, a stream that says one word after three seconds. A client
+/// may take nothing of an answer for one second.
+async fn patient(large: usize) -> Running {
+    let app = FetchFn(move |request: Request, _: Arc<dyn Platform>| async move {
         if request.uri().path() == "/large" {
-            return fyrqo::text("x".repeat(LARGE), 200);
+            return fyrqo::text("x".repeat(large), 200);
         }
         let last = futures_util::stream::once(async {
             tokio::time::sleep(Duration::from_secs(3)).await;
@@ -626,7 +624,15 @@ async fn a_client_that_takes_nothing_of_an_answer_is_let_go() {
     });
     let options = r#"{ "shutdown": { "signals": false }, "limits": { "requestTimeout": 1000 } }"#;
     let options = ServeOptions::from_json(options).unwrap();
-    let server = fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap();
+    fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap()
+}
+
+/// A client that takes nothing of an answer for `requestTimeout` loses its connection. A slow one keeps it, and so does
+/// one whose answer has nothing to send for longer.
+#[tokio::test]
+async fn a_client_that_takes_nothing_of_an_answer_is_let_go() {
+    const LARGE: usize = 30_000_000;
+    let server = patient(LARGE).await;
     // Waits for `first` milliseconds, then takes a megabyte at a time with a pause of `each` after it.
     let take = async |path: &str, first: u64, each: u64| {
         let mut socket = tokio::net::TcpStream::connect(server.addr).await.unwrap();
@@ -648,6 +654,36 @@ async fn a_client_that_takes_nothing_of_an_answer_is_let_go() {
     assert!(nothing.len() < LARGE, "{} bytes", nothing.len());
     assert!(slowly.len() > LARGE, "{} bytes", slowly.len());
     assert!(String::from_utf8_lossy(&quiet).contains("last"));
+    server.stop().await;
+}
+
+/// Over HTTP/2 the answer ends that the client takes nothing of, and the others of the connection go on.
+#[tokio::test]
+async fn an_http2_answer_that_the_client_takes_nothing_of_ends_alone() {
+    const LARGE: usize = 4_000_000;
+    let server = patient(LARGE).await;
+    let (send, _driver) = http2(&server).await;
+    let ask = async |path: &str| {
+        let request = hyper::Request::get(format!("http://{}{path}", server.addr)).body(Empty::new()).unwrap();
+        send.clone().send_request(request).await.unwrap().into_body()
+    };
+    let unread = async {
+        let body = ask("/large").await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        body.collect().await.map(|all| all.to_bytes().len())
+    };
+    let slowly = async {
+        let (mut body, mut bytes) = (ask("/large").await, 0);
+        while let Some(frame) = body.frame().await {
+            bytes += frame.unwrap().into_data().unwrap().len();
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        bytes
+    };
+    let quiet = async { ask("/quiet").await.collect().await.unwrap().to_bytes() };
+    let (unread, slowly, quiet) = tokio::join!(unread, slowly, quiet);
+    assert!(unread.is_err(), "{unread:?}");
+    assert_eq!((slowly, quiet), (LARGE, Bytes::from_static(b"last")));
     server.stop().await;
 }
 

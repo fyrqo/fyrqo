@@ -33,6 +33,7 @@ pub mod files;
 #[cfg(feature = "tls")]
 pub mod h3;
 pub mod host;
+mod http2;
 pub mod jobs;
 pub mod listen;
 pub mod listeners;
