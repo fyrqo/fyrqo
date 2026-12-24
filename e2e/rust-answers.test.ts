@@ -23,13 +23,14 @@ const step = (name: string): string => `
   if (${name} === 'redirect') throw redirect('/')`
 const STEPS = ['first', 'hook', 'route', 'after', 'late']
 
-/** A table as an app keeps one in its code. */
+/** A table as an app keeps one in its code. `unit` is a constant there. */
 const STOCK = Array.from({ length: 5000 }, (_, id) => ({
   id,
   sku: `A-${id}`,
   name: `Shelf "${id}" é`,
   price: id / 4,
   tags: ['new', null],
+  unit: 'kg',
 }))
 const TOWNS = { towns: [{ name: 'Zürich', 'post code': 8001 }], updated: '2026-12-24' }
 /** An export writes each row of the table for each of these. */
@@ -142,6 +143,13 @@ pub fn row(id: u32) -> Result<String, String> {
 #[fyrqo::api(GET, "/api/rows/[id]")]
 pub fn rows(id: u32) -> Result<String, String> { row(id) }
 
+/// Keeps its thread for so long, as a computation or a file does.
+#[fyrqo::export]
+pub fn hold(ms: u32) -> u32 {
+    std::thread::sleep(std::time::Duration::from_millis(ms.into()));
+    ms
+}
+
 /// Rests, and gives how long that was.
 #[fyrqo::export]
 pub async fn rest(ctx: &Ctx, ms: u32) -> f64 {
@@ -218,6 +226,10 @@ export const GET = async () => {
   return json(ms > 25 && ms < 5000)
 }
 `,
+  'src/routes/api/held/[ms]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+import { hold } from 'rust:app-server'
+export const GET = async (ctx: RequestContext) => json(await hold(Number(ctx.params.ms)))
+`,
   'src/routes/api/later/[file]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
 import { write_later } from 'rust:app-server'
 export const GET = async (ctx: RequestContext) =>
@@ -281,7 +293,9 @@ export async function GET(ctx: RequestContext) {${step('route')}
   return json('ok')
 }
 `,
-  'src/stock.ts': `export const STOCK = ${JSON.stringify(STOCK)}\n`,
+  'src/stock.ts': `const KG = 'kg'
+export const STOCK = ${JSON.stringify(STOCK).replaceAll('"unit":"kg"', '"unit":KG')}
+`,
   'src/towns.json': JSON.stringify(TOWNS),
   'src/routes/api/stock/+server.ts': `import { json } from 'fyrqo/server'
 import { STOCK } from '../../../stock.ts'
@@ -337,6 +351,31 @@ export async function loader(ctx: RequestContext) {
 }
 export default ({ data }) => <main title={'\\u2068' + data.name + '\\u2069'}><Buttons start={3} /></main>
 `,
+  // Promises that a page shows, alone and in lists. The later ones are ready first.
+  'src/load.ts': `import { sleep } from 'fyrqo/server'
+export async function load(id: number) { await sleep(30 - 5 * id); return 'n' + id }
+`,
+  'src/routes/listed/late/+page.tsx': `import { Await } from 'fyrqo'
+import { load } from '../../../load.ts'
+export default () => <p><Await value={load(2)} fallback={<i>wait</i>}>{(v) => [v, load(3)]}</Await></p>
+`,
+  'src/routes/listed/+page.tsx': `import { For, Show } from 'fyrqo'
+import { load } from '../../load.ts'
+const Rows = (props) => props.ids.map((id) => load(id))
+export const loader = () => ({ ids: [1, 2, 3], lists: [[1], [2, 3]], user: 4, nobody: null })
+export default ({ data }) => <main>
+  <p>{load(1)}</p>
+  <ul>{data.ids.map((id) => load(id))}</ul>
+  <ul>{data.ids.filter((id) => id > 1).map((id) => { const n = id * 2; return n > 4 ? load(n) : null })}</ul>
+  <ul>{data.user && data.ids?.map((id) => data.user && load(id))}</ul>
+  <ul>{data.lists.map((ids) => ids.map((id) => [id, load(id)]))}</ul>
+  <ul>{[load(1), ...data.ids.flatMap((id) => [load(id)])]}</ul>
+  <For each={data.ids}>{(id) => load(id)}</For>
+  <Show when={data.user}>{(user) => load(user)}</Show>
+  <Show when={data.nobody} fallback={load(5)}>{(user) => load(user)}</Show>
+  <Rows ids={data.ids} />
+</main>
+`,
   // Files whose paths differ only in characters that no Rust name has.
   'src/routes/+page.tsx': 'export default () => <h1>root</h1>\n',
   'src/routes/日本/+page.tsx': 'export default () => <h1>日本</h1>\n',
@@ -377,7 +416,10 @@ async function serve(build: string[], ...command: string[]): Promise<Server> {
   const started = await startLocal(
     command.join(' '),
     (port) => {
-      const own = { NODE_ENV: undefined, FYRQO_WORKERS: '1', NOTES: cwd, PORT: String(port) }
+      // One thread for the crate's functions, as on a machine with one processor: the server's own on Rust, and one of
+      // the addon beside JavaScript's.
+      const threads = { FYRQO_WORKERS: '1', TOKIO_WORKER_THREADS: '1' }
+      const own = { NODE_ENV: undefined, ...threads, NOTES: cwd, PORT: String(port) }
       const env = { ...process.env, ...own }
       const proc = Bun.spawn(command, { cwd, env, stdout: 'pipe', stderr: 'pipe' })
       void keep('stdout', proc.stdout)
@@ -631,6 +673,38 @@ test.skipIf(!cargo)(
   },
   30_000,
 )
+
+test.skipIf(!cargo)('a page waits for each promise that it shows', async () => {
+  const [status, page] = await ask('/listed', 'text/html')
+  const lists = [...page.matchAll(/<ul>(.*?)<\/ul>/g)].map(([, list = '']) => list.match(/n?\d/g))
+  expect([status, lists]).toEqual([
+    200,
+    [
+      ['n1', 'n2', 'n3'],
+      ['n6'],
+      ['n1', 'n2', 'n3'],
+      ['1', 'n1', '2', 'n2', '3', 'n3'],
+      ['n1', 'n1', 'n2', 'n3'],
+    ],
+  ])
+  expect(page).toContain('<p>n1</p>')
+  expect(page).toContain('</ul>n1n2n3n4n5n1n2n3</main>')
+  const [, late] = await ask('/listed/late', 'text/html')
+  expect(late).toContain('<i>wait</i>')
+  expect(late).toContain('<template data-fq="1">n2n3</template>')
+})
+
+test.skipIf(!cargo)('a function that keeps its thread holds up no other request', async () => {
+  for (const { origin } of servers) {
+    const get = async (path: string): Promise<string> => (await fetch(`${origin}${path}`)).text()
+    const done: string[] = []
+    const held = get('/api/held/1500').then((answer) => done.push(answer))
+    await Bun.sleep(200)
+    done.push(await get('/api/called/1'))
+    await held
+    expect(done).toEqual(['{"row":"one"}', '1500'])
+  }
+})
 
 test.skipIf(!cargo)('an address keeps its question mark', async () => {
   expect(await ask('/api/address?')).toEqual([200, '["/api/address?",""]'])
