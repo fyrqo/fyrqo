@@ -236,14 +236,20 @@ Each entry keeps the position its page was left at, whichever way it was left: B
 
 The focus goes with the position: after Back or Forward it is on what had it when the page was left, so `Tab` goes on from the link that was used. A link is found by its address, also when its list has other entries by then. After a link to a section the focus is on that section. A heading or a section that takes no focus by itself has a `tabindex` for as long as it has the focus.
 
-Open overlays count too. In client mode, every `popover` and `<dialog>` gets a history entry while it's open, so **back closes the menu or dialog first**, as users expect on phones. A link followed or a form sent from inside an open overlay (a link to a place on the same page too) closes it and leaves its entry before the choice gets its own: back from the page chosen is the page it was chosen on, with the overlay closed. An address that the page is given while an overlay is open, such as a filter chosen in a menu and kept with [`searchParam`](/docs/persistence), stays when it closes. Opt out with `data-no-history`. For custom overlays (a drawer that isn't a popover, or a dialog in the shadow root of an element, whose `toggle` event does not leave it), call `historyLayer`:
+Open overlays count too. In client mode, every `popover` and `<dialog>` gets a history entry while it's open, so **back closes the menu or dialog first**, as users expect on phones. A link followed or a form sent from inside an open overlay (a link to a place on the same page too) closes it and leaves its entry before the choice gets its own: back from the page chosen is the page it was chosen on, with the overlay closed. An address that the page is given while an overlay is open, such as a filter chosen in a menu and kept with [`searchParam`](/docs/persistence), stays however the overlay closes. Opt out with `data-no-history`. For custom overlays (a drawer that isn't a popover, or a dialog in the shadow root of an element, whose `toggle` event does not leave it), call `historyLayer`:
 
 ```ts
 const release = historyLayer(() => drawer.close()) // back button closes it
 drawer.onclose = release // closed another way: drop the history entry
 ```
 
-A frame in the page (an embedded map, a video, a preview) moves through the same history as the page. So a page with a frame keeps the entry of an overlay that was closed: a step back over it would take the frame back too, to where it was when the overlay opened. The next overlay takes that entry over, and Back goes past it.
+An overlay that closes in another way than by Back leaves no entry behind: the page steps back over it. The entry stays where that step would do more than that:
+
+- The page was given another address since the overlay opened. Your `popstate` and `hashchange` listeners would hear the old one.
+- The browser follows a link to another site, or fetches a file. A step back would stop it.
+- There is a frame in the page (an embedded map, a video, a preview). It moves through the same history as the page, and would go back too, to where it was when the overlay opened.
+
+The next overlay takes such an entry over, so a page has at most one, and Back goes past it. Only on the first page of a visit, where there is nothing to go back to, does one press of Back do nothing then.
 
 When the browser plays its own back-swipe animation (iOS Safari), the router skips its view transition so the page doesn't animate twice. Pages restored from the back/forward cache reset the navigation state.
 

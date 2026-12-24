@@ -1756,7 +1756,7 @@ function beforeNavigate(guard: Guard): () => void
 #### `closeLayers`
 
 What Back and Forward do to overlays, told the state of the entry arrived at. Returns true if the page stays: for
-our own step, and for one from the entry of an overlay to the one under it.
+our own step, and for one from the entry of an overlay to one under it.
 
 ```ts
 function closeLayers(state: unknown): boolean

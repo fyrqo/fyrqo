@@ -20,7 +20,6 @@ import {
   NAV_PREFETCH_MAX_ENTRIES,
   NAV_PREFETCH_TTL,
   NAV_SHOW_AFTER,
-  NAV_STEP_TIMEOUT,
 } from '#config/defaults-navigation'
 import { RESOURCE_COPY, STORES_KEY, SWAP_KEY } from '#config/keys'
 import { leave } from './leave.ts'
@@ -670,32 +669,29 @@ interface GoOptions extends NavigateOptions {
  * written before it does (a link followed by the click that closed the menu) is the one the step walks out of.
  * So that step is waited for, and the entries of overlays still open are stepped over here, in one step.
  * After Back or Forward (`stay`) the entry arrived at is the page's: the overlays are closed, nothing is stepped.
- * A step that has not arrived after `NAV_STEP_TIMEOUT` is given up (`lost`): the page is written where history is.
+ * An entry that has to stay (`settle`), or whose step was lost, stays under the page's.
  */
 async function leaveLayers(stay?: unknown): Promise<void> {
-  for (let lost = false; ; ) {
-    if (!shared.stepping) {
-      closeAbove()
-      if (!stay && !lost) settle()
-      if (!shared.stepping) return
-    }
+  for (let told = stay; ; ) {
     // `closeLayers` calls what is held when the last step has arrived, from inside its `popstate`. Carrying on
     // takes a turn of its own: an entry written in there is written while the browser is still arriving (it
     // then forgets the `:target` of a place gone to), and the page's other `popstate` listeners would be told
     // of the step with the next address already in place.
-    await new Promise<void>((arrived) => {
-      // A browser does not owe the page its step (the entry on top can be another frame's, and a handler of
-      // the app's can refuse a traversal): without an end to the wait, no navigation would ever finish again.
-      const late = setTimeout(() => {
-        lost = true
-        shared.stepping = 0
-        for (const held of shared.held.splice(0)) held()
-      }, NAV_STEP_TIMEOUT)
-      shared.held.push(() => {
-        clearTimeout(late)
-        setTimeout(arrived)
-      })
-    })
+    if (shared.stepping) await new Promise((on) => shared.held.push(() => setTimeout(on)))
+    else {
+      closeAbove()
+      // What closes tells the app by the next frame, and that can write to the address of the page being left. (A
+      // window that is covered draws none.)
+      if (!told && entry().fyrqoLayer)
+        told = await new Promise((on) => {
+          requestAnimationFrame(on)
+          setTimeout(on, NAV_FRAME_TIMEOUT, 1)
+        })
+      else {
+        if (!stay) settle()
+        if (!shared.stepping) return
+      }
+    }
   }
 }
 
@@ -849,6 +845,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
       }
       if (replace) history.replaceState(state, '', final)
       else history.pushState(state, '', final)
+      shared.still = false
     }
     noteFocus()
     shared.entry = entry()
@@ -1084,6 +1081,8 @@ window.addEventListener('popstate', (e) => {
     // Another entry of the page on screen (an overlay's, a #hash, the way back from a refused step, or the
     // router's own step out of an overlay's entry).
     at = state?.fyrqoIndex ?? at
+    // (The visitor can have scrolled since the overlay opened.)
+    if (ours) saveScroll()
     return
   }
   void go(url.href, {

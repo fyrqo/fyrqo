@@ -55,10 +55,13 @@ export function searchParam(name: string, initial = ''): Signal<string> {
   // Back and Forward, and the client router's navigations, which move to the next URL without a `popstate`:
   // its `navigate-end` comes once one has committed, at the URL it ended at (a cancelled one never ends).
   listen(globalThis, 'popstate', () => {
-    // On its own step out of a closed overlay the router puts the address back. An island that started before the
-    // router is told of the step first: it reads the address when that is done.
-    const router: { stepping?: number } | undefined = Reflect.get(globalThis, NAVIGATION_KEY)
-    if (router?.stepping) setTimeout(sync)
+    // On the way out of an overlay's history entry the router gives the one under it the page's address. An island that
+    // started before the router is told of the step first: it reads the address when that is done.
+    const router: { entry?: { fyrqoLayer?: number } | null } | undefined = Reflect.get(
+      globalThis,
+      NAVIGATION_KEY,
+    )
+    if (router?.entry?.fyrqoLayer) setTimeout(sync)
     else sync()
   })
   listen(document, 'fyrqo:navigate-end', sync)
