@@ -112,6 +112,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   CONNECTIONS_OVER: fixed(
     'Only for as long as a refusal takes. Fewer would cut off health checks in a flood of new connections.',
   ),
+  CONNECTION_FIRST: fixed(
+    'A visitor who has just come is not sent away for the next one. Longer, and silent connections could keep the places.',
+  ),
   ACCEPT_RETRY_MS: fixed('Back off after a socket accept error to avoid a busy loop.'),
   ACCEPT_LOG_MS: fixed('Such errors come many times a second. One line a minute says all of it.'),
   CONNECTION_RUNS: fixed(

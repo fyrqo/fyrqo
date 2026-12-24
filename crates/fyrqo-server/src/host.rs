@@ -1,7 +1,7 @@
 //! The socket side: hyper (HTTP/1.1 and HTTP/2) on tokio, timeouts and graceful shutdown.
 
 use crate::args::{parse_args, with_deploy_args};
-use crate::connections::{Connections, Held, to_close, to_cut, unless_closed};
+use crate::connections::{Connections, Flushed, Held, Leaving, to_close, to_cut, unless_closed};
 use crate::http2::{Sent, Streams};
 use crate::idle::OpenStreams;
 use crate::options::ServeOptions;
@@ -650,7 +650,10 @@ async fn requests(
 ) {
     let limits = shared.limits;
     let streams = OpenStreams::new(h2, limits.headers_timeout, limits.keep_alive);
-    let service = service(shared.srv.clone(), conn, limits.request_timeout, secure, (streams.clone(), held.clone()));
+    let leaving = held.as_ref().map(|_| Leaving::default());
+    let stream = Flushed { stream, leaving: leaving.clone() };
+    let limit = held.clone().zip(leaving);
+    let service = service(shared.srv.clone(), conn, limits.request_timeout, secure, (streams.clone(), limit));
     let builder = builder(limits);
     let mut served = std::pin::pin!(builder.serve_connection_with_upgrades(TokioIo::new(stream), service));
     tokio::select! {
@@ -674,7 +677,7 @@ fn service(
     conn: Conn,
     request_timeout: Duration,
     secure: Option<Option<http::HeaderValue>>,
-    (streams, held): (OpenStreams, Option<Arc<Held>>),
+    (streams, limit): (OpenStreams, Option<(Arc<Held>, Leaving)>),
 ) -> impl hyper::service::Service<
     hyper::Request<Incoming>,
     Response = http::Response<Sent>,
@@ -685,7 +688,8 @@ fn service(
     hyper::service::service_fn(move |mut req: hyper::Request<Incoming>| {
         let srv = srv.clone();
         let secure = secure.clone();
-        let mut busy = held.as_ref().map(Held::begin);
+        let mut busy = limit.as_ref().map(|(held, _)| held.begin());
+        let leaving = limit.as_ref().map(|(_, leaving)| leaving.clone());
         let conn = Conn { over: busy.as_ref().is_some_and(|b| b.over), ..conn.clone() };
         let runs = runs.clone();
         let stream = streams.open(req.version());
@@ -703,6 +707,10 @@ fn service(
                 response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
             }
             let response = crate::ws::finish_upgrade(response, key, on_upgrade, &srv.sockets, &mut busy);
+            let busy = match leaving.filter(|_| version != http::Version::HTTP_2) {
+                Some(leaving) => leaving.after(busy),
+                None => busy.into(),
+            };
             Ok::<_, Infallible>(response.map(|body| Sent::new(body, version, stream, busy)))
         }
     })

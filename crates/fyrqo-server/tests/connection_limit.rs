@@ -13,6 +13,9 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+/// More than the system keeps for a client that does not read.
+const LARGE: usize = 16 << 20;
+
 async fn serve(limits: &str, more: &str) -> Running {
     let app = App::builder()
         .api(Method::GET, "/", |_| async { Ok(fyrqo::text("done", 200)) })
@@ -29,6 +32,7 @@ async fn serve(limits: &str, more: &str) -> Running {
             let first = futures_util::stream::once(async { Ok(Bytes::from("begun")) });
             Ok(Response::new(Body::stream(futures_util::StreamExt::chain(first, futures_util::stream::pending()))))
         })
+        .api(Method::GET, "/large", |_| async { Ok(fyrqo::text("x".repeat(LARGE), 200)) })
         .channel(Channel::new("room"))
         .build()
         .unwrap();
@@ -100,7 +104,7 @@ async fn a_connection_that_has_asked_for_nothing_is_idle_also_half_way_through_i
     let server = serve(r#"{ "connections": 2 }"#, "").await;
     let mut a = Client::dial(&server).await;
     a.0.write_all(b"GET / HTTP/1.1\r\nhost: x\r\n").await.unwrap();
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    tokio::time::sleep(Duration::from_millis(fyrqo::defaults::CONNECTION_FIRST + 50)).await;
     let mut b = Client::dial(&server).await;
     let mut c = Client::dial(&server).await;
     assert!(c.get("/", "done").await.contains("200 OK"));
@@ -150,6 +154,38 @@ async fn a_busy_one_stays_and_a_new_one_gets_a_503_and_is_closed_a_health_check_
         assert!(Client::dial(&server).await.get("/", "done").await.contains("200 OK"), "{begins}");
         server.stop().await;
     }
+}
+
+#[tokio::test]
+async fn an_answer_is_at_work_until_its_last_byte_is_out() {
+    let server = serve(r#"{ "connections": 1 }"#, "").await;
+    let mut a = Client::dial(&server).await;
+    a.0.write_all(b"GET /large HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut flood = Vec::new();
+    for _ in 0..80 {
+        flood.push(Client::dial(&server).await);
+    }
+    let refused = Client::dial(&server).await.get("/", "}").await;
+    let mut whole = Vec::new();
+    let read = a.0.read_to_end(&mut whole).await;
+    assert!(read.is_ok() && whole.len() > LARGE, "{} bytes, {read:?}", whole.len());
+    assert!(refused.contains("503 Service Unavailable"), "{refused}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn many_who_come_at_once_have_an_answer_each() {
+    let server = serve(r#"{ "connections": 2 }"#, "").await;
+    let mut all = Vec::new();
+    for _ in 0..20 {
+        all.push(Client::dial(&server).await);
+    }
+    let answers = futures_util::future::join_all(all.iter_mut().map(|client| client.get("/events", "\r\n\r\n"))).await;
+    let count =
+        |status: &str| answers.iter().filter(|answer| answer.starts_with(&format!("HTTP/1.1 {status}"))).count();
+    assert_eq!((count("200"), count("503")), (2, 18), "{answers:?}");
+    server.stop().await;
 }
 
 #[tokio::test]

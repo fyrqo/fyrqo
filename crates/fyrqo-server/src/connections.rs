@@ -2,18 +2,26 @@
 //! been idle for the longest is closed. When none is idle, the new one is told that the server is busy and closed after
 //! it. `packages/fyrqo/src/serve/hosts/connections.ts` does the same on Node.
 //!
-//! A connection is idle while no request of it is at work: also before its first one, and while the next one's headers
-//! arrive. An answer that still goes out, an upload, an event stream and a WebSocket keep it busy.
+//! A connection is idle while no request of it is at work: also while the next one's headers arrive, and before its first
+//! one, for which it has `CONNECTION_FIRST` milliseconds. An answer that still goes out, an upload, an event stream and a
+//! WebSocket keep it busy.
 
 use crate::options::ServeOptions;
 use fyrqo::defaults as d;
 use std::collections::{BTreeMap, HashMap};
+use std::io::{IoSlice, Result as IoResult};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, ready};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_util::sync::CancellationToken;
 
 /// The open connections of the server.
 pub(crate) struct Connections {
     limit: usize,
+    /// `CONNECTION_FIRST`.
+    first: Duration,
     open: Mutex<Open>,
 }
 
@@ -24,7 +32,9 @@ struct Open {
     all: HashMap<u64, One>,
     /// How many have [`State::Counted`].
     counted: usize,
-    /// The idle ones that count, the longest idle first.
+    /// Those that count and have asked for nothing yet, the oldest first, with the time they came.
+    fresh: BTreeMap<u64, Instant>,
+    /// The others that count and are idle, the longest idle first.
     idle: BTreeMap<u64, u64>,
     /// Those above the limit, the oldest first: few, and only for as long as it takes to end them.
     extra: BTreeMap<u64, u64>,
@@ -43,7 +53,7 @@ struct One {
     state: State,
     /// Its requests at work.
     requests: usize,
-    /// Its place in `idle` or in `extra`.
+    /// Its place in `fresh` (its name), in `idle` or in `extra`.
     place: u64,
     ends: Ends,
 }
@@ -74,7 +84,8 @@ impl Connections {
     pub fn from_options(options: &ServeOptions) -> Option<Arc<Connections>> {
         let limit = options.limits.connections.unwrap_or(d::LIMIT_CONNECTIONS);
         let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-        (limit > 0).then(|| Arc::new(Connections { limit, open: Mutex::default() }))
+        let first = Duration::from_millis(d::CONNECTION_FIRST);
+        (limit > 0).then(|| Arc::new(Connections { limit, first, open: Mutex::default() }))
     }
 
     fn lock(&self) -> MutexGuard<'_, Open> {
@@ -87,9 +98,9 @@ impl Connections {
         let mut open = self.lock();
         let place = open.next();
         open.all.insert(place, One { state: State::Over, requests: 0, place, ends: ends.clone() });
-        if open.room(self.limit) {
+        if open.room(self) {
             open.count(place);
-            open.idle.insert(place, place);
+            open.fresh.insert(place, Instant::now());
         } else {
             open.leave(place);
         }
@@ -110,12 +121,22 @@ impl Open {
         }
     }
 
+    /// The one that has been idle for the longest, which is so no more.
+    fn pop_oldest(&mut self, first: Duration) -> Option<u64> {
+        let idle = self.idle.first_key_value().map(|(place, _)| *place);
+        let fresh = self.fresh.first_key_value().filter(|(_, came)| came.elapsed() >= first).map(|(place, _)| *place);
+        match fresh {
+            Some(fresh) if idle.is_none_or(|idle| fresh < idle) => self.fresh.remove(&fresh).map(|_| fresh),
+            _ => self.idle.pop_first().map(|(_, name)| name),
+        }
+    }
+
     /// Whether one more may count, after the longest idle one has made room for it.
-    fn room(&mut self, limit: usize) -> bool {
-        if self.counted < limit {
+    fn room(&mut self, connections: &Connections) -> bool {
+        if self.counted < connections.limit {
             return true;
         }
-        let Some((_, oldest)) = self.idle.pop_first() else { return false };
+        let Some(oldest) = self.pop_oldest(connections.first) else { return false };
         self.counted -= 1;
         if let Some(one) = self.all.get_mut(&oldest) {
             one.state = State::Leaving;
@@ -143,15 +164,19 @@ impl Open {
 }
 
 impl Held {
-    /// A request has come. The server may have had time again since the connection did.
+    /// A request has come.
     pub fn begin(self: &Arc<Self>) -> Busy {
         let mut open = self.connections.lock();
         let state = open.all.get(&self.name).map(|one| (one.state, one.place));
-        if let Some((State::Over, place)) = state
-            && open.room(self.connections.limit)
-        {
+        if let Some((State::Over, place)) = state {
+            // The one that makes room is above the limit until it is gone, and must not push this one out.
             open.extra.remove(&place);
-            open.count(self.name);
+            // The server may have had time again since the connection came.
+            if open.room(&self.connections) {
+                open.count(self.name);
+            } else {
+                open.leave(self.name);
+            }
         }
         let mut over = false;
         if let Some(one) = open.all.get_mut(&self.name) {
@@ -159,6 +184,7 @@ impl Held {
             over = one.state == State::Over;
             let place = one.place;
             if one.state == State::Counted {
+                open.fresh.remove(&place);
                 open.idle.remove(&place);
             }
         }
@@ -183,6 +209,7 @@ impl Drop for Held {
         let Some(one) = open.all.remove(&self.name) else { return };
         if one.state == State::Counted {
             open.counted -= 1;
+            open.fresh.remove(&one.place);
             open.idle.remove(&one.place);
         } else {
             open.extra.remove(&one.place);
@@ -203,6 +230,88 @@ impl Drop for Busy {
             one.place = place;
             open.idle.insert(place, self.held.name);
         }
+    }
+}
+
+/// The requests of an HTTP/1.1 connection whose answers hyper has as a whole. They are at work until the client has room
+/// for the last byte: hyper takes a large answer at once, and it may be on its way for long.
+#[derive(Clone, Default)]
+pub(crate) struct Leaving(Arc<Mutex<Vec<Busy>>>);
+
+impl Leaving {
+    /// `busy` until the connection has been flushed, once this drops.
+    pub fn after(&self, busy: Option<Busy>) -> AtWork {
+        AtWork { busy, leaving: Some(self.clone()) }
+    }
+
+    fn flushed(&self) {
+        let out = std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner));
+        drop(out);
+    }
+}
+
+/// A request at work until its answer is out.
+#[derive(Default)]
+pub(crate) struct AtWork {
+    busy: Option<Busy>,
+    leaving: Option<Leaving>,
+}
+
+impl From<Option<Busy>> for AtWork {
+    fn from(busy: Option<Busy>) -> AtWork {
+        AtWork { busy, leaving: None }
+    }
+}
+
+impl Drop for AtWork {
+    fn drop(&mut self) {
+        if let (Some(busy), Some(leaving)) = (self.busy.take(), &self.leaving) {
+            leaving.0.lock().unwrap_or_else(PoisonError::into_inner).push(busy);
+        }
+    }
+}
+
+/// A connection that tells when all that was written to it is out.
+pub(crate) struct Flushed<S> {
+    pub stream: S,
+    /// `None` without a limit.
+    pub leaving: Option<Leaving>,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Flushed<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<IoResult<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Flushed<S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<IoResult<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[IoSlice<'_>],
+    ) -> Poll<IoResult<usize>> {
+        Pin::new(&mut self.stream).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+
+    /// hyper asks for it once it has nothing left to write.
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<IoResult<()>> {
+        let flushed = ready!(Pin::new(&mut self.stream).poll_flush(cx));
+        if let Some(leaving) = &self.leaving {
+            leaving.flushed();
+        }
+        Poll::Ready(flushed)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<IoResult<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
     }
 }
 
@@ -236,7 +345,7 @@ mod tests {
     use super::*;
 
     fn limited(limit: usize) -> Arc<Connections> {
-        Arc::new(Connections { limit, open: Mutex::default() })
+        Arc::new(Connections { limit, first: Duration::ZERO, open: Mutex::default() })
     }
 
     /// Which of `held` have to end.
@@ -284,6 +393,42 @@ mod tests {
         drop((a, b, c));
         let open = all.lock();
         assert_eq!((open.all.len(), open.counted, open.idle.len(), open.extra.len()), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn one_that_finds_room_for_its_request_is_not_the_one_that_is_cut_off_for_it() {
+        let all = limited(1);
+        let a = all.open();
+        let at_work = a.begin();
+        let over = usize::try_from(d::CONNECTIONS_OVER).unwrap();
+        let more: Vec<_> = (0..over).map(|_| all.open()).collect();
+        drop(at_work);
+        let request = more[0].begin();
+        assert!(!request.over);
+        assert!(!more.iter().any(|h| h.ends.cut.is_cancelled()));
+        assert_eq!(ending(&[&a, &more[0]]), [true, false]);
+        drop(request);
+        drop((a, more));
+        let open = all.lock();
+        assert_eq!((open.all.len(), open.counted, open.idle.len(), open.extra.len()), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn one_that_has_just_come_has_time_for_its_first_request() {
+        let all = Arc::new(Connections { limit: 2, first: Duration::from_millis(50), open: Mutex::default() });
+        let (a, b) = (all.open(), all.open());
+        let c = all.open();
+        assert!(c.begin().over);
+        // One that has had an answer has no such time, also when it came later.
+        drop(b.begin());
+        let e = all.open();
+        assert!(!e.begin().over);
+        assert_eq!(ending(&[&a, &b]), [false, true]);
+        std::thread::sleep(Duration::from_millis(60));
+        let _f = all.open();
+        assert_eq!(ending(&[&a, &e]), [true, false]);
+        drop(a);
+        assert!(all.lock().fresh.len() <= 1);
     }
 
     #[test]

@@ -44,7 +44,6 @@ import { emitStore, preferenceName, storeOf } from './store-module.ts'
 import { checkTopLevel, isStyle } from './top-level.ts'
 
 export { type ModuleKind, moduleKind, rustModName } from './kind.ts'
-export type { HookRef } from './options.ts'
 
 export interface ModuleScan {
   file: string

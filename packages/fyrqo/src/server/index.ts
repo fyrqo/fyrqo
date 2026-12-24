@@ -55,8 +55,6 @@ export {
   json,
   notFound,
   redirect,
-  runtime,
-  sleep,
 } from './handler.ts'
 export { idempotencyCode } from './idempotency.ts'
 export type { PageScript, SecurityReporter } from './inventory.ts'
@@ -84,6 +82,7 @@ export {
   serverLifecycle,
 } from './plugins.ts'
 export { rateLimitCode } from './rate-limit.ts'
+export { runtime, sleep } from './responses.ts'
 export { decodedOr } from './route-handler.ts'
 export type {
   IslandStrategy,

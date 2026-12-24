@@ -8,6 +8,7 @@ import { type ClientHttp2Session, connect as connectHttp2 } from 'node:http2'
 import { connect, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { CONNECTION_FIRST } from '#config/defaults-hosts'
 import { Connections, type Ends, type Held } from '../../src/serve/hosts/connections.ts'
 import { endProcesses, RUNTIMES, type ServerProcess, serveProcess, until } from './processes.ts'
 
@@ -37,6 +38,8 @@ function dial(port: number): Client {
   socket.on('error', () => {})
   return { socket, seen: () => seen, open: () => open }
 }
+const WEBSOCKET =
+  'connection: upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
 const request = (path: string, more = ''): string =>
   `GET ${path} HTTP/1.1\r\nhost: x\r\n${more}\r\n`
 
@@ -57,6 +60,12 @@ const APP = `async (request, platform) => {
     const body = new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('begun')) })
     return new Response(body, { headers: { 'content-type': type } })
   }
+  if (pathname === '/large') return new Response('x'.repeat(16 << 20))
+  if (pathname === '/echo') {
+    const { socket, response } = platform.ctx.upgradeWebSocket(request)
+    socket.addEventListener('message', (e) => socket.send(e.data))
+    return response
+  }
   if (pathname === '/socket') return platform.ctx.upgradeWebSocket(request).response
   return new Response('done')
 }`
@@ -73,7 +82,7 @@ describe('the longest idle one makes room', () => {
   }
 
   test('the order is that of the last request, and a busy one is left alone', () => {
-    const c = new Connections(3)
+    const c = new Connections(3, 64, 0)
     const { ended, open } = named(c)
     const [a, b] = [open('a'), open('b')]
     open('c')
@@ -91,7 +100,7 @@ describe('the longest idle one makes room', () => {
   })
 
   test('above the limit: refused, unless there is room by the time of the request', () => {
-    const c = new Connections(1)
+    const c = new Connections(1, 64, 0)
     const { ended, open } = named(c)
     const a = open('a')
     expect(c.begin(a)).toBe(true)
@@ -106,11 +115,39 @@ describe('the longest idle one makes room', () => {
   })
 
   test('those that are told to go are few: past that the oldest is cut off', () => {
-    const c = new Connections(1, 2)
+    const c = new Connections(1, 2, 0)
     const { ended, open } = named(c)
     c.begin(open('busy'))
     for (const name of ['a', 'b', 'd', 'e']) open(name)
     expect(ended).toEqual(['a destroyed', 'b destroyed'])
+  })
+
+  test('one that finds room for its request is not the one that is cut off for it', () => {
+    const c = new Connections(1, 2, 0)
+    const { ended, open } = named(c)
+    const a = open('a')
+    c.begin(a)
+    const b = open('b')
+    open('d')
+    c.end(a)
+    expect(c.begin(b)).toBe(true)
+    expect(ended).toEqual(['a closed'])
+  })
+
+  test('one that has just come has time for its first request', async () => {
+    const c = new Connections(2, 64, 50)
+    const { ended, open } = named(c)
+    open('a')
+    const b = open('b')
+    expect(c.begin(open('d'))).toBe(false)
+    // One that has had an answer has no such time, also when it came later.
+    c.begin(b)
+    c.end(b)
+    expect(c.begin(open('e'))).toBe(true)
+    expect(ended).toEqual(['b closed'])
+    await Bun.sleep(60)
+    open('f')
+    expect(ended).toEqual(['b closed', 'a closed'])
   })
 })
 
@@ -149,15 +186,13 @@ describe.if(RUNTIMES.includes('node'))('on Node', () => {
     await fresh()
     const [a, b] = [dial(server.port), dial(server.port)]
     a.socket.write('GET / HTTP/1.1\r\nhost: x\r\n')
-    await Bun.sleep(50)
+    await Bun.sleep(CONNECTION_FIRST + 50)
     const c = dial(server.port)
     expect(await get(c, '/')).toContain('200 OK')
     expect(await until(() => !a.open(), 2000)).toBe(true)
     expect(b.open()).toBe(true)
   })
 
-  const WEBSOCKET =
-    'connection: upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
   const BUSY: [string, string, string][] = [
     ['a stream', '/stream', ''],
     ['an event stream', '/events', ''],
@@ -189,6 +224,29 @@ describe.if(RUNTIMES.includes('node'))('on Node', () => {
       expect(await get(dial(server.port), '/')).toContain('200 OK')
     })
 
+  test('an answer is at work until its last byte is out', async () => {
+    await fresh()
+    const [a, b] = [dial(server.port), dial(server.port)]
+    a.socket.write(request('/large', 'connection: close\r\n'))
+    a.socket.pause()
+    await get(b, '/events', 'begun')
+    await Bun.sleep(200)
+    for (let i = 0; i < 80; i++) dial(server.port)
+    expect(await get(dial(server.port), '/', '}')).toContain('503 Service Unavailable')
+    a.socket.resume()
+    expect(await until(() => !a.open(), 5000)).toBe(true)
+    expect(a.seen().length).toBeGreaterThan(16 << 20)
+  })
+
+  test('many who come at once have an answer each: those there is room for, and the others a 503', async () => {
+    await fresh()
+    const all = await Promise.all(
+      Array.from({ length: 20 }, () => get(dial(server.port), '/events', '\r\n\r\n')),
+    )
+    const answers = all.map((answer) => answer.slice(9, 12)).sort()
+    expect(answers).toEqual(['200', '200', ...Array(18).fill('503')])
+  })
+
   test('a flood of new ones leaves the busy ones alone, and few of its own open', async () => {
     await fresh()
     const [a, b] = [dial(server.port), dial(server.port)]
@@ -199,6 +257,48 @@ describe.if(RUNTIMES.includes('node'))('on Node', () => {
     expect(await get(dial(server.port), '/_fyrqo/health', '}')).toContain('200 OK')
   })
 })
+
+test.if(RUNTIMES.includes('node'))(
+  'limits.requests on Node: a WebSocket that leaves while it waits makes room for the next one',
+  async () => {
+    const server = await serveProcess('node', APP, {
+      reserve: 0,
+      workers: 1,
+      queue: 1,
+      limits: { requests: 1 },
+      shutdown: { timeout: 200 },
+    })
+    expect(await until(async () => (await get(dial(server.port), '/')).includes('200 OK'))).toBe(
+      true,
+    )
+    const upload = dial(server.port)
+    upload.socket.write('POST /upload HTTP/1.1\r\nhost: x\r\ncontent-length: 9\r\n\r\nhalf')
+    await Bun.sleep(50)
+    const leaves = dial(server.port)
+    leaves.socket.write(request('/socket', WEBSOCKET))
+    await Bun.sleep(50)
+    leaves.socket.destroy()
+    await Bun.sleep(50)
+    const next = get(dial(server.port), '/')
+    await Bun.sleep(50)
+    upload.socket.write('other')
+    expect(await next).toContain('200 OK')
+    // One that stays has its turn, and what it says before the answer is not lost.
+    const again = dial(server.port)
+    again.socket.write('POST /upload HTTP/1.1\r\nhost: x\r\ncontent-length: 9\r\n\r\nhalf')
+    await Bun.sleep(50)
+    const stays = dial(server.port)
+    stays.socket.write(request('/echo', WEBSOCKET))
+    await Bun.sleep(50)
+    // The text `hi`, with a mask of zeros.
+    stays.socket.write(new Uint8Array([0x81, 0x82, 0, 0, 0, 0, 0x68, 0x69]))
+    await Bun.sleep(50)
+    again.socket.write('other')
+    expect(await until(() => stays.seen().endsWith('hi'), 2000)).toBe(true)
+    expect(stays.seen()).toContain('101 Switching')
+  },
+  30_000,
+)
 
 describe.if(RUNTIMES.includes('node') && !!Bun.which('openssl'))('over TLS, on Node', () => {
   test('behind a proxy that says who it is for (the PROXY protocol) each is counted once', async () => {
@@ -216,9 +316,9 @@ describe.if(RUNTIMES.includes('node') && !!Bun.which('openssl'))('over TLS, on N
       return client
     }
     expect(await until(async () => (await get(via(), '/')).includes('200 OK'), 10_000)).toBe(true)
-    // One that has not said who it is for yet is idle too.
+    // One that has not said who it is for is idle too, after the time for a first request.
     const silent = dial(server.port)
-    await Bun.sleep(50)
+    await Bun.sleep(CONNECTION_FIRST + 50)
     const a = via()
     expect(await get(a, '/events', 'begun')).toContain('200 OK')
     expect(await until(() => !silent.open(), 2000)).toBe(true)

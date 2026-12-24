@@ -327,8 +327,10 @@ export default defineConfig({
 
 **`limits.requests`** holds beside the reserve, on every server. One more waits in `server.queue`, and past that it gets
 the same `503` with `Retry-After`. Health, readiness, metrics and profile endpoints answer at once. A visitor who leaves
-while waiting makes room for the next, and nothing runs for them. At a stop those who wait still get their turn. When
-none has come by the end of `server.shutdown.timeout`, they get the `503`, so that another instance can answer.
+while waiting makes room for the next, and nothing runs for them. (Deno and the Rust server learn that a visitor has
+left in the middle of an upload only when your code reads it: that request keeps its place in the queue, and runs.) At a
+stop those who wait still get their turn. When none has come by the end of `server.shutdown.timeout`, they get the
+`503`, so that another instance can answer.
 
 **`limits.connections`** counts connections on Node and the Rust server, those over HTTP/2 and HTTP/3 too. When one more
 comes, the one that has been idle for the longest is closed. When none is idle, the new one gets the `503` to its first
@@ -342,7 +344,8 @@ is not counted.
 | A streamed page or a download, once its answer has begun | no | no, until its last byte is out |
 | An event stream (SSE) | no | no, until it ends |
 | A WebSocket | no, once it is open | no, until it ends |
-| A connection between two requests, or before its first | no | yes |
+| A connection between two requests | no | yes |
+| A new connection, before its first request | no | after one second |
 
 - **Each TypeScript worker counts its own.** With 4 workers `requests: 50` is up to 200 on the machine. The Rust server
   is one process, and its threads share one limit.

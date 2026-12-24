@@ -357,6 +357,17 @@ export function withoutUpgrade(server: Front['http'], req: NodeRequest, rest: Bu
   server.emit(isSecure(req) ? 'secureConnection' : 'connection', socket)
 }
 
+/**
+ * Tells when the client ends `socket` while nobody reads from it: what it sends meanwhile stays for who reads next.
+ * Returns what ends the watch.
+ */
+function whenLeft(socket: Socket, left: () => void): () => void {
+  // At the end of what has come, `read(0)` gives the `end` event.
+  const look = (): void => void socket.read(0)
+  socket.on('readable', look).once('end', left).once('close', left)
+  return () => void socket.off('readable', look).off('end', left).off('close', left)
+}
+
 /** `upgrade` events: the app decides; a 101 from `upgradeWebSocket` completes the handshake. */
 export function nodeUpgradeListener(
   server: FyrqoServer,
@@ -391,14 +402,21 @@ export function nodeUpgradeListener(
         )
         return
       }
-      const request = new Request(url, { method: req.method ?? 'GET', headers })
+      const visitor = new AbortController()
+      const here = whenLeft(socket, () => visitor.abort())
+      const request = new Request(url, {
+        method: req.method ?? 'GET',
+        headers,
+        signal: visitor.signal,
+      })
       let upgraded = false
       const facts = connection(req)
       const response = await server.fetch(request, {
         ...(facts instanceof Promise ? await facts : facts),
         upgradeWebSocket: (_request, options) => {
-          if (socket.destroyed || !socket.writable)
+          if (socket.destroyed || !socket.writable || visitor.signal.aborted)
             throw new Error('Connection closed during upgrade')
+          here()
           upgraded = true
           socket.write(
             `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acceptKey(key)}\r\n\r\n`,
@@ -408,6 +426,7 @@ export function nodeUpgradeListener(
         },
       })
       if (upgraded) return
+      here()
       const body = Buffer.from(await response.arrayBuffer())
       let out = `HTTP/1.1 ${response.status} ${response.statusText || STATUS_CODES[response.status] || 'Error'}\r\n`
       response.headers.forEach((v, k) => {

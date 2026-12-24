@@ -125,3 +125,6 @@ export const VERCEL_EDGE_BUNDLED = [
   'tty',
   'url',
 ]
+
+/** Milliseconds that a new connection has for its first request, before it makes room for another one like an idle one. */
+export const CONNECTION_FIRST = 1000

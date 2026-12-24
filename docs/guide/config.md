@@ -726,6 +726,7 @@ These can't be changed, and this is why.
 | `LOG_BUFFER_BYTES` | `16777216` | Bound the memory of log lines nobody reads. |
 | `LOG_ERRORS` | `10` | Bound one entry of the log when errors name each other as their cause. |
 | `CONNECTIONS_OVER` | `64` | Only for as long as a refusal takes. Fewer would cut off health checks in a flood of new connections. |
+| `CONNECTION_FIRST` | `1000` | A visitor who has just come is not sent away for the next one. Longer, and silent connections could keep the places. |
 | `ACCEPT_RETRY_MS` | `100` | Back off after a socket accept error to avoid a busy loop. |
 | `ACCEPT_LOG_MS` | `60000` | Such errors come many times a second. One line a minute says all of it. |
 | `CONNECTION_RUNS` | `200` | A form or a write runs to its end on the Rust server when its visitor leaves. This bounds how many one connection leaves behind. |

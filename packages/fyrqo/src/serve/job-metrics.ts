@@ -50,8 +50,7 @@ export class JobMetrics {
   constructor(jobs: AppJobs, log: (what: string, error: unknown) => void) {
     this.#jobs = jobs
     // From zero, so that the first failure of a job is an increase.
-    for (const name of jobs.names ?? [])
-      for (const result of RESULTS) this.#counts[`${RUNS}${result} ${name}`] = 0
+    for (const name of jobs.names ?? []) this.#begin(name)
     this.#length = new Check(
       async () => jobs.counts?.(),
       JOBS_COUNT_TIMEOUT,
@@ -63,10 +62,16 @@ export class JobMetrics {
     )
   }
 
+  /** Every result of `job` has a count, `0` at first. */
+  #begin(job: string): void {
+    for (const result of RESULTS) this.#counts[`${RUNS}${result} ${job}`] ??= 0
+  }
+
   /** A run of `name` has ended with `result` after `ms`. A name that the build does not have is ''. */
   ran(name: string, result: JobResult, ms: number): void {
     const counts = this.#counts
     const job = this.#jobs.names?.includes(name) ? name : ''
+    if (job === '') this.#begin(job)
     const more = (key: string, n: number): void => {
       counts[key] = (counts[key] ?? 0) + n
     }
@@ -93,18 +98,18 @@ export class JobMetrics {
   }
 
   /**
-   * How long the queue is, for one worker's part of the sum. A queue that all of them share is counted by the one that
-   * is asked (`mine`), a queue in memory by each.
+   * How long the queue is. A queue in memory is each worker's own, and a part of the sum of all workers. One that they
+   * share (`shared`) is no part of it: who is asked counts it, for that answer alone.
    */
-  async length(mine: boolean): Promise<Counts> {
-    if (!this.#started || (!mine && this.#jobs.shared?.())) return {}
+  async length(shared: boolean): Promise<Counts> {
+    if (!this.#started || (this.#jobs.shared?.() ?? false) !== shared) return {}
     const length = (await this.#length.answer())?.value
     return length ? { [WAITING]: length.waiting, [DEAD]: length.dead } : {}
   }
 
   /** The runs and `length` as they are now, for the OTLP exporter. */
   async snapshot(): Promise<JobsSnapshot> {
-    const length = await this.length(true)
+    const length = { ...(await this.length(false)), ...(await this.length(true)) }
     return snapshotOf({ ...this.#counts, ...length })
   }
 }
