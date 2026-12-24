@@ -98,11 +98,14 @@ pub fn threads() -> tokio::runtime::Builder {
     threads
 }
 
-/// The tokio runtime a server runs on: `workers` worker threads. Flag errors are reported by `serve`.
+/// The tokio runtime a server runs on: `workers` worker threads, and what looks after them. Flag errors are reported by
+/// `serve`. The process may have as many files open from here on as its system lets it.
 pub fn runtime(options: &ServeOptions, argv: &[String]) -> std::io::Result<tokio::runtime::Runtime> {
     crate::open_files::raise();
     let args = parse_args(argv.to_vec()).unwrap_or_default();
-    threads().worker_threads(worker_threads(options, &args)).build()
+    let runtime = threads().worker_threads(worker_threads(options, &args)).build()?;
+    crate::lookout::begin(&runtime);
+    Ok(runtime)
 }
 
 /// What admits requests: the limit on those running, the ones running, and the ones waiting.

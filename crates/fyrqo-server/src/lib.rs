@@ -37,6 +37,7 @@ mod idle;
 pub mod jobs;
 pub mod listen;
 pub mod listeners;
+mod lookout;
 pub mod metrics;
 pub mod observe;
 mod open_files;

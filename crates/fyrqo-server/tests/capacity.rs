@@ -1,9 +1,9 @@
 //! `server.reserve` and `server.queue` (RFC 0026): at the limit, requests wait in a bounded queue; a full queue answers
 //! 503 with `Retry-After`, counted in the metrics; health answers at once. The same case as
-//! `packages/fyrqo/test/serve/capacity.test.ts`.
+//! `packages/fyrqo/test/serve/capacity.test.ts`. Below the limit, slow code of one request holds up no other.
 
 use bytes::Bytes;
-use fyrqo::{Body, Platform, Request, Response};
+use fyrqo::{App, Body, Method, Platform, Request, Response};
 use fyrqo_server::{FetchFn, ServeOptions, Server};
 use http_body_util::{BodyExt, Empty};
 use hyper_util::rt::TokioIo;
@@ -130,6 +130,73 @@ fn beside_busy_pages(first: Duration) -> Option<Duration> {
     drop(running);
     server.shutdown_background();
     slowest
+}
+
+/// The slowest of ten answers to `/` while a server with this many worker threads is at work on `/slow` for a second.
+fn beside_slow_code<F>(workers: u32, slow: fn() -> F) -> Duration
+where
+    F: Future<Output = String> + Send + 'static,
+{
+    let app = App::builder()
+        .api(Method::GET, "/slow", move |_| async move { Ok(fyrqo::text(slow().await, 200)) })
+        .api(Method::GET, "/", |_| async { Ok(fyrqo::text("ok", 200)) })
+        .build()
+        .unwrap();
+    let options =
+        ServeOptions::from_json(r#"{ "listen": ["127.0.0.1:0"], "shutdown": { "signals": false } }"#).unwrap();
+    // As a program makes it.
+    let flags = ["--workers".to_string(), workers.to_string()];
+    let server = fyrqo_server::capacity::runtime(&options, &flags).unwrap();
+    let running = server.block_on(fyrqo_server::serve(Arc::new(app), options, Vec::new())).unwrap();
+    let port = running.addr.port();
+    let client = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let slowest = client.block_on(async {
+        // The server has nothing to do before.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let slow = tokio::spawn(ask(port, "/slow"));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut slowest = Duration::ZERO;
+        for _ in 0..10 {
+            let asked = Instant::now();
+            assert_eq!(ask(port, "/").await, Some(200));
+            slowest = slowest.max(asked.elapsed());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(slow.await.unwrap(), Some(200));
+        slowest
+    });
+    drop(running);
+    server.shutdown_background();
+    slowest
+}
+
+#[test]
+fn a_request_that_computes_for_a_second_holds_up_no_other() {
+    let slowest = beside_slow_code(2, || async {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(1) {
+            std::hint::spin_loop();
+        }
+        "computed".to_string()
+    });
+    // The slow code goes on for 900 ms more.
+    assert!(slowest < Duration::from_millis(300), "{slowest:?}");
+}
+
+#[fyrqo::export]
+pub fn resize(name: &str) -> String {
+    std::thread::sleep(Duration::from_secs(1));
+    format!("{name}.webp")
+}
+
+/// A Rust function without `async` that waits for a file or computes: on a server with one thread for its requests.
+#[test]
+fn a_slow_rust_function_holds_up_no_other_request() {
+    let slowest = beside_slow_code(1, || async {
+        fyrqo::bridge::call_export(__fyrqo_export_resize, &["photo".into()]).await.unwrap().to_js_string()
+    });
+    // The slow code goes on for 900 ms more.
+    assert!(slowest < Duration::from_millis(300), "{slowest:?}");
 }
 
 #[test]

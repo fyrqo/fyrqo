@@ -9,6 +9,7 @@ use futures_util::future::Shared;
 use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Once};
 use std::task::{Context, Poll};
 
@@ -139,6 +140,9 @@ impl Platform for Unvisited {
     }
     fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
         self.0.sleep(ms)
+    }
+    fn block(&self, quick: &AtomicU32, call: &mut dyn FnMut()) {
+        self.0.block(quick, call);
     }
     fn fetch(&self, request: crate::fetch::Request) -> BoxFuture<'static, Result<crate::fetch::Exchange, String>> {
         self.0.fetch(request)
