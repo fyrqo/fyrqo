@@ -7,7 +7,17 @@ use fyrqo::{AppBuilder, AppOptions, ClientManifest, Platform};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::Arc;
+
+/// How `main` ends after [`start`] or [`crate::run`]: what kept a server from its start is told in its own words, and the
+/// exit code is 1. A `main` that returns the error itself prints it as Rust writes a value.
+pub fn exit_code(result: std::io::Result<()>) -> ExitCode {
+    let Err(e) = result else { return ExitCode::SUCCESS };
+    let said = e.to_string();
+    eprintln!("{}{said}", if said.starts_with("[fyrqo]") { "" } else { "[fyrqo] " });
+    ExitCode::FAILURE
+}
 
 /// The build output directory: `FYRQO_DIST`, else the parent of the binary's directory
 /// (`dist/server/app` → `dist`).

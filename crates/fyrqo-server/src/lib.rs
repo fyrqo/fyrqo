@@ -76,10 +76,10 @@ pub use host::{Running, serve};
 pub use options::ServeOptions;
 pub use server::{Fetch, FetchFn, LogEntry, Server, ServerPlatform};
 pub use service::FetchService;
-pub use start::start;
+pub use start::{exit_code, start};
 
 /// Runs `app` until a shutdown signal: reads `server.json` options if given and the process
-/// arguments. The usual `main` of a Fyrqo Rust app.
+/// arguments. The usual `main` of a Fyrqo Rust app, with [`exit_code`].
 pub fn run(app: impl Fetch, options: ServeOptions) -> std::io::Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     // `workers` threads (RFC 0026): known before the runtime starts.

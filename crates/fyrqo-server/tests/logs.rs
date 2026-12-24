@@ -1,5 +1,6 @@
 //! The log of a real process: a line that can't be written (a full disk, a pipe whose reader ended) is lost and counted
-//! while the server goes on answering, and an audit event outlives its request and a hook that fails.
+//! while the server goes on answering, and an audit event outlives its request and a hook that fails. What keeps a
+//! server from its start, or from its next visitor, is said there too.
 //!
 //! No test harness (`harness = false`): it writes to standard output itself, which is what these tests take away. This
 //! program starts itself again as the server.
@@ -11,7 +12,7 @@ use fyrqo::{App, EndpointModule, Method, Revalidate, Route, Value, text};
 use fyrqo_server::ServeOptions;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -23,10 +24,11 @@ const AUDIT: &str = "FYRQO_LOGS_TEST_AUDIT";
 /// The server's `logs.format`: `json` without it.
 const FORMAT: &str = "FYRQO_LOGS_TEST_FORMAT";
 
-fn main() {
+fn main() -> ExitCode {
     if let Ok(started) = std::env::var(STARTED) {
-        return serve(Path::new(&started));
+        return fyrqo_server::exit_code(serve(Path::new(&started)));
     }
+    a_server_that_does_not_start_says_why_in_one_line();
     #[cfg(target_os = "linux")]
     {
         lost_lines_are_counted("a full disk");
@@ -41,6 +43,7 @@ fn main() {
         no_line_begins_with_a_visitors_text("text");
         a_refresh_that_fails_is_named_without_the_query();
     }
+    ExitCode::SUCCESS
 }
 
 /* ------------------------------------------------------------- the server */
@@ -119,18 +122,19 @@ fn rate() -> Route {
     route
 }
 
-fn serve(started: &Path) {
+fn serve(started: &Path) -> std::io::Result<()> {
     let logs = serde_json::json!({ "format": std::env::var(FORMAT).unwrap_or("json".into()) });
     let options = serde_json::json!({ "port": 0, "host": "127.0.0.1", "logs": logs, "metrics": true });
     let options = ServeOptions::from_json(&options.to_string()).unwrap();
-    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
+    fyrqo_server::capacity::runtime(&options, &["--workers".into(), "2".into()])?.block_on(async {
         let app = Arc::new(app(started.with_extension("told")));
-        let running = fyrqo_server::serve(app, options, Vec::new()).await.unwrap();
+        let running = fyrqo_server::serve(app, options, Vec::new()).await?;
         let made = started.with_extension("part");
-        std::fs::write(&made, running.addr.port().to_string()).unwrap();
-        std::fs::rename(made, started).unwrap();
+        std::fs::write(&made, running.addr.port().to_string())?;
+        std::fs::rename(made, started)?;
         running.wait().await;
-    });
+        Ok(())
+    })
 }
 
 /* -------------------------------------------------------------- the tests */
@@ -152,12 +156,16 @@ impl Drop for Process {
 
 impl Process {
     fn start(name: &str, out: Stdio, err: Stdio, with: Option<(&str, &str)>) -> Process {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.stdout(out).stderr(err).envs(with);
+        Process::run(name, command)
+    }
+
+    fn run(name: &str, mut command: Command) -> Process {
         let dir = std::env::temp_dir().join(format!("fyrqo-logs-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let started = dir.join("started");
-        let mut command = Command::new(std::env::current_exe().unwrap());
-        command.env(STARTED, &started).stdout(out).stderr(err).stdin(Stdio::null());
-        command.envs(with);
+        command.env(STARTED, &started).stdin(Stdio::null());
         let mut process = Process { child: command.spawn().unwrap(), port: 0, dir };
         while !started.exists() {
             assert!(process.child.try_wait().unwrap().is_none(), "the server ended at its start");
@@ -183,6 +191,19 @@ impl Process {
         assert!(Command::new("kill").arg(self.child.id().to_string()).status().unwrap().success());
         assert!(self.child.wait().unwrap().success());
     }
+}
+
+fn a_server_that_does_not_start_says_why_in_one_line() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = taken.local_addr().unwrap();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.env(STARTED, "never").env("PORT", address.port().to_string()).stdin(Stdio::null());
+    let ended = command.output().unwrap();
+    let said = String::from_utf8(ended.stderr).unwrap();
+    assert_eq!(ended.status.code(), Some(1), "{said}");
+    assert!(said.starts_with(&format!("[fyrqo] can't listen on {address}: ")), "{said}");
+    assert_eq!(said.lines().count(), 1, "{said}");
+    println!("ok: a server that does not start says why, in one line");
 }
 
 #[cfg(target_os = "linux")]

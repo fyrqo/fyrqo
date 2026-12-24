@@ -7,11 +7,14 @@ graceful shutdown. It has the same options, defaults and flags (`--port`, `--hos
 as the TypeScript server `@fyrqo/serve`, and both pass one conformance suite.
 
 ```rust
-fn main() -> std::io::Result<()> {
+fn main() -> std::process::ExitCode {
     let app = fyrqo::App::builder()/* … */.build().expect("app");
-    fyrqo_server::run(app, fyrqo_server::ServeOptions::default())
+    fyrqo_server::exit_code(fyrqo_server::run(app, fyrqo_server::ServeOptions::default()))
 }
 ```
+
+`exit_code` says in one line why a server did not start (a port that is taken, a variable that is
+missing), and ends with code 1.
 
 `FetchService` mounts an app in tower or axum. `fyrqo build --runtime rust` generates the
 `main` for you.
