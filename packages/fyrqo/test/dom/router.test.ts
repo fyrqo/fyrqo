@@ -105,9 +105,11 @@ const ended = (): Promise<CustomEvent> =>
   )
 
 const nativeFetch = globalThis.fetch
+const nativeBlob = Response.prototype.blob
 // Other test files share this process: give them the real fetch back, and a page that no router works on.
 afterAll(() => {
   globalThis.fetch = nativeFetch
+  Response.prototype.blob = nativeBlob
   Reflect.deleteProperty(document.body, '$$tag')
   shared.state.value = 'idle'
   shared.to.value = null
@@ -115,6 +117,11 @@ afterAll(() => {
 })
 
 beforeAll(async () => {
+  // As in browsers: the headers say the type of a file. Bun 1.4 forgets it for one that it reads from a stream.
+  Response.prototype.blob = async function (this: Response) {
+    const file = await nativeBlob.call(this)
+    return file.type ? file : new Blob([file], { type: this.headers.get('content-type') ?? '' })
+  }
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request =
       input instanceof Request ? input : new Request(new URL(String(input), location.href), init)
@@ -2334,7 +2341,9 @@ test('the texts of the islands come before a page in another language, also whil
   // The code of the first one is still on its way, and `fyrqo/i18n` with it: nobody else loads them.
   Object.assign(globalThis, { __FYRQO_I18N_ON__: true, saw: [] })
   const page = (lang: string, name: string): string => {
-    const texts = `data:text/javascript,saw.push("${name} "+document.documentElement.lang)`
+    const code = `saw.push("${name} "+document.documentElement.lang)`
+    // (Bun 1.4 runs no other `data:` module.)
+    const texts = `data:text/javascript;base64,${btoa(code)}`
     const island = `<fyrqo-island data-c="/i.js" data-l='${texts}'></fyrqo-island>`
     return doc_(name, `<h1>${name}</h1>${island}`).replace('lang="en"', `lang="${lang}"`)
   }
