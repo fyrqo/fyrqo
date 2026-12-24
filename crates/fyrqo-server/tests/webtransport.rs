@@ -196,13 +196,17 @@ impl Visitor {
 
 #[tokio::test]
 async fn a_visitor_is_let_in_by_origin_and_path_and_talks_to_the_channel() {
-    let host = host(Channel::new("room"), 8, Duration::from_secs(4)).await;
+    let history = handler_fn(|_, _| async { Ok(Value::str("x".repeat(100_000))) });
+    let host = host(Channel::new("room").handler("history", history), 8, Duration::from_secs(4)).await;
     let path = format!("{CHANNEL_PREFIX}room");
     for (path, origin) in [(path.as_str(), "https://other.test"), ("/admin", ORIGIN)] {
         assert!(matches!(host.connect(path, origin).await, Err(ConnectingError::SessionRejected)));
     }
     let mut visitor = host.visit().await;
     assert_eq!(visitor.ask(PING).await, PONG);
+    // An answer larger than what a client may send.
+    let answer = visitor.ask(r#"{"t":"rpc","id":1,"m":"history","d":null}"#).await;
+    assert_eq!(answer, format!(r#"{{"t":"rpc","id":1,"d":"{}"}}"#, "x".repeat(100_000)));
     host.stop().await;
     within(visitor.connection.closed()).await;
 }

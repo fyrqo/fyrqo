@@ -126,6 +126,7 @@ export function handler(
   }
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
     em.keep(fn.body)
+    em.waits(fn.body)
     if (kind === 'data' || kind === 'job') return `${binds} Ok(${em.expr(fn.body, inner)})`
     const answers = em.answers(fn.body, inner)
     if (kind === 'before')

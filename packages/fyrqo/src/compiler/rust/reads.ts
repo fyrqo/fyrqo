@@ -1,7 +1,7 @@
 /**
- * Whether code only reads: it makes a value from others, and nothing else notices that it ran. `console.log(…)` writes
- * nothing on the Rust runtime, so an argument of this kind may be left out there, also one Rust can't run
- * (`new Date()`). One that calls a function of the app, awaits or assigns may not.
+ * Whether code only reads: it makes a value from others, and nothing else notices that it ran. An argument of
+ * `console.log(…)` that is of this kind may be left out on the Rust runtime when Rust can't run it
+ * (`process.memoryUsage()`). One that calls a function of the app, awaits or assigns may not.
  */
 import { type AnyNode, asNode, unwrapTs } from '../ast.ts'
 import { COPYING, READING, WRITING } from '../effects.ts'

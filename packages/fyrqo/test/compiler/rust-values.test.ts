@@ -443,6 +443,9 @@ test('put() of R2 gives what it stored, and takes the options the Rust Worker pa
   expect(why(file("{ httpMetadata: { cacheControl: 'no-store' } }"))).toMatch(only('contentType'))
   expect(why("KV.put('a', 'b', { expirationTtl: 60 })")).toBeUndefined()
   expect(why("KV.put('a', 'b', { metadata: { a: 1 } })")).toMatch(only('expirationTtl'))
+  expect(why("KV.get(['a', 'b'])")).toMatch(/One key at a time is portable: `await Promise\.all\(/)
+  const both = 'await Promise.all([ctx.platform.env.KV.get(k), ctx.platform.env.KV.get(k)])'
+  expect(refused(loader(`const k = 'a'; return ${both}`), PAGE, { bindings })).toBeUndefined()
   // Options from elsewhere are looked at when the code runs.
   const later = (call: string): string =>
     emit(
@@ -467,14 +470,28 @@ let made = 0
 const count = (x) => { made = made + 1; return x }
 export const loader = ({ url }) => { console.log(${args}); return url.pathname }
 export default function Page(props) { return <p>{props.data}</p> }`
-  const plain = emit(log("'seen'"))
 
-  test('writes nothing in Rust, and what its arguments run does run there', () => {
-    expect(plain).not.toContain('seen')
-    expect(emit(log('count(url.pathname)'))).toMatch(/let _ = [\w:]*f_count\(/)
+  test('writes the values of its arguments, to standard output or standard error', () => {
+    const written = (method: string): string =>
+      emit(log("'seen', count(url.pathname)").replace('.log(', `.${method}(`))
+    for (const [methods, to] of [
+      [['log', 'info', 'debug'], 'fyrqo::console::out'],
+      [['warn', 'error'], 'fyrqo::console::err'],
+      // They keep a clock or draw a table: what their arguments run is all that is left of them.
+      [['time', 'table'], 'let _ = '],
+    ] as const)
+      for (const method of methods) {
+        const [, line = ''] = written(method).split(to)
+        expect([method, line]).toEqual([
+          method,
+          expect.stringMatching(/^\(?&?fyrqo::Value::array\(vec!\[fyrqo::Value::str\("seen"\), /),
+        ])
+        expect(line).toMatch(/[\w:]*f_count\(/)
+      }
+    expect(emit(log('...[1, 2], 3'))).toContain('fyrqo::console::out(&fyrqo::js::spread_array(')
   })
 
-  test('an argument that only reads may be one that Rust can not run', () => {
+  test('the code of an argument that only reads stands for a value that Rust can not make', () => {
     for (const args of [
       'new Date()',
       'new Date().toLocaleTimeString()',
@@ -484,8 +501,21 @@ export default function Page(props) { return <p>{props.data}</p> }`
       "new Intl.NumberFormat('en').format(made)",
       "'© ' + new Date().getFullYear()",
       '[new Map([[1, 2]]).size, url.pathname.normalize()]',
-    ])
-      expect(emit(log(args))).toBe(plain)
+      '() => count(1)',
+    ]) {
+      const tsOnly: string[] = []
+      const code = emit(log(`url.host, ${args}`), PAGE, { tsOnly })
+      const [, line = ''] = code.split('fyrqo::console::out(')
+      expect(line).toStartWith(
+        `&fyrqo::Value::array(vec![v_url.get("host"), fyrqo::Value::str(${JSON.stringify(`<${args}>`)})]));`,
+      )
+      // The build says so, with the place and with what there is instead.
+      expect(tsOnly).toEqual([
+        expect.stringMatching(
+          /^\/app\/src\/routes\/\+page\.tsx:4:\d+: .+ The log of the Rust server /,
+        ),
+      ])
+    }
   })
 
   test('any other one stops the build', () => {

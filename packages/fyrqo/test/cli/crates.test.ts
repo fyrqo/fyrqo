@@ -548,6 +548,27 @@ test("a crate's hooks called from the TS runtime: the context goes as JSON, loca
     'rust',
     'body',
   ])
+  // The `Err` of a hook is thrown, once the headers it has set are there: an HTTP error as `error()` gives one, an
+  // answer with nothing of the original's body, or what failed.
+  const moved = { status: 303, headers: [['location', '/login']], body: null }
+  const refusals: [given: object, wanted: object][] = [
+    [
+      { status: 401, message: 'Sign in' },
+      { status: 401, message: 'Sign in' },
+    ],
+    [{ response: moved }, { status: 303, body: null }],
+    [{ message: 'the directory is away' }, { message: 'the directory is away' }],
+  ]
+  for (const [given, wanted] of refusals) {
+    set.length = 0
+    answers['my_server.tenant'] = { thrown: given, headers: [['x-tenant', 'none']] }
+    answers['my_server.stamp'] = { thrown: given }
+    for (const call of [() => tenant(ctx), () => stamp({ ctx, response: new Response('body') })]) {
+      const caught = await call().catch((e: unknown) => ({ caught: e }))
+      expect(caught).toEqual({ caught: expect.objectContaining(wanted) })
+    }
+    expect(set).toEqual([['x-tenant', 'none']])
+  }
 })
 
 /** The `rust:my_server` module the TS build makes, its addon a stand-in whose `call` is answered by `answer`. */

@@ -50,7 +50,13 @@ fn certified(cert: &[u8], key: &[u8]) -> Result<CertifiedKey, String> {
         .map_err(|e| format!("[fyrqo] server.tls.key: {}", pem_error(&e, "private key")))?;
     let signer = rustls::crypto::aws_lc_rs::sign::any_supported_type(&key)
         .map_err(|_| "[fyrqo] server.tls.key: not a key type TLS can sign with (RSA, ECDSA or Ed25519)".to_string())?;
-    Ok(CertifiedKey::new(certs, signer))
+    let pair = CertifiedKey::new(certs, signer);
+    // A renewal replaces two files, and one of them can come later or not at all. No client accepts what is signed with
+    // the key of another certificate.
+    if let Err(rustls::Error::InconsistentKeys(rustls::InconsistentKeys::KeyMismatch)) = pair.keys_match() {
+        return Err("[fyrqo] server.tls: the certificate and the key do not belong together".into());
+    }
+    Ok(pair)
 }
 
 /// What is wrong with a PEM file, in words that quote none of it: a parse error can quote a line, and a
@@ -109,14 +115,14 @@ fn make_self_signed(names: &[String], days: u64) -> Result<(String, String), Str
     Ok((cert.pem(), key.serialize_pem()))
 }
 
-/// The self-signed certificate for `names` in `dir`: the one kept there while it is valid and covers the same names,
-/// else a new one (written there, the key readable by this user only). `fyrqo/serve` keeps it in the same files.
-/// (cert PEM, key PEM, whether it was made now).
+/// The self-signed certificate for `names` in `dir`: the one kept there while it is valid, covers the same names and has
+/// its key (two servers that start at once write both files), else a new one (written there, the key readable by this
+/// user only). `fyrqo/serve` keeps it in the same files. (cert PEM, key PEM, whether it was made now).
 pub fn self_signed_files(dir: &Path, names: &[String], days: u64) -> Result<(String, String, bool), String> {
     let (cert_path, key_path) = (dir.join("cert.pem"), dir.join("key.pem"));
     if let (Ok(cert), Ok(key)) = (std::fs::read_to_string(&cert_path), std::fs::read_to_string(&key_path))
-        && let Some(Ok(der)) = CertificateDer::pem_slice_iter(cert.as_bytes()).next()
-        && let Some((not_after, kept)) = crate::x509::certificate_facts(&der)
+        && let Ok(pair) = certified(cert.as_bytes(), key.as_bytes())
+        && let Some((not_after, kept)) = pair.cert.first().and_then(|der| crate::x509::certificate_facts(der))
     {
         let now = fyrqo::js::iso_string(
             SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64),

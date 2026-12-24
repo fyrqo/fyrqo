@@ -175,6 +175,8 @@ async fn a_file_is_found_by_its_address_however_that_is_escaped() {
         ("/items/a%2Fb", "items/a%2Fb.html"),
         ("/items/a/b", "items/a/b.html"),
         ("/items%2Fa%20b", "items/a b.html"),
+        ("/./about", "about.html"),
+        ("/ar/../items/%2E/a%20b", "items/a b.html"),
     ] {
         assert_eq!(text(&s, target).await, (200, file.to_string()), "{target}");
     }

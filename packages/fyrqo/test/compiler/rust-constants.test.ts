@@ -148,6 +148,50 @@ export const LABELS = [__fq_t(0, 'Home')]
   expect(code).toContain('pub fn k_LABELS(r: &fyrqo::Render) -> fyrqo::Result<fyrqo::Value>')
 })
 
+/** What the Rust code reads as JSON. */
+const tables = (code: string): unknown[] =>
+  [...code.matchAll(/fyrqo::js::from_json\(("(?:[^"\\]|\\.)*")\)/g)].map(([, text = '']) =>
+    JSON.parse(JSON.parse(text)),
+  )
+
+test('a table goes into the program as JSON, with every value it has', () => {
+  const rows = Array.from({ length: 5000 }, (_, id) => ({
+    id,
+    'the name': `Shelf "${id}"\n\\ é 日本 😀`,
+    price: id / 8 - 3,
+    tags: ['new', null, true, []],
+    maker: {},
+  }))
+  const code = (list: string): string =>
+    emit(`export const STOCK = ${list} as const satisfies unknown[]\nlet at = 0`)
+  expect(tables(code(JSON.stringify(rows)))).toEqual([rows])
+  expect(code(JSON.stringify(rows))).toContain('Ok(K_STOCK.data(|| fyrqo::js::from_json("[{')
+  // Code in it, or a value that JSON lacks: it stays Rust code.
+  const row = `{ text: '${'x'.repeat(2000)}', at: `
+  for (const value of ['undefined', '-0', 'Date.now()', '[1e999]', '{ ...{} }'])
+    expect(tables(code(`[${row}${value} }]`))).toEqual([])
+  expect(tables(code(`[${row}'\\ud83d' }]`))).toEqual([[{ text: 'x'.repeat(2000), at: '�' }]])
+  expect(tables(code("[{ id: 1, text: 'short' }]"))).toEqual([])
+})
+
+test('a `.json` file is the value it holds, and its fields have names', () => {
+  const plans = { free: { price: 0 }, 'per seat': [1, 'é\ud83d'] }
+  const code = (names: string): string =>
+    emitModule(
+      scan('src/lib/a.ts', `import ${names} from './plans.json'\nexport const all = () => 1`),
+      { resolve: () => undefined, file: (_, spec) => (spec === './plans.json' ? plans : 'none') },
+    )
+  const read = { ...plans, 'per seat': [1, 'é�'] }
+  expect(tables(code('plans'))).toEqual([read])
+  expect(tables(code("plans, { free, 'per seat' as seat }"))).toEqual([
+    read,
+    read.free,
+    read['per seat'],
+  ])
+  expect(code('{ nothing }')).toContain('Ok(FILE_nothing.data(|| fyrqo::Value::Undefined))')
+  expect(() => code('* as plans')).toThrow(/a\.ts:1:8: `import \* as` of a file is not portable/)
+})
+
 test('code at the top level still has to be portable', () => {
   expect(() => emit('export const PRICES = new Map([[1, 2]])')).toThrow(PortableError)
 })

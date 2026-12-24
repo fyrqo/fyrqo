@@ -29,7 +29,10 @@ for (const [name, make] of [
     expect(await kv.get('short')).toBeNull()
     await kv.delete('a')
     expect(await kv.get('a')).toBeNull()
-    expect(kv.set('f', () => 1)).rejects.toThrow('not JSON-serializable')
+    for (const none of [undefined, () => 1])
+      await expect(kv.set('f', none)).rejects.toThrow(
+        'ctx.kv.set("f"): the value is not JSON-serializable',
+      )
   })
 }
 

@@ -1,11 +1,13 @@
 //! Glue between compiled TS and Rust types: responses built from JS values, and arguments
 //! for `rust:` functions.
 
+use crate::error::unless_panic;
 use crate::js::Value;
 use crate::response::{TEXT, null_body_status};
 use crate::{Body, Response, Result};
 use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderValue, StatusCode};
+use std::sync::atomic::AtomicU32;
 
 /// Converts a JS value into a typed argument for a `rust:` function.
 pub fn arg<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T> {
@@ -13,16 +15,23 @@ pub fn arg<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T> {
 }
 
 /// Calls a `#[fyrqo::export]` wrapper with JS values. An `Err` is thrown as an `Error` with its text, which the log,
-/// `handleError` and a `catch` see, and the visitor does not.
+/// `handleError` and a `catch` see, and the visitor does not. So is a panic, as by the addon of the TypeScript runtime.
 pub async fn call_export(
     f: fn(Vec<serde_json::Value>) -> crate::BoxFuture<'static, std::result::Result<serde_json::Value, String>>,
     args: &[Value],
 ) -> Result<Value> {
     let json = args.iter().map(Value::json_tree).collect::<Result<_>>()?;
-    match f(json).await {
-        Ok(v) => Ok(Value::from(v)),
-        Err(e) => Err(crate::other(e)),
-    }
+    let call = async { f(json).await.map(Value::from).map_err(crate::other) };
+    unless_panic("a Rust function", call).await
+}
+
+/// Calls a function of the app without `async`, on the host's terms ([`crate::Platform::block`]): what the wrapper of
+/// `#[fyrqo::export]` and `#[fyrqo::api]` does.
+pub fn call_plain<T>(quick: &AtomicU32, call: impl FnOnce() -> T) -> T {
+    let Some(platform) = crate::platform::current() else { return call() };
+    let (mut call, mut out) = (Some(call), None);
+    platform.block(quick, &mut || out = call.take().map(|call| call()));
+    out.unwrap_or_else(|| unreachable!("a host runs what it is given"))
 }
 
 /// `response.headers.set(name, value)`.

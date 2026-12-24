@@ -170,13 +170,20 @@ mod native {
             let mut turn = Turn { inner: inner.clone(), origin, permit: None };
             let waiting = inner.semaphore(&turn.origin).acquire_owned();
             turn.permit = Some(waiting.await.map_err(|e| e.to_string())?);
+            let body = request.body.unwrap_or_default();
+            // Fetch says so for a method that means to send something: without it some servers answer 411.
+            let nothing = body.is_empty()
+                && matches!(request.method, http::Method::POST | http::Method::PUT | http::Method::PATCH);
             let mut req = http::Request::builder()
                 .method(request.method)
                 .uri(request.url.as_str())
-                .body(Full::new(request.body.unwrap_or_default()))
+                .body(Full::new(body))
                 .map_err(|e| e.to_string())?;
             *req.headers_mut() = request.headers;
             let headers = req.headers_mut();
+            if nothing {
+                headers.insert(http::header::CONTENT_LENGTH, http::HeaderValue::from_static("0"));
+            }
             if !headers.contains_key(http::header::ACCEPT_ENCODING) {
                 headers.insert(http::header::ACCEPT_ENCODING, http::HeaderValue::from_static(d::FETCH_ACCEPT_ENCODING));
             }

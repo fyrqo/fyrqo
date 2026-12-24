@@ -15,12 +15,14 @@ mod checked;
 mod deep;
 mod json;
 mod module;
+mod text;
 pub(crate) use checked::thrown;
 pub use checked::{Fault, fields_of, kind, object};
 pub(crate) use deep::each_leaf;
 pub use deep::{List, Object};
-pub use json::{json_parse, parse};
+pub use json::{from_json, json_parse, parse};
 pub use module::{Constant, Localized, Module};
+pub use text::Text;
 
 /// How deep the lists and objects may be nested in what the runtime keeps as a tree of serde_json, which goes through
 /// its values by calling itself: what it reads back, with room for what is around them.

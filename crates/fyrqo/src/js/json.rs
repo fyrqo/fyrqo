@@ -69,6 +69,12 @@ pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
     Ok(value)
 }
 
+/// Data that the app has written out, from the JSON the build made of it: a large table, an imported `.json` file, the
+/// `ImageSource` of an imported image.
+pub fn from_json(text: &str) -> Value {
+    parse(text).unwrap_or_default()
+}
+
 /// `JSON.parse(text)` in compiled code, and `await res.json()`.
 ///
 /// # Errors

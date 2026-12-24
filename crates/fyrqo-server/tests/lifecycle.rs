@@ -657,6 +657,39 @@ async fn a_client_that_takes_nothing_of_an_answer_is_let_go() {
     server.stop().await;
 }
 
+/// `keepAliveTimeout` over HTTP/2: a browser answers the server's PINGs for as long as its tab is open, which is not a
+/// request. The time begins when the last answer has gone out.
+#[tokio::test]
+async fn an_http2_connection_without_a_request_is_closed_too() {
+    let app = FetchFn(|_: Request, _: Arc<dyn Platform>| async {
+        // Longer than the limit before the answer, and in the middle of it.
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        let late = futures_util::stream::once(async {
+            tokio::time::sleep(Duration::from_millis(1300)).await;
+            Ok(Bytes::from_static(b"late"))
+        });
+        http::Response::new(fyrqo::Body::stream(late))
+    });
+    let options = r#"{ "shutdown": { "signals": false }, "limits": { "keepAliveTimeout": 1, "headersTimeout": 500 } }"#;
+    let options = ServeOptions::from_json(options).unwrap();
+    let server = fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap();
+    let (mut send, driver) = http2(&server).await;
+    let answer = send.send_request(order(&server)).await.unwrap();
+    assert_eq!(answer.into_body().collect().await.unwrap().to_bytes(), "late");
+    let idle = std::time::Instant::now();
+    // The client holds on to it.
+    let closed = tokio::time::timeout(Duration::from_secs(5), driver).await;
+    closed.expect("an idle HTTP/2 connection stays open").unwrap();
+    assert!(idle.elapsed() >= Duration::from_millis(900), "closed after {:?}", idle.elapsed());
+    assert!(send.is_closed());
+
+    // Neither is one kept that never says a word.
+    let mut silent = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), silent.read_to_end(&mut Vec::new())).await;
+    ended.expect("a client that says nothing keeps its connection").unwrap();
+    server.stop().await;
+}
+
 /// Over HTTP/2 the answer ends that the client takes nothing of, and the others of the connection go on.
 #[tokio::test]
 async fn an_http2_answer_that_the_client_takes_nothing_of_ends_alone() {

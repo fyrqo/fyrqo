@@ -322,12 +322,7 @@ fn content_key(enc: Encoding, level: u32, raw: &[u8]) -> String {
 }
 
 fn add_vary(h: &mut HeaderMap) {
-    let vary = h.get(header::VARY).and_then(|v| v.to_str().ok());
-    if let Some(v) = fyrqo::http_rules::vary_with(vary, "accept-encoding")
-        && let Ok(v) = HeaderValue::from_str(&v)
-    {
-        h.insert(header::VARY, v);
-    }
+    fyrqo::http_rules::add_vary(h, "accept-encoding");
 }
 
 fn with_vary(mut r: Response) -> Response {

@@ -620,6 +620,7 @@ impl Server {
         observe: fyrqo::timing::Observe,
     ) -> (Response, Option<String>, Option<String>, String) {
         let (mut parts, body) = request.into_parts();
+        fyrqo::http_rules::one_line_each(&mut parts.headers);
         let remote = conn.remote.clone();
         let mut ip = remote.clone();
         let mut scheme = parts.uri.scheme_str().unwrap_or("http").to_string();
@@ -663,7 +664,7 @@ impl Server {
         if let Some(uri) = uri {
             parts.uri = uri;
         }
-        let path = parts.uri.path().to_string();
+        let path = fyrqo::url::pathname(parts.uri.path());
         let log_path = path_and_query.clone();
         let id = self.id_header.as_ref().map(|h| {
             let incoming = if self.trust == Trust::None {

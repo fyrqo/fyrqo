@@ -1,7 +1,8 @@
 /**
  * `server.tls` read from disk for the TypeScript hosts: the certificate files (or PEM text), the client CA, and the
- * self-signed certificate kept in `.fyrqo/tls/` (RFC 0031 §4). `node:fs`, which Bun and Deno have too.
+ * self-signed certificate kept in `.fyrqo/tls/` (RFC 0031 §4). `node:fs` and `node:crypto`, which Bun and Deno have too.
  */
+import { createPublicKey } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readEnv } from '#config'
@@ -43,6 +44,10 @@ export function selfSignedDir(env: Readonly<Record<string, unknown>> = {}): stri
 const sameNames = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n')
 
+/** Whether the certificate `der` holds the public half of `key`. (Deno does not have Node's `checkPrivateKey`.) */
+const isKeyOf = (der: Uint8Array, key: string): boolean =>
+  Buffer.from(der).includes(createPublicKey(key).export({ type: 'spki', format: 'der' }))
+
 /** Writes `text` to `path` through a temporary file, so a reader never sees half of it. */
 function writeAtomic(path: string, text: string, mode: number): void {
   const temp = `${path}.${process.pid}.tmp`
@@ -53,8 +58,9 @@ function writeAtomic(path: string, text: string, mode: number): void {
 }
 
 /**
- * The self-signed certificate for `names` in `dir`: the one kept there while it is valid and covers the same names,
- * else a new one (written there, the key readable by this user only). Both runtimes keep it in the same files.
+ * The self-signed certificate for `names` in `dir`: the one kept there while it is valid, covers the same names and has
+ * its key (two servers that start at once write both files), else a new one (written there, the key readable by this
+ * user only). Both runtimes keep it in the same files.
  */
 export async function selfSignedFiles(
   dir: string,
@@ -68,7 +74,7 @@ export async function selfSignedFiles(
     const cert = readFileSync(certPath, 'utf8')
     const key = readFileSync(keyPath, 'utf8')
     const [der] = fromPem(cert, 'CERTIFICATE')
-    if (der) {
+    if (der && isKeyOf(der, key)) {
       const facts = certificateFacts(der)
       if (Date.parse(facts.notAfter) > now.getTime() && sameNames(facts.names, names))
         return { cert, key, made: false }

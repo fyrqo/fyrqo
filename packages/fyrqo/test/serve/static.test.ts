@@ -78,6 +78,8 @@ for (const [name, files] of [
       expect(await text('/items/a%2Fb')).toBe('items/a%2Fb.html')
       expect(await text('/items/a/b')).toBe('items/a/b.html')
       expect(await text('/items%2Fa%20b')).toBe('items/a b.html')
+      expect(await text('/./about')).toBe('<h1>about</h1>')
+      expect(await text('/ar/../items/%2E/a%20b')).toBe('items/a b.html')
       const always = { trailingSlash: 'always' as const }
       expect(await (await serve(get('/ar/%D8%AD%D9%88%D9%84/'), always))?.text()).toBe(
         'ar/حول.html',

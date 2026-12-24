@@ -3,7 +3,7 @@
  * the members of their workspaces, and what these use by `path`. And the features that cargo compiles each one with.
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { record } from '#config/guards'
 import { holds, type RustTarget, WASM_TARGET } from './rust-source.ts'
 
@@ -26,6 +26,7 @@ interface Manifest {
   /** A crate of procedural macros: it runs in the compiler, and has nothing an app could call. */
   macros: boolean
   members: string[]
+  exclude: string[]
   /** Each feature with what it asks for. */
   features: Map<string, string[]>
   dependencies: Dependency[]
@@ -127,19 +128,23 @@ function readManifest(dir: string, target: RustTarget | undefined): Manifest | u
     macros: lib['proc-macro'] === true || lib.proc_macro === true,
     /** `["crates/*", "server"]`. */
     members: list(record(toml.workspace)?.members),
+    /** `["crates/tools"]`: folders. */
+    exclude: list(record(toml.workspace)?.exclude),
     features: featuresOf(toml, uses),
     dependencies: uses,
   }
 }
 
-/** The folders of a workspace's members. */
-function memberDirs(root: string, members: readonly string[]): string[] {
+/** The folders of a workspace's members. As for cargo, `exclude` takes back what a pattern matched, and no name. */
+function memberDirs(root: string, { members, exclude }: Manifest): string[] {
+  const isIn = (dir: string, folders: readonly string[]): boolean =>
+    folders.some((folder) => `${dir}${sep}`.startsWith(`${resolve(root, folder)}${sep}`))
   const matching = (member: string): string[] => {
     const manifests = new Bun.Glob(`${member}/Cargo.toml`)
     return [...manifests.scanSync({ cwd: root, followSymlinks: true })].map(dirname).sort()
   }
   const dirs = members.flatMap((m) => (/[*?[]/.test(m) ? matching(m) : [m]))
-  return dirs.map((d) => resolve(root, d))
+  return dirs.map((d) => resolve(root, d)).filter((d) => isIn(d, members) || !isIn(d, exclude))
 }
 
 /** Turns features of a crate on, and what these ask for in turn. False when they all were. */
@@ -198,7 +203,7 @@ export function appCrates(root: string, crateDir: string, target?: RustTarget): 
   const take = (base: string, backend: boolean): void => {
     const first = open(base, true, backend)
     if (!first) return
-    const members = memberDirs(base, first.members).flatMap((dir) => open(dir, true, backend) ?? [])
+    const members = memberDirs(base, first).flatMap((dir) => open(dir, true, backend) ?? [])
     for (const crate of [first, ...members]) use(crate, ['default'])
   }
   take(resolve(root, crateDir), true)

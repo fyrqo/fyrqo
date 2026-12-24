@@ -597,3 +597,55 @@ fn a_refusal_goes_out_with_what_the_hooks_around_the_guard_set() {
     assert_eq!(answers("/post"), alone);
     assert_eq!(answers("/both"), ["403 - Accept", "401 - Accept", "303 /login Accept", "200 - Accept"]);
 }
+
+#[fyrqo::export]
+pub fn nth(n: usize) -> usize {
+    [1, 2, 3][n]
+}
+
+#[test]
+fn a_panic_gets_the_error_answer_with_the_after_hooks_and_handle_error_hears_of_it() {
+    let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+    let reports = heard.clone();
+    let app = App::builder()
+        .api(fyrqo::Method::GET, "/function", |_ctx| async move {
+            Ok(fyrqo::json(&fyrqo::bridge::call_export(__fyrqo_export_nth, &[Value::from(7)]).await?.to_json_value()))
+        })
+        .api(fyrqo::Method::GET, "/handler", |_ctx| async move { panic!("in the handler") })
+        .api(fyrqo::Method::GET, "/fine", |_ctx| async move { Ok(fyrqo::text("fine", 200)) })
+        // The route's hooks run last first: this one before the one that panics.
+        .after(fyrqo::app::after_fn(|ctx, r: Response| async move {
+            assert!(ctx.header("x-after").is_none(), "in the hook");
+            Ok(r)
+        }))
+        .after(fyrqo::app::after_fn(|_ctx, mut r: Response| async move {
+            r.headers_mut().insert("x-stamp", "1".parse().unwrap());
+            Ok(r)
+        }))
+        .hooks(fyrqo::app::hook_fn(|ctx: Arc<fyrqo::Ctx>, next: fyrqo::Next| async move {
+            assert!(ctx.header("x-handle").is_none(), "in handle");
+            Ok(next.resolve(ctx).await)
+        }))
+        .on_error(fyrqo::app::error_fn(move |v| {
+            reports.lock().unwrap().push(v.get("error").get("message").to_js_string());
+            async { Ok(Value::Undefined) }
+        }))
+        .build()
+        .unwrap();
+    let out_of = "index out of bounds: the len is 3 but the index is 7";
+    for (path, header, stamp, says) in [
+        ("/function", "x-none", "1", format!("a Rust function panicked: {out_of}")),
+        ("/handler", "x-none", "1", "the route panicked: in the handler".to_string()),
+        ("/fine", "x-after", "-", "an `after` hook panicked: in the hook".to_string()),
+        ("/fine", "x-handle", "-", "the `handle` hook panicked: in handle".to_string()),
+    ] {
+        let r = fetch(&app, req(path, &[("accept", "application/json"), (header, "1")]));
+        let of = |name: &str| r.headers().get(name).map_or("-", |v| v.to_str().unwrap()).to_string();
+        assert_eq!((r.status().as_u16(), of("x-stamp").as_str()), (500, stamp), "{path} {header}");
+        assert_eq!(of("content-type"), "application/problem+json", "{path} {header}");
+        let body: serde_json::Value = serde_json::from_str(&text(r)).unwrap();
+        assert_eq!(body["message"], "Something went wrong");
+        assert_eq!(std::mem::take(&mut *heard.lock().unwrap()), [says]);
+    }
+    assert_eq!(text(fetch(&app, req("/fine", &[]))), "fine");
+}

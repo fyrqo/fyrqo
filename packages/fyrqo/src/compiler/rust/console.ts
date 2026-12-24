@@ -1,0 +1,59 @@
+/**
+ * `console.log(…)` in portable code: the Rust server writes the line (`fyrqo::console`). An argument that portable code
+ * can't run and that only reads (`JSON.stringify(user, null, 2)`) does not stop the build, as no answer depends on it.
+ * Its code stands in the line for its value, and the build warns.
+ */
+import { unwrapTs } from '../ast.ts'
+import type { EmitContext, Node, Scope } from './emit.ts'
+import { PortableError } from './errors.ts'
+import { type Origin, onlyReads } from './reads.ts'
+
+/** What this module needs of the emitter. */
+export interface ConsoleEmitter {
+  ctx: EmitContext
+  expr(node: Node, scope: Scope): string
+}
+
+/** The methods that write a line, and where. The others (`time`, `count`, `group`, `table`) write nothing. */
+const WRITERS: ReadonlyMap<unknown, 'out' | 'err'> = new Map([
+  ['log', 'out'],
+  ['info', 'out'],
+  ['debug', 'out'],
+  ['warn', 'err'],
+  ['error', 'err'],
+])
+
+/** A call of `console` as a statement. What its arguments do happens in any case. `origin`: see `onlyReads`. */
+export function logged(
+  em: ConsoleEmitter,
+  e: Node,
+  scope: Scope,
+  origin: (name: string) => Origin,
+): string {
+  const list = (elements: Node[]): string =>
+    em.expr({ ...e, type: 'ArrayExpression', elements }, scope)
+  /** The argument, or its code as a text when only that is left to write. */
+  const readable = (arg: Node): Node => {
+    const value = unwrapTs(arg.type === 'SpreadElement' ? arg.argument : arg)
+    try {
+      em.expr(value, scope)
+      return arg
+    } catch (error) {
+      const reads = /Function/.test(value.type) || onlyReads(value, origin)
+      if (!(error instanceof PortableError) || !reads) throw error
+      em.ctx.tsOnly?.push(
+        `${error.message.split('\n')[0]} The log of the Rust server has the code of this argument in place of its value.`,
+      )
+      const code = em.ctx.source.slice(value.start, value.end).replace(/\s+/g, ' ')
+      return { ...value, type: 'Literal', value: `<${code}>` }
+    }
+  }
+  let values: string
+  try {
+    values = list(e.arguments)
+  } catch {
+    values = list(e.arguments.map(readable))
+  }
+  const writer = WRITERS.get(unwrapTs(e.callee).property.name)
+  return writer ? `fyrqo::console::${writer}(&${values});` : `let _ = ${values};`
+}
