@@ -82,10 +82,9 @@ export const connections = { limit: 5 }              // open at once, of one vis
   more comes, the longest idle one is closed. When none is idle, the new one gets a 503 and is closed. A connection is
   idle while no request of it is at work, and an answer is at work until its last byte is out. A new one has a second for
   its first request before it counts as idle: many who come at once would close each other's connections, and nobody
-  would hear the 503. The 503 answers the first
-  request of the new connection, because over TLS nothing can be said before that, and a health check among them must have
-  its answer. So up to 64 connections more are open for that short time. HTTP/3 connections count too, those to the admin
-  port do not. Bun and Deno do not tell of their connections: there the server says so at its start.
+  would hear the 503. The 503 answers the first request of the new connection, because over TLS nothing can be said before
+  that, and a health check among them must have its answer. So up to 64 connections more are open for that short time.
+  HTTP/3 connections count too, those to the admin port do not. Bun and Deno do not tell of their connections: there the server says so at its start.
 - With that limit in place, the default of `keepAliveTimeout` goes from 5 to 75 seconds. Proxies keep connections
   for 60 seconds, and one that the server closes first can cost a visitor a 502.
 

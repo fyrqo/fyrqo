@@ -38,6 +38,8 @@ function dial(port: number): Client {
   socket.on('error', () => {})
   return { socket, seen: () => seen, open: () => open }
 }
+const WEBSOCKET =
+  'connection: upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
 const request = (path: string, more = ''): string =>
   `GET ${path} HTTP/1.1\r\nhost: x\r\n${more}\r\n`
 
@@ -57,6 +59,11 @@ const APP = `async (request, platform) => {
     const type = pathname === '/events' ? 'text/event-stream' : 'text/plain'
     const body = new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('begun')) })
     return new Response(body, { headers: { 'content-type': type } })
+  }
+  if (pathname === '/echo') {
+    const { socket, response } = platform.ctx.upgradeWebSocket(request)
+    socket.addEventListener('message', (e) => socket.send(e.data))
+    return response
   }
   if (pathname === '/socket') return platform.ctx.upgradeWebSocket(request).response
   return new Response('done')
@@ -185,8 +192,6 @@ describe.if(RUNTIMES.includes('node'))('on Node', () => {
     expect(b.open()).toBe(true)
   })
 
-  const WEBSOCKET =
-    'connection: upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
   const BUSY: [string, string, string][] = [
     ['a stream', '/stream', ''],
     ['an event stream', '/events', ''],
@@ -237,6 +242,48 @@ describe.if(RUNTIMES.includes('node'))('on Node', () => {
     expect(await get(dial(server.port), '/_fyrqo/health', '}')).toContain('200 OK')
   })
 })
+
+test.if(RUNTIMES.includes('node'))(
+  'limits.requests on Node: a WebSocket that leaves while it waits makes room for the next one',
+  async () => {
+    const server = await serveProcess('node', APP, {
+      reserve: 0,
+      workers: 1,
+      queue: 1,
+      limits: { requests: 1 },
+      shutdown: { timeout: 200 },
+    })
+    expect(await until(async () => (await get(dial(server.port), '/')).includes('200 OK'))).toBe(
+      true,
+    )
+    const upload = dial(server.port)
+    upload.socket.write('POST /upload HTTP/1.1\r\nhost: x\r\ncontent-length: 9\r\n\r\nhalf')
+    await Bun.sleep(50)
+    const leaves = dial(server.port)
+    leaves.socket.write(request('/socket', WEBSOCKET))
+    await Bun.sleep(50)
+    leaves.socket.destroy()
+    await Bun.sleep(50)
+    const next = get(dial(server.port), '/')
+    await Bun.sleep(50)
+    upload.socket.write('other')
+    expect(await next).toContain('200 OK')
+    // One that stays has its turn, and what it says before the answer is not lost.
+    const again = dial(server.port)
+    again.socket.write('POST /upload HTTP/1.1\r\nhost: x\r\ncontent-length: 9\r\n\r\nhalf')
+    await Bun.sleep(50)
+    const stays = dial(server.port)
+    stays.socket.write(request('/echo', WEBSOCKET))
+    await Bun.sleep(50)
+    // The text `hi`, with a mask of zeros.
+    stays.socket.write(new Uint8Array([0x81, 0x82, 0, 0, 0, 0, 0x68, 0x69]))
+    await Bun.sleep(50)
+    again.socket.write('other')
+    expect(await until(() => stays.seen().endsWith('hi'), 2000)).toBe(true)
+    expect(stays.seen()).toContain('101 Switching')
+  },
+  30_000,
+)
 
 describe.if(RUNTIMES.includes('node') && !!Bun.which('openssl'))('over TLS, on Node', () => {
   test('behind a proxy that says who it is for (the PROXY protocol) each is counted once', async () => {

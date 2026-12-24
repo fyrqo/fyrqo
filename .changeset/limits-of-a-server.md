@@ -11,5 +11,6 @@ One more closes the connection that was idle for the longest, and gets a 503 whe
 `keepAliveTimeout` is 75 seconds, longer than proxies keep their connections, and not 5.
 
 Changes (Servers): a visitor who leaves while the request waits in `server.queue` makes room for the next one, and on the
-TypeScript server nothing runs for them any more. Who still waits when the time of a stop is over gets a 503 and not a
+TypeScript server nothing runs for them any more. (On Deno and the Rust server a visitor who leaves in the middle of an
+upload is only missed when the app reads it.) Who still waits when the time of a stop is over gets a 503 and not a
 connection that breaks.
