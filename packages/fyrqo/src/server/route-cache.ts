@@ -20,21 +20,22 @@ import {
   withPluginValues,
 } from '#router'
 import { buffered } from '#router/codecs'
+import { queryLists } from '#router/rules'
 import type * as Spec from '#spec'
 import type { AppOptions } from './app-types.ts'
 import type { BuiltinCode } from './builtins.ts'
-import { cacheStore, isCacheStore, notShared } from './cache.ts'
+import { cacheStore, isCacheStore, namedQuery, notShared } from './cache.ts'
 import { purgeOwn } from './cdn.ts'
 import { type checkCodecs, responseType } from './codecs.ts'
 import { needsCredential, operationOf } from './contract.ts'
 import { createCookies, headerSetter } from './cookies.ts'
 import { observeAs } from './observe.ts'
 import { type PageContext, renderPage } from './pages.ts'
-import { platformTls, sharedPlatform } from './platform.ts'
+import { field, platformTls, sharedPlatform } from './platform.ts'
 import { requestIdOf, requestObservers } from './request-context.ts'
 import { type CachedRoute, responseCache } from './response-cache.ts'
 import { withHeaders } from './responses.ts'
-import { checkedAnswer } from './route-handler.ts'
+import { checkedAnswer, typedSearch } from './route-handler.ts'
 import { nobodysSession } from './session.ts'
 
 /** The response cache's store from `app.cache`; a `CacheStore` given as `app.cache` itself is refused. */
@@ -54,6 +55,8 @@ function storeOf(cache: AppOptions['cache'], bindings: () => Record<string, unkn
  */
 function shared(
   ctx: RequestContext,
+  url: URL,
+  search: Record<string, unknown>,
   request: Request,
   headers: Headers,
   writeAudit: ReturnType<typeof requestObservers>['writeAudit'],
@@ -67,10 +70,10 @@ function shared(
   const locals = requestLocals()
   return withPluginValues({
     request,
-    url: new URL(ctx.url),
+    url: new URL(url),
     path: ctx.path,
     params: ctx.params,
-    search: ctx.search,
+    search,
     route: ctx.route,
     locale: ctx.locale,
     platform: hostPlatform(sharedPlatform(ctx.platform)),
@@ -105,10 +108,13 @@ function sharedContext({ app, dev, report }: PageContext) {
   const failing = new Set<string | null>()
   return async (
     ctx: RequestContext,
+    { url, search }: ReturnType<typeof namedBy>,
     request: Request,
     headers: Headers,
-  ): Promise<RequestContext | undefined> => {
-    const copy = shared(ctx, request, headers, writeAudit)
+  ): Promise<RequestContext | Response | undefined> => {
+    const parsed = await search()
+    if ('response' in parsed) return parsed.response
+    const copy = shared(ctx, url, parsed.value, request, headers, writeAudit)
     if (dev) observeAs(request, ctx.request)
     try {
       await app.plugins?.derive(routed(copy))
@@ -144,6 +150,31 @@ function outside(
     : derivedCacheControl(rule)
 }
 
+/** `platform.varyByQuery(names, search)` of a host with a cache of its own: the headers that tell it what a copy is for. */
+type VaryByQuery = (names: readonly string[], search: string) => CachedRoute['told']
+const isVaryByQuery = (value: unknown): value is VaryByQuery => typeof value === 'function'
+
+/** What names the copy a request gets: its address, with the parameters of `rule.query` alone, and `ctx.search` of it. */
+function namedBy(
+  { app, i18n }: PageContext,
+  route: RouteDef,
+  ctx: RequestContext,
+  { query }: RevalidateRule,
+  schema: unknown,
+) {
+  if (!query) return { url: ctx.url, told: undefined, search: () => ({ value: ctx.search }) }
+  const url = new URL(ctx.url)
+  url.search = namedQuery(ctx.url.search, query)
+  const vary = field(ctx.platform, 'varyByQuery')
+  // With `query` routing the language is in the query, and a copy has one language.
+  const own = i18n?.o.routing === 'query' ? [...query, i18n.o.queryParam] : query
+  return {
+    url,
+    told: isVaryByQuery(vary) ? vary(own, ctx.url.search) : undefined,
+    search: () => typedSearch(app, route, schema, url.searchParams),
+  }
+}
+
 /** Resolve cache policy once for this app and build per-request entries only when eligible. */
 export function routeCache(
   pages: PageContext,
@@ -169,6 +200,7 @@ export function routeCache(
       i18n?.o.pathTranslations &&
       ((path, locale, back) => i18n.rt.routeSpelling(i18n.o, path, locale, back)),
     seed: app.seed,
+    queries: () => queryLists(app.routes, app.options?.rules),
     report: (e, ctx, label) => report(e, ctx, 'regenerate', 200, label),
     buffered,
     ...(ownCdn
@@ -212,7 +244,7 @@ export function routeCache(
     )
       return undefined
     // As it names the copy, not as the first visitor wrote it: without the slash, `k` for `%6b`.
-    const url = ctx.url.href
+    const named = namedBy(pages, route, ctx, rule, leaf.search)
     const cacheControl = outside(pages, rule, own, endpoint, gated)
     if (endpoint) {
       // With codecs, data is written by `Accept`: one copy per type, rendered in that type; none when Accept names
@@ -223,15 +255,18 @@ export function routeCache(
         withHeaders(await checkedAnswer(app, route, endpoint, by, set, cache), set)
       return {
         rule,
+        url: named.url,
+        told: named.told,
         cacheControl,
         endpoint: true,
         ...(type ? { type } : {}),
         render: async () => {
           const headers = new Headers()
-          const request = new Request(url, type ? { headers: { accept: type } } : {})
-          const copy = await everybody(ctx, request, headers)
+          const request = new Request(named.url, type ? { headers: { accept: type } } : {})
+          const copy = await everybody(ctx, named, request, headers)
+          if (!copy || copy instanceof Response) return copy
           // With what the handler set through `ctx`: a cookie or `private` there makes the answer personal too.
-          return copy && answered(withCodecs(copy), headers, undefined)
+          return answered(withCodecs(copy), headers, undefined)
         },
         alone: () => answered(ctx, requestHeaders, own.cache),
       }
@@ -240,18 +275,19 @@ export function routeCache(
     if (!page) return undefined
     return {
       rule,
+      url: named.url,
+      told: named.told,
       cacheControl,
       endpoint: false,
       render: async () => {
         const headers = new Headers()
         // Complete HTML (no streaming): it's stored and replayed.
-        const request = new Request(url, {
+        const request = new Request(named.url, {
           headers: { accept: 'text/html', [PRERENDER_HEADER]: '1' },
         })
-        const copy = await everybody(ctx, request, headers)
-        return (
-          copy && renderPage(pages, page, route.layouts, copy, headers, route.loading, own.cache)
-        )
+        const copy = await everybody(ctx, named, request, headers)
+        if (!copy || copy instanceof Response) return copy
+        return renderPage(pages, page, route.layouts, copy, headers, route.loading, own.cache)
       },
       alone: () =>
         renderPage(pages, page, route.layouts, ctx, requestHeaders, route.loading, own.cache),

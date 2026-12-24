@@ -1,0 +1,56 @@
+[
+  {
+    "name": "the named parameters, in the order of the list",
+    "query": ["page", "sort"],
+    "steps": [
+      { "get": "/news?utm_source=x&sort=a&page=2", "state": "MISS", "search": "?page=2&sort=a" },
+      { "get": "/news?page=2&sort=a&fbclid=9", "state": "HIT", "search": "?page=2&sort=a" },
+      { "get": "/news?%70age=2&sort=a#top", "state": "HIT", "search": "?page=2&sort=a" },
+      { "get": "/news?page=2", "state": "MISS", "search": "?page=2" },
+      { "get": "/news", "state": "MISS", "search": "" },
+      { "get": "/news?", "state": "HIT", "search": "" },
+      { "get": "/news?Page=2&utm_source=x", "state": "HIT", "search": "" },
+      { "get": "/news?page", "state": "MISS", "search": "?page=" },
+      { "get": "/news?page=a%20b", "state": "MISS", "search": "?page=a+b" },
+      { "get": "/news?page=a+b", "state": "HIT", "search": "?page=a+b" },
+      { "get": "/news?page=1&utm_source=x&page=2", "state": "MISS", "search": "?page=1&page=2" },
+      { "get": "/news?page=2&page=1", "state": "MISS", "search": "?page=2&page=1" },
+      { "forget": "/news?sort=a&page=2&utm_source=y" },
+      { "get": "/news?sort=a&page=2", "state": "MISS", "search": "?page=2&sort=a" },
+      { "get": "/news?page=2", "state": "HIT", "search": "?page=2" },
+      { "forget": "/news" },
+      { "get": "/news?page=2", "state": "MISS", "search": "?page=2" },
+      { "get": "/news?sort=a&page=2", "state": "MISS", "search": "?page=2&sort=a" }
+    ]
+  },
+  {
+    "name": "an empty list: one copy",
+    "query": [],
+    "steps": [
+      { "get": "/news?page=2", "state": "MISS", "search": "" },
+      { "get": "/news", "state": "HIT", "search": "" },
+      { "forget": "/news?page=7" },
+      { "get": "/news?sort=a", "state": "MISS", "search": "" }
+    ]
+  },
+  {
+    "name": "a name listed twice, and names with letters that are escaped",
+    "query": ["a b", "ü", "a b"],
+    "steps": [
+      { "get": "/news?%C3%BC=1&a+b=2&x=3", "state": "MISS", "search": "?a+b=2&%C3%BC=1" },
+      { "get": "/news?a%20b=2&%C3%BC=1", "state": "HIT", "search": "?a+b=2&%C3%BC=1" }
+    ]
+  },
+  {
+    "name": "without a list, each query string has a copy, as it was sent",
+    "query": null,
+    "steps": [
+      { "get": "/news?b=1&a=2", "state": "MISS", "search": "?b=1&a=2" },
+      { "get": "/news?a=2&b=1", "state": "MISS", "search": "?a=2&b=1" },
+      { "get": "/news?a=2&b=1", "state": "HIT", "search": "?a=2&b=1" },
+      { "forget": "/news?a=2&b=1" },
+      { "get": "/news?a=2&b=1", "state": "MISS", "search": "?a=2&b=1" },
+      { "get": "/news?b=1&a=2", "state": "HIT", "search": "?b=1&a=2" }
+    ]
+  }
+]

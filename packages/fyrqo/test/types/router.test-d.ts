@@ -292,12 +292,14 @@ expectTypeOf<RevalidateOptions>().toEqualTypeOf<{
   every?: number
   stale?: number | false
   tags?: readonly string[]
+  query?: readonly string[]
 }>()
 expectTypeOf<RevalidateRule>().toEqualTypeOf<{
   fresh: number
   stale: number
   every?: number
   tags: readonly string[]
+  query?: readonly string[]
 }>()
 expectTypeOf<CacheHeader>().toEqualTypeOf<string | false | CacheDirectives>()
 expectTypeOf<CacheDirectives>().toHaveProperty('sMaxAge').toEqualTypeOf<number | undefined>()

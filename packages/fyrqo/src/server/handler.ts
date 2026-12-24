@@ -3,7 +3,6 @@ import {
   CACHE_BUILTIN,
   CSRF,
   ETAG,
-  INVALID_SEARCH,
   LANG,
   TRAILING_SLASH,
 } from '#config/defaults'
@@ -90,6 +89,7 @@ import {
   reportChanges,
   routeInfo,
   routeOfRequest,
+  typedSearch,
   unrouted,
 } from './route-handler.ts'
 import { type Found, routeFinder } from './routing.ts'
@@ -502,13 +502,8 @@ export function createAppHandler(app: App): Handler {
     const failed = async (e: unknown, letIn: Access | undefined): Promise<Response> =>
       keyed(await fromThrown(pages, e, ctx, headers, route, letIn))
     const answered = async (): Promise<Response> => {
-      // The route's `search` schema (the page's, else the endpoint's), as on the Rust runtime.
-      const schema = leaf?.search
-      if (schema !== undefined) {
-        if (!app.parseSearch)
-          throw new Error(`route ${route.id} exports \`search\`, but no parser was passed`)
-        const strict = (app.options?.invalidSearch ?? INVALID_SEARCH) === '400'
-        const parsed = await app.parseSearch(schema, url.searchParams, strict)
+      if (leaf?.search !== undefined) {
+        const parsed = await typedSearch(app, route, leaf.search, url.searchParams)
         if ('response' in parsed) return withHeaders(parsed.response, headers)
         ctx.search = parsed.value
       }

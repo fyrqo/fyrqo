@@ -9,7 +9,8 @@ import { BUILD_REPORT, CACHE_IMMUTABLE, SBOM_FILE } from '#config/defaults'
 import { SERVICE_DOCUMENT_FILE, SERVICE_FILE } from '#config/defaults-services'
 import { localizedRules } from '#i18n/static'
 import type { RouteDef } from '#router'
-import type { I18nOptions } from '#spec'
+import { buildRules } from '#router/rules'
+import type { I18nOptions, RulesByPath } from '#spec'
 import { sharedInConfig } from './addresses.ts'
 import { type BuildResult, build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
@@ -94,6 +95,15 @@ function publicPages(routes: RouteDef[]): string[] {
     .filter((r) => r.page && !r.page.action && !r.endpoint && !r.pattern.includes('['))
     .map((r) => r.pattern)
 }
+
+/** `revalidate.query` of each fixed page that has one. */
+const pageQueries = (routes: RouteDef[], rules: readonly RulesByPath[] | undefined) =>
+  Object.fromEntries(
+    routes.flatMap((r) => {
+      const query = r.page && buildRules(r, 'page', rules).revalidate?.query
+      return query ? [[r.pattern, query]] : []
+    }),
+  )
 
 /** Header rules for a host that sends the files itself: the app's, and what prerendered endpoints said of theirs. */
 function fileRules(
@@ -220,6 +230,7 @@ async function buildInto(
     ...(config.app.trailingSlash ? { trailingSlash: config.app.trailingSlash } : {}),
     serverEntry,
     pagePaths: publicPages(routes),
+    pageQueries: pageQueries(routes, config.app.rules),
     prerendered,
     headers: fileRules(result, built?.i18n, prerendered),
     immutable: {

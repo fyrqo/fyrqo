@@ -703,6 +703,8 @@ These can't be changed, and this is why.
 | `CDN_PURGE_CLOUDFLARE` | `"https://api.cloudflare.com/client/v4/zones/{zone}/purge_…` | Cloudflare's purge-by-tag API (`app.cdn`). |
 | `CDN_PURGE_VERCEL` | `"https://api.vercel.com/v1/edge-cache/invalidate-by-tags"` | Vercel's invalidate-by-tag API (`app.cdn`). |
 | `CDN_PURGE_NETLIFY` | `"https://api.netlify.com/api/v1/purge"` | Netlify's purge API (`app.cdn`). |
+| `CDN_NETLIFY_VARY_HEADER` | `"Netlify-Vary"` | The name of Netlify's header. |
+| `CDN_NETLIFY_NO_QUERY` | `"fyrqo-no-query"` | Netlify's header can't say that no parameter counts, so it names one that no address has. |
 | `MULTIPART_HEADERS` | `16384` | Per-part header limit shared by both multipart parsers. The request body and file limits can be lowered separately. |
 | `TEST_HOOKS_PATH` | `"/_fyrqo/test"` | Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it. |
 | `TEST_KEY_ENV` | `"FYRQO_TEST_KEY"` | Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it. |

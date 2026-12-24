@@ -1,6 +1,7 @@
 /** Route metadata and execution of layout guards, hooks and endpoint handlers. */
 import {
   CHANNEL_PREFIX,
+  INVALID_SEARCH,
   REALTIME_HEARTBEAT,
   REALTIME_MAX_MESSAGE_BYTES,
   REALTIME_TRANSPORTS,
@@ -26,7 +27,7 @@ import { unlessError } from '#router/answers'
 import { answerFor, bodies, codecsOf } from '#router/codecs'
 import type * as Spec from '#spec'
 import { rateLimiter } from './app-options.ts'
-import type { App, HookContext } from './app-types.ts'
+import type { App, HookContext, SearchParser } from './app-types.ts'
 import type { BuiltinCode } from './builtins.ts'
 import { waitUntil } from './cache.ts'
 import { ANY_ROUTE, type ReportTarget } from './inventory.ts'
@@ -123,6 +124,22 @@ export async function applyLimits(
   if (limited.retryAfter === undefined) return undefined
   ctx.audit('rate.limited', { route: routeId })
   return refusal(headers, 429, 'Too Many Requests', { 'retry-after': String(limited.retryAfter) })
+}
+
+/**
+ * `ctx.search`: `params` as the route's `search` schema (the page's, else the endpoint's) reads them, or the 400 of a
+ * query that does not match it, as on the Rust runtime.
+ */
+export function typedSearch(
+  app: App,
+  route: RouteDef,
+  schema: unknown,
+  params: URLSearchParams,
+): ReturnType<SearchParser> {
+  if (schema === undefined) return { value: {} }
+  if (!app.parseSearch)
+    throw new Error(`route ${route.id} exports \`search\`, but no parser was passed`)
+  return app.parseSearch(schema, params, (app.options?.invalidSearch ?? INVALID_SEARCH) === '400')
 }
 
 /** `ctx.route` of a route: one object per route, made when first matched. */

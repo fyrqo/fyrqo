@@ -771,6 +771,8 @@ export interface RuleRevalidate {
   stale?: number | false
   /** Names `revalidateTag()` drops the copies by. */
   tags?: string[]
+  /** The query parameters that make a copy of their own. Default: all of them. */
+  query?: string[]
 }
 
 /** `rules` from the config: the rules of the paths a pattern matches, in order. */

@@ -2882,6 +2882,7 @@ type Revalidate = number | RevalidateOptions
 | `every?` | `number` | Seconds between refreshes on a timer, requests or not (servers that keep time; a build warning elsewhere). |
 | `stale?` | `number \| false` | Seconds past `after` (or `every`) a stale copy may be served while a fresh one renders; `false`: never, the request waits for the fresh one. Default `app.revalidate.stale`. |
 | `tags?` | `readonly string[]` | Names `revalidateTag()` refreshes this route's copies by. |
+| `query?` | `readonly string[]` | The query parameters that make a copy of their own: `/news?page=2&utm_source=x` gets the copy of `/news?page=2`. The render of a copy sees these alone in `ctx.url` and `ctx.search`. `[]`: one copy whatever the query. Without `query` each query string has its own copy. |
 
 #### `RouteDocs`
 
@@ -3537,6 +3538,7 @@ What a deployment adapter receives after `fyrqo build`.
 | `workDir?` | `string` | Fyrqo's work folder (`workDir`, `.fyrqo` by default), absolute: generated files and caches go here. |
 | `serverEntry` | `string` | ES module exporting `handler: (Request, platform?) => Promise<Response>` and `routes`. |
 | `pagePaths?` | `readonly string[]` | Fixed pages without actions or endpoints, before static output is removed from consideration. |
+| `pageQueries?` | `Readonly<Record<string, readonly string[]>>` | The query parameters that make a cached copy of their own (`revalidate.query`), by the path of a fixed page. |
 | `prerendered` | `string[]` | URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). |
 | `headers` | `Required<HeaderRule>[]` | Response header rules (`security`, with the CSP hashes, and `headers`): for a `_headers` file or the like. |
 | `immutable` | `{ prefix: string; cacheControl: string; }` | Files cached for good: their URL prefix and `Cache-Control` (`server.static`; the prefix is `assetsPrefix` unless set). |
@@ -8488,6 +8490,7 @@ type Revalidate = number | RevalidateOptions
 | `every?` | `number` | Seconds between refreshes on a timer, requests or not (servers that keep time; a build warning elsewhere). |
 | `stale?` | `number \| false` | Seconds past `after` (or `every`) a stale copy may be served while a fresh one renders; `false`: never, the request waits for the fresh one. Default `app.revalidate.stale`. |
 | `tags?` | `readonly string[]` | Names `revalidateTag()` refreshes this route's copies by. |
+| `query?` | `readonly string[]` | The query parameters that make a copy of their own: `/news?page=2&utm_source=x` gets the copy of `/news?page=2`. The render of a copy sees these alone in `ctx.url` and `ctx.search`. `[]`: one copy whatever the query. Without `query` each query string has its own copy. |
 
 #### `RevalidateRule`
 
@@ -8499,6 +8502,7 @@ A route's `revalidate`, resolved: how long a copy is fresh, how long stale, its 
 | `stale` | `number` | Seconds past `fresh` a stale copy may be served; 0 with `stale: false`. |
 | `every?` | `number` | Seconds between timed refreshes. |
 | `tags` | `readonly string[]` |  |
+| `query?` | `readonly string[]` | The query parameters that make a copy of their own; all of them without it. |
 
 #### `RouteDef`
 
@@ -9380,6 +9384,7 @@ function writeHeaders(out: string, ctx?: HeadersContext): void
 | `clientDir` | `string` |  |
 | `serverEntry` | `string` |  |
 | `pagePaths?` | `readonly string[]` | Fixed pages without actions or endpoints, before static output is removed from consideration. |
+| `pageQueries?` | `Readonly<Record<string, readonly string[]>>` | The query parameters that make a cached copy of their own (`revalidate.query`), by the path of a fixed page. |
 | `prerendered?` | `string[]` | URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). |
 | `srcDir?` | `string` | The app's sources (`src` by default). |
 | `workDir?` | `string` | Fyrqo's work folder (`workDir` in the config), absolute. Default `<root>/.fyrqo`. |

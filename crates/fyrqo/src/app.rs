@@ -1013,6 +1013,8 @@ impl AppBuilder {
             .clone()
             .map(|o| Arc::new(crate::inventory::Monitor::new(o, self.security_report.clone())));
         let i18n = self.options.i18n.clone().map(|o| Arc::new(crate::i18n::I18n::new(o)));
+        let queries = ruled::query_lists(&self.routes, self.options.rules.as_deref().unwrap_or(&[]));
+        let index = crate::cache::Indexes { seed: self.seed, max, i18n: i18n.clone(), queries, ..Default::default() };
         Ok(App {
             inner: Arc::new(Inner {
                 pages_ahead: self.options.pages_ahead() && self.routes.iter().any(|r| r.page.is_some()),
@@ -1061,7 +1063,7 @@ impl AppBuilder {
                 renders: std::sync::atomic::AtomicU64::new(0),
                 writing: Default::default(),
                 failing: Default::default(),
-                index: Arc::new(Mutex::new(crate::cache::Indexes { seed: self.seed, max, i18n, ..Default::default() })),
+                index: Arc::new(Mutex::new(index)),
                 timers: Mutex::new(IndexMap::new()),
                 max_entries: max,
                 life: Arc::new(crate::plugin::Lifecycle::new(self.plugins.clone(), self.on_start, self.on_stop)),

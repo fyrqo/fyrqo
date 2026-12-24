@@ -28,6 +28,8 @@ pub struct Revalidate {
     pub stale: Option<f64>,
     /// Names `revalidateTag()` drops this route's copies by.
     pub tags: Vec<String>,
+    /// The query parameters that make a copy of their own; the render of a copy sees these alone. `None`: all of them.
+    pub query: Option<Vec<String>>,
 }
 
 impl Revalidate {
@@ -42,6 +44,7 @@ impl Revalidate {
             stale: self.stale.unwrap_or(default_stale),
             every: self.every,
             tags: self.tags.clone(),
+            query: self.query.clone(),
         }
     }
 }
@@ -54,6 +57,8 @@ pub struct Rule {
     pub stale: f64,
     pub every: Option<f64>,
     pub tags: Vec<String>,
+    /// The query parameters that make a copy of their own; all of them without it.
+    pub query: Option<Vec<String>>,
 }
 
 impl Rule {
@@ -102,6 +107,8 @@ pub struct Indexes {
     pub(crate) written: HashMap<String, f64>,
     /// The app's languages, which can spell a page's address each in its own way (`translatePaths`).
     pub(crate) i18n: Option<Arc<crate::i18n::I18n>>,
+    /// The `revalidate.query` lists of the app's routes: what a copy can be counted by.
+    pub(crate) queries: Vec<Vec<String>>,
 }
 
 /// When a copy that could not be shared is tried for again.
@@ -248,6 +255,13 @@ fn as_keyed(written: &str) -> String {
     crate::paths::canonical_path(&crate::router::static_path(page), "ignore") + query
 }
 
+/// A path with a query names one copy. A route with `revalidate.query` keeps it under the parameters it counts: these
+/// addresses, for the `lists` of the app.
+fn counted_paths(lists: &[Vec<String>], path: &str) -> Vec<String> {
+    let Some(at) = path.find('?') else { return Vec::new() };
+    lists.iter().map(|names| format!("{}{}", &path[..at], crate::url::named_query(&path[at..], names))).collect()
+}
+
 /// Drops `path` (and its query-string variants) from a store, for every host and locale.
 pub async fn revalidate_path(store: &dyn CacheStore, path: &str) {
     let path = as_keyed(path);
@@ -263,8 +277,14 @@ impl Ctx {
     /// its way read the data before this call, and is not cached.
     pub async fn revalidate_path(&self, path: &str) {
         let path = as_keyed(path);
-        let i18n = self.cache_index.as_ref().and_then(|index| locked(index).i18n.clone());
-        let holds = |key: &str| holds_page(key, &path, i18n.as_ref().map(|i| &i.options));
+        let (counted, i18n) = self.cache_index.as_ref().map_or_else(Default::default, |index| {
+            let index = locked(index);
+            (counted_paths(&index.queries, &path), index.i18n.clone())
+        });
+        let spelled = i18n.as_ref().map(|i| &i.options);
+        let holds = |key: &str| {
+            holds_page(key, &path, spelled, false) || counted.iter().any(|own| holds_page(key, own, spelled, true))
+        };
         self.forget(holds);
         if let Some(store) = &self.store {
             for key in store.keys().await {
@@ -317,16 +337,17 @@ impl Ctx {
 /// for an endpoint's copy in a codec's type) holds `path` or one of its query-string variants, in any locale:
 /// `/es/blog#es` holds `/blog`.
 pub fn cached_path(key: &str, path: &str) -> bool {
-    holds_page(key, path, None)
+    holds_page(key, path, None, false)
 }
 
 /// [`cached_path`], where `/es/noticias#es` holds `/news` too when the languages say so (`translatePaths`).
-fn holds_page(key: &str, path: &str, i18n: Option<&crate::spec::I18nOptions>) -> bool {
+/// `alone`: `path` itself, and no variant of it.
+fn holds_page(key: &str, path: &str, i18n: Option<&crate::spec::I18nOptions>, alone: bool) -> bool {
     let rest = key.find('/').map_or(key, |at| &key[at..]);
     // A URL's path and query never hold `#` or a space: what follows `#` is the locale, and a space the type.
     let rest = rest.split_once(' ').map_or(rest, |(own, _)| own);
     let (url, locale) = rest.split_once('#').map_or((rest, None), |(u, l)| (u, Some(l)));
-    let holds = |url: &str| url.strip_prefix(path).is_some_and(|q| q.is_empty() || q.starts_with('?'));
+    let holds = |url: &str| url.strip_prefix(path).is_some_and(|q| q.is_empty() || !alone && q.starts_with('?'));
     let Some(locale) = locale else { return holds(url) };
     [Cow::Borrowed(url), unprefixed(url, locale)].iter().any(|own| {
         let (address, query) = own.split_at(own.find('?').unwrap_or(own.len()));
@@ -362,6 +383,9 @@ mod tests {
         // Of any build.
         assert!(cached_path("k3v9:localhost/blog?page=2", "/blog"));
         assert!(cached_path("k3v9:GET localhost/es/blog#es", "/blog"));
+        // One address alone, and no variant of it.
+        assert!(super::holds_page("k3v9:localhost/es/blog?page=2#es", "/blog?page=2", None, true));
+        assert!(!super::holds_page("localhost/blog?page=2", "/blog", None, true));
         // An endpoint's copy in a codec's type.
         assert!(cached_path("GET localhost/api/lines application/x-ndjson", "/api/lines"));
         assert!(cached_path("GET localhost/es/api/lines?a=1#es application/x-ndjson", "/api/lines"));
@@ -376,7 +400,7 @@ mod tests {
             "pathTranslations": { "es": { "/news/[id]": "/noticias/[id]", "/news": "/noticias" } },
         }))
         .unwrap();
-        let holds = |key: &str, path: &str| super::holds_page(key, path, Some(&options));
+        let holds = |key: &str, path: &str| super::holds_page(key, path, Some(&options), false);
         // Under the language's prefix, on its domain, and as the app's folders spell it.
         for key in ["localhost/es/noticias#es", "a.es/noticias?page=2#es", "localhost/es/news#es", "localhost/news#en"]
         {

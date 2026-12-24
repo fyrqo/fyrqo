@@ -411,6 +411,10 @@ export const CDN_PURGE_NETLIFY = 'https://api.netlify.com/api/v1/purge'
 export const CDN_CLOUDFLARE_TAG_HEADER = 'Cache-Tag'
 export const CDN_VERCEL_TAG_HEADER = 'Vercel-Cache-Tag'
 export const CDN_NETLIFY_TAG_HEADER = 'Netlify-Cache-Tag'
+/** Tells Netlify's cache which query parameters make a copy of their own (`revalidate.query`). */
+export const CDN_NETLIFY_VARY_HEADER = 'Netlify-Vary'
+/** The header needs a parameter's name: this one, which no address has, says that none counts. */
+export const CDN_NETLIFY_NO_QUERY = 'fyrqo-no-query'
 export const CDN_CLOUDFLARE_TOKEN_ENV = 'CLOUDFLARE_API_TOKEN'
 export const CDN_CLOUDFLARE_ZONE_ENV = 'CLOUDFLARE_ZONE_ID'
 export const CDN_VERCEL_TOKEN_ENV = 'VERCEL_TOKEN'

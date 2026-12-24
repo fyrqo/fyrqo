@@ -41,6 +41,10 @@ export const CLASSES: Record<string, DefaultClass> = {
   CDN_PURGE_CLOUDFLARE: fixed("Cloudflare's purge-by-tag API (`app.cdn`)."),
   CDN_PURGE_VERCEL: fixed("Vercel's invalidate-by-tag API (`app.cdn`)."),
   CDN_PURGE_NETLIFY: fixed("Netlify's purge API (`app.cdn`)."),
+  CDN_NETLIFY_VARY_HEADER: fixed("The name of Netlify's header."),
+  CDN_NETLIFY_NO_QUERY: fixed(
+    "Netlify's header can't say that no parameter counts, so it names one that no address has.",
+  ),
   STARTER_API_DIR: option('`--api-dir` during project setup, `create.apiDir` for generators.'),
   MULTIPART_HEADERS: fixed(
     'Per-part header limit shared by both multipart parsers. The request body and file limits can be lowered separately.',

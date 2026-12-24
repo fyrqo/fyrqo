@@ -1242,6 +1242,9 @@ pub struct RuleRevalidate {
     /// Names `revalidateTag()` drops the copies by.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The query parameters that make a copy of their own. Default: all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<Vec<String>>,
 }
 
 /// `rules` from the config: the rules of the paths a pattern matches, in order.

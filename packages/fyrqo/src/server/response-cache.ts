@@ -43,11 +43,17 @@ export interface ResponseCacheOptions {
   buffered: (body: string, init: ResponseInit) => Response
   /** `app.cdn`: `revalidateTag()` purges the CDN's copies of a tag too. */
   purge?: ((tags: readonly string[]) => Promise<void>) | undefined
+  /** The `revalidate.query` lists of the app's routes. */
+  queries: AppCache['queries']
 }
 
 /** A route answered from the cache: its rule, its own `Cache-Control`, and how it renders. */
 export interface CachedRoute {
   rule: RevalidateRule
+  /** The address that names the copy: the request's, with the parameters of `rule.query` alone. */
+  url: URL
+  /** What the host's own cache is told beside the copy (`varyByQuery` of its platform). */
+  told?: readonly (readonly [name: string, value: string])[] | undefined
   /** What its answers say to the caches in front of the app. */
   cacheControl: string
   /** An endpoint's answer, keyed apart from a page at the same URL. */
@@ -170,6 +176,7 @@ export function responseCache(o: ResponseCacheOptions): {
     seed,
     purge: o.purge,
     spell: o.spell,
+    queries: o.queries,
   }
   registerCache(cache)
   /** The `every` timers, by cache key. */
@@ -226,7 +233,7 @@ export function responseCache(o: ResponseCacheOptions): {
 
   /** The page is gone: its copy goes too, and the next request gets what the route answers now. */
   function forget(key: string, route: CachedRoute, ctx: RequestContext): void {
-    const built = builtPath(route, ctx.url)
+    const built = builtPath(route, route.url)
     if (built) seed.delete(built)
     io.drop(key, ctx)
   }
@@ -241,7 +248,7 @@ export function responseCache(o: ResponseCacheOptions): {
   ): Promise<CacheEntry | null> {
     // Both cold fills and background refreshes get independent request stores.
     const data = new Map<unknown, unknown>()
-    data.set(URL_KEY, new URL(ctx.url))
+    data.set(URL_KEY, new URL(route.url))
     data.set(STORES_KEY, new Map())
     data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(ctx.platform, task))
     const gone = (found: unknown): void => {
@@ -276,7 +283,7 @@ export function responseCache(o: ResponseCacheOptions): {
     // Invalidated while it rendered: its visitors asked before the change and get this copy, the cache
     // does not. Checked in the same step as the write, so no invalidation fits between the two.
     if (o.dev || !current(key, id)) return entry
-    const built = builtPath(route, ctx.url)
+    const built = builtPath(route, route.url)
     if (built) seed.delete(built)
     // Kept while it can still be served: fresh, then stale while it regenerates.
     io.write(key, entry, route.rule.fresh + route.rule.stale, ctx)
@@ -314,7 +321,7 @@ export function responseCache(o: ResponseCacheOptions): {
       // The host is part of the key: a request with a forged `Host` header can't fill the cache with a page
       // whose links point elsewhere and have it served to everyone. Translated: one entry per locale (`query`
       // and `none` routing serve them at one URL).
-      const url = cacheKey(ctx.url, o.translated ? ctx.locale : undefined, o.maxHosts)
+      const url = cacheKey(route.url, o.translated ? ctx.locale : undefined, o.maxHosts)
       const key = prefix + (route.endpoint ? variantKey(`GET ${url}`, route.type) : url)
       const { rule } = route
       const send = (entry: CacheEntry, state?: State): Response => {
@@ -324,6 +331,7 @@ export function responseCache(o: ResponseCacheOptions): {
           headers.set('age', String(Math.max(0, Math.floor((Date.now() - entry.time) / 1000))))
         }
         headers.set('cache-control', route.cacheControl)
+        for (const [name, value] of route.told ?? []) headers.set(name, value)
         // What the hooks set for this visitor stays off: caches in front of the app give the copy to others.
         for (const name of OWN_HEADERS) {
           const value = requestHeaders.get(name)
@@ -359,7 +367,7 @@ export function responseCache(o: ResponseCacheOptions): {
       for (;;) {
         const read = io.read(key, ctx)
         const stored = isThenable(read) ? await read : read
-        const built = seed.size > 0 ? builtPath(route, ctx.url) : undefined
+        const built = seed.size > 0 ? builtPath(route, route.url) : undefined
         if (stored && built) seed.delete(built)
         const found = stored ?? (built ? seed.get(built) : undefined)
         const entry = found && !changedSince(found, rule) ? found : undefined

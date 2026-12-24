@@ -84,7 +84,16 @@ export const connections = { limit: 5 }              // open at once, of one vis
 
 `revalidate: { after: 300, query: ['page', 'sort'] }`: only these parameters make a copy of their own. The render for
 the cache sees a `ctx.url` and a `ctx.search` with these alone, so nothing else a visitor sent can end up in a copy
-for everybody. Without `query` each address has its own copy, as today. Netlify and Vercel get the same list.
+for everybody. Without `query` each address has its own copy, as today.
+
+- The copy has the parameters in the order of the list. A repeated one keeps its values in their order. `query: []`
+  makes one copy.
+- `revalidatePath()` with a query clears the copy which that address gets.
+- Where the `search` schema refuses the named parameters alone, no copy is made and each visitor gets a render.
+- Netlify gets the list with each answer (`Netlify-Vary`). It reads names without their escapes undone and can't say in
+  the header what a repeated parameter means, so it is told to keep no copy of such an address.
+- Vercel takes a list only for the pages of `isr.pages`, so these get it. Its cache for other answers keys on the whole
+  address: right, with more copies.
 
 ### 7. Checks and numbers
 

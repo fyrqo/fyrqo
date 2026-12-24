@@ -153,6 +153,12 @@ const basicCases: Case[] = [
   // The children of an island between their marks: one, several, text, an island, nothing, and where only text can be.
   { path: '/panels', headers: html },
   { path: '/news', headers: html },
+  // `revalidate.query`: a copy for the named parameters, whatever else the address has and in which order.
+  { path: '/news/archive?ref=mail&sort=old&page=2', headers: html },
+  { path: '/news/archive?page=2&sort=old&utm_source=x', headers: html },
+  { path: '/news/archive?page=2&sort=old', headers: { ...html, 'x-fyrqo-nav': '1' } },
+  { path: '/news/archive?sort=a%20b&sort=%C3%BC&ref=mail', headers: html },
+  { path: '/news/archive?ref=mail', headers: html },
   { path: '/stream?slow=40', headers: html },
   { path: '/stream/async', headers: html },
   { path: '/chart', headers: html },
