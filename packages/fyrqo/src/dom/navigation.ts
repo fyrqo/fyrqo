@@ -60,7 +60,7 @@ interface Shared {
   after: Set<(nav: Navigation) => void>
   /** The open overlays, the last one opened at the end. */
   layers: Layer[]
-  /** What the current entry kept when we came to it or wrote it, and its address. */
+  /** What the current entry keeps, and its address. (At the last look, where the browser does not tell of changes.) */
   entry?: Entry | null
   href?: string | null
   /** `history.length` when an overlay was last given an entry. */
@@ -201,8 +201,15 @@ const level = (entry?: Entry | null): number => entry?.fyrqoLayer ?? 0
 /** How far up the entry of an open overlay lies. */
 const top = (): number => Math.max(0, ...shared.layers.map((layer) => layer.at))
 
-const note = (): void => {
-  shared.entry = history.state
+/**
+ * Notes what the current entry keeps. `same`: it is the one noted before, whose marks count on where the app wrote a
+ * state of its own over them.
+ */
+const note = (same?: Shared['stepping'] | boolean): void => {
+  shared.entry = {
+    ...(same && { fyrqoLayer: level(shared.entry), fyrqoIndex: index(shared.entry) }),
+    ...history.state,
+  }
   shared.href = location.href
 }
 
@@ -214,9 +221,10 @@ const note = (): void => {
  * what replaced its address), and a step over an entry of its own ends in the frame.
  */
 export function settle(): void {
-  const on = level(history.state)
+  // (More entries than the overlay left: the app has added one.)
+  note(history.length === shared.length)
+  const on = level(shared.entry)
   const at = top()
-  note()
   if (
     on <= at ||
     shared.stepping ||
@@ -293,10 +301,13 @@ if (
   })
   // (Safari before 26.2 and Firefox before 147 have no `navigation`.)
   const own: { navigation?: Window['navigation'] } = window
-  own.navigation?.addEventListener('navigate', ({ destination, navigationType }) => {
+  own.navigation?.addEventListener('navigate', (e) => {
     // The browser asks for another document (a link to another site, a file): in Chrome a step back would stop it.
-    if (!destination.sameDocument) shared.still = true
-    // The address the app gives the page. When a step has arrived it can no longer be read from the entry left.
-    else if (navigationType !== 'traverse') shared.href = destination.url
+    if (!e.destination.sameDocument) shared.still = true
+  })
+  // The address and the state the app gives the page. Once a step has arrived they cannot be read from the entry left.
+  // (Our own step also leaves an entry the app adds while it is on its way: that one counts as the one before it.)
+  own.navigation?.addEventListener('currententrychange', (e) => {
+    if (e.navigationType !== 'traverse') note(shared.stepping || e.navigationType !== 'push')
   })
 }

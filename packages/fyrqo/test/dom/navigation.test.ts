@@ -224,6 +224,27 @@ describe('navigation (document mode)', () => {
     }
   })
 
+  test('historyLayer: an entry the app adds as the overlay closes does not count as that of the overlay', async () => {
+    shared.layers.length = 0
+    const { href } = location
+    const page = { fyrqoIndex: 1 }
+    history.replaceState(page, '')
+    const steps = heldSteps()
+    try {
+      const close = historyLayer(() => {})
+      history.pushState({ view: 2 }, '', '?view=2')
+      close()
+      await settled()
+      // Two entries back, chosen in the browser's list: to the page's own, and not on from there.
+      history.replaceState(page, '', href)
+      expect(closeLayers(page)).toBe(false)
+      expect([location.href, steps.asked]).toEqual([href, []])
+    } finally {
+      steps.restore()
+      history.replaceState(null, '', href)
+    }
+  })
+
   test('historyLayer: an address given and taken away again while it was open is no reason to stay', async () => {
     shared.layers.length = 0
     const { href } = location

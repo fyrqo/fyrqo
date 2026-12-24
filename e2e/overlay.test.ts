@@ -682,6 +682,74 @@ test('Back closes a menu, and what was chosen in it stays', async () => {
   await v.page.close()
 })
 
+for (const [how, beside] of [
+  ['beside what is there', true],
+  ['in place of what is there', false],
+] as const)
+  test(`a state the app writes with the address while a menu is open (${how}) stays, and one press of Back is the page before`, async () => {
+    for (const closing of ['Escape', 'Back']) {
+      const v = await visit()
+      await show(v, '#open-menu')
+      await v.page.evaluate(
+        (keep) => history.replaceState({ ...(keep && history.state), tab: 2 }, '', '?sort=name'),
+        beside,
+      )
+      if (closing === 'Escape') await v.page.keyboard.press('Escape')
+      else await v.page.evaluate(() => history.back())
+      await quiet(v.page)
+      const kept = await v.page.evaluate(() => [location.search, history.state?.tab])
+      expect([closing, ...kept]).toEqual([closing, '?sort=name', 2])
+      expect(await traverse(v, 'back')).toMatchObject(first)
+      await v.page.close()
+    }
+  })
+
+test("two entries back from one the app added over an open menu is the page's own, with the address that has", async () => {
+  const v = await visit()
+  await show(v, '#open-menu')
+  await v.page.evaluate(() => {
+    history.pushState({ view: 2 }, '', '?view=2')
+    history.go(-2)
+  })
+  await quiet(v.page)
+  expect(await v.where()).toMatchObject({ at: '/overlays Overlays', index: 0, layer: 0, open: [] })
+  expect(address(v.page)).toBe('')
+  await v.page.close()
+})
+
+test("two entries back from one the app added after a menu is the page's own, and not the page before", async () => {
+  const v = await visit()
+  await show(v, '#open-menu')
+  await write(v.page, '?sort=name')
+  await v.page.keyboard.press('Escape')
+  await quiet(v.page)
+  await v.page.evaluate(() => {
+    history.pushState({ view: 2 }, '', '?view=2')
+    history.go(-2)
+  })
+  await quiet(v.page)
+  expect(await v.where()).toMatchObject({ at: '/overlays Overlays', index: 0, layer: 0, open: [] })
+  await v.page.close()
+})
+
+test('a page goes to the place it was opened at again, also where the app took that from the address in a menu', async () => {
+  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } })
+  await page.goto(`${origin}/overlays#place`)
+  await page.waitForFunction(() => history.state?.fyrqo === 1)
+  await page.waitForLoadState('networkidle')
+  await page.click('#open-menu')
+  await page.waitForFunction(() => history.state?.fyrqoLayer === 1)
+  await write(page, '')
+  await page.keyboard.press('Escape')
+  await quiet(page)
+  await page.evaluate(() => {
+    location.hash = 'place'
+  })
+  await quiet(page)
+  expect(address(page)).toBe('#place')
+  await page.close()
+})
+
 for (const closing of ['a button in it', 'Escape', 'Back'])
   test(`an address that says a dialog is open, taken away as it closes with ${closing}: it is gone, and so is the dialog's entry`, async () => {
     const v = await visit()
@@ -727,22 +795,27 @@ for (const closing of ['a button in it', 'Escape', 'Back'])
     await v.page.close()
   })
 
-test('an address written while the step back is on its way is the one the page keeps', async () => {
-  const v = await visit()
-  await show(v, '#open-menu')
-  await v.page.evaluate(() => {
-    const { go } = history
-    history.go = (delta) => {
-      go.call(history, delta)
-      history.replaceState(history.state, '', '?late')
-    }
+// (Firefox drops the step where the app adds an entry, and the page stays on that one.)
+for (const [how, kept] of [
+  ['replaceState', { index: 0, layer: 0, open: [] }],
+  ['pushState', { layer: 0, open: [] }],
+] as const)
+  test(`an address written (${how}) while the step back is on its way is the one the page keeps`, async () => {
+    const v = await visit()
+    await show(v, '#open-menu')
+    await v.page.evaluate((write) => {
+      const { go } = history
+      history.go = (delta) => {
+        go.call(history, delta)
+        history[write]({ late: true }, '', '?late')
+      }
+    }, how)
+    await v.page.keyboard.press('Escape')
+    await quiet(v.page)
+    expect(address(v.page)).toBe('?late')
+    expect(await v.where()).toMatchObject(kept)
+    await v.page.close()
   })
-  await v.page.keyboard.press('Escape')
-  await quiet(v.page)
-  expect(address(v.page)).toBe('?late')
-  expect(await v.where()).toEqual(before)
-  await v.page.close()
-})
 
 test('a menu whose item opens a dialog: the dialog has the entry of the menu, and the page hears of no step', async () => {
   const v = await visit()
