@@ -54,8 +54,16 @@ pub(crate) async fn serve(
         _ = stop.changed() => {}
     }
     endpoint.close(0u32.into(), b"shutting down");
-    // Each client hears of the end, also at the deadline: over UDP nobody else tells it.
-    endpoint.wait_idle().await;
+    // Each client hears of the end, also at the deadline: over UDP nobody else tells it. That is sent at once. Quinn
+    // would answer late packets for three timeouts of the line more, seconds on a slow one.
+    let _ = tokio::time::timeout(look(), endpoint.wait_idle()).await;
+}
+
+/// How often `arrived` looks within `HTTP3_SILENCE`.
+const LOOKS: u32 = 8;
+
+fn look() -> Duration {
+    Duration::from_millis(d::HTTP3_SILENCE) / LOOKS
 }
 
 async fn connection(
@@ -123,11 +131,9 @@ async fn connection(
 /// Waits until the client has what it was sent, also of answers whose tasks are done: their bytes wait in Quinn, which
 /// lets them go with the connection. The client closes then, or has nothing more to acknowledge.
 async fn arrived(conn: &quinn::Connection) {
-    const LOOKS: u32 = 8;
-    let pause = Duration::from_millis(d::HTTP3_SILENCE) / LOOKS;
     let heard = || conn.stats().udp_rx.datagrams;
     let (mut last, mut silent) = (heard(), 0);
-    while silent < LOOKS && tokio::time::timeout(pause, conn.closed()).await.is_err() {
+    while silent < LOOKS && tokio::time::timeout(look(), conn.closed()).await.is_err() {
         let now = heard();
         silent = if now == last { silent + 1 } else { 0 };
         last = now;

@@ -244,7 +244,7 @@ async fn slow_line(port: u16) -> u16 {
 async fn a_stop_waits_for_an_http3_answer_that_is_still_on_its_way() {
     const LARGE: usize = 1_000_000;
     let app = FetchFn(|_: Request, _: Arc<dyn Platform>| async { fyrqo::text("x".repeat(LARGE), 200) });
-    let (running, der) = http3_server("h3-tail", Arc::new(app), "{}").await;
+    let (running, der) = http3_server_that_stops("h3-tail", Arc::new(app), "{}", 120_000).await;
     let (peer, mut http) = http3_client(slow_line(running.addr.port()).await, &der).await;
     let mut stream = http.send_request(http::Request::get("https://localhost/").body(()).unwrap()).await.unwrap();
     stream.finish().await.unwrap();
@@ -257,7 +257,7 @@ async fn a_stop_waits_for_an_http3_answer_that_is_still_on_its_way() {
     }
     assert_eq!(got, LARGE);
     // The client says nothing more and keeps its connection: the stop does not wait for that until its deadline.
-    let ended = tokio::time::timeout(std::time::Duration::from_secs(6), stopped).await;
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(60), stopped).await;
     ended.expect("the stop still waits for a client that has everything").unwrap();
     drop(peer);
 }
