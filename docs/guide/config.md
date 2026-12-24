@@ -159,7 +159,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.compression.cacheEntries` | `number` | `1000` | Compressed copies of files kept in memory (`0`: none). |
 | `server.limits` | `object` | — | Request limits. |
 | `server.limits.bodyBytes` | `number` | `10485760` | Largest request body (413 above). |
-| `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers. On Bun `keepAliveTimeout` holds for them; Deno has limits of its own. `0`: no limit. |
+| `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers. On Bun, and on the Rust server after the first request of a connection, `keepAliveTimeout` holds for them; Deno has limits of its own. `0`: no limit. |
 | `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request. On Bun, and over HTTP/2 on Node, the longest pause in its body: Bun takes seconds up to 255, and less than 16 KB a second is a pause to it. Also the longest time a client may take nothing of an answer. On Bun, from 1.5 on, that is for static files only, and up to three times as long. Deno has limits of its own. `0`: no limit. |
 | `server.limits.keepAliveTimeout` | `number` | `5` | Seconds a connection stays open without a request. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own. `0`: no limit. |
 | `server.fetch` | `object` | — | `fetch` in server code (loaders, actions, endpoints, hooks), on both runtimes. |

@@ -232,7 +232,7 @@ export const serverSpec: Spec = {
       keys: {
         bodyBytes: num('Largest request body (413 above).', d.BODY_LIMIT),
         headersTimeout: num(
-          'Milliseconds to receive the headers. On Bun `keepAliveTimeout` holds for them; Deno has limits of its own. `0`: no limit.',
+          'Milliseconds to receive the headers. On Bun, and on the Rust server after the first request of a connection, `keepAliveTimeout` holds for them; Deno has limits of its own. `0`: no limit.',
           d.HEADERS_TIMEOUT,
         ),
         requestTimeout: num(
