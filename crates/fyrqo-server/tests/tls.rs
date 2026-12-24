@@ -100,9 +100,20 @@ async fn http3_server(
     app: Arc<dyn fyrqo_server::Fetch>,
     limits: &str,
 ) -> (fyrqo_server::Running, CertificateDer<'static>) {
+    http3_server_that_stops(name, app, limits, 10_000).await
+}
+
+/// The same with a time for its stop, in milliseconds.
+async fn http3_server_that_stops(
+    name: &str,
+    app: Arc<dyn fyrqo_server::Fetch>,
+    limits: &str,
+    timeout: u64,
+) -> (fyrqo_server::Running, CertificateDer<'static>) {
     let (cert, key, der) = certificate(&tempdir(name), "a");
     let options = ServeOptions::from_json(&format!(
-        r#"{{ "tls": {{ "cert": {cert:?}, "key": {key:?}, "http3": true }}, "limits": {limits}, "shutdown": {{ "signals": false }} }}"#,
+        r#"{{ "tls": {{ "cert": {cert:?}, "key": {key:?}, "http3": true }}, "limits": {limits},
+            "shutdown": {{ "signals": false, "timeout": {timeout} }} }}"#,
     ))
     .unwrap();
     (fyrqo_server::serve(app, options, local()).await.unwrap(), der)
@@ -186,7 +197,9 @@ async fn stopping_drains_an_accepted_http3_response() {
             tokio::task::yield_now().await;
         }
         release.notify_one();
-        assert_eq!(stream.recv_response().await.unwrap().status(), 200);
+        let response = stream.recv_response().await.unwrap();
+        // Over HTTP/1.1 it says `Connection: close` now. A client refuses an HTTP/3 answer with that.
+        assert_eq!((response.status().as_u16(), response.headers().get("connection")), (200, None));
         let mut body = Vec::new();
         while let Some(mut chunk) = stream.recv_data().await.unwrap() {
             body.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining()));
@@ -197,6 +210,102 @@ async fn stopping_drains_an_accepted_http3_response() {
     })
     .await
     .unwrap();
+}
+
+/// The port of a slow line to the server on `port`: a datagram of the server takes a millisecond or two.
+async fn slow_line(port: u16) -> u16 {
+    let near = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let far = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    far.connect(("127.0.0.1", port)).await.unwrap();
+    let line = near.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut up, mut down) = ([0; 2048], [0; 2048]);
+        let mut client = None;
+        loop {
+            tokio::select! {
+                Ok((size, from)) = near.recv_from(&mut up) => {
+                    client = Some(from);
+                    let _ = far.send(&up[..size]).await;
+                }
+                Ok(size) = far.recv(&mut down) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                    let _ = near.send_to(&down[..size], client.unwrap()).await;
+                }
+                else => return,
+            }
+        }
+    });
+    line
+}
+
+/// The handler is done and QUIC has all of the answer, but the line is slow: most of it still waits on the server when
+/// that stops.
+#[tokio::test]
+async fn a_stop_waits_for_an_http3_answer_that_is_still_on_its_way() {
+    const LARGE: usize = 1_000_000;
+    let app = FetchFn(|_: Request, _: Arc<dyn Platform>| async { fyrqo::text("x".repeat(LARGE), 200) });
+    let (running, der) = http3_server("h3-tail", Arc::new(app), "{}").await;
+    let (peer, mut http) = http3_client(slow_line(running.addr.port()).await, &der).await;
+    let mut stream = http.send_request(http::Request::get("https://localhost/").body(()).unwrap()).await.unwrap();
+    stream.finish().await.unwrap();
+    assert_eq!(stream.recv_response().await.unwrap().status(), 200);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let stopped = tokio::spawn(running.stop());
+    let mut got = 0;
+    while let Some(chunk) = stream.recv_data().await.expect("the server left in the middle of its answer") {
+        got += chunk.remaining();
+    }
+    assert_eq!(got, LARGE);
+    // The client says nothing more and keeps its connection: the stop does not wait for that until its deadline.
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(6), stopped).await;
+    ended.expect("the stop still waits for a client that has everything").unwrap();
+    drop(peer);
+}
+
+/// A server that can't wait any longer says so. Its process ends then, and over UDP no system tells the clients.
+#[tokio::test]
+async fn a_stop_at_its_deadline_tells_its_http3_clients() {
+    let (listens, server) = tokio::sync::oneshot::channel();
+    let (stop, asked) = tokio::sync::oneshot::channel::<()>();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let start = entered.clone();
+    // Like a process: nothing of it runs any more once its stop is over.
+    let process = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().event_interval(1).enable_all().build().unwrap();
+        runtime.block_on(async {
+            let app = FetchFn(move |_: Request, _: Arc<dyn Platform>| {
+                start.notify_one();
+                std::future::pending()
+            });
+            let (running, der) = http3_server_that_stops("h3-deadline", Arc::new(app), "{}", 300).await;
+            listens.send((running.addr.port(), der)).unwrap();
+            asked.await.unwrap();
+            running.stop().await;
+        });
+    });
+    let (port, der) = server.await.unwrap();
+    let (_endpoint, conn) = quic(port, &der).await;
+    let (mut driver, mut http) = h3::client::new(h3_quinn::Connection::new(conn.clone())).await.unwrap();
+    tokio::spawn(async move { driver.wait_idle().await });
+    let mut stream = http.send_request(http::Request::get("https://localhost/").body(()).unwrap()).await.unwrap();
+    stream.finish().await.unwrap();
+    entered.notified().await;
+    stop.send(()).unwrap();
+    let told = tokio::time::timeout(std::time::Duration::from_secs(5), conn.closed()).await;
+    assert!(matches!(told, Ok(quinn::ConnectionError::ApplicationClosed(_))), "{told:?}");
+    process.join().unwrap();
+}
+
+/// RFC 9114, section 4.2: an answer has none of the fields that speak of an HTTP/1.1 connection. This one does there.
+#[tokio::test]
+async fn an_http3_answer_has_no_fields_of_an_http1_connection() {
+    let (running, der) = http3_server("h3-fields", echo(), r#"{ "bodyBytes": 10 }"#).await;
+    let port = running.addr.port();
+    let (_endpoint, mut http) = http3_client(port, &der).await;
+    let large = http::Request::post("https://localhost/").header("content-length", "11").body(()).unwrap();
+    let response = http.send_request(large).await.unwrap().recv_response().await.unwrap();
+    assert_eq!((response.status().as_u16(), response.headers().get("connection")), (413, None));
+    running.stop().await;
 }
 
 #[tokio::test]

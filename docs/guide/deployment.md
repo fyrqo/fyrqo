@@ -520,8 +520,9 @@ off behind it unless your ingress terminates QUIC separately.
 
 During graceful shutdown the Rust server stops accepting QUIC connections and sends HTTP/3
 `GOAWAY`. In-flight responses can finish under the same `server.shutdown.timeout` deadline as
-TCP traffic. A client still receiving data should close the connection once it finishes reading.
-The server cancels any requests that remain when the deadline expires.
+TCP traffic. A connection stays open until its client closes it, or has said nothing for two
+seconds: then it has its answers. When the deadline expires, the server cancels the requests that
+remain and tells their clients.
 
 On the Rust server `server.limits` holds for HTTP/3 too. A request whose headers are not complete
 after `headersTimeout` ends, and so does a connection whose handshake takes longer. Headers may

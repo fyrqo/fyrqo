@@ -114,6 +114,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   HTTP3_RECEIVE_BYTES: fixed(
     'Bounds what one connection holds in memory on the Rust server. It limits no upload that the app reads.',
   ),
+  HTTP3_SILENCE: fixed(
+    'QUIC does not tell a server that a client has all of an answer. Longer than any network is silent while data arrives.',
+  ),
   COMPRESS_CACHE_ENTRY_BYTES: option(
     '`server.compression.cacheEntries`: more copies may take more memory',
   ),

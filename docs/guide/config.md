@@ -721,6 +721,7 @@ These can't be changed, and this is why.
 | `HTTP3_HEADER_BYTES` | `65536` | Bounds the memory of a request on the Rust server before the app sees it. Browsers and proxies keep headers far smaller. |
 | `HTTP3_HEADERS_AT_ONCE` | `8` | Bounds the memory of unfinished headers on the Rust server. A header block is there in a few packets, so a turn is short. |
 | `HTTP3_RECEIVE_BYTES` | `8388608` | Bounds what one connection holds in memory on the Rust server. It limits no upload that the app reads. |
+| `HTTP3_SILENCE` | `2000` | QUIC does not tell a server that a client has all of an answer. Longer than any network is silent while data arrives. |
 | `COMPRESS_COPY_BYTES` | `33554432` | Bounds the memory one file takes. A larger one is compressed for each visitor as it is sent. |
 | `COMPRESS_COPY_WAIT` | `1000` | How long a visitor waits for the best copy of a file, once after a start. Then the file comes at the dynamic quality. |
 | `COMPRESS_COPY_RUNS` | `2` | Leaves half of the threads Node has for zlib, file reads and DNS to other requests while the best copies are made after a start. |

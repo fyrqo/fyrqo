@@ -1,6 +1,6 @@
 /**
- * Defaults for the build of an app's crates, static hosting, the workers of one server, Deno, Cloudflare
- * (`fyrqo/adapters/cloudflare`, RFC 0003), AWS Lambda, Vercel and Tauri.
+ * Defaults for the build of an app's crates, static hosting, the workers of one server, the Rust server, Deno,
+ * Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003), AWS Lambda, Vercel and Tauri.
  * Imported directly (`#config/defaults-<area>`), not re-exported.
  */
 
@@ -28,6 +28,13 @@ export const WORKER_CHANGES_INTERVAL = 10
 export const WORKER_STORE_SIZE = 65_536
 /** The `app` stores whose latest changes each worker keeps, for the workers and the stores that start later. */
 export const WORKER_STORES = 1000
+
+// The Rust server
+/**
+ * HTTP/3: milliseconds without a word of a client after which a stop closes its connection. A client acknowledges what
+ * arrives, so one that says nothing has its answers, or is gone.
+ */
+export const HTTP3_SILENCE = 2_000
 
 /** How often (ms) a WebSocket on Deno is asked whether its client has taken something, while a message waits for that. */
 export const DENO_DRAIN_INTERVAL = 20

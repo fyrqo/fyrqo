@@ -185,6 +185,7 @@ pub const HSTS_PRELOAD: bool = false;
 pub const HTTP3_HEADER_BYTES: u64 = 65_536;
 pub const HTTP3_HEADERS_AT_ONCE: u64 = 8;
 pub const HTTP3_RECEIVE_BYTES: u64 = 8_388_608;
+pub const HTTP3_SILENCE: u64 = 2_000;
 pub const I18N_BATCH: u64 = 40;
 pub const I18N_BATCH_TOKENS: u64 = 4_000;
 pub const I18N_CHUNK_PREFIX: &str = "/_fyrqo/i18n/";

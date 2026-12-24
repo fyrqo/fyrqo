@@ -482,6 +482,10 @@ async fn accept_loop(
     .await;
     if finished.is_err() {
         eprintln!("[fyrqo] shutdown timeout: dropping open connections");
+        // The system tells the clients over TCP. Those over QUIC hear it from here, or wait for their own timeout.
+        let _ = quit_tx.send(true);
+        let told = async { while quic.join_next().await.is_some() {} };
+        let _ = tokio::time::timeout(Duration::from_millis(250), told).await;
     }
 }
 
