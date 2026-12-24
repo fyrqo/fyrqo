@@ -15,7 +15,7 @@ declare const __FYRQO_BROWSER__: true | undefined
 // defines the constant, leaves out what only a server needs.
 const server = typeof __FYRQO_BROWSER__ === 'undefined'
 
-import { STATE_KEY } from '#config/keys'
+import { LIVE_PROPS, STATE_KEY } from '#config/keys'
 
 type Cleanup = () => void
 
@@ -237,25 +237,26 @@ export class Computation<T> extends Owner implements Source {
     }
   }
 
-  /** Brings it up to date, and returns when its value last changed. */
-  update(): number {
+  /** Brings it up to date, and returns when its value last changed. `rounds`: how often it asked its sources so far. */
+  update(rounds = 0): number {
     if (this.running) throw cycle([this])
     // Nothing marks a request's computed: it looks again after any write.
     if (this.seen > 0 && (!server || this.linked || this.seen === clock)) return this.at
     const { seen } = this
+    const now = clock
     let run = !seen
     if (!run)
       for (const s of this.sources) {
         const at = s instanceof Computation ? (server ? own(s, this) : s).update() : s.at
-        // Or a computed among them wrote a signal that comes before it. (`seen` is negated here only: 0, before the
-        // first run, would become -0, which is no integer and slower.)
-        run = at > (server ? Math.abs(seen) : -seen) || !this.seen
+        // (`seen` is negated here only: 0, before the first run, would become -0, which is no integer and slower.)
+        run = at > (server ? Math.abs(seen) : -seen)
         if (run) break
       }
-    // Nothing marks this one, so it also looks for what was written while it asked the others.
-    if (server && !this.linked) for (const s of this.sources) run ||= s.at > Math.abs(seen)
+    // A computed among them wrote a signal, which may come before it here, or before one asked earlier: once more.
+    const again = !run && now !== clock
+    if (again && rounds < 100) return this.update(rounds + 1)
     this.seen = clock
-    if (run) this.run()
+    if (run || again) this.run(again)
     return this.at
   }
 
@@ -273,17 +274,19 @@ export class Computation<T> extends Owner implements Source {
     if (this.sources.size) this.sources = new Set()
   }
 
-  private run(): void {
+  /** `stuck`: its sources write what another of them reads, without an end. It keeps them, for the next change. */
+  private run(stuck: boolean): void {
     const prevOwner = currentOwner
     const prevObserver = currentObserver
     const prevWriter = writer
     const before = server ? asked : 0
     let failure: { error: unknown } | undefined
     let next = this._value
-    this.detach()
+    if (!stuck) this.detach()
     // Its cleanups' writes are its own too.
     writer = this
     try {
+      if (stuck) throw cycle([this])
       this.reset()
       this.running = true
       currentOwner = this
@@ -400,6 +403,25 @@ function asks<T>(c: Computation<T>, before: number): Computation<T> {
   c.children = c.cleanups = null
   c.seen = 0
   return to
+}
+
+/** The effects of each request's stores, by its data. */
+const effects = /* @__PURE__ */ new WeakMap<Scope['data'], Owner[]>()
+
+/** The effects of the current owner, a store, belong to the current request, if there is one. */
+export function ownEffects(): void {
+  const data = activeScope()?.data
+  const own = currentOwner?.children?.filter((c) => c instanceof Computation && c.effect)
+  if (data && own?.length) effects.set(data, [...(effects.get(data) ?? []), ...own])
+}
+
+/** Whether a store of the request with this `data` has effects. */
+export const hasEffects = (data: Scope['data']): boolean => effects.has(data)
+
+/** Ends the effects of the stores of a request that is over. */
+export function endEffects(data: Scope['data']): void {
+  for (const effect of effects.get(data) ?? []) effect.dispose()
+  effects.delete(data)
 }
 
 /** Whether the function of `c` takes the value before: then its value depends on all that happened. */
@@ -587,8 +609,10 @@ export function isSignal(v: unknown): v is ReadonlySignal<unknown> {
 export function mergeProps<T extends object[]>(...sources: T): UnionToIntersection<T[number]> {
   const target: Record<PropertyKey, unknown> = {}
   for (const source of sources) {
-    if (source == null) continue
-    for (const key of Reflect.ownKeys(source)) {
+    // `{...(busy && props)}` spreads `false`, which has nothing.
+    const props = Object(source)
+    if (props[LIVE_PROPS]) return props[LIVE_PROPS].merge(...sources)
+    for (const key of Reflect.ownKeys(props)) {
       Object.defineProperty(target, key, {
         enumerable: true,
         configurable: true,

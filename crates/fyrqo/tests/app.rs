@@ -384,6 +384,24 @@ fn route_lists_from_options_or_env() {
     }
     assert!(api.served_with("/api/users", &|_| None));
     assert!(!api.served_with("/", &|_| None));
+    // Realtime channels too, however a request spells the name.
+    let channels = |routes| {
+        let named = |name: &str| fyrqo::realtime::Channel::new(name);
+        let options = AppOptions { routes, ..AppOptions::default() };
+        App::builder().channel(named("chat")).channel(named("ops")).options(options).build().unwrap()
+    };
+    let open = |name: &str| req("GET", &format!("/_fyrqo/ch/{name}"), &[("accept", "text/event-stream")], "");
+    let status = |app: &App, name: &str| block_on(app.fetch(open(name), platform(&[]))).status();
+    let web = channels(lists(None, Some(vec![rule("/_fyrqo/ch/ops", false)])));
+    assert_eq!(status(&web, "chat"), 200);
+    for name in ["ops", "%6Fps"] {
+        assert_eq!(status(&web, name), 404);
+    }
+    let without = block_on(web.fetch(open("chat"), platform(&[("FYRQO_ROUTES_EXCLUDE", "/_fyrqo/ch")])));
+    assert_eq!(without.status(), 404);
+    assert_eq!(status(&channels(lists(Some(vec![rule("/api", false)]), None)), "chat"), 404);
+    let both = channels(lists(Some(vec![rule("/api", false), rule("/_fyrqo/ch", false)]), None));
+    assert_eq!(status(&both, "chat"), 200);
 }
 
 #[test]
@@ -1162,6 +1180,22 @@ fn a_hook_that_knows_its_page_by_one_address_only_sends_nobody_around_for_ever()
     assert_eq!(to("GET", &format!("{there}?next=/es/go")), format!("/about?next={there}"));
     assert_eq!(to("GET", &format!("/about?next={there}")), "200");
     assert_eq!(to("POST", there), format!("{there}?next={there}"));
+}
+
+/// `trailingSlash: 'always'`: the links to a page in every language are addresses that answer, as
+/// `packages/fyrqo/test/server/i18n.test.ts` checks on the TS runtime.
+#[test]
+fn i18n_links_have_the_slash_that_pages_have() {
+    let mut options = translated_options();
+    options.trailing_slash = Some(fyrqo::spec::TrailingSlash::Always);
+    let a = translated_with(options);
+    let (status, _, body) = send(&a, req("GET", "/es/about/?q=1", &[HTML], ""));
+    assert_eq!(status, 200);
+    let links = "<link rel=\"alternate\" hreflang=\"en\" href=\"https://acme.dev/about/?q=1\"><link rel=\"alternate\" hreflang=\"es\" href=\"https://acme.dev/es/about/?q=1\"><link rel=\"alternate\" hreflang=\"ar\" href=\"https://acme.dev/ar/about/?q=1\"><link rel=\"alternate\" hreflang=\"x-default\" href=\"https://acme.dev/about/?q=1\"><link rel=\"canonical\" href=\"https://acme.dev/es/about/?q=1\">";
+    assert!(body.contains(links), "{body}");
+    let (_, _, body) = send(&a, req("GET", "/es/", &[HTML], ""));
+    let links = "<link rel=\"alternate\" hreflang=\"x-default\" href=\"https://acme.dev/\"><link rel=\"canonical\" href=\"https://acme.dev/es/\">";
+    assert!(body.contains(links), "{body}");
 }
 
 #[test]

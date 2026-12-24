@@ -218,6 +218,27 @@ test('the cron path ticks the schedules with the bearer secret, and is not there
   expect(runs).toBe(1)
 })
 
+test('an app’s own queue that other apps use too: its jobs have their names there, and it hears of nobody else’s', async () => {
+  const queue = memoryQueue()
+  const names = async () => ['web/mail', 'billing/mail', 'gone'].map((name) => ({ name, jobs: 1 }))
+  const handler = createHandler({
+    manifest,
+    routes: [],
+    hooks: { drivers: { queue: () => ({ ...queue, names }) } },
+    jobs: {
+      modules: { mail: job({ run() {} }) },
+      host: jobsHost,
+      names: { mail: 'web/mail' },
+      others: ['billing/mail'],
+    },
+  })
+  handler.jobs?.queueOnly()
+  await handler.jobs?.client(platform()).send('mail')
+  expect(await queue.claim('web/mail', 5, Date.now(), Date.now() + 1000)).toHaveLength(1)
+  const known = await handler.jobs?.runtime.queue.names?.(Date.now())
+  expect(known?.map(({ name }) => name)).toEqual(['mail', 'gone'])
+})
+
 test('a job that runs behind a request gets the host, nothing of the visitor who sent it or something else', async () => {
   const seen: unknown[] = []
   const handler = createHandler({

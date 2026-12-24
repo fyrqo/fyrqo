@@ -145,7 +145,7 @@ export async function prerenderPages(
   ogSite?: string,
 ): Promise<string[]> {
   const { handler, routes, options } = (await import(freshModule(serverEntry))) as ServerEntry
-  const i18n = options?.i18n
+  const { i18n, trailingSlash: slashes } = options ?? {}
   const site = siteOrigin(i18n?.site, ogSite)
   const { report, excluded } = indexingReport(i18n, output)
   const pages = await prerenderList(routes, log, options?.rules)
@@ -159,7 +159,7 @@ export async function prerenderPages(
     )
     .map((p) => p.url)
   // A file of the build's own, planned with the pages: nothing of the app's is replaced by it unseen.
-  const root = i18n && prefixRoot(i18n, written)
+  const root = i18n && prefixRoot(i18n, written, slashes)
   // Before writing anything: a file two routes (or a route and `public/`) would both write.
   checkOutputFiles(root ? [...files, root] : files, clientDir)
   const seed: Record<string, CacheEntry> = {}
@@ -173,7 +173,7 @@ export async function prerenderPages(
   if (native) {
     const jobs = (list: Job[]) =>
       list.map((f) => ({
-        path: renderPath(f.url, options?.trailingSlash),
+        path: renderPath(f.url, slashes),
         pattern: f.pattern,
         file: f.file,
         page: f.page,
@@ -197,7 +197,7 @@ export async function prerenderPages(
     }
   } else
     for (const job of [...files, ...seeds]) {
-      const path = renderPath(job.url, options?.trailingSlash)
+      const path = renderPath(job.url, slashes)
       const res = await handler(
         new Request(buildAddress(path, site), {
           headers: {
@@ -246,7 +246,7 @@ export async function prerenderPages(
   if (i18n) {
     // The sitemap lists route paths: domain pages have absolute URLs and host folders instead.
     if (root) report?.rendered('/', true, root.html)
-    if (writeLocaleFiles(clientDir, i18n, root, paths, excluded).sitemap)
+    if (writeLocaleFiles(clientDir, i18n, root, paths, excluded, slashes).sitemap)
       log('sitemap.xml for published, indexable pages')
     else if (!i18n.site && n > 0)
       log('i18n: no `site`, so prerendered pages have root-relative alternate links and no sitemap')
@@ -282,10 +282,12 @@ export function writeLocaleFiles(
   root: PrefixRoot | undefined,
   paths: readonly string[],
   excluded?: ReadonlySet<string>,
+  slashes?: TrailingSlash,
 ): { sitemap: boolean } {
   if (root) writeFileSync(join(dir, root.file), root.html)
   // An app's own `public/sitemap.xml` wins.
-  const map = existsSync(join(dir, 'sitemap.xml')) ? undefined : sitemap(i18n, paths, excluded)
+  const own = existsSync(join(dir, 'sitemap.xml'))
+  const map = own ? undefined : sitemap(i18n, paths, excluded, slashes)
   if (map) writeFileSync(join(dir, 'sitemap.xml'), map)
   return { sitemap: map !== undefined }
 }

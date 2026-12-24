@@ -89,13 +89,14 @@ export function pendingCounts(pending: unknown) {
 async function drained(dir: string, c: Change, journal: Journal) {
   const deadline = performance.now() + c.drainTimeout
   let remaining = c.drainTimeout
-  while (remaining > 0) {
-    const { pending } = await notify(dir, c, c.from, 'drain', remaining)
+  // Asked once also where there is no time to wait: it may have nothing left to do.
+  do {
+    const { pending } = await notify(dir, c, c.from, 'drain', remaining || c.timeout)
     journal.pending = pendingCounts(pending)
     if (Object.values(journal.pending).every((n) => n === 0)) return
     await delay(Math.min(100, remaining))
     remaining = Math.ceil(deadline - performance.now())
-  }
+  } while (remaining > 0)
   throw new Error('Previous application still has pending work. Resume with deploy recover.')
 }
 

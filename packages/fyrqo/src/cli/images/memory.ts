@@ -1,5 +1,5 @@
 import { freemem } from 'node:os'
-import { IMAGE_WORKER_BYTES, IMAGE_WORKER_PIXEL_BYTES } from '#config/defaults/media'
+import { IMAGE_WORKER_BYTES, IMAGE_WORKER_PIXEL_BYTES } from '#config/defaults-media'
 import { hostCapacity } from '../resource-host.ts'
 
 /** The memory this process can still take: the machine's, or less in a container with a limit. */

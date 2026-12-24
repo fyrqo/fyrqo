@@ -1,5 +1,6 @@
 /** What `fyrqo dev` says of the props of an island: they reach the browser as JSON in the page. */
 import { ISLAND_PROPS_WARN_BYTES } from '#config/defaults'
+import { isThenable } from '#core'
 
 /** What JSON.stringify changes in a prop without a word (dev only): the first such value inside, with its path. */
 export function changedIn(
@@ -13,6 +14,11 @@ export function changedIn(
     return `${path} is a ${v.constructor.name}: it arrives as {} on the client. Pass an array or a plain object.`
   if (v instanceof Date)
     return `${path} is a Date: it arrives as a string on the client. Pass \`date.toISOString()\`, and make a Date of it in the island where one is needed.`
+  if (isThenable(v))
+    return `${path} is a promise: it arrives as {} on the client. Wait for it in the loader, or show it with <Await> outside of the island.`
+  // The `url` of a page, or one passed on with that name, is a URL in the browser too (`data-u`).
+  if (v instanceof URL && path !== 'url')
+    return `${path} is a URL: it arrives as text on the client. Only a prop named \`url\` stays a URL: rename it, or make a URL of the text in the island.`
   if (v === null || typeof v !== 'object' || seen.has(v) || seen.size > 2000) return undefined
   seen.add(v)
   if (typeof (v as { toJSON?: unknown }).toJSON === 'function') return undefined

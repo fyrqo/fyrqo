@@ -1,5 +1,5 @@
 /**
- * Island loader, inlined into pages that contain islands (about 1.5 KB with Brotli).
+ * Island loader, inlined into pages that contain islands (about 1.6 KB with Brotli).
  *
  * Each `<fyrqo-island>` names its client chunk (`data-c`), component export (`data-e`),
  * serialized props (`data-p`) and strategy (`data-s`): `load`, `idle`, `visible` (default) or
@@ -8,7 +8,12 @@
  * that arrive before the island is live are captured and replayed on the same element afterwards.
  */
 
-import { ISLAND_IDLE_FALLBACK, ISLAND_IDLE_TIMEOUT, ISLAND_VISIBLE_MARGIN } from '#config/defaults'
+import {
+  ISLAND_IDLE_FALLBACK,
+  ISLAND_IDLE_TIMEOUT,
+  ISLAND_SUBMIT_TIMEOUT,
+  ISLAND_VISIBLE_MARGIN,
+} from '#config/defaults'
 import type { IslandState } from './index.ts'
 
 type Mount = (fn: () => unknown, el: Element) => () => void
@@ -26,6 +31,8 @@ interface Connection {
   loading?: Promise<void>
   /** Once settled, let events through. A failed island keeps its native HTML and has no disposer. */
   dispose?: (() => void) | null
+  /** The browser got a press that waited: what waits with it is not done when the code still comes. */
+  given?: boolean
 }
 /** (On the element, where the client router finds it too: an island that has not started has no state yet.) */
 interface Island extends HTMLElement {
@@ -46,11 +53,10 @@ const current = (host: Island, entry: Connection) => host.isConnected && host.$$
 const idle = (island: Island): void => {
   const entry = island.$$live
   const fn = () => entry && current(island, entry) && hydrate(island, entry)
-  const ric = 'requestIdleCallback' in window
-  if (ric) requestIdleCallback(fn, { timeout: ISLAND_IDLE_TIMEOUT })
+  const asked = window.requestIdleCallback?.(fn)
   // Idle callbacks can wait without end (a busy machine, a hidden tab): the timer bounds them.
   // `hydrate` runs once, so whichever comes second does nothing.
-  setTimeout(fn, ric ? ISLAND_IDLE_TIMEOUT : ISLAND_IDLE_FALLBACK)
+  setTimeout(fn, asked == null ? ISLAND_IDLE_FALLBACK : ISLAND_IDLE_TIMEOUT)
 }
 
 function hydrate(island: Island, entry: Connection): Promise<void> {
@@ -58,16 +64,18 @@ function hydrate(island: Island, entry: Connection): Promise<void> {
     const { c, e, p: props, l, u } = island.dataset
     // `data-l`: the island's catalog chunk for the page's locale (`fyrqo/i18n`), loaded alongside.
     entry.loading = Promise.all([import(c as string), l && import(l)]).then(
-      ([mod]: [IslandModule, unknown]) => {
+      async ([mod]: [IslandModule, unknown]) => {
+        // The code of an island and its start are tasks of their own: input and frames come between. (Not by
+        // `scheduler.yield()`: after an idle callback it waits until the page has nothing else to do.)
+        await new Promise<void>((done) => setTimeout(done))
         // Removed while its module loaded (or removed and put back, with a load of its own since):
         // nothing to mount here.
         if (!current(island, entry)) return
         const component = mod[`__fi_${e}`] as (props: unknown) => unknown
-        const parsed: Record<string, unknown> = JSON.parse(props || '{}')
-        // A client-only page (`ssr = false`) gets the page URL as a real URL, and renders.
-        const only = u !== undefined
-        if (only) parsed.url = new URL(location.href)
-        entry.dispose = (only ? mod.__fr : mod.__fh)(() => component(parsed), island)
+        const parsed: { url?: string | URL } = JSON.parse(props || '{}')
+        // `data-u`: `url` is a real URL here too. A client-only page (`ssr = false`, no value) has the page's, and renders.
+        if (u != null) parsed.url = new URL(parsed.url ?? location.href)
+        entry.dispose = (u === '' ? mod.__fr : mod.__fh)(() => component(parsed), island)
         if (typeof __FYRQO_ISLAND_LIFECYCLE__ !== 'undefined' && __FYRQO_ISLAND_LIFECYCLE__)
           state(island, 'ready')
       },
@@ -139,10 +147,13 @@ function remember(
 }
 
 const INTENT = ['pointerover', 'touchstart']
-/** The last `input` of each field in a custom element. The element itself has `null` then, else its own last event. */
-const last = new WeakMap<EventTarget, Event | null>()
+/**
+ * What each field said last: one event tells all that was typed. A custom element around a field that spoke has `null`.
+ * And the last press of each button that sends a form, which is sent once, however often that was pressed.
+ */
+const last = new WeakMap<EventTarget | Event, Event | null>()
 
-function capture(e: Event): void {
+function capture(e: Event & { submitter?: HTMLButtonElement | null }): void {
   const { target, type } = e
   const path = e.composedPath()
   // What was pressed. For an event from inside a custom element (an open shadow root), `target` is that element.
@@ -167,35 +178,58 @@ function capture(e: Event): void {
   if (told) {
     // Its own event after that of a field in it says nothing new.
     if (part === target && last.get(target) === null) return
-    last.set(target, null).set(part, e)
+    last.set(target, null)
   } else {
     // Keep native editing and focus traversal, then deliver the key to the mounted handler once.
     if (type !== 'keydown') e.preventDefault()
     if (type !== 'focusin') e.stopPropagation()
   }
+  // What sends a form. (A button outside of the island can send one in it.)
+  const button = click
+    ? part.closest<HTMLButtonElement>('[type=submit],button:not([type])')
+    : e.submitter
+  const form = click ? button?.form : type === 'submit' ? part : null
+  // Of a field or such a button only the last event is told, and of anything else each one.
+  const key = typed ? part : form ? button || form : e
+  last.set(key, e)
   // A synchronous loading listener can replace the control. Remember it and its value first.
   const find = remember(part, island, click)
   const value = 'value' in part && part.value
   // A closed shadow root hides its field, and its element has not read it yet.
   const hidden = told && part === target && e.isTrusted
-  const found = hydrate(island, entry).then(find)
-  // What was typed in a custom element comes first: a press may use it.
-  ;(told ? found : found.then()).then(
-    (to) => {
-      if (!to || !current(island, entry) || (told && last.get(part) !== e)) return
-      if (type === 'submit') (to as HTMLFormElement).requestSubmit()
-      else if (type === 'focusin') {
-        if (document.activeElement === document.body) (to as HTMLElement).focus()
-      } else {
-        if (typed && !hidden && 'value' in to && to.value !== value) to.value = value
-        to.dispatchEvent(new (e.constructor as typeof Event)(told ? 'input' : type, e))
-        // A text field says `change` when it is left.
-        if (told && !('inputType' in e && to.matches(':focus')))
-          to.dispatchEvent(new Event('change', { bubbles: true }))
-      }
-    },
-    () => {},
-  )
+  const found = hydrate(island, entry).then(find, () => undefined)
+  /** The event once more, on `to`. While the code is not there, the browser gets one that sends a form with an address. */
+  const replay = (to?: Element): void => {
+    if (!current(island, entry) || entry.given) return
+    // (An address without a path, as in `action="#"`, is for a form that only a script sends.)
+    if (!entry.dispose && form?.matches('[action*="/"],[method=post]')) {
+      entry.given = true
+      entry.dispose = island.ariaBusy = null
+      to = part
+    } else if (last.get(key) !== e) return
+    if (!to) return
+    if (type === 'submit')
+      (to as HTMLFormElement).requestSubmit(button?.form === to ? button : null)
+    else if (type === 'focusin') {
+      if (document.activeElement === document.body) (to as HTMLElement).focus()
+    } else {
+      // (The same field has it, with the cursor in its place and what an input method has not finished.)
+      if (typed && !hidden && 'value' in to && to.value !== value) to.value = value
+      to.dispatchEvent(new (e.constructor as typeof Event)(typed ? 'input' : type, e))
+      // A text field says `change` when it is left.
+      if (typed && !('inputType' in e && to.matches(':focus')))
+        to.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+  }
+  if (click || type === 'submit') {
+    island.ariaBusy = 'true'
+    setTimeout(replay, ISLAND_SUBMIT_TIMEOUT)
+  }
+  // What was typed comes first: a press may use it.
+  ;(typed ? found : found.then()).then((to) => {
+    island.ariaBusy = null
+    replay(to)
+  })
 }
 
 // Once per document. A page morphed into the next one can be handed this script a second time (a host

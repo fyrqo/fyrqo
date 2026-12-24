@@ -330,6 +330,10 @@ test('opted-in scripts skip protocol payloads, identifiers, class names and URLs
 })
 
 test('keeps arithmetic grouped inside translated concatenations', () => {
-  const { code } = run("const text = 'Page ' + (index + 1)")
-  expect(code).toContain('index + 1')
+  const { code, messages } = run(
+    "const A = () => <p title={'Page ' + (index + 1)}>{'Total: ' + (price + tax) + ' EUR'}</p>",
+  )
+  expect(messages.map((m) => m.msgid)).toEqual(['Page {0}', 'Total: {0} EUR'])
+  expect(code).toContain('"Page {0}", { 0: index + 1 }')
+  expect(code).toContain('"Total: {0} EUR", { 0: price + tax }')
 })

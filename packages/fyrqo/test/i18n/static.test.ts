@@ -108,6 +108,43 @@ describe('static output', () => {
     expect(sitemap(options('prefix', 'https://acme.dev'), [])).toBeUndefined()
   })
 
+  test("with trailingSlash 'always', the root page and the sitemap name addresses that answer", () => {
+    const root = prefixRoot(options('prefix'), ['/en', '/es'], 'always')?.html
+    expect(root).toContain('content="0;url=/en/"><link rel="canonical" href="/en/">')
+    expect(root).not.toMatch(/\/en["<]/)
+    const site = 'https://acme.dev'
+    const named = (routing: I18nOptions['routing'], mode: 'always' | 'never') =>
+      [
+        ...(sitemap(options(routing, site), ['/', '/about'], undefined, mode) ?? '').matchAll(
+          /<loc>([^<]*)/g,
+        ),
+      ].map((m) => m[1])
+    expect(named('prefix', 'always')).toEqual([
+      `${site}/en/`,
+      `${site}/es/`,
+      `${site}/en/about/`,
+      `${site}/es/about/`,
+    ])
+    expect(named('prefix', 'never')).toEqual([
+      `${site}/en`,
+      `${site}/es`,
+      `${site}/en/about`,
+      `${site}/es/about`,
+    ])
+    expect(named('domain', 'always')).toEqual([
+      `${site}/`,
+      'https://acme.es/',
+      `${site}/about/`,
+      'https://acme.es/about/',
+    ])
+    expect(named('query', 'always')).toEqual([
+      `${site}/?lang=en`,
+      `${site}/?lang=es`,
+      `${site}/about/?lang=en`,
+      `${site}/about/?lang=es`,
+    ])
+  })
+
   test('staticPages is the shared rule', () => {
     expect(staticPages(options('prefix-except-source'), '/about').map((p) => p.file)).toEqual([
       'about.html',

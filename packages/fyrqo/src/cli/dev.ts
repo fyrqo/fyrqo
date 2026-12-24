@@ -4,6 +4,7 @@ import { DevTransforms } from '#compiler'
 import { processEnv } from '#config'
 import {
   BODY_LIMIT,
+  CHANNEL_PREFIX,
   DEV_BATCH_MS,
   DEV_PATH_PREFIX,
   PREVIEW_HOST,
@@ -14,7 +15,7 @@ import type { HeaderRule } from '#config/headers'
 import type { JobsHost, Runner } from '#jobs'
 import { isUpgraded, limitBody, profileOf, profileResponse, serveStatic } from '#serve'
 import { bunFiles, bunMemory, bunProfiler, bunUpgrader, bunWebSocket } from '#serve/bun'
-import { decodedOr } from '#server/route-handler'
+import { decodedOr } from '#server'
 import { BoundaryError, type BuildResult, build } from './build.ts'
 import { colour } from './colour.ts'
 import {
@@ -42,6 +43,7 @@ import { bindingsFor } from './env.ts'
 import { developmentDrafts } from './i18n/background.ts'
 import { ImagePipeline } from './images/index.ts'
 import { listen, movedNote } from './listen.ts'
+import { servedChannels } from './modules.ts'
 import { publicFiles } from './public-assets.ts'
 import { hookNote } from './reactive-modules.ts'
 import { buildAddon, checkPortable } from './rust.ts'
@@ -378,11 +380,13 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       return !!config.backend.routes?.include?.some(({ path }) => `${path}/`.startsWith(own))
     },
     built: (path) =>
-      path.startsWith(config.assetsPrefix) &&
-      (images.has(path) ||
-        [activeBuild, retired].some(
-          (dir) => dir && existsSync(join(dir, 'client', decodedOr(path))),
-        )),
+      (path.startsWith(CHANNEL_PREFIX) &&
+        servedChannels(config).some((c) => CHANNEL_PREFIX + c.name === path)) ||
+      (path.startsWith(config.assetsPrefix) &&
+        (images.has(path) ||
+          [activeBuild, retired].some(
+            (dir) => dir && existsSync(join(dir, 'client', decodedOr(path))),
+          ))),
     port: config.service?.port ?? config.port,
     portAttempts: config.portAttempts,
     topic,

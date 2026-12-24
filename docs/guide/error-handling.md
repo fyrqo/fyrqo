@@ -84,8 +84,17 @@ error pages carry it.
 
 **Readable stacks without publishing your source.** `sourcemap: 'hidden'` in `fyrqo.config.ts` writes the browser
 build's source maps to `dist/sourcemaps/`, out of what is served, and links none of them. Upload them to your error
-reporter at deploy time. The server bundle's maps stay next to it. `sourcemap: true` puts them next to the files
-instead, where anyone can read them.
+reporter at deploy time. `sourcemap: true` puts them next to the files instead, where anyone can read them.
+
+Both settings also write the map of the server file that runs. It leads to your own files and lines.
+
+| Host | The map | A stack in the log |
+| --- | --- | --- |
+| Bun, Deno, Cloudflare Workers | next to the file: `dist/index.js.map`, `dist/deno/server.js.map`, `dist/cloudflare/worker/index.js.map` | Bun and Deno show your files and lines. For Workers, set `upload_source_maps` in your Wrangler config |
+| Node | next to the file: `dist/node/index.js.map` | with `node --enable-source-maps dist/node/index.js` |
+| Cloudflare Pages, Vercel, Netlify, AWS Lambda | `dist/sourcemaps/server/`, since these hosts get the whole folder of a function | upload the map to your error reporter |
+
+A server of your own that imports `dist/server/app.js` has the map next to that file.
 
 Production defaults to `sourcemap: false`. Lighthouse can report missing maps for large first-party
 scripts with either `false` or `'hidden'`. This diagnostic is unscored. To let browser tools read

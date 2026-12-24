@@ -152,7 +152,14 @@ export function pageMark(path: string, mode: TrailingSlash): string {
  */
 export function seoTags(
   o: Spec.I18nOptions,
-  page: { locale: string; path: string; search: string; origin: string | null; protocol: string },
+  page: {
+    locale: string
+    path: string
+    search: string
+    origin: string | null
+    protocol: string
+    slashes: TrailingSlash
+  },
   hasCanonical: boolean,
 ): string {
   const policy = localePage(
@@ -161,6 +168,7 @@ export function seoTags(
     page.origin ?? '',
     page.search,
     page.protocol,
+    page.slashes,
   )
   const alternatives = policy.alternates ? policy.languages : []
   let h = policy.index ? '' : '<meta name="robots" content="noindex">'

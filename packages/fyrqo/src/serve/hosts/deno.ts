@@ -22,7 +22,7 @@ import { type Machine, perProcessWarning, restartDelay, workerCount } from '../w
 import { availableCpu } from './allowance.ts'
 import { loadTls } from './certs.ts'
 import { inspectorProfiler } from './inspector.ts'
-import { clearSocketFile } from './listeners.ts'
+import { clearSocketFiles } from './listeners.ts'
 
 interface DenoServer {
   addr: { hostname?: string; port?: number; path?: string }
@@ -44,6 +44,7 @@ interface DenoLike {
   readTextFileSync(path: string): string
   memoryUsage(): { rss: number; heapTotal: number; heapUsed: number; external: number }
   upgradeWebSocket(request: Request): { socket: DenoSocket; response: Response }
+  listen(options: { port: number; hostname: string }): { close(): void }
   serve(
     options: {
       port?: number
@@ -65,7 +66,7 @@ const isDeno = (v: unknown): v is DenoLike =>
   isRecord(v) &&
   isRecord(v.build) &&
   typeof v.build.os === 'string' &&
-  hasMethods(v, 'readTextFileSync', 'memoryUsage', 'upgradeWebSocket', 'serve')
+  hasMethods(v, 'readTextFileSync', 'memoryUsage', 'upgradeWebSocket', 'listen', 'serve')
 
 /** The `Deno` global; `serveDeno` runs on Deno only. */
 function denoGlobal(): DenoLike {
@@ -109,7 +110,12 @@ function mainThreadCount(
   const plan = workerCount(
     opts.workers,
     opts.port,
-    { cores: Math.max(1, Math.ceil(cores)), ...sharedPort(deno) },
+    {
+      cores: Math.max(1, Math.ceil(cores)),
+      ...(opts.addresses.some((a) => a.kind === 'tcp')
+        ? sharedPort(deno)
+        : { noSharedPort: 'a Unix socket is open in one thread only' }),
+    },
     opts.perProcess,
   )
   if (plan.note) console.warn(plan.note)
@@ -215,12 +221,26 @@ function forDeno(request: Request, response: Response): Response {
   return new Response(null, response)
 }
 
+/**
+ * The addresses of `list` that a thread opens itself. Deno has no sockets for IPv6 alone: its `[::]` takes IPv4 too, and
+ * so the place of `0.0.0.0` on the same port. A Unix socket's path has one listener, in the main thread.
+ */
+function ownAddresses(list: readonly Address[], main: boolean): Address[] {
+  const forBoth = (port: number): boolean =>
+    list.some((a) => a.kind === 'tcp' && a.host === '::' && a.port === port && a.v6Only === true)
+  return list.filter((a) => (a.kind === 'unix' ? main : a.host !== '0.0.0.0' || !forBoth(a.port)))
+}
+
+/** A visitor's address. The `[::]` that takes the place of `0.0.0.0` too writes IPv4 as `::ffff:192.0.2.1`. */
+const visitor = (hostname: string | undefined, socket: Address): string | undefined =>
+  socket.kind === 'tcp' && socket.v6Only ? hostname?.replace(/^::ffff:(?=\d+\.)/, '') : hostname
+
 /** What `Deno.serve` calls: the server's `fetch`, with the connection's facts and Deno's WebSocket upgrade. */
 function denoHandler(server: ReturnType<typeof serverWith>, deno: DenoLike) {
-  return (extra: Partial<Connection>) =>
+  return (extra: Partial<Connection>, socket: Address) =>
     async (request: Request, info: { remoteAddr: { hostname?: string } }): Promise<Response> => {
       const response = await server.fetch(request, {
-        remoteAddress: info.remoteAddr.hostname,
+        remoteAddress: visitor(info.remoteAddr.hostname, socket),
         ...extra,
         upgradeWebSocket: () => {
           const { socket, response } = deno.upgradeWebSocket(request)
@@ -251,11 +271,10 @@ function firstUrl(first: DenoServer | undefined, secure: boolean): URL {
   return new URL(`${secure ? 'https' : 'http'}://${host}:${first?.addr.port ?? 0}/`)
 }
 
-/** Where a `Deno.serve` listens now: its address with the port it got. */
-function boundText(ds: DenoServer, address: Address | undefined): string {
-  if (!address) return ''
+/** Where the server listens for `address`, with the port that its `Deno.serve` got. */
+function boundText(ds: DenoServer | undefined, address: Address): string {
   if (address.kind === 'unix') return addressText(address)
-  return addressText({ ...address, port: ds.addr.port ?? address.port })
+  return addressText({ ...address, port: ds?.addr.port ?? address.port })
 }
 
 /**
@@ -308,8 +327,11 @@ export async function serveDeno(
   const abort = new AbortController()
   const handler = denoHandler(server, deno)
   const open = (address: Address, extra: Partial<Connection>, secure: boolean): DenoServer => {
-    if (address.kind === 'unix') clearSocketFile(address.path)
+    const shared = count > 1 && address.kind === 'tcp'
     try {
+      // The threads share the port, also with those of another server. Asked for alone, a taken one stops the start.
+      if (shared && inThread === undefined)
+        deno.listen({ port: address.port, hostname: address.host }).close()
       return deno.serve(
         {
           ...(address.kind === 'unix'
@@ -317,11 +339,11 @@ export async function serveDeno(
             : { port: address.port, hostname: address.host }),
           signal: abort.signal,
           onListen: () => {},
-          ...(count > 1 && address.kind === 'tcp' ? { reusePort: true } : {}),
+          ...(shared ? { reusePort: true } : {}),
           // HTTPS: Deno picks HTTP/2 or HTTP/1.1 per connection; it reads the certificate at start.
           ...(secure && tls ? { cert: tls.cert, key: tls.key } : {}),
         },
-        handler(extra),
+        handler(extra, address),
       )
     } catch (e) {
       throw new Error(
@@ -329,7 +351,9 @@ export async function serveDeno(
       )
     }
   }
-  const servers = opts.addresses.map((a) => open(a, {}, true))
+  const own = ownAddresses(opts.addresses, inThread === undefined)
+  await clearSocketFiles(own)
+  const servers = own.map((a) => open(a, {}, true))
   const admin = opts.admin
     ? open(
         { kind: 'tcp', host: opts.admin.host ?? opts.host, port: opts.admin.port },
@@ -343,7 +367,7 @@ export async function serveDeno(
   const running: Running = {
     url: firstUrl(first, tls !== undefined),
     port: first?.addr.port ?? 0,
-    addresses: servers.map((ds, i) => boundText(ds, opts.addresses[i])),
+    addresses: opts.addresses.map((a) => boundText(servers[own.indexOf(a)], a)),
     ...(admin ? { admin: new URL(`http://localhost:${admin.addr.port ?? 0}/`) } : {}),
     stop: () =>
       drainAndClose(

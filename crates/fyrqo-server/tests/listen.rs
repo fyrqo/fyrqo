@@ -274,13 +274,27 @@ async fn a_unix_socket() {
         fyrqo_server::serve(whoami(), options(serde_json::json!({ "listen": [address.clone()] })), Vec::new())
             .await
             .unwrap();
-    assert_eq!(running.addresses, vec![address]);
+    assert_eq!(running.addresses, vec![address.clone()]);
     assert!(running.banner().contains("unix:"), "{}", running.banner());
     let stream = tokio::net::UnixStream::connect(&path).await.unwrap();
     // No peer address on a Unix socket.
     assert_eq!(get(stream, "/").await, Some((200, "none".into())));
+    // A second server finds it taken, and the first goes on.
+    let listen = || options(serde_json::json!({ "listen": [address.clone()] }));
+    let e = fyrqo_server::serve(whoami(), listen(), Vec::new()).await.err().unwrap();
+    assert!(e.to_string().contains(&address), "{e}");
+    let stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+    assert_eq!(get(stream, "/").await, Some((200, "none".into())));
     running.stop().await;
     assert!(!path.exists(), "the socket file goes when the server stops");
+    // The file of another server at the same path is not its own.
+    let running = fyrqo_server::serve(whoami(), listen(), Vec::new()).await.unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let other = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    running.stop().await;
+    assert!(path.exists(), "the socket of another server stays");
+    drop(other);
+    std::fs::remove_file(&path).unwrap();
 }
 
 #[tokio::test]

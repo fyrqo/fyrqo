@@ -60,9 +60,10 @@ export default function Home() { return <><Cart /><Panel /></> }`,
 function timings(code: string): { margin: string | undefined; timeout: number; fallback: number } {
   const run = (
     idleCallback: boolean,
-  ): { margin: string | undefined; idle?: number; timer?: number } => {
-    const seen: { margin: string | undefined; idle?: number; timer?: number } = {
+  ): { margin: string | undefined; asked: number; timer?: number } => {
+    const seen: { margin: string | undefined; asked: number; timer?: number } = {
       margin: undefined,
+      asked: 0,
     }
     let Island: (new () => { connectedCallback(): void }) | undefined
     class Element {
@@ -76,20 +77,17 @@ function timings(code: string): { margin: string | undefined; timeout: number; f
       observe(): void {}
       unobserve(): void {}
     }
-    const idle = (_: unknown, options: { timeout: number }): void => {
-      seen.idle = options.timeout
-    }
+    const requestIdleCallback = (): number => ++seen.asked
     new Function(
       'window',
       'document',
       'HTMLElement',
       'IntersectionObserver',
       'customElements',
-      'requestIdleCallback',
       'setTimeout',
       code,
     )(
-      idleCallback ? { requestIdleCallback: idle } : {},
+      idleCallback ? { requestIdleCallback } : {},
       { addEventListener: () => {} },
       Element,
       Observer,
@@ -98,7 +96,6 @@ function timings(code: string): { margin: string | undefined; timeout: number; f
         get: () => undefined,
         define: (_: string, c: new () => { connectedCallback(): void }) => (Island = c),
       },
-      idle,
       (_: unknown, ms: number) => {
         seen.timer = ms
       },
@@ -109,8 +106,8 @@ function timings(code: string): { margin: string | undefined; timeout: number; f
   }
   const modern = run(true)
   const old = run(false)
-  // With `requestIdleCallback`, its timeout and the bounding timer are the same wait.
-  expect(modern.idle).toBe(modern.timer)
+  // The timer bounds the wait for an idle moment.
+  expect([modern.asked, old.asked]).toEqual([1, 0])
   return { margin: modern.margin, timeout: modern.timer ?? -1, fallback: old.timer ?? -1 }
 }
 

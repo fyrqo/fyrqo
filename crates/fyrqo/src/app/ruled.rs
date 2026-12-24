@@ -155,7 +155,7 @@ impl Inner {
         headers: &HeaderMap,
         platform: &dyn Platform,
     ) -> Option<crate::spec::CorsOptions> {
-        if self.channel_at(path).is_some() {
+        if self.channel_at(path, platform).is_some() {
             return self.channel_rules.cors.as_ref().and_then(Toggle::on).cloned();
         }
         let unprefixed = self

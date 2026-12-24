@@ -61,7 +61,14 @@ describe('the links of the head (spec vectors)', () => {
   for (const c of vectors.head)
     test(c.name, () => {
       const { locale, path, search } = c
-      const page = { locale, path, search, origin: null, protocol: 'https:' }
+      const page = {
+        locale,
+        path,
+        search,
+        origin: null,
+        protocol: 'https:',
+        slashes: 'never' as const,
+      }
       expect(seoTags(c.options as unknown as I18nOptions, page, false)).toBe(c.expect)
     })
 })

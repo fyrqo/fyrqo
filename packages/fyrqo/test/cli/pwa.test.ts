@@ -271,6 +271,27 @@ test('a path in the registration script cannot end the script tag', () => {
     expect(new Function(`return ${scriptJson(value)}`)()).toBe(value)
 })
 
+test("with trailingSlash 'always', the pages kept for offline are named as a visit asks for them", () => {
+  const pwa = {
+    name: 'Shop',
+    startUrl: '/app',
+    offline: { fallback: '/offline', precache: ['/', '/about', '/photo.svg'] },
+  }
+  expect(resolvePwa(pwa, { trailingSlash: 'always' })).toMatchObject({
+    // The identity of an installed app never changes.
+    manifest: { id: '/app', start_url: '/app/' },
+    offline: { fallback: '/offline/', precache: ['/', '/about/', '/photo.svg'] },
+  })
+  const start = { name: 'Shop', startUrl: '/app' }
+  expect(resolvePwa(start, { trailingSlash: 'always' })?.offline).toMatchObject({
+    precache: ['/app/'],
+  })
+  expect(resolvePwa(pwa, {})).toMatchObject({
+    manifest: { id: '/app', start_url: '/app' },
+    offline: { fallback: '/offline', precache: ['/', '/about', '/photo.svg'] },
+  })
+})
+
 test('a worker in a folder defaults to that folder and preserves explicit scopes', () => {
   const nested = { serviceWorker: '/shop/sw.js', name: 'Shop' }
   expect(resolvePwa(nested, {})).toMatchObject({

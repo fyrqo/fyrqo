@@ -115,9 +115,12 @@ const DEFAULTS = { min: 250, max: 10_000, heartbeat: 25_000, timeout: 15_000 }
 const problem = (title: string, status: number): Problem => ({ type: 'about:blank', title, status })
 const DISCONNECTED = problem('Disconnected', 503)
 
-/** Whether the server lets this visitor in no better the next time. Not for "try later" and "not this transport". */
+/**
+ * Whether the server lets this visitor in no better the next time: a host without channels says 501. Not for "try
+ * later" and "not this transport".
+ */
 const refuses = (status: number): boolean =>
-  status > 400 && status < 500 && ![408, 425, 426, 429].includes(status)
+  status === 501 || (status > 400 && status < 500 && ![408, 425, 426, 429].includes(status))
 
 /** What an answer says is wrong: an RFC 9457 problem, the JSON of `error(status, message)`, or its status only. */
 async function problemIn(response: Response): Promise<Problem> {

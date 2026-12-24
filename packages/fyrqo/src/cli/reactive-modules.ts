@@ -101,11 +101,10 @@ export function hookIssues({ uses, passing, files, root }: HooksFound): HookIssu
   const loaded = (route: string): HookIssue[] => {
     const page = islands.size > 0 ? findExport(files, route, 'default') : undefined
     const use = page && islands.get(`${id(page.file)} ${page.name}`)
+    const outline = files.read(route)
+    if (!use || outline?.clientOnly) return []
     // A loader counts wherever it comes from, also from a package that cannot be read.
-    const has = (name: string): boolean =>
-      files.read(route)?.exports.has(name) || findExport(files, route, name) !== undefined
-    // A page has an `ssr` to say `false`: it asks for the browser itself.
-    if (!use || !has('loader') || has('ssr')) return []
+    if (!outline?.exports.has('loader') && !findExport(files, route, 'loader')) return []
     const component = nameIn(use)
     return [
       {

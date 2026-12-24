@@ -15,6 +15,12 @@ import { isRecord } from '#config/guards'
 export const EDGE_CONDITIONS = { cloudflare: CLOUDFLARE_CONDITIONS, vercel: VERCEL_EDGE_CONDITIONS }
 export type EdgeHost = keyof typeof EDGE_CONDITIONS
 
+/** The hosts as messages name them. */
+export const EDGE_NAMES: Record<EdgeHost, string> = {
+  cloudflare: 'Cloudflare',
+  vercel: "Vercel's Edge runtime",
+}
+
 /** The host an adapter builds for, when it is one of these. */
 export function edgeHost(adapter: { name: string } | undefined): EdgeHost | undefined {
   if (adapter?.name === 'fyrqo/adapters/cloudflare') return 'cloudflare'
@@ -29,6 +35,9 @@ function nodeModule(path: string): string | undefined {
   if (path.startsWith('node:')) return path.slice('node:'.length)
   return BARE.has(path) ? path : undefined
 }
+
+/** Bun's own modules: `bun`, `bun:sqlite`. */
+export const BUN_MODULE: RegExp = /^bun(?::|$)/
 
 type OnResolve = Parameters<PluginBuilder['onResolve']>[1]
 
@@ -45,6 +54,14 @@ const REQUIRED = 'required:'
 /** The same for a module that is not there: an `import()` of it rejects. */
 const MISSING = 'missing:'
 const NAMESPACE = 'fyrqo-host'
+
+/** For a host without Bun: an `import()` of one of Bun's modules rejects there, and the bundle can be made. */
+const withoutBun: OnResolve = ({ path, kind }) =>
+  kind === 'import-statement' ? undefined : { path: `${MISSING}${path}`, namespace: NAMESPACE }
+
+/** The code that stands for a module the host does not have. */
+const missingModule = (host: EdgeHost, path: string): string =>
+  `throw new Error(${JSON.stringify(`${EDGE_NAMES[host]} does not have ${path.slice(MISSING.length)}`)})`
 
 /** The Node module `hostModules` left to the host with this import of a metafile, also for a package that requires it. */
 export function leftToHost(imp: { path: string; external?: boolean }): string | undefined {
@@ -162,9 +179,12 @@ export function hostModules(host: EdgeHost): BunPlugin {
         answered.add(path)
         return { path: entry }
       })
+      build.onResolve({ filter: BUN_MODULE }, withoutBun)
       // An ES module has no `require`: what a CommonJS package requires is imported for it.
       build.onLoad({ filter: /.*/, namespace: NAMESPACE }, ({ path }) => ({
-        contents: `import own from ${JSON.stringify(`node:${path.slice(REQUIRED.length)}`)}\nmodule.exports = own`,
+        contents: path.startsWith(MISSING)
+          ? missingModule(host, path)
+          : `import own from ${JSON.stringify(`node:${path.slice(REQUIRED.length)}`)}\nmodule.exports = own`,
         loader: 'js',
       }))
     },
@@ -180,15 +200,19 @@ function edgeModules(): BunPlugin {
         const name = path.slice('node:'.length)
         if (!importer.startsWith(REQUIRED))
           return {
-            path: `${kind === 'dynamic-import' && edgeLacks(name) ? MISSING : REQUIRED}${name}`,
+            path:
+              kind === 'dynamic-import' && edgeLacks(name)
+                ? `${MISSING}${path}`
+                : `${REQUIRED}${name}`,
             namespace: NAMESPACE,
           }
         // Asked for by the code below: the runtime's own, or else the one Bun bundles for browsers.
         return kind === 'require-call' ? undefined : { path, external: true }
       })
+      build.onResolve({ filter: BUN_MODULE }, withoutBun)
       build.onLoad({ filter: /.*/, namespace: NAMESPACE }, ({ path }) => ({
         contents: path.startsWith(MISSING)
-          ? `throw new Error("Vercel's Edge runtime does not have node:${path.slice(MISSING.length)}")`
+          ? missingModule('vercel', path)
           : edgeModule(path.slice(REQUIRED.length)),
         loader: 'js',
       }))

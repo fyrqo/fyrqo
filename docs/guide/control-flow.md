@@ -23,6 +23,8 @@ import { For } from 'fyrqo'
 
 The second argument, `(todo, index)`, is the row's position **when the row was created**. A row is kept when the list is reordered or an item is added before it, so after that the number is no longer its position. Don't use it to find the row's item in the list (`todos.value[index]`): an action would reach another row. Use the item itself (`todo.id`), or a `key`.
 
+When a list changes its order, the fewest rows move: if the last item goes to the top, one row does. In browsers with [`moveBefore()`](https://developer.mozilla.org/docs/Web/API/Element/moveBefore), a row that moves also keeps its animations and what its frames have loaded. In others it loses them, and only the rows that stay keep them. The focus stays where it is in every browser.
+
 ### Keyed rows
 
 With `key`, rows are matched by what identifies an item, not by object identity. A refetched list has new objects, and with `key` each row stays: its focus, what was typed into it and its animations are kept, and only what changed updates. `children` then gets the item and the row's current position as accessors (functions), because both can change while the row stays:

@@ -21,7 +21,7 @@ import { loadConfig, type ResolvedConfig } from './config.ts'
 import { bindingsFor } from './env.ts'
 import { runLimited } from './resource-host.ts'
 import { resourceArgs } from './resource-options.ts'
-import { builtOptions, start, startBuild } from './run-build.ts'
+import { builtOptions, builtSchedules, schedulesNote, start, startBuild } from './run-build.ts'
 import { onEachSignal } from './signals.ts'
 
 /** The flags the server reads: the command's own, without the service names and the CLI's `--root <dir>`. */
@@ -77,6 +77,18 @@ function placed(
   if (shared.length > 0)
     throw new Error(shared.map(({ message, fix }) => `[fyrqo] ${message}, so ${fix}`).join('\n'))
   return all
+}
+
+/** Says which app runs the schedules of a jobs folder that several have, unless this start runs no jobs. */
+function saySchedules(dist: string, names: readonly string[], flags: readonly string[]): void {
+  if ((parseArgs(flags).jobs ?? readEnv(ENV_JOBS)) === 'off') return
+  const notes = names.flatMap((name) => {
+    const schedules = builtSchedules(join(dist, name))
+    if (!schedules) return []
+    const here = schedules.run.some((app) => names.includes(app))
+    return `${schedulesNote(schedules)}${here ? '' : '. This start has none of them.'}`
+  })
+  for (const note of new Set(notes)) console.log(`  [fyrqo] ${note}`)
 }
 
 /** Runs several built services, a process each, until they have all ended. */
@@ -154,6 +166,8 @@ export async function startCommand(
     if (!services.includes(name))
       throw new Error(`[fyrqo] No service "${name}": the config has ${services.join(', ')}.`)
   const wanted = names.length > 0 ? names : services
+  if (!cluster.isWorker && process.env[START_PARENT_ENV] !== '1')
+    saySchedules(config.outDir, wanted, flags)
   const [only] = wanted
   if (wanted.length === 1 && only !== undefined) {
     const running = await start(only, { dist: config.outDir, argv: flags, env })

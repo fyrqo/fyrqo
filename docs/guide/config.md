@@ -738,12 +738,16 @@ These can't be changed, and this is why.
 | `PORTABLE_STRING_LIMIT` | `16777216` | Bound memory for a single string expansion in portable code. |
 | `WEBSOCKET_FRAGMENTS` | `1024` | WebSocket message fragment safety limit |
 | `WEBSOCKET_IDLE_TIMEOUT` | `120` | How long a connection is kept whose client is out of reach. One that is there answers a ping, whatever the app does. |
+| `PROXY_KEEP_ALIVE` | `60000` | When the system asks a silent client of the built-in proxy whether it is still there. One that is notices nothing. |
 | `DENO_DRAIN_INTERVAL` | `20` | Deno says how much waits for a client, and has no event for what the client has taken. Nothing is asked while no message waits for that. |
 | `REALTIME_MESSAGE_COST` | `64` | About what a waiting message costs in memory, however short it is. |
 | `BODY_READ_PAUSE` | `1000` | Work after the answer may read on; a body nobody reads any more holds up the next request on the connection. |
 | `CLEAR_PAGES_AHEAD` | `"\"prefetchCache\", \"prerenderCache\""` | `Clear-Site-Data` of the answer to a `POST`, `PUT`, `PATCH` or `DELETE` in document mode |
 | `IDEMPOTENCY_PENDING_TTL` | `300` | maximum age in seconds of a pending idempotency marker |
 | `IDEMPOTENCY_RETRY_AFTER` | `1` | `Retry-After` in seconds while the first request with the key runs |
+| `ISLAND_SUBMIT_TIMEOUT` | `5000` | How long a press waits for the code of its island before the browser sends the form itself. Few visitors wait longer without an answer. |
+| `IMAGE_WORKER_BYTES` | `100000000` | Measured: what an encoder takes. With the free memory it says how many pictures are converted at once. |
+| `IMAGE_WORKER_PIXEL_BYTES` | `45` | Measured: what each pixel of a picture takes in an encoder, for the same count. |
 | `PREVIEW_HOST` | `"127.0.0.1"` | Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable. |
 | `LOG_REDACTED` | `"[redacted]"` | What log readers search for; the same from both servers. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |

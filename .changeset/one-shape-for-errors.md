@@ -30,6 +30,10 @@ Changes (Servers): a compressed 429 is sent in one piece, with its `Content-Leng
 
 Changes (Servers): a compressed 429 has no `Transfer-Encoding: chunked` any more, because its length is known.
 
+Changes (Servers): where compression is on, the page that takes the place of a few words is compressed like any other, and its `Vary: …Accept-Encoding` tells caches so. Those words were too short for it.
+
+Changes (Servers): such a page arrives with `Content-Encoding: br` where the browser takes that.
+
 Changes (API): an endpoint of the TypeScript server that returns data in place of a `Response` answers with a 500, and the log says `GET /users returned an array, not a Response. For data, return json(data).` (so does the answer in `fyrqo dev`). It was a 200 with an empty body, or an error that named neither. An app with `codecs` still returns data.
 
 Changes (Rust): on the Rust server, a body that is no JSON, where an endpoint reads it with ctx.request.json(), is refused with `Invalid JSON`, as on the TypeScript server. The words of its parser stood behind that.

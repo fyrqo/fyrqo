@@ -114,8 +114,24 @@ A page (`+page.tsx`, `+error.tsx`, `+404.tsx`) that is itself an island is the p
 
 Pointing, focusing or touching an island starts loading it early. While the module loads, typing,
 focus traversal and links keep their native behavior. The loader queues key presses, input changes,
-button clicks and form submissions for the mounted handlers. A replayed key cannot cancel an earlier
+button clicks and form submissions for the mounted handlers. What was typed or chosen comes first, as one
+event for each field. A replayed key cannot cancel an earlier
 browser action. Use `client:load` for shortcuts that must intercept the first key immediately.
+
+**While a press waits for the code**, the island has `aria-busy="true"`. Style it, so that a visitor on a
+slow connection sees that the press counts:
+
+```css
+fyrqo-island[aria-busy] button { opacity: 0.6; cursor: progress }
+```
+
+If the code can't be loaded, or has not come after 5 seconds, the browser sends the form that the press was
+meant for by itself, as it does without JavaScript. The form needs `method="post"` or an `action` with a path
+for that, such as `/search`, so give one to every form that matters. A press on any other button goes on
+waiting, and so does a form with `action="#"`, which only a script can send.
+
+However often a visitor presses the button meanwhile, the form is sent once. A button that sends no form counts
+each press. So give `type="button"` to a button like that inside a form.
 
 **An early click goes only to what was pressed.** Mounting can change an island: a saved cart or a newer
 list puts other texts into its buttons, or other buttons in their place. The click is repeated on the
@@ -240,8 +256,7 @@ islands by `event.target`.
 document.addEventListener('fyrqo:island-state', (event) => {
   const host = event.target
   if (!(host instanceof HTMLElement)) return
-  if (event.detail.state === 'loading') host.setAttribute('aria-busy', 'true')
-  else host.removeAttribute('aria-busy')
+  host.classList.toggle('is-loading', event.detail.state === 'loading')
 })
 ```
 
@@ -249,13 +264,15 @@ An observer installed after the event can read `host.dataset.fyrqoState`. Use
 `fyrqo-island[data-fyrqo-state="loading"]` in CSS to show a nearby indicator. Keep the
 server content accessible for slow networks and visitors without JavaScript. The existing
 [`fyrqo:island-error` event](/docs/error-handling) still carries the original error.
-A failed connection never retries automatically. Moving a host in the same turn keeps its
-state. Removing it clears the snapshot and cancels pending work for that connection.
-Reconnecting starts at `waiting`.
+A failed connection never retries automatically, except once while the browser sends a form
+that waited for it. Moving a host in the same turn keeps its state. Removing it clears the
+snapshot and cancels pending work for that connection. Reconnecting starts at `waiting`.
 
 ## Hydration
 
 An island **hydrates**: its code adopts the HTML the server sent instead of rendering it again. Event handlers, effects and refs attach to the nodes already on the page, so nothing is removed or rebuilt. CSS entrance animations and `@starting-style` transitions play once, images and custom elements inside stay as they are, and focus, scroll position and text selection survive.
+
+The code of an island and the start of each island are tasks of their own for the browser. It can answer a click or draw a frame between two of them, so a page with several small islands reacts sooner than one with a single island around all of them.
 
 To make that possible, the server wraps each dynamic child inside an island in a pair of comments, `<!--[-->…<!--]-->`, and the [children](#static-children) of the island in `<!--{-->…<!--}-->`. Static pages and the static parts of a page carry none.
 
@@ -294,7 +311,7 @@ island, with its rows as components inside. The same goes for an `<option>` and 
 
 ## Props
 
-Island props are serialized to JSON in the HTML, so they must be JSON values, and anyone can read them: pass only what the island needs, never secrets (props over 16 KB get a warning in dev; [Server and browser code](/docs/server-and-browser-code) lists everything the browser receives). A `URL` arrives in the browser as its address in text: pass the part you need, such as `url.pathname`. A `Date` arrives as a string, and a `Map` or a `Set` as `{}`, also inside an object or a list, with a warning in dev: pass `date.toISOString()` and `[...set]`. Functions are dropped, with a warning in dev, functions nested in objects included (`data.item.format`): pass data such as an id, and import the function in the island. For shared state between islands, use a [store](/docs/state-management) instead of passing callbacks.
+Island props are serialized to JSON in the HTML, so they must be JSON values, and anyone can read them: pass only what the island needs, never secrets (props over 16 KB get a warning in dev; [Server and browser code](/docs/server-and-browser-code) lists everything the browser receives). The `url` of a page or a layout is a `URL` in the browser too, and so is the one you pass on as a prop with that name, `<Nav url={url} />`. In a prop with another name it arrives as its address in text. A `Date` arrives as a string, and a promise, a `Map` or a `Set` as `{}`, also inside an object or a list: pass `date.toISOString()` and `[...set]`. Functions are dropped, functions nested in objects included (`data.item.format`): pass data such as an id, and import the function in the island. `fyrqo dev` warns of each of these. For shared state between islands, use a [store](/docs/state-management) instead of passing callbacks.
 
 ## Static children
 

@@ -2,13 +2,31 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { type AdapterContext, bundle } from '#adapters/utils'
 import { VERCEL_ISR_RUNTIME } from '#config/defaults-hosts'
-import type { I18nOptions } from '#spec'
+import { staticPages } from '#i18n/resolve'
+import type { AppOptions } from '#spec'
 import type { VercelAdapterOptions } from './index.ts'
+
+/** An address that can be the name of a function. */
+const NAME = /^\/(?:[\w-]+(?:\/[\w-]+)*)?$/
 
 interface Prerender {
   name: string
   url: string
   expiration: number
+}
+
+/**
+ * The addresses of a page, one for each language. Vercel keeps one copy of an address for everybody, so an address in
+ * several languages has none.
+ */
+function addressesOf(path: string, i18n: AppOptions['i18n']): string[] {
+  if (!i18n) return [path]
+  const pages = staticPages(i18n, path)
+  if (pages.length > 1 && !i18n.routing.startsWith('prefix'))
+    throw new Error(
+      `[fyrqo] vercel.isr.pages[${path}]: with \`i18n.routing: '${i18n.routing}'\`, one address has several languages, and Vercel would keep one of them for all readers. Use \`export const revalidate\` in the page.`,
+    )
+  return i18n.routing.startsWith('prefix') ? pages.map((page) => page.url) : [path]
 }
 
 /** Reject mistakes before removing the last good build or creating function paths. */
@@ -17,11 +35,6 @@ export async function checkPrerenders(
   isr: VercelAdapterOptions['isr'],
 ): Promise<Prerender[]> {
   if (!isr) return []
-  const { options }: { options?: { i18n?: I18nOptions } } = await import(ctx.serverEntry)
-  if (options?.i18n?.routing === 'domain' && Object.keys(isr.pages).length > 0)
-    throw new Error(
-      "[fyrqo] vercel.isr keeps one copy of a page for all domains, so with `i18n.routing: 'domain'` each of them would show the language of isr.origin. Leave these pages out of isr.pages: with `revalidate`, the regular function keeps a copy for each language.",
-    )
   if (isr.runtime !== undefined && !/^nodejs\d+\.x$/.test(isr.runtime))
     throw new Error('[fyrqo] vercel.isr.runtime must be a Vercel Node version.')
   const origin = new URL(isr.origin)
@@ -30,29 +43,38 @@ export async function checkPrerenders(
   const eligible = new Set(ctx.pagePaths)
   const paths = new Set(ctx.prerendered)
   const seen = new Set<string>()
+  const { options }: { options?: AppOptions } = await import(ctx.serverEntry)
   const entries: Prerender[] = []
-  for (const [path, expiration] of Object.entries(isr.pages)) {
+  for (const [page, expiration] of Object.entries(isr.pages)) {
     if (!Number.isSafeInteger(expiration) || expiration <= 0)
       throw new Error(
-        `[fyrqo] vercel.isr.pages[${path}] must be a positive whole number of seconds.`,
+        `[fyrqo] vercel.isr.pages[${page}] must be a positive whole number of seconds.`,
       )
-    const name = path === '/' ? 'index' : path.slice(1)
-    if (
-      !/^\/(?:[\w-]+(?:\/[\w-]+)*)?$/.test(path) ||
-      name === 'render' ||
-      path === '/index' ||
-      seen.has(name.toLowerCase()) ||
-      !eligible.has(path) ||
-      paths.has(path) ||
-      (path !== '/' && existsSync(join(ctx.clientDir, name))) ||
-      existsSync(join(ctx.clientDir, name + '.html'))
-    )
-      throw new Error(
-        `[fyrqo] vercel.isr needs a unique fixed public page without an action, endpoint, static output or reserved path: ${path}`,
+    for (const path of eligible.has(page) ? addressesOf(page, options?.i18n) : [page]) {
+      const name = path === '/' ? 'index' : path.slice(1)
+      if (path !== page && !NAME.test(path)) {
+        ctx.log(
+          `vercel: isr.pages: ${path} (${page}) is rendered for each request: Vercel's functions have simple names`,
+        )
+        continue
+      }
+      if (
+        !NAME.test(path) ||
+        name === 'render' ||
+        path === '/index' ||
+        seen.has(name.toLowerCase()) ||
+        !eligible.has(page) ||
+        paths.has(path) ||
+        (path !== '/' && existsSync(join(ctx.clientDir, name))) ||
+        existsSync(join(ctx.clientDir, name + '.html'))
       )
-    seen.add(name.toLowerCase())
-    const slash = path !== '/' && ctx.trailingSlash === 'always' ? '/' : ''
-    entries.push({ name, url: origin.origin + path + slash, expiration })
+        throw new Error(
+          `[fyrqo] vercel.isr needs a unique fixed public page without an action, endpoint, static output or reserved path: ${path}`,
+        )
+      seen.add(name.toLowerCase())
+      const slash = path !== '/' && ctx.trailingSlash === 'always' ? '/' : ''
+      entries.push({ name, url: origin.origin + path + slash, expiration })
+    }
   }
   return entries
 }

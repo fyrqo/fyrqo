@@ -1,14 +1,17 @@
-import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { Database } from 'bun:sqlite'
+import { expect, spyOn, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { jobsHost } from '#jobs'
+import { loadConfig } from '../../src/cli/config.ts'
 import { jobFiles, jobsEntry } from '../../src/cli/jobs-build.ts'
-import { formatJobs } from '../../src/cli/jobs-command.ts'
+import { formatJobs, jobsCommand } from '../../src/cli/jobs-command.ts'
 import { serverlessJobsNotes } from '../../src/cli/workers.ts'
 import { createData } from '../../src/data/index.ts'
 import { job } from '../../src/jobs/job.ts'
 import { routeTypes, scanRoutes } from '../../src/router/scan.ts'
+import { buildApp, linkFyrqo, projects } from './fixtures/app.ts'
 
 const adapter = (name: string) => ({ name: `fyrqo/adapters/${name}`, build: async () => {} })
 
@@ -46,6 +49,10 @@ test('the server entry imports each job and hands them to the handler', () => {
     'export const jobs = { "nightly": job0.default, "send-email": job1.default }',
   )
   expect(entry.arg).toBe(', jobs: { modules: jobs, host: jobsHost }')
+  const shared = { names: { mail: 'web/mail' }, others: ['invoice'] }
+  expect(jobsEntry([{ name: 'mail', file: 'mail.ts' }], (f) => f, true, shared).arg).toBe(
+    ', jobs: { modules: jobs, host: jobsHost, names: {"mail":"web/mail"}, others: ["invoice"] }',
+  )
   expect(jobsEntry([], (f) => f)).toEqual({ imports: [], exports: '', arg: '' })
 })
 
@@ -79,6 +86,69 @@ test('serverless builds say what their host does with jobs', () => {
   const cf = serverlessJobsNotes({ adapter: adapter('cloudflare'), app: app('database') }, 1)
   expect(cf).toEqual([])
   expect(serverlessJobsNotes({ adapter: adapter('bun'), app: app() }, 3)).toEqual([])
+})
+
+test('a build for a host without channels names those of the app', async () => {
+  const { create, remove } = projects()
+  const said: string[] = []
+  const warn = spyOn(console, 'warn').mockImplementation((line) => void said.push(String(line)))
+  try {
+    for (const host of ['vercel', 'netlify', 'aws-lambda', 'bun']) {
+      const root = linkFyrqo(
+        create({
+          'fyrqo.config.ts': `export default { adapter: { name: 'fyrqo/adapters/${host}', build: async () => {} } }`,
+          'src/routes/+page.tsx': 'export default () => <p>Hello</p>\n',
+          'src/channels/chat.ts': `import { channel } from 'fyrqo/realtime'
+export const contract = channel({ client: {}, server: {} })
+`,
+        }),
+      )
+      await buildApp(root)
+    }
+  } finally {
+    warn.mockRestore()
+    remove()
+  }
+  const notes = said.filter((line) => line.includes('channels:'))
+  expect(notes).toHaveLength(3)
+  for (const [at, host] of ['vercel', 'netlify', 'aws-lambda'].entries())
+    expect(notes[at]).toContain(`chat will not work on ${host}`)
+})
+
+test('fyrqo jobs send and retry only queue the job: a server runs it', async () => {
+  const { create, remove } = projects()
+  const root = linkFyrqo(create({ 'src/routes/+page.tsx': 'export default () => <p>Hello</p>\n' }))
+  const file = join(root, 'app.db')
+  const files = {
+    'fyrqo.config.ts': `export default {
+  data: { db: { driver: 'sqlite', path: ${JSON.stringify(file)} } }, jobs: { driver: 'database' },
+}`,
+    'src/jobs/receipt.ts': `import { job } from 'fyrqo/jobs'
+import { writeFileSync } from 'node:fs'
+export default job({ attempts: 1, run: () => writeFileSync(${JSON.stringify(join(root, 'ran'))}, '') })`,
+  }
+  mkdirSync(join(root, 'src/jobs'))
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text)
+  const log = spyOn(console, 'log').mockImplementation(() => {})
+  try {
+    await buildApp(root)
+    const config = await loadConfig(root, 'production')
+    await jobsCommand(config, ['send', 'receipt', '{"id":"a"}'])
+    await Bun.sleep(100)
+    const db = new Database(file)
+    const row = () => db.query('SELECT id, state, attempts FROM fyrqo_jobs').all()
+    expect(row()).toEqual([{ id: expect.any(String), state: 'queued', attempts: 0 }])
+    db.run("UPDATE fyrqo_jobs SET state = 'failed', attempts = 1")
+    const { id } = db.query<{ id: string }, []>('SELECT id FROM fyrqo_jobs').get() ?? { id: '' }
+    await jobsCommand(config, ['retry', id])
+    await Bun.sleep(100)
+    expect(row()).toEqual([{ id, state: 'queued', attempts: 0 }])
+    expect(existsSync(join(root, 'ran'))).toBe(false)
+    db.close()
+  } finally {
+    log.mockRestore()
+    remove()
+  }
 })
 
 test('fyrqo jobs lists the jobs, their options and next runs', () => {

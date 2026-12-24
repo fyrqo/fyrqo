@@ -34,13 +34,18 @@ test('what JSON changes in a prop gets a warning with its path, in development',
       ],
       [{ tags: new Set() }, 'tags is a Set: it arrives as {} on the client.'],
       [{ data: { by: new Map() } }, 'data.by is a Map: it arrives as {} on the client.'],
+      [
+        { data: { late: Promise.resolve() } },
+        'data.late is a promise: it arrives as {} on the client.',
+      ],
+      [{ next: new URL('https://a.test/') }, 'next is a URL: it arrives as text on the client.'],
       [{ column: { format: () => '' } }, 'column.format is a function, which JSON leaves out'],
     ] as const) {
       expect(said(props)).toEqual([expect.stringContaining(`[fyrqo] island <List>: ${start}`)])
       expect(said(props, false)).toEqual([])
     }
     expect(
-      said({ due: due.toISOString(), at: new URL('https://a.test/'), rows: [1, null] }),
+      said({ due: due.toISOString(), url: new URL('https://a.test/'), rows: [1, null] }),
     ).toEqual([])
   } finally {
     warned.mockRestore()

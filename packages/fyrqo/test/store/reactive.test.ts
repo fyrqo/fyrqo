@@ -583,6 +583,38 @@ describe('code in a state', () => {
     expect([Reflect.get(state.user, 'token'), Object.keys(state.user)]).toEqual([7, ['name']])
   })
 
+  test('a setter of a class, or of one it extends, tells the readers of what it writes', () => {
+    class Person {
+      first = 'Ada'
+      address = { city: 'London' }
+      set city(value: string) {
+        this.address.city = value
+      }
+    }
+    class Author extends Person {
+      get name(): string {
+        return this.first
+      }
+      set name(value: string) {
+        this.first = value.trim()
+      }
+    }
+    const given = new Author()
+    const author = reactive(given)
+    const seen: string[] = []
+    const stop = effect(() => void seen.push(`${author.name} in ${author.address.city}`))
+    author.name = ' Grace '
+    author.city = 'Arlington'
+    stop()
+    expect(seen).toEqual(['Ada in London', 'Grace in London', 'Grace in Arlington'])
+    expect([Object.keys(author), given.first]).toEqual([['first', 'address'], 'Ada'])
+    // A field that happens to have the name of what every object has is a field.
+    const odd: Record<string, unknown> = reactive({})
+    Reflect.set(odd, 'valueOf', 'text')
+    Reflect.set(odd, '__proto__', { admin: true })
+    expect([Reflect.get(odd, 'valueOf'), odd.admin]).toEqual(['text', undefined])
+  })
+
   test('a Map of a class keeps its methods and fields', () => {
     class Stock extends Map<string, number> {
       unit = 'kg'

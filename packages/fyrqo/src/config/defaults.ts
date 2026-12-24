@@ -419,6 +419,8 @@ export const ISLAND_VISIBLE_MARGIN = '200px'
 export const ISLAND_IDLE_TIMEOUT = 2000
 /** Milliseconds before an idle island hydrates in browsers without `requestIdleCallback`. */
 export const ISLAND_IDLE_FALLBACK = 200
+/** Milliseconds a pressed "Send" waits for the code of its island; then the browser sends the form, if it has an address. */
+export const ISLAND_SUBMIT_TIMEOUT = 5000
 /** `client:load` islands get a `modulepreload` in `<head>` (`app.islands.preload`). */
 export const ISLAND_PRELOAD = true
 /** Extra uncompressed bytes of static dependencies to preload across load-time entries. */

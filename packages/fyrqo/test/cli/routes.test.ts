@@ -46,6 +46,16 @@ test('a single-segment wildcard includes literal endpoints before exclusions', a
   expect(report.unmatched).toEqual([])
 })
 
+test('realtime channels are in the report, at the addresses that the lists name', async () => {
+  const lists = { include: ['/api', '/_fyrqo/ch/chat', '/_fyrqo/ch/chatt'] }
+  const channels = ['chat', 'ops']
+  const report = await routeReport(app(), lists, undefined, undefined, undefined, { channels })
+  expect(report.unmatched).toEqual(['/_fyrqo/ch/chatt'])
+  const text = formatRouteReport(report, lists)
+  expect(text).toContain('✓ /_fyrqo/ch/chat  channel\n· /_fyrqo/ch/ops   channel  (left out)')
+  expect(text).toContain('3 of 6 routes served')
+})
+
 test('the deploy-time lists narrow the report as they narrow the server', async () => {
   process.env.FYRQO_ROUTES_EXCLUDE = '/about'
   const report = await routeReport(app(), undefined)

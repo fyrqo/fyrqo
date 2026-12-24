@@ -202,6 +202,76 @@ describe('a computed that writes a signal', () => {
       expect([seen.at(-1), text.value]).toEqual([`${next}° false`, `${next}° false`])
     }
   })
+
+  test('tells what read a computed over that signal before it, now and at each later change', () => {
+    const page = signal(1)
+    const filter = signal('')
+    const offset = computed(() => page.value * 10)
+    const shown = computed(() => {
+      if (filter.value) page.value = 0
+      return 'rows'
+    })
+    const text = computed(() => `${offset.value} ${shown.value}`)
+    const seen: string[] = []
+    effect(() => {
+      seen.push(`${offset.value} ${shown.value}`)
+    })
+    let runs = 0
+    effect(() => {
+      shown.value
+      runs++
+    })
+    expect(text.value).toBe('10 rows')
+    filter.value = 'tea'
+    expect([seen.at(-1), text.value]).toEqual(['0 rows', '0 rows'])
+    page.value = 5
+    expect([seen.at(-1), text.value]).toEqual(['50 rows', '50 rows'])
+    // What reads only the computed that writes has nothing new.
+    expect(runs).toBe(1)
+  })
+
+  test('takes turns with another one until they agree, and without an end stops with an error', () => {
+    for (const end of [40, 1 / 0]) {
+      const left = signal(0)
+      const right = signal(0)
+      let runs = 0
+      const next = (n: number): number => {
+        if (++runs > 5000) throw new Error('does not stop')
+        return Math.min(n + 1, end)
+      }
+      const a = computed(() => {
+        left.value = next(right.value)
+        return 'a'
+      })
+      const b = computed(() => {
+        right.value = next(left.value)
+        return 'b'
+      })
+      // What reads them asks both once more after each of their writes: an effect, a computed, and what reads that.
+      const both = computed(() => `${a.value} ${b.value}`)
+      const chain = Array.from({ length: 20 }).reduce<typeof both>(
+        (from) => computed(() => from.value),
+        both,
+      )
+      const read = (): string => {
+        for (const n of [1, 2, 3]) {
+          left.value = n
+          chain.value
+        }
+        return chain.value
+      }
+      const follow = (): string => {
+        let text = ''
+        effect(() => {
+          text = `${a.value} ${b.value}`
+        })
+        return text
+      }
+      for (const way of [read, follow])
+        if (end === 40) expect([way(), left.value, right.value]).toEqual(['a b', 40, 40])
+        else expect(way).toThrow('Reactive cycle')
+    }
+  })
 })
 
 describe('effects that wake each other', () => {

@@ -161,6 +161,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   WEBSOCKET_IDLE_TIMEOUT: fixed(
     'How long a connection is kept whose client is out of reach. One that is there answers a ping, whatever the app does.',
   ),
+  PROXY_KEEP_ALIVE: fixed(
+    'When the system asks a silent client of the built-in proxy whether it is still there. One that is notices nothing.',
+  ),
   DENO_DRAIN_INTERVAL: fixed(
     'Deno says how much waits for a client, and has no event for what the client has taken. Nothing is asked while no message waits for that.',
   ),
@@ -185,6 +188,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   WEBHOOK_ID_PREFIX: option('`sign(payload, secret, { id })`'),
   LOG_REDACT: option('`server.logs.redact` adds names to these'),
   STRICT_CSP_DIRECTIVES: option("`security.csp` directives change them under `preset: 'strict'`"),
+  ISLAND_SUBMIT_TIMEOUT: fixed(
+    'How long a press waits for the code of its island before the browser sends the form itself. Few visitors wait longer without an answer.',
+  ),
   STORE_VERSION: option('`persist.version` in `defineStore`'),
   STORE_DEBOUNCE: option('`persist.debounce` in `defineStore`'),
   RESOURCE_STALE_TIME: option('`staleTime` in `resource`'),
@@ -203,6 +209,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   STORE_GUARD_MESSAGE: option('`guard: { message }` in `defineStore`'),
   STORE_HISTORY_LIMIT: option('`limit` in `history()`'),
   STORE_HISTORY_GROUP_MS: option('`groupMs` in `history()`'),
+  IMAGE_WORKER_BYTES: fixed(
+    'Measured: what an encoder takes. With the free memory it says how many pictures are converted at once.',
+  ),
+  IMAGE_WORKER_PIXEL_BYTES: fixed(
+    'Measured: what each pixel of a picture takes in an encoder, for the same count.',
+  ),
   IMAGE_PREFIX: option('`assetsPrefix` (encoded images are in its `img/` folder)'),
   FETCH_USER_AGENT: option("a call's own `User-Agent` header (`fetch(url, { headers })`)"),
   FETCH_ACCEPT_ENCODING: option(

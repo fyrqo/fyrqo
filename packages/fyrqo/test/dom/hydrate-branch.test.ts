@@ -443,6 +443,44 @@ export function Reveal() {
     expect(old.innerHTML).toBe('<article><img src="b.png"></article>')
   })
 
+  test('a drawing stays when it is the same one, not when only its title is', async () => {
+    const path = (d: string): string => `<title>Theme</title><path d="${d}"/>`
+    const svg = (d: string): string => `<svg viewBox="0 0 9 9">${path(d)}</svg>`
+    const views: [view: string, html: (d: string) => string][] = [
+      ['<i innerHTML={props.html} />', svg],
+      ['<svg viewBox="0 0 9 9" innerHTML={props.html} />', path],
+      ['<i innerHTML={props.html} />', (d) => `${svg('M0 0')} Theme ${svg(d)}`],
+    ]
+    for (const [view, html] of views) {
+      const source = `export function Theme(props) { 'use island'; return ${view} }`
+      // The saved theme is dark, which the server cannot know.
+      for (const [d, same] of [
+        ['M1 1', true],
+        ['M2 2', false],
+      ] as const) {
+        const { el, Comp } = await serve(source, 'Theme', { html: html('M1 1') })
+        const before = nodes(el)
+        hydrate(() => Comp({ html: html(d) }), el)
+        expect([...el.querySelectorAll('path')].at(-1)?.getAttribute('d')).toBe(d)
+        expect(identical(nodes(el), before)).toBe(same)
+      }
+    }
+  })
+
+  test('a text beside a drawing is the one of the state, and what others changed around it stays', async () => {
+    const source = `export function Count(props) { 'use island'; return <div innerHTML={props.html} /> }`
+    const html = (n: number): string =>
+      `${n} items <svg><path d="M1 1"/></svg><details><summary>More</summary>Text</details>`
+    const { el, Comp } = await serve(source, 'Count', { html: html(2) })
+    hydrate(() => Comp({ html: html(3) }), el)
+    expect(el.textContent).toBe('3 items MoreText')
+    const { el: same, Comp: Same } = await serve(source, 'Count', { html: html(2) })
+    same.querySelector('details')?.setAttribute('open', '')
+    const before = nodes(same)
+    hydrate(() => Same({ html: html(2) }), same)
+    expect(identical(nodes(same), before)).toBe(true)
+  })
+
   test('details the visitor opened, and a text written in place', async () => {
     const { el, Comp } = await serve(VIEW, 'Page')
     const details = el.querySelector('details')
@@ -480,6 +518,42 @@ export function Reveal() {
     const reports = mismatches(el)
     hydrate(() => Comp({}), el)
     expect(reports).toEqual([])
+  })
+
+  test('only the templates that are shown are parsed, and no icon', async () => {
+    const items = Array.from(
+      { length: 20 },
+      (_, i) => `const Item${i} = () => <li class="i${i}"><b>${i}</b></li>`,
+    )
+    const source = `${items.join('\n')}
+const icon = '<svg viewBox="0 0 24 24"><path d="M0 0h3"/><circle r="2"/></svg>'
+export function Menu(props) {
+  'use island'
+  return <ul><Item3 /><Item4 />{Array.from({ length: 9 }, () => <li class="icon" innerHTML={icon} />)}</ul>
+}`
+    const { el, Comp } = await serve(source, 'Menu')
+    const before = nodes(el)
+    const parsed: string[] = []
+    const kinds = [Element.prototype, HTMLTemplateElement.prototype].flatMap((proto) => {
+      const own = Object.getOwnPropertyDescriptor(proto, 'innerHTML')
+      return own ? [{ proto, own }] : []
+    })
+    for (const { proto, own } of kinds)
+      Object.defineProperty(proto, 'innerHTML', {
+        ...own,
+        set(html: string) {
+          parsed.push(html)
+          own.set?.call(this, html)
+        },
+      })
+    try {
+      hydrate(() => Comp({}), el)
+    } finally {
+      for (const { proto, own } of kinds) Object.defineProperty(proto, 'innerHTML', own)
+    }
+    expect(identical(nodes(el), before)).toBe(true)
+    // The list, two items, and the item around an icon.
+    expect(parsed).toHaveLength(4)
   })
 
   test('nothing is written where nothing differs', async () => {

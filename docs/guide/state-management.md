@@ -60,6 +60,8 @@ Both components are islands, because they call `useStore`. They load independent
 
 That's why `defineStore` takes a *setup function* instead of an object: it can run once per request on the server.
 
+An `effect` in a store ends with the request too: once the answer is sent, its late parts included, and the work given to `ctx.defer` is done. An endpoint that answers with anything other than JSON (a text, a file, a stream) ends it itself, with the store's `$dispose()`: the server cannot see when such a body is done.
+
 ### Scopes on the server
 
 `scope` decides which instance `useStore` gets on the server. In the browser every scope is the page's one instance.
@@ -209,6 +211,8 @@ const cart = useStore(cartStore)
 cart.$patch({ items: [] })
 await cart.$ready
 ```
+
+These members know the fields of your store and what each holds: `cart.$snapshot().items` is typed, and `cart.$patch({ itmes: [] })` is a type error. For functions of your own, `StoreData<T>` is the type of a snapshot and `StorePatch<T>` that of a patch. Data without a type, such as the answer of an API, can have other names in it: `$patch` leaves them out, and development names them in the console.
 
 ## Defaults, baseline and unsaved changes
 

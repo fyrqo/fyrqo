@@ -2,6 +2,7 @@
 export type IslandState = 'waiting' | 'loading' | 'ready' | 'error'
 
 export { mergeProps } from '#core'
+export { liveProps } from '#core/live-props'
 export {
   attr,
   c,
@@ -15,10 +16,11 @@ export {
   on,
   prop,
   render,
+  rows,
   select,
-  spread,
   staticSlot,
   style,
   template,
   text,
 } from './runtime.ts'
+export { spread } from './spread.ts'

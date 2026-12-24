@@ -55,17 +55,33 @@ export const BUDGETS = {
   // fields (320 B), children (210 B). Every island has about 100 B more.
   // 5.8 KB until an island took all of its children away with it, also those that came after it started, and handed
   // them to a page change: +50 B, 5,938 → 5,988 B, of which about 30 load only with an island that has children.
-  runtime: 5.85 * 1024,
+  // 5.85 KB until a list moved the fewest rows, with `moveBefore()` where the browser has it, and a spread followed the
+  // signals that it reads, with their names: +530 B, 5,985 → 6,515 B. An island without either loads 25 B more, one
+  // with a `<For>` 210 B, one with a spread 120 B, and one whose spread reads a signal 415 B. Asking a computed's
+  // sources again when one of them wrote a signal, and telling two drawings with one title apart: +17 B, 6,532 B.
+  // 6.38 KB until the data of a custom element had one place: +8 B, 6,532 → 6,540 B.
+  // 6.39 KB until a choice in a `<select>` could be taken back (72 B), a row that moves in Safari kept the focus (36 B),
+  // two computeds that never agree ended with an error (12 B), the rows that stay were found at once in a long list
+  // (10 B) and a new text beside a drawing was seen as an island starts (14 B): +133 B, 6,540 → 6,673 B.
+  // 6.52 KB until an island that starts parsed only the templates it shows, and no icon that is there already:
+  // +46 B, 6,673 → 6,719 B.
+  runtime: 6.57 * 1024,
   // Preserve native editing, links and keyboard focus while an island loads.
   // 1.03 KB until an early click reached only the element that was pressed, whatever mounting put in its place, and
   // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.
   // 1.47 KB until it kept what it knows of an island on the element, not in a map: -10 B, 1,505 → 1,495 B.
-  loader: 1.46 * 1024,
+  // 1.46 KB until a press that waits for its code showed it (`aria-busy`), and one whose code does not come was given
+  // to the browser, which sends the form (the busy mark 15 B, the time limit 11 B, which forms the browser can send
+  // 20 B, the replay without an island 50 B): +97 B, 1,492 → 1,589 B. A form that nobody sends is a lost visitor.
+  // 1.56 KB until such a form was sent once, with the button that was pressed, and never by the browser when only a
+  // script is to send it: +38 B, 1,591 → 1,629 B.
+  // 1.6 KB until the start of each island was a task of its own, apart from its code: +27 B, 1,629 → 1,656 B.
+  loader: 1.62 * 1024,
   // It notes the markup and the shadow root of the custom elements before an island defines them, for the router
   // (50 B), and what is the page's before an island adds to it (40 B): +90 B.
-  'loader-router': 1.55 * 1024,
+  'loader-router': 1.71 * 1024,
   // RFC 0032. Only sites that opt in ship state reporting.
-  'loader-lifecycle': 1.53 * 1024,
+  'loader-lifecycle': 1.68 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
   // driver's failures were reported (finding 72, +10 B).
@@ -145,7 +161,15 @@ export const BUDGETS = {
   // fields it changed, and a `cacheKey` had an entry for each value of the source: +313 B, 13,837 → 14,150 B.
   // 13.82 KB until a page change brought new data (see `store`), also the `initial` of a resource in use: +316 B,
   // 14,155 → 14,471 B.
-  'store-full': 14.14 * 1024,
+  // 14.14 KB until a write that worked was never applied again over the server's answer, and one that was refused
+  // fetched again what it could not take back: +190 B, 14,454 → 14,644 B, for apps that import `mutation`.
+  // 14.31 KB until `draft` took the maps and sets that a recipe makes or moves: +54 B, 14,644 → 14,698 B, for apps
+  // that import it.
+  // 14.36 KB until the copies of a `cacheKey` were for the build that saved them, and had a bound in the storage:
+  // +122 B, 14,698 → 14,820 B, for apps that import `resource`. 14.48 KB until the effects of a request's stores ended
+  // with it: the same code (41,574 B) with other names, +13 B. 14.49 KB until `searchParam` read the address after the
+  // step out of a menu's history entry, not in the middle of it: 14,838 B.
+  'store-full': 14.5 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
@@ -220,7 +244,7 @@ export const BUDGETS = {
   // which the browser loads under the name the server gives (150 B), the end of a session and the answer of a newer
   // version to a form (270 B), an address that the app changed, a policy with `sandbox`: +1,253 B, 8,183 → 9,436 B.
   // 9.22 KB until closing a menu or a dialog took back neither a frame of the page nor the address that the page was given
-  // while it was open, and Back went past the entry that stays for a frame: +194 B, 9,436 → 9,630 B.
+  // while it was open, and Back went past the entry that stays for a frame: +196 B, 9,436 → 9,632 B.
   router: 9.41 * 1024,
   // With `css.split`: the next page's new stylesheets are added before the swap, off (`media="not all"`) until it,
   // waited for up to `navigation.cssTimeout`, and a prefetched page's are fetched ahead: +327 B (6,588 → 6,915 B).
@@ -234,8 +258,8 @@ export const BUDGETS = {
   // 7.99 KB until Chrome's developer tools showed a form's fields (see `router`): +8 B, 8,177 → 8,185 B.
   // 8 KB until more stayed right over a page change (see `router`): +243 B, 8,185 → 8,428 B.
   // 8.24 KB until a page change left alone what is not the page's (see `router`): +1,231 B, 8,428 → 9,659 B.
-  // 9.44 KB until closing a menu took back neither a frame nor an address (see `router`): +194 B, 9,659 → 9,853 B.
-  'router-split': 9.63 * 1024,
+  // 9.44 KB until closing a menu took back neither a frame nor an address (see `router`): +204 B, 9,659 → 9,863 B.
+  'router-split': 9.64 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

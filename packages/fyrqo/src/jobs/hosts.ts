@@ -22,6 +22,15 @@ export async function builtJobs(serverEntry: string): Promise<Record<string, Job
   return out
 }
 
+/** `jobs` without their schedules, which another app of the project runs: these run when they are sent. */
+export function unscheduled(jobs: Record<string, Job>): Record<string, Job> {
+  const sent = ({ schedule: _schedule, timezone: _timezone, ...rest }: Job): Job => rest
+  // A module without a job is told where the build reads them.
+  return Object.fromEntries(
+    Object.entries(jobs).map(([name, def]) => [name, isJob(def) ? sent(def) : def]),
+  )
+}
+
 /** Each job's options, resolved (warnings said once, at build time), with each scheduled zone's offsets. */
 export function jobsManifest(
   jobs: Record<string, Job>,

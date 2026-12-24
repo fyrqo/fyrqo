@@ -143,6 +143,12 @@ runtime loader, it gets a srcset from an image CDN, which also picks the format:
 
 The widths a loader asks for are `images.widths`, and the quality `images.quality.loader`.
 
+Vercel and Netlify convert pictures from other sites only when you name them, so that nobody else uses your account:
+`images: { remote: ['https://cms.example.com/uploads/**'] }`. In the path, `*` stands for a part of one folder or file
+name and `**` for any number of them. In the host, `*.example.com` stands for every subdomain. A port other than the
+usual one has to be in the pattern (`https://cms.example.com:8443/**`). The adapter writes these as the regular
+expressions that its host reads, also when only a single image has a `loader`.
+
 ## Dev and the cache
 
 `fyrqo dev` renders the same markup as the build, but encodes each file the first time the browser

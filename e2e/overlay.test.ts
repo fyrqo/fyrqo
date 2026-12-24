@@ -607,6 +607,37 @@ test('what is chosen in an open menu and written to the address stays there when
   await v.page.close()
 })
 
+test('Back closes a menu and loads nothing, also when the page was given another address before', async () => {
+  const v = await visit()
+  // As `searchParam()` writes it: the router is not told.
+  await v.page.evaluate(() => history.replaceState(history.state, '', '?sort=name'))
+  await show(v, '#open-menu')
+  const asked: string[] = []
+  v.page.on('request', (request) => asked.push(request.url()))
+  expect(await traverse(v, 'back')).toEqual(before)
+  expect(new URL(v.page.url()).search).toBe('?sort=name')
+  expect(asked).toEqual([])
+  await v.page.close()
+})
+
+test('a place chosen in a menu on the first page of a visit, with a frame in it, is not left again', async () => {
+  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } })
+  await page.goto(`${origin}/overlays`)
+  await page.waitForFunction(() => history.state?.fyrqo === 1)
+  await page.waitForLoadState('networkidle')
+  await embed(page)
+  await page.click('#open-menu')
+  await page.waitForFunction(() => history.state?.fyrqoLayer === 1)
+  await page.click('#menu > .place')
+  await quiet(page)
+  expect(page.url()).toBe(`${origin}/overlays#place`)
+  expect(await page.evaluate(() => document.querySelector(':target')?.id)).toBe('place')
+  await page.evaluate(() => history.back())
+  await quiet(page)
+  expect(page.url()).toBe(`${origin}/overlays`)
+  await page.close()
+})
+
 test('two entries back from a page with an open menu is the page before', async () => {
   const v = await visit()
   await show(v, '#open-menu')

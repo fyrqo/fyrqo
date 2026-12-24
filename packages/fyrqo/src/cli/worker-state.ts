@@ -89,7 +89,7 @@ export function ownDrivers(hooksFile: string): (name: string) => boolean {
 }
 
 /** Whether a built-in store is one process's own: in memory, or SQLite without a file. */
-const local = (store: { driver: string; path?: string | undefined } | undefined): boolean =>
+export const local = (store: { driver: string; path?: string | undefined } | undefined): boolean =>
   !store ||
   store.driver === 'memory' ||
   (store.driver === 'sqlite' &&
@@ -99,7 +99,7 @@ const local = (store: { driver: string; path?: string | undefined } | undefined)
       /[?&]mode=memory(?:&|$)/.test(store.path)))
 
 /** What the app's sources and its config say about its stores. */
-function usesOf(config: ResolvedConfig) {
+export function usesOf(config: ResolvedConfig) {
   const kept: Kept = {
     idempotency: false,
     webhooks: false,

@@ -1,6 +1,6 @@
 // Type tests of `fyrqo/store` (RFC 0016, RFC 0020). Type-checked by `bun run typecheck`, never run.
 import { expectTypeOf } from 'bun:test'
-import { type ReadonlySignal, type Signal, signal } from 'fyrqo'
+import { computed, type ReadonlySignal, type Signal, signal } from 'fyrqo'
 import {
   type At,
   bootValue,
@@ -53,10 +53,12 @@ import {
   type StorageDriver,
   type StorageKind,
   type Store,
+  type StoreData,
   type StoreDefinition,
   type StoreHistory,
   type StoreMeta,
   type StoreOptions,
+  type StorePatch,
   searchParam,
   select,
   set,
@@ -81,8 +83,9 @@ expectTypeOf<StoreDefinition<Cart>['setup']>().toEqualTypeOf<() => Cart>()
 expectTypeOf(useStore(cart)).toEqualTypeOf<Store<Cart>>()
 expectTypeOf(useStore).parameter(1).toEqualTypeOf<UseStoreOptions | undefined>()
 expectTypeOf<UseStoreOptions>().toEqualTypeOf<{ key?: string }>()
-expectTypeOf<Store<Cart>>().toExtend<Cart & StoreMeta<'items' | 'open'>>()
-expectTypeOf<StoreMeta<'items'>['$reset']>().toEqualTypeOf<(fields?: 'items'[]) => void>()
+expectTypeOf<Store<Cart>>().toExtend<Cart & StoreMeta<Cart>>()
+expectTypeOf<Store<Cart>>().toExtend<StoreMeta>()
+expectTypeOf<StoreMeta<Cart>['$reset']>().toEqualTypeOf<(fields?: ('items' | 'open')[]) => void>()
 expectTypeOf<StoreMeta['$changes']>().returns.toEqualTypeOf<Changes>()
 expectTypeOf<Changes>().toEqualTypeOf<Record<string, Change>>()
 expectTypeOf<Change>().toEqualTypeOf<{ from: unknown; to: unknown }>()
@@ -90,6 +93,66 @@ expectTypeOf<Change>().toEqualTypeOf<{ from: unknown; to: unknown }>()
 defineStore('x', () => ({ a: signal(1) }), { persist: { pick: ['b'] } })
 // @ts-expect-error a field outside the store cannot be reset
 useStore(cart).$reset(['total'])
+
+// StoreData and StorePatch: a store's state by field. Functions and constants are none of it.
+const shop = defineStore('shop', () => {
+  const items = signal<string[]>([])
+  const coupon = signal<string | undefined>(undefined)
+  return {
+    items,
+    coupon,
+    seen: readonly(signal(true)),
+    count: computed(() => items.value.length),
+    address: reactive({ city: 'Oslo' }),
+    most: 10,
+    add: (item: string) => items.update((list) => [...list, item]),
+  }
+})
+type Shop = ReturnType<(typeof shop)['setup']>
+type Plain<T> = { [K in keyof T]: T[K] }
+expectTypeOf<Plain<StoreData<Shop>>>().toEqualTypeOf<{
+  items: string[]
+  coupon: string | undefined
+  address: { city: string }
+  // One type stands for a computed, which no snapshot has, and for a signal behind `readonly()`.
+  seen?: boolean
+  count?: number
+}>()
+expectTypeOf<StorePatch<Shop>>().toEqualTypeOf<{
+  items?: string[]
+  coupon?: string | undefined
+  address?: { city: string }
+}>()
+const shopping = useStore(shop)
+expectTypeOf(shopping.$snapshot()).toEqualTypeOf<StoreData<Shop>>()
+expectTypeOf(shopping.$patch).toEqualTypeOf<(data: StorePatch<Shop>) => void>()
+shopping.$subscribe((state) => expectTypeOf(state).toEqualTypeOf<StoreData<Shop>>(), {
+  fields: ['items', 'seen'],
+})
+shopping.$patch({ items: [], coupon: undefined, address: { city: 'Bergen' } })
+// @ts-expect-error a misspelt field
+shopping.$patch({ itmes: [] })
+// @ts-expect-error a value of another type
+shopping.$patch({ items: 'none' })
+// @ts-expect-error a computed is not set
+shopping.$patch({ count: 5 })
+// @ts-expect-error a function is no field
+shopping.$reset(['add'])
+// @ts-expect-error nor is it saved
+defineStore('x', () => ({ a: signal(1), f: () => 1 }), { persist: { pick: ['f'] } })
+// @ts-expect-error or sent to the browser
+defineStore('x', () => ({ a: signal(1), f: () => 1 }), { handoff: ['f'] })
+// Fields that a setup only sometimes returns, and any other store.
+const maybe = defineStore('maybe', (): { a: Signal<number>; b?: Signal<string> } => ({
+  a: signal(1),
+}))
+expectTypeOf<Plain<StoreData<ReturnType<(typeof maybe)['setup']>>>>().toEqualTypeOf<{
+  a: number
+  b?: string
+}>()
+const names = (store: StoreMeta): string[] => Object.keys(store.$snapshot())
+expectTypeOf(names(shopping)).toEqualTypeOf<string[]>()
+
 // A read-only store: no $patch, $reset or $revert.
 const prefs = defineStore('prefs', () => ({ theme: readonly(signal('light')) }), {
   writable: false,
@@ -114,7 +177,9 @@ expectTypeOf<StoreOptions<Cart>['handoff']>().toEqualTypeOf<
 expectTypeOf<StoreOptions<Cart>['reconcile']>().toEqualTypeOf<
   boolean | ReconcileOptions | undefined
 >()
-expectTypeOf<StoreOptions<Cart>['history']>().toEqualTypeOf<StoreHistory | undefined>()
+expectTypeOf<StoreOptions<Cart>['history']>().toEqualTypeOf<
+  StoreHistory<'items' | 'open'> | undefined
+>()
 expectTypeOf<PersistOptions<Cart>['storage']>().toEqualTypeOf<
   StorageKind | StorageDriver | undefined
 >()
@@ -127,6 +192,13 @@ expectTypeOf(select(useStore(cart), (c) => c.items.value.length)).toEqualTypeOf<
 
 // history: undo and redo.
 expectTypeOf(history()).toEqualTypeOf<StoreHistory>()
+expectTypeOf(history({ fields: ['items'] })).toEqualTypeOf<StoreHistory<'items'>>()
+defineStore('x', () => ({ a: signal(1) }), { history: history({ limit: 5, fields: ['a'] }) })
+// @ts-expect-error `fields` names the store's fields
+defineStore('x', () => ({ a: signal(1) }), { history: history({ fields: ['b'] }) })
+// Options made elsewhere, whose names are any strings.
+const steps: HistoryOptions = { limit: 5 }
+defineStore('x', () => ({ a: signal(1) }), { history: history(steps) })
 expectTypeOf(history).parameter(0).toEqualTypeOf<HistoryOptions | undefined>()
 expectTypeOf<HistoryOptions<'a'>>().toEqualTypeOf<{
   limit?: number

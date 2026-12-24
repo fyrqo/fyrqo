@@ -38,14 +38,21 @@ export const AREAS = {
     'shared-run': 'shared-run.ts',
     'standard-schema': 'standard-schema.ts',
     text: 'text.ts',
+    // Timers of any length, for the server and the jobs.
+    timer: 'timer.ts',
     timing: 'timing.ts',
   },
   core: {
     'jsx-runtime': 'jsx-runtime.ts',
     'jsx-dev-runtime': 'jsx-runtime.ts',
+    // What the server asks an `ErrorBoundary` for, and what follows a spread that reads signals. The index is
+    // public, and these are not.
+    flow: 'flow.ts',
+    'live-props': 'live-props.ts',
     reactive: 'reactive.ts',
   },
-  data: { conformance: 'conformance.ts' },
+  // `fs-files`: the name of the folder that the build must not take for its own.
+  data: { conformance: 'conformance.ts', 'fs-files': 'fs-files.ts' },
   dom: {
     loader: 'loader.ts',
     'loader-router': 'loader-router.ts',
@@ -83,7 +90,14 @@ export const AREAS = {
   },
   // `types`: the server's options, for the config and `fyrqo/server`, without the index whose `serve()` imports
   // every host (a Workers app would type-check Node's modules).
-  serve: { bun: 'hosts/bun.ts', node: 'hosts/node.ts', deno: 'hosts/deno.ts', types: 'types.ts' },
+  serve: {
+    bun: 'hosts/bun.ts',
+    node: 'hosts/node.ts',
+    deno: 'hosts/deno.ts',
+    // How a proxy's headers are read, for a host whose function reads them itself (AWS Lambda).
+    proxy: 'proxy.ts',
+    types: 'types.ts',
+  },
   server: {
     runtime: 'runtime.ts',
     // `cache`: which `Cache-Control` forbids a shared copy (Vercel's prerender function).
@@ -107,7 +121,10 @@ export const AREAS = {
     names: 'names.ts',
     background: 'background.ts',
     bundle: 'bundle.ts',
+    // The headers and the address that prerendered files get, for the CLI and every adapter.
+    endpoints: 'endpoints.ts',
     host: 'host.ts',
+    origin: 'origin.ts',
     paths: 'paths.ts',
     report: 'report.ts',
     rules: 'rules.ts',

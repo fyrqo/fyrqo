@@ -22,12 +22,13 @@ pub(crate) struct Found {
 type Finding = Result<Option<Found>, MalformedUri>;
 
 impl Inner {
-    /// The realtime channel at `path`, and its name. A malformed escape names none: `find_route` answers it.
-    pub(super) fn channel_at(&self, path: &str) -> Option<(String, Arc<Channel>)> {
+    /// The realtime channel at `path`, and its name, when this deployment serves it. A malformed escape names none:
+    /// `find_route` answers it.
+    pub(super) fn channel_at(&self, path: &str, platform: &dyn Platform) -> Option<(String, Arc<Channel>)> {
         let name = path.strip_prefix(d::CHANNEL_PREFIX)?;
         let name = decode_uri_component(name).unwrap_or_else(|_| name.to_string());
         let channel = self.channels.get(&name)?.clone();
-        Some((name, channel))
+        self.served(&channel_id(&name), platform).then_some((name, channel))
     }
 
     /// The built-in page a GET at `path` gets.
@@ -91,7 +92,7 @@ impl Inner {
     /// after it see it. `None` where no route does.
     pub(super) fn look_ahead(&self, ctx: &mut Ctx) {
         let path = ctx.url.pathname.as_str();
-        if let Some((name, _)) = self.channel_at(path) {
+        if let Some((name, _)) = self.channel_at(path, &*ctx.platform) {
             ctx.route_id = Some(channel_id(&name));
         } else if self.builtin_at(&ctx.method, path).is_none()
             && let Ok(Some(found)) = self.look_up(ctx)

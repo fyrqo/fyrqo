@@ -103,6 +103,12 @@ expectTypeOf<RouteContextOptions<never>['cookies']>().toEqualTypeOf<ContextOptio
 // @ts-expect-error params are strings
 createContext({ params: { id: 1 } })
 
+// A test names the part of the platform it needs, and a declaration of it is not necessary.
+createContext({ platform: { env: { API_URL: 'https://api.test' } } })
+expectTypeOf(createContext({ platform: { clientAddress: '192.0.2.1' } }).platform).toEqualTypeOf<
+  RequestContext['platform']
+>()
+
 // memorySession and memoryFiles: in-memory stand-ins.
 expectTypeOf(memorySession({ user: 'ann' })).toEqualTypeOf<Session>()
 expectTypeOf(memorySession).parameter(0).toEqualTypeOf<Partial<SessionValues> | undefined>()

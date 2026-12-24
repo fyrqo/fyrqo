@@ -23,7 +23,7 @@ export function searchString(search: Record<string, unknown> = {}): string {
   const qs = new URLSearchParams()
   for (const [key, value] of Object.entries(search)) {
     for (const v of Array.isArray(value) ? value : [value])
-      if (v !== undefined && v !== null) qs.append(key, String(v as SearchValue))
+      if (v != null) qs.append(key, String(v as SearchValue))
   }
   const q = qs.toString()
   return q ? `?${q}` : ''

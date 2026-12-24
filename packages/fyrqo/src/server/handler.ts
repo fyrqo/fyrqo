@@ -8,7 +8,6 @@ import {
   TRAILING_SLASH,
 } from '#config/defaults'
 import { wantsNonce } from '#config/headers'
-import { END_KEY, SESSION_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
 import { logError } from '#config/log'
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
 import { createData, createPubSub, createQueue, deferredKv } from '#data'
@@ -44,6 +43,7 @@ import { answerElsewhere } from './elsewhere.ts'
 import { etagCode } from './etag.ts'
 import { type I18nRuntime, pageFile, redirectTo, requestLocale } from './i18n.ts'
 import { idempotencyCode } from './idempotency.ts'
+import { inRequest } from './in-request.ts'
 import { appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
@@ -74,7 +74,6 @@ import {
   redirect,
   refusal,
   varyOn,
-  withCookie,
   withHeaderRules,
   withHeaders,
 } from './responses.ts'
@@ -94,9 +93,8 @@ import {
 } from './route-handler.ts'
 import { type Found, routeFinder } from './routing.ts'
 import { jsonInput, limitBody, routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
-import { runInRequest } from './runtime.ts'
 import { securityCode } from './security.ts'
-import { type LoadedSession, noSession, sessionsCode } from './session.ts'
+import { noSession, sessionsCode } from './session.ts'
 import { Starting } from './starting.ts'
 import { isUpgrade } from './upgrade.ts'
 import { guarded, ownAnswer } from './visitor.ts'
@@ -304,6 +302,7 @@ export function createAppHandler(app: App): Handler {
       writeAudit(event, details, idOf(), clientAddress(request, platform) ?? null, locals, platform)
     // Read before hooks, so they and every loader see it; written to the response once it is ready.
     const waitFor: Promise<unknown>[] = []
+    const deferred: Promise<unknown>[] = []
     const defer = (task: PromiseLike<unknown> | (() => unknown)): void => {
       const run = Promise.resolve()
         .then(async () => unlessError(await (typeof task === 'function' ? task() : task)))
@@ -311,6 +310,7 @@ export function createAppHandler(app: App): Handler {
         .finally(() => {
           pending--
         })
+      deferred.push(run)
       if (++pending > deferMax) waitFor.push(run)
       waitUntil(platform, run)
     }
@@ -383,40 +383,8 @@ export function createAppHandler(app: App): Handler {
           return loc && own.headers.get('location') !== sent ? localized(own, base) : own
         }
       : (): Promise<Response> => run(base)
-    const response = await inRequest(url, platform, loaded, waitFor, answer)
+    const response = await inRequest(url, platform, loaded, waitFor, answer, deferred)
     return ownAnswer(request, response, loaded, fromCookie)
-  }
-
-  /**
-   * Runs a request's answer in its scope: one instance of each store for its hooks, guards, loaders, actions,
-   * endpoints and renders (made here, so a render's copy of the scope shares it), the session's part only when there
-   * is one. Waits for the deferred work past `app.deferMaxTasks`, then writes the session.
-   */
-  async function inRequest(
-    url: URL,
-    platform: unknown,
-    loaded: LoadedSession | undefined,
-    waitFor: readonly Promise<unknown>[],
-    answer: () => Promise<Response>,
-  ): Promise<Response> {
-    const data = new Map<unknown, unknown>()
-    data.set(URL_KEY, url)
-    data.set(STORES_KEY, new Map())
-    data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(platform, task))
-    const ends = loaded ? new Set<() => void>() : undefined
-    if (loaded) {
-      // The loaded session, not the session: a `session` store reads it, so that a request without one makes none.
-      data.set(SESSION_KEY, loaded)
-      data.set(END_KEY, ends)
-    }
-    const response = await runInRequest({ data }, answer)
-    if (waitFor.length > 0) await Promise.allSettled(waitFor)
-    if (!loaded || !ends) return response
-    // Before the session is written: `session`-scoped stores save into it.
-    for (const end of ends) end()
-    const committing = loaded.commit()
-    const cookie = committing instanceof Promise ? await committing : committing
-    return cookie ? withCookie(response, cookie) : response
   }
 
   /** Redirects to the page in this locale, and `Vary` for a route's pages whose locale was detected (`loc`). */
@@ -444,7 +412,7 @@ export function createAppHandler(app: App): Handler {
   ): Promise<Response> {
     const { request, url } = base
     // Realtime channels: after hooks (auth, `ctx.locals`), before routes.
-    const channel = routes.channel(url.pathname)
+    const channel = routes.channel(url.pathname, base.platform)
     if (channel) {
       answeredBy.set(request, channelRules)
       return channelResponse(pages, base, headers, pubsub, channel.name, channel.mod)
@@ -653,7 +621,7 @@ export function createAppHandler(app: App): Handler {
   const preflightCors = (request: Request, platform: unknown): Spec.CorsOptions | undefined => {
     const url = new URL(request.url)
     url.pathname = canonicalPath(url.pathname, slashes)
-    if (routes.channel(url.pathname)) return channelRules.cors || undefined
+    if (routes.channel(url.pathname, platform)) return channelRules.cors || undefined
     const path = i18n?.rt.resolveLocale(i18n.o, { url: url.href }).path ?? url.pathname
     let found: Found | null
     try {

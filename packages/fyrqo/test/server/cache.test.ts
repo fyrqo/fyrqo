@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test'
+import { signal } from '#core'
 import type { PageModule, RouteDef } from '#router'
+import { defineStore, useStore } from '#store'
 import { CACHE_MAX_HOSTS, CACHE_WRITE_INTERVAL } from '../../src/config/defaults.ts'
 import type { CacheEntry, CacheStore } from '../../src/server/cache.ts'
 import { createHandler, memoryCache, revalidatePath } from '../../src/server/index.ts'
-import { SSRNode } from '../../src/server/runtime.ts'
+import { island, SSRNode } from '../../src/server/runtime.ts'
 
 const manifest = { islands: {}, loader: '' }
 const get = (path: string, method = 'GET'): Request =>
@@ -660,6 +662,65 @@ describe('what a cached page is rendered from', () => {
     await Bun.sleep(20)
     expect(await body(await handler(get('/account')))).toBe('2 nobody')
   })
+})
+
+test('a page for everybody that carries a session cookie is its visitor’s alone', async () => {
+  const page = { default: () => new SSRNode('<p>For everybody</p>') as never }
+  const handler = createHandler({
+    manifest,
+    routes: Object.entries({
+      '/news': { ...page, revalidate: 60 },
+      '/plans': { ...page, cache: 'public, max-age=300' },
+    }).map(([path, page]) => ({ id: path, pattern: path, layouts: [], page })),
+    hooks: {
+      handle: ({ ctx, resolve }) => {
+        if (ctx.url.search) ctx.session.set('visits', 1)
+        return resolve(ctx)
+      },
+    },
+    options: { session: { cookie: 'sid', secretEnv: 'KEY' } },
+  })
+  for (const path of ['/news', '/plans']) {
+    const said = async (address: string) => {
+      const { headers } = await handler(get(address), { env: { KEY: 'k'.repeat(32) } })
+      return [headers.has('set-cookie'), headers.get('cache-control')?.split(',')[0]]
+    }
+    expect(await said(path)).toEqual([false, 'public'])
+    expect(await said(`${path}?visit`)).toEqual([true, 'private'])
+  }
+})
+
+test('a store that the hooks filled for their visitor is in no cached page, nor in the state it hands over', async () => {
+  const user = defineStore('visitor', () => ({ name: signal('guest') }))
+  const View = () => new SSRNode(`<p>Hello ${useStore(user).name.value}</p>`)
+  const handler = createHandler({
+    manifest: { islands: { 'src/view.tsx': '/_fyrqo/view.js' }, loader: '' },
+    routes: [
+      {
+        id: '/news',
+        pattern: '/news',
+        layouts: [],
+        page: { revalidate: 60, default: island('src/view.tsx', 'View', View) as never },
+      },
+    ],
+    hooks: {
+      handle: ({ ctx, resolve }) => {
+        useStore(user).name.value = ctx.request.headers.get('x-user') ?? 'guest'
+        return resolve(ctx)
+      },
+    },
+  })
+  for (const [who, state] of [
+    ['ada', 'MISS'],
+    ['bea', 'HIT'],
+  ] as const) {
+    const request = new Request('http://localhost/news', { headers: { 'x-user': who } })
+    const res = await handler(request)
+    expect(res.headers.get('x-fyrqo-cache')).toBe(state)
+    const html = await res.text()
+    expect(html).toContain('Hello guest')
+    expect(html).not.toMatch(/ada|bea/)
+  }
 })
 
 describe('hooks decide before the lookup whether a request is served from the shared cache', () => {

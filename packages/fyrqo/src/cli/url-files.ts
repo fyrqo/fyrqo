@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { BuildConfig, BuildMetafile, BuildOutput, BunPlugin } from 'bun'
 import { parseSync, Visitor } from 'oxc-parser'
 import { exactly } from '#adapters/utils/host'
-import type { RouteCuts } from '#compiler/plugin'
+import type { RouteCuts } from '#compiler'
 import { realPath } from '#config/fs'
 import {
   display,

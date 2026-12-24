@@ -122,6 +122,7 @@ fn head() {
             search: str_of(c, "search").unwrap(),
             origin: None,
             protocol: "https:",
+            slashes: "never",
         };
         let got = i18n::I18n::new(options(&c["options"])).seo_tags(&page, false);
         assert_eq!(got, str_of(c, "expect").unwrap(), "{}", str_of(c, "name").unwrap());

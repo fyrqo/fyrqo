@@ -18,6 +18,7 @@ import {
   waitUntil,
 } from './cache.ts'
 import { cacheIo } from './cache-io.ts'
+import { endRequest } from './request-end.ts'
 import { runInRequest } from './runtime.ts'
 
 /** One app's response cache: what `createHandler` makes it with. */
@@ -252,6 +253,8 @@ export function responseCache(o: ResponseCacheOptions): {
     } catch (e) {
       gone(e)
       throw e
+    } finally {
+      endRequest(data, res)
     }
     if (!res || !shareable(res)) {
       gone(res)

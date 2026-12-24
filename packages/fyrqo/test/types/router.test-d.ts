@@ -314,6 +314,10 @@ expectTypeOf(prerenderEntries).returns.toEqualTypeOf<
 
 // hostPlatform: what the host passed, typed as the app's Platform.
 expectTypeOf(hostPlatform).toEqualTypeOf<(platform: unknown) => Platform>()
+// What Fyrqo's servers pass is there without a declaration. None of it is certain: another host passes its own.
+expectTypeOf<Platform['clientAddress']>().toEqualTypeOf<string | undefined>()
+expectTypeOf<Platform['requestId']>().toEqualTypeOf<string | undefined>()
+expectTypeOf<Platform['trace']>().toEqualTypeOf<{ traceparent: string } | undefined>()
 
 // Route rules (RFC 0019 §7): the same keys at every level; `null` turns one off.
 expectTypeOf<Rules['timeout']>().toEqualTypeOf<number | string | null | undefined>()

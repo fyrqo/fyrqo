@@ -13,8 +13,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Io for T {}
 /// One open listener.
 pub enum Bound {
     Tcp(tokio::net::TcpListener),
+    /// With its path, and which file it made there.
     #[cfg(unix)]
-    Unix(tokio::net::UnixListener, String),
+    Unix(tokio::net::UnixListener, String, Option<FileId>),
 }
 
 impl Bound {
@@ -27,7 +28,7 @@ impl Bound {
                 Ok((Box::new(stream), Some(peer)))
             }
             #[cfg(unix)]
-            Bound::Unix(l, _) => {
+            Bound::Unix(l, ..) => {
                 let (stream, _) = l.accept().await?;
                 Ok((Box::new(stream), None))
             }
@@ -51,26 +52,42 @@ impl Bound {
                 |a| Address::Tcp { host: crate::listen::ip_text(&a.ip()), port: a.port(), v6_only: false }.to_string(),
             ),
             #[cfg(unix)]
-            Bound::Unix(_, path) => Address::Unix(path.clone()).to_string(),
+            Bound::Unix(_, path, _) => Address::Unix(path.clone()).to_string(),
         }
     }
 
-    /// Closes it; a Unix socket's file goes with it.
+    /// Closes it. A Unix socket's file goes first, while no other server can take the path, and only if it is the one
+    /// made here.
     pub fn close(self) {
         #[cfg(unix)]
-        if let Bound::Unix(l, path) = self {
-            drop(l);
-            clear_socket_file(&path);
+        if let Bound::Unix(_, path, made @ Some(_)) = &self
+            && socket_file(path) == *made
+        {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
 
-/// Removes a Unix socket left by a server that did not stop cleanly; anything else at the path stays, and binding
-/// there then fails, naming it.
+/// A file's device and number on it.
 #[cfg(unix)]
-fn clear_socket_file(path: &str) {
-    use std::os::unix::fs::FileTypeExt;
-    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_socket()) {
+type FileId = (u64, u64);
+
+/// Which Unix socket is at `path`, if one is.
+#[cfg(unix)]
+fn socket_file(path: &str) -> Option<FileId> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let file = std::fs::symlink_metadata(path).ok()?;
+    file.file_type().is_socket().then(|| (file.dev(), file.ino()))
+}
+
+/// Removes a Unix socket left by a server that did not stop cleanly. Anything else at the path stays, also the socket
+/// of a server that still answers, and binding there then fails, naming it.
+#[cfg(unix)]
+async fn clear_socket_file(path: &str) {
+    if socket_file(path).is_some()
+        && let Err(e) = tokio::net::UnixStream::connect(path).await
+        && e.kind() == std::io::ErrorKind::ConnectionRefused
+    {
         let _ = std::fs::remove_file(path);
     }
 }
@@ -107,8 +124,9 @@ pub async fn bind(address: &Address) -> std::io::Result<Bound> {
         }
         #[cfg(unix)]
         Address::Unix(path) => {
-            clear_socket_file(path);
-            tokio::net::UnixListener::bind(path).map(|l| Bound::Unix(l, path.clone())).map_err(named)
+            clear_socket_file(path).await;
+            let listener = tokio::net::UnixListener::bind(path).map_err(named)?;
+            Ok(Bound::Unix(listener, path.clone(), socket_file(path)))
         }
         #[cfg(not(unix))]
         Address::Unix(_) => Err(named(std::io::Error::other("Unix sockets need a Unix host"))),

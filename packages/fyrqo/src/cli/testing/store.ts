@@ -1,6 +1,6 @@
 import { STORES_KEY } from '#config/keys'
 import type { StorageDriver } from '#store'
-import { memoryStorage, type Store, type StoreDefinition, useStore } from '#store'
+import { memoryStorage, type Store, type StoreDefinition, type StoreMeta, useStore } from '#store'
 
 export interface TestStoreOptions {
   /** Field values to start from (after `setup`, as if the visitor had set them). */
@@ -42,7 +42,8 @@ export function testStore<T extends object>(
       : def.options,
   }
   const store = useStore(isolated)
-  if (options.initial) store.$patch(options.initial)
+  const meta: StoreMeta = store
+  if (options.initial) meta.$patch(options.initial)
   // The next `useStore` (the code under test) gets this instance.
   return store
 }

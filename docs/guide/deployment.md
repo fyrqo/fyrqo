@@ -23,11 +23,11 @@ export default defineConfig({ adapter: cloudflareAdapter() })
 | Bun *(default)* | `fyrqo/adapters/bun` | `dist/index.js` | `NODE_ENV=production bun dist/index.js` |
 | Node | `fyrqo/adapters/node` | `dist/node/` | `node dist/node/index.js` |
 | Deno | `fyrqo/adapters/deno` | `dist/deno/` | `deno run -A --unstable-net dist/deno/server.js` |
-| Static | `fyrqo/adapters/static` | `dist/static/` | any static host, GitHub Pages, S3 |
+| Static | `fyrqo/adapters/static` | `dist/static/` | any static host. [S3 and GitHub Pages](#what-a-static-host-has-to-do) need a little more |
 | Cloudflare | `fyrqo/adapters/cloudflare` | `dist/cloudflare/` | `wrangler deploy` ([Cloudflare](/docs/cloudflare)) |
 | Vercel | `fyrqo/adapters/vercel` | `.vercel/output/` | `vercel deploy --prebuilt` |
 | Netlify | `fyrqo/adapters/netlify` | `.netlify/functions-internal/` | `netlify deploy` |
-| AWS Lambda | `fyrqo/adapters/aws-lambda` | `dist/lambda/` | zip, then deploy behind a Function URL or API Gateway |
+| AWS Lambda | `fyrqo/adapters/aws-lambda` | `dist/lambda/` | the function behind a Function URL, API Gateway or a load balancer, and its files on S3 ([AWS Lambda](#aws-lambda)) |
 | Rust *(Rust runtime)* | `fyrqo/adapters/rust` | `dist/server/app` + `Dockerfile` | `./dist/server/app --port 8080` |
 | Tauri | `fyrqo/tauri` | `dist/tauri/` | `bunx @tauri-apps/cli build` ([Apps](/docs/apps)) |
 
@@ -84,7 +84,7 @@ What a static host can't serve, the build lists at the end, with why: a dynamic 
 `prerender = { entries }`, an endpoint's `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`, and a page's `action`.
 They answer 404 there; a server adapter serves them.
 
-`/about` is written to `about.html`, which hosts serve at `/about`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
+`/about` is written to `about.html`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
 
 A file has the decoded name of its address, because a file server decodes an address before it looks for the file:
 `/%C3%BCber-uns` is `über-uns.html`, `/tags/a%20b` is `tags/a b.html`. A character that Windows or a host refuses in
@@ -103,6 +103,25 @@ The `_headers` file holds long-lived caching for the hashed build files, then th
 your config: see [Headers & security](/docs/security). A `_headers` file of your own in `public/` is kept, after
 them.
 
+### What a static host has to do
+
+A host needs three things for an export to work as the app does. Netlify and Cloudflare Pages have them all.
+
+| Host | Finds `/about` in `about.html` | Sends the headers in `_headers` | Sends `404.html` for a missing page |
+| --- | --- | --- | --- |
+| Netlify, Cloudflare Pages | yes | yes | yes |
+| GitHub Pages | yes | no | yes |
+| S3 website hosting | no | no | when you name it as the error document |
+
+- **S3** looks for a file with exactly the name in the address, or for a folder's `index.html`. Set
+  `app: { trailingSlash: 'always' }`: the page is then `about/index.html` at `/about/`, which every host finds. With
+  CloudFront in front, use the bucket's *website* address as the origin, since only that one looks into folders.
+- **Headers.** Without `_headers`, the rules of `security` and `headers` do nothing, and browsers ask for the build's files
+  again and again. Set both at the CDN in front of S3: a long `Cache-Control` for `/_fyrqo/*`, and your security headers.
+  GitHub Pages has no place for them.
+- **GitHub Pages** leaves out every folder that begins with `_`, unless there is a file `.nojekyll`. The build writes it.
+  The site's links start at `/`, so it needs a domain of its own, or a repository named `<you>.github.io`.
+
 ## Cloudflare
 
 Wrangler and the Workers types are your app's dev dependencies, not Fyrqo's:
@@ -117,7 +136,7 @@ Workers with static assets is the default target, on either runtime. You keep yo
 
 ## Vercel
 
-Writes the [Build Output API v3](https://vercel.com/docs/build-output-api/v3) to `.vercel/output`. Rendering runs as an Edge Function, and static files come from Vercel's CDN with the same response headers: `security`, `headers` and `server.static` become routes in `config.json`. A Vercel route can set a header and can't take one away, so a `null` in `headers` is written into the routes before it: the rule that sets the header leaves out the paths where a later rule removes it, and a static file ends up with the headers the function's responses have. One removal can't be written that way: of a header Vercel adds to static files itself (`Cache-Control`, `ETag`, `Last-Modified`, `Accept-Ranges`, `Age`, `Content-Disposition`, `Access-Control-Allow-Origin`), on a path that has a static file or a prerendered page. The build stops and names the rule and the files; set the header to the value you want there, or narrow the rule to URLs the function answers. Choose regions with `vercelAdapter({ regions: ['fra1'] })`. The schedules of [jobs](/docs/jobs#serverless-hosts) become Vercel crons calling `/_fyrqo/jobs/cron` (set `CRON_SECRET`). With `images.loader: 'vercel'`, it also configures Vercel's image optimization for [`<Image>`](/docs/images) with a string `src`: the widths and quality Fyrqo asks for, and `images.remote` as `remotePatterns`.
+Writes the [Build Output API v3](https://vercel.com/docs/build-output-api/v3) to `.vercel/output`. Rendering runs as an Edge Function, and static files come from Vercel's CDN with the same response headers: `security`, `headers` and `server.static` become routes in `config.json`. A Vercel route can set a header and can't take one away, so a `null` in `headers` is written into the routes before it: the rule that sets the header leaves out the paths where a later rule removes it, and a static file ends up with the headers the function's responses have. One removal can't be written that way: of a header Vercel adds to static files itself (`Cache-Control`, `ETag`, `Last-Modified`, `Accept-Ranges`, `Age`, `Content-Disposition`, `Access-Control-Allow-Origin`), on a path that has a static file or a prerendered page. The build stops and names the rule and the files; set the header to the value you want there, or narrow the rule to URLs the function answers. Choose regions with `vercelAdapter({ regions: ['fra1'] })`. The schedules of [jobs](/docs/jobs#serverless-hosts) become Vercel crons calling `/_fyrqo/jobs/cron` (set `CRON_SECRET`). With `images.loader: 'vercel'`, with `images.remote`, or when a single image names the loader, it also configures Vercel's image optimization for [`<Image>`](/docs/images) with a string `src`: the widths and quality Fyrqo asks for, and `images.remote` as `remotePatterns`.
 
 ### Node's modules on Vercel
 
@@ -159,9 +178,10 @@ of cookies and query strings. The first request fills the cache. Other routes ke
 Use simple segment names containing letters, digits, hyphens or underscores. The build rejects
 dynamic routes, actions, endpoints, prerendered files and the reserved paths `/index` and `/render`.
 
-There is one copy of each page, in the language its address names. So `/` and the pages of an app with
-[`routing: 'query'` or `'none'`](/docs/i18n#routing) are in the source language for everybody. With `routing: 'domain'`
-the address alone names none: the build refuses `isr.pages`.
+With [languages in the path](/docs/i18n), `/news` stands for `/es/news` and `/es/noticias` too: each has a copy of its own.
+The copy of `/` is the same for every reader, so it sends nobody to another language. An address with other letters is
+rendered for each request, and the build names it. With `i18n.routing` `domain`, `query`
+or `none`, one path has several languages, so the build stops: use [`revalidate`](/docs/rendering) there.
 
 A normal page needs nothing for this: Vercel stores it for its interval, and browsers ask again each time. A page that is not
 for everybody is refused: one with `Cache-Control: private` or `no-store`, one that sets a cookie, one that is not HTML or
@@ -173,17 +193,50 @@ public one, whatever its `private` header says to other caches.
 
 ## Netlify
 
-Writes a Netlify Functions v2 function and prints the `publish` directory to put in `netlify.toml`. The schedules of [jobs](/docs/jobs) become scheduled functions. With `images.loader: 'netlify'`, string sources of [`<Image>`](/docs/images) go through the Netlify Image CDN; it prints the `[images] remote_images` for `images.remote` too.
+Writes a Netlify Functions v2 function and prints the `publish` directory to put in `netlify.toml`. The schedules of [jobs](/docs/jobs) become scheduled functions. With `images.loader: 'netlify'`, string sources of [`<Image>`](/docs/images) go through the Netlify Image CDN. For `images.remote` the build prints the `[images] remote_images` that belong in `netlify.toml`.
 
 ## AWS Lambda
 
-Writes the function to `dist/lambda/index.mjs` and the static files to `dist/lambda/client`. Serve `/_fyrqo/*` and your
-public files from S3 (behind CloudFront), and everything else from the function. The function has two handlers:
+Writes the function to `dist/lambda/index.mjs` and the static files to `dist/lambda/client`. The function answers pages
+and endpoints. It has no files: without the second part, a page comes without styles, pictures and islands.
+
+1. Upload what is in `dist/lambda/client` to an S3 bucket.
+2. Zip the rest of `dist/lambda` (`index.mjs`, and `node_modules` if there is one) and give the function a Function URL.
+3. Put a CloudFront distribution in front, with both as its origins. `/_fyrqo/*` (or your `assetsPrefix`) and the paths of
+   your files in `public/` go to the bucket. All other paths go to the function: allow every method there, and choose the
+   managed policies `CachingDisabled` and `AllViewerExceptHostHeader`.
+4. Tell the app about CloudFront:
+
+```ts title="fyrqo.config.ts"
+import { awsLambdaAdapter } from 'fyrqo/adapters/aws-lambda'
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({
+  adapter: awsLambdaAdapter(),
+  // One proxy in front of AWS's own address: limits count each visitor, not CloudFront.
+  server: { trustProxy: 1 },
+  // The function sees its own host name, so the forms of the site come from another one.
+  app: { trustedOrigins: ['https://www.example.com'] },
+})
+```
+
+`server.trustProxy` counts the proxies in front of the Function URL, the gateway or the load balancer. Without it, the
+visitor is whoever asked that one. Whoever finds out the function's own address can go around CloudFront and write any
+visitor's address: let CloudFront add a header with a secret, and refuse requests without it in `src/hooks.ts`.
+
+The function has two handlers:
 
 | Handler | Use it for | The answer |
 | --- | --- | --- |
-| `index.handler` | API Gateway (HTTP API), or a Function URL in its default mode | Goes out whole, after the work that follows it |
+| `index.handler` | A Function URL in its default mode, API Gateway (an HTTP API, or a REST API), a load balancer | Goes out whole, after the work that follows it |
 | `index.stream` | A Function URL with the invoke mode `RESPONSE_STREAM` | Goes out as the page renders, before the work that follows it |
+
+- **A REST API** needs the binary media type `*/*`. Without it, pictures and compressed answers arrive as text.
+- **A load balancer** keeps only the last of several values with one name. Turn on *multi value headers* in its target
+  group to get them all. Leave its setting for `X-Forwarded-For` on *append*, the default: the visitor's address comes
+  from there. It takes answers of up to 1 MB from a function.
+- **The stage of an HTTP API** is taken off the path. The links of the site do not have it: use the stage `$default`, or
+  a domain of your own.
 
 Lambda stops the process when the function ends, so the function ends only when the work after the answer is done:
 `ctx.defer`, `background()` hooks, the [jobs](/docs/jobs#where-jobs-run) a request sends, the refresh of a page with
@@ -275,9 +328,8 @@ For shared SQLite state point each process at the same writable local file. The 
 `:memory:` database stays private. File-backed connections enable WAL and wait up to five
 seconds on a busy database. Keep writable space for the WAL and shared-memory files.
 
-The managed adapters pass the visitor address from the Lambda v2 HTTP event, Netlify context
-or Vercel’s forwarded visitor header. A missing address makes IP limits share a bucket and
-triggers a warning. Lambda strips a matching named stage prefix from API Gateway’s raw path.
+The managed adapters pass the visitor's address: AWS's event has it, Netlify's context, and a header that Vercel writes.
+Requests without an address share one [IP limit](/docs/sessions#rate-limits), and the log says so.
 
 ### Slow and silent clients
 
@@ -328,7 +380,11 @@ export default defineConfig({
 An address is `host:port`, `[ipv6]:port` or `unix:/path`. IPv4 and IPv6 on the same port both open: the IPv6 socket
 then takes IPv6 alone. A Unix socket's file left by a server that did not stop cleanly is replaced, and the file
 goes when the server stops. An address the server can't open (taken, not an address of this machine, a Unix socket
-on Windows) stops the start, naming it.
+on Windows) stops the start, naming it. That holds with any number of [workers](#capacity), and for a Unix socket
+that another server still answers on. For a release without a gap, see [blue-green deployment](/docs/blue-green).
+
+Deno has no sockets for IPv6 alone. Beside `0.0.0.0` its `[::]` serves both, and beside one IPv4 address on the same
+port, such as `127.0.0.1:3000`, it does not open: name an IPv6 address there, such as `[::1]:3000`.
 
 Which wins, from the first:
 
@@ -337,7 +393,8 @@ Which wins, from the first:
 2. `server.listen`: it replaces `server.port` and `server.host`, and the server says so when those are set too.
 3. `server.port` and `server.host`.
 
-Every host listens on every address, Unix sockets included. `fyrqo preview` keeps to localhost on its own port.
+Every host listens on every address, Unix sockets included. With one of those Bun runs one process, and Deno serves the
+socket in one thread. `fyrqo preview` keeps to localhost on its own port.
 
 ### The admin port
 

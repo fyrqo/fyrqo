@@ -436,7 +436,14 @@ impl Render {
         let s = format!(
             "{l}{}{}{}",
             if strategy == "visible" { String::new() } else { format!(" data-s=\"{strategy}\"") },
-            if only { " data-u" } else { "" },
+            // The browser makes a URL of `url` again. Without a value it takes the page's own, and renders.
+            if only {
+                " data-u"
+            } else if matches!(props.get("url"), Value::Url(_)) {
+                " data-u=\"1\""
+            } else {
+                ""
+            },
             tag.map(|k| format!(" data-k=\"{k}\"")).unwrap_or_default()
         );
         Ok(Value::html(format!(
@@ -668,6 +675,29 @@ mod tests {
             r.island_props("/other.tsx", &Value::object([("children", p())])).get("children"),
             Value::Html(_)
         ));
+    }
+
+    /// As `packages/fyrqo/test/server/client-only.test.ts` says it of the TS runtime.
+    #[test]
+    fn the_browser_makes_a_url_of_the_address_that_an_island_gets() {
+        let manifest = serde_json::json!({ "islands": { "/nav.tsx": "/_fyrqo/nav.js" }, "loader": "" });
+        let r = Render::new(std::sync::Arc::new(serde_json::from_value(manifest).unwrap()), false, false);
+        let tag = |props: Value| {
+            let html =
+                futures_executor::block_on(r.island("/nav.tsx", "Nav", props, |_| async { Ok(Value::html("")) }, None));
+            html.unwrap().to_js_string().split_once(" data-p=").unwrap().1.replace("></fyrqo-island>", "")
+        };
+        let url = crate::Url::new("http", "localhost", "/?q=lamp").to_value();
+        assert_eq!(
+            tag(Value::object([("url", url.clone())])),
+            "\"{&quot;url&quot;:&quot;http://localhost/?q=lamp&quot;}\" data-u=\"1\""
+        );
+        assert_eq!(tag(Value::object([("url", Value::str("/plain"))])), "\"{&quot;url&quot;:&quot;/plain&quot;}\"");
+        // A client-only page takes the browser's own.
+        assert_eq!(
+            tag(Value::object([("url", url), ("client:only", Value::Bool(true))])),
+            "\"{}\" data-s=\"load\" data-u"
+        );
     }
 
     // The same cases and words as `packages/fyrqo/test/server/island-props.test.ts`.

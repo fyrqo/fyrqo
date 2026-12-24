@@ -133,12 +133,15 @@ function frame(opcode: number, payload: string): Buffer {
   return Buffer.concat([Buffer.from([0x80 | opcode, 0x80 | body.length, 0, 0, 0, 0]), body])
 }
 
+/** The end of a request that asks for a WebSocket, without the key it needs. */
+const UPGRADE = 'Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n'
+
 /** A WebSocket on a bare socket, which reads only when it is told to. */
-async function bareWebSocket(port: number, path: string) {
+async function bareWebSocket(port: number, path: string, headers = '') {
   const socket = connect(port, '127.0.0.1')
   const key = Buffer.alloc(16, 1).toString('base64')
   socket.write(
-    `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${key}\r\n\r\n`,
+    `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${key}\r\n${headers}\r\n`,
   )
   let got = Buffer.alloc(0)
   const frames: { opcode: number; payload: string }[] = []
@@ -271,6 +274,47 @@ for (const [name, start] of HOSTS)
       expect(ws.frames.at(-1)).toEqual({ opcode: 8, payload: '\x03\xea' })
       expect(ws.closed()).toBe('cleanly')
     })
+
+    test('a client that ends its side of a WebSocket has left', async () => {
+      const { room, path } = channel()
+      const ws = await bareWebSocket(host.port, path)
+      ws.socket.end()
+      expect(await logged(room)).toBe('left')
+    })
+
+    test('a WebSocket opens behind a proxy that has the TLS connection', async () => {
+      const running = await start({ ...OPTS, trustProxy: true })
+      try {
+        const proxy = 'X-Forwarded-Proto: https\r\nX-Forwarded-For: 203.0.113.7\r\n'
+        const ws = await bareWebSocket(running.port, channel().path, proxy)
+        await until(() => ws.frames.length > 0 || ws.closed() !== undefined)
+        expect(ws.frames[0]?.payload).toContain('"t":"hello"')
+        ws.socket.destroy()
+      } finally {
+        running.stop()
+      }
+    })
+
+    for (const [when, sent, proxyProtocol] of [
+      ['as they ask for a WebSocket', `GET / HTTP/1.1\r\nHost: a\r\n${UPGRADE}`, false],
+      ['before their PROXY line', '', true],
+    ] as const)
+      test(`clients that reset their connection ${when} harm nobody else`, async () => {
+        const running = await start({ ...OPTS, proxyProtocol })
+        try {
+          for (let i = 0; i < 20; i++) {
+            const socket = dial(running.port).on('error', () => {})
+            await new Promise<void>((resolve) => socket.once('connect', resolve))
+            if (sent) await new Promise((resolve) => socket.write(sent, resolve))
+            socket.resetAndDestroy()
+          }
+          const line = proxyProtocol ? 'PROXY TCP4 203.0.113.7 127.0.0.1 1234 80\r\n' : ''
+          const ask = `${line}GET /second HTTP/1.1\r\nHost: a\r\n\r\n`
+          expect((await talk(dial(running.port), [ask], 'second')).got).toContain('second')
+        } finally {
+          running.stop()
+        }
+      })
 
     test('a message may be as large as its channel allows; the sender hears of a larger one', async () => {
       const box = connectChannel<never>('box', {

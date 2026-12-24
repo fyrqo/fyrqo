@@ -88,7 +88,7 @@ fn app(told: PathBuf) -> App {
         })
         .route(rate())
         .job("mail", job_fn(|_ctx, _payload| async { Err(fyrqo::other("the mail server is away")) }))
-        .jobs_manifest(JobsManifest { jobs: [("mail".to_string(), once)].into(), zones: Default::default() });
+        .jobs_manifest(JobsManifest { jobs: [("mail".to_string(), once)].into(), ..Default::default() });
     if let Ok(hook) = std::env::var(AUDIT) {
         builder = builder.on_error(Arc::new(move |e: Value| {
             let job = e.get("where").to_js_string() == "job";

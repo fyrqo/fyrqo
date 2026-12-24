@@ -2,7 +2,7 @@ import './setup.ts'
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { ISLAND_IDLE_TIMEOUT } from '#config/defaults'
+import { ISLAND_IDLE_TIMEOUT, ISLAND_SUBMIT_TIMEOUT } from '#config/defaults'
 import { type Signal, signal } from '#core'
 import { begin, mergeHead, morph, type Noted } from '../../src/dom/morph.ts'
 import { growth, MAX_GROWTH } from '../core/leak.ts'
@@ -19,7 +19,7 @@ interface Entry {
 
 let observe: ((entries: Entry[]) => void) | undefined
 const observed = new Set<Element>()
-const mounted: { el: Element; how: string }[] = []
+const mounted: { el: Element; how: string; out?: unknown }[] = []
 
 const dir = join(import.meta.dir, '.compiled')
 const chunk = join(dir, 'loader-island.ts')
@@ -53,8 +53,10 @@ beforeAll(async () => {
   ;(globalThis as Record<string, unknown>).__mounted = mounted
   await Bun.write(
     chunk,
-    `const mount = (how) => (fn, el) => { fn(); globalThis.__mounted.push({ el, how }); return () => {} }
+    `const mount = (how) => (fn, el) => { globalThis.__mounted.push({ el, how, out: fn() }); return () => {} }
 export const __fi_Chrome = () => null
+export const __fi_Address = (props) => props.url
+export const __fi_Busy = ({ name }) => globalThis.__busy(name)
 export const __fh = mount('hydrate')
 export const __fr = mount('render')
 `,
@@ -134,7 +136,61 @@ test('islands hydrate; a client-only page renders', async () => {
   expect(isMounted(only.island)).toBe('render')
 })
 
+test('`url` is a URL where the server says so, and a text of the app stays one', async () => {
+  const address = 'https://shop.test/search?q=lamp'
+  const got: unknown[] = []
+  for (const [props, more] of [
+    [{ url: address }, 'data-u="1"'],
+    [{ url: '/plain' }, ''],
+    [{}, 'data-u'],
+  ] as const) {
+    const { island } = connect(` ${more}>`)
+    Object.assign(island.dataset, { e: 'Address', p: JSON.stringify(props) })
+    island.dispatchEvent(new Event('pointerover', { bubbles: true }))
+    await settle()
+    got.push(mounted.find((m) => m.el === island)?.out)
+    island.remove()
+  }
+  expect(got).toEqual([new URL(address), '/plain', new URL(location.href)])
+  expect(got.map((url) => url instanceof URL)).toEqual([true, false, true])
+})
+
 const mounts = (el: Element): number => mounted.filter((m) => m.el === el).length
+
+test('islands that load together each start in a task of their own', async () => {
+  const started: string[] = []
+  const waiting: (() => void)[] = []
+  const real = globalThis.setTimeout
+  Reflect.set(globalThis, '__busy', (name: string) => started.push(name))
+  Reflect.set(globalThis, 'setTimeout', (run: () => void, ms?: number) =>
+    ms === undefined ? waiting.push(run) : real(run, ms),
+  )
+  // After an idle callback on a busy page its turn does not come: it is no more urgent than what asked for it.
+  Reflect.set(window, 'scheduler', { yield: () => new Promise<void>(() => {}) })
+  const host = document.createElement('div')
+  document.body.append(host)
+  try {
+    host.innerHTML = ['one', 'two']
+      .map((name) => {
+        const props = `{&quot;name&quot;:&quot;${name}&quot;}`
+        return `<fyrqo-island data-c="${chunk}" data-e="Busy" data-s="load" data-p="${props}"></fyrqo-island>`
+      })
+      .join('')
+    await settle()
+    expect([started, waiting.length]).toEqual([[], 2])
+    waiting.shift()?.()
+    await settle()
+    expect(started).toEqual(['one'])
+    waiting.shift()?.()
+    await settle()
+    expect(started).toEqual(['one', 'two'])
+  } finally {
+    globalThis.setTimeout = real
+    Reflect.deleteProperty(window, 'scheduler')
+    Reflect.deleteProperty(globalThis, '__busy')
+    host.remove()
+  }
+})
 
 test('an island removed while its module loads never mounts off the page', async () => {
   const { island } = connect(' data-s="load">')
@@ -543,6 +599,173 @@ test('early typing stays in its field, also when the island was drawn again', as
       expect(more).toEqual([])
     }
   }
+})
+
+test('what was typed early is told once for each field, before a press, and the field is left alone', async () => {
+  let writes = 0
+  let typed = 'Ann'
+  const type = (field: Element, text: string): void => {
+    typed = text
+    field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
+  }
+  const order: string[] = []
+  const heard = await early(
+    '<input name="name"><button>Send</button>',
+    'input',
+    (island) => {
+      const [field, button] = island.children
+      if (!field || !button) throw new Error('missing field')
+      // A write moves the cursor to the end, ends what an input method composes, and is refused by a file's field.
+      Object.defineProperty(field, 'value', { get: () => typed, set: () => writes++ })
+      type(field, 'An big')
+      type(field, 'An bign')
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      type(field, 'An bigny')
+    },
+    (island) => {
+      for (const name of ['input', 'change', 'click'])
+        island.addEventListener(name, () => order.push(`${name} ${typed}`))
+    },
+  )
+  expect(heard.map((el) => el.getAttribute('name'))).toEqual(['name'])
+  expect(order).toEqual(['input An bigny', 'change An bigny', 'click An bigny'])
+  expect(writes).toBe(0)
+})
+
+describe('a press on an island whose code does not arrive', () => {
+  let copies = 0
+  /**
+   * Presses `button` twice in an island of `html`, or after it. `late`: runs what waits for the time to be over.
+   * `arrive`: the code comes, which does `more`, and what waited for it is done.
+   */
+  const press = async (html: string, button: string, more = '', after = '') => {
+    let come = (): void => {}
+    const code = new Promise<void>((resolve) => {
+      come = resolve
+    })
+    Reflect.set(globalThis, '__code', code)
+    // (Another module for each test: a page loads one once.)
+    const chunk = join(dir, `late-island-${copies++}.ts`)
+    await Bun.write(
+      chunk,
+      `await globalThis.__code
+${more}
+export const __fi_Late = () => null
+export const __fh = () => { globalThis.__started++; return () => {} }
+`,
+    )
+    Reflect.set(globalThis, '__started', 0)
+    const { island } = connect(` data-s="interaction">${html}`)
+    Object.assign(island.dataset, { c: chunk, e: 'Late' })
+    island.insertAdjacentHTML('afterend', after)
+    let failed = 0
+    island.addEventListener('fyrqo:island-error', () => failed++)
+    const sent: string[] = []
+    const clicks: string[] = []
+    island.querySelector('form')?.addEventListener('submit', (e) => {
+      e.preventDefault()
+      sent.push(`${e.submitter?.textContent}`)
+    })
+    island.addEventListener('click', ({ target }) => {
+      if (target instanceof Element) clicks.push(target.textContent)
+    })
+    const target = island.parentElement?.querySelector<HTMLElement>(button)
+    const timers = captureTimers(() => {
+      for (let i = 0; i < 2; i++) target?.click()
+    })
+    const late = (): void => {
+      for (const { run, ms } of timers) {
+        expect(ms).toBe(ISLAND_SUBMIT_TIMEOUT)
+        run()
+      }
+    }
+    const started = (): unknown => Reflect.get(globalThis, '__started')
+    const arrive = async (): Promise<void> => {
+      come()
+      // (An import takes its time on a busy machine.)
+      for (let i = 0; i < 100 && island.ariaBusy; i++) await settle()
+      await settle()
+    }
+    return { island, sent, clicks, late, arrive, started, failed: () => failed }
+  }
+  const form = (attributes: string): string =>
+    `<form ${attributes}><button>Send</button><button type="button">Plus</button></form>`
+
+  test.each(['action="/send"', 'method="post"'])(
+    'is given to the browser if it sends a form with %s, once',
+    async (attributes) => {
+      const { island, sent, late, arrive, started } = await press(form(attributes), 'button')
+      expect(island.ariaBusy).toBe('true')
+      expect(sent).toEqual([])
+      late()
+      expect(sent).toEqual(['Send'])
+      // The browser says what goes on now, or which field is missing.
+      expect(island.ariaBusy).toBeNull()
+      // The code comes after all, while the server still answers: the island starts, and the form is not sent again.
+      await arrive()
+      expect(started()).toBe(1)
+      expect(island.ariaBusy).toBeNull()
+      expect(sent).toEqual(['Send'])
+      island.remove()
+    },
+  )
+
+  test('waits on if it sends no form, or one only a script sends, and is done when the code comes', async () => {
+    for (const [html, button] of [
+      [form('action="/send"'), '[type=button]'],
+      [form(''), 'button'],
+      // The browser would send these to the page itself, with what is in them in its address.
+      [form('action="#"'), 'button'],
+      [form('action=""'), 'button'],
+    ] as const) {
+      const { island, sent, clicks, late, arrive, started } = await press(html, button)
+      late()
+      expect([sent, clicks]).toEqual([[], []])
+      expect(island.ariaBusy).toBe('true')
+      await arrive()
+      expect(started()).toBe(1)
+      // However often its button was pressed, a form is sent once.
+      expect(clicks).toEqual(button === 'button' ? ['Send'] : ['Plus', 'Plus'])
+      expect(sent).toEqual(button === 'button' ? ['Send'] : [])
+      island.remove()
+    }
+  })
+
+  test('sends the form with the button that was pressed, also one outside of the island', async () => {
+    for (const given of [true, false]) {
+      const { island, sent, late, arrive } = await press(
+        `<form id="far" ${given ? 'method="post"' : ''}><input name="who"></form>`,
+        '[form]',
+        '',
+        '<button form="far" name="how" value="fast">Far</button>',
+      )
+      if (given) late()
+      else await arrive()
+      expect(sent).toEqual(['Far'])
+      await arrive()
+      expect(sent).toEqual(['Far'])
+      island.parentElement?.remove()
+    }
+  })
+
+  test('is given to the browser at once when the code cannot be loaded', async () => {
+    const said = console.error
+    console.error = () => {}
+    try {
+      const { island, sent, arrive, failed } = await press(
+        form('action="/send"'),
+        'button',
+        `throw Error('gone')`,
+      )
+      await arrive()
+      expect(sent).toEqual(['Send'])
+      expect(island.ariaBusy).toBeNull()
+      expect(failed()).toBe(1)
+      island.remove()
+    } finally {
+      console.error = said
+    }
+  })
 })
 
 test('typing and links keep their native defaults while the island module is loading', () => {

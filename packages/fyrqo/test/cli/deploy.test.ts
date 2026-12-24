@@ -228,16 +228,34 @@ test('deployment CLI locks and records one service, inspects and rolls back a ve
   expect(cli('apply', 'api', '--release', next).stderr.toString()).toContain('locked')
 }, 15000)
 
+test('the built-in proxy says at its start when limits take all visitors for one', () => {
+  const says = (server: string, limits = `app:{rateLimit:{'/login':{limit:5,window:60}}},`) => {
+    const root = create({
+      'fyrqo.config.ts': `export default {${limits}server:${server},deploy:{target:'test',proxy:{listen:5601,blue:5602,green:5603}},services:{api:{}}}`,
+    })
+    const command = [process.execPath, join(import.meta.dir, '../../bin/fyrqo.ts')]
+    return Bun.spawnSync([...command, 'deploy', 'proxy', 'api', '--root', root], {
+      env: { ...process.env, FYRQO_DEPLOY_HOME: '' },
+    }).stderr.toString()
+  }
+  expect(says('{}')).toContain('api: rateLimit takes all visitors for one')
+  for (const quiet of [says('{trustProxy:1}'), says('{proxyProtocol:true}'), says('{}', '')]) {
+    expect(quiet).toContain('FYRQO_DEPLOY_HOME')
+    expect(quiet).not.toContain('takes all visitors')
+  }
+}, 20000)
+
 test('launchers address two fixed operator slots without accepting application commands', async () => {
   const { runtimeCommands } = await import('../../src/cli/deploy/runtime.ts')
   const slots = { blue: 'app-a', green: 'app-b' }
   for (const provider of ['podman', 'docker']) {
-    expect(runtimeCommands({ ...slots, provider })('green', true)).toEqual({
-      file: provider,
-      args: ['start', 'app-b'],
-    })
+    const command = runtimeCommands({ ...slots, provider })
+    expect(command('green', true, 30_000)).toEqual({ file: provider, args: ['start', 'app-b'] })
+    // Without `-t` a container has ten seconds, however long its server may take.
+    expect(command('blue', false, 90_000).args).toEqual(['stop', '-t', '89', 'app-a'])
+    expect(command('blue', false, 1500).args).toEqual(['stop', '-t', '1', 'app-a'])
   }
-  expect(runtimeCommands({ ...slots, provider: 'systemd' })('blue', false).args).toEqual([
+  expect(runtimeCommands({ ...slots, provider: 'systemd' })('blue', false, 9000).args).toEqual([
     '--user',
     'stop',
     'app-a.service',
@@ -246,6 +264,7 @@ test('launchers address two fixed operator slots without accepting application c
     runtimeCommands({ ...slots, provider: 'kubernetes', namespace: 'team', replicas: 2 })(
       'green',
       true,
+      9000,
     ).args,
   ).toEqual(['--namespace', 'team', 'scale', 'deployment/app-b', '--replicas=2'])
   for (const profile of [
