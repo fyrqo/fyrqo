@@ -4,6 +4,7 @@
  * Rust runtime is held to the same by `crates/fyrqo/tests/session_owners.rs`.
  */
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { SESSION_CLOCK_SKEW } from '../../src/config/defaults.ts'
 import { type KvStore, memoryKv } from '../../src/data/index.ts'
 import { sqliteKv } from '../../src/data/sqlite.ts'
 import type { RequestContext, RouteDef } from '../../src/router/index.ts'
@@ -229,7 +230,7 @@ describe.each([
     // A job has the stores, and no session.
     await endSessions({ kv }, 'ann')
     expect([await phone.user(), await laptop.user()]).toEqual([null, null])
-    expect(ttls.filter((ttl) => ttl === 5000)).toHaveLength(2)
+    expect(ttls.filter((ttl) => ttl === 5000 + SESSION_CLOCK_SKEW)).toHaveLength(2)
   })
 
   test('a later regenerate() keeps the owner, and destroy() drops it', async () => {
@@ -289,6 +290,18 @@ describe.each([
     expect((await phone.send('/me')).line).toStartWith('sid=v1.')
     expect((await kept(phone.cookie))?.o).toBe('ann')
     expect(await phone.user()).toBe('ann')
+  })
+
+  test('nor does the end of its life, by the clock of a server that is ahead', async () => {
+    const { bob, handle } = await people({ session: { maxAge: 5000, idle: 5000 } })
+    const tablet = browser(handle)
+    // A server whose clock is ahead writes the session.
+    Date.now = () => real() + 60_000
+    await tablet.send('/in')
+    Date.now = real
+    await bob.send('/end-ann')
+    Date.now = () => real() + 5_030_000
+    expect(await tablet.user()).toBeNull()
   })
 
   test('two that keep only themselves at once: one session is left at most', async () => {

@@ -37,7 +37,8 @@ await endSessions(ctx, user.id)                      // an admin, a webhook, a j
   mark. To end the sessions is to write a new mark. A session with another one is as if there were none.
 - Only a session with an owner costs a read of `ctx.kv` per request, together with the read of its data if the data
   is in a store.
-- The mark is kept as long as a session can live (`maxAge`). No mark means that nothing was ended since.
+- The mark is kept as long as a session can live (`maxAge`), and an hour more: the clocks of two servers can differ. No
+  mark means that nothing was ended since.
 - A store that fails fails the request, as `SessionStore` does. An ended session is never taken for a live one.
 - A session with an owner is written (changed, or prolonged) only after a second look at the mark: a request that began
   before the sessions ended does not bring its own back. For the same reason `regenerate()` with `others` or

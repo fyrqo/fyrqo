@@ -4,7 +4,12 @@
  * sessions of a person is to write a new mark: a session with another one is as if there were none. No mark there means
  * that nothing was ended for as long as a session can live. The Rust runtime uses the same keys (`session/owner.rs`).
  */
-import { SESSION_MAX_AGE, SESSION_OWNER_LENGTH, SESSION_OWNER_PREFIX } from '#config/defaults'
+import {
+  SESSION_CLOCK_SKEW,
+  SESSION_MAX_AGE,
+  SESSION_OWNER_LENGTH,
+  SESSION_OWNER_PREFIX,
+} from '#config/defaults'
 import { base64url } from '#config/text'
 import { inMemory, type KvStore, paced } from '#data'
 import type { Session } from '#router'
@@ -107,8 +112,8 @@ export class Owners {
   async end(owner: string): Promise<string> {
     this.#check()
     const mark = newId()
-    // As long as a session can live that is there now.
-    const options = { ttl: Math.max(1, this.#maxAge) }
+    // As long as a session can live that is there now, by the clock of any server.
+    const options = { ttl: Math.max(1, this.#maxAge) + SESSION_CLOCK_SKEW }
     const write = () => this.#kv().set(SESSION_OWNER_PREFIX + owner, mark, options)
     await guarded('set', () => paced(write))
     return mark

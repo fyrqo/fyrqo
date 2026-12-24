@@ -467,6 +467,7 @@ pub const SERVICE_PARALLEL: u64 = 2;
 pub const SERVICE_WORKER_CACHE: &str = "fyrqo-";
 pub const SERVICE_WORKER_PATH: &str = "/sw.js";
 pub const SERVICES_WORK_DIR: &str = "services";
+pub const SESSION_CLOCK_SKEW: u64 = 3_600;
 pub const SESSION_COOKIE: &str = "__Host-fyrqo-session";
 pub const SESSION_COOKIE_FULL: u64 = 3_000;
 pub const SESSION_IDLE: u64 = 1_800;

@@ -107,9 +107,9 @@ impl Owners<'_> {
         self.check()?;
         let mark = new_id();
         let (key, value) = (format!("{}{owner}", d::SESSION_OWNER_PREFIX), Value::str(mark.as_str()));
-        // As long as a session can live that is there now.
+        // As long as a session can live that is there now, by the clock of any server.
         #[allow(clippy::cast_precision_loss)]
-        let ttl = self.life.max_age.unwrap_or(d::SESSION_MAX_AGE).max(1) as f64;
+        let ttl = (self.life.max_age.unwrap_or(d::SESSION_MAX_AGE).max(1) + d::SESSION_CLOCK_SKEW) as f64;
         let write = || self.kv.set(&key, &value, Some(ttl));
         crate::data::paced(crate::data::too_soon, write).await.map_err(|e| failed("set", &e))?;
         Ok(mark)

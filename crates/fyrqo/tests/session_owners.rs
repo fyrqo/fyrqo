@@ -321,8 +321,10 @@ fn end_sessions_ends_them_from_another_request_and_from_a_job() {
         block_on(jobs.send(&platform, None, "leave", &Value::Undefined, &Value::Undefined)).unwrap();
         assert_eq!(block_on(jobs.drain(&platform)).len(), 1);
         assert_eq!([phone.user(app), laptop.user(app), bob.user(app)], [None, None, Some("bob")], "{kind:?}");
-        // As long as a session can live.
-        assert_eq!(*site.kv.ttls.lock().unwrap(), [5000.0, 5000.0]);
+        // As long as a session can live, by the clock of any server.
+        #[allow(clippy::cast_precision_loss)]
+        let kept = 5000.0 + fyrqo::defaults::SESSION_CLOCK_SKEW as f64;
+        assert_eq!(*site.kv.ttls.lock().unwrap(), [kept, kept]);
     }
 }
 

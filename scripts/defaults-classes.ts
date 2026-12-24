@@ -277,6 +277,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     "Where the mark of a person's sessions is; both runtimes and every server of the app use the same keys.",
   ),
   SESSION_OWNER_LENGTH: fixed('An owner is an id. It is in the cookie of each of their sessions.'),
+  SESSION_CLOCK_SKEW: fixed(
+    'More than the clocks of two servers of an app differ, so that no ended session outlives the mark that ends it.',
+  ),
   SOURCEMAP_DIR: fixed(
     "A folder of `outDir` that is never served; error reporters' upload steps look for it there.",
   ),

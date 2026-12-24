@@ -203,8 +203,9 @@ export const lockOut = (ctx: Pick<RequestContext, 'kv'>, userId: string) => endS
   it and `destroy()` drops it.
 - **What it needs** is a [stored `ctx.kv`](/docs/storage) that all servers of the app share: `sqlite` with a file on one
   machine, `cloudflare-kv` on Workers, or a driver of your own. It keeps one mark for each person whose sessions were
-  ended, under `fyrqo:session-owner:<owner>`, for as long as a session can live (`maxAge`). A longer `maxAge` counts for
-  sessions from before too, so end them again after you raise it.
+  ended, under `fyrqo:session-owner:<owner>`, for as long as a session can live (`maxAge`) and an hour more, as the
+  clocks of your servers can differ. A longer `maxAge` counts for sessions from before too, so end them again after you
+  raise it.
 - **With `data.kv` in memory**, a restart would bring ended sessions back. So `owner` and `endSessions()` fail there
   outside development, and the message says what to set. Sessions kept in that same memory (`store: 'kv'`) end with it, so
   there they work, for one process.
