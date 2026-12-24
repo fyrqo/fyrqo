@@ -60,7 +60,7 @@ Both components are islands, because they call `useStore`. They load independent
 
 That's why `defineStore` takes a *setup function* instead of an object: it can run once per request on the server.
 
-An `effect` in a store ends with the request too: once the answer is sent, its late parts included, and the work given to `ctx.defer` is done. An endpoint that answers with something else than JSON (a text, a file, a stream) ends it itself, with the store's `$dispose()`: the server cannot see when such a body is done.
+An `effect` in a store ends with the request too: once the answer is sent, its late parts included, and the work given to `ctx.defer` is done. An endpoint that answers with anything other than JSON (a text, a file, a stream) ends it itself, with the store's `$dispose()`: the server cannot see when such a body is done.
 
 ### Scopes on the server
 
