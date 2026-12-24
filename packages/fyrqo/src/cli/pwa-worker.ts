@@ -363,10 +363,12 @@ const withoutVisitor = async (request, url) => {
 }
 
 // The server says of an answer with the session's cookie that nobody keeps it, whatever the page says: also when it only
-// goes on with a session. The next answer has no such cookie. A page that says so itself says it twice.
+// goes on with a session. The next answer has no such cookie. A page that says so itself says it twice. (Where another
+// session began, the page may be that of a link which works once.)
 const twice = new Set()
 const withCookie = (response) =>
-  SESSIONS && complete(response) && isPage(response) && response.headers.get('cache-control') === 'private, no-store'
+  SESSIONS && !tells(response) && complete(response) && isPage(response) &&
+  response.headers.get('cache-control') === 'private, no-store'
 
 const keep = async (name, request, response, from) => {
   if (!withCookie(response)) twice.delete(request.url)

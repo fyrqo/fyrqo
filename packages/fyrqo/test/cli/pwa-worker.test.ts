@@ -446,6 +446,15 @@ describe('a page that comes with a new cookie for the session is kept as what it
     await plain.fetch(ask('/news'))
     expect(plain.log).toEqual(['/news'])
   })
+
+  test('one that began or ended a session is not asked for again: its link may work only once', async () => {
+    const w = worker({ sessions: true })
+    const page = () => answer('<p>Welcome</p>', { 'x-fyrqo-nav': 'session' })
+    w.serve(() => like(withCookie(page(), 'sid=2'), { type: 'basic' }))
+    for (const kind of ['navigate', 'router'] as const) await w.fetch(ask('/sign-in?code=1', kind))
+    expect(w.log).toEqual(['/sign-in?code=1', '/sign-in?code=1'])
+    expect(w.paths()).toEqual([])
+  })
 })
 
 describe('the precached pages are nobody’s', () => {
