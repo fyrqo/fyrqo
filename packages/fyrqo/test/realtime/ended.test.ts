@@ -18,6 +18,7 @@ import {
 } from '../../src/realtime/index.ts'
 import { pubsubRelay } from '../../src/realtime/relay.ts'
 import { Hub, open } from '../../src/realtime/server.ts'
+import { SocketShim } from '../../src/serve/websocket.ts'
 
 const chat = channel({
   client: { say: s.string(), out: s.string(), empty: s.string() },
@@ -243,6 +244,23 @@ test('a connection closed before its transport is there is told once that is', a
   session.attach((text) => got.push(text))
   expect(got.slice(1)).toEqual([END, 'hung up'])
   await until(() => log.length === 1)
+})
+
+test('a connection closed before the host has opened its WebSocket is told once that is', async () => {
+  const socket = new SocketShim()
+  const upgradeWebSocket = () => ({ socket, response: new Response() })
+  const headers = { upgrade: 'websocket' }
+  await handler()(new Request('http://a.b/_fyrqo/ch/chat', { headers }), { upgradeWebSocket })
+  const visitor = await open('chat', mod, {}, new URL('http://a.b/'), undefined)
+  if (visitor instanceof Response) throw new Error('refused')
+  await visitor.receive(JSON.stringify({ t: 'emit', e: 'empty', d: 'everybody' }), 1024)
+  const got: unknown[] = []
+  socket.open(
+    (text) => got.push(text),
+    (code, reason) => got.push([code, reason]),
+  )
+  expect(got.slice(1)).toEqual([END, [1008, 'Refused']])
+  await until(() => log.length === 2)
 })
 
 test('a close reaches the connections of another instance, once each', async () => {
