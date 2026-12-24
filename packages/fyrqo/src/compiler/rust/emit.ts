@@ -1462,6 +1462,7 @@ export class Emitter {
       case 'revalidateTag':
       case 'sign':
       case 'verifyWebhook':
+      case 'fetchPublic':
         return this.fail(e, `\`${name}()\` must be awaited: \`await ${name}(…)\`.`)
       default:
         return this.fail(e, `\`${name}\` is not portable.`)

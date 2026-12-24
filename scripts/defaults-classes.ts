@@ -383,6 +383,10 @@ export const CLASSES: Record<string, DefaultClass> = {
   API_WRAPPER_PREFIX: fixed(
     'A name between the `fyrqo-macros` crate and the build, which ship together.',
   ),
+  NOT_PUBLIC: fixed(
+    'The special-purpose ranges of the IANA registries, which `fetchPublic` refuses.',
+  ),
+  NAT64_PREFIX: fixed('Where RFC 6052 puts the IPv4 internet for a network without IPv4.'),
   EXPORT_WRAPPER_PREFIX: fixed(
     'A name between the `fyrqo-macros` crate and the build, which ship together.',
   ),

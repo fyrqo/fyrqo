@@ -297,6 +297,12 @@ impl Platform for Visitor {
     ) -> BoxFuture<'static, std::result::Result<crate::fetch::Exchange, String>> {
         self.host.fetch(request)
     }
+    fn fetch_public(
+        &self,
+        request: crate::fetch::Request,
+    ) -> BoxFuture<'static, std::result::Result<crate::fetch::Exchange, String>> {
+        self.host.fetch_public(request)
+    }
     fn bindings(&self) -> Option<&dyn Bindings> {
         self.host.bindings()
     }

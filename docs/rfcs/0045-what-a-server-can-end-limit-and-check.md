@@ -116,6 +116,18 @@ reserved, and connects to the address it checked. Each redirect is checked the s
 because a platform's `fetch` ignores an option that it does not know. On Workers the host has no private network, and
 the check of the address alone applies.
 
+- "Reserved" is every range of IANA's special-purpose registries (RFC 6890), also the few that are reachable everywhere,
+  such as AS112 and 6to4: no page or API is there. IPv6 is public within 2000::/3 only. An IPv4 address written as IPv6
+  is refused, but for `64:ff9b::/96`, by which a network without IPv4 reaches the rest: there the IPv4 address in it is
+  checked. One list, in `config/defaults/addresses.ts`, serves both servers.
+- No runtime's `fetch` connects to a chosen address, and each can use a proxy of the environment, which looks the name
+  up itself. So Bun, Node and Deno send with `node:http` to the address as a number, without a proxy, and the Rust server
+  checks inside the resolver of a client of its own, which shares no connection with `fetch`.
+- It takes the options of the standard that say what is sent (`method`, `headers`, `body`, `redirect`, `signal`,
+  `integrity`). Any other option, such as `proxy` or `dispatcher`, is a `TypeError`, and so is a `Request`: they say where
+  a platform connects. A `Host` header of the call is dropped.
+- A host that can do neither, such as Vercel's Edge runtime or a Deno before 2.9, refuses every call.
+
 ## Cost
 
 Client code grows by one condition for `end`. The server reads one more key for sessions with an owner. The other

@@ -17,6 +17,8 @@ import {
   type EndpointHandler,
   type EndpointId,
   error,
+  type FetchPublicInit,
+  fetchPublic,
   type Handle,
   type HandleError,
   type HookContext,
@@ -187,3 +189,12 @@ expectTypeOf<SessionSettings['store']>().toEqualTypeOf<'cookie' | 'kv' | Session
 expectTypeOf<SessionSettings>().toHaveProperty('maxAge').toEqualTypeOf<number | undefined>()
 // @ts-expect-error a session store is cookie, kv, or the app's own
 export const badSettings: SessionSettings = { store: 'redis' }
+
+expectTypeOf(fetchPublic).parameter(0).toEqualTypeOf<string | URL>()
+expectTypeOf(fetchPublic).parameter(1).toEqualTypeOf<FetchPublicInit | undefined>()
+expectTypeOf(fetchPublic).returns.resolves.toEqualTypeOf<Response>()
+expectTypeOf<keyof FetchPublicInit>().toEqualTypeOf<
+  'method' | 'headers' | 'body' | 'redirect' | 'signal' | 'integrity'
+>()
+// @ts-expect-error a `Request` can say where a platform connects
+void (() => fetchPublic(new Request('https://a.test')))

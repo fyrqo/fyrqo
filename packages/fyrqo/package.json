@@ -309,6 +309,10 @@
       "types": "./dist/config/index.d.ts",
       "default": "./src/config/index.ts"
     },
+    "#config/defaults-addresses": {
+      "types": "./dist/config/defaults/addresses.d.ts",
+      "default": "./src/config/defaults/addresses.ts"
+    },
     "#config/defaults-assets": {
       "types": "./dist/config/defaults/assets.d.ts",
       "default": "./src/config/defaults/assets.ts"

@@ -163,7 +163,42 @@ Anything else stops the build and says what to write instead: a `Request` or `UR
 | `idlePerHost`, `idleMs` | 16, 90 s | idle connections the Rust server keeps for reuse (Bun, Node and Deno keep their own pools) |
 | `allow` | any host | hosts calls may reach: `api.example.com`, `localhost:8080`, `*.example.com`. Each redirect is checked too |
 
-A refused connection or a TLS failure is `TypeError: fetch failed`, its reason in `cause`; a limit is a `TypeError` that names the option. On a redirect to another origin `Authorization`, `Proxy-Authorization` and `Cookie` are dropped. A call to a private or loopback address is not refused: set `allow` in an app that builds URLs from what visitors send.
+A refused connection or a TLS failure is `TypeError: fetch failed`, its reason in `cause`; a limit is a `TypeError` that names the option. On a redirect to another origin `Authorization`, `Proxy-Authorization` and `Cookie` are dropped. A call to a private or loopback address is not refused: use [`fetchPublic`](#addresses-that-a-visitor-typed) for an address that a visitor typed, and set `allow` when you know the hosts.
+
+### Addresses that a visitor typed
+
+A link to preview, a feed to read, a webhook to call: such an address can lead into your own network, where a database, an admin page or the cloud's metadata service answers without a password. `fetchPublic` from `fyrqo/server` is `fetch` for these. It reaches public addresses only:
+
+```ts title="src/routes/api/preview/+server.ts"
+import { error, fetchPublic, json, type RequestContext } from 'fyrqo/server'
+
+export async function GET(ctx: RequestContext) {
+  const res = await fetchPublic(ctx.url.searchParams.get('url') ?? '', {
+    signal: ctx.request.signal,
+  })
+  if (!res.ok) throw error(502, 'That page did not answer')
+  return json({ type: res.headers.get('content-type'), size: (await res.text()).length })
+}
+```
+
+- **What is refused:** every private, loopback, link-local, shared, multicast and reserved address, IPv4 and IPv6, however it is written (`http://2130706433/`), and `localhost`. A name is refused when any one of its addresses is. A refusal is a `TypeError`.
+- **The connection goes to the address that was checked.** The name is looked up once, so it can't lead elsewhere a moment later. The certificate and the `Host` header are still for the name.
+- **Each redirect is checked the same way**, and drops credentials as `fetch` does.
+- **The limits** of `server.fetch` hold, `allow` too. It compiles to Rust in the same forms as `fetch`.
+- **The options** are `method`, `headers`, `body`, `redirect`, `signal` and `integrity`. One that says where to connect (`proxy`, `dispatcher`, `unix`) is a `TypeError`, a `Request` object is not taken, and a `Host` header of yours is dropped.
+
+What to know before you rely on it:
+
+- **No proxy is used**, also when `HTTPS_PROXY` is set. A server that reaches the internet only through a proxy can't use `fetchPublic`: let the proxy refuse private addresses, and call `fetch`.
+- **It can't know your network.** A machine of yours with a public address, or behind a NAT64 prefix of your own, is public to it. Keep a firewall for those.
+- **On Cloudflare Workers** an address in the URL is checked, and the name is left to Cloudflare, whose Workers have no private network to reach. `wrangler dev` runs on your machine, and there a name can lead into your network.
+- **Hosts that refuse every call:** Vercel's Edge runtime, and Deno before 2.9. They have no way to connect to an address that was checked.
+- **It is slower than `fetch`** to the same host again and again: on Bun, Node and Deno each request opens a connection of its own.
+- The error names the host. Don't show it to visitors, or they learn which names exist in your network.
+
+In tests, `mockFetch` answers for it too. The address in the URL is still checked. In Rust code, call `fyrqo::fetch::fetch_public`. A host of your own implements `Platform::fetch_public`; until then every call is refused.
+
+### How calls are sent
 
 **Throughput.** The Rust server has one client per process, shared by every request: connections are kept per origin and reused, so a call to an API the app called a moment ago skips the TCP and TLS handshakes, and HTTP/2 is used where the other side offers it (ALPN), so calls to one origin share a connection. Certificates are checked against Mozilla's root store, bundled, so a binary in a scratch container works the same. On Cloudflare the Worker sends through `worker::Fetch`, Cloudflare's own client (`connectionsPerHost` and the pool settings don't apply there). `fyrqo build` puts the client in the binary only when the app calls `fetch`.
 

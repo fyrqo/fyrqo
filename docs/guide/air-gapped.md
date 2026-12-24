@@ -121,7 +121,7 @@ The server connects out in four cases, all yours to configure:
 
 - **`server.telemetry`** sends spans and metrics to the OpenTelemetry collector you name. Keep the collector inside
   the network, next to the app.
-- **`fetch` in your server code** (loaders, actions, endpoints, hooks) reaches the URLs it is given, on both
+- **`fetch` and `fetchPublic` in your server code** (loaders, actions, endpoints, hooks) reaches the URLs it is given, on both
   runtimes. [`server.fetch.allow`](/docs/rust-backend#outbound-http) limits the hosts it may reach, redirects
   included: list your internal services, and a call anywhere else fails.
 - **`security.report: 'https://…'`** posts [change reports](/docs/security#change-reports) to the URL you name,
