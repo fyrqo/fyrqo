@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { onlyAddresses } from '../../src/cli/path-checks.ts'
 import { pathChecks } from '../../src/compiler/path-checks.ts'
 
 /** The lines of the hook's body that compare the request's path, in an app with no page at `noPages`. */
@@ -10,7 +11,7 @@ const lines = (body: string, noPages?: string[]): number[] =>
         source: `export const handle = async ({ ctx, resolve }) => {${body}\nreturn resolve(ctx)\n}`,
       },
     ],
-    noPages,
+    noPages && onlyAddresses(noPages),
   ).map((check) => check.line)
 
 describe('what compares the path', () => {
@@ -131,7 +132,9 @@ describe('a page beside such an address', () => {
       const source = `export const CLOSED = ${list}
         export const handle = ({ ctx, resolve }) =>
           CLOSED.includes(ctx.url.pathname) ? refuse() : resolve(ctx)`
-      return pathChecks([{ file: 'src/hooks.ts', source }], noPages).map((check) => check.line)
+      return pathChecks([{ file: 'src/hooks.ts', source }], onlyAddresses(noPages)).map(
+        (check) => check.line,
+      )
     }
     expect(found("['/openapi.json', '/docs/api']")).toEqual([])
     expect(found("['/openapi.json', '/admin']")).toEqual([3])

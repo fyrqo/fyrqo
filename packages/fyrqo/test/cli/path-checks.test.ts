@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Stage } from '#config'
 import { loadConfig } from '../../src/cli/config.ts'
-import { pathCheckWarning } from '../../src/cli/i18n/path-checks.ts'
+import { pathCheckWarning, versionCheckWarning } from '../../src/cli/path-checks.ts'
 import { buildApp, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -203,4 +203,110 @@ test('the build prints it once and goes on', async () => {
   } finally {
     warn.mockRestore()
   }
+})
+
+describe('an endpoint that a version header reaches at a second address', () => {
+  const endpoints = ['/v1/admin/users', '/v1/admin/users/[id]', '/health']
+  /** What the build says of a hook with `check`. */
+  const said = async (
+    check: string,
+    version = "{ header: 'Api-Version' }",
+    patterns = endpoints,
+  ) => {
+    const root = create({
+      'fyrqo.config.ts': `export default { api: { version: ${version} } }`,
+      'src/routes/+page.tsx': 'export default function Page() { return <p>Home</p> }',
+      'src/hooks.ts': `export const handle = async ({ ctx, resolve }) => {
+  const { pathname } = ctx.url
+  if (${check}) return new Response(null, { status: 403 })
+  return resolve(ctx)
+}
+`,
+    })
+    return versionCheckWarning(await loadConfig(root, 'production', {}), patterns)
+  }
+
+  test('names the place, both addresses and the header', async () => {
+    const start =
+      'src/hooks.ts:3 compares `url.pathname`. Here an endpoint has two addresses: `/v1/admin/users` also answers at `/admin/users` to a request with the header `Api-Version: 1`'
+    const end =
+      ', and such a check sees the one that was asked for. Protect a section with a `guard` in its +layout, or compare `ctx.route.id` in a `before` hook. See https://www.fyrqo.com/docs/middleware#protect-a-section'
+    const check = "pathname.startsWith('/v1/admin')"
+    expect(await said(check)).toBe(start + end)
+    expect(await said(check, "{ header: 'Api-Version', default: '1' }")).toBe(
+      `${start}, or with none${end}`,
+    )
+  })
+
+  test('a comparison that only one of them passes', async () => {
+    for (const check of [
+      "pathname === '/v1/admin/users'",
+      "pathname === '/admin/users'",
+      "pathname === '/v1/admin/users/7'",
+      "pathname.startsWith('/admin')",
+      "pathname.startsWith('/v1/')",
+      "pathname.includes('/v1/admin')",
+      "pathname.split('/')[1] === 'admin'",
+      "pathname.slice(1).startsWith('v1/admin')",
+      '/^\\/v1\\/admin/.test(pathname)',
+      "['/health', '/v1/admin/users'].includes(pathname)",
+      'PRIVATE.some((p) => pathname.startsWith(p))',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: source code
+      "`${ctx.request.method} ${pathname}` === 'GET /v1/admin/users'",
+    ])
+      expect(await said(check), check).toStartWith('src/hooks.ts:3 ')
+  })
+
+  test('not one that both pass, or none', async () => {
+    for (const check of [
+      "pathname === '/health'",
+      "pathname.startsWith('/account')",
+      "pathname.includes('/admin/')",
+      "pathname.endsWith('/users')",
+      '/\\/admin\\//.test(pathname)',
+      "pathname.split('/')[1] === 'account'",
+    ])
+      expect(await said(check), check).toBeUndefined()
+  })
+
+  test('only where there is such an endpoint', async () => {
+    const check = "pathname.startsWith('/v1/admin')"
+    expect(await said(check, undefined, ['/health', '/v1-notes', '/api/v1/users'])).toBeUndefined()
+    const below = "{ header: 'Api-Version', path: '/api/{version}' }"
+    expect(await said("pathname.startsWith('/api/2')", below, ['/api/2/users'])).toContain(
+      '`/api/2/users` also answers at `/api/users`',
+    )
+    expect(await said(check, 'undefined')).toBeUndefined()
+  })
+
+  test('a build says it once, also where languages say more', async () => {
+    const files = {
+      'src/hooks.ts': HOOKS,
+      'src/lib/access.ts': ACCESS.replace('/admin', '/v1/admin'),
+      'src/routes/v1/admin/users/+server.ts': 'export const GET = () => new Response("ok")',
+    }
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const told = async (root: string): Promise<string[]> => {
+        warn.mockClear()
+        await buildApp(root)
+        return warn.mock.calls.map(String).filter((line) => line.includes('url.pathname'))
+      }
+      const version = "api: { version: { header: 'Api-Version' } }"
+      const plain = create({
+        'fyrqo.config.ts': `export default { ${version} }`,
+        'src/routes/+page.tsx': 'export default function Page() { return <p>Home</p> }',
+        ...files,
+      })
+      const one = await told(plain)
+      expect(one).toHaveLength(1)
+      expect(one[0]).toStartWith('  [fyrqo] src/lib/access.ts:2 compares')
+      expect(await told(plain)).toEqual([])
+      const both = await told(app("locales: ['en', 'es']", files, version))
+      expect(both).toHaveLength(1)
+      expect(both[0]).toContain('one page has several addresses')
+    } finally {
+      warn.mockRestore()
+    }
+  })
 })

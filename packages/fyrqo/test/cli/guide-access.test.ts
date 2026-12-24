@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { API_DOCS_PATH, OPENAPI_PATH } from '#config/defaults'
 import { type AuthHook, credentials } from '#openapi/client'
 import { loadConfig } from '../../src/cli/config.ts'
-import { pathCheckWarning } from '../../src/cli/i18n/path-checks.ts'
+import { onlyAddresses, pathCheckWarning } from '../../src/cli/path-checks.ts'
 import type { LoadedApp } from '../../src/cli/testing/app.ts'
 import { testClient } from '../../src/cli/testing/client.ts'
 import { clock } from '../../src/cli/testing/clock.ts'
@@ -549,9 +549,10 @@ describe('every page of the guide', () => {
 
   test('no sample decides by the path of the address, unless that is the only one', () => {
     const lines = (code: string): string[] =>
-      pathChecks([{ file: 'sample.tsx', source: code }], [OPENAPI_PATH, API_DOCS_PATH]).map(
-        ({ line }) => code.split('\n')[line - 1] ?? '',
-      )
+      pathChecks(
+        [{ file: 'sample.tsx', source: code }],
+        onlyAddresses([OPENAPI_PATH, API_DOCS_PATH]),
+      ).map(({ line }) => code.split('\n')[line - 1] ?? '')
     expect(found(lines)).toEqual([])
   })
 

@@ -90,6 +90,10 @@ In an app with locale prefixes or translated addresses, `fyrqo dev` and `fyrqo b
 file it imports, compares `url.pathname`. Comparing it with the address of the document or of a reference page gives no
 warning.
 
+With [`api.version`](/docs/openapi#versions) an endpoint in a version's folder has a second address: `/v1/admin/users`
+also answers at `/admin/users` to a request that names version 1 in the header. They warn there too when a comparison
+holds for only one of the two.
+
 ## What `handle` can do
 
 | To | Do this |

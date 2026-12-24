@@ -1,7 +1,7 @@
 /**
  * Finds the code that compares the request's path: `ctx.url.pathname.startsWith('/admin')`, `PRIVATE.has(path)`. A
- * page of a translated app has several addresses, and such code sees only the one it names. The build warns when the
- * app's hooks do it (`cli/i18n/path-checks.ts`). Code that only reads the path, for a log line say, is not found.
+ * page of a translated app has several addresses, as has an endpoint of an API whose version a header may name, and such
+ * code sees only the one it names. The build warns when the app's hooks do it (`cli/path-checks.ts`). Code that only reads the path, for a log line say, is not found.
  */
 import { parseSync } from 'oxc-parser'
 import { type AnyNode, anyNode, asNode, asNodes, unwrapTs, walk } from './ast.ts'
@@ -17,6 +17,15 @@ export interface PathCheck {
   line: number
 }
 
+/**
+ * How a comparison uses a text: the path is it, starts with it, has it somewhere, or matches it (the source of a regular
+ * expression). `constant`: the text has a name, which any comparison may use.
+ */
+export type Comparison = 'whole' | 'start' | 'part' | 'pattern' | 'constant'
+
+/** Whether something has several addresses of which only some pass a comparison with `text`. */
+export type HasOthers = (text: string, how: Comparison) => boolean
+
 /** What a value holds: the request's URL, its path (or a part of the path), or anything else. */
 type Kind = 'url' | 'path' | undefined
 
@@ -30,8 +39,7 @@ interface Scope {
 }
 
 interface File {
-  /** Addresses where no page is. */
-  noPages: ReadonlySet<string>
+  hasOthers: HasOthers
   /** What the app's functions get, in every file: their arguments by the function's name. */
   args: Map<string, Kind[]>
   /** Local name → the name its module exports. */
@@ -131,9 +139,9 @@ function bind(pattern: unknown, kind: Kind, scope: Scope): void {
 
 /**
  * Whether what a path is compared with can name a page: `'/admin'`, a list that has it, or a variable, not `'/'`,
- * `'.png'`, `'/_x'`, or an address where no page is. A constant names what it holds.
+ * `'.png'`, `'/_x'`, or an address that is the only one. A constant names what it holds.
  */
-function namesPage(value: unknown, scope: Scope, file: File): boolean {
+function namesPage(value: unknown, scope: Scope, file: File, how: Comparison): boolean {
   const e = plain(value)
   const name = nameOf(e)
   if (name) return name !== 'undefined' && !scopeOf(name, scope)?.others.has(name)
@@ -141,21 +149,23 @@ function namesPage(value: unknown, scope: Scope, file: File): boolean {
   const list = isSet ? plain(asNodes(e.arguments)[0]) : e
   const entries = list?.type === 'ArrayExpression' ? asNodes(list.elements) : []
   // An empty list is filled later, with who knows what.
-  if (entries.length) return entries.some((entry) => isPage(entry, scope, file))
+  if (entries.length) return entries.some((entry) => isPage(entry, scope, file, how))
   if (e?.type !== 'Literal') return e !== undefined
   const pattern: unknown = typeof e.regex === 'object' && e.regex && Reflect.get(e.regex, 'pattern')
   if (typeof pattern === 'string')
-    return !pattern.startsWith('\\.') && /[a-z]/i.test(pattern.replace(/\\./g, ''))
+    return (
+      !pattern.startsWith('\\.') &&
+      /[a-z]/i.test(pattern.replace(/\\./g, '')) &&
+      file.hasOthers(pattern, 'pattern')
+    )
   return (
-    typeof e.value === 'string' &&
-    /^\/*[\p{L}\p{N}]/u.test(e.value) &&
-    !file.noPages.has(e.value.replace(/\/+$/, ''))
+    typeof e.value === 'string' && /^\/*[\p{L}\p{N}]/u.test(e.value) && file.hasOthers(e.value, how)
   )
 }
 
 /** The same for a whole address. `'/'` is one, and the home page has others too: `/es`. */
-const isPage = (value: unknown, scope: Scope, file: File): boolean =>
-  plain(value)?.value === '/' ? !file.noPages.has('/') : namesPage(value, scope, file)
+const isPage = (value: unknown, scope: Scope, file: File, how: Comparison = 'whole'): boolean =>
+  plain(value)?.value === '/' ? file.hasOthers('/', 'whole') : namesPage(value, scope, file, how)
 
 /** `{ '/admin': … }`, `new Map([['/admin', …]])`, a `URLPattern`, or a constant that is one. */
 function isTable(value: unknown, scope: Scope, file: File): boolean {
@@ -194,12 +204,16 @@ function isCheck(node: AnyNode, scope: Scope, file: File): boolean {
   // `url.href.includes('/admin')`: the only string that a URL gives as it is.
   if (kindOf(callee.object, scope) === 'url' && !(typeof text === 'string' && text[0] === '/'))
     return false
-  if (kindOf(callee.object, scope)) return ON_PATH.has(method) && namesPage(first, scope, file)
+  if (kindOf(callee.object, scope))
+    return (
+      ON_PATH.has(method) &&
+      namesPage(first, scope, file, method === 'startsWith' ? 'start' : 'part')
+    )
   if (IN_TABLE.has(method) && isTable(callee.object, scope, file))
     return [first, ...asNodes(plain(first)?.properties).map((p) => p.value)].some((v) =>
       kindOf(v, scope),
     )
-  return WITH_PATH.has(method) && isPath(first) && namesPage(callee.object, scope, file)
+  return WITH_PATH.has(method) && isPath(first) && namesPage(callee.object, scope, file, 'whole')
 }
 
 /** Notes what a node gives to names and to the app's functions, before its children are read. */
@@ -213,7 +227,7 @@ function learn(node: AnyNode, scope: Scope, file: File): void {
       if (FUNCTIONS.has(init.type)) file.named.set(init, name)
       else if (node.kind === 'const') {
         const own = scopeOf(name, scope) ?? scope
-        if (!isPage(init, scope, file)) own.others.add(name)
+        if (!isPage(init, scope, file, 'constant')) own.others.add(name)
         if (isTable(init, scope, file)) own.tables.add(name)
       }
     }
@@ -267,10 +281,11 @@ function importedNames(program: AnyNode): Map<string, string> {
 }
 
 /**
- * The comparisons of the request's path in `files`, the modules of one app that import each other. `noPages`:
- * addresses where the app has no page (the API reference), so that a comparison with one is left out.
+ * The comparisons of the request's path in `files`, the modules of one app that import each other. `hasOthers` leaves out
+ * those with a text that decides alike for every address of a page. What is compared may be known only when the app runs:
+ * such a comparison counts.
  */
-export function pathChecks(files: SourceFile[], noPages: readonly string[] = []): PathCheck[] {
+export function pathChecks(files: SourceFile[], hasOthers: HasOthers = () => true): PathCheck[] {
   const args = new Map<string, Kind[]>()
   const programs = new Map<string, AnyNode>()
   /** Most modules never see the path: they neither read it nor hold a function that gets it. */
@@ -288,7 +303,7 @@ export function pathChecks(files: SourceFile[], noPages: readonly string[] = [])
       const found: AnyNode[] = []
       const imports = importedNames(program)
       const scope: Scope = { names: new Map(), others: new Set(), tables: new Set() }
-      read(program, scope, { noPages: new Set(noPages), args, imports, named: new Map(), found })
+      read(program, scope, { hasOthers, args, imports, named: new Map(), found })
       for (const { start } of found) {
         const line = source.slice(0, start).split('\n').length
         checks.set(`${file}:${line}`, { file, line })

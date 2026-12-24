@@ -142,6 +142,7 @@ export function lifecycleHeaders(
 
 /** A version a header may name: letters, digits, `_`, `.` and `-`, a letter or digit first (never a path). */
 const VERSION = /^[A-Za-z0-9][\w.-]*$/
+export const isVersion = (name: string): boolean => VERSION.test(name)
 
 /**
  * The path a request's version picks (`/users` with `Api-Version: 2` → `/v2/users`), from its header or the
@@ -153,7 +154,7 @@ export function versionedPath(
   header: string | null | undefined,
 ): string | undefined {
   const version = header || rule.default
-  if (!version || !VERSION.test(version)) return undefined
+  if (!version || !isVersion(version)) return undefined
   const { prefix } = rule
   if (prefix !== '' && pathname !== prefix && !pathname.startsWith(`${prefix}/`)) return undefined
   return `${prefix}/${rule.segment.replace('{version}', version)}${pathname.slice(prefix.length)}`

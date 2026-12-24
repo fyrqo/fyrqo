@@ -102,7 +102,6 @@ import {
   writeIslandChunks,
 } from './i18n/index.ts'
 import { writeLocaleManifest } from './i18n/manifest.ts'
-import { pathCheckWarning } from './i18n/path-checks.ts'
 import { translatedPatterns, unlocalizedPaths } from './i18n/paths.ts'
 import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
@@ -123,6 +122,7 @@ import { checkFiles } from './named-files.ts'
 import { dataForTypes, dataIn, driverSource } from './native-data.ts'
 import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
+import { pathCheckWarning, versionCheckWarning } from './path-checks.ts'
 import {
   hasLifecycle,
   verifyServerPlugins,
@@ -784,6 +784,11 @@ export async function build(
     scan: routeScan,
     validators,
   } = await writeServerEntry(config, genDir, dev, endpoints)
+  const versionCheck = versionCheckWarning(
+    config,
+    routeScan.routes.filter((r) => r.endpoint).map((r) => r.pattern),
+  )
+  if (versionCheck) console.warn(`  [fyrqo] ${versionCheck}`)
   const rustLoader = await prepareRust(config, serverDir, options, crates)
   const host = serverHost(config, dev || options.inProcess === true)
   const browserOnly = browserElements(config.root)
