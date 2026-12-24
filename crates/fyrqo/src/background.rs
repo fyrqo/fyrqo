@@ -1,9 +1,21 @@
 //! Hooks that report (`handleError`, `audit`, `securityReport`): run beside the answer, never changing it.
 
-use crate::{BoxFuture, MaybeSend, Platform, Result, Value};
+use crate::jobs::JobFn;
+use crate::{BoxFuture, Ctx, MaybeSend, Platform, Result, Value};
 use futures_util::FutureExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+
+/// Runs `handleError`. What fails in its own work, or in work that it defers, is only logged.
+pub(crate) fn tell(hook: &JobFn, ctx: &Arc<Ctx>, input: Value) {
+    let platform = &ctx.platform;
+    run(
+        platform,
+        "handleError",
+        || Box::pin(crate::platform::telling(platform.clone(), hook(ctx.clone(), input))),
+        || {},
+    );
+}
 
 /// Runs `hook`, and gives what it still does to the host, which keeps it alive after the answer, on the platform of
 /// its request, and waits for it at a stop. One that fails or panics is said in the log as `name`; then `lost` runs.

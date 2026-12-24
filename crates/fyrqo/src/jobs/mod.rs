@@ -539,7 +539,7 @@ impl Jobs {
 
     /// Tells `handleError` of a dead letter: `{ error, ctx, status: 500, where: "job", job }`.
     fn report(&self, message: &str, ctx: &Arc<Ctx>) {
-        let Some(hook) = self.on_error.clone() else { return };
+        let Some(hook) = &self.on_error else { return };
         let job = ctx.job.as_ref().map_or(Value::Undefined, JobInfo::to_value);
         let input = Value::object([
             ("error", crate::answers::caught(crate::other(message))),
@@ -548,7 +548,7 @@ impl Jobs {
             ("where", Value::str("job")),
             ("job", job),
         ]);
-        crate::background::run(&ctx.platform, "handleError", || hook(ctx.clone(), input), || {});
+        crate::background::tell(hook, ctx, input);
     }
 
     /// One event of a job: a readable line in dev; one JSON line per finished run otherwise (queued is quiet).

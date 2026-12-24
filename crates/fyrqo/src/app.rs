@@ -3072,7 +3072,7 @@ fn report_failure(
     } else {
         eprintln!("[fyrqo] {label} (request {}): {}", ctx.request_id(), crate::log::one_line(&text));
     }
-    let Some(hook) = on_error.cloned() else { return };
+    let Some(hook) = on_error.filter(|_| !crate::platform::is_telling()) else { return };
     let input = Value::object([
         ("error", crate::answers::caught(crate::other(text))),
         (
@@ -3087,7 +3087,7 @@ fn report_failure(
         ("status", Value::from(status)),
         ("where", Value::str(place)),
     ]);
-    crate::background::run(&ctx.platform, "handleError", || hook(ctx.clone(), input), || {});
+    crate::background::tell(hook, ctx, input);
 }
 
 /// Whether the route has an endpoint that answers `method`.
