@@ -376,6 +376,24 @@ export default ({ data }) => <main>
   <Rows ids={data.ids} />
 </main>
 `,
+  // Parts that show rows, or fail, once they have what they wait for, each with another part after it.
+  'src/routes/listed/rows/+page.tsx': `import { Await, ErrorBoundary, For } from 'fyrqo'
+import { load } from '../../../load.ts'
+const Row = (props) => <li>{props.text}</li>
+async function Own(props) { const text = await load(props.id); return <li>own {text}</li> }
+async function Side() { const text = await load(5); return <b>{text}</b> }
+async function Fails() { const text = await load(4); throw new Error(text) }
+const both = async () => [await load(1), await load(2)]
+export default () => <main>
+  <ul><Await value={both()}>{(all) => <For each={all}>{(text) => <Row text={text} />}</For>}</Await></ul>
+  <Side />
+  <ul><Await value={both()}>{(all) => all.map((text, i) => <Own id={i} />)}</Await></ul>
+  <Side />
+  <ErrorBoundary fallback={<i>gone</i>}><Fails /></ErrorBoundary>
+  <ErrorBoundary fallback={(e) => <i>{e.message}</i>}><p>shown</p><Fails /></ErrorBoundary>
+  <Side />
+</main>
+`,
   // Files whose paths differ only in characters that no Rust name has.
   'src/routes/+page.tsx': 'export default () => <h1>root</h1>\n',
   'src/routes/日本/+page.tsx': 'export default () => <h1>日本</h1>\n',
@@ -693,6 +711,11 @@ test.skipIf(!cargo)('a page waits for each promise that it shows', async () => {
   // The fallback waits too. What it waits for is not what the content waits for in the same place.
   expect(late).toContain('<i>n6</i>')
   expect(late).toContain('<template data-fq="1">n2n3</template>')
+  const [, rows] = await ask('/listed/rows', 'text/html')
+  const [first, second] = ['<li>n1</li><li>n2</li>', '<li>own n0</li><li>own n1</li>']
+  expect(rows).toContain(
+    `<main><ul>${first}</ul><b>n5</b><ul>${second}</ul><b>n5</b><i>gone</i><i>n4</i><b>n5</b></main>`,
+  )
 })
 
 test.skipIf(!cargo)('a function that keeps its thread holds up no other request', async () => {
