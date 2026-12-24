@@ -31,7 +31,6 @@ import {
 import { checkedByLibrary, portableError } from '#openapi/portable'
 import { type ChannelModule, type ContractSchemas, contractSchemas, unhandled } from '#realtime'
 import type { RouteDef } from '#router'
-import { folderRegex } from '#router/match'
 import { buildRules, layoutSource, verifyHookLists } from '#router/rules'
 import { type BoundaryFile, importPath, type ScanResult, scanRoutes } from '#router/scan'
 import type { AppOptions, Builtin, ClientManifest } from '#server'
@@ -116,6 +115,7 @@ import {
 } from './inventory.ts'
 import { entryJobs, queueNames } from './job-apps.ts'
 import { jobFiles, writeJobsManifest } from './jobs-build.ts'
+import { loadingPages, type RenderLoading } from './loading-pages.ts'
 import { cssCoverage, type LoadingReport } from './loading-report.ts'
 import { moduleFiles, servedChannels } from './modules.ts'
 import { dataForTypes, dataIn, driverSource } from './native-data.ts'
@@ -464,11 +464,11 @@ export const loading = [
 ${loading.join(',\n')}
 ]
 
-/** Renders every \`+loading\` page to HTML, for the client router. */
-export function renderLoading() {
+/** Renders every \`+loading\` page to HTML, for the client router. \`data\`: what the scope of each has. */
+export function renderLoading(data) {
   return loading.map((l) => ({
     pattern: l.pattern,
-    html: renderToString(() => l.page.default({}), { resolveIsland: () => undefined, islands: [], dev: false }),
+    html: renderToString(() => l.page.default({}), { resolveIsland: () => undefined, islands: [], dev: false, scope: { data: new Map(data) } }),
   }))
 }
 
@@ -1227,14 +1227,10 @@ export async function build(
   if (routerUrl) {
     manifest.router = routerUrl
     // `+loading` pages, prerendered: the router shows them while the next page loads.
-    const app = (await import(entryModule)) as {
-      renderLoading?: () => { pattern: string; html: string }[]
-    }
-    // Which paths a page is for, as an expression that is ready to use: the router carries no rules of patterns.
-    const pages = (app.renderLoading?.() ?? []).map(({ pattern, html }) => ({
-      test: folderRegex(pattern).source,
-      html,
-    }))
+    const { renderLoading }: { renderLoading?: RenderLoading } = await import(entryModule)
+    const pages = renderLoading
+      ? loadingPages(renderLoading, i18n && { ...i18n, catalogs, pathTranslations })
+      : []
     if (pages.length > 0) {
       const json = JSON.stringify(pages)
       const file = `loading-${Bun.hash(json).toString(36)}.json`

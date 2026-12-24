@@ -232,14 +232,7 @@ function readersFile(
 }
 
 if (browser && links) {
-  const hooks: SwapHooks & { path: (pathname: string) => string } = {
-    path: (path) => {
-      if (!links.routing.startsWith('prefix')) return path
-      const [code, bare] = splitPrefix(links, path)
-      return (typeof __FYRQO_I18N_PATHS__ === 'undefined' || __FYRQO_I18N_PATHS__) && code
-        ? routeSpelling(links, bare, code, true)
-        : bare
-    },
+  const hooks: SwapHooks = {
     // The islands' catalog chunks of the next page load before anything changes on screen.
     prepare: (next) =>
       next.documentElement.lang === locale()

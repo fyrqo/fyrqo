@@ -22,6 +22,7 @@ import {
   NAV_SHOW_AFTER,
 } from '#config/defaults-navigation'
 import { RESOURCE_COPY, STORES_KEY, SWAP_KEY } from '#config/keys'
+import type { LoadingPage } from '#router/match'
 import { leave } from './leave.ts'
 import {
   attr,
@@ -80,7 +81,6 @@ interface Loaded {
 
 /** Set by `fyrqo/i18n`: the next page's catalogs load before the swap, the locale changes with it. */
 interface SwapHooks {
-  path?: (pathname: string) => string
   prepare: (next: Document, url: URL) => Promise<unknown> | undefined
   apply: (next: Document) => void
 }
@@ -253,8 +253,8 @@ function setProgress(value: number): void {
 
 /* ---------------------------------------------------------------- +loading */
 
-/** The deepest first, each with the regex of the paths it is for. The build writes them. */
-let loadingPages: { test: string; html: string }[] = []
+/** The deepest first. The build writes them. */
+let loadingPages: LoadingPage[] = []
 if (config.loading) {
   const url = config.loading
   const fetchLoading = (): void => {
@@ -280,17 +280,15 @@ const SLOT = 'fyrqo-loading'
  */
 function showLoading(to: URL): void {
   // Only within the same section: the skeleton is designed for the layout already on screen.
-  const path = swapHooks()?.path ?? ((value: string) => value)
-  const target = path(to.pathname)
-  const page = loadingPages.find((p) => target.match(p.test))
-  if (!page || stashed || !path(current.pathname).match(page.test)) return
+  const page = loadingPages.find((p) => to.pathname.match(p.test))
+  if (!page || stashed || !current.pathname.match(page.test)) return
   const outlets = document.querySelectorAll('fyrqo-outlet')
   const outlet = outlets[outlets.length - 1]
   if (!outlet) return
   const skeleton = document.createElement('div')
   skeleton.slot = SLOT
   skeleton.style.display = 'contents'
-  skeleton.innerHTML = trustedHTML(page.html)
+  skeleton.innerHTML = trustedHTML(page.in?.[root.lang] ?? page.html)
   outlet.append(skeleton)
   stashed = { outlet, skeleton }
   slot(outlet, ` name="${SLOT}"`)

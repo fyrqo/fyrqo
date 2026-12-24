@@ -35,7 +35,13 @@ interface Page {
 }
 const pages: Record<string, Page> = {
   '/_fyrqo/loading.json': {
-    html: JSON.stringify([{ test: '^(?:/|$)', html: '<p class="skeleton">Loading…</p>' }]),
+    html: JSON.stringify([
+      {
+        test: '^(?:/|$)',
+        html: '<p class="skeleton">Loading…</p>',
+        in: { es: '<p class="skeleton">Cargando…</p>' },
+      },
+    ]),
     type: 'application/json',
   },
 }
@@ -792,6 +798,26 @@ describe('client router', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Slow page')
     expect(document.querySelector('fyrqo-outlet')?.hasAttribute('data-loading')).toBe(false)
     expect(document.documentElement.dataset.nav).toBeUndefined()
+  })
+
+  test('+loading: it speaks the language of the page on screen, or its own where that has no other text', async () => {
+    const root = document.documentElement
+    for (const [lang, text] of [
+      ['es', 'Cargando…'],
+      ['fr', 'Loading…'],
+    ] as const) {
+      root.lang = lang
+      const { promise, resolve } = Promise.withResolvers<void>()
+      gate = promise
+      const done = ended()
+      void navigate('/slow')
+      await Bun.sleep(20)
+      const said = document.querySelector('.skeleton')?.textContent
+      resolve()
+      gate = null
+      await done
+      expect([lang, said, root.lang]).toEqual([lang, text, 'en'])
+    }
   })
 
   test('+loading: nothing leaves the page while a guard is asked; it shows once the guard agrees', async () => {
