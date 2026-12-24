@@ -2067,6 +2067,14 @@ impl Inner {
                 }
             }
         }
+        // Whom the channel's limits count, also where another place holds the connection. Only the one who opens it is
+        // asked for: its messages count as that visitor's.
+        if ctx.method == Method::GET
+            && let Some(visitor) = channel.visitor(ctx)
+            && let Ok(mut all) = ctx.extensions.lock()
+        {
+            all.insert(visitor);
+        }
         if let Some(forwarded) = ctx.platform.forward_channel(name, ctx) {
             return forwarded.await;
         }

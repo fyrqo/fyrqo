@@ -9,9 +9,10 @@
  * Web-standard code only: the Durable Object types are declared here, not imported.
  */
 
-import { CHANNEL_LOCALS_HEADER } from '#config/defaults'
+import { CHANNEL_LOCALS_HEADER, CHANNEL_VISITOR_HEADER } from '#config/defaults'
 import type { RealtimeOptions } from '#spec'
 import { comparison } from './check.ts'
+import type { Visitor } from './limits.ts'
 import { CHANNEL_PREFIX, PING, PONG, problemOf, type ServerFrame } from './protocol.ts'
 import {
   type ChannelModule,
@@ -71,6 +72,8 @@ interface Attachment {
   data: unknown
   locals: Record<string, unknown>
   url: string
+  /** Only where the channel has limits. */
+  visitor?: Visitor
 }
 
 type Internal =
@@ -104,8 +107,8 @@ export const asciiJson = (json: string): string =>
   json.replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
 
 /**
- * Sends a channel request to its room's object, with `ctx.locals` from the hooks. The header is
- * always replaced, so a client can never set it.
+ * Sends a channel request to its room's object, with `ctx.locals` from the hooks, and whom its limits
+ * count. The headers are always replaced, so a client can never set them.
  */
 export function forwardChannel(
   ns: ChannelsNamespace,
@@ -113,6 +116,7 @@ export function forwardChannel(
   request: Request,
   url: URL,
   locals: Record<string, unknown>,
+  visitor?: Visitor,
 ): Promise<Response> {
   let json: string
   try {
@@ -126,6 +130,8 @@ export function forwardChannel(
   }
   const headers = new Headers(request.headers)
   headers.set(LOCALS_HEADER, asciiJson(json))
+  if (visitor) headers.set(CHANNEL_VISITOR_HEADER, asciiJson(JSON.stringify(visitor)))
+  else headers.delete(CHANNEL_VISITOR_HEADER)
   const room = url.searchParams.get('room') ?? ''
   const stub = ns.get(ns.idFromName(roomObjectName(name, room)))
   // A copy: the response of a stub has immutable headers, and the handler adds its own.
@@ -276,6 +282,7 @@ export function channelsObject(
         data: s.data,
         locals: s.locals,
         url: s.url.href,
+        ...(s.options.visitor ? { visitor: s.options.visitor } : {}),
       }
       let json: string
       try {
@@ -304,6 +311,7 @@ export function channelsObject(
       const s = hub.restore(a.id, mod, a.locals, new URL(a.url), this.platform(), a.data, a.rooms, {
         maxQueued: options.realtime?.maxQueuedBytes,
         comparison: comparison(options.check, a.channel, mod.contract),
+        visitor: a.visitor,
         keep: (work) => this.state.waitUntil(work),
       })
       this.bind(s, ws)
@@ -321,8 +329,11 @@ export function channelsObject(
       const room = url.searchParams.get('room') ?? ''
       const hub = this.hubFor(name, room)
       let locals: Record<string, unknown> = {}
+      let visitor: Visitor | undefined
       try {
         locals = JSON.parse(request.headers.get(LOCALS_HEADER) ?? '{}') as Record<string, unknown>
+        const counted = request.headers.get(CHANNEL_VISITOR_HEADER)
+        if (counted) visitor = JSON.parse(counted)
       } catch {
         // Not from the fetch Worker: no locals.
       }
@@ -332,6 +343,7 @@ export function channelsObject(
         request,
         url,
         locals,
+        visitor,
         platform: this.platform((request as { cf?: unknown }).cf),
         waitUntil: (task) => this.state.waitUntil(task),
         hub,

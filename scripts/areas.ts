@@ -94,6 +94,7 @@ export const AREAS = {
     client: 'client.ts',
     server: 'server.ts',
     cloudflare: 'cloudflare.ts',
+    limits: 'limits.ts',
     // `ctx.channels`, which the build links only into an app with channels.
     senders: 'senders.ts',
   },

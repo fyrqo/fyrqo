@@ -12,12 +12,14 @@ import type { PubSub } from '#data'
 import { dataOf, unlessError } from '#router/answers'
 import type { RealtimeOptions } from '#spec'
 import { comparison } from './check.ts'
+import type { Visitor } from './limits.ts'
 import type { ChannelModule } from './module.ts'
 import {
   CHANNEL_TOKEN_HEADER,
   type ClientFrame,
   PING,
   PONG,
+  type Problem,
   problemOf,
   webTransportHost,
 } from './protocol.ts'
@@ -51,6 +53,13 @@ interface OpenOptions extends SessionOptions {
 
 const CLOSED = 'Connection closed before upgrade'
 
+/** The answer to a connection past the channel's limit. */
+function tooMany(problem: Problem): Response {
+  const refused = problemJson(problem, problem.status)
+  refused.headers.set('retry-after', String(problem.retryAfter))
+  return refused
+}
+
 /**
  * @internal Opens a session: joins only `conn:<id>`, then runs `join`; an HTTP error or a
  * `Response` it throws or returns refuses the connection.
@@ -64,12 +73,14 @@ export async function open(
   hub: Hub = hubFor(name),
   options: OpenOptions = {},
 ): Promise<Session | Response> {
-  const { heartbeat, signal } = options
+  const { heartbeat, signal, visitor } = options
   if (signal?.aborted) return problemResponse(503, CLOSED)
+  const full = hub.counts.full(mod, visitor)
+  if (full) return tooMany(full)
   const id = crypto.randomUUID()
   const s = new Session(id, hub, mod, locals, url, platform, options)
   if (heartbeat) s.token = randomHex(CHANNEL_TOKEN_BYTES)
-  hub.sessions.set(id, s)
+  hub.add(s)
   hub.join(s, `conn:${id}`)
   s.send(s.token && heartbeat ? { t: 'hello', id, token: s.token, heartbeat } : { t: 'hello', id })
   s.joining = true
@@ -147,6 +158,8 @@ export interface ChannelRequest {
   locals: Record<string, unknown>
   /** `ctx.platform` of the request (whatever the host passed); handlers see it as `conn.platform`. */
   platform?: unknown
+  /** Whom the channel's limits count the visitor as (`visitorOf`). */
+  visitor?: Visitor | undefined
   /** Keeps the channel's functions alive when their visitor has left, on a host that ends a request with that. */
   waitUntil?: (task: Promise<unknown>) => void
   /** Hears of the unexpected errors of the channel's functions. Default: the log. */
@@ -177,11 +190,19 @@ function openFor(
   maxQueued: number,
   heartbeat?: number,
 ): Promise<Session | Response> {
-  const { name, mod, locals, url, platform, report } = r
+  const { name, mod, locals, url, platform, report, visitor } = r
   const { signal } = r.request
   const hub = r.hub ?? hubFor(name, r.pubsub)
   const compared = comparison(r.check, name, mod.contract)
-  const options = { maxQueued, heartbeat, report, comparison: compared, signal, keep: r.waitUntil }
+  const options = {
+    maxQueued,
+    heartbeat,
+    report,
+    comparison: compared,
+    visitor,
+    signal,
+    keep: r.waitUntil,
+  }
   const opening = open(name, mod, locals, url, platform, hub, options)
   r.waitUntil?.(opening)
   return opening

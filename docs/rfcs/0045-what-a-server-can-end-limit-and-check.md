@@ -75,6 +75,12 @@ export const connections = { limit: 5 }              // open at once, of one vis
 - Counts are kept in the process that holds the connection, so a message costs no store.
 - A message past the limit does not reach the handler. A call rejects with 429, an event gives `onError` a 429, both
   with `retryAfter`. A connection past the limit is refused with 429 and `Retry-After`, and the client tries again.
+- Both are literals in whole numbers, and `connections` allows at least one. Another value stops the start of the
+  server, as a wrong `rateLimit` of a route does. A function of such a name stays a handler.
+- `connections` is checked after the `before` hooks and before `join`. Each process counts for itself, and on Cloudflare
+  Workers each room's Durable Object. Messages count as the visitor's who opened the connection, whoever posts them.
+- A connection that broke without a goodbye counts until the server notices, by the heartbeat. The client's own pings
+  are not counted, and neither is what a Tauri app asks its own process.
 
 ### 5. Limits of a server
 

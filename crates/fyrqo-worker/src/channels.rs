@@ -6,7 +6,7 @@
 
 use crate::{Build, Waiter, WorkerPlatform, app_for, wire};
 use fyrqo::platform::scope;
-use fyrqo::realtime::{self, Channel, Hub, Relay, Session};
+use fyrqo::realtime::{self, Channel, Hub, Relay, Session, Visitor};
 use fyrqo::{App, AppBuilder, Platform, Value};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -16,6 +16,9 @@ use std::sync::Arc;
 
 /// `ctx.locals` of the request that opened a channel (the fetch Worker ran the hooks).
 pub const LOCALS_HEADER: &str = fyrqo::defaults::CHANNEL_LOCALS_HEADER;
+
+/// Whom the channel's limits count the visitor as, from there too.
+const VISITOR_HEADER: &str = fyrqo::defaults::CHANNEL_VISITOR_HEADER;
 
 /// JSON with every character outside printable ASCII written as a `\uXXXX` escape (UTF-16, as
 /// JSON spells it), so it fits in a header; `asciiJson` in TS. Outside strings JSON has no such
@@ -53,6 +56,9 @@ struct Attachment {
     data: serde_json::Value,
     locals: serde_json::Value,
     url: String,
+    /// Only where the channel has limits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    visitor: Option<Visitor>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -264,6 +270,7 @@ impl ChannelsObject {
             data,
             locals,
             url: s.url().href(),
+            visitor: s.visitor().cloned(),
         };
         let size = serde_json::to_string(&a).map_or(usize::MAX, |j| j.len());
         if size > ATTACHMENT_MAX_BYTES {
@@ -281,7 +288,7 @@ impl ChannelsObject {
             return Some(s);
         }
         let url = fyrqo::Url::parse(&a.url)?;
-        let s = Session::restore(
+        let s = Session::restore_for(
             &place.channel,
             &place.hub,
             &a.id,
@@ -289,6 +296,7 @@ impl ChannelsObject {
             url,
             Value::from(a.data),
             &a.rooms,
+            a.visitor,
         );
         Self::attach(&s, ws);
         Some(s)
@@ -324,6 +332,7 @@ impl ChannelsObject {
             .and_then(|h| serde_json::from_str::<serde_json::Value>(&h).ok())
             .filter(serde_json::Value::is_object)
             .map_or_else(|| Value::object(Vec::<(String, Value)>::new()), Value::from);
+        let visitor: Option<Visitor> = req.headers().get(VISITOR_HEADER)?.and_then(|h| serde_json::from_str(&h).ok());
         let options = self.options();
         let fyrqo_url = fyrqo::Url::parse(url.as_str()).unwrap_or_else(|| fyrqo::Url::new("https", "localhost", "/"));
         let upgrade = req.headers().get("upgrade")?.is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
@@ -331,7 +340,8 @@ impl ChannelsObject {
             if !realtime::offers(options, "websocket") {
                 return to_worker(realtime::problem_response(400, "WebSocket is not offered"));
             }
-            let opening = pin!(realtime::open_with(&place.channel, &place.hub, locals, fyrqo_url, options, false));
+            let opening =
+                pin!(realtime::open_for(&place.channel, &place.hub, locals, fyrqo_url, options, false, visitor));
             let s = match scope(self.platform.clone(), opening).await {
                 Ok(s) => s,
                 Err(r) => return to_worker(r),
@@ -363,6 +373,10 @@ impl ChannelsObject {
             && let Ok(mut l) = ctx.locals.lock()
         {
             *l = obj.as_ref().clone();
+        }
+        // An object knows no visitor itself.
+        if let Ok(mut all) = ctx.extensions.lock() {
+            all.insert(visitor.unwrap_or_default());
         }
         let serving = pin!(realtime::serve_in(&place.channel, &place.hub, &ctx, options, false));
         let response = scope(self.platform.clone(), serving).await;
@@ -482,9 +496,13 @@ async fn forward_inner(platform: &WorkerPlatform, name: &str, ctx: &fyrqo::Ctx) 
     };
     let mut request = http::Request::builder().method(ctx.method.clone()).uri(ctx.url.href());
     for (k, v) in &ctx.headers {
-        if k.as_str() != LOCALS_HEADER {
+        if ![LOCALS_HEADER, VISITOR_HEADER].contains(&k.as_str()) {
             request = request.header(k, v);
         }
+    }
+    let visitor = ctx.extensions.lock().ok().and_then(|all| all.get::<Visitor>().cloned());
+    if let Some(visitor) = visitor.and_then(|v| serde_json::to_string(&v).ok()) {
+        request = request.header(VISITOR_HEADER, ascii_json(&visitor));
     }
     let request = request
         .header(LOCALS_HEADER, ascii_json(&locals))

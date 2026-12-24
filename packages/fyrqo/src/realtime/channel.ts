@@ -123,5 +123,8 @@ type Handlers<T> =
  * `rpc`, which takes their data and gives the call's `output`. `fyrqo sync` writes the comparison down for every
  * channel of the app (`.fyrqo/types/channels.ts`).
  */
-export type ChannelFunctions<M> = Pick<ChannelModule, 'before' | 'join' | 'leave'> &
+export type ChannelFunctions<M> = Pick<
+  ChannelModule,
+  'before' | 'join' | 'leave' | 'rateLimit' | 'connections'
+> &
   (M extends { contract: infer T } ? Handlers<T> : unknown)

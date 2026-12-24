@@ -5925,7 +5925,7 @@ What the channel module `M` exports for its `contract`: a function for each even
 channel of the app (`.fyrqo/types/channels.ts`).
 
 ```ts
-type ChannelFunctions<M> = Pick<ChannelModule, 'before' | 'join' | 'leave'> & (M extends {
+type ChannelFunctions<M> = Pick<ChannelModule, 'before' | 'join' | 'leave' | 'rateLimit' | 'connections'> & (M extends {
     contract: infer T;
 } ? Handlers<T> : unknown)
 ```
@@ -6037,6 +6037,7 @@ An RFC 9457 problem body (`application/problem+json`).
 | `status` | `number` |  |
 | `detail?` | `string` |  |
 | `errors?` | `Issue[]` | Each failing field. |
+| `retryAfter?` | `number` | Past a limit of a channel: the seconds until it may be asked again. |
 
 #### `ServerChannels`
 

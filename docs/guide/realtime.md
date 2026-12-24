@@ -146,6 +146,53 @@ In a handler `conn.close(error(…))` ends the connection itself, and `conn.to(r
 - **WebRTC:** a call between two browsers does not run through the server. Closing the signalling connection ends no
   call that is already open. Tell the clients to hang up with an event of your own.
 
+## Limit a visitor
+
+Two exports say how much one visitor may ask of a channel. Without them nothing is limited.
+
+```ts
+// src/channels/chat.ts
+import { s } from 'fyrqo/openapi'
+import { channel, type Conn } from 'fyrqo/realtime'
+
+export const contract = channel({
+  client: { say: s.string() },
+  server: { said: s.string() },
+})
+
+/** At most 30 messages of one visitor in 10 seconds. */
+export const rateLimit = { limit: 30, window: 10 }
+/** At most 5 connections of one visitor at once. */
+export const connections = { limit: 5 }
+
+export function say(conn: Conn<typeof contract>, text: string) {
+  conn.broadcast('said', text)
+}
+```
+
+`key` says who one visitor is: `'ip'` (the default), `'session'` (the address for those without a session) or
+`'global'` (everybody together), as for the [rate limits of routes](/docs/routing#route-rules). An IPv6 network of 64 bits is one
+visitor. Behind a proxy, set `server.trustProxy`, or all visitors share the proxy's address.
+
+- **A message past the limit** reaches neither its schema nor its handler. A call rejects with a 429, and an event gives
+  `onError` a 429. Both have `retryAfter`, the seconds until the next window. The connection stays open. Events and calls
+  count, over all connections of the visitor; the client's own pings do not.
+- **A connection past the limit** is refused with 429 and `Retry-After`, after your `before` hooks and before `join`. The
+  client keeps trying, with its usual pauses, and connects once there is room.
+
+What to know before you choose the numbers:
+
+- Each server process counts for itself, in memory. With four workers a visitor may get up to four times as much, and
+  a restart begins at zero. On Cloudflare Workers each room's Durable Object counts, so the limits are per `room`.
+- Each tab has a connection, and people in one office or on one mobile network may share an address. A connection that
+  broke without a goodbye counts until the heartbeat notices, about two minutes by default. Leave room for both.
+- A visitor whose address the host does not know shares one count with all others like that, and the log says so once.
+- Both are object literals with whole numbers, and `connections` allows at least 1. Anything else stops the start. A
+  function named `rateLimit` or `connections` is a handler like any other.
+- What a [Tauri](/docs/apps) window asks its own process is not limited.
+- In Rust it is `.rate_limit(30, 10, RateLimitKey::Ip)` and `.connections(5, RateLimitKey::Ip)` of a `Channel`, with
+  the key from `fyrqo::spec`.
+
 ## Where channels run
 
 | Host | WebSocket | SSE |

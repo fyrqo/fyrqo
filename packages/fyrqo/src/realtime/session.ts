@@ -14,10 +14,12 @@ import type { Platform } from '#router'
 import { dataOf, unlessError } from '#router/answers'
 import { isReserved } from './channel.ts'
 import type { Comparison } from './check.ts'
+import { Counts, type Visitor } from './limits.ts'
 import type { ChannelModule, Conn } from './module.ts'
 import {
   closes,
   closing,
+  PING,
   type Problem,
   parseFrame,
   problemOf,
@@ -41,6 +43,8 @@ export interface SessionOptions {
   maxQueued?: number | undefined
   report?: ChannelReport | undefined
   comparison?: Comparison | undefined
+  /** Whom the channel's limits count it as. */
+  visitor?: Visitor | undefined
   /** Keeps the host up for work that no request waits for. */
   keep?: ((work: Promise<unknown>) => void) | undefined
 }
@@ -94,6 +98,7 @@ export class Session {
   /** Ends the connection from here, as its transport does that. */
   hangUp: (() => void) | null = null
   readonly platform: Platform
+  private out: Pick<Conn, 'to' | 'broadcast'> | undefined
   constructor(
     readonly id: string,
     readonly hub: Hub,
@@ -101,7 +106,7 @@ export class Session {
     readonly locals: Record<string, unknown>,
     readonly url: URL,
     platform: unknown,
-    private readonly options: SessionOptions = {},
+    readonly options: SessionOptions = {},
   ) {
     // Whatever the host passed (or nothing): its shape is the app's generated `Platform`, which Fyrqo can't see.
     // The one place a channel says so, as the request handler does for `ctx.platform`.
@@ -190,6 +195,9 @@ export class Session {
 
   conn(): Conn {
     const s = this
+    // Made for the first handler: they are the same for each.
+    s.out ??= outward(s.hub, s.options.comparison, s.options.keep)
+    const { to, broadcast } = s.out
     return {
       id: s.id,
       locals: s.locals,
@@ -201,7 +209,8 @@ export class Session {
       emit: (e, d) => s.send(emitted(s.options.comparison, e, d)),
       join: (room) => s.hub.join(s, room),
       leave: (room) => s.hub.leave(s, room),
-      ...outward(s.hub, s.options.comparison, s.options.keep),
+      to,
+      broadcast,
       close: (why) => s.refuse(problemOf(why.status, why.message), JSON.stringify(closing(why))),
       presence: (room) => s.hub.presence(room),
       set: (data) => {
@@ -226,10 +235,25 @@ export class Session {
    * that come meanwhile too; when the host ends it, the request of the next one goes on.
    */
   receive(text: string, max: number): Promise<void> {
+    if (this.limited(text, max)) return Promise.resolve()
     this.max = max
     this.inbox.push(text)
     this.waiting += text.length + REALTIME_MESSAGE_COST
     return this.handled()
+  }
+
+  /**
+   * Counts a message against the channel's `rateLimit`. One too many is answered here: it takes no place among those
+   * that wait, and only the `id` of a call is read from it.
+   */
+  private limited(text: string, max: number): boolean {
+    const { visitor } = this.options
+    if (visitor?.messages === undefined || this.closed || text === PING) return false
+    const problem = this.hub.counts.message(this.mod, visitor)
+    if (!problem) return false
+    const read = new TextEncoder().encode(text).byteLength <= max ? parseFrame(text) : null
+    this.fail(problem, read?.t === 'rpc' ? read.id : undefined)
+    return true
   }
 
   /** Resolves when no message waits, and none is worked on. */
@@ -392,10 +416,18 @@ export interface Relay {
 /** Connections, rooms and presence of one channel (one Durable Object on Cloudflare). */
 export class Hub {
   readonly sessions = new Map<string, Session>()
+  /** For the channel's `rateLimit` and `connections`. */
+  readonly counts = new Counts()
   /** Whether the log says already that clients are too slow. */
   warned = false
   private rooms = new Map<string, Set<Session>>()
   constructor(readonly relay: Relay | null = null) {}
+
+  /** A session opens, or comes back. */
+  add(s: Session): void {
+    this.sessions.set(s.id, s)
+    this.counts.add(s.options.visitor, 1)
+  }
 
   join(s: Session, room: string): void {
     if (s.closed || (room.startsWith('conn:') && room !== `conn:${s.id}`)) return
@@ -456,7 +488,7 @@ export class Hub {
   ): Session {
     const s = new Session(id, this, mod, locals, url, platform, options)
     s.data = data
-    this.sessions.set(id, s)
+    this.add(s)
     for (const room of rooms) this.join(s, room)
     return s
   }
@@ -465,6 +497,7 @@ export class Hub {
     if (s.closed) return false
     s.end()
     this.sessions.delete(s.id)
+    this.counts.add(s.options.visitor, -1)
     for (const room of [...s.rooms]) this.leave(s, room)
     if (!this.sessions.size) this.relay?.empty?.()
     return true

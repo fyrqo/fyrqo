@@ -2,6 +2,7 @@
 
 import type { Before, Platform } from '#router'
 import type { HttpError } from '#router/answers'
+import type { RateLimitKey } from '#spec'
 import type { Contract, Given, Sent, ServerEvents } from './channel.ts'
 
 /**
@@ -46,6 +47,25 @@ export interface Conn<T = Contract> {
   set(data: unknown): void
 }
 
+/** `export const rateLimit` in a channel: how many messages one visitor may send in a window. */
+export interface ChannelRateLimit {
+  limit: number
+  /** Seconds. */
+  window: number
+  /** `ip` (the default), `session` (`ctx.session.id`) or `global`: all visitors together. */
+  key?: RateLimitKey
+}
+
+/** `export const connections` in a channel: how many connections to it one visitor may have open at once. */
+export interface ChannelConnections {
+  limit: number
+  /** `ip` (the default), `session` (`ctx.session.id`) or `global`: all visitors together. */
+  key?: RateLimitKey
+}
+
+/** A handler that has the name of a limit: an event of the contract may be called `connections`. */
+type Handler = (conn: Conn, data: never) => unknown
+
 export interface ChannelModule {
   contract?: Contract
   /**
@@ -60,5 +80,12 @@ export interface ChannelModule {
    * `join` ran.
    */
   leave?: (conn: Conn) => unknown
+  /**
+   * Limits the messages of one visitor over all their connections. One past the limit does not reach its handler: a
+   * call rejects with a 429, an event gives `onError` one, both with `retryAfter` in seconds.
+   */
+  rateLimit?: ChannelRateLimit | Handler
+  /** Limits the open connections of one visitor. One past the limit is refused with 429, and the client tries again. */
+  connections?: ChannelConnections | Handler
   [handler: string]: unknown
 }

@@ -1681,6 +1681,9 @@ const Problem = s
     status: nonNeg().max(999),
     detail: s.string().optional(),
     errors: s.array(Issue).optional().describe('Each failing field.'),
+    retryAfter: u64()
+      .optional()
+      .describe('Past a limit of a channel: the seconds until it may be asked again.'),
   })
   .named('Problem')
   .describe('An RFC 9457 problem body (`application/problem+json`).')

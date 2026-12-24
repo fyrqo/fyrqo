@@ -169,12 +169,17 @@ const room = {
 }
 expectTypeOf(room).toExtend<ChannelFunctions<typeof room>>()
 expectTypeOf<keyof ChannelFunctions<typeof room>>().toEqualTypeOf<
-  'before' | 'join' | 'leave' | 'say' | 'count'
+  'before' | 'join' | 'leave' | 'rateLimit' | 'connections' | 'say' | 'count'
 >()
 type Exports<Wanted, Module extends Wanted> = Module
 const { say: _, ...silent } = room
 // @ts-expect-error nobody handles `say`
 export type Missing = Exports<ChannelFunctions<typeof silent>, typeof silent>
+const limited = { ...room, rateLimit: { limit: 30, window: 10 }, connections: { limit: 5 } }
+export type Limited = Exports<ChannelFunctions<typeof limited>, typeof limited>
+const endless = { ...room, rateLimit: { limit: 30 } }
+// @ts-expect-error a limit needs its window
+export type Endless = Exports<ChannelFunctions<typeof endless>, typeof endless>
 const input = { ...room, count: async (_: Conn, input: { room: number }) => input.room }
 // @ts-expect-error `count` takes something else
 export type Input = Exports<ChannelFunctions<typeof input>, typeof input>

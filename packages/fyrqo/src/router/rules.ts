@@ -549,6 +549,26 @@ function verifyRules(mod: object, from: string, plugins: readonly string[] | und
     parseRules(checked(rules), `[fyrqo] ${from}`, plugins)
 }
 
+/** A channel's limits. A function of such a name is the handler of an event. */
+function verifyLimits(mod: object, from: string): void {
+  const whole = (v: unknown, least: number): boolean =>
+    typeof v === 'number' && Number.isSafeInteger(v) && v >= least
+  for (const name of ['rateLimit', 'connections']) {
+    const v: unknown = Reflect.get(mod, name)
+    if (v === undefined || typeof v === 'function') continue
+    const messages = name === 'rateLimit'
+    const ok =
+      isRecord(v) &&
+      whole(v.limit, messages ? 0 : 1) &&
+      (!messages || whole(v.window, 1)) &&
+      (v.key === undefined || ['ip', 'session', 'global'].includes(String(v.key)))
+    if (!ok)
+      throw new Error(
+        `[fyrqo] ${from}: \`${name}\` is \`${messages ? '{ limit: 30, window: 10 }' : '{ limit: 5 }'}\`, in whole numbers, with a \`key\` of 'ip', 'session' or 'global' if it needs one.`,
+      )
+  }
+}
+
 /**
  * Validate the runtime shape too, including JavaScript projects, generated route modules and values that only running
  * a module gives. `plugins`: the names of the listed plugins, where they are known.
@@ -597,5 +617,9 @@ export function verifyModules(
     for (const layout of route.ruleLayouts ?? route.layouts)
       verifyRoute(layout, route.id + ' layout')
   }
-  if (channels) for (const [name, mod] of Object.entries(channels)) verify(mod, 'channel ' + name)
+  if (channels)
+    for (const [name, mod] of Object.entries(channels)) {
+      verify(mod, 'channel ' + name)
+      verifyLimits(mod, 'channel ' + name)
+    }
 }

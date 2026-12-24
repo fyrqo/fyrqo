@@ -334,9 +334,13 @@ export const CLASSES: Record<string, DefaultClass> = {
   REALTIME_CLOSE_TIMEOUT: fixed(
     '`close()` returns at once. This only ends a connection whose other side takes nothing.',
   ),
+  REALTIME_RETRY_AFTER: fixed(
+    'A hint for other clients. `connect()` waits longer after each try, whatever it says.',
+  ),
   PUBSUB_STORE_TOPIC: fixed(PUBSUB_TOPICS),
   PUBSUB_CHANNEL_TOPIC: fixed(PUBSUB_TOPICS),
   CHANNEL_LOCALS_HEADER: fixed(CHANNEL_PROTOCOL),
+  CHANNEL_VISITOR_HEADER: fixed(CHANNEL_PROTOCOL),
   PRERENDER_HEADER: fixed(OWN_PARTS),
   PRERENDER_ORIGIN: option('`i18n.site`, `og.site`, `staticAdapter({ origin })`'),
   CACHE_STATE_HEADER: fixed(OWN_PARTS),

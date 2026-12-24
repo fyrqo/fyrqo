@@ -651,6 +651,8 @@ export interface Problem {
   detail?: string
   /** Each failing field. */
   errors?: Issue[]
+  /** Past a limit of a channel: the seconds until it may be asked again. */
+  retryAfter?: number
 }
 
 export type RateLimitKey = 'ip' | 'session' | 'global'

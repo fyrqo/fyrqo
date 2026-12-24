@@ -800,9 +800,11 @@ These can't be changed, and this is why.
 | `REALTIME_HANDSHAKE_TIMEOUT` | `5000` | Only when a client goes on with SSE. `transport` picks one transport, and then nothing is timed. |
 | `PEER_FIRST_OFFER` | `1000` | How long `peer()` with `initiator: false` waits for the first offer of the other side before it sends its own. With `initiator: true` it waits for nothing. |
 | `REALTIME_CLOSE_TIMEOUT` | `5000` | `close()` returns at once. This only ends a connection whose other side takes nothing. |
+| `REALTIME_RETRY_AFTER` | `5` | A hint for other clients. `connect()` waits longer after each try, whatever it says. |
 | `PUBSUB_STORE_TOPIC` | `"fyrqo:store:"` | What every instance of the app subscribes to, on either runtime, so they must agree. An app that shares its broker with others namespaces the topics in its `PubSub` adapter. |
 | `PUBSUB_CHANNEL_TOPIC` | `"fyrqo:ch:"` | What every instance of the app subscribes to, on either runtime, so they must agree. An app that shares its broker with others namespaces the topics in its `PubSub` adapter. |
 | `CHANNEL_LOCALS_HEADER` | `"x-fyrqo-channel-locals"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
+| `CHANNEL_VISITOR_HEADER` | `"x-fyrqo-channel-visitor"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
 | `PRERENDER_HEADER` | `"x-fyrqo-prerender"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `CACHE_STATE_HEADER` | `"x-fyrqo-cache"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `ISR_STATES` | `["HIT","STALE","MISS"]` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
