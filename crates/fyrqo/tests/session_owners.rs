@@ -446,6 +446,11 @@ fn a_kv_in_memory_would_forget_which_sessions_ended() {
         if kind == Kind::Cookie {
             assert_eq!(phone.user(&app), None);
         }
+        // `session_store` takes the place of the option.
+        if kind == Kind::Own {
+            let app = builder(Kind::Kv, none(), false, &gate).session_store(Arc::new(Own::default())).build().unwrap();
+            assert_eq!([visitor.send(&app, "in"), visitor.send(&app, "end-ann")], [500, 500]);
+        }
         // In development it works.
         let app = builder(kind, none(), true, &gate).build().unwrap();
         assert_eq!([visitor.send(&app, "in"), visitor.send(&app, "end-ann")], [200, 200], "{kind:?}");

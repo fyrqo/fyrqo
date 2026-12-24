@@ -996,7 +996,7 @@ impl AppBuilder {
         let mut named = self.named;
         if let Some(session) = &self.options.session {
             // Sessions in the memory that `ctx.kv` is in end with it.
-            let outlive = !kv_sessions && session_store.as_ref().is_none_or(|store| !store.in_memory());
+            let outlive = session_store.as_ref().is_none_or(|store| !store.in_memory());
             named.sessions = crate::session::Life { max_age: session.max_age, outlive, dev: self.options.dev };
         }
         let named = Arc::new(named);
