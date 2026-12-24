@@ -220,7 +220,8 @@ export function serverWith(
   assertEnv(options)
   const handler = toHandler(app)
   const reader = internals.files ?? nodeFiles
-  const files = options.static?.dir ? listed(reader, options.static.dir) : reader
+  // A reader that says itself what there is may have other names than the folder.
+  const files = options.static?.dir && !reader.has ? listed(reader, options.static.dir) : reader
   const host = internals.host ?? 'fetch'
   const stage = stageOf()
   // What hooks, jobs and `ctx.platform.env` read: the options' bindings over the process environment, as on Rust.
