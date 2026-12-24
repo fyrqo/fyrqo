@@ -8,4 +8,6 @@ Changes (Rust): `Err(fyrqo::error(404, "No such item"))` and `Err(fyrqo::redirec
 
 Changes (Rust): `#[fyrqo::api(POST, "/items", status = 201)]` sets the status of a success, 200 to 204, also in the OpenAPI document and in the types of the client.
 
+Changes (Rust): on the Rust server, `ctx.request.text()`, `json()` and `formData()` in the handler of a `route()` that has a `body` are an error, as they always were on the TypeScript server: `route()` has read the body. Before, they gave an empty one there. Use `input.body`.
+
 **What to do:** if a `#[fyrqo::api]` function gives a `fyrqo::Error` that a visitor should not see, give `fyrqo::other("…")` instead of `fyrqo::error(…)`: until now, every error of such a function was a 500 without its text.
