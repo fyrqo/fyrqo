@@ -184,6 +184,8 @@ What to know before you choose the numbers:
 
 - Each server process counts for itself, in memory. With four workers a visitor may get up to four times as much, and
   a restart begins at zero. On Cloudflare Workers each room's Durable Object counts, so the limits are per `room`.
+  An object that has slept begins the messages at zero too, and it may sleep after some seconds of silence, so there a
+  long `window` holds only while messages come. Connections it still counts.
 - Each tab has a connection, and people in one office or on one mobile network may share an address. A connection that
   broke without a goodbye counts until the heartbeat notices, about two minutes by default. Leave room for both.
 - A visitor whose address the host does not know shares one count with all others like that, and the log says so once.
