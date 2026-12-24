@@ -305,7 +305,7 @@ impl Asking {
                 let notes = TickNotes { mark: self.mark, again: self.failing.contains_key(&question), missed };
                 let (tick, upto) = if missed { (due, self.started) } else { (jobs.schedules[i].latest(due, at), at) };
                 Some(Box::pin(async move {
-                    jobs.enqueue_tick(&platform, &jobs.schedules[i], tick, now, notes).await?;
+                    jobs.enqueue_tick(&platform, &jobs.schedules[i], tick, now, Some(notes)).await?;
                     Ok(Answer::Queued(upto))
                 }))
             }

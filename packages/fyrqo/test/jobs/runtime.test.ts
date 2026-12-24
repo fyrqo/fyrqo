@@ -207,14 +207,15 @@ describe('schedules', () => {
     const now = spyOn(Date, 'now')
     const said = spyOn(console, 'warn').mockImplementation(() => {})
     let ran = 0
-    /** How many runs two servers make that start at `time`, with this queue and schedule. */
+    /** How many runs two servers make that start at `time`, or are there from one to another. */
     const started = async (
       time: string,
       driver = queue,
       schedule = '0 2 * * *',
       catchUp = true,
     ) => {
-      now.mockReturnValue(Date.parse(time))
+      const [from = '', to] = time.split('/')
+      now.mockReturnValue(Date.parse(from))
       ran = 0
       const nightly = job({ schedule, run: () => void ran++ })
       const runners = [1, 2].map(() =>
@@ -225,6 +226,10 @@ describe('schedules', () => {
         }),
       )
       await Bun.sleep(30)
+      if (to) {
+        now.mockReturnValue(Date.parse(to))
+        await Bun.sleep(30)
+      }
       for (const runner of runners) await runner.stop(100)
       return ran
     }
@@ -249,6 +254,12 @@ describe('schedules', () => {
       const memory = memoryQueue()
       expect(await started('2026-03-01T01:00:00Z', memory)).toBe(0)
       expect(await started('2026-03-01T02:00:05Z', memory)).toBe(0)
+      // The last run was made by a version that noted no more than this. These servers make the next one.
+      const old = databaseQueue(sqlite(':memory:'))
+      const [at, until] = [Date.parse('2026-03-01T02:00:00Z'), Date.parse('2026-03-03T02:00:00Z')]
+      await old.lock(`nightly@${at}`, at, until)
+      expect(await started('2026-03-01T13:00:00Z/2026-03-02T02:00:01Z', old)).toBe(1)
+      expect(await started('2026-03-03T09:00:00Z', old)).toBe(1)
     } finally {
       now.mockRestore()
       said.mockRestore()

@@ -60,18 +60,19 @@ export async function enqueueTick(
   s: Schedule,
   tick: number,
   now: number,
-  { mark, again, missed }: TickNotes = { mark: 0, again: false, missed: false },
+  notes?: TickNotes,
 ): Promise<boolean> {
   const { name } = s
   const key = `${name}@${tick}`
-  const until = (nextRun(s.cron, tick, s.offsetAt) ?? tick) + JOBS_LOCK_TTL + mark
-  if (again) await rt.queue.unlock?.(key, until)
+  const until = (nextRun(s.cron, tick, s.offsetAt) ?? tick) + JOBS_LOCK_TTL + (notes?.mark ?? 0)
+  if (notes?.again) await rt.queue.unlock?.(key, until)
   if (!(await rt.queue.lock(key, now, until))) return false
-  if (missed) {
-    // The first one to look for a schedule gets this lock: it is new, or has changed, and has missed nothing.
+  if (notes) {
+    // Whoever comes first with a schedule gets this lock: it is new, or has changed, and has missed nothing yet.
     const { schedule = '', timezone = 'UTC' } = rt.specs[name] ?? {}
     const seen = `${name}@${schedule} ${timezone}`
-    if (await rt.queue.lock(seen, now, now + JOBS_SCHEDULE_TTL)) return false
+    const isNew = await rt.queue.lock(seen, now, now + JOBS_SCHEDULE_TTL)
+    if (notes.missed && isNew) return false
   }
   const job: JobRecord = { id: crypto.randomUUID(), name, attempts: 0, runAt: tick, createdAt: now }
   // On Cloudflare Queues a key lasts a day when its message is lost, and that would be a day without a run.
@@ -87,7 +88,7 @@ export async function enqueueTick(
     rt.log({ event: 'skipped', name, id, attempt: 0 })
     return false
   }
-  if (missed)
+  if (notes?.missed)
     console.warn(
       `[fyrqo] job ${name}: no server ran it at ${new Date(tick).toISOString()}, so it runs now`,
     )

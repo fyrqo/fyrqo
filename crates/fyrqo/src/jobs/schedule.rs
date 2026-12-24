@@ -43,7 +43,7 @@ impl Schedule {
 }
 
 /// What the runner knows of a tick.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(super) struct TickNotes {
     /// Tells the locks of this runner from those of other instances (ms added to their time).
     pub(super) mark: u16,
@@ -63,26 +63,28 @@ impl Jobs {
         schedule: &Schedule,
         tick: i64,
         now: f64,
-        notes: TickNotes,
+        notes: Option<TickNotes>,
     ) -> Result<bool> {
         let name = &schedule.name;
         let overlap = self.specs.get(name).and_then(|spec| spec.overlap).unwrap_or(d::JOB_OVERLAP);
         let next = schedule.next(tick).unwrap_or(tick);
-        let until = next as f64 + d::JOBS_LOCK_TTL as f64 + f64::from(notes.mark);
+        let until = next as f64 + d::JOBS_LOCK_TTL as f64 + notes.map_or(0.0, |notes| f64::from(notes.mark));
         let key = format!("{name}@{tick}");
-        if notes.again {
+        let missed = notes.is_some_and(|notes| notes.missed);
+        if notes.is_some_and(|notes| notes.again) {
             in_time(platform, self.queue.unlock(&key, until)).await?;
         }
         if !self.lock(platform, &key, now, until).await? {
             return Ok(false);
         }
-        if notes.missed {
-            // The first one to look for a schedule gets this lock: it is new, or has changed, and has missed nothing.
+        if notes.is_some() {
+            // Whoever comes first with a schedule gets this lock: it is new, or has changed, and has missed nothing yet.
             let spec = self.specs.get(name);
             let expression = spec.and_then(|spec| spec.schedule.as_deref()).unwrap_or_default();
             let zone = spec.and_then(|spec| spec.timezone.as_deref()).unwrap_or("UTC");
             let seen = format!("{name}@{expression} {zone}");
-            if self.lock(platform, &seen, now, now + d::JOBS_SCHEDULE_TTL as f64).await? {
+            let is_new = self.lock(platform, &seen, now, now + d::JOBS_SCHEDULE_TTL as f64).await?;
+            if missed && is_new {
                 return Ok(false);
             }
         }
@@ -106,7 +108,7 @@ impl Jobs {
             self.log("skipped", &JobRecord { id, ..job }, None, None);
             return Ok(false);
         }
-        if notes.missed {
+        if missed {
             let time = crate::js::iso_string(tick as f64);
             eprintln!("[fyrqo] job {name}: no server ran it at {time}, so it runs now");
         }
@@ -126,7 +128,7 @@ impl Jobs {
         let mut failed = Vec::new();
         for s in &self.schedules {
             let Some(due) = s.next(minute - lookback * 60_000).filter(|due| *due <= minute) else { continue };
-            match self.enqueue_tick(platform, s, s.latest(due, minute), time, TickNotes::default()).await {
+            match self.enqueue_tick(platform, s, s.latest(due, minute), time, None).await {
                 Ok(new) => queued += usize::from(new),
                 Err(e) => runner::note(&mut failed, &e),
             }
@@ -147,7 +149,7 @@ impl Jobs {
         let at = now as i64;
         for s in &self.schedules {
             let Some(due) = s.next(since).filter(|k| *k <= at) else { continue };
-            self.enqueue_tick(platform, s, s.latest(due, at), now, TickNotes::default()).await?;
+            self.enqueue_tick(platform, s, s.latest(due, at), now, None).await?;
         }
         Ok(self.drain(platform).await)
     }
