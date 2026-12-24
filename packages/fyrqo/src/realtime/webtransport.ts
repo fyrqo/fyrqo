@@ -126,15 +126,16 @@ function channelStream(
       () => {},
     )
   }
+  // One message of a client has a limit. A server limits what waits and not one frame, as on every transport.
+  const most = session ? Number.POSITIVE_INFINITY : limits.maxMessageBytes
   /** `false`: the frame was not taken, and the stream ends. */
   const send = (text: string): boolean => {
     if (closed) return false
     // Text is never shorter in UTF-8: a frame over the limit need not be encoded to know.
-    const body = text.length > limits.maxMessageBytes ? undefined : encoder.encode(text)
+    const body = text.length > most ? undefined : encoder.encode(text)
     if (
       !body ||
-      body.length > limits.maxMessageBytes ||
-      // A server limits what waits and not one frame, as on every transport.
+      body.length > most ||
       (session ? queued : queued + body.length) > limits.maxQueuedBytes
     ) {
       close()
@@ -167,8 +168,9 @@ function channelStream(
   } else void writer.write(new Uint8Array(4)).catch(() => {})
   // A stream that breaks fails its writes too.
   void writer.closed.catch(stop)
+  const largest = session ? limits.maxMessageBytes : Number.POSITIVE_INFINITY
   // A client that sends no more still gets the answers to its last calls.
-  void readFrames(reader, limits.maxMessageBytes, onFrame, session ? ready : undefined).then(
+  void readFrames(reader, largest, onFrame, session ? ready : undefined).then(
     session ? finish : stop,
     stop,
   )
