@@ -1,6 +1,59 @@
-/** What `fyrqo dev` says of the props of an island: they reach the browser as JSON in the page. */
+/** The props of an island, which reach the browser as JSON in the page, and what `fyrqo dev` says of an island. */
 import { ISLAND_PROPS_WARN_BYTES } from '#config/defaults'
-import { isThenable } from '#core'
+import { isSignal, isThenable } from '#core'
+
+/** The JSON of an island's props. Its children are HTML in the page already: `children` stands for them. */
+export function serializeProps(
+  props: Record<string, unknown>,
+  children: unknown,
+  dev: boolean,
+  name: string,
+  propsWarn?: number,
+): string {
+  const out: Record<string, unknown> = {}
+  for (const key of Object.keys(props)) {
+    if (key.startsWith('client:') || (key === 'url' && props['client:only'])) continue
+    if (key === 'children') {
+      if (!props['client:only']) out.children = children
+      continue
+    }
+    let v = props[key]
+    if (isSignal(v)) v = v.value
+    if (typeof v === 'function') {
+      if (dev)
+        console.warn(
+          `[fyrqo] island <${name}> prop "${key}" is not serializable and is dropped on the client`,
+        )
+      continue
+    }
+    const changed = dev ? changedIn(v, key) : undefined
+    if (changed) console.warn(`[fyrqo] island <${name}>: ${changed}`)
+    out[key] = v
+  }
+  try {
+    const json = JSON.stringify(out)
+    const large = dev ? largeProps(name, json, propsWarn) : undefined
+    if (large) console.warn(large)
+    return json
+  } catch (e) {
+    throw new Error(
+      `[fyrqo] island <${name}>: its props must be JSON values to reach the browser (${e instanceof Error ? e.message : String(e)}). Pass strings, numbers, booleans, null, arrays and plain objects; convert BigInt, Map, Set and class instances, and break circular references.`,
+    )
+  }
+}
+
+/** The parts of a table or a select: the HTML parser lets no island stand around one. */
+const PART =
+  /^(?:\s|<!--[[\]{}]-->)*<(t(?:r|d|h|head|body|foot)|col(?:group)?|caption|opt(?:ion|group))(?=[\s>])/
+
+/** The dev warning for an island whose HTML starts with such a part. */
+export function warnOfPart(name: string, html: string): void {
+  const part = PART.exec(html)?.[1]
+  if (part)
+    console.warn(
+      `[fyrqo] island <${name}> draws <${part}>, and the browser takes it out of its place: an island has an element around it, which may not stand there. Make the whole ${part.startsWith('opt') ? 'select' : 'table'} the island.`,
+    )
+}
 
 /** What JSON.stringify changes in a prop without a word (dev only): the first such value inside, with its path. */
 export function changedIn(

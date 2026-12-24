@@ -161,7 +161,7 @@ export interface ErrorBoundaryProps {
 
 /** Calls zero-argument functions (lazy children) until a value comes out. */
 const resolveLazy = (out: unknown): unknown => {
-  while (typeof out === 'function' && !(out as () => unknown).length) out = (out as () => unknown)()
+  while (typeof out === 'function' && !out.length) out = out()
   return out
 }
 
@@ -192,6 +192,8 @@ export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
     const f = failure.value
     failed = false
     if (f.length) return fallback(f[0])
+    if (server && SSR_HOOKS.attempt)
+      return SSR_HOOKS.attempt(() => props.children, fallback) as JSX.Element
     try {
       // Resolve lazy children here, so their errors are caught by this boundary.
       return resolveLazy(props.children) as JSX.Element
@@ -242,13 +244,15 @@ export function settled<T>(promise: PromiseLike<T>, onSettle?: () => void): Sett
 
 /**
  * Hooks the server renderer installs while it renders (unset in the browser). `suspend` makes
- * the current region wait for a promise; `boundary` renders a Suspense region; `image` is the
- * state of the automatic image priority; `rendering` is there on every server.
+ * the current region wait for a promise; `boundary` renders a Suspense region; `attempt` renders the
+ * children of an ErrorBoundary; `image` is the state of the automatic image priority; `rendering` is
+ * there on every server.
  */
 export const SSR_HOOKS: {
   /** Returns the promise to use for this place in the tree, waiting for it if pending. */
   suspend?: (<T>(value: T) => T) | undefined
   boundary?: ((render: () => unknown, fallback: () => unknown) => unknown) | undefined
+  attempt?: ((children: () => unknown, instead: (error: unknown) => unknown) => unknown) | undefined
   /** `fyrqo/image`: the document's automatic priority choice (unset in islands and Suspense regions). */
   image?: { auto: boolean } | undefined
   /** Whether the code that asks belongs to a page's render, also after an `await`. */
