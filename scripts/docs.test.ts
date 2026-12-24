@@ -13,10 +13,10 @@ import { HELP } from '../packages/fyrqo/src/cli/help.ts'
 
 const root = join(import.meta.dir, '..')
 const guide = join(root, 'docs', 'guide')
-const docs = readdirSync(guide)
-  .filter((f) => f.endsWith('.md'))
-  .map((f) => readFileSync(join(guide, f), 'utf8'))
-  .join('\n')
+const pages = readdirSync(guide).filter((f) => f.endsWith('.md'))
+const text = (names: string[]): string =>
+  names.map((f) => readFileSync(join(guide, f), 'utf8')).join('\n')
+const docs = text(pages)
 const cliDoc = readFileSync(join(guide, 'cli.md'), 'utf8')
 
 /** Exports an app never imports by name, and who does. */
@@ -79,7 +79,9 @@ test('every FYRQO_… variable of the guide is one that the code reads', () => {
   const isRead = (name: string): boolean =>
     name !== gone && read.some((r) => r === name || (r.endsWith('_') && name.startsWith(r)))
   expect(isRead('FYRQO_JOBS')).toBeTrue()
-  const named = new Set([...docs.matchAll(/\bFYRQO_[A-Z_]+[A-Z]\b/g)].map((m) => m[0]))
+  // The page of the releases also names what an earlier one read.
+  const now = text(pages.filter((f) => f !== 'upgrading.md'))
+  const named = new Set([...now.matchAll(/\bFYRQO_[A-Z_]+[A-Z]\b/g)].map((m) => m[0]))
   expect([...named].filter((name) => !isRead(name))).toEqual([])
 })
 
@@ -217,7 +219,6 @@ const prose = (file: string) => {
       return !fenced
     })
 }
-const pages = readdirSync(guide).filter((f) => f.endsWith('.md'))
 
 test('a guide page never skips a heading level (screen readers list the outline; Lighthouse fails a skip)', () => {
   // The page's title is its h1; a section under it is an h2, never an h3 straight under the title.
