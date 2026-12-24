@@ -104,13 +104,15 @@ const checks: Check[] = [
       ws.send('{"t":"ping"}')
       for (let i = 0; i < 100 && frames.length < 3; i++) await Bun.sleep(10)
       ws.close()
-      const [hello, reply, pong] = frames
+      const [hello, ...answers] = frames.map((frame) => JSON.stringify(frame))
+      // The ping is answered at once, also while the call is at work.
+      const expected = [
+        JSON.stringify({ t: 'pong' }),
+        JSON.stringify({ t: 'rpc', id: 1, d: { x: 'é'.repeat(300) } }),
+      ]
       return ok(
-        hello?.t === 'hello' &&
-          JSON.stringify(reply) ===
-            JSON.stringify({ t: 'rpc', id: 1, d: { x: 'é'.repeat(300) } }) &&
-          pong?.t === 'pong',
-        JSON.stringify(frames).slice(0, 300),
+        frames[0]?.t === 'hello' && answers.sort().join() === expected.join(),
+        `${hello} ${answers}`.slice(0, 300),
       )
     },
   ],
