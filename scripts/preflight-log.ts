@@ -15,10 +15,15 @@ export function endOfLog(log: string): string {
   const cut = Math.max(0, lines.length - END)
   const failed: string[] = []
   let start = 0
-  for (const [i, line] of lines.slice(0, cut).entries()) {
+  for (const [i, line] of lines.entries()) {
+    // From here on the last lines have all of it.
+    if (start >= cut) break
     const result = RESULT.exec(line)?.[1]
     if (!result) continue
-    if (result === 'fail') failed.push(...lines.slice(Math.max(start, i + 1 - OF_ONE), i + 1), '')
+    if (result === 'fail') {
+      failed.push(...lines.slice(Math.max(start, i + 1 - OF_ONE), Math.min(i + 1, cut)))
+      if (i < cut) failed.push('')
+    }
     start = i + 1
   }
   return [...failed, ...lines.slice(cut)].join('\n')

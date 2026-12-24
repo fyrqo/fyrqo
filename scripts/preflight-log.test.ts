@@ -22,6 +22,12 @@ test('the error of a failed test stands before the last lines of a long log', ()
   expect(shown).toHaveLength(205)
 })
 
+test('an error is whole when the last lines begin in the middle of it', () => {
+  const error = Array.from({ length: 30 }, (_, i) => `error line ${i}`)
+  const log = [...passes(5), ...error, '(fail) a test', ...passes(189)]
+  expect(endOfLog(log.join('\n')).split('\n')).toEqual(log.slice(5))
+})
+
 test('a short log is shown once, and a very long error by its end', () => {
   const short = ['error: no', '(fail) a test', ' 1 fail'].join('\n')
   expect(endOfLog(short)).toBe(short)
