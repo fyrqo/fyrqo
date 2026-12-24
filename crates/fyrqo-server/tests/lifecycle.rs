@@ -433,8 +433,14 @@ type Http2 = hyper::client::conn::http2::SendRequest<Empty<Bytes>>;
 
 /// An HTTP/2 connection to the server, and the task that drives it.
 async fn http2(server: &Running) -> (Http2, tokio::task::JoinHandle<()>) {
+    http2_with_room(server, 2 << 20).await
+}
+
+/// `room`: the bytes of an answer that the server may send before the client reads them.
+async fn http2_with_room(server: &Running, room: u32) -> (Http2, tokio::task::JoinHandle<()>) {
     let io = TokioIo::new(tokio::net::TcpStream::connect(server.addr).await.unwrap());
-    let (send, conn) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io).await.unwrap();
+    let mut client = hyper::client::conn::http2::Builder::new(TokioExecutor::new());
+    let (send, conn) = client.initial_stream_window_size(room).handshake(io).await.unwrap();
     (send, tokio::spawn(async move { conn.await.unwrap_or_default() }))
 }
 
@@ -687,6 +693,30 @@ async fn an_http2_connection_without_a_request_is_closed_too() {
     let mut silent = tokio::net::TcpStream::connect(server.addr).await.unwrap();
     let ended = tokio::time::timeout(Duration::from_secs(5), silent.read_to_end(&mut Vec::new())).await;
     ended.expect("a client that says nothing keeps its connection").unwrap();
+    server.stop().await;
+}
+
+/// Nor is a connection idle while its client still takes an answer that the server has whole in memory: on a slow network
+/// a page asks for its next files long after the server made the first ones.
+#[tokio::test]
+async fn an_http2_connection_stays_while_its_client_takes_an_answer() {
+    const LARGE: usize = 4_000_000;
+    let app = FetchFn(|_: Request, _: Arc<dyn Platform>| async { fyrqo::text("x".repeat(LARGE), 200) });
+    let options = r#"{ "shutdown": { "signals": false }, "limits": { "keepAliveTimeout": 1, "headersTimeout": 500 } }"#;
+    let options = ServeOptions::from_json(options).unwrap();
+    let server = fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap();
+    let (mut send, _driver) = http2_with_room(&server, 1 << 16).await;
+    let started = std::time::Instant::now();
+    for _ in 0..2 {
+        assert!(!send.is_closed(), "closed after {:?}", started.elapsed());
+        let (mut body, mut bytes) = (send.send_request(order(&server)).await.unwrap().into_body(), 0);
+        while let Some(frame) = body.frame().await {
+            bytes += frame.unwrap().into_data().unwrap().len();
+            tokio::time::sleep(Duration::from_millis(8)).await;
+        }
+        assert_eq!(bytes, LARGE);
+    }
+    assert!(started.elapsed() > Duration::from_secs(3), "{:?}", started.elapsed());
     server.stop().await;
 }
 

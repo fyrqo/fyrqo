@@ -1,8 +1,6 @@
 //! When an HTTP/2 connection is idle: no stream is open on it. hyper ends an idle HTTP/1.1 connection by itself, and of
 //! one over HTTP/2 it only asks whether the other side still answers. A browser does, for as long as its tab is open.
 
-use futures_util::StreamExt;
-use fyrqo::{Body, Response};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -21,7 +19,7 @@ struct Use {
     keep_alive: Duration,
 }
 
-/// An open stream: it ends when this drops.
+/// An open stream: it ends when this drops, with the request's work or with the answer (`http2::Sent`).
 pub(crate) struct Open(OpenStreams);
 
 impl Drop for Open {
@@ -29,18 +27,6 @@ impl Drop for Open {
         let mut streams = self.0.lock();
         streams.open -= 1;
         streams.since = Instant::now();
-    }
-}
-
-impl Open {
-    /// Keeps the stream open until its answer has gone out. One in memory is on its way already.
-    pub fn until_sent(self, response: Response) -> Response {
-        response.map(|body| match body {
-            Body::Stream(chunks) => Body::stream(chunks.inspect(move |_| {
-                let _ = &self;
-            })),
-            whole => whole,
-        })
     }
 }
 

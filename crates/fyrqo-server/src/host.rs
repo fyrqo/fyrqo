@@ -682,11 +682,8 @@ fn service(
             if let Some(Some(alt)) = &secure {
                 response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
             }
-            if let Some(stream) = stream {
-                response = stream.until_sent(response);
-            }
             let response = crate::ws::finish_upgrade(response, key, on_upgrade, &srv.sockets);
-            Ok::<_, Infallible>(response.map(|body| Sent::new(body, version)))
+            Ok::<_, Infallible>(response.map(|body| Sent::new(body, version, stream)))
         }
     })
 }
