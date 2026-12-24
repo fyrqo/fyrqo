@@ -245,7 +245,7 @@ test('static negotiation keeps script, detector order, route policy, query and f
     detect: ['url', 'header', 'cookie'],
     pages: { '/private': { locales: ['en'] } },
   })
-  const script = staticLocaleScript(i, 300)
+  const script = await staticLocaleScript(i, 300)
   const page = await browser.newPage({ locale: 'tl-PH' })
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
