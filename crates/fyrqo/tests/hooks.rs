@@ -613,6 +613,12 @@ fn a_panic_gets_the_error_answer_with_the_after_hooks_and_handle_error_hears_of_
         })
         .api(fyrqo::Method::GET, "/handler", |_ctx| async move { panic!("in the handler") })
         .api(fyrqo::Method::GET, "/fine", |_ctx| async move { Ok(fyrqo::text("fine", 200)) })
+        // It runs before a route, and before a channel opens.
+        .channel(Channel::new("room"))
+        .before(before_fn(|ctx| async move {
+            assert!(ctx.header("x-before").is_none(), "in before");
+            Ok(Before::Next(Value::Undefined))
+        }))
         // The route's hooks run last first: this one before the one that panics.
         .after(fyrqo::app::after_fn(|ctx, r: Response| async move {
             assert!(ctx.header("x-after").is_none(), "in the hook");
@@ -636,6 +642,8 @@ fn a_panic_gets_the_error_answer_with_the_after_hooks_and_handle_error_hears_of_
     for (path, header, stamp, says) in [
         ("/function", "x-none", "1", format!("a Rust function panicked: {out_of}")),
         ("/handler", "x-none", "1", "the route panicked: in the handler".to_string()),
+        ("/fine", "x-before", "1", "the route panicked: in before".to_string()),
+        ("/_fyrqo/ch/room", "x-before", "-", "a `before` hook panicked: in before".to_string()),
         ("/fine", "x-after", "-", "an `after` hook panicked: in the hook".to_string()),
         ("/fine", "x-handle", "-", "the `handle` hook panicked: in handle".to_string()),
     ] {

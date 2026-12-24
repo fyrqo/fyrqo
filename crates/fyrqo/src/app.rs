@@ -2055,7 +2055,8 @@ impl Inner {
         if ctx.method == Method::GET {
             let hooks: Vec<BeforeFn> = self.before.iter().chain(channel.before.iter()).cloned().collect();
             if !hooks.is_empty() {
-                match ctx.timed(Phase::Hooks, run_befores(&hooks, ctx)).await {
+                let run = unless_panic("a `before` hook", run_befores(&hooks, ctx));
+                match ctx.timed(Phase::Hooks, run).await {
                     Ok(None) => {}
                     Ok(Some(r)) => return with_headers(r, &Self::out_headers(ctx)),
                     Err(e) => return self.from_thrown(e, ctx, None).await,
