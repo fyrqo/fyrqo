@@ -323,6 +323,10 @@ if (
   addEventListener('popstate', (e) => {
     if (!shared.go) closeLayers((e as PopStateEvent).state)
   })
+  // The other document is there. This page can come back from the back/forward cache.
+  addEventListener('pagehide', () => {
+    shared.still = false
+  })
   // (Safari before 26.2 and Firefox before 147 have no `navigation`.)
   const own: { navigation?: Window['navigation'] } = window
   own.navigation?.addEventListener('navigate', (e) => {

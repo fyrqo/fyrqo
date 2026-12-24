@@ -347,6 +347,26 @@ describe('navigation (document mode)', () => {
     }
   })
 
+  test('historyLayer: a page back from the back/forward cache steps over the entry of a closed overlay again', async () => {
+    shared.layers.length = 0
+    const page = { fyrqoIndex: 1 }
+    history.replaceState(page, '')
+    const steps = heldSteps()
+    try {
+      // The browser asked for another document (`navigate`), and showed it.
+      shared.still = true
+      dispatchEvent(new Event('pagehide'))
+      historyLayer(() => {})()
+      await settled()
+      expect(steps.asked).toEqual([-1])
+      closeLayers(page)
+    } finally {
+      steps.restore()
+      shared.still = false
+      history.replaceState(null, '')
+    }
+  })
+
   test("closeLayers: Back from a closed overlay's entry goes on past the page's own; a step further does not", () => {
     shared.layers.length = 0
     const back = spyOn(history, 'back').mockImplementation(() => {})
