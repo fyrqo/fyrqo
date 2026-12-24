@@ -308,10 +308,10 @@ pub(crate) async fn read_input_coded(
             },
             None => built_in_body(s, ctx, &mut issues).await?,
         };
+        raw = value.clone();
         if issues.len() > before {
             return Ok((Value::object([("params", params), ("query", query), ("body", body)]), issues, raw));
         }
-        raw = value.clone();
         if let Some(message) = bad {
             issue(&mut issues, "/body", message);
         } else if matches!(value, Value::Undefined) {
@@ -373,14 +373,16 @@ fn field_of(rest: &str, sent: &[&str]) -> String {
 }
 
 /// The `form` of a page whose action's input was invalid, as `formState` in `@fyrqo/openapi` (RFC 0019): the body's
-/// text fields as sent, the first message of each field under `/body`, and every issue.
+/// text fields as sent (a list for one that holds a list), the first message of each field under `/body`, and every
+/// issue.
 pub fn form_state(raw: &Value, issues: &[Issue]) -> Value {
     let mut values = Object::new();
     let mut sent: Vec<&str> = Vec::new();
     if let Value::Object(o) = raw {
         for (k, v) in o.iter() {
             sent.push(k);
-            if let Value::String(_) = v {
+            let text = |v: &Value| matches!(v, Value::String(_));
+            if text(v) || matches!(v, Value::Array(items) if items.iter().all(text)) {
                 values.insert(k.clone(), v.clone());
             }
         }

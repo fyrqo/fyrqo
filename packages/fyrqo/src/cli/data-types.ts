@@ -12,16 +12,23 @@ export interface DataType {
   refs: string[]
 }
 
+/** The condition of an item, a field or an attribute that the build leaves out, as `readRust` writes it. */
+export const NOT_BUILT = 'cfg(false)'
+export const isBuilt = (attrs: string): boolean => !attrs.includes(`#[${NOT_BUILT}]`)
+
 interface Serde {
-  rename?: string
-  renameAll?: string
-  renameAllFields?: string
-  tag?: string
-  content?: string
+  rename: string | undefined
+  renameAll: string | undefined
+  renameAllFields: string | undefined
+  tag: string | undefined
+  content: string | undefined
   untagged: boolean
   transparent: boolean
   skip: boolean
-  optional: boolean
+  /** Serde fills it in when it is not there. */
+  default: boolean
+  /** Serde can leave it out of what it writes. */
+  skipIf: boolean
   flatten: boolean
 }
 
@@ -83,23 +90,53 @@ export function matching(s: string, open: number): number {
   return s.length - 1
 }
 
+const ITEM = /^(\w+)\s*(?:=\s*("(?:[^"\\]|\\[\s\S])*")|\(([\s\S]*)\))?$/
+
+interface Item {
+  /** Of `name = "text"`. */
+  text: string | undefined
+  /** Of `name(…)`. */
+  inner: string | undefined
+}
+
+/** The items of an attribute's list by name: a word inside a text is no name. */
+function items(list: string): Map<string, Item> {
+  const found = new Map<string, Item>()
+  for (const item of splitTop(list)) {
+    const [, name, text, inner] = ITEM.exec(item) ?? []
+    if (name) found.set(name, { text: text && String(JSON.parse(text)), inner })
+  }
+  return found
+}
+
+/** What the `#[serde(…)]` of `attrs` say. */
+export function serdeItems(attrs: string): Map<string, Item> {
+  const lists = Array.from(attrs.matchAll(/#\[\s*serde\s*\(/g), ({ 0: head, index }) => {
+    const open = index + head.length - 1
+    return attrs.slice(open + 1, matching(attrs, open))
+  })
+  return items(lists.join(','))
+}
+
 function serde(attrs: string): Serde {
-  const inner = [...attrs.matchAll(/#\[\s*serde\s*\(([\s\S]*?)\)\s*\]/g)].map((m) => m[1]).join(',')
-  const str = (key: string): string | undefined =>
-    new RegExp(`\\b${key}\\s*=\\s*"([^"]*)"`).exec(inner)?.[1] ??
-    new RegExp(`\\b${key}\\s*\\([^)]*\\bserialize\\s*=\\s*"([^"]*)"`).exec(inner)?.[1]
+  const own = serdeItems(attrs)
+  const text = (name: string): string | undefined => {
+    const item = own.get(name)
+    return item?.text ?? items(item?.inner ?? '').get('serialize')?.text
+  }
   return {
-    rename: str('rename'),
-    renameAll: str('rename_all'),
-    renameAllFields: str('rename_all_fields'),
-    tag: str('tag'),
-    content: str('content'),
-    untagged: /\buntagged\b/.test(inner),
-    transparent: /\btransparent\b/.test(inner),
-    skip: /\bskip\b|\bskip_serializing\b/.test(inner),
-    optional: /\bdefault\b|\bskip_serializing_if\b/.test(inner),
-    flatten: /\bflatten\b/.test(inner),
-  } as Serde
+    rename: text('rename'),
+    renameAll: text('rename_all'),
+    renameAllFields: text('rename_all_fields'),
+    tag: text('tag'),
+    content: text('content'),
+    untagged: own.has('untagged'),
+    transparent: own.has('transparent'),
+    skip: own.has('skip') || own.has('skip_serializing') || !isBuilt(attrs),
+    default: own.has('default'),
+    skipIf: own.has('skip_serializing_if'),
+    flatten: own.has('flatten'),
+  }
 }
 
 /** serde's `rename_all` for a variant name (PascalCase in Rust). */
@@ -203,7 +240,11 @@ export function dataRef(
 }
 
 /** `pub(crate) r#type: Type`: the name and the type. */
-const FIELD = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:r#)?([A-Za-z_]\w*)\s*:\s*([\s\S]+)$/
+const FIELD = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:r#)?([\p{XIDS}_]\p{XIDC}*)\s*:\s*([\s\S]+)$/u
+
+/** Whether each field between a struct's braces can be read. */
+export const readable = (body: string): boolean =>
+  splitTop(body).every((field) => FIELD.test(leadingAttrs(field).rest))
 
 function namedFields(body: string, rule: string | undefined, allDefault: boolean) {
   const fields = []
@@ -216,9 +257,17 @@ function namedFields(body: string, rule: string | undefined, allDefault: boolean
     const rust = m[2] as string
     const raw = m[1] as string
     const name = s.rename ?? (rule ? renameField(raw, rule) : raw)
-    const optional =
-      /^(?:(?:::)?(?:std|core)::option::)?Option\s*</.test(rust) || s.optional || allDefault
-    fields.push({ name, rust, optional, flatten: s.flatten, public: /^pub\s/.test(rest) })
+    const missing =
+      /^(?:(?:::)?(?:std|core)::option::)?Option\s*</.test(rust) || s.default || allDefault
+    fields.push({
+      name,
+      rust,
+      optional: missing || s.skipIf,
+      missing,
+      skipIf: s.skipIf,
+      flatten: s.flatten,
+      public: /^pub\s/.test(rest),
+    })
   }
   return fields
 }
@@ -226,7 +275,7 @@ function namedFields(body: string, rule: string | undefined, allDefault: boolean
 /** Named fields in their JSON form, shared by endpoint schemas and TypeScript declarations. */
 export function dataFields(attrs: string, body: string) {
   const s = serde(attrs)
-  return namedFields(body, s.renameAll, s.optional)
+  return namedFields(body, s.renameAll, s.default)
 }
 
 /** `{ a: string; b?: number }` (with the tag first), `&` flattened fields. */
@@ -332,7 +381,7 @@ export function scanDataTypes(code: string): DataType[] {
   for (let m = item.exec(code); m; m = item.exec(code)) {
     const attrs = attributesBefore(code, m.index)
     const derive = [...attrs.matchAll(/#\[\s*derive\s*\(([^)]*)\)/g)].map((d) => d[1]).join(',')
-    if (!/(?:^|[\s,:])Data\s*(?:,|$)/.test(derive) || m[3]) continue
+    if (!/(?:^|[\s,:])Data\s*(?:,|$)/.test(derive) || m[3] || !isBuilt(attrs)) continue
     const s = serde(attrs)
     const refs = new Set<string>()
     const { shape: f } = shape(code.slice(m.index + m[0].length))
@@ -344,7 +393,7 @@ export function scanDataTypes(code: string): DataType[] {
         .find((x) => !serde(x.attrs).skip)
       const fm = field && FIELD.exec(field.rest)
       ts = fm ? dataRef(fm[2] as string, refs) : 'unknown'
-    } else if (f.kind === 'named') ts = object(f.body, s.renameAll, s.optional, refs)
+    } else if (f.kind === 'named') ts = object(f.body, s.renameAll, s.default, refs)
     else if (f.kind === 'tuple') ts = tuple(f.body, refs)
     else ts = 'null'
     out.push({ name: m[2] as string, ts, refs: [...refs] })

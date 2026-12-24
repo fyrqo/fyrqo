@@ -32,7 +32,7 @@ loading project configuration. Arguments after `--` do not request help.
 | `fyrqo jobs failed` | The dead letters (`--limit <n>`, default 100), with the `database` driver: what every instance shares |
 | `fyrqo jobs retry <id>` | Queues a dead letter again, its attempts counted from zero |
 | `fyrqo jobs send <name> [json]` | Queues a run of a job, with a JSON payload, for a server's runner to pick up |
-| `fyrqo check` | Check project setup, routes and island modules without bundling. Use `fyrqo check --json` for diagnostics and the island list. Errors exit 1 |
+| `fyrqo check` | Check project setup, routes and island modules without bundling, and name [files and exports that are a letter off](/docs/routing#names-that-are-a-letter-off). Use `fyrqo check --json` for diagnostics and the island list. Errors exit 1 |
 | `fyrqo mcp` | Run the [local assistant tools](/docs/ai) over stdio |
 | `fyrqo doctor` | Checks the project and says how to fix what it finds: a Bun too old, old `@fyrqo/*` packages, a different installed `fyrqo`, config options that don't exist, a Rust crate on another release of the `fyrqo` crate, two services with the same address, generated types missing or older than the routes, `tsconfig.json` without them, `.env` files git would commit. Exits with 1 when something must be fixed |
 | `fyrqo info` | Prints the versions (Fyrqo, Bun, and the Node version Bun stands for), the OS, the adapter, the backend and the features in use, to paste into a bug report. No secrets and no environment values |
@@ -59,8 +59,8 @@ loading project configuration. Arguments after `--` do not request help.
 | Option | What it does |
 | --- | --- |
 | `--runtime <ts\|rust>` | Build for this runtime (env `FYRQO_RUNTIME`; default `backend.runtime`) |
-| `--include <paths>` | Serve only the routes under these comma-separated paths (env `FYRQO_ROUTES_INCLUDE`) |
-| `--exclude <paths>` | Leave out the routes under these paths (env `FYRQO_ROUTES_EXCLUDE`) |
+| `--include <paths>` | Serve only the routes under these comma-separated paths. `fyrqo build` leaves the others out of the build; `dev`, `preview`, `start`, `routes` and the built server [narrow what is served](/docs/api-mode#narrow-a-deployment) (env `FYRQO_ROUTES_INCLUDE`) |
+| `--exclude <paths>` | Leave out the routes under these paths, in the same places (env `FYRQO_ROUTES_EXCLUDE`) |
 | `--service <name>`, `--all` | Select named apps for `dev`, `build` and `preview`. Use `--service` for a single app in translation commands |
 | `--parallel[=N]` | Run selected apps concurrently, or all apps when no names are given. Defaults to two at a time when present |
 | `--host <address>` | Bind dev or preview to an interface. Defaults to `127.0.0.1`. Use a LAN IP only on a network you trust. |
@@ -73,6 +73,12 @@ loading project configuration. Arguments after `--` do not request help.
 | `--sbom` | `build`: also write the app's SBOM, CycloneDX JSON, to `dist/sbom.cdx.json` (config `sbom`). See [Supply chain](/docs/security#supply-chain) |
 | `-v`, `--version` | Prints the version |
 | `-h`, `--help` | Prints usage |
+
+A command stops at an option it does not read, such as a misspelt `--exlude`, and at one without a value, such as
+`--exclude "$NOT_SET"`. The built server does the same. Options of your own go after `--`:
+`bun dist/index.js --port 8080 -- --my-option`, or `fyrqo start -- --my-option`. An option of the server stops it there,
+since the server would not read it. A package manager can hand on a `--` that you write for it, so leave that out:
+`pnpm start --port 8080`.
 
 ## Resource controls
 
@@ -377,7 +383,7 @@ Use `--port 0` to let the OS assign a port, or `--port 4100 --strict-port` to re
 Local preview binds `127.0.0.1`. Use the URL printed after binding. A deployment's `PORT` or `HOST` does not override the local preview.
 Rebuild older Rust binaries to get preview retries. [Named services](/docs/services) can each have a port.
 
-Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000. [Services started together](/docs/services#fyrqo-build-and-fyrqo-start) without a port of their own count up from there.
+Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000. They do not start when `$PORT` is no port, and neither does a Rust server. [Services started together](/docs/services#fyrqo-build-and-fyrqo-start) without a port of their own count up from there.
 
 ## Other host names in dev
 

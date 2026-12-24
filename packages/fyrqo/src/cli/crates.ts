@@ -20,8 +20,12 @@ import {
   type DataType,
   dataFields,
   dataRef,
+  isBuilt,
+  leadingAttrs,
   matching,
+  readable,
   scanDataTypes,
+  serdeItems,
   splitTop,
 } from './data-types.ts'
 import { ADDON_DEPENDENCIES, ADDON_LIB, addonLoader } from './rust-addon.ts'
@@ -61,8 +65,14 @@ export interface RustExport {
 
 export interface RustStruct {
   name: string
-  fields: { name: string; rust: string; optional: boolean }[]
-  customSerde?: boolean
+  /** `missing`: a body can go without it. `skipIf`: an answer can. `optional`: either, as TypeScript has one type. */
+  fields: { name: string; rust: string; optional: boolean; missing: boolean; skipIf: boolean }[]
+  /** What serde does to it that a contract can't say: `#[serde(flatten)]`. */
+  custom?: string
+  /** The same for a body alone. */
+  customBody?: string
+  /** `#[serde(deny_unknown_fields)]` */
+  strict?: boolean
 }
 
 /** Cloudflare Worker entries a crate defines (RFC 0003 §7), as paths from the crate root. */
@@ -200,23 +210,75 @@ function addMarked(
     crate.worker.queues.push({ queue: textOf(args) ?? '', path: path(name) })
 }
 
+/** What serde changes about the JSON of a struct in a way that a contract can't say. */
+const CUSTOM = [
+  'transparent',
+  'flatten',
+  'with',
+  'serialize_with',
+  'deserialize_with',
+  'skip_serializing',
+  'skip_deserializing',
+  'from',
+  'into',
+  'try_from',
+  'tag',
+]
+
+/** The first of these attributes on a struct or on a field of it, as it is written. */
+function customOf(attrs: string, body: string): string | undefined {
+  for (const text of [attrs, ...splitTop(body).map((field) => leadingAttrs(field).attrs)]) {
+    if (!isBuilt(text)) continue
+    const own = serdeItems(text)
+    const name = CUSTOM.find((item) => own.has(item))
+    if (name) return `#[serde(${name})]`
+    // One name to read and one to write.
+    for (const item of ['rename', 'rename_all'])
+      if (own.get(item)?.inner) return `#[serde(${item}(…))]`
+  }
+  return undefined
+}
+
 /** Structs with named fields: an approximate TS type (prefer `#[derive(fyrqo::Data)]`), and an endpoint's schema. */
 function structsIn(code: string): RustStruct[] {
   const head = /\bpub\s+struct\s+([A-Za-z_]\w*)\s*\{/g
-  return Array.from(code.matchAll(head), ({ 0: all, 1: name = '', index }) => {
+  return Array.from(code.matchAll(head)).flatMap(({ 0: all, 1: name = '', index }) => {
     const attrs = attributesBefore(code, index)
+    if (!isBuilt(attrs)) return []
     const open = index + all.length - 1
     const body = code.slice(open + 1, matching(code, open))
     const named = dataFields(attrs, body)
     const fields = /\bData\b/.test(attrs) ? named : named.filter((f) => f.public)
-    const customSerde =
-      fields.length !== named.length ||
-      /#\[\s*serde\([^\]]*\b(?:transparent|flatten|with|serialize_with|deserialize_with|skip_serializing|skip_deserializing|from|into|try_from|tag|serialize|deserialize)\b/.test(
-        attrs + body,
-      )
-    return { name, fields, ...(customSerde && { customSerde }) }
+    const custom =
+      customOf(attrs, body) ??
+      (readable(body) ? undefined : 'a field that the build cannot read') ??
+      (fields.length === named.length
+        ? undefined
+        : 'a private field: make it public, or derive `fyrqo::Data`')
+    const alias = splitTop(body).some((f) => serdeItems(leadingAttrs(f).attrs).has('alias'))
+    return [
+      {
+        name,
+        fields,
+        ...(custom && { custom }),
+        ...(alias && { customBody: '#[serde(alias)]' }),
+        ...(serdeItems(attrs).has('deny_unknown_fields') && { strict: true }),
+      },
+    ]
   })
 }
+
+/**
+ * The types with a `Serialize` or `Deserialize` of their own: nothing says what their JSON is. The trait stands right
+ * before the `for`; as the bound of a type (`impl<T: Serialize> From<T> for …`) it is another trait's.
+ */
+const byHand = (code: string): string[] =>
+  Array.from(
+    code.matchAll(
+      /\b(?:Serialize|Deserialize\s*<\s*'\w+\s*>)\s*for\s+(?:(?:::\s*)?\w+\s*::\s*)*(\w+)/g,
+    ),
+    ([, name = '']) => name,
+  )
 
 /** Reads one crate for a build: what Fyrqo's attributes stand on in its files, and its serde structs. */
 function scan(from: AppCrate, target?: RustTarget): CrateInfo | undefined {
@@ -242,6 +304,7 @@ function scan(from: AppCrate, target?: RustTarget): CrateInfo | undefined {
     return { file, source, module: modulePath(lib, file) }
   })
   const absent = files.flatMap((f) => f.source.absent.map((name) => joined(f.module, name)))
+  const own = new Set(files.flatMap((f) => byHand(f.source.code)))
   for (const { file, source, module } of files) {
     if (absent.some((name) => `${module}::`.startsWith(`${name}::`))) continue
     const path = (name: string, inner: string): string => joined(ident, module, inner, name)
@@ -256,7 +319,12 @@ function scan(from: AppCrate, target?: RustTarget): CrateInfo | undefined {
       )
     halves.push(readRustHalves(source, path))
     crate.data.push(...scanDataTypes(source.attributed))
-    crate.structs.push(...structsIn(source.attributed))
+    for (const struct of structsIn(source.attributed))
+      crate.structs.push(
+        own.has(struct.name)
+          ? { ...struct, custom: 'a Serialize or Deserialize of its own' }
+          : struct,
+      )
   }
   return { ...crate, plugins: rustHalves(halves) }
 }

@@ -270,7 +270,8 @@ class LiteralSchema<T extends string | number | boolean | null> extends Schema<T
     super()
   }
   protected body(): JsonSchema {
-    return { const: this.value }
+    // The type says what a text of a form or query stands for: `accept=true` is no `'true'`.
+    return { type: this.value === null ? 'null' : typeof this.value, const: this.value }
   }
 }
 

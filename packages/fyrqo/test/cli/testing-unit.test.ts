@@ -84,6 +84,37 @@ describe('testClient', () => {
     await client.fetch('/logout')
     expect(client.cookies.size).toBe(0)
   })
+  test('follows a redirect with the method, body and headers that fetch sends', async () => {
+    const seen: string[] = []
+    const moved = async (request: Request): Promise<Response> => {
+      const status = Number(new URL(request.url).searchParams.get('status'))
+      const { method, headers } = request
+      if (status)
+        return new Response(null, { status, headers: { location: '/new', 'set-cookie': 'at=new' } })
+      const sent = [method, await request.text(), headers.get('content-type'), headers.get('x-id')]
+      seen.push([...sent, headers.get('cookie')].map(String).join(' '))
+      return new Response('{}')
+    }
+    const client = testClient(moved, { followRedirects: true })
+    for (const [method, ...statuses] of [
+      ['POST', 301, 302, 303, 307, 308],
+      ['PUT', 302, 303, 308],
+      ['HEAD', 303],
+    ] as const)
+      for (const status of statuses) {
+        client.cookies.set('at', 'old')
+        const init = { method, headers: { 'x-id': '7', 'content-type': 'text/plain' } }
+        const body = method === 'HEAD' ? {} : { body: 'hi' }
+        await client.fetch(`/old?status=${status}`, { ...init, ...body })
+      }
+    const get = 'GET  null 7 at=new'
+    const again = (method: string, body: string) => `${method} ${body} text/plain 7 at=new`
+    expect(seen).toEqual([
+      ...[get, get, get, again('POST', 'hi'), again('POST', 'hi')],
+      ...[again('PUT', 'hi'), get, again('PUT', 'hi')],
+      again('HEAD', ''),
+    ])
+  })
   test('leaves redirects to the test by default, and takes { fetch }', async () => {
     const client = testClient({ fetch: app }, { cookies: false })
     const res = await client.fetch('/login')

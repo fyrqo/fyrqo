@@ -229,16 +229,12 @@ describe('sessions.md, limits', () => {
   })
 
   test('a retry with the same key makes one order', async () => {
-    const { 'src/routes/api/orders/+server.ts': printed = '' } = samples(
+    const { 'src/routes/api/orders/+server.ts': endpoint = '' } = samples(
       section('sessions.md', '## Idempotency keys'),
     )
     const root = write({
       'fyrqo.config.ts': CONFIG,
-      'src/routes/api/orders/+server.ts': `${printed}
-        export const POST = async (ctx) => {
-          const { lastInsertRowid } = await ctx.db.run('INSERT INTO orders (total) VALUES (?)', [29])
-          return json({ id: String(lastInsertRowid) })
-        }`,
+      'src/routes/api/orders/+server.ts': endpoint,
     })
     withTables(root, 'CREATE TABLE orders (id INTEGER PRIMARY KEY, total)')
     const app = await load(root)

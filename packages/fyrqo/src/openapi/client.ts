@@ -17,6 +17,7 @@ import {
 } from '#router'
 import { ApiError, type Result } from './errors.ts'
 import type { RetryPolicy } from './retry.ts'
+import type { WithoutProblem } from './route.ts'
 import { eventStream, pages, upload } from './transfer.ts'
 
 /** Filled in by the generated `.fyrqo/types/api.d.ts`. */
@@ -62,10 +63,6 @@ export interface Operation {
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete'
 
 type Get<T, K> = K extends keyof T ? T[K] : never
-/** `/api/users/[id]` → `/api/users/{id}` (as `openapiPath` does). */
-type OpenApiPath<S extends string> = S extends `${infer A}[${infer K}]${infer B}`
-  ? `${A}{${K extends `[${infer O}` ? O : K extends `...${infer R}` ? R : K}}${OpenApiPath<B extends `]${infer C}` ? C : B>}`
-  : S
 type HasKeys<T> = [keyof T] extends [never] ? false : string extends keyof T ? false : true
 
 /** An endpoint function's operation: from `route()`'s types, else from the route and `json()`. */
@@ -79,32 +76,44 @@ type InPath<P> =
       ? { params?: P }
       : { params: P }
     : unknown
-/** `route()`'s types, when `Fn` has them; `Plain` otherwise. */
-type TypedOp<Fn, Plain> = Fn extends {
-  readonly '~types'?: infer T
-}
-  ? [NonNullable<T>] extends [never]
-    ? Plain
-    : NonNullable<T> extends { params: unknown; query: unknown; body: unknown; response: unknown }
-      ? CallArgs<NonNullable<T>>
-      : Plain
-  : Plain
-/** A `route()`'s or contract's types as the client takes them: only the parts it has. */
-type CallArgs<T> = T extends { params: infer P; query: infer Q; body: infer B; response: infer Res }
-  ? InPath<P> &
-      (HasKeys<Q> extends true ? { query: Q } : unknown) &
-      ([B] extends [undefined] ? unknown : { body: B }) & { response: Res } & (T extends {
+/** `route()`'s types, or those of the contract `Fn` implements; `Plain` otherwise. */
+type TypedOp<Fn, Plain> = Fn extends { readonly '~types'?: infer T }
+  ? OpOfTypes<NonNullable<T>, Plain>
+  : Fn extends { readonly contract: { readonly '~types'?: infer T } }
+    ? OpOfTypes<NonNullable<T>, Plain>
+    : Plain
+type OpOfTypes<T, Plain> = [T] extends [never]
+  ? Plain
+  : T extends { params: unknown; query: unknown; body: unknown; response: unknown }
+    ? CallArgs<T>
+    : Plain
+/** A `route()`'s or contract's types as a call has them: the parts it sends, and what comes back. */
+type CallArgs<T> = T extends { response: infer Res }
+  ? Sent<T extends { input: infer I } ? I : T> & { response: Res; validated: T } & (T extends {
         responses: infer Rs
       }
         ? { responses: Rs }
         : unknown)
+  : never
+type Sent<I> = I extends { params: infer P; query: infer Q; body: infer B }
+  ? InPath<P> &
+      (Q extends Record<string, never>
+        ? unknown
+        : { query: unknown extends Q ? Record<string, unknown> : Q }) &
+      (unknown extends B
+        ? { body: B }
+        : [B] extends [undefined]
+          ? unknown
+          : undefined extends B
+            ? { body?: B }
+            : { body: B })
   : never
 type PlainOp<R extends string, Fn> = ParamsOp<RouteParams<R>, SearchInput<R>, Fn>
 /** A plain handler's operation, from its params, its query and what it returns (`json()`'s data). */
 type ParamsOp<P, Q, Fn> = InPath<P> & {
   query: Q
   response: Fn extends (...a: never[]) => infer Ret
-    ? Awaited<Ret> extends { readonly '~data'?: () => infer D }
+    ? WithoutProblem<Awaited<Ret>> extends { readonly '~data'?: () => infer D }
       ? D
       : unknown
     : unknown
@@ -118,14 +127,12 @@ type EndpointOps<R extends string> = {
 }
 
 /**
- * The app's endpoints by route id, typed from their modules; when the OpenAPI document
- * describes the same path, its schema-derived types win.
+ * The app's endpoints by route id, typed from their modules: the same on every machine, whether or not a build has
+ * written the OpenAPI document's types (`ApiPaths`, by `/api/users/{id}`) there.
  */
-export type RoutePaths = {
-  [R in EndpointId]: OpenApiPath<R> extends keyof ApiPaths
-    ? ApiPaths[OpenApiPath<R>]
-    : EndpointOps<R>
-}
+export type RoutePaths = { [R in EndpointId]: EndpointOps<R> }
+/** Every path of the app's own API: a route id, or a path as its OpenAPI document spells it. */
+export type AppPaths = RoutePaths & Omit<ApiPaths, keyof RoutePaths>
 /**
  * One service's endpoints (RFC 0031 §3), by route id: `fyrqo sync` writes each service's routes (`params` and the
  * `endpoint` module) into `Services`, and this types them as the app's own endpoints are typed, from the same
@@ -158,7 +165,8 @@ type ModuleQuery<Mod> = Mod extends {
   : Record<string, unknown>
 
 type PathsWith<P, M extends Method> = {
-  [K in keyof P]: P[K] extends Record<M, Operation> ? K : never
+  // By the method's name alone: to look at the operation, TypeScript would work out the types of every endpoint.
+  [K in keyof P]: M extends keyof P[K] ? K : never
 }[keyof P] &
   string
 type OpOf<P, K extends keyof P, M extends Method> = P[K] extends Record<M, infer O> ? O : never
@@ -176,17 +184,21 @@ export interface CallOptions {
 // A server File need not have a filename on the sending side. Only multipart fields widen.
 type UploadField<T> = T extends File ? Blob : T
 type UploadBody<T> = T extends object ? { [K in keyof T]: UploadField<T[K]> } : T
+type UploadBodies<T> = { [K in keyof T]: UploadBody<T[K]> }
+/** What a call takes: each part the operation has, required when the server would refuse a call without it. */
 type Input<O> = ('params' extends keyof O ? Pick<O, keyof O & 'params'> : { params?: undefined }) &
-  (O extends { query: infer X } ? { query?: X } : { query?: undefined }) &
-  (O extends { body: infer X } ? { body: UploadBody<X> } : { body?: undefined }) &
+  (O extends { query: infer X }
+    ? Record<never, never> extends X
+      ? { query?: X }
+      : { query: X }
+    : { query?: undefined }) &
+  ('body' extends keyof O ? UploadBodies<Pick<O, keyof O & 'body'>> : { body?: undefined }) &
   CallOptions
 /** A call that throws `ApiError` for an answer that isn't 2xx (the default). */
 type Args<O> = Input<O> & { throw?: true }
 /** A call that resolves to `{ ok, … }` whatever the status. */
 type ResultArgs<O> = Input<O> & { throw: false }
-type ArgList<O> = O extends { params: unknown } | { body: unknown }
-  ? [args: Args<O>]
-  : [args?: Args<O>]
+type ArgList<O> = Record<never, never> extends Input<O> ? [args?: Args<O>] : [args: Args<O>]
 type Res<O> = O extends { response: infer R } ? R : unknown
 
 /** One try of a call, as the hooks see it: a hook may change `url` or `init` (`init.headers.set(…)`). */
@@ -263,14 +275,16 @@ interface Callable {
 }
 type CallOp<C> = C extends { readonly '~types'?: infer T } ? CallArgs<NonNullable<T>> : never
 
-/** `call(contract, args)`: the contract's method and path, typed by its schemas. */
 type JsonOnly<O> = O extends { response: AsyncIterable<unknown> }
   ? never
-  : O extends { body: infer B }
-    ? [Extract<B[keyof B], Blob>] extends [never]
+  : O extends { body?: infer B }
+    ? unknown extends B
       ? unknown
-      : never
+      : [Extract<B | NonNullable<B>[keyof NonNullable<B>], Blob | FormData>] extends [never]
+        ? unknown
+        : never
     : unknown
+/** `call(contract, args)`: the contract's method and path, typed by its schemas. */
 interface Call<Data extends boolean = false> {
   <C extends Callable>(
     contract: C & (Data extends true ? unknown : JsonOnly<CallOp<C>>),
@@ -390,7 +404,7 @@ const sleep = (ms: number, signal: AbortSignal | undefined): Promise<void> =>
  * Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI paths. `timeout`, `retry` and the
  * hooks apply to every call; a call's own `timeout` and `retry` win.
  */
-export function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
+export function createClient<P = AppPaths>(options?: ClientOptions): Client<P>
 // One request per method, whatever the path: the types of `P` describe what the server answers, which the client
 // can only send and hand back. What runs is the untyped client; the signature above is the typed view of it.
 export function createClient<P>(options: ClientOptions = {}): Client<P> | UntypedClient {
@@ -398,9 +412,14 @@ export function createClient<P>(options: ClientOptions = {}): Client<P> | Untype
 }
 
 /** Create the opt-in data client. JSON-only clients tree-shake the file, cursor and event code. */
-export function createDataClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): DataClient<P>
+export function createDataClient<P = AppPaths>(options?: ClientOptions): DataClient<P>
 export function createDataClient<P>(options: ClientOptions = {}): DataClient<P> | UntypedClient {
-  const client = transport(options, upload, eventStream)
+  const accept = 'application/json, text/event-stream'
+  const client = transport(
+    { ...options, headers: { accept, ...plain(options.headers) } },
+    upload,
+    eventStream,
+  )
   return Object.assign(client, {
     pages: (path: string, args: Loose = {}) => pages(client.get, path, args),
   })
@@ -420,6 +439,12 @@ function warnDeprecated(response: Response, op: string): boolean {
   return true
 }
 
+/** An answer that is not 2xx, before the types of the call say more. */
+type Refused = { status: number; problem: unknown }
+
+/** Headers by name, to put some over others. */
+const plain = (headers?: HeadersInit) => Object.fromEntries(new Headers(headers))
+
 function transport(
   options: ClientOptions,
   encode?: typeof upload,
@@ -437,12 +462,13 @@ function transport(
   const call =
     (method: string) =>
     async (path: string, args: Loose = {}): Promise<unknown> => {
-      const headers = new Headers(options.headers)
-      for (const [k, v] of new Headers(args.headers)) headers.set(k, v)
-      const form = encode?.(args.body, headers)
-      if (!headers.has('accept')) headers.set('accept', 'application/json')
-      const body = form ?? JSON.stringify(args.body)
-      if (typeof body === 'string') headers.set('content-type', 'application/json')
+      const headers = new Headers({
+        accept: 'application/json',
+        ...(args.body !== undefined && { 'content-type': 'application/json' }),
+        ...plain(options.headers),
+        ...plain(args.headers),
+      })
+      const body = encode?.(args.body, headers) ?? JSON.stringify(args.body)
       const url = buildUrl(base, path, args.params, args.query)
       const { signal: caller, timeout = options.timeout, retry = options.retry } = args
       const op = `${method} ${path}`
@@ -483,15 +509,24 @@ function transport(
           typeof process === 'object' &&
           process.env.NODE_ENV !== 'production' &&
           response &&
-          !warned?.has(op)
-        ) {
-          if (warnDeprecated(response, op)) {
-            warned ??= new Set()
-            warned.add(op)
+          !warned?.has(op) &&
+          warnDeprecated(response, op)
+        )
+          warned = (warned ?? new Set<string>()).add(op)
+        // Read here, so that an answer that breaks off is a failed try, as one that never came.
+        if (response?.ok)
+          try {
+            const stream = decode?.(response)
+            if (stream) limit?.stop?.()
+            const data = stream ?? (await read(response))
+            if (method !== 'GET') dropPrefetched()
+            if (args.throw !== false) return data
+            return { ok: true, status: response.status, data, response }
+          } catch (e) {
+            failure = e
           }
-        }
         const wait =
-          retry && !caller?.aborted && !response?.ok
+          retry && !caller?.aborted
             ? retry({
                 attempt: attempt + 1,
                 method,
@@ -506,22 +541,11 @@ function transport(
           await sleep(wait, caller)
           continue
         }
-        if (response)
+        if (response && !response.ok)
           try {
-            const stream = decode?.(response)
-            if (stream) limit?.stop?.()
-            const data = stream ?? (await read(response))
-            if (response.ok) {
-              if (method !== 'GET') dropPrefetched()
-              return args.throw === false
-                ? { ok: true, status: response.status, data, response }
-                : data
-            }
-            failure = new ApiError<{ status: number; problem: unknown }>(
-              response.status,
-              typeof data === 'object' ? data : null,
-              response,
-            )
+            const data = await read(response)
+            const problem = typeof data === 'object' ? data : null
+            failure = new ApiError<Refused>(response.status, problem, response)
           } catch (e) {
             failure = e
           }

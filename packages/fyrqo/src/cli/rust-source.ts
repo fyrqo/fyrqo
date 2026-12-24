@@ -2,7 +2,7 @@
  * Rust source as the build reads it, without compiling it: what is code, what a text, a character or a comment only
  * shows, and what Fyrqo's attributes (`#[fyrqo::export]`, `#[fyrqo::api(…)]`, …) stand on.
  */
-import { leadingAttrs, matching, splitTop } from './data-types.ts'
+import { leadingAttrs, matching, NOT_BUILT, splitTop } from './data-types.ts'
 
 /** Fyrqo's attributes, as `crates/fyrqo-macros` has them, each with what it stands on. */
 export const RUST_MARKS = {
@@ -160,15 +160,21 @@ interface Attribute {
   args: string
 }
 
-/** What stands between the brackets of `#[…]`. `cfg_attr` gives what it adds, unless its condition never holds. */
-function attributesIn(text: string, build?: RustBuildOf): Attribute[] {
+/** What stands between the brackets of `#[…]`: its path, and what is in its parentheses. */
+function attributeIn(text: string): Attribute {
   const [, written = '', args = ''] =
     /^\s*((?:::\s*)?\w+(?:\s*::\s*\w+)*)\s*(?:[([{]([\s\S]*)[)\]}]\s*)?$/.exec(text) ?? []
-  const path = written.replace(/\s/g, '')
-  if (path !== 'cfg_attr') return [{ path, args }]
+  return { path: written.replace(/\s/g, ''), args }
+}
+
+/** What the build has for `#[text]`: `cfg_attr` gives what it adds, and a condition that never holds is `false`. */
+function resolved(text: string, build?: RustBuildOf): string[] {
+  const { path, args } = attributeIn(text)
+  if (path === 'cfg') return [holds(args, build) === false ? NOT_BUILT : text]
+  if (path !== 'cfg_attr') return [text]
   const [condition = '', ...added] = splitTop(args)
   if (holds(condition, build) === false) return []
-  return added.flatMap((attribute) => attributesIn(attribute, build))
+  return added.flatMap((attribute) => resolved(attribute, build))
 }
 
 /** The attributes of one item, and where it begins. */
@@ -198,11 +204,12 @@ function groups(
       from = t.end
     }
     text += code.slice(from, end)
-    attributed += `${code.slice(at, m.index)}#[${text}]`
+    const written = resolved(text, build)
+    attributed += code.slice(at, m.index) + written.map((a) => `#[${a}]`).join('')
     at = end + 1
     thing.lastIndex = at
     const item = thing.exec(code)?.index ?? code.length
-    const own = attributesIn(text, build).map((a) => ({ ...a, at: m.index }))
+    const own = written.map((a) => ({ ...attributeIn(a), at: m.index }))
     const last = found.at(-1)
     if (last?.item === m.index) {
       last.attributes.push(...own)

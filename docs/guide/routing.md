@@ -98,6 +98,21 @@ export default function Layout(props: LayoutProps<'/'>) {
 
 Layouts nest from the routes root down. They can also export `loader` and `head`. A page's `head` overrides its layouts' values. A layout's id is its folder, route groups kept: `LayoutProps<'/(app)'>`. A layout that is there for its `rules` or its `guard` alone returns its children: `export default ({ children }: LayoutProps) => children`.
 
+## Names that are a letter off
+
+Fyrqo finds files and exports by their names. One that is a step off would be left out without a word, so
+`fyrqo build`, `fyrqo dev` and `fyrqo check` say where it is and what the name is:
+
+- **Files:** `+Layout.tsx`, an `about.tsx` or `about/page.tsx` that nothing imports, a folder `:id`, `src/hooks.tsx`,
+  `src/middleware.ts`, `fyrqo.config.js`, and a job or channel in a folder of its own.
+- **Exports:** `gaurd`, `laoder` or `ratelimit`, and `rateLimit` in a layout, which goes in the layout's `rules`.
+- **What an export is:** a `rateLimit` without its `window`, a `+server.ts` without a method, a handler that returns
+  `{ … }` instead of `json({ … })`, and `window` or `document` in code that a server runs.
+
+The build stops where an access check would not run (`guard`, `before`, `handle`), where a rule has the wrong shape and
+where an endpoint has no answer. It warns of the rest. `fyrqo dev` only warns, except for a rule or a `guard` of the wrong
+shape: the app answers with that message until it is right.
+
 ## Route rules
 
 How a route is served (its cache, rate limit, headers, CORS, body limit, timeout, response cache and prerendering) is

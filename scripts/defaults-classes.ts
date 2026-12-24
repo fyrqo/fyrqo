@@ -31,6 +31,9 @@ const PUBSUB_TOPICS =
 const SCHEMA_RULE =
   'A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`.'
 
+const LARGE_BODY =
+  "How a long body for a library's schema is checked, so that a million wrong values cost no memory. The answer is the same."
+
 const OWN_PARTS =
   "A header between Fyrqo's own parts (the build, the server, the client router), which ship together."
 
@@ -385,6 +388,8 @@ export const CLASSES: Record<string, DefaultClass> = {
     'From this age on, a temporary file of `ctx.files` was left by a crash and is removed.',
   ),
   SCHEMA_MAX_ISSUES: fixed('Bounded error response on both runtimes.'),
+  SCHEMA_LARGE_BODY: fixed(LARGE_BODY),
+  SCHEMA_SAMPLE: fixed(LARGE_BODY),
   SCHEMA_MAX_DEPTH: fixed(
     'How many lists and objects inside each other a check goes through, on both runtimes.',
   ),

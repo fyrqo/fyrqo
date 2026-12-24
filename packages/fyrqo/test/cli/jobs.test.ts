@@ -140,6 +140,17 @@ export default job({ attempts: 1, run: () => writeFileSync(${JSON.stringify(join
     expect(row()).toEqual([{ id: expect.any(String), state: 'queued', attempts: 0 }])
     db.run("UPDATE fyrqo_jobs SET state = 'failed', attempts = 1")
     const { id } = db.query<{ id: string }, []>('SELECT id FROM fyrqo_jobs').get() ?? { id: '' }
+    // A value may follow a `=`, and an option may come first.
+    for (const args of [
+      ['--limit=1', 'failed'],
+      ['failed', '--limit', '1'],
+    ]) {
+      log.mockClear()
+      await jobsCommand(config, args)
+      expect([args, log.mock.calls.join('\n')]).toEqual([args, expect.stringContaining(id)])
+    }
+    const wrong = jobsCommand(config, ['failed', '--limit', 'all'])
+    await expect(wrong).rejects.toThrow('--limit needs a whole number from 1')
     await jobsCommand(config, ['retry', id])
     await Bun.sleep(100)
     expect(row()).toEqual([{ id, state: 'queued', attempts: 0 }])

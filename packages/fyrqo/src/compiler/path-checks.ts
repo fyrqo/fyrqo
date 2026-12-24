@@ -24,6 +24,8 @@ interface Scope {
   names: Map<string, Kind>
   /** The constants among them that hold no page's address. */
   others: Set<string>
+  /** Those that are a table by address. */
+  tables: Set<string>
   outer?: Scope
 }
 
@@ -51,6 +53,8 @@ const DECODERS = new Set(['decodeURI', 'decodeURIComponent', 'String'])
 /** `path.startsWith(x)`, and `x.test(path)`. */
 const ON_PATH = new Set(['endsWith', 'includes', 'indexOf', 'match', 'search', 'startsWith'])
 const WITH_PATH = new Set(['exec', 'has', 'includes', 'indexOf', 'test'])
+/** What asks a table for an address: `RULES.get(path)`, `ADMIN.test(ctx.url)`. */
+const IN_TABLE = new Set(['exec', 'get', 'has', 'test'])
 
 /** An expression without its TypeScript wrappers and `?.` chain. */
 function plain(value: unknown): AnyNode | undefined {
@@ -153,8 +157,27 @@ function namesPage(value: unknown, scope: Scope, file: File): boolean {
 const isPage = (value: unknown, scope: Scope, file: File): boolean =>
   plain(value)?.value === '/' ? !file.noPages.has('/') : namesPage(value, scope, file)
 
+/** `{ '/admin': … }`, `new Map([['/admin', …]])`, a `URLPattern`, or a constant that is one. */
+function isTable(value: unknown, scope: Scope, file: File): boolean {
+  const e = plain(value)
+  const name = nameOf(e)
+  if (name) return scopeOf(name, scope)?.tables.has(name) ?? false
+  if (e?.type === 'ObjectExpression')
+    return asNodes(e.properties).some(
+      ({ key, computed }) =>
+        (computed || asNode(key)?.type === 'Literal') && isPage(key, scope, file),
+    )
+  const made = e?.type === 'NewExpression' ? nameOf(e.callee) : undefined
+  if (made !== 'Map') return made === 'URLPattern'
+  return asNodes(plain(asNodes(e?.arguments)[0])?.elements).some((entry) =>
+    isPage(asNodes(entry.elements)[0], scope, file),
+  )
+}
+
 function isCheck(node: AnyNode, scope: Scope, file: File): boolean {
   const isPath = (v: unknown): boolean => kindOf(v, scope) === 'path'
+  if (node.type === 'MemberExpression')
+    return node.computed === true && isPath(node.property) && isTable(node.object, scope, file)
   if (node.type === 'SwitchStatement')
     return isPath(node.discriminant) && asNodes(node.cases).some((c) => isPage(c.test, scope, file))
   if (node.type === 'BinaryExpression') {
@@ -167,9 +190,16 @@ function isCheck(node: AnyNode, scope: Scope, file: File): boolean {
   if (callee?.type !== 'MemberExpression') return false
   const method = property(callee) ?? ''
   const [first] = asNodes(node.arguments)
-  return isPath(callee.object)
-    ? ON_PATH.has(method) && namesPage(first, scope, file)
-    : WITH_PATH.has(method) && isPath(first) && namesPage(callee.object, scope, file)
+  const text = plain(first)?.value
+  // `url.href.includes('/admin')`: the only string that a URL gives as it is.
+  if (kindOf(callee.object, scope) === 'url' && !(typeof text === 'string' && text[0] === '/'))
+    return false
+  if (kindOf(callee.object, scope)) return ON_PATH.has(method) && namesPage(first, scope, file)
+  if (IN_TABLE.has(method) && isTable(callee.object, scope, file))
+    return [first, ...asNodes(plain(first)?.properties).map((p) => p.value)].some((v) =>
+      kindOf(v, scope),
+    )
+  return WITH_PATH.has(method) && isPath(first) && namesPage(callee.object, scope, file)
 }
 
 /** Notes what a node gives to names and to the app's functions, before its children are read. */
@@ -181,8 +211,11 @@ function learn(node: AnyNode, scope: Scope, file: File): void {
       bind(id, kindOf(init, scope), scope)
       if (!init || !name) continue
       if (FUNCTIONS.has(init.type)) file.named.set(init, name)
-      else if (node.kind === 'const' && !isPage(init, scope, file))
-        scopeOf(name, scope)?.others.add(name)
+      else if (node.kind === 'const') {
+        const own = scopeOf(name, scope) ?? scope
+        if (!isPage(init, scope, file)) own.others.add(name)
+        if (isTable(init, scope, file)) own.tables.add(name)
+      }
     }
   } else if (node.type === 'AssignmentExpression') {
     const kind = kindOf(node.right, scope)
@@ -202,7 +235,7 @@ function enter(node: AnyNode, outer: Scope, file: File): Scope {
   const names = scopeNames(node)
   if (!names.length) return outer
   const known = new Map(names.map((name): [string, Kind] => [name, undefined]))
-  const scope: Scope = { names: known, others: new Set(), outer }
+  const scope: Scope = { names: known, others: new Set(), tables: new Set(), outer }
   if (!FUNCTIONS.has(node.type)) return scope
   const kinds = file.args.get(file.named.get(node) ?? nameOf(node.id) ?? '')
   for (const [i, param] of asNodes(node.params).entries())
@@ -242,7 +275,8 @@ export function pathChecks(files: SourceFile[], noPages: readonly string[] = [])
   const programs = new Map<string, AnyNode>()
   /** Most modules never see the path: they neither read it nor hold a function that gets it. */
   const sees = (source: string): boolean =>
-    source.includes('pathname') || [...args.keys()].some((name) => source.includes(name))
+    /pathname|href|URLPattern/.test(source) ||
+    [...args.keys()].some((name) => source.includes(name))
   // A function gets the path from a caller that may stand in a later file: read again until nothing new is known.
   for (;;) {
     const known = args.size
@@ -253,7 +287,7 @@ export function pathChecks(files: SourceFile[], noPages: readonly string[] = [])
       programs.set(file, program)
       const found: AnyNode[] = []
       const imports = importedNames(program)
-      const scope: Scope = { names: new Map(), others: new Set() }
+      const scope: Scope = { names: new Map(), others: new Set(), tables: new Set() }
       read(program, scope, { noPages: new Set(noPages), args, imports, named: new Map(), found })
       for (const { start } of found) {
         const line = source.slice(0, start).split('\n').length

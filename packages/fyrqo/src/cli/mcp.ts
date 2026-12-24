@@ -68,7 +68,12 @@ const tools = [
   tool('config', 'List configuration options and defaults, optionally by key', { key: field }),
   tool('routes', 'Find routes, pages, endpoints and layouts', { path: field }),
   tool('check', 'Check project conventions and list islands', {
-    files: { type: 'array', items: field },
+    files: {
+      type: 'array',
+      items: field,
+      description:
+        'Only these source files, by their path from the project root: src/components/Card.tsx. Every file without it.',
+    },
   }),
   tool('size', 'Read the last production build sizes in bytes', { route: field, service }),
   tool(

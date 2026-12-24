@@ -1,4 +1,4 @@
-import { implement, problem, route, s } from 'fyrqo/openapi'
+import { type Infer, implement, problem, route, s } from 'fyrqo/openapi'
 import { json, type RouteDocs } from 'fyrqo/server'
 import { getUser, User } from '../../../../contracts/users.ts'
 
@@ -9,7 +9,7 @@ export const docs: RouteDocs = { group: 'Accounts/Users', order: 1 }
 export const GET = implement(getUser, async (_ctx, { params, query }) => {
   if (params.id === '00000000-0000-0000-0000-000000000000')
     return problem(404, { detail: `No user ${params.id}` })
-  const roles = query.expand ? ['viewer'] : []
+  const roles: Infer<typeof User>['roles'] = query.expand ? ['viewer'] : []
   return json({ id: params.id, name: 'Ada', roles, limit: query.limit })
 })
 

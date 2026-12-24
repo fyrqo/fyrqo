@@ -1,9 +1,10 @@
 import { MULTIPART_HEADERS } from '#config/defaults'
-import { fields, formField } from './fields.ts'
+import { fields, formField, repeated } from './fields.ts'
 import { uploadIssue } from './upload.ts'
 import type { Issue } from './validate.ts'
 
-const decoder = new TextDecoder()
+// A byte-order mark is a character of the field that starts with it.
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 const bad = 'Invalid multipart form'
 class Invalid extends Error {
   constructor(
@@ -23,10 +24,32 @@ function header(lines: string[], key: string): string | undefined {
   return undefined
 }
 
-/** Parameters are split only outside a quoted string. A semicolon in a filename is data. */
-function parameter(value: string, key: string): string | undefined {
-  for (const m of value.matchAll(/;\s*([^\s=;]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;\s]*))/g)) {
-    if (m[1]?.toLowerCase() === key) return m[2]?.replace(/\\(")/g, '$1') ?? m[3]
+/** Where the quoted text that starts at `from` ends. */
+function closing(header: string, from: number): number {
+  let i = from
+  while (i < header.length && header[i] !== '"') i += header[i] === '\\' ? 2 : 1
+  if (i < header.length) return i
+  // Each quote that is left has a `\` before it. The last one is the end: a browser sends the file `a\` as `"a\"`.
+  const last = header.lastIndexOf('"')
+  return last < from ? header.length : last
+}
+
+/** A parameter of a header: `; key=value`, or `; key="value"` in which a `;` is data and `\"` a quote. */
+function parameter(header: string, key: string): string | undefined {
+  let at = header.indexOf(';')
+  while (at >= 0) {
+    let next = header.indexOf(';', at + 1)
+    const text = header.slice(at + 1, next < 0 ? undefined : next)
+    const equals = text.indexOf('=')
+    let value = text.slice(equals + 1).trim()
+    if (equals >= 0 && value.startsWith('"')) {
+      const from = header.indexOf('"', at + 1 + equals) + 1
+      const to = closing(header, from)
+      value = header.slice(from, to).replace(/\\(")/g, '$1')
+      next = header.indexOf(';', to)
+    }
+    if (equals > 0 && text.slice(0, equals).trim().toLowerCase() === key) return value
+    at = next
   }
   return undefined
 }
@@ -35,7 +58,9 @@ type Bytes = Uint8Array<ArrayBuffer>
 const empty = new Uint8Array()
 const endHeaders = Uint8Array.of(13, 10, 13, 10)
 const crlf = Uint8Array.of(13, 10)
-const dash = Uint8Array.of(45, 45)
+const CR = 13
+const LF = 10
+const DASH = 45
 
 /** A prefix spanning two network reads stays in the cursor until the delimiter can be decided. */
 class Cursor {
@@ -61,7 +86,7 @@ class Cursor {
   ): Promise<{ bytes: Bytes; last: boolean }> {
     let buf = empty
     let n = 0
-    const append = (size: number) => {
+    const take = (size: number) => {
       if (!size) return
       check(n + size)
       if (buf.length < n + size) {
@@ -74,29 +99,30 @@ class Cursor {
       this.chunk = this.chunk.subarray(size)
     }
     const len = marker.length + (delimiter ? 2 : 0)
+    // Places that turn out not to be the marker are left where they are: each read is copied once, however many it has.
+    let at = 0
     for (;;) {
-      // Find a full CRLF first. Retain only a partial delimiter across reads.
-      let first = this.chunk.indexOf(10)
-      while (first >= 0 && (first === 0 || this.chunk[first - 1] !== 13))
-        first = this.chunk.indexOf(10, first + 1)
-      if (first < 0) {
-        append(this.chunk.length - (this.chunk.at(-1) === 13 ? 1 : 0))
+      const { chunk } = this
+      const found = chunk.indexOf(CR, at)
+      const start = found < 0 ? chunk.length : found
+      let same = 0
+      while (same < marker.length && chunk[start + same] === marker[same]) same++
+      const end = start + same
+      const whole = same === marker.length
+      if (whole ? start + len > chunk.length : end === chunk.length) {
+        // The next read decides.
+        take(start)
         await this.more()
+        at = 0
         continue
       }
-      append(first - 1)
-      const match = marker.every((b, i) => i >= this.chunk.length || this.chunk[i] === b)
-      if (match && this.chunk.length < len) {
-        await this.more()
-        continue
-      }
-      const suffix = (pair: Uint8Array) => pair.every((b, i) => this.chunk[marker.length + i] === b)
-      if (match && (!delimiter || suffix(crlf) || suffix(dash))) {
-        const last = delimiter && suffix(dash)
+      const last = delimiter && chunk[end] === DASH && chunk[end + 1] === DASH
+      if (whole && (!delimiter || last || (chunk[end] === CR && chunk[end + 1] === LF))) {
+        take(start)
         this.chunk = this.chunk.subarray(len)
         return { bytes: buf.subarray(0, n), last }
       }
-      append(1)
+      at = start + 1
     }
   }
 }
@@ -119,8 +145,10 @@ export async function multipart(
   const cursor = new Cursor(reader)
   const plan = fields(schema)
   const out: Record<string, unknown> = {}
+  let error: Issue | undefined
   try {
-    let { last } = await cursor.until(marker, true, boundedHeaders)
+    // The line break that the cursor starts with is not the sender's.
+    let { last } = await cursor.until(marker, true, (n) => boundedHeaders(n - crlf.length))
     while (!last) {
       const head = await cursor.until(endHeaders, false, boundedHeaders)
       const lines = decoder.decode(head.bytes).split('\r\n')
@@ -131,16 +159,18 @@ export async function multipart(
       const name = parameter(disposition, 'filename')
       const type = header(lines, 'content-type')?.toLowerCase() ?? 'text/plain'
       const rules = files?.get(key)
-      if (rules && (name === undefined || Object.hasOwn(out, key)))
-        throw new Invalid('Expected one file', `/body/${key}`)
-      if (files && !rules && name !== undefined)
-        throw new Invalid('Unexpected file', `/body/${key}`)
-      const check = (n: number) => {
-        if (name === '' && n === 0) return
-        const why = rules && uploadIssue(rules, n, type)
+      const wrong = (size: number): string | undefined => {
+        if (!rules) return files && name !== undefined ? 'Unexpected file' : undefined
+        if (name === undefined || Object.hasOwn(out, key)) return 'Expected one file'
+        return uploadIssue(rules, size, type)
+      }
+      const check = (size: number) => {
+        // A file picker in which nothing was chosen, whatever its name.
+        if (name === '' && size === 0) return
+        const why = wrong(size)
         if (why) throw new Invalid(why, `/body/${key}`)
       }
-      if (name !== '') check(0)
+      check(0)
       const part = await cursor.until(marker, true, check)
       last = part.last
       // A text-only form ignores file parts on both runtimes.
@@ -150,16 +180,18 @@ export async function multipart(
       // Some File constructors append a charset, changing the type the sender declared.
       if (typeof value !== 'string' && value.type !== type && /^[\x20-\x7e]*$/.test(type))
         Object.defineProperty(value, 'type', { value: type, enumerable: true })
-      if (!formField(out, plan, key, value)) throw new Invalid('Expected one value', `/body/${key}`)
+      if (!formField(out, plan, key, value)) error ??= repeated(key)
     }
     // Drain a valid epilogue so the platform still enforces its total body limit.
     while (!(await reader.read()).done) {
       /* discard */
     }
-    return { value: out }
+    return { value: out, ...(error && { error }) }
   } catch (e) {
     if (!(e instanceof Invalid)) throw e
-    return { value: undefined, error: { path: e.path, message: e.message } }
+    // What was read before a file that is refused goes back into the form.
+    const { path, message } = e
+    return { value: path === '/body' ? undefined : out, error: { path, message } }
   } finally {
     // Do not await the other branch of a tee (middleware may still own it).
     reader.cancel().catch(() => {})

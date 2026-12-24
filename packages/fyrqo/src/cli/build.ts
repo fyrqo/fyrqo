@@ -31,7 +31,7 @@ import {
 import { checkedByLibrary, portableError } from '#openapi/portable'
 import { type ChannelModule, type ContractSchemas, contractSchemas, unhandled } from '#realtime'
 import type { RouteDef } from '#router'
-import { buildRules, layoutSource, verifyHookLists } from '#router/rules'
+import { buildRules, layoutSource, verifyModules } from '#router/rules'
 import { type BoundaryFile, importPath, type ScanResult, scanRoutes } from '#router/scan'
 import type { AppOptions, Builtin, ClientManifest } from '#server'
 import { checkImplementations } from './api-command.ts'
@@ -117,6 +117,7 @@ import { entryJobs, queueNames } from './job-apps.ts'
 import { jobFiles, writeJobsManifest } from './jobs-build.ts'
 import { cssCoverage, type LoadingReport } from './loading-report.ts'
 import { moduleFiles, servedChannels } from './modules.ts'
+import { checkFiles } from './named-files.ts'
 import { dataForTypes, dataIn, driverSource } from './native-data.ts'
 import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
@@ -138,7 +139,6 @@ import {
   reportHooks,
 } from './reactive-modules.ts'
 import { areaSpecifier } from './resolve.ts'
-import { checkComponents } from './route-components.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
 import { ADDON_FILE } from './rust-addon.ts'
 import { rustApiFiles } from './rust-api.ts'
@@ -378,7 +378,7 @@ async function writeServerEntry(
     routes: config.backend.routes,
   })
   reportLists(config, scan)
-  checkComponents(scan, config.root, dev)
+  checkFiles(config, scan, dev)
   const imports: string[] = []
   const name = moduleNames(genDir, imports)
   const boundary = (b: BoundaryFile): string =>
@@ -648,6 +648,7 @@ export async function build(
       data: dataForTypes(config),
     },
     Object.keys(config.app.api?.security ?? {}),
+    config.api.document !== undefined,
   )
   writePluginTypes(
     config.workDir,
@@ -1112,7 +1113,8 @@ export async function build(
     channels?: Record<string, object>
   } = await load(() => import(entryModule))
   if (config.plugins.length) verifyServerPlugins(config.plugins, built.serverPlugins)
-  verifyHookLists(built.routes, built.serverHooks, built.channels)
+  const plugins = config.plugins.map((p) => p.name)
+  verifyModules(built.routes, built.serverHooks, built.channels, plugins)
   const reflection = reflectModule(reflected)
   const painted = await beforePaintScripts({
     ...config.beforePaint,

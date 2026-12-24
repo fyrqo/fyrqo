@@ -72,6 +72,8 @@ error pages. If only endpoints remain, errors use JSON.
 
 ## Narrow a deployment
 
+To make a build for some of the routes without changing the config, give the lists to the build: `fyrqo build --include /api` holds the API alone, and `fyrqo build --exclude /api` everything else.
+
 At deploy time, `--include` and `--exclude` (or `FYRQO_ROUTES_INCLUDE` and `FYRQO_ROUTES_EXCLUDE`, comma-separated, a platform variable on Cloudflare) narrow what the build serves. They never widen it, since a route the build left out isn't in it:
 
 ```bash
