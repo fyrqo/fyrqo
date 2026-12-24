@@ -51,6 +51,20 @@ describe('the options of a command', () => {
     expect(check('dev --parallel=3 --port=0 -- --own')).not.toThrow()
     expect(check('jobs send count -5')).not.toThrow()
     expect(() => checkOptions(['i18n', 'inspect', '-x marks the spot'])).not.toThrow()
+    // Only an app that runs has options of its own. Some package managers hand on the `--` of `run build -- …`.
+    expect(check('build -- --exlude /admin')).toThrow('did you mean --exclude?')
+    expect(check('build -- --exclude /admin')).not.toThrow()
+  })
+
+  test('an option of `start` after `--` stops it: the server would not get it', () => {
+    for (const late of ['--exclude /admin', '--service=web', '--root ..'])
+      expect(check(`start -- --own ${late}`), late).toThrow(
+        `[fyrqo] ${late.split(/[ =]/)[0]} stands after \`--\`, where only the app's own options go`,
+      )
+    expect(check('start web --port 80 -- --own')).not.toThrow()
+    // The app runs in the process of these two, which read their options wherever they stand.
+    expect(check('dev -- --port 4000')).not.toThrow()
+    expect(check('preview -- --port 4000')).not.toThrow()
   })
 })
 

@@ -45,6 +45,20 @@ export function readEnv(name: string): string | undefined {
   }
 }
 
+/**
+ * Stops at one of a server's `options` after the `--`, where the app's own go. A package manager may have written the
+ * `--`: `pnpm start -- --exclude /admin` would serve what it should leave out.
+ */
+export function checkOwnArgs(argv: readonly string[], options: readonly string[]): void {
+  const end = argv.indexOf('--')
+  const own = end < 0 ? [] : argv.slice(end).map((arg) => arg.split('=', 1)[0])
+  const late = options.find((name) => own.includes(name))
+  if (late)
+    throw new Error(
+      `[fyrqo] ${late} stands after \`--\`, where only the app's own options go: write it before the \`--\``,
+    )
+}
+
 /** Every environment variable of the process (Node, Bun, Deno), or none where there is no process (Workers). */
 export function processEnv(): Record<string, string> {
   const g = host

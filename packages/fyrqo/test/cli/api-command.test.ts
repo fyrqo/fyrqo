@@ -41,6 +41,11 @@ test('exit codes: 0 compared, 1 breaking with --fail-on breaking, 2 a wrong comm
     out: expect.stringContaining('missing.json:'),
   })
   expect((await run('old.json', 'broken.json')).code).toBe(2)
+  // An option of other commands, which this one does not read.
+  expect(await run('old.json', 'old.json', '--exclude', '/a')).toMatchObject({
+    code: 2,
+    out: expect.stringContaining('Usage:'),
+  })
 })
 
 test('--json: the counts and every change', async () => {

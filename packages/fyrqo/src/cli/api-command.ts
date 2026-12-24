@@ -15,7 +15,7 @@ export interface ApiCommandResult {
 
 const USAGE = 'Usage: fyrqo api diff <old> <new> [--fail-on breaking] [--json]'
 /** The flags that take a value: theirs isn't a document. */
-const VALUED = ['--fail-on', '--root', '--port', '--runtime', '--include', '--exclude', '--cf-env']
+const VALUED = ['--fail-on', '--root']
 
 /** Runs `fyrqo api <args>` from `cwd`; documents are read from there. */
 export async function apiCommand(

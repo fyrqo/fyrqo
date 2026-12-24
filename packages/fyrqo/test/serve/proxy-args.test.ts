@@ -79,6 +79,14 @@ describe('deploy args', () => {
       exclude: '/a=b,/c=d',
     })
   })
+  test('an option of the server after `--` stops it: a package manager may have written the `--`', () => {
+    const options = '--port --host --include --exclude=/admin --workers --usage --jobs'.split(' ')
+    for (const late of options)
+      expect(() => parseArgs(['--port', '80', '--', '--own', late, 'x']), late).toThrow(
+        `[fyrqo] ${late.split('=')[0]} stands after \`--\`, where only the app's own options go: write it before the \`--\``,
+      )
+    expect(parseArgs(['--', '--own', '--port-of-mine=1', 'port'])).toEqual({})
+  })
   test('flags beat env, env beats options, options beat defaults; --include becomes an env binding', () => {
     expect(withDeployArgs({})).toMatchObject({ port: 3000, host: '0.0.0.0' })
     expect(withDeployArgs({ port: 4000, host: 'h' })).toMatchObject({ port: 4000, host: 'h' })

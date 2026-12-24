@@ -87,13 +87,15 @@ function flag(args: string[], name: string): string | undefined {
  * Runs a command. `enter`: what brings the process into the app's folder before the app's code runs, as a server does.
  * There `data/app.db` is the same file, wherever the command was started.
  */
-export async function run(args: string[], enter: (root: string) => void = () => {}): Promise<void> {
-  const [command] = args
+export async function run(argv: string[], enter: (root: string) => void = () => {}): Promise<void> {
+  const [command] = argv
+  const end = argv.indexOf('--')
+  // `fyrqo start` hands what follows `--` on to the server.
+  const args = command === 'start' && end >= 0 ? argv.slice(0, end) : argv
   // Help must precede scaffolding, environment overrides, config evaluation and port selection.
-  const end = args.indexOf('--')
   if (
     !command ||
-    args.some((arg, i) => (end < 0 || i < end) && (arg === '--help' || arg === '-h'))
+    argv.some((arg, i) => (end < 0 || i < end) && (arg === '--help' || arg === '-h'))
   ) {
     console.log(`fyrqo ${VERSION}\n\n${HELP}`)
     return
@@ -102,7 +104,7 @@ export async function run(args: string[], enter: (root: string) => void = () => 
     console.log(VERSION)
     return
   }
-  checkOptions(args)
+  checkOptions(argv)
   // `doctor` and `check` list it with what else they find.
   const old = command === 'doctor' || command === 'check' ? undefined : oldBun(Bun.version)
   if (old) console.warn(`  ${colour('yellow', `${old.message}: run \`${old.fix}\``)}`)
@@ -174,7 +176,7 @@ export async function run(args: string[], enter: (root: string) => void = () => 
     const { names: given, parallel, all } = selection
     if (command === 'start') {
       enter(root)
-      return startCommand(root, given, selection.flags)
+      return startCommand(root, given, selection.flags, argv.slice(args.length))
     }
     // Under resource limits the build runs again in a process of its own, which gets these values as its environment.
     if (command === 'build' && !process.env.FYRQO_TRANSIENT_SCOPE) console.log(`  ${envNote(env)}`)

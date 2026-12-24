@@ -76,7 +76,9 @@ loading project configuration. Arguments after `--` do not request help.
 
 A command stops at an option it does not read, such as a misspelt `--exlude`, and at one without a value, such as
 `--exclude "$NOT_SET"`. The built server does the same. Options of your own go after `--`:
-`bun dist/index.js --port 8080 -- --my-option`.
+`bun dist/index.js --port 8080 -- --my-option`, or `fyrqo start -- --my-option`. An option of the server stops it there,
+since the server would not read it. A package manager can hand on a `--` that you write for it, so leave that out:
+`pnpm start --port 8080`.
 
 ## Resource controls
 

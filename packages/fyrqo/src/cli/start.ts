@@ -99,6 +99,7 @@ async function startTogether(
   config: ResolvedConfig,
   names: readonly string[],
   flags: readonly string[],
+  own: readonly string[],
 ): Promise<void> {
   const apps = placed(config, names, without(flags, LIMITS))
   // `--port` was for all of them: each gets its own.
@@ -108,9 +109,9 @@ async function startTogether(
   const bin = join(import.meta.dir, '..', '..', 'bin', 'fyrqo.ts')
   const children = apps.map(({ name, server }) => {
     const port = server.listen?.length ? '' : `${server.port ?? ''}`
-    const own = port ? ['--port', port] : []
+    const at = port ? ['--port', port] : []
     return Bun.spawn(
-      [process.execPath, bin, 'start', name, ...shared, ...own, '--root', config.root],
+      [process.execPath, bin, 'start', name, ...shared, ...at, '--root', config.root, ...own],
       {
         // A pipe this process holds and never writes: it closes when this process ends, however it ends.
         stdin: 'pipe',
@@ -129,11 +130,12 @@ async function startTogether(
   if (failed >= 0) process.exitCode = codes[failed] ?? 1
 }
 
-/** Runs one or more built services (or the app's build). `argv`: the command's own arguments. */
+/** Runs one or more built services (or the app's build). `argv`: the options; `own`: `--` and the app's own ones. */
 export async function startCommand(
   root: string,
   names: readonly string[],
   argv: readonly string[],
+  own: readonly string[] = [],
 ): Promise<void> {
   const config = await loadConfig(root, 'production')
   const services = Object.keys(config.services)
@@ -148,7 +150,7 @@ export async function startCommand(
     const resources = { ...target.resources, ...resourceArgs(given, process.env, name) }
     if (
       !cluster.isWorker &&
-      (await runLimited(root, resources, ['start', ...selected, ...given, '--root', root]))
+      (await runLimited(root, resources, ['start', ...selected, ...given, '--root', root, ...own]))
     )
       return
     if (resources.usage !== undefined) flags.push(`--usage=${resources.usage}`)
@@ -161,7 +163,7 @@ export async function startCommand(
     const running = await startBuild(
       config.outDir,
       { runtime: config.backend.runtime, binary: config.rust.binary },
-      flags,
+      [...flags, ...own],
     )
     if (!cluster.isWorker) console.log(`\n  fyrqo start at ${running.url}\n`)
     return
@@ -174,12 +176,12 @@ export async function startCommand(
     saySchedules(config.outDir, wanted, flags)
   const [only] = wanted
   if (wanted.length === 1 && only !== undefined) {
-    const running = await start(only, { dist: config.outDir, argv: flags, env })
+    const running = await start(only, { dist: config.outDir, argv: [...flags, ...own], env })
     // Each worker process (`server.workers`) runs this too: the line is said once.
     if (cluster.isWorker) return
     console.log(`\n  fyrqo start ${only} at ${running.url}\n`)
     if (process.env[START_PARENT_ENV] === '1') stopWithParent(running)
     return
   }
-  return startTogether(config, wanted, given)
+  return startTogether(config, wanted, given, own)
 }

@@ -2,7 +2,7 @@
  * The options that each command reads. Any other stops the command: `--exlude /admin` left out nothing, and the route
  * was served. `init`, `generate`, `add`, `deploy`, `api` and the draft commands of `i18n` check their own.
  */
-import { nearestName } from '#config'
+import { checkOwnArgs, nearestName } from '#config'
 import { listOf, type RouteLists } from '#config/paths'
 import { resourceFlags } from './resource-options.ts'
 
@@ -86,6 +86,8 @@ const OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
   ['i18n export', ['--service', '--locale']],
 ])
 const EVERY = new Set([...OPTIONS.values()].flat())
+/** The commands that run the app: what follows `--` is its own. Of the others some package managers write a `--`. */
+const RUNS_APP = ['dev', 'preview', 'start']
 
 /** Stops a command at an option it does not read, and at one that lacks its value (`--exclude "$NOT_SET"`). */
 export function checkOptions(args: readonly string[]): void {
@@ -93,7 +95,10 @@ export function checkOptions(args: readonly string[]): void {
   const own = OPTIONS.get(command)
   if (!own) return
   const known = [...own, '--root']
-  for (let i = 1; i < args.length && args[i] !== '--'; i++) {
+  // The other two run the app in their own process, and read their options there too.
+  if (command === 'start') checkOwnArgs(args, known)
+  const last = RUNS_APP.includes(command) ? args.indexOf('--') : -1
+  for (let i = 1; i < (last < 0 ? args.length : last); i++) {
     // A word, a number or a text with spaces is no option.
     const [, name, inline] = /^(--?[a-z][\w-]*)(?:=(.*))?$/is.exec(args[i] ?? '') ?? []
     if (!name) continue

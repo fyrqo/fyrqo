@@ -21,6 +21,14 @@ pub struct Args {
 
 const FLAGS: &str = "--port, --host, --include, --exclude, --workers, --usage and --jobs";
 
+/// An option of the server among the app's own. A package manager may have written the `--` before it:
+/// `pnpm start -- --exclude /admin` would serve what it should leave out.
+fn misplaced(own: &[String]) -> Option<String> {
+    let names: Vec<&str> = own.iter().filter_map(|arg| arg.split('=').next()).collect();
+    let late = FLAGS.split([',', ' ']).find(|name| name.starts_with("--") && names.contains(name))?;
+    Some(format!("[fyrqo] {late} stands after `--`, where only the app's own options go: write it before the `--`"))
+}
+
 /// Whether an argument is an option: `--name` or `-n`, with or without a value. A word or a number is none.
 fn is_option(arg: &str) -> bool {
     let name = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')).unwrap_or_default();
@@ -35,7 +43,11 @@ fn joined(before: Option<String>, list: String) -> String {
 /// Parses `--port 8080`, `--host=127.0.0.1`, `--include /api`, `--workers 4`. Words are ignored. An option it does not
 /// know is an error, since `--exlude /admin` would serve what it should leave out. What follows `--` is the app's.
 pub fn parse_args<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, String> {
-    let argv: Vec<String> = argv.into_iter().take_while(|arg| arg != "--").collect();
+    let mut argv: Vec<String> = argv.into_iter().collect();
+    let own = argv.iter().position(|arg| arg == "--").map(|at| argv.split_off(at));
+    if let Some(problem) = misplaced(&own.unwrap_or_default()) {
+        return Err(problem);
+    }
     let mut out = Args::default();
     let mut i = 0;
     while i < argv.len() {
@@ -203,6 +215,17 @@ mod tests {
         assert!(parse_args(s(&["-p", "80"])).unwrap_err().contains("unknown option -p:"));
         let both = parse_args(s(&["--exclude", "/a=b", "-5", "--exclude=/c=d", "--", "--own"])).unwrap();
         assert_eq!(both, Args { exclude: Some("/a=b,/c=d".into()), ..Default::default() });
+        // A package manager may have written the `--` (`packages/fyrqo/test/serve/proxy-args.test.ts`).
+        for late in ["--port", "--host", "--include", "--exclude=/admin", "--workers", "--usage", "--jobs"] {
+            let name = late.split('=').next().unwrap_or_default();
+            assert_eq!(
+                parse_args(s(&["--port", "80", "--", "--own", late, "x"])).unwrap_err(),
+                format!(
+                    "[fyrqo] {name} stands after `--`, where only the app's own options go: write it before the `--`"
+                )
+            );
+        }
+        assert_eq!(parse_args(s(&["--", "--own", "--port-of-mine=1", "port"])).unwrap(), Args::default());
         let (o, port, host) = with_deploy_args(
             ServeOptions { port: Some(4000), ..Default::default() },
             &parse_args(s(&["--port", "6000", "--include", "/api"])).unwrap(),

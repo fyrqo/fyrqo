@@ -1,4 +1,4 @@
-import { readEnv, reserveFor } from '#config'
+import { checkOwnArgs, readEnv, reserveFor } from '#config'
 import {
   ENV_HOST,
   ENV_JOBS,
@@ -36,7 +36,8 @@ export interface Args {
   jobs?: JobsMode
 }
 
-const FLAGS = '--port, --host, --include, --exclude, --workers, --usage and --jobs'
+const OPTIONS = ['--port', '--host', '--include', '--exclude', '--workers', '--usage', '--jobs']
+const FLAGS = OPTIONS.join(', ').replace(/, (?=\S+$)/, ' and ')
 
 /**
  * Command line flags a built server understands: `--port`, `--host`, `--workers`, `--jobs on|off|only`, and
@@ -44,6 +45,7 @@ const FLAGS = '--port, --host, --include, --exclude, --workers, --usage and --jo
  * Any other stops it, since `--exlude /admin` would serve what it should leave out. What follows `--` is the app's.
  */
 export function parseArgs(argv: readonly string[]): Args {
+  checkOwnArgs(argv, OPTIONS)
   const out: Args = {}
   for (let i = 0; i < argv.length && argv[i] !== '--'; i++) {
     const [, name, inline] = /^(--?[a-z][^=]*)(?:=(.*))?$/is.exec(argv[i] ?? '') ?? []

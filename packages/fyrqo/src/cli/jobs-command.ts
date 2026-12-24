@@ -37,14 +37,15 @@ function unreachable(driver: string): string | undefined {
   return undefined
 }
 
-/** The words of a command line, and its `--name value` flags. */
+/** The words of a command line, and its `--name value` and `--name=value` flags. */
 function words(args: string[]): { words: string[]; flags: Map<string, string> } {
   const out: string[] = []
   const flags = new Map<string, string>()
   for (let i = 0; i < args.length; i++) {
     const a = args[i] ?? ''
-    if (a.startsWith('--')) flags.set(a, args[++i] ?? '')
-    else out.push(a)
+    const [, name, inline] = /^(--[a-z][\w-]*)(?:=(.*))?$/is.exec(a) ?? []
+    if (name) flags.set(name, inline ?? args[++i] ?? '')
+    else if (a !== '--') out.push(a)
   }
   return { words: out, flags }
 }
@@ -96,6 +97,8 @@ export async function jobsCommand(config: ResolvedConfig, args: string[]): Promi
   const jobs = host.client({ env: {} })
   if (sub === 'failed') {
     const limit = Number(flags.get('--limit') ?? JOBS_FAILED_LIST)
+    if (!Number.isSafeInteger(limit) || limit < 1)
+      throw new Error('--limit needs a whole number from 1')
     const failed = await jobs.failed(limit)
     if (failed.length === 0) console.log('  no dead letters')
     for (const f of failed)

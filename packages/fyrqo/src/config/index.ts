@@ -1,5 +1,13 @@
 export * as defaults from './all-defaults.ts'
-export { type Env, isPerStage, processEnv, readEnv, resolveEnv, type Stage } from './env.ts'
+export {
+  checkOwnArgs,
+  type Env,
+  isPerStage,
+  processEnv,
+  readEnv,
+  resolveEnv,
+  type Stage,
+} from './env.ts'
 export {
   assertValid,
   describe,
