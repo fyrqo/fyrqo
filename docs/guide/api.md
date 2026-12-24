@@ -317,6 +317,8 @@ const SSR_HOOKS: {
     } | undefined;
     /** Whether the code that asks belongs to a page's render, also after an `await`. */
     rendering?: () => boolean;
+    /** The owner of the code that runs, also after an `await` in an async component. */
+    around?: () => Owner | null;
 }
 ```
 
