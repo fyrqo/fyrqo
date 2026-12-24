@@ -815,7 +815,8 @@ async function go(href: string, options: GoOptions): Promise<void> {
     // A prerendered page can be in another language than the reader's: a host that serves files has one address for
     // all of them. Their file takes its place before it is judged: it can be of another build.
     if (typeof __FYRQO_I18N_ONE_ADDRESS__ !== 'undefined' && __FYRQO_I18N_ONE_ADDRESS__) {
-      headers = (await readersPage(next, final, signal)) ?? headers
+      const file = await readersPage(next, final, (path) => load(new URL(path, final), signal))
+      headers = file ?? headers
       if (signal.aborted) return
     }
     const theirs = meta(next).build

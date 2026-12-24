@@ -2312,6 +2312,33 @@ describe('a page that a host answers with in the source language', () => {
         expect([title(), assigned.pop()]).toEqual(['Office', '/team?lang=es'])
       }
     }))
+
+  test('its file has as much time as a page: a host that does not answer holds no navigation', () =>
+    loaded(async (assigned) => {
+      await navigate('/office')
+      const path = '/team.es.html'
+      pages[path] = { html: file('es', '<h1>Equipo</h1>') }
+      delays[path] = 60
+      delete signals[path]
+      const limits: (() => void)[] = []
+      const set = globalThis.setTimeout
+      const timers = spyOn(globalThis, 'setTimeout').mockImplementation(
+        Object.assign((run: () => void, ms?: number, ...rest: unknown[]) => {
+          if (ms === NAV_FETCH_TIMEOUT) limits.push(run)
+          return set(run, ms, ...rest)
+        }, set),
+      )
+      try {
+        const done = navigate('/team?lang=es')
+        while (!signals[path]) await Bun.sleep(1)
+        for (const passed of limits) passed()
+        await done
+        expect([title(), assigned]).toEqual(['Office', ['/team?lang=es']])
+      } finally {
+        timers.mockRestore()
+        delete delays[path]
+      }
+    }))
 })
 
 // The last ones: from then on, the router of this file leaves the pages to the browser.

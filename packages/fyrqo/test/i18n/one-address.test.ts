@@ -101,7 +101,10 @@ async function put(
   g.__FYRQO_I18N_FILES__ = { ...rules, ...more }
   const next = new DOMParser().parseFromString(sent, 'text/html')
   asked = []
-  await readersPage(next, new URL(address, 'https://acme.dev'))
+  await readersPage(next, new URL(address, 'https://acme.dev'), async (file) => {
+    const res = await fetch(file)
+    return { res, html: await res.text() }
+  })
   expect(next.body.textContent).toBe(next.documentElement.lang)
   return [next.documentElement.lang, ...asked]
 }

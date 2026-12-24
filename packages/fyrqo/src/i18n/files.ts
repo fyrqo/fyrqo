@@ -4,28 +4,34 @@
  * client router and the language switch of such an app.
  */
 
-import { NAV_HEADER } from '#config/defaults-navigation'
 import { parsePage } from '#dom/trusted'
 import { chooseFile, type FileRules } from './choose.ts'
 
 declare const __FYRQO_I18N_FILES__: FileRules
 
+/** What came from an address, with its text if it is a page. */
+interface Answer {
+  res: Response
+  html?: string
+}
+
 /**
  * Puts the file in the reader's language in the place of `next`, the page that came from `url`, if that is in another.
- * Gives the headers of that file, for `ready`: it is another answer, which says for itself what may run in it.
+ * `load` asks for it as for every page. Gives the headers of that file, for `ready`: it is another answer, which says
+ * for itself what may run in it.
  */
 export async function readersPage(
   next: Document,
   url: URL,
-  signal: AbortSignal | null = null,
+  load: (address: string) => Promise<Answer>,
 ): Promise<Headers | undefined> {
   const { lang, dataset } = next.documentElement
   if (!dataset.fyrqoPage) return
   const [address, code] = chooseFile(__FYRQO_I18N_FILES__, dataset.fyrqoPage, url.search)
   if (code === lang) return
-  const res = await fetch(address, { headers: { accept: 'text/html', [NAV_HEADER]: '1' }, signal })
-  if (!res.ok) return
-  const { documentElement } = parsePage(await res.text())
+  const { res, html } = await load(address)
+  if (!res.ok || html === undefined) return
+  const { documentElement } = parsePage(html)
   // (A file that is not what its name says, or a server that knows better: the reader's country.)
   if (documentElement.lang !== code) return
   next.documentElement.remove()
