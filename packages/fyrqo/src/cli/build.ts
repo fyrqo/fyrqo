@@ -33,6 +33,7 @@ import {
 import { checkedByLibrary, portableError } from '#openapi/portable'
 import { type ChannelModule, type ContractSchemas, contractSchemas, unhandled } from '#realtime'
 import type { RouteDef } from '#router'
+import { folderRegex } from '#router/match'
 import { buildRules, layoutSource, verifyHookLists } from '#router/rules'
 import {
   type BoundaryFile,
@@ -1290,7 +1291,11 @@ export async function build(
     const app = (await import(entryModule)) as {
       renderLoading?: () => { pattern: string; html: string }[]
     }
-    const pages = app.renderLoading?.() ?? []
+    // Which paths a page is for, as an expression that is ready to use: the router carries no rules of patterns.
+    const pages = (app.renderLoading?.() ?? []).map(({ pattern, html }) => ({
+      test: folderRegex(pattern).source,
+      html,
+    }))
     if (pages.length > 0) {
       const json = JSON.stringify(pages)
       const file = `loading-${Bun.hash(json).toString(36)}.json`

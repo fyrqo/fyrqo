@@ -105,14 +105,19 @@ test('a component of another file counts, and a layout no page is drawn in needs
   expect(await buildError(root)).toBe('')
 }, 20_000)
 
-test('a `+loading` builds in a folder without pages', async () => {
+test('a `+loading` builds in a folder without pages; the list says which paths each is for, the deepest first', async () => {
   const root = app({
     'fyrqo.config.ts': "export default { navigation: 'client' }",
     'src/routes/later/+loading.tsx': 'export default () => <p>Wait</p>',
+    'src/routes/v1.0/[id]/+loading.tsx': 'export default () => <p>Item</p>',
   })
   const { clientDir } = await buildApp(root)
   const [file = ''] = new Bun.Glob('**/loading-*.json').scanSync({ cwd: clientDir })
-  expect(JSON.parse(readFileSync(join(clientDir, file), 'utf8'))).toEqual([
-    { pattern: '/later', html: '<p>Wait</p>' },
-  ])
+  const pages: { test: string; html: string }[] = JSON.parse(
+    readFileSync(join(clientDir, file), 'utf8'),
+  )
+  const shown = (path: string) => pages.find((page) => path.match(page.test))?.html
+  expect(
+    ['/later', '/later/on', '/laterr', '/v1.0/7', '/v1.0/7/edit', '/v1x0/7'].map(shown),
+  ).toEqual(['<p>Wait</p>', '<p>Wait</p>', undefined, '<p>Item</p>', '<p>Item</p>', undefined])
 }, 20_000)

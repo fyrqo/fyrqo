@@ -35,7 +35,7 @@ interface Page {
 }
 const pages: Record<string, Page> = {
   '/_fyrqo/loading.json': {
-    html: JSON.stringify([{ pattern: '/', html: '<p class="skeleton">Loading…</p>' }]),
+    html: JSON.stringify([{ test: '^(?:/|$)', html: '<p class="skeleton">Loading…</p>' }]),
     type: 'application/json',
   },
 }
