@@ -151,6 +151,19 @@ function apiOf(args: string): RustExport['api'] {
   return path && isRoutePath(path) ? { method, path } : undefined
 }
 
+/** The attributes whose macro writes a function beside the one they stand on, named after it. */
+const WRAPPED: ReadonlySet<string> = new Set(['export', 'api', 'before', 'after', 'plugin'])
+
+/** Why two of these on one function can't be built: Rust would only say that a name is defined twice. */
+function twice(marked: readonly Marked[], at: number): string | undefined {
+  const one = marked[at]
+  const other = marked
+    .slice(0, at)
+    .find((m) => m.item === one?.item && WRAPPED.has(m.mark) && WRAPPED.has(one.mark))
+  if (!one || !other) return undefined
+  return `This function has #[fyrqo::${other.mark}] already, on line ${other.line}, and takes one such attribute. Write another function for this one, which can call the first`
+}
+
 /**
  * Adds what one attribute stands on to its crate. Where the build can't read that, it stops: an endpoint, a hook or a
  * queue's consumer that is left out is missing from the app, and nothing else says so.
@@ -308,15 +321,12 @@ function scan(from: AppCrate, target?: RustTarget): CrateInfo | undefined {
   for (const { file, source, module } of files) {
     if (absent.some((name) => `${module}::`.startsWith(`${name}::`))) continue
     const path = (name: string, inner: string): string => joined(ident, module, inner, name)
-    for (const m of source.marked)
-      addMarked(
-        crate,
-        m,
-        source.code,
-        file,
-        (name) => path(name, m.module),
-        (why) => new Error(`${file}:${m.line}: ${why}`),
-      )
+    for (const [i, m] of source.marked.entries()) {
+      const error = (why: string): Error => new Error(`${file}:${m.line}: ${why}`)
+      const again = twice(source.marked, i)
+      if (again) throw error(again)
+      addMarked(crate, m, source.code, file, (name) => path(name, m.module), error)
+    }
     halves.push(readRustHalves(source, path))
     crate.data.push(...scanDataTypes(source.attributed))
     for (const struct of structsIn(source.attributed))

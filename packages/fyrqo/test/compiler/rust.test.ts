@@ -1354,6 +1354,38 @@ test('portable server rendering keeps values from untrack and data props beginni
   expect(code).not.toContain('onClick')
   expect(code).toContain('Number(5')
 })
+test('a function of the app that reads what a value of Fyrqo lacks is named in a warning', () => {
+  const warned = (code: string): string[] => {
+    const tsOnly: string[] = []
+    const scan = scanModule('/app/src/routes/+page.tsx', 'src/routes/+page.tsx', code)
+    emitModule(scan, { resolve: () => undefined, tsOnly })
+    return tsOnly
+  }
+  const caught = (text: string): string[] =>
+    warned(`${text}
+ export async function loader(ctx) { try { return ctx.params.x.y } catch (e) { return text(e) + text(e) } }
+ export default () => <p />`)
+  expect(caught('const text = (e) => e.mesage')).toEqual([
+    '/app/src/routes/+page.tsx:1:23: `mesage` of a caught error is not portable: the Rust runtime has `name`, `message` and `status`. /app/src/routes/+page.tsx calls this function with one, and it reads `undefined` then.',
+  ])
+  expect(caught('const text = ({ message, code }) => message + code')).toHaveLength(1)
+  expect(caught('function text(e) { const { code } = e; return code }')).toHaveLength(1)
+  for (const fine of [
+    'const text = (e) => e.name + e.message.toUpperCase() + e.status + e.stack + e.toString()',
+    'const text = (e) => [{ code: 1 }].map((e) => e.code).length',
+    'const text = ({ message }) => message',
+  ])
+    expect(caught(fine)).toEqual([])
+  const head = (title: string): string[] =>
+    warned(`const title = (all) => ${title}
+ export function head(all) { return { title: title(all) } }
+ export default () => <p />`)
+  expect(head('all.requestId + all.url.hash')).toEqual([
+    expect.stringContaining('`head` has no `requestId` on the Rust runtime'),
+    expect.stringContaining('`hash` of a URL is not portable'),
+  ])
+  expect(head("all.data.name + all.url.pathname + all.url.searchParams.get('q')")).toEqual([])
+})
 test('a handler that is chosen, or made of another function, is left out like any other', () => {
   const page = (attrs: string): string =>
     emit(`import debounce from 'lodash/debounce'

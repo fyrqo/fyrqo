@@ -61,6 +61,7 @@ import {
   withContextFields,
 } from './members.ts'
 import { inherited, type Method, methodOf, notPortableMethod } from './methods.ts'
+import { type Source, warnOfPassed } from './passed.ts'
 import { callsGiven, notWaitedFor, PROMISE_METHODS, shownIn } from './promises.ts'
 import type { Origin } from './reads.ts'
 import { boxedName } from './recursion.ts'
@@ -114,7 +115,7 @@ export type Binding =
   | { kind: 'accessor'; rust: string }
   /** `boxed`: it can come to call itself, so its future is boxed (`recursion.ts`). */
   | { kind: 'component'; path: string; boxed?: true }
-  | { kind: 'fn'; path: string; async: boolean; params: number; boxed?: true }
+  | { kind: 'fn'; path: string; async: boolean; params: number; boxed?: true; source?: Source }
   | { kind: 'builtin'; name: string }
   | { kind: 'rust'; path: string /** `#[fyrqo::export]` JSON wrapper. */; wrapper?: string }
   /** `app`: the context of no request that `onStart` and `onStop` get, which holds the stores. */
@@ -1072,6 +1073,11 @@ export class Emitter {
     this.ctx.uses.add(fn.path)
     this.calls = true
     const args = this.args(e, scope)
+    const given: Node[] = e.arguments
+    for (const [i, arg] of given.entries()) {
+      const shape = fn.source && this.shapeOf(arg, scope)
+      if (fn.source && shape) warnOfPassed(fn.source, i, shape, this.ctx)
+    }
     while (args.length < fn.params) args.push(U)
     const call = `${fn.boxed ? boxedName(fn.path) : fn.path}(${args.join(', ')})`
     return fn.async ? this.settled(e, call) : call
