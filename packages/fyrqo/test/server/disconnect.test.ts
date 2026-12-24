@@ -24,6 +24,15 @@ const endpoints: Record<string, EndpointModule> = {
       throw new DOMException('This operation was aborted', 'AbortError')
     },
   },
+  // The same in work that goes on beside the answer.
+  '/deferred': {
+    GET: async (ctx) => {
+      ctx.defer(async () => {
+        throw new DOMException('This operation was aborted', 'AbortError')
+      })
+      return new Response('ok')
+    },
+  },
   // The app's own failure, after the client left.
   '/fails': {
     GET: async () => {
@@ -78,6 +87,20 @@ test('the abort of a request whose client left is not reported, and nobody reads
   expect(reported).toEqual([])
   expect(errors).not.toHaveBeenCalled()
   expect(infos).not.toHaveBeenCalled()
+})
+
+test('deferred work that ends with its client is not reported either', async () => {
+  const reported: unknown[] = []
+  const handle = app(false, reported)
+  await handle(gone('/deferred'))
+  await Bun.sleep(1)
+  expect(reported).toEqual([])
+  expect(errors).not.toHaveBeenCalled()
+  // With the client still there, the same error is the app's.
+  await handle(new Request('http://localhost/deferred'))
+  await Bun.sleep(1)
+  expect(reported).toHaveLength(1)
+  expect(errors).toHaveBeenCalledTimes(1)
 })
 
 test('in development, one quiet line says the client disconnected', async () => {

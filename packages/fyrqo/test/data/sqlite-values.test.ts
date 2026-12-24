@@ -48,6 +48,12 @@ test.each(RUNTIMES)('%s', (_, command) => {
     })),
     queries: vectors.queries.map(({ rows }) => rows),
     beyond: 'SQLite has 64 bits for a whole number: 9223372036854775808 does not fit.',
+    // On each of the four ways that the app tries.
+    refused: vectors.texts
+      .filter((text) => text.several)
+      .flatMap(() => Array.from({ length: 4 }, () => expect.stringContaining('one statement'))),
+    large: 1,
+    left: ['a', 'b', 'seen', 't'].map((name) => ({ name })),
   })
 })
 

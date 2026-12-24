@@ -99,6 +99,9 @@ function lines({ name, message, code, stack = '', cause, errors = [] }: LoggedEr
   ]
 }
 
+/** What the log says of an answer whose stream failed once its status had gone out. */
+export const BROKEN_ANSWER = 'an answer broke off half-way'
+
 /** What the log says of an error beside the error itself. */
 export interface ErrorPlace {
   requestId?: string | undefined

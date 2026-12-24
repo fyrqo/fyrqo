@@ -299,6 +299,11 @@ workers use [WebSocket-only channels or sticky upstreams](/docs/realtime).
 metrics and profile endpoints answer at once, so an orchestrator still sees a live server. Below the limit nothing
 waits: the check is one comparison.
 
+On a machine with more cores than workers the process never comes near 90%, however busy a worker is. So the server
+measures its workers too. When they have no time left and answer nobody for more than a tenth of a second, requests wait
+in the same queue and start one after the other (on Rust one for each worker). A health check, or an answer of the
+database that has come meanwhile, goes before the next one. When that is not enough, fewer requests run at once.
+
 **Its 503.** When the queue is full, a request gets `503` with `Retry-After: 1` (`server.retryAfter`) and
 `Service Unavailable` as [JSON](/docs/error-handling), counted in `fyrqo_requests_total{status="503"}`. It means this
 server is at its limit: add instances or cores, or find what made requests slower. A `503` with `Retry-After: 5` is
@@ -318,7 +323,8 @@ next request can reach another one:
 | The memory job queue | jobs wait, and schedules run, in every worker | `jobs: { driver: 'database' }` |
 
 The workers tell each other the rest: [`revalidatePath()` and `revalidateTag()`](/docs/rendering#refresh-on-demand) drop
-the copies of all workers, and an [`app` store](/docs/state-management#across-server-instances) is the same in all.
+the copies of all workers, an [`app` store](/docs/state-management#across-server-instances) is the same in all, and a
+scrape of the [metrics](#health-readiness-and-metrics) has the counts of all.
 
 When it starts more than one worker, the server names what your app uses of the table, and starts. Share them, or set
 `server.workers: 1`. Cloudflare, Vercel, Netlify and AWS Lambda start more instances by themselves: the options
@@ -339,9 +345,16 @@ A client that keeps the server waiting too long loses its connection:
 - **In the middle of a request** it has `headersTimeout` (30 seconds) and `requestTimeout` (60 seconds). Raise the
   second one for long uploads over slow lines. On Node and in Rust it counts from the start of the request, so read a
   large body before you do other slow work.
-- **While your code works or a stream is open** nothing is closed, however long it takes.
+- **In the middle of an answer** it has `requestTimeout` as well: a client that takes nothing for that long loses its
+  connection, and over HTTP/2 and HTTP/3 only that answer. A slow client keeps it. A download that somebody pauses for
+  longer goes on later where the answer has ranges: static files do, and files of your own with
+  [`file()`](/docs/openapi#download-ranges). Others start again.
+- **While your code works or a stream has nothing to send** nothing is closed, however long it takes.
 
 The [config reference](/docs/config) says how Bun and Deno count each limit.
+
+nginx keeps up to 1 GB of an answer for a slow visitor. Then it reads nothing until the visitor has taken that. If your
+app sends larger files through nginx, set `proxy_max_temp_file_size 0;` there.
 
 A proxy or load balancer in front keeps its connections open too. Set `keepAliveTimeout` higher than its time, for
 example to 75 seconds when it keeps them for 60. Otherwise it may send a request just when the server closes the
@@ -353,14 +366,47 @@ over HTTP/2 they end the request's own stream.
 
 ### Forwarded request headers
 
-Keep `server.trustProxy` off on a directly reachable host. Behind a trusted proxy that overwrites
-client input, restrict access to that proxy and set the trusted hop count. By default the server
-uses only `X-Forwarded-*`. Select `server.forwardedHeaders: 'forwarded'` when the proxy writes
-RFC 7239 `Forwarded`. Both runtimes ignore the other family. The TCP PROXY protocol has its
-own listener setting.
+Behind a proxy the server sees the proxy's address, and plain HTTP where the browser has HTTPS. The proxy tells the
+rest in headers, and `server.trustProxy` is the number of proxies whose headers count:
 
-The client's address is the element your proxies vouch for: with `trustProxy: 2` the second from the end, with `true`
-the first. When it is no IP address (`unknown`, a name, nothing), the request has no client address:
+```ts
+export default defineConfig({ server: { trustProxy: 1 } })
+```
+
+| In front of the app | `trustProxy` |
+| --- | --- |
+| nginx, Caddy, Traefik or an ingress controller | `1` |
+| AWS Application Load Balancer | `1` |
+| Cloudflare's proxy | `1` |
+| Google Cloud's Application Load Balancer, which adds its own address too | `2` |
+| Cloudflare, and nginx behind it | `2` |
+
+Each proxy adds the address it was asked from to the end of `X-Forwarded-For`, after what the visitor sent. So the
+server counts from the end. nginx sends nothing by itself and needs these lines:
+
+```text
+location / {
+  proxy_pass http://127.0.0.1:3000;
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+- **Without `trustProxy`**, the headers are ignored. [Rate limits](/docs/sessions#rate-limits) then count all visitors as
+  one, `ctx.url` says `http:`, and older browsers' [forms](/docs/security#cross-site-form-posts) are refused. The log says
+  so when a page comes from HTTPS.
+- **On a host that visitors reach directly**, leave it off. Behind a proxy, let nobody else reach the server: whoever does
+  can write these headers.
+- **`trustProxy: true`** takes the first address in the header. A visitor can write that one, and get past every rate
+  limit, unless the proxy replaces the header (nginx with `X-Forwarded-For $remote_addr`). `fyrqo build` warns of it.
+- **The site's host** is the request's `Host`. Few proxies change it, such as Apache without `ProxyPreserveHost` or Azure
+  Front Door. They send the visitor's in `X-Forwarded-Host`: take it with `server.forwardedHost: true`. Most others
+  pass that header on as a visitor sent it, and links made from `ctx.url` would then lead to a host of their choice.
+- **`Forwarded`** (RFC 7239) instead of `X-Forwarded-*`: `server.forwardedHeaders: 'forwarded'`. The server reads one of
+  the two families and ignores the other. The TCP PROXY protocol has its [own setting](#behind-a-tcp-load-balancer-the-proxy-protocol).
+
+When the entry of your first proxy is no IP address (`unknown`, a name, nothing), the request has no client address:
 `ctx.platform.clientAddress` is `undefined`, and [IP rate limits](/docs/sessions#rate-limits) count such requests
 together and warn. The server never puts the proxy's own address in its place. A request without the header did not
 come through the proxy, such as a check on the machine itself, and has the address of its connection.
@@ -595,7 +641,7 @@ not counted. Two ways of writing are yours to guard:
 | Path | Answers | Use it as |
 | --- | --- | --- |
 | `/_fyrqo/health` (`health.path`) | 200 `{"status":"ok"}` while the process serves, 503 `{"status":"draining"}` once shutdown began | the liveness check |
-| `/_fyrqo/ready` (`health.readyPath`) | 503 `{"status":"starting"}` until `init` in `src/hooks.ts` has finished, then 200 `{"status":"ready"}`; 503 `{"status":"failed"}` from an `init` that threw until a later try works, and 503 while draining | the readiness check |
+| `/_fyrqo/ready` (`health.readyPath`) | 503 `{"status":"starting"}` until `init` in `src/hooks.ts` has finished, then 200 `{"status":"ready"}`; 503 `{"status":"failed"}` from an `init` that threw until a later try works, 503 `{"status":"no queue"}` while the queue of the app's [jobs](/docs/jobs#retries-and-dead-letters) does not answer, and 503 while draining | the readiness check |
 
 `init` is in [Middleware](/docs/middleware#before-the-first-request-init). In Kubernetes:
 
@@ -621,6 +667,10 @@ several replicas share. For a network with no internet access, see [Air-gapped i
 `route` is the pattern of the route that answered (`/blog/[slug]`, the same string from both runtimes), and `""` for a
 URL no route matched (a 404, a static file). Labels come from fixed sets and your app's routes, never from the URLs
 requested, so memory stays flat whatever the traffic. Health checks and scrapes are not counted.
+
+With several TypeScript workers a scrape reaches one of them and has the counts of all. The main process adds them up,
+and keeps what a worker had counted that has ended, so no counter goes back when another takes its place. If the main
+process does not answer, the scrape gets a `503`.
 
 The last two should stay 0: log lines that could not be written ([Access logs](#access-logs)), and, with telemetry on,
 spans that never reached the collector ([Tracing](#tracing-opentelemetry)).
@@ -788,7 +838,11 @@ export default defineConfig({
 - In TS, `platform.trace.traceparent` is the header to send on your own calls to other services, so they join the
   trace.
 - The standard variables win over the config: `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` and
-  `OTEL_EXPORTER_OTLP_HEADERS` (`api-key=…`; keep keys there, not in the config).
+  `OTEL_EXPORTER_OTLP_HEADERS` (`api-key=…`; keep keys there, not in the config). `OTEL_RESOURCE_ATTRIBUTES` adds to
+  what names the service: `deployment.environment.name=production,service.version=1.4.0`.
+- Each process, and each TypeScript worker, sends a `service.instance.id` of its own, a new random one at every start.
+  So the metrics of two workers or two replicas are two series: add them up in your queries. You can name the instance
+  in `OTEL_RESOURCE_ATTRIBUTES`; each of several workers then puts its number behind that name (`web-1-2`).
 - Spans are sent in batches of `telemetry.batch` (512), when one is full and every `telemetry.interval` ms (5000), one
   send at a time. At most `telemetry.queue` (2048) wait while the collector is slow or away; the oldest go first, so
   memory stays bounded.
@@ -797,6 +851,8 @@ export default defineConfig({
   the collector refuses with another status is dropped, since it would refuse it again. One line on standard error says
   when sending starts to fail and one when it works again; `fyrqo_telemetry_spans_dropped_total` in the metrics counts
   the spans that never arrived.
+- A request that is too large for the collector (`413`) goes again in halves, and later ones are that small from the
+  start. What a visitor writes (the path, the host, the user agent) is cut in a span after 512 characters.
 - When the server stops, it sends what is left once more, after `onStop`. It waits at most `telemetry.stopTimeout` ms
   (2000), and never past `shutdown.timeout`.
 - The Rust binary sends over plain HTTP, to a collector next to it (a sidecar or node agent), which forwards to a

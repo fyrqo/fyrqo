@@ -60,6 +60,8 @@ describe('readiness', () => {
       expect(await ready.json()).toEqual({ status: 'failed' })
       expect((await s.fetch(new Request('http://x/page'))).status).toBe(503)
       expect(errors.length).toBe(1)
+      // Its next tries would write to the log in the middle of other tests.
+      s.drain()
     } finally {
       console.error = original
     }
@@ -160,8 +162,8 @@ describe('metrics', () => {
     expect(text).toContain('fyrqo_request_duration_seconds_bucket{le="10"} 4\n')
     expect(text).toContain('fyrqo_isr_total{state="HIT"} 1\n')
     expect(text).toContain('fyrqo_isr_total{state="MISS"} 0\n')
-    // The scrape itself is in flight.
-    expect(text).toContain('fyrqo_requests_in_flight 1\n')
+    // The scrape itself doesn't count.
+    expect(text).toContain('fyrqo_requests_in_flight 0\n')
   })
 
   test('off by default; a custom path and buckets; a token when FYRQO_METRICS_TOKEN is set', async () => {

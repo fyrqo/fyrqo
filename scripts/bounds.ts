@@ -56,6 +56,9 @@ export const BOUNDS: Record<string, Bound> = {
   'dom/navigation.ts:g[NAVIGATION_KEY].held': emptied(
     "History entries an overlay waits to add while a step back is still on its way; they're added when it lands.",
   ),
+  'serve/failures.ts:hearers': emptied(
+    'The servers that run in this process, each of which leaves when it has stopped.',
+  ),
   'dom/router.ts:loadingSheets': emptied(
     "The next page's new stylesheets (`css.split`), added before its swap and dropped at the swap.",
   ),

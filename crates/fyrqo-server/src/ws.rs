@@ -17,9 +17,15 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig, frame::coding::CloseCode};
 use tokio_tungstenite::tungstenite::{Error, Message};
+use tokio_util::task::TaskTracker;
 
-/// Finishes a WebSocket upgrade the app asked for; other responses pass through.
-pub fn finish_upgrade(mut response: Response, key: Option<HeaderValue>, on_upgrade: OnUpgrade) -> Response {
+/// Finishes a WebSocket upgrade the app asked for, which `sockets` then has; other responses pass through.
+pub fn finish_upgrade(
+    mut response: Response,
+    key: Option<HeaderValue>,
+    on_upgrade: OnUpgrade,
+    sockets: &TaskTracker,
+) -> Response {
     if response.status() != StatusCode::SWITCHING_PROTOCOLS {
         return response;
     }
@@ -35,7 +41,7 @@ pub fn finish_upgrade(mut response: Response, key: Option<HeaderValue>, on_upgra
     if let Ok(v) = HeaderValue::from_str(&derive_accept_key(key.as_bytes())) {
         h.insert("sec-websocket-accept", v);
     }
-    tokio::spawn(async move {
+    sockets.spawn(async move {
         if let Ok(upgraded) = on_upgrade.await {
             pump(TokioIo::new(upgraded), &ws, Duration::from_secs(WEBSOCKET_IDLE_TIMEOUT)).await;
         }
@@ -97,6 +103,7 @@ async fn pump<S: AsyncRead + AsyncWrite + Unpin>(stream: S, ws: &WsSession, idle
                     (Message::text(text), bytes)
                 }
                 None if session.fell_behind() => break End::Refused(CloseCode::Again, "Too far behind"),
+                None if session.dismissed() => break End::Refused(CloseCode::Away, "Going away"),
                 None => break End::Closed,
             },
             _ = watch.tick() => {

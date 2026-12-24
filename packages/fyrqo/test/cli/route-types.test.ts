@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
+import { apiDts, openapiDocument, route, s } from '#openapi'
 import { writeRouteTypes } from '../../src/cli/app-types.ts'
 import { channelFiles } from '../../src/cli/build.ts'
 
@@ -51,6 +52,19 @@ describe('routes.d.ts', () => {
 
   test('types pages, layouts, contexts, href, the API client and channels (tsc)', async () => {
     await writeRouteTypes(work, join(src, 'routes'), sources)
+    expect(check(app)).toEqual({ exitCode: 0, output: '' })
+    // The same with the types of an OpenAPI document beside them, here an older one of the same paths.
+    const older = route({ query: s.object({ from: s.integer() }) }, async () => new Response())
+    const document = openapiDocument(
+      ['/api/items', '/api/users/[id]'].map((pattern) => ({
+        id: pattern,
+        pattern,
+        layouts: [],
+        endpoint: { GET: older },
+      })),
+      { info: { title: 'T', version: '1' } },
+    )
+    writeFileSync(join(work, 'types', 'api.d.ts'), apiDts(document))
     expect(check(app)).toEqual({ exitCode: 0, output: '' })
   }, 120_000)
 })

@@ -185,7 +185,10 @@ pub struct ServeOptions {
     /// Header family written by the trusted proxy.
     #[serde(rename = "forwardedHeaders", default, skip_serializing_if = "Option::is_none")]
     pub forwarded_headers: Option<ForwardedHeaders>,
-    /// Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default.
+    /// Take the site's host from `X-Forwarded-Host`, not from `Host`: for a proxy that changes `Host` and writes this header itself. A visitor can send it through any other. Off by default.
+    #[serde(rename = "forwardedHost", default, skip_serializing_if = "Option::is_none")]
+    pub forwarded_host: Option<bool>,
+    /// Trust the `X-Forwarded-*` (or `Forwarded`) headers of the proxies in front: their number. The visitor's address is the entry that the first of them wrote. `true` takes the first entry of all, which a visitor can write unless the proxy replaces the header. Off by default.
     #[serde(rename = "trustProxy", default, skip_serializing_if = "Option::is_none")]
     pub trust_proxy: Option<serde_json::Value>,
     /// Give every request an id (reused from a trusted proxy) and echo it in a response header. Off by default.
@@ -237,7 +240,7 @@ pub struct ShutdownOptions {
     /// Signals that stop the server. Default `['SIGTERM', 'SIGINT']`; `false` for none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signals: Option<fyrqo::spec::Toggle<Vec<String>>>,
-    /// Milliseconds in-flight requests get to finish. Default 10 000.
+    /// Milliseconds a stop takes at most. Requests and jobs have all but the last second of it. Default 10 000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<u64>,
 }

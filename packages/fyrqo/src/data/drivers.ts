@@ -14,6 +14,7 @@ import { type Bindings, cloudflareKv, d1, fsFiles, memoryKv, r2 } from './index.
 import type { PubSub } from './pubsub.ts'
 import { sqlite, sqliteKv } from './sqlite.ts'
 import type { Database, FileStore, KvStore } from './types.ts'
+import type { ClientKeys } from './values.ts'
 
 /** What a driver function in `drivers` is given. */
 export interface DriverInput {
@@ -129,11 +130,16 @@ function lazy<T>(
 }
 
 /** A built-in KV store by its options. */
-function kvOf(o: DriverOptions | undefined, bindings: Bindings, where: string): KvStore {
+function kvOf(
+  o: DriverOptions | undefined,
+  bindings: Bindings,
+  where: string,
+  clients?: ClientKeys,
+): KvStore {
   const driver = o?.driver ?? KV_DRIVER
   if (driver === 'sqlite') return sqliteKv(o?.path)
   if (driver === 'cloudflare-kv') return cloudflareKv(bindings, o?.binding)
-  if (driver === 'memory') return memoryKv()
+  if (driver === 'memory') return memoryKv(clients)
   throw new Error(`${where}: unknown driver "${driver}"`)
 }
 
@@ -206,19 +212,22 @@ const replaced = (option: string): string =>
 
 /**
  * The stores the `data` options and the app's `drivers` describe (the Rust runtime reads the same options).
- * `bindings` gives the platform's `env` for the Workers drivers and the driver functions.
+ * `bindings` gives the platform's `env` for the Workers drivers and the driver functions. `clients`: the keys of
+ * `ctx.kv` that clients choose, which a store in memory keeps apart.
  */
 export function createData(
   options: DataOptions = {},
   bindings: Bindings = () => undefined,
   drivers: Drivers = {},
   warn: (message: string) => void = (m) => console.warn(m),
+  clients?: ClientKeys,
 ): Data {
   const env = (): Record<string, unknown> => ({ ...processEnv(), ...bindings() })
   for (const key of ['kv', 'db', 'files'] as const)
     if (drivers[key] !== undefined && options[key] !== undefined) warn(replaced(key))
   // Unknown driver names fail now, not on first use.
-  const kvBuilt = drivers.kv === undefined ? kvOf(options.kv, bindings, 'data.kv') : undefined
+  const kvBuilt =
+    drivers.kv === undefined ? kvOf(options.kv, bindings, 'data.kv', clients) : undefined
   const dbBuilt = drivers.db === undefined ? dbOf(options.db, bindings, 'data.db') : undefined
   const filesBuilt = drivers.files === undefined ? filesOf(options.files, bindings) : undefined
   const kv = lazy('drivers.kv', drivers.kv, () => kvBuilt ?? memoryKv(), isKv, 'kv', env)

@@ -44,6 +44,35 @@ test('local project tools use the guide, schema and compiler', async () => {
   expect(result.issues.some((i) => i.fix.includes("LayoutProps<'/(app)'>"))).toBe(true)
 })
 
+test('check finds the files it is asked for however they are given, and names those it did not look at', async () => {
+  const app = create({
+    'package.json': '{"dependencies":{"fyrqo":"1.0.0"}}',
+    'fyrqo.config.ts': 'export default {}',
+    // One finding of the setup hides none of the rest.
+    '.env': 'SECRET=1',
+    'src/routes/+page.tsx': 'export default () => <p>Here</p>',
+    'src/components/Broken.tsx': 'export const Broken = () => { return <p>',
+    'src/lib/broken.ts': 'export const broken = {',
+  })
+  const messages = async (...files: string[]) =>
+    (await projectCheck(app, '1.0.0', files)).issues.map((i) => i.message)
+  const [tsx, ts] = ['src/components/Broken.tsx', 'src/lib/broken.ts']
+  const cut = `Could not compile ${tsx}`
+  for (const path of [tsx, `./${tsx}`, join(app, tsx), tsx.split('/').join('\\')])
+    expect((await messages(path)).filter((m) => /compile|Not a source/.test(m))).toEqual([cut])
+  expect((await messages(ts)).filter((m) => m.includes('compile'))).toEqual([
+    `Could not compile ${ts}`,
+  ])
+  expect(await messages('src/components/Typo.tsx')).toContain(
+    'Not a source file of this app, so not checked: src/components/Typo.tsx',
+  )
+  // No file named: every file.
+  const all = await messages()
+  expect(all).toContainEqual(expect.stringContaining('.env is not in .gitignore'))
+  expect(all).toContain(cut)
+  expect(all).toContain(`Could not compile ${ts}`)
+})
+
 test('MCP refuses traversal, symlinks, bad arguments and accidental overwrites', async () => {
   for (const id of ['../oops', '/a/../../b', '/a//b'])
     expect(await call('create_route', { id, kind: 'page' })).toContain('isError')

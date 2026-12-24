@@ -10,6 +10,7 @@ import { inBackground } from './background.ts'
 import { missingBuiltin } from './builtins.ts'
 import { clientGone } from './disconnect.ts'
 import type { idempotencyCode } from './idempotency.ts'
+import { isTelling, telling } from './in-request.ts'
 import { field, platformEnv } from './platform.ts'
 
 /** The client's address: the host's (through trusted proxies), else Cloudflare's header on Cloudflare. */
@@ -36,7 +37,7 @@ export function sessionId(ctx: RequestContext): string | undefined {
 
 /** A retry is scoped to the route and visitor. The route may override the plugin's retention. */
 export function runOnce(
-  retry: ReturnType<typeof idempotencyCode> | undefined,
+  retry: ReturnType<(typeof idempotencyCode)['replays']> | undefined,
   ctx: RequestContext,
   routeId: string,
   setting: import('#router').EndpointModule['idempotent'],
@@ -76,11 +77,25 @@ export function isForm(request: Request): boolean {
   )
 }
 
-/** Sent from another site: by `Origin`, or by `Sec-Fetch-Site` when there's no `Origin`. */
+let toldHttps = false
+
+/**
+ * Sent from another site. A browser that says so itself (`Sec-Fetch-Site`, which no page can set) is believed: it knows
+ * the address of the site, and a server behind a proxy may not. The `Origin` of the page decides for the others.
+ */
 export function crossSite(ctx: RequestContext, trusted: string[] = []): boolean {
-  const origin = ctx.request.headers.get('origin')
-  if (origin !== null) return origin !== ctx.url.origin && !trusted.includes(origin)
-  return ctx.request.headers.get('sec-fetch-site') === 'cross-site'
+  const { headers } = ctx.request
+  const origin = headers.get('origin')
+  if (origin !== null && trusted.includes(origin)) return false
+  if (!toldHttps && ctx.url.protocol === 'http:' && origin === `https://${ctx.url.host}`) {
+    toldHttps = true
+    console.warn(
+      `[fyrqo] the browser is at ${origin} and this server sees ${ctx.url.origin}: a proxy in front ends HTTPS. Set \`server.trustProxy\` to the number of proxies, and let them send \`X-Forwarded-Proto\`. Until then \`ctx.url\` has the wrong address, channels open no WebSocket, and older browsers cannot post forms.`,
+    )
+  }
+  const site = headers.get('sec-fetch-site')
+  if (site === 'same-origin' || site === 'none') return false
+  return site === 'cross-site' || (origin !== null && origin !== ctx.url.origin)
 }
 
 export const wantsHtml = (request: Request): boolean =>
@@ -155,8 +170,9 @@ export function requestObservers(app: App) {
     status: number,
     label: string,
   ): void => {
-    // A stream cut short by its client: not the app's error (a request's is answered in `fromThrown`).
-    if (where === 'stream' && clientGone(error, ctx.request)) return
+    // A stream, or work beside the answer, that ends with its client: not the app's error (a request's is answered in
+    // `fromThrown`).
+    if ((where === 'stream' || where === 'background') && clientGone(error, ctx.request)) return
     const { platform, requestId } = ctx
     if (app.options?.dev) console.error(`[fyrqo] ${label} (request ${requestId}):`, error)
     else
@@ -168,10 +184,10 @@ export function requestObservers(app: App) {
         status,
       })
     const hook = app.hooks?.handleError
-    if (!hook) return
+    if (!hook || isTelling()) return
     inBackground(
       platform,
-      () => hook({ error, ctx, status, where }),
+      () => telling(() => hook({ error, ctx, status, where })),
       (e) => logError(platform, 'handleError failed', e, { requestId }),
     )
   }

@@ -242,6 +242,43 @@ async fn http3_headers_have_a_size_limit() {
     running.stop().await;
 }
 
+/// An HTTP/3 answer that the client takes nothing of ends, and the others of the connection go on. One whose stream breaks
+/// is not taken for a whole answer.
+#[tokio::test]
+async fn an_http3_answer_that_cannot_go_on_is_cut() {
+    const LARGE: usize = 4_000_000;
+    let app = FetchFn(|request: Request, _: Arc<dyn Platform>| async move {
+        if request.uri().path() == "/large" {
+            return fyrqo::text("x".repeat(LARGE), 200);
+        }
+        let half = [Ok(Bytes::from_static(b"half")), Err("the database is away".into())];
+        http::Response::new(fyrqo::Body::stream(futures_util::stream::iter(half)))
+    });
+    let (running, der) = http3_server("h3-unread", Arc::new(app), r#"{ "requestTimeout": 500 }"#).await;
+    let (_endpoint, send) = http3_client(running.addr.port(), &der).await;
+    // The bytes of an answer that is read `after` so many milliseconds, and whether it came to its end.
+    let take = async |path: &str, after: u64| {
+        let request = http::Request::get(format!("https://localhost{path}")).body(()).unwrap();
+        let mut stream = send.clone().send_request(request).await.unwrap();
+        stream.finish().await.unwrap();
+        let mut bytes = 0;
+        if stream.recv_response().await.is_err() {
+            return (bytes, false);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(after)).await;
+        loop {
+            match stream.recv_data().await {
+                Ok(Some(chunk)) => bytes += chunk.remaining(),
+                end => return (bytes, end.is_ok()),
+            }
+        }
+    };
+    let (unread, read, broken) = tokio::join!(take("/large", 1500), take("/large", 0), take("/broken", 0));
+    assert_eq!([unread.1, read.1, broken.1], [false, true, false], "{unread:?} {read:?} {broken:?}");
+    assert_eq!(read.0, LARGE);
+    running.stop().await;
+}
+
 /// Over HTTP/3 as over TCP: the connection closes between the two writes of an order, both are made, and the retry
 /// gets the answer.
 #[tokio::test]

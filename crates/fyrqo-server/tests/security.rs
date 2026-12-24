@@ -39,7 +39,7 @@ async fn text(r: Response) -> String {
 
 #[tokio::test]
 async fn host_and_forwarded_host_never_change_the_path() {
-    let s = server(app(), serde_json::json!({ "trustProxy": true }));
+    let s = server(app(), serde_json::json!({ "trustProxy": true, "forwardedHost": true }));
     let html = ("accept", "text/html");
     for host in ["x/admin?", "[::1]/admin?", "a@b", "x y"] {
         let r = s.fetch(request("GET", "/public", &[("host", host), html]), None).await;
@@ -68,6 +68,9 @@ async fn forwarded_headers_read_as_the_shared_fixture_says() {
         let mut options = serde_json::json!({ "trustProxy": case["trust"] });
         if let Some(family) = case.get("family") {
             options["forwardedHeaders"] = family.clone();
+        }
+        if let Some(host) = case.get("host") {
+            options["forwardedHost"] = host.clone();
         }
         let s = Server::new(echo.clone(), ServeOptions::from_json(&options.to_string()).unwrap());
         let mut asked = request("GET", "http://internal/p", &[]);

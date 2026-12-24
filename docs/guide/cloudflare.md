@@ -174,7 +174,7 @@ A limit alone can use Cloudflare's [rate limiting binding](https://developers.cl
 
 <!-- TypeScript runtime only: on Rust a function of the crate asks the binding -->
 ```ts title="src/routes/login/+server.ts"
-import { type Before, error } from 'fyrqo/server'
+import { type Before, error, json } from 'fyrqo/server'
 
 const limited: Before = async ({ request, platform }) => {
   const key = request.headers.get('cf-connecting-ip') ?? ''
@@ -183,6 +183,7 @@ const limited: Before = async ({ request, platform }) => {
 }
 
 export const before = [limited]
+export const POST = () => json({ signedIn: true })
 ```
 
 All three are exact when `ctx.kv` is a store that counts, such as this one over D1, where each change is one statement:

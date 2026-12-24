@@ -2,9 +2,11 @@
 //! same counts, keys and headers as the TypeScript runtime (`packages/fyrqo/src/server/rate-limit.ts`).
 
 use crate::data::{KvStore, MemoryKv, counted, too_soon};
+use crate::defaults::RATE_LIMIT_IPV6_PREFIX;
 use crate::spec::{RateLimitKey, RateLimitRule};
 use crate::{Result, Value};
 use http::HeaderValue;
+use std::net::Ipv6Addr;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -72,6 +74,18 @@ impl Counts {
     }
 }
 
+/// Whom an address is counted as: an IPv6 one as its network, the first `bits` (`2001:db8:1:2::/64`), an IPv4 one written
+/// as IPv6 as that IPv4 address. Any other text is returned as it is.
+fn network_of(client: String, bits: u64) -> String {
+    let Ok(ip) = client.split('%').next().unwrap_or_default().parse::<Ipv6Addr>() else { return client };
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return v4.to_string();
+    }
+    let bits = u32::try_from(bits).unwrap_or(128).min(128);
+    let mask = u128::MAX.checked_shl(128 - bits).unwrap_or(0);
+    format!("{}/{bits}", Ipv6Addr::from(u128::from(ip) & mask))
+}
+
 /// Counts this request against each rule. `who(key)` names the client for a key; `None` shares one count.
 pub async fn check(
     rules: &[(String, RateLimitRule)],
@@ -109,6 +123,7 @@ pub(crate) async fn check_in(
             });
         }
         let slot = now / window;
+        let client = network_of(client, rule.ipv6_prefix.map_or(RATE_LIMIT_IPV6_PREFIX, u64::from));
         let id = format!("fyrqo:rate:{name}:{client}:{slot}");
         let count = counts.add(kv, &id, window).await;
         let reset = (slot + 1) * window - now;
@@ -142,7 +157,7 @@ mod tests {
         let rules = matching_rules(
             Some(&indexmap::IndexMap::from([(
                 "/login".to_string(),
-                RateLimitRule { limit: 2, window: 60, key: None },
+                RateLimitRule { limit: 2, window: 60, key: None, ipv6_prefix: None },
             )])),
             "/login",
         );
@@ -163,5 +178,21 @@ mod tests {
         assert_eq!(at(12_000.0, "b").retry_after, None);
         assert_eq!(at(60_000.0, "a").retry_after, None);
         assert_eq!(sf_string("a \"x\""), "\"a \\\"x\\\"\"");
+    }
+
+    /// `packages/fyrqo/test/server/rate-limit.test.ts` runs the same cases: both runtimes count in one store.
+    #[test]
+    fn an_address_is_counted_as_its_network() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/rate-limit-clients.json");
+        let fixture: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            let address = case["address"].as_str().unwrap().to_string();
+            let ipv6_prefix = case["ipv6Prefix"].as_u64().map(|bits| u16::try_from(bits).unwrap());
+            let rules = [("x".to_string(), RateLimitRule { limit: 1, window: 60, key: None, ipv6_prefix })];
+            let kv = crate::data::MemoryKv::default();
+            futures_executor::block_on(check(&rules, &kv, move |_| Some(address.clone()), 0.0)).unwrap();
+            let key = format!("fyrqo:rate:x:{}:0", case["client"].as_str().unwrap());
+            assert!(!futures_executor::block_on(kv.get(&key)).unwrap().is_nullish(), "{case}");
+        }
     }
 }

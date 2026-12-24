@@ -70,7 +70,7 @@ export interface ContractAction<C, B, T> extends RouteHandler {
  * The server side of a contract: validated, typed input, and a response that must match the contract's 2xx body
  * (a `json()` of another type is a type error). The build checks the contract's method and path are the route's.
  * As a page `action`, invalid input renders the page again with typed `form.values` and `form.errors` (a 400), and
- * the handler may return data for the page.
+ * the handler may return data for the page. `(ctx: RequestContext<'/teams/[id]'>, input)` types `ctx.locals`.
  */
 export function implement<
   M extends HttpMethod,
@@ -79,9 +79,10 @@ export function implement<
   Q extends SchemaSource | undefined,
   B extends SchemaSource | undefined,
   Rs extends Responses,
+  C extends RequestContext = RequestContext,
 >(
   c: Contract<M, Path, P, Q, B, Rs>,
-  handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Answer<Rs> | Promise<Answer<Rs>>,
+  handler: (ctx: C, input: RouteInput<P, Q, B>) => Answer<Rs> | Promise<Answer<Rs>>,
 ): TypedRouteHandler<P, Q, B, OkBody<Rs>, ResponseTypes<Rs>> & {
   readonly contract: Contract<M, Path, P, Q, B, Rs>
 }
@@ -93,9 +94,10 @@ export function implement<
   B extends SchemaSource | undefined,
   Rs extends Responses,
   T,
+  C extends RequestContext = RequestContext,
 >(
   c: Contract<M, Path, P, Q, B, Rs>,
-  handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => T | Promise<T>,
+  handler: (ctx: C, input: RouteInput<P, Q, B>) => T | Promise<T>,
   // A `json()` answer is an endpoint's: as a page action, it would be sent instead of the page.
   ...json: AnswersJson<T> extends true ? [notAnAction: never] : []
 ): ContractAction<Contract<M, Path, P, Q, B, Rs>, B, T>

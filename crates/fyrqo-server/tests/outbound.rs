@@ -481,7 +481,8 @@ async fn a_client_that_disconnects_aborts_the_handler_and_its_outbound_call() {
 }
 
 /// A handler that writes goes on after its client left. A call it makes with `ctx.request.signal` ends then, with an
-/// `AbortError` that is not the app's error (a 499, as on the TS runtime); a call without it goes on.
+/// `AbortError` that is not the app's error (a 499, as on the TS runtime), nor is that of work it defers; a call without
+/// it goes on.
 #[tokio::test]
 async fn a_client_that_leaves_ends_the_calls_made_with_its_signal_not_the_handler() {
     use tokio::io::AsyncWriteExt;
@@ -497,6 +498,9 @@ async fn a_client_that_leaves_ends_the_calls_made_with_its_signal_not_the_handle
             let (base, once) = (base.clone(), once.lock().unwrap().take());
             async move {
                 let (started, calls) = once.expect("one request");
+                let (own, slow) = (ctx.clone(), s(&format!("{base}/slow?5000")));
+                let mail = async move { fyrqo::fetch::fetch_for(&own, &slow, &Value::Undefined).await };
+                ctx.defer(Box::pin(mail)).await;
                 let _ = started.send(());
                 // As compiled `await fetch(url, { signal: ctx.request.signal })` calls it.
                 let payment = fyrqo::fetch::fetch_for(&ctx, &s(&format!("{base}/slow?5000")), &Value::Undefined).await;

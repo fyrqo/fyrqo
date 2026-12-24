@@ -407,7 +407,8 @@ function toNodes(value: Value, out: Node[], prev: Node[]): void {
   out.push(t)
 }
 
-type Parent = Node & ParentNode
+/** Not every browser can move a node without taking it out. */
+type Parent = Node & Partial<Pick<ParentNode, 'moveBefore'>>
 type Place = (parent: Parent, nodes: Node[], at: Node | null, end: Node | null) => void
 
 /** Puts `nodes` into `parent`, in this order. `at`: the first of them that is there, or `end`, what comes after them. */

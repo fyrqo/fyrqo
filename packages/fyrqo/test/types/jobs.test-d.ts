@@ -53,6 +53,7 @@ expectTypeOf<JobOptions>().toEqualTypeOf<{
   concurrency?: number
   schedule?: string
   timezone?: string
+  overlap?: boolean
 }>()
 expectTypeOf<RetryOptions['backoff']>().toEqualTypeOf<
   'exponential' | 'linear' | 'fixed' | undefined

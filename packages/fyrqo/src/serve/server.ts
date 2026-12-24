@@ -4,15 +4,18 @@ import {
   CACHE_STATE_HEADER,
   CAPACITY_INTERVAL,
   CAPACITY_RETRY_AFTER,
+  CHANNEL_PREFIX,
   COMPRESSION,
   ENV_STAGE,
   FORWARDED_HEADERS,
+  FORWARDED_HOST,
   HEALTH_PATH,
   JOBS_MODE,
   METRICS_PATH,
   METRICS_TOKEN_ENV,
   OTEL_ENDPOINT_ENV,
   OTEL_HEADERS_ENV,
+  OTEL_RESOURCE_ATTRIBUTES_ENV,
   OTEL_SERVICE_NAME_ENV,
   OTLP_BATCH,
   OTLP_ENDPOINT,
@@ -39,22 +42,26 @@ import { startTimer } from '#config/timer'
 import type { Observe } from '#config/timing'
 import type { TlsPeer } from '#spec'
 import { limitBody } from './body-limit.ts'
-import { busy, Capacity, type CpuClock, watchCpu } from './capacity.ts'
+import { busy, Capacity, type CpuClocks, watchCpu } from './capacity.ts'
 import { type Compressor, compressor } from './compress.ts'
+import type { Counts } from './counts.ts'
 import { assertEnv } from './env.ts'
-import { type Files, nodeFiles } from './files.ts'
+import { type Files, listed, nodeFiles } from './files.ts'
 import { Init } from './init.ts'
 import { redactNames, redactQuery, writeLine } from './log.ts'
 import { Metrics } from './metrics.ts'
 import { type SlowEntry, slowEntry, timingAllowed, told, withServerTiming } from './observe.ts'
-import { Exporter, nowNanos, otelHeaders } from './otlp.ts'
+import { Exporter, nowNanos, otelPairs, resourceOf } from './otlp.ts'
 import { type CpuProfiler, type Memory, type Profile, profileResponse } from './profile.ts'
 import { clientAddress, readForwarded, validHost } from './proxy.ts'
+import type { ServerLine } from './relay.ts'
+import { within } from './shutdown.ts'
 import { serveStatic } from './static.ts'
 import type {
   AppLike,
   CompressionOptions,
   ExecutionContext,
+  JobsRunner,
   LogEntry,
   Platform,
   ServeOptions,
@@ -66,8 +73,11 @@ import { restartDelay } from './workers.ts'
 export interface FyrqoServer {
   /** Handles one request. `remoteAddress` is the socket's peer, from the host. */
   fetch(request: Request, connection?: Connection): Promise<Response>
-  /** Stops taking new work: health turns 503 and responses ask clients to close the connection. */
-  drain(): void
+  /**
+   * Stops taking new work: health turns 503 and responses ask clients to close the connection. Running jobs have
+   * `grace` milliseconds to finish (default: `shutdown.timeout`), then they go back to the queue.
+   */
+  drain(grace?: number): void
   readonly draining: boolean
   /** Requests being handled right now. */
   readonly inflight: number
@@ -78,8 +88,18 @@ export interface FyrqoServer {
    * meanwhile; it rejects when one throws.
    */
   start(): Promise<void>
-  /** Runs the app's `onStop`, then sends the telemetry that is left: at most `ms` milliseconds in all. */
+  /**
+   * The last steps, at most `ms` milliseconds in all: the jobs that were cut off go back to the queue, the app's
+   * `onStop` runs, and the telemetry that is left is sent.
+   */
   stop(ms: number): Promise<void>
+  /**
+   * Tells the app of an error that reached the server in its place, and what it was (for the log). `false`: the app
+   * does not know which request it came from.
+   */
+  failed(error: unknown, where: 'stream' | 'background', what: string): boolean
+  /** Writes an error to the log, as this server writes it. */
+  log(error: unknown, what: string): void
 }
 
 /** What the host knows of a request's connection. */
@@ -104,14 +124,16 @@ export interface ServerInternals {
   memory?: Memory
   /** The host's CPU profiler, for `profile`'s `?cpu`; without it the endpoint answers 501. */
   profiler?: CpuProfiler | undefined
-  /** How the host reads its process's CPU time, for `reserve`; without it the reserve is off. */
-  cpu?: CpuClock | undefined
-  /** The cores this process may use: the machine's, over the number of workers. */
-  cores?: number | undefined
+  /** How the host reads the CPU time it uses, for `reserve`; without it the reserve is off. */
+  cpu?: CpuClocks | undefined
   /** The admission state (tests set its limit by hand); made from `reserve` and `queue` by default. */
   capacity?: Capacity
   /** Where slow-request lines go (`profile.slow`): one JSON line on stderr by default. */
   slow?: (entry: SlowEntry) => void
+  /** How the host learns of an answer that breaks half-way. */
+  watchBody?: Platform['watchBody']
+  /** This server is one of several workers: its number, and its line to the others. */
+  worker?: (ServerLine & { id: number }) | undefined
 }
 
 function stageOf(): Stage {
@@ -197,13 +219,15 @@ export function serverWith(
   // Before anything listens: a server that lacks a variable it needs must not take requests.
   assertEnv(options)
   const handler = toHandler(app)
-  const files = internals.files ?? nodeFiles
+  const reader = internals.files ?? nodeFiles
+  const files = options.static?.dir ? listed(reader, options.static.dir) : reader
   const host = internals.host ?? 'fetch'
   const stage = stageOf()
   // What hooks, jobs and `ctx.platform.env` read: the options' bindings over the process environment, as on Rust.
   const env = { ...processEnv(), ...options.env }
   const limit = options.limits?.bodyBytes ?? BODY_LIMIT
   const trust = options.trustProxy ?? false
+  let toldHost = false
   // `server.compression`: off unless `true` or settings (whose `enabled` is on unless `false`).
   const compressing = options.compression ?? COMPRESSION
   const compression =
@@ -287,12 +311,7 @@ export function serverWith(
     (reserve > 0 && internals.cpu ? new Capacity(reserve, options.queue ?? SERVER_QUEUE) : null)
   const unwatch =
     capacity && internals.cpu
-      ? watchCpu(
-          capacity,
-          internals.cpu,
-          internals.cores ?? 1,
-          Math.max(1, options.reserveInterval ?? CAPACITY_INTERVAL),
-        )
+      ? watchCpu(capacity, internals.cpu, Math.max(1, options.reserveInterval ?? CAPACITY_INTERVAL))
       : null
   const retryAfter = options.retryAfter ?? CAPACITY_RETRY_AFTER
 
@@ -321,13 +340,17 @@ export function serverWith(
     const v = env[name] ?? readEnv(name)
     return typeof v === 'string' && v !== '' ? v : undefined
   }
+  const resource = (name: string): Record<string, string> => {
+    const given = otelPairs(setting(OTEL_RESOURCE_ATTRIBUTES_ENV))
+    const service = setting(OTEL_SERVICE_NAME_ENV) || given['service.name'] || name
+    return resourceOf(service, given, internals.worker?.id)
+  }
   const exporter =
     import.meta.fyrqoHostTelemetry !== false && telemetry
       ? new Exporter({
           endpoint: setting(OTEL_ENDPOINT_ENV) ?? telemetry.endpoint ?? OTLP_ENDPOINT,
-          serviceName:
-            setting(OTEL_SERVICE_NAME_ENV) ?? telemetry.serviceName ?? TELEMETRY_SERVICE_NAME,
-          headers: { ...telemetry.headers, ...otelHeaders(setting(OTEL_HEADERS_ENV)) },
+          resource: resource(telemetry.serviceName ?? TELEMETRY_SERVICE_NAME),
+          headers: { ...telemetry.headers, ...otelPairs(setting(OTEL_HEADERS_ENV)) },
           fetch: internals.fetch ?? fetch,
           interval: telemetry.interval ?? OTLP_INTERVAL,
           batch: Math.max(1, telemetry.batch ?? OTLP_BATCH),
@@ -337,6 +360,9 @@ export function serverWith(
             : undefined,
         })
       : null
+  /** What this worker has counted. */
+  const counts = (): Counts => metrics?.counts(inflight, exporter?.dropped) ?? {}
+  if (metricsPath) internals.worker?.counting(counts)
   // `init` in `src/hooks.ts`: run now; readiness and every request wait for it. One that fails keeps the instance out
   // of rotation (503) instead of serving half started, until a later try works.
   const init = new Init(app.init && (() => app.init?.(env)), restartDelay(options), timer, () =>
@@ -346,8 +372,9 @@ export function serverWith(
   let starting = false
   // Background jobs (`src/jobs`): their runner starts once `init` has run, unless this server is HTTP only
   // (`--jobs off`), and stops when the server drains: running jobs get the shutdown timeout, then go back to the queue.
-  let jobs: { stop(grace: number): Promise<void> } | undefined
+  let jobs: JobsRunner | undefined
   let jobsStopped: Promise<void> | undefined
+  let channelsClosed: Promise<void> | undefined
   // They wait for `onStart` too (RFC 0031 §5), when the app has one: a job may use what it opened.
   let waitingFor = app.start ? 2 : 1
   const startJobs = (): void => {
@@ -409,17 +436,23 @@ export function serverWith(
     let ip = connection?.remoteAddress
     let id: string | undefined
     if (trust !== false && trust !== 0) {
-      const fwd = readForwarded(
-        request.headers,
-        trust,
-        options.forwardedHeaders ?? FORWARDED_HEADERS,
-      )
+      const family = options.forwardedHeaders ?? FORWARDED_HEADERS
+      const fwd = readForwarded(request.headers, trust, family)
       ip = clientAddress(fwd, connection?.remoteAddress, trust)
       if (fwd.proto === 'http' || fwd.proto === 'https') url.protocol = `${fwd.proto}:`
-      if (fwd.host && validHost(fwd.host)) {
-        url.host = fwd.host
+      // An entry of `Forwarded` is the proxy's as a whole. `X-Forwarded-Host` passes through one that does not know it.
+      const named = fwd.host && validHost(fwd.host) ? fwd.host : undefined
+      if (named && family !== 'forwarded' && !(options.forwardedHost ?? FORWARDED_HOST)) {
+        if (!toldHost && options.forwardedHost === undefined && named !== url.host) {
+          toldHost = true
+          console.warn(
+            `[fyrqo] X-Forwarded-Host is ${named} and Host is ${url.host}: the server goes by Host, as a visitor can send the other one too. Set \`server.forwardedHost: true\` when your proxy writes it, or \`false\` to end this message.`,
+          )
+        }
+      } else if (named) {
+        url.host = named
         // The URL host setter keeps the old port when the new host has none.
-        if (!/:\d+$/.test(fwd.host)) url.port = ''
+        if (!/:\d+$/.test(named)) url.port = ''
       }
       if (url.href !== request.url) request = new Request(url, request)
     }
@@ -435,6 +468,10 @@ export function serverWith(
       if (answer) return { response: await answer, id, ip }
     }
     if (connection?.admin) return { response: notFound(), id, ip }
+
+    // Its channels are closed. The client tries again, and another server answers.
+    if (draining && request.method === 'GET' && url.pathname.startsWith(CHANNEL_PREFIX))
+      return { response: busy(START_RETRY_AFTER), id, ip }
 
     // Past the internal endpoints, which answer at once: the reserve (RFC 0026).
     const peer = connection?.peer
@@ -462,7 +499,9 @@ export function serverWith(
         { status: draining ? 503 : 200, headers: { 'cache-control': 'no-store' } },
       )
     if (import.meta.fyrqoHostHealth !== false && readyPath && url.pathname === readyPath && read) {
-      const status = draining ? 'draining' : starting ? 'starting' : init.state
+      let status: string = draining ? 'draining' : starting ? 'starting' : init.state
+      // The jobs of this server wait, and what a request sends is lost.
+      if (status === 'ready' && jobs?.away?.()) status = 'no queue'
       return Response.json(
         { status },
         { status: status === 'ready' ? 200 : 503, headers: { 'cache-control': 'no-store' } },
@@ -478,14 +517,24 @@ export function serverWith(
       const auth = request.headers.get('authorization') ?? ''
       // Not found rather than unauthorized: the endpoint does not say it is there.
       if (metricsToken && !sameSecret(auth, `Bearer ${metricsToken}`)) return notFound()
-      return new Response(metrics.text(inflight, exporter?.dropped), {
-        headers: {
-          'content-type': 'text/plain; version=0.0.4; charset=utf-8',
-          'cache-control': 'no-store',
-        },
-      })
+      return scrape(metrics)
     }
     return undefined
+  }
+
+  /** The metrics: of this server, or of all workers together. */
+  async function scrape(metrics: Metrics): Promise<Response> {
+    // Without the scrape itself, which the other counts leave out as well.
+    const own = metrics.counts(inflight - 1, exporter?.dropped)
+    const all = internals.worker ? await internals.worker.counted(own) : own
+    // Those of one worker would look like counters that went back.
+    if (!all) return busy(retryAfter)
+    return new Response(metrics.text(all), {
+      headers: {
+        'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+        'cache-control': 'no-store',
+      },
+    })
   }
 
   /** Body limits, static files, then the app. */
@@ -525,6 +574,7 @@ export function serverWith(
       trace,
       host,
       observe,
+      watchBody: internals.watchBody,
       ...log,
       ...(peer ? { tls: { peer } } : {}),
     }
@@ -550,11 +600,12 @@ export function serverWith(
     get inflight() {
       return inflight
     },
-    drain() {
+    drain(grace = options.shutdown?.timeout ?? SHUTDOWN_TIMEOUT) {
       draining = true
       for (const stop of timers) stop()
       timers.clear()
-      jobsStopped ??= jobs?.stop(options.shutdown?.timeout ?? SHUTDOWN_TIMEOUT)
+      jobsStopped ??= jobs?.stop(grace)
+      channelsClosed ??= app.closeChannels?.()
     },
     async start() {
       if (!app.start) return
@@ -568,28 +619,27 @@ export function serverWith(
     },
     async stop(ms) {
       const deadline = performance.now() + ms
-      if (app.stop) {
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const done = await Promise.race([
-          app.stop().then(() => true),
-          new Promise<false>((resolve) => {
-            timer = setTimeout(() => resolve(false), ms)
-          }),
-        ])
-        clearTimeout(timer)
-        if (!done) console.error('[fyrqo] shutdown timeout: onStop did not finish in time')
-      }
+      const left = (): number => Math.max(0, deadline - performance.now())
+      // Before `onStop`, which may close their database. A queue that is away leaves it half of the time.
+      if (jobsStopped) await within(jobsStopped, ms / 2)
+      if (app.stop && !(await within(app.stop(), left())))
+        console.error('[fyrqo] shutdown timeout: onStop did not finish in time')
+      if (metricsPath) internals.worker?.ended(counts())
       // After `onStop`: a collector that is away never takes the time the app needs.
-      const left = Math.max(0, deadline - performance.now())
-      await exporter?.stop(Math.min(left, telemetry?.stopTimeout ?? OTLP_STOP_TIMEOUT))
+      await exporter?.stop(Math.min(left(), telemetry?.stopTimeout ?? OTLP_STOP_TIMEOUT))
     },
+    failed: (error, where, what) => app.failed?.(error, where, what) ?? false,
+    log: (error, what) => logError(log, what, error),
     async idle() {
       await settled()
-      if (jobsStopped) {
-        await jobsStopped
-        // One that failed for good may have handed over work of its own (`handleError`).
-        await settled()
+      if (channelsClosed) {
+        await channelsClosed
+        // Once more, for a connection whose request was at work when the stop began.
+        await app.closeChannels?.()
       }
+      await jobsStopped
+      // `leave`, and a job that failed for good (`handleError`), may have handed over work of their own.
+      await settled()
       unwatch?.()
     },
     async fetch(request, connection) {

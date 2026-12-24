@@ -3,6 +3,7 @@
 //! counts the attempt, so a job whose worker died is claimed again and still runs out of attempts.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::{Arc, Mutex};
 
 use crate::spec::{JobRecord, JobsManifest};
@@ -21,7 +22,8 @@ pub trait JobQueue: MaybeSend + MaybeSync {
     fn claim<'a>(&'a self, name: &'a str, limit: usize, now: f64, until: f64) -> BoxFuture<'a, Result<Vec<JobRecord>>>;
     /// A run that succeeded: the job is gone.
     fn complete<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<()>>;
-    /// A run that failed at `now`: back in the queue at `run_at`, or (`None`) a dead letter.
+    /// A run that failed at `now`: back in the queue at `run_at`, or (`None`) a dead letter. Nothing changes when a later
+    /// run holds the job by now, one with more `attempts`: a call that was not answered in time comes again.
     fn fail<'a>(
         &'a self,
         job: &'a JobRecord,
@@ -251,7 +253,11 @@ impl JobQueue for MemoryQueue {
     ) -> BoxFuture<'a, Result<()>> {
         let max = self.max_failed;
         ready(self.with(|s| {
-            let Some(mut h) = s.held.remove(&job.id) else { return };
+            let Entry::Occupied(held) = s.held.entry(job.id.clone()) else { return };
+            if held.get().job.attempts > job.attempts {
+                return;
+            }
+            let mut h = held.remove();
             h.job.error = Some(error.to_string());
             match run_at {
                 Some(at) => {
@@ -273,7 +279,7 @@ impl JobQueue for MemoryQueue {
     fn release<'a>(&'a self, jobs: &'a [JobRecord]) -> BoxFuture<'a, Result<()>> {
         ready(self.with(|s| {
             for job in jobs {
-                if let Some(h) = s.held.get_mut(&job.id) {
+                if let Some(h) = s.held.get_mut(&job.id).filter(|h| h.job.attempts == job.attempts) {
                     h.until = 0.0;
                     h.job.attempts = h.job.attempts.saturating_sub(1);
                 }

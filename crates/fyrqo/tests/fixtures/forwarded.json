@@ -1,5 +1,5 @@
 {
-  "$comment": "The client address, protocol and host behind trusted proxies (server.trustProxy, server.forwardedHeaders). Checked by packages/fyrqo/test/serve/server.test.ts and crates/fyrqo-server/tests/security.rs. Each request is http://internal/p from the socket 10.0.0.9. A header value holds one character per byte (Latin-1). `ip` null: no address, never the proxy's.",
+  "$comment": "The client address, protocol and host behind trusted proxies (server.trustProxy, server.forwardedHeaders, and server.forwardedHost as `host`). Checked by packages/fyrqo/test/serve/server.test.ts and crates/fyrqo-server/tests/security.rs. Each request is http://internal/p from the socket 10.0.0.9. A header value holds one character per byte (Latin-1). `ip` null: no address, never the proxy's.",
   "cases": [
     { "name": "one proxy", "trust": 1, "headers": [["x-forwarded-for", "203.0.113.9"]], "ip": "203.0.113.9" },
     {
@@ -26,6 +26,7 @@
     {
       "name": "a byte outside ASCII before the protocol and the host",
       "trust": 1,
+      "host": true,
       "headers": [
         ["x-forwarded-for", "203.0.113.9"],
         ["x-forwarded-proto", "\u00e9, https"],
@@ -105,6 +106,17 @@
     },
     { "name": "Forwarded: an empty header", "family": "forwarded", "trust": 1, "headers": [["forwarded", ""]], "ip": null },
     { "name": "Forwarded: no header", "family": "forwarded", "trust": 1, "headers": [["x-forwarded-for", "203.0.113.9"]], "ip": "10.0.0.9" },
+    {
+      "name": "a host that the proxy may only have passed on: the request's own",
+      "trust": 1,
+      "headers": [
+        ["x-forwarded-for", "203.0.113.9"],
+        ["x-forwarded-proto", "https"],
+        ["x-forwarded-host", "evil.example"]
+      ],
+      "ip": "203.0.113.9",
+      "url": "https://internal/p"
+    },
     { "name": "no trusted proxy: the headers are ignored", "trust": false, "headers": [["x-forwarded-for", "203.0.113.9"], ["x-forwarded-host", "shop.example"]], "ip": "10.0.0.9" }
   ]
 }

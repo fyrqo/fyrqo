@@ -22,6 +22,7 @@ fn spec(schedule: Option<&str>) -> JobSpec {
         concurrency: 1,
         schedule: schedule.map(str::to_string),
         timezone: None,
+        overlap: None,
     }
 }
 

@@ -284,9 +284,7 @@ pub fn start(builder: AppBuilder, prerender_paths: &[&str]) -> std::io::Result<(
     #[cfg(feature = "memory-profile")]
     crate::profile::heap::start(dist.join("server").join("memory-profile.json"));
     rt.block_on(async move {
-        let running = serve(Arc::new(app), options, args).await?;
-        println!("{}", running.banner());
-        running.wait().await;
+        serve(Arc::new(app), options, args).await?.run().await;
         #[cfg(feature = "memory-profile")]
         crate::profile::heap::stop();
         Ok(())

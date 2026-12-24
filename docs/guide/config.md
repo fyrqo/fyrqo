@@ -159,9 +159,9 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.compression.cacheEntries` | `number` | `1000` | Compressed copies of files kept in memory (`0`: none). |
 | `server.limits` | `object` | — | Request limits. |
 | `server.limits.bodyBytes` | `number` | `10485760` | Largest request body (413 above). |
-| `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers. On Bun `keepAliveTimeout` holds for them; Deno has limits of its own. |
-| `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request. On Bun, and over HTTP/2 on Node, the longest pause in its body: Bun takes seconds up to 255, and less than 16 KB a second is a pause to it. Deno has limits of its own. |
-| `server.limits.keepAliveTimeout` | `number` | `5` | Seconds a connection stays open without a request. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own. |
+| `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers. On Bun, and on the Rust server after the first request of a connection, `keepAliveTimeout` holds for them; Deno has limits of its own. `0`: no limit. |
+| `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request. On Bun, and over HTTP/2 on Node, the longest pause in its body: Bun takes seconds up to 255, and less than 16 KB a second is a pause to it. Also the longest time a client may take nothing of an answer. On Bun, from 1.5 on, that is for static files only, and up to three times as long. Deno has limits of its own. `0`: no limit. |
+| `server.limits.keepAliveTimeout` | `number` | `5` | Seconds a connection stays open without a request. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own. `0`: no limit. |
 | `server.fetch` | `object` | — | `fetch` in server code (loaders, actions, endpoints, hooks), on both runtimes. |
 | `server.fetch.timeoutMs` | `number` | `10000` | Milliseconds a whole call may take, redirects and reading the body included; a `signal` may end it sooner. |
 | `server.fetch.responseBytes` | `number` | `5242880` | Bytes `text()` and `json()` read into memory, after decompression; past it they throw. |
@@ -171,12 +171,13 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.fetch.idleMs` | `number` | `90000` | Milliseconds an idle connection is kept. Rust server; Bun, Node and Deno keep their own pools. |
 | `server.fetch.allow` | `string[]` | — | Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com` for its subdomains), checked on every redirect too. Any host when unset; set it when URLs are built from input. |
 | `server.forwardedHeaders` | `"x-forwarded" \| "forwarded"` | `"x-forwarded"` | Use only the header family written by your trusted proxy. Requires trustProxy. |
-| `server.trustProxy` | `boolean \| number` | `false` | Trust `Forwarded` / `X-Forwarded-*`: `true`, or the number of proxies. |
+| `server.forwardedHost` | `boolean` | `false` | Take the site's host from `X-Forwarded-Host`, not from `Host`. For a proxy that changes `Host` and writes this header itself: a visitor can send it through any other. Requires trustProxy. |
+| `server.trustProxy` | `boolean \| number` | `false` | Trust the `X-Forwarded-*` (or `Forwarded`) headers: the number of [proxies in front](/docs/deployment#forwarded-request-headers). `true` takes the first address in the header, which a visitor can write unless your proxy replaces it. |
 | `server.requestId` | `boolean \| object` | `false` | Request ids. Off by default. Use `requestId()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.requestId.header` | `string` | `"x-request-id"` | Header name. |
 | `server.health` | `boolean (or per stage) \| object` | `false` | Health and readiness endpoints. Off by default. Use `health()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.health.path` | `string` | `"/_fyrqo/health"` | Liveness path: 200 while serving, 503 while draining. |
-| `server.health.readyPath` | `string` | `"/_fyrqo/ready"` | Readiness path: 503 until `init` in `src/hooks.ts` has finished, and while draining. |
+| `server.health.readyPath` | `string` | `"/_fyrqo/ready"` | Readiness path: 503 until `init` in `src/hooks.ts` has finished, while the queue of the jobs does not answer, and while draining. |
 | `server.metrics` | `boolean (or per stage) \| object` | `false` | Prometheus metrics. Off by default. With `FYRQO_METRICS_TOKEN` set, the endpoint wants that bearer token. Use `metrics()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.metrics.path` | `string` | `"/_fyrqo/metrics"` | Path. |
 | `server.metrics.buckets` | `number[]` | `[0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5,10]` | Upper bounds of the duration histogram, in seconds. |
@@ -188,7 +189,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.profile.slow` | `number` | — | Milliseconds: a request slower than this is logged as one JSON line (`{"slow":{…}}`, on stderr) with its id, method, path, route, status, total time and phases. Off unless set; every request is then timed. |
 | `server.telemetry` | `boolean (or per stage) \| object` | `false` | OpenTelemetry traces and metrics, sent to a collector. Off by default. Use `telemetry()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.telemetry.endpoint` | `string` | `"http://localhost:4318"` | The collector's OTLP/HTTP address (spans to `/v1/traces`, metrics to `/v1/metrics`). `OTEL_EXPORTER_OTLP_ENDPOINT` overrides it. |
-| `server.telemetry.serviceName` | `string` | `"fyrqo-app"` | `service.name` on everything sent. `OTEL_SERVICE_NAME` overrides it. |
+| `server.telemetry.serviceName` | `string` | `"fyrqo-app"` | `service.name` on everything sent. `OTEL_SERVICE_NAME` overrides it, and so does a `service.name` in `OTEL_RESOURCE_ATTRIBUTES`. |
 | `server.telemetry.headers` | `object of string` | — | Headers on every send (a vendor's key). `OTEL_EXPORTER_OTLP_HEADERS` (`k=v,k2=v2`) adds to them; keep keys there, not in the config. |
 | `server.telemetry.interval` | `number` | `5000` | Milliseconds between sends. |
 | `server.telemetry.batch` | `number` | `512` | Spans per request to the collector. |
@@ -200,8 +201,8 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.logs.redact` | `string[]` | — | More query parameters whose values are written as `[redacted]`, in any case. `token`, `code`, `password`, `secret`, `key`, `signature` and the like always are. |
 | `server.jobs` | `"on" \| "off" \| "only"` | `"on"` | Where jobs run in this server: `on` (next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it. |
 | `server.shutdown` | `object` | — | Graceful shutdown. |
-| `server.shutdown.signals` | `string[] \| false` | `["SIGTERM","SIGINT"]` | Signals that stop the server. |
-| `server.shutdown.timeout` | `number` | `10000` | Milliseconds in-flight requests get to finish. |
+| `server.shutdown.signals` | `string[] \| false` | `["SIGTERM","SIGINT"]` | Signals that stop the server. `false`: your own program handles them, and the [errors that nobody caught](/docs/error-handling#reporting-errors). |
+| `server.shutdown.timeout` | `number` | `10000` | Milliseconds a stop takes at most. Requests and jobs have all but the last second of it to finish. |
 | `server.tls` | `boolean \| object` | `false` | HTTPS: TLS 1.2 and 1.3, with HTTP/2 or HTTP/1.1 chosen per connection. Off unless set: plain HTTP and WebSocket (a proxy or the platform usually ends TLS). `true` (or no `cert` and `key`): a self-signed certificate for `localhost`, the host names and the listen addresses, which clients will not trust. `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) set the files at deploy time, and with `tls` unset turn it on; `false` keeps plain HTTP whatever they say, with a warning. |
 | `server.tls.cert` | `string` | — | The certificate chain: a PEM file, or the PEM itself. With neither `cert` nor `key`, a self-signed certificate is made. |
 | `server.tls.key` | `string` | — | Its private key: a PEM file, or the PEM itself. |
@@ -585,7 +586,7 @@ that none is left.
 | A `modulepreload` for each `client:load` island | `app.islands.preload: false` |
 | A preload for the stylesheet's basic-Latin fonts | `fontPreloads: 0` |
 | `fetchpriority="high"` on the first large image of a page | `images.priority: false` |
-| A 403 for a form posted from another site (CSRF) | `app.csrf: false` (or `app.trustedOrigins` for some sites) |
+| A 403 for a form posted from another site (CSRF) | `app.csrf: false` (or `app.trustedOrigins` for some sites). Is it a form of your own, behind a proxy? Set [`server.trustProxy`](/docs/deployment#forwarded-request-headers) instead |
 | A 308 from `/about/` to `/about` | `app.trailingSlash: 'ignore'` (both serve the page) or `'always'` (the other way) |
 | `Last-Modified`, and a 304, on static files | `server.static.lastModified: false` |
 | `Range` requests on static files | `server.static.ranges: false` |
@@ -690,6 +691,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `JOB_MAX_DELAY` | `3600000` | `job({ retry: { maxDelay } })` |
 | `JOB_TIMEOUT` | `60000` | `job({ timeout })` |
 | `JOB_CONCURRENCY` | `1` | `job({ concurrency })` |
+| `JOB_OVERLAP` | `false` | `job({ overlap })` |
 | `JOBS_FAILED_LIST` | `100` | `ctx.jobs.failed(limit)` |
 
 ### Fixed by design
@@ -712,6 +714,7 @@ These can't be changed, and this is why.
 | `TAURI_ANDROID_BODY` | `"Android's WebView does not pass on the body of a request…` | What an app on Android says of a request whose body the system drops. |
 | `OTLP_SEND_TIMEOUT` | `10000` | Bound the lifetime of a telemetry export when the collector stops responding. |
 | `OTLP_RETRY_STATUSES` | `[408,429,502,503,504]` | The OTLP/HTTP specification lists them. |
+| `OTLP_TEXT` | `512` | What a visitor writes must not make a request that the collector refuses. The longest user agents of real browsers fit. |
 | `OTLP_RETRY_DELAY` | `1000` | The OTLP/HTTP specification asks for a growing pause after a failure. |
 | `OTLP_RETRY_MAX_DELAY` | `30000` | Bound that pause, so a collector that is back is found soon. |
 | `LOG_BUFFER_BYTES` | `16777216` | Bound the memory of log lines nobody reads. |
@@ -733,8 +736,14 @@ These can't be changed, and this is why.
 | `WORKER_CHANGES_INTERVAL` | `10` | Keeps stores with a key, of which every request may change another one, from filling that line. What one request changes goes at once. |
 | `WORKER_STORE_SIZE` | `65536` | Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size. |
 | `WORKER_STORES` | `1000` | Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first. |
+| `CAPACITY_LATE` | `100` | A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second. |
+| `LOOP_TURN` | `10` | How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn. |
 | `START_RETRY_AFTER` | `5` | Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it. |
+| `SHUTDOWN_RESERVE` | `1000` | What a stop keeps of `server.shutdown.timeout` for its last steps, or a request or a job that takes all of it leaves them none. |
+| `SHUTDOWN_LOOK` | `20` | How soon a stop notices that the last answer is out. Bun has a count to look at, and no event. |
 | `SHUTDOWN_AGAIN` | `500` | Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it. |
+| `UNCAUGHT_TOLD` | `100` | Keeps a loop that fails each time from filling the disk with its lines. A line says how many errors were left out. |
+| `UNCAUGHT_WINDOW` | `10000` | As `UNCAUGHT_TOLD`: the time that this number is for. |
 | `PORTABLE_STRING_LIMIT` | `16777216` | Bound memory for a single string expansion in portable code. |
 | `WEBSOCKET_FRAGMENTS` | `1024` | WebSocket message fragment safety limit |
 | `WEBSOCKET_IDLE_TIMEOUT` | `120` | How long a connection is kept whose client is out of reach. One that is there answers a ping, whatever the app does. |
@@ -745,11 +754,16 @@ These can't be changed, and this is why.
 | `CLEAR_PAGES_AHEAD` | `"\"prefetchCache\", \"prerenderCache\""` | `Clear-Site-Data` of the answer to a `POST`, `PUT`, `PATCH` or `DELETE` in document mode |
 | `IDEMPOTENCY_PENDING_TTL` | `300` | maximum age in seconds of a pending idempotency marker |
 | `IDEMPOTENCY_RETRY_AFTER` | `1` | `Retry-After` in seconds while the first request with the key runs |
+| `IDEMPOTENCY_KV_PREFIX` | `"fyrqo:idem"` | A key in `ctx.kv` that servers of both runtimes share. Give the app a `ctx.kv` of its own to keep it apart. |
+| `IDEMPOTENCY_MAX_ENTRIES` | `50000` | Guards the memory of a server whose `ctx.kv` is in memory. A stored driver (`data.kv`) has no such limit. |
+| `IDEMPOTENCY_MAX_BYTES` | `32000000` | As `IDEMPOTENCY_MAX_ENTRIES`, for large answers. |
 | `ISLAND_SUBMIT_TIMEOUT` | `5000` | How long a press waits for the code of its island before the browser sends the form itself. Few visitors wait longer without an answer. |
 | `IMAGE_WORKER_BYTES` | `100000000` | Measured: what an encoder takes. With the free memory it says how many pictures are converted at once. |
 | `IMAGE_WORKER_PIXEL_BYTES` | `45` | Measured: what each pixel of a picture takes in an encoder, for the same count. |
 | `PREVIEW_HOST` | `"127.0.0.1"` | Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable. |
 | `LOG_REDACTED` | `"[redacted]"` | What log readers search for; the same from both servers. |
+| `COOKIE_MAX_BYTES` | `4096` | What browsers take in one cookie (RFC 6265bis). `sessions({ store: 'kv' })` keeps larger sessions on the server. |
+| `SESSION_COOKIE_FULL` | `3000` | When `fyrqo dev` warns, before a session is too large for its cookie. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |
 | `SOURCEMAP_DIR` | `"sourcemaps"` | A folder of `outDir` that is never served; error reporters' upload steps look for it there. |
 | `SBOM_FILE` | `"sbom.cdx.json"` | A file of `outDir` that is never served; a CI step that attests or uploads the SBOM looks for it there. |
@@ -811,13 +825,15 @@ These can't be changed, and this is why.
 | `SQLITE_BUSY_PAUSE` | `25` | The longest pause between two tries while another process writes to a SQLite file. |
 | `DATA_FILES_TEMP_AGE` | `3600000` | From this age on, a temporary file of `ctx.files` was left by a crash and is removed. |
 | `SCHEMA_MAX_ISSUES` | `100` | Bounded error response on both runtimes. |
+| `SCHEMA_LARGE_BODY` | `65536` | How a long body for a library's schema is checked, so that a million wrong values cost no memory. The answer is the same. |
+| `SCHEMA_SAMPLE` | `300` | How a long body for a library's schema is checked, so that a million wrong values cost no memory. The answer is the same. |
 | `SCHEMA_MAX_DEPTH` | `64` | How many lists and objects inside each other a check goes through, on both runtimes. |
 | `JOBS_CRON_CATCHUP` | `60` | How far back a call of the host's scheduler looks for a missed run, where all instances share the locks. |
 | `SCHEMA_FORMAT_EMAIL` | `"^[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_FORMAT_UUID` | `"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_FORMAT_URI` | `"^[a-zA-Z][a-zA-Z0-9+.-]*:[^\\t\\n\\v\\f\\r \\u00a0\\u168…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
-| `SCHEMA_FORMAT_DATE` | `"^\\d{4}-\\d{2}-\\d{2}$"` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
-| `SCHEMA_FORMAT_DATE_TIME` | `"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z\|[…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
+| `SCHEMA_FORMAT_DATE` | `"^(?:\\d{4}-(?:(?:0[13578]\|1[02])-(?:0[1-9]\|[12]\\d\|3[01]…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
+| `SCHEMA_FORMAT_DATE_TIME` | `"^(?:\\d{4}-(?:(?:0[13578]\|1[02])-(?:0[1-9]\|[12]\\d\|3[01]…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_NUMERIC` | `"^-?(?:\\d+(?:\\.\\d*)?\|\\.\\d+)(?:[eE][+-]?\\d+)?$"` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_PATTERN_CACHE` | `256` | A bound on memory, not on behaviour: a pattern past it still validates, compiled again on each use. |
 | `NAV_HEADER` | `"x-fyrqo-nav"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
@@ -844,9 +860,16 @@ These can't be changed, and this is why.
 | `I18N_UNLOCALIZED` | `["/_fyrqo"]` | Fyrqo's reserved protocol routes keep their URLs in every locale. The build detects endpoint folders and `i18n.unlocalized` adds application prefixes (RFC 0019). |
 | `ENV_JOBS` | `"FYRQO_JOBS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `JOBS_LEASE_MARGIN` | `30000` | Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job. |
+| `JOBS_QUEUE_TIMEOUT` | `10000` | How long one statement of the queue may take: under the margin of a job's lease, so a claimed job starts while its lease covers its `timeout`. A driver with a limit of its own fails sooner. |
+| `JOBS_QUEUE_PATIENCE` | `100` | When the runner asks the queue its next question beside one that takes its time: long for a statement on an index, short for the jobs behind it. |
+| `JOBS_NOTE_PAUSE` | `100` | The first pause before the queue is asked again to note what a run did. A job that has ended must not run again because its database was away for a moment. |
+| `JOBS_UNKNOWN_EVERY` | `3600000` | How often the queue is looked through for names that the build does not have: it reads every queued row once. |
+| `JOBS_UNKNOWN_KEPT` | `604800000` | How long such a job waits for a build that has it. It is a dead letter afterwards, which `ctx.jobs.retry()` queues again. |
+| `JOBS_SCHEDULE_KEY` | `"@schedule"` | Fyrqo's own `key`, beside those the app sends with: every instance and both runtimes must use the same one. |
 | `JOBS_TABLE` | `"fyrqo_jobs"` | The `database` driver's table: every instance and both runtimes must find the same one. An app that wants another layout writes its own `JobQueue`. |
 | `JOBS_LOCK_TABLE` | `"fyrqo_job_locks"` | The `database` driver's lock table, for the same reason as its jobs table. |
-| `JOBS_LOCK_TTL` | `86400000` | How long a schedule tick stays claimed: longer than any instance takes to see a tick, so it runs once, and short enough that the table does not grow. |
+| `JOBS_LOCK_TTL` | `86400000` | How long a schedule tick stays claimed after the next one: longer than any instance takes to see a tick, so it runs once, and short enough that the table does not grow. |
+| `JOBS_SCHEDULE_TTL` | `315360000000` | How long a schedule counts as known: longer than any pause of an app. It is one row for each schedule. |
 | `JOBS_KEY_PREFIX` | `"fyrqo:job-key:"` | The `ctx.kv` keys the `cloudflare-queues` driver keeps a job's `key` under: Fyrqo's own, apart from the app's. |
 | `JOBS_CRON_PATH` | `"/_fyrqo/jobs/cron"` | One of Fyrqo's own paths (`/_fyrqo/…`): the build writes it into the host's cron config, so it must not move under it. |
 | `JOBS_CRON_SECRET_ENV` | `"CRON_SECRET"` | The variable Vercel sends as the bearer token of its cron calls. |

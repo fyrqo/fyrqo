@@ -157,7 +157,10 @@
       "payload": "email=a%40b.co&age=30&age=x",
       "status": 400,
       "form": {
-        "values": {},
+        "values": {
+          "email": "a@b.co",
+          "age": "30"
+        },
         "errors": {
           "age": "Expected one value"
         },
@@ -165,6 +168,30 @@
           {
             "path": "/body/age",
             "message": "Expected one value"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a list beside a wrong field goes back as a list, also with one value",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "email=nope&age=30&aliases=one",
+      "status": 400,
+      "form": {
+        "values": {
+          "email": "nope",
+          "age": "30",
+          "aliases": [
+            "one"
+          ]
+        },
+        "errors": {
+          "email": "Invalid email"
+        },
+        "issues": [
+          {
+            "path": "/body/email",
+            "message": "Invalid email"
           }
         ]
       }
@@ -192,13 +219,16 @@
       }
     },
     {
-      "name": "a JSON body: only text values come back",
+      "name": "a JSON body: only texts and lists of them come back",
       "contentType": "application/json",
       "payload": "{\"email\":\"x\",\"age\":12,\"note\":[\"a\"]}",
       "status": 400,
       "form": {
         "values": {
-          "email": "x"
+          "email": "x",
+          "note": [
+            "a"
+          ]
         },
         "errors": {
           "email": "Invalid email",

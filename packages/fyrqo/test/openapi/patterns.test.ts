@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { SCHEMA_FORMAT_URI } from '#config/defaults'
+import { SCHEMA_FORMAT_DATE, SCHEMA_FORMAT_DATE_TIME, SCHEMA_FORMAT_URI } from '#config/defaults'
 import { nonPortablePatterns, patternIssue, portableError } from '../../src/openapi/portable.ts'
 import { validate } from '../../src/openapi/validate.ts'
 
@@ -75,6 +75,10 @@ test('formats: the same verdicts as the Rust validator', () => {
     for (const s of v.match) expect(validate(schema, s).issues, `${v.format} ${s}`).toEqual([])
     for (const s of v.reject) expect(validate(schema, s).issues, `${v.format} ${s}`).toHaveLength(1)
   }
+})
+
+test('the day of a `date-time` is what a `date` is', () => {
+  expect(SCHEMA_FORMAT_DATE_TIME).toStartWith(`${SCHEMA_FORMAT_DATE.slice(0, -1)}T`)
 })
 
 test("the shared rules' whitespace is JavaScript's `\\s`, for every character", () => {

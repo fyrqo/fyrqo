@@ -1,4 +1,5 @@
-import { JOBS_CRON_SECRET_ENV, JOBS_DRIVER } from '#config/defaults'
+import { JOBS_DRIVER } from '#config/defaults'
+import { JOBS_CRON_SECRET_ENV } from '#config/defaults-jobs'
 import type { ResolvedConfig } from './config.ts'
 
 /** Hosts that scale by starting more instances, where `workers`, `reserve` and `queue` don't apply. */

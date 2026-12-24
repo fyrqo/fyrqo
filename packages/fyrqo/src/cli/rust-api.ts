@@ -48,14 +48,20 @@ function schema(crate: CrateInfo, rust: string, source: Source, stack: string[] 
   if (list) return `s.array(${schema(crate, list, source, stack)})`
   const structs = crate.structs.filter((s) => s.name === type)
   const struct = structs[0]
-  if (!struct || struct.customSerde || structs.length !== 1 || stack.includes(type))
+  const custom = struct?.custom ?? (source === 'body' ? struct?.customBody : undefined)
+  if (!struct || custom || structs.length !== 1 || stack.includes(type))
     throw new Error(
-      `unsupported ${source} type ${rust}. Use a named JSON struct with plain serde fields or write +server.ts`,
+      `unsupported ${source} type ${rust}${custom ? ` (${custom})` : ''}. Use a named JSON struct with plain serde fields or write +server.ts`,
     )
-  const fields = struct.fields.map(({ name, rust, optional }) =>
-    field(name, schema(crate, rust, source, [...stack, type]) + (optional ? '.optional()' : '')),
-  )
-  return object(fields)
+  // What serde reads and what it writes differ: a `default` can be missing from a body, and is in every answer.
+  const fields = struct.fields.map(({ name, rust, missing, skipIf }) => {
+    const optional = source === 'body' ? missing : skipIf
+    return field(
+      name,
+      schema(crate, rust, source, [...stack, type]) + (optional ? '.optional()' : ''),
+    )
+  })
+  return object(fields) + (struct.strict && source === 'body' ? '.strict()' : '')
 }
 
 const object = (fields: string[]) => `s.object({ ${fields.join(', ')} })`

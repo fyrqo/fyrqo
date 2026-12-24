@@ -9,6 +9,7 @@ import type { Job, JobQueue, Jobs, JobsConfig, JobsHost, jobsHost } from '#jobs'
 import type { Hooks } from './app-types.ts'
 import { inBackground } from './background.ts'
 import { waitUntil } from './cache.ts'
+import { telling } from './in-request.ts'
 import { platformEnv, sharedPlatform } from './platform.ts'
 
 /** What the generated entry passes: the job modules' default exports, and the code that runs them. */
@@ -57,7 +58,10 @@ export function appJobs(o: {
     report: (error, ctx) =>
       inBackground(
         ctx.platform,
-        () => o.hooks?.handleError?.({ error, ctx, status: 500, where: 'job', job: ctx.job }),
+        () =>
+          telling(() =>
+            o.hooks?.handleError?.({ error, ctx, status: 500, where: 'job', job: ctx.job }),
+          ),
         (e) => logError(ctx.platform, 'handleError failed', e),
       ),
     dev: o.dev,

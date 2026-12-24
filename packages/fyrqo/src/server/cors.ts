@@ -52,8 +52,10 @@ export function preflight(request: Request, cors: CorsOptions): Response {
   return new Response(null, { status: 204, headers })
 }
 
-/** Adds CORS headers to an actual (non-preflight) response from an allowed origin. */
+/** Adds CORS headers to an actual (non-preflight) response from an allowed origin. A WebSocket takes none. */
 export function withCors(request: Request, response: Response, cors: CorsOptions): Response {
+  // On Deno nobody can read the headers of its request any more.
+  if (isUpgrade(response)) return response
   const origin = allowedOrigin(request, cors)
   const vary = response.headers.get('vary')
   const varies = vary
@@ -73,14 +75,14 @@ export function withCors(request: Request, response: Response, cors: CorsOptions
   return out
 }
 
-/** Responses from `fetch` or `Response.redirect` have immutable headers: a copy (never of an upgrade). */
+/** Responses from `fetch` or `Response.redirect` have immutable headers: a copy. */
 function mutable(response: Response): Response {
   try {
     response.headers.set(CORS_PROBE_HEADER, '1')
     response.headers.delete(CORS_PROBE_HEADER)
     return response
   } catch {
-    return isUpgrade(response) ? response : new Response(response.body, response)
+    return new Response(response.body, response)
   }
 }
 

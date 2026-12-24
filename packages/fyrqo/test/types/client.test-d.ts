@@ -8,6 +8,7 @@ import {
   type ApiPaths,
   type ApiResult,
   type ApiSchemas,
+  type AppPaths,
   type BackoffOptions,
   type Body,
   backoff,
@@ -39,9 +40,22 @@ import {
   type RetryContext,
   type RetryPolicy,
   type RoutePaths,
+  type ServiceApi,
   type SuccessStatus,
 } from 'fyrqo/client'
 import type * as openapi from 'fyrqo/openapi'
+import {
+  contract,
+  type Infer,
+  implement,
+  Problem,
+  problem,
+  route,
+  type StandardSchemaV1,
+  s,
+  type,
+} from 'fyrqo/openapi'
+import { json, type RequestContext } from 'fyrqo/server'
 
 // What `fyrqo/openapi` re-exports is the same.
 expectTypeOf(ApiError).toEqualTypeOf<typeof openapi.ApiError>()
@@ -53,6 +67,9 @@ expectTypeOf<HttpMethod>().toEqualTypeOf<openapi.HttpMethod>()
 // The generated tables: empty until `fyrqo sync`.
 expectTypeOf<keyof ApiPaths>().toBeNever()
 expectTypeOf<keyof ApiSchemas>().toBeNever()
+// The app's own paths, which a client has without a type argument: by route id first.
+expectTypeOf<AppPaths>().toEqualTypeOf<RoutePaths & Omit<ApiPaths, keyof RoutePaths>>()
+expectTypeOf(createClient()).toEqualTypeOf<Client<AppPaths>>()
 // Other services' APIs (`clients` in the config), by name: `createClient<Clients['billing']>()`, typed from each one's
 // OpenAPI document (`.fyrqo/types/clients/<name>.d.ts`, tested with tsc in test/cli/clients.test.ts).
 expectTypeOf<keyof Clients>().toBeNever()
@@ -232,3 +249,106 @@ typedData.pages('/events')
 createClient<DataPaths>().get('/events')
 // @ts-expect-error A JSON-only transport cannot upload a file.
 createClient<DataPaths>().post('/notes', { body: { note: new File([], 'n') } })
+
+// What a call sends is what the schemas take: a default may be left out, a transform is still to come.
+declare const booking: StandardSchemaV1<
+  { day: string; seats?: string | undefined },
+  { day: Date; seats: number }
+>
+const search = route(
+  { query: s.object({ q: s.string(), limit: s.integer().default(10) }) },
+  async (_ctx, { query }) => {
+    expectTypeOf(query).toEqualTypeOf<{ q: string; limit: number }>()
+    return json(query)
+  },
+)
+const save = route(
+  { body: s.object({ name: s.string(), role: s.enum(['admin', 'user']).default('user') }) },
+  async (_ctx, { body }) => {
+    expectTypeOf(body).toEqualTypeOf<{ name: string; role: 'admin' | 'user' }>()
+    return json(body.role)
+  },
+)
+const book = route({ body: booking, query: booking }, async (_ctx, { body }) => {
+  expectTypeOf(body).toEqualTypeOf<{ day: Date; seats: number }>()
+  return json(body.seats)
+})
+type Bookings = ServiceApi<{
+  '/search': {
+    params: Record<string, never>
+    endpoint: { GET: typeof search; POST: typeof save }
+  }
+  '/book': { params: Record<string, never>; endpoint: { POST: typeof book } }
+}>
+const bookings = createClient<Bookings>()
+bookings.get('/search', { query: { q: 'x' } })
+bookings.get('/search', { query: { q: 'x', limit: 5 } })
+// @ts-expect-error `q` is required: the server would answer 400
+bookings.get('/search')
+// @ts-expect-error there too
+bookings.get('/search', { query: { limit: 5 } })
+bookings.post('/search', { body: { name: 'x' } })
+// @ts-expect-error a field without a default is required
+bookings.post('/search', { body: { role: 'admin' } })
+bookings.post('/book', { body: { day: '2026-12-24' }, query: { day: '2026-12-24', seats: '2' } })
+// @ts-expect-error the schema takes a text, and makes the date of it
+bookings.post('/book', { body: { day: new Date() }, query: { day: '2026-12-24' } })
+// Types that the client knows less about: a body of any kind, and a query that is an interface.
+interface Filter {
+  day: string
+}
+// biome-ignore lint/suspicious/noExplicitAny: a body of any type is the case under test
+const loose = route({ body: type<any>(), query: type<Filter>() }, async () => json(true))
+const anything =
+  createClient<
+    ServiceApi<{ '/x': { params: Record<string, never>; endpoint: { PUT: typeof loose } } }>
+  >()
+expectTypeOf(
+  anything.put('/x', { body: { free: 1 }, query: { day: 'today' } }),
+).resolves.toEqualTypeOf<boolean>()
+// @ts-expect-error the interface has no `at`
+anything.put('/x', { body: 1, query: { at: 'x' } })
+// The helper types name what the handler gets, and `RequestOf` what a call sends.
+expectTypeOf<Body<typeof save>>().toEqualTypeOf<{ name: string; role: 'admin' | 'user' }>()
+expectTypeOf<Query<typeof search>>().toEqualTypeOf<{ q: string; limit: number }>()
+expectTypeOf<RequestOf<typeof book>['body']>().toEqualTypeOf<{
+  day: string
+  seats?: string | undefined
+}>()
+
+// A contract's endpoint is typed by route id too, also when it can answer `problem()`.
+const getUser = contract({
+  method: 'GET',
+  path: '/users/[id]',
+  params: s.object({ id: s.string() }),
+  responses: { 200: s.object({ name: s.string() }), 404: Problem },
+})
+const found = implement(getUser, async (_ctx, { params }) =>
+  params.id ? json({ name: params.id }) : problem(404),
+)
+const early = implement(getUser, async (_ctx, { params }) => {
+  if (!params.id) return problem(404, { detail: 'No such user' })
+  return json({ name: params.id })
+})
+const plain = async (ctx: RequestContext) => (ctx.params.id ? json({ name: 'x' }) : problem(404))
+const typedPlain = route({}, plain)
+type Users = ServiceApi<{
+  '/users/[id]': {
+    params: { id: string }
+    endpoint: {
+      GET: typeof found
+      POST: typeof early
+      PUT: typeof plain
+      PATCH: typeof typedPlain
+    }
+  }
+}>
+const users = createClient<Users>()
+const at = { params: { id: '1' } }
+expectTypeOf(users.get('/users/[id]', at)).resolves.toEqualTypeOf<{ name: string }>()
+expectTypeOf(users.post('/users/[id]', at)).resolves.toEqualTypeOf<{ name: string }>()
+expectTypeOf(users.put('/users/[id]', at)).resolves.toEqualTypeOf<{ name: string }>()
+expectTypeOf(users.patch('/users/[id]', at)).resolves.toEqualTypeOf<{ name: string }>()
+const missing = await users.get('/users/[id]', { ...at, throw: false })
+if (!missing.ok && missing.status === 404)
+  expectTypeOf(missing.problem).toEqualTypeOf<Infer<typeof Problem>>()

@@ -2,10 +2,12 @@
 //! carries many requests at once; each request is its own task.
 
 use crate::host::Limits;
+use crate::http2::PIECE;
 use crate::server::{Conn, Server};
 use bytes::{Buf, Bytes};
 use fyrqo::Body;
 use fyrqo::defaults as d;
+use h3::error::Code;
 use http_body_util::BodyExt;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -141,9 +143,22 @@ where
     let (parts, mut body) = response.into_parts();
     send.send_response(http::Response::from_parts(parts, ())).await?;
     while let Some(frame) = body.frame().await {
-        let Ok(frame) = frame else { break };
-        if let Ok(data) = frame.into_data() {
-            send.send_data(data).await?;
+        let Ok(frame) = frame else {
+            // What the client has so far must not pass for the whole answer.
+            send.stop_stream(Code::H3_INTERNAL_ERROR);
+            return Ok(());
+        };
+        let mut data = frame.into_data().unwrap_or_default();
+        while !data.is_empty() {
+            let piece = data.split_to(data.len().min(PIECE));
+            match tokio::time::timeout(request_timeout, send.send_data(piece)).await {
+                Ok(sent) => sent?,
+                Err(_) => {
+                    // The client takes nothing of it.
+                    send.stop_stream(Code::H3_REQUEST_CANCELLED);
+                    return Ok(());
+                }
+            }
         }
     }
     send.finish().await

@@ -8,7 +8,7 @@ use fyrqo::defaults as d;
 use fyrqo::paths::PageFile;
 use fyrqo::{Body, Response};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -101,6 +101,53 @@ fn page_path(file: &str, index: Option<&str>) -> String {
     if path.is_empty() { "/".to_string() } else { path.to_string() }
 }
 
+/// The names a folder held when the server started. The address of a page or of an endpoint has no ending and is seldom
+/// a file's: this tells so without asking the disk at each request.
+#[derive(Default)]
+pub(crate) struct Names {
+    names: HashSet<String>,
+    /// Where a name may come later (the challenge of a certificate), and folders that this does not look into: a link,
+    /// and one that cannot be read.
+    open: Vec<String>,
+}
+
+impl Names {
+    pub fn read(dir: &Path) -> Names {
+        let mut all = Names { names: HashSet::new(), open: vec!["/.well-known/".into()] };
+        all.walk(dir, "/");
+        all
+    }
+
+    fn walk(&mut self, dir: &Path, folder: &str) {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    self.open.push(folder.into());
+                }
+                return;
+            }
+        };
+        for entry in entries.flatten() {
+            let name = format!("{folder}{}", entry.file_name().to_string_lossy());
+            let kind = entry.file_type();
+            if kind.as_ref().is_ok_and(std::fs::FileType::is_dir) {
+                self.walk(&entry.path(), &format!("{name}/"));
+                continue;
+            }
+            if !kind.is_ok_and(|kind| kind.is_file()) {
+                self.open.push(format!("{name}/"));
+            }
+            self.names.insert(name);
+        }
+    }
+
+    /// Whether the folder can hold a file of this name (`/about.html`).
+    fn has(&self, name: &str) -> bool {
+        self.names.contains(name) || self.open.iter().any(|folder| name.starts_with(folder))
+    }
+}
+
 /// A file on disk.
 struct Found {
     path: PathBuf,
@@ -126,16 +173,26 @@ pub async fn serve_static(
     served: &(dyn Fn(&str) -> bool + Sync),
 ) -> Option<Response> {
     let page = |address: &str| served(address).then(|| PageFile { path: address.to_string(), ..PageFile::default() });
-    serve_file(method, path, search, headers, options, &page).await
+    serve_file(method, path, search, headers, (options, None), &page).await
 }
 
-/// [`serve_static`], where `page` is what the app knows of the prerendered page at an address (`Fetch::page`).
+/// `server.static.index`: the file that answers for its folder, unless that is off.
+fn index_file(options: &StaticOptions) -> Option<String> {
+    match &options.index {
+        Some(fyrqo::spec::Toggle::Off) => None,
+        Some(fyrqo::spec::Toggle::On(name)) => Some(name.clone()),
+        None => Some(d::INDEX_FILE.to_string()),
+    }
+}
+
+/// [`serve_static`], where `page` is what the app knows of the prerendered page at an address (`Fetch::page`), with the
+/// names of the folder: without them, the disk is asked for each.
 pub(crate) async fn serve_file(
     method: &Method,
     path: &str,
     search: &str,
     headers: &HeaderMap,
-    options: &StaticOptions,
+    (options, held): (&StaticOptions, Option<&Names>),
     page: &(dyn Fn(&str) -> Option<PageFile> + Sync),
 ) -> Option<Response> {
     if method != Method::GET && method != Method::HEAD {
@@ -161,12 +218,11 @@ pub(crate) async fn serve_file(
     if !options.dotfiles.unwrap_or(d::STATIC_DOTFILES) && hidden(&pathname) {
         return None;
     }
-    let index = match &options.index {
-        Some(fyrqo::spec::Toggle::Off) => None,
-        Some(fyrqo::spec::Toggle::On(s)) => Some(s.clone()),
-        None => Some(d::INDEX_FILE.to_string()),
-    };
-    let pretty = extension(&pathname).is_empty() && options.html_extension.unwrap_or(d::STATIC_HTML_EXTENSION);
+    let index = index_file(options);
+    // A name with an ending is a file's: the disk says whether it is there now.
+    let ending = !extension(&pathname).is_empty();
+    let held = held.filter(|_| !ending);
+    let pretty = !ending && options.html_extension.unwrap_or(d::STATIC_HTML_EXTENSION);
     let mut candidates: Vec<String> = match (pathname.as_str(), pretty, slashed) {
         ("/", ..) => index.iter().map(|i| format!("/{i}")).collect(),
         (_, false, true) => Vec::new(),
@@ -188,6 +244,9 @@ pub(crate) async fn serve_file(
     let asked = address.as_deref().map(|address| page_path(address, index.as_deref()));
     let root = PathBuf::from(options.dir.as_deref().filter(|d| !d.is_empty())?);
     for candidate in candidates {
+        if held.is_some_and(|names| !names.has(&candidate)) {
+            continue;
+        }
         let rel = Path::new(candidate.trim_start_matches('/'));
         if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
             return None;

@@ -559,6 +559,8 @@ export interface JobSpec {
   schedule?: string
   /** The schedule's IANA time zone. Default UTC. */
   timezone?: string
+  /** Whether a tick queues a run while the last one waits or runs. Default false. */
+  overlap?: boolean
 }
 
 /** A JSON Schema 2020-12 document. */
@@ -661,6 +663,8 @@ export interface RateLimitRule {
   window: number
   /** Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together). */
   key?: RateLimitKey
+  /** How many bits of an IPv6 address are one client. Default 64. */
+  ipv6Prefix?: number
 }
 
 /** Realtime channels: heartbeat, message size limit, transports. */
@@ -884,7 +888,9 @@ export interface ServeOptions {
   fetch?: FetchOptions
   /** Header family written by the trusted proxy. */
   forwardedHeaders?: ForwardedHeaders
-  /** Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default. */
+  /** Take the site's host from `X-Forwarded-Host`, not from `Host`: for a proxy that changes `Host` and writes this header itself. A visitor can send it through any other. Off by default. */
+  forwardedHost?: boolean
+  /** Trust the `X-Forwarded-*` (or `Forwarded`) headers of the proxies in front: their number. The visitor's address is the entry that the first of them wrote. `true` takes the first entry of all, which a visitor can write unless the proxy replaces the header. Off by default. */
   trustProxy?: boolean | number
   /** Give every request an id (reused from a trusted proxy) and echo it in a response header. Off by default. */
   requestId?:
@@ -1027,7 +1033,7 @@ export interface SessionOptions {
 export interface ShutdownOptions {
   /** Signals that stop the server. Default `['SIGTERM', 'SIGINT']`; `false` for none. */
   signals?: string[] | false
-  /** Milliseconds in-flight requests get to finish. Default 10 000. */
+  /** Milliseconds a stop takes at most. Requests and jobs have all but the last second of it. Default 10 000. */
   timeout?: number
 }
 

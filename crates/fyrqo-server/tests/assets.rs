@@ -93,6 +93,40 @@ async fn the_well_known_folder_is_not_hidden_and_a_dotfile_in_it_is() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The same cases as `packages/fyrqo/test/serve/static.test.ts`: a page's name is not looked for on the disk.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_knows_what_its_folder_held_when_it_started() {
+    let [dir, elsewhere] =
+        ["names", "shared"].map(|name| std::env::temp_dir().join(format!("fyrqo-held-{name}-{}", std::process::id())));
+    let write = |file: &str| {
+        let file_at = dir.join(file);
+        std::fs::create_dir_all(file_at.parent().unwrap()).unwrap();
+        std::fs::write(file_at, file).unwrap();
+    };
+    for file in ["about.html", "docs/intro.html", "LICENSE", "_fyrqo/a-1.js"] {
+        write(file);
+    }
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, dir.join("shared")).unwrap();
+    let s = server(&serde_json::json!({ "static": { "dir": dir.to_string_lossy() } }));
+    for (path, file) in [("/about", "about.html"), ("/docs/intro", "docs/intro.html"), ("/LICENSE", "LICENSE")] {
+        assert_eq!(text(&s, path).await, (200, file.into()), "{path}");
+    }
+    // Written later: served where the name says that it is a file, or where names come later.
+    for file in ["news.html", "_fyrqo/b-2.js", ".well-known/acme-challenge/token"] {
+        write(file);
+        assert_eq!(text(&s, &format!("/{file}")).await, (200, file.into()), "{file}");
+    }
+    std::fs::write(elsewhere.join("NOTICE"), "NOTICE").unwrap();
+    assert_eq!(text(&s, "/shared/NOTICE").await, (200, "NOTICE".into()));
+    // A page is the build's: this server was started before it.
+    assert_eq!(text(&s, "/news").await.0, 404);
+    for folder in [dir, elsewhere] {
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}
+
 /// What `target` answers: the status, and the body of a file.
 async fn text(s: &Server, target: &str) -> (u16, String) {
     let r = s.fetch(get(target), None).await;

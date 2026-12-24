@@ -12,6 +12,9 @@ import {
   restartDelay,
   workerCount,
 } from '../../src/serve/workers.ts'
+import { endProcesses, RUNTIMES, serveProcess, until } from './processes.ts'
+
+afterAll(endProcesses)
 
 describe('admission (RFC 0026)', () => {
   test('admission uses fractional CPU time even when a parent sets the only quota', () => {
@@ -77,6 +80,47 @@ describe('admission (RFC 0026)', () => {
     expect(c.limit).toBe(Number.POSITIVE_INFINITY)
   })
 
+  test('a busy thread whose loop is late starts requests one after the other, until none waits', async () => {
+    const c = new Capacity(0.1, 100)
+    // One of sixteen cores: the machine has plenty.
+    c.adjust(1 / 16, 1, 99)
+    expect(c.admit()).toBe(true)
+    c.release()
+    c.adjust(1 / 16, 1, 101)
+    // Pages that only compute, 6 ms each.
+    const started: number[] = []
+    const page = async (n: number): Promise<void> => {
+      expect(await c.admit()).toBe(true)
+      started.push(n)
+      const end = performance.now() + 6
+      while (performance.now() < end);
+      c.release()
+    }
+    const pages = Promise.all(Array.from({ length: 6 }, (_, n) => page(n)))
+    expect([started, c.waiting]).toEqual([[], 6])
+    // What a timer asks for meanwhile has its turn after two of them, not after all six.
+    await new Promise((turn) => setTimeout(turn, 1))
+    expect(started.length).toBeLessThan(4)
+    await pages
+    expect(started).toEqual([0, 1, 2, 3, 4, 5])
+    // Less to do, and nobody waits: as before.
+    c.adjust(1 / 16, 0.5, 0)
+    expect(c.admit()).toBe(true)
+  })
+
+  test('a loop that is late all the same lets half as many run', () => {
+    const c = new Capacity(0.1, 100)
+    for (let i = 0; i < 64; i++) c.admit()
+    const limits = [1500, 1500, 750, 375, 180, 90].map((late) => {
+      c.adjust(1 / 16, 1, late)
+      return c.limit
+    })
+    expect(limits).toEqual([Number.POSITIVE_INFINITY, 32, 16, 8, 4, 4])
+    // Late with time to spare: something else had kept it, such as the garbage collector.
+    c.adjust(1 / 16, 0.5, 1500)
+    expect(c.limit).toBe(Number.POSITIVE_INFINITY)
+  })
+
   test('the server: a full queue answers 503 with Retry-After, counted; health and metrics at once', async () => {
     const capacity = new Capacity(0.1, 1)
     let open = (): void => {}
@@ -137,7 +181,9 @@ describe('admission (RFC 0026)', () => {
       used += 1_000_000
       return used
     }
-    const s = createServer(() => new Response('ok'), { reserveInterval: 5 }, { capacity, cpu })
+    const clocks = { process: cpu, cores: 1, thread: () => 0 }
+    const options = { reserveInterval: 5 }
+    const s = createServer(() => new Response('ok'), options, { capacity, cpu: clocks })
     // Measured every 5 ms, not every second: the limit has come down already.
     for (let i = 0; i < 100 && capacity.limit === Number.POSITIVE_INFINITY; i++) await Bun.sleep(5)
     expect(capacity.limit).toBeLessThan(10)
@@ -145,9 +191,64 @@ describe('admission (RFC 0026)', () => {
   })
 
   test('the reserve is off without a CPU clock, or with reserve 0', async () => {
-    const s = createServer(() => new Response('ok'), { reserve: 0 }, { cpu: () => 0 })
+    const cpu = { process: () => 0, cores: 1, thread: () => 0 }
+    const s = createServer(() => new Response('ok'), { reserve: 0 }, { cpu })
     expect((await s.fetch(new Request('http://x/'))).status).toBe(200)
   })
+})
+
+describe.each([...RUNTIMES])('one worker on a machine with more cores, on %s', (runtime) => {
+  // Pages of 25 ms of work, forty a second: right away, or once the data is there.
+  const pages = (wait: string): string => `async () => {
+    ${wait}
+    const end = performance.now() + 25
+    while (performance.now() < end);
+    return new Response('page')
+  }`
+
+  test.each([
+    ['only compute', pages('')],
+    ['wait for data first', pages('await sleep(20)')],
+  ])(
+    'health checks are answered beside more pages that %s than it can serve',
+    async (_, app) => {
+      const server = await serveProcess(runtime, app, {
+        workers: 1,
+        health: true,
+        reserveInterval: 100,
+      })
+      expect((await server.pids(1)).size).toBe(1)
+      let open = true
+      const statuses = new Set<number>()
+      const visitors = Array.from({ length: 60 }, async () => {
+        while (open) {
+          const page = await fetch(`${server.url}/page`).catch(() => undefined)
+          if (!page) return
+          await page.text()
+          statuses.add(page.status)
+        }
+      })
+      const ask = async (): Promise<number> => {
+        const start = performance.now()
+        const headers = { connection: 'close' }
+        const health = await fetch(`${server.url}/_fyrqo/health`, { headers })
+        expect(health.status).toBe(200)
+        return performance.now() - start
+      }
+      // All sixty one after the other would keep each health check waiting for a second and a half.
+      let quick = 0
+      const answered = await until(async () => {
+        quick = (await ask()) < 300 ? quick + 1 : 0
+        // Pages that wait leave gaps, which are no proof.
+        await Bun.sleep(50)
+        return quick === 10
+      }, 15_000)
+      open = false
+      await Promise.all(visitors)
+      expect([answered, [...statuses]]).toEqual([true, [200]])
+    },
+    40_000,
+  )
 })
 
 describe('workers', () => {

@@ -27,5 +27,26 @@
       "params": [],
       "rows": [{ "big": 9223372036854775807 }]
     }
+  ],
+  "texts": [
+    { "sql": "CREATE TABLE a (n);" },
+    { "sql": " CREATE TABLE b (n) ;; \n-- the end; no more\n/* nor; here */ ; " },
+    { "sql": "INSERT INTO a VALUES ('x; it''s one'), (3) -- one; statement" },
+    { "sql": "SELECT n AS \"a;b\", n AS [c;d], n AS `e;f` FROM a; /* unfinished;" },
+    { "sql": " ; /* first; */ ;SELECT n FROM a" },
+    { "sql": "CREATE TABLE c (n); CREATE TABLE d (n)", "several": true },
+    { "sql": ";CREATE TABLE c (n); CREATE TABLE d (n)", "several": true },
+    { "sql": "CREATE TABLE c (n); INSERT INTO c VALUES (1);", "several": true },
+    { "sql": "-- two\nDELETE FROM a; -- gone\nDELETE FROM b;", "several": true },
+    {
+      "sql": "CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM b; INSERT INTO b VALUES (new.n); END;"
+    },
+    {
+      "sql": "create temp trigger u after insert on a begin select case when 1 then 2 end; /* so; */ end; -- done"
+    },
+    {
+      "sql": "CREATE TEMPORARY TRIGGER v AFTER INSERT ON a BEGIN DELETE FROM b; END; DELETE FROM a",
+      "several": true
+    }
   ]
 }

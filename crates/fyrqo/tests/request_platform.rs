@@ -592,6 +592,58 @@ fn a_job_and_its_failure_report_run_on_the_host_that_hands_the_job_over() {
 }
 
 #[test]
+fn what_handle_error_defers_itself_is_only_logged() {
+    fn away() -> fyrqo::Result<Value> {
+        Err(fyrqo::other("the reporter is away"))
+    }
+    let list = Seen::default();
+    let told = list.clone();
+    let report = fyrqo::jobs::job_fn(move |ctx: Arc<Ctx>, failure: Value| {
+        let mut told = told.lock().unwrap();
+        told.push(failure.get("where").to_js_string());
+        // Told of its own work too, it would try again, and so on: here for twenty times at most.
+        let again = told.len() < 20;
+        async move {
+            if again {
+                let own = ctx.clone();
+                ctx.defer(Box::pin(async move {
+                    own.defer(Box::pin(async { away() })).await;
+                    away()
+                }))
+                .await;
+            }
+            Ok(Value::Undefined)
+        }
+    });
+    let app = App::builder()
+        .api(Method::GET, "/down", |_ctx| async { Err(fyrqo::other("down")) })
+        .api(Method::GET, "/later", |ctx| async move {
+            ctx.defer(Box::pin(async { away() })).await;
+            Ok(fyrqo::text("ok", 200))
+        })
+        .job("mail", fyrqo::jobs::job_fn(|_ctx, _payload| async { Err(fyrqo::other("down")) }))
+        .on_error_ctx(report)
+        .jobs_manifest(mail_job())
+        .build()
+        .unwrap();
+    let job = serde_json::json!({ "id": "1", "name": "mail", "attempts": 1, "runAt": 0, "createdAt": 0 });
+    let ada = host("ada");
+    let platform: Arc<dyn Platform> = ada.clone();
+    block_on(async {
+        get(&app, "/down", &ada).await;
+        ada.settle().await;
+        assert_eq!(seen(&list), ["request"]);
+        app.jobs().unwrap().run(serde_json::from_value(job).unwrap(), &platform).await;
+        ada.settle().await;
+        assert_eq!(seen(&list), ["job"]);
+        // What the app defers is told, also after that.
+        get(&app, "/later", &ada).await;
+        ada.settle().await;
+        assert_eq!(seen(&list), ["background"]);
+    });
+}
+
+#[test]
 fn init_and_on_start_belong_to_no_request() {
     let list = Seen::default();
     let app = App::builder()

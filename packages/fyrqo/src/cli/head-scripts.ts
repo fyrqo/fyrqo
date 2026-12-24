@@ -25,6 +25,17 @@ export interface BeforePaintScript {
   code: string
 }
 
+/**
+ * Minified code as it can stand in `<script>`: a `</script` inside it would end the element, and `<!--` can keep a later
+ * one from ending it. Minified, both only occur in strings, templates and regular expressions: `<\/` means the same in
+ * each (a regular expression has its `/` escaped already), and so does `\x3C` (in Unicode mode too).
+ */
+export const inlineCode = (code: string): string =>
+  code
+    .trim()
+    .replace(/<\/(script)/gi, '<\\/$1')
+    .replaceAll('<!--', '\\x3C!--')
+
 /** Each module's script, in order; an error names the module and what's wrong. */
 export async function beforePaintScripts(b: BeforePaintBuild): Promise<BeforePaintScript[]> {
   const generated = b.generated ?? []
@@ -60,15 +71,11 @@ export async function beforePaintScripts(b: BeforePaintBuild): Promise<BeforePai
       throw new Error(
         `${where}:\n${[...new Set(built.logs.map((l) => `  ${l.message}`))].join('\n')}`,
       )
-    let code = (await built.outputs[0]?.text())?.trim() ?? ''
+    const code = inlineCode((await built.outputs[0]?.text()) ?? '')
     if (/\bimport\s*\(/.test(code))
       throw new Error(
         `${where}: \`import()\` can't load before the first paint. Everything it needs must be in the script`,
       )
-    // Inline in `<script>`: a `</script` inside it would end the element, and `<!--` can keep a later one from
-    // ending it. Minified, both only occur in strings, templates and regular expressions: `<\/` means the same in
-    // each (a regular expression has its `/` escaped already), and so does `\x3C` (in Unicode mode too).
-    code = code.replace(/<\/(script)/gi, '<\\/$1').replaceAll('<!--', '\\x3C!--')
     const bytes = new TextEncoder().encode(code).length
     if (bytes > b.maxBytes)
       throw new Error(

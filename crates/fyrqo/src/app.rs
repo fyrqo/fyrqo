@@ -23,6 +23,7 @@ use crate::answers::{caught, decision, unless_error};
 use crate::builtins::{is_preflight, preflight, with_cors};
 use crate::cache::{CacheEntry, CacheStore, MemoryCache, Revalidate};
 use crate::defaults as d;
+#[cfg(feature = "renderer")]
 use crate::html::escape;
 #[cfg(feature = "renderer")]
 use crate::html::{SWAP_SCRIPT, tag, with_nonce};
@@ -35,13 +36,15 @@ use crate::options::{Css, RouteCss};
 use crate::paths::RequestPath;
 #[cfg(feature = "renderer")]
 use crate::render::{IslandUse, Region};
-use crate::response::{Buffered, html, redirect, text};
+#[cfg(feature = "renderer")]
+use crate::response::html;
+use crate::response::{Buffered, redirect, text};
 use crate::router::{Matcher, Params};
 use crate::timing::Phase;
 use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
 #[cfg(feature = "renderer")]
 use bytes::Bytes;
-use futures_util::FutureExt;
+use futures_util::TryStreamExt;
 #[cfg(feature = "renderer")]
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
@@ -1145,11 +1148,29 @@ fn slash_redirect(url: &mut Url, mode: &str) -> Option<String> {
     }
 }
 
+/// Sent from another site. A browser that says so itself (`Sec-Fetch-Site`, which no page can set) is believed: it knows
+/// the address of the site, and a server behind a proxy may not. The `Origin` of the page decides for the others.
 fn cross_site(ctx: &Ctx, trusted: &[String]) -> bool {
-    if let Some(origin) = ctx.header("origin") {
-        return origin != ctx.url.origin() && !trusted.iter().any(|t| t == origin);
+    static TOLD: std::sync::Once = std::sync::Once::new();
+    let origin = ctx.header("origin");
+    if origin.is_some_and(|origin| trusted.iter().any(|t| t == origin)) {
+        return false;
     }
-    ctx.header("sec-fetch-site") == Some("cross-site")
+    let own = ctx.url.origin();
+    if let Some((origin, host)) = origin.zip(own.strip_prefix("http://"))
+        && origin.strip_prefix("https://") == Some(host)
+    {
+        TOLD.call_once(|| {
+            eprintln!(
+                "[fyrqo] the browser is at {origin} and this server sees {own}: a proxy in front ends HTTPS. Set `server.trustProxy` to the number of proxies, and let them send `X-Forwarded-Proto`. Until then `ctx.url` has the wrong address, channels open no WebSocket, and older browsers cannot post forms."
+            );
+        });
+    }
+    match ctx.header("sec-fetch-site") {
+        Some("same-origin" | "none") => false,
+        Some("cross-site") => true,
+        _ => origin.is_some_and(|origin| origin != own),
+    }
 }
 
 /// Copies headers set during the request (cookies...) onto an early response.
@@ -1175,6 +1196,7 @@ fn with_headers(mut r: Response, set: &HeaderMap) -> Response {
     r
 }
 
+#[cfg(feature = "renderer")]
 fn html_response(body: String, status: u16, mut headers: HeaderMap) -> Response {
     let mut r = html(body, status);
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
@@ -1182,6 +1204,7 @@ fn html_response(body: String, status: u16, mut headers: HeaderMap) -> Response 
     r
 }
 
+#[cfg(feature = "renderer")]
 fn plain_error(status: u16, message: &str, headers: HeaderMap) -> Response {
     html_response(
         format!(
@@ -1448,6 +1471,11 @@ impl App {
         self.inner.jobs.as_ref()
     }
 
+    /// The server stops: ends the connections to every channel, each with its `leave`.
+    pub async fn close_channels(&self) {
+        futures_util::future::join_all(self.inner.channels.values().map(|channel| channel.close())).await;
+    }
+
     /// A realtime channel by name (`src/channels/<name>.ts`), for in-process transports.
     pub fn channel(&self, name: &str) -> Option<Arc<crate::realtime::Channel>> {
         self.inner.channels.get(name).cloned()
@@ -1648,7 +1676,7 @@ impl App {
         let answered_by = ctx.answered_by.clone();
         let own = ctx.own.clone();
         // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
-        // A store that fails fails the request: `Err`, answered with a 500 in place of the route.
+        // A store that fails fails the request: `Err`, answered with an error in place of the route.
         let store = inner.session_store.as_deref();
         let session = match inner.options.session.as_ref().filter(|_| cfg!(feature = "sessions")) {
             Some(o) => match crate::session::config(o, inner.dev(), &*ctx.platform) {
@@ -1669,6 +1697,13 @@ impl App {
             },
             None => Ok(None),
         };
+        let (session, unread) = match session {
+            Ok(session) => (session, None),
+            Err(e) => {
+                ctx.session_error = Some(crate::session::UNREAD.into());
+                (None, Some(e))
+            }
+        };
         // `session` stores read and save themselves in the session loaded above.
         ctx.stores = Arc::new(crate::store::Stores::with_session(ctx.session.clone()));
         let stores = ctx.stores.clone();
@@ -1683,19 +1718,18 @@ impl App {
         }
         let ctx = Arc::new(ctx);
         let path = ctx.route_path().to_owned();
-        let mut answer = match &session {
-            Ok(_) => match slash {
-                Some(to) => redirect(&to, 308),
-                None => inner.handle(ctx).await,
-            },
-            Err(e) => inner.store_failed(e),
+        let session = session.map(|(cfg, state)| (cfg, state, ctx.clone()));
+        let mut answer = match (slash, unread) {
+            (Some(to), _) => redirect(&to, 308),
+            (None, Some(e)) => inner.failed(e, &ctx).await,
+            (None, None) => inner.handle(ctx).await,
         };
         let mut other_session = false;
         // An answer with the session's cookie, or for the client router, is this visitor's alone: no rule lets a cache
         // keep it.
         let mut personal = false;
         let mut own = own.load(std::sync::atomic::Ordering::Relaxed);
-        if let Ok(Some((cfg, state))) = session {
+        if let Some((cfg, state, ctx)) = session {
             {
                 let state = crate::cache::locked(&state);
                 other_session = state.other;
@@ -1714,7 +1748,12 @@ impl App {
                 }
                 Ok(None) => {}
                 // Not the answer the route gave: it may say "signed out" of a session the store still holds.
-                Err(e) => answer = inner.store_failed(&e),
+                Err(e) => {
+                    if let Ok(mut headers) = ctx.out_headers.lock() {
+                        headers.clear();
+                    }
+                    answer = inner.failed(e, &ctx).await;
+                }
             }
         }
         crate::headers::own_answer(&method, &mut answer, own);
@@ -1810,10 +1849,9 @@ impl Inner {
         self.options.dev
     }
 
-    /// The answer when the session store failed, as the TS runtime gives it: a plain 500 (the message in dev).
-    fn store_failed(&self, e: &crate::Error) -> Response {
-        let message = if self.dev() { e.to_string() } else { "Something went wrong".to_string() };
-        plain_error(500, &message, HeaderMap::new())
+    /// The answer to a request that failed outside its route: in the hook, or with its session.
+    async fn failed(self: &Arc<Self>, e: Error, ctx: &Ctx) -> Response {
+        self.from_thrown(e, &ctx.routed(Params::new(), None), None).await
     }
 
     /// Logs an unexpected error and tells `handleError` (in the background), which can't change the answer.
@@ -1880,7 +1918,7 @@ impl Inner {
         let mut own = match hook(ctx.clone(), Next { app: self.clone(), sent: Arc::clone(&sent) }).await {
             Ok(r) => r,
             // `ctx.route` said which route would answer: none did.
-            Err(e) => self.from_thrown(e, &ctx.routed(Params::new(), None), None).await,
+            Err(e) => self.failed(e, &ctx).await,
         };
         if own.headers().get(header::LOCATION) != crate::cache::locked(&sent).as_ref() {
             self.redirect_in_locale(&ctx, &mut own, true);
@@ -2231,7 +2269,7 @@ impl Inner {
                     }
                     _ => self.call_endpoint(route, ctx, &method).await?,
                 };
-                return Ok(with_headers(r, &Self::out_headers(ctx)));
+                return Ok(with_headers(self.watched(r, ctx), &Self::out_headers(ctx)));
             }
             // A page beside it answers what the endpoint does not.
             let by_page =
@@ -2303,6 +2341,18 @@ impl Inner {
             Error::Response(r) => Ok(Some(r)),
             e => Err(e),
         }
+    }
+
+    /// `response`, whose stream tells `handleError` when it breaks half-way: its status has gone out by then, and the
+    /// server closes the connection without a word to the app.
+    fn watched(self: &Arc<Self>, response: Response, ctx: &Arc<Ctx>) -> Response {
+        let (app, ctx, status) = (self.clone(), ctx.clone(), response.status().as_u16());
+        response.map(|body| match body {
+            Body::Stream(chunks) => Body::stream(chunks.inspect_err(move |e| {
+                app.report(&e.to_string(), &ctx, "stream", status, "an answer broke off half-way");
+            })),
+            whole => whole,
+        })
     }
 
     /// An endpoint's handler for `method`, after its `route()` input is validated; with its `cache` when the
@@ -2922,9 +2972,8 @@ impl Inner {
         route: Option<&'a Route>,
     ) -> BoxFuture<'a, Response> {
         Box::pin(async move {
-            // The visitor has left, and the work made with `ctx.request.signal` ended with that: not an error of the
-            // app's, and nobody reads the answer.
-            if matches!(e, Error::Thrown { name: "AbortError", .. }) && ctx.platform.gone().now_or_never().is_some() {
+            // Nobody reads the answer.
+            if ctx.ended_with_visitor(&e) {
                 if self.dev() {
                     println!("[fyrqo] {} {}: the client disconnected", ctx.method, ctx.url.pathname);
                 }
@@ -3061,7 +3110,7 @@ fn report_failure(
     } else {
         eprintln!("[fyrqo] {label} (request {}): {}", ctx.request_id(), crate::log::one_line(&text));
     }
-    let Some(hook) = on_error.cloned() else { return };
+    let Some(hook) = on_error.filter(|_| !crate::platform::is_telling()) else { return };
     let input = Value::object([
         ("error", crate::answers::caught(crate::other(text))),
         (
@@ -3076,7 +3125,7 @@ fn report_failure(
         ("status", Value::from(status)),
         ("where", Value::str(place)),
     ]);
-    crate::background::run(&ctx.platform, "handleError", || hook(ctx.clone(), input), || {});
+    crate::background::tell(hook, ctx, input);
 }
 
 /// Whether the route has an endpoint that answers `method`.

@@ -31,7 +31,7 @@ import {
 import { checkedByLibrary, portableError } from '#openapi/portable'
 import { type ChannelModule, type ContractSchemas, contractSchemas, unhandled } from '#realtime'
 import type { RouteDef } from '#router'
-import { buildRules, layoutSource, verifyHookLists } from '#router/rules'
+import { buildRules, layoutSource, verifyModules } from '#router/rules'
 import { type BoundaryFile, importPath, type ScanResult, scanRoutes } from '#router/scan'
 import type { AppOptions, Builtin, ClientManifest } from '#server'
 import { checkImplementations } from './api-command.ts'
@@ -90,6 +90,7 @@ import {
   type Entry,
   type Extraction,
   extractProject,
+  fileRules,
   headIds,
   localeTypes,
   localeWarnings,
@@ -118,6 +119,7 @@ import { jobFiles, writeJobsManifest } from './jobs-build.ts'
 import { loadingPages, type RenderLoading } from './loading-pages.ts'
 import { cssCoverage, type LoadingReport } from './loading-report.ts'
 import { moduleFiles, servedChannels } from './modules.ts'
+import { checkFiles } from './named-files.ts'
 import { dataForTypes, dataIn, driverSource } from './native-data.ts'
 import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
@@ -139,7 +141,6 @@ import {
   reportHooks,
 } from './reactive-modules.ts'
 import { areaSpecifier } from './resolve.ts'
-import { checkComponents } from './route-components.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
 import { ADDON_FILE } from './rust-addon.ts'
 import { rustApiFiles } from './rust-api.ts'
@@ -150,7 +151,7 @@ import { assertSources } from './sources.ts'
 import { UrlFiles, type UrlScript } from './url-files.ts'
 import { validatorCode } from './validator-code.ts'
 import { warnOnce } from './warn-once.ts'
-import { ownDrivers, perProcessState, workersKvNote } from './worker-state.ts'
+import { ownDrivers, perProcessState, trustProxyNote, workersKvNote } from './worker-state.ts'
 import { serverlessChannelsNote, serverlessJobsNotes, serverlessNote } from './workers.ts'
 
 /**
@@ -379,7 +380,7 @@ async function writeServerEntry(
     routes: config.backend.routes,
   })
   reportLists(config, scan)
-  checkComponents(scan, config.root, dev)
+  checkFiles(config, scan, dev)
   const imports: string[] = []
   const name = moduleNames(genDir, imports)
   const boundary = (b: BoundaryFile): string =>
@@ -649,6 +650,7 @@ export async function build(
       data: dataForTypes(config),
     },
     Object.keys(config.app.api?.security ?? {}),
+    config.api.document !== undefined,
   )
   writePluginTypes(
     config.workDir,
@@ -666,8 +668,8 @@ export async function build(
   const target = options.dev || options.inProcess ? 'host' : rustTarget(config)
   const crates = findCrates(config.root, config.backend.crate, target)
   const endpoints = rustApiFiles(config, crates, (message) => warnOnce(config.root, message))
-  const kvNote = workersKvNote(config)
-  if (kvNote) warnOnce(config.root, kvNote)
+  for (const note of [workersKvNote(config), trustProxyNote(config)])
+    if (note) warnOnce(config.root, note)
   // Before bundling: a build that fails later still updates the route types.
   if (config.routes.types)
     await writeRouteTypes(config.workDir, config.routesDir, {
@@ -746,11 +748,15 @@ export async function build(
     writeIfChanged(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(i18n))
   }
   const i18nDefine = {
+    __FYRQO_I18N_ON__: String(!!i18n),
     __FYRQO_I18N_PATHS__: String(!!pathTranslations),
     __FYRQO_I18N_PAGES__: String(!!i18n && Object.keys(i18n.pages).length > 0),
     __FYRQO_I18N_ONE_ADDRESS__: String(!!i18n && besideSource(i18n)),
     ...(i18n
       ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n, unlocalized, pathTranslations)) }
+      : {}),
+    ...(i18n && besideSource(i18n)
+      ? { __FYRQO_I18N_FILES__: JSON.stringify(fileRules(i18n)) }
       : {}),
     // Where `preference()` keeps its values in the browser (the server reads the same cookie).
     __FYRQO_PREFERENCES__: JSON.stringify([
@@ -1113,7 +1119,8 @@ export async function build(
     channels?: Record<string, object>
   } = await load(() => import(entryModule))
   if (config.plugins.length) verifyServerPlugins(config.plugins, built.serverPlugins)
-  verifyHookLists(built.routes, built.serverHooks, built.channels)
+  const plugins = config.plugins.map((p) => p.name)
+  verifyModules(built.routes, built.serverHooks, built.channels, plugins)
   const reflection = reflectModule(reflected)
   const painted = await beforePaintScripts({
     ...config.beforePaint,
@@ -1308,7 +1315,7 @@ export async function build(
             catalogs,
             headIds(extraction.messages),
             besideSource(i18n)
-              ? staticLocaleScript(i18n, config.preferences.guardTimeout)
+              ? await staticLocaleScript(i18n, config.preferences.guardTimeout)
               : undefined,
             unlocalized,
             pathTranslations,

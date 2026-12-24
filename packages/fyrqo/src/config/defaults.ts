@@ -115,6 +115,8 @@ export const KEEP_ALIVE_TIMEOUT = 5
 export const BODY_READ_PAUSE = 1000
 /** Family the reverse proxy supplies when trust is enabled. */
 export const FORWARDED_HEADERS = 'x-forwarded'
+/** Whether the site's host is the one in `X-Forwarded-Host`. A visitor can send it through a proxy that does not know it. */
+export const FORWARDED_HOST = false
 /** Upper bound on fragmentation independent of the message byte count. */
 export const WEBSOCKET_FRAGMENTS = 1024
 /** Seconds a WebSocket's client may be silent before it is let go, as with `Bun.serve`. A ping asks it before. */
@@ -129,6 +131,13 @@ export const SERVER_QUEUE = 1024
 export const ENV_WORKERS = 'FYRQO_WORKERS'
 /** `server.reserveInterval`: milliseconds between two measurements of the CPU the server uses, for the reserve. */
 export const CAPACITY_INTERVAL = 1000
+/** The server is busy and answers nobody for this long (ms) at a stretch: half as many requests run from then on. */
+export const CAPACITY_LATE = 100
+/**
+ * How long (ms) the event loop of a TypeScript server goes without a turn for work that waits for nothing: statements
+ * in a row, the next requests of a server at its limit.
+ */
+export const LOOP_TURN = 10
 /** `server.retryAfter`: `Retry-After` seconds of the 503 a full queue answers. */
 export const CAPACITY_RETRY_AFTER = 1
 /**
@@ -159,6 +168,13 @@ export const FETCH_USER_AGENT = 'fyrqo'
 export const FETCH_ACCEPT_ENCODING = 'gzip, deflate, br'
 /** Milliseconds in-flight requests get to finish on shutdown before connections are closed. */
 export const SHUTDOWN_TIMEOUT = 10_000
+/**
+ * Milliseconds of `SHUTDOWN_TIMEOUT` that are kept from what still works (half of a timeout below two seconds): in them
+ * the jobs that were cut off go back to the queue, and `onStop` runs.
+ */
+export const SHUTDOWN_RESERVE = 1_000
+/** Milliseconds between two looks, during a stop, at the answers that still go out. */
+export const SHUTDOWN_LOOK = 20
 /** `server.tls.http3`: HTTP/3 next to HTTP/1.1 and HTTP/2 where the server has it. Off unless asked for (RFC 0031). */
 export const TLS_HTTP3 = false
 /** `server.tls.reload`: seconds between checks for a renewed certificate (`0`: never). */
@@ -207,6 +223,8 @@ export const OTLP_SEND_TIMEOUT = 10_000
 export const OTLP_STOP_TIMEOUT = 2_000
 /** The answers after which OTLP/HTTP sends the same data again; any other error loses it. */
 export const OTLP_RETRY_STATUSES = [408, 429, 502, 503, 504]
+/** The longest text (characters) that a span says of a request: the visitor writes its path, host and user agent. */
+export const OTLP_TEXT = 512
 /** After a failed send without `Retry-After`: the first pause's ceiling (ms), doubled for each failure in a row. */
 export const OTLP_RETRY_DELAY = 1_000
 /** The highest ceiling (ms). */
@@ -227,6 +245,7 @@ export const TELEMETRY_SAMPLE = 1
 export const OTEL_ENDPOINT_ENV = 'OTEL_EXPORTER_OTLP_ENDPOINT'
 export const OTEL_SERVICE_NAME_ENV = 'OTEL_SERVICE_NAME'
 export const OTEL_HEADERS_ENV = 'OTEL_EXPORTER_OTLP_HEADERS'
+export const OTEL_RESOURCE_ATTRIBUTES_ENV = 'OTEL_RESOURCE_ATTRIBUTES'
 /** Request id header, when `requestId` is enabled. */
 export const REQUEST_ID_HEADER = 'x-request-id'
 /** Bytes of log lines Node holds for a reader of its output that is slow; past this, lines are lost (and counted). */
@@ -377,8 +396,14 @@ export const SESSION_SECRET_ENV = 'SESSION_SECRET'
 export const SESSION_STORE = 'cookie'
 /** `app.session.store: 'kv'`: the `ctx.kv` key of a session's data is this and its id. */
 export const SESSION_KV_PREFIX = 'fyrqo:session:'
+/** Bytes of name and value a browser takes in one cookie (RFC 6265bis); it drops a larger one and keeps the last. */
+export const COOKIE_MAX_BYTES = 4096
+/** Bytes from which `fyrqo dev` says that the session's cookie is getting full. */
+export const SESSION_COOKIE_FULL = 3000
 /** `rateLimit` rules count per client address unless they say otherwise. */
 export const RATE_LIMIT_KEY = 'ip'
+/** Bits of an IPv6 address that are one client: a home or a server usually has a whole /64 (RFC 6177). */
+export const RATE_LIMIT_IPV6_PREFIX = 64
 /** `app.cdn`: each host's purge API (`{zone}`: the zone id), tag header and credential variables (`env`). */
 export const CDN_PURGE_CLOUDFLARE = 'https://api.cloudflare.com/client/v4/zones/{zone}/purge_cache'
 export const CDN_PURGE_VERCEL = 'https://api.vercel.com/v1/edge-cache/invalidate-by-tags'
@@ -399,6 +424,14 @@ export const IDEMPOTENCY_TTL = 86_400
 export const IDEMPOTENCY_PENDING_TTL = 300
 /** Seconds (`Retry-After`) after which to repeat a request whose `Idempotency-Key` is in use by one that still runs. */
 export const IDEMPOTENCY_RETRY_AFTER = 1
+/** What each `ctx.kv` key of an `Idempotency-Key` begins with. */
+export const IDEMPOTENCY_KV_PREFIX = 'fyrqo:idem'
+/**
+ * What `ctx.kv` in memory keeps for `Idempotency-Key`s at most, per process: entries, two for each request, and the
+ * bytes of their keys and values. Past either, the oldest are dropped first.
+ */
+export const IDEMPOTENCY_MAX_ENTRIES = 50_000
+export const IDEMPOTENCY_MAX_BYTES = 32_000_000
 /** Seconds a `webhook-timestamp` may be from now, either way (`verifyWebhook(…, { tolerance })`): Standard Webhooks' 5 min. */
 export const WEBHOOK_TOLERANCE = 300
 /**
@@ -604,15 +637,25 @@ export const SCHEMA_FORMAT_EMAIL = `^[^${SPACE}@]+@[^${SPACE}@][^${SPACE}@.]*\\.
 export const SCHEMA_FORMAT_UUID =
   '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 export const SCHEMA_FORMAT_URI = `^[a-zA-Z][a-zA-Z0-9+.-]*:[^${SPACE}]*$`
-export const SCHEMA_FORMAT_DATE = '^\\d{4}-\\d{2}-\\d{2}$'
+/** A day that exists (RFC 3339): as many as its month has, and February 29 in a leap year alone. */
+export const SCHEMA_FORMAT_DATE =
+  '^(?:\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|02-(?:0[1-9]|1\\d|2[0-8]))|(?:\\d\\d(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)-02-29)$'
+/**
+ * Such a day, a time (a second may be a leap second, `:60`) and its offset. The day is written out again: one constant
+ * more in this module gives the names in the client bundles another order, and the store's compresses 6 B worse.
+ */
 export const SCHEMA_FORMAT_DATE_TIME =
-  '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$'
+  '^(?:\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|02-(?:0[1-9]|1\\d|2[0-8]))|(?:\\d\\d(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)-02-29)T(?:[01]\\d|2[0-3]):[0-5]\\d:(?:[0-5]\\d|60)(?:\\.\\d+)?(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)$'
 /** A number in a query string or a path param: decimal only. */
 export const SCHEMA_NUMERIC = '^-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?$'
 /** Compiled `pattern`s each runtime keeps for reuse; one past it compiles on each use. */
 export const SCHEMA_PATTERN_CACHE = 256
 /** Bound request validation work and diagnostic responses in both runtimes. */
 export const SCHEMA_MAX_ISSUES = 100
+/** A longer body is looked at before a schema library gets it, as a library lists all that is wrong: at this many
+ * items of each list. Of a list with one wrong item in thirty that finds ten. */
+export const SCHEMA_LARGE_BODY = 64 * 1024
+export const SCHEMA_SAMPLE = 300
 export const SCHEMA_MAX_DEPTH = 64
 /** How long (ms) a write to a SQLite file waits for another writer, in this process or another one. */
 export const SQLITE_BUSY_TIMEOUT = 5000
@@ -620,8 +663,6 @@ export const SQLITE_BUSY_TIMEOUT = 5000
 export const SQLITE_BUSY_PAUSE = 25
 /** Write interval for bounded expiry collection in SQLite KV. */
 export const SQLITE_KV_SWEEP_WRITES = 64
-/** How far back (minutes) a call of the host's scheduler looks for a missed run, where all instances share the locks. */
-export const JOBS_CRON_CATCHUP = 60
 
 // Realtime channels (`src/channels/<name>.ts`, served at `/_fyrqo/ch/<name>`)
 export const CHANNEL_PREFIX = '/_fyrqo/ch/'
@@ -746,6 +787,8 @@ export const JOB_MAX_DELAY = 3_600_000
 export const JOB_TIMEOUT = 60_000
 /** Runs of one job at once, per process (`concurrency`). */
 export const JOB_CONCURRENCY = 1
+/** Whether a schedule's tick queues a run while the last one waits or runs (`overlap`). */
+export const JOB_OVERLAP = false
 /** `jobs.poll`: milliseconds between two looks at a shared queue (the `database` driver) for due jobs. */
 export const JOBS_POLL = 1000
 /** `jobs.maxQueued`: jobs the memory driver holds; past it, `ctx.jobs.send()` throws (RFC 0017). */
@@ -756,24 +799,9 @@ export const JOBS_MAX_FAILED = 1000
 export const JOBS_MAX_PAYLOAD_BYTES = 65_536
 /** Dead letters `ctx.jobs.failed()` lists when asked for no number. */
 export const JOBS_FAILED_LIST = 100
-/** Milliseconds a claimed job is held past its `timeout`: a worker that died lets it go after that. */
-export const JOBS_LEASE_MARGIN = 30_000
-/** The `database` driver's tables: the jobs (queued, running and dead letters) and the schedule locks. */
-export const JOBS_TABLE = 'fyrqo_jobs'
-export const JOBS_LOCK_TABLE = 'fyrqo_job_locks'
-/** Milliseconds a schedule's lock on one tick is kept, so a slow instance can't take the same tick later. */
-export const JOBS_LOCK_TTL = 86_400_000
 /** `jobs.binding`: the Workers binding of the Cloudflare Queues producer the `cloudflare-queues` driver sends to. */
 export const JOBS_QUEUE_BINDING = 'FYRQO_JOBS_QUEUE'
-/** `ctx.kv` keys that remember a `key`'s job on Cloudflare Queues (it has no lookup of its own). */
-export const JOBS_KEY_PREFIX = 'fyrqo:job-key:'
 /** Where jobs run in a built server (`--jobs`, `server.jobs`): `on` (with HTTP), `off` (HTTP only), `only` (no HTTP). */
 export const JOBS_MODE = 'on' as const
 /** Overrides `server.jobs` where the server runs, as `--jobs` does. */
 export const ENV_JOBS = 'FYRQO_JOBS'
-/** The path serverless hosts' crons (Vercel) call to run a schedule; the request must carry `CRON_SECRET`. */
-export const JOBS_CRON_PATH = '/_fyrqo/jobs/cron'
-/** The variable holding the secret a host's cron call carries as a bearer token (Vercel sets it). */
-export const JOBS_CRON_SECRET_ENV = 'CRON_SECRET'
-/** Years of a time zone's offsets the build writes for the Rust runtime (it has no time zone database). */
-export const JOBS_ZONE_YEARS = 30

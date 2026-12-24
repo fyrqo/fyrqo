@@ -4,9 +4,9 @@
  */
 import { expect, test } from 'bun:test'
 import { openapiDocument, operationSchemas, undeclaredSchemes } from '../../src/openapi/document.ts'
+import { apiDts } from '../../src/openapi/paths-ts.ts'
 import { route } from '../../src/openapi/route.ts'
 import { s } from '../../src/openapi/schema.ts'
-import { apiDts } from '../../src/openapi/types.ts'
 import type { RouteDef } from '../../src/router/index.ts'
 
 const ok = () => Response.json({})

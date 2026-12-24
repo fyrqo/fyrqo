@@ -581,6 +581,17 @@ fn the_pages_of_the_trusted_origins_read_a_channels_answers() {
 }
 
 #[test]
+fn the_sites_own_pages_connect_through_a_proxy_that_hides_their_address() {
+    let host = Arc::new(Host::default());
+    let app = app(Channel::new("notes"), json!({}));
+    let status = |site: &str| {
+        let headers = [("origin", "https://app.test"), ("sec-fetch-site", site)];
+        ask(&app, &host, request("GET", "notes", &headers, "")).status().as_u16()
+    };
+    assert_eq!((status("same-origin"), status("cross-site")), (200, 403));
+}
+
+#[test]
 fn a_reply_that_breaks_the_contract_fails_its_call_where_that_is_checked() {
     let host = Arc::new(Host::default());
     let answers = |sent: Json| {

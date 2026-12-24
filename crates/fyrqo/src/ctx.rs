@@ -4,6 +4,7 @@ use crate::js::{Object, Value};
 use crate::router::Params;
 use crate::{Body, Error, Platform, Result, Url};
 use bytes::Bytes;
+use futures_util::FutureExt;
 use http::{HeaderMap, Method};
 use std::sync::{Arc, Mutex};
 
@@ -420,7 +421,9 @@ impl Ctx {
     pub async fn defer(self: &Arc<Self>, task: crate::BoxFuture<'static, Result<Value>>) {
         let ctx = self.clone();
         let run = async move {
-            if let Err(e) = task.await.and_then(crate::answers::unless_error) {
+            if let Err(e) = task.await.and_then(crate::answers::unless_error)
+                && !ctx.ended_with_visitor(&e)
+            {
                 crate::app::report_error(
                     ctx.on_error.as_ref(),
                     &e.to_string(),
@@ -437,6 +440,12 @@ impl Ctx {
         } else {
             crate::platform::background(&self.platform, Box::pin(run));
         }
+    }
+
+    /// Whether `e` says that the visitor has left, and work made with `ctx.request.signal` ended with that: not an error
+    /// of the app's.
+    pub(crate) fn ended_with_visitor(&self, e: &Error) -> bool {
+        matches!(e, Error::Thrown { name: "AbortError", .. }) && self.platform.gone().now_or_never().is_some()
     }
 
     /// `ctx.requestId`.
@@ -531,7 +540,7 @@ impl Ctx {
             Value::Number(n) if *n >= 0.0 => *n as usize,
             _ => usize::try_from(crate::defaults::JOBS_FAILED_LIST).unwrap_or(100),
         };
-        self.jobs_of()?.failed(limit).await
+        crate::jobs::in_time(&self.platform, Box::pin(self.jobs_of()?.failed(limit))).await
     }
     /// `await ctx.jobs.retry(id)`: whether a dead letter with that id was queued again.
     pub async fn jobs_retry(&self, id: &Value) -> Result<Value> {

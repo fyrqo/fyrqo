@@ -42,6 +42,15 @@ declare const values: FormValues<Signup>
 expectTypeOf(values.age).toEqualTypeOf<string | undefined>()
 // @ts-expect-error a misspelled field is not one of the form's
 values.agee
+// A list, such as a group of checkboxes, comes back as one. A field for one or many is either.
+const several = s.object({
+  tags: s.array(s.string()).optional(),
+  ids: s.union([s.integer(), s.array(s.integer())]),
+})
+expectTypeOf<FormValues<InferInput<typeof several>>>().toEqualTypeOf<{
+  readonly tags?: readonly string[]
+  readonly ids?: string | readonly string[]
+}>()
 // Without a schema, any field name.
 expectTypeOf<FormValues<unknown>>().toEqualTypeOf<{ readonly [x: string]: string | undefined }>()
 

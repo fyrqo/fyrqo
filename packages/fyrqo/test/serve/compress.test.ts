@@ -8,6 +8,7 @@ import {
   gunzipSync,
   gzipSync,
 } from 'node:zlib'
+import type { RequestContext } from '#router'
 import {
   BROTLI_QUALITY_STATIC,
   COMPRESS_CACHE_ENTRIES,
@@ -16,6 +17,9 @@ import {
   COMPRESS_COPY_WAIT,
 } from '../../src/config/defaults.ts'
 import { compressor, negotiate, streamCompress } from '../../src/serve/compress.ts'
+import { createServer } from '../../src/serve/server.ts'
+import { createHandler } from '../../src/server/handler.ts'
+import { json } from '../../src/server/responses.ts'
 
 const big = 'hello fyrqo '.repeat(200)
 const req = (accept: string, path = '/page', method = 'GET'): Request =>
@@ -400,4 +404,48 @@ test('types can be a pattern string (as written into the build)', async () => {
       'content-encoding',
     ),
   ).toBeNull()
+})
+
+test("an app's small answer goes out as it is, whatever adds a header to it", async () => {
+  const segments = (id: string) => [{ kind: 'static' as const, value: id.slice(1) }]
+  const answer = { n: 1, name: 'Ada' }
+  const route = (id: string, GET: (ctx: RequestContext) => Response, rules = {}) => ({
+    id,
+    pattern: id,
+    segments: segments(id),
+    layouts: [],
+    endpoint: { GET, rules },
+  })
+  const app = createHandler({
+    manifest: { islands: {}, loader: '' },
+    hooks: {
+      after: [
+        ({ ctx, response }) => {
+          if (ctx.route.id === '/hook') response.headers.set('x-hook', '1')
+        },
+      ],
+    },
+    routes: [
+      route('/plain', () => json(answer)),
+      route('/limited', () => json(answer), { rateLimit: { limit: 100, window: 60 } }),
+      route('/hook', () => json(answer)),
+      route('/cookie', (ctx) => {
+        ctx.cookies.set('seen', '1')
+        return json(answer)
+      }),
+    ],
+  })
+  const server = createServer(app, { compression: true, requestId: true })
+  using bun = Bun.serve({ port: 0, fetch: (r) => server.fetch(r) })
+  for (const path of ['/plain', '/limited', '/hook', '/cookie']) {
+    const got = await fetch(new URL(path, bun.url), { headers: { 'accept-encoding': 'br' } })
+    const { headers } = got
+    expect([
+      path,
+      got.status,
+      headers.get('content-length'),
+      headers.get('content-encoding'),
+    ]).toEqual([path, 200, '20', null])
+    expect(await got.text()).toBe(JSON.stringify(answer))
+  }
 })

@@ -180,8 +180,9 @@ turn that on. Then they go with the sign-out, if it is a form or a call and not 
 
 ### Keeping sessions on the server
 
-By default the data is in the cookie: nothing to set up, but a cookie holds about 4 KB, and a session lives until it
-times out. With cookie storage, changing an ID or clearing the browser cookie cannot
+By default the data is in the cookie: nothing to set up, but browsers take 4,096 bytes of one, which is about 2,900
+letters of session data once they are encrypted. A request that puts more in fails with a `500`, and the log names the
+largest values. `fyrqo dev` warns before that. And a session lives until it times out. With cookie storage, changing an ID or clearing the browser cookie cannot
 revoke a copy held elsewhere. A request that is still running when the visitor signs out can bring the session back, if
 it changes or prolongs it and its answer comes last. Choose server storage for immediate revocation.
 `store: 'kv'` keeps the data in [`ctx.kv`](/docs/storage) instead, under `fyrqo:session:<id>`, and the
@@ -205,7 +206,8 @@ Both runtimes read and write the same keys.
 **Requests that change one stored session at the same time** (two tabs, a page and its islands) are all kept: each
 applies its own changes, the keys it set or deleted, to the newest stored data. For one key, the later request wins.
 
-- `regenerate()` and `destroy()` happen whatever another request has written meanwhile.
+- `regenerate()` and `destroy()` happen whatever another request has written meanwhile. Each ends the id that its
+  request came with: when both happen in the same moment, the answer that the browser gets last decides.
 - A change that comes after another request ended the session (a sign-out, or a `regenerate()` that gave it a new id)
   is not kept, so a session that ended does not come back. The log says so.
 - Of two sign-ins at the same moment (a double click), each gets a session: a request that calls `regenerate()` and sets
@@ -279,9 +281,9 @@ Serve this `handler` as [your own host](/docs/deployment#your-own-host) does.
   session fixation), and an id read from the store or a log can't be turned into a cookie without your keys.
 - **The cookie** carries the id and the session's timestamps, never its data.
 - **The timeouts** are the cookie's: a session past `idle` or `maxAge` is over, whatever the store still holds.
-- **A store that fails fails the request** with a 500. Fyrqo never goes on with a session it could not read, never
-  sends a cookie for data the store did not keep, and never answers a sign-out that left the session alive in the
-  store.
+- **A store that fails fails the request** with a 500: your [error page](/docs/error-handling), and `handleError`
+  hears of it. Fyrqo never goes on with a session it could not read, never sends a cookie for data the store did not
+  keep, and never answers a sign-out that left the session alive in the store.
 
 `kvSessionStore(kv, prefix)` is the store over any `KvStore` (what `store: 'kv'` uses), and `memorySessionStore()`
 keeps sessions in the process, for tests. A store object is a TS-runtime store. In Rust, implement
@@ -451,7 +453,10 @@ export const rateLimit = { limit: 5, window: 60 }
 **How it counts.**
 - A fixed window: `limit` requests per `window` seconds.
 - The count is per `key`:
-  - `ip`, the default: the client's address (through `trustProxy` behind a proxy, `CF-Connecting-IP` on Cloudflare).
+  - `ip`, the default: the client's address (`CF-Connecting-IP` on Cloudflare). Behind a proxy, set the number of
+    proxies in [`server.trustProxy`](/docs/deployment#forwarded-request-headers): with `true` a visitor can pick the
+    address that is counted. IPv6 addresses count by their network, the first 64 bits, because a home or a server
+    usually has all addresses of one. `ipv6Prefix` in the rule sets another length, `128` for each address on its own.
   - `session`: `ctx.session.id`, or the address until the visitor has a session.
   - `global`: everyone together.
 - Every matching rule counts: the config's, those of the layouts and the route's.
@@ -472,7 +477,14 @@ For a write that clients may retry, mark the endpoint or the page whose action i
 
 ```ts
 // src/routes/api/orders/+server.ts
+import { json, type RequestContext } from 'fyrqo/server'
+
 export const idempotent = { ttl: 86_400 } // seconds a first answer is kept; one day by default
+
+export const POST = async (ctx: RequestContext) => {
+  const { lastInsertRowid } = await ctx.db.run('INSERT INTO orders (total) VALUES (?)', [29])
+  return json({ id: String(lastInsertRowid) })
+}
 ```
 
 The build includes support automatically for routes marked this way. For a shared default, list
@@ -483,7 +495,7 @@ A client sends an `Idempotency-Key` header (a fresh random value per operation).
 
 - **A repeat** with the same key and the same request gets the first answer again, without running the handler.
   Replayed responses carry `Idempotency-Replayed: true` and omit `Set-Cookie`.
-  A thrown 4xx is raised again through error handling. A returned redirect keeps its status and location.
+  A redirect keeps its status and location, also a thrown one.
 - **While the first still runs,** a repeat gets a `409` with `Retry-After: 1`. The first runs to its end when its visitor has left, so a
   repeat after that gets its answer. If the server or the host ends the first on its way, nobody knows how much it
   did: repeats get the `409` for five minutes, and then the next one runs.
@@ -495,7 +507,8 @@ A client sends an `Idempotency-Key` header (a fresh random value per operation).
   boundary of a `multipart/form-data` body does not count: a client makes a new one each time it sends the same form.
 - **An event stream** is delivered immediately. A repeat gets a `409` until the key expires.
 - **A malformed key** gets a `400`.
-- **A first answer that is a server error (5xx)** isn't kept, so the client can retry with the same key.
+- **A first answer that refuses the request or fails (4xx, 5xx)** isn't kept, so the client can try again with the
+  same key, also with a corrected request. Refuse before you write: what a handler did before a `409` is done again.
 - **Without the header,** or for `GET` and `HEAD`, the request runs as usual.
 
 **With several processes, share `ctx.kv`.** The keys are kept there, in memory by default. A built TypeScript server
@@ -505,6 +518,11 @@ again. On one machine a file is enough:
 ```ts title="fyrqo.config.ts"
 export default defineConfig({ data: { kv: { driver: 'sqlite', path: 'state.db' } } })
 ```
+
+**Keys take room.** Clients choose them, and each answer stays for its whole `ttl`: about 1 KB in memory for a small one.
+The memory driver keeps the newest: at most 32 MB, and those of about 25,000 requests, in each process. Then it drops the
+oldest, says so once in the log, and a repeat of one that is gone runs again. For a route that everybody can call, use a
+stored driver, and add a [rate limit](#rate-limits) so that one client cannot fill it.
 
 Keys are kept in `ctx.kv` per route and session, falling back to the visitor's address. The fingerprint is a
 digest. Credentials are never added to the storage key. Use a fresh unpredictable key per operation and

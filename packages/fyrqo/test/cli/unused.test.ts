@@ -14,10 +14,19 @@ const SRC = join(import.meta.dir, '..', '..', 'src')
 const tmp = mkdtempSync(join(tmpdir(), 'fyrqo-unused-'))
 afterAll(() => rmSync(tmp, { recursive: true, force: true }))
 
-/** The client bundle of an island with this code. `server`: the bundle of a server entry instead. */
-async function bundle(name: string, code: string, server = false): Promise<string> {
-  const entry = join(tmp, `${name}.tsx`)
-  writeFileSync(entry, code)
+/**
+ * The client bundle of an island with this code, or of a file of the framework's (`code`: its path). `server`: the
+ * bundle of a server entry instead. `define`: what the build of another app writes.
+ */
+async function bundle(
+  name: string,
+  code: string,
+  server = false,
+  define: Record<string, string> = {},
+): Promise<string> {
+  const file = code.startsWith(SRC)
+  const entry = file ? code : join(tmp, `${name}.tsx`)
+  if (!file) writeFileSync(entry, code)
   const result = await Bun.build({
     entrypoints: [entry],
     target: 'browser',
@@ -27,9 +36,11 @@ async function bundle(name: string, code: string, server = false): Promise<strin
     define: {
       ...builtInEnv(false),
       ...(server ? {} : BROWSER_DEFINE),
+      __FYRQO_I18N_ON__: 'false',
       __FYRQO_I18N_PATHS__: 'false',
       __FYRQO_I18N_PAGES__: 'false',
       __FYRQO_I18N_ONE_ADDRESS__: 'false',
+      ...define,
     },
     plugins: server
       ? [frameworkResolver(tmp)]
@@ -40,8 +51,13 @@ async function bundle(name: string, code: string, server = false): Promise<strin
 }
 
 /** The framework modules (relative to `src`) that bundle holds. */
-async function modules(name: string, code: string, server = false): Promise<string[]> {
-  const text = await bundle(name, code, server)
+async function modules(
+  name: string,
+  code: string,
+  server = false,
+  define?: Record<string, string>,
+): Promise<string[]> {
+  const text = await bundle(name, code, server, define)
   // Bun heads each module's code with a comment naming its file, relative to where the build runs.
   const files = [...text.matchAll(/^\/\/ (\S+\.tsx?)$/gm)].map((m) =>
     join(process.cwd(), m[1] ?? ''),
@@ -145,6 +161,28 @@ export default function Count() {
       expect(within(found, others)).toEqual([])
     })
   }
+
+  test('the client router holds the choice of a page’s file where languages share its address, and no translations', async () => {
+    const router = join(SRC, 'dom/router.ts')
+    const css = { __FYRQO_CSS_SPLIT__: 'false' }
+    expect(within(await modules('router', router, false, css), OPTIONAL.i18n)).toEqual([])
+    // Nor what an app with `i18n` needs at a change of language: its hooks and the texts of islands.
+    const hooks = /SWAP_KEY\]|\[data-l\]/
+    expect(await bundle('router', router, false, css)).not.toMatch(hooks)
+    const translated = { ...css, __FYRQO_I18N_ON__: 'true' }
+    expect(await bundle('router', router, false, translated)).toMatch(hooks)
+    const found = await modules('router-one-address', router, false, {
+      ...css,
+      __FYRQO_I18N_ONE_ADDRESS__: 'true',
+      __FYRQO_I18N_FILES__: '{}',
+    })
+    expect(within(found, OPTIONAL.i18n).sort()).toEqual([
+      'i18n/choose.ts',
+      'i18n/files.ts',
+      'i18n/resolve.ts',
+    ])
+    expect(within(found, OPTIONAL.server)).toEqual([])
+  })
 })
 
 /** A server entry as the build writes it (`createApp` of the generated `server-entry.js`), with `extra` passed in. */

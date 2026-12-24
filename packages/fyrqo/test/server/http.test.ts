@@ -262,6 +262,31 @@ describe('cross-site form submissions (CSRF)', () => {
     expect(posted).toEqual(['action', 'action', 'action', 'endpoint', 'endpoint'])
   })
 
+  test('a browser that says where the page is from is believed, whatever address the server sees', async () => {
+    const told: string[] = []
+    const warn = console.warn
+    console.warn = (line: string) => void told.push(line)
+    const status = async (origin: string, site?: string, path = '/form') =>
+      (await post(path, { ...form, origin, ...(site ? { 'sec-fetch-site': site } : {}) })).status
+    try {
+      // A proxy that ends HTTPS, and `Referrer-Policy: no-referrer` on the page.
+      for (const origin of ['https://x', 'null']) {
+        expect(await status(origin, 'same-origin')).toBe(303)
+        expect(await status(origin, 'same-origin', '/api/delete')).toBe(200)
+        expect(await status(origin)).toBe(403)
+      }
+      expect(await status('null', 'cross-site')).toBe(403)
+      expect(await status('http://x', 'cross-site')).toBe(403)
+      expect(await status('http://shop.x', 'same-site')).toBe(403)
+      expect(await status('https://pay.example', 'cross-site')).toBe(303)
+    } finally {
+      console.warn = warn
+    }
+    expect(told).toHaveLength(1)
+    expect(told[0]).toContain('the browser is at https://x and this server sees http://x')
+    expect(told[0]).toContain('server.trustProxy')
+  })
+
   test('`app.csrf: false` lets every site post, to actions and endpoints alike', async () => {
     const open = createHandler({ routes: csrfRoutes, manifest, options: { csrf: false } })
     posted.length = 0

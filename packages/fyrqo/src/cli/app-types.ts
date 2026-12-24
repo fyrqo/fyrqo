@@ -93,13 +93,15 @@ ${keys.join('')}  }
 
 /**
  * Writes the app's generated declarations that do not depend on Rust or OpenAPI. `schemes`: the names of
- * `api.security`.
+ * `api.security`. Without a `document`, the types an earlier build made from one go: nothing would renew them.
  */
 export function writeAppTypes(
   workDir: string,
   data?: DataTypesInput,
   schemes: readonly string[] = [],
+  document = true,
 ): void {
+  if (!document) rmSync(join(workDir, 'types', 'api.d.ts'), { force: true })
   writeIfChanged(join(workDir, 'types', 'assets.d.ts'), ASSETS_DTS)
   writeIfChanged(join(workDir, 'types', 'security.d.ts'), securityTypes(schemes))
   if (data) {

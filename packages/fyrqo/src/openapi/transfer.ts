@@ -2,7 +2,6 @@ import { isRecord } from '#config/guards'
 
 /** Let fetch choose the multipart boundary. Plain API calls still use the JSON encoder. */
 export function upload(value: unknown, headers: Headers): FormData | undefined {
-  if (!headers.has('accept')) headers.set('accept', 'application/json, text/event-stream')
   if (value instanceof FormData) {
     headers.delete('content-type')
     return value
