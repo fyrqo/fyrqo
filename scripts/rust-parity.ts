@@ -430,6 +430,10 @@ if (basic) await sessionStores()
 if (basic) await serverTiming()
 if (basic) failed += await compareOutbound(handler, origin, upstream.url)
 if (translated) await i18nOnly()
+if (dir.endsWith(join('examples', 'rust-app'))) {
+  const { compareOperations } = await import('./parity-operations.ts')
+  failed += await compareOperations(handler, askRust)
+}
 
 /**
  * The build's files: the Rust server serves every URL the manifest names, cached for good, wherever the app's

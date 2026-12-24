@@ -1,4 +1,4 @@
-import type { Codec, Drivers, RequestContext } from 'fyrqo/server'
+import type { Codec, Drivers, Ready, RequestContext } from 'fyrqo/server'
 import { useStore } from 'fyrqo/store'
 import { scratch } from './scratch.ts'
 import { cartStore } from './stores/cart.ts'
@@ -18,6 +18,11 @@ async function tagApp(ctx: RequestContext) {
 /** Runs on every response, pages and error pages included, after the route's and the layouts' own `after`. */
 async function stampApp({ response }: { ctx: RequestContext; response: Response }) {
   response.headers.set('x-hooks', 'rust-app')
+}
+
+/** Asked by the readiness check (`/_fyrqo/ready`): while it throws, a load balancer sends no traffic here. */
+export const ready: Ready = async ({ kvs }) => {
+  if (await kvs.scratch.get('away')) throw new Error('told to be away')
 }
 
 export const before = [tagApp]
