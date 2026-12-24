@@ -60,6 +60,11 @@ export class SharedRun<T> {
     return outcome === undefined || outcome === LOST ? LOST : given(outcome)
   }
 
+  /** Settles when nobody works on it any more, for another request: well, whatever became of the work. */
+  get ended(): Promise<unknown> {
+    return this.done.catch(() => {})
+  }
+
   /** Whether somebody still works on it, however long it takes. */
   async goesOn(): Promise<boolean> {
     // The runtime tells of work it ended in the same turn, before the timer.

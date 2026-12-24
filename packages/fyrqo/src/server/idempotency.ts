@@ -173,7 +173,11 @@ function replays(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL): Replay {
     const f = toHex(await crypto.subtle.digest('SHA-256', identify(ctx, scope, body)))
     const name = `${scope}:${key}`
     for (let held = claims.get(name); held; held = claims.get(name)) {
-      if (await held.run.goesOn()) throw conflict(ctx, held.f !== f)
+      if (await held.run.goesOn()) {
+        // A Worker warns of a promise that settles after a request which looked at it has ended: this one lasts as long.
+        waitUntil(ctx.platform, held.run.ended)
+        throw conflict(ctx, held.f !== f)
+      }
       // The host ended its request on the way. The note in the store still says how long to wait.
       if (claims.get(name) === held) claims.delete(name)
     }
