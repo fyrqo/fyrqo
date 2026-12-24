@@ -21,9 +21,8 @@
 //! `ctx.kv` and `ctx.db` use Workers KV and D1 bindings (`data: { kv: { driver: 'cloudflare-kv',
 //! binding: 'KV' }, db: { driver: 'd1', binding: 'DB' } }`). `FYRQO_ROUTES_INCLUDE` can be a var.
 //!
-//! Raw access from Rust code: `ctx.platform.cloudflare()` ([`CloudflarePlatform`]) gives the
-//! `worker::Env`, and `fyrqo_worker::bindings!();` includes typed accessors generated from the
-//! app's `wrangler.jsonc` (`Bindings(env).kv()`…).
+//! Raw access from Rust code: `ctx.platform.cloudflare()` ([`CloudflarePlatform`]) gives the `worker::Env`, and
+//! `fyrqo_worker::bindings!();` typed accessors generated from the app's `wrangler.jsonc` (`Bindings(env).kv()`…).
 
 #![cfg(target_arch = "wasm32")] // Workers only: an empty crate elsewhere.
 #![allow(clippy::arc_with_non_send_sync)] // Wasm is single-threaded: Arc is only for the API.
@@ -66,8 +65,7 @@ pub struct Build {
     pub jobs: Option<&'static str>,
 }
 
-/// The Workers platform: vars and secrets, `waitUntil`, `Date.now`, timers, and the raw
-/// `Env`, `Context` and `cf` for [`CloudflarePlatform`].
+/// The Workers platform: vars, secrets, `waitUntil`, time, and the raw `Env`, `Context` and `cf` ([`CloudflarePlatform`]).
 pub struct WorkerPlatform {
     env: worker::Env,
     waiter: Waiter,
@@ -175,8 +173,11 @@ impl Platform for WorkerPlatform {
             delay.poll_unpin(&mut Context::from_waker(&waker))
         }))
     }
-    fn fetch(&self, request: fyrqo::fetch::Request) -> BoxFuture<'static, Result<fyrqo::fetch::Exchange, String>> {
+    fn fetch(&self, request: fyrqo::fetch::Request) -> outbound::Sent {
         Box::pin(outbound::send(request))
+    }
+    fn fetch_public(&self, request: fyrqo::fetch::Request) -> outbound::Sent {
+        outbound::send_public(request)
     }
     fn country(&self) -> Option<String> {
         self.cf.as_ref().and_then(worker::Cf::country)

@@ -36,6 +36,7 @@ import { requestIdOf, requestObservers } from './request-context.ts'
 import { type CachedRoute, responseCache } from './response-cache.ts'
 import { withHeaders } from './responses.ts'
 import { checkedAnswer, typedSearch } from './route-handler.ts'
+import { keepInner } from './rust-request.ts'
 import { nobodysSession } from './session.ts'
 
 /** The response cache's store from `app.cache`; a `CacheStore` given as `app.cache` itself is refused. */
@@ -68,7 +69,7 @@ function shared(
     return id
   }
   const locals = requestLocals()
-  return withPluginValues({
+  const copy: RequestContext = withPluginValues({
     request,
     url: new URL(url),
     path: ctx.path,
@@ -99,6 +100,8 @@ function shared(
     cookies: createCookies(request, headers),
     session: nobodysSession,
   })
+  keepInner(copy, headers)
+  return copy
 }
 
 /**

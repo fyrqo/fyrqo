@@ -118,7 +118,7 @@ export async function call(name, args) {
     try {
       panic = read(x, x.fyrqo_panic())
     } catch {}
-    throw panic ? new Error(\`\${name} \${panic}\`, { cause: e }) : e
+    throw panic ? new Error(\`\${name.split('$')[0]} \${panic}\`, { cause: e }) : e
   }
   const { ok, err } = JSON.parse(out)
   if (err !== undefined) throw new Error(err)

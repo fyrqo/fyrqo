@@ -1918,6 +1918,7 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `defineService` | Identity helper that types a service's start file; it keeps each plugin's own types, for `fyrqo sync`. |
 | `endSessions` | Ends all sessions of `owner`, as `regenerate({ owner })` named them, on every device. |
 | `error` | Creates an `HttpError` to throw or return. |
+| `fetchPublic` | `fetch` for an address that a visitor typed. |
 | `href` | A link to a route, checked by the compiler. |
 | `HttpError` | Throw or return it from a loader, action, guard, hook or endpoint to respond with an HTTP error. |
 | `json` | Creates a JSON `Response`; its body's type reaches the typed API client. |
@@ -2034,6 +2035,17 @@ Creates an `HttpError` to throw or return.
 
 ```ts
 function error(status: number, message?: string): HttpError
+```
+
+#### `fetchPublic`
+
+`fetch` for an address that a visitor typed: a link to preview, a webhook to call. It goes to public addresses only:
+a name is looked up once, refused when any of its addresses is private, loopback, link-local, shared or reserved, and
+the connection goes to an address that was checked. Each redirect is checked the same way. A refusal is a
+`TypeError`. The limits of `server.fetch` hold.
+
+```ts
+const fetchPublic: (url: string | URL, init?: FetchPublicInit) => Promise<Response>
 ```
 
 #### `href`
@@ -2265,6 +2277,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `DriverSource` | A driver, or a function that makes it. |
 | `EndpointHandler` | An endpoint function. |
 | `EndpointId` | Ids of routes with a `+server` endpoint. |
+| `FetchPublicInit` | The options of a `fetchPublic` call. |
 | `FileStore` | Files by key (`avatars/ann.png`). |
 | `Handle` |  |
 | `HandleError` | `handleError` in `src/hooks.ts`. |
@@ -2578,6 +2591,14 @@ type EndpointId = {
         endpoint: unknown;
     } ? K : never;
 }[RouteId]
+```
+
+#### `FetchPublicInit`
+
+The options of a `fetchPublic` call. One that says where a platform connects (`proxy`, `dispatcher`) is refused.
+
+```ts
+type FetchPublicInit = Pick<RequestInit, 'method' | 'headers' | 'body' | 'redirect' | 'signal' | 'integrity'>
 ```
 
 #### `FileStore`

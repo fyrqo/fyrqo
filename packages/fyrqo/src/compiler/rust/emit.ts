@@ -30,6 +30,7 @@ import {
   notPortableBinding,
   PortableError,
 } from './errors.ts'
+import { REQUEST } from './exports.ts'
 import {
   fetchCall,
   isFetchCall,
@@ -1061,6 +1062,16 @@ export class Emitter {
     })
   }
 
+  /** A call of an endpoint of a crate with the request it answers: `item$request(ctx, id)`. */
+  private endpointCall(e: Node, wrapper: string | undefined, scope: Scope): string {
+    const [first, ...rest] = e.arguments
+    const holder = scope.get(first?.name)
+    if (holder?.kind !== 'ctx') return this.fail(e, `\`${e.callee.name}\` takes the \`ctx\` first.`)
+    const args = this.args({ ...e, arguments: rest }, scope)
+    const call = `fyrqo::endpoint::call(${wrapper}, &${holder.rust}, &[${args.join(', ')}])`
+    return `${this.settled(e, call)}?`
+  }
+
   /** A call of a function of the app, as the `Result` it gives: a value, or how it ended (`fyrqo::answers::Exit`). */
   private ownCall(e: Node, fn: Extract<Binding, { kind: 'fn' }>, scope: Scope): string {
     this.ctx.uses.add(fn.path)
@@ -1089,6 +1100,7 @@ export class Emitter {
       if (b?.kind === 'fn') return `${this.ownCall(e, b, scope)}?`
       if (b?.kind === 'rust') {
         this.ctx.uses.add(b.path)
+        if (b.path.endsWith(REQUEST)) return this.endpointCall(e, b.wrapper, scope)
         const args = this.args(e, scope)
         if (b.wrapper)
           return `${this.settled(e, `fyrqo::bridge::call_export(${b.wrapper}, &[${args.join(', ')}])`)}?`
@@ -1446,6 +1458,7 @@ export class Emitter {
       case 'revalidateTag':
       case 'sign':
       case 'verifyWebhook':
+      case 'fetchPublic':
         return this.fail(e, `\`${name}()\` must be awaited: \`await ${name}(…)\`.`)
       default:
         return this.fail(e, `\`${name}\` is not portable.`)

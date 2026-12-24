@@ -1,3 +1,4 @@
+import { MOCK_FETCH_KEY } from '#config/keys'
 import type { AppPaths } from '#openapi/client'
 import { compilePattern } from '#router'
 
@@ -117,7 +118,7 @@ export function mockFetch<P = AppPaths>(routes: MockRoutes<P>): MockedFetch {
       status: 501,
     })
   }
-  globalThis.fetch = Object.assign(mocked, { preconnect: () => {} })
+  globalThis.fetch = Object.assign(mocked, { preconnect: () => {}, [MOCK_FETCH_KEY]: true })
   return {
     calls,
     restore: () => {

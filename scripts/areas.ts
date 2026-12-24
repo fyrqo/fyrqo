@@ -9,10 +9,12 @@
 export const AREAS = {
   'api-docs': {},
   cli: {},
-  compiler: { rust: 'rust/index.ts' },
+  // `rust-exports`: the names the CLI and the compiler give the functions of a crate.
+  compiler: { rust: 'rust/index.ts', 'rust-exports': 'rust/exports.ts' },
   config: {
     api: 'api.ts',
     defaults: 'defaults.ts',
+    'defaults-addresses': 'defaults/addresses.ts',
     'defaults-assets': 'defaults/assets.ts',
     'defaults-hosts': 'defaults/hosts.ts',
     'defaults-i18n': 'defaults/i18n.ts',

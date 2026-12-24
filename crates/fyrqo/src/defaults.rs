@@ -14,6 +14,7 @@ pub const API_SECURITY_CHECK: &str = "document";
 pub const API_VALIDATE_RESPONSES: bool = false;
 pub const API_VALIDATE_RESPONSES_DEV: bool = true;
 pub const API_VERSION_PATH: &str = "/v{version}";
+pub const API_WRAPPER_PREFIX: &str = "__fyrqo_api_";
 pub const APPLE_TOUCH_ICON_SIZE: u64 = 180;
 pub const APPLE_TOUCH_PADDING: u64 = 0;
 pub const ASSETS_PREFIX: &str = "/_fyrqo/";
@@ -336,6 +337,7 @@ pub const METRICS_BUCKETS: &[f64] = &[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 
 pub const METRICS_PATH: &str = "/_fyrqo/metrics";
 pub const METRICS_TOKEN_ENV: &str = "FYRQO_METRICS_TOKEN";
 pub const MULTIPART_HEADERS: u64 = 16_384;
+pub const NAT64_PREFIX: &str = "64:ff9b::/96";
 pub const NAV_CSS_TIMEOUT: u64 = 3_000;
 pub const NAV_FETCH_TIMEOUT: u64 = 30_000;
 pub const NAV_FOCUS_MAX_ENTRIES: u64 = 50;
@@ -349,6 +351,34 @@ pub const NAV_SHOW_AFTER: u64 = 120;
 pub const NAV_STEP_TIMEOUT: u64 = 1_000;
 pub const NAV_VIEW_TRANSITION: bool = true;
 pub const NAVIGATION: &str = "document";
+pub const NOT_PUBLIC: &[&str] = &[
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.0.2.0/24",
+    "192.31.196.0/24",
+    "192.52.193.0/24",
+    "192.88.99.0/24",
+    "192.168.0.0/16",
+    "192.175.48.0/24",
+    "198.18.0.0/15",
+    "198.51.100.0/24",
+    "203.0.113.0/24",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+    "::/3",
+    "2001::/23",
+    "2001:db8::/32",
+    "2002::/16",
+    "2620:4f:8000::/48",
+    "3fff::/20",
+    "4000::/2",
+    "8000::/1",
+];
 pub const OG_DIR: &str = "og";
 pub const OG_HEIGHT: u64 = 630;
 pub const OG_MISSING: &str = "error";

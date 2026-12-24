@@ -10,7 +10,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BunPlugin } from 'bun'
 import { parseSync } from 'oxc-parser'
-import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
+import { REQUEST, wrappersOf } from '#compiler/rust-exports'
+import { API_WRAPPER_PREFIX, EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import { scriptJson } from '#config/text'
 import { ENDPOINT_METHODS } from '#router/rules'
 import { type AppCrate, appCrates } from './app-crates.ts'
@@ -58,7 +59,9 @@ export interface RustExport {
   async: boolean
   file: string
   /** HTTP endpoints opt in with `#[fyrqo::api(GET, "/items/[id]")]`. */
-  api?: { method: string; path: string }
+  api?: { method: string; path: string; status?: number }
+  /** An endpoint that is called with the request it answers: its other wrapper, and whether it takes the request. */
+  request?: { wrapper: string; takes: boolean }
   /** `#[fyrqo::before]` / `#[fyrqo::after]`: a hook, named in a `before` or `after` list (RFC 0019 §6). */
   hook?: 'before' | 'after'
 }
@@ -143,12 +146,30 @@ const CTX_PARAM = /^&\s*(?:'\w+\s+)?(?:(?:::)?fyrqo\s*::\s*)?Ctx$/
 export const isRoutePath = (path: string): boolean =>
   path === '/' || /^(?:\/(?:[\w-][\w.-]*|\[[a-zA-Z_]\w*\]|\([^()/"\\]+\)))+$/.test(path)
 
-/** The method and path of `#[fyrqo::api(GET, "/items/[id]")]`, when it has them. */
+/** The method, path and status of `#[fyrqo::api(GET, "/items/[id]", status = 200)]`, when it has the first two. */
 function apiOf(args: string): RustExport['api'] {
-  const [, method] = /^\s*([A-Z]+)\s*,\s*"(?:[^"\\]|\\.)*"\s*,?\s*$/.exec(args) ?? []
+  const [, method, status] =
+    /^\s*([A-Z]+)\s*,\s*"(?:[^"\\]|\\.)*"\s*(?:,\s*status\s*=\s*(20[0-4])\s*)?,?\s*$/.exec(args) ??
+    []
   const path = textOf(args)
   if (!method || !ENDPOINT_METHODS.some((verb) => verb === method)) return undefined
-  return path && isRoutePath(path) ? { method, path } : undefined
+  if (!path || !isRoutePath(path)) return undefined
+  return { method, path, ...(status && { status: Number(status) }) }
+}
+
+/** The parts of a `Result<T, E>`, as written. */
+export function resultOf(ret: string): string[] | undefined {
+  const parts = /^(?:::)?(?:\w+::)*Result\s*(?:<([\s\S]*)>)?$/.exec(ret.trim())
+  return parts ? splitTop(parts[1] ?? '') : undefined
+}
+
+/** The error of a function that is only a text, and never an answer. */
+const TEXT_ERROR = /^(?:(?:::)?(?:std::string::)?String|&\s*(?:'\w+\s+)?str)$/
+
+/** Whether an endpoint is called with its request: it takes it, or its error can be `error()` or `redirect()`. */
+function wantsRequest(ret: string, takes: boolean): boolean {
+  const result = resultOf(ret)
+  return takes || (result !== undefined && !TEXT_ERROR.test(result[1]?.trim() ?? ''))
 }
 
 /**
@@ -194,11 +215,16 @@ function addMarked(
     if (mark === 'api' && fn.generic) throw error(needs)
     if (mark === 'api' && !api)
       throw error(
-        'expected #[fyrqo::api(GET, "/items/[id]")] with an HTTP method and absolute route path',
+        'expected #[fyrqo::api(GET, "/items/[id]")] with an HTTP method and absolute route path, and after them at most `status = 201` (200 to 204)',
       )
     // A leading `ctx: &Ctx` is filled in by the macro, not passed from TypeScript.
-    const params = CTX_PARAM.test(fn.params[0]?.rust ?? '') ? fn.params.slice(1) : fn.params
-    crate.exports.push({ ...own, params, ret, ...(api && { api }) })
+    const takes = CTX_PARAM.test(fn.params[0]?.rust ?? '')
+    const params = takes ? fn.params.slice(1) : fn.params
+    const request =
+      api && wantsRequest(ret, takes)
+        ? { wrapper: path(API_WRAPPER_PREFIX + name), takes }
+        : undefined
+    crate.exports.push({ ...own, params, ret, ...(api && { api }), ...(request && { request }) })
     return
   }
   if (async === (mark === 'plugin')) throw error(needs)
@@ -439,6 +465,9 @@ export function rustDts(crates: CrateInfo[]): string {
         .join(', ')
       out += `  /** Rust: \`${basename(e.file)}\` ${e.async ? 'async ' : ''}fn ${e.name}. */\n`
       out += `  ${own}function ${name}(${params}): Promise<${rustToTs(e.ret, known)}>\n`
+      // The endpoint itself, for the module the build writes for it.
+      if (e.request)
+        out += `  export function ${e.name}${REQUEST}(ctx: import('fyrqo/server').RequestContext${params && `, ${params}`}): Promise<${rustToTs(e.ret, known)}>\n`
     }
     out += '}\n'
   }
@@ -456,9 +485,12 @@ export const foundList = (dirs: readonly string[], crates: readonly CrateInfo[])
 
 /** `match` arms calling every export's wrapper by `crate.name`. */
 export function dispatchRs(crates: CrateInfo[]): string {
-  const arms = crates
-    .flatMap((c) => c.exports)
-    .map((e) => `        "${e.crate}.${e.name}" => ${e.wrapper}(args).await,`)
+  const arms = [...wrappersOf(crates)]
+    .map(([name, wrapper]) =>
+      name.endsWith(REQUEST)
+        ? `        "${name}" => fyrqo::endpoint::answer(args, ${wrapper}).await,`
+        : `        "${name}" => ${wrapper}(args).await,`,
+    )
     .join('\n')
   return `// Generated by fyrqo. Do not edit.
 pub async fn dispatch(name: &str, args: Vec<fyrqo::serde_json::Value>) -> Result<fyrqo::serde_json::Value, String> {
@@ -689,12 +721,18 @@ export function rustImportPlugin(crates: CrateInfo[], loader: RustLoader): BunPl
                   ? `async ({ ctx, response }) => fromAfter(response, await call(${id}, [hookContext(ctx), { status: response.status, headers: [...response.headers] }]))`
                   : `(...args) => call(${id}, args)`
             // Its own name only in the list: a function may be called `delete`.
-            return `const fn${i} = ${code}\nexport { fn${i} as ${e.name} }`
+            const own = `const fn${i} = ${code}\nexport { fn${i} as ${e.name} }`
+            if (!e.request) return own
+            const asked = scriptJson(`${e.crate}.${e.name}${REQUEST}`)
+            return `${own}\nexport const ${e.name}${REQUEST} = (ctx, ...args) => callRustEndpoint(call, ${asked}, ${e.request.takes}, ctx, args)`
           })
           .join('\n')
         const hooks = crate.exports.some((e) => e.hook) ? HOOK_BRIDGE : ''
+        const endpoints = crate.exports.some((e) => e.request)
+          ? `import { callRustEndpoint } from '@fyrqo/server/rust-endpoint'\n`
+          : ''
         return {
-          contents: `import { call } from 'fyrqo-rust-loader'\n${hooks}${fns}\n`,
+          contents: `import { call } from 'fyrqo-rust-loader'\n${endpoints}${hooks}${fns}\n`,
           loader: 'js',
         }
       })

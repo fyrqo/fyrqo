@@ -13,6 +13,7 @@ use crate::cache::locked;
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 mod cookie;
+mod given;
 pub use cookie::{cookie_line, http_date};
 mod owner;
 pub(crate) use owner::{Life, Owners};

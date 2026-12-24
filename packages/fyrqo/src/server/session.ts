@@ -347,9 +347,10 @@ export const noSession: Session = unavailableSession(
 )
 
 /** `ctx.session` of a request whose session could not be read, for its error page. */
-const unreadSession: Session = unavailableSession(
-  '[fyrqo] ctx.session: the session store failed, so this request has no session',
-)
+const UNREAD = '[fyrqo] ctx.session: the session store failed, so this request has no session'
+const unreadSession: Session = unavailableSession(UNREAD)
+
+const unread = { session: unreadSession, peek: () => UNREAD, commit: () => null }
 
 /** `ctx.session` in the render `revalidate` keeps for everybody. */
 export const nobodysSession: Session = unavailableSession(
@@ -377,10 +378,19 @@ export function requestSession(
   const raw = cookie(config.cookie)
   if (raw)
     return opened(raw, config, secrets, onEvent, store, owners).catch(
-      (failure): LoadedSession => ({ session: unreadSession, commit: () => null, failure }),
+      (failure): LoadedSession => ({ ...unread, failure }),
     )
   // A visitor without a session: one is made if the request reads it, else nothing is.
   return new Unopened(() => sessionOf(null, undefined, config, secrets, onEvent, store, owners))
+}
+
+/** A session as a Rust endpoint gets it (`rust-endpoint.ts`). */
+export interface SessionGiven {
+  id: string
+  isNew: boolean
+  data: SessionValues
+  /** When it last got a new id, in seconds. */
+  signedIn: number | undefined
 }
 
 /** A new session, made when it is first read: most requests without one never read it. */
@@ -394,6 +404,10 @@ class Unopened implements LoadedSession {
     this.#made ??= this.#make()
     return this.#made.session
   }
+  peek(): SessionGiven | string {
+    this.#made ??= this.#make()
+    return this.#made.peek()
+  }
   // Never read, so never written: a new session with nothing in it sends no cookie.
   commit(): string | null | Promise<string | null> {
     return this.#made ? this.#made.commit() : null
@@ -406,7 +420,7 @@ const unusable = new Map<string, LoadedSession>()
 function unavailable(why: string): LoadedSession {
   let loaded = unusable.get(why)
   if (!loaded) {
-    loaded = { session: unavailableSession(why), commit: () => null }
+    loaded = { session: unavailableSession(why), peek: () => why, commit: () => null }
     unusable.set(why, loaded)
   }
   return loaded
@@ -417,6 +431,8 @@ export interface LoadedSession {
   readonly session: Session
   /** The session the visitor came with, and whether anything has used it yet. None for a new one. */
   readonly known?: { used: boolean } | undefined
+  /** The session's data, or why there is none. It counts as no use of the session. */
+  peek(): SessionGiven | string
   /** The `Set-Cookie` value to send, if the session changed or must be kept alive; `null` otherwise. */
   commit(): string | null | Promise<string | null>
   /** What the store threw when the session was read: the request fails with it. */
@@ -647,6 +663,7 @@ function sessionOf(
       return session
     },
     known,
+    peek: () => ({ id: idOf(), isNew: !payload, data: state.d, signedIn: state.r }),
     commit() {
       if (!store || !original) {
         if (!claim.owned || (!dirty && !stale())) return commit()

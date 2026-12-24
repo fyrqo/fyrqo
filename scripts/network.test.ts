@@ -31,6 +31,10 @@ const ALLOWED: Record<string, string> = {
     "`security.report` posts change reports to the URL it names (off unless set), through the app's `fetch`",
   'packages/fyrqo/src/server/outbound.ts':
     "the app's own `fetch` in server code (RFC 0025), within `server.fetch` (its hosts limited by `allow`)",
+  'packages/fyrqo/src/server/fetch-public.ts':
+    '`fetchPublic()` of the app (RFC 0045), to public addresses only and within `server.fetch`: the Workers and test cases',
+  'packages/fyrqo/src/server/public-net.ts':
+    'what `fetchPublic()` connects with on Node, Bun and Deno: to an address that was checked',
   'packages/fyrqo/src/server/cdn.ts':
     "`revalidateTag()` purges the host's CDN (`app.cdn`: on with the Cloudflare, Vercel and Netlify adapters), through the outbound `fetch`",
   // The browser, to the app's own server
@@ -68,6 +72,8 @@ const ALLOWED: Record<string, string> = {
   'crates/fyrqo-server/src/otlp.rs': 'the OTLP exporter (off unless `server.telemetry` is set)',
   'crates/fyrqo-server/src/outbound.rs':
     "the app's own `fetch`, compiled to Rust: the HTTP client, built only when the app calls `fetch`",
+  'crates/fyrqo-server/src/outbound_names.rs':
+    'no connection of its own: the lookup of a name for that client, checked for `fetchPublic()`',
   'crates/fyrqo-worker/src/outbound.rs':
     "the app's own `fetch` on the Rust Worker, through `worker::Fetch`",
 }
@@ -110,6 +116,12 @@ function connects(file: string, source: string): boolean {
     const typeOnly = node.importKind === 'type'
     if ((t === 'ImportDeclaration' || t === 'ImportExpression') && !typeOnly && MODULE.test(source))
       found = true
+    // `process.getBuiltinModule('node:http')`: how server code has a module that not every host has.
+    const [first] = t === 'CallExpression' && Array.isArray(node.arguments) ? node.arguments : []
+    if (isNode(first) && first.type === 'Literal' && MODULE.test(String(first.value))) {
+      const callee = isNode(node.callee) ? node.callee : undefined
+      if (nameOf(callee?.property) === 'getBuiltinModule') found = true
+    }
     if (t === 'ImportDeclaration' || (t === 'ExportNamedDeclaration' && node.exportKind === 'type'))
       return
     for (const [key, child] of Object.entries(node)) {

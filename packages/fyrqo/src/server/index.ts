@@ -21,6 +21,7 @@ export {
   defineDeploymentState,
 } from './deployment.ts'
 export { etagCode } from './etag.ts'
+export { type FetchPublicInit, fetchPublic } from './fetch-public.ts'
 export type {
   App,
   AppOptions,

@@ -737,6 +737,8 @@ export const CACHE_BUILTIN = 'no-cache'
 export const DEV_PATH_PREFIX = '/_fyrqo/dev/'
 /** The name `#[fyrqo::export]` gives a function's JSON wrapper: `<prefix><name>`, which the build calls. */
 export const EXPORT_WRAPPER_PREFIX = '__fyrqo_export_'
+/** The same for the wrapper `#[fyrqo::api]` adds, which takes the request and keeps the error. */
+export const API_WRAPPER_PREFIX = '__fyrqo_api_'
 
 /** `app.navigation`: normal page loads (no JavaScript for navigation). */
 export const NAVIGATION = 'document' as const

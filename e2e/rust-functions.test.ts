@@ -70,6 +70,12 @@ pub fn encoded(text: &str) -> String { js_sys::encode_uri_component(text).into()
 #[fyrqo::api(GET, "/api/waits")]
 pub async fn waits(ctx: &fyrqo::Ctx) -> bool { ctx.platform.sleep(1).await; true }
 
+#[fyrqo::api(GET, "/api/sold/[id]", status = 201)]
+pub fn sold(ctx: &fyrqo::Ctx, id: u32) -> fyrqo::Result<String> {
+    if id > 2 { return Err(fyrqo::error(404, "No such item")) }
+    Ok(format!("{} {}", ctx.method, ctx.url.pathname))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[fyrqo::api(GET, "/api/place")]
 pub fn place() -> usize { native::threads() }
@@ -178,6 +184,14 @@ test.skipIf(!tools)(
     expect(await clock('/api/place')).toEqual([200, 'the edge'])
   },
 )
+
+test.skipIf(!tools)('an endpoint has its request, a status and an answer of its own', async () => {
+  expect(await clock('/api/sold/1')).toEqual([201, 'GET /api/sold/1'])
+  expect(await clock('/api/sold/3')).toEqual([
+    404,
+    expect.objectContaining({ detail: 'No such item' }),
+  ])
+})
 
 test.skipIf(!tools)('a function that waits for a timer fails, and says why', async () => {
   expect(await clock('/api/waits')).toEqual([500, wrong])

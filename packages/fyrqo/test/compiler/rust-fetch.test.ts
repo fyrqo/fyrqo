@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 import { emitModule, PortableError, scanModule } from '../../src/compiler/rust/index.ts'
 
-/** The Rust of a page module whose loader has `body`. */
-const loader = (body: string): string => {
-  const source = `export async function loader(ctx) {\n${body}\n}\nexport default function P() { return <p /> }`
+/** The Rust of a page module whose loader has `body`, after `imports`. */
+const loader = (body: string, imports = ''): string => {
+  const source = `${imports && `${imports}\n`}export async function loader(ctx) {\n${body}\n}\nexport default function P() { return <p /> }`
   return emitModule(scanModule('/app/src/routes/+page.tsx', 'src/routes/+page.tsx', source), {
     resolve: () => undefined,
   })
@@ -52,6 +52,33 @@ test('a bare fetch passes no options, and the request signal goes with its reque
   expect(loader("await fetch('https://a.test')\nreturn {}")).toContain(
     `fyrqo::fetch::fetch(${target}, &fyrqo::Value::Undefined).await?`,
   )
+})
+
+test('`fetchPublic` is compiled as `fetch` is, to the call that checks the address', () => {
+  const target = '&fyrqo::Value::str("https://a.test"), &fyrqo::Value::Undefined'
+  const from = (name: string, body: string): string =>
+    loader(body, `import { ${name} } from 'fyrqo/server'`)
+  expect(
+    from(
+      'fetchPublic',
+      "const r = await fetchPublic('https://a.test')\nreturn { t: await r.text() }",
+    ),
+  ).toContain(`fyrqo::fetch::fetch_public(${target}, &fyrqo::Value::Undefined).await?`)
+  const renamed = "await get('https://a.test', { signal: ctx.request.signal })\nreturn {}"
+  expect(from('fetchPublic as get', renamed)).toContain(
+    `fyrqo::fetch::fetch_public_for(&ctx, ${target}).await?`,
+  )
+  const both =
+    "const [a, b] = await Promise.all([fetchPublic('https://a.test'), fetch('https://a.test')])"
+  const code = from('fetchPublic', `${both}\nreturn { a: a.ok, b: await b.text() }`)
+  expect(code).toContain(`fyrqo::fetch::fetch_public(${target}`)
+  expect(code).toContain(`fyrqo::fetch::fetch(${target}`)
+  expect(() => from('fetchPublic', "const r = fetchPublic('https://a.test')\nreturn {}")).toThrow(
+    '`fetchPublic()` must be awaited',
+  )
+  expect(() =>
+    from('fetchPublic', "await fetchPublic('https://a.test', { redirect: 'manual' })\nreturn {}"),
+  ).toThrow('is not portable')
 })
 
 test('a response in a `let` is read as a value that may be missing by now', () => {

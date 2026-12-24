@@ -163,7 +163,43 @@ Anything else stops the build and says what to write instead: a `Request` or `UR
 | `idlePerHost`, `idleMs` | 16, 90 s | idle connections the Rust server keeps for reuse (Bun, Node and Deno keep their own pools) |
 | `allow` | any host | hosts calls may reach: `api.example.com`, `localhost:8080`, `*.example.com`. Each redirect is checked too |
 
-A refused connection or a TLS failure is `TypeError: fetch failed`, its reason in `cause`; a limit is a `TypeError` that names the option. On a redirect to another origin `Authorization`, `Proxy-Authorization` and `Cookie` are dropped. A call to a private or loopback address is not refused: set `allow` in an app that builds URLs from what visitors send.
+A refused connection or a TLS failure is `TypeError: fetch failed`, its reason in `cause`; a limit is a `TypeError` that names the option. On a redirect to another origin `Authorization`, `Proxy-Authorization` and `Cookie` are dropped. A call to a private or loopback address is not refused: use [`fetchPublic`](#addresses-that-a-visitor-typed) for an address that a visitor typed, and set `allow` when you know the hosts.
+
+### Addresses that a visitor typed
+
+A link to preview, a feed to read, a webhook to call: such an address can lead into your own network, where a database, an admin page or the cloud's metadata service answers without a password. `fetchPublic` from `fyrqo/server` is `fetch` for these. It reaches public addresses only:
+
+```ts title="src/routes/api/preview/+server.ts"
+import { error, fetchPublic, json, type RequestContext } from 'fyrqo/server'
+
+export async function GET(ctx: RequestContext) {
+  const res = await fetchPublic(ctx.url.searchParams.get('url') ?? '', {
+    signal: ctx.request.signal,
+  })
+  if (!res.ok) throw error(502, 'That page did not answer')
+  return json({ type: res.headers.get('content-type'), size: (await res.text()).length })
+}
+```
+
+- **What is refused:** every private, loopback, link-local, shared, multicast and reserved address, IPv4 and IPv6, however it is written (`http://2130706433/`), and `localhost`. A name is refused when any one of its addresses is. A refusal is a `TypeError`.
+- **The connection goes to the address that was checked.** The name is looked up once, so it can't lead elsewhere a moment later. The certificate and the `Host` header are still for the name.
+- **Each redirect is checked the same way**, and drops credentials as `fetch` does.
+- **The limits** of `server.fetch` hold, `allow` too. It compiles to Rust in the same forms as `fetch`.
+- **The options** are `method`, `headers`, `body`, `redirect`, `signal` and `integrity`. One that says where to connect (`proxy`, `dispatcher`, `unix`) is a `TypeError`, a `Request` object is not taken, and a `Host` header of yours is dropped.
+
+What to know before you rely on it:
+
+- **No proxy is used**, also when `HTTPS_PROXY` is set. A server that reaches the internet only through a proxy can't use `fetchPublic`: let the proxy refuse private addresses, and call `fetch`.
+- **It can't know your network.** A machine of yours with a public address, or behind a NAT64 prefix of your own, is public to it. Keep a firewall for those.
+- **On Cloudflare Workers** an address in the URL is checked, and the name is left to Cloudflare, whose Workers have no private network to reach. `wrangler dev` runs on your machine, and there a name can lead into your network.
+- **Hosts that refuse every call:** Vercel's Edge runtime, and Deno before 2.9. They have no way to connect to an address that was checked.
+- **It is slower than `fetch`** to the same host again and again: on Bun, Node and Deno each request opens a connection of its own.
+- **A streamed body is read whole** into memory there before it is sent, within `timeoutMs`.
+- The error names the host. Don't show it to visitors, or they learn which names exist in your network.
+
+In tests, `mockFetch` answers for it too. The address in the URL is still checked. In Rust code, call `fyrqo::fetch::fetch_public`. A host of your own implements `Platform::fetch_public`; until then every call is refused.
+
+### How calls are sent
 
 **Throughput.** The Rust server has one client per process, shared by every request: connections are kept per origin and reused, so a call to an API the app called a moment ago skips the TCP and TLS handshakes, and HTTP/2 is used where the other side offers it (ALPN), so calls to one origin share a connection. Certificates are checked against Mozilla's root store, bundled, so a binary in a scratch container works the same. On Cloudflare the Worker sends through `worker::Fetch`, Cloudflare's own client (`connectionsPerHost` and the pool settings don't apply there). `fyrqo build` puts the client in the binary only when the app calls `fetch`.
 
@@ -214,17 +250,75 @@ or boolean returns 400 before the function runs. Run `fyrqo build --runtime rust
 | `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `OPTIONS` | A literal absolute path with static segments and required `[name]` parameters. It can name a [route group](#the-layouts-of-an-endpoint). Give each method and path one owner. |
 | Parameter matching `[name]` | Required path value. Use `String`, `&str`, `bool`, `f32`, `f64`, or a signed or unsigned 8, 16, 32 or 64-bit integer. Use strings for IDs beyond JavaScript's safe integer range. `usize` and `isize` inputs use portable 32-bit bounds. |
 | `body` on POST, PUT or PATCH | JSON payload. Supports the scalar types above, `Vec<T>`, `Option<T>` and public named structs in the same crate. Use public fields or derive `fyrqo::Data`. Of serde, `rename`, `rename_all`, `default`, `skip`, `skip_serializing_if` and `deny_unknown_fields` are supported; the build stops at others, such as `alias`, `flatten` or an `impl Deserialize`. A body can leave out an `Option<T>` and a field with `default`. |
-| Other parameters | Scalar query values. `Option<T>` makes one optional. A leading `&fyrqo::Ctx` has the same detached platform context as a Rust export. |
-| Return type | JSON with status 200, using the body types above. A unit result maps to `null`. The client gets every field, unless it has `skip_serializing_if`. An `Err` is a 500, and its text is [for the log](#errors-of-a-rust-function). |
+| Other parameters | Scalar query values. `Option<T>` makes one optional. |
+| A leading `ctx: &fyrqo::Ctx` | [The request](#the-request-of-an-endpoint) that the function answers. |
+| Return type | JSON with status 200, using the body types above. A unit result maps to `null`. The client gets every field, unless it has `skip_serializing_if`. An `Err` can be [an answer](#the-request-of-an-endpoint). Any other is a 500, and its text is [for the log](#errors-of-a-rust-function). |
+| `status = 201` after the path | The status of a success, 200 to 204, also in the OpenAPI document and the types of the client. With 204 the function gives nothing, `()`. |
 
 Use the attribute on a public, non-generic function in `backend.crate` or a
 workspace member under it. One in any other crate is not served, and the build says so.
 Function names must be unique per crate. Each named app selects its own crate. `api.base`, `backend.routes`, [layouts](#the-layouts-of-an-endpoint), hooks, plugins and
 [OpenAPI validation](/docs/openapi) work as for `+server.ts`. Apply authentication there.
-Write a `+server.ts` calling a Rust export for request headers, custom statuses, recursive
-types, flattened structs or custom serialization, and for [an answer of your own](#errors-of-a-rust-function)
-when something is wrong. A route can have several Rust methods
+Write a `+server.ts` calling a Rust export for recursive types, flattened structs, custom
+serialization or an answer that is not JSON. A route can have several Rust methods
 or one `+server.ts` module. Mixing the two at one URL is a build error.
+
+### The request of an endpoint
+
+Take `ctx: &fyrqo::Ctx` first, and the function has the request it answers. Give a `Result` with `fyrqo::Error`, and
+its `Err` can be the answer:
+
+```rust title="server/src/lib.rs"
+use fyrqo::{Ctx, Result, Value};
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct Order {
+    pub item: String,
+}
+
+#[fyrqo::api(POST, "/orders", status = 201)]
+pub async fn order(ctx: &Ctx, body: Order) -> Result<Order> {
+    // From a `before` hook, or `ctx.session_get("user")?` with the `sessions()` plugin.
+    let user = ctx.local("user").get("id");
+    if user.is_nullish() {
+        return Err(fyrqo::redirect("/login", 303));
+    }
+    if body.item.is_empty() {
+        return Err(fyrqo::error(422, "Which item?"));
+    }
+    ctx.set_header("location", "/orders/1");
+    ctx.audit("order.made", Value::object([("item", Value::str(body.item.as_str()))]));
+    Ok(body)
+}
+```
+
+- `fyrqo::error(404, "No such item")` and `fyrqo::redirect("/login", 303)` do what
+  [`error()` and `redirect()`](/docs/error-handling) do in TypeScript, by the same rules. The visitor sees the text of
+  an `error()`. `fyrqo::Error::Response(…)` answers with any response.
+- Every other error stays a 500 whose text is [for the log](#errors-of-a-rust-function): `fyrqo::other("…")`, what `?`
+  makes of an error of another type, and the `Err` of a function whose error is not `fyrqo::Error`.
+- The headers, cookies, session values, `ctx.locals` and audit events that the function sets are the request's, also
+  when it ends with an `Err`. `ctx.revalidate_tag("news")` and `ctx.revalidate_path("/news")` drop cached pages. An answer made from a cookie or the session is `private`, as in TypeScript.
+- `ctx.session_regenerate_with(…)`, `ctx.session_destroy_with(…)` and `ctx.end_sessions("7")` take what
+  [`regenerate`, `destroy` and `endSessions`](/docs/sessions) take, so a Rust endpoint can end a person's other sessions too.
+
+On the Rust server, `ctx` is the request itself. Behind the TypeScript server (which `fyrqo dev` always is), the crate
+is an addon or a Wasm module, and the request is copied to it. Some things do not cross. What the function
+cannot read is an error that says so in the log and answers with a 500, never an empty value:
+
+| Not there behind the TypeScript server | Do this |
+| --- | --- |
+| A value on `ctx.locals`, or of a plugin's `derive`, that JSON has no form for: a function, a `Map`, an object of a class. (One with a `toJSON`, such as a `Date`, crosses as what that gives.) | Put what the function needs on `ctx.locals` as plain data, in a `before` hook. |
+| `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.jobs`, `ctx.channel(…)`: they are JavaScript there | Read in a `before` hook, or call an `#[fyrqo::export]` function from a `+server.ts`. |
+| The body as `ctx.text()` or `ctx.json()` | Take the argument `body`. |
+| A cookie that the function set, for `ctx.cookies.get()` of TypeScript that runs later in the request, such as an `after` hook. The visitor gets the cookie. | Put the value on `ctx.locals` too. |
+| The new `ctx.session_id()` after `session_regenerate()` or `session_destroy()` | Read it in the next request. |
+
+What a Rust hook keeps for itself on `ctx.extensions` is there on the Rust server only: use `ctx.locals`. On Cloudflare
+and Vercel's Edge runtime, a function that panics there loses the headers and cookies it had set.
+
+TypeScript can still call such a function with `import { order } from 'rust:server'`. It then has no request, like an
+export.
 
 ### The layouts of an endpoint
 
@@ -376,7 +470,7 @@ On the Rust runtime `ctx.platform` also tells what the host knows of the visitor
 
 An `Err` is a thrown `Error` with that text, on both runtimes. A `catch` in TypeScript sees it in `e.message`. When nothing catches it, the visitor gets a 500 that says "Something went wrong", and the text goes to the log and to [`handleError`](/docs/error-handling#reporting-errors): it may name a host, a query or a file. `fyrqo dev` shows it on the page. So `.map_err(|e| e.to_string())?` is safe for everything that should not happen. A panic (an `unwrap()` that finds nothing) is treated as such an `Err`.
 
-What the visitor should hear is not an `Err`. Return it as a value, and answer with `error()`:
+What the visitor should hear is not an `Err` of an `#[fyrqo::export]` function. Return it as a value, and answer with `error()`. (An [`#[fyrqo::api]` function](#the-request-of-an-endpoint) can give `Err(fyrqo::error(404, "No such price"))` itself.)
 
 ```rust title="server/src/lib.rs"
 #[fyrqo::export]

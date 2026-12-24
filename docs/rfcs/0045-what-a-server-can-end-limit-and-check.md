@@ -132,6 +132,12 @@ for everybody. Without `query` each address has its own copy, as today.
 - `Result<T, fyrqo::Error>`: `Err(fyrqo::error(404, "No such item"))` and `Err(fyrqo::redirect("/login", 303))` are
   the answer. Any other error stays a 500 whose text is for the log.
 - `#[fyrqo::api(POST, "/items", status = 201)]` sets the status of a success, in OpenAPI and in the client's types.
+  It is 200 to 204, the ones those types know as a success with JSON or with nothing.
+- Behind the TypeScript server the crate is an addon or a Wasm module, so the request is copied to it as JSON, and what
+  the function did to it (headers, cookies, the session, `locals`, audit events, dropped cached pages) comes back in its
+  order and is done to the real one, also when the function failed. What has no copy is an error that says so, never an empty value: a value of `locals`
+  that JSON has no form for, the app's stores and jobs, the raw body, and the id a session gets by `regenerate`.
+- A function that takes no `ctx` and whose error is only a text is called as before.
 
 ### 9. Fetching an address that a visitor typed: `fetchPublic`
 
@@ -140,6 +146,18 @@ for everybody. Without `query` each address has its own copy, as today.
 reserved, and connects to the address it checked. Each redirect is checked the same way. It is a function of its own,
 because a platform's `fetch` ignores an option that it does not know. On Workers the host has no private network, and
 the check of the address alone applies.
+
+- "Reserved" is every range of IANA's special-purpose registries (RFC 6890), also the few that are reachable everywhere,
+  such as AS112 and 6to4: no page or API is there. IPv6 is public within 2000::/3 only. An IPv4 address written as IPv6
+  is refused, but for `64:ff9b::/96`, by which a network without IPv4 reaches the rest: there the IPv4 address in it is
+  checked. One list, in `config/defaults/addresses.ts`, serves both servers.
+- No runtime's `fetch` connects to a chosen address, and each can use a proxy of the environment, which looks the name
+  up itself. So Bun, Node and Deno send with `node:http` to the address as a number, without a proxy, and the Rust server
+  checks inside the resolver of a client of its own, which shares no connection with `fetch`.
+- It takes the options of the standard that say what is sent (`method`, `headers`, `body`, `redirect`, `signal`,
+  `integrity`). Any other option, such as `proxy` or `dispatcher`, is a `TypeError`, and so is a `Request`: they say where
+  a platform connects. A `Host` header of the call is dropped.
+- A host that can do neither, such as Vercel's Edge runtime or a Deno before 2.9, refuses every call.
 
 ## Cost
 

@@ -276,6 +276,9 @@ impl Ctx {
     /// Drops a cached page (and its query variants): `revalidatePath('/news')`. A render of the page that is on
     /// its way read the data before this call, and is not cached.
     pub async fn revalidate_path(&self, path: &str) {
+        if self.crossed(|| serde_json::json!(["revalidatePath", path])) {
+            return;
+        }
         let path = as_keyed(path);
         let (counted, i18n) = self.cache_index.as_ref().map_or_else(Default::default, |index| {
             let index = locked(index);
@@ -300,6 +303,9 @@ impl Ctx {
     /// holds; other instances that share the store go on with the copies this one never saw. With `app.cdn`, the CDN's
     /// copies are purged too (a failure is logged).
     pub async fn revalidate_tag(&self, tag: &str) {
+        if self.crossed(|| serde_json::json!(["revalidateTag", tag])) {
+            return;
+        }
         let now = self.platform.now_ms();
         let mut keys = self.cache_index.as_ref().map_or_else(HashSet::new, |index| locked(index).change(tag, now));
         if let Some(renders) = &self.regenerating {

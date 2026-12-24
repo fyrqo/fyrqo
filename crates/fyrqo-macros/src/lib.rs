@@ -9,6 +9,8 @@
 //! and `Serialize` result works. `async fn` and `Result<T, E: Display>` returns are supported.
 //! A first parameter `ctx: &fyrqo::Ctx` is not an argument: it receives
 //! [`Ctx::detached()`](../fyrqo/struct.Ctx.html), with the platform of the request it is called for and its bindings.
+//! In an endpoint (`#[fyrqo::api]`) that answers a request it is that request's own context (RFC 0045 §8): the macro
+//! adds `__fyrqo_api_<name>(ctx, args)` for those calls, which also keeps the error of a `Result<T, fyrqo::Error>`.
 //!
 //! `fyrqo_worker::bindings!()` includes the typed Cloudflare bindings `fyrqo sync` writes to
 //! `.fyrqo/rust/bindings.rs`, so the app's own crate is never edited.
@@ -59,17 +61,51 @@ fn is_ctx(ty: &Type) -> bool {
 /// `EXPORT_WRAPPER_PREFIX` of `packages/fyrqo/src/config/defaults.ts` (a proc-macro crate cannot depend on the
 /// `fyrqo` crate's defaults; `scripts/defaults.test.ts` keeps them the same).
 const EXPORT_WRAPPER_PREFIX: &str = "__fyrqo_export_";
+/// `API_WRAPPER_PREFIX` of the same file, kept the same by the same test.
+const API_WRAPPER_PREFIX: &str = "__fyrqo_api_";
+
+/// The `status = 201` of an endpoint: the status of its success.
+fn success_status(input: syn::parse::ParseStream<'_>) -> syn::Result<syn::LitInt> {
+    let name: syn::Ident = input.parse()?;
+    if name != "status" {
+        return Err(syn::Error::new(name.span(), "expected `status = 201`, the status of a success"));
+    }
+    input.parse::<syn::Token![=]>()?;
+    let status: syn::LitInt = input.parse()?;
+    if !status.base10_parse::<u16>().is_ok_and(|n| (200..=204).contains(&n)) {
+        return Err(syn::Error::new(
+            status.span(),
+            "the status of a success is 200 to 204: for another answer, return `Err(fyrqo::error(404, \"…\"))` or \
+             `Err(fyrqo::redirect(\"/login\", 303))`",
+        ));
+    }
+    Ok(status)
+}
+
+/// Whether a function gives nothing to its caller: `()`, or a `Result` of it.
+fn gives_nothing(ret: &ReturnType) -> bool {
+    let ReturnType::Type(_, ty) = ret else { return true };
+    let unit = |ty: &Type| matches!(ty, Type::Tuple(t) if t.elems.is_empty());
+    let Type::Path(p) = ty.as_ref() else { return unit(ty) };
+    let Some(last) = p.path.segments.last().filter(|s| s.ident == "Result") else { return false };
+    let syn::PathArguments::AngleBracketed(args) = &last.arguments else { return false };
+    matches!(args.args.first(), Some(syn::GenericArgument::Type(ty)) if unit(ty))
+}
 
 /// Publish a JSON endpoint. Fyrqo reads the verb and path at build time and
 /// generates an ordinary validated route that calls the same wrapper as TS.
 ///
 /// The path has static segments, `[name]` parameters and route groups, `(app)`, which are not in the URL. The layouts
 /// of the `src/routes` folder with this URL cover the endpoint.
+///
+/// `#[fyrqo::api(POST, "/items", status = 201)]` sets the status of a success, 200 to 204. A leading `ctx: &fyrqo::Ctx`
+/// is the request's. `Err(fyrqo::error(404, "No such item"))` and `Err(fyrqo::redirect("/login", 303))` of a
+/// `Result<T, fyrqo::Error>` are the answer. Any other `Err` is a 500, whose text is for the log.
 #[proc_macro_attribute]
 pub fn api(attr: TokenStream, item: TokenStream) -> TokenStream {
     use syn::parse::Parser;
 
-    let parse = |input: syn::parse::ParseStream<'_>| -> syn::Result<()> {
+    let parse = |input: syn::parse::ParseStream<'_>| -> syn::Result<Option<syn::LitInt>> {
         let method: syn::Ident = input.parse()?;
         if !matches!(method.to_string().as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS") {
             return Err(syn::Error::new(method.span(), "expected GET, POST, PUT, PATCH, DELETE or OPTIONS"));
@@ -82,19 +118,28 @@ pub fn api(attr: TokenStream, item: TokenStream) -> TokenStream {
                 "expected an absolute route path of static segments, [name] and (group), such as /items/[id]",
             ));
         }
-        if input.peek(syn::Token![,]) {
-            input.parse::<syn::Token![,]>()?;
+        let mut status = None;
+        if input.parse::<Option<syn::Token![,]>>()?.is_some() && !input.is_empty() {
+            status = Some(success_status(input)?);
+            input.parse::<Option<syn::Token![,]>>()?;
         }
-        Ok(())
+        Ok(status)
     };
-    if let Err(e) = parse.parse(attr) {
-        return e.to_compile_error().into();
-    }
+    let status = match parse.parse(attr) {
+        Ok(status) => status,
+        Err(e) => return e.to_compile_error().into(),
+    };
     let f = parse_macro_input!(item as ItemFn);
     if !matches!(f.vis, syn::Visibility::Public(_)) || !f.sig.generics.params.is_empty() {
         return syn::Error::new_spanned(&f.sig, "a Fyrqo endpoint must be a public, non-generic function")
             .to_compile_error()
             .into();
+    }
+    if let Some(status) = status.filter(|s| matches!(s.base10_parse(), Ok(204u16)))
+        && !gives_nothing(&f.sig.output)
+    {
+        let message = format!("an answer with the status {status} has no body: let the function give nothing, `()`");
+        return syn::Error::new(status.span(), message).to_compile_error().into();
     }
     expand_export("api", f)
 }
@@ -112,8 +157,7 @@ fn expand_export(mark: &str, f: ItemFn) -> TokenStream {
     // A leading `ctx: &Ctx` is filled in here; the JSON arguments are the rest.
     let takes_ctx = f.sig.inputs.first().is_some_and(|a| matches!(a, FnArg::Typed(pt) if is_ctx(&pt.ty)));
     if takes_ctx {
-        binds.push(quote! { let __ctx = ::fyrqo::Ctx::detached(); });
-        call_args.push(quote!(&__ctx));
+        call_args.push(quote!(__ctx));
     }
     for (i, input) in f.sig.inputs.iter().enumerate().skip(usize::from(takes_ctx)) {
         let i = i - usize::from(takes_ctx);
@@ -141,7 +185,7 @@ fn expand_export(mark: &str, f: ItemFn) -> TokenStream {
             let #var: #owned = ::fyrqo::serde_json::from_value(
                 __args.get(#i).cloned().unwrap_or(::fyrqo::serde_json::Value::Null),
             )
-            .map_err(|e| ::std::format!("{}: argument {}: {}", ::std::stringify!(#name), #i + 1, e))?;
+            .map_err(|e| __text(::std::format!("{}: argument {}: {}", ::std::stringify!(#name), #i + 1, e)))?;
         });
         call_args.push(if by_ref { quote!(&#var) } else { quote!(#var) });
     }
@@ -153,25 +197,65 @@ fn expand_export(mark: &str, f: ItemFn) -> TokenStream {
             ::fyrqo::bridge::call_plain(&__QUICK, || #name(#(#call_args),*))
         }}
     };
-    let unwrap = if is_result(&f.sig.output) { quote!(.map_err(|e| e.to_string())?) } else { quote!() };
+    let result = is_result(&f.sig.output);
     let missing = found::check(mark, name);
-    let expanded = quote! {
+    let shared = quote!(#[doc(hidden)] #[allow(clippy::all, unused_mut, unused_variables)]);
+    // `text`: what a text is as an error. `unwrap`: what an `Err` of the function is.
+    let body = |text: proc_macro2::TokenStream, unwrap: proc_macro2::TokenStream| {
+        let unwrap = result.then_some(unwrap);
+        quote! {
+            let __text = #text;
+            #(#binds)*
+            let __out = #called #unwrap;
+            ::fyrqo::serde_json::to_value(&__out).map_err(|e| __text(e.to_string()))
+        }
+    };
+    let own = format_ident!("{}{}", API_WRAPPER_PREFIX, name);
+    // With the request it answers. An endpoint without either is always called as an export.
+    let with_request = (mark == "api" && (takes_ctx || result)).then(|| {
+        // `error()` and `redirect()` stay what they are. Any other error is its text, as in an export.
+        let unwrap = quote! {
+            .map_err(|e| {
+                use ::fyrqo::endpoint::NotAnAnswer as _;
+                match ::fyrqo::endpoint::Failed(e).answer() {
+                    ::std::result::Result::Ok(error) => error,
+                    ::std::result::Result::Err(e) => __text(e.to_string()),
+                }
+            })?
+        };
+        let body = body(quote!(::fyrqo::endpoint::text), unwrap);
+        quote! {
+            #shared
+            pub fn #own<'a>(
+                __ctx: &'a ::fyrqo::Ctx,
+                __args: ::std::vec::Vec<::fyrqo::serde_json::Value>,
+            ) -> ::fyrqo::BoxFuture<'a, ::std::result::Result<::fyrqo::serde_json::Value, ::fyrqo::Error>> {
+                ::std::boxed::Box::pin(async move { #body })
+            }
+        }
+    });
+    let detached = takes_ctx.then(|| quote!(let __ctx = &::fyrqo::Ctx::detached();));
+    let alone = if with_request.is_some() && takes_ctx {
+        quote!(#own(__ctx, __args).await.map_err(|e| e.to_string()))
+    } else {
+        body(quote!(|text: ::std::string::String| text), quote!(.map_err(|e| e.to_string())?))
+    };
+    quote! {
         #missing
         #f
+        #with_request
 
-        #[doc(hidden)]
-        #[allow(clippy::all, unused_mut)]
+        #shared
         pub fn #wrapper(
             __args: ::std::vec::Vec<::fyrqo::serde_json::Value>,
         ) -> ::fyrqo::BoxFuture<'static, ::std::result::Result<::fyrqo::serde_json::Value, ::std::string::String>> {
             ::std::boxed::Box::pin(async move {
-                #(#binds)*
-                let __out = #called #unwrap;
-                ::fyrqo::serde_json::to_value(&__out).map_err(|e| e.to_string())
+                #detached
+                #alone
             })
         }
-    };
-    expanded.into()
+    }
+    .into()
 }
 
 /// A `before` hook written in Rust (RFC 0019 §6), named in a `before` list from TS
@@ -371,4 +455,27 @@ pub fn codec(attr: TokenStream, item: TokenStream) -> TokenStream {
         };
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use syn::parse::Parser;
+
+    #[test]
+    fn the_status_of_a_success_is_one_that_the_client_types_know() {
+        let status = |text: &str| super::success_status.parse_str(text).map_err(|e| e.to_string());
+        for good in ["status = 200", "status = 201", "status = 204"] {
+            assert!(status(good).is_ok(), "{good}");
+        }
+        for bad in ["status = 199", "status = 205", "status = 404", "status = \"201\"", "code = 201", "status 201"] {
+            assert!(status(bad).is_err(), "{bad}");
+        }
+        let nothing = |text: &str| super::gives_nothing(&syn::parse_str(text).unwrap());
+        for unit in ["", "-> ()", "-> Result<(), String>", "-> fyrqo::Result<()>"] {
+            assert!(nothing(unit), "{unit}");
+        }
+        for value in ["-> u8", "-> Result<u8, ()>", "-> Vec<()>", "-> Result"] {
+            assert!(!nothing(value), "{value}");
+        }
+    }
 }

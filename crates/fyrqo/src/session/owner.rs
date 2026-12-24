@@ -148,8 +148,8 @@ pub(super) async fn settle(state: &Mutex<State>, owners: Option<Owners<'_>>) -> 
     Ok(())
 }
 
-/// The owner and the mark that `regenerate(options)` writes into the cookie. It fails before anything has changed.
-async fn renew(state: &Mutex<State>, owners: Owners<'_>, options: &Value) -> Result<()> {
+/// What the options of `regenerate(options)` ask for: the owner they name, and whether the others end.
+fn asked(options: &Value) -> Result<(Option<String>, bool)> {
     let given = match options {
         Value::Object(o) => o.get("owner").map(checked).transpose()?,
         _ => None,
@@ -159,6 +159,12 @@ async fn renew(state: &Mutex<State>, owners: Owners<'_>, options: &Value) -> Res
         Value::String(which) if &*which == "end" => true,
         _ => return Err(type_error("[fyrqo] ctx.session.regenerate: `others` is 'end'".into())),
     };
+    Ok((given, others))
+}
+
+/// The owner and the mark that `regenerate(options)` writes into the cookie. It fails before anything has changed.
+async fn renew(state: &Mutex<State>, owners: Owners<'_>, options: &Value) -> Result<()> {
+    let (given, others) = asked(options)?;
     if given.is_none() && !others {
         return Ok(());
     }
@@ -200,6 +206,12 @@ impl Ctx {
     pub async fn session_regenerate_with(&self, options: &Value) -> Result<Value> {
         // Sessions that are off or have no keys say so.
         self.session_is_new()?;
+        if self.crossing.is_some() {
+            // The TypeScript server has the marks, and does it.
+            asked(options)?;
+            let options = options.json_tree()?;
+            return self.session_renewed(|| serde_json::json!(["regenerate", options]));
+        }
         if let (true, Some(state)) = (options.truthy(), &self.session) {
             let owners = self.owners().ok_or_else(|| crate::other("[fyrqo] ctx.session: `owner` needs ctx.kv"))?;
             renew(state, owners, options).await?;
@@ -209,7 +221,11 @@ impl Ctx {
 
     /// `ctx.session.destroy({ everywhere: true })`: also ends all other sessions of its owner.
     pub fn session_destroy_with(&self, options: &Value) -> Result<Value> {
-        if options.get("everywhere").truthy() {
+        let everywhere = options.get("everywhere").truthy();
+        if self.crossing.is_some() {
+            return self.session_dropped(|| serde_json::json!(["destroy", { "everywhere": everywhere }]));
+        }
+        if everywhere {
             self.with_session(State::end_all)??;
         }
         self.session_destroy()
@@ -225,6 +241,9 @@ impl Ctx {
     #[doc(hidden)]
     pub async fn end_sessions_of(&self, owner: &Value) -> Result<Value> {
         let owner = checked(owner)?;
+        if self.crossed(|| serde_json::json!(["endSessions", owner])) {
+            return Ok(Value::Undefined);
+        }
         let owners = self.owners().ok_or_else(|| crate::other("ctx.kv is not configured"))?;
         owners.end(&owner).await.map(|_| Value::Undefined)
     }

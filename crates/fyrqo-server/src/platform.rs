@@ -79,6 +79,12 @@ impl Platform for ServerPlatform {
     fn fetch(&self, request: fyrqo::fetch::Request) -> BoxFuture<'static, Result<fyrqo::fetch::Exchange, String>> {
         self.outbound.send(request)
     }
+    fn fetch_public(
+        &self,
+        request: fyrqo::fetch::Request,
+    ) -> BoxFuture<'static, Result<fyrqo::fetch::Exchange, String>> {
+        self.outbound.send_public(request)
+    }
     fn timer(&self, ms: u64, task: BoxFuture<'static, ()>) -> Option<fyrqo::platform::Cancel> {
         // Detached, not in `tasks`: a shutdown doesn't wait for the next refresh, it ends with the runtime.
         let task = inherit(task);

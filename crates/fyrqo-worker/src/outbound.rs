@@ -25,6 +25,15 @@ fn js(e: worker::wasm_bindgen::JsValue) -> String {
     format!("{e:?}")
 }
 
+/// A request on its way.
+pub(crate) type Sent = BoxFuture<'static, Result<Exchange, String>>;
+
+/// The same for `fetchPublic`. A Worker has no private network to reach, and no way to choose the address: `fyrqo::fetch`
+/// has checked the one in the URL, if there is one.
+pub(crate) fn send_public(request: Request) -> Sent {
+    Box::pin(send(request))
+}
+
 /// Sends one request with `redirect: 'manual'`, any method as written.
 pub(crate) async fn send(request: Request) -> Result<Exchange, String> {
     let headers = web_sys::Headers::new().map_err(js)?;
