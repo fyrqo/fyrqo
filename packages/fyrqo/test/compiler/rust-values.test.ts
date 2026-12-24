@@ -443,6 +443,9 @@ test('put() of R2 gives what it stored, and takes the options the Rust Worker pa
   expect(why(file("{ httpMetadata: { cacheControl: 'no-store' } }"))).toMatch(only('contentType'))
   expect(why("KV.put('a', 'b', { expirationTtl: 60 })")).toBeUndefined()
   expect(why("KV.put('a', 'b', { metadata: { a: 1 } })")).toMatch(only('expirationTtl'))
+  expect(why("KV.get(['a', 'b'])")).toMatch(/One key at a time is portable: `await Promise\.all\(/)
+  const both = 'await Promise.all([ctx.platform.env.KV.get(k), ctx.platform.env.KV.get(k)])'
+  expect(refused(loader(`const k = 'a'; return ${both}`), PAGE, { bindings })).toBeUndefined()
   // Options from elsewhere are looked at when the code runs.
   const later = (call: string): string =>
     emit(

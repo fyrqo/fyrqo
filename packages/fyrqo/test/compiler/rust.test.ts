@@ -6,6 +6,7 @@ import {
   compileRustApp,
   emitModule,
   PortableError,
+  rustStr,
   scanModule,
 } from '../../src/compiler/rust/index.ts'
 
@@ -1352,6 +1353,32 @@ test('portable server rendering keeps values from untrack and data props beginni
   expect(code).toContain('onSale')
   expect(code).not.toContain('onClick')
   expect(code).toContain('Number(5')
+})
+test('a handler that is chosen, or made of another function, is left out like any other', () => {
+  const page = (attrs: string): string =>
+    emit(`import debounce from 'lodash/debounce'
+ function Badge(p) { return <i>{p.onSale}</i> }
+ const price = (item) => item * 2
+ export default function Page(p) { const go = (n) => n; return <Badge onSale={price(4)} ${attrs}/> }`)
+  const plain = page('')
+  expect(plain).toMatch(/"onSale"\.to_string\(\), [\w:]*f_price\(/)
+  for (const handler of [
+    'p.readonly ? undefined : () => go(1)',
+    'p.can && (() => go(1))',
+    'debounce(() => go(1), 200)',
+    'debounce(go, 200)',
+    'go.bind(null, 1)',
+    'p.onClick ?? (() => {})',
+  ])
+    expect(page(`onClick={${handler}}`)).toBe(plain)
+})
+test('a mark that turns the direction of text is written as its number', () => {
+  const turns = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]
+  for (const code of turns) {
+    const mark = String.fromCodePoint(code)
+    expect(rustStr(`a${mark}b`)).toBe(`"a\\u{${code.toString(16)}}b"`)
+    expect(emit(`export default () => <p title="${mark}Dana">${mark}</p>`)).not.toContain(mark)
+  }
 })
 test('module counters use a single update', () => {
   const code = emit('let n=0; export function loader() { n=n+1; n+=2; return n }')

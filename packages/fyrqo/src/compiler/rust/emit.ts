@@ -174,6 +174,9 @@ const BUILTIN_FLOW = new Set(['Suspense', 'Await', 'Show', 'For', 'ErrorBoundary
 const REACTIVE = new Set(['signal', 'computed'])
 const IGNORED_CALLS = new Set(['effect', 'onMount', 'onCleanup', 'batch', 'untrack'])
 
+/** The marks that turn the direction of the text after them. `rustc` refuses them in a literal, as they can hide code. */
+const TURNS = /[\u202a-\u202e\u2066-\u2069]/
+
 /** A Rust string literal. */
 export function rustStr(s: string): string {
   let out = '"'
@@ -184,7 +187,7 @@ export function rustStr(s: string): string {
     else if (ch === '\n') out += '\\n'
     else if (ch === '\r') out += '\\r'
     else if (ch === '\t') out += '\\t'
-    else if (c < 0x20 || c === 0x7f) out += `\\u{${c.toString(16)}}`
+    else if (c < 0x20 || c === 0x7f || TURNS.test(ch)) out += `\\u{${c.toString(16)}}`
     else out += ch
   }
   return `${out}"`
@@ -1938,6 +1941,12 @@ export class Emitter {
               : undefined
         if (type && t !== 'json' && t !== 'text')
           this.fail(type, "Only the `'text'` and `'json'` types of `KV.get` are portable.")
+        const key: Node | undefined = call.arguments[0]
+        if (key && knownOf(key, scope) === 'list')
+          this.fail(
+            key,
+            'One key at a time is portable: `await Promise.all([KV.get(a), KV.get(b)])` reads several.',
+          )
         const found = t === 'json' ? 'fyrqo::js::json_parse(&t)?' : 'fyrqo::Value::str(t)'
         return `match ${b('binding_kv')}.get(${str(a[0])}).await? { Some(t) => ${found}, None => fyrqo::Value::Null }`
       }
@@ -2928,10 +2937,20 @@ export class Emitter {
     return `fyrqo::js::merge(vec![${groups.join(', ')}])`
   }
 
+  /** Whether the value of an `on…` prop is a function, or may be one. The server has no use for it: it is left out. */
   private callbackProp(expr: Node, scope: Scope): boolean {
-    const prop = unwrapTs(expr)
-    if (isFn(prop)) return true
-    const b = prop.type === 'Identifier' ? scope.get(prop.name) : undefined
+    const e = unwrapTs(expr)
+    if (isFn(e)) return true
+    const oneOf = (nodes: Node[]): boolean => nodes.some((n) => this.callbackProp(n, scope))
+    if (e.type === 'ConditionalExpression') return oneOf([e.consequent, e.alternate])
+    if (e.type === 'LogicalExpression') return oneOf([e.left, e.right])
+    if (e.type === 'CallExpression') {
+      // `debounce(save, 200)` and `save.bind(null, 1)` make a function of another; `price(item)` gives data.
+      const callee = unwrapTs(e.callee)
+      if (callee.type !== 'MemberExpression') return oneOf(e.arguments)
+      return callee.property.name === 'bind' && this.callbackProp(callee.object, scope)
+    }
+    const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
     return b?.kind === 'closure' || b?.kind === 'fn' || b?.kind === 'rust'
   }
 
