@@ -44,9 +44,9 @@ use crate::timing::Phase;
 use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
 #[cfg(feature = "renderer")]
 use bytes::Bytes;
+use futures_util::TryStreamExt;
 #[cfg(feature = "renderer")]
 use futures_util::stream::{FuturesUnordered, StreamExt};
-use futures_util::{FutureExt, TryStreamExt};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use indexmap::IndexMap;
 use std::collections::HashMap;
@@ -2933,9 +2933,8 @@ impl Inner {
         route: Option<&'a Route>,
     ) -> BoxFuture<'a, Response> {
         Box::pin(async move {
-            // The visitor has left, and the work made with `ctx.request.signal` ended with that: not an error of the
-            // app's, and nobody reads the answer.
-            if matches!(e, Error::Thrown { name: "AbortError", .. }) && ctx.platform.gone().now_or_never().is_some() {
+            // Nobody reads the answer.
+            if ctx.ended_with_visitor(&e) {
                 if self.dev() {
                     println!("[fyrqo] {} {}: the client disconnected", ctx.method, ctx.url.pathname);
                 }

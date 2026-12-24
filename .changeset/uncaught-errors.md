@@ -13,3 +13,5 @@ Changes (Servers): after an error that a timer or an event throws, the server fi
 Changes (Servers): an app that listens to `unhandledRejection` or `uncaughtException` of the process itself, as some error trackers do, has these errors to itself and decides what becomes of the process, as before. With `server.shutdown.signals: false` both are left to your own program too.
 
 Changes (Servers): work that `handleError` itself gives to `ctx.defer`, such as a report to an error tracker, is only logged when it fails, on both runtimes. `handleError` was called for that too, and so again and again while the tracker was away.
+
+Changes (Servers): a call in `ctx.defer` that is made with `ctx.request.signal` and ends because the visitor has left is no error, on both runtimes, as in the handler itself. The log and `handleError` had it.

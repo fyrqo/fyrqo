@@ -4,6 +4,7 @@ use crate::js::{Object, Value};
 use crate::router::Params;
 use crate::{Body, Error, Platform, Result, Url};
 use bytes::Bytes;
+use futures_util::FutureExt;
 use http::{HeaderMap, Method};
 use std::sync::{Arc, Mutex};
 
@@ -400,7 +401,9 @@ impl Ctx {
     pub async fn defer(self: &Arc<Self>, task: crate::BoxFuture<'static, Result<Value>>) {
         let ctx = self.clone();
         let run = async move {
-            if let Err(e) = task.await.and_then(crate::answers::unless_error) {
+            if let Err(e) = task.await.and_then(crate::answers::unless_error)
+                && !ctx.ended_with_visitor(&e)
+            {
                 crate::app::report_error(
                     ctx.on_error.as_ref(),
                     &e.to_string(),
@@ -417,6 +420,12 @@ impl Ctx {
         } else {
             crate::platform::background(&self.platform, Box::pin(run));
         }
+    }
+
+    /// Whether `e` says that the visitor has left, and work made with `ctx.request.signal` ended with that: not an error
+    /// of the app's.
+    pub(crate) fn ended_with_visitor(&self, e: &Error) -> bool {
+        matches!(e, Error::Thrown { name: "AbortError", .. }) && self.platform.gone().now_or_never().is_some()
     }
 
     /// `ctx.requestId`.
