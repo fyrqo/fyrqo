@@ -364,6 +364,8 @@ struct Inner {
     monitor: Option<Arc<crate::inventory::Monitor>>,
     /// The plugins (RFC 0031), in the config's order: empty, none of their code runs.
     plugins: Vec<Arc<dyn crate::plugin::Plugin>>,
+    /// `ready` of `src/hooks.ts`: asked by the server's readiness check.
+    ready: Option<JobFn>,
     /// `onStart` / `onStop` of the plugins and `src/hooks.ts`, and their start.
     life: Arc<crate::plugin::Lifecycle>,
     life_started: starting::Starting,
@@ -411,6 +413,7 @@ pub struct AppBuilder {
     plugin_error: Option<String>,
     on_start: Option<JobFn>,
     on_stop: Option<JobFn>,
+    ready: Option<JobFn>,
 }
 
 /// Wraps a typed loader/action into a [`LoadFn`].
@@ -774,6 +777,11 @@ impl AppBuilder {
         self.on_stop = Some(f);
         self
     }
+    /// `ready` of `src/hooks.ts`: the server's readiness check asks it, and answers 503 while it fails.
+    pub fn ready_ctx(mut self, f: JobFn) -> Self {
+        self.ready = Some(f);
+        self
+    }
     /// A plugin (RFC 0031), after the ones added before it: its `before` runs after theirs, its `after` before.
     pub fn plugin(mut self, p: Arc<dyn crate::plugin::Plugin>) -> Self {
         self.plugins.push(p);
@@ -1064,6 +1072,7 @@ impl AppBuilder {
                 index: Arc::new(Mutex::new(crate::cache::Indexes { seed: self.seed, max, i18n, ..Default::default() })),
                 timers: Mutex::new(IndexMap::new()),
                 max_entries: max,
+                ready: self.ready,
                 life: Arc::new(crate::plugin::Lifecycle::new(self.plugins.clone(), self.on_start, self.on_stop)),
                 plugins: self.plugins,
                 life_started: starting::Starting::default(),
@@ -1531,6 +1540,22 @@ impl App {
         Box::pin(async move {
             let Some(hook) = hook else { return Ok(()) };
             hook(Value::object([("env", env)])).await.and_then(unless_error).map(|_| ()).map_err(|e| e.to_string())
+        })
+    }
+
+    /// Whether the app has a `ready` hook, which readiness checks ask.
+    pub fn has_ready(&self) -> bool {
+        self.inner.ready.is_some()
+    }
+
+    /// Runs `ready` from `src/hooks.ts` with `{ env }` and the app's stores: `Err` while the app is not ready, with the
+    /// reason, which is for the log alone.
+    pub fn ready(&self, env: Value) -> BoxFuture<'static, std::result::Result<(), String>> {
+        let (hook, app) = (self.inner.ready.clone(), self.running(env));
+        Box::pin(async move {
+            let Some(hook) = hook else { return Ok(()) };
+            let ran = crate::error::unless_panic("it", async { app.run(&hook).await }).await;
+            ran.and_then(unless_error).map(|_| ()).map_err(|e| e.to_string())
         })
     }
 

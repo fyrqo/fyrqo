@@ -17,6 +17,7 @@ export type {
   JobRegistry,
   Jobs,
   MemoryQueueOptions,
+  QueueCounts,
   RetryOptions,
   SendArgs,
   SendOptions,

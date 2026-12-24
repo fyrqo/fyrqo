@@ -12,8 +12,7 @@ use crate::visitor::{Gone, while_here};
 use bytes::Bytes;
 use futures_util::{FutureExt, StreamExt};
 use fyrqo::defaults as d;
-use fyrqo::paths::PageFile;
-use fyrqo::{Body, BoxFuture, Platform, Request, Response};
+use fyrqo::{Body, Platform, Request, Response};
 use http::{HeaderValue, header};
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
@@ -21,9 +20,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio_util::task::TaskTracker;
 
+mod check;
+mod fetch;
 mod init;
 mod internal;
+mod job_metrics;
 mod telemetry;
+pub use fetch::{Fetch, FetchFn};
+pub(crate) use job_metrics::{JobMetrics, JobsSnapshot};
 pub use telemetry::{Telemetry, telemetry_of};
 
 /// What the listener knows of a request's connection.
@@ -35,98 +39,6 @@ pub struct Conn {
     pub peer: Option<Arc<fyrqo::spec::TlsPeer>>,
     /// The request came to the admin listener (`server.admin`): only the internal endpoints answer there.
     pub admin: bool,
-}
-
-/// Reads a variable of the server's `env`, or else of the process.
-type ReadEnv<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
-
-/// Anything that answers requests: a [`fyrqo::App`], or a plain async function.
-pub trait Fetch: Send + Sync + 'static {
-    fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response>;
-    /// Whether the app runs something before it answers requests (`init` in `src/hooks.ts`).
-    fn has_init(&self) -> bool {
-        false
-    }
-    /// Runs that once with the server's `env` bindings; every call awaits the same run.
-    fn init(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
-        Box::pin(async { Ok(()) })
-    }
-    /// Whether this deployment serves the page at `path` (its route lists): a prerendered page it doesn't is no file.
-    fn served(&self, _path: &str, _env: ReadEnv<'_>) -> bool {
-        true
-    }
-    /// What the app knows of the prerendered page at `address`, before its file is sent: `None`, and the app answers.
-    fn page(&self, _request: &http::request::Parts, address: &str, env: ReadEnv<'_>) -> Option<PageFile> {
-        self.served(address, env).then(|| PageFile { path: address.to_string(), ..PageFile::default() })
-    }
-    /// `onStart` of the app's plugins and hooks (RFC 0031 §5): run before the server accepts connections.
-    fn on_start(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
-        Box::pin(async { Ok(()) })
-    }
-    /// `onStop`, last first: run once the server has stopped accepting.
-    fn on_stop(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, ()> {
-        Box::pin(async {})
-    }
-    /// The app's jobs (`src/jobs`): the server runs them.
-    fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
-        None
-    }
-    /// Ends the connections to the app's channels, each with its `leave`: a stop begins with it.
-    fn close_channels(&self) -> BoxFuture<'_, ()> {
-        Box::pin(async {})
-    }
-}
-
-/// What the app's hooks get as `env`: the server's own over the variables of the process.
-fn env_value(env: &HashMap<String, String>) -> fyrqo::Value {
-    let own = env.iter().map(|(name, value)| (name.clone(), fyrqo::Value::str(value.as_str())));
-    fyrqo::Value::object(fyrqo::platform::process_env().chain(own))
-}
-
-impl Fetch for fyrqo::App {
-    fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
-        let app = self.clone();
-        Box::pin(async move { app.fetch(request, platform).await })
-    }
-    fn has_init(&self) -> bool {
-        fyrqo::App::has_init(self)
-    }
-    fn init(&self, env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
-        Box::pin(fyrqo::App::init(self, env_value(env)))
-    }
-    fn served(&self, path: &str, env: ReadEnv<'_>) -> bool {
-        self.served_with(path, env)
-    }
-    fn page(&self, request: &http::request::Parts, address: &str, env: ReadEnv<'_>) -> Option<PageFile> {
-        self.page_file(request, address, env)
-    }
-    fn on_start(&self, env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
-        Box::pin(fyrqo::App::start(self, env_value(env)))
-    }
-    fn on_stop(&self, env: &HashMap<String, String>) -> BoxFuture<'static, ()> {
-        let app = self.clone();
-        let env = env_value(env);
-        Box::pin(async move { app.stop(env).await })
-    }
-    fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
-        fyrqo::App::jobs(self).cloned()
-    }
-    fn close_channels(&self) -> BoxFuture<'_, ()> {
-        Box::pin(fyrqo::App::close_channels(self))
-    }
-}
-
-/// Wraps an async function as a [`Fetch`] app.
-pub struct FetchFn<F>(pub F);
-
-impl<F, Fut> Fetch for FetchFn<F>
-where
-    F: Fn(Request, Arc<dyn Platform>) -> Fut + Send + Sync + 'static,
-    Fut: std::future::Future<Output = Response> + Send + 'static,
-{
-    fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
-        Box::pin((self.0)(request, platform))
-    }
 }
 
 /// One access log line.
@@ -182,6 +94,10 @@ pub struct Server {
     metrics: Option<crate::metrics::Metrics>,
     /// `metrics`: where a scraper reads them, and `FYRQO_METRICS_TOKEN` when set.
     metrics_path: Option<(String, Option<String>)>,
+    /// The background jobs in them.
+    job_metrics: Option<JobMetrics>,
+    /// `ready` in `src/hooks.ts`, as the readiness check asks it.
+    ready_check: Option<check::Check<()>>,
     /// `profile`: memory readings and heap profiles.
     profile: Option<crate::profile::Profile>,
     /// `server.admin`: the internal endpoints move to the admin listener.
@@ -333,14 +249,20 @@ impl Server {
             }
         });
         let init = init::Init::new(app.has_init());
+        let as_text = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
+            .map(|o| o.get("format").and_then(|v| v.as_str()) == Some("text"));
+        let json_log = as_text == Some(false);
+        let job_metrics = metrics
+            .as_ref()
+            .and(app.jobs())
+            .map(|jobs| JobMetrics::new(jobs, move |what, why| crate::observe::log_failure(json_log, what, why)));
+        let ready_check = health.filter(|_| app.has_ready()).map(|o| internal::ready_check(&o, json_log));
         let mut redact: Vec<String> = d::LOG_REDACT.iter().map(|n| n.to_ascii_lowercase()).collect();
         if let Some(extra) = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
             .and_then(|o| o.get("redact").and_then(|v| v.as_array()).cloned())
         {
             redact.extend(extra.iter().filter_map(|v| v.as_str()).map(str::to_lowercase));
         }
-        let as_text = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
-            .map(|o| o.get("format").and_then(|v| v.as_str()) == Some("text"));
         let logs = as_text.map(log_writer);
         #[cfg(not(feature = "compression"))]
         if options.compression().is_some() {
@@ -369,6 +291,8 @@ impl Server {
             ready_path,
             metrics,
             metrics_path,
+            job_metrics,
+            ready_check,
             profile,
             admin: options.admin.is_some(),
             capacity: crate::capacity::Capacity::from_options(&options).map(Arc::new),
@@ -378,7 +302,7 @@ impl Server {
             life_done: tokio::sync::Notify::new(),
             outbound: Arc::new(crate::outbound::Client::new(options.fetch.as_ref())),
             logs,
-            json_log: as_text == Some(false),
+            json_log,
             slow_log: crate::observe::stderr_writer(),
             redact,
             options,
@@ -447,6 +371,13 @@ impl Server {
     }
     pub fn drain(&self) {
         self.draining.store(true, Ordering::SeqCst);
+        // Nobody waits for them any more.
+        if let Some(check) = &self.ready_check {
+            check.end();
+        }
+        if let Some(jobs) = &self.job_metrics {
+            jobs.end();
+        }
     }
     pub fn inflight(&self) -> usize {
         self.inflight.load(Ordering::SeqCst)

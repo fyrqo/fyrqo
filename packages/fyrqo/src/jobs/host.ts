@@ -65,6 +65,12 @@ export interface JobsHost {
   client(platform: unknown, requestId?: string): Jobs
   /** Starts the runner of a long-lived server (and `fyrqo dev`): polls, schedules, stops gracefully. */
   start(platform: unknown): Runner
+  /** The jobs of the build. */
+  readonly names: readonly string[]
+  /** Whether all instances have the same queue. */
+  shared(): boolean
+  /** How many jobs are due and have not ended, and how many are dead letters; `undefined`: the queue can't say. */
+  counts(): Promise<{ waiting: number; dead: number } | undefined>
   /** A server that runs no jobs (`--jobs off`): what it sends waits in the queue for another process. */
   queueOnly(): void
   /**
@@ -134,6 +140,14 @@ export function jobsHost(o: JobsHostOptions): JobsHost {
   return {
     runtime,
     driver: runtime.driver,
+    names: Object.keys(runtime.specs),
+    shared: () => isShared(runtime.queue),
+    async counts() {
+      const names = await runtime.queue.counts?.(Date.now())
+      const sum = (of: 'waiting' | 'dead'): number =>
+        names?.reduce((n, count) => n + count[of], 0) ?? 0
+      return names && { waiting: sum('waiting'), dead: sum('dead') }
+    },
     queueOnly: () => runtime.onSend(undefined),
     client: (platform, requestId) => runtime.client(platform, requestId),
     start(platform) {

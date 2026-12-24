@@ -1,0 +1,112 @@
+//! What the server runs: an app with its hooks, its jobs and its channels, or a plain function.
+
+use fyrqo::paths::PageFile;
+use fyrqo::{BoxFuture, Platform, Request, Response};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Reads a variable of the server's `env`, or else of the process.
+type ReadEnv<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
+
+/// Anything that answers requests: a [`fyrqo::App`], or a plain async function.
+pub trait Fetch: Send + Sync + 'static {
+    fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response>;
+    /// Whether the app runs something before it answers requests (`init` in `src/hooks.ts`).
+    fn has_init(&self) -> bool {
+        false
+    }
+    /// Runs that once with the server's `env` bindings; every call awaits the same run.
+    fn init(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+    /// Whether the app has a `ready` in `src/hooks.ts`, which the readiness check asks.
+    fn has_ready(&self) -> bool {
+        false
+    }
+    /// Runs it: an `Err` while the app is not ready, with the reason.
+    fn ready(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+    /// Whether this deployment serves the page at `path` (its route lists): a prerendered page it doesn't is no file.
+    fn served(&self, _path: &str, _env: ReadEnv<'_>) -> bool {
+        true
+    }
+    /// What the app knows of the prerendered page at `address`, before its file is sent: `None`, and the app answers.
+    fn page(&self, _request: &http::request::Parts, address: &str, env: ReadEnv<'_>) -> Option<PageFile> {
+        self.served(address, env).then(|| PageFile { path: address.to_string(), ..PageFile::default() })
+    }
+    /// `onStart` of the app's plugins and hooks (RFC 0031 §5): run before the server accepts connections.
+    fn on_start(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+    /// `onStop`, last first: run once the server has stopped accepting.
+    fn on_stop(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+    /// The app's jobs (`src/jobs`): the server runs them.
+    fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
+        None
+    }
+    /// Ends the connections to the app's channels, each with its `leave`: a stop begins with it.
+    fn close_channels(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+}
+
+/// What the app's hooks get as `env`: the server's own over the variables of the process.
+fn env_value(env: &HashMap<String, String>) -> fyrqo::Value {
+    let own = env.iter().map(|(name, value)| (name.clone(), fyrqo::Value::str(value.as_str())));
+    fyrqo::Value::object(fyrqo::platform::process_env().chain(own))
+}
+
+impl Fetch for fyrqo::App {
+    fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
+        let app = self.clone();
+        Box::pin(async move { app.fetch(request, platform).await })
+    }
+    fn has_init(&self) -> bool {
+        fyrqo::App::has_init(self)
+    }
+    fn init(&self, env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
+        Box::pin(fyrqo::App::init(self, env_value(env)))
+    }
+    fn has_ready(&self) -> bool {
+        fyrqo::App::has_ready(self)
+    }
+    fn ready(&self, env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
+        fyrqo::App::ready(self, env_value(env))
+    }
+    fn served(&self, path: &str, env: ReadEnv<'_>) -> bool {
+        self.served_with(path, env)
+    }
+    fn page(&self, request: &http::request::Parts, address: &str, env: ReadEnv<'_>) -> Option<PageFile> {
+        self.page_file(request, address, env)
+    }
+    fn on_start(&self, env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
+        Box::pin(fyrqo::App::start(self, env_value(env)))
+    }
+    fn on_stop(&self, env: &HashMap<String, String>) -> BoxFuture<'static, ()> {
+        let app = self.clone();
+        let env = env_value(env);
+        Box::pin(async move { app.stop(env).await })
+    }
+    fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
+        fyrqo::App::jobs(self).cloned()
+    }
+    fn close_channels(&self) -> BoxFuture<'_, ()> {
+        Box::pin(fyrqo::App::close_channels(self))
+    }
+}
+
+/// Wraps an async function as a [`Fetch`] app.
+pub struct FetchFn<F>(pub F);
+
+impl<F, Fut> Fetch for FetchFn<F>
+where
+    F: Fn(Request, Arc<dyn Platform>) -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Response> + Send + 'static,
+{
+    fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
+        Box::pin((self.0)(request, platform))
+    }
+}

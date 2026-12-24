@@ -13,7 +13,17 @@ import {
   OTLP_TEXT,
 } from '#config/defaults'
 import { retryAfter } from '#config/http'
+import { type JobsSnapshot, jobPoints } from './job-metrics.ts'
 import type { MetricsSnapshot } from './metrics.ts'
+
+/** The metrics of a server as they are now, since `start`. */
+export interface ServerMetrics {
+  snapshot: MetricsSnapshot
+  inflight: number
+  start: string
+  /** Those of its jobs, when the app has any. */
+  jobs?: JobsSnapshot | undefined
+}
 
 /** One finished server span. */
 export interface ServerSpan {
@@ -40,7 +50,7 @@ export interface ExporterOptions {
   /** `telemetry.queue`: spans held while the collector is slow or away; past it the oldest go. */
   queue: number
   /** Where `fyrqo.requests.in_flight` is read when metrics are sent. */
-  metrics: (() => { snapshot: MetricsSnapshot; inflight: number; start: string }) | undefined
+  metrics: (() => ServerMetrics | Promise<ServerMetrics>) | undefined
 }
 
 /**
@@ -208,7 +218,7 @@ export class Exporter {
   }
 
   /** The OTLP JSON for the metrics as they are now (cumulative, from `start`). */
-  metricsBody(m: { snapshot: MetricsSnapshot; inflight: number; start: string }): unknown {
+  metricsBody(m: ServerMetrics): unknown {
     const now = nowNanos()
     const at = { startTimeUnixNano: m.start, timeUnixNano: now }
     const { snapshot: s } = m
@@ -279,6 +289,7 @@ export class Exporter {
                     })),
                   },
                 },
+                ...(m.jobs ? jobPoints(m.jobs, at, attributes) : []),
               ],
             },
           ],
@@ -367,7 +378,7 @@ export class Exporter {
         )
       } else left -= batch.length
     }
-    const m = withMetrics ? this.o.metrics?.() : undefined
+    const m = withMetrics ? await this.o.metrics?.() : undefined
     if (m) await this.post('/v1/metrics', this.metricsBody(m))
   }
 

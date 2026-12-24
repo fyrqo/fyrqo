@@ -42,6 +42,10 @@ export const JOBS_SCHEDULE_TTL = 315_360_000_000
 export const JOBS_KEY_PREFIX = 'fyrqo:job-key:'
 /** Years of a time zone's offsets the build writes for the Rust runtime (it has no time zone database). */
 export const JOBS_ZONE_YEARS = 30
+/** Upper bounds, in seconds, of the buckets of `fyrqo_job_duration_seconds`. A job takes longer than a request. */
+export const JOBS_METRICS_BUCKETS = [0.01, 0.05, 0.1, 0.5, 1, 5, 10, 30, 60, 300, 1800] as const
+/** Milliseconds a scrape waits for the queue to count its jobs. After that it goes without the two numbers. */
+export const JOBS_COUNT_TIMEOUT = 2000
 /** The path serverless hosts' crons (Vercel) call to run a schedule; the request must carry `CRON_SECRET`. */
 export const JOBS_CRON_PATH = '/_fyrqo/jobs/cron'
 /** The variable holding the secret a host's cron call carries as a bearer token (Vercel sets it). */

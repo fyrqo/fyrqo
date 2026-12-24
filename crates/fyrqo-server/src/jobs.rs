@@ -63,6 +63,7 @@ impl Jobs {
         if server.test_key().is_some() {
             return;
         }
+        server.count_jobs();
         if mode == JobsMode::Off {
             jobs.queue_only();
             if jobs.driver == "memory" {

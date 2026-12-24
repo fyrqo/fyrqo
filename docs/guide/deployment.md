@@ -648,7 +648,7 @@ not counted. Two ways of writing are yours to guard:
 | Path | Answers | Use it as |
 | --- | --- | --- |
 | `/_fyrqo/health` (`health.path`) | 200 `{"status":"ok"}` while the process serves, 503 `{"status":"draining"}` once shutdown began | the liveness check |
-| `/_fyrqo/ready` (`health.readyPath`) | 503 `{"status":"starting"}` until `init` in `src/hooks.ts` has finished, then 200 `{"status":"ready"}`; 503 `{"status":"failed"}` from an `init` that threw until a later try works, 503 `{"status":"no queue"}` while the queue of the app's [jobs](/docs/jobs#retries-and-dead-letters) does not answer, and 503 while draining | the readiness check |
+| `/_fyrqo/ready` (`health.readyPath`) | 503 `{"status":"starting"}` until `init` in `src/hooks.ts` has finished, then 200 `{"status":"ready"}`; 503 `{"status":"failed"}` from an `init` that threw until a later try works, 503 `{"status":"no queue"}` while the queue of the app's [jobs](/docs/jobs#retries-and-dead-letters) does not answer, 503 `{"status":"check failed"}` while [`ready`](#your-own-check-ready) fails, and 503 while draining | the readiness check |
 
 `init` is in [Middleware](/docs/middleware#before-the-first-request-init). In Kubernetes:
 
@@ -660,6 +660,34 @@ readinessProbe: { httpGet: { path: /_fyrqo/ready, port: 3000 } }
 [Containers & Kubernetes](/docs/containers) has the Dockerfiles, a full manifest, the shutdown timing and what
 several replicas share. For a network with no internet access, see [Air-gapped installs](/docs/air-gapped).
 
+#### Your own check: `ready`
+
+An app that can't reach its database has started, and still can't answer. Export `ready` from `src/hooks.ts`, and the
+readiness check asks it, on both runtimes:
+
+```ts title="src/hooks.ts"
+import type { Ready } from 'fyrqo/server'
+
+export const ready: Ready = async (ctx) => {
+  await ctx.db.query('select 1')
+}
+```
+
+- It gets what `onStart` gets: `env`, `db`, `kv`, `files`, `kvs` and `dbs`. It is not a request, so there is no session.
+- While it throws, the check answers 503 `{"status":"check failed"}`. What it returns counts for nothing.
+- It has 3 seconds (`server.health.timeout`, in milliseconds). After that the answer is the 503. Give the probe more
+  time than that (`timeoutSeconds` in Kubernetes, which is 1 unless you set it).
+- One runs at a time in each worker, for all who ask. While one is still at work past its time, a TypeScript server
+  answers 503 at once and starts no other. After ten times the timeout that one counts as lost, and a new one may run.
+  The Rust server gives a check up at its timeout.
+- The reason is in the server's log, once when it begins to fail and once when it works again. It is never in the
+  answer.
+- It is asked after `init`, and only when everything else is ready. Without `server.health` nobody asks it.
+
+Ask only what this instance can't do without. When a service that all instances share is down, they are all not ready,
+and visitors get the load balancer's error in place of your pages. Hosts without a server of Fyrqo's (Workers, Vercel,
+Netlify, Lambda) have no readiness check, and never call `ready`.
+
 `metrics()` from `fyrqo/plugins` serves Prometheus metrics at `/_fyrqo/metrics` (`metrics.path`):
 
 | Metric | Type | Labels |
@@ -670,6 +698,10 @@ several replicas share. For a network with no internet access, see [Air-gapped i
 | `fyrqo_isr_total` | counter | `state` (HIT, STALE or MISS) |
 | `fyrqo_log_lines_lost_total` | counter | |
 | `fyrqo_telemetry_spans_dropped_total` | counter | |
+| `fyrqo_jobs_waiting`, `fyrqo_jobs_dead` | gauge | |
+| `fyrqo_job_runs_total` | counter | `job`, `result` (done, retry or failed) |
+| `fyrqo_job_duration_seconds` | histogram | `job` |
+| `fyrqo_job_last_success_timestamp_seconds` | gauge | `job` |
 
 `route` is the pattern of the route that answered (`/blog/[slug]`, the same string from both runtimes), and `""` for a
 URL no route matched (a 404, a static file). Labels come from fixed sets and your app's routes, never from the URLs
@@ -679,7 +711,9 @@ With several TypeScript workers a scrape reaches one of them and has the counts 
 and keeps what a worker had counted that has ended, so no counter goes back when another takes its place. If the main
 process does not answer, the scrape gets a `503`.
 
-The last two should stay 0: log lines that could not be written ([Access logs](#access-logs)), and, with telemetry on,
+The metrics of [jobs](/docs/jobs#metrics) are there when the app has some.
+
+`fyrqo_log_lines_lost_total` and `fyrqo_telemetry_spans_dropped_total` should stay 0: log lines that could not be written ([Access logs](#access-logs)), and, with telemetry on,
 spans that never reached the collector ([Tracing](#tracing-opentelemetry)).
 
 The path is on the app's own port: let the proxy in front refuse it from outside, or set the environment

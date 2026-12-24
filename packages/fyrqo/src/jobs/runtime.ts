@@ -128,6 +128,12 @@ export interface JobsRuntime {
   log(event: JobEvent, platform?: unknown): void
 }
 
+/** Tells the server that runs the job how it went, for its metrics. */
+function tellRan(platform: unknown, { name, event, ms }: JobEvent): void {
+  if (typeof platform !== 'object' || platform === null || !('jobRan' in platform)) return
+  if (typeof platform.jobRan === 'function') platform.jobRan(name, event, ms)
+}
+
 /** The error's text, for logs and the dead letter. */
 const text = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -267,22 +273,23 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
       ...(job.requestId ? { requestId: job.requestId } : {}),
     }
     const result = { id: job.id, name: job.name, attempt: job.attempts }
-    const held = leaseUntil(job.name, started)
-    const noted = (note: () => Promise<void>): Promise<void> => persist(note, held, cut)
+    const noted = async (note: () => Promise<void>, event: JobEvent): Promise<void> => {
+      await persist(note, leaseUntil(job.name, started), cut)
+      tellRan(platform, event)
+      log(event, platform)
+    }
     if (failure === undefined) {
-      await noted(() => queue.complete(job.id))
-      log({ event: 'done', ...base }, platform)
+      await noted(() => queue.complete(job.id), { event: 'done', ...base })
       return { ...result, outcome: 'done' }
     }
     const error = text(failure.error)
     if (spec && job.attempts < spec.attempts) {
       const runAt = now + backoffDelay(spec, job.attempts)
-      await noted(() => queue.fail(job, error, runAt, now))
-      log({ event: 'retry', ...base, runAt, error }, platform)
+      const event: JobEvent = { event: 'retry', ...base, runAt, error }
+      await noted(() => queue.fail(job, error, runAt, now), event)
       return { ...result, outcome: 'retry', error }
     }
-    await noted(() => queue.fail(job, error, null, now))
-    log({ event: 'failed', ...base, error }, platform)
+    await noted(() => queue.fail(job, error, null, now), { event: 'failed', ...base, error })
     // There was no run to make a context when its last lease had run out, or when this build has no such job.
     const ended = AbortSignal.abort(failure.error)
     o.report?.(

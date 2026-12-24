@@ -482,6 +482,7 @@ export function serverLifecycle(
   wrapped.served = respond.served
   wrapped.page = respond.page
   if (respond.init) wrapped.init = respond.init
+  if (respond.ready) wrapped.ready = respond.ready
   if (respond.jobs) wrapped.jobs = respond.jobs
   if (respond.closeChannels) wrapped.closeChannels = respond.closeChannels
   if (respond.workers) wrapped.workers = respond.workers

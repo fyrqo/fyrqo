@@ -2275,6 +2275,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `PluginValues` | What a list of plugins adds to `ctx` together. |
 | `Prerender` | `export const prerender`. |
 | `PubSub` | A topic-based broker. |
+| `Ready` | `ready` in `src/hooks.ts`. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
 | `ResolveOptions` | What resolution needs from the `i18n` options. |
 | `Revalidate` | `export const revalidate`. |
@@ -2828,6 +2829,16 @@ A topic-based broker: each message published to a topic reaches every subscriber
 | `publish` | `(topic: string, message: string): Promise<void>` | Sends `message` to every subscriber of `topic`, this instance's own included. |
 | `subscribe` | `(topic: string, handler: (message: string) => void): () => void` | Calls `handler` with each message published to `topic` from now on, in the order each publisher sent them. Returns the unsubscribe; after it, `handler` is not called again. |
 | `close?` | `(): Promise<void>` | Ends its connections. Fyrqo doesn't call it: it is for the app's own shutdown code and tests. |
+
+#### `Ready`
+
+`ready` in `src/hooks.ts`: asked by the server's readiness check (`server.health`), once the app has started. While
+it throws, or takes longer than `server.health.timeout`, the check answers 503 and no traffic comes. One runs at a
+time, for all who ask. What it returns counts for nothing.
+
+```ts
+type Ready = (app: RunningApp) => unknown
+```
 
 #### `RequestContext`
 
@@ -6146,6 +6157,7 @@ const s: {
 | `JobRegistry` | The jobs of the app, by name (`src/jobs/<name>.ts`); written by `fyrqo sync`, so `send()` is typed. |
 | `Jobs` | `ctx.jobs`. |
 | `MemoryQueueOptions` | Options of the memory driver. |
+| `QueueCounts` | The jobs of one name in a queue. |
 | `RetryOptions` | How a failing job is retried. |
 | `SendArgs` | `send(name, payload)`, the payload optional when the job takes none. |
 | `SendOptions` | `send()` options. |
@@ -6258,6 +6270,7 @@ claimed again once that has passed. `claim` counts the attempt, so a job that ki
 | `lock` | `(key: string, now: number, until: number): Promise<boolean>` | Takes `key` until `until` (ms): true for the first caller only. One run per schedule tick across instances. |
 | `unlock?` | `(key: string, until: number): Promise<void>` | Undo a schedule reservation when storing its job failed. |
 | `names?` | `(now: number): Promise<{ name: string; jobs: number; }[]>` | How many jobs of each name are due at `now` and not held: the log tells of those that no build knows any more. |
+| `counts?` | `(now: number): Promise<QueueCounts[] \| undefined>` | For the metrics: how many jobs of each name are due at `now` and have not ended (one that runs is still in the queue), and how many are dead letters. Asked at each scrape, so it should not read every job. Without it, or with `undefined`, the metrics leave the two numbers out. |
 
 #### `JobRecord`
 
@@ -6303,6 +6316,16 @@ Options of the memory driver.
 | --- | --- | --- |
 | `maxQueued?` | `number` | Jobs it holds; past it, `push` throws. Default 10 000. |
 | `maxFailed?` | `number` | Dead letters it keeps, newest first. Default 1000. |
+
+#### `QueueCounts`
+
+The jobs of one name in a queue.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `name` | `string` |  |
+| `waiting` | `number` |  |
+| `dead` | `number` |  |
 
 #### `RetryOptions`
 

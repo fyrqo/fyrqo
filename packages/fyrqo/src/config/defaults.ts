@@ -197,6 +197,10 @@ export const SHUTDOWN_AGAIN = 500
 export const HEALTH_PATH = '/_fyrqo/health'
 /** Readiness check path, when `health` is enabled: 503 until the app's `init` hook has finished. */
 export const READY_PATH = '/_fyrqo/ready'
+/** `server.health.timeout`: milliseconds `ready` in `src/hooks.ts` may take. Probes wait for 5 seconds as a rule. */
+export const HEALTH_TIMEOUT = 3000
+/** After this many times `server.health.timeout`, a `ready` that has not ended counts as lost, and a new one may run. */
+export const READY_LOST = 10
 /** Prometheus metrics path, when `metrics` is enabled. */
 export const METRICS_PATH = '/_fyrqo/metrics'
 /** Upper bounds, in seconds, of the request duration histogram's buckets (Prometheus' usual ones). */

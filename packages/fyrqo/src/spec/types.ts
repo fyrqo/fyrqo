@@ -898,7 +898,7 @@ export interface ServeOptions {
     | {
         header?: string
       }
-  /** Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished. Off by default. */
+  /** Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished, and while its `ready` fails or takes longer than `timeout` ms. Off by default. */
   health?:
     | boolean
     | {
@@ -909,8 +909,9 @@ export interface ServeOptions {
     | {
         path?: string
         readyPath?: string
+        timeout?: number
       }
-  /** Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default. */
+  /** Prometheus metrics: request counts by method and status, a duration histogram, requests in flight, ISR states and the background jobs. Off by default. */
   metrics?:
     | boolean
     | {

@@ -90,9 +90,15 @@ for everybody. Without `query` each address has its own copy, as today. Netlify 
 
 - `export const ready = async (ctx) => { await ctx.db.query('select 1') }` in `src/hooks.ts` is asked by the
   readiness check. When it throws or takes longer than `server.health.timeout`, the answer is 503 with
-  `{"status":"check failed"}`, and the log says why, once per change. One check runs at a time for all who ask.
+  `{"status":"check failed"}`, and the log says why, once per change. One check runs at a time for all who ask. It
+  gets what `onStart` gets. The timeout is 3 seconds unless set. A TypeScript server can't end a check that never
+  settles: after ten timeouts it counts as lost, so that one lost statement does not keep an instance away for good.
 - The metrics get the jobs: `fyrqo_jobs_waiting` and `fyrqo_jobs_dead` (gauges), `fyrqo_job_runs_total` with `job`
-  and `result`, `fyrqo_job_duration_seconds`, `fyrqo_job_last_success_timestamp_seconds`.
+  and `result` (`done`, `retry`, `failed`), `fyrqo_job_duration_seconds` and
+  `fyrqo_job_last_success_timestamp_seconds` with `job`. The names of the build are the only ones. Waiting is what is
+  due and has not ended, a job that runs included: that is what the queue's index knows without reading the jobs. A
+  worker counts its own runs, and a shared queue is counted by the worker that is asked. A queue counts with an
+  optional method, `counts`. The telemetry sends the same numbers, as a worker with `--jobs only` can't be scraped.
 
 ### 8. Rust endpoints with the request
 

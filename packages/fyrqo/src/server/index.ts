@@ -34,6 +34,7 @@ export type {
   Hooks,
   Init,
   InlineScript,
+  Ready,
   ResponseChecker,
   SearchParser,
   TypedResponse,

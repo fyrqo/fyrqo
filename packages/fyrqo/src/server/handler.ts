@@ -753,13 +753,15 @@ export function createAppHandler(app: App): Handler {
     if (at) report(error, at.ctx, where, at.status, what)
     return at !== undefined
   }
-  // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
-  const life = app.lifecycle?.(respond, app, (env) => {
-    // The app starts before the first request is handled: its stores may be bindings of this `env`.
+  // Before the first request is handled, the app's stores may be bindings of this `env`.
+  const stores = (env: Record<string, unknown>) => {
     bindings ??= env
     return contextStores(data)
-  })
-  return life ?? respond
+  }
+  const { ready } = app.hooks ?? {}
+  if (ready) respond.ready = async (env) => void unlessError(await ready({ env, ...stores(env) }))
+  // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
+  return app.lifecycle?.(respond, app, stores) ?? respond
 }
 
 export type {
@@ -772,6 +774,7 @@ export type {
   HookContext,
   Hooks,
   Init,
+  Ready,
   ResponseChecker,
   SearchParser,
 } from './app-types.ts'

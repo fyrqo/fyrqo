@@ -32,6 +32,7 @@ import {
   notFound,
   type Platform,
   type Prerender,
+  type Ready,
   type RequestContext,
   type Revalidate,
   type RevalidateOptions,
@@ -40,6 +41,7 @@ import {
   type RouteInfo,
   type RouteLocals,
   type RouteParams,
+  type RunningApp,
   redirect,
   revalidatePath,
   revalidateTag,
@@ -147,6 +149,8 @@ expectTypeOf<HandleError>()
     'request' | 'stream' | 'regenerate' | 'error-page' | 'background' | 'channel' | 'job'
   >()
 expectTypeOf<Init>().toEqualTypeOf<(input: { env: Record<string, unknown> }) => unknown>()
+expectTypeOf<Ready>().toEqualTypeOf<(app: RunningApp) => unknown>()
+expectTypeOf<Parameters<Ready>[0]['db']>().toHaveProperty('query')
 expectTypeOf<AuditSink>().toEqualTypeOf<(event: router.AuditEvent) => unknown>()
 // `cdn`: the app's own purge by tag, for any CDN; the tag header is optional.
 expectTypeOf<CdnPurge['purge']>().toEqualTypeOf<(tags: readonly string[]) => Promise<void>>()

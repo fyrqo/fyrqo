@@ -1477,11 +1477,15 @@ const ServeOptions = s
     health: s
       .union([
         Env(s.boolean()),
-        s.object({ path: s.string().optional(), readyPath: s.string().optional() }),
+        s.object({
+          path: s.string().optional(),
+          readyPath: s.string().optional(),
+          timeout: u64().optional(),
+        }),
       ])
       .optional()
       .describe(
-        'Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished. Off by default.',
+        'Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished, and while its `ready` fails or takes longer than `timeout` ms. Off by default.',
       ),
     metrics: s
       .union([
@@ -1490,7 +1494,7 @@ const ServeOptions = s
       ])
       .optional()
       .describe(
-        'Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default.',
+        'Prometheus metrics: request counts by method and status, a duration histogram, requests in flight, ISR states and the background jobs. Off by default.',
       ),
     profile: s
       .union([

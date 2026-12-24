@@ -311,8 +311,13 @@ export const serverSpec: Spec = {
           keys: {
             path: str('Liveness path: 200 while serving, 503 while draining.', d.HEALTH_PATH),
             readyPath: str(
-              'Readiness path: 503 until `init` in `src/hooks.ts` has finished, while the queue of the jobs does not answer, and while draining.',
+              'Readiness path: 503 until `init` in `src/hooks.ts` has finished, while its `ready` fails, while the queue of the jobs does not answer, and while draining.',
               d.READY_PATH,
+            ),
+            timeout: whole(
+              'Milliseconds that `ready` in `src/hooks.ts` may take. After that the readiness check answers 503.',
+              d.HEALTH_TIMEOUT,
+              1,
             ),
           },
         },
