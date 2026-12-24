@@ -12,7 +12,7 @@ import {
 } from '../packages/fyrqo/src/config/defaults.ts'
 import type { ClientManifest } from '../packages/fyrqo/src/spec/types.ts'
 import { apiCases, builtinCases, type Case, headersToCompare, json } from './rust-parity-api.ts'
-import { channelScript, socketFrames } from './rust-parity-channel.ts'
+import { channelScript, deskScript, socketEnd, socketFrames } from './rust-parity-channel.ts'
 
 const dir = resolve(process.argv[2] ?? 'examples/basic')
 const skipBuild = process.argv.includes('--no-build')
@@ -665,17 +665,18 @@ async function basicOnly(): Promise<void> {
 
   // Realtime channel (src/channels/chat.ts) over SSE + POST: the same frames on both runtimes.
   console.error = () => {}
-  const tsFrames = await channelScript((p, init) =>
-    handler(new Request(`http://localhost${p}`, init)),
-  )
-  const rsFrames = await channelScript(askRust)
-  console.error = logError
-  const same = JSON.stringify(tsFrames) === JSON.stringify(rsFrames)
-  console.log(`${same ? '✓' : '✗'} channel chat over SSE + POST`)
-  if (!same) {
-    console.log(`  ts:   ${JSON.stringify(tsFrames)}\n  rust: ${JSON.stringify(rsFrames)}`)
+  const askTs = async (p: string, init?: RequestInit) =>
+    handler(new Request(`http://localhost${p}`, init))
+  for (const [name, script] of Object.entries({ chat: channelScript, desk: deskScript })) {
+    const ts = JSON.stringify(await script(askTs))
+    const rs = JSON.stringify(await script(askRust))
+    const same = ts === rs
+    console.log(`${same ? '✓' : '✗'} channel ${name} over SSE + POST`)
+    if (same) continue
+    console.log(`  ts:   ${ts}\n  rust: ${rs}`)
     failed++
   }
+  console.error = logError
 
   // WebSocket on the Rust server.
   const wsFrames = await socketFrames(origin)
@@ -685,6 +686,13 @@ async function basicOnly(): Promise<void> {
   console.log(`${wsOk ? '✓' : '✗'} channel chat over WebSocket (Rust)`)
   if (!wsOk) {
     console.log(`  frames: ${JSON.stringify(wsFrames)}`)
+    failed++
+  }
+  const end = JSON.stringify(await socketEnd(origin))
+  const told = end.includes('Signed out') && end.endsWith(',1008,"Refused"]')
+  console.log(`${told ? '✓' : '✗'} channel desk closes a WebSocket (Rust)`)
+  if (!told) {
+    console.log(`  end: ${end}`)
     failed++
   }
 }

@@ -36,6 +36,7 @@ export const CTX_OPAQUE = new Set([
   'dbs',
   'files',
   'jobs',
+  'channels',
   'platform',
 ])
 const CTX_CALLS = new Set(['audit', 'defer', 'setHeader'])

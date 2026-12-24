@@ -66,6 +66,7 @@ const STORE_USES: Uses<Pick<RunningApp, 'kv' | 'db' | 'files' | 'kvs' | 'dbs'>> 
   kvs: (of) => `return await ${of}.kvs.cache.get('x')`,
   dbs: (of) => `return await ${of}.dbs.main.query('SELECT 1')`,
 }
+const CHANNELS: Use = (ctx) => `${ctx}.channels.orders.to('a').emit('b', 1)`
 const CONTEXT_USES: Uses<RequestContext> = {
   ...STORE_USES,
   params: true,
@@ -82,6 +83,7 @@ const CONTEXT_USES: Uses<RequestContext> = {
   cookies: (ctx) => `return ${ctx}.cookies.get('x')`,
   session: (ctx) => `return ${ctx}.session.get('x')`,
   jobs: (ctx) => `return await ${ctx}.jobs.send('mail')`,
+  channels: CHANNELS,
   audit: (ctx) => `${ctx}.audit('read')`,
   defer: (ctx) => `${ctx}.defer(async () => 1)`,
   setHeader: (ctx) => `${ctx}.setHeader('x-a', 'b')`,
@@ -92,6 +94,7 @@ const JOB_CONTEXT_USES: Uses<JobContext> = {
   requestId: true,
   platform: (ctx) => `return ${ctx}.platform.env.NAME`,
   jobs: (ctx) => `return await ${ctx}.jobs.send('mail')`,
+  channels: CHANNELS,
   signal: (ctx) => `return (await fetch('https://example.com', { signal: ${ctx}.signal })).ok`,
 }
 const CONN_USES: Uses<Conn> = {
@@ -107,6 +110,7 @@ const CONN_USES: Uses<Conn> = {
   broadcast: (conn) => `${conn}.broadcast('a', 1)`,
   presence: (conn) => `return ${conn}.presence('a')`,
   set: (conn) => `${conn}.set(1)`,
+  close: (conn) => `${conn}.close(error(401, 'Signed out'))`,
 }
 type Failure = Parameters<HandleError>[0]
 const FAILURE_USES: Uses<Failure> & Uses<Extract<Failure, { where: 'job' }>> = {
@@ -148,7 +152,8 @@ function covers(
 
 const loader = (body: string): string => `export async function loader(ctx) { ${body} }`
 const job = (body: string): string => `export default job({ async run(ctx) { ${body} } })`
-const joined = (body: string): string => `export async function join(conn) { ${body} }`
+const joined = (body: string): string =>
+  `import { error } from 'fyrqo/server'; export async function join(conn) { ${body} }`
 const started = (body: string): string => `export async function onStart(app) { ${body} }`
 const failed = (body: string): string => `export async function handleError(failure) { ${body} }`
 

@@ -373,6 +373,55 @@ async function checkChannels(origin: string): Promise<boolean> {
 }
 
 /**
+ * `ctx.channels` of examples/basic (`/api/desk`) from the Worker to the objects of two rooms of the channel `desk`:
+ * `to(room)` reaches one, `broadcast` both, and `close` ends the connections of one with the reason: nothing comes after
+ * it. (The host sends the socket's close frame at once, and ends the network connection when the object is idle.)
+ */
+async function checkSenders(origin: string): Promise<boolean> {
+  const url = `${origin.replace('http', 'ws')}/_fyrqo/ch/desk?room=`
+  const open = async (room: string) => {
+    const ws = new WebSocket(url + room)
+    const heard: string[] = []
+    ws.addEventListener('message', (e) => void heard.push(String(e.data)))
+    await nextFrame(ws, (f) => f.t === 'hello')
+    return { ws, heard }
+  }
+  const ask = (query: string) => fetch(`${origin}/api/desk?${query}`, { method: 'POST' })
+  let ok = false
+  try {
+    const [desk, other] = [await open('desk'), await open('other')]
+    const until = async ({ heard }: typeof desk, n: number) => {
+      for (let t = 0; t < 100 && heard.length < n; t++) await Bun.sleep(50)
+    }
+    await ask('text=one')
+    await until(desk, 2)
+    await ask('do=all&text=two')
+    await until(desk, 3)
+    await until(other, 2)
+    await ask('do=close&text=Closed')
+    await until(desk, 4)
+    await ask('do=all&text=three')
+    await until(other, 3)
+    const note = (d: string) => JSON.stringify({ t: 'emit', e: 'note', d })
+    const problem = { type: 'about:blank', title: 'Forbidden', status: 403, detail: 'Closed' }
+    const end = JSON.stringify({ t: 'error', problem, end: true })
+    const got = JSON.stringify([desk.heard.slice(1), other.heard.slice(1)])
+    ok =
+      got ===
+      JSON.stringify([
+        [note('one'), note('two'), end],
+        [note('two'), note('three')],
+      ])
+    if (!ok) console.log(`  ${got}`)
+    other.ws.close()
+  } catch (e) {
+    console.error(e)
+  }
+  console.log(`${ok ? '✓' : '✗'} ctx.channels reaches the FyrqoChannels Durable Objects`)
+  return ok
+}
+
+/**
  * The same channel over SSE. Who opens it gets two frames at once (`hello`, and who is there) and then nothing but
  * heartbeats: they go on, however many reads of the stream came before.
  */
@@ -671,7 +720,11 @@ for (const name of wanted) {
       smoke.exitCode !== 0 ||
       (target.data && !(await checkData(origin))) ||
       (target.channels &&
-        [await checkChannels(origin), await checkStream(origin)].includes(false)) ||
+        [
+          await checkChannels(origin),
+          await checkSenders(origin),
+          await checkStream(origin),
+        ].includes(false)) ||
       (target.visitors && !((await checkVisitors(origin)) && (await checkShared(origin))))
     )
       failed.push(name)

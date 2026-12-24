@@ -16,6 +16,7 @@ import {
   VOID_ELEMENTS,
 } from '../html.ts'
 import { ANSWERS, EXIT, leavingNames, outcomes } from './answers.ts'
+import { channelCall } from './channels.ts'
 import { logged } from './console.ts'
 import { readIsoDate } from './date.ts'
 import {
@@ -949,7 +950,7 @@ export class Emitter {
     return undefined
   }
 
-  /** `conn.emit/join/leave/broadcast/set/presence(…)`, `conn.to(room).emit(…)`, `conn.url.searchParams.get(k)`. */
+  /** `conn.emit/join/leave/broadcast/set/presence(…)`, `conn.url.searchParams.get(k)`. */
   private connCall(e: Node, callee: Node, scope: Scope): string | undefined {
     const method = callee.property.name as string
     const obj = unwrapTs(callee.object)
@@ -971,19 +972,6 @@ export class Emitter {
           return `${b.rust}.presence(&${a[0] ?? u})`
       }
       this.fail(callee, `\`conn.${method}()\` is not part of the portable connection API.`)
-    }
-    // conn.to(room).emit(event, data)
-    if (obj.type === 'CallExpression' && method === 'emit') {
-      const inner = unwrapTs(obj.callee)
-      if (inner.type === 'MemberExpression' && !inner.computed && inner.property.name === 'to') {
-        const root = unwrapTs(inner.object)
-        const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
-        if (b?.kind === 'conn') {
-          const room = this.args(obj, scope)[0] ?? u
-          const a = args()
-          return `{ ${b.rust}.to(&${room}).emit(&${a[0] ?? u}, &${a[1] ?? 'fyrqo::Value::Null'}); fyrqo::Value::Undefined }`
-        }
-      }
     }
     // conn.url.searchParams.get(name)
     if (
@@ -1110,7 +1098,7 @@ export class Emitter {
       return this.globalCall(name, e, scope)
     }
     if (callee.type === 'MemberExpression' && !callee.computed) {
-      const connCall = this.connCall(e, callee, scope)
+      const connCall = channelCall(this, e, callee, scope) ?? this.connCall(e, callee, scope)
       if (connCall) return connCall
       const fetched = responseCall(this, e, scope)
       if (fetched) return fetched
@@ -1364,7 +1352,7 @@ export class Emitter {
    * The `fyrqo::Error` of `error(…)`, `notFound(…)`, `redirect(…)` or `new Error(…)`: what throwing it gives, and
    * what `fyrqo::answers::caught` makes a value of. `undefined` for any other expression.
    */
-  private errorOf(e: Node, scope: Scope): string | undefined {
+  errorOf(e: Node, scope: Scope): string | undefined {
     const callee =
       e.type === 'CallExpression' || e.type === 'NewExpression' ? unwrapTs(e.callee) : undefined
     if (callee?.type !== 'Identifier') return undefined
