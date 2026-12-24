@@ -349,6 +349,7 @@ export function createAppHandler(app: App): Handler {
       defer,
       setHeader: headerSetter(headers),
       ...contextStores(data),
+      channels: channelsFor(platform),
       // A configured locale (resolution only returns those), or the app's `lang`.
       locale: (loc?.locale ?? app.options?.lang ?? LANG) as Locale,
       get cookies() {
@@ -366,9 +367,6 @@ export function createAppHandler(app: App): Handler {
       },
       get jobs() {
         return jobs ? jobs.client(platform, idOf()) : noJobs
-      },
-      get channels() {
-        return channelsFor(platform)
       },
     }
     // Set, not spread in: no object made per request for a CSP that is off.
