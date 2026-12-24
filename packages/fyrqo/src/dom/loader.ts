@@ -148,7 +148,7 @@ const INTENT = ['pointerover', 'touchstart']
  * What each field said last: one event tells all that was typed. A custom element around a field that spoke has `null`.
  * And the last press of each button that sends a form, which is sent once, however often that was pressed.
  */
-const last = new WeakMap<EventTarget, Event | null>()
+const last = new WeakMap<EventTarget | Event, Event | null>()
 
 function capture(e: Event & { submitter?: HTMLButtonElement | null }): void {
   const { target, type } = e
