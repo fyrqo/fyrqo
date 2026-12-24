@@ -104,6 +104,9 @@
     },
     "0044": {
       "adds": "Set runtime and network boundaries, trace dependency chains and control shared module hints."
+    },
+    "0045": {
+      "adds": "End sessions and live connections from the server, limit channels and servers, and check addresses, readiness and jobs."
     }
   },
   "features": [
@@ -1340,6 +1343,60 @@
       "status": "done",
       "commit": "92fe56f2",
       "date": "2026-12-22"
+    },
+    {
+      "rfc": "0045",
+      "id": "request-path",
+      "feature": "Give every hook and handler the path that routes are chosen by, without language prefix (`ctx.path`)",
+      "status": "todo"
+    },
+    {
+      "rfc": "0045",
+      "id": "session-owner",
+      "feature": "End all sessions of a person",
+      "status": "todo"
+    },
+    {
+      "rfc": "0045",
+      "id": "channels-from-anywhere",
+      "feature": "Emit to a channel, and close its connections, from loaders, actions, endpoints, hooks and jobs",
+      "status": "todo"
+    },
+    {
+      "rfc": "0045",
+      "id": "channel-limits",
+      "feature": "Limit the messages and the open connections of one visitor per channel",
+      "status": "todo"
+    },
+    {
+      "rfc": "0045",
+      "id": "server-limits",
+      "feature": "Limit the requests and connections of a worker, and keep idle connections longer than proxies do",
+      "status": "todo"
+    },
+    {
+      "rfc": "0045",
+      "id": "cache-query",
+      "feature": "Name the query parameters that make a copy of a cached page",
+      "status": "todo"
+    },
+    {
+      "rfc": "0045",
+      "id": "readiness-check",
+      "feature": "Ask the app whether it is ready, and report jobs in the metrics",
+      "status": "todo"
+    },
+    {
+      "rfc": "0045",
+      "id": "rust-endpoint-request",
+      "feature": "Give Rust endpoints the request, their own errors and a status",
+      "status": "todo"
+    },
+    {
+      "rfc": "0045",
+      "id": "fetch-public",
+      "feature": "Fetch an address that a visitor typed, for public addresses only",
+      "status": "todo"
     }
   ]
 }

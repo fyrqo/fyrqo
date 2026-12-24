@@ -98,6 +98,7 @@ For production deployments, see [named services](/docs/services) and the
 | [0042 Route-scoped dictionaries and registration costs](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0042-page-reachability.md) | Use page reachability for island dictionaries and custom element diagnostics. | 2 of 2 |
 | [0043 Portable request validation, channel membership and job recovery](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0043-portable-request-and-channel-safety.md) | Authorize room membership, validate portable requests and bound job recovery. | 1 of 1 |
 | [0044 Runtime and loading controls](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0044-runtime-and-loading-controls.md) | Set runtime and network boundaries, trace dependency chains and control shared module hints. | 2 of 2 |
+| [0045 What a server can end, limit and check](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0045-what-a-server-can-end-limit-and-check.md) | End sessions and live connections from the server, limit channels and servers, and check addresses, readiness and jobs. | 0 of 9 |
 
 ### Every feature
 
@@ -354,6 +355,18 @@ For production deployments, see [named services](/docs/services) and the
 
 - ✅ Select Rust compatibility checks, network interfaces, trusted headers and atomic KV counters ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
 - ✅ Report request chains, bound navigation waits and opt in to shared module hints ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
+
+#### RFC 0045: What a server can end, limit and check
+
+- Give every hook and handler the path that routes are chosen by, without language prefix (`ctx.path`)
+- End all sessions of a person
+- Emit to a channel, and close its connections, from loaders, actions, endpoints, hooks and jobs
+- Limit the messages and the open connections of one visitor per channel
+- Limit the requests and connections of a worker, and keep idle connections longer than proxies do
+- Name the query parameters that make a copy of a cached page
+- Ask the app whether it is ready, and report jobs in the metrics
+- Give Rust endpoints the request, their own errors and a status
+- Fetch an address that a visitor typed, for public addresses only
 
 <!-- tracker:end -->
 
