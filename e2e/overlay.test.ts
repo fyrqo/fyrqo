@@ -910,7 +910,7 @@ test('without the client router: Back closes a drawer, a link in it is followed,
   await page.click('#open')
   expect(await state()).toEqual([
     false,
-    { fyrqoIndex: 1, fyrqoLayer: 1, fyrqoUnder: { 0: page.url() } },
+    { fyrqoIndex: 0, fyrqoLayer: 1, fyrqoUnder: { 0: page.url() } },
   ])
   await page.evaluate(() => history.back())
   await page.waitForFunction(() => !history.state?.fyrqoLayer)

@@ -43,7 +43,7 @@ export interface Entry {
   fyrqoLayer?: number
   /**
    * Addresses, by the `fyrqoLayer` of the entry they belong to: those of the entries under this one, from when it was
-   * added on them, and its own, if it was given that of an overlay.
+   * added on them. For this one itself, if it was given that of an overlay: the one it had, and that one behind it.
    */
   fyrqoUnder?: Record<number, string>
 }
@@ -67,7 +67,7 @@ interface Shared {
   layers: Layer[]
   /** What the current entry keeps, and its address. (At the last look, where the browser does not tell of changes.) */
   entry?: Entry | null
-  href?: string | null
+  href?: string
   /** `history.length` when an overlay was last given an entry. */
   length?: number
   /** No step back on this page any more: the browser is leaving it, or a step was lost. */
@@ -205,7 +205,8 @@ export function historyLayer(onBack: () => void): () => void {
   }
 }
 
-const index = (entry?: Entry | null): number => entry?.fyrqoIndex ?? 0
+/** (-1 for an entry the app added itself: an overlay on it does not look like one on the first page, which is 0.) */
+const index = (entry?: Entry | null): number => entry?.fyrqoIndex ?? -1
 const level = (entry?: Entry | null): number => entry?.fyrqoLayer ?? 0
 /** How far up the entry of an open overlay lies. */
 const top = (): number => Math.max(0, ...shared.layers.map((layer) => layer.at))
@@ -217,8 +218,8 @@ const top = (): number => Math.max(0, ...shared.layers.map((layer) => layer.at))
 export const note = (same?: Shared['stepping'] | boolean): void => {
   shared.entry = {
     ...(same && {
-      fyrqoLayer: level(shared.entry),
-      fyrqoIndex: index(shared.entry),
+      fyrqoIndex: shared.entry?.fyrqoIndex,
+      fyrqoLayer: shared.entry?.fyrqoLayer,
       fyrqoUnder: shared.entry?.fyrqoUnder,
     }),
     ...history.state,
@@ -273,17 +274,17 @@ export function closeAbove(at = 0): void {
  * our own step, and for one from the entry of an overlay to one under it.
  */
 export function closeLayers(state: unknown): boolean {
-  const { entry: from, href, stepping } = shared
+  const { entry: from, href = '', stepping } = shared
   const entry = state as Entry | null
   const at = level(entry)
-  const over = level(from) - at
+  const was = from?.fyrqoUnder?.[at]
   // From the entry of an overlay to one under it: the page stays. That one has the address it had when the overlay
-  // opened, or the one it was given below since. With another one it is a new entry, of a jump to a #place in the page,
-  // or the app has given it a later address: the visitor had gone back to it, and forward again.
+  // opened, or the one it was given below in place of that. With any other it is a new entry, of a jump to a #place in
+  // the page; or the app has given it a later address (the visitor had gone back to it, and forward again); or it lies
+  // further down (those the app added itself have no number to tell that by, and nor has any without the router).
   const under =
-    over > 0 &&
-    index(from) - index(entry) === over &&
-    [from, entry].some((one) => one?.fyrqoUnder?.[at] === location.href)
+    index(from) - index(entry) === level(from) - at &&
+    (was === location.href || entry?.fyrqoUnder?.[at] === was + location.href)
   // If the overlay had closed already, the visitor sees no difference. So on to where Back leads.
   const past = under && !stepping && top() <= at
   // A page has one address, and what the app keeps with it, however an overlay closes: what it was given last. (An entry
@@ -294,7 +295,7 @@ export function closeLayers(state: unknown): boolean {
         ...from,
         fyrqoLayer: at,
         fyrqoIndex: entry?.fyrqoIndex,
-        fyrqoUnder: { ...entry?.fyrqoUnder, [at]: href },
+        fyrqoUnder: { ...entry?.fyrqoUnder, [at]: was + href },
       },
       '',
       href,
