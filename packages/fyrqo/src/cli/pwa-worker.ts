@@ -428,15 +428,19 @@ const visit = async (event, page) => {
     store(event, page ? PAGES : FILES, request, response, from)
     return response
   }
+  // A page that is made ahead, for a link that is only pointed at, is no copy: the network may be back when the link is
+  // opened. The browser says that it does so, and asks again then.
+  const { headers, mode } = event.request
+  if (page && /prefetch|prerender/i.test(headers.get('sec-purpose') || '')) return Response.error()
   const hit = await cached(request, page ? [OWN, PAGES, CACHE] : [FILES, CACHE])
-  if (hit) return hit
-  const fallback = page && FALLBACK && (await cached(asPage(FALLBACK), [CACHE]))
-  if (!fallback) return Response.error()
+  if (hit && (!page || mode === 'navigate')) return hit
+  const copy = hit || (page && FALLBACK && (await cached(asPage(FALLBACK), [CACHE])))
+  if (!copy) return Response.error()
   // An answer of its own has no address, so the page keeps the one that was asked for: a reload opens it once the
-  // network is back. The client router keeps it for no link that was only pointed at.
-  const headers = new Headers(fallback.headers)
-  headers.set('cache-control', 'no-store')
-  return new Response(fallback.body, { headers })
+  // network is back. The client router does not say when it asks ahead, but keeps no page with no-store.
+  const said = new Headers(copy.headers)
+  said.set('cache-control', 'no-store')
+  return new Response(copy.body, { headers: said })
 }
 
 self.addEventListener('fetch', (event) => {

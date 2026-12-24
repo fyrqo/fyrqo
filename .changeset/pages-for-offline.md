@@ -14,4 +14,6 @@ Changes (Apps): a new version is stored completely before the one before it goes
 
 Changes (Apps): in Firefox the start page of an app with languages opens offline, before a first visit too. The worker did not find its copy there and showed the fallback.
 
-Changes (Apps): with client navigation, a link to a page that is not stored shows the `fallback` page at the address that was asked for. The address changed to that of the fallback, and a reload with the network back still said that there was none. A link that was pointed at without a network, and is opened when it is back, shows its page.
+Changes (Apps): with client navigation, a link to a page that is not stored shows the `fallback` page at the address that was asked for. The address changed to that of the fallback, and a reload with the network back still said that there was none.
+
+Changes (Apps): a link that is pointed at without a network, and opened when it is back, shows its page as it is now. The browser, or the client router, had made the page ahead: from the stored copy, or as the `fallback` page.

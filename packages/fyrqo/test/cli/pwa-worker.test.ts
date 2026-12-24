@@ -225,11 +225,29 @@ describe('offline reads come from the app’s own caches', () => {
       const shown = await w.fetch(ask('/never-visited', kind))
       // The client router takes the address of the answer: the fallback must not bring its own.
       expect([await text(shown), shown?.url]).toEqual(['<p>you are offline</p>', ''])
-      // Nor may the router keep it for a link that was only pointed at: the network may be back when it is opened.
-      expect(shown?.headers.get('cache-control')).toBe('no-store')
     }
     // A picture has no fallback.
     expect(await text(await w.fetch(ask('/never-seen.png', 'image')))).toBe('NO ANSWER')
+  })
+
+  test('no copy is kept for a link that is only pointed at: the network may be back when it is opened', async () => {
+    const w = worker({ precache: ['/offline'], fallback: '/offline' })
+    w.serve((path) => answer(`<p>${path}</p>`, { 'cache-control': 'no-cache' }))
+    await w.install()
+    await w.fetch(ask('/about'))
+    w.offline()
+    for (const [path, copy, kept] of [
+      ['/about', '/about', 'no-cache'],
+      ['/never-visited', '/offline', 'no-store'],
+    ] as const) {
+      // The browser shows what it made ahead whatever happened since. With no answer it asks again.
+      const ahead = ask(path, 'navigate', { headers: { 'sec-purpose': 'prefetch;prerender' } })
+      expect(await text(await w.fetch(ahead))).toBe('NO ANSWER')
+      // The client router keeps no page that says `no-store`.
+      const answers = [await w.fetch(ask(path, 'router')), await w.fetch(ask(path))]
+      expect(answers.map((a) => a?.headers.get('cache-control'))).toEqual(['no-store', kept])
+      for (const a of answers) expect(await text(a)).toBe(`<p>${copy}</p>`)
+    }
   })
 })
 
