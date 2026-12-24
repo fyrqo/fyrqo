@@ -70,6 +70,7 @@ export type {
   PluginRoute,
   PluginRust,
   PluginSpec,
+  Ready,
   RuleSchema,
   RunningApp,
   SecurityReport,

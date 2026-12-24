@@ -77,6 +77,7 @@ const HOOKS = {
   audit: true,
   securityReport: true,
   init: true,
+  ready: true,
   onStart: true,
   onStop: true,
   drivers: true,

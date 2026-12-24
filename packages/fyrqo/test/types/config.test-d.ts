@@ -245,3 +245,7 @@ defineConfig({
 defineConfig({ data: { db: { driver: { rust: () => null } } } })
 // @ts-expect-error a native driver has no built-in filesystem settings
 defineConfig({ data: { db: { driver: { rust: 'local_store::db' }, path: 'db.sqlite' } } })
+
+defineConfig({ server: { limits: { requests: 50, connections: 5000 } } })
+// @ts-expect-error the limits of a server are numbers
+defineConfig({ server: { limits: { requests: 'auto' } } })

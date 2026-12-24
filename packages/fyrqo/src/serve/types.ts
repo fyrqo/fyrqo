@@ -13,6 +13,9 @@ export interface FetchApp {
   ): Response | Promise<Response>
 }
 
+/** How a run of a job ended: it is gone, a dead letter, or queued again. */
+export type JobResult = 'done' | 'failed' | 'retry'
+
 /** What runs an app's jobs. */
 export interface JobsRunner {
   stop(grace: number): Promise<void>
@@ -26,6 +29,8 @@ export interface JobsRunner {
  */
 export interface Starts {
   init?(env: Record<string, unknown>): unknown
+  /** `ready` in `src/hooks.ts`: rejects while the app is not ready. The readiness check asks it. */
+  ready?(env: Record<string, unknown>): Promise<void>
   /**
    * `onStart` of the plugins and `src/hooks.ts` (RFC 0031 §5): awaited once every listener is open, before any request
    * is answered (one that comes meanwhile waits); a throw closes the listeners and stops the start.
@@ -47,6 +52,12 @@ export interface Starts {
     readonly driver: string
     start(platform: unknown): JobsRunner
     queueOnly(): void
+    /** The jobs of the build. */
+    readonly names?: readonly string[]
+    /** Whether other processes have the same queue. */
+    shared?(): boolean
+    /** How many jobs are due and have not ended, and how many are dead letters; `undefined`: the queue can't say. */
+    counts?(): Promise<{ waiting: number; dead: number } | undefined>
   }
   /** Ends the connections to the app's channels (`src/channels`), each with its `leave`: a stop begins with it. */
   closeChannels?(): Promise<void>
@@ -113,6 +124,8 @@ export interface Platform {
    * that can't be written is lost and counted (`fyrqo_log_lines_lost_total`), and the server goes on.
    */
   writeLine?: WriteLine | undefined
+  /** Between Fyrqo's own parts: told of each run of a job that ended, for the metrics. */
+  jobRan?: ((job: string, result: JobResult, ms: number) => void) | undefined
   /** Between Fyrqo's own parts: the server writes its log as JSON (`logs()`), so an error is one line of it as well. */
   jsonLog?: boolean
   /**

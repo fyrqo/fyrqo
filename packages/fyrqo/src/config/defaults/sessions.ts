@@ -1,0 +1,8 @@
+/** Whose a session is (RFC 0045 §2). */
+
+/** `regenerate({ owner })`: the `ctx.kv` key of an owner's mark is this and the owner. A new mark ends their sessions. */
+export const SESSION_OWNER_PREFIX = 'fyrqo:session-owner:'
+/** The longest owner of a session, in characters. */
+export const SESSION_OWNER_LENGTH = 256
+/** Seconds an owner's mark is kept longer than a session can live: the clocks of two servers can differ. */
+export const SESSION_CLOCK_SKEW = 3600

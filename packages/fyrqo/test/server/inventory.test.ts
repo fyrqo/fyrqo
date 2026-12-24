@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createHandler, type Hooks, inlineScriptsOf } from '../../src/server/handler.ts'
+import { inlineScriptsOf } from '../../src/server/document.ts'
+import { createHandler, type Hooks } from '../../src/server/handler.ts'
 import {
   headerDifferences,
   type PageScript,

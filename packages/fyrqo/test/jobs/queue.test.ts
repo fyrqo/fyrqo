@@ -20,7 +20,7 @@ import {
   startRunner,
 } from '#jobs'
 import { memoryFiles } from '../../src/cli/testing/context.ts'
-import { deferredQueue, renamed } from '../../src/jobs/queue.ts'
+import { deferredQueue, limited, renamed } from '../../src/jobs/queue.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-jobs-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -155,6 +155,29 @@ for (const [driver, make] of drivers)
       expect(await q.lock('daily@2', 2000, 6000)).toBe(true)
       expect(await q.lock('daily@1', 5001, 9000)).toBe(true)
     })
+    test('counts: what is due and has not ended, and the dead letters, by name', async () => {
+      const q = make()
+      const sorted = async (now: number) =>
+        (await q.counts?.(now))?.sort((a, b) => (a.name < b.name ? -1 : 1))
+      expect(await sorted(2000)).toEqual([])
+      await q.push(record('mail'))
+      await q.push(record('mail'))
+      await q.push(record('mail', { runAt: 5000 }))
+      await q.push(record('x'))
+      expect(await sorted(2000)).toEqual([
+        { name: 'mail', waiting: 2, dead: 0 },
+        { name: 'x', waiting: 1, dead: 0 },
+      ])
+      // One that runs is still in the queue; one that has failed for good is a dead letter.
+      const [taken] = await q.claim('x', 1, 2000, 9000)
+      expect((await sorted(2000))?.[1]).toEqual({ name: 'x', waiting: 1, dead: 0 })
+      if (taken) await q.fail(taken, 'down', null, 2000)
+      expect(await sorted(6000)).toEqual([
+        { name: 'mail', waiting: 3, dead: 0 },
+        { name: 'x', waiting: 0, dead: 1 },
+      ])
+    })
+
     test('two apps with a job of the same name: each takes its own, and has its own ticks', async () => {
       const q = make()
       const web = renamed(q, { send: 'web/send' })
@@ -209,6 +232,18 @@ describe('a queue that several apps use', () => {
     expect(await of(renamed(queue, names, others))).toEqual(['/mail', 'mail', 'gone'])
     expect(await of(renamed(queue, {}, all.slice(1, 3)))).toEqual(['mail', 'invoice', 'gone'])
     expect(await of(deferredQueue(() => queue))).toEqual(all)
+  })
+
+  test('counts leaves out the jobs of the other apps, and passes on that a queue can’t count', async () => {
+    const queue = memoryQueue()
+    for (const name of ['mail', 'web/mail', 'billing/mail']) await queue.push(record(name))
+    expect(await renamed(queue, names, ['billing/mail']).counts?.(2000)).toEqual([
+      { name: '/mail', waiting: 1, dead: 0 },
+      { name: 'mail', waiting: 1, dead: 0 },
+    ])
+    const { counts: _, ...plain } = queue
+    for (const wrapped of [renamed(plain, names), deferredQueue(() => plain), limited(plain)])
+      expect(await wrapped.counts?.(2000)).toBeUndefined()
   })
 })
 

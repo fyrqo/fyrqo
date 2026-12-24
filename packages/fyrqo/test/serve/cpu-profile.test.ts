@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { PROFILE_CPU_MAX_SECONDS, PROFILE_CPU_SECONDS } from '../../src/config/defaults.ts'
+import { profileOf } from '../../src/serve/features.ts'
 import { inspectorProfiler } from '../../src/serve/hosts/inspector.ts'
 import { type CpuProfiler, cpuSeconds, profileResponse } from '../../src/serve/profile.ts'
-import { createServer, profileOf, type ServerInternals } from '../../src/serve/server.ts'
+import { createServer, type ServerInternals } from '../../src/serve/server.ts'
 
 const app = async (): Promise<Response> => new Response('x')
 const env = { FYRQO_PROFILE_TOKEN: 's3cret' }

@@ -123,6 +123,13 @@ export type Handle = (input: {
 export type Init = (input: { env: Record<string, unknown> }) => unknown
 
 /**
+ * `ready` in `src/hooks.ts`: asked by the server's readiness check (`server.health`), once the app has started. While
+ * it throws, or takes longer than `server.health.timeout`, the check answers 503 and no traffic comes. One runs at a
+ * time, for all who ask. What it returns counts for nothing.
+ */
+export type Ready = (app: RunningApp) => unknown
+
+/**
  * `audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs). The host
  * waits for what it promises; an event it fails on is one JSON line on standard error.
  */
@@ -139,6 +146,8 @@ export interface Hooks {
   /** Where `security.report` sends change reports (pages whose scripts or security headers left the inventory). */
   securityReport?: SecurityReporter
   init?: Init
+  /** Asked by the readiness check: a throw is a 503. */
+  ready?: Ready
   /**
    * Runs before the server accepts connections, after the plugins' own (RFC 0031 §5); a throw stops the start. On
    * hosts without a start (Workers, functions), before the first request is answered.
@@ -212,6 +221,8 @@ export type Handler = ((request: Request, platform?: unknown) => Promise<Respons
    * failed, the next call runs it again.
    */
   init?(env?: Record<string, unknown>): Promise<void>
+  /** Runs `ready` from `src/hooks.ts`: rejects while the app is not ready. Set only when there is one. */
+  ready?(env: Record<string, unknown>): Promise<void>
   /**
    * Runs `onStart` of the plugins, then of `src/hooks.ts` (once; later calls get the same promise). Servers call it
    * before they accept connections; it rejects when one throws. Set only when something has `onStart` or `onStop`.

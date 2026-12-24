@@ -4,12 +4,12 @@
  * sessions of a person is to write a new mark: a session with another one is as if there were none. No mark there means
  * that nothing was ended for as long as a session can live. The Rust runtime uses the same keys (`session/owner.rs`).
  */
+import { SESSION_MAX_AGE } from '#config/defaults'
 import {
   SESSION_CLOCK_SKEW,
-  SESSION_MAX_AGE,
   SESSION_OWNER_LENGTH,
   SESSION_OWNER_PREFIX,
-} from '#config/defaults'
+} from '#config/defaults-sessions'
 import { base64url } from '#config/text'
 import { inMemory, type KvStore, paced } from '#data'
 import type { Session } from '#router'

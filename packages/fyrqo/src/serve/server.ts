@@ -1,4 +1,4 @@
-import { processEnv, readEnv, resolveEnv, type Stage, type TraceContext, traceFor } from '#config'
+import { processEnv, readEnv, type TraceContext, traceFor } from '#config'
 import {
   BODY_LIMIT,
   CACHE_STATE_HEADER,
@@ -6,11 +6,12 @@ import {
   CAPACITY_RETRY_AFTER,
   CHANNEL_PREFIX,
   COMPRESSION,
-  ENV_STAGE,
   FORWARDED_HEADERS,
   FORWARDED_HOST,
   HEALTH_PATH,
+  HEALTH_TIMEOUT,
   JOBS_MODE,
+  LIMIT_REQUESTS,
   METRICS_PATH,
   METRICS_TOKEN_ENV,
   OTEL_ENDPOINT_ENV,
@@ -22,8 +23,6 @@ import {
   OTLP_INTERVAL,
   OTLP_QUEUE,
   OTLP_STOP_TIMEOUT,
-  PROFILE_CPU_MAX_SECONDS,
-  PROFILE_PATH,
   PROFILE_TOKEN_ENV,
   READY_PATH,
   REQUEST_ID_HEADER,
@@ -43,23 +42,25 @@ import type { Observe } from '#config/timing'
 import type { TlsPeer } from '#spec'
 import { limitBody } from './body-limit.ts'
 import { busy, Capacity, type CpuClocks, watchCpu } from './capacity.ts'
-import { type Compressor, compressor } from './compress.ts'
+import { compressor } from './compress.ts'
 import type { Counts } from './counts.ts'
 import { assertEnv } from './env.ts'
+import { compressorOf, feature, profileOf, stageOf } from './features.ts'
 import { type Files, listed, nodeFiles } from './files.ts'
 import { Init } from './init.ts'
+import { JobMetrics } from './job-metrics.ts'
 import { redactNames, redactQuery, writeLine } from './log.ts'
 import { Metrics } from './metrics.ts'
 import { type SlowEntry, slowEntry, timingAllowed, told, withServerTiming } from './observe.ts'
 import { Exporter, nowNanos, otelPairs, resourceOf } from './otlp.ts'
-import { type CpuProfiler, type Memory, type Profile, profileResponse } from './profile.ts'
+import { type CpuProfiler, type Memory, profileResponse } from './profile.ts'
 import { clientAddress, readForwarded, validHost } from './proxy.ts'
+import { Readiness } from './readiness.ts'
 import type { ServerLine } from './relay.ts'
 import { within } from './shutdown.ts'
 import { serveStatic } from './static.ts'
 import type {
   AppLike,
-  CompressionOptions,
   ExecutionContext,
   JobsRunner,
   LogEntry,
@@ -110,6 +111,8 @@ export interface Connection {
   peer?: TlsPeer | undefined
   /** The request came to the admin listener (`server.admin`): only the internal endpoints answer there. */
   admin?: boolean | undefined
+  /** It is above `limits.connections`: only the internal endpoints answer, and the connection closes after it. */
+  over?: boolean | undefined
   upgradeWebSocket?: UpgradeWebSocket | undefined
 }
 
@@ -134,59 +137,6 @@ export interface ServerInternals {
   watchBody?: Platform['watchBody']
   /** This server is one of several workers: its number, and its line to the others. */
   worker?: (ServerLine & { id: number }) | undefined
-}
-
-function stageOf(): Stage {
-  const s = readEnv(ENV_STAGE)
-  return s === 'dev' || s === 'preview' ? s : 'production'
-}
-
-function feature<T extends object>(
-  value: boolean | { dev?: boolean; preview?: boolean; production?: boolean } | T | undefined,
-  stage: Stage,
-): T | null {
-  if (value === undefined || value === false) return null
-  if (value === true) return {} as T
-  const keys = Object.keys(value)
-  if (keys.length && keys.every((k) => k === 'dev' || k === 'preview' || k === 'production'))
-    return resolveEnv(value as { dev?: boolean }, stage, false) ? ({} as T) : null
-  return value as T
-}
-
-/** `profile` as a server in `stage` runs it, with `FYRQO_PROFILE_TOKEN`'s value; null when off. */
-export function profileOf(
-  option: ServeOptions['profile'],
-  stage: Stage,
-  tokenSet: unknown,
-): Profile | null {
-  const on = feature<{ path?: string; heap?: boolean; cpuMaxSeconds?: number; slow?: number }>(
-    option,
-    stage,
-  )
-  if (!on) return null
-  const token = typeof tokenSet === 'string' ? tokenSet : ''
-  const open = token !== '' || stage === 'dev'
-  return {
-    path: on.path ?? PROFILE_PATH,
-    token,
-    heap: open,
-    cpu: open,
-    cpuMax: on.cpuMaxSeconds ?? PROFILE_CPU_MAX_SECONDS,
-    timing: open,
-    ...(typeof on.slow === 'number' ? { slow: on.slow } : {}),
-  }
-}
-
-/** `server.compression`'s compressor: from the plugin's code; without it (a host made by hand), none, said once. */
-function compressorOf(
-  options: ServeOptions,
-  settings: CompressionOptions,
-): Pick<Compressor, 'compress'> | null {
-  if (options.compress) return options.compress(settings)
-  console.warn(
-    "[fyrqo] server.compression is on, but the server was started without the compression() plugin's code: answers are not compressed",
-  )
-  return null
 }
 
 /** Normalizes a Fyrqo app, a WinterTC `{ fetch }` object or a plain handler into one call shape. */
@@ -242,7 +192,7 @@ export function serverWith(
     : null
   const health =
     import.meta.fyrqoHostHealth !== false
-      ? feature<{ path?: string; readyPath?: string }>(options.health, stage)
+      ? feature<{ path?: string; readyPath?: string; timeout?: number }>(options.health, stage)
       : null
   const healthPath = health ? (health.path ?? HEALTH_PATH) : null
   const readyPath = health ? (health.readyPath ?? READY_PATH) : null
@@ -304,14 +254,21 @@ export function serverWith(
       : (e: LogEntry) => writeLine(JSON.stringify(e)))
   const log = { writeLine, jsonLog: logs !== null && !logs.write && logs.format !== 'text' }
 
+  const jobMetrics =
+    metrics && app.jobs
+      ? new JobMetrics(app.jobs, (what, error) => logError(log, what, error))
+      : undefined
   /** `server.admin`: the internal endpoints move to the admin listener. */
   const admin = options.admin !== undefined
   const reserve = options.reserve ?? SERVER_RESERVE
+  const requests = options.limits?.requests ?? LIMIT_REQUESTS
   const capacity =
     internals.capacity ??
-    (reserve > 0 && internals.cpu ? new Capacity(reserve, options.queue ?? SERVER_QUEUE) : null)
+    (requests > 0 || (reserve > 0 && internals.cpu)
+      ? new Capacity(reserve, options.queue ?? SERVER_QUEUE, requests || undefined)
+      : null)
   const unwatch =
-    capacity && internals.cpu
+    capacity && internals.cpu && reserve > 0
       ? watchCpu(capacity, internals.cpu, Math.max(1, options.reserveInterval ?? CAPACITY_INTERVAL))
       : null
   const retryAfter = options.retryAfter ?? CAPACITY_RETRY_AFTER
@@ -357,13 +314,20 @@ export function serverWith(
           batch: Math.max(1, telemetry.batch ?? OTLP_BATCH),
           queue: Math.max(1, telemetry.queue ?? OTLP_QUEUE),
           metrics: metrics
-            ? () => ({ snapshot: metrics.snapshot(), inflight, start: metricsSince })
+            ? async () => {
+                const jobs = await jobMetrics?.snapshot()
+                return { snapshot: metrics.snapshot(), inflight, start: metricsSince, jobs }
+              }
             : undefined,
         })
       : null
   /** What this worker has counted. */
-  const counts = (): Counts => metrics?.counts(inflight, exporter?.dropped) ?? {}
-  if (metricsPath) internals.worker?.counting(counts)
+  const counts = (own = inflight): Counts => ({
+    ...metrics?.counts(own, exporter?.dropped),
+    ...jobMetrics?.runs(),
+  })
+  if (metricsPath)
+    internals.worker?.counting(async () => ({ ...(await jobMetrics?.length(false)), ...counts() }))
   // `init` in `src/hooks.ts`: run now; readiness and every request wait for it. One that fails keeps the instance out
   // of rotation (503) instead of serving half started, until a later try works.
   const init = new Init(app.init && (() => app.init?.(env)), restartDelay(options), timer, () =>
@@ -381,6 +345,7 @@ export function serverWith(
   const startJobs = (): void => {
     waitingFor--
     if (waitingFor > 0 || !app.jobs || draining) return
+    jobMetrics?.start()
     if ((options.jobs ?? JOBS_MODE) === 'off') {
       app.jobs.queueOnly()
       if (app.jobs.driver === 'memory')
@@ -395,8 +360,19 @@ export function serverWith(
       waitUntil: (p: Promise<unknown>) => ctxFor().waitUntil(p),
       timer,
       writeLine,
-    })
+      jobRan: jobMetrics && ((job, result, ms) => jobMetrics.ran(job, result, ms)),
+    } satisfies Partial<Platform>)
   }
+  const readiness = new Readiness(
+    () => {
+      const status = draining ? 'draining' : starting ? 'starting' : init.state
+      // The jobs of this server wait, and what a request sends is lost.
+      return status === 'ready' && jobs?.away?.() ? 'no queue' : status
+    },
+    readyPath && app.ready ? async () => app.ready?.(env) : undefined,
+    health?.timeout ?? HEALTH_TIMEOUT,
+    (what, error) => logError(log, what, error),
+  )
   const tasks = new Set<Promise<unknown>>()
   let waiters: (() => void)[] = []
   const settle = (): void => {
@@ -469,18 +445,23 @@ export function serverWith(
       if (answer) return { response: await answer, id, ip }
     }
     if (connection?.admin) return { response: notFound(), id, ip }
+    if (connection?.over) return { response: busy(retryAfter), id, ip }
 
     // Its channels are closed. The client tries again, and another server answers.
     if (draining && request.method === 'GET' && url.pathname.startsWith(CHANNEL_PREFIX))
       return { response: busy(START_RETRY_AFTER), id, ip }
 
-    // Past the internal endpoints, which answer at once: the reserve (RFC 0026).
+    // Past the internal endpoints, which answer at once: the reserve (RFC 0026) and `limits.requests`. A place is held
+    // until the answer is there, not until the client has it: one who reads slowly keeps nobody waiting.
     const peer = connection?.peer
     if (!capacity)
       return { response: await run(request, id, ip, upgrade, trace, observe, peer), id, ip }
-    let admitted = capacity.admit()
+    let admitted = capacity.admit(request)
     if (typeof admitted !== 'boolean') admitted = await admitted
-    if (!admitted) return { response: busy(retryAfter), id, ip }
+    if (!admitted) {
+      const left = request.signal.aborted
+      return { response: left ? new Response(null, { status: 499 }) : busy(retryAfter), id, ip }
+    }
     try {
       return { response: await run(request, id, ip, upgrade, trace, observe, peer), id, ip }
     } finally {
@@ -499,15 +480,8 @@ export function serverWith(
         { status: draining ? 'draining' : 'ok' },
         { status: draining ? 503 : 200, headers: { 'cache-control': 'no-store' } },
       )
-    if (import.meta.fyrqoHostHealth !== false && readyPath && url.pathname === readyPath && read) {
-      let status: string = draining ? 'draining' : starting ? 'starting' : init.state
-      // The jobs of this server wait, and what a request sends is lost.
-      if (status === 'ready' && jobs?.away?.()) status = 'no queue'
-      return Response.json(
-        { status },
-        { status: status === 'ready' ? 200 : 503, headers: { 'cache-control': 'no-store' } },
-      )
-    }
+    if (import.meta.fyrqoHostHealth !== false && readyPath && url.pathname === readyPath && read)
+      return readiness.answer()
     if (import.meta.fyrqoHostProfile !== false && profile && url.pathname === profile.path && read)
       return profileResponse(request, url, profile, {
         runtime: host,
@@ -526,7 +500,7 @@ export function serverWith(
   /** The metrics: of this server, or of all workers together. */
   async function scrape(metrics: Metrics): Promise<Response> {
     // Without the scrape itself, which the other counts leave out as well.
-    const own = metrics.counts(inflight - 1, exporter?.dropped)
+    const own = { ...(await jobMetrics?.length(true)), ...counts(inflight - 1) }
     const all = internals.worker ? await internals.worker.counted(own) : own
     // Those of one worker would look like counters that went back.
     if (!all) return busy(retryAfter)
@@ -605,6 +579,8 @@ export function serverWith(
       draining = true
       for (const stop of timers) stop()
       timers.clear()
+      readiness.end()
+      jobMetrics?.end()
       jobsStopped ??= jobs?.stop(grace)
       channelsClosed ??= app.closeChannels?.()
     },
@@ -621,6 +597,8 @@ export function serverWith(
     async stop(ms) {
       const deadline = performance.now() + ms
       const left = (): number => Math.max(0, deadline - performance.now())
+      // The requests that still run may never end. Who waits for their place hears it, and asks another server.
+      capacity?.close()
       // Before `onStop`, which may close their database. A queue that is away leaves it half of the time.
       if (jobsStopped) await within(jobsStopped, ms / 2)
       if (app.stop && !(await within(app.stop(), left())))
@@ -689,8 +667,9 @@ export function serverWith(
             )
         }
         let response = compression ? await compression.compress(request, raw, immutablePrefix) : raw
-        if (id || draining)
-          response = withHeaders(response, id && idHeader ? [[idHeader, id]] : [], draining)
+        const last = draining || connection?.over === true
+        if (id || last)
+          response = withHeaders(response, id && idHeader ? [[idHeader, id]] : [], last)
         const ms = performance.now() - started
         if (import.meta.fyrqoHostProfile !== false && timed)
           response = withServerTiming(response, entries, ms)

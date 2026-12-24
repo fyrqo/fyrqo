@@ -240,8 +240,18 @@ export const serverSpec: Spec = {
           d.REQUEST_TIMEOUT,
         ),
         keepAliveTimeout: num(
-          'Seconds a connection stays open without a request. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own. `0`: no limit.',
+          'Seconds a connection stays open without a request. With `connections` on Node and the Rust server the default is 75. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own. `0`: no limit.',
           d.KEEP_ALIVE_TIMEOUT,
+        ),
+        requests: whole(
+          'Requests that run at once in a TypeScript worker, or in the Rust server; more wait in `server.queue`. `0`: no limit.',
+          d.LIMIT_REQUESTS,
+          0,
+        ),
+        connections: whole(
+          'Connections that are open at once in a worker on Node, or in the Rust server. One more closes the longest idle one, and gets a 503 when none is idle. Not on Bun and Deno. `0`: no limit.',
+          d.LIMIT_CONNECTIONS,
+          0,
         ),
       },
     },
@@ -311,8 +321,13 @@ export const serverSpec: Spec = {
           keys: {
             path: str('Liveness path: 200 while serving, 503 while draining.', d.HEALTH_PATH),
             readyPath: str(
-              'Readiness path: 503 until `init` in `src/hooks.ts` has finished, while the queue of the jobs does not answer, and while draining.',
+              'Readiness path: 503 until `init` in `src/hooks.ts` has finished, while its `ready` fails, while the queue of the jobs does not answer, and while draining.',
               d.READY_PATH,
+            ),
+            timeout: whole(
+              'Milliseconds that `ready` in `src/hooks.ts` may take. After that the readiness check answers 503.',
+              d.HEALTH_TIMEOUT,
+              1,
             ),
           },
         },

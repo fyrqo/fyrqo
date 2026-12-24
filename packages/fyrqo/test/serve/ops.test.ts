@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { createServer, profileOf } from '../../src/serve/server.ts'
+import { profileOf } from '../../src/serve/features.ts'
+import { createServer } from '../../src/serve/server.ts'
 import type { Platform } from '../../src/serve/types.ts'
 import { createHandler } from '../../src/server/handler.ts'
 import { serverLifecycle } from '../../src/server/plugins.ts'

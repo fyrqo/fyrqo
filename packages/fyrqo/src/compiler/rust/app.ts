@@ -485,7 +485,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     const isAsync = hooks.locals.get(hooks.exports.get(name) ?? '')?.async === true
     return `  b = b.${method}(fyrqo::app::error_fn(|v| async move { Ok(${fn}(v)${isAsync ? '.await' : ''}?) }));\n`
   }
-  /** One that gets a context as well: the request's, or for `onStart` and `onStop` one that holds the stores. */
+  /** One that gets a context as well: the request's, or for `ready`, `onStart` and `onStop` one that holds the stores. */
   const contextHook = (name: string, method: string): string => {
     const fn = hooks ? exportFn(hooks, name) : undefined
     return fn
@@ -529,9 +529,11 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
         `  b = b.made_plugin(${p.maker}(fyrqo::serde_json::from_str(${rustStr(p.options)}).unwrap_or_default()));\n`,
     )
     .join('')
-  // `onStart` and `onStop` in src/hooks.ts (RFC 0031 §5): run with `{ env }` and the app's stores.
+  // `onStart`, `onStop` (RFC 0031 §5) and `ready` in src/hooks.ts: run with `{ env }` and the app's stores.
   const lifecycleHooks =
-    contextHook('onStart', 'on_start_ctx') + contextHook('onStop', 'on_stop_ctx')
+    contextHook('onStart', 'on_start_ctx') +
+    contextHook('onStop', 'on_stop_ctx') +
+    contextHook('ready', 'ready_ctx')
   const loading = scan.loading.map((l) => `    (${rustStr(l.pattern)}, ${renderOf(mod(l.file))})`)
 
   const rustList = (made: Map<string, string>) =>

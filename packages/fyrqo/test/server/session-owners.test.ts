@@ -4,7 +4,7 @@
  * Rust runtime is held to the same by `crates/fyrqo/tests/session_owners.rs`.
  */
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { SESSION_CLOCK_SKEW } from '../../src/config/defaults.ts'
+import { SESSION_CLOCK_SKEW } from '../../src/config/defaults/sessions.ts'
 import { type KvStore, memoryKv } from '../../src/data/index.ts'
 import { sqliteKv } from '../../src/data/sqlite.ts'
 import type { RequestContext, RouteDef } from '../../src/router/index.ts'

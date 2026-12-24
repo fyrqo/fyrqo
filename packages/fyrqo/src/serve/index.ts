@@ -5,6 +5,7 @@ export { deployAddress, parseArgs, withDeployArgs } from './args.ts'
 export { limitBody } from './body-limit.ts'
 export { compressor, negotiate, streamCompress } from './compress.ts'
 export { assertEnv, missingEnv, missingEnvMessage } from './env.ts'
+export { profileOf } from './features.ts'
 export { type Files, nodeFiles } from './files.ts'
 export { type Address, addresses, addressText } from './listen.ts'
 export {
@@ -15,7 +16,7 @@ export {
   profileResponse,
 } from './profile.ts'
 export { clientAddress, type Forwarded, readForwarded } from './proxy.ts'
-export { type Connection, createServer, type FyrqoServer, profileOf, toHandler } from './server.ts'
+export { type Connection, createServer, type FyrqoServer, toHandler } from './server.ts'
 export type { Running } from './shutdown.ts'
 export { fileEtag, noneMatch, parseRange, serveStatic } from './static.ts'
 export type * from './types.ts'

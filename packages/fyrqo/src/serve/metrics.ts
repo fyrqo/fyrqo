@@ -5,6 +5,7 @@
  */
 import { ISR_STATES, METRICS_BUCKETS } from '#config/defaults'
 import { type Counts, IN_FLIGHT } from './counts.ts'
+import { jobLines } from './job-metrics.ts'
 import { linesLost } from './log.ts'
 
 const STATES: ReadonlySet<string> = new Set(ISR_STATES)
@@ -132,6 +133,7 @@ export class Metrics {
         '# TYPE fyrqo_telemetry_spans_dropped_total counter',
         `fyrqo_telemetry_spans_dropped_total ${of('spans dropped')}`,
       )
+    lines.push(...jobLines(all, label))
     return `${lines.join('\n')}\n`
   }
 }

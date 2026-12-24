@@ -110,6 +110,7 @@
       "#config/defaults-navigation": ["./packages/fyrqo/src/config/defaults/navigation.ts"],
       "#config/defaults-schema": ["./packages/fyrqo/src/config/defaults/schema.ts"],
       "#config/defaults-services": ["./packages/fyrqo/src/config/defaults/services.ts"],
+      "#config/defaults-sessions": ["./packages/fyrqo/src/config/defaults/sessions.ts"],
       "#config/deps-map.json": ["./packages/fyrqo/src/config/deps-map.json"],
       "#config/*": ["./packages/fyrqo/src/config/*.ts"],
       "#core": ["./packages/fyrqo/src/core/index.ts"],

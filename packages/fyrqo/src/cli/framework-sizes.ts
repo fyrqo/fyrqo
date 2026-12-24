@@ -170,8 +170,9 @@ export const BUDGETS = {
   // 14.36 KB until the copies of a `cacheKey` were for the build that saved them, and had a bound in the storage:
   // +122 B, 14,698 → 14,820 B, for apps that import `resource`. 14.48 KB until the effects of a request's stores ended
   // with it: the same code (41,574 B) with other names, +13 B. 14.49 KB until `searchParam` read the address after the
-  // step out of a menu's history entry, not in the middle of it: 14,844 B.
-  'store-full': 14.5 * 1024,
+  // step out of a menu's history entry, not in the middle of it: 14,844 B. 14.5 KB until a boundary took the error of any
+  // child (`#core`, which this leaves out): the same code (40.63 KB) with other names, +10 B.
+  'store-full': 14.53 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):

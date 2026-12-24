@@ -108,6 +108,10 @@ export const CLASSES: Record<string, DefaultClass> = {
   OTLP_RETRY_MAX_DELAY: fixed('Bound that pause, so a collector that is back is found soon.'),
   LOG_BUFFER_BYTES: fixed('Bound the memory of log lines nobody reads.'),
   LOG_ERRORS: fixed('Bound one entry of the log when errors name each other as their cause.'),
+  KEEP_ALIVE_TIMEOUT_LIMITED: option('server.limits.keepAliveTimeout'),
+  CONNECTIONS_OVER: fixed(
+    'Only for as long as a refusal takes. Fewer would cut off health checks in a flood of new connections.',
+  ),
   ACCEPT_RETRY_MS: fixed('Back off after a socket accept error to avoid a busy loop.'),
   ACCEPT_LOG_MS: fixed('Such errors come many times a second. One line a minute says all of it.'),
   CONNECTION_RUNS: fixed(
@@ -169,6 +173,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   LOOP_TURN: fixed(
     'How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn.',
+  ),
+  READY_LOST: fixed(
+    'So many times `server.health.timeout`: long enough for a check that is only slow, and an answer that was lost keeps no server away for good.',
   ),
   START_RETRY_AFTER: fixed(
     'Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it.',
@@ -537,6 +544,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   JOBS_KEY_PREFIX: fixed(
     "The `ctx.kv` keys the `cloudflare-queues` driver keeps a job's `key` under: Fyrqo's own, apart from the app's.",
+  ),
+  JOBS_METRICS_BUCKETS: fixed(
+    'What a dashboard over several apps can compare; from a job that only writes a row to one of half an hour.',
+  ),
+  JOBS_COUNT_TIMEOUT: fixed(
+    'A scraper has its own limit, often 10 seconds: the other metrics come in time without the count of the queue.',
   ),
   JOBS_CRON_PATH: fixed(
     "One of Fyrqo's own paths (`/_fyrqo/…`): the build writes it into the host's cron config, so it must not move under it.",

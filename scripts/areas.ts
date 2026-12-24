@@ -23,6 +23,7 @@ export const AREAS = {
     'defaults-navigation': 'defaults/navigation.ts',
     'defaults-schema': 'defaults/schema.ts',
     'defaults-services': 'defaults/services.ts',
+    'defaults-sessions': 'defaults/sessions.ts',
     'all-defaults': 'all-defaults.ts',
     'deps-map.json': 'deps-map.json',
     download: 'download.ts',

@@ -175,6 +175,7 @@ test('a member of a context reads as in TypeScript or stops the build', () => {
 test('the arguments of the hooks read as in TypeScript or stop the build', () => {
   covers('app', APP_USES, started, HOOKS)
   covers('app', APP_USES, (body) => started(body).replace('onStart', 'onStop'), HOOKS)
+  covers('app', APP_USES, (body) => started(body).replace('onStart', 'ready'), HOOKS)
   covers('failure', FAILURE_USES, failed, HOOKS)
   covers('failure.ctx', { ...CONTEXT_USES, job: true }, failed, HOOKS, true)
   covers('failure.job', JOB_USES, failed, HOOKS)
@@ -194,7 +195,7 @@ test('the arguments of the hooks read as in TypeScript or stop the build', () =>
   expect(
     refused('export async function onStart({ env, session }) { return env.A }', HOOKS),
   ).toMatch(
-    /`session` of the app in `onStart` and `onStop` is not portable: the Rust runtime has `env`, `kv`, `db`, `files`, `kvs` and `dbs`\./,
+    /`session` of the app in `ready`, `onStart` and `onStop` is not portable: the Rust runtime has `env`, `kv`, `db`, `files`, `kvs` and `dbs`\./,
   )
   expect(refused('export function init({ kv }) { return 1 }', HOOKS)).toMatch(/`kv` of `init`'s/)
   expect(refused('export function handleError({ error }) { return error.code }', HOOKS)).toMatch(
@@ -316,7 +317,7 @@ test('head finds the data of the context, and says where the rest is read', () =
 
 test('env in the hooks holds vars and secrets, and names a binding that it lacks', () => {
   const bindings = { DB: 'd1', AI: 'ai', API: 'var', TOKEN: 'secret' }
-  for (const name of ['init', 'onStart', 'onStop']) {
+  for (const name of ['init', 'ready', 'onStart', 'onStop']) {
     const hook = (use: string): string => `export async function ${name}({ env }) { return ${use} }`
     for (const use of ['env.API', 'env.TOKEN', 'env.PORT'])
       expect(refused(hook(use), HOOKS, { bindings })).toBeUndefined()
@@ -328,6 +329,7 @@ test('env in the hooks holds vars and secrets, and names a binding that it lacks
 test('the hooks run in Rust with what they are given, taken or not', () => {
   const ctx = 'ctx: std::sync::Arc<fyrqo::Ctx>, p0: fyrqo::Value'
   for (const [name, params] of [
+    ['ready', ctx],
     ['onStart', ctx],
     ['onStop', ctx],
     ['handleError', ctx],

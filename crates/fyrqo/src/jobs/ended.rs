@@ -57,6 +57,9 @@ impl Jobs {
             (Some(_), Some(_)) => ("retry", Outcome::Retry),
             (Some(_), None) => ("failed", Outcome::Failed),
         };
+        if let Some(ran) = self.ran.get() {
+            ran(&job.name, event, *took);
+        }
         self.log(event, job, Some(*took), error.as_deref());
         if let (Some(error), None) = (error, run_at) {
             self.report(error, ctx);

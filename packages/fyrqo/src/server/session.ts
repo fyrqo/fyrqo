@@ -589,10 +589,7 @@ function sessionOf(
   const t = now()
   // A new session's id is drawn when something reads it or it is written: '' until then.
   let state: Payload = payload ?? { i: '', d: {}, c: t, a: t }
-  const idOf = (): string => {
-    if (!state.i) state.i = newId()
-    return state.i
-  }
+  const idOf = (): string => (state.i ||= newId())
   let dirty = false
   let destroyed = false
   const session: Session = {

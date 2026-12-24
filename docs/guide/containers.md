@@ -199,7 +199,7 @@ On a read-only root filesystem, mount a volume at that path.
 | Probe | Path | 200 | 503 |
 | --- | --- | --- | --- |
 | liveness | `/_fyrqo/health` | the process serves | shutdown has begun |
-| readiness | `/_fyrqo/ready` | `init` in `src/hooks.ts` has finished | before that, after `init` threw until a later try works, while the queue of the app's jobs does not answer, and during shutdown |
+| readiness | `/_fyrqo/ready` | `init` in `src/hooks.ts` has finished | before that, after `init` threw until a later try works, while the queue of the app's jobs does not answer, while [`ready`](/docs/deployment#your-own-check-ready) in `src/hooks.ts` fails, and during shutdown |
 
 - **Probes don't wait in the queue.** At the CPU limit (`server.reserve`), requests wait in a queue, but probes,
   metrics and profiles answer at once. A busy pod is not restarted for being busy. A probe still waits for the page that

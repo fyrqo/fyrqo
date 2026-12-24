@@ -109,7 +109,7 @@ export default defineConfig({
 
 Fyrqo ships the queue interface and these drivers; a driver for another product (a broker, a hosted queue) is the app's or that product's code.
 
-**Your own queue** is any object with the methods of the `JobQueue` interface: `push`, `claim`, `complete`, `fail`, `release`, `failed`, `retry` and `lock` (`unlock` and `names` are optional). Export it with your [other drivers](/docs/storage#your-own-driver), as the object or as a function of the environment that makes it. It takes the place of `jobs.driver`, on the TypeScript runtime:
+**Your own queue** is any object with the methods of the `JobQueue` interface: `push`, `claim`, `complete`, `fail`, `release`, `failed`, `retry` and `lock` (`unlock`, `names` and `counts` are optional). Export it with your [other drivers](/docs/storage#your-own-driver), as the object or as a function of the environment that makes it. It takes the place of `jobs.driver`, on the TypeScript runtime:
 
 <!-- TypeScript runtime only: a driver of the Rust server is written in Rust -->
 ```ts title="src/hooks.ts"
@@ -212,6 +212,42 @@ Jobs compile to Rust with the rest of the app (`--runtime rust`): `run` becomes 
 
 - `fyrqo dev` logs each job as it is queued, run, retried or failed. A built server writes one JSON line per run that ends (`{"job": {"event", "name", "id", "attempt", "ms", "requestId"}}`, with `error` when it failed; `event` is `done`, `retry` or `failed`).
 - `fyrqo jobs` lists the jobs of the last build, their options and the next run of each schedule. `fyrqo jobs failed`, `retry <id>` and `send <name> [json]` reach a `database` queue from the terminal ([CLI](/docs/cli)).
+
+### Metrics
+
+With [`metrics()`](/docs/deployment#health-readiness-and-metrics) on, a server's metrics have its jobs, the same from
+both runtimes:
+
+| Metric | What it says |
+| --- | --- |
+| `fyrqo_jobs_waiting` | Jobs whose time has come and that have not ended. One that runs is still among them, a delayed one is not |
+| `fyrqo_jobs_dead` | Dead letters in the queue |
+| `fyrqo_job_runs_total{job,result}` | Runs that ended: `done`, `retry` (failed, and it runs again) or `failed` (a dead letter now). It starts at 0 for every job |
+| `fyrqo_job_duration_seconds{job}` | How long the runs took, as a histogram from 10 ms to 30 minutes |
+| `fyrqo_job_last_success_timestamp_seconds{job}` | When a run last succeeded, in Unix time |
+
+A nightly report that did not run is then an alert:
+
+```yaml
+# Prometheus: no success for 26 hours. `max` over the instances, as each knows of its own runs.
+- alert: NightlyReportMissing
+  expr: time() - max(fyrqo_job_last_success_timestamp_seconds{job="nightly-report"}) > 26 * 3600
+```
+
+- **Each process counts the runs it made**, since its start. TypeScript workers of one machine are added up. After a
+  restart there is no last success until the next one, so keep the alert's `for` longer than a deployment takes.
+- **The queue is counted when a scrape asks**, one count at a time. The `database` driver counts from its index and
+  reads no job. Instances that share a queue each say the same two numbers: take the `max`, not the `sum`. With
+  `memory` each process has a queue of its own.
+- **When the queue does not answer** in 2 seconds, the two numbers are left out of that scrape, and the rest is there.
+  A queue of your own has them with the optional method `counts(now)`: `name`, `waiting` and `dead` for each job.
+- **`--jobs only` has no HTTP**, so nobody can scrape it. Its numbers go out with
+  [telemetry](/docs/deployment#tracing-opentelemetry), as `fyrqo.jobs.waiting`, `fyrqo.jobs.dead`, `fyrqo.job.runs`,
+  `fyrqo.job.duration` and `fyrqo.job.last_success`. The two gauges are also at the servers that take the requests, with
+  `--jobs off` too.
+- `job` is a name of the build, and `""` for a job under a name that it does not have. A run that a stop has cut off is
+  not counted: the job goes back to the queue.
+- Hosts that run jobs without a server of Fyrqo's (Workers, Vercel, Netlify, Lambda) have no metrics.
 
 ## Testing
 

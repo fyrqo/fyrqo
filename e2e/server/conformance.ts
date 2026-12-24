@@ -501,11 +501,12 @@ const checks: Check[] = [
 ]
 
 /** Starts a server and waits for its `ready <port>`. `terminal`: at a terminal of its own, which Ctrl+C is typed at. */
-async function launch(name: string, cmd: string[], terminal = false) {
+async function launch(name: string, cmd: string[], terminal = false, options = {}) {
   const args = [...cmd, '--port', '0', '--include', '/']
   const env = {
     ...process.env,
     CONFORMANCE_STATIC: site,
+    CONFORMANCE_OPTIONS: JSON.stringify(options),
     OTEL_EXPORTER_OTLP_ENDPOINT: collector.url.href,
   }
   const text = new TextDecoder()
@@ -541,6 +542,60 @@ async function drains(proc: Bun.Subprocess, base: string): Promise<true | string
   }
   const [text, code] = await Promise.all([pending, proc.exited])
   return ok(text === 'done' && code === 0, `${text} exit ${code}`)
+}
+
+/** The 503 of a full server, without what differs from one answer to the next. */
+const BUSY = [
+  'HTTP/1.1 503 Service Unavailable',
+  'cache-control: no-store',
+  'content-type: application/problem+json',
+  'retry-after: 1',
+  '{"type":"about:blank","title":"Service Unavailable","status":503,"detail":"Service Unavailable","message":"Service Unavailable"}',
+]
+const missing = (answer: string): string[] =>
+  BUSY.filter((part) => !answer.toLowerCase().includes(part.toLowerCase()))
+
+/** `server.limits.requests` and `limits.connections` (RFC 0045): the same refusal, and health checks at once. */
+async function limits(name: string, cmd: string[]): Promise<true | string> {
+  const options = { limits: { requests: 2, connections: 4 }, queue: 1 }
+  const { proc, port, base } = await launch(name, cmd, false, options)
+  const sockets: ReturnType<typeof connect>[] = []
+  try {
+    // Two run, one waits, one is refused.
+    const slow = Array.from({ length: 4 }, () => rawGet(base, '/slow'))
+    await Bun.sleep(150)
+    const healthy = await rawGet(base, '/_fyrqo/health')
+    if (!healthy.includes('200 OK')) return `health while all is full: ${healthy}`
+    const answers = await Promise.all(slow)
+    const refused = answers.filter((answer) => !answer.includes('200 OK'))
+    if (refused.length !== 1 || missing(refused[0] ?? '').length > 0)
+      return `of four: ${JSON.stringify(refused)}`
+    // Bun and Deno do not tell of their connections.
+    if (name !== 'node' && name !== 'rust') return true
+    const closed: number[] = []
+    const upgrade = [
+      'GET /_fyrqo/ch/echo HTTP/1.1\r\nHost: internal\r\nConnection: Upgrade\r\nUpgrade: websocket',
+      'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n',
+    ].join('\r\n')
+    // The first is idle, four WebSockets are not.
+    for (const [i, head] of ['', upgrade, upgrade, upgrade, upgrade].entries()) {
+      const socket = connect(port, '127.0.0.1')
+      sockets.push(socket)
+      socket.on('close', () => closed.push(i))
+      socket.on('error', () => {})
+      socket.resume()
+      if (head) socket.write(head)
+      await Bun.sleep(100)
+    }
+    if (closed.join() !== '0') return `closed: ${closed.join()}, not the idle one`
+    const busy = await rawGet(base, '/cookies')
+    if (missing(busy).length > 0) return `without: ${missing(busy).join()}: ${busy}`
+    const ready = await rawGet(base, '/_fyrqo/ready')
+    return ok(ready.includes('200 OK') && closed.length === 1, `ready: ${ready}, closed: ${closed}`)
+  } finally {
+    for (const socket of sockets) socket.destroy()
+    proc.kill('SIGKILL')
+  }
 }
 
 /** At a terminal the first Ctrl+C lets what is in flight finish, the second ends the server at once. */
@@ -583,6 +638,7 @@ async function run(name: string): Promise<boolean> {
       async () => ok(asked === 2, `${asked} times`),
     ],
     ['a second Ctrl+C at a terminal ends it at once', () => interrupted(name, cmd)],
+    ['limits: who waits, who is refused, who makes room', () => limits(name, cmd)],
   ]
   let failed = 0
   try {

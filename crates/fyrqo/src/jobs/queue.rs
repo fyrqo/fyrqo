@@ -47,11 +47,25 @@ pub trait JobQueue: MaybeSend + MaybeSync {
     fn names(&self, _now: f64) -> BoxFuture<'_, Result<Vec<(String, u64)>>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+    /// For the metrics: how many jobs of each name are due at `now` and have not ended (one that runs is still in the
+    /// queue), and how many are dead letters. Asked at each scrape, so it should not read every job. With `None` the
+    /// metrics leave the two numbers out.
+    fn counts(&self, _now: f64) -> BoxFuture<'_, Result<Option<Vec<QueueCount>>>> {
+        Box::pin(async { Ok(None) })
+    }
     /// Whether all instances of the app see these locks. A queue of the app's own has to see to that.
     #[doc(hidden)]
     fn is_shared(&self) -> bool {
         true
     }
+}
+
+/// The jobs of one name in a queue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueueCount {
+    pub name: String,
+    pub waiting: u64,
+    pub dead: u64,
 }
 
 /// `queue`, where the jobs in `names` of the manifest have another name: apps with one queue can each have a job
@@ -147,6 +161,13 @@ impl JobQueue for Renamed {
             let known = self.queue.names(now).await?.into_iter();
             let known = known.filter(|(name, _)| !self.others.contains(name));
             Ok(known.map(|(name, jobs)| (self.here.get(&name).cloned().unwrap_or(name), jobs)).collect())
+        })
+    }
+    fn counts(&self, now: f64) -> BoxFuture<'_, Result<Option<Vec<QueueCount>>>> {
+        Box::pin(async move {
+            let Some(known) = self.queue.counts(now).await? else { return Ok(None) };
+            let own = known.into_iter().filter(|count| !self.others.contains(&count.name));
+            Ok(Some(own.map(|c| QueueCount { name: self.here.get(&c.name).cloned().unwrap_or(c.name), ..c }).collect()))
         })
     }
     fn is_shared(&self) -> bool {
@@ -299,6 +320,19 @@ impl JobQueue for MemoryQueue {
             job.failed_at = None;
             s.held.insert(job.id.clone(), Held { job, until: 0.0 });
             true
+        }))
+    }
+    fn counts(&self, now: f64) -> BoxFuture<'_, Result<Option<Vec<QueueCount>>>> {
+        ready(self.with(|s| {
+            let mut names: HashMap<&str, (u64, u64)> = HashMap::new();
+            for held in s.held.values().filter(|h| h.job.run_at <= now) {
+                names.entry(&held.job.name).or_default().0 += 1;
+            }
+            for job in &s.dead {
+                names.entry(&job.name).or_default().1 += 1;
+            }
+            let counts = names.into_iter();
+            Some(counts.map(|(name, (waiting, dead))| QueueCount { name: name.to_string(), waiting, dead }).collect())
         }))
     }
     fn unlock<'a>(&'a self, key: &'a str, until: f64) -> BoxFuture<'a, Result<()>> {

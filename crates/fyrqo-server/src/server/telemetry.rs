@@ -60,19 +60,36 @@ impl Server {
     /// Sends the queued spans and the metrics to the collector (`telemetry`); nothing without it.
     pub async fn flush_telemetry(&self) {
         if let Some(t) = &self.telemetry {
-            t.exporter.flush(self.counts(t)).await;
+            t.exporter.flush(self.counts(t).await).await;
         }
     }
 
     /// The last send, once `onStop` has run: at most `telemetry.stopTimeout`, and no more than is `left` for the stop.
     pub async fn stop_telemetry(&self, left: std::time::Duration) {
         if let Some(t) = &self.telemetry {
-            t.exporter.stop(left.min(t.stop_timeout), self.counts(t)).await;
+            t.exporter.stop(left.min(t.stop_timeout), self.counts(t).await).await;
         }
     }
 
-    fn counts(&self, t: &Telemetry) -> Option<crate::otlp::Counts> {
-        self.metrics.as_ref().map(|m| (m.snapshot(), self.inflight(), t.since))
+    async fn counts(&self, t: &Telemetry) -> Option<crate::otlp::Counts> {
+        let m = self.metrics.as_ref()?;
+        let jobs = self.jobs_snapshot().await;
+        Some(crate::otlp::Counts { requests: m.snapshot(), inflight: self.inflight(), start: t.since, jobs })
+    }
+
+    /// What this server has counted of its jobs, when it counts and has any.
+    pub(super) async fn jobs_snapshot(&self) -> Option<super::JobsSnapshot> {
+        match &self.job_metrics {
+            Some(jobs) => Some(jobs.snapshot(|| Arc::new(self.background())).await),
+            None => None,
+        }
+    }
+
+    /// The jobs may be counted from now on: the app has started.
+    pub(crate) fn count_jobs(&self) {
+        if let Some(jobs) = &self.job_metrics {
+            jobs.start();
+        }
     }
 
     /// How often `flush_telemetry` runs, when `telemetry` is on.

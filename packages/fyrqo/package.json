@@ -345,6 +345,10 @@
       "types": "./dist/config/defaults/services.d.ts",
       "default": "./src/config/defaults/services.ts"
     },
+    "#config/defaults-sessions": {
+      "types": "./dist/config/defaults/sessions.d.ts",
+      "default": "./src/config/defaults/sessions.ts"
+    },
     "#config/deps-map.json": "./src/config/deps-map.json",
     "#config/*": {
       "types": "./dist/config/*.d.ts",

@@ -19,6 +19,7 @@ import {
   job,
   type MemoryQueueOptions,
   memoryQueue,
+  type QueueCounts,
   type RetryOptions,
   type SendArgs,
   type SendOptions,
@@ -95,6 +96,10 @@ expectTypeOf<MemoryQueueOptions>().toEqualTypeOf<{ maxQueued?: number; maxFailed
 expectTypeOf(databaseQueue).parameter(0).toEqualTypeOf<RequestContext['db']>()
 expectTypeOf(databaseQueue).returns.toEqualTypeOf<JobQueue>()
 expectTypeOf<JobQueue['push']>().toEqualTypeOf<(job: JobRecord) => Promise<string>>()
+expectTypeOf<NonNullable<JobQueue['counts']>>().returns.toEqualTypeOf<
+  Promise<QueueCounts[] | undefined>
+>()
+expectTypeOf<QueueCounts>().toEqualTypeOf<{ name: string; waiting: number; dead: number }>()
 expectTypeOf<JobQueue['claim']>().returns.toEqualTypeOf<Promise<JobRecord[]>>()
 expectTypeOf<JobRecord>().toExtend<{
   id: string

@@ -133,7 +133,7 @@ export interface Given {
 }
 
 const RUNNING: Given = {
-  shape: closed('the app in `onStart` and `onStop`', {
+  shape: closed('the app in `ready`, `onStart` and `onStop`', {
     env: ENV,
     ...stores('kv', 'db', 'files', 'kvs', 'dbs'),
   }),
@@ -141,6 +141,7 @@ const RUNNING: Given = {
 }
 const HOOKS: Readonly<Record<string, Given>> = {
   init: { shape: closed("`init`'s argument", { env: ENV }) },
+  ready: RUNNING,
   onStart: RUNNING,
   onStop: RUNNING,
   handleError: {

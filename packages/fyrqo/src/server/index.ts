@@ -20,6 +20,12 @@ export {
   defineDeploymentPeer,
   defineDeploymentState,
 } from './deployment.ts'
+export {
+  type InlineScript,
+  inlineScriptBodies,
+  inlineScriptsOf,
+  inlineStyleBodies,
+} from './document.ts'
 export { etagCode } from './etag.ts'
 export { type FetchPublicInit, fetchPublic } from './fetch-public.ts'
 export type {
@@ -35,7 +41,7 @@ export type {
   HookContext,
   Hooks,
   Init,
-  InlineScript,
+  Ready,
   ResponseChecker,
   SearchParser,
   TypedResponse,
@@ -46,9 +52,6 @@ export {
   defer,
   error,
   HttpError,
-  inlineScriptBodies,
-  inlineScriptsOf,
-  inlineStyleBodies,
   json,
   notFound,
   redirect,

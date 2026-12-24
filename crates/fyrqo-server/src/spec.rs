@@ -136,9 +136,15 @@ pub struct LimitOptions {
     /// Milliseconds to receive the whole request. Default 60 000.
     #[serde(rename = "requestTimeout", default, skip_serializing_if = "Option::is_none")]
     pub request_timeout: Option<u64>,
-    /// Seconds an idle keep-alive connection stays open. Default 5.
+    /// Seconds an idle keep-alive connection stays open. Default 5, or 75 where `connections` holds.
     #[serde(rename = "keepAliveTimeout", default, skip_serializing_if = "Option::is_none")]
     pub keep_alive_timeout: Option<u64>,
+    /// Requests that run at once; more wait in `queue`. Default 0, no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requests: Option<u64>,
+    /// Connections open at once on Node and the Rust server; one more closes the longest idle one. Default 0, no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connections: Option<u64>,
 }
 
 /// `serve.json`: the `server` options, the same keys for `@fyrqo/serve` and `fyrqo-server`.
@@ -194,10 +200,10 @@ pub struct ServeOptions {
     /// Give every request an id (reused from a trusted proxy) and echo it in a response header. Off by default.
     #[serde(rename = "requestId", default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<serde_json::Value>,
-    /// Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished. Off by default.
+    /// Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished, and while its `ready` fails or takes longer than `timeout` ms. Off by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<serde_json::Value>,
-    /// Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default.
+    /// Prometheus metrics: request counts by method and status, a duration histogram, requests in flight, ISR states and the background jobs. Off by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics: Option<serde_json::Value>,
     /// Memory readings of the running server at an endpoint, heap and CPU profiles on request (`?heap`, `?cpu=<seconds>`), `Server-Timing` for requests with the profile token, and with `slow`, a log line for each request slower than that many milliseconds. Off by default.

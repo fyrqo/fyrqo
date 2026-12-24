@@ -96,9 +96,16 @@ export const connections = { limit: 5 }              // open at once, of one vis
 
 - `server.limits.requests`: requests that run at once in a worker. Past it they wait in `server.queue`, and past that
   get the 503 with `Retry-After` that a busy server gives. `0`, the default, is no limit. The CPU limit
-  (`server.reserve`) holds beside it, and health checks are answered at once.
+  (`server.reserve`) holds beside it, and health checks are answered at once. A request holds its place until its
+  answer begins, as for the CPU limit: a slow reader, an event stream or a WebSocket holds none, an upload that the app
+  waits for does. The threads of the Rust server share one limit. At a stop, who still waits at the end of the grace gets
+  the 503.
 - `server.limits.connections`: connections that are open at once in a worker, on Node and the Rust server. When one
-  more comes, the longest idle one is closed. When none is idle, the new one gets a 503 and is closed.
+  more comes, the longest idle one is closed. When none is idle, the new one gets a 503 and is closed. A connection is
+  idle while no request of it is at work, and an answer is at work until its last byte is out. The 503 answers the first
+  request of the new connection, because over TLS nothing can be said before that, and a health check among them must have
+  its answer. So up to 64 connections more are open for that short time. HTTP/3 connections count too, those to the admin
+  port do not. Bun and Deno do not tell of their connections: there the server says so at its start.
 - With that limit in place, the default of `keepAliveTimeout` goes from 5 to 75 seconds. Proxies keep connections
   for 60 seconds, and one that the server closes first can cost a visitor a 502.
 
@@ -121,9 +128,15 @@ for everybody. Without `query` each address has its own copy, as today.
 
 - `export const ready = async (ctx) => { await ctx.db.query('select 1') }` in `src/hooks.ts` is asked by the
   readiness check. When it throws or takes longer than `server.health.timeout`, the answer is 503 with
-  `{"status":"check failed"}`, and the log says why, once per change. One check runs at a time for all who ask.
+  `{"status":"check failed"}`, and the log says why, once per change. One check runs at a time for all who ask. It
+  gets what `onStart` gets. The timeout is 3 seconds unless set. A TypeScript server can't end a check that never
+  settles: after ten timeouts it counts as lost, so that one lost statement does not keep an instance away for good.
 - The metrics get the jobs: `fyrqo_jobs_waiting` and `fyrqo_jobs_dead` (gauges), `fyrqo_job_runs_total` with `job`
-  and `result`, `fyrqo_job_duration_seconds`, `fyrqo_job_last_success_timestamp_seconds`.
+  and `result` (`done`, `retry`, `failed`), `fyrqo_job_duration_seconds` and
+  `fyrqo_job_last_success_timestamp_seconds` with `job`. The names of the build are the only ones. Waiting is what is
+  due and has not ended, a job that runs included: that is what the queue's index knows without reading the jobs. A
+  worker counts its own runs, and a shared queue is counted by the worker that is asked. A queue counts with an
+  optional method, `counts`. The telemetry sends the same numbers, as a worker with `--jobs only` can't be scraped.
 
 ### 8. Rust endpoints with the request
 

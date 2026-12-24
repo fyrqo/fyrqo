@@ -36,6 +36,19 @@ export interface JobQueue {
   unlock?(key: string, until: number): Promise<void>
   /** How many jobs of each name are due at `now` and not held: the log tells of those that no build knows any more. */
   names?(now: number): Promise<{ name: string; jobs: number }[]>
+  /**
+   * For the metrics: how many jobs of each name are due at `now` and have not ended (one that runs is still in the
+   * queue), and how many are dead letters. Asked at each scrape, so it should not read every job. Without it, or with
+   * `undefined`, the metrics leave the two numbers out.
+   */
+  counts?(now: number): Promise<QueueCounts[] | undefined>
+}
+
+/** The jobs of one name in a queue. */
+export interface QueueCounts {
+  name: string
+  waiting: number
+  dead: number
 }
 
 /** The queues that only this process sees. */
@@ -68,6 +81,7 @@ export function deferredQueue(get: () => JobQueue): JobQueue {
     lock: async (key, now, until) => get().lock(key, now, until),
     unlock: async (key, until) => get().unlock?.(key, until),
     names: async (now) => get().names?.(now) ?? [],
+    counts: async (now) => get().counts?.(now),
   }
   later.set(queue, get)
   return queue
@@ -111,6 +125,7 @@ export function limited(queue: JobQueue): JobQueue {
       inTime(queue.lock(key, now, until), (got) => (got ? queue.unlock?.(key, until) : undefined)),
     unlock: async (key, until) => inTime(Promise.resolve(queue.unlock?.(key, until))),
     names: async (now) => inTime(Promise.resolve(queue.names?.(now) ?? [])),
+    counts: async (now) => inTime(Promise.resolve(queue.counts?.(now))),
   }
   later.set(out, () => queue)
   return out
@@ -160,6 +175,10 @@ export function renamed(
       ((await queue.names?.(now)) ?? [])
         .filter(({ name }) => !others.includes(name))
         .map(({ name, jobs }) => ({ name: here.get(name) ?? name, jobs })),
+    counts: async (now) =>
+      (await queue.counts?.(now))
+        ?.filter(({ name }) => !others.includes(name))
+        .map((count) => ({ ...count, name: here.get(count.name) ?? count.name })),
   }
   later.set(out, () => queue)
   return out
@@ -253,6 +272,17 @@ export function memoryQueue(options: MemoryQueueOptions = {}): JobQueue {
       const { error: _error, failedAt: _failedAt, ...rest } = job
       jobs.set(id, { job: { ...rest, attempts: 0, runAt: now }, until: 0 })
       return true
+    },
+    async counts(now) {
+      const names = new Map<string, QueueCounts>()
+      const of = (name: string): QueueCounts => {
+        const count = names.get(name) ?? { name, waiting: 0, dead: 0 }
+        names.set(name, count)
+        return count
+      }
+      for (const { job } of jobs.values()) if (job.runAt <= now) of(job.name).waiting++
+      for (const job of dead) of(job.name).dead++
+      return [...names.values()]
     },
     async unlock(key, until) {
       if (locks.get(key) === until) locks.delete(key)

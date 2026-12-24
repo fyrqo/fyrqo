@@ -2,6 +2,8 @@
 //! addresses, or on the admin listener alone when `server.admin` is set (RFC 0031 §4).
 
 use super::Server;
+use super::check::Check;
+use fyrqo::defaults as d;
 use fyrqo::{Body, Response};
 use http::{HeaderValue, header};
 use std::sync::atomic::Ordering;
@@ -32,7 +34,44 @@ fn uncached(mut r: Response) -> Response {
     r
 }
 
+/// The check of `ready` in `src/hooks.ts`, with `health.timeout` of `options`.
+pub(super) fn ready_check(options: &serde_json::Map<String, serde_json::Value>, json_log: bool) -> Check<()> {
+    let limit = options.get("timeout").and_then(serde_json::Value::as_u64).unwrap_or(d::HEALTH_TIMEOUT).max(1);
+    Check::new(std::time::Duration::from_millis(limit), move |failed| match failed {
+        Some(why) => crate::observe::log_failure(json_log, "not ready: `ready` in src/hooks.ts failed", why),
+        None => eprintln!("[fyrqo] ready again: `ready` in src/hooks.ts works"),
+    })
+}
+
 impl Server {
+    fn readiness(&self) -> &'static str {
+        if self.draining() {
+            return "draining";
+        }
+        // `onStart` (RFC 0031 §5) is running: the listeners are open, the app isn't ready yet.
+        if self.life_starting.load(Ordering::SeqCst) {
+            return "starting";
+        }
+        match self.init.status() {
+            // The jobs of this server wait, and what a request sends is lost.
+            "ready" if self.app.jobs().is_some_and(|jobs| jobs.queue_away()) => "no queue",
+            status => status,
+        }
+    }
+
+    /// What the readiness check answers: once all else is ready, `ready` in `src/hooks.ts` is asked.
+    async fn checked(&self) -> &'static str {
+        let status = self.readiness();
+        let Some(check) = self.ready_check.as_ref().filter(|_| status == "ready") else { return status };
+        let ask = || fyrqo::platform::scope(std::sync::Arc::new(self.background()), self.app.ready(&self.env));
+        let works = check.answer(ask).await.is_some();
+        // Again after the check: a stop may have begun meanwhile.
+        match self.readiness() {
+            "ready" if !works => "check failed",
+            status => status,
+        }
+    }
+
     /// The answer of the internal endpoint at `path` (a GET or HEAD), or `None` when it names none.
     pub(super) async fn internal(&self, parts: &http::request::Parts, path: &str) -> Option<Response> {
         if self.health_path.as_deref() == Some(path) {
@@ -43,18 +82,7 @@ impl Server {
             )));
         }
         if self.ready_path.as_deref() == Some(path) {
-            let status = if self.draining() {
-                "draining"
-            } else if self.life_starting.load(Ordering::SeqCst) {
-                // `onStart` (RFC 0031 §5) is running: the listeners are open, the app isn't ready yet.
-                "starting"
-            } else {
-                match self.init.status() {
-                    // The jobs of this server wait, and what a request sends is lost.
-                    "ready" if self.app.jobs().is_some_and(|jobs| jobs.queue_away()) => "no queue",
-                    status => status,
-                }
-            };
+            let status = self.checked().await;
             let code = if status == "ready" { 200 } else { 503 };
             return Some(uncached(fyrqo::json_status(&serde_json::json!({ "status": status }), code)));
         }
@@ -73,10 +101,11 @@ impl Server {
             {
                 return Some(fyrqo::text("Not Found", 404));
             }
+            let jobs = self.jobs_snapshot().await;
             // Without the scrape itself, which the other counts leave out as well.
             let inflight = self.inflight().saturating_sub(1);
-            let mut r =
-                Response::new(Body::from(m.text(inflight, self.telemetry.as_ref().map(|t| t.exporter.dropped()))));
+            let dropped = self.telemetry.as_ref().map(|t| t.exporter.dropped());
+            let mut r = Response::new(Body::from(m.text(inflight, dropped, jobs.as_ref())));
             r.headers_mut()
                 .insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"));
             return Some(uncached(r));

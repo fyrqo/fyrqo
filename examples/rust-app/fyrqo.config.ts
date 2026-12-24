@@ -1,6 +1,6 @@
 import { rustAdapter } from 'fyrqo/adapters/rust'
 import { defineConfig } from 'fyrqo/config'
-import { cache, cors, rateLimit, securityHeaders, sessions } from 'fyrqo/plugins'
+import { cache, cors, health, metrics, rateLimit, securityHeaders, sessions } from 'fyrqo/plugins'
 import { tenant } from './src/plugins/tenant.ts'
 
 export default defineConfig({
@@ -30,6 +30,9 @@ export default defineConfig({
     cache({ cdn: { host: 'cloudflare' } }),
     // Kept in ctx.kv: /api/session ends all sessions of a person.
     sessions({ store: 'kv' }),
+    // `/_fyrqo/ready` asks `ready` in src/hooks.ts, and `/_fyrqo/metrics` has the job of src/jobs.
+    health(),
+    metrics(),
     securityHeaders({
       csp: { 'style-src': ["'self'"], 'style-src-attr': ["'unsafe-inline'"] },
       frameOptions: 'DENY',

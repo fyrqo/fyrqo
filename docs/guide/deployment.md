@@ -280,6 +280,8 @@ keeps part of the machine free, so a peak slows answers down instead of freezing
 | `server.workers` | `'auto'` | How many run requests in parallel. Rust: worker threads. TypeScript: processes sharing the port (one supervises them, starts another when one dies, and stops them together on `SIGTERM`/`SIGINT`). `--workers` or `FYRQO_WORKERS` set it at deploy time |
 | `server.reserve` | `0.1` | The part of the CPU left free. `0` turns it off |
 | `server.queue` | `1024` | Requests that may wait while the server is at its limit |
+| `server.limits.requests` | `0` | Requests that run at once; more wait in the queue. `0`: [no limit](#a-limit-of-your-own) |
+| `server.limits.connections` | `0` | Connections open at once, on Node and the Rust server. `0`: [no limit](#a-limit-of-your-own) |
 | `server.reserveInterval` | `1000` | Milliseconds between two measurements of the CPU the process used |
 | `server.retryAfter` | `1` | `Retry-After` seconds of the `503` a full queue answers |
 | `server.restartDelay` | `1000` | TypeScript: milliseconds before a worker that died is started again. Both runtimes: the pause before a failed [`init`](/docs/middleware#before-the-first-request-init) is tried again, then twice as long each time, up to 30 seconds |
@@ -309,6 +311,49 @@ database that has come meanwhile, goes before the next one. When that is not eno
 `Service Unavailable` as [JSON](/docs/error-handling), counted in `fyrqo_requests_total{status="503"}`. It means this
 server is at its limit: add instances or cores, or find what made requests slower. A `503` with `Retry-After: 5` is
 something else: the app's `init` failed, and is tried again (the server's log says why, once for each try).
+
+#### A limit of your own
+
+The reserve looks at the CPU. When something else runs out first, memory with large pages or the connections of the
+database, say how much may happen at once:
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({
+  server: { limits: { requests: 50, connections: 5000 }, queue: 200 },
+})
+```
+
+**`limits.requests`** holds beside the reserve, on every server. One more waits in `server.queue`, and past that it gets
+the same `503` with `Retry-After`. Health, readiness, metrics and profile endpoints answer at once. A visitor who leaves
+while waiting makes room for the next, and nothing runs for them. At a stop those who wait still get their turn. When
+none has come by the end of `server.shutdown.timeout`, they get the `503`, so that another instance can answer.
+
+**`limits.connections`** counts connections on Node and the Rust server, those over HTTP/2 and HTTP/3 too. When one more
+comes, the one that has been idle for the longest is closed. When none is idle, the new one gets the `503` to its first
+request and is closed, but a health check on it has its answer. Up to 64 more are open for that short time. The admin port
+is not counted.
+
+| What goes on | Holds a place of `requests` | Is idle for `connections` |
+| --- | --- | --- |
+| Your code works on the answer | yes | no |
+| An upload that your code waits for | yes, until it has arrived | no |
+| A streamed page or a download, once its answer has begun | no | no, until its last byte is out |
+| An event stream (SSE) | no | no, until it ends |
+| A WebSocket | no, once it is open | no, until it ends |
+| A connection between two requests, or before its first | no | yes |
+
+- **Each TypeScript worker counts its own.** With 4 workers `requests: 50` is up to 200 on the machine. The Rust server
+  is one process, and its threads share one limit.
+- **A slow reader holds no place of `requests`**, or a few of them would shut everybody else out. So the limit does not
+  count what a streamed page still loads after its answer has begun.
+- **An app that calls its own address** needs a second place for that call. With a small limit all places may wait for
+  such calls, until their timeout.
+- **WebSockets and event streams use up `connections`** and never make room. Set the limit above the number you expect.
+- **Bun and Deno do not tell a server of its connections**, so `limits.connections` does nothing there and the server says
+  so at its start. Limit them at the proxy in front, or run on Node. `limits.requests` holds there.
+- On Cloudflare, Vercel, Netlify and AWS Lambda the platform decides, and neither does anything.
 
 **What each TypeScript worker keeps alone.** With the default drivers this lives in the memory of one process, and the
 next request can reach another one:
@@ -343,8 +388,8 @@ Requests without an address share one [IP limit](/docs/sessions#rate-limits), an
 
 A client that keeps the server waiting too long loses its connection:
 
-- **Between two requests** a connection may be silent for `server.limits.keepAliveTimeout` (5 seconds), over HTTP/2 as
-  well.
+- **Between two requests** a connection may be silent for `server.limits.keepAliveTimeout`, over HTTP/2 as well. That is
+  5 seconds, or 75 where [`limits.connections`](#a-limit-of-your-own) holds.
 - **In the middle of a request** it has `headersTimeout` (30 seconds) and `requestTimeout` (60 seconds). Raise the
   second one for long uploads over slow lines. On Node and in Rust it counts from the start of the request, so read a
   large body before you do other slow work.
@@ -363,9 +408,13 @@ leave. The Rust server says so in the log.
 nginx keeps up to 1 GB of an answer for a slow visitor. Then it reads nothing until the visitor has taken that. If your
 app sends larger files through nginx, set `proxy_max_temp_file_size 0;` there.
 
-A proxy or load balancer in front keeps its connections open too. Set `keepAliveTimeout` higher than its time, for
-example to 75 seconds when it keeps them for 60. Otherwise it may send a request just when the server closes the
-connection, and the visitor gets a 502.
+A proxy or load balancer in front keeps its connections open too, mostly for 60 seconds. It may
+then send a request just when the server closes the connection, and the visitor gets a 502. So `keepAliveTimeout` has to be
+longer than the proxy's time. With `limits.connections` on Node and the Rust server it is, at 75 seconds: there an idle
+connection makes room when others need it. Without that limit, and on Bun, set `keepAliveTimeout: 75` yourself. A Bun
+server closes an idle connection up to 4 seconds later than you say. A client that sends nothing at all, or only half of
+its headers, is closed after `headersTimeout`: after 30 seconds in Rust, and after up to 60 on Node, which looks every
+30 seconds.
 
 An answer may go out before the request's body has arrived: a 401, or a 404. The server drops the rest of the body and
 the connection takes the next request. On Node, more than 10 MiB that nobody reads end the connection after the answer;
@@ -649,7 +698,7 @@ not counted. Two ways of writing are yours to guard:
 | Path | Answers | Use it as |
 | --- | --- | --- |
 | `/_fyrqo/health` (`health.path`) | 200 `{"status":"ok"}` while the process serves, 503 `{"status":"draining"}` once shutdown began | the liveness check |
-| `/_fyrqo/ready` (`health.readyPath`) | 503 `{"status":"starting"}` until `init` in `src/hooks.ts` has finished, then 200 `{"status":"ready"}`; 503 `{"status":"failed"}` from an `init` that threw until a later try works, 503 `{"status":"no queue"}` while the queue of the app's [jobs](/docs/jobs#retries-and-dead-letters) does not answer, and 503 while draining | the readiness check |
+| `/_fyrqo/ready` (`health.readyPath`) | 503 `{"status":"starting"}` until `init` in `src/hooks.ts` has finished, then 200 `{"status":"ready"}`; 503 `{"status":"failed"}` from an `init` that threw until a later try works, 503 `{"status":"no queue"}` while the queue of the app's [jobs](/docs/jobs#retries-and-dead-letters) does not answer, 503 `{"status":"check failed"}` while [`ready`](#your-own-check-ready) fails, and 503 while draining | the readiness check |
 
 `init` is in [Middleware](/docs/middleware#before-the-first-request-init). In Kubernetes:
 
@@ -661,6 +710,34 @@ readinessProbe: { httpGet: { path: /_fyrqo/ready, port: 3000 } }
 [Containers & Kubernetes](/docs/containers) has the Dockerfiles, a full manifest, the shutdown timing and what
 several replicas share. For a network with no internet access, see [Air-gapped installs](/docs/air-gapped).
 
+#### Your own check: `ready`
+
+An app that can't reach its database has started, and still can't answer. Export `ready` from `src/hooks.ts`, and the
+readiness check asks it, on both runtimes:
+
+```ts title="src/hooks.ts"
+import type { Ready } from 'fyrqo/server'
+
+export const ready: Ready = async (ctx) => {
+  await ctx.db.query('select 1')
+}
+```
+
+- It gets what `onStart` gets: `env`, `db`, `kv`, `files`, `kvs` and `dbs`. It is not a request, so there is no session.
+- While it throws, the check answers 503 `{"status":"check failed"}`. What it returns counts for nothing.
+- It has 3 seconds (`server.health.timeout`, in milliseconds). After that the answer is the 503. Give the probe more
+  time than that (`timeoutSeconds` in Kubernetes, which is 1 unless you set it).
+- One runs at a time in each worker, for all who ask. While one is still at work past its time, a TypeScript server
+  answers 503 at once and starts no other. After ten times the timeout that one counts as lost, and a new one may run.
+  The Rust server gives a check up at its timeout.
+- The reason is in the server's log, once when it begins to fail and once when it works again. It is never in the
+  answer.
+- It is asked after `init`, and only when everything else is ready. Without `server.health` nobody asks it.
+
+Ask only what this instance can't do without. When a service that all instances share is down, they are all not ready,
+and visitors get the load balancer's error in place of your pages. Hosts without a server of Fyrqo's (Workers, Vercel,
+Netlify, Lambda) have no readiness check, and never call `ready`.
+
 `metrics()` from `fyrqo/plugins` serves Prometheus metrics at `/_fyrqo/metrics` (`metrics.path`):
 
 | Metric | Type | Labels |
@@ -671,6 +748,10 @@ several replicas share. For a network with no internet access, see [Air-gapped i
 | `fyrqo_isr_total` | counter | `state` (HIT, STALE or MISS) |
 | `fyrqo_log_lines_lost_total` | counter | |
 | `fyrqo_telemetry_spans_dropped_total` | counter | |
+| `fyrqo_jobs_waiting`, `fyrqo_jobs_dead` | gauge | |
+| `fyrqo_job_runs_total` | counter | `job`, `result` (done, retry or failed) |
+| `fyrqo_job_duration_seconds` | histogram | `job` |
+| `fyrqo_job_last_success_timestamp_seconds` | gauge | `job` |
 
 `route` is the pattern of the route that answered (`/blog/[slug]`, the same string from both runtimes), and `""` for a
 URL no route matched (a 404, a static file). Labels come from fixed sets and your app's routes, never from the URLs
@@ -680,7 +761,9 @@ With several TypeScript workers a scrape reaches one of them and has the counts 
 and keeps what a worker had counted that has ended, so no counter goes back when another takes its place. If the main
 process does not answer, the scrape gets a `503`.
 
-The last two should stay 0: log lines that could not be written ([Access logs](#access-logs)), and, with telemetry on,
+The metrics of [jobs](/docs/jobs#metrics) are there when the app has some.
+
+`fyrqo_log_lines_lost_total` and `fyrqo_telemetry_spans_dropped_total` should stay 0: log lines that could not be written ([Access logs](#access-logs)), and, with telemetry on,
 spans that never reached the collector ([Tracing](#tracing-opentelemetry)).
 
 The path is on the app's own port: let the proxy in front refuse it from outside, or set the environment
