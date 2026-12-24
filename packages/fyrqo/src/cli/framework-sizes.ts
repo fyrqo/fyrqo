@@ -58,7 +58,10 @@ export const BUDGETS = {
   // with a `<For>` 210 B, one with a spread 120 B, and one whose spread reads a signal 415 B. Asking a computed's
   // sources again when one of them wrote a signal, and telling two drawings with one title apart: +17 B, 6,532 B.
   // 6.38 KB until the data of a custom element had one place: +8 B, 6,532 → 6,540 B.
-  runtime: 6.39 * 1024,
+  // 6.39 KB until a choice in a `<select>` could be taken back (57 B), a row that moves in Safari kept the focus (36 B),
+  // two computeds that never agree ended with an error (12 B), the rows that stay were found at once in a long list
+  // (10 B) and a new text beside a drawing was seen as an island starts (14 B): +118 B, 6,540 → 6,658 B.
+  runtime: 6.51 * 1024,
   // Preserve native editing, links and keyboard focus while an island loads.
   // 1.03 KB until an early click reached only the element that was pressed, whatever mounting put in its place, and
   // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.
@@ -158,8 +161,9 @@ export const BUDGETS = {
   // 14.31 KB until `draft` took the maps and sets that a recipe makes or moves: +54 B, 14,644 → 14,698 B, for apps
   // that import it.
   // 14.36 KB until the copies of a `cacheKey` were for the build that saved them, and had a bound in the storage:
-  // +122 B, 14,698 → 14,820 B, for apps that import `resource`.
-  'store-full': 14.48 * 1024,
+  // +122 B, 14,698 → 14,820 B, for apps that import `resource`. 14.48 KB until the effects of a request's stores ended
+  // with it: the same code (41,574 B) with other names, +13 B.
+  'store-full': 14.49 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
