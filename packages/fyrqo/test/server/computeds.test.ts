@@ -356,6 +356,13 @@ describe('nothing of a request stays on a signal that lives on', () => {
     expect(told(source)).toBe(0)
   })
 
+  /** The server keeps a copy of what `route` answers, and makes it apart from the request. */
+  const kept = ({ page, endpoint, ...route }: RouteDef): RouteDef => ({
+    ...route,
+    ...(page && { page: { ...page, revalidate: 60 } }),
+    ...(endpoint && { endpoint: { ...endpoint, revalidate: 60 } }),
+  })
+
   /** A request's store with an effect that follows `source`: what it made of it. */
   const following = (source: Signal<number>) => {
     const def = defineStore(uid('follows'), () => {
@@ -388,10 +395,19 @@ describe('nothing of a request stays on a signal that lives on', () => {
             },
           },
         },
-        {
-          ...page('/kept', read, async () => ({ now: read() })),
-          rules: { cache: '1m' },
-        },
+        kept(page('/kept', read, async () => ({ now: read() }))),
+        kept(
+          page('/kept-moved', read, async () => {
+            read()
+            throw redirect('/page')
+          }),
+        ),
+        kept(
+          endpoint('/kept-fails', () => {
+            read()
+            throw new Error('failed')
+          }),
+        ),
       ],
       {
         handle: async ({ ctx, resolve }) => {
@@ -407,6 +423,8 @@ describe('nothing of a request stays on a signal that lives on', () => {
       expect((await send('/moved')).status).toBe(303)
       expect((await send('/fails')).status).toBe(500)
       expect(await at('/kept')).toBe('2')
+      expect((await send('/kept-moved')).status).toBe(303)
+      expect((await send('/kept-fails')).status).toBe(500)
     }
     errors.mockRestore()
     await wait()

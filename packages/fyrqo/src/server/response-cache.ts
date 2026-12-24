@@ -246,10 +246,11 @@ export function responseCache(o: ResponseCacheOptions): {
     let res: Response | undefined
     try {
       res = await runInRequest({ data }, route.render)
-      if (res) endRequest(data, res)
     } catch (e) {
       gone(e)
       throw e
+    } finally {
+      endRequest(data, res)
     }
     if (!res || !shareable(res)) {
       gone(res)
