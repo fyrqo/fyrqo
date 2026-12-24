@@ -88,6 +88,19 @@ function keepCookies(jar: Map<string, string>, response: Response): void {
 }
 
 /**
+ * The request that follows a redirect, as `fetch` makes it: a GET without a body after a 303, and in place of a POST
+ * after a 301 or 302. Any other one goes again as it was.
+ */
+function redirected(sent: Request, status: number, to: string): Request {
+  const url = new URL(to, sent.url)
+  const get = status === 303 ? sent.method !== 'HEAD' : status < 303 && sent.method === 'POST'
+  if (!get) return new Request(url, sent)
+  const headers = new Headers(sent.headers)
+  for (const name of [...headers.keys()]) if (name.startsWith('content-')) headers.delete(name)
+  return new Request(url, { headers })
+}
+
+/**
  * Calls the app in-process, through real routing, hooks, validation and rules, with no port. Typed like
  * `createClient`: `await testClient(app).get('/api/posts/{id}', { params: { id: 1 } })`.
  */
@@ -107,6 +120,8 @@ function clientWith<P>(
   const keep = options.cookies !== false
   const send = async (request: Request, hops = 0): Promise<Response> => {
     await ready
+    // As the caller made it, before the app reads it: a redirect may set a cookie, and the next request takes that one.
+    const sent = options.followRedirects ? request.clone() : request
     if (keep && jar.size > 0 && !request.headers.has('cookie'))
       request.headers.set('cookie', [...jar].map(([k, v]) => `${k}=${v}`).join('; '))
     const response = await handle(request)
@@ -118,10 +133,8 @@ function clientWith<P>(
       response.status >= 300 &&
       response.status < 400 &&
       hops < MAX_REDIRECTS
-    ) {
-      const method = response.status === 303 || request.method === 'POST' ? 'GET' : request.method
-      return send(new Request(new URL(to, request.url), { method }), hops + 1)
-    }
+    )
+      return send(redirected(sent, response.status, to), hops + 1)
     return response
   }
   const fetcher = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
