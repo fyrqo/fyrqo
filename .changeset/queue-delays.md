@@ -10,4 +10,6 @@ Changes (Hosts): with `jobs.driver: 'cloudflare-queues'`, one call of the consum
 
 **What to do:** for a job that must run alone, set `max_concurrency` to 1 for the consumer in your Wrangler config.
 
-Changes (Hosts): with `jobs.driver: 'cloudflare-queues'`, a job that fails for good while the database does not answer comes again, and becomes a dead letter then. On the Rust runtime it was lost, and on the TypeScript runtime the other jobs of its batch ran a second time.
+Changes (Hosts): with `jobs.driver: 'cloudflare-queues'`, a job that fails for good while the database does not answer comes again, and becomes a dead letter then. On the Rust runtime it was lost, and on the TypeScript runtime the other jobs of its batch ran a second time. For that, the consumer that Fyrqo writes has `max_retries: 100`: Fyrqo counts the attempts of a job itself, and Cloudflare drops a message that has no retries left.
+
+**What to do:** if your own Wrangler config has the consumer of the jobs, set its `max_retries` to 100.

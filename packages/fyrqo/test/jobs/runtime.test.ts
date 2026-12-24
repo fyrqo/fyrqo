@@ -601,6 +601,7 @@ describe('jobsHost', () => {
     const outcome: string[] = []
     const message = (body: unknown, attempts: number): QueueMessage => ({
       id: crypto.randomUUID(),
+      timestamp: new Date(),
       body,
       attempts,
       ack: () => void outcome.push('ack'),

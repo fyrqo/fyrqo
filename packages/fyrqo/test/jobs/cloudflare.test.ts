@@ -11,11 +11,14 @@ const start = Date.parse('2026-03-01T10:00:00Z')
 /** A Worker with `jobs`, its queue (what was sent, with its delay), and what became of each message. */
 function worker(jobs: Record<string, Job>, db?: Database) {
   const kv = memoryKv()
-  const sent: { body: Record<string, unknown>; delay: number }[] = []
+  const sent: { body: Record<string, unknown>; delay: number; at: number }[] = []
   const outcome: string[] = []
   const queue = {
+    away: false,
     async send(body: Record<string, unknown>, options?: { delaySeconds?: number }) {
-      sent.push({ body: structuredClone(body), delay: options?.delaySeconds ?? 0 })
+      if (queue.away) throw new Error('Queues is away')
+      const delay = options?.delaySeconds ?? 0
+      sent.push({ body: structuredClone(body), delay, at: Date.now() })
     },
   }
   const host = jobsHost({
@@ -31,6 +34,7 @@ function worker(jobs: Record<string, Job>, db?: Database) {
   })
   const message = (body: unknown, attempts = 1): QueueMessage => ({
     id: crypto.randomUUID(),
+    timestamp: new Date(sent.find((one) => one.body === body)?.at ?? Date.now()),
     body,
     attempts,
     ack: () => void outcome.push('ack'),
@@ -38,6 +42,7 @@ function worker(jobs: Record<string, Job>, db?: Database) {
   })
   return {
     kv,
+    queue,
     sent,
     outcome,
     client: host.client({}),
@@ -74,6 +79,42 @@ describe('cloudflare-queues', () => {
       expect(outcome).toEqual(['ack', 'ack', 'ack'])
       expect(await kv.get('fyrqo:job-key:"trial":user-1')).toBeNull()
     } finally {
+      setSystemTime()
+    }
+  })
+
+  test('a job that comes before its time while Queues is away waits on, and has had no run by that', async () => {
+    const said = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      // It is back at the second visit, when the job is sent again, or only once the job is due.
+      for (const back of [24, 30]) {
+        setSystemTime(start)
+        const attempts: number[] = []
+        const { client, bring, sent, outcome, queue } = worker({
+          trial: job({
+            retry: { attempts: 2, minDelay: 0 },
+            run(ctx) {
+              attempts.push(ctx.job.attempt)
+              throw new Error('down')
+            },
+          }),
+        })
+        await client.send('trial', undefined, { delay: '30h' })
+        let deliveries = 0
+        for (const at of [12, 24, 30, 30]) {
+          setSystemTime(start + at * HOUR)
+          queue.away = at < back
+          // A message that was sent again is a new one.
+          deliveries = at === 30 && sent.length === 2 && deliveries === 2 ? 1 : deliveries + 1
+          await bring(undefined, deliveries)
+        }
+        const held = back === 24 ? ['retry 43200', 'ack'] : ['retry 43200', 'retry 21600']
+        expect([back, ...outcome]).toEqual([back, ...held, 'retry 0', 'ack'])
+        expect([back, ...attempts]).toEqual([back, 1, 2])
+        expect(await client.failed()).toMatchObject([{ name: 'trial', attempts: 2 }])
+      }
+    } finally {
+      said.mockRestore()
       setSystemTime()
     }
   })

@@ -19,6 +19,8 @@ interface QueueBinding {
 /** One message of a batch, as Workers hands it to `queue()`. */
 export interface QueueMessage {
   readonly id: string
+  /** When it was sent. */
+  readonly timestamp: Date
   readonly body: unknown
   /** Deliveries so far, this one included (from 1). */
   readonly attempts: number
@@ -43,6 +45,16 @@ const CLOCKS_MS = 1000
 
 const seconds = (ms: number): number =>
   Math.min(MAX_DELAY_SECONDS, Math.max(0, Math.ceil(ms / 1000)))
+
+/**
+ * The runs that a message has brought, this one included: its deliveries, without those before the job was due. It
+ * comes back from such a one when no new message could be sent in its place.
+ */
+function runsOf({ attempts, timestamp }: QueueMessage, runAt: number): number {
+  const waited = runAt - CLOCKS_MS - timestamp.getTime()
+  const early = Math.ceil(waited / (MAX_DELAY_SECONDS * 1000)) - 1
+  return Math.max(1, attempts - Math.max(0, early))
+}
 
 const isQueue = (v: unknown): v is QueueBinding =>
   typeof v === 'object' && v !== null && typeof Reflect.get(v, 'send') === 'function'
@@ -214,19 +226,17 @@ export async function consume(
       continue
     }
     queue.settle(job.id, message, job)
-    const list = job.runAt - started > CLOCKS_MS ? early : due
-    list.push({ ...job, attempts: job.attempts + message.attempts })
+    if (job.runAt - started > CLOCKS_MS) early.push(job)
+    else due.push({ ...job, attempts: job.attempts + runsOf(message, job.runAt) })
   }
-  /** This time was no run. */
   const again = (jobs: readonly JobRecord[]): Promise<unknown> =>
-    Promise.all(
-      jobs.map((job) => queue.again({ ...job, attempts: job.attempts - 1 }).catch(refused(job))),
-    )
+    Promise.all(jobs.map((job) => queue.again(job).catch(refused(job))))
   const [left] = await Promise.all([
     runAll(rt, due, platform, started + CONSUMER_MS - JOBS_LEASE_MARGIN),
     again(early),
   ])
-  await again(left)
+  // This time was no run of theirs.
+  await again(left.map((job) => ({ ...job, attempts: job.attempts - 1 })))
   // Of these nothing could be noted. A message that nobody answers for is gone with its batch.
   await queue.release([...due, ...early])
 }

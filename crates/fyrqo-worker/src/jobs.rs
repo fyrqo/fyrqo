@@ -35,6 +35,15 @@ fn seconds(ms: f64) -> u32 {
     s
 }
 
+/// The runs that a message has brought, this one included: its `deliveries`, without those before the job was due. It
+/// comes back from such a one when no new message could be sent in its place.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::cast_sign_loss)]
+fn runs_of(deliveries: u32, sent: u64, run_at: f64) -> u64 {
+    let waited = run_at - CLOCKS_MS - sent as f64;
+    let early = ((waited / (MAX_DELAY_SECONDS * 1000.0)).ceil() - 1.0).max(0.0) as u64;
+    u64::from(deliveries).saturating_sub(early).max(1)
+}
+
 fn other(e: impl std::fmt::Display) -> fyrqo::Error {
     fyrqo::other(e.to_string())
 }
@@ -75,10 +84,9 @@ impl CloudflareQueue {
         }
         Ok(())
     }
-    /// [`CloudflareQueue::again`] for jobs that did not run this time.
-    async fn unrun(&self, jobs: Vec<JobRecord>) {
-        futures_util::future::join_all(jobs.into_iter().map(|mut job| async move {
-            job.attempts -= 1;
+    /// [`CloudflareQueue::again`] for each of them. The log tells of those that cannot be sent.
+    async fn send_again(&self, jobs: Vec<JobRecord>) {
+        futures_util::future::join_all(jobs.into_iter().map(|job| async move {
             if let Err(e) = self.again(&job).await {
                 worker::console_error!("[fyrqo] job {}: the queue failed: {e}", job.name);
             }
@@ -233,18 +241,25 @@ pub async fn queue(
             message.ack();
             continue;
         };
-        job.attempts += u64::from(message.attempts());
+        let is_early = job.run_at - started > CLOCKS_MS;
+        if !is_early {
+            job.attempts += runs_of(message.attempts(), message.timestamp().as_millis(), job.run_at);
+        }
         queue
             .in_flight
             .borrow_mut()
             .insert(job.id.clone(), (message, job.key.as_deref().map(|k| scoped_key(&job.name, k))));
         batched.push(job.clone());
-        if job.run_at - started > CLOCKS_MS { &mut early } else { &mut due }.push(job);
+        if is_early { &mut early } else { &mut due }.push(job);
     }
     #[allow(clippy::cast_precision_loss)]
     let until = started + CONSUMER_MS - fyrqo::defaults::JOBS_LEASE_MARGIN as f64;
-    let (left, ()) = futures_util::future::join(jobs.run_all(due, &platform, until), queue.unrun(early)).await;
-    queue.unrun(left).await;
+    let (mut left, ()) = futures_util::future::join(jobs.run_all(due, &platform, until), queue.send_again(early)).await;
+    for job in &mut left {
+        // This time was no run of theirs.
+        job.attempts -= 1;
+    }
+    queue.send_again(left).await;
     // Of these nothing could be noted. A message that nobody answers for is gone with its batch.
     queue.release(&batched).await.map_err(|e| worker::Error::RustError(e.to_string()))
 }

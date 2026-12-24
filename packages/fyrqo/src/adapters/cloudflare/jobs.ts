@@ -4,7 +4,7 @@
  * and a consumer in the generated Wrangler config. The Worker's `scheduled` and `queue` handlers hand them to Fyrqo,
  * next to the app's own handlers of `src/worker.ts`.
  */
-import { JOB_ATTEMPTS, JOBS_QUEUE_BINDING } from '#config/defaults'
+import { JOBS_QUEUE_BINDING } from '#config/defaults'
 import { isRecord, records } from '#config/guards'
 import { builtJobs, hostCrons, jobsManifest, parseCron } from '#jobs'
 import type { WranglerConfig } from './config.ts'
@@ -12,10 +12,14 @@ import type { WranglerConfig } from './config.ts'
 /** What the Worker does for the jobs: the cron that ticks them, and the queue it consumes. */
 export interface WorkerJobs {
   crons: string[]
-  queue?: { name: string; binding: string; retries: number }
+  queue?: { name: string; binding: string }
 }
 
-/** Cloudflare's most retries of a message. */
+/**
+ * How often Cloudflare brings a message again before it drops it: its most. Fyrqo counts the runs itself, and answers
+ * for the message of a job at the last one. Those that Cloudflare counts can be more: a job that came before its time,
+ * or a dead letter that the database did not take.
+ */
 const MAX_RETRIES = 100
 
 /** The producer the app's own config has for `binding`, if any: its queue's name. */
@@ -45,13 +49,7 @@ export async function workerJobs(
   const binding = typeof options.binding === 'string' ? options.binding : JOBS_QUEUE_BINDING
   const queue =
     boundQueue(app, binding) ?? (typeof options.queue === 'string' ? options.queue : `${name}-jobs`)
-  // Fyrqo retries a failed run itself (`message.retry` after the job's backoff): Cloudflare must keep the message
-  // for the job with the most attempts.
-  const attempts = Math.max(
-    JOB_ATTEMPTS,
-    ...Object.values(manifest.jobs ?? {}).map((j) => j.attempts),
-  )
-  return { crons, queue: { name: queue, binding, retries: Math.min(MAX_RETRIES, attempts) } }
+  return { crons, queue: { name: queue, binding } }
 }
 
 // When a cron fires, however it is written: `*/1` is every minute too. One that only Cloudflare can read stays its text.
@@ -91,7 +89,7 @@ export function addJobs(
     notes.push(`cron trigger for the jobs: ${added.join(', ')}`)
   }
   if (jobs.queue) {
-    const { name, binding, retries } = jobs.queue
+    const { name, binding } = jobs.queue
     const queues = isRecord(config.queues) ? config.queues : {}
     const producers = records(queues.producers)
     const consumers = records(queues.consumers)
@@ -99,7 +97,7 @@ export function addJobs(
     if (!producers.some((p) => p.binding === binding))
       next.producers = [...producers, { binding, queue: name }]
     if (!consumers.some((c) => c.queue === name))
-      next.consumers = [...consumers, { queue: name, max_retries: retries }]
+      next.consumers = [...consumers, { queue: name, max_retries: MAX_RETRIES }]
     out.queues = next
     notes.push(`jobs queue "${name}" (create it once: wrangler queues create ${name})`)
   }
