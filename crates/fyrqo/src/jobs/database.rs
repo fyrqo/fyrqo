@@ -37,12 +37,13 @@ pub const SQL: &[(&str, &str)] = &[
         "UPDATE fyrqo_jobs SET held_until = ?, attempts = attempts + 1 WHERE state = 'queued' AND held_until <= ? AND id IN (SELECT id FROM fyrqo_jobs WHERE name = ? AND state = 'queued' AND run_at <= ? AND held_until <= ? ORDER BY run_at LIMIT ?) RETURNING id, name, payload, attempts, run_at, created_at, job_key, request_id, error, failed_at",
     ),
     ("complete", "DELETE FROM fyrqo_jobs WHERE id = ?"),
-    ("again", "UPDATE fyrqo_jobs SET run_at = ?, held_until = 0, error = ? WHERE id = ?"),
+    // Not once a later run holds the job: its worker would lose it, and a third one would take it beside.
+    ("again", "UPDATE fyrqo_jobs SET run_at = ?, held_until = 0, error = ? WHERE id = ? AND attempts <= ?"),
     (
         "dead",
-        "UPDATE fyrqo_jobs SET state = 'failed', job_key = NULL, held_until = 0, error = ?, failed_at = ? WHERE id = ?",
+        "UPDATE fyrqo_jobs SET state = 'failed', job_key = NULL, held_until = 0, error = ?, failed_at = ? WHERE id = ? AND attempts <= ?",
     ),
-    ("release", "UPDATE fyrqo_jobs SET held_until = 0, attempts = attempts - 1 WHERE id = ? AND attempts > 0"),
+    ("release", "UPDATE fyrqo_jobs SET held_until = 0, attempts = attempts - 1 WHERE id = ? AND attempts = ?"),
     (
         "names",
         "SELECT name, COUNT(*) AS jobs FROM fyrqo_jobs WHERE state = 'queued' AND run_at <= ? AND held_until <= ? GROUP BY name",
@@ -103,6 +104,12 @@ fn changes(result: &Value) -> f64 {
 
 fn ms(t: f64) -> Value {
     Value::Number(t.floor())
+}
+
+/// The job and its run, as the statements that end the run know them.
+#[allow(clippy::cast_precision_loss)]
+fn run_of(job: &JobRecord) -> [Value; 2] {
+    [Value::str(job.id.as_str()), Value::Number(job.attempts as f64)]
 }
 
 /// Jobs in `db` (tables `fyrqo_jobs` and `fyrqo_job_locks`, made on first use).
@@ -208,10 +215,10 @@ impl JobQueue for DatabaseQueue {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.init().await?;
-            let id = Value::str(job.id.as_str());
+            let [id, attempts] = run_of(job);
             match run_at {
-                None => self.db.run(sql("dead"), &[Value::str(error), ms(now), id]).await?,
-                Some(at) => self.db.run(sql("again"), &[ms(at), Value::str(error), id]).await?,
+                None => self.db.run(sql("dead"), &[Value::str(error), ms(now), id, attempts]).await?,
+                Some(at) => self.db.run(sql("again"), &[ms(at), Value::str(error), id, attempts]).await?,
             };
             Ok(())
         })
@@ -220,7 +227,7 @@ impl JobQueue for DatabaseQueue {
         Box::pin(async move {
             self.init().await?;
             for job in jobs {
-                self.db.run(sql("release"), &[Value::str(job.id.as_str())]).await?;
+                self.db.run(sql("release"), &run_of(job)).await?;
             }
             Ok(())
         })

@@ -107,7 +107,7 @@ export function databaseQueue(db: Database): JobQueue {
         }
         console.error(`[fyrqo] job ${name}: ${job.id} is a dead letter: ${UNREADABLE}`)
         // One that is not noted now is met again after its lease.
-        await db.run(SQL.dead, [UNREADABLE, t, job.id]).catch(() => {})
+        await db.run(SQL.dead, [UNREADABLE, t, job.id, job.attempts]).catch(() => {})
       }
       // An update answers in an order of its own.
       return out.sort((a, b) => line.indexOf(a.id) - line.indexOf(b.id))
@@ -118,12 +118,12 @@ export function databaseQueue(db: Database): JobQueue {
     },
     async fail(job, error, runAt, now) {
       await init()
-      if (runAt === null) await db.run(SQL.dead, [error, Math.floor(now), job.id])
-      else await db.run(SQL.again, [Math.floor(runAt), error, job.id])
+      if (runAt === null) await db.run(SQL.dead, [error, Math.floor(now), job.id, job.attempts])
+      else await db.run(SQL.again, [Math.floor(runAt), error, job.id, job.attempts])
     },
     async release(jobs) {
       await init()
-      for (const job of jobs) await db.run(SQL.release, [job.id])
+      for (const job of jobs) await db.run(SQL.release, [job.id, job.attempts])
     },
     async failed(limit) {
       await init()

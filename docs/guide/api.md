@@ -6212,7 +6212,7 @@ claimed again once that has passed. `claim` counts the attempt, so a job that ki
 | `push` | `(job: JobRecord): Promise<string>` | Adds a job. With a `key`, the id of the waiting or running job with that key when there is one. |
 | `claim` | `(name: string, limit: number, now: number, until: number): Promise<JobRecord[]>` | Takes up to `limit` jobs of `name` due at `now`, holding them until `until`; their `attempts` counts this run. |
 | `complete` | `(id: string): Promise<void>` | A run that succeeded: the job is gone. |
-| `fail` | `(job: JobRecord, error: string, runAt: number \| null, now: number): Promise<void>` | A run that failed at `now`: back in the queue at `runAt`, or (`null`) a dead letter. |
+| `fail` | `(job: JobRecord, error: string, runAt: number \| null, now: number): Promise<void>` | A run that failed at `now`: back in the queue at `runAt`, or (`null`) a dead letter. Nothing changes when a later run holds the job by now, one with more `attempts`: a call that was not answered in time comes again. |
 | `release` | `(jobs: readonly JobRecord[]): Promise<void>` | Claimed jobs this worker gives back unrun (a stop past its grace period): due now, the attempt not counted. |
 | `failed` | `(limit: number): Promise<JobRecord[]>` | The dead letters, newest first. |
 | `retry` | `(id: string, now: number): Promise<boolean>` | A dead letter queued again, due now, its attempts from zero. False when there is none with that id. |

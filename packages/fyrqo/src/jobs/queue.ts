@@ -19,7 +19,10 @@ export interface JobQueue {
   claim(name: string, limit: number, now: number, until: number): Promise<JobRecord[]>
   /** A run that succeeded: the job is gone. */
   complete(id: string): Promise<void>
-  /** A run that failed at `now`: back in the queue at `runAt`, or (`null`) a dead letter. */
+  /**
+   * A run that failed at `now`: back in the queue at `runAt`, or (`null`) a dead letter. Nothing changes when a later
+   * run holds the job by now, one with more `attempts`: a call that was not answered in time comes again.
+   */
   fail(job: JobRecord, error: string, runAt: number | null, now: number): Promise<void>
   /** Claimed jobs this worker gives back unrun (a stop past its grace period): due now, the attempt not counted. */
   release(jobs: readonly JobRecord[]): Promise<void>
@@ -219,7 +222,7 @@ export function memoryQueue(options: MemoryQueueOptions = {}): JobQueue {
     },
     async fail(job, error, runAt, now) {
       const h = jobs.get(job.id)
-      if (!h) return
+      if (!h || h.job.attempts > job.attempts) return
       if (runAt !== null) {
         h.job = { ...h.job, error, runAt }
         h.until = 0
@@ -234,7 +237,7 @@ export function memoryQueue(options: MemoryQueueOptions = {}): JobQueue {
     async release(released) {
       for (const job of released) {
         const h = jobs.get(job.id)
-        if (!h) continue
+        if (!h || h.job.attempts !== job.attempts) continue
         h.until = 0
         h.job.attempts = Math.max(0, h.job.attempts - 1)
       }
