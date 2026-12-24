@@ -61,6 +61,7 @@ import {
   runOnce,
   wantsHtml,
 } from './request-context.ts'
+import { endRequest } from './request-end.ts'
 import {
   clearPagesAhead,
   endpointAnswer,
@@ -301,6 +302,7 @@ export function createAppHandler(app: App): Handler {
       writeAudit(event, details, idOf(), clientAddress(request, platform) ?? null, locals, platform)
     // Read before hooks, so they and every loader see it; written to the response once it is ready.
     const waitFor: Promise<unknown>[] = []
+    const deferred: Promise<unknown>[] = []
     const defer = (task: PromiseLike<unknown> | (() => unknown)): void => {
       const run = Promise.resolve()
         .then(async () => unlessError(await (typeof task === 'function' ? task() : task)))
@@ -308,6 +310,7 @@ export function createAppHandler(app: App): Handler {
         .finally(() => {
           pending--
         })
+      deferred.push(run)
       if (++pending > deferMax) waitFor.push(run)
       waitUntil(platform, run)
     }
@@ -371,7 +374,7 @@ export function createAppHandler(app: App): Handler {
           }
         }
       : (): Promise<Response> => run(base)
-    return inRequest(url, platform, loaded, waitFor, answer)
+    return inRequest(url, platform, loaded, waitFor, answer, deferred)
   }
 
   /**
@@ -385,6 +388,7 @@ export function createAppHandler(app: App): Handler {
     loaded: LoadedSession | undefined,
     waitFor: readonly Promise<unknown>[],
     answer: () => Promise<Response>,
+    deferred: readonly Promise<unknown>[],
   ): Promise<Response> {
     const data = new Map<unknown, unknown>()
     data.set(URL_KEY, url)
@@ -397,6 +401,7 @@ export function createAppHandler(app: App): Handler {
       data.set(END_KEY, ends)
     }
     const response = await runInRequest({ data }, answer)
+    endRequest(data, response, deferred)
     if (waitFor.length > 0) await Promise.allSettled(waitFor)
     if (!loaded || !ends) return response
     // Before the session is written: `session`-scoped stores save into it.

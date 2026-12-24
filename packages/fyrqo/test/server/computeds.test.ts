@@ -7,6 +7,7 @@ import { Await, computed, effect, type JSX, type Signal, signal } from '#core'
 import { memoryPubSub } from '#data'
 import type { RequestContext, RouteDef } from '#router'
 import { createHandler, type Hooks } from '../../src/server/handler.ts'
+import { redirect } from '../../src/server/index.ts'
 import {
   defineStore,
   linked,
@@ -353,5 +354,125 @@ describe('nothing of a request stays on a signal that lives on', () => {
     await wait(20)
     expect(late).toBeGreaterThan(0)
     expect(told(source)).toBe(0)
+  })
+
+  /** A request's store with an effect that follows `source`: what it made of it. */
+  const following = (source: Signal<number>) => {
+    const def = defineStore(uid('follows'), () => {
+      const made = signal(0)
+      effect(() => {
+        made.value = source.value * 2
+      })
+      return { made }
+    })
+    return () => useStore(def).made.value
+  }
+
+  test("an effect of a request's store ends with the request", async () => {
+    const source = signal(1)
+    const read = following(source)
+    const { at, send } = app(
+      [
+        page('/page', read, async () => ({ now: read() })),
+        page('/fails', read, async () => {
+          read()
+          throw new Error('failed')
+        }),
+        endpoint('/data', read),
+        {
+          ...endpoint('/moved', read),
+          endpoint: {
+            GET: () => {
+              read()
+              return redirect('/data')
+            },
+          },
+        },
+        {
+          ...page('/kept', read, async () => ({ now: read() })),
+          rules: { cache: '1m' },
+        },
+      ],
+      {
+        handle: async ({ ctx, resolve }) => {
+          const { body, headers, status } = await resolve(ctx)
+          return new Response(body, { headers, status })
+        },
+      },
+    )
+    const errors = spyOn(console, 'error').mockImplementation(() => {})
+    for (let i = 0; i < 3; i++) {
+      expect(await at('/page')).toBe('2')
+      expect(await at('/data')).toBe(2)
+      expect((await send('/moved')).status).toBe(303)
+      expect((await send('/fails')).status).toBe(500)
+      expect(await at('/kept')).toBe('2')
+    }
+    errors.mockRestore()
+    await wait()
+    expect(told(source)).toBe(0)
+  })
+
+  test('but not before its page has streamed and its deferred work is done', async () => {
+    const source = signal(1)
+    const read = following(source)
+    const found: number[] = []
+    const { send } = app([
+      page(
+        '/stream',
+        () =>
+          Await({
+            value: wait(5).then(() => source.update((n) => n + 1)),
+            fallback: '…',
+            children: () => `late ${read()}`,
+          }),
+        async () => ({ now: read() }),
+      ),
+      endpoint('/later', (ctx) => {
+        read()
+        ctx.defer(async () => {
+          await wait(5)
+          ctx.defer(async () => {
+            await wait(5)
+            source.value = 10
+            found.push(read())
+          })
+        })
+      }),
+    ])
+    expect(await (await send('/stream')).text()).toContain('late 4')
+    await wait()
+    expect(told(source)).toBe(0)
+    await send('/later')
+    expect(told(source)).toBe(1)
+    await wait(30)
+    expect([found, told(source)]).toEqual([[20], 0])
+  })
+
+  test('nor while the app streams a body itself', async () => {
+    const source = signal(1)
+    const read = following(source)
+    const { send } = app([
+      {
+        ...endpoint('/feed', read),
+        endpoint: {
+          GET: () => {
+            read()
+            return new Response(
+              new ReadableStream<string>({
+                async start(controller) {
+                  await wait(5)
+                  source.value = 10
+                  controller.enqueue(`${read()}`)
+                  controller.close()
+                },
+              }).pipeThrough(new TextEncoderStream()),
+              { headers: { 'content-type': 'text/event-stream' } },
+            )
+          },
+        },
+      },
+    ])
+    expect(await (await send('/feed')).text()).toBe('20')
   })
 })

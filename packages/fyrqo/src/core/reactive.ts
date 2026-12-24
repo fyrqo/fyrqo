@@ -405,6 +405,25 @@ function asks<T>(c: Computation<T>, before: number): Computation<T> {
   return to
 }
 
+/** The effects of each request's stores, by its data. */
+const effects = /* @__PURE__ */ new WeakMap<Scope['data'], Owner[]>()
+
+/** The effects of the current owner, a store, belong to the current request, if there is one. */
+export function ownEffects(): void {
+  const data = activeScope()?.data
+  const own = currentOwner?.children?.filter((c) => c instanceof Computation && c.effect)
+  if (data && own?.length) effects.set(data, [...(effects.get(data) ?? []), ...own])
+}
+
+/** Whether a store of the request with this `data` has effects. */
+export const hasEffects = (data: Scope['data']): boolean => effects.has(data)
+
+/** Ends the effects of the stores of a request that is over. */
+export function endEffects(data: Scope['data']): void {
+  for (const effect of effects.get(data) ?? []) effect.dispose()
+  effects.delete(data)
+}
+
 /** Whether the function of `c` takes the value before: then its value depends on all that happened. */
 const steps = <T>(c: Computation<T>): boolean =>
   // `length` does not count a parameter with a default (`(sum = 0) => …`), the text shows it.

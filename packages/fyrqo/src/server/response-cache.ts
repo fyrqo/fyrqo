@@ -17,6 +17,7 @@ import {
   waitUntil,
 } from './cache.ts'
 import { cacheIo } from './cache-io.ts'
+import { endRequest } from './request-end.ts'
 import { runInRequest } from './runtime.ts'
 
 /** One app's response cache: what `createHandler` makes it with. */
@@ -245,6 +246,7 @@ export function responseCache(o: ResponseCacheOptions): {
     let res: Response | undefined
     try {
       res = await runInRequest({ data }, route.render)
+      if (res) endRequest(data, res)
     } catch (e) {
       gone(e)
       throw e

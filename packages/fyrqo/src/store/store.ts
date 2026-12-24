@@ -34,7 +34,7 @@ import {
   untrack,
   useContext,
 } from '#core'
-import { activeScope, outside } from '#core/reactive'
+import { activeScope, outside, ownEffects } from '#core/reactive'
 import { type ReflectTarget, reflect } from './before-paint.ts'
 import { resolveStorage, type StorageDriver, type StorageKind } from './drivers.ts'
 import { type Envelope, openEnvelope } from './envelope.ts'
@@ -847,6 +847,7 @@ function create<T extends object>(
       listen(document, 'fyrqo:navigate-end', leave)
     }
     if (import.meta.env.DEV && browser) devtools(true)?.set(id, store)
+    if (server && !browser) ownEffects()
     return store
   }, null)
 }
