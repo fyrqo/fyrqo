@@ -138,6 +138,10 @@ describe('a self-signed certificate', () => {
     expect(again).toEqual({ ...first, made: false })
     const renamed = await selfSignedFiles(kept, [...names, 'app.example'], 90)
     expect(renamed.made).toBe(true)
+    // The key of another certificate beside it: a new pair.
+    writeFileSync(join(kept, 'key.pem'), first.key)
+    expect((await selfSignedFiles(kept, [...names, 'app.example'], 90)).made).toBe(true)
+    expect((await selfSignedFiles(kept, [...names, 'app.example'], 90)).made).toBe(false)
     // Past its last day: a new one.
     const later = new Date(Date.now() + 91 * 86_400_000)
     const renewed = await selfSignedFiles(kept, [...names, 'app.example'], 90, later)

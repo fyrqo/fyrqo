@@ -290,30 +290,38 @@ async fn a_lost_http3_connection_does_not_stop_a_write() {
     running.stop().await;
 }
 
-#[tokio::test]
-async fn a_renewed_certificate_is_used_without_a_restart() {
+#[test]
+fn a_renewed_certificate_is_used_without_a_restart() {
+    use fyrqo_server::tls::Certs;
+    use std::path::Path;
     let dir = tempdir("renew");
     let (cert, key, old) = certificate(&dir, "live");
-    let tls = fyrqo_server::spec::TlsOptions {
-        cert: Some(cert.to_str().unwrap().into()),
-        key: Some(key.to_str().unwrap().into()),
-        ..Default::default()
-    };
-    let certs = fyrqo_server::tls::Certs::new(tls).unwrap();
-    let served = |c: &fyrqo_server::tls::Certs| c.current_der();
-    assert_eq!(served(&certs), Some(old));
-    // A renewal: new files (a later modification time), then a check.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     let (fresh_cert, fresh_key, fresh) = certificate(&dir, "next");
-    std::fs::rename(fresh_cert, &cert).unwrap();
-    std::fs::rename(fresh_key, &key).unwrap();
-    certs.refresh();
-    assert_eq!(served(&certs), Some(fresh.clone()));
+    let load = |cert: &Path, key: &Path| {
+        let file = |path: &Path| Some(path.to_str().unwrap().to_string());
+        Certs::new(fyrqo_server::spec::TlsOptions { cert: file(cert), key: file(key), ..Default::default() })
+    };
+    // No client could connect to a server with such a pair.
+    let refused = load(&fresh_cert, &key).unwrap_err();
+    assert_eq!(refused, "[fyrqo] server.tls: the certificate and the key do not belong together");
+    let certs = load(&cert, &key).unwrap();
+    assert_eq!(certs.current_der(), Some(old.clone()));
+    let mut seconds = 0;
+    // Puts a file in place of another, later than the last one, then checks.
+    let mut renewed = |from: &Path, to: &Path| {
+        seconds += 1;
+        std::fs::copy(from, to).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(seconds);
+        std::fs::File::options().write(true).open(to).unwrap().set_modified(later).unwrap();
+        certs.refresh();
+        certs.current_der()
+    };
+    // The certificate comes first: until its key is there, the pair in use stays.
+    assert_eq!(renewed(&fresh_cert, &cert), Some(old));
+    assert_eq!(renewed(&fresh_key, &key), Some(fresh.clone()));
     // A broken file keeps the certificate in use.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    std::fs::write(&cert, "not a certificate").unwrap();
-    certs.refresh();
-    assert_eq!(served(&certs), Some(fresh.clone()));
+    std::fs::write(&fresh_cert, "not a certificate").unwrap();
+    assert_eq!(renewed(&fresh_cert, &cert), Some(fresh));
 }
 
 #[tokio::test]
@@ -372,6 +380,10 @@ fn a_self_signed_certificate_is_kept_and_renewed() {
     let (renamed, _, made) = self_signed_files(&dir, &more, 90).unwrap();
     assert!(made);
     assert_ne!(renamed, cert);
+    // The key of another certificate beside it: a new pair.
+    std::fs::write(dir.join("key.pem"), rcgen::KeyPair::generate().unwrap().serialize_pem()).unwrap();
+    assert!(self_signed_files(&dir, &more, 90).unwrap().2);
+    assert!(!self_signed_files(&dir, &more, 90).unwrap().2);
     // Expired: a new one. (One made to expire at once, as a kept one would.)
     let mut params = rcgen::CertificateParams::new(more.clone()).unwrap();
     params.not_after = rcgen::date_time_ymd(2020, 1, 1);
