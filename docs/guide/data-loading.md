@@ -138,7 +138,7 @@ export default function Signup({ form }: PageProps<'/signup'>) {
 ```
 
 The post is read and checked before the action runs, with the same rules and messages on the [TS and Rust runtimes](/docs/runtimes):
-- **Form fields are text.** Each one is converted to the type the schema asks for (`"36"` to `36` for an integer), then validated. An empty field becomes `null` where the schema allows it: see [Empty fields](/docs/openapi#empty-fields).
+- **Form fields are text.** Each one is converted to the type the schema asks for (`"36"` to `36` for an integer), then validated. An empty optional field becomes `null` where the schema allows it: see [Empty fields](/docs/openapi#empty-fields).
 - **Valid input** runs the action with typed `params`, `query` and `body`. What it returns becomes `form`, as for any action, and a thrown or returned `Response` (a redirect) is sent as is.
 - **Invalid input** doesn't run the action. The page renders again with a `400`, and `form` holds:
 
