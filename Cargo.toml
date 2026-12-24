@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["examples", "packages"]
 
 [workspace.package]
-version = "0.24.1"
+version = "0.25.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/fyrqo/fyrqo"
@@ -14,8 +14,8 @@ rust-version = "1.89"
 [workspace.dependencies]
 # Without the built-in plugins' features (RFC 0031 §1): a crate that needs one turns it on, so an app's binary has
 # only the ones it lists.
-fyrqo = { path = "crates/fyrqo", version = "=0.24.1", default-features = false }
-fyrqo-macros = { path = "crates/fyrqo-macros", version = "=0.24.1" }
+fyrqo = { path = "crates/fyrqo", version = "=0.25.0", default-features = false }
+fyrqo-macros = { path = "crates/fyrqo-macros", version = "=0.25.0" }
 bytes = "1"
 http = "1"
 http-body = "1"

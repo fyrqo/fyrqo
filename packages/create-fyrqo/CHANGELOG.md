@@ -1,5 +1,11 @@
 # create-fyrqo
 
+## 0.12.4
+
+### Patch Changes
+
+- New apps depend on `fyrqo` ^0.25.0.
+
 ## 0.12.3
 
 ### Patch Changes
