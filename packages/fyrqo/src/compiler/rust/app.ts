@@ -218,6 +218,19 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     for (const file of r.ruleLayouts ?? []) if (!metadata.has(file)) load(file, true)
   nameModules([...modules.values()])
 
+  /** The `.json` files that modules import. */
+  const dataFiles = new Set<string>()
+  const readFile = (from: ModuleScan, spec: string): unknown => {
+    if (!/\.json$/i.test(spec)) return options.image?.(Bun.resolveSync(spec, dirname(from.file)))
+    const file = Bun.resolveSync(spec, dirname(from.file))
+    dataFiles.add(file)
+    try {
+      return JSON.parse(readFileSync(file, 'utf8'))
+    } catch (e) {
+      throw new Error(`${file}: ${e instanceof Error ? e.message : e}`)
+    }
+  }
+
   const clientOnlyIslands: string[] = []
   const tsOnly: string[] = []
   const rustExports = options.crates
@@ -241,12 +254,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
         schemaConstants: descriptors,
         clientOnlyIslands,
         tsOnly,
-        ...(options.image
-          ? {
-              image: (from: ModuleScan, spec: string) =>
-                options.image?.(Bun.resolveSync(spec, dirname(from.file))),
-            }
-          : {}),
+        file: readFile,
         ...(rustExports ? { rustExports } : {}),
         ...(options.bindings ? { bindings: options.bindings } : {}),
         ...(listed ? { codecs: true } : {}),
@@ -596,7 +604,7 @@ ${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${registratio
 `)
   return {
     code: parts.join('\n') + (options.validators ?? ''),
-    files: [...modules.keys(), ...metadata.keys()],
+    files: [...modules.keys(), ...metadata.keys(), ...dataFiles],
     clientOnlyIslands,
     prerenderSkipped: skipped,
     tsOnly: [

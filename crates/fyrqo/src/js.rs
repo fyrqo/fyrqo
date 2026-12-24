@@ -19,7 +19,7 @@ pub(crate) use checked::thrown;
 pub use checked::{Fault, fields_of, kind, object};
 pub(crate) use deep::each_leaf;
 pub use deep::{List, Object};
-pub use json::{json_parse, parse};
+pub use json::{from_json, json_parse, parse};
 pub use module::{Constant, Localized, Module};
 
 /// How deep the lists and objects may be nested in what the runtime keeps as a tree of serde_json, which goes through

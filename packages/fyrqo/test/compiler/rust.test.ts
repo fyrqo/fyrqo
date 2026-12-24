@@ -641,23 +641,23 @@ export default function P() { return <main><Image src={hero} alt="Hero" sizes="5
   const seen: string[] = []
   const code = emitModule(scan, {
     resolve: () => undefined,
-    image: (_scan, spec) => {
+    file: (_scan, spec) => {
       seen.push(spec)
       return image
     },
   })
   expect(seen).toEqual(['./hero.jpg'])
   expect(code).toContain(
-    `pub fn img_hero() -> fyrqo::Result<&'static fyrqo::Value> { Ok(IMG_hero.data(|| fyrqo::image::source(${JSON.stringify(JSON.stringify(image))}))) }`,
+    `pub fn file_hero() -> fyrqo::Result<&'static fyrqo::Value> { Ok(FILE_hero.data(|| fyrqo::js::from_json(${JSON.stringify(JSON.stringify(image))}))) }`,
   )
   expect(code).toContain(
     'fyrqo::image::render(&r, &fyrqo::Value::object(vec![("src".to_string(), super::m_',
   )
-  expect(code).toContain('::img_hero()?.clone())')
+  expect(code).toContain('::file_hero()?.clone())')
   expect(code).toContain('("sizes".to_string(), fyrqo::Value::str("50vw"))')
   // Without the build (portability checks), an image import is `undefined`.
   expect(emit(source)).toContain(
-    "pub fn img_hero() -> fyrqo::Result<&'static fyrqo::Value> { Ok(IMG_hero.data(|| fyrqo::Value::Undefined)) }",
+    "pub fn file_hero() -> fyrqo::Result<&'static fyrqo::Value> { Ok(FILE_hero.data(|| fyrqo::Value::Undefined)) }",
   )
 })
 

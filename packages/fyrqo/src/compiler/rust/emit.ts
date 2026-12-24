@@ -73,6 +73,7 @@ import {
   storeUse,
   storeValueError,
 } from './store.ts'
+import { tableJson } from './tables.ts'
 import { notOnServers } from './top-level.ts'
 import { webhookCall } from './webhooks.ts'
 
@@ -1593,6 +1594,8 @@ export class Emitter {
   }
 
   private object(e: Node, scope: Scope): string {
+    const table = tableJson(e)
+    if (table) return `fyrqo::js::from_json(${rustStr(table)})`
     const groups: string[] = []
     let entries: string[] = []
     let spread = false
@@ -1629,6 +1632,8 @@ export class Emitter {
   }
 
   private array(e: Node, scope: Scope): string {
+    const table = tableJson(e)
+    if (table) return `fyrqo::js::from_json(${rustStr(table)})`
     const parts: string[] = []
     let spread = false
     for (const el of e.elements as (Node | null)[]) {
