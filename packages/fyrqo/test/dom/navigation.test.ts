@@ -58,8 +58,13 @@ describe('navigation (document mode)', () => {
     shared.stepping = 0
     history.replaceState({ fyrqoIndex: 4, kept: 'yes' }, '')
     const release = historyLayer(() => closed++)
-    // Its own entry: one further than the page's (the router counts entries), with the page's state.
-    expect(history.state).toEqual({ fyrqoIndex: 5, fyrqoLayer: 1, kept: 'yes' })
+    // Its own entry: one further than the page's (the router counts entries), with the page's state and address.
+    expect(history.state).toEqual({
+      fyrqoIndex: 5,
+      fyrqoLayer: 1,
+      fyrqoUnder: { 0: location.href },
+      kept: 'yes',
+    })
     // Back to an entry below the layer closes it. (The step is the visitor's: false.)
     expect(closeLayers(null)).toBe(false)
     expect(closed).toBe(1)
@@ -176,7 +181,7 @@ describe('navigation (document mode)', () => {
       historyLayer(() => {})()
       await settled()
       const { length, state } = history
-      expect(state).toEqual({ fyrqoIndex: 2, fyrqoLayer: 1 })
+      expect(state).toEqual({ fyrqoIndex: 2, fyrqoLayer: 1, fyrqoUnder: { 0: href } })
       historyLayer(() => {})()
       await settled()
       expect([history.length, history.state]).toEqual([length, state])
@@ -217,7 +222,12 @@ describe('navigation (document mode)', () => {
       history.replaceState(page, '', href)
       expect(closeLayers(page)).toBe(true)
       expect([location.search, steps.asked]).toEqual(['?tab=three', ['back']])
-      expect(history.state).toEqual({ fyrqoIndex: 1, fyrqoLayer: 0, tab: 'two' })
+      expect(history.state).toEqual({
+        fyrqoIndex: 1,
+        fyrqoLayer: 0,
+        fyrqoUnder: { 0: location.href },
+        tab: 'two',
+      })
     } finally {
       steps.restore()
       history.replaceState(null, '', href)
@@ -262,7 +272,12 @@ describe('navigation (document mode)', () => {
       // What the app keeps in the entry comes along.
       history.replaceState(page, '')
       expect(closeLayers(page)).toBe(true)
-      expect(history.state).toEqual({ fyrqoIndex: 1, fyrqoLayer: 0, seen: true })
+      expect(history.state).toEqual({
+        fyrqoIndex: 1,
+        fyrqoLayer: 0,
+        fyrqoUnder: { 0: href },
+        seen: true,
+      })
       // A page that keeps nothing gets nothing.
       history.replaceState(null, '')
       historyLayer(() => {})()
@@ -291,7 +306,7 @@ describe('navigation (document mode)', () => {
       // The dialog has the entry of the menu.
       expect([history.length, history.state]).toEqual([
         length + 1,
-        { fyrqoIndex: 2, fyrqoLayer: 1 },
+        { fyrqoIndex: 2, fyrqoLayer: 1, fyrqoUnder: { 0: location.href } },
       ])
       closeDialog()
       await settled()
@@ -307,7 +322,8 @@ describe('navigation (document mode)', () => {
     shared.layers.length = 0
     const back = spyOn(history, 'back').mockImplementation(() => {})
     try {
-      const closed = { fyrqoIndex: 4, fyrqoLayer: 1 }
+      const { href } = location
+      const closed = { fyrqoIndex: 4, fyrqoLayer: 1, fyrqoUnder: { 0: href } }
       const arrive = (from: object | null, to: object | null): [ours: boolean, on: number] => {
         shared.entry = from
         shared.href = location.href
@@ -316,11 +332,10 @@ describe('navigation (document mode)', () => {
       }
       expect(arrive(closed, { fyrqoIndex: 3 })).toEqual([true, 1])
       // In document mode the page's own entry says nothing, and nor does the new one of a jump to a #place.
-      const { href } = location
-      shared.under[0] = href
-      expect(arrive({ fyrqoIndex: 1, fyrqoLayer: 1 }, null)).toEqual([true, 1])
+      const drawer = { ...closed, fyrqoIndex: 1 }
+      expect(arrive(drawer, null)).toEqual([true, 1])
       history.pushState(null, '', '#place')
-      expect(arrive({ fyrqoIndex: 1, fyrqoLayer: 1 }, null)).toEqual([false, 0])
+      expect(arrive(drawer, null)).toEqual([false, 0])
       history.replaceState(null, '', href)
       // Chosen in the browser's list, another page's entry, and Forward to the overlay's.
       expect(arrive(closed, { fyrqoIndex: 1 })).toEqual([false, 0])
@@ -331,7 +346,8 @@ describe('navigation (document mode)', () => {
       let dialog = 0
       historyLayer(() => dialog++)
       const under = history.state
-      expect(arrive({ fyrqoIndex: 5, fyrqoLayer: 2 }, under)).toEqual([true, 1])
+      const menu = { fyrqoIndex: 5, fyrqoLayer: 2, fyrqoUnder: { 0: href, 1: href } }
+      expect(arrive(menu, under)).toEqual([true, 1])
       expect(dialog).toBe(0)
       // The page under it stays: the router has nothing to load.
       expect(arrive(under, { fyrqoIndex: 3 })).toEqual([true, 0])
@@ -343,6 +359,96 @@ describe('navigation (document mode)', () => {
     }
   })
 
+  test('closeLayers: a later address of the page is not given up for the one a closed overlay has', () => {
+    shared.layers.length = 0
+    const back = spyOn(history, 'back').mockImplementation(() => {})
+    const { href } = location
+    const page = { fyrqoIndex: 3 }
+    history.replaceState(page, '')
+    try {
+      historyLayer(() => {})
+      const overlay = history.state
+      // Back closes it, and the app writes an address.
+      history.replaceState(page, '')
+      expect(closeLayers(page)).toBe(true)
+      const own = history.state
+      history.replaceState(own, '', '?sort=name')
+      // Forward to the overlay's entry, and Back.
+      history.replaceState(overlay, '', href)
+      expect(closeLayers(overlay)).toBe(false)
+      history.replaceState(own, '', '?sort=name')
+      expect(closeLayers(own)).toBe(false)
+      expect([location.search, back.mock.calls.length]).toEqual(['?sort=name', 0])
+    } finally {
+      back.mockRestore()
+      history.replaceState(null, '', href)
+    }
+  })
+
+  test('closeLayers: one press leaves a page after Forward to the entry of a closed overlay and another address there', async () => {
+    shared.layers.length = 0
+    const { href } = location
+    const page = { fyrqoIndex: 1 }
+    history.replaceState(page, '')
+    const steps = heldSteps()
+    /** An overlay in which the page is given this address. */
+    const choose = async (search: string): Promise<void> => {
+      const close = historyLayer(() => {})
+      history.replaceState(history.state, '', search)
+      close()
+      await settled()
+    }
+    try {
+      await choose('?sort=name')
+      const overlay = history.state
+      const chosen = location.href
+      // Back goes past it, which gives the page's own entry its address.
+      history.replaceState(page, '', href)
+      expect(closeLayers(page)).toBe(true)
+      const own = history.state
+      // Forward to it again.
+      history.replaceState(overlay, '', chosen)
+      closeLayers(overlay)
+      await choose('?sort=date')
+      history.replaceState(own, '', chosen)
+      expect(closeLayers(own)).toBe(true)
+      expect([location.search, steps.asked]).toEqual(['?sort=date', ['back', 'back']])
+    } finally {
+      steps.restore()
+      history.replaceState(null, '', href)
+    }
+  })
+
+  test("closeLayers: the address under a closed overlay's entry is known, whatever was opened since", async () => {
+    shared.layers.length = 0
+    const { href } = location
+    history.replaceState(null, '')
+    const steps = heldSteps()
+    try {
+      const close = historyLayer(() => {})
+      history.replaceState(history.state, '', '?tab=two')
+      close()
+      await settled()
+      const stayed = history.state
+      const chosen = location.href
+      // The app adds an entry, and a menu opens there.
+      history.pushState(null, '', '?view=2')
+      historyLayer(() => {})
+      // Back from the menu, from the app's entry, and from the one that stayed.
+      history.replaceState(null, '', '?view=2')
+      closeLayers(null)
+      history.replaceState(stayed, '', chosen)
+      closeLayers(stayed)
+      expect(steps.asked).toEqual([])
+      history.replaceState(null, '', href)
+      expect(closeLayers(null)).toBe(true)
+      expect([location.href, steps.asked]).toEqual([chosen, ['back']])
+    } finally {
+      steps.restore()
+      history.replaceState(null, '', href)
+    }
+  })
+
   test('closeLayers: an entry the app added itself has no place in the count, also after an overlay on it', () => {
     shared.layers.length = 0
     const own = { view: 2 }
@@ -351,7 +457,8 @@ describe('navigation (document mode)', () => {
       historyLayer(() => {})
       history.replaceState(own, '')
       expect(closeLayers(own)).toBe(true)
-      expect(history.state).toEqual({ view: 2, fyrqoLayer: 0 })
+      expect(history.state.fyrqoIndex).toBeUndefined()
+      expect(history.state).toMatchObject(own)
     } finally {
       history.replaceState(null, '')
     }

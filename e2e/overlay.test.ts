@@ -704,6 +704,26 @@ for (const [how, beside] of [
     }
   })
 
+test('an address, or a page, that comes after a menu was closed is not lost to the entry of the menu ahead', async () => {
+  const v = await visit()
+  await show(v, '#open-menu')
+  await v.page.keyboard.press('Escape')
+  await quiet(v.page)
+  await write(v.page, '?sort=name')
+  // On to the menu's entry and back.
+  await traverse(v, 'forward')
+  expect(await traverse(v, 'back')).toEqual(before)
+  expect(address(v.page)).toBe('?sort=name')
+  await v.page.evaluate((to) => {
+    const shared: Shared = Reflect.get(globalThis, Symbol.for('fyrqo.navigation'))
+    return shared.go(to, { type: 'code', replace: true })
+  }, CHOSEN)
+  await traverse(v, 'forward')
+  expect(await traverse(v, 'back')).toEqual({ ...chosen, index: 0 })
+  expect(await traverse(v, 'back')).toMatchObject(first)
+  await v.page.close()
+})
+
 test("two entries back from one the app added over an open menu is the page's own, with the address that has", async () => {
   const v = await visit()
   await show(v, '#open-menu')
@@ -888,7 +908,10 @@ test('without the client router: Back closes a drawer, a link in it is followed,
   const state = (): Promise<unknown> =>
     page.evaluate(() => [document.getElementById('drawer')?.hidden, history.state])
   await page.click('#open')
-  expect(await state()).toEqual([false, { fyrqoIndex: 1, fyrqoLayer: 1 }])
+  expect(await state()).toEqual([
+    false,
+    { fyrqoIndex: 1, fyrqoLayer: 1, fyrqoUnder: { 0: page.url() } },
+  ])
   await page.evaluate(() => history.back())
   await page.waitForFunction(() => !history.state?.fyrqoLayer)
   expect(await state()).toEqual([true, null])
@@ -901,6 +924,22 @@ test('without the client router: Back closes a drawer, a link in it is followed,
   await page.goBack()
   await page.waitForSelector('#drawer', { state: 'attached' })
   expect(new URL(page.url()).pathname).toBe('/e2e/document')
+  await page.close()
+})
+
+test('without the client router: a page loaded again on the entry of a closed drawer is left with one press of Back', async () => {
+  const page = await browser.newPage()
+  await page.goto(`${origin}/e2e/frame`)
+  await page.goto(`${origin}/e2e/document`)
+  await page.click('#open')
+  // Chosen in the drawer: its entry stays.
+  await write(page, '?sort=name')
+  await page.click('#close')
+  await page.reload()
+  await page.waitForSelector('#drawer', { state: 'attached' })
+  expect(await page.evaluate(() => history.state.fyrqoLayer)).toBe(1)
+  await page.evaluate(() => history.back())
+  await page.waitForURL('**/e2e/frame', { timeout: 5000 })
   await page.close()
 })
 

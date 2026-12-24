@@ -838,7 +838,16 @@ async function go(href: string, options: GoOptions): Promise<void> {
       const replace = options.replace || inPlace
       // (In the place of an overlay's entry that could not be left: Back goes past the page's own under it.)
       if (replace)
-        history.replaceState({ fyrqo: 1, fyrqoIndex: at, fyrqoLayer: here.fyrqoLayer }, '', final)
+        history.replaceState(
+          {
+            fyrqo: 1,
+            fyrqoIndex: at,
+            fyrqoLayer: here.fyrqoLayer,
+            fyrqoUnder: here.fyrqoUnder,
+          },
+          '',
+          final,
+        )
       else history.pushState({ fyrqo: 1, fyrqoIndex: at + 1 }, '', final)
       shared.still = false
     }

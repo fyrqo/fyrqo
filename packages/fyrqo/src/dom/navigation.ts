@@ -41,6 +41,11 @@ export interface Entry {
   fyrqoIndex?: number
   /** How many entries of overlays lie on the page's own, this one included. */
   fyrqoLayer?: number
+  /**
+   * Addresses, by the `fyrqoLayer` of the entry they belong to: those of the entries under this one, from when it was
+   * added on them, and its own, if it was given that of an overlay.
+   */
+  fyrqoUnder?: Record<number, string>
 }
 
 declare const __FYRQO_BROWSER__: true | undefined
@@ -65,8 +70,6 @@ interface Shared {
   href?: string | null
   /** `history.length` when an overlay was last given an entry. */
   length?: number
-  /** The address of the entry under an overlay's when that was added, by how many overlays lie under it. */
-  under: string[]
   /** No step back on this page any more: the browser is leaving it, or a step was lost. */
   still?: boolean
   /** Our own step back over the entry of a closed overlay, until it arrives (popstate is async): what gives it up. */
@@ -92,7 +95,6 @@ g[NAVIGATION_KEY] ??= {
   before: new Set(),
   after: new Set(),
   layers: [],
-  under: [],
   stepping: 0,
   held: [],
 }
@@ -170,14 +172,21 @@ export function historyLayer(onBack: () => void): () => void {
     const on = level(state)
     // The entry on top can be that of an overlay which is closed: this one takes it over.
     const free = on > top() && history.length === shared.length
-    layer.at = free ? on : on + 1
     if (!free) {
-      shared.under[on] = location.href
       // One entry further than the page's: the client router counts entries to walk back over a refused step.
-      history.pushState({ ...state, fyrqoLayer: layer.at, fyrqoIndex: index(state) + 1 }, '')
+      history.pushState(
+        {
+          ...state,
+          fyrqoLayer: on + 1,
+          fyrqoIndex: index(state) + 1,
+          fyrqoUnder: { ...state?.fyrqoUnder, [on]: location.href },
+        },
+        '',
+      )
       shared.length = history.length
     }
     note()
+    layer.at = level(shared.entry)
   }
   // A layer that just closed is still stepping back (a menu item that opens a dialog): pushing
   // now would put this entry below where that step lands, and the step would close this layer.
@@ -207,7 +216,11 @@ const top = (): number => Math.max(0, ...shared.layers.map((layer) => layer.at))
  */
 const note = (same?: Shared['stepping'] | boolean): void => {
   shared.entry = {
-    ...(same && { fyrqoLayer: level(shared.entry), fyrqoIndex: index(shared.entry) }),
+    ...(same && {
+      fyrqoLayer: level(shared.entry),
+      fyrqoIndex: index(shared.entry),
+      fyrqoUnder: shared.entry?.fyrqoUnder,
+    }),
     ...history.state,
   }
   shared.href = location.href
@@ -231,7 +244,7 @@ export function settle(): void {
     shared.still ||
     window.length ||
     history.length !== shared.length ||
-    shared.under[at] !== location.href
+    shared.entry?.fyrqoUnder?.[at] !== location.href
   )
     return
   // A browser does not owe the page its step (the entry on top can be another frame's, and a handler of the app's can
@@ -264,18 +277,28 @@ export function closeLayers(state: unknown): boolean {
   const entry = state as Entry | null
   const at = level(entry)
   const over = level(from) - at
-  // From the entry of an overlay to one under it: the page stays. (Without a state it can be a new entry, of a jump to
-  // a #place in the page: that one has another address.)
+  // From the entry of an overlay to one under it: the page stays. That one has the address it had when the overlay
+  // opened, or the one it was given below since. With another one it is a new entry, of a jump to a #place in the page,
+  // or the app has given it a later address: the visitor had gone back to it, and forward again.
   const under =
     over > 0 &&
     index(from) - index(entry) === over &&
-    (!!entry || shared.under[at] === location.href)
+    [from, entry].some((one) => one?.fyrqoUnder?.[at] === location.href)
   // If the overlay had closed already, the visitor sees no difference. So on to where Back leads.
   const past = under && !stepping && top() <= at
   // A page has one address, and what the app keeps with it, however an overlay closes: what it was given last. (An entry
   // the app added itself has no place in the count, and gets none: the router would walk back from there.)
   if (under && (entry || href !== location.href))
-    history.replaceState({ ...from, fyrqoLayer: at, fyrqoIndex: entry?.fyrqoIndex }, '', href)
+    history.replaceState(
+      {
+        ...from,
+        fyrqoLayer: at,
+        fyrqoIndex: entry?.fyrqoIndex,
+        fyrqoUnder: { ...entry?.fyrqoUnder, [at]: href },
+      },
+      '',
+      href,
+    )
   note()
   if (stepping) {
     arrived()
