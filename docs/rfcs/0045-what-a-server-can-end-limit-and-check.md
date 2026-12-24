@@ -21,7 +21,8 @@ framework, because the framework holds the session, the connection, the route an
 
 A string: the path by which routes and their rules are chosen. It has the source language's names, no language
 prefix, no trailing slash and no needless escapes. `/es/precios/`, `/%70ricing` and `/pricing` give `/pricing`.
-Hooks, guards, loaders, actions, endpoints and a channel's `before` have it. `ctx.url` stays the address as sent.
+Hooks, guards, loaders, actions, endpoints and a channel's `before` have it. `ctx.url` stays
+the address that was asked for, with its language and its names.
 
 ### 2. All sessions of a person
 

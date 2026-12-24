@@ -373,7 +373,7 @@ export interface Session {
 
 interface ContextBase<P, S, R = unknown> {
   request: Request
-  /** The address as it was sent. */
+  /** The address that was asked for, with its language and its names. */
   url: URL
   /**
    * The path that routes and their rules are chosen by, the same for each address of a page: the source language's

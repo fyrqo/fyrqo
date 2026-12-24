@@ -229,8 +229,8 @@ By default the data is in the cookie: nothing to set up, but browsers take 4,096
 letters of session data once they are encrypted. A request that puts more in fails with a `500`, and the log names the
 largest values. `fyrqo dev` warns before that. And a session lives until it times out. With cookie storage, changing an ID or clearing the browser cookie cannot
 revoke a copy held elsewhere. A request that is still running when the visitor signs out can bring the session back, if
-it changes or prolongs it and its answer comes last. Choose server storage for immediate revocation, or [name an
-owner](#signing-out-on-every-device).
+it changes or prolongs it and its answer comes last. Choose server storage for immediate revocation, or [end all
+sessions of the person](#signing-out-on-every-device).
 `store: 'kv'` keeps the data in [`ctx.kv`](/docs/storage) instead, under `fyrqo:session:<id>`, and the
 cookie carries only the encrypted id:
 
