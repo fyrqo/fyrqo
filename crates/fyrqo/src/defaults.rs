@@ -99,6 +99,7 @@ pub const COMPRESS_INLINE_BYTES: u64 = 16_384;
 pub const COMPRESS_MIN_BYTES: u64 = 512;
 pub const COMPRESSIBLE: &str = "^(text/|application/(javascript|json|xml|rss\\+xml|atom\\+xml|manifest\\+json|problem\\+json|ld\\+json|wasm)|image/svg\\+xml)";
 pub const COMPRESSION: bool = false;
+pub const CONNECTION_FIRST: u64 = 1_000;
 pub const CONNECTION_RUNS: u64 = 200;
 pub const CONNECTIONS_OVER: u64 = 64;
 pub const CONTENT_TYPE_OPTIONS: &str = "nosniff";

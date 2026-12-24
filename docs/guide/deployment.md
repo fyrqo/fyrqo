@@ -341,7 +341,8 @@ is not counted.
 | A streamed page or a download, once its answer has begun | no | no, until its last byte is out |
 | An event stream (SSE) | no | no, until it ends |
 | A WebSocket | no, once it is open | no, until it ends |
-| A connection between two requests, or before its first | no | yes |
+| A connection between two requests | no | yes |
+| A new connection, before its first request | no | after one second |
 
 - **Each TypeScript worker counts its own.** With 4 workers `requests: 50` is up to 200 on the machine. The Rust server
   is one process, and its threads share one limit.

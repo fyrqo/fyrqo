@@ -117,6 +117,8 @@ export const KEEP_ALIVE_TIMEOUT_LIMITED = 75
 export const LIMIT_CONNECTIONS = 0
 /** Connections above `limits.connections` that may be open for as long as it takes to tell them so. */
 export const CONNECTIONS_OVER = 64
+/** Milliseconds that a new connection has for its first request, before it makes room for another one like an idle one. */
+export const CONNECTION_FIRST = 1000
 /** Requests that run at once; `0`: no limit. */
 export const LIMIT_REQUESTS = 0
 /** Milliseconds between two reads of a request's body once it is answered; after more, the rest is dropped (Node). */

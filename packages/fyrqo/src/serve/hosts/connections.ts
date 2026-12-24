@@ -3,11 +3,12 @@
  * comes, the one that has been idle for the longest is closed. When none is idle, the new one is told that the server is
  * busy and closed after it. `fyrqo-server` does the same.
  *
- * A connection is idle while no request of it is at work: also before its first one, and while the next one's headers
- * arrive. An answer that still goes out, an upload, an event stream and a WebSocket keep it busy.
+ * A connection is idle while no request of it is at work: also while the next one's headers arrive, and before its first
+ * one, for which it has `CONNECTION_FIRST` milliseconds. An answer that still goes out, an upload, an event stream and a
+ * WebSocket keep it busy.
  */
 import type { Server, Socket } from 'node:net'
-import { CONNECTIONS_OVER, LIMIT_CONNECTIONS } from '#config/defaults'
+import { CONNECTION_FIRST, CONNECTIONS_OVER, LIMIT_CONNECTIONS } from '#config/defaults'
 import type { Deployed } from '../args.ts'
 import type { ServeOptions } from '../types.ts'
 import type { Front } from './listeners.ts'
@@ -24,6 +25,8 @@ export interface Held {
   ends: Ends
   /** Its requests at work. */
   requests: number
+  /** Since when it has none (`performance.now()`). */
+  since: number
   /**
    * `over`: it came when all others were busy, so what it asks for is refused. `leaving`: it was closed for another one,
    * and its client has not gone yet.
@@ -35,34 +38,42 @@ export interface Held {
 export class Connections {
   readonly #limit: number
   readonly #over: number
+  readonly #first: number
   #counted = 0
-  /** The idle ones that count, the longest idle first. */
+  /** Those that count and have asked for nothing yet, the oldest first. */
+  readonly #fresh = new Set<Held>()
+  /** The others that count and are idle, the longest idle first. */
   readonly #idle = new Set<Held>()
   /** Those above the limit, the oldest first: few, and only for as long as it takes to end them. */
   readonly #extra = new Set<Held>()
 
-  constructor(limit: number, over = CONNECTIONS_OVER) {
+  constructor(limit: number, over = CONNECTIONS_OVER, first = CONNECTION_FIRST) {
     this.#limit = limit
     this.#over = over
+    this.#first = first
   }
 
   /** A new connection. */
   open(ends: Ends): Held {
-    const held: Held = { ends, requests: 0, state: 'over' }
-    if (this.#room()) this.#count(held)
-    else this.#leave(held)
-    if (held.state === 'counted') this.#idle.add(held)
+    const held: Held = { ends, requests: 0, since: performance.now(), state: 'over' }
+    if (this.#room()) {
+      this.#count(held)
+      this.#fresh.add(held)
+    } else this.#leave(held)
     return held
   }
 
   /** A request has come on `held`: whether the server takes it. */
   begin(held: Held): boolean {
-    // The server may have had time again since the connection came.
-    if (held.state === 'over' && this.#room()) {
+    if (held.state === 'over') {
+      // The one that makes room is above the limit until it is gone, and must not push this one out.
       this.#extra.delete(held)
-      this.#count(held)
+      // The server may have had time again since the connection came.
+      if (this.#room()) this.#count(held)
+      else this.#leave(held)
     }
     held.requests++
+    this.#fresh.delete(held)
     this.#idle.delete(held)
     return held.state !== 'over'
   }
@@ -70,12 +81,15 @@ export class Connections {
   /** The answer to a request is out, or its client has gone. */
   end(held: Held): void {
     held.requests--
-    if (held.requests === 0 && held.state === 'counted') this.#idle.add(held)
+    if (held.requests > 0 || held.state !== 'counted') return
+    held.since = performance.now()
+    this.#idle.add(held)
   }
 
   /** The connection has ended. */
   closed(held: Held): void {
     if (held.state === 'counted') this.#counted--
+    this.#fresh.delete(held)
     this.#idle.delete(held)
     this.#extra.delete(held)
     held.state = 'closed'
@@ -86,11 +100,20 @@ export class Connections {
     this.#counted++
   }
 
+  /** The one that has been idle for the longest. */
+  #oldest(): Held | undefined {
+    const [fresh] = this.#fresh
+    const [idle] = this.#idle
+    if (!fresh || performance.now() - fresh.since < this.#first) return idle
+    return idle && idle.since < fresh.since ? idle : fresh
+  }
+
   /** Whether one more may count, after the longest idle one has made room for it. */
   #room(): boolean {
     if (this.#counted < this.#limit) return true
-    const [oldest] = this.#idle
+    const oldest = this.#oldest()
     if (!oldest) return false
+    this.#fresh.delete(oldest)
     this.#idle.delete(oldest)
     this.#counted--
     oldest.state = 'leaving'
