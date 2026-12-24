@@ -168,11 +168,11 @@ export async function refresh(): Promise<void> {
 export function historyLayer(onBack: () => void): () => void {
   const layer: Layer = { onBack, at: 0 }
   const push = () => {
-    const state: Entry | null = history.state
-    const on = level(state)
     // The entry on top can be that of an overlay which is closed: this one takes it over.
-    const free = on > top() && history.length === shared.length
+    const free = level(shared.entry) > top() && history.length === shared.length
     if (!free) {
+      const state: Entry | null = history.state
+      const on = level(state)
       // One entry further than the page's: the client router counts entries to walk back over a refused step.
       history.pushState(
         {
@@ -185,7 +185,7 @@ export function historyLayer(onBack: () => void): () => void {
       )
       shared.length = history.length
     }
-    note()
+    note(free)
     layer.at = level(shared.entry)
   }
   // A layer that just closed is still stepping back (a menu item that opens a dialog): pushing

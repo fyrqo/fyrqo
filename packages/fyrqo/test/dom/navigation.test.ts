@@ -1,5 +1,5 @@
 import './setup.ts'
-import { describe, expect, spyOn, test } from 'bun:test'
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { NAV_STEP_TIMEOUT } from '#config/defaults/navigation'
 import { createRoot } from '#core'
 import {
@@ -34,6 +34,11 @@ const settled = (): Promise<unknown> =>
   new Promise((done) => requestAnimationFrame(() => setTimeout(done)))
 
 describe('navigation (document mode)', () => {
+  // The tests share one page: an overlay would take over the entry that one before left on it.
+  beforeEach(() => {
+    shared.entry = null
+  })
+
   test('state starts idle; useNavigation returns the shared signals', () => {
     expect(navigation.state.value).toBe('idle')
     expect(useNavigation()).toBe(navigation)
@@ -228,6 +233,30 @@ describe('navigation (document mode)', () => {
         fyrqoUnder: { 0: location.href },
         tab: 'two',
       })
+    } finally {
+      steps.restore()
+      history.replaceState(null, '', href)
+    }
+  })
+
+  test('historyLayer: a page whose app writes a state of its own with each address is left with one press as well', async () => {
+    shared.layers.length = 0
+    const { href } = location
+    history.replaceState(null, '')
+    const steps = heldSteps()
+    try {
+      const { length } = history
+      for (const tab of ['two', 'three']) {
+        const close = historyLayer(() => {})
+        history.replaceState(null, '', `?tab=${tab}`)
+        close()
+        await settled()
+      }
+      // The second one took over the entry of the first.
+      expect([steps.asked, history.length]).toEqual([[], length + 1])
+      history.replaceState(null, '', href)
+      expect(closeLayers(null)).toBe(true)
+      expect([location.search, steps.asked]).toEqual(['?tab=three', ['back']])
     } finally {
       steps.restore()
       history.replaceState(null, '', href)
