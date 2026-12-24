@@ -185,6 +185,38 @@ test('a workspace gives its members their dependencies, from wherever it is', ()
   })
 })
 
+test('a folder that a workspace excludes is no member of it, unless its members name it', () => {
+  const at = (dir: string): Record<string, string> => ({
+    [`server/crates/${dir}/Cargo.toml`]: crate(dir.replaceAll('/', '-')),
+    [`server/crates/${dir}/src/lib.rs`]: exports(dir.replaceAll('/', '_')),
+  })
+  const app = (workspace: string, uses = ''): string[] =>
+    Object.keys(
+      found({
+        'server/Cargo.toml': crate('app-server', `${uses}\n[workspace]\n${workspace}\n`),
+        'server/src/lib.rs': exports('own'),
+        ...at('shop'),
+        ...at('tools'),
+        ...at('tools-more'),
+        ...at('old/shop'),
+      }),
+    ).sort()
+  const all = ['app_server', 'shop', 'tools', 'tools_more']
+  expect(app('members = ["crates/*"]')).toEqual(all)
+  expect(app('members = ["crates/*"]\nexclude = ["crates/tools", "crates/old"]')).toEqual(
+    all.filter((name) => name !== 'tools'),
+  )
+  expect(app('members = ["crates/**"]\nexclude = ["crates/old"]')).toEqual(all)
+  expect(app('members = ["crates/*", "crates/tools"]\nexclude = ["crates/tools"]')).toEqual(all)
+  // One that the app uses is a crate of the build all the same.
+  const uses = 'tools = { path = "crates/tools" }'
+  expect(app('members = ["crates/shop"]\nexclude = ["crates/tools"]', uses)).toEqual([
+    'app_server',
+    'shop',
+    'tools',
+  ])
+})
+
 test('a crate of macros has nothing for the app, whatever its macros write', () => {
   const writes = 'quote! { #[fyrqo::export] pub fn #name() -> u32 { 1 } }'
   const files = {
