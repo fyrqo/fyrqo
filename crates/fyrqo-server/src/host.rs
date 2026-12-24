@@ -153,7 +153,7 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
         server.on_start().await.map_err(std::io::Error::other)?;
         let jobs = Arc::new(crate::jobs::Jobs::default());
         start_init(&server, jobs.clone(), jobs_mode);
-        return Ok(jobs_only(server, jobs, signals, limits.shutdown_timeout));
+        return Ok(jobs_only(server, jobs, signals));
     }
     let mode = crate::args::mode_gone(std::env::var("FYRQO_MODE").ok().as_deref());
     for note in notes.iter().chain(tls_note.iter()).chain(mode.iter()) {
@@ -212,7 +212,7 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
 }
 
 /// Runs `init` until it works, then the jobs and schedules (as `jobs_mode` says).
-fn start_init(server: &Arc<Server>, jobs: Arc<crate::jobs::Jobs>, jobs_mode: crate::spec::JobsMode) {
+pub fn start_init(server: &Arc<Server>, jobs: Arc<crate::jobs::Jobs>, jobs_mode: crate::spec::JobsMode) {
     let starting = server.clone();
     tokio::spawn(async move {
         if starting.start_until_ready().await {
@@ -222,21 +222,22 @@ fn start_init(server: &Arc<Server>, jobs: Arc<crate::jobs::Jobs>, jobs_mode: cra
 }
 
 /// `--jobs only`: no listener; `init`, then the jobs and schedules, until a stop or a signal.
-fn jobs_only(
-    server: Arc<Server>,
-    jobs: Arc<crate::jobs::Jobs>,
-    signals: Vec<String>,
-    shutdown_timeout: Duration,
-) -> Running {
+fn jobs_only(server: Arc<Server>, jobs: Arc<crate::jobs::Jobs>, signals: Vec<String>) -> Running {
     let (stop, mut stop_rx) = tokio::sync::watch::channel(false);
     let srv = server.clone();
     let done = tokio::spawn(async move {
         let _interrupts = stop_or_signal(&mut stop_rx, &signals).await;
-        let deadline = tokio::time::Instant::now() + shutdown_timeout;
-        srv.drain();
-        wind_down(&srv, &jobs, shutdown_timeout, deadline).await;
+        stop_work(&srv, &jobs).await;
     });
     Running { addr: SocketAddr::from(([0, 0, 0, 0], 0)), addresses: Vec::new(), admin: None, server, stop, done }
+}
+
+/// Ends the work of a server without a listener: `--jobs only`, and an app in a window of its own (`fyrqo-tauri`).
+pub async fn stop_work(srv: &Server, jobs: &crate::jobs::Jobs) {
+    let timeout = Limits::of(&srv.options).shutdown_timeout;
+    let deadline = tokio::time::Instant::now() + timeout;
+    srv.drain();
+    wind_down(srv, jobs, timeout, deadline).await;
 }
 
 /// Ends the channels, waits for in-flight requests, `waitUntil` tasks and jobs, then runs `onStop` (RFC 0031 §5). What works for too long

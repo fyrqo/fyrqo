@@ -54,6 +54,38 @@ On Android, forms and API calls that send data [do not work](#on-android-no-requ
 
 Pages, loaders, actions, API routes and realtime channels run **inside the app**, served on a custom `fyrqo://` scheme by the `fyrqo-tauri` crate. No server, works offline. Channels use Tauri IPC instead of the network, through the same `connect()` API.
 
+### Data, sessions and jobs
+
+- **Databases and files** (`data: { db: { driver: 'sqlite', path: 'app.db' } }`): a relative path starts in the folder that
+  Tauri gives the app for each user (`app_data_dir()`, such as `~/.local/share/com.example.notes` on Linux).
+- **`ctx.session`:** the key is made in that folder when the app starts for the first time (`session.key`), so you ship
+  none. A `SESSION_SECRET` in the environment comes first. What should last belongs in `ctx.kv` or `ctx.db`, not in the
+  session: that is a cookie, and the WebView of Linux keeps none for `fyrqo://` pages, so a session ends there with its
+  request.
+- **Jobs and schedules** run while the app is open, from its first page on. A closed app runs nothing: with
+  `jobs: { driver: 'database' }` what is left waits for the next start, when a schedule also makes up for the latest run
+  that it missed ([jobs](/docs/jobs)).
+- **`onStart` and `init`** run before the first page, and **`onStop`** when the app closes, after the running jobs. A phone
+  may end an app without a word, so save what matters when it changes.
+
+`fyrqo tauri init` writes what this needs into `src-tauri/src/lib.rs`. A project from before has these three places to
+change:
+
+```rust title="src-tauri/src/lib.rs"
+// in `setup`, in place of `Handler::load(app::app(), &dist)`
+let data = app.path().app_data_dir()?;
+let handler = fyrqo_tauri::Handler::load_in(app::app(), &dist, &data)?;
+
+// at the end, in place of `.run(tauri::generate_context!())` and its `.expect(…)`
+.build(tauri::generate_context!())
+.expect("error while building the app")
+.run(|app, event| {
+    if let tauri::RunEvent::Exit = event {
+        tauri::async_runtime::block_on(app.state::<Fyrqo>().handler.stop());
+    }
+});
+```
+
 ### On Android: no request that sends data
 
 Android's WebView does not pass on the body of a request. A `POST` form, an action or an API call that sends data would
