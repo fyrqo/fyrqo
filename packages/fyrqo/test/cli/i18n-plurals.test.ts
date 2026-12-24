@@ -44,16 +44,13 @@ export default function Page() {
     '# file in {folder}': ['# archivo en {folder}', '', 'En {folder}: # archivos'],
     '# point': ['# punto', '', '# puntos'],
   }
-  let po = readFileSync(file, 'utf8')
-  for (const [msgid, forms] of Object.entries(translations))
-    po = po.replace(
-      new RegExp(
-        `(msgid "${msgid.replace(/[{}]/g, '\\$&')}"\nmsgid_plural .*\n)msgstr\\[0\\] ""\nmsgstr\\[1\\] ""\nmsgstr\\[2\\] ""`,
-      ),
-      (_, head: string) =>
-        head + forms.map((form, i) => `msgstr[${i}] "${form || forms.at(-1)}"`).join('\n'),
-    )
-  writeFileSync(file, po)
+  const entries = readFileSync(file, 'utf8').split('\n\n')
+  for (const [msgid, forms] of Object.entries(translations)) {
+    const at = entries.findIndex((entry) => entry.includes(`msgid "${msgid}"\nmsgid_plural `))
+    const [head = ''] = (entries[at] ?? '').split('msgstr[0] ""')
+    entries[at] = head + forms.map((form, i) => `msgstr[${i}] "${form || forms.at(-1)}"`).join('\n')
+  }
+  writeFileSync(file, `${entries.join('\n\n').trimEnd()}\n`)
   await run('check', '--min', '100')
   const { serverEntry } = await buildApp(root)
   const { handler }: { handler: (r: Request) => Promise<Response> } = await import(serverEntry)

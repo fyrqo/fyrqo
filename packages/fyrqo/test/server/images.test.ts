@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { compile } from '#compiler'
+import { scriptJson } from '#config/text'
 import type { ImageSource } from '#image'
 import type { PageModule } from '#router'
 import { createHandler } from '../../src/server/index.ts'
@@ -23,10 +24,10 @@ beforeAll(async () => {
 })
 
 async function page(body: string, id = 'src/routes/+page.tsx'): Promise<PageModule> {
-  const source = `import { Image } from ${JSON.stringify(component)}
+  const source = `import { Image } from ${scriptJson(component)}
 import { Suspense, Await } from 'fyrqo'
-const hero = ${JSON.stringify(hero)}
-const logo = ${JSON.stringify(logo)}
+const hero = ${scriptJson(hero)}
+const logo = ${scriptJson(logo)}
 ${body}`
   const { code } = compile(source, 'page.tsx', {
     mode: 'ssr',

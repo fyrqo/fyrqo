@@ -166,7 +166,11 @@ export function workerLine(
     receive(message) {
       if (!isMessage(message) || message.fyrqo === 'join' || message.fyrqo === 'counted') return
       const { n } = message
-      if (message.fyrqo === 'reply') return waiting.get(n)?.(message.text)
+      if (message.fyrqo === 'reply') {
+        const end = waiting.get(n)
+        if (typeof end === 'function') end(message.text)
+        return
+      }
       void taken(message.topic, message.text).then((text) => send({ fyrqo: 'reply', n, text }))
     },
   }

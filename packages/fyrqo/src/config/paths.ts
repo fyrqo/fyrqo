@@ -173,7 +173,7 @@ function segmentRegex(s: string): string {
   if (s === '*') return '/[^/]+'
   const marks = s.replace(/[^\w%]/g, (mark) => {
     if (mark === '*') return '[^/]*'
-    const plain = mark.replace(/[.+?^${}()|[\]\\]/, '\\$&')
+    const plain = mark.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
     const escaped = encodeURIComponent(mark)
     return escaped === mark ? plain : `(?:${plain}|${escaped})`
   })

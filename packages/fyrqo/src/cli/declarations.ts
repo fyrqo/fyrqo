@@ -9,6 +9,7 @@ import type { BuildConfig } from 'bun'
 import type { ModuleFiles } from '#compiler'
 import { isRecord } from '#config/guards'
 import { PREFERENCES_KEY, REFLECT_KEY } from '#config/keys'
+import { scriptJson } from '#config/text'
 import { display } from './boundary.ts'
 import type { ImportGraph } from './css-split.ts'
 import type { ReflectedStore } from './head-scripts.ts'
@@ -71,7 +72,7 @@ async function loadBrowserModules(
 ): Promise<void> {
   mkdirSync(dir, { recursive: true })
   const entry = join(dir, 'declared-entry.js')
-  const list = files.map((file) => `() => import(${JSON.stringify(file)})`)
+  const list = files.map((file) => `() => import(${scriptJson(file)})`)
   writeFileSync(entry, `export default [${list.join(', ')}]\n`)
   const { success, logs } = await Bun.build({
     ...bundle,
