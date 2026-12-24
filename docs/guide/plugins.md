@@ -379,7 +379,7 @@ export const tenant = (options: { header: string }) =>
 - **Rule values.** The Rust half gets each rule as written. Defaults a TS schema would add are not applied there, so write a rule's values out when both runtimes read it.
 - **Options.** The build writes `options` into the binary. Read what differs between servers, and every secret, from `app.env` in `on_start`.
 - **Missing hooks.** A Rust build reads your crate's source and compares the two halves. It stops when only the TS half has a `before`, because the Rust server would let through what that one refuses. It also stops when nothing in the Rust half reads the plugin's rule. Any other hook that only the TS half has is a warning. `fyrqo dev` stops for the same reasons in an app with the Rust runtime. When the source doesn't show the hooks, because the type comes from another crate or a macro writes the `impl`, the build can't compare them. It warns and lists the hooks to check.
-- **No Rust half.** A plugin without one gets a warning on a Rust build, naming it, and the Rust server runs without it: its `before` refuses nobody there. It is never an error.
+- **No Rust half.** The Rust server runs without such a plugin, and a Rust build warns and names it. When the plugin has a `before`, the build stops, because nothing would refuse on the Rust server what the plugin refuses. If the app is safe without it, say so with `rust: false` in the plugin, or in the list for a plugin that isn't yours: `plugins: [{ ...gate, rust: false }]`. The build then goes on, with a warning.
 - **Unknown path.** A `rust.plugin` path that no linked crate has is an error.
 
 `examples/rust-app` has the `tenant` plugin in both languages, with parity cases comparing the two servers.
@@ -437,7 +437,7 @@ A plugin: what `definePlugin()` returns, and what `plugins` lists.
 | `onStop?` | `(app: RunningApp): unknown` |  |
 | `build?` | `PluginBuild \| undefined` |  |
 | `validate?` | `(config: Readonly<Record<string, unknown>>): Findings` |  |
-| `rust?` | `PluginRust \| undefined` |  |
+| `rust?` | `PluginRust \| false \| undefined` |  |
 
 ### `PluginSpec`
 
@@ -455,7 +455,7 @@ What `definePlugin()` takes.
 | `onStop?` | `(app: RunningApp) => unknown` | Runs after the server stops accepting, in reverse order, within `server.shutdown.timeout`. |
 | `build?` | `PluginBuild` | Build steps: files to emit. |
 | `validate?` | `(config: Readonly<Record<string, unknown>>) => Findings` | Checks the config as written (`fyrqo.config.ts`) when it is read: returned messages are warnings; a throw stops the build or the dev server with its message. |
-| `rust?` | `PluginRust` | Its Rust half, with the same hooks. Without one, a Rust build warns and the server runs without the plugin. |
+| `rust?` | `PluginRust \| false` | Its Rust half, with the same hooks. Without one, the Rust server runs without the plugin: a Rust build warns, and stops when the plugin has a `before`. `false` says that this is meant. |
 
 ### `PluginRoute`
 

@@ -358,8 +358,6 @@ function useContext<T>(ctx: Context<T>): T
 | `AwaitProps` |  |
 | `Component` | A function component. |
 | `Context` |  |
-| `CookieOptions` | Options of a cookie set with `ctx.cookies.set`. |
-| `Cookies` | `ctx.cookies`. |
 | `EndpointHandler` | An endpoint function. |
 | `EndpointId` | Ids of routes with a `+server` endpoint. |
 | `Equals` | When a new value counts as the old one, so nothing is told. |
@@ -443,33 +441,6 @@ type Component<P = Record<string, never>> = (props: P) => JSX.Element
 | --- | --- | --- |
 | `id` | `symbol` |  |
 | `defaultValue` | `T` |  |
-
-#### `CookieOptions`
-
-Options of a cookie set with `ctx.cookies.set`.
-
-| Member | Type | What it is |
-| --- | --- | --- |
-| `maxAge?` | `number` | Seconds until it expires. Without it (and `expires`), it lasts as long as the browser session. |
-| `expires?` | `Date` |  |
-| `path?` | `string` | Default `/`. |
-| `domain?` | `string` |  |
-| `secure?` | `boolean` | Default `true`. Browsers accept `Secure` cookies on `http://localhost` too. |
-| `httpOnly?` | `boolean` | Default `true`: scripts can't read it. |
-| `sameSite?` | `'strict' \| 'lax' \| 'none'` | Default `'lax'`. `'none'` needs `secure`. |
-| `partitioned?` | `boolean` |  |
-| `priority?` | `'low' \| 'medium' \| 'high'` |  |
-
-#### `Cookies`
-
-`ctx.cookies`: the request's cookies, and the ones the response sets.
-
-| Member | Type | What it is |
-| --- | --- | --- |
-| `get` | `(name: string): string \| undefined` | A cookie the request sent, decoded. |
-| `getAll` | `(): Record<string, string>` | Every cookie the request sent. |
-| `set` | `(name: string, value: string, options?: CookieOptions): void` | Sets a cookie on the response: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless an option says otherwise. |
-| `delete` | `(name: string, options?: Pick<CookieOptions, 'path' \| 'domain'>): void` | Expires a cookie in the browser. `path` and `domain` must be the ones it was set with. |
 
 #### `EndpointHandler`
 
@@ -2753,7 +2724,7 @@ A plugin: what `definePlugin()` returns, and what `plugins` lists.
 | `onStop?` | `(app: RunningApp): unknown` |  |
 | `build?` | `PluginBuild \| undefined` |  |
 | `validate?` | `(config: Readonly<Record<string, unknown>>): Findings` |  |
-| `rust?` | `PluginRust \| undefined` |  |
+| `rust?` | `PluginRust \| false \| undefined` |  |
 
 #### `PluginBuild`
 
@@ -2831,7 +2802,7 @@ What `definePlugin()` takes.
 | `onStop?` | `(app: RunningApp) => unknown` | Runs after the server stops accepting, in reverse order, within `server.shutdown.timeout`. |
 | `build?` | `PluginBuild` | Build steps: files to emit. |
 | `validate?` | `(config: Readonly<Record<string, unknown>>) => Findings` | Checks the config as written (`fyrqo.config.ts`) when it is read: returned messages are warnings; a throw stops the build or the dev server with its message. |
-| `rust?` | `PluginRust` | Its Rust half, with the same hooks. Without one, a Rust build warns and the server runs without the plugin. |
+| `rust?` | `PluginRust \| false` | Its Rust half, with the same hooks. Without one, the Rust server runs without the plugin: a Rust build warns, and stops when the plugin has a `before`. `false` says that this is meant. |
 
 #### `PluginValues`
 
@@ -7881,8 +7852,6 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 | `CacheHeader` | `export const cache`. |
 | `ConfigRules` | The rules of a path in the config. |
 | `ContextStores` | What a request's or a job's context holds of the app's stores. |
-| `CookieOptions` | Options of a cookie set with `ctx.cookies.set`. |
-| `Cookies` | `ctx.cookies`. |
 | `DataLayoutProps` | Props of a layout typed by hand. |
 | `DataPageProps` | Props of a page typed by hand. |
 | `DataRegistry` | The app's stores, for the types of `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.kvs` and `ctx.dbs`. |
@@ -8118,33 +8087,6 @@ What a request's or a job's context holds of the app's stores.
 | `files` | `AppFiles` |  |
 | `kvs` | `AppKvs` |  |
 | `dbs` | `AppDbs` |  |
-
-#### `CookieOptions`
-
-Options of a cookie set with `ctx.cookies.set`.
-
-| Member | Type | What it is |
-| --- | --- | --- |
-| `maxAge?` | `number` | Seconds until it expires. Without it (and `expires`), it lasts as long as the browser session. |
-| `expires?` | `Date` |  |
-| `path?` | `string` | Default `/`. |
-| `domain?` | `string` |  |
-| `secure?` | `boolean` | Default `true`. Browsers accept `Secure` cookies on `http://localhost` too. |
-| `httpOnly?` | `boolean` | Default `true`: scripts can't read it. |
-| `sameSite?` | `'strict' \| 'lax' \| 'none'` | Default `'lax'`. `'none'` needs `secure`. |
-| `partitioned?` | `boolean` |  |
-| `priority?` | `'low' \| 'medium' \| 'high'` |  |
-
-#### `Cookies`
-
-`ctx.cookies`: the request's cookies, and the ones the response sets.
-
-| Member | Type | What it is |
-| --- | --- | --- |
-| `get` | `(name: string): string \| undefined` | A cookie the request sent, decoded. |
-| `getAll` | `(): Record<string, string>` | Every cookie the request sent. |
-| `set` | `(name: string, value: string, options?: CookieOptions): void` | Sets a cookie on the response: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless an option says otherwise. |
-| `delete` | `(name: string, options?: Pick<CookieOptions, 'path' \| 'domain'>): void` | Expires a cookie in the browser. `path` and `domain` must be the ones it was set with. |
 
 #### `DataLayoutProps`
 

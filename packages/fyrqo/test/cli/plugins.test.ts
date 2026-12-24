@@ -13,9 +13,10 @@ import {
   writePluginFiles,
   writePluginTypes,
 } from '../../src/cli/plugins.ts'
+import { RustHalfError } from '../../src/cli/rust-plugins.ts'
 import { pluginConformance } from '../../src/cli/testing/plugin.ts'
 import { s } from '../../src/openapi/schema.ts'
-import { definePlugin } from '../../src/server/plugins.ts'
+import { definePlugin, type Plugin } from '../../src/server/plugins.ts'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'fyrqo-plugins-'))
 
@@ -170,12 +171,26 @@ describe('Rust halves', () => {
       rust: { plugin: 'my_crate::tenant', options: { header: 'x' } },
     })
     const tsOnly = definePlugin({ name: 'ts_only' })
-    const gate = definePlugin({ name: 'gate', before: () => new Response('', { status: 403 }) })
-    expect(rustPlugins([withRust, tsOnly, gate], crates, (m) => warned.push(m))).toEqual([
+    const quiet = definePlugin({ name: 'quiet', rust: false })
+    expect(rustPlugins([withRust, tsOnly, quiet], crates, (m) => warned.push(m))).toEqual([
       { name: 'tenant', maker: 'my_crate::__fyrqo_export_tenant', options: '{"header":"x"}' },
     ])
     expect(warned).toEqual([
       'plugin ts_only has no Rust half (`rust` in definePlugin): the Rust server runs without it',
+    ])
+  })
+
+  test('a plugin that can refuse requests and has none stops the build, unless it says that this is meant', () => {
+    const warned: string[] = []
+    const build = (p: Plugin) => rustPlugins([p], crates, (m) => warned.push(m))
+    const gate = definePlugin({ name: 'gate', before: () => new Response('', { status: 403 }) })
+    expect(() => build(gate)).toThrow(
+      'plugin gate has no Rust half (`rust` in definePlugin): the Rust server would let through what its `before` refuses',
+    )
+    expect(() => build(gate)).toThrow(RustHalfError)
+    expect(warned).toEqual([])
+    expect(build({ ...gate, rust: false })).toEqual([])
+    expect(warned).toEqual([
       'plugin gate has no Rust half (`rust` in definePlugin): the Rust server runs without it, and lets through what its `before` refuses',
     ])
   })

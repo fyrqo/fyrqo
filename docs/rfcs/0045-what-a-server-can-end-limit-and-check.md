@@ -159,6 +159,13 @@ the check of the address alone applies.
   a platform connects. A `Host` header of the call is dropped.
 - A host that can do neither, such as Vercel's Edge runtime or a Deno before 2.9, refuses every call.
 
+### 10. A plugin that refuses requests, on the Rust server
+
+A plugin without a Rust half does nothing on the Rust server. Until now the build warned, also when the plugin has a
+`before` that can refuse requests. Such a build stops, as it does for a half that lacks `before`. `rust: false` in the
+plugin says that the app is safe without it: the build goes on and warns. For somebody else's plugin the app writes
+`{ ...plugin, rust: false }` in `plugins`.
+
 ## Cost
 
 Client code grows by one condition for `end`. The server reads one more key for sessions with an owner. The other
@@ -172,4 +179,5 @@ parts are code of the apps that use them: sessions, channels and jobs are linked
 
 ## Adoption
 
-Nothing to do. Apps with their own counters or marks can keep them.
+Nothing to do. Apps with their own counters or marks can keep them. An app that is built for Rust and lists a plugin
+with a `before` and no Rust half writes the half, or `rust: false`.

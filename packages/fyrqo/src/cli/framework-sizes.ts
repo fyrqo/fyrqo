@@ -65,7 +65,9 @@ export const BUDGETS = {
   // (10 B) and a new text beside a drawing was seen as an island starts (14 B): +133 B, 6,540 → 6,673 B.
   // 6.52 KB until an island that starts parsed only the templates it shows, and no icon that is there already:
   // +46 B, 6,673 → 6,719 B.
-  runtime: 6.57 * 1024,
+  // 6.57 KB until an `ErrorBoundary` took the errors of expressions that stand beside another child: +55 B,
+  // 6,692 → 6,747 B.
+  runtime: 6.59 * 1024,
   // Preserve native editing, links and keyboard focus while an island loads.
   // 1.03 KB until an early click reached only the element that was pressed, whatever mounting put in its place, and
   // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.

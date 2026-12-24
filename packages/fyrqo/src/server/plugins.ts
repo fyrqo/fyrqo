@@ -137,8 +137,11 @@ export interface PluginSpec<N extends string, D extends object, S> {
    * the build or the dev server with its message.
    */
   validate?: (config: Readonly<Record<string, unknown>>) => Findings
-  /** Its Rust half, with the same hooks. Without one, a Rust build warns and the server runs without the plugin. */
-  rust?: PluginRust
+  /**
+   * Its Rust half, with the same hooks. Without one, the Rust server runs without the plugin: a Rust build warns, and
+   * stops when the plugin has a `before`. `false` says that this is meant.
+   */
+  rust?: PluginRust | false
 }
 
 /** A plugin: what `definePlugin()` returns, and what `plugins` lists. */
@@ -159,7 +162,7 @@ export interface Plugin<N extends string = string, D = unknown, R = unknown>
   onStop?(app: RunningApp): unknown
   readonly build?: PluginBuild | undefined
   validate?(config: Readonly<Record<string, unknown>>): Findings
-  readonly rust?: PluginRust | undefined
+  readonly rust?: PluginRust | false | undefined
 }
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -192,7 +195,7 @@ export function definePlugin<
   for (const path of Object.keys(spec.routes ?? {}))
     if (!path.startsWith('/'))
       throw new TypeError(`plugin ${spec.name}: route \`${path}\` must start with \`/\``)
-  if (spec.rust !== undefined && !/^[A-Za-z_]\w*(::[A-Za-z_]\w*)+$/.test(spec.rust.plugin))
+  if (spec.rust && !/^[A-Za-z_]\w*(::[A-Za-z_]\w*)+$/.test(spec.rust.plugin))
     throw new TypeError(
       `plugin ${spec.name}: \`rust.plugin\` names a #[fyrqo::plugin] function by path (\`my_crate::${spec.name}\`)`,
     )
