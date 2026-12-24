@@ -1185,11 +1185,27 @@ describe('client router', () => {
     history_.restore()
     // The page's own entry, in its place: nothing was added.
     const now: Entry = history.state
-    expect([history.length, now.fyrqoIndex, now.fyrqoLayer]).toEqual([
-      entries,
-      page.fyrqoIndex,
-      undefined,
-    ])
+    expect([history.length, now.fyrqoIndex, now.fyrqoLayer]).toEqual([entries, page.fyrqoIndex, 0])
+  })
+
+  test('after Back the focus is on the link that was used, also where the entry of a closed menu stayed', async () => {
+    pages['/list'] = { html: doc_('List', '<h1>List</h1><a href="/item/2">Item 2</a>') }
+    pages['/item/2'] = { html: doc_('Item', '<h1>Item</h1>') }
+    await navigate('/list')
+    const close = historyLayer(() => {})
+    // With a filter chosen in it, the page stays on the menu's entry.
+    history.replaceState(history.state, '', '/list?sort=name')
+    close()
+    await settled()
+    const { state } = history
+    expect(state.fyrqoLayer).toBe(1)
+    document.querySelector<HTMLElement>('a[href="/item/2"]')?.focus()
+    await navigate('/item/2')
+    const done = ended()
+    history.replaceState(state, '', '/list?sort=name')
+    dispatchEvent(new PopStateEvent('popstate', { state }))
+    await done
+    expect(document.activeElement?.textContent).toBe('Item 2')
   })
 
   test('Back closes an overlay and nothing else, also when the app gave the page another address before', async () => {

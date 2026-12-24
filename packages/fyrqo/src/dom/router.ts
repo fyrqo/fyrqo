@@ -832,16 +832,14 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const had = inPlace && find('[autofocus]')
     if (!options.pop) {
       saveScroll()
+      // The entry that is left can be that of an overlay, which stayed on the page's own.
+      at = here.fyrqoIndex ?? at
       // A form posted back to the same URL: replace instead of stacking.
       const replace = options.replace || inPlace
-      const state: HistoryState = {
-        fyrqo: 1,
-        fyrqoIndex: (here.fyrqoIndex ?? at) + (replace ? 0 : 1),
-        // (In the place of an overlay's entry that could not be left: Back goes past the page's own under it.)
-        ...(replace && here.fyrqoLayer && { fyrqoLayer: here.fyrqoLayer }),
-      }
-      if (replace) history.replaceState(state, '', final)
-      else history.pushState(state, '', final)
+      // (In the place of an overlay's entry that could not be left: Back goes past the page's own under it.)
+      if (replace)
+        history.replaceState({ fyrqo: 1, fyrqoIndex: at, fyrqoLayer: here.fyrqoLayer }, '', final)
+      else history.pushState({ fyrqo: 1, fyrqoIndex: at + 1 }, '', final)
       shared.still = false
     }
     noteFocus()
