@@ -127,7 +127,7 @@ const PAGES = CACHE + '.pages'
 const FILES = CACHE + '.files'
 // Pages that are one visitor's, until they sign out. Only when the config says so.
 const OWN = KEEP_PERSONAL && CACHE + '.personal'
-// On a copy: its size in bytes, or that it was asked for without the visitor's cookies.
+// On a copy: its size in bytes and when it came, or that it was asked for without the visitor's cookies.
 const MARK = 'x-fyrqo-copy'
 const ANY = { ignoreVary: true }
 
@@ -318,15 +318,23 @@ const trim = async (name) => {
   const cache = await caches.open(name)
   const requests = await cache.keys()
   const copies = await cache.matchAll()
+  const now = Date.now()
+  // By their time, not by their place: in WebKit a new copy takes the place of the old one. (One from the future is of a
+  // clock that was wrong: it counts as the oldest.)
+  const all = requests.map((request, i) => {
+    const [size, time] = copies[i].headers.get(MARK).split(' ').map(Number)
+    return { request, size, time: time > now ? 0 : time }
+  })
+  all.sort((a, b) => a.time - b.time)
   let bytes = 0
-  for (let i = requests.length - 1, count = 1; i >= 0; i--, count++) {
-    bytes += Number(copies[i].headers.get(MARK))
-    if (count > MAX_ENTRIES || bytes > MAX_BYTES) await cache.delete(requests[i])
+  for (let i = all.length - 1, count = 1; i >= 0; i--, count++) {
+    bytes += all[i].size
+    if (count > MAX_ENTRIES || bytes > MAX_BYTES) await cache.delete(all[i].request)
   }
 }
 
-// The copy of an answer, with its size. None of one that is larger than all copies may be together: it is read no
-// further, as it need not say its length, or have an end (the picture of a camera).
+// The copy of an answer, with its size and time. None of one that is larger than all copies may be together: it is
+// read no further, as it need not say its length, or have an end (the picture of a camera).
 const sized = async (response) => {
   const parts = []
   let size = 0
@@ -339,7 +347,7 @@ const sized = async (response) => {
     reader.cancel().catch(() => undefined)
     return
   }
-  return copyOf(new Blob(parts), response, String(size))
+  return copyOf(new Blob(parts), response, size + ' ' + Date.now())
 }
 
 // The precached copy of a page that turns out to be its visitor's own: the page without their cookies takes its place.

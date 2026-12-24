@@ -631,6 +631,52 @@ describe('only pages and files of the app are stored, and so many of them', () =
     expect(await text(await w.fetch(ask('/_fyrqo/d.png', 'image')))).toHaveLength(40)
   })
 
+  test('a page that is read every day is not the oldest, also where a new copy takes the old one’s place', async () => {
+    const w = worker({ maxEntries: 3 })
+    const pages = await w.caches.open('fyrqo-2.pages')
+    const put = pages.put.bind(pages)
+    // As WebKit does. The specification has it at the end.
+    pages.put = async (input, response) => {
+      const url = typeof input === 'string' ? input : input.url
+      const place = pages.entries.findIndex(({ request }) => request.url === url)
+      await put(input, response)
+      if (place >= 0) pages.entries.splice(place, 0, ...pages.entries.splice(-1))
+    }
+    w.serve(() => answer('page'))
+    for (const path of ['/daily', '/b', '/c', '/daily', '/d']) {
+      await w.fetch(ask(path))
+      await Bun.sleep(2)
+    }
+    expect(w.paths()).toEqual(['/daily', '/c', '/d'])
+  })
+
+  test('copies of a day when the clock was ahead are the first to go', async () => {
+    const w = worker({ maxEntries: 2 })
+    w.serve(() => answer('page'))
+    const clock = spyOn(Date, 'now')
+    try {
+      clock.mockReturnValue(2_000_000)
+      await w.fetch(ask('/tomorrow'))
+      clock.mockReturnValue(1_000_000)
+      for (const path of ['/a', '/b']) await w.fetch(ask(path))
+    } finally {
+      clock.mockRestore()
+    }
+    expect(w.paths()).toEqual(['/a', '/b'])
+  })
+
+  test('on a full disk the older copy of a page stays: nothing goes before the new one is stored', async () => {
+    const w = worker()
+    const pages = await w.caches.open('fyrqo-2.pages')
+    w.serve(() => answer('before'))
+    await w.fetch(ask('/news'))
+    pages.put = () => Promise.reject(new DOMException('full', 'QuotaExceededError'))
+    w.serve(() => answer('now'))
+    await w.fetch(ask('/news'))
+    w.offline()
+    expect(await text(await w.fetch(ask('/news')))).toBe('before')
+  })
+
   test('the copies are looked through once for all the pictures of a page, not for each', async () => {
     const w = worker({ maxEntries: 5 })
     w.serve(() => answer('PNG', PNG))
