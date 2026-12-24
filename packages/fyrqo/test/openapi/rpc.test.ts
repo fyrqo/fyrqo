@@ -2,7 +2,7 @@ import { expect, spyOn, test } from 'bun:test'
 import { NAVIGATION_KEY } from '#config/keys'
 import { createHandler, error, redirect } from '#server'
 import fixture from '../../../../crates/fyrqo/tests/fixtures/rpc.json'
-import { contract, s, unaryRpc } from '../../src/openapi/index.ts'
+import { ApiError, contract, s, unaryRpc } from '../../src/openapi/index.ts'
 import { fetch as serverFetch } from '../../src/server/outbound.ts'
 
 const schema = s.object({
@@ -119,6 +119,8 @@ test('typed caller sends an explicit Connect request, handles negative limits an
     fetch: (req: Request) => {
       expect(req.url).toBe(url)
       expect(req.headers.get('authorization')).toBe('Bearer example')
+      // Workers make no request with `error`.
+      expect(req.redirect).toBe('manual')
       return rpc.handle(req, async (v) => v)
     },
     headers: { authorization: 'Bearer example' },
@@ -258,10 +260,46 @@ test('an answer the handler returns is a failure, not an empty message', async (
     handle(request([...new TextEncoder().encode('{}')], 'application/json'), answer)
   expect(await (await clear(() => ({}))).json()).toEqual({})
   const log = spyOn(console, 'error').mockImplementation(() => {})
-  for (const refuse of [() => redirect('/login'), () => error(403, 'not yours')]) {
-    const refused = await clear(refuse)
-    expect(refused.status).toBe(500)
-    expect(await refused.json()).toEqual({ code: 'internal', message: 'internal' })
+  const refused = await clear(() => redirect('/login'))
+  expect(refused.status).toBe(500)
+  expect(await refused.json()).toEqual({ code: 'internal', message: 'internal' })
+  log.mockRestore()
+})
+
+test("the handler's error() answers the caller with a code and its message, a 5xx is a failure", async () => {
+  const log = spyOn(console, 'error').mockImplementation(() => {})
+  for (const { status, message, http, wire, header, body } of fixture.refusals) {
+    const refuse = () => {
+      throw error(status, message)
+    }
+    const connect = await rpc.handle(request(fixture.packed), refuse)
+    expect([connect.status, await connect.text()]).toEqual([http, body])
+    const grpc = await rpc.handle(request(frame(fixture.packed), 'application/grpc'), refuse)
+    expect(grpc.body).toBeNull()
+    expect(grpc.headers.get('grpc-status')).toBe(wire)
+    expect(grpc.headers.get('grpc-message')).toBe(header)
+    // Only the 503 is reported, once for each of the two.
+    expect(log).toHaveBeenCalledTimes(status === 503 ? 2 : 0)
   }
   log.mockRestore()
+  // The typed caller throws it.
+  const call = rpc.call(url, fixture.value, {
+    fetch: (r) =>
+      rpc.handle(r, () => {
+        throw error(404, 'No such order')
+      }),
+  })
+  const failure: unknown = await call.catch((e: unknown) => e)
+  expect(failure).toBeInstanceOf(ApiError)
+  expect(failure).toMatchObject({
+    status: 404,
+    message: 'No such order',
+    problem: { code: 'not_found', message: 'No such order' },
+  })
+  const down = async () => new Response('<h1>Bad gateway</h1>', { status: 502 })
+  await expect(rpc.call(url, fixture.value, { fetch: down })).rejects.toMatchObject({
+    status: 502,
+    message: 'Connect request failed (HTTP 502)',
+    problem: null,
+  })
 })

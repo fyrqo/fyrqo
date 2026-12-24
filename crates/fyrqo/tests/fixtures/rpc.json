@@ -47,5 +47,15 @@
   "value": {"text":"hi","flag":true,"scores":[-1,0,5],"child":{"scale":1.75}},
   "packed":[10,2,104,105,16,1,26,3,1,0,10,34,9,9,0,0,0,0,0,0,252,63],
   "unpacked":[10,2,104,105,16,1,24,1,24,0,24,10,34,9,9,0,0,0,0,0,0,252,63],
-  "malformed":[[0],[8,0],[18],[10,1,255],[34,3,9,1,2],[255,255,255,255,255],[26,1,128],[26,5,255,255,255,255,16],[127],[106,240,240,240,240,15]]
+  "malformed":[[0],[8,0],[18],[10,1,255],[34,3,9,1,2],[255,255,255,255,255],[26,1,128],[26,5,255,255,255,255,16],[127],[106,240,240,240,240,15]],
+  "refusals": [
+    {"status":400,"message":"No such day","http":400,"wire":"3","header":"No such day","body":"{\"code\":\"invalid_argument\",\"message\":\"No such day\"}"},
+    {"status":401,"message":"Sign in first","http":401,"wire":"16","header":"Sign in first","body":"{\"code\":\"unauthenticated\",\"message\":\"Sign in first\"}"},
+    {"status":403,"message":"Not yours","http":403,"wire":"7","header":"Not yours","body":"{\"code\":\"permission_denied\",\"message\":\"Not yours\"}"},
+    {"status":404,"message":"Müller has \"50 % off\"\n","http":404,"wire":"5","header":"M%C3%BCller has \"50 %25 off\"%0A","body":"{\"code\":\"not_found\",\"message\":\"Müller has \\\"50 % off\\\"\\n\"}"},
+    {"status":409,"message":"Paid already","http":409,"wire":"10","header":"Paid already","body":"{\"code\":\"aborted\",\"message\":\"Paid already\"}"},
+    {"status":422,"message":"Too long","http":400,"wire":"3","header":"Too long","body":"{\"code\":\"invalid_argument\",\"message\":\"Too long\"}"},
+    {"status":429,"message":"Slow down","http":429,"wire":"8","header":"Slow down","body":"{\"code\":\"resource_exhausted\",\"message\":\"Slow down\"}"},
+    {"status":503,"message":"The database is down","http":500,"wire":"13","header":"internal","body":"{\"code\":\"internal\",\"message\":\"internal\"}"}
+  ]
 }
