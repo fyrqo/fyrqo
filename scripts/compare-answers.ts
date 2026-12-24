@@ -164,6 +164,11 @@ const LEFT_OUT: { why: string; text: RegExp; by: (text: string) => string }[] = 
     by: (text) => `${text.slice(0, 7)}<hash>`,
   },
   {
+    why: "the tag of an island's children, which are compared themselves (they name files of the build)",
+    text: /\bdata-k="[\w-]+"/g,
+    by: () => 'data-k="<tag>"',
+  },
+  {
     why: 'the cache of a PWA is named after the files of the build',
     text: /"fyrqo-[a-z0-9]{10,14}"/g,
     by: () => '"fyrqo-<hash>"',

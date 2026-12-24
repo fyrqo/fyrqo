@@ -65,6 +65,16 @@ const fixture = {
     </div>
   }
   export default function Page() { return <main><Markup client:load /></main> }`,
+  // Its code and the start of each island keep the browser busy for 70 ms.
+  'src/routes/busy/+page.tsx': `
+  const work = () => { for (const end = performance.now() + 70; performance.now() < end; ); }
+  if (typeof document !== 'undefined') work()
+  function Part({ name }) {
+    'use island'
+    if (typeof document !== 'undefined') work()
+    return <p>{name}</p>
+  }
+  export default function Page() { return <main><Part client:load name="one" /><Part client:load name="two" /></main> }`,
   'src/routes/cart/+page.tsx': `import { For, Show, signal } from 'fyrqo'
   function Cart({ children }) {
     'use island'
@@ -216,6 +226,42 @@ test('the HTML an island writes itself is not drawn again when it is the same', 
   await page.click('main svg')
   expect(await page.textContent('main title')).toBe('1')
   expect(await page.locator('svg circle').count()).toBe(2)
+  await page.close()
+}, 30000)
+
+test('the code of islands and the start of each are tasks of their own: input and frames come between', async () => {
+  const page = await browser.newPage()
+  await page.addInitScript(() => {
+    const tasks: number[] = []
+    Reflect.set(globalThis, 'tasks', tasks)
+    new PerformanceObserver((list) => {
+      for (const { duration } of list.getEntries()) tasks.push(duration)
+    }).observe({ type: 'longtask' })
+  })
+  await page.goto(`${server?.url}busy`)
+  await page.waitForFunction(() => {
+    const tasks: number[] = Reflect.get(globalThis, 'tasks')
+    return tasks.reduce((sum, ms) => sum + ms, 0) >= 200
+  })
+  const tasks: number[] = await page.evaluate(() => Reflect.get(globalThis, 'tasks'))
+  expect(Math.max(...tasks)).toBeLessThan(130)
+  await page.close()
+})
+
+test('an island that waits for an idle moment also starts on a page that has none', async () => {
+  const page = await open()
+  await page.addInitScript(() => {
+    // One task after the other until the island has started, for 10 s at most.
+    const work = (): void => {
+      for (const end = performance.now() + 10; performance.now() < end; );
+      if (document.querySelector('fyrqo-island[data-fyrqo-state=ready]'))
+        document.documentElement.dataset.started = 'while busy'
+      else if (performance.now() < 10_000) setTimeout(work)
+    }
+    for (let i = 0; i < 2; i++) setTimeout(work)
+  })
+  await page.goto('/cart')
+  await page.waitForSelector('[data-started="while busy"]', { timeout: 15_000 })
   await page.close()
 }, 30000)
 

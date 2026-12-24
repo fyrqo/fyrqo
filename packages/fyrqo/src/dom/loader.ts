@@ -58,7 +58,10 @@ function hydrate(island: Island, entry: Connection): Promise<void> {
     const { c, e, p: props, l, u } = island.dataset
     // `data-l`: the island's catalog chunk for the page's locale (`fyrqo/i18n`), loaded alongside.
     entry.loading = Promise.all([import(c as string), l && import(l)]).then(
-      ([mod]: [IslandModule, unknown]) => {
+      async ([mod]: [IslandModule, unknown]) => {
+        // The code of an island and its start are tasks of their own: input and frames come between. (Not by
+        // `scheduler.yield()`: after an idle callback it waits until the page has nothing else to do.)
+        await new Promise<void>((done) => setTimeout(done))
         // Removed while its module loaded (or removed and put back, with a load of its own since):
         // nothing to mount here.
         if (!current(island, entry)) return
