@@ -1200,7 +1200,7 @@ test("a channel's `before` hooks and a crate's #[fyrqo::before]/#[fyrqo::after] 
   expect(app.code).not.toContain('.handler("gate"')
 })
 
-test('plugin rules, plugins and onStart / onStop (RFC 0031): wired only where written', async () => {
+test('plugin rules, plugins, onStart / onStop (RFC 0031) and ready: wired only where written', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-rs-'))
   const files: Record<string, string> = {
     'src/routes/(admin)/+layout.tsx':
@@ -1213,7 +1213,7 @@ test('plugin rules, plugins and onStart / onStop (RFC 0031): wired only where wr
     'src/routes/plain/+server.ts':
       "import { json } from 'fyrqo/server'\nexport function GET() { return json({}) }",
     'src/hooks.ts':
-      'export async function onStart({ env }) { return env.DB }\nexport function onStop() { return 1 }',
+      'export async function onStart({ env }) { return env.DB }\nexport function onStop() { return 1 }\nexport const ready = async (app) => { await app.kv.get("up") }',
   }
   for (const [f, s] of Object.entries(files)) {
     mkdirSync(dirname(join(root, f)), { recursive: true })
@@ -1256,6 +1256,9 @@ test('plugin rules, plugins and onStart / onStop (RFC 0031): wired only where wr
   )
   expect(app.code).toContain(
     'b = b.on_stop_ctx(fyrqo::jobs::job_fn(|c, v| async move { Ok(m_src_hooks::f_onStop(c, v).await?) }));',
+  )
+  expect(app.code).toContain(
+    'b = b.ready_ctx(fyrqo::jobs::job_fn(|c, v| async move { Ok(m_src_hooks::f_ready(c, v).await?) }));',
   )
   // Nothing for routes without rules, and no plugin lines without plugins.
   expect(ruleSet('plain')).toBeUndefined()
