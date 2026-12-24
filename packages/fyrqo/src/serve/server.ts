@@ -500,11 +500,12 @@ export function serverWith(
   /** The metrics: of this server, or of all workers together. */
   async function scrape(metrics: Metrics): Promise<Response> {
     // Without the scrape itself, which the other counts leave out as well.
-    const own = { ...(await jobMetrics?.length(true)), ...counts(inflight - 1) }
+    const shared = await jobMetrics?.length(true)
+    const own = { ...(await jobMetrics?.length(false)), ...counts(inflight - 1) }
     const all = internals.worker ? await internals.worker.counted(own) : own
     // Those of one worker would look like counters that went back.
     if (!all) return busy(retryAfter)
-    return new Response(metrics.text(all), {
+    return new Response(metrics.text({ ...all, ...shared }), {
       headers: {
         'content-type': 'text/plain; version=0.0.4; charset=utf-8',
         'cache-control': 'no-store',

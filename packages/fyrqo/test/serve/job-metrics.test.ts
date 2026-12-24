@@ -123,6 +123,9 @@ test('a job the build does not have has no name in the metrics', async () => {
   try {
     const lines = await until(server, 'fyrqo_job_runs_total{job="",result="failed"} 1')
     expect(lines.join('\n')).not.toContain('renamed-since')
+    // The results it never had as well, as for every job.
+    for (const result of ['done', 'retry'])
+      expect(lines).toContain(`fyrqo_job_runs_total{job="",result="${result}"} 0`)
   } finally {
     server.drain()
     await server.idle()
@@ -231,6 +234,32 @@ test('several workers: runs and queues in memory add up, a shared queue is count
     }
   }
   said.end()
+})
+
+test('several workers asked at the same time: each answer has the length of a shared queue', async () => {
+  const said = quiet()
+  // As between processes: what one says arrives later.
+  const later = (arrives: () => void): void => void setTimeout(arrives, 1)
+  const relay = workerRelay<number>((to, m) => later(() => lines[to]?.receive(m)))
+  const lines = [0, 1].map((id) =>
+    Object.assign(
+      workerLine((m) => later(() => relay.receive(id, m))),
+      { id },
+    ),
+  )
+  const queue = databaseQueue(sqlite(join(dir, 'at-once.db')))
+  const now = Date.now()
+  await queue.push({ id: 'a', name: 'other', attempts: 0, runAt: now, createdAt: now })
+  const servers = lines.map((line) => serverOf(queue, { jobs: 'off' }, { worker: line }))
+  try {
+    for (const server of servers) await until(server, 'fyrqo_jobs_waiting 1')
+    for (let i = 0; i < 5; i++)
+      for (const all of await Promise.all(servers.map(jobLines)))
+        expect(all).toContain('fyrqo_jobs_waiting 1')
+  } finally {
+    for (const server of servers) server.drain()
+    said.end()
+  }
 })
 
 test('telemetry sends them too; an app without jobs has none of it', async () => {
