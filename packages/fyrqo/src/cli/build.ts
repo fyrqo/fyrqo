@@ -714,6 +714,7 @@ export async function build(
     : undefined
   // What links never localize: found here, not assumed.
   const unlocalized = i18n && translated ? unlocalizedPaths(config, i18n, translated.routes) : []
+  const patterns = translated?.routes.filter((r) => r.page).map((r) => r.pattern) ?? []
   let pathTranslations: ReturnType<typeof translatedPatterns>
   let extraction: Extraction | undefined
   let catalogs: Record<string, (Entry | null)[]> = {}
@@ -730,14 +731,8 @@ export async function build(
       dev,
     )
     catalogs = compiled.catalogs
-    if (i18n.translatePaths && translated)
-      pathTranslations = translatedPatterns(
-        i18n,
-        extraction,
-        catalogs,
-        translated.routes.filter((r) => r.page).map((r) => r.pattern),
-        unlocalized,
-      )
+    if (i18n.translatePaths)
+      pathTranslations = translatedPatterns(i18n, extraction, catalogs, patterns, unlocalized)
     for (const p of compiled.report.problems) console.warn(`  [fyrqo] i18n: ${p}`)
     const missing = Object.entries(compiled.report.missing)
     if (i18n.missing === 'error' && !dev && missing.length > 0)
@@ -1236,7 +1231,7 @@ export async function build(
     // `+loading` pages, prerendered: the router shows them while the next page loads.
     const { renderLoading }: { renderLoading?: RenderLoading } = await import(entryModule)
     const pages = renderLoading
-      ? loadingPages(renderLoading, i18n && { ...i18n, catalogs, pathTranslations })
+      ? loadingPages(renderLoading, i18n && { ...i18n, catalogs, patterns, pathTranslations })
       : []
     if (pages.length > 0) {
       const json = JSON.stringify(pages)

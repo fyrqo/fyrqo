@@ -24,6 +24,7 @@ const pagesOf = (
     locales: ['en', 'es', 'pt-BR'],
     routing,
     catalogs: {},
+    patterns: ['/', '/about', '/about/team', '/caf%C3%A9/[id]', '/[slug]'],
     pathTranslations: {
       es: {
         '/about': '/acerca',
@@ -68,6 +69,44 @@ test('a page is for the addresses of its folder in every language, by the names 
     '/es': '/',
     '/pt-BR/about/equipe': '/',
   })
+})
+
+test('a name that a language gives to another folder shows the page of that one, or none', () => {
+  const folders = ['/docs', '/help', '/messages', '/news', '/shop', '/store']
+  const pages = (routing: 'prefix-except-source' | 'domain'): LoadingPage[] =>
+    loadingPages(() => folders.map((pattern) => ({ pattern, html: pattern })), {
+      source: 'en',
+      locales: ['en', 'de'],
+      routing,
+      catalogs: {},
+      patterns: ['/docs/[id]', '/help', '/messages', '/news/[id]', '/shop/[id]', '/store/[id]'],
+      pathTranslations: {
+        de: {
+          '/docs/[id]': '/help/[id]',
+          '/messages': '/nachrichten',
+          '/news/[id]': '/nachrichten/[id]',
+          '/shop/[id]': '/laden/[id]',
+          '/store/[id]': '/shop/[id]',
+        },
+      },
+    })
+  const expected = {
+    '/shop/1': '/shop',
+    '/de/shop/1': '/store',
+    '/de/laden/1': '/shop',
+    '/en/store/1': '/store',
+    // Pages of two folders are there: the address does not say whose it is.
+    '/de/nachrichten/1': undefined,
+    '/de/help/1': undefined,
+    '/news/1': '/news',
+    // A folder that has no name left in a language is not for all of its addresses.
+    '/help': '/help',
+    '/de/impressum': undefined,
+  }
+  expect(shown(pages('prefix-except-source'), Object.keys(expected))).toEqual(expected)
+  // Without a language in the address, a name that two of them use is that of the source language.
+  const domains = { '/shop/1': '/shop', '/laden/1': '/shop', '/nachrichten/1': undefined }
+  expect(shown(pages('domain'), Object.keys(domains))).toEqual(domains)
 })
 
 test('a page says in each language what its translation says, and is there once where that is the same', async () => {
