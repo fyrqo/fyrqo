@@ -32,5 +32,8 @@ for (const { sql, several } of vectors.texts) {
   for (const way of await Promise.allSettled(ways))
     refused.push(way.status === 'rejected' ? String(way.reason) : `ran: ${sql}`)
 }
+// A file of 10 MB, say, that somebody writes as text into the statement.
+const large = `INSERT INTO seen VALUES ('it''s; ${'x'.repeat(10_000_000)}', 1);\n`
+const { changes } = await db.run(large)
 const left = await db.query('SELECT name FROM sqlite_schema ORDER BY name')
-console.log(JSON.stringify({ values, queries, beyond, refused, left }))
+console.log(JSON.stringify({ values, queries, beyond, refused, large: changes, left }))

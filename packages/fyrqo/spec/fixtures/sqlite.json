@@ -33,7 +33,9 @@
     { "sql": " CREATE TABLE b (n) ;; \n-- the end; no more\n/* nor; here */ ; " },
     { "sql": "INSERT INTO a VALUES ('x; it''s one'), (3) -- one; statement" },
     { "sql": "SELECT n AS \"a;b\", n AS [c;d], n AS `e;f` FROM a; /* unfinished;" },
+    { "sql": " ; /* first; */ ;SELECT n FROM a" },
     { "sql": "CREATE TABLE c (n); CREATE TABLE d (n)", "several": true },
+    { "sql": ";CREATE TABLE c (n); CREATE TABLE d (n)", "several": true },
     { "sql": "CREATE TABLE c (n); INSERT INTO c VALUES (1);", "several": true },
     { "sql": "-- two\nDELETE FROM a; -- gone\nDELETE FROM b;", "several": true },
     {

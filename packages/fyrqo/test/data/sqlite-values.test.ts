@@ -52,6 +52,7 @@ test.each(RUNTIMES)('%s', (_, command) => {
     refused: vectors.texts
       .filter((text) => text.several)
       .flatMap(() => Array.from({ length: 4 }, () => expect.stringContaining('one statement'))),
+    large: 1,
     left: ['a', 'b', 'seen', 't'].map((name) => ({ name })),
   })
 })
