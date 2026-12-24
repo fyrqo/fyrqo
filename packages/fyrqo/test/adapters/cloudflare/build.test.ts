@@ -581,6 +581,32 @@ test('Rust runtime: the Wasm Worker goes in worker/, with the crate and src/work
   expect(module).toContain(`export * from ${JSON.stringify(join(a.root, 'src', 'worker.ts'))}`)
 })
 
+test('a Worker holds no SQLite driver, and an app that names one is told what to use', async () => {
+  const a = app()
+  const data = JSON.stringify(Bun.resolveSync('#data', import.meta.dir))
+  writeFileSync(
+    a.serverEntry,
+    `import { createData } from ${data}
+export const routes = []
+export const options = {}
+export const drivers = undefined
+const { db, kv } = createData({ db: { driver: 'sqlite' }, kv: { driver: 'sqlite' } })
+export const handler = async () => {
+  const said = [db.query('SELECT 1'), db.batch([]), kv.get('a')].map((p) => p.catch((e) => e.message))
+  return Response.json(await Promise.all(said))
+}
+`,
+  )
+  await run(a)
+  const file = join(a.outDir, 'cloudflare', 'worker', 'index.js')
+  expect(readFileSync(file, 'utf8')).not.toContain('PRAGMA')
+  const { default: worker } = await import(file)
+  const instead = (driver: string): string =>
+    `The \`sqlite\` driver does not run on Cloudflare Workers. Use \`${driver}\` in fyrqo.config.ts, with a binding.`
+  const answer: Response = await worker.fetch(new Request('http://app.test/'), {}, {})
+  expect(await answer.json()).toEqual([instead('d1'), instead('d1'), instead('cloudflare-kv')])
+})
+
 test('src/worker.ts: its classes and handlers join the Worker, with platformContext', async () => {
   const runtime = join(
     import.meta.dir,

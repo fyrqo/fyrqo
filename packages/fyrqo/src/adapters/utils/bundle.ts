@@ -67,7 +67,11 @@ export async function bundleServer(
       naming,
       format: 'esm',
       minify: true,
-      define: hostDefines(ctx.serverEntry),
+      define: {
+        ...hostDefines(ctx.serverEntry),
+        // See `data/drivers.ts`.
+        ...(target === 'cloudflare' ? { 'import.meta.fyrqoHostSqlite': 'false' } : {}),
+      },
       ...(map ? { sourcemap: mapBeside ? 'linked' : 'external' } : {}),
       // `rust:` imports: the Wasm module / Node-API addon stays a file next to the bundle. `import('bun')`: code that
       // never runs on Node. The build warned about it.
