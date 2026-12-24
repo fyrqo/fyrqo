@@ -7,6 +7,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { type Expression, type ObjectExpression, parseSync, Visitor } from 'oxc-parser'
 import { JOBS_DRIVER, KV_DRIVER, REALTIME_TRANSPORTS, SQLITE_PATH } from '#config/defaults'
+import { sqliteInMemory } from '#data'
 import { appSources, ruled } from './builtins.ts'
 import type { ResolvedConfig } from './config.ts'
 
@@ -92,11 +93,7 @@ export function ownDrivers(hooksFile: string): (name: string) => boolean {
 export const local = (store: { driver: string; path?: string | undefined } | undefined): boolean =>
   !store ||
   store.driver === 'memory' ||
-  (store.driver === 'sqlite' &&
-    (!store.path ||
-      store.path === SQLITE_PATH ||
-      store.path.startsWith('file::memory:') ||
-      /[?&]mode=memory(?:&|$)/.test(store.path)))
+  (store.driver === 'sqlite' && sqliteInMemory(store.path ?? SQLITE_PATH))
 
 /** What the app's sources and its config say about its stores. */
 export function usesOf(config: ResolvedConfig) {

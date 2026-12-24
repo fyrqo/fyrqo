@@ -216,6 +216,7 @@ export function createAppHandler(app: App): Handler {
         deferredKv(() => data.kv),
       )
     : undefined
+  const owners = sessions && code.sessions?.owners(sessions, () => data.kv)
   /** `api`: the security schemes and versions requests are checked and routed by (RFC 0019). */
   const apiOptions = app.options?.api
   const retry = code.idempotency?.replays(apiOptions, code.idempotencyTtl)
@@ -332,6 +333,7 @@ export function createAppHandler(app: App): Handler {
             audit(event)
           },
           sessionStore,
+          owners,
         )
       : undefined
     const loaded = reading instanceof Promise ? await reading : reading

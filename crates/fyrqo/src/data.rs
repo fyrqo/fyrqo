@@ -38,6 +38,11 @@ pub trait KvStore: MaybeSend + MaybeSync {
     fn counts(&self) -> bool {
         true
     }
+    /// Whether it is in this process's memory: a restart empties it, and no other process sees it.
+    #[doc(hidden)]
+    fn in_memory(&self) -> bool {
+        false
+    }
 }
 
 /// The count a store holds: 0 for anything else.
@@ -344,6 +349,9 @@ impl MemoryKv {
 }
 
 impl KvStore for MemoryKv {
+    fn in_memory(&self) -> bool {
+        true
+    }
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Value>> {
         let found = match self.answers(key) {
             Some(mut answers) => answers.get(key),
@@ -389,6 +397,8 @@ pub use crate::spec::{DataOptions, Driver, DriverOptions};
 pub struct Named {
     pub kvs: indexmap::IndexMap<String, Arc<dyn KvStore>>,
     pub dbs: indexmap::IndexMap<String, Arc<dyn Database>>,
+    /// How the app's sessions live: every context that has the stores can end the sessions of a person.
+    pub(crate) sessions: crate::session::Life,
 }
 
 /// Refuses arrays and objects among a statement's parameters, as every SQLite driver does (D1 too): stored as

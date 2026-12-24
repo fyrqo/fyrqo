@@ -16,6 +16,7 @@ import {
   defer,
   type EndpointHandler,
   type EndpointId,
+  endSessions,
   error,
   type Handle,
   type HandleError,
@@ -174,6 +175,19 @@ expectTypeOf(revalidateTag).toEqualTypeOf<(tag: string) => Promise<void>>()
 export const syncStore: CacheStore = { get: () => undefined, set: () => {}, delete: () => {} }
 // @ts-expect-error a store has `delete`
 export const partialStore: CacheStore = { get: () => undefined, set: () => {} }
+
+// All sessions of a person: the owner is a text, and a context needs no more than `kv` (a job has no session).
+expectTypeOf(endSessions).parameter(1).toEqualTypeOf<string>()
+expectTypeOf(endSessions).returns.toEqualTypeOf<Promise<void>>()
+expectTypeOf<Pick<router.RequestContext, 'kv'>>().toExtend<Parameters<typeof endSessions>[0]>()
+expectTypeOf<router.Session['regenerate']>().toEqualTypeOf<
+  (options?: { owner?: string; others?: 'end' }) => Promise<void>
+>()
+expectTypeOf<router.Session['destroy']>().toEqualTypeOf<
+  (options?: { everywhere?: boolean }) => void
+>()
+// @ts-expect-error a user without an id has no sessions to end
+export const nobody = (ctx: router.RequestContext) => endSessions(ctx, undefined)
 
 // Sessions: stores, and the settings a handler made in code takes.
 expectTypeOf(memorySessionStore()).toEqualTypeOf<SessionStore>()

@@ -91,6 +91,7 @@ export {
   defineDeploymentPeer,
   defineDeploymentState,
   definePlugin,
+  endSessions,
   error,
   HttpError,
   json,

@@ -769,6 +769,8 @@ These can't be changed, and this is why.
 | `COOKIE_MAX_BYTES` | `4096` | What browsers take in one cookie (RFC 6265bis). `sessions({ store: 'kv' })` keeps larger sessions on the server. |
 | `SESSION_COOKIE_FULL` | `3000` | When `fyrqo dev` warns, before a session is too large for its cookie. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |
+| `SESSION_OWNER_PREFIX` | `"fyrqo:session-owner:"` | Where the mark of a person's sessions is; both runtimes and every server of the app use the same keys. |
+| `SESSION_OWNER_LENGTH` | `256` | An owner is an id. It is in the cookie of each of their sessions. |
 | `SOURCEMAP_DIR` | `"sourcemaps"` | A folder of `outDir` that is never served; error reporters' upload steps look for it there. |
 | `SBOM_FILE` | `"sbom.cdx.json"` | A file of `outDir` that is never served; a CI step that attests or uploads the SBOM looks for it there. |
 | `CSP_NONCE_SOURCE` | `"'nonce-{fyrqo}'"` | The placeholder both runtimes replace with each request's nonce; not a valid nonce, so a host that doesn't replace it drops only that source. |

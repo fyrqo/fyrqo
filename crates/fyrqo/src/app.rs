@@ -993,7 +993,13 @@ impl AppBuilder {
                 Arc::new(crate::session::KvSessionStore::new(kv.clone()))
             })
         });
-        let named = Arc::new(self.named);
+        let mut named = self.named;
+        if let Some(session) = &self.options.session {
+            // Sessions in the memory that `ctx.kv` is in end with it.
+            let outlive = !kv_sessions && session_store.as_ref().is_none_or(|store| !store.in_memory());
+            named.sessions = crate::session::Life { max_age: session.max_age, outlive, dev: self.options.dev };
+        }
+        let named = Arc::new(named);
         let jobs = (!self.job_fns.is_empty()).then(|| {
             let stores = crate::jobs::Stores {
                 kv: Some(kv.clone()),
@@ -1683,7 +1689,7 @@ impl App {
                     cfg.stored = store.is_some();
                     let now = (ctx.platform.now_ms() / 1000.0).floor() as i64;
                     let raw = ctx.sent_cookie(&cfg.cookie);
-                    crate::session::load(raw.as_deref(), &cfg, store, now).await.map(|state| {
+                    crate::session::load_owned(raw.as_deref(), &cfg, store, now, ctx.owners()).await.map(|state| {
                         let state = Arc::new(std::sync::Mutex::new(state));
                         ctx.session = Some(state.clone());
                         Some((cfg, state))
@@ -1737,7 +1743,7 @@ impl App {
             // Before the session is written: `session` stores that changed save into it.
             stores.save_sessions();
             let now = (now_ms / 1000.0).floor() as i64;
-            match crate::session::save(&state, &cfg, store, now).await {
+            match crate::session::save_owned(&state, &cfg, store, now, ctx.owners()).await {
                 Ok(Some(line)) => {
                     if let Ok(v) = http::HeaderValue::from_str(&line) {
                         personal = true;

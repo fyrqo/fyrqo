@@ -359,9 +359,14 @@ export interface Session {
   set<K extends keyof SessionValues & string>(key: K, value: SessionValues[K]): void
   delete(key: string): void
   /** A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). */
-  regenerate(): Promise<void>
-  /** Ends the session: its data is cleared and the cookie expired. */
-  destroy(): void
+  regenerate(options?: {
+    /** Whose session it is, up to 256 characters: `endSessions(ctx, owner)` ends all of theirs. A later call keeps it. */
+    owner?: string
+    /** Ends the owner's sessions on all other devices. This one stays: call it after a new password. */
+    others?: 'end'
+  }): Promise<void>
+  /** Ends the session: its data is cleared and the cookie expired. `everywhere`: on all devices of its owner. */
+  destroy(options?: { everywhere?: boolean }): void
   /** Seconds since the last `regenerate()` (the sign-in), for step-up checks; `undefined` if never. */
   authAge(): number | undefined
 }

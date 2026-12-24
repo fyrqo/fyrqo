@@ -23,6 +23,7 @@ import type {
 import { hostPlatform, requestLocals } from '#router'
 import { platformTls } from '#server'
 import { createCookies, headerSetter } from '#server/cookies'
+import { Claim, Owners } from '#server/session'
 import { type ContextJobs, contextJobs, registerJobs, type SentJobs } from './jobs.ts'
 
 /** Files kept in memory, for tests (`ctx.files`). */
@@ -119,8 +120,16 @@ export type RouteContextOptions<R extends RouteId> = Omit<
     ? { params?: RouteParams<R> }
     : { params: RouteParams<R> })
 
-/** A session in memory, for tests: what it holds is `values`, and `regenerate` and `destroy` act on it. */
-export function memorySession(values: Partial<SessionValues> = {}): Session {
+/**
+ * A session in memory, for tests: what it holds is `values`, and `regenerate` and `destroy` act on it. With `kv`, the
+ * sessions of an owner end there as they do in an app.
+ */
+export function memorySession(
+  values: Partial<SessionValues> = {},
+  kv: Pick<AppKv, 'get' | 'set'> = memoryKv(),
+): Session {
+  const isNew = Object.keys(values).length === 0
+  const claim = new Claim(new Owners(() => kv), isNew ? null : {})
   const data: Record<string, unknown> = { ...values }
   let id = crypto.randomUUID()
   let signedIn: number | undefined
@@ -128,7 +137,7 @@ export function memorySession(values: Partial<SessionValues> = {}): Session {
     get id() {
       return id
     },
-    isNew: Object.keys(values).length === 0,
+    isNew,
     get: (key) => data[key],
     has: (key) => Object.hasOwn(data, key),
     set(key, value) {
@@ -137,11 +146,15 @@ export function memorySession(values: Partial<SessionValues> = {}): Session {
     delete(key) {
       delete data[key]
     },
-    async regenerate() {
+    async regenerate(options) {
+      if (options) await claim.renew(options)
       id = crypto.randomUUID()
       signedIn = Date.now()
     },
-    destroy() {
+    destroy(options) {
+      claim.drop(options?.everywhere)
+      // The app's session waits for it when the answer is written. In memory it is done at once.
+      if (claim.ending) void claim.settle()
       for (const k of Object.keys(data)) delete data[k]
       id = crypto.randomUUID()
       signedIn = undefined
@@ -220,8 +233,9 @@ export function createContext(options: ContextOptions = {}): AnyContext {
   const audits: TestContext['audits'] = []
   const deferred: Promise<unknown>[] = []
   const platform = hostPlatform(options.platform ?? {})
+  const kv = options.kv ?? memoryKv()
   const data = {
-    kv: options.kv ?? memoryKv(),
+    kv,
     db: options.db ?? sqlite(SQLITE_PATH),
     files: options.files ?? memoryFiles(),
     kvs: options.kvs ?? {},
@@ -250,7 +264,7 @@ export function createContext(options: ContextOptions = {}): AnyContext {
     locale: options.locale ?? 'en',
     cookies: createCookies(request, responseHeaders),
     requestId,
-    session: memorySession(options.session),
+    session: memorySession(options.session, kv),
     responseHeaders,
     audits,
     audit: (event, details = {}) => {

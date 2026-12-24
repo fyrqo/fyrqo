@@ -6,12 +6,18 @@
 //!
 //! With a session store (`store: 'kv'`, or the app's own [`SessionStore`] given to `App::builder().session_store`),
 //! the data lives there under the session's id and the cookie holds the same envelope with no data (`"s":1`).
+//!
+//! A session with an owner has `"o"` and the owner's mark `"m"` in the envelope too (`session/owner.rs`).
 
 use crate::cache::locked;
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 mod cookie;
 pub use cookie::{cookie_line, http_date};
+mod owner;
+pub(crate) use owner::{Life, Owners};
+mod store;
+pub use store::{KvSessionStore, SessionStore};
 #[cfg(feature = "sessions")]
 mod crypto;
 #[cfg(feature = "sessions")]
@@ -160,6 +166,13 @@ pub struct State {
     pub(crate) other: bool,
     /// Something of the app has asked for it.
     pub(crate) used: bool,
+    /// Whose it is (`regenerate({ owner })`), and the owner's mark when it became theirs.
+    owner: Option<String>,
+    mark: Option<String>,
+    /// The last owner, whom `destroy()` leaves to `destroy({ everywhere: true })`.
+    last: Option<String>,
+    /// The owner whose sessions end when the answer is written.
+    ending: Option<String>,
 }
 
 /// A session's values, by key.
@@ -184,96 +197,57 @@ pub struct Commit {
     pub delete: Vec<String>,
 }
 
-/// Where sessions' data lives when it is not in the cookie, as the TypeScript `SessionStore`: `store: 'kv'` uses
-/// [`KvSessionStore`] over `ctx.kv`, and `App::builder().session_store(…)` takes any other. Fyrqo ships the trait,
-/// not drivers for other products (RFC 0023).
-///
-/// The id is 128 random bits Fyrqo draws, never one a client chose: the cookie that carries it is encrypted with the
-/// app's keys. A store that fails fails the request (a 500), so a session is never trusted, or reported ended, when
-/// the store could not say. Only a session that nobody changed goes on without its longer life.
-pub trait SessionStore: crate::MaybeSend + crate::MaybeSync {
-    /// The data of session `id`, or `None` when there is none: never stored, ended, or past its time to live.
-    fn get<'a>(&'a self, id: &'a str) -> crate::BoxFuture<'a, crate::Result<Option<SessionData>>>;
-    /// Keeps `data` as the data of session `id` for `ttl` seconds from now (at least 1), replacing what was there.
-    fn set<'a>(&'a self, id: &'a str, data: &'a SessionData, ttl: u64) -> crate::BoxFuture<'a, crate::Result<()>>;
-    /// Ends session `id`: the next `get` of it answers `None`.
-    fn delete<'a>(&'a self, id: &'a str) -> crate::BoxFuture<'a, crate::Result<()>>;
-}
-
-/// A [`SessionStore`] over a [`crate::data::KvStore`], each session's data under a prefix and its id
-/// (`fyrqo:session:<id>` by default): what `store: 'kv'` uses with `ctx.kv`.
-pub struct KvSessionStore {
-    kv: Arc<dyn crate::data::KvStore>,
-    prefix: String,
-}
-
-impl KvSessionStore {
-    /// Sessions in `kv`, under `fyrqo:session:`.
-    pub fn new(kv: Arc<dyn crate::data::KvStore>) -> KvSessionStore {
-        KvSessionStore::with_prefix(kv, crate::defaults::SESSION_KV_PREFIX)
-    }
-    /// Sessions in `kv`, under `prefix`.
-    pub fn with_prefix(kv: Arc<dyn crate::data::KvStore>, prefix: &str) -> KvSessionStore {
-        KvSessionStore { kv, prefix: prefix.to_string() }
-    }
-    /// Sessions in this process's memory, for tests and one-instance servers: they end when it restarts.
-    pub fn memory() -> KvSessionStore {
-        KvSessionStore::new(Arc::new(crate::data::MemoryKv::new()))
-    }
-    fn key(&self, id: &str) -> String {
-        format!("{}{id}", self.prefix)
-    }
-}
-
-impl SessionStore for KvSessionStore {
-    fn get<'a>(&'a self, id: &'a str) -> crate::BoxFuture<'a, crate::Result<Option<SessionData>>> {
-        Box::pin(async move {
-            Ok(match self.kv.get(&self.key(id)).await? {
-                crate::js::Value::Object(o) => Some(
-                    o.iter().map(|(k, v)| Ok((k.clone(), v.json_tree()?))).collect::<crate::Result<SessionData>>()?,
-                ),
-                _ => None,
-            })
-        })
-    }
-    fn set<'a>(&'a self, id: &'a str, data: &'a SessionData, ttl: u64) -> crate::BoxFuture<'a, crate::Result<()>> {
-        Box::pin(async move {
-            let value = crate::js::Value::from(serde_json::Value::Object(data.clone()));
-            self.kv.set(&self.key(id), &value, Some(ttl as f64)).await
-        })
-    }
-    fn delete<'a>(&'a self, id: &'a str) -> crate::BoxFuture<'a, crate::Result<()>> {
-        Box::pin(async move { self.kv.delete(&self.key(id)).await })
-    }
-}
-
-/// What a store failed to do, and why.
+/// What a store failed to do, and why. `SAID`: the error tells it.
 type Failure = (&'static str, crate::Error);
+const SAID: &str = "";
 
 /// `ctx.session` of a request whose session could not be read, for its error page.
 pub(crate) const UNREAD: &str = "[fyrqo] ctx.session: the session store failed, so this request has no session";
 
 /// A store's failure, said as one: the request fails, it does not go on without the session.
 fn failed((op, e): Failure) -> crate::Error {
+    if op == SAID {
+        return e;
+    }
     let message = format!("[fyrqo] session store: {op} failed");
     crate::Error::Thrown { name: "Error", message, cause: Some(e.to_string()) }
 }
 
 /// The request's session: from the cookie, and its data from `store` when there is one (none there: it was ended
-/// on the server). `Err` when the store failed.
+/// on the server). `Err` when the store failed. A session with an owner is none here: only the app's `ctx.kv` knows
+/// whether it was ended.
 pub async fn load(
     raw: Option<&str>,
     cfg: &SessionConfig,
     store: Option<&dyn SessionStore>,
     now: i64,
 ) -> crate::Result<State> {
+    load_owned(raw, cfg, store, now, None).await
+}
+
+/// [`load`], where the sessions can have owners: none either when those of its owner were ended since.
+pub(crate) async fn load_owned(
+    raw: Option<&str>,
+    cfg: &SessionConfig,
+    store: Option<&dyn SessionStore>,
+    now: i64,
+    owners: Option<Owners<'_>>,
+) -> crate::Result<State> {
     let state = State::load(raw, cfg, now);
-    let Some(store) = store else { return Ok(state) };
     if state.is_new {
         return Ok(state);
     }
+    let Some(store) = store else {
+        return Ok(if owner::live(&state, owners).await? { state } else { State::fresh(now, true) });
+    };
     // A cookie without `"s":1` (written before the store) carries data the store never held: it is not trusted.
-    let data = if state.stored { store.get(&state.id).await.map_err(|e| failed(("get", e)))? } else { None };
+    let data = if state.stored {
+        let (data, live) = futures_util::future::join(store.get(&state.id), owner::live(&state, owners)).await;
+        let data = data.map_err(|e| failed(("get", e)))?;
+        if live? { data } else { None }
+    } else {
+        None
+    };
     Ok(match data {
         Some(data) => {
             let original =
@@ -319,10 +293,25 @@ pub async fn save(
     store: Option<&dyn SessionStore>,
     now: i64,
 ) -> crate::Result<Option<String>> {
+    save_owned(state, cfg, store, now, None).await
+}
+
+/// [`save`], where the sessions can have owners.
+pub(crate) async fn save_owned(
+    state: &Mutex<State>,
+    cfg: &SessionConfig,
+    store: Option<&dyn SessionStore>,
+    now: i64,
+    owners: Option<Owners<'_>>,
+) -> crate::Result<Option<String>> {
     let Some(store) = store else {
-        let mut state = locked(state);
-        let cookie = state.commit(cfg, now).cookie;
-        let too_large = cookie.as_deref().and_then(|line| too_large(line, &state.data, cfg.dev));
+        let changed = locked(state).changed();
+        let cookie = match write(state, cfg, None, now, owners).await {
+            Ok(cookie) => cookie,
+            Err(failure) if changed => return Err(failed(failure)),
+            Err(failure) => return Ok(not_prolonged(failure)),
+        };
+        let too_large = cookie.as_deref().and_then(|line| too_large(line, &locked(state).data, cfg.dev));
         return too_large.map_or(Ok(cookie), |message| Err(crate::Error::Other(message)));
     };
     let own = {
@@ -333,19 +322,25 @@ pub async fn save(
             None => None,
         }
     };
-    let Some(own) = own else { return write(state, cfg, store, now).await.map_err(failed) };
+    let Some(own) = own else { return write(state, cfg, Some(store), now, owners).await.map_err(failed) };
     let _turn = crate::data::write_lock(&own.read.id).await;
-    let update = || update(state, cfg, store, now, &own);
+    let update = || update(state, cfg, store, now, &own, owners);
     if own.changed {
         return crate::data::paced(|(_, e)| crate::data::too_soon(e), update).await.map_err(failed);
     }
-    // It was read as it is, so the request goes on. The next one tries again.
-    Ok(update().await.unwrap_or_else(|(op, e)| {
-        static TOLD: std::sync::Once = std::sync::Once::new();
-        TOLD.call_once(|| eprintln!("[fyrqo] a session was not prolonged: {op} failed: {e}"));
-        None
-    }))
+    Ok(update().await.unwrap_or_else(not_prolonged))
 }
+
+/// The session was read as it is, so the request goes on when keeping it alive fails. The next one tries again.
+fn not_prolonged((op, e): Failure) -> Option<String> {
+    static TOLD: std::sync::Once = std::sync::Once::new();
+    let what = if op == SAID { String::new() } else { format!("{op} failed: ") };
+    TOLD.call_once(|| eprintln!("[fyrqo] a session was not prolonged: {what}{e}"));
+    None
+}
+
+const ENDED: &str =
+    "[fyrqo] ctx.session: another request ended the session while this one changed it, so the change is not kept";
 
 /// What a request read of a stored session, and made of it.
 struct Own {
@@ -361,6 +356,7 @@ async fn update(
     store: &dyn SessionStore,
     now: i64,
     own: &Own,
+    owners: Option<Owners<'_>>,
 ) -> Result<Option<String>, Failure> {
     let continued = {
         let state = locked(state);
@@ -370,37 +366,48 @@ async fn update(
         // Another request of the visitor may have changed the session since this one read it, or ended it.
         let Some(newest) = store.get(&own.read.id).await.map_err(|e| ("get", e))? else {
             if locked(state).keep_own(own) {
-                return write(state, cfg, store, now).await;
+                return write(state, cfg, Some(store), now, owners).await;
             }
             if own.changed {
-                eprintln!(
-                    "[fyrqo] ctx.session: another request ended the session while this one changed it, so the change is \
-                     not kept"
-                );
+                eprintln!("{ENDED}");
             }
             return Ok(None);
         };
         locked(state).merge(own, newest);
     }
-    write(state, cfg, store, now).await
+    write(state, cfg, Some(store), now, owners).await
 }
 
 /// The replaced or ended ids go first: a failure fails the request, so a signed-out session is never left alive in the
-/// store behind an expired cookie.
+/// store behind an expired cookie. A session whose owner's sessions were ended meanwhile is not written: a late answer
+/// must not bring it back.
 async fn write(
     state: &Mutex<State>,
     cfg: &SessionConfig,
-    store: &dyn SessionStore,
+    store: Option<&dyn SessionStore>,
     now: i64,
+    owners: Option<Owners<'_>>,
 ) -> Result<Option<String>, Failure> {
-    loop {
+    let (writes, dirty) = {
+        let state = locked(state);
+        (state.dirty || state.stale(cfg, now), state.dirty)
+    };
+    let ended = writes && owner::overtaken(state, owners).await.map_err(|e| (SAID, e))?;
+    owner::settle(state, owners).await.map_err(|e| (SAID, e))?;
+    while let Some(store) = store {
         // Listed until it is gone: a refused one is tried again.
         let Some(id) = locked(state).gone.first().cloned() else { break };
         store.delete(&id).await.map_err(|e| ("delete", e))?;
         locked(state).gone.remove(0);
     }
+    if ended {
+        if dirty {
+            eprintln!("{ENDED}");
+        }
+        return Ok(None);
+    }
     let commit = locked(state).commit(cfg, now);
-    if let Some((id, data, ttl)) = &commit.set {
+    if let (Some((id, data, ttl)), Some(store)) = (&commit.set, store) {
         store.set(id, data, *ttl).await.map_err(|e| ("set", e))?;
     }
     Ok(commit.cookie)
@@ -425,11 +432,14 @@ impl State {
             let regenerated = v.get("r").and_then(serde_json::Value::as_f64).map(|r| r as i64);
             let stored = v.get("s").and_then(serde_json::Value::as_f64) == Some(1.0);
             let expired = now - created >= cfg.max_age as i64 || now - active >= cfg.idle as i64;
-            (!expired).then_some((id, data, created, active, regenerated, stored))
+            let text = |key: &str| v.get(key).and_then(serde_json::Value::as_str).map(str::to_string);
+            (!expired).then_some((id, data, created, active, regenerated, stored, text("o"), text("m")))
         });
         match live {
-            Some((id, data, created, active, regenerated, stored)) => {
-                State { stored, id, data, created, active, regenerated, is_new: false, ..State::fresh(now, true) }
+            Some((id, data, created, active, regenerated, stored, owner, mark)) => {
+                let last = owner.clone();
+                let fresh = State::fresh(now, true);
+                State { stored, id, data, created, active, regenerated, owner, mark, last, is_new: false, ..fresh }
             }
             None => State::fresh(now, raw.is_some()),
         }
@@ -454,6 +464,10 @@ impl State {
             dirty: false,
             destroyed: false,
             had_cookie,
+            owner: None,
+            mark: None,
+            last: None,
+            ending: None,
         }
     }
 
@@ -501,6 +515,8 @@ impl State {
         self.created = now;
         self.active = now;
         self.regenerated = None;
+        self.owner = None;
+        self.mark = None;
         self.ended = true;
         self.other = true;
         self.destroyed = true;
@@ -599,6 +615,11 @@ impl State {
         payload.insert("a".into(), self.active.into());
         if let Some(r) = self.regenerated {
             payload.insert("r".into(), r.into());
+        }
+        for (key, value) in [("o", &self.owner), ("m", &self.mark)] {
+            if let Some(value) = value {
+                payload.insert(key.into(), value.as_str().into());
+            }
         }
         if cfg.stored {
             payload.insert("s".into(), 1.into());

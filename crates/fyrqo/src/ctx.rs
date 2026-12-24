@@ -314,7 +314,7 @@ impl Ctx {
         self.try_set_cookie(name, "", &Value::Object(Arc::new(o)))
     }
 
-    fn with_session<T>(&self, f: impl FnOnce(&mut crate::session::State) -> T) -> Result<T> {
+    pub(crate) fn with_session<T>(&self, f: impl FnOnce(&mut crate::session::State) -> T) -> Result<T> {
         let Some(s) = &self.session else {
             return Err(Error::Other(
                 self.session_error
