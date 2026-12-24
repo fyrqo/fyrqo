@@ -86,3 +86,22 @@ test('files served from the CDN get the header rules the function applies', asyn
     },
   ])
 })
+
+test('the function has no `import.meta` of Fyrqo: the Edge Runtime may run it as a script', async () => {
+  const outDir = join(root, 'script')
+  const clientDir = join(outDir, 'client')
+  mkdirSync(clientDir, { recursive: true })
+  const serverEntry = join(outDir, 'server.js')
+  const data = JSON.stringify(Bun.resolveSync('#data', import.meta.dir))
+  writeFileSync(
+    serverEntry,
+    `import { createData } from ${data}
+const { db } = createData({ db: { driver: 'sqlite' } })
+export const handler = () => Response.json(db.dialect)
+`,
+  )
+  await vercelAdapter().build({ root, outDir, clientDir, serverEntry, log: () => {} })
+  const file = join(root, '.vercel', 'output', 'functions', 'render.func', 'index.js')
+  expect(readFileSync(file, 'utf8')).toContain('sqlite')
+  expect(readFileSync(file, 'utf8')).not.toContain('import.meta')
+})

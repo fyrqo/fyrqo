@@ -89,7 +89,7 @@ describe('all sessions of a person in a test', () => {
   test('and the same calls are errors', async () => {
     const ctx = createContext({ session })
     expect(ctx.session.regenerate({ others: 'end' })).rejects.toThrow('no owner')
-    expect(ctx.session.regenerate({ owner: '' })).rejects.toThrow('1 to 256 characters')
+    expect(ctx.session.regenerate({ owner: '' })).rejects.toThrow('1 to 256 bytes')
     expect(() => ctx.session.destroy({ everywhere: true })).toThrow('no owner')
     expect(ctx.session.get('user')).toBe('ann')
   })

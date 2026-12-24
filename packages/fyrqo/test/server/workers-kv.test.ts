@@ -160,13 +160,20 @@ test('a repeat that comes too early gets its 409 at once, and its request lasts 
   const work = new Promise<void>((end) => {
     finish = end
   })
+  let begin = () => {}
+  const begun = new Promise<void>((start) => {
+    begin = start
+  })
   const POST = async () => {
+    begin()
     await work
     return Response.json('paid', { status: 201 })
   }
   const ask = app({ idempotent: {}, POST })
   const pay = () => ask({ method: 'POST', headers: { 'idempotency-key': '"order-8"' } })
   const first = pay()
+  // Of two that come at once either may be the first.
+  await during(begun)
   expect((await during(pay())).status).toBe(409)
   // Its promise and that of the first, which a Worker's runtime waits for before it ends their requests.
   expect(tasks).toHaveLength(2)

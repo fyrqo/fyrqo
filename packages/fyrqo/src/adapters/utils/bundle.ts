@@ -69,8 +69,8 @@ export async function bundleServer(
       minify: true,
       define: {
         ...hostDefines(ctx.serverEntry),
-        // See `data/drivers.ts`.
-        ...(target === 'cloudflare' ? { 'import.meta.fyrqoHostSqlite': 'false' } : {}),
+        // See `data/drivers.ts`. Always with a value: a host that runs the file as a script knows no `import.meta`.
+        'import.meta.fyrqoHostSqlite': String(target !== 'cloudflare'),
       },
       ...(map ? { sourcemap: mapBeside ? 'linked' : 'external' } : {}),
       // `rust:` imports: the Wasm module / Node-API addon stays a file next to the bundle. `import('bun')`: code that
