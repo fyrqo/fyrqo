@@ -807,6 +807,21 @@ describe('with the client router', () => {
     ])
   })
 
+  test('a text and a comment at the end of the page are its own: they come once with each page', async () => {
+    const page = (html: string): string => `<main>${html}</main><!--end-->\n`
+    body.innerHTML = page('one')
+    await load('end')
+    // An island or a script was faster than the router.
+    body.append(document.createElement('ul'))
+    begin()
+    for (const text of ['two', 'three']) {
+      const next = document.implementation.createHTMLDocument('')
+      next.body.innerHTML = page(text)
+      morph(body, next.body)
+      expect(body.innerHTML).toBe(`${page(text)}<ul></ul>`)
+    }
+  })
+
   test('what an island adds before the router starts is not of the page, and stays when the page changes', async () => {
     const page = (menu: string, html: string): string =>
       `<fyrqo-island data-s="interaction">${menu}</fyrqo-island><main>${html}</main>`

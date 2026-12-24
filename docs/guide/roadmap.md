@@ -98,7 +98,7 @@ For production deployments, see [named services](/docs/services) and the
 | [0042 Route-scoped dictionaries and registration costs](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0042-page-reachability.md) | Use page reachability for island dictionaries and custom element diagnostics. | 2 of 2 |
 | [0043 Portable request validation, channel membership and job recovery](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0043-portable-request-and-channel-safety.md) | Authorize room membership, validate portable requests and bound job recovery. | 1 of 1 |
 | [0044 Runtime and loading controls](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0044-runtime-and-loading-controls.md) | Set runtime and network boundaries, trace dependency chains and control shared module hints. | 2 of 2 |
-| [0045 What a server can end, limit and check](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0045-what-a-server-can-end-limit-and-check.md) | End sessions and live connections from the server, limit channels and servers, and check addresses, readiness and jobs. | 0 of 9 |
+| [0045 What a server can end, limit and check](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0045-what-a-server-can-end-limit-and-check.md) | End sessions and live connections from the server, limit channels and servers, and check addresses, readiness and jobs. | 9 of 9 |
 
 ### Every feature
 
@@ -358,15 +358,15 @@ For production deployments, see [named services](/docs/services) and the
 
 #### RFC 0045: What a server can end, limit and check
 
-- Give every hook and handler the path that routes are chosen by, without language prefix (`ctx.path`)
-- End all sessions of a person
-- Emit to a channel, and close its connections, from loaders, actions, endpoints, hooks and jobs
-- Limit the messages and the open connections of one visitor per channel
-- Limit the requests and connections of a worker, and keep idle connections longer than proxies do
-- Name the query parameters that make a copy of a cached page
-- Ask the app whether it is ready, and report jobs in the metrics
-- Give Rust endpoints the request, their own errors and a status
-- Fetch an address that a visitor typed, for public addresses only
+- ✅ Give every hook and handler the path that routes are chosen by, without language prefix (`ctx.path`) ([1602691](https://github.com/fyrqo/fyrqo/commit/1602691f), 2026-12-24)
+- ✅ End all sessions of a person ([ce71bfe](https://github.com/fyrqo/fyrqo/commit/ce71bfe0), 2026-12-24)
+- ✅ Emit to a channel, and close its connections, from loaders, actions, endpoints, hooks and jobs ([8d9979f](https://github.com/fyrqo/fyrqo/commit/8d9979f8), 2026-12-24)
+- ✅ Limit the messages and the open connections of one visitor per channel ([70ac743](https://github.com/fyrqo/fyrqo/commit/70ac743f), 2026-12-24)
+- ✅ Limit the requests and connections of a worker, and keep idle connections longer than proxies do ([9a8b74d](https://github.com/fyrqo/fyrqo/commit/9a8b74d6), 2026-12-24)
+- ✅ Name the query parameters that make a copy of a cached page ([02983c9](https://github.com/fyrqo/fyrqo/commit/02983c99), 2026-12-24)
+- ✅ Ask the app whether it is ready, and report jobs in the metrics ([86fb922](https://github.com/fyrqo/fyrqo/commit/86fb922f), 2026-12-24)
+- ✅ Give Rust endpoints the request, their own errors and a status ([8a0c79c](https://github.com/fyrqo/fyrqo/commit/8a0c79cd), 2026-12-24)
+- ✅ Fetch an address that a visitor typed, for public addresses only ([a66f43e](https://github.com/fyrqo/fyrqo/commit/a66f43ea), 2026-12-24)
 
 <!-- tracker:end -->
 

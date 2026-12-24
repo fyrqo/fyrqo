@@ -1,7 +1,7 @@
 # RFC 0045: What a server can end, limit and check
 
 - Start date: 2026-12-24
-- Status: accepted (part of the plan that the founder approved on 2026-12-22)
+- Status: implemented (part of the plan that the founder approved on 2026-12-22)
 
 ## Summary
 
