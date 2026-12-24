@@ -376,9 +376,10 @@ const helps = async (request) => (OWN && (await caches.has(OWN))) || (await cach
 const keep = async (name, request, response, from) => {
   if (!withCookie(response)) twice.delete(request.url)
   else if (!twice.has(request.url) && (await helps(request))) {
+    // (Without a second answer nothing is known, and the copy stays.)
+    const next = await fetch(request)
     twice.add(request.url)
-    const next = await fetch(request).catch(() => undefined)
-    if (next) return keep(name, request, next, from)
+    return keep(name, request, next, from)
   }
   const { status, type } = response
   // A download is no page of the app, however it is opened: nothing of it is stored.

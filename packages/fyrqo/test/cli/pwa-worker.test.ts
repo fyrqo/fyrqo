@@ -441,6 +441,20 @@ describe('a page that comes with a new cookie for the session is kept as what it
       expect(w.paths('personal')).toEqual(personal ? ['/news', '/today'] : [])
     })
 
+  test('its copy stays when the network goes before the second answer, and at the next visit', async () => {
+    const w = worker({ sessions: true })
+    w.serve(() => answer('<p>news</p>'))
+    await w.fetch(ask('/news'))
+    const first = renewing({})
+    let answers = 1
+    w.serve((...asked) => (answers-- > 0 ? first(...asked) : undefined))
+    await w.fetch(ask('/news'))
+    expect(w.paths()).toEqual(['/news'])
+    w.serve(renewing({}))
+    await w.fetch(ask('/news'))
+    expect(w.paths()).toEqual(['/news'])
+  })
+
   test('an app that changes the session at every request is asked once for each page', async () => {
     for (const keepPersonalPages of [false, true]) {
       const w = worker({ sessions: true, keepPersonalPages })
