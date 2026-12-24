@@ -33,7 +33,7 @@ await ctx.session.regenerate({ others: 'end' })      // after a new password: th
 await endSessions(ctx, user.id)                      // an admin, a webhook, a job
 ```
 
-- `owner` is any text up to 256 characters. A later `regenerate()` keeps it, `destroy()` drops it.
+- `owner` is any text up to 256 bytes of UTF-8. A later `regenerate()` keeps it, `destroy()` drops it.
 - The session carries the owner and the owner's current mark. `fyrqo:session-owner:<owner>` in `ctx.kv` holds that
   mark. To end the sessions is to write a new mark. A session with another one is as if there were none.
 - Only a session with an owner costs a read of `ctx.kv` per request, together with the read of its data if the data

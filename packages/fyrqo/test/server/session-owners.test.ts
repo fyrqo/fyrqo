@@ -386,9 +386,17 @@ test('without an owner nobody can say which sessions are the others: an error, a
   expect(await visitor.user()).toBe('ann')
 })
 
-test('an owner is a text of 1 to 256 characters', async () => {
+test('an owner is a text of 1 to 256 bytes', async () => {
   using _ = quiet()
-  const given: unknown[] = ['', 'x'.repeat(257), 5, null, undefined, 'é'.repeat(256)]
+  const given: unknown[] = [
+    '',
+    'x'.repeat(257),
+    5,
+    null,
+    undefined,
+    'é'.repeat(129),
+    'é'.repeat(128),
+  ]
   const { kv } = recording()
   const tries = given.map((owner, i) =>
     post(`/try-${i}`, async (ctx) => {
@@ -399,10 +407,10 @@ test('an owner is a text of 1 to 256 characters', async () => {
   const handle = app({ kv, store: 'kv', more: tries })
   const answers: number[] = []
   for (const i of given.keys()) answers.push((await browser(handle).send(`/try-${i}`)).status)
-  expect(answers).toEqual([500, 500, 500, 500, 500, 200])
-  for (const owner of given.slice(0, 5))
+  expect(answers).toEqual([500, 500, 500, 500, 500, 500, 200])
+  for (const owner of given.slice(0, 6))
     expect(Reflect.apply(endSessions, undefined, [{ kv }, owner])).rejects.toThrow(
-      '`owner` is a text of 1 to 256 characters',
+      '`owner` is a text of 1 to 256 bytes',
     )
 })
 

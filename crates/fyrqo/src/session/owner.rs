@@ -48,14 +48,12 @@ fn type_error(message: String) -> Error {
 fn checked(owner: &Value) -> Result<String> {
     if let Value::String(text) = owner
         && !text.is_empty()
-        && text.encode_utf16().count() as u64 <= d::SESSION_OWNER_LENGTH
+        && text.len() as u64 <= d::SESSION_OWNER_LENGTH
     {
         return Ok(text.to_string());
     }
     let length = d::SESSION_OWNER_LENGTH;
-    Err(type_error(format!(
-        "[fyrqo] ctx.session: `owner` is a text of 1 to {length} characters, such as the user's id"
-    )))
+    Err(type_error(format!("[fyrqo] ctx.session: `owner` is a text of 1 to {length} bytes, such as the user's id")))
 }
 
 impl Owners<'_> {

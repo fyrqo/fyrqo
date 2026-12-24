@@ -29,10 +29,12 @@ export const newId = (): string => base64url(crypto.getRandomValues(new Uint8Arr
 
 /** An owner as the app gives one. An id that is missing by mistake must not make a session that nobody can end. */
 function checked(owner: unknown): string {
-  if (typeof owner === 'string' && owner.length > 0 && owner.length <= SESSION_OWNER_LENGTH)
-    return owner
+  if (typeof owner === 'string' && owner) {
+    const { length } = new TextEncoder().encode(owner)
+    if (length <= SESSION_OWNER_LENGTH) return owner
+  }
   throw new TypeError(
-    `[fyrqo] ctx.session: \`owner\` is a text of 1 to ${SESSION_OWNER_LENGTH} characters, such as the user's id`,
+    `[fyrqo] ctx.session: \`owner\` is a text of 1 to ${SESSION_OWNER_LENGTH} bytes, such as the user's id`,
   )
 }
 

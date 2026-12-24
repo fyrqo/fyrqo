@@ -11,6 +11,7 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
+import { CONNECTION_FIRST } from '../../packages/fyrqo/src/config/defaults/hosts.ts'
 
 const root = join(import.meta.dir, '..', '..')
 const work = mkdtempSync(join(tmpdir(), 'fyrqo-conformance-'))
@@ -577,7 +578,7 @@ async function limits(name: string, cmd: string[]): Promise<true | string> {
       'GET /_fyrqo/ch/echo HTTP/1.1\r\nHost: internal\r\nConnection: Upgrade\r\nUpgrade: websocket',
       'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n',
     ].join('\r\n')
-    // The first is idle, four WebSockets are not.
+    // The first is idle once the time for its first request is over, four WebSockets are not.
     for (const [i, head] of ['', upgrade, upgrade, upgrade, upgrade].entries()) {
       const socket = connect(port, '127.0.0.1')
       sockets.push(socket)
@@ -585,7 +586,7 @@ async function limits(name: string, cmd: string[]): Promise<true | string> {
       socket.on('error', () => {})
       socket.resume()
       if (head) socket.write(head)
-      await Bun.sleep(100)
+      await Bun.sleep(head ? 100 : CONNECTION_FIRST + 100)
     }
     if (closed.join() !== '0') return `closed: ${closed.join()}, not the idle one`
     const busy = await rawGet(base, '/cookies')

@@ -199,7 +199,7 @@ export const passwordChanged = (ctx: RequestContext) => ctx.session.regenerate({
 export const lockOut = (ctx: Pick<RequestContext, 'kv'>, userId: string) => endSessions(ctx, userId)
 ```
 
-- **The owner** is a text of up to 256 characters that never changes, such as the user's id. A later `regenerate()` keeps
+- **The owner** is a text of up to 256 bytes (256 plain letters) that never changes, such as the user's id. A later `regenerate()` keeps
   it and `destroy()` drops it.
 - **What it needs** is a [stored `ctx.kv`](/docs/storage) that all servers of the app share: `sqlite` with a file on one
   machine, `cloudflare-kv` on Workers, or a driver of your own. It keeps one mark for each person whose sessions were

@@ -740,7 +740,7 @@ type SearchParams<R extends string> = [SearchSchema<R>] extends [undefined] ? Re
 | `has` | `(key: string): boolean` |  |
 | `set` | `<K extends keyof SessionValues & string>(key: K, value: SessionValues[K]): void` | Values must be JSON. |
 | `delete` | `(key: string): void` |  |
-| `regenerate` | `(options?: { /** Whose session it is, up to 256 characters: `endSessions(ctx, owner)` ends all of theirs. A later call keeps it. */ owner?: string; /** Ends the owner's sessions on all other devices. This one stays: call it after a new password. */ others?: 'end'; }): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
+| `regenerate` | `(options?: { /** Whose session it is, up to 256 bytes: `endSessions(ctx, owner)` ends all of theirs. A later call keeps it. */ owner?: string; /** Ends the owner's sessions on all other devices. This one stays: call it after a new password. */ others?: 'end'; }): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
 | `destroy` | `(options?: { everywhere?: boolean; }): void` | Ends the session: its data is cleared and the cookie expired. `everywhere`: on all devices of its owner. |
 | `authAge` | `(): number \| undefined` | Seconds since the last `regenerate()` (the sign-in), for step-up checks; `undefined` if never. |
 
@@ -8679,7 +8679,7 @@ type SearchValue = string | number | boolean
 | `has` | `(key: string): boolean` |  |
 | `set` | `<K extends keyof SessionValues & string>(key: K, value: SessionValues[K]): void` | Values must be JSON. |
 | `delete` | `(key: string): void` |  |
-| `regenerate` | `(options?: { /** Whose session it is, up to 256 characters: `endSessions(ctx, owner)` ends all of theirs. A later call keeps it. */ owner?: string; /** Ends the owner's sessions on all other devices. This one stays: call it after a new password. */ others?: 'end'; }): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
+| `regenerate` | `(options?: { /** Whose session it is, up to 256 bytes: `endSessions(ctx, owner)` ends all of theirs. A later call keeps it. */ owner?: string; /** Ends the owner's sessions on all other devices. This one stays: call it after a new password. */ others?: 'end'; }): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
 | `destroy` | `(options?: { everywhere?: boolean; }): void` | Ends the session: its data is cleared and the cookie expired. `everywhere`: on all devices of its owner. |
 | `authAge` | `(): number \| undefined` | Seconds since the last `regenerate()` (the sign-in), for step-up checks; `undefined` if never. |
 

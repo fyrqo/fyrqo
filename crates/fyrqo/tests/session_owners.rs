@@ -432,15 +432,16 @@ fn without_an_owner_nobody_can_say_which_are_the_others() {
 }
 
 #[test]
-fn an_owner_is_a_text_of_1_to_256_characters() {
+fn an_owner_is_a_text_of_1_to_256_bytes() {
     let mut ctx = Ctx::detached();
     ctx.kv = Some(Arc::new(Recording::default()));
     let end = |owner: &Value| block_on(ctx.end_sessions_of(owner));
-    for wrong in [Value::str(""), Value::str("x".repeat(257)), Value::Number(5.0), Value::Null, Value::Undefined] {
+    let long = [Value::str("x".repeat(257)), Value::str("é".repeat(129))];
+    for wrong in [Value::str(""), Value::Number(5.0), Value::Null, Value::Undefined].into_iter().chain(long) {
         let said = end(&wrong).unwrap_err().to_string();
-        assert!(said.contains("`owner` is a text of 1 to 256 characters"), "{said}");
+        assert!(said.contains("`owner` is a text of 1 to 256 bytes"), "{said}");
     }
-    assert!(end(&Value::str("é".repeat(256))).is_ok());
+    assert!(end(&Value::str("é".repeat(128))).is_ok());
 }
 
 #[test]

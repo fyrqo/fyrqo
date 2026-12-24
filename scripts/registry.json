@@ -1389,7 +1389,7 @@
     "e2e/rust-endpoints.test.ts": {"module":"e2e","cargo":true,"rust":true,"imports":["packages/fyrqo/src/cli/rust.ts","packages/fyrqo/test/cli/fixtures/app.ts","scripts/local-server.ts"]},
     "e2e/rust-functions.test.ts": {"module":"e2e","cargo":true,"rust":true,"imports":["packages/fyrqo/src/adapters/cloudflare/index.ts","packages/fyrqo/src/cli/host-modules.ts","packages/fyrqo/src/cli/rust.ts","packages/fyrqo/test/cli/fixtures/app.ts"],"reads":["Cargo.lock","docs/guide/rust-backend.md"]},
     "e2e/saved-state.test.ts": {"module":"e2e","imports":["packages/fyrqo/src/cli/build.ts","packages/fyrqo/src/cli/config.ts","packages/fyrqo/src/serve/hosts/bun.ts","packages/fyrqo/src/serve/index.ts"],"reads":["e2e/fixtures/saved-state/"]},
-    "e2e/server/conformance.ts": {"module":"e2e/server","cargo":true,"rust":true,"reads":["e2e/server/js-server.ts"]},
+    "e2e/server/conformance.ts": {"module":"e2e/server","cargo":true,"rust":true,"imports":["packages/fyrqo/src/config/defaults/hosts.ts"],"reads":["e2e/server/js-server.ts"]},
     "e2e/server/js-server.ts": {"module":"e2e/server","imports":["packages/fyrqo/src/realtime/server.ts","packages/fyrqo/src/serve/index.ts"]},
     "e2e/services.test.ts": {"module":"e2e","reads":["examples/services/","tsconfig.json"]},
     "e2e/soak.test.ts": {"module":"e2e","imports":["packages/fyrqo/package.json","packages/fyrqo/src/adapters/bun/index.ts","packages/fyrqo/src/adapters/node/index.ts","packages/fyrqo/src/cli/build.ts","packages/fyrqo/src/cli/config.ts","packages/fyrqo/src/cli/prerender.ts","scripts/local-server.ts","scripts/soak.ts"],"reads":["examples/basic/"]},
