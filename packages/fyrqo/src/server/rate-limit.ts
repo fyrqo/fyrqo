@@ -3,11 +3,9 @@
  * (draft-ietf-httpapi-ratelimit-headers). The Rust runtime counts and answers the same (crates/fyrqo/src/rate_limit.rs).
  */
 import { RATE_LIMIT_IPV6_PREFIX, RATE_LIMIT_KEY } from '#config/defaults'
-import { networkOf } from '#config/ip'
+import { countedAs } from '#config/ip'
 import { pathCovers } from '#config/paths'
 import { Expiring, type KvStore, tooSoon } from '#data'
-
-let warnedNoIp = false
 
 /** What this server counted itself, for each store that has no counter of its own, or fails. */
 const counted = new WeakMap<KvStore, Expiring<number>>()
@@ -94,16 +92,13 @@ export async function checkRateLimits(
   const now = Math.floor(nowMs / 1000)
   for (const [name, rule] of rules) {
     const window = Math.max(1, Math.floor(rule.window))
-    const key = rule.key ?? RATE_LIMIT_KEY
-    const client = key === 'global' ? '*' : (who(key) ?? '?')
-    if (key === 'ip' && client === '?' && !warnedNoIp) {
-      warnedNoIp = true
-      console.warn(
-        '[fyrqo] IP rate limit has no trusted clientAddress. Requests without an address share a counter.',
-      )
-    }
+    const client = countedAs(
+      rule.key ?? RATE_LIMIT_KEY,
+      who,
+      rule.ipv6Prefix ?? RATE_LIMIT_IPV6_PREFIX,
+    )
     const slot = Math.floor(now / window)
-    const id = `fyrqo:rate:${name}:${networkOf(client, rule.ipv6Prefix ?? RATE_LIMIT_IPV6_PREFIX)}:${slot}`
+    const id = `fyrqo:rate:${name}:${client}:${slot}`
     const requests = await count(kv, id, window)
     const reset = (slot + 1) * window - now
     const remaining = Math.max(0, rule.limit - requests)
