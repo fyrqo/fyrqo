@@ -14,7 +14,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 pub trait Io: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Io for T {}
 
-/// A connection that ends when its client takes nothing for `limit` (zero: no limit) of what is written to it.
+/// A connection that ends when its client takes nothing for `limit` of what is written to it.
 pub(crate) struct Taken<S> {
     stream: S,
     limit: Duration,
@@ -28,7 +28,7 @@ impl<S> Taken<S> {
     }
 
     fn within<T>(&mut self, cx: &mut Context<'_>, written: Poll<Result<T>>) -> Poll<Result<T>> {
-        if written.is_ready() || self.limit.is_zero() {
+        if written.is_ready() {
             self.waiting = None;
             return written;
         }

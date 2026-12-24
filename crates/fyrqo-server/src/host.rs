@@ -308,10 +308,13 @@ pub(crate) struct Limits {
 
 impl Limits {
     fn of(options: &ServeOptions) -> Limits {
+        let set = &options.limits;
+        // 0 is no limit, as on Node and Bun: a time that never comes (136 years).
+        let limit = |time: Duration| if time.is_zero() { Duration::from_secs(1 << 32) } else { time };
         Limits {
-            headers_timeout: Duration::from_millis(options.limits.headers_timeout.unwrap_or(d::HEADERS_TIMEOUT)),
-            request_timeout: Duration::from_millis(options.limits.request_timeout.unwrap_or(d::REQUEST_TIMEOUT)),
-            keep_alive: Duration::from_secs(options.limits.keep_alive_timeout.unwrap_or(d::KEEP_ALIVE_TIMEOUT)),
+            headers_timeout: limit(Duration::from_millis(set.headers_timeout.unwrap_or(d::HEADERS_TIMEOUT))),
+            request_timeout: limit(Duration::from_millis(set.request_timeout.unwrap_or(d::REQUEST_TIMEOUT))),
+            keep_alive: limit(Duration::from_secs(set.keep_alive_timeout.unwrap_or(d::KEEP_ALIVE_TIMEOUT))),
             shutdown_timeout: Duration::from_millis(options.shutdown.timeout.unwrap_or(d::SHUTDOWN_TIMEOUT)),
         }
     }
@@ -347,9 +350,9 @@ impl Timer for HeaderTimer {
         TokioTimer::new().sleep(duration)
     }
     fn sleep_until(&self, deadline: std::time::Instant) -> std::pin::Pin<Box<dyn hyper::rt::Sleep>> {
+        // A silent client and half of a request take the same place: both have the time between two requests.
         let until = if self.reused.swap(true, Ordering::Relaxed) {
-            let now = std::time::Instant::now();
-            now + self.keep_alive.min(deadline.saturating_duration_since(now))
+            std::time::Instant::now() + self.keep_alive
         } else {
             deadline
         };
@@ -362,12 +365,8 @@ fn builder(limits: Limits) -> Builder<TokioExecutor> {
     builder
         .http1()
         .timer(HeaderTimer { reused: AtomicBool::new(false), keep_alive: limits.keep_alive })
-        .header_read_timeout(limits.headers_timeout)
-        .keep_alive(!limits.keep_alive.is_zero());
-    builder
-        .http2()
-        .timer(TokioTimer::new())
-        .keep_alive_interval((!limits.keep_alive.is_zero()).then_some(limits.keep_alive));
+        .header_read_timeout(limits.headers_timeout);
+    builder.http2().timer(TokioTimer::new()).keep_alive_interval(limits.keep_alive);
     builder
 }
 

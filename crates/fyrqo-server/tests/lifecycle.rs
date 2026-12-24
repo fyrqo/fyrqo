@@ -571,6 +571,44 @@ async fn a_request_whose_body_does_not_arrive_does_not_run_without_it() {
     server.stop().await;
 }
 
+/// Between two requests `keepAliveTimeout` holds, also when it is longer than the limit of the headers. 0 is no limit, as
+/// on the TypeScript servers.
+#[tokio::test]
+async fn each_part_of_a_request_has_the_limit_that_is_set_for_it() {
+    // The answers on one connection to a request that comes bit by bit, and to one more after a pause.
+    let answers = async |limits: &str, pause: u64| {
+        let app = FetchFn(|request: Request, _: Arc<dyn Platform>| async move {
+            let body = request.into_body().bytes(None).await;
+            fyrqo::text("", if body.is_ok() { 200 } else { 408 })
+        });
+        let options = format!(r#"{{ "shutdown": {{ "signals": false }}, "limits": {{ {limits} }} }}"#);
+        let options = ServeOptions::from_json(&options).unwrap();
+        let server = fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap();
+        let mut socket = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+        let parts = [
+            ("POST / HTTP/1.1\r\nHost: localhost\r\n", 50),
+            ("Content-Length: 4\r\n\r\n", 50),
+            ("body", pause),
+            ("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", 0),
+        ];
+        for (part, after) in parts {
+            let _ = socket.write_all(part.as_bytes()).await;
+            tokio::time::sleep(Duration::from_millis(after)).await;
+        }
+        let mut told = Vec::new();
+        let _ = socket.read_to_end(&mut told).await;
+        server.stop().await;
+        String::from_utf8_lossy(&told).matches("HTTP/1.1 200 ").count()
+    };
+    let counts = tokio::join!(
+        answers(r#""headersTimeout": 1000, "keepAliveTimeout": 5"#, 1500),
+        answers(r#""headersTimeout": 0"#, 50),
+        answers(r#""requestTimeout": 0"#, 50),
+        answers(r#""keepAliveTimeout": 0"#, 50),
+    );
+    assert_eq!(counts, (2, 2, 2, 2));
+}
+
 /// A client that takes nothing of an answer for `requestTimeout` loses its connection. A slow one keeps it, and so does
 /// one whose answer has nothing to send for longer.
 #[tokio::test]
