@@ -6571,7 +6571,6 @@ What the build defines in server and client bundles: the `i18n` options the runt
 | `routing` | `I18nRouting` |  |
 | `domains` | `Record<string, string>` |  |
 | `queryParam` | `string` |  |
-| `detect?` | `('url' \| 'cookie' \| 'header' \| 'country')[]` | Only where a page has one address for all its languages. |
 | `cookie` | `I18nCookie \| false` |  |
 | `switch` | `'swap' \| 'reload'` |  |
 | `unlocalized` | `string[]` | Path prefixes links never localize (the app's API folders). |

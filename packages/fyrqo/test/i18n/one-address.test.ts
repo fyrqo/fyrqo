@@ -2,7 +2,9 @@ import '../dom/setup.ts'
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { renderToString, SSRNode } from '#server/runtime'
 import { hydrate } from '../../src/dom/index.ts'
-import type { I18nConfig, SwapHooks } from '../../src/i18n/index.ts'
+import type { FileRules } from '../../src/i18n/choose.ts'
+import { readersPage } from '../../src/i18n/files.ts'
+import type { I18nConfig } from '../../src/i18n/index.ts'
 import { type Component, islands, press } from '../dom/islands.ts'
 
 // Pages with one address for all their languages (`query` and `none` routing), as the client router and the switch
@@ -24,7 +26,6 @@ async function load(routing: 'query' | 'none', more: Partial<I18nConfig> = {}) {
     routing,
     ...(routing === 'query' ? { queryParam: 'lang' } : {}),
     cookie: { name: 'fyrqo-locale', maxAge: 60 },
-    detect: ['url', 'cookie', 'header'],
     switch: 'swap',
     ...more,
   }
@@ -33,7 +34,8 @@ async function load(routing: 'query' | 'none', more: Partial<I18nConfig> = {}) {
   const copy = `../../src/i18n/index.ts?one-address-${copies++}`
   const i18n = (await import(copy)) as typeof import('../../src/i18n/index.ts')
   delete g.__FYRQO_I18N__
-  return { i18n, hooks: g[SWAP] as SwapHooks }
+  g.__FYRQO_I18N_FILES__ = { ...rules, ...(routing === 'query' ? { param: 'lang' } : {}) }
+  return { i18n }
 }
 
 const html = (lang: string, page?: string): string =>
@@ -63,76 +65,92 @@ const choose = (code: string): void => {
   // biome-ignore lint/suspicious/noDocumentCookie: what the reader chose before
   document.cookie = `fyrqo-locale=${code};path=/;max-age=${code ? 60 : -1}`
 }
+const { languages } = navigator
+/** The browser's languages. */
+const speaks = (...tags: readonly string[]): void => {
+  Object.defineProperty(navigator, 'languages', { value: tags, configurable: true })
+}
 afterEach(() => {
   globalThis.fetch = real
   choose('')
+  speaks(...languages)
   delete g[NAV]
   history.replaceState(null, '', before)
 })
 afterAll(() => {
   delete g[SWAP]
+  delete g.__FYRQO_I18N_FILES__
   document.documentElement.lang = 'en'
 })
 
-/** The page that is swapped in when the host answered `address` with `sent`: its language, and the files asked for. */
-async function swapped(hooks: SwapHooks, sent: string, address: string): Promise<string[]> {
+/** What the build writes of the app's options for the browser. */
+const rules: FileRules = {
+  source: 'en',
+  codes: ['en', 'es', 'de'],
+  pages: [],
+  cookie: 'fyrqo-locale',
+  detect: ['cookie', 'header'],
+}
+
+/** The page that is put in when the host answered `address` with `sent`: its language, and the files asked for. */
+async function put(
+  sent: string,
+  address: string,
+  more: Partial<FileRules> = {},
+): Promise<string[]> {
+  g.__FYRQO_I18N_FILES__ = { ...rules, ...more }
   const next = new DOMParser().parseFromString(sent, 'text/html')
   asked = []
-  await hooks.prepare(next, new URL(address, 'https://acme.dev'))
+  await readersPage(next, new URL(address, 'https://acme.dev'))
   expect(next.body.textContent).toBe(next.documentElement.lang)
   return [next.documentElement.lang, ...asked]
 }
 
 describe('a page that comes in another language than the reader’s', () => {
   test('is replaced by its file in theirs', async () => {
-    const { hooks } = await load('none')
     choose('de')
-    expect(await swapped(hooks, html('en', '/about'), '/about')).toEqual(['de', '/about.de.html'])
-    expect(await swapped(hooks, html('en', '/'), '/')).toEqual(['de', '/index.de.html'])
+    expect(await put(html('en', '/about'), '/about')).toEqual(['de', '/about.de.html'])
+    expect(await put(html('en', '/'), '/')).toEqual(['de', '/index.de.html'])
     // `trailingSlash: 'always'`.
-    expect(await swapped(hooks, html('en', '/about/'), '/about/')).toEqual(['de', '/about.de.html'])
+    expect(await put(html('en', '/about/'), '/about/')).toEqual(['de', '/about.de.html'])
     // The source's is the page itself: this one was fetched ahead, before the switch.
     choose('en')
-    expect(await swapped(hooks, html('es', '/about'), '/about')).toEqual(['en', '/about'])
+    expect(await put(html('es', '/about'), '/about')).toEqual(['en', '/about'])
   })
 
-  test('theirs is what the address names, then the saved one, then the one on screen', async () => {
-    const query = await load('query')
+  test('theirs is what the address names, then what the detectors say: never the one on screen', async () => {
+    document.documentElement.lang = 'es'
+    const query = { param: 'lang' }
     choose('de')
-    expect(await swapped(query.hooks, html('en', '/about'), '/about?lang=es')).toEqual([
+    const about = html('en', '/about')
+    expect(await put(about, '/about?lang=es', query)).toEqual(['es', '/about.es.html'])
+    expect(await put(about, '/about?lang=xx', query)).toEqual(['de', '/about.de.html'])
+    // The browser's languages come before the saved one.
+    speaks('es-MX')
+    expect(await put(about, '/about', { detect: ['header', 'cookie'] })).toEqual([
       'es',
       '/about.es.html',
-    ])
-    expect(await swapped(query.hooks, html('en', '/about'), '/about?lang=xx')).toEqual([
-      'de',
-      '/about.de.html',
     ])
     choose('')
-    expect(await swapped(query.hooks, html('en', '/about'), '/about')).toEqual([
-      'es',
-      '/about.es.html',
-    ])
-    // The browser's languages come before the saved one here, and gave the page on screen.
-    const header = await load('none', { detect: ['url', 'header', 'cookie'] })
-    choose('de')
-    expect(await swapped(header.hooks, html('en', '/about'), '/about')).toEqual([
-      'es',
-      '/about.es.html',
-    ])
+    speaks('fr', 'de-AT')
+    expect(await put(about, '/about')).toEqual(['de', '/about.de.html'])
+    // Back from a link that named Spanish: a page load shows them English.
+    speaks('en-US')
+    expect(await put(about, '/about', query)).toEqual(['en'])
   })
 
   test('stays when nothing better is there', async () => {
-    const { hooks } = await load('none', { pages: [{ path: '/legal', locales: ['en', 'de'] }] })
+    const pages: FileRules['pages'] = [['^/legal$', ['en', 'de']]]
     choose('es')
     // In their language, rendered for them by a server, or not published in it.
-    expect(await swapped(hooks, html('es', '/about'), '/about')).toEqual(['es'])
-    expect(await swapped(hooks, html('en'), '/about')).toEqual(['en'])
-    expect(await swapped(hooks, html('en', '/legal'), '/legal')).toEqual(['en'])
+    expect(await put(html('es', '/about'), '/about')).toEqual(['es'])
+    expect(await put(html('en'), '/about')).toEqual(['en'])
+    expect(await put(html('en', '/legal'), '/legal', { pages })).toEqual(['en'])
     // Without the file, and with one that is not what its name says.
     delete files['/about.es.html']
-    expect(await swapped(hooks, html('en', '/about'), '/about')).toEqual(['en', '/about.es.html'])
+    expect(await put(html('en', '/about'), '/about')).toEqual(['en', '/about.es.html'])
     files['/about.es.html'] = html('en', '/about')
-    expect(await swapped(hooks, html('en', '/about'), '/about')).toEqual(['en', '/about.es.html'])
+    expect(await put(html('en', '/about'), '/about')).toEqual(['en', '/about.es.html'])
   })
 })
 

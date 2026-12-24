@@ -32,8 +32,6 @@ export interface I18nConfig {
   routing: I18nRouting
   domains: Record<string, string>
   queryParam: string
-  /** Only where a page has one address for all its languages. */
-  detect?: ('url' | 'cookie' | 'header' | 'country')[]
   cookie: I18nCookie | false
   switch: 'swap' | 'reload'
   /** Path prefixes links never localize (the app's API folders). */
@@ -61,8 +59,6 @@ export { I18N_KEY }
 
 declare const __FYRQO_I18N_PATHS__: boolean
 declare const __FYRQO_I18N_PAGES__: boolean
-/** A page has one address for all its languages (`query` and `none` routing). */
-declare const __FYRQO_I18N_ONE_ADDRESS__: boolean
 declare const __FYRQO_I18N__: I18nConfig | undefined
 // Read once (a `typeof` check would repeat the defined object): undefined outside a translated build.
 const config: I18nConfig | undefined = (() => {
@@ -200,37 +196,6 @@ export interface SwapHooks {
   apply: (next: Document) => void
 }
 
-/**
- * The file of a prerendered page in the reader's language, if `next` is in another: where all languages share one
- * address, a host without a server answers with the file named after the page, and a page fetched ahead can be from
- * before a switch. As the head script chooses: the language `url` names, the saved one, then the one on screen.
- */
-function readersFile(
-  o: I18nConfig,
-  next: Document,
-  url: URL,
-): [address: string, code: string] | undefined {
-  const { lang, dataset } = next.documentElement
-  const page = dataset.fyrqoPage
-  if (!page) return
-  const published = localesFor(page).map((l) => l.code)
-  const saved =
-    o.cookie && o.detect?.find((d) => d === 'cookie' || d === 'header') === 'cookie'
-      ? `${o.cookie.name}=`
-      : undefined
-  const code = [
-    o.routing === 'query' && url.searchParams.get(o.queryParam),
-    saved &&
-      document.cookie
-        .split('; ')
-        .find((c) => c.startsWith(saved))
-        ?.slice(saved.length),
-    locale(),
-  ].find((c) => c && published.includes(c))
-  if (!code || code === lang) return
-  return [code === o.source ? page : `${page.replace(/\/$/, '') || '/index'}.${code}.html`, code]
-}
-
 if (browser && links) {
   const hooks: SwapHooks & { path: (pathname: string) => string } = {
     path: (path) => {
@@ -254,15 +219,6 @@ if (browser && links) {
       const lang = next.documentElement.lang
       if (codes.includes(lang)) current().value = lang
     },
-  }
-  if (typeof __FYRQO_I18N_ONE_ADDRESS__ === 'undefined' || __FYRQO_I18N_ONE_ADDRESS__) {
-    const { prepare } = hooks
-    hooks.prepare = (next, url) => {
-      const file = readersFile(links, next, url)
-      return file
-        ? import('./files.ts').then((f) => f.openFile(next, ...file)).then(() => prepare(next, url))
-        : prepare(next, url)
-    }
   }
   ;(globalThis as Record<symbol, unknown>)[SWAP_KEY] = hooks
 }

@@ -23,6 +23,7 @@ import {
   NAV_STEP_TIMEOUT,
 } from '#config/defaults-navigation'
 import { RESOURCE_COPY, STORES_KEY, SWAP_KEY } from '#config/keys'
+import { readersPage } from '#i18n/files'
 import { leave } from './leave.ts'
 import {
   attr,
@@ -181,6 +182,8 @@ const files = new Set<string>()
  * it is read: a constant holding it would be kept, and the code with it.
  */
 declare const __FYRQO_CSS_SPLIT__: boolean | undefined
+/** The languages of a page share its address (`i18n.routing` `query` or `none`). */
+declare const __FYRQO_I18N_ONE_ADDRESS__: boolean | undefined
 
 const headLinks = (doc: Document) =>
   doc.head.querySelectorAll<HTMLLinkElement & Marked>('link[rel=stylesheet]')
@@ -831,6 +834,10 @@ async function go(href: string, options: GoOptions): Promise<void> {
       return
     }
     arrived = final
+    // A prerendered page can be in another language than the reader's: a host that serves files has one address for
+    // all of them.
+    if (typeof __FYRQO_I18N_ONE_ADDRESS__ !== 'undefined' && __FYRQO_I18N_ONE_ADDRESS__)
+      await readersPage(next, final, signal)
     // Nothing changes on screen until what the new page needs is here (a locale's catalogs, its stylesheets).
     // (Written twice so that without `css.split` it is the one call it always was.)
     await (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__

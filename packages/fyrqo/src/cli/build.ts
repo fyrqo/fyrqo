@@ -90,6 +90,7 @@ import {
   type Entry,
   type Extraction,
   extractProject,
+  fileRules,
   headIds,
   localeTypes,
   localeWarnings,
@@ -751,6 +752,9 @@ export async function build(
     ...(i18n
       ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n, unlocalized, pathTranslations)) }
       : {}),
+    ...(i18n && besideSource(i18n)
+      ? { __FYRQO_I18N_FILES__: JSON.stringify(fileRules(i18n)) }
+      : {}),
     // Where `preference()` keeps its values in the browser (the server reads the same cookie).
     __FYRQO_PREFERENCES__: JSON.stringify([
       config.preferences.cookie,
@@ -1307,7 +1311,7 @@ export async function build(
             catalogs,
             headIds(extraction.messages),
             besideSource(i18n)
-              ? staticLocaleScript(i18n, config.preferences.guardTimeout)
+              ? await staticLocaleScript(i18n, config.preferences.guardTimeout)
               : undefined,
             unlocalized,
             pathTranslations,

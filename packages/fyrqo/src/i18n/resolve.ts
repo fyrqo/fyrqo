@@ -115,13 +115,18 @@ type NeutralOptions = Pick<ResolveOptions, 'routing' | 'detect' | 'neutralPaths'
  */
 export function neutralPages(o: NeutralOptions): string | undefined {
   if (o.routing !== 'prefix-except-source' || o.detect.every((d) => d === 'url')) return undefined
-  // As a link may write the page (`/café`, `/caf%c3%a9`) and as a browser asks for it (`/caf%C3%A9`).
-  const spellings = (o.neutralPaths ?? I18N_NEUTRAL_PATHS).flatMap((p) => {
-    const read = readable(p)
-    const asked = encodeURI(read)
-    return [read, asked, asked.replace(/%../g, (code) => code.toLowerCase())]
-  })
-  return [...new Set(spellings)].map((p) => pathExpression(p, true).source).join('|') || undefined
+  return (o.neutralPaths ?? I18N_NEUTRAL_PATHS).map(pageExpression).join('|') || undefined
+}
+
+/**
+ * A page's path as a regular expression's source: as a link may write it (`/café`, `/caf%c3%a9`) and as a browser asks
+ * for it (`/caf%C3%A9`).
+ */
+export function pageExpression(path: string): string {
+  const read = readable(path)
+  const asked = encodeURI(read)
+  const spellings = [read, asked, asked.replace(/%../g, (code) => code.toLowerCase())]
+  return [...new Set(spellings)].map((p) => pathExpression(p, true).source).join('|')
 }
 
 /**
@@ -150,9 +155,9 @@ export type LocaleManifest = Omit<I18nOptions, 'catalogs' | 'script' | 'head'> &
   routes?: readonly string[]
 }
 
-type MatchOptions = Pick<ResolveOptions, 'scripts' | 'aliases' | 'crossScript'>
+export type MatchOptions = Pick<ResolveOptions, 'scripts' | 'aliases' | 'crossScript'>
 
-/** Match one language range. Kept self-contained for the inline static detector. */
+/** Match one language range. */
 export function matchRange(tag: string, codes: readonly string[], policy: MatchOptions) {
   const key = tag.toLowerCase()
   if (!/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/.test(key)) return

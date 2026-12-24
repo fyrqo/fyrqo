@@ -11,10 +11,13 @@ import { dropPrefetched } from '#config/prefetched'
 import { leave } from '#dom/leave'
 import { mergeHead, morph, ready } from '#dom/morph'
 import { parsePage } from '#dom/trusted'
+import { readersPage } from './files.ts'
 import type { I18nConfig, SwapHooks } from './index.ts'
 import { type LinkOptions, pageAddress, routeSpelling, splitPrefix } from './link.ts'
 
 declare const __FYRQO_I18N_PATHS__: boolean
+/** A page has one address for all its languages (`query` and `none` routing). */
+declare const __FYRQO_I18N_ONE_ADDRESS__: boolean
 
 /** `setLocale(code)`, from `current`: the same page in `code`. `named`: its address has to say the language. */
 export async function switchLocale(
@@ -56,6 +59,8 @@ export async function swap(url: string): Promise<void> {
     // Fetch omits the fragment from response.url.
     final.hash ||= new URL(url, location.href).hash
     if (!ready(next, res.headers)) return leave(final.href)
+    if (typeof __FYRQO_I18N_ONE_ADDRESS__ === 'undefined' || __FYRQO_I18N_ONE_ADDRESS__)
+      await readersPage(next, final)
     const hooks = (globalThis as Record<symbol, SwapHooks | undefined>)[SWAP_KEY]
     await hooks?.prepare(next, final)
     const run = (): void => {

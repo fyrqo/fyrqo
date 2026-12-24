@@ -312,7 +312,7 @@ describe('the build', () => {
     expect(strict.catalogs.es?.[id('Home')]).toBe('Inicio')
   })
 
-  test('options, runtime config, island chunks and scripts', () => {
+  test('options, runtime config, island chunks and scripts', async () => {
     const { config, root, i18n, messages, ids, files } = setup()
     const { catalogs } = compileCatalogs(i18n, messages, files, false)
     const head = headIds(messages)
@@ -348,17 +348,17 @@ describe('the build', () => {
     expect(url).toMatch(/^\/_fyrqo\/i18n\/es\/Counter-[a-z0-9]+\.js$/)
     expect(readFileSync(join(out, url), 'utf8')).toContain(`{${ids.get('Add one')}:"Añadir uno"}`)
 
-    const script = staticLocaleScript({ ...i18n, routing: 'query' }, 300)
-    expect(script).toContain('L=["en","es","es-MX","de"]')
-    expect(script).toContain('p="lang",k="fyrqo-locale"')
+    const script = await staticLocaleScript({ ...i18n, routing: 'query' }, 300)
+    expect(script).toContain('codes:["en","es","es-MX","de"]')
+    expect(script).toContain('param:"lang",cookie:"fyrqo-locale"')
     expect(
-      staticLocaleScript({ ...i18n, routing: 'none', cookie: false, detect: ['url'] }, 1),
-    ).toContain('p=0,k=0')
+      await staticLocaleScript({ ...i18n, routing: 'none', cookie: false, detect: ['url'] }, 1),
+    ).not.toMatch(/(?:param|cookie):"/)
     expect(
       preferenceScript([{ name: 'size', attribute: 'data-size', values: ['s', 'l'] }], 'k'),
     ).toContain('localStorage.getItem("k")')
     // Config text cannot end the inline <script> it is written into.
-    const odd = staticLocaleScript(
+    const odd = await staticLocaleScript(
       {
         ...i18n,
         routing: 'query',
@@ -367,7 +367,7 @@ describe('the build', () => {
       },
       1,
     )
-    expect(odd).toContain('p="\\u003c/script\\u003e\\u003cb\\u003e",k="a\\u2028"')
+    expect(odd).toContain('param:"<\\/script><b>",cookie:"a\\u2028"')
     expect(odd).not.toContain('</script')
     expect(preferenceScript([{ name: '<!--', attribute: 'a', values: ['x'] }], '</script>')).toBe(
       'try{var d=document.documentElement,s=JSON.parse(localStorage.getItem("\\u003c/script\\u003e")||"{}");for(var[n,a,v]of [["\\u003c!--","a",["x"]]])if(v.includes(s[n]))d.setAttribute(a,s[n])}catch(e){}',
