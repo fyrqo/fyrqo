@@ -10,12 +10,15 @@ import { chooseFile, type FileRules } from './choose.ts'
 
 declare const __FYRQO_I18N_FILES__: FileRules
 
-/** Puts the file in the reader's language in the place of `next`, the page that came from `url`, if that is in another. */
+/**
+ * Puts the file in the reader's language in the place of `next`, the page that came from `url`, if that is in another.
+ * Gives the headers of that file, for `ready`: it is another answer, which says for itself what may run in it.
+ */
 export async function readersPage(
   next: Document,
   url: URL,
   signal: AbortSignal | null = null,
-): Promise<void> {
+): Promise<Headers | undefined> {
   const { lang, dataset } = next.documentElement
   if (!dataset.fyrqoPage) return
   const [address, code] = chooseFile(__FYRQO_I18N_FILES__, dataset.fyrqoPage, url.search)
@@ -27,4 +30,5 @@ export async function readersPage(
   if (documentElement.lang !== code) return
   next.documentElement.remove()
   next.append(documentElement)
+  return res.headers
 }

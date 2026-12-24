@@ -58,9 +58,10 @@ export async function swap(url: string): Promise<void> {
     const final = new URL(res.url || url, location.href)
     // Fetch omits the fragment from response.url.
     final.hash ||= new URL(url, location.href).hash
-    if (!ready(next, res.headers)) return leave(final.href)
+    let { headers } = res
     if (typeof __FYRQO_I18N_ONE_ADDRESS__ === 'undefined' || __FYRQO_I18N_ONE_ADDRESS__)
-      await readersPage(next, final)
+      headers = (await readersPage(next, final)) ?? headers
+    if (!ready(next, headers)) return leave(final.href)
     const hooks = (globalThis as Record<symbol, SwapHooks | undefined>)[SWAP_KEY]
     await hooks?.prepare(next, final)
     const run = (): void => {

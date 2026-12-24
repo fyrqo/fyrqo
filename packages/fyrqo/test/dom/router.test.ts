@@ -17,6 +17,7 @@ import {
   refresh,
   shared,
 } from '../../src/dom/navigation.ts'
+import type { FileRules } from '../../src/i18n/choose.ts'
 
 interface Page {
   html: string
@@ -32,6 +33,8 @@ interface Page {
   session?: boolean
   /** Where only the document can go. */
   to?: string
+  /** Its `Content-Security-Policy`. */
+  policy?: string
 }
 const pages: Record<string, Page> = {
   '/_fyrqo/loading.json': {
@@ -161,6 +164,7 @@ beforeAll(async () => {
         ...(page.retryAfter ? { 'retry-after': page.retryAfter } : {}),
         ...(page.session ? { 'x-fyrqo-nav': 'session' } : {}),
         ...(page.to ? { location: page.to } : {}),
+        ...(page.policy ? { 'content-security-policy': page.policy } : {}),
       },
     })
     return Object.defineProperties(res, {
@@ -2256,6 +2260,58 @@ describe('each page its own stylesheet (`css.split`)', () => {
     expect(read).toEqual(['', 'not all'])
     expect(document.querySelector('x-row')?.textContent).toBe('rows-b')
   })
+})
+
+describe('a page that a host answers with in the source language', () => {
+  // `routing: 'query'` as the build defines it. The files in the other languages are beside the page.
+  const rules: FileRules = {
+    source: 'en',
+    codes: ['en', 'es'],
+    pages: [],
+    param: 'lang',
+    detect: [],
+  }
+  const defines = { __FYRQO_I18N_ONE_ADDRESS__: true, __FYRQO_I18N_FILES__: rules }
+  const file = (lang: string, main: string): string =>
+    doc_('Team', main).replace('lang="en"', `lang="${lang}" data-fyrqo-page="/team"`)
+  beforeAll(() => {
+    Object.assign(globalThis, defines)
+    pages['/team'] = { html: file('en', '<h1>Team</h1>') }
+    pages['/office'] = { html: doc_('Office', '<h1>Office</h1>') }
+  })
+  afterAll(() => {
+    for (const name of Object.keys(defines)) Reflect.deleteProperty(globalThis, name)
+  })
+  const title = (): string | null | undefined => document.querySelector('h1')?.textContent
+
+  test('its file in the language of the reader takes its place, with the shadow roots', async () => {
+    const card = '<div class="card"><template shadowrootmode="open"><i>Ana</i></template></div>'
+    pages['/team.es.html'] = { html: file('es', `<h1>Equipo</h1>${card}`) }
+    await navigate('/team?lang=es')
+    const root = document.querySelector('.card')?.shadowRoot
+    expect([title(), root?.textContent]).toEqual(['Equipo', 'Ana'])
+  })
+
+  /** Where the browser is told to load a page, while `run` does. */
+  const loaded = async (run: (assigned: string[]) => Promise<void>): Promise<void> => {
+    const assigned: string[] = []
+    const assign = spyOn(location, 'assign').mockImplementation((to) => {
+      assigned.push(to.toString().slice(location.origin.length))
+    })
+    await run(assigned).finally(() => assign.mockRestore())
+  }
+
+  test('its file from another version, or with a policy that keeps it apart, is the browser’s to load', () =>
+    loaded(async (assigned) => {
+      const html = file('es', '<h1>Equipo</h1>')
+      // (The next version goes live between the page and its file.)
+      for (const page of [{ html: html.replace('"b1"', '"b2"') }, { html, policy: 'sandbox' }]) {
+        await navigate('/office')
+        pages['/team.es.html'] = page
+        await navigate('/team?lang=es')
+        expect([title(), assigned.pop()]).toEqual(['Office', '/team?lang=es'])
+      }
+    }))
 })
 
 // The last ones: from then on, the router of this file leaves the pages to the browser.

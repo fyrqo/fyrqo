@@ -182,6 +182,17 @@ describe('the switch on such a page', () => {
     expect([location.pathname + location.hash, history.length]).toEqual(['/about#team', entries])
   })
 
+  test('without the router: the file’s shadow roots come with it', async () => {
+    const { i18n } = await load('none')
+    history.replaceState(null, '', '/about')
+    files['/about.de.html'] = html('de', '/about').replace(
+      '</p>',
+      '</p><div class="card"><template shadowrootmode="open"><i>Karte</i></template></div>',
+    )
+    await i18n.setLocale('de')
+    expect(document.querySelector('.card')?.shadowRoot?.textContent).toBe('Karte')
+  })
+
   test('keeps the state of an island, whose children come in the other language', async () => {
     const source = `import { signal } from 'fyrqo'
 export function Panel(props) {

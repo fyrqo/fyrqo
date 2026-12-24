@@ -760,7 +760,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
       : (drop(keyOf(to), signal) ?? load(to, signal))
     const loaded = await page
     const { html, file } = loaded
-    const { status, headers } = loaded.res
+    let { status, headers } = loaded.res
     if (options.form) {
       // Nobody answered for the app (a proxy's `502`), or it asks to come again (`Retry-After`): no answer yet.
       if (!html?.includes('fyrqo-nav') && (status > 501 || headers.has('retry-after')))
@@ -812,6 +812,12 @@ async function go(href: string, options: GoOptions): Promise<void> {
       return
     }
     const next = parsePage(html)
+    // A prerendered page can be in another language than the reader's: a host that serves files has one address for
+    // all of them. Their file takes its place before it is judged: it can be of another build.
+    if (typeof __FYRQO_I18N_ONE_ADDRESS__ !== 'undefined' && __FYRQO_I18N_ONE_ADDRESS__) {
+      headers = (await readersPage(next, final, signal)) ?? headers
+      if (signal.aborted) return
+    }
     const theirs = meta(next).build
     // What another version of the app answers to a form is in this answer only: it is shown, without the scripts of
     // that version. Not under another policy, nor after a redirect: the page it led to can be loaded again. HTML that
@@ -834,10 +840,6 @@ async function go(href: string, options: GoOptions): Promise<void> {
       return
     }
     arrived = final
-    // A prerendered page can be in another language than the reader's: a host that serves files has one address for
-    // all of them.
-    if (typeof __FYRQO_I18N_ONE_ADDRESS__ !== 'undefined' && __FYRQO_I18N_ONE_ADDRESS__)
-      await readersPage(next, final, signal)
     // Nothing changes on screen until what the new page needs is here (a locale's catalogs, its stylesheets).
     // (Written twice so that without `css.split` it is the one call it always was.)
     await (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__
