@@ -469,7 +469,7 @@ ${loading.join(',\n')}
 export function renderLoading(data) {
   return loading.map((l) => ({
     pattern: l.pattern,
-    html: renderToString(() => l.page.default({}), { resolveIsland: () => undefined, islands: [], dev: false, scope: { data: new Map(data) } }),
+    html: renderToString(() => l.page.default({}), { resolveIsland: () => undefined, islands: [], dev: false, scope: data && { data: new Map(data) } }),
   }))
 }
 

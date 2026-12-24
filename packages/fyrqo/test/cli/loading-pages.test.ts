@@ -1,6 +1,6 @@
 /** The `+loading` pages that the build writes for the client router. */
 
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, mock, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { LoadingPage } from '#router/match'
@@ -110,3 +110,32 @@ msgstr "guia"
     '/es/shop': '<hr>',
   })
 }, 20_000)
+
+test.each([
+  ['one language', ''],
+  ['several', "i18n: { source: 'en', locales: ['en', 'es'] },"],
+])(
+  'an effect of a component that waits does not run in the build (%s)',
+  async (_, i18n) => {
+    const ran = mock()
+    Reflect.set(globalThis, 'loadingEffect', ran)
+    const root = linkFyrqo(
+      create({
+        'fyrqo.config.ts': `export default { navigation: 'client', ${i18n} }`,
+        'src/components/Later.tsx': `import { effect } from 'fyrqo'
+export async function Later() {
+  await null
+  effect(() => globalThis.loadingEffect())
+  return <p>Later</p>
+}
+`,
+        'src/routes/+loading.tsx':
+          "import { Later } from '../components/Later.tsx'\nexport default () => <Later />",
+        'src/routes/+page.tsx': 'export default () => <p>Home</p>',
+      }),
+    )
+    await buildApp(root)
+    expect(ran).not.toHaveBeenCalled()
+  },
+  20_000,
+)

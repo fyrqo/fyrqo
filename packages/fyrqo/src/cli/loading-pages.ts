@@ -1,6 +1,6 @@
 /** The `+loading` pages of an app, as its client router reads them: it carries no rules of patterns or languages. */
 
-import { I18N_KEY } from '#config/keys'
+import { I18N_KEY, STATE_KEY } from '#config/keys'
 import type { I18nState } from '#i18n'
 import { folderRegex, type LoadingPage } from '#router/match'
 import type { ResolvedI18n } from './config.ts'
@@ -54,7 +54,12 @@ export function loadingPages(render: RenderLoading, i18n: Languages | undefined)
   }))
   for (const locale of i18n?.locales ?? []) {
     const state: I18nState = { locale, catalog: i18n?.catalogs[locale], protocol: 'https:' }
-    for (const [at, { html }] of render([[I18N_KEY, state]]).entries()) {
+    // (`STATE_KEY` marks a render, also for a component that goes on after an `await`: its effects do not run.)
+    const said = render([
+      [I18N_KEY, state],
+      [STATE_KEY, new Map()],
+    ])
+    for (const [at, { html }] of said.entries()) {
       const page = pages[at]
       if (page && page.html !== html) page.in = { ...page.in, [locale]: html }
     }
