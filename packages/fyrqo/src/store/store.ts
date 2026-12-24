@@ -471,7 +471,7 @@ function use<T extends object>(
     return outside(make)
   })
   // In a render, what goes to the browser with the page.
-  const state: unknown = scope?.data.get(STATE_KEY)
+  const state: unknown = server && scope?.data.get(STATE_KEY)
   if (server && state instanceof Map) {
     if (handoff)
       state.set(id, () => only(store.$snapshot(), handoff === true ? undefined : handoff))
