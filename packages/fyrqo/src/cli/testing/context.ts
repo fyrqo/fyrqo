@@ -2,6 +2,7 @@ import { SQLITE_PATH } from '#config/defaults'
 import { canonicalPath } from '#config/paths'
 import type { FileStore, StoredFile } from '#data'
 import { memoryKv, sqlite } from '#data'
+import { sendersBy } from '#realtime/senders'
 import type {
   AppDatabase,
   AppDbs,
@@ -99,6 +100,8 @@ export interface ContextOptions<P extends Params = Params> {
    * own. Default: each send is recorded, and nothing runs. `ctx.jobs.sent()` lists the sends either way.
    */
   jobs?: ContextJobs
+  /** `ctx.channels`: senders of your own, to see what is sent. Default: nobody is connected. */
+  channels?: RequestContext['channels']
   locale?: string
   /** What `ctx.session` holds. A session is always there in tests, configured or not. */
   session?: Partial<SessionValues>
@@ -242,7 +245,9 @@ export function createContext(options: ContextOptions = {}): AnyContext {
     dbs: options.dbs ?? {},
   }
   const requestId = crypto.randomUUID()
-  const jobs = contextJobs({ jobs: options.jobs, data, platform, requestId })
+  const channels =
+    options.channels ?? sendersBy(() => ({ to: () => ({ emit() {}, close() {} }), broadcast() {} }))
+  const jobs = contextJobs({ jobs: options.jobs, data, platform, requestId, channels })
   const ctx: AnyContext = {
     request,
     url,
@@ -261,6 +266,7 @@ export function createContext(options: ContextOptions = {}): AnyContext {
     deferred,
     ...data,
     jobs: jobs.jobs,
+    channels,
     locale: options.locale ?? 'en',
     cookies: createCookies(request, responseHeaders),
     requestId,

@@ -1,3 +1,4 @@
+export { channelSenders } from '#realtime/senders'
 export type { After, Before, BeforeResult } from '#router'
 export { background, sequence } from '#router'
 export type { Codec } from '#router/codecs'

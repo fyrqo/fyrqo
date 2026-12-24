@@ -67,6 +67,12 @@ ctx.channels.orders.to(`user:${id}`).close(error(401, 'Signed out'))
 - The client treats it as a refusal: `state` is `closed`, `onError` has the problem, calls reject with it, and it
   asks again after the next client navigation. The frame is `{"t":"error","problem":{…},"end":true}`, then the
   transport ends. `leave` runs as always.
+- An older client does not know `end`: it reports the problem and reconnects with backoff. So `before` or `join` has to
+  refuse whoever was closed, which the guide says.
+- On Cloudflare Workers `to(room)` reaches the connections opened with that `room`, as `conn.to(room)` does across
+  objects, and `to('conn:<id>')` throws: no object is known to have it. A serverless host reaches the servers with
+  connections through the broker, and throws without one.
+- `peer()` calls run between the browsers. Closing the signalling channel ends no call that is open.
 
 ### 4. Limits of a channel
 
@@ -79,6 +85,12 @@ export const connections = { limit: 5 }              // open at once, of one vis
 - Counts are kept in the process that holds the connection, so a message costs no store.
 - A message past the limit does not reach the handler. A call rejects with 429, an event gives `onError` a 429, both
   with `retryAfter`. A connection past the limit is refused with 429 and `Retry-After`, and the client tries again.
+- Both are literals in whole numbers, and `connections` allows at least one. Another value stops the start of the
+  server, as a wrong `rateLimit` of a route does. A function of such a name stays a handler.
+- `connections` is checked after the `before` hooks and before `join`. Each process counts for itself, and on Cloudflare
+  Workers each room's Durable Object. Messages count as the visitor's who opened the connection, whoever posts them.
+- A connection that broke without a goodbye counts until the server notices, by the heartbeat. The client's own pings
+  are not counted, and neither is what a Tauri app asks its own process.
 
 ### 5. Limits of a server
 

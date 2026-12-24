@@ -106,8 +106,8 @@ interface Link {
   busy?(): boolean
   /** `false` from a stream: it did not take the frame. */
   send(text: string): unknown
-  /** `rest`: frames that wait for their turn on this link, to be sent before it ends. */
-  close(rest: string[]): void
+  /** `rest`: frames that wait for their turn on this link, to be sent before it ends. Left out: nobody takes any more. */
+  close(rest?: string[]): void
 }
 
 const DEFAULTS = { min: 250, max: 10_000, heartbeat: 25_000, timeout: 15_000 }
@@ -205,7 +205,8 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
   let nextId = 1
   let events = 0
   let closedByUser = false
-  let delay = options.reconnect === false ? 0 : (options.reconnect?.min ?? DEFAULTS.min)
+  const retry = { ...DEFAULTS, ...(options.reconnect || {}) }
+  let delay = retry.min
   let ping: ReturnType<typeof setInterval> | undefined
   /** How many pings in a row may go without an answer. */
   let patience = 1
@@ -263,7 +264,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     if (f.t === 'hello') {
       id = f.id
       setState('open')
-      delay = options.reconnect === false ? 0 : (options.reconnect?.min ?? DEFAULTS.min)
+      delay = retry.min
       drain()
     } else if (f.t === 'emit') tell(listeners.get(f.e) ?? [], f.d)
     else if (f.t === 'rpc' || (f.t === 'error' && f.id !== undefined)) {
@@ -273,6 +274,11 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       clearTimeout(p.timer)
       if (f.t === 'rpc') p.resolve(f.d)
       else p.reject(new ChannelError(f.problem))
+    } else if (f.t === 'error' && f.end) {
+      // The server closes the connection for good. Its link says so again when it ends, and is not heard.
+      const over = link
+      lost(f.problem)
+      over?.close()
     } else if (f.t === 'error') tell(errorFns, f.problem)
   }
 
@@ -309,7 +315,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     // A call that was sent may or may not have run: it fails, and retrying it is the caller's choice. One that
     // never left waits for the next connection, within its own timeout, unless there is none.
     for (const [n, p] of pending) if (p.sent || ending) fail(n, ended)
-    if (ending || options.reconnect === false) {
+    if (ending) {
       outbox.clear()
       queued = 0
       setState('closed')
@@ -322,7 +328,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     }
     setState('connecting')
     const wait = delay
-    delay = Math.min(delay * 2, options.reconnect?.max ?? DEFAULTS.max)
+    delay = Math.min(delay * 2, retry.max)
     setTimeout(open, wait)
   }
   const again = (): void => {
@@ -355,7 +361,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     }
     // A proxy can take the handshake and never answer it. The browser waits for minutes.
     const late = sse ? setTimeout(end, REALTIME_HANDSHAKE_TIMEOUT) : undefined
-    link = { send: (t) => ws.send(t), close: () => ws.close() }
+    link = { send: (t) => ws.send(t), close: () => end() }
     ws.onopen = () => {
       clearTimeout(late)
       opened = true
@@ -451,6 +457,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
         lines.push(text)
       },
       close(rest) {
+        if (!rest) return abort.abort()
         if (!busy && !lines.length && rest.length) later()
         lines = lines.concat(rest)
         end()
@@ -505,7 +512,9 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       lost()
     }
     const frame = (text: string) => {
-      if (!ended) onFrame(text)
+      if (ended) return
+      onFrame(text)
+      ended = state === 'closed'
     }
     const promise = stream
       ? stream.open(name, path, frame, end, opening?.signal)

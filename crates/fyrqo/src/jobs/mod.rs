@@ -152,6 +152,8 @@ pub struct Stores {
     pub db: Option<Arc<dyn crate::data::Database>>,
     pub files: Option<Arc<dyn crate::data::FileStore>>,
     pub named: Arc<crate::data::Named>,
+    /// `ctx.channels`.
+    pub channels: Option<crate::realtime::Channels>,
 }
 
 /// The jobs of an app.
@@ -525,6 +527,7 @@ impl Jobs {
         ctx.files = self.stores.files.clone();
         ctx.named = self.stores.named.clone();
         ctx.jobs = Some(self.clone());
+        ctx.channels = self.stores.channels.clone();
         ctx.on_error = self.on_error.clone();
         let id = job.request_id.clone().unwrap_or_else(|| job.id.clone());
         let _ = ctx.request_id.set(id.into_boxed_str());

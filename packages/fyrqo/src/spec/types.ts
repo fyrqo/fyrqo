@@ -651,6 +651,8 @@ export interface Problem {
   detail?: string
   /** Each failing field. */
   errors?: Issue[]
+  /** Past a limit of a channel: the seconds until it may be asked again. */
+  retryAfter?: number
 }
 
 export type RateLimitKey = 'ip' | 'session' | 'global'
@@ -1012,6 +1014,7 @@ export type ServerFrame =
       t: 'error'
       id?: number
       problem: Problem
+      end?: boolean
     }
   | {
       t: 'pong'

@@ -124,10 +124,7 @@ impl Inner {
         ctx: &Ctx,
     ) -> Result<Option<crate::builtins::Limited>> {
         let Some(kv) = ctx.kv.as_ref().filter(|_| !limits.is_empty()) else { return Ok(None) };
-        let who = |key: &RateLimitKey| match key {
-            RateLimitKey::Session => ctx.known_session_id().or_else(|| ctx.platform.client_address()),
-            _ => ctx.platform.client_address(),
-        };
+        let who = |key: &RateLimitKey| crate::visitor::limited_by(ctx, key);
         let limited = crate::builtins::check_in(&self.counts, limits, kv.as_ref(), who, ctx.platform.now_ms()).await?;
         if limited.retry_after.is_some() {
             ctx.audit("rate.limited", Value::object([("route", Value::str(route))]));

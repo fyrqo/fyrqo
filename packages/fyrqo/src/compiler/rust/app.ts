@@ -19,6 +19,7 @@ import {
 import { type BoundaryFile, type RouteFile, scanRoutes } from '#router/scan'
 import type { RouteRuleSet, RulesByPath } from '#spec'
 import type { ReactiveLookup } from '../reactive-imports.ts'
+import { limitCalls } from './channel-limits.ts'
 import { codecsLine, codecWarnings, hooksCodecs, type RustCodec } from './codecs.ts'
 import { driverLines, nativeHooks, type RustDriver } from './drivers.ts'
 import { type Node, namesIn, rustStr } from './emit.ts'
@@ -516,7 +517,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       )
       .map(([e, fn]) => `.handler(${rustStr(e)}, fyrqo::realtime::handler_fn(${fn}))`)
     const before = hooksOf(m, 'before').map((h) => `.before(${h})`)
-    return `  b = b.channel(fyrqo::realtime::Channel::new(${rustStr(name)})${handlers.join('')}${before.join('')});\n`
+    return `  b = b.channel(fyrqo::realtime::Channel::new(${rustStr(name)})${handlers.join('')}${before.join('')}${limitCalls(m.options)});\n`
   })
   const jobs = jobFiles.map((f) => {
     const run = exportFn(mod(f), 'default')

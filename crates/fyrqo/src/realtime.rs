@@ -26,7 +26,12 @@ use std::sync::{Arc, Mutex};
 
 mod check;
 mod inbox;
+mod limits;
 mod outgoing;
+mod senders;
+
+pub use limits::Visitor;
+pub use senders::{Channels, Room, Sender};
 
 /// The frames that ask whether the other side is there, and answer it. The client sends just this text.
 pub const PING: &str = r#"{"t":"ping"}"#;
@@ -35,6 +40,8 @@ pub const PONG: &str = r#"{"t":"pong"}"#;
 
 /// Why a connection that sends faster than its handlers work is closed, or its POST refused.
 pub const TOO_MANY: &str = "Too many messages waiting";
+/// What the WebSocket of a connection says that the app has closed. The frame before it has the problem.
+pub const REFUSED: &str = "Refused";
 const CLOSED_EARLY: &str = "Connection closed before upgrade";
 
 /// A channel handler: `(conn, data) -> value` (the value is the reply for RPCs).
@@ -66,6 +73,7 @@ pub struct Channel {
     hub: Arc<Hub>,
     /// The `realtime` options of its app.
     options: Option<RealtimeOptions>,
+    limits: limits::Limits,
 }
 
 impl Channel {
@@ -77,6 +85,7 @@ impl Channel {
             before: Vec::new(),
             hub: Arc::new(Hub::default()),
             options: None,
+            limits: limits::Limits::default(),
         }
     }
     /// The server stops: ends its connections, each with its `leave`.
@@ -132,6 +141,7 @@ pub struct Hub {
     stop: Mutex<Option<crate::pubsub::Unsubscribe>>,
     /// Whether the log says already that clients are too slow.
     warned: AtomicBool,
+    counts: limits::Counts,
 }
 
 impl Drop for Hub {
@@ -149,12 +159,20 @@ pub type FrameSink = Box<dyn Fn(String) + Send + Sync>;
 #[cfg(target_arch = "wasm32")]
 pub type FrameSink = Box<dyn Fn(String)>;
 
+/// Ends the transport of a session that the app has closed.
+#[cfg(not(target_arch = "wasm32"))]
+pub type Closer = Box<dyn Fn() + Send + Sync>;
+/// Ends the transport of a session that the app has closed.
+#[cfg(target_arch = "wasm32")]
+pub type Closer = Box<dyn Fn()>;
+
 enum Sink {
     /// Until the transport is there, and how many bytes that is.
     Buffer(Vec<String>, usize),
     /// A queue, and whether what waits in it is counted: for network clients (bounded: [`Session::delivered`]).
     Open(UnboundedSender<String>, bool),
-    Func(FrameSink),
+    /// A function, and what ends the transport behind the last frame.
+    Func(FrameSink, Closer),
     /// The client has left.
     Nobody,
 }
@@ -173,6 +191,7 @@ struct Visit<'a> {
     options: Option<&'a RealtimeOptions>,
     sse: bool,
     reporter: Option<Reporter>,
+    visitor: Option<Visitor>,
 }
 
 /// `join` runs: `leave` waits for the end of that.
@@ -199,6 +218,8 @@ pub struct Session {
     slow: AtomicBool,
     /// Whether it ended because its server stops.
     dismissed: AtomicBool,
+    /// Why the app closed it (`conn.close(error(401))`).
+    refusal: Mutex<Option<Json>>,
     inbox: Inbox,
     /// The frame that came last, where one can't wait for another in `inbox`.
     last: Mutex<Option<Life>>,
@@ -208,6 +229,8 @@ pub struct Session {
     /// transport, a woken Durable Object): then that of whoever feeds it.
     platform: Option<Arc<dyn crate::Platform>>,
     reporter: Option<Reporter>,
+    /// Whom the channel's limits count it as.
+    visitor: Option<Visitor>,
 }
 
 /// What a channel handler receives (`conn` in TS).
@@ -233,7 +256,7 @@ impl Conn {
         self.0.url.query(&name.to_js_string()).map_or(Value::Null, Value::str)
     }
     pub fn emit(&self, event: &Value, data: &Value) {
-        self.0.send(self.0.event(event, data));
+        self.0.send(senders::event(&self.0.channel, event, data));
     }
     pub fn join(&self, room: &Value) {
         self.0.hub.join(&self.0, &room.to_js_string());
@@ -242,14 +265,14 @@ impl Conn {
         self.0.hub.leave(&self.0, &room.to_js_string());
     }
     pub fn to(&self, room: &Value) -> Room {
-        Room { session: self.0.clone(), room: room.to_js_string() }
+        Room::new(&self.0.channel, &self.0.hub, room)
+    }
+    /// Ends the connection for good: `conn.close(error(401, 'Signed out'))`. The client is told why, and `leave` runs.
+    pub fn close(&self, why: &crate::Error) {
+        senders::give(vec![self.0.clone()], &senders::closing(why));
     }
     pub fn broadcast(&self, event: &Value, data: &Value) {
-        let text = self.0.event(event, data);
-        self.0.hub.to_all(&text);
-        if let Some(relay) = &self.0.hub.relay {
-            relay.all(&text);
-        }
+        senders::broadcast(&self.0.channel, &self.0.hub, event, data);
     }
     pub fn presence(&self, room: &Value) -> Value {
         Value::array(
@@ -268,31 +291,11 @@ impl Conn {
     }
 }
 
-/// `conn.to(room)`.
-pub struct Room {
-    session: Arc<Session>,
-    room: String,
-}
-
-impl Room {
-    pub fn emit(&self, event: &Value, data: &Value) {
-        let (hub, text) = (&self.session.hub, self.session.event(event, data));
-        // A connection's own room is relayed only to find it on another instance.
-        let here = !hub.members(&self.room).is_empty();
-        hub.to_room(&self.room, &text);
-        if let Some(relay) = &hub.relay
-            && (!self.room.starts_with("conn:") || (relay.conns() && !here))
-        {
-            relay.room(&self.room, &text);
-        }
-    }
-}
-
 impl Hub {
     /// An empty hub; `relay` reaches sessions in other places.
     pub fn new(relay: Option<Arc<dyn Relay>>) -> Arc<Hub> {
-        let (sessions, rooms, stop, warned) = Default::default();
-        Arc::new(Hub { relay, sessions, rooms, stop, warned })
+        let (sessions, rooms, stop, warned, counts) = Default::default();
+        Arc::new(Hub { relay, sessions, rooms, stop, warned, counts })
     }
     /// An empty hub of `channel` whose rooms and broadcasts reach its hubs on the other instances through `ps`,
     /// and theirs this one's.
@@ -323,18 +326,14 @@ impl Hub {
         }
         hub
     }
-    /// Sends a frame to this hub's members of `room` (no relay).
+    /// Sends a frame to this hub's members of `room` (no relay), or ends them, as the frame says.
     pub fn to_room(&self, room: &str, frame: &str) {
-        for s in self.members(room) {
-            s.send(frame.to_string());
-        }
+        senders::give(self.members(room), frame);
     }
     /// Sends a frame to every session of this hub (no relay).
     pub fn to_all(&self, frame: &str) {
         let all: Vec<Arc<Session>> = self.sessions.lock().map(|s| s.values().cloned().collect()).unwrap_or_default();
-        for s in all {
-            s.send(frame.to_string());
-        }
+        senders::give(all, frame);
     }
     /// A session by id.
     pub fn session(&self, id: &str) -> Option<Arc<Session>> {
@@ -421,7 +420,13 @@ pub fn problem_response(status: u16, detail: &str) -> Response {
 }
 
 fn refuse(status: u16, detail: Option<&str>) -> Response {
-    let body = problem_json(status, detail, None).to_json().unwrap_or_default();
+    answer_problem(&problem_json(status, detail, None))
+}
+
+/// The answer that is this problem, with its status.
+fn answer_problem(problem: &Value) -> Response {
+    let status = if let Value::Number(status) = problem.get("status") { status as u16 } else { 500 };
+    let body = problem.to_json().unwrap_or_default();
     let mut r = http::Response::new(crate::Body::from(body));
     *r.status_mut() = http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR);
     r.headers_mut().insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/problem+json"));
@@ -463,7 +468,7 @@ impl Session {
                 }
                 behind
             }
-            Sink::Func(f) => {
+            Sink::Func(f, _) => {
                 f(text);
                 false
             }
@@ -483,8 +488,13 @@ impl Session {
             );
         }
         self.slow.store(true, Ordering::SeqCst);
-        // While `join` runs, `leave` follows that.
-        if self.detach() == OPEN
+        let was = self.detach();
+        self.leave_after(was);
+    }
+
+    /// `leave` follows in the background, for a connection that `was` open. While `join` runs, it follows that.
+    fn leave_after(self: &Arc<Self>, was: u8) {
+        if was == OPEN
             && let Some(host) = self.host()
         {
             let s = self.clone();
@@ -496,6 +506,42 @@ impl Session {
                 }),
             );
         }
+    }
+
+    /// The app closes the connection. It is out of its rooms at once, `frame` (which says why) goes to the client, and
+    /// the transport ends behind that. `leave` follows, also when the client can't be told any more.
+    fn refuse(self: &Arc<Self>, problem: &Json, frame: &str) {
+        let was = {
+            let mut sink = locked(&self.sink);
+            let was = self.detach();
+            if was == CLOSED {
+                return;
+            }
+            *locked(&self.refusal) = Some(problem.clone());
+            let text = frame.to_string();
+            match &mut *sink {
+                // Its transport is not there yet: `attach` tells it.
+                Sink::Buffer(frames, _) => frames.push(text),
+                Sink::Open(tx, _) => {
+                    let _ = tx.unbounded_send(text);
+                    // The host sends what waits, and then ends the connection.
+                    *sink = Sink::Nobody;
+                }
+                Sink::Func(f, close) => {
+                    f(text);
+                    close();
+                    *sink = Sink::Nobody;
+                }
+                Sink::Nobody => {}
+            }
+            was
+        };
+        self.leave_after(was);
+    }
+
+    /// Whether the app has closed it.
+    pub fn refused(&self) -> bool {
+        locked(&self.refusal).is_some()
     }
 
     /// Whether it ended because its client did not keep up.
@@ -523,7 +569,8 @@ impl Session {
                 self.queue(&tx, counted, text);
             }
         }
-        *sink = Sink::Open(tx, counted);
+        // It may have ended just before its transport was there: the client is told why, and no more.
+        *sink = if self.closed() { Sink::Nobody } else { Sink::Open(tx, counted) };
     }
 
     /// A frame of `bytes` left the queue for the network: room for more, and for the client's next message.
@@ -533,13 +580,24 @@ impl Session {
 
     /// Sends frames to `f` from now on (the buffered ones first). What waits in a queue is let go.
     pub fn attach_fn(&self, f: FrameSink) {
+        self.attach_socket(f, Box::new(|| {}));
+    }
+
+    /// [`Session::attach_fn`] for a transport that `close` ends, behind the last frame of a connection that the app
+    /// closes.
+    pub fn attach_socket(&self, f: FrameSink, close: Closer) {
         let mut sink = locked(&self.sink);
         if let Sink::Buffer(frames, _) = &mut *sink {
             for text in frames.drain(..) {
                 f(text);
             }
         }
-        *sink = Sink::Func(f);
+        if self.closed() {
+            close();
+            *sink = Sink::Nobody;
+        } else {
+            *sink = Sink::Func(f, close);
+        }
         drop(sink);
         self.outgoing.end();
     }
@@ -555,7 +613,23 @@ impl Session {
         data: Value,
         rooms: &[String],
     ) -> Arc<Session> {
-        let visit = Visit { locals, url, options: channel.options.as_ref(), sse: false, reporter: None };
+        Session::restore_for(channel, hub, id, locals, url, data, rooms, None)
+    }
+
+    /// [`Session::restore`] of a connection that the channel's limits count.
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_for(
+        channel: &Arc<Channel>,
+        hub: &Arc<Hub>,
+        id: &str,
+        locals: Value,
+        url: crate::Url,
+        data: Value,
+        rooms: &[String],
+        visitor: Option<Visitor>,
+    ) -> Arc<Session> {
+        hub.counts.again(visitor.as_ref());
+        let visit = Visit { locals, url, options: channel.options.as_ref(), sse: false, reporter: None, visitor };
         let s = Session::create(channel, hub, id.to_string(), visit, None);
         s.state.store(OPEN, Ordering::SeqCst);
         *locked(&s.data) = data;
@@ -588,11 +662,13 @@ impl Session {
             state: AtomicU8::new(JOINING),
             slow: AtomicBool::new(false),
             dismissed: AtomicBool::new(false),
+            refusal: Mutex::default(),
             inbox: Inbox::new(limit),
             last: Mutex::default(),
             token,
             platform: crate::platform::running(),
             reporter: visit.reporter,
+            visitor: visit.visitor,
         })
     }
 
@@ -660,6 +736,10 @@ impl Session {
     pub fn data(&self) -> Value {
         self.data.lock().map(|d| d.clone()).unwrap_or(Value::Null)
     }
+    /// Whom the channel's limits count it as.
+    pub fn visitor(&self) -> Option<&Visitor> {
+        self.visitor.as_ref()
+    }
     /// `ctx.locals` of the request that opened it.
     pub fn locals(&self) -> &Value {
         &self.locals
@@ -670,13 +750,6 @@ impl Session {
     /// The rooms it is in (`conn:<id>` first).
     pub fn rooms(&self) -> Vec<String> {
         self.rooms.lock().map(|r| r.clone()).unwrap_or_default()
-    }
-
-    /// The frame of an event the app sends, compared with the contract where that is asked for.
-    fn event(&self, e: &Value, d: &Value) -> String {
-        check::event(&self.channel, e, d);
-        let d = if matches!(d, Value::Undefined) { Value::Null } else { d.clone() };
-        Value::object([("t", Value::str("emit")), ("e", e.clone()), ("d", d)]).to_json().unwrap_or_default()
     }
 
     /// Sends an error frame (`id`: the RPC it answers).
@@ -730,6 +803,9 @@ impl Session {
             self.send(PONG.to_string());
             return (Either::Right(boxed(ready(()))), false);
         }
+        if self.limited(text, max) {
+            return (Either::Right(boxed(ready(()))), false);
+        }
         let s = self.clone();
         let Some(platform) = alone else {
             let (work, new) = self.inbox.push(text, max, || Box::pin(async move { s.handle_all().await }));
@@ -752,6 +828,20 @@ impl Session {
             }
         });
         (Either::Right(work), true)
+    }
+
+    /// Counts a message against the channel's `rateLimit`. One too many is answered here: it takes no place among those
+    /// that wait, and only the `id` of a call is read from it.
+    fn limited(self: &Arc<Self>, text: &str, max: usize) -> bool {
+        let Some(visitor) = self.visitor.as_ref().and_then(|v| v.messages.as_deref()) else { return false };
+        if self.closed() {
+            return false;
+        }
+        let now_ms = self.host().map_or(0.0, |host| host.now_ms());
+        let Some(problem) = self.hub.counts.message(&self.channel, visitor, now_ms) else { return false };
+        let id = if text.len() > max { None } else { Frame::read(text).and_then(|frame| frame.id) };
+        self.fail(problem, id);
+        true
     }
 
     /// Whether these may wait for the handler that runs. A message on its own always may.
@@ -791,22 +881,11 @@ impl Session {
         if text.len() > max {
             return self.fail(problem_json(413, Some("Message too large"), None), None);
         }
-        let Ok(Json::Object(f)) = serde_json::from_str::<Json>(text) else {
+        let Some(Frame { name, id, data }) = Frame::read(text) else {
             return self.fail(problem_json(400, Some("Invalid message"), None), None);
         };
-        let t = f.get("t").and_then(Json::as_str).unwrap_or_default();
-        let (rpc, name, id) = match t {
-            "ping" => return self.send(PONG.to_string()),
-            "emit" => match f.get("e").and_then(Json::as_str) {
-                Some(e) => (false, e.to_string(), None),
-                None => return self.fail(problem_json(400, Some("Invalid message"), None), None),
-            },
-            "rpc" => match (f.get("m").and_then(Json::as_str), f.get("id").and_then(Json::as_f64)) {
-                (Some(m), Some(id)) if id.fract() == 0.0 => (true, m.to_string(), Some(id)),
-                _ => return self.fail(problem_json(400, Some("Invalid message"), None), None),
-            },
-            _ => return self.fail(problem_json(400, Some("Invalid message"), None), None),
-        };
+        let Some(name) = name else { return self.send(PONG.to_string()) };
+        let rpc = id.is_some();
         let schemas = self.channel.schemas.as_ref();
         let known = schemas.is_none_or(|s| if rpc { s.rpc.contains_key(&name) } else { s.client.contains_key(&name) });
         let reserved = name == "join" || name == "leave" || name == "contract";
@@ -815,7 +894,7 @@ impl Session {
             let what = if rpc { "call" } else { "event" };
             return self.fail(problem_json(404, Some(&format!("Unknown {what} \"{name}\"")), None), id);
         };
-        let mut data = f.get("d").cloned().map_or(Value::Undefined, Value::from);
+        let mut data = data.map_or(Value::Undefined, Value::from);
         let of = schemas.map(|s| if rpc { (&s.rpc, &s.rpc_optional) } else { (&s.client, &s.client_optional) });
         if let Some((schema, optional)) = of.and_then(|(all, optional)| Some((all.get(&name)?, optional))) {
             if matches!(data, Value::Undefined) && optional.as_ref().is_some_and(|o| o.contains(&name)) {
@@ -943,7 +1022,9 @@ impl Session {
             // It was let in, and ended meanwhile.
             Ok(()) => {
                 self.leave().await;
-                problem_response(503, CLOSED_EARLY)
+                // Closed by the app, it is refused as by an error of `join`.
+                let why = locked(&self.refusal).take();
+                why.map_or_else(|| problem_response(503, CLOSED_EARLY), |problem| answer_problem(&Value::from(problem)))
             }
             Err(e) => {
                 self.detach();
@@ -986,6 +1067,7 @@ impl Session {
         if let Ok(mut s) = hub.sessions.lock() {
             s.shift_remove(&self.id);
         }
+        hub.counts.ended(self.visitor.as_ref());
         let rooms: Vec<String> = self.rooms.lock().map(|r| r.clone()).unwrap_or_default();
         for room in rooms {
             hub.leave(self, &room);
@@ -996,6 +1078,33 @@ impl Session {
             relay.empty();
         }
         was
+    }
+}
+
+/// What a client sent.
+struct Frame {
+    /// The event or the call. `None`: a ping.
+    name: Option<String>,
+    /// A call's.
+    id: Option<f64>,
+    data: Option<Json>,
+}
+
+impl Frame {
+    /// `None` when it is no frame.
+    fn read(text: &str) -> Option<Frame> {
+        let Ok(Json::Object(mut f)) = serde_json::from_str::<Json>(text) else { return None };
+        let text = |f: &serde_json::Map<String, Json>, key| f.get(key).and_then(Json::as_str).map(str::to_string);
+        let (name, id) = match f.get("t").and_then(Json::as_str)? {
+            "ping" => (None, None),
+            "emit" => (Some(text(&f, "e")?), None),
+            "rpc" => {
+                let id = f.get("id").and_then(Json::as_f64).filter(|id| id.fract() == 0.0)?;
+                (Some(text(&f, "m")?), Some(id))
+            }
+            _ => return None,
+        };
+        Some(Frame { name, id, data: f.remove("d") })
     }
 }
 
@@ -1087,7 +1196,20 @@ pub async fn open_with(
     options: Option<&RealtimeOptions>,
     sse: bool,
 ) -> std::result::Result<Arc<Session>, Response> {
-    admit(channel, hub, Visit { locals, url, options, sse, reporter: None }).await
+    open_for(channel, hub, locals, url, options, sse, None).await
+}
+
+/// [`open_with`] for a visitor whom the channel's limits count (`Channel::visitor`).
+pub async fn open_for(
+    channel: &Arc<Channel>,
+    hub: &Arc<Hub>,
+    locals: Value,
+    url: crate::Url,
+    options: Option<&RealtimeOptions>,
+    sse: bool,
+    visitor: Option<Visitor>,
+) -> std::result::Result<Arc<Session>, Response> {
+    admit(channel, hub, Visit { locals, url, options, sse, reporter: None, visitor }).await
 }
 
 async fn admit(
@@ -1105,6 +1227,7 @@ async fn admit(
         eprintln!("[fyrqo] channel {}: no secure random source", channel.name);
         return Err(problem_response(500, "No secure random source"));
     };
+    hub.counts.open(channel, visit.visitor.as_ref())?;
     let s = Session::create(channel, hub, id.clone(), visit, token);
     locked(&hub.sessions).insert(id.clone(), s.clone());
     hub.join(&s, &format!("conn:{id}"));
@@ -1254,7 +1377,8 @@ async fn answer(
     }
     let visit = |sse| {
         let locals = ctx.locals.lock().map(|l| l.clone()).unwrap_or_else(|_| Object::new());
-        Visit { locals: Value::Object(Arc::new(locals)), url: ctx.url.clone(), options, sse, reporter: reporter() }
+        let (url, reporter, visitor) = (ctx.url.clone(), reporter(), channel.visitor(ctx));
+        Visit { locals: Value::Object(Arc::new(locals)), url, options, sse, reporter, visitor }
     };
     let wants_ws = ctx.header("upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
     #[cfg(not(target_arch = "wasm32"))]

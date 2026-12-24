@@ -32,6 +32,7 @@ export {
   type ServerFrame,
 } from './protocol.ts'
 export { type PeerOptions, peer } from './rtc.ts'
+export type { ChannelSender, ServerChannels } from './senders.ts'
 export {
   type ChannelModule,
   type ChannelRequest,

@@ -58,6 +58,28 @@ export function ipText(bytes: Uint8Array): string | undefined {
   return `${h(groups.slice(0, best))}::${h(groups.slice(best + bestLen))}`
 }
 
+let warnedNoIp = false
+
+/**
+ * Whom a limit counts a visitor as. `who` finds their session or address; those it can't name share one count. `bits`: how
+ * many of an IPv6 address are one client.
+ */
+export function countedAs(
+  key: 'ip' | 'session' | 'global',
+  who: (key: 'ip' | 'session') => string | undefined,
+  bits: number,
+): string {
+  if (key === 'global') return '*'
+  const client = who(key)
+  if (key === 'ip' && client === undefined && !warnedNoIp) {
+    warnedNoIp = true
+    console.warn(
+      '[fyrqo] IP rate limit has no trusted clientAddress. Requests without an address share a counter.',
+    )
+  }
+  return networkOf(client ?? '?', bits)
+}
+
 /** The first 12 bytes of an IPv4 address written as IPv6 (`::ffff:192.0.2.1`). */
 const MAPPED = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff]
 

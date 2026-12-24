@@ -137,6 +137,12 @@ pub trait Platform: MaybeSend + MaybeSync {
         let _ = (channel, ctx);
         None
     }
+    /// The way to the connections of a channel where they are not in this process (Cloudflare: in the rooms' Durable
+    /// Objects), for `ctx.channels`. `None`: they are here, and at the other end of the app's broker.
+    fn channel_relay(&self, channel: &str) -> Option<Arc<dyn crate::realtime::Relay>> {
+        let _ = channel;
+        None
+    }
     /// This host without the visitor, for work that is for nobody in particular (a copy cached for everyone, a job).
     /// Only a host with `as_any` gives its own: with `None` (the default), the rest of the host is used, without what
     /// names a visitor and without `as_any`.

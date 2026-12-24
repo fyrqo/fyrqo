@@ -91,6 +91,9 @@ function shared(
     get jobs() {
       return ctx.jobs
     },
+    get channels() {
+      return ctx.channels
+    },
     locals,
     setHeader: headerSetter(headers),
     cookies: createCookies(request, headers),

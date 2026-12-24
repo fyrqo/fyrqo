@@ -9,6 +9,7 @@ import {
   createJobs,
   isJob,
   type Job,
+  type JobContext,
   type JobRecord,
   type Jobs,
   type JobsHost,
@@ -160,9 +161,11 @@ export function contextJobs(o: {
   data: Data
   platform: unknown
   requestId: string
+  channels: JobContext['channels']
 }): { jobs: Jobs & SentJobs; run: Run } {
   if (o.jobs !== undefined && isModules(o.jobs)) {
-    const rt = createJobs({ jobs: o.jobs, data: o.data, log: () => {} })
+    const { jobs, data, channels } = o
+    const rt = createJobs({ jobs, data, channels: () => channels, log: () => {} })
     const test = testRuntime(rt, o.platform)
     return { jobs: { ...rt.client(o.platform, o.requestId), ...test.jobs }, run: test.run }
   }

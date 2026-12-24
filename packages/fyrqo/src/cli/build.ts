@@ -152,7 +152,12 @@ import { UrlFiles, type UrlScript } from './url-files.ts'
 import { validatorCode } from './validator-code.ts'
 import { warnOnce } from './warn-once.ts'
 import { ownDrivers, perProcessState, trustProxyNote, workersKvNote } from './worker-state.ts'
-import { serverlessChannelsNote, serverlessJobsNotes, serverlessNote } from './workers.ts'
+import {
+  channelsHost,
+  serverlessChannelsNote,
+  serverlessJobsNotes,
+  serverlessNote,
+} from './workers.ts'
 
 /**
  * `rust:` imports in the TS server bundle: the dev addon, a release addon next to the
@@ -434,6 +439,10 @@ async function writeServerEntry(
   for (const [i, c] of channels.entries())
     imports.push(`import * as ch${i} from ${JSON.stringify(importPath(genDir, c.file))}`)
   const channelMap = channels.map((c, i) => `${JSON.stringify(c.name)}: ch${i}`).join(', ')
+  // `ctx.channels`: its code only with channels. `fyrqo dev` keeps connections, whatever the host will do.
+  if (channels.length) imports.push("import { channelSenders } from '@fyrqo/server'")
+  const noConnections = dev ? undefined : channelsHost(config)
+  const channelsArg = `, channels, senders: channelSenders${noConnections ? `, channelsHost: ${JSON.stringify(noConnections)}` : ''}`
   // Jobs: src/jobs/<name>.ts.
   const jobs = await entryJobs(config, (f) => importPath(genDir, f))
   imports.push(...jobs.imports)
@@ -474,7 +483,7 @@ export function renderLoading(data) {
 }
 
 export function createApp(manifest, options, seed) {
-${plugins ? `  const host = pluginHost(plugins, routes, ${JSON.stringify(config.plugins.map((p) => p.name))})\n` : ''}  return createAppHandler({ routes${plugins ? ': [...routes, ...(host?.routes ?? [])]' : ''}, fallbacks, manifest, options, seed${config.rustDrivers ? (hooks ? ', hooks: {...hooks, drivers}' : ', hooks: {drivers}') : hooks ? ', hooks' : ''}${channels.length ? ', channels' : ''}${search ? ', parseSearch' : ''}${checkResponse ? ', checkResponse' : ''}${i18n ? ', i18n' : ''}${jobs.arg}${plugins ? ', plugins: host' : ''}${lifecycle ? ', lifecycle: serverLifecycle' : ''}${builtins.arg} })
+${plugins ? `  const host = pluginHost(plugins, routes, ${JSON.stringify(config.plugins.map((p) => p.name))})\n` : ''}  return createAppHandler({ routes${plugins ? ': [...routes, ...(host?.routes ?? [])]' : ''}, fallbacks, manifest, options, seed${config.rustDrivers ? (hooks ? ', hooks: {...hooks, drivers}' : ', hooks: {drivers}') : hooks ? ', hooks' : ''}${channels.length ? channelsArg : ''}${search ? ', parseSearch' : ''}${checkResponse ? ', checkResponse' : ''}${i18n ? ', i18n' : ''}${jobs.arg}${plugins ? ', plugins: host' : ''}${lifecycle ? ', lifecycle: serverLifecycle' : ''}${builtins.arg} })
 }
 `
   const file = join(genDir, 'server-entry.js')

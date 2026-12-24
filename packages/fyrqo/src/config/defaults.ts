@@ -662,6 +662,8 @@ export const PEER_FIRST_OFFER = 1_000
 export const REALTIME_CLOSE_TIMEOUT = 5_000
 /** What a received message takes of `realtime.maxQueuedBytes` besides its text, while it waits for its handler. */
 export const REALTIME_MESSAGE_COST = 64
+/** Seconds (`Retry-After`) after which a visitor with too many open connections to a channel may ask again. */
+export const REALTIME_RETRY_AFTER = 5
 export const REALTIME_TRANSPORTS = ['websocket', 'sse'] as const
 /**
  * The header an SSE client's POSTs carry its session's token in (from its `hello` frame): only the
@@ -670,6 +672,8 @@ export const REALTIME_TRANSPORTS = ['websocket', 'sse'] as const
 export const CHANNEL_TOKEN_HEADER = 'x-fyrqo-channel-token'
 /** The header that carries a channel connection's `locals` to the Durable Object that serves it (Cloudflare). */
 export const CHANNEL_LOCALS_HEADER = 'x-fyrqo-channel-locals'
+/** The header that says there whom the channel's limits count the visitor as. */
+export const CHANNEL_VISITOR_HEADER = 'x-fyrqo-channel-visitor'
 /** Random bytes in an SSE session's POST token (hex on the wire). */
 export const CHANNEL_TOKEN_BYTES = 32
 

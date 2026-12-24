@@ -158,13 +158,7 @@ impl Platform for WorkerPlatform {
         Value::object(Object::keys(self.env.unchecked_ref::<Object>()).iter().filter_map(read))
     }
     fn wait_until(&self, task: BoxFuture<'static, ()>) {
-        let task = fyrqo::platform::inherit(task);
-        match &self.waiter {
-            Waiter::Request(ctx) => ctx.wait_until(task),
-            Waiter::Schedule(ctx) => ctx.wait_until(task),
-            Waiter::Object(state) => state.wait_until(task),
-            Waiter::Isolate => events::keep_alive(task),
-        }
+        self.waiter.wait_until(fyrqo::platform::inherit(task));
     }
     fn io_per_request(&self) -> bool {
         true
@@ -204,6 +198,10 @@ impl Platform for WorkerPlatform {
         // Without the binding (`realtime: 'isolate'`), the isolate serves channels (SSE only).
         self.env.durable_object(fyrqo::defaults::CLOUDFLARE_CHANNELS_BINDING).ok()?;
         Some(Box::pin(channels::forward(self, channel, ctx)))
+    }
+    fn channel_relay(&self, channel: &str) -> Option<Arc<dyn fyrqo::realtime::Relay>> {
+        self.env.durable_object(fyrqo::defaults::CLOUDFLARE_CHANNELS_BINDING).ok()?;
+        Some(Arc::new(channels::ObjectRelay::of_worker(self, channel)))
     }
 }
 

@@ -48,7 +48,7 @@ fn channel_frames_are_the_fixtures_bytes() {
         assert_eq!(RelayMessage::decode(case["text"].as_str().unwrap()), Some(m), "{name}");
         checked += 1;
     }
-    assert_eq!(checked, 3);
+    assert_eq!(checked, 4);
 }
 
 #[test]

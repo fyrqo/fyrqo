@@ -5904,12 +5904,14 @@ function webTransport(options?: Options): {
 | `ChannelFunctions` | What the channel module `M` exports for its `contract`. |
 | `ChannelId` | Names of the app's channels. |
 | `Channels` | The app's channels by name (`src/channels/<name>.ts`), filled in by `fyrqo sync`. |
+| `ChannelSender` | Sends to a channel from outside of its connections. |
 | `Conn` | What a channel handler receives. |
 | `Connection` |  |
 | `ConnectOptions` |  |
 | `IpcTransport` | An in-process transport (Tauri IPC in an app that embeds the Rust runtime). |
 | `PeerOptions` | Where `peer` connects to, and how. |
 | `Problem` | An RFC 9457 problem body (`application/problem+json`). |
+| `ServerChannels` | The app's channels, each with the events of its contract. |
 | `State` |  |
 | `Transport` |  |
 
@@ -5938,7 +5940,7 @@ What the channel module `M` exports for its `contract`: a function for each even
 channel of the app (`.fyrqo/types/channels.ts`).
 
 ```ts
-type ChannelFunctions<M> = Pick<ChannelModule, 'before' | 'join' | 'leave'> & (M extends {
+type ChannelFunctions<M> = Pick<ChannelModule, 'before' | 'join' | 'leave' | 'rateLimit' | 'connections'> & (M extends {
     contract: infer T;
 } ? Handlers<T> : unknown)
 ```
@@ -5960,6 +5962,14 @@ interface Channels {
 }
 ```
 
+#### `ChannelSender`
+
+Sends to a channel from outside of its connections: to a room, or to all of them.
+
+```ts
+type ChannelSender<T = Contract> = Pick<Conn<T>, 'to' | 'broadcast'>
+```
+
 #### `Conn`
 
 What a channel handler receives: this connection, its rooms, and the request it came from. `Conn<typeof contract>`
@@ -5975,7 +5985,8 @@ sends the contract's `server` events only, with their data.
 | `emit` | `<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<Given<ServerEvents<T>[K]>>): void` | Sends an event to this connection. |
 | `join` | `(room: string): void` |  |
 | `leave` | `(room: string): void` |  |
-| `to` | `(room: string): Pick<Conn<T>, 'emit'>` | Sends to everyone in a room (this connection too, if it is in it). |
+| `to` | `(room: string): Pick<Conn<T>, 'emit' \| 'close'>` | Everyone in a room (this connection too, if it is in it): sends to them, or closes their connections. |
+| `close` | `(why: HttpError): void` | Ends the connection for good: `conn.close(error(401, 'Signed out'))`. The client gets the problem in `onError`, its `state` is `closed`, and it asks again only after its next navigation. What still waits is let go, and `leave` runs. |
 | `broadcast` | `<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<Given<ServerEvents<T>[K]>>): void` | Sends to every connection of this channel. |
 | `presence` | `(room: string): unknown[]` | Presence data of a room's members, in join order. |
 | `set` | `(data: unknown): void` |  |
@@ -6041,6 +6052,19 @@ An RFC 9457 problem body (`application/problem+json`).
 | `status` | `number` |  |
 | `detail?` | `string` |  |
 | `errors?` | `Issue[]` | Each failing field. |
+| `retryAfter?` | `number` | Past a limit of a channel: the seconds until it may be asked again. |
+
+#### `ServerChannels`
+
+The app's channels, each with the events of its contract.
+
+```ts
+type ServerChannels = {
+    readonly [N in keyof Channels]: ChannelSender<Channels[N] extends {
+        contract: infer C;
+    } ? C : Contract>;
+}
+```
 
 <!-- api:end -->
 
@@ -6212,6 +6236,7 @@ What a job's `run` receives.
 | `kvs` | `AppKvs` |  |
 | `dbs` | `AppDbs` |  |
 | `jobs` | `Jobs` |  |
+| `channels` | `ServerChannels` | The app's channels, as loaders get them: `ctx.channels.orders.to(room).emit('status', data)`. |
 | `signal` | `AbortSignal` | Aborted when the run's `timeout` passes, or when a server that stops gives the job back to the queue. |
 
 #### `JobInfo`
@@ -6986,6 +7011,7 @@ type ContextJobs = Jobs | Record<string, Job>
 | `kvs?` | `AppKvs` | `ctx.kvs`, the named KV stores. Default: none. |
 | `dbs?` | `AppDbs` | `ctx.dbs`, the named databases. Default: none. |
 | `jobs?` | `ContextJobs` | The app's jobs, by name (`{ 'send-receipt': sendReceipt }`, each module's default export): sends are checked by their schemas and queued in memory, and `runJobs(ctx)` runs them with this context's stores. Or a `Jobs` of your own. Default: each send is recorded, and nothing runs. `ctx.jobs.sent()` lists the sends either way. |
+| `channels?` | `RequestContext['channels']` | `ctx.channels`: senders of your own, to see what is sent. Default: nobody is connected. |
 | `locale?` | `string` |  |
 | `session?` | `Partial<SessionValues>` | What `ctx.session` holds. A session is always there in tests, configured or not. |
 

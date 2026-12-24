@@ -2,6 +2,7 @@
 import type { PageFile } from '#config/paths'
 import type { Drivers } from '#data'
 import type { JobContext, JobInfo, JobsConfig, JobsHost } from '#jobs'
+import type { channelSenders } from '#realtime/senders'
 import type { ChannelModule } from '#realtime/server'
 import type {
   After,
@@ -168,6 +169,10 @@ export interface App {
   options?: AppOptions
   /** `src/channels/<name>.ts` modules, served at `/_fyrqo/ch/<name>`. */
   channels?: Record<string, ChannelModule>
+  /** The code of `ctx.channels`: the entry the build writes passes it when the app has channels. */
+  senders?: typeof channelSenders
+  /** The host the app was built for, when that keeps no connections (`vercel`). */
+  channelsHost?: string
   /** Parses `search` schemas of route modules into `ctx.search`. */
   parseSearch?: SearchParser
   /** Checks endpoint answers against their declared schemas (`api.validateResponses`). */

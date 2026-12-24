@@ -538,6 +538,7 @@ fn shared_ctx(c: &Cached, dev: bool) -> Arc<Ctx> {
     fresh.files.clone_from(&ctx.files);
     fresh.named = ctx.named.clone();
     fresh.jobs.clone_from(&ctx.jobs);
+    fresh.channels.clone_from(&ctx.channels);
     fresh.audit_sink.clone_from(&ctx.audit_sink);
     fresh.on_error.clone_from(&ctx.on_error);
     fresh.defer_max = ctx.defer_max;

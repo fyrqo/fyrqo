@@ -75,6 +75,8 @@ export interface ModuleScan {
     search?: boolean
     /** `export const rateLimit = { limit, window, key }`, as literals. */
     rateLimit?: RateLimit
+    /** `export const connections = { limit, key }` in a channel, as literals. */
+    connections?: Pick<RateLimit, 'limit' | 'key'>
     /** `export const rules = { … }` (RFC 0019 §7), as a literal. */
     rules?: Rules
     /** `export const cdn` in src/hooks.ts: the app's own CDN purge, which runs on the TypeScript runtime only. */

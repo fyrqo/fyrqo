@@ -55,6 +55,10 @@ export class SocketShim implements ServerSocket {
     close: new Set<() => void>(),
   }
   private closed = false
+  /** What the client gets of a connection that was closed before the host had opened it. */
+  private last: { texts: string[]; code?: number | undefined; reason?: string | undefined } = {
+    texts: [],
+  }
 
   open(
     send: (text: string) => void,
@@ -62,7 +66,9 @@ export class SocketShim implements ServerSocket {
     pending?: () => number,
   ): void {
     if (this.closed) {
-      close()
+      const { texts, code, reason } = this.last
+      for (const text of texts) send(text)
+      close(code, reason)
       return
     }
     if (pending) this.pending = pending
@@ -80,7 +86,9 @@ export class SocketShim implements ServerSocket {
     }
   }
   close(code?: number, reason?: string): void {
-    if (!this.closed) this.closeFn?.(code, reason)
+    if (this.closed) return
+    if (this.closeFn) this.closeFn(code, reason)
+    else this.last = { texts: this.queue.splice(0), code, reason }
     this.ended()
   }
   addEventListener(

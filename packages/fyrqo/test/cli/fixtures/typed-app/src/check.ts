@@ -21,7 +21,8 @@ import {
   type ResponseOf,
 } from 'fyrqo/client'
 import { connect } from 'fyrqo/realtime'
-import { type HookRequestContext, sequence } from 'fyrqo/server'
+import type { JobContext } from 'fyrqo/jobs'
+import { error, type HookRequestContext, sequence } from 'fyrqo/server'
 // Not `fyrqo/test`: its plugin check has a route of its own, which no app's types know.
 import { createContext } from '../../../../../src/cli/testing/context.ts'
 import { before, type User } from './hooks.ts'
@@ -106,6 +107,20 @@ export function helped(blog: RequestContext<'/blog/[slug]'>, user: RequestContex
   // @ts-expect-error: this route has no `slug`
   slug(user)
   return [host(blog), host(user), slug(blog)]
+}
+
+/** `ctx.channels` has the app's channels, each with the events that its contract sends. */
+export function shipped(ctx: RequestContext, job: JobContext): void {
+  for (const { channels } of [ctx, job]) {
+    channels.chat.to('room').emit('message', { from: 'shop', text: 'Shipped' })
+    channels.chat.to('room').close(error(401, 'Signed out'))
+    // @ts-expect-error: no such channel
+    channels.chta.broadcast('message', { from: 'shop', text: 'Shipped' })
+    // @ts-expect-error: no such event
+    channels.chat.broadcast('mesage', { from: 'shop', text: 'Shipped' })
+    // @ts-expect-error: not what the event carries
+    channels.chat.broadcast('message', 'Shipped')
+  }
 }
 
 /** A guard has what the hooks of src/hooks.ts add, and nothing of those that run after it. */
