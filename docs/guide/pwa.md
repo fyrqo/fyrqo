@@ -192,8 +192,8 @@ deleted when the visitor signs out:
 - when one of these pages answers with a redirect, 401 or 403, or with a page that is not personal.
 
 Sign out with a form, not with a link: the worker does not notice a visit to `/logout`, only what the pages answer after
-it. An app that signs in without `sessions()` answers its sign-out with a redirect or `Clear-Site-Data: "cache"`. A page
-with `no-store` is never kept. For the worker to see a sign-out, requests other than `GET` pass through it with this
-option. Uploads do not (`multipart/form-data`, files), so that a page can show their progress. **A script of yours that
-signs out therefore sends no `FormData`**, but nothing, JSON or a `URLSearchParams`:
-`fetch('/logout', { method: 'POST' })`.
+it. An app that signs in without `sessions()` answers its sign-in and its sign-out with a redirect or with
+`Clear-Site-Data: "cache"` (the sign-out also with `"cookies"`, `"storage"` or `"*"`). A page with `no-store` is never
+kept. For the worker to see a sign-out, requests other than `GET` pass through it with this option. Uploads do not
+(`multipart/form-data`, files), so that a page can show their progress. **A script of yours that signs out therefore
+sends no `FormData`**, but nothing, JSON or a `URLSearchParams`: `fetch('/logout', { method: 'POST' })`.

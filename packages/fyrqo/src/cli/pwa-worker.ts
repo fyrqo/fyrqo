@@ -415,9 +415,10 @@ const asset = async (event) => {
   return response
 }
 
-// The server's word that the session ended or another one began, or that the browser is to forget this site.
+// The server's word that the session ended or another one began, or that the browser is to forget this site or its
+// cookies.
 const tells = ({ headers }) =>
-  headers.get(NAV) === 'session' || /"(?:cache|storage|\*)"/i.test(headers.get('clear-site-data') || '')
+  headers.get(NAV) === 'session' || /"(?:cache|cookies|storage|\*)"/i.test(headers.get('clear-site-data') || '')
 
 const visit = async (event, page) => {
   const from = era

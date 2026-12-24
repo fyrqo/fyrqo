@@ -707,7 +707,12 @@ describe('`keepPersonalPages`: a visitor’s own pages open offline until they s
     [
       'a server that lets the browser forget the site',
       post('/api/logout', 'router', { 'content-type': 'application/json' }),
-      () => answer('{}', { 'clear-site-data': '"cookies", "cache"' }),
+      () => answer('{}', { 'clear-site-data': '"cache"' }),
+    ],
+    [
+      'a server that takes the browser’s cookies back',
+      post('/api/logout', 'router', { 'content-type': 'application/json' }),
+      () => answer('{}', { 'clear-site-data': '"cookies"' }),
     ],
     ['a visit that leads to the sign-in', ask('/account'), redirected],
     ['a visit that is refused', ask('/account'), () => answer('', {}, 401)],
