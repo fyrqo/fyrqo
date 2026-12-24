@@ -67,7 +67,17 @@ export const AREAS = {
     trusted: 'trusted.ts',
   },
   fmt: {},
-  i18n: { resolve: 'resolve.ts', message: 'message.ts', static: 'static.ts', swap: 'swap.ts' },
+  i18n: {
+    resolve: 'resolve.ts',
+    message: 'message.ts',
+    static: 'static.ts',
+    swap: 'swap.ts',
+    // Which file of a prerendered page its reader gets: a script the build writes into those pages, and the client
+    // router's part.
+    choose: 'choose.ts',
+    'open-file': 'open-file.ts',
+    files: 'files.ts',
+  },
   image: {},
   jobs: {},
   openapi: {

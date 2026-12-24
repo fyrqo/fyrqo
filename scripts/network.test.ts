@@ -40,8 +40,6 @@ const ALLOWED: Record<string, string> = {
     'the development error overlay maps same-origin asset positions through the local dev server',
   'packages/fyrqo/src/dom/router.ts': 'client navigation and prefetching',
   'packages/fyrqo/src/i18n/swap.ts': 'the same page in another locale',
-  'packages/fyrqo/src/i18n/files.ts':
-    "the prerendered file of the same page in the reader's language, on the page's own origin",
   'packages/fyrqo/src/realtime/webtransport.ts':
     'explicit WebTransport sessions to the configured channel origin',
   'packages/fyrqo/src/realtime/client.ts': 'realtime channels (WebSocket, then SSE)',

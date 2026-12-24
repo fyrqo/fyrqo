@@ -90,6 +90,7 @@ import {
   type Entry,
   type Extraction,
   extractProject,
+  fileRules,
   headIds,
   localeTypes,
   localeWarnings,
@@ -746,11 +747,15 @@ export async function build(
     writeIfChanged(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(i18n))
   }
   const i18nDefine = {
+    __FYRQO_I18N_ON__: String(!!i18n),
     __FYRQO_I18N_PATHS__: String(!!pathTranslations),
     __FYRQO_I18N_PAGES__: String(!!i18n && Object.keys(i18n.pages).length > 0),
     __FYRQO_I18N_ONE_ADDRESS__: String(!!i18n && besideSource(i18n)),
     ...(i18n
       ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n, unlocalized, pathTranslations)) }
+      : {}),
+    ...(i18n && besideSource(i18n)
+      ? { __FYRQO_I18N_FILES__: JSON.stringify(fileRules(i18n)) }
       : {}),
     // Where `preference()` keeps its values in the browser (the server reads the same cookie).
     __FYRQO_PREFERENCES__: JSON.stringify([
@@ -1309,7 +1314,7 @@ export async function build(
             catalogs,
             headIds(extraction.messages),
             besideSource(i18n)
-              ? staticLocaleScript(i18n, config.preferences.guardTimeout)
+              ? await staticLocaleScript(i18n, config.preferences.guardTimeout)
               : undefined,
             unlocalized,
             pathTranslations,

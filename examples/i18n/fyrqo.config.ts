@@ -22,5 +22,6 @@ export default defineConfig({
   // a form that got no answer) and showed no page from before a change: +0.81 KB, 10.35 KB.
   // 10.5 KB until that was right in more cases (what is open over the page, children in another order): 10.52 KB.
   // 10.6 KB until a page change left alone what is not the page's (the focus, what other scripts add, files): 11.03 KB.
-  budgets: { clientJs: 11.1 },
+  // 11.1 KB until an island started in a task of its own and moved rows kept what a visitor typed in them: 11.21 KB.
+  budgets: { clientJs: 11.3 },
 })

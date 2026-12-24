@@ -376,9 +376,15 @@ export async function measureSizes(): Promise<Size[]> {
       await measure('store', `export { defineStore, useStore } from ${q('#store')}`, ['#core']),
       await measure('store-full', `export * from ${q('#store')}`, ['#core']),
       // As an app's build defines it: without `css.split`, then with it (the code for pages' own stylesheets).
-      await measure('router', '', ['#core'], at('#dom/router'), { __FYRQO_CSS_SPLIT__: 'false' }),
+      await measure('router', '', ['#core'], at('#dom/router'), {
+        __FYRQO_CSS_SPLIT__: 'false',
+        __FYRQO_I18N_ON__: 'false',
+        __FYRQO_I18N_ONE_ADDRESS__: 'false',
+      }),
       await measure('router-split', '', ['#core'], at('#dom/router'), {
         __FYRQO_CSS_SPLIT__: 'true',
+        __FYRQO_I18N_ON__: 'false',
+        __FYRQO_I18N_ONE_ADDRESS__: 'false',
       }),
       size('stream-swap', new TextEncoder().encode(SWAP_SCRIPT)),
       // The compiled `<Image>` imports the DOM runtime as `@fyrqo/dom`, the specifier the compiler emits.

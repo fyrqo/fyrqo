@@ -5,6 +5,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   type ComponentAttributes,
   type ExtractedMessage,
@@ -12,13 +13,15 @@ import {
   localize,
 } from '#compiler'
 import { I18N_CHUNK_PREFIX } from '#config/defaults-assets'
-import { pathExpression, pathMatches } from '#config/paths'
+import { pathMatches } from '#config/paths'
 import { scriptJson } from '#config/text'
-import { besideSource, matchRange, neutralPages } from '#i18n/resolve'
+import type { FileRules } from '#i18n/choose'
+import { neutralPages, pageExpression } from '#i18n/resolve'
 import { type ScanResult, scanRoutes } from '#router/scan'
 import type { I18nOptions } from '#spec'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import { importClosure } from '../fresh.ts'
+import { inlineCode } from '../head-scripts.ts'
 import { warnOnce } from '../warn-once.ts'
 import { catalogFile, catalogHeader, catalogText, readCatalog } from './catalog.ts'
 import { componentAttributes, contentMessages, pathMatcher, sourceLanguage } from './content.ts'
@@ -626,7 +629,6 @@ export function runtimeConfig(
     ...(i18n.routing === 'domain' ? { domains: i18n.domains } : {}),
     ...(i18n.routing === 'query' ? { queryParam: i18n.queryParam } : {}),
     ...(i18n.cookie && i18n.detect.includes('cookie') ? { cookie: i18n.cookie } : {}),
-    ...(besideSource(i18n) ? { detect: i18n.detect } : {}),
     switch: i18n.switch,
     ...(neutral ? { neutral } : {}),
     ...publication(i18n),
@@ -690,58 +692,38 @@ export function writeIslandChunks(
   return out
 }
 
-/**
- * The head script of a prerendered page with `query` or `none` routing, whose languages are files beside one another
- * (`pricing.html`, `pricing.es.html`): before the first paint it opens the reader's. The address stays the page's own
- * (`<html data-fyrqo-page>`), so a reload, a copied link and the language switch start from there. The page is hidden
- * until the file is there, `guard` milliseconds at most. A page the client router swapped in is in the reader's
- * language already.
- */
-export function staticLocaleScript(i18n: ResolvedI18n, guard: number): string {
-  const codes = scriptJson(i18n.locales)
-  const cookie = i18n.cookie && i18n.detect.includes('cookie') ? scriptJson(i18n.cookie.name) : '0'
-  const param = i18n.routing === 'query' ? scriptJson(i18n.queryParam) : '0'
-  const rules = Object.entries(i18n.pages).map(([key, page]) => [
-    pathExpression(key, true).source,
-    page.locales,
-  ])
-  const restrict = rules.length
-    ? `for(var [re,codes]of ${scriptJson(rules)})if(new RegExp(re).test(u)){if(codes)L=L.filter(c=>codes.includes(c));break}`
-    : ''
-  const policy = scriptJson({
+/** What a browser reads of `i18n` to choose a page's file (`chooseFile`): in the head script, the router, the switch. */
+export function fileRules(i18n: ResolvedI18n): FileRules {
+  return {
+    source: i18n.source,
+    codes: i18n.locales,
+    pages: Object.entries(i18n.pages).map(([path, page]) => [pageExpression(path), page.locales]),
+    ...(i18n.routing === 'query' ? { param: i18n.queryParam } : {}),
+    ...(i18n.cookie ? { cookie: i18n.cookie.name } : {}),
+    detect: i18n.detect.filter((d) => d === 'cookie' || d === 'header'),
+    crawlers: i18n.crawlers,
     aliases: i18n.aliases,
     crossScript: i18n.crossScript,
     scripts: scriptHints(i18n),
+  }
+}
+
+/**
+ * The head script of a prerendered page with `query` or `none` routing, whose languages are files beside one another
+ * (`pricing.html`, `pricing.es.html`): `i18n/open-file.ts`, which hides the page `guard` milliseconds at most.
+ */
+export async function staticLocaleScript(i18n: ResolvedI18n, guard: number): Promise<string> {
+  const { outputs } = await Bun.build({
+    entrypoints: [fileURLToPath(import.meta.resolve('#i18n/open-file'))],
+    target: 'browser',
+    format: 'iife',
+    minify: true,
+    define: {
+      __FYRQO_I18N_FILES__: JSON.stringify(fileRules(i18n)),
+      __FYRQO_GUARD__: String(guard),
+    },
   })
-  const steps = i18n.detect
-    .map((detector) => {
-      if (detector === 'cookie' && cookie !== '0')
-        return 'if(!L.includes(w)&&k)try{w=decodeURIComponent((document.cookie.split(/;\\s*/).find(v=>v.startsWith(k+"="))||"").slice(k.length+1))}catch{}'
-      if (detector !== 'header') return ''
-      // The static page runs the same pure matcher, without loading the server module.
-      const match = new Bun.Transpiler({
-        loader: 'js',
-        minifyWhitespace: true,
-      }).transformSync(`const fit=${matchRange.toString()};`)
-      return `if(!L.includes(w)){${match}for(var n of navigator.languages){w=fit(n,L,${policy});if(w)break}}`
-    })
-    .join('')
-  // `u`: the page's address; `s`: the source, which has the file named after it; `w`: the reader's language; `f(c)`:
-  // the name of the file in `c`, which hosts answer with and without `.html`. A file that is not what its name says
-  // stays: no loop.
-  return [
-    `(()=>{var d=document.documentElement,u=d.dataset.fyrqoPage,l=location,L=${codes},s=${scriptJson(i18n.source)},w,p=${param},k=${cookie};`,
-    `if(!u)return;delete d.dataset.fyrqoPage;`,
-    restrict,
-    `if(p)w=new URLSearchParams(l.search).get(p);`,
-    steps,
-    `if(!L.includes(w))w=s;`,
-    `var f=c=>(u.replace(/\\/$/,"")||"/index")+(c==s?"":"."+c),q=l.search+l.hash;`,
-    `if(w==d.lang){if(w!=s&&l.pathname!=u)history.replaceState(history.state,"",u+q)}`,
-    `else if((l.pathname.replace(/(\\.html)?\\/?$/,"")||"/index")!=f(w)){`,
-    `d.style.visibility="hidden";setTimeout(()=>d.style.visibility="",${guard});`,
-    `l.replace((w==s?u:f(w)+".html")+q)}})()`,
-  ].join('')
+  return inlineCode((await outputs[0]?.text()) ?? '')
 }
 
 /**

@@ -90,7 +90,7 @@ describe('where reader preferences are kept in the browser', () => {
           'export const prerender = true\nexport default function Home() {\n  return <p>Hello</p>\n}\n',
       })
     const hidden = (html: string): string | undefined =>
-      /setTimeout\(\(\)=>d\.style\.visibility="",(\d+)\)/.exec(html)?.[1]
+      /\.style\.visibility=""\},(\d+)\)/.exec(html)?.[1]
     const set = await built(app(', preferences: { guardTimeout: 50 }'))
     expect(hidden(text(set.clientDir, '.html'))).toBe('50')
     const plain = await built(app(''))
