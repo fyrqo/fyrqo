@@ -462,12 +462,13 @@ describe("a queue of the app's own that fails", () => {
   })
   test('to answer, for one job: the others run at once, and are looked for at each poll', async () => {
     const queue = memoryQueue()
+    const open = Promise.withResolvers<never[]>()
     const looks: string[] = []
     const own: JobQueue = {
       ...queue,
       claim: async (name, ...rest) => {
         looks.push(name)
-        return name === 'mail' ? new Promise(() => {}) : queue.claim(name, ...rest)
+        return name === 'mail' ? open.promise : queue.claim(name, ...rest)
       },
     }
     const runner = startRunner(await started(own), { platform: {}, poll: 5 })
@@ -476,6 +477,8 @@ describe("a queue of the app's own that fails", () => {
     await runner.stop(20)
     expect(ran).toEqual(['first', 'report'])
     expect(looks.filter((name) => name === 'mail')).toHaveLength(1)
+    // After ten seconds without an answer the log says so, in the middle of another test.
+    open.resolve([])
   })
   test('behind a request too, and whoever waits hears of it', async () => {
     const rt = await started(broker().own)
