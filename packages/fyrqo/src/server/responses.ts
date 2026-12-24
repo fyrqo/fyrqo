@@ -67,8 +67,9 @@ export function redirect(
 }
 
 /**
- * `T` as whoever reads its JSON finds it: a `Date` is a string there, a `Map` or a `Set` an empty object. Seven levels
- * down a type stays as it is, since one that holds itself (`type Json = … | Json[]`) would never end.
+ * `T` as whoever reads its JSON finds it: a `Date` is a string there, a `Map` or a `Set` an empty object, `undefined` in
+ * a list `null`. Seven levels down a type stays as it is, since one that holds itself (`type Json = … | Json[]`) would
+ * never end.
  */
 type FromJson<T, Depth extends 0[] = []> = unknown extends T
   ? T
@@ -89,9 +90,11 @@ type JsonOf<T, Depth extends 0[]> = unknown extends T
           ? Record<never, never>
           : T extends readonly unknown[]
             ? number extends T['length']
-              ? FromJson<T[number], [...Depth, 0]>[]
-              : { [K in keyof T]: FromJson<T[K], [...Depth, 0]> }
+              ? Listed<FromJson<T[number], [...Depth, 0]>>[]
+              : { [K in keyof T]: Listed<FromJson<T[K], [...Depth, 0]>> }
             : { [K in keyof T]: FromJson<T[K], [...Depth, 0]> }
+/** What an object leaves out, a list has as `null`: its other values would move up. */
+type Listed<T> = T extends undefined ? null : T
 
 /**
  * A `Response` that remembers the type of its JSON body, as the client reads it, for the typed API client
