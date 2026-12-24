@@ -148,6 +148,34 @@ describe.each([...RUNTIMES])('what nobody caught on %s', (runtime) => {
     )
   }, 30_000)
 
+  test('a call of the app that ends with its visitor is no failure', async () => {
+    // A service that answers nobody.
+    using silent = Bun.serve({ port: 0, fetch: () => new Promise<Response>(() => {}) })
+    const routes = `{
+  '/ask': async (ctx) => {
+    const { signal } = ctx.request
+    void fetch('${silent.url}', { signal })
+    const left = new Promise((next) => signal.addEventListener('abort', next))
+    console.log('asked')
+    await left
+    await sleep(50)
+    console.log('the visitor left')
+    return new Response()
+  },
+}`
+    const server = await serveProcess(runtime, app(routes), { workers: 1 })
+    await server.pids(1)
+    const visitor = new AbortController()
+    const answer = fetch(`${server.url}/ask`, { signal: visitor.signal }).catch(() => 'left')
+    expect(await until(() => server.log().includes('asked'), 5000)).toBe(true)
+    visitor.abort()
+    expect(await answer).toBe('left')
+    expect(await until(() => server.log().includes('the visitor left'), 5000)).toBe(true)
+    expect(heard(server)).toEqual([])
+    // Bun does not know the request of its own `fetch`, and so nobody can say it there.
+    if (runtime !== 'bun') expect(server.log()).not.toContain('[fyrqo]')
+  }, 30_000)
+
   test("the app's own listeners have these errors to themselves, and decide what becomes of the process", async () => {
     // A tracker of errors: it ends the process unless somebody else listens too.
     const first = `

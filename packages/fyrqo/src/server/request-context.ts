@@ -170,8 +170,9 @@ export function requestObservers(app: App) {
     status: number,
     label: string,
   ): void => {
-    // A stream cut short by its client: not the app's error (a request's is answered in `fromThrown`).
-    if (where === 'stream' && clientGone(error, ctx.request)) return
+    // A stream, or work beside the answer, that ends with its client: not the app's error (a request's is answered in
+    // `fromThrown`).
+    if ((where === 'stream' || where === 'background') && clientGone(error, ctx.request)) return
     const { platform, requestId } = ctx
     if (app.options?.dev) console.error(`[fyrqo] ${label} (request ${requestId}):`, error)
     else
