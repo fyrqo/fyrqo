@@ -6532,7 +6532,7 @@ function translationStore(options: {
 | `I18nState` | The request's locale, in the render scope (set by the server for each request). |
 | `LocaleInfo` | A locale and its own name (`Español`), for language pickers. |
 | `MessageCatalog` | A per-locale dictionary from `fyrqo i18n export --locale <code>` for offline indexing. |
-| `SwapHooks` | What the client router (or the swap) calls around a page swap. |
+| `SwapHooks` | What is called around a page swap. |
 | `Tag` | A message's tag. |
 | `TranslationBatch` | A batch for one locale, translated from `from` (the source, or the locale's `from`). |
 | `TranslationProvider` | Function provider for a translation job. |
@@ -6611,7 +6611,8 @@ A per-locale dictionary from `fyrqo i18n export --locale <code>` for offline ind
 
 #### `SwapHooks`
 
-What the client router (or the swap) calls around a page swap: catalogs first, then the locale.
+What is called around a page swap: `prepare` loads the catalogs of the next page, `apply` sets its locale. The client
+router loads catalogs by itself, as it can change pages before an island has loaded this module.
 
 | Member | Type | What it is |
 | --- | --- | --- |
