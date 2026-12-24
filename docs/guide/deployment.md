@@ -330,9 +330,10 @@ When it starts more than one worker, the server names what your app uses of the 
 `server.workers: 1`. Cloudflare, Vercel, Netlify and AWS Lambda start more instances by themselves: the options
 do nothing there, and the build says so when one is set.
 
-For shared SQLite state point each process at the same writable local file. The default
-`:memory:` database stays private. File-backed connections enable WAL and wait up to five
-seconds on a busy database. Keep writable space for the WAL and shared-memory files.
+For shared SQLite state point each process at the same writable local file. The default `:memory:` database stays
+private. A write waits up to five seconds for the other writers. SQLite keeps
+[two more files](/docs/storage#the-files-of-a-sqlite-database) beside a database that Fyrqo made, so a plain copy is
+no backup.
 
 The managed adapters pass the visitor's address: AWS's event has it, Netlify's context, and a header that Vercel writes.
 Requests without an address share one [IP limit](/docs/sessions#rate-limits), and the log says so.

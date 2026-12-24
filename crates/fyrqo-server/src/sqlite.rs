@@ -260,7 +260,7 @@ impl Sqlite {
         let file = conn.path().filter(|file| !file.is_empty());
         if !path.is_empty() && path != fyrqo::defaults::SQLITE_PATH {
             conn.busy_timeout(WAIT).map_err(err)?;
-            if let (0, Some(file)) = (wal(&conn).map_err(err)?, file) {
+            if let (true, Some(file)) = (made(&conn).map_err(err)?, file) {
                 // A server started in another folder than before begins with one.
                 eprintln!("[fyrqo] new, empty database: {file}");
             }
@@ -311,12 +311,16 @@ impl Sqlite {
     }
 }
 
-/// WAL, so that reads and the one writer of a file don't wait for each other. SQLite's own wait does not cover this
-/// change, which needs the file for itself: several programs that open a new file at once try again here. Returns how
-/// many pages the file had before: a new one has none.
-fn wal(conn: &rusqlite::Connection) -> rusqlite::Result<i64> {
+/// Whether the file is new: it has no pages yet. A new one gets WAL, so that reads and its one writer don't wait for each
+/// other. The mode stays in the file, so one that exists keeps its own: other programs and a backup may count on it, and
+/// a file that can only be read has no other. SQLite's own wait does not cover this change, which needs the file for
+/// itself: several programs that open a new file at once try again here.
+fn made(conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
     let start = Instant::now();
-    let change = |pages: i64| conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(pages));
+    let change = |pages: i64| match pages {
+        0 => conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(true)),
+        _ => Ok(false),
+    };
     loop {
         match conn.query_row("PRAGMA page_count", [], |row| row.get(0)).and_then(change) {
             Err(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) && start.elapsed() < WAIT => {

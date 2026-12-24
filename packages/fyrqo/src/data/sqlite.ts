@@ -165,7 +165,10 @@ function transactionHandle(c: Connection, depth: number, live: () => boolean): D
 /** How long a write waits for another writer, from `since` on: the milliseconds left. */
 const waitFrom = (since: number): number => since + SQLITE_BUSY_TIMEOUT - performance.now()
 
-/** WAL, so that reads and the one writer of a file don't wait for each other. The mode stays in the file. */
+/**
+ * A new file gets WAL, so that reads and its one writer don't wait for each other. The mode stays in the file, so one
+ * that exists keeps its own: other programs and a backup may count on it, and a file that can only be read has no other.
+ */
 async function connect(path: string): Promise<Opened> {
   const c = await driver(path).catch(async (e: unknown) => {
     // A `file:` address names its file in its own way.
@@ -182,8 +185,9 @@ async function connect(path: string): Promise<Opened> {
         () => waitFrom(start),
         () => {
           const [size] = rows<{ page_count: number }>(c, 'PRAGMA page_count', [])
+          if (size?.page_count !== 0) return false
           c.prepare('PRAGMA journal_mode = WAL').all()
-          return size?.page_count === 0
+          return true
         },
       )
       // A server started in another folder than before begins with one.
