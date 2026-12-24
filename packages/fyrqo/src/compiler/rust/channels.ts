@@ -19,6 +19,12 @@ const FORMS =
 const property = (node: Node): string | undefined =>
   node.type === 'MemberExpression' && !node.computed ? node.property.name : undefined
 
+/** `.orders`, or `['support-chat']` for a name that needs the quotes. */
+const channelName = ({ computed, property: key }: Node): string | undefined => {
+  if (!computed) return key.name
+  return key.type === 'Literal' && typeof key.value === 'string' ? key.value : undefined
+}
+
 /** `ctx.channels.<name>`, as its Rust sender. */
 function senderOf(em: ChannelEmitter, node: Node, scope: Scope): string | undefined {
   const e = unwrapTs(node)
@@ -28,7 +34,7 @@ function senderOf(em: ChannelEmitter, node: Node, scope: Scope): string | undefi
   const root = unwrapTs(all.object)
   const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
   if (b?.kind !== 'ctx') return undefined
-  const name = property(e)
+  const name = channelName(e)
   if (name === undefined) em.fail(e, `Name the channel in the code: ${FORMS}.`)
   return `${b.rust}.channel(${rustStr(name)})?`
 }

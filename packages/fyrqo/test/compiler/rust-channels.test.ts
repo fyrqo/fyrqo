@@ -32,6 +32,12 @@ test('a route sends to a channel, and closes the connections of a room', () => {
   expect(code).toMatch(/\.to\(&.*\)\?\.close\(&fyrqo::error\(fyrqo::js::status\(&/)
 })
 
+test('a channel whose name needs quotes is named in brackets', () => {
+  expect(endpoint("ctx.channels['support-chat'].to('a').emit('b'); return json({})")).toMatch(
+    /\.channel\("support-chat"\)\?\.to\(/,
+  )
+})
+
 test('a handler closes its own connection and those of a room', () => {
   const code = handler(`conn.close(error(401, 'Signed out')); conn.to(data).close(notFound())`)
   expect(code).toContain('.close(&fyrqo::error(fyrqo::js::status(&')
