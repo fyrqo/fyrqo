@@ -26,7 +26,7 @@ import {
 import { unlessError } from '#router/answers'
 import { bindCodecs, bindErrors, bodies, buffered } from '#router/codecs'
 import { folderParams } from '#router/match'
-import { verifyHookLists } from '#router/rules'
+import { verifyModules } from '#router/rules'
 import type * as Spec from '#spec'
 import { installStoreSync } from '#store/sync'
 import { type Access, admitted, ask, checksOf } from './access.ts'
@@ -135,7 +135,7 @@ export function createHandler(app: App): Handler {
  * writes passes the parts the app uses, so an app without them bundles none of their code.
  */
 export function createAppHandler(app: App): Handler {
-  verifyHookLists(app.routes, app.hooks, app.channels)
+  verifyModules(app.routes, app.hooks, app.channels)
   // `server.fetch`: the limits of the app's own `fetch` calls (`./outbound.ts`).
   configureFetch(app.options?.fetch)
   const dev = app.options?.dev ?? false

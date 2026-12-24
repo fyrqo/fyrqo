@@ -67,7 +67,17 @@ export const AREAS = {
     trusted: 'trusted.ts',
   },
   fmt: {},
-  i18n: { resolve: 'resolve.ts', message: 'message.ts', static: 'static.ts', swap: 'swap.ts' },
+  i18n: {
+    resolve: 'resolve.ts',
+    message: 'message.ts',
+    static: 'static.ts',
+    swap: 'swap.ts',
+    // Which file of a prerendered page its reader gets: a script the build writes into those pages, and the client
+    // router's part.
+    choose: 'choose.ts',
+    'open-file': 'open-file.ts',
+    files: 'files.ts',
+  },
   image: {},
   jobs: {},
   openapi: {
@@ -92,11 +102,12 @@ export const AREAS = {
     answers: 'answers.ts',
   },
   // `types`: the server's options, for the config and `fyrqo/server`, without the index whose `serve()` imports
-  // every host (a Workers app would type-check Node's modules).
+  // every host (a Workers app would type-check Node's modules). `listen`: the addresses in them, for the same reason.
   serve: {
     bun: 'hosts/bun.ts',
     node: 'hosts/node.ts',
     deno: 'hosts/deno.ts',
+    listen: 'listen.ts',
     // How a proxy's headers are read, for a host whose function reads them itself (AWS Lambda).
     proxy: 'proxy.ts',
     types: 'types.ts',

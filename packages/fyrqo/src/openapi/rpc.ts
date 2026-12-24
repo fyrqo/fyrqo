@@ -1,9 +1,11 @@
 import { BODY_LIMIT, RPC_MAX_VALUES } from '#config/defaults'
+import { isRecord } from '#config/guards'
 import { dropPrefetched } from '#config/prefetched'
 import type { RequestContext } from '#router'
-import { dataOf } from '#router/answers'
+import { dataOf, HttpError } from '#router/answers'
 import { reportError } from '#router/codecs'
 import type { Contract } from './contract.ts'
+import { ApiError } from './errors.ts'
 import {
   decoder,
   encode,
@@ -41,12 +43,33 @@ const protoType = 'application/proto'
 const jsonType = 'application/json'
 const errors = {
   invalid_argument: [3, 400],
+  not_found: [5, 404],
+  permission_denied: [7, 403],
   resource_exhausted: [8, 429],
+  aborted: [10, 409],
   unimplemented: [12, 501],
   internal: [13, 500],
+  unauthenticated: [16, 401],
 } as const
+type Code = keyof typeof errors
+/** What a handler's `error(status, message)` is on the wire. Any other status below 500 is a bad request. */
+const refusals: Readonly<Record<number, Code>> = {
+  401: 'unauthenticated',
+  403: 'permission_denied',
+  404: 'not_found',
+  409: 'aborted',
+  429: 'resource_exhausted',
+}
 
-function failure(grpc: boolean, code: keyof typeof errors): Response {
+/** Text as `grpc-message` carries it: printable ASCII but `%` as it is, else each byte of its UTF-8 as `%XX`. */
+const headerText = (text: string): string =>
+  Array.from(new TextEncoder().encode(text), (byte) =>
+    byte > 31 && byte < 127 && byte !== 37
+      ? String.fromCharCode(byte)
+      : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`,
+  ).join('')
+
+function failure(grpc: boolean, code: Code, message: string = code): Response {
   const [status, http] = errors[code]
   if (grpc)
     return new Response(null, {
@@ -54,10 +77,27 @@ function failure(grpc: boolean, code: keyof typeof errors): Response {
         'content-type': grpcType,
         'cache-control': 'no-transform',
         'grpc-status': String(status),
-        'grpc-message': code,
+        'grpc-message': headerText(message),
       },
     })
-  return Response.json({ code, message: code }, { status: http })
+  return Response.json({ code, message }, { status: http })
+}
+
+/** What the typed caller throws for an answer that is not the message: `problem` is the service's own `{ code, message }`. */
+async function refused(response: Response, limit: number): Promise<ApiError> {
+  let problem: unknown = null
+  if (contentType(response.headers) === jsonType)
+    problem = await read(response, limit)
+      .then((bytes): unknown => JSON.parse(new TextDecoder().decode(bytes)))
+      .catch(() => null)
+  else void response.body?.cancel().catch(() => {})
+  const said = isRecord(problem) ? problem : null
+  const error = new ApiError(response.status, said, response)
+  error.message =
+    typeof said?.message === 'string'
+      ? said.message
+      : `Connect request failed (HTTP ${response.status})`
+  return error
 }
 
 async function read(source: Request | Response, limit: number) {
@@ -152,6 +192,9 @@ function transport<I, O>(d: Descriptor, input: Schema<I>, output: Schema<O>) {
         })
       return new Response(payload, { headers: { 'content-type': protoType } })
     } catch (e) {
+      // The handler's own answer to the caller, no failure.
+      if (e instanceof HttpError && e.status < 500)
+        return failure(grpc, refusals[e.status] ?? 'invalid_argument', e.message)
       reportError(request, e, 'request')
       return failure(grpc, e instanceof TooLarge ? 'resource_exhausted' : 'internal')
     }
@@ -203,14 +246,13 @@ export function unaryRpc<I, O, const P extends string>(
         method: 'POST',
         headers,
         body,
-        redirect: 'error',
+        // Workers refuse `error`. An answer that redirects is refused below.
+        redirect: 'manual',
         ...(call.signal ? { signal: call.signal } : {}),
       })
       const response = await (call.fetch ?? fetch)(request)
-      if (response.status !== 200 || contentType(response.headers) !== protoType) {
-        void response.body?.cancel().catch(() => {})
-        throw new Error(`Connect request failed (HTTP ${response.status})`)
-      }
+      if (response.status !== 200 || contentType(response.headers) !== protoType)
+        throw await refused(response, maxBytes)
       const answer = output.parse(decode(await read(response, maxBytes)))
       dropPrefetched()
       return answer

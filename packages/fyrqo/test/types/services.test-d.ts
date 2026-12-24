@@ -131,6 +131,8 @@ interface Note {
   meta: Json
   list: List
   within: Note[]
+  found: (Note | undefined)[]
+  first: [on: Date | undefined, how: () => void]
   anything: unknown
 }
 const note = async () => json({} as Note)
@@ -154,6 +156,8 @@ interface Arrived {
   meta: Json
   list: Json[]
   within: Arrived[]
+  found: (Arrived | null)[]
+  first: [on: string | null, how: null]
   anything: unknown
 }
 expectTypeOf(wire.get('/plain')).resolves.toExtend<Arrived>()

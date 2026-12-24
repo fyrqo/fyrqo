@@ -83,7 +83,7 @@ import {
   validate,
 } from 'fyrqo/openapi'
 import type { RequestContext, RouteDef } from 'fyrqo/router'
-import { type HttpError, json, type TypedResponse } from 'fyrqo/server'
+import { type HookLocals, type HttpError, json, type TypedResponse } from 'fyrqo/server'
 
 // s: schemas whose type is inferred.
 const User = s.object({
@@ -226,8 +226,9 @@ expectTypeOf<RouteSpec['successor']>().toEqualTypeOf<string | undefined>()
 route({ status: 'gone' }, async () => new Response())
 // @ts-expect-error deprecation is `deprecated`, with its date
 route({ status: 'deprecated' }, async () => new Response())
+// A body as the handler gets it: a field with a default is always set, as in `params` and `query`.
 expectTypeOf<RouteInput<undefined, undefined, typeof User>['body']>().toEqualTypeOf<
-  Infer<typeof User>
+  ObjectOutput<typeof User.shape>
 >()
 expectTypeOf<RouteTypes<undefined, undefined, undefined, string>['response']>().toBeString()
 expectTypeOf<ResponseData<Promise<ReturnType<typeof json<{ a: 1 }>>>>>().toEqualTypeOf<{ a: 1 }>()
@@ -256,11 +257,24 @@ expectTypeOf<Contract<'GET', '/x'>['path']>().toEqualTypeOf<'/x'>()
 expectTypeOf(implement(getPost, async () => json({ title: 'x' })).contract).toEqualTypeOf(getPost)
 // @ts-expect-error the 2xx body is the contract's
 implement(getPost, async () => json({ title: 1 }))
+// @ts-expect-error beside a problem too
+implement(getPost, async (_ctx, { params }) => (params.id ? json({ title: 1 }) : problem(404)))
+// `ctx` can be typed as the endpoint's own, as in a plain handler: `RequestContext<'/api/posts/[id]'>`.
+type OwnContext = RequestContext<{ id: string }> & { locals: { user: { id: string } } }
+implement(getPost, async (ctx: OwnContext) => json({ title: ctx.locals.user.id }))
+route({ body: User }, async (ctx: OwnContext, { body }) => json({ by: ctx.locals.user.id, body }))
+const stamp = () => ({ locals: { at: 1 } })
+route({ before: [stamp] }, async (ctx: OwnContext & { locals: HookLocals<typeof stamp> }) =>
+  json({ by: ctx.locals.user.id, at: ctx.locals.at.toFixed() }),
+)
 // @ts-expect-error a contract has a method
 contract({ path: '/x' })
 
 // Errors as problem details.
-expectTypeOf(problem).toEqualTypeOf<(status: number, details?: ProblemDetails) => Response>()
+expectTypeOf(problem).toExtend<(status: number, details?: ProblemDetails) => Response>()
+expectTypeOf<
+  ResponseData<Promise<TypedResponse<{ a: 1 }> | ReturnType<typeof problem>>>
+>().toEqualTypeOf<{ a: 1 }>()
 expectTypeOf(invalid).toEqualTypeOf<(issues: Issue[]) => Response>()
 expectTypeOf<Infer<typeof Problem>>().toExtend<{ type: string; title: string; status: number }>()
 expectTypeOf<ProblemDetails['title']>().toEqualTypeOf<string | undefined>()

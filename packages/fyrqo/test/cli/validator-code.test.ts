@@ -27,6 +27,8 @@ const schema = {
     email: { type: 'string', format: 'email' },
     nested: { type: 'object', additionalProperties: { type: 'integer' } },
     extra: { type: 'string', default: '");throw Error("injected"); //' },
+    // One value of a list, from a branch where another has it as a single one.
+    ids: { type: 'array', items: { type: 'integer' } },
   },
   additionalProperties: false,
 }
@@ -56,6 +58,7 @@ test('compiled functions match interpreter values and ordered diagnostics with d
     },
     { count: '9007199254740993', constructor: 'abc', list: Array(500).fill(false) },
     { count: '', constructor: 'abcd😀', list: [], flag: 'false', email: 'a@b.example' },
+    { count: '1', constructor: 'abc', ids: '7', list: 'true' },
     JSON.parse('{"__proto__":{"admin":true},"count":"31","key\\"quoted":"other"}'),
     null,
     {},
@@ -70,6 +73,7 @@ test('compiled functions match interpreter values and ordered diagnostics with d
   const rust = validatorCode({ a: { body: schema }, b: { query: schema } }, 'rust')
   expect(rust).toContain('pub(super) const RULES')
   expect(rust.match(/fn v0\(/g)).toHaveLength(1)
+  expect(rust).toMatch(/\("ids",false,None,\|x,p,e,t\|v\d+\(&h::listed\(x,t\),p,e,t\)\)/)
 })
 
 test('a branch of a union is read up to its first issue, compiled and interpreted', async () => {

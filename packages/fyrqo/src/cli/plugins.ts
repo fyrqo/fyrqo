@@ -29,7 +29,7 @@ import { leavesOut, type PluginSelection } from './service-options.ts'
 
 /**
  * Whether `src/hooks.ts` exports `onStart` or `onStop`, read from its source: the server entry then carries the
- * lifecycle. An `export *` might, so it counts as one.
+ * lifecycle. An `export *` from a package might, so it counts as one.
  */
 export const hasLifecycle = (hooksFile: string): boolean =>
   mayExport(hooksFile, ['onStart', 'onStop']).length > 0

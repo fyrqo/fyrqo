@@ -130,7 +130,9 @@ fn incoming_body(body: Incoming, request_timeout: Duration) -> Body {
 /// Starts `app` with `options`, applying flags from `argv`.
 pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>) -> std::io::Result<Running> {
     let args = parse_args(argv).map_err(std::io::Error::other)?;
-    let (deploy_port, deploy_host) = crate::args::deploy_address(&args);
+    let env_port = std::env::var(d::ENV_PORT).ok();
+    let deploy_port = crate::args::deploy_port(&args, env_port.as_deref()).map_err(std::io::Error::other)?;
+    let (_, deploy_host) = crate::args::deploy_address(&args);
     let (options, _, _) = with_deploy_args(options, &args);
     // Before anything listens: a server that lacks a variable it needs must not take requests.
     let missing = options.missing_env();

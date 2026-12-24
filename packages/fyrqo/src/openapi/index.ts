@@ -44,6 +44,7 @@ export type {
   ResponseOf,
 } from './helpers.ts'
 export { openapiPath } from './path.ts'
+export { apiDts } from './paths-ts.ts'
 export { file, paginate, stream } from './responses.ts'
 export {
   type ApiSecuritySchemes,
@@ -98,5 +99,5 @@ export {
   type,
   useJsonSchemaConverter,
 } from './source.ts'
-export { apiDts, schemaToTs } from './types.ts'
+export { schemaToTs } from './types.ts'
 export { type Issue, validate } from './validate.ts'

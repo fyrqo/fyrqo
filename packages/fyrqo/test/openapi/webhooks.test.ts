@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { openapiDocument } from '../../src/openapi/document.ts'
+import { apiDts } from '../../src/openapi/paths-ts.ts'
 import { s } from '../../src/openapi/schema.ts'
-import { apiDts } from '../../src/openapi/types.ts'
 
 const Order = s.object({ id: s.string(), total: s.number() }).named('Order')
 

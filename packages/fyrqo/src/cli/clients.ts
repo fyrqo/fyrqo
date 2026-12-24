@@ -8,7 +8,7 @@ import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { CLIENTS_DIR, FETCH_TIMEOUT } from '#config/defaults'
 import { writeIfChanged } from '#config/fs'
 import { record } from '#config/guards'
-import { clientDts, openapiVersion, serverUrl } from '#openapi/client-types'
+import { clientDts, openapiVersion, operationsOf, serverUrl } from '#openapi/client-types'
 import type { ClientConfig, ResolvedConfig } from './config.ts'
 
 type Json = Record<string, unknown>
@@ -121,16 +121,11 @@ export interface ClientSync {
   file: string
   /** Operations typed. */
   operations: number
+  /** Which of them take a body that the client can't send, in words (`''` when it can send all). */
+  unsent: string
   /** Why the client has no (new) types, when that is so. */
   warning?: string
 }
-
-const OPS = ['get', 'post', 'put', 'patch', 'delete']
-const countOps = (doc: Json): number =>
-  Object.values(record(doc.paths) ?? {}).reduce<number>(
-    (n, item) => n + OPS.filter((m) => record(item)?.[m] !== undefined).length,
-    0,
-  )
 
 /**
  * Writes `.fyrqo/types/clients/<name>.d.ts` for each client and removes those of clients no longer configured.
@@ -145,25 +140,29 @@ export async function syncClients(
   const results: ClientSync[] = []
   for (const [name, client] of Object.entries(config.clients)) {
     const file = join(dir, `${name}.d.ts`)
-    const result: ClientSync = { name, file, operations: 0 }
+    const result: ClientSync = { name, file, operations: 0, unsent: '' }
     results.push(result)
     let loaded: LoadedDocument | undefined
     try {
       loaded = await readClient(config.root, client, options)
     } catch (e) {
-      const why = e instanceof Error ? e.message : String(e)
+      const why = messageOf(e)
+      result.warning = why
       // Offline, the copy was what failed; online, a service that is down leaves the last copy in use.
-      if (options.offline || sourceKind(client.openapi) !== 'url' || !existsSync(client.cache)) {
-        result.warning = why
+      if (options.offline || sourceKind(client.openapi) !== 'url' || !existsSync(client.cache))
+        continue
+      try {
+        loaded = { doc: readCache(client.cache), from: client.openapi }
+        result.warning = `${why}; typed from the copy in ${client.cache}`
+      } catch (e) {
+        result.warning = `${why}; ${messageOf(e)}`
         continue
       }
-      result.warning = `${why}; typed from the copy in ${client.cache}`
-      loaded = { doc: readCache(client.cache), from: client.openapi }
     }
     const { doc, from } = loaded
     const dts = clientDts(name, doc, { source: client.openapi, baseUrl: serverUrl(doc, from) })
     writeIfChanged(file, dts)
-    result.operations = countOps(doc)
+    Object.assign(result, operationsOf(doc))
   }
   // A client taken out of the config takes its types with it.
   if (existsSync(dir))
@@ -173,9 +172,16 @@ export async function syncClients(
   return results
 }
 
-/** A document `fyrqo sync` kept. */
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/** A document `fyrqo sync` kept: a committed file, which a merge can leave broken. */
 function readCache(file: string): Json {
-  const doc = record(JSON.parse(readFileSync(file, 'utf8')))
+  let doc: Json | undefined
+  try {
+    doc = record(JSON.parse(readFileSync(file, 'utf8')))
+  } catch (e) {
+    throw new Error(`${file}: ${messageOf(e)}`)
+  }
   if (!doc) throw new Error(`${file} is not a document`)
   return doc
 }

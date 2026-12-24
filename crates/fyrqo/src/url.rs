@@ -95,7 +95,11 @@ impl Url {
     }
     /// `url.searchParams.get(name)`.
     pub fn query(&self, name: &str) -> Option<String> {
-        query_pairs(self.search.trim_start_matches('?')).into_iter().find(|(k, _)| k == name).map(|(_, v)| v)
+        self.pairs().into_iter().find(|(k, _)| k == name).map(|(_, v)| v)
+    }
+    /// Each name and value of the query. Only its first `?` opens it: a second one belongs to a name.
+    pub(crate) fn pairs(&self) -> Vec<(String, String)> {
+        query_pairs(self.search.strip_prefix('?').unwrap_or(&self.search))
     }
 }
 
@@ -297,6 +301,13 @@ mod tests {
         assert_eq!(host("http", "[::1]"), ["[::1]", "[::1]", ""]);
         // `searchParams` is no value: a read by name is `query`.
         assert!(matches!(Url::new("http", "h", "/?a=1").get("searchParams"), Value::Undefined));
+    }
+
+    #[test]
+    fn only_the_first_question_mark_opens_the_query() {
+        let u = Url::new("http", "h.dev", "/p??n=1&m=2?");
+        let read = |name: &str| u.query(name);
+        assert_eq!((read("n"), read("?n"), read("m")), (None, Some("1".into()), Some("2?".into())));
     }
 
     #[test]

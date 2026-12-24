@@ -10,8 +10,8 @@ import { realPath } from '#config/fs'
 import { isRecord } from '#config/guards'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { jobFiles, jobsEntry, type QueueShare } from './jobs-build.ts'
-import { type SharedSchedules, schedulesNote } from './run-build.ts'
 import type { ResolvedService } from './services.ts'
+import { type SharedSchedules, schedulesNote } from './shared-schedules.ts'
 import { local, ownDrivers } from './worker-state.ts'
 
 interface Project {

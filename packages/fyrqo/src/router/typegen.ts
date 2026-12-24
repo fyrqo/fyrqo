@@ -5,7 +5,7 @@
  */
 import { dirname, relative } from 'node:path'
 import { compilePattern } from './match.ts'
-import { importPath, type ScanResult, urlPattern } from './scan.ts'
+import { importPath, type RouteFile, type ScanResult, urlPattern } from './scan.ts'
 
 /** A param of a pattern, as the matcher fills it in. */
 export interface PatternParam {
@@ -57,6 +57,9 @@ export interface RouteTypesOptions {
   hooks?: string
 }
 
+/** The layouts whose hooks run for a route: an endpoint alone draws none, and has the hooks of those above it. */
+const typedLayouts = (r: RouteFile): readonly string[] => r.ruleLayouts ?? r.layouts
+
 /** The text of `routes.d.ts`. */
 export function routeTypes(scan: ScanResult, options: RouteTypesOptions): string {
   return mergedRouteTypes([{ scan, options }])
@@ -88,7 +91,7 @@ export function mergedRouteTypes(
     if (parts.length > 1) {
       for (const r of scan.routes) {
         claim(`route:${r.pattern}`, options.routesDir)
-        for (const l of r.layouts) claim(`layout:${layoutId(options.routesDir, l)}`, l)
+        for (const l of typedLayouts(r)) claim(`layout:${layoutId(options.routesDir, l)}`, l)
       }
       for (const c of options.channels ?? []) claim(`channel:${c.name}`, c.file)
       for (const j of options.jobs ?? []) claim(`job:${j.name}`, j.file)
@@ -99,11 +102,12 @@ export function mergedRouteTypes(
       const fields = [`params: ${paramsType(r.pattern)}`]
       if (r.page) fields.push(`page: ${mod(r.page)}`)
       // Outermost first: their `before` hooks type the route's `ctx.locals`, and `LayoutProps` reads them.
-      const ids = r.layouts.map((l) => JSON.stringify(layoutId(options.routesDir, l)))
+      const above = typedLayouts(r)
+      const ids = above.map((l) => JSON.stringify(layoutId(options.routesDir, l)))
       fields.push(`layouts: [${ids.join(', ')}]`)
       if (r.endpoint) fields.push(`endpoint: ${mod(r.endpoint)}`)
       if (!routes.has(r.pattern)) routes.set(r.pattern, fields)
-      r.layouts.forEach((l, i) => {
+      above.forEach((l, i) => {
         const id = layoutId(options.routesDir, l)
         if (layouts.has(id)) return
         const pattern = urlPattern(folderOf(options.routesDir, l))

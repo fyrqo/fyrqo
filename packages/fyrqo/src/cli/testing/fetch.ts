@@ -1,4 +1,4 @@
-import type { ApiPaths, RoutePaths } from '#openapi/client'
+import type { AppPaths } from '#openapi/client'
 import { compilePattern } from '#router'
 
 /** What a matched key gives a function answer: the request, and the path's parameters (`{id}`, `[id]`). */
@@ -35,7 +35,7 @@ type ResponseOf<P, Key> = Key extends `${infer M} ${infer K}`
  * must answer with its response type; any other key (another service, a path the app doesn't type) takes any
  * answer.
  */
-export type MockRoutes<P = ApiPaths & RoutePaths> = {
+export type MockRoutes<P = AppPaths> = {
   [Key in OperationKey<P>]?: MockAnswer<ResponseOf<P, Key>>
 } & Record<string, MockAnswer>
 
@@ -93,7 +93,7 @@ function matchEntry(e: Entry, url: URL): Record<string, string> | undefined {
  * A key without an origin matches any origin. Keys of the app's own operations are typed by their responses. A
  * request no key matches fails with a 501 that names it, so a missing mock is never a silent network call.
  */
-export function mockFetch<P = ApiPaths & RoutePaths>(routes: MockRoutes<P>): MockedFetch {
+export function mockFetch<P = AppPaths>(routes: MockRoutes<P>): MockedFetch {
   const real = globalThis.fetch
   const calls: Request[] = []
   const table = Object.entries(routes).map(([key, answer]) => entry(key, answer))

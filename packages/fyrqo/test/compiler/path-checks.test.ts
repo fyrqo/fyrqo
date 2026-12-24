@@ -40,6 +40,11 @@ describe('what compares the path', () => {
     "const [, section] = ctx.url.pathname.split('/'); if (section === 'admin') refuse()",
     "const url = new URL(ctx.request.url); if (url.pathname === '/admin') refuse()",
     "let path = ''; if (ctx.locals.user) { path = ctx.url.pathname } if (path === '/admin') refuse()",
+    "const RULES = { '/admin': 'staff' }; if (RULES[ctx.url.pathname]) refuse()",
+    "const RULES = new Map([['/admin', 'staff']]); if (RULES.get(ctx.url.pathname)) refuse()",
+    "const ADMIN = new URLPattern({ pathname: '/admin/*' }); if (ADMIN.test(ctx.url)) refuse()",
+    "if (new URLPattern('/admin/*').exec({ pathname: ctx.url.pathname })) refuse()",
+    "if (ctx.url.href.includes('/admin')) refuse()",
   ])
     test(check, () => {
       expect(lines(`\n${check}`)).toEqual([2])
@@ -52,6 +57,11 @@ describe('what does not', () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: source code
     'log(`${ctx.request.method} ${ctx.url.pathname}`)',
     'metrics.count(ctx.url.pathname)',
+    'const seen = {}; seen[ctx.url.pathname] = 1',
+    'const cache = new Map(); const hit = cache.get(ctx.url.pathname)',
+    "const TITLES = new Map([['home', 1]]); log(TITLES.get(ctx.url.pathname.length))",
+    "if (ctx.url.href.includes('utm_source')) refuse()",
+    'if (/^https:/.test(ctx.url.href)) refuse()',
     'if (ctx.url.pathname.length > 2048) refuse()',
     "if (ctx.url.pathname.endsWith('/')) refuse()",
     "if (ctx.url.pathname.endsWith('.png')) refuse()",

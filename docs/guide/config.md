@@ -827,13 +827,15 @@ These can't be changed, and this is why.
 | `SQLITE_BUSY_PAUSE` | `25` | The longest pause between two tries while another process writes to a SQLite file. |
 | `DATA_FILES_TEMP_AGE` | `3600000` | From this age on, a temporary file of `ctx.files` was left by a crash and is removed. |
 | `SCHEMA_MAX_ISSUES` | `100` | Bounded error response on both runtimes. |
+| `SCHEMA_LARGE_BODY` | `65536` | How a long body for a library's schema is checked, so that a million wrong values cost no memory. The answer is the same. |
+| `SCHEMA_SAMPLE` | `300` | How a long body for a library's schema is checked, so that a million wrong values cost no memory. The answer is the same. |
 | `SCHEMA_MAX_DEPTH` | `64` | How many lists and objects inside each other a check goes through, on both runtimes. |
 | `JOBS_CRON_CATCHUP` | `60` | How far back a call of the host's scheduler looks for a missed run, where all instances share the locks. |
 | `SCHEMA_FORMAT_EMAIL` | `"^[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_FORMAT_UUID` | `"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_FORMAT_URI` | `"^[a-zA-Z][a-zA-Z0-9+.-]*:[^\\t\\n\\v\\f\\r \\u00a0\\u168…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
-| `SCHEMA_FORMAT_DATE` | `"^\\d{4}-\\d{2}-\\d{2}$"` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
-| `SCHEMA_FORMAT_DATE_TIME` | `"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z\|[…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
+| `SCHEMA_FORMAT_DATE` | `"^(?:\\d{4}-(?:(?:0[13578]\|1[02])-(?:0[1-9]\|[12]\\d\|3[01]…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
+| `SCHEMA_FORMAT_DATE_TIME` | `"^(?:\\d{4}-(?:(?:0[13578]\|1[02])-(?:0[1-9]\|[12]\\d\|3[01]…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_NUMERIC` | `"^-?(?:\\d+(?:\\.\\d*)?\|\\.\\d+)(?:[eE][+-]?\\d+)?$"` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_PATTERN_CACHE` | `256` | A bound on memory, not on behaviour: a pattern past it still validates, compiled again on each use. |
 | `NAV_HEADER` | `"x-fyrqo-nav"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |

@@ -224,7 +224,9 @@ export default ({ data }: PageProps<'/account'>) => <h1>Hello {data.name}</h1>
 - **A layout's** are typed on `RequestContext<'/route'>` of every route below it, and on the layout's own
   (`RequestContext<'/(app)'>`).
 - **A page's or endpoint's** are typed on that route's `RequestContext<'/route'>`.
-- **A method's** (`route({ before })`) are typed on its handler's `ctx`.
+- **A method's** (`route({ before })`) are typed on its handler's `ctx`. For the others name the route there too, as in a
+  plain handler: `route({ body }, async (ctx: RequestContext<'/teams/[id]'>, { body }) => …)`. `implement()` takes the
+  same. Such a `ctx` has the method's own when you add `& { locals: HookLocals<typeof hook> }`.
 
 A local no hook adds is `unknown` (`ctx.locals.usr.name` fails to type-check). `Locals` still types what `handle` or
 your own code sets ([an example](/docs/sessions#guards)), and `HookLocals<typeof hook>` names
