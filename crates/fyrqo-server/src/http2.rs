@@ -1,7 +1,7 @@
 //! The answers of an HTTP/2 connection. One whose client takes nothing of it ends alone: the other answers of the
 //! connection go on. (A client that reads nothing at all loses its connection: `listeners::Taken`.)
 
-use crate::connections::Busy;
+use crate::connections::AtWork;
 use crate::idle::Open;
 use bytes::Bytes;
 use fyrqo::Body;
@@ -63,11 +63,11 @@ pub(crate) struct Sent {
     pieces: bool,
     /// The connection is not idle until the client has room for the last piece.
     _stream: Option<Open>,
-    _busy: Option<Busy>,
+    _busy: AtWork,
 }
 
 impl Sent {
-    pub(crate) fn new(body: Body, version: http::Version, stream: Option<Open>, busy: Option<Busy>) -> Sent {
+    pub(crate) fn new(body: Body, version: http::Version, stream: Option<Open>, busy: AtWork) -> Sent {
         Sent { body, rest: Bytes::new(), pieces: version == http::Version::HTTP_2, _stream: stream, _busy: busy }
     }
 }

@@ -60,6 +60,7 @@ const APP = `async (request, platform) => {
     const body = new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('begun')) })
     return new Response(body, { headers: { 'content-type': type } })
   }
+  if (pathname === '/large') return new Response('x'.repeat(16 << 20))
   if (pathname === '/echo') {
     const { socket, response } = platform.ctx.upgradeWebSocket(request)
     socket.addEventListener('message', (e) => socket.send(e.data))
@@ -222,6 +223,20 @@ describe.if(RUNTIMES.includes('node'))('on Node', () => {
       expect(await until(() => b.seen().includes('done'), 2000)).toBe(true)
       expect(await get(dial(server.port), '/')).toContain('200 OK')
     })
+
+  test('an answer is at work until its last byte is out', async () => {
+    await fresh()
+    const [a, b] = [dial(server.port), dial(server.port)]
+    a.socket.write(request('/large', 'connection: close\r\n'))
+    a.socket.pause()
+    await get(b, '/events', 'begun')
+    await Bun.sleep(200)
+    for (let i = 0; i < 80; i++) dial(server.port)
+    expect(await get(dial(server.port), '/', '}')).toContain('503 Service Unavailable')
+    a.socket.resume()
+    expect(await until(() => !a.open(), 5000)).toBe(true)
+    expect(a.seen().length).toBeGreaterThan(16 << 20)
+  })
 
   test('many who come at once have an answer each: those there is room for, and the others a 503', async () => {
     await fresh()

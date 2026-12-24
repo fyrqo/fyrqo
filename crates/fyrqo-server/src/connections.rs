@@ -9,8 +9,12 @@
 use crate::options::ServeOptions;
 use fyrqo::defaults as d;
 use std::collections::{BTreeMap, HashMap};
+use std::io::{IoSlice, Result as IoResult};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_util::sync::CancellationToken;
 
 /// The open connections of the server.
@@ -226,6 +230,88 @@ impl Drop for Busy {
             one.place = place;
             open.idle.insert(place, self.held.name);
         }
+    }
+}
+
+/// The requests of an HTTP/1.1 connection whose answers hyper has as a whole. They are at work until the client has room
+/// for the last byte: hyper takes a large answer at once, and it may be on its way for long.
+#[derive(Clone, Default)]
+pub(crate) struct Leaving(Arc<Mutex<Vec<Busy>>>);
+
+impl Leaving {
+    /// `busy` until the connection has been flushed, once this drops.
+    pub fn after(&self, busy: Option<Busy>) -> AtWork {
+        AtWork { busy, leaving: Some(self.clone()) }
+    }
+
+    fn flushed(&self) {
+        let out = std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner));
+        drop(out);
+    }
+}
+
+/// A request at work until its answer is out.
+#[derive(Default)]
+pub(crate) struct AtWork {
+    busy: Option<Busy>,
+    leaving: Option<Leaving>,
+}
+
+impl From<Option<Busy>> for AtWork {
+    fn from(busy: Option<Busy>) -> AtWork {
+        AtWork { busy, leaving: None }
+    }
+}
+
+impl Drop for AtWork {
+    fn drop(&mut self) {
+        if let (Some(busy), Some(leaving)) = (self.busy.take(), &self.leaving) {
+            leaving.0.lock().unwrap_or_else(PoisonError::into_inner).push(busy);
+        }
+    }
+}
+
+/// A connection that tells when all that was written to it is out.
+pub(crate) struct Flushed<S> {
+    pub stream: S,
+    /// `None` without a limit.
+    pub leaving: Option<Leaving>,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Flushed<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<IoResult<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Flushed<S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<IoResult<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[IoSlice<'_>],
+    ) -> Poll<IoResult<usize>> {
+        Pin::new(&mut self.stream).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+
+    /// hyper asks for it once it has nothing left to write.
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<IoResult<()>> {
+        let flushed = ready!(Pin::new(&mut self.stream).poll_flush(cx));
+        if let Some(leaving) = &self.leaving {
+            leaving.flushed();
+        }
+        Poll::Ready(flushed)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<IoResult<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
     }
 }
 

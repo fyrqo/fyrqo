@@ -13,6 +13,9 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+/// More than the system keeps for a client that does not read.
+const LARGE: usize = 16 << 20;
+
 async fn serve(limits: &str, more: &str) -> Running {
     let app = App::builder()
         .api(Method::GET, "/", |_| async { Ok(fyrqo::text("done", 200)) })
@@ -29,6 +32,7 @@ async fn serve(limits: &str, more: &str) -> Running {
             let first = futures_util::stream::once(async { Ok(Bytes::from("begun")) });
             Ok(Response::new(Body::stream(futures_util::StreamExt::chain(first, futures_util::stream::pending()))))
         })
+        .api(Method::GET, "/large", |_| async { Ok(fyrqo::text("x".repeat(LARGE), 200)) })
         .channel(Channel::new("room"))
         .build()
         .unwrap();
@@ -150,6 +154,24 @@ async fn a_busy_one_stays_and_a_new_one_gets_a_503_and_is_closed_a_health_check_
         assert!(Client::dial(&server).await.get("/", "done").await.contains("200 OK"), "{begins}");
         server.stop().await;
     }
+}
+
+#[tokio::test]
+async fn an_answer_is_at_work_until_its_last_byte_is_out() {
+    let server = serve(r#"{ "connections": 1 }"#, "").await;
+    let mut a = Client::dial(&server).await;
+    a.0.write_all(b"GET /large HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut flood = Vec::new();
+    for _ in 0..80 {
+        flood.push(Client::dial(&server).await);
+    }
+    let refused = Client::dial(&server).await.get("/", "}").await;
+    let mut whole = Vec::new();
+    let read = a.0.read_to_end(&mut whole).await;
+    assert!(read.is_ok() && whole.len() > LARGE, "{} bytes, {read:?}", whole.len());
+    assert!(refused.contains("503 Service Unavailable"), "{refused}");
+    server.stop().await;
 }
 
 #[tokio::test]
