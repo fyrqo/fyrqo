@@ -6,7 +6,13 @@ import { isRecord } from '#config/guards'
 import { TRUSTED_TYPES_KEY } from '#config/keys'
 import { trustedHTML } from '#dom/trusted'
 import type { ManifestIcon } from '../../src/cli/icons.ts'
-import { type PwaConfig, registerScript, resolvePwa, writePwa } from '../../src/cli/pwa.ts'
+import {
+  builtWorker,
+  type PwaConfig,
+  registerScript,
+  resolvePwa,
+  writePwa,
+} from '../../src/cli/pwa.ts'
 import { serviceWorker, swLoads } from '../../src/cli/pwa-worker.ts'
 import { scriptJson } from '../../src/config/text.ts'
 import { buildApp, linkFyrqo, projects } from './fixtures/app.ts'
@@ -202,23 +208,23 @@ describe('under Trusted Types', () => {
   })
 })
 
-test('a build says when browsers will not offer to install the app: it has no icon', () => {
+test('a build says when browsers will not offer to install the app: it has no icon', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fyrqo-pwa-'))
   const warn = spyOn(console, 'warn').mockImplementation(() => {})
   const icon: ManifestIcon = { src: '/i.png', sizes: '192x192', type: 'image/png', purpose: 'any' }
-  const warned = (pwa: PwaConfig, icons: ManifestIcon[] = [], dev = false): boolean => {
+  const warned = async (pwa: PwaConfig, icons: ManifestIcon[] = [], dev = false) => {
     warn.mockClear()
     const resolved = resolvePwa(pwa, { name: 'Shop' })
-    if (resolved) writePwa(resolved, icons, dir, dev)
+    if (resolved) await writePwa(resolved, icons, dir, dev)
     return warn.mock.calls.some(([line]) => /`pwa` has no icon.*Set `icon`/.test(String(line)))
   }
   try {
-    expect(warned({})).toBe(true)
-    expect(warned({}, [icon])).toBe(false)
-    expect(warned({ manifest: { icons: [icon] } })).toBe(false)
+    expect(await warned({})).toBe(true)
+    expect(await warned({}, [icon])).toBe(false)
+    expect(await warned({ manifest: { icons: [icon] } })).toBe(false)
     // An app that only opens offline needs none, and dev says nothing on every change.
-    expect(warned({ display: 'browser' })).toBe(false)
-    expect(warned({}, [], true)).toBe(false)
+    expect(await warned({ display: 'browser' })).toBe(false)
+    expect(await warned({}, [], true)).toBe(false)
   } finally {
     warn.mockRestore()
     rmSync(dir, { recursive: true, force: true })
@@ -248,9 +254,12 @@ test('a build with its worker and its manifest in a folder, and with a manifest 
     const { clientDir } = await buildApp(app(nested))
     const read = (path: string) => readFileSync(join(clientDir, path), 'utf8')
     expect(JSON.parse(read(manifestPath))).toMatchObject({ name: 'Shop', scope: '/shop/' })
-    // The worker knows of the app what its answers do not say.
-    for (const line of ['PRECACHE = ["/shop/"]', 'LANGUAGE = {}', 'SESSIONS = true'])
-      expect(read('/shop/sw.js')).toContain(`const ${line}\n`)
+    // The worker knows of the app what its answers do not say. It is written without its comments.
+    const worker = read('/shop/sw.js')
+    const cache = /"(fyrqo-[0-9a-z]+)"/.exec(worker)?.[1] ?? ''
+    const options = { cache, precache: ['/shop/'], assetsPrefix: '/_fyrqo/' }
+    expect(worker).toBe(await builtWorker({ ...options, sessions: true, language: {} }))
+    expect(worker.length).toBeLessThan(serviceWorker(options).length / 2)
     expect(icon()).toBe(true)
     warn.mockClear()
     const own = '{"name":"Mine","icons":[{"src":"/i.png","sizes":"512x512"}]}'

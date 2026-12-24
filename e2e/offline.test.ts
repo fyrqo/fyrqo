@@ -240,9 +240,11 @@ test(
   () =>
     visitor(shop, async (page, context) => {
       const worker = await (await fetch(`${shop.origin}/sw.js`)).text()
-      const next = worker.replace(/const CACHE = "([^"]+)"/, 'const CACHE = "$1next"')
       const names = () => page.evaluate(() => caches.keys())
       const before = await names()
+      const own = before.find((name) => !name.includes('.')) ?? ''
+      const next = worker.replaceAll(own, `${own}next`)
+      expect(next).not.toBe(worker)
       /** The next worker's install: what it ends as. */
       const update = () =>
         page.evaluate(async () => {

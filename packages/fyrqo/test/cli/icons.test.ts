@@ -170,7 +170,7 @@ test('Tauri icons: desktop set, iOS at the catalog sizes (opaque), Android at it
   rmSync(root, { recursive: true })
 })
 
-test('pwa: manifest from the config, a service worker listing the build files, one registration script', () => {
+test('pwa: manifest from the config, a service worker for the build, one registration script', async () => {
   expect(() => resolvePwa(true, {})).toThrow('set `name`')
   expect(resolvePwa(false, { name: 'x' })).toBeUndefined()
   const pwa = resolvePwa(
@@ -201,7 +201,7 @@ test('pwa: manifest from the config, a service worker listing the build files, o
   const icons = [
     { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' as const },
   ]
-  const head = writePwa(pwa, icons, client, false)
+  const head = await writePwa(pwa, icons, client, false)
   expect(head).toBe(
     `<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#0b0b0f">${registerScript('/sw.js', '/')}`,
   )
@@ -210,22 +210,22 @@ test('pwa: manifest from the config, a service worker listing the build files, o
   )
   const sw = readFileSync(join(client, 'sw.js'), 'utf8')
   // Pages only: the build files they load are found at install, not the whole build.
-  expect(sw).toContain('const PRECACHE = ["/","/offline"]')
-  expect(sw).toContain('const FALLBACK = "/offline"')
-  expect(sw).toMatch(/const CACHE = "fyrqo-[0-9a-z]+"/)
+  expect(sw).toContain('["/","/offline"]')
+  expect(sw).not.toContain('island-abc')
   // It is valid script.
   expect(() => new Function(sw)).not.toThrow()
   // A new build (other files) gets a new cache.
   writeFileSync(join(client, '_fyrqo', 'island-def.js'), '')
-  writePwa(pwa, icons, client, false)
-  const cacheOf = (text: string) => /const CACHE = "([^"]+)"/.exec(text)?.[1]
+  await writePwa(pwa, icons, client, false)
+  const cacheOf = (text: string) => /"(fyrqo-[0-9a-z]+)"/.exec(text)?.[1]
+  expect(cacheOf(sw)).toBeDefined()
   expect(cacheOf(readFileSync(join(client, 'sw.js'), 'utf8'))).not.toBe(cacheOf(sw))
   // So does a worker with other rules (a Fyrqo that keeps less): its code is part of the name, not the files alone.
   const files = [['/_fyrqo/island-abc.js'], ['/', '/offline'], '/offline']
   expect(cacheOf(sw)).not.toBe(`fyrqo-${Bun.hash(JSON.stringify(files)).toString(36)}`)
   // Dev: the manifest, but no worker.
   rmSync(join(client, 'sw.js'))
-  expect(writePwa(pwa, icons, client, true)).not.toContain('<script>')
+  expect(await writePwa(pwa, icons, client, true)).not.toContain('<script>')
   expect(existsSync(join(client, 'sw.js'))).toBe(false)
   rmSync(client, { recursive: true })
 })

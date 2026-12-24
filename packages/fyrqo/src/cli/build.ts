@@ -1285,7 +1285,7 @@ export async function build(
     manifestIcons = icons.manifest
   }
   if (config.pwa)
-    generated += writePwa(config.pwa, manifestIcons, clientDir, dev, {
+    generated += await writePwa(config.pwa, manifestIcons, clientDir, dev, {
       assetsPrefix,
       publicDir: config.publicDir,
       sessions: Boolean(config.app.session),
