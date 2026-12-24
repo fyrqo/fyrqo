@@ -8,7 +8,12 @@ const SSE = { headers: { accept: 'text/event-stream' } }
 
 /** A visitor over SSE: every frame they get, and whether the stream has ended. */
 async function visit(send: Send, path: string) {
-  const res = await send(path, SSE)
+  // One past the limit gets in when another has ended, which its host may notice later.
+  let res = await send(path, SSE)
+  for (let t = 0; t < 100 && res.status === 429; t++) {
+    await Bun.sleep(50)
+    res = await send(path, SSE)
+  }
   const reader = (res.body as ReadableStream<Uint8Array>).getReader()
   const dec = new TextDecoder()
   let buf = ''
@@ -44,8 +49,38 @@ const message = (send: Send, name: string, who: { id: string; token: string }, f
     body: typeof frame === 'string' ? frame : JSON.stringify(frame),
   })
 
+/** The channel `quota`, whose limits one visitor goes past: with a call, an event and a connection. */
+export async function quotaScript(send: Send): Promise<unknown[]> {
+  const open = () => visit(send, '/_fyrqo/ch/quota')
+  const [a, b] = [await open(), await open()]
+  const full = await send('/_fyrqo/ch/quota', SSE)
+  const refused = [full.status, full.headers.get('retry-after'), await full.text()]
+  const asks = [1, 2, 3, 4].map((id) => ({ t: 'rpc', id, m: 'ask', d: `question ${id}` }))
+  const lines = [{ t: 'ping' }, ...asks, { t: 'emit', e: 'say', d: 'too late' }]
+  const text = lines.map((line) => JSON.stringify(line)).join('\n')
+  const status = (await message(send, 'quota', a, text)).status
+  await a.until(7)
+  await message(send, 'quota', b, asks[0])
+  await b.until(2)
+  await a.close()
+  // The one that has ended makes room.
+  const c = await open()
+  await message(send, 'quota', c, asks[1])
+  await c.until(2)
+  await b.close()
+  await c.close()
+  // Refusals may come before the answers. The seconds that are left depend on the clock.
+  const frames = [a, b, c].map((who) =>
+    who.frames
+      .slice(1)
+      .map((frame) => JSON.stringify(frame).replace(/"retryAfter":[1-9]\d*}/, '"retryAfter":0}'))
+      .sort(),
+  )
+  return [status, refused, frames]
+}
+
 /** Three visitors of the channel `desk`, which an endpoint sends to and closes (`ctx.channels`). */
-export async function deskScript(send: Send): Promise<unknown[]> {
+async function deskScript(send: Send): Promise<unknown[]> {
   const open = () => visit(send, '/_fyrqo/ch/desk')
   const [a, b] = [await open(), await open()]
   const desk = async (query: string) => {
@@ -70,7 +105,7 @@ export async function deskScript(send: Send): Promise<unknown[]> {
 }
 
 /** Two visitors over SSE + POST: every frame each of them gets, and every status. */
-export async function channelScript(send: Send): Promise<unknown[]> {
+async function channelScript(send: Send): Promise<unknown[]> {
   const open = (query = '') => visit(send, `/_fyrqo/ch/chat${query}`)
   const a = await open()
   await a.until(2)
@@ -130,6 +165,9 @@ export async function channelScript(send: Send): Promise<unknown[]> {
     )
   return [ok, statuses, ids(a.frames), ids(b.frames), refusals]
 }
+
+/** What is asked of each channel. */
+export const channelScripts = { chat: channelScript, desk: deskScript, quota: quotaScript }
 
 /** The frames of one call over a WebSocket. */
 export async function socketFrames(origin: string): Promise<Record<string, unknown>[]> {

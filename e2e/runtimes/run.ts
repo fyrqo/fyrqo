@@ -15,6 +15,7 @@ import { loadConfig } from '../../packages/fyrqo/src/cli/config.ts'
 import { prerenderPages } from '../../packages/fyrqo/src/cli/prerender.ts'
 import type { RustWorkerOptions } from '../../packages/fyrqo/src/cli/rust.ts'
 import { pathRules } from '../../packages/fyrqo/src/router/rules.ts'
+import { quotaScript } from '../../scripts/rust-parity-channel.ts'
 
 const root = join(import.meta.dir, '..', '..')
 const example = join(root, 'examples', 'basic')
@@ -421,6 +422,34 @@ async function checkSenders(origin: string): Promise<boolean> {
   return ok
 }
 
+/** The limits of the channel `quota`, counted in its Durable Object. */
+async function checkQuota(origin: string): Promise<boolean> {
+  const past = (detail: string, retryAfter: number) => ({
+    type: 'about:blank',
+    title: 'Too Many Requests',
+    status: 429,
+    detail,
+    retryAfter,
+  })
+  const answer = (id: number) => ({ t: 'rpc', id, d: `You asked: question ${id}` })
+  const refusal = (id: number) => ({ t: 'error', id, problem: past('Too many messages', 0) })
+  const event = { t: 'error', problem: past('Too many messages', 0) }
+  const want = [
+    204,
+    [429, '5', JSON.stringify(past('Too many open connections', 5))],
+    [
+      [refusal(4), event, { t: 'pong' }, answer(1), answer(2), answer(3)],
+      [refusal(1)],
+      [refusal(2)],
+    ].map((frames) => frames.map((frame) => JSON.stringify(frame)).sort()),
+  ]
+  const got = await quotaScript((path, init) => fetch(origin + path, init)).catch(String)
+  const ok = JSON.stringify(got) === JSON.stringify(want)
+  console.log(`${ok ? '✓' : '✗'} the limits of a channel count in its Durable Object`)
+  if (!ok) console.log(`  ${JSON.stringify(got)}`)
+  return ok
+}
+
 /**
  * The same channel over SSE. Who opens it gets two frames at once (`hello`, and who is there) and then nothing but
  * heartbeats: they go on, however many reads of the stream came before.
@@ -723,6 +752,7 @@ for (const name of wanted) {
         [
           await checkChannels(origin),
           await checkSenders(origin),
+          await checkQuota(origin),
           await checkStream(origin),
         ].includes(false)) ||
       (target.visitors && !((await checkVisitors(origin)) && (await checkShared(origin))))

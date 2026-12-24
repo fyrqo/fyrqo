@@ -12,7 +12,7 @@ import {
 } from '../packages/fyrqo/src/config/defaults.ts'
 import type { ClientManifest } from '../packages/fyrqo/src/spec/types.ts'
 import { apiCases, builtinCases, type Case, headersToCompare, json } from './rust-parity-api.ts'
-import { channelScript, deskScript, socketEnd, socketFrames } from './rust-parity-channel.ts'
+import { channelScripts, socketEnd, socketFrames } from './rust-parity-channel.ts'
 
 const dir = resolve(process.argv[2] ?? 'examples/basic')
 const skipBuild = process.argv.includes('--no-build')
@@ -667,7 +667,7 @@ async function basicOnly(): Promise<void> {
   console.error = () => {}
   const askTs = async (p: string, init?: RequestInit) =>
     handler(new Request(`http://localhost${p}`, init))
-  for (const [name, script] of Object.entries({ chat: channelScript, desk: deskScript })) {
+  for (const [name, script] of Object.entries(channelScripts)) {
     const ts = JSON.stringify(await script(askTs))
     const rs = JSON.stringify(await script(askRust))
     const same = ts === rs
