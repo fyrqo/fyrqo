@@ -664,7 +664,7 @@ impl Server {
         if let Some(uri) = uri {
             parts.uri = uri;
         }
-        let path = parts.uri.path().to_string();
+        let path = fyrqo::url::pathname(parts.uri.path());
         let log_path = path_and_query.clone();
         let id = self.id_header.as_ref().map(|h| {
             let incoming = if self.trust == Trust::None {
