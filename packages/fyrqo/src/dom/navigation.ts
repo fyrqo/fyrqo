@@ -214,7 +214,7 @@ const top = (): number => Math.max(0, ...shared.layers.map((layer) => layer.at))
  * Notes what the current entry keeps. `same`: it is the one noted before, whose marks count on where the app wrote a
  * state of its own over them.
  */
-const note = (same?: Shared['stepping'] | boolean): void => {
+export const note = (same?: Shared['stepping'] | boolean): void => {
   shared.entry = {
     ...(same && {
       fyrqoLayer: level(shared.entry),

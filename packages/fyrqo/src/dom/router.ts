@@ -41,6 +41,7 @@ import {
   historyLayer,
   type NavigateOptions,
   type Navigation,
+  note,
   settle,
   shared,
 } from './navigation.ts'
@@ -852,8 +853,8 @@ async function go(href: string, options: GoOptions): Promise<void> {
       shared.still = false
     }
     noteFocus()
-    shared.entry = entry()
-    at = shared.entry.fyrqoIndex ?? at
+    note()
+    at = entry().fyrqoIndex ?? at
     current = pageUrl()
     const run = (): void => {
       if (signal.aborted) return

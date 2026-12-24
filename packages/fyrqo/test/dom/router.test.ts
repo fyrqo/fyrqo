@@ -1188,6 +1188,22 @@ describe('client router', () => {
     expect([history.length, now.fyrqoIndex, now.fyrqoLayer]).toEqual([entries, page.fyrqoIndex, 0])
   })
 
+  test("a page put in the place of a closed menu's entry has its own address after Back past the entry under it", async () => {
+    pages['/chosen'] = { html: doc_('Chosen', '<h1>Chosen</h1>') }
+    await navigate('/a')
+    const page: Entry = history.state
+    const close = historyLayer(() => {})
+    // With a filter chosen in it, the page stays on the menu's entry.
+    history.replaceState(history.state, '', '/a?sort=name')
+    close()
+    await settled()
+    await navigate('/chosen', { replace: true })
+    const history_ = steps()
+    history_.arrive(page, '/a')
+    history_.restore()
+    expect([location.pathname + location.search, history_.asked]).toEqual(['/chosen', [-1]])
+  })
+
   test('after Back the focus is on the link that was used, also where the entry of a closed menu stayed', async () => {
     pages['/list'] = { html: doc_('List', '<h1>List</h1><a href="/item/2">Item 2</a>') }
     pages['/item/2'] = { html: doc_('Item', '<h1>Item</h1>') }
