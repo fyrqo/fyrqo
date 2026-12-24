@@ -323,6 +323,24 @@ test('a ping is answered while a handler works', async () => {
   expect(client.sent.at(-1)).toBe('{"t":"pong"}')
 })
 
+test('who comes right after a visitor left does not meet them', async () => {
+  const hub = new Hub()
+  const url = new URL('http://x/_fyrqo/ch/notes')
+  const { body } = await serveChannel({
+    name: 'notes',
+    mod: { join: (conn: Conn) => conn.join('lobby') },
+    request: new Request(url),
+    url,
+    locals: {},
+    hub,
+    defaults: { heartbeat: 60_000, maxMessageBytes: 1024, transports: ['sse'] },
+  })
+  expect([hub.sessions.size, hub.presence('lobby').length]).toEqual([1, 1])
+  // Not waited for: the next request may be read from its connection in the same turn.
+  void body?.cancel()
+  expect([hub.sessions.size, hub.presence('lobby').length]).toEqual([0, 0])
+})
+
 test('an SSE stream tells how often it says something', async () => {
   const url = new URL('http://x/_fyrqo/ch/notes')
   const answer = (request: Request, transports: readonly string[]) =>

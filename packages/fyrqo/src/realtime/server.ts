@@ -238,7 +238,8 @@ export class Session {
     this.buffer = null
     this.sink = null
     this.room.end()
-    await this.finish()
+    // With nothing to finish they are out of their rooms at once: who comes next does not meet them.
+    if (this.work) await this.finish()
     if (this.inbox.length > 0)
       console.warn(
         `[fyrqo] channel ${this.url.pathname}: ${this.inbox.length} messages of a client that left were let go: the one before them takes more than ${REALTIME_CLOSE_TIMEOUT} ms.`,
