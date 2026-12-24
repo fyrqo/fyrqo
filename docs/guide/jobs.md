@@ -85,7 +85,7 @@ export const handleError: HandleError = (failed) => {
 
 `ctx.jobs.failed(limit?)` lists the dead letters, newest first (100 by default; the memory driver keeps `jobs.maxFailed`, 1000), and `ctx.jobs.retry(id)` queues one again with its attempts counted from zero. `fyrqo jobs failed` and `fyrqo jobs retry <id>` do the same from the terminal.
 
-**Renaming or removing a job.** Jobs that wait under a name the build does not have stay in the queue: while a deployment goes on, the old version still runs them, and so it does when you take the deployment back. The server's log says how many there are, at its start and once an hour. Seven days after its time such a job becomes a dead letter, which `handleError` hears of. To run them all, keep the old module until its jobs are done. On Cloudflare Queues such a job is a dead letter at once.
+**Renaming or removing a job.** Jobs that wait under a name the build does not have stay in the queue: while a deployment goes on, the old version still runs them, and so it does when you take the deployment back. The server's log says how many there are, at its start and once an hour. Seven days after its time such a job becomes a dead letter, which `handleError` hears of. To run them all, keep the old module until its jobs are done. On Cloudflare Queues such a job is a dead letter at once. Two projects with one database each take the other's jobs for renamed ones: give each project a database or a schema of its own.
 
 ## Drivers
 
