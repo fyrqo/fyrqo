@@ -179,6 +179,13 @@ A plugin without a Rust half does nothing on the Rust server. Until now the buil
 plugin says that the app is safe without it: the build goes on and warns. For somebody else's plugin the app writes
 `{ ...plugin, rust: false }` in `plugins`.
 
+### 11. Texts on the Rust server that share their memory
+
+`fyrqo::Value::String` and `Value::Html` hold a `fyrqo::js::Str` in place of an `Arc<str>`. It reads as a `str`, and is
+as small. What `slice` and `trim` cut from a text shares the memory of that text, unless the part is short or under half
+of it. A function that calls itself with `text.slice(1)` held a copy for each call, so a request of 40 KB could take
+hundreds of megabytes. `Value::str(…)` and `value.as_str()` stay as they are.
+
 ## Cost
 
 Client code grows by one condition for `end`. The server reads one more key for sessions with an owner. The other

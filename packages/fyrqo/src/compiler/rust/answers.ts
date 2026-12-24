@@ -11,7 +11,12 @@ export const ANSWERS = new Set(['error', 'notFound', 'redirect'])
 /** How a function of the app, or a `try` block, ends early: with an error, or with an answer that no `catch` gets. */
 export const EXIT = 'fyrqo::answers::Exit'
 
-const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
+/** The nodes that are functions. */
+export const FUNCTIONS: ReadonlySet<string> = new Set([
+  'FunctionDeclaration',
+  'FunctionExpression',
+  'ArrowFunctionExpression',
+])
 
 /** The expressions one of which is the value of `node`: both sides of `a ? b : c`, `a ?? b`, `a || b`, or `node`. */
 export function outcomes(node: unknown): AnyNode[] {

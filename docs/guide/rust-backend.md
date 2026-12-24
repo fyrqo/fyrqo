@@ -244,6 +244,7 @@ Use the same release of `fyrqo` in Cargo and npm. With `serde`'s `derive` featur
 run `fyrqo sync` for typed clients, `fyrqo routes` to check what will be served and `fyrqo dev`
 to try `GET /items/7?detail=true`. It returns `{"itemId":7,"label":"Item 7"}`. An invalid ID
 or boolean returns 400 before the function runs. Run `fyrqo build --runtime rust` for a native binary.
+A function has one such attribute. For a second address write a second function, which can call the first.
 
 | Declaration | HTTP contract |
 | --- | --- |

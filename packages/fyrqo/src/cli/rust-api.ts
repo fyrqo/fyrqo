@@ -4,8 +4,9 @@ import { join, relative, resolve } from 'node:path'
 import { REQUEST } from '#compiler/rust-exports'
 import { within, writeIfChanged } from '#config/fs'
 import type { ResolvedConfig } from './config.ts'
-import { type CrateInfo, findCrates, type RustExport, resultOf, rustTarget } from './crates.ts'
+import { type CrateInfo, findCrates, type RustExport, rustTarget } from './crates.ts'
 import { endpointFolders, paramNames } from './rust-api-folder.ts'
+import { resultOf } from './rust-results.ts'
 
 type Source = 'params' | 'query' | 'body' | 'response'
 

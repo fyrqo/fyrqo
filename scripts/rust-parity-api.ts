@@ -68,7 +68,7 @@ const answerCases: Case[] = [
       body: '{}',
     },
   ]),
-  ...['?hook=error', '?hook=redirect', '', '?id=1', '?id=2'].map((query) => ({
+  ...['?hook=error', '?hook=redirect', '', '?id=1', '?id=2', '?id=moved'].map((query) => ({
     path: `/api/returned${query}`,
   })),
 ]

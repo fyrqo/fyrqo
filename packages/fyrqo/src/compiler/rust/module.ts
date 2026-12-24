@@ -366,7 +366,9 @@ export function bindingFor(scan: ModuleScan, d: Decl): Binding {
       const runs = given(scan.kind, exportedAs(scan, d))
       // It takes a context, which only the runtime has.
       if (runs?.ctx) return { kind: 'closure', node: d.node }
-      return { kind: 'fn', path, async: !!d.async, params: Math.max(d.params ?? 0, runs ? 1 : 0) }
+      const params = Math.max(d.params ?? 0, runs ? 1 : 0)
+      const source = d.fn && { fn: d.fn, file: scan.file, source: scan.source }
+      return { kind: 'fn', path, async: !!d.async, params, ...(source ? { source } : {}) }
     }
     case 'const':
       return constantBinding(scan.rust, d.name, d.init)

@@ -186,6 +186,13 @@ test('the build stops at an attribute it cannot read, with the file and the line
   expect(stops('#[fyrqo::api(GET, "/a")]\npub fn a<T>() -> u32 { 1 }')).toContain('non-generic')
   expect(stops('#[fyrqo::api(get, "/a")]\npub fn a() -> u32 { 1 }')).toContain('an HTTP method')
   expect(stops('#[fyrqo::export]\npub struct A;')).toContain('needs a function')
+  const one = '#[fyrqo::api(GET, "/a")]'
+  expect(stops(`${one}\n#[fyrqo::api(GET, "/b")]\npub fn a() {}`)).toBe(
+    'src/lib.rs:2: This function has #[fyrqo::api] already, on line 1, and takes one such attribute. Write another function for this one, which can call the first',
+  )
+  expect(stops(`#[fyrqo::export]\n/// Docs.\n${one}\npub fn a() {}`)).toContain(
+    'has #[fyrqo::export] already',
+  )
   expect(stops('#[fyrqo::before]\npub fn a() {}')).toContain('needs a `pub async fn`')
   expect(stops('#[fyrqo::scheduled]\nasync fn a() {}')).toContain('needs a `pub async fn`')
   expect(stops('#[fyrqo::queue("mail")]\npub fn a() {}')).toContain('needs a `pub async fn`')

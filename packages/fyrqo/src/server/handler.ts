@@ -63,6 +63,7 @@ import {
   wantsHtml,
 } from './request-context.ts'
 import {
+  asciiAddress,
   clearPagesAhead,
   endpointAnswer,
   error,
@@ -75,6 +76,7 @@ import {
   redirect,
   refusal,
   varyOn,
+  withAddress,
   withHeaderRules,
   withHeaders,
 } from './responses.ts'
@@ -422,15 +424,15 @@ export function createAppHandler(app: App): Handler {
   /** Redirects to the page in this locale, and `Vary` for a route's pages whose locale was detected (`loc`). */
   function localized(response: Response, ctx: HookContext, loc?: Resolution): Response {
     const rules = i18n as NonNullable<typeof i18n>
-    const location = response.headers.get('location')
+    const location = asciiAddress(response.headers.get('location') ?? '')
     const page = (response.headers.get('content-type') ?? '').startsWith('text/html')
     const vary = page ? loc?.vary : undefined
-    if (!(location?.startsWith('/') && response.status >= 300 && response.status < 400) && !vary)
+    if (!(location.startsWith('/') && response.status >= 300 && response.status < 400) && !vary)
       return response
     const out = isUpgrade(response)
       ? response
       : inPlaceOf(response, new Response(response.body, response))
-    if (location?.startsWith('/') && response.status >= 300 && response.status < 400)
+    if (location.startsWith('/') && response.status >= 300 && response.status < 400)
       out.headers.set('location', redirectTo(rules, location, ctx, !loc, slashes))
     if (vary) for (const v of vary) out.headers.append('vary', v)
     if (vary && localePages?.has(ctx.request)) out.headers.set('cache-control', 'private, no-store')
@@ -681,7 +683,7 @@ export function createAppHandler(app: App): Handler {
     try {
       const nonce = nonces?.nonce()
       let response = finish(request, await handle(request, platform, nonce), tag)
-      response = navigationRedirect(request, response, otherSession.has(request))
+      response = navigationRedirect(request, withAddress(response), otherSession.has(request))
       const own = answeredBy.get(request)
       const tags = own?.revalidate?.tags
       if (

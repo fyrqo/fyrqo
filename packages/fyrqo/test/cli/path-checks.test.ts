@@ -272,6 +272,65 @@ describe('an endpoint that a version header reaches at a second address', () => 
       expect(await said(check), check).toBeUndefined()
   })
 
+  test('not one beside another that the other address passes', async () => {
+    for (const check of [
+      "pathname.startsWith('/admin') || pathname.startsWith('/v1/admin')",
+      "pathname === '/admin' || pathname.startsWith('/admin/') || pathname.startsWith('/v1/admin/')",
+      "!(!pathname.startsWith('/admin') && !pathname.startsWith('/v1/admin'))",
+      "ctx.locals.user && (pathname.startsWith('/v1/admin') || pathname.startsWith('/admin'))",
+      "['/admin', '/v1/admin'].some((p) => pathname.startsWith(p))",
+      "['/admin', '/v1/admin'].some((p) => pathname === p || pathname.startsWith(p + '/'))",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: source code
+      "['/admin', '/v1/admin'].some((p) => pathname === p || pathname.startsWith(`${p}/`))",
+      "['/admin/users', '/v1/admin/users'].includes(pathname)",
+      "['/admin', '/v1/admin'].includes(pathname) || /^\\/(v1\\/)?admin/.test(pathname)",
+      '/^\\/(v1\\/)?admin/.test(pathname)',
+    ])
+      expect(await said(check), check).toBeUndefined()
+    // Both have to pass for the same endpoint, and be enough by themselves.
+    for (const check of [
+      "pathname === '/admin' || pathname.startsWith('/v1/admin')",
+      "pathname.startsWith('/admin') || pathname.startsWith('/v1/users')",
+      "pathname.startsWith('/admin') && pathname.startsWith('/v1/admin')",
+      "pathname.startsWith('/admin') || !pathname.startsWith('/v1/admin')",
+      "['/admin/users', '/v1/users'].includes(pathname)",
+      "['/admin', '/v1/users'].some((p) => pathname.startsWith(p))",
+    ])
+      expect(await said(check), check).toStartWith('src/hooks.ts:3 ')
+    const two = [...endpoints, '/v2/admin/users']
+    const one = "pathname.startsWith('/admin') || pathname.startsWith('/v1/admin')"
+    expect(await said(one, undefined, two)).toContain('`/v2/admin/users` also answers at')
+  })
+
+  test('also where a folder takes every version', async () => {
+    const of = (check: string, version?: string, path = '/[version]/admin/users') =>
+      said(check, version, [path, '/health'])
+    expect(await of("pathname.startsWith('/admin')")).toContain(
+      '`/v1/admin/users` also answers at `/admin/users` to a request with the header `Api-Version: 1`,',
+    )
+    for (const check of [
+      "pathname.startsWith('/v2/admin')",
+      '/^\\/v\\d\\/admin/.test(pathname)',
+      'PRIVATE.some((p) => pathname.startsWith(p))',
+    ])
+      expect(await of(check), check).toStartWith('src/hooks.ts:3 ')
+    const dates = "{ header: 'Api-Version', path: '/api/{version}' }"
+    const dated = "pathname.startsWith('/api/2026-12-01/admin')"
+    expect(await of(dated, dates, '/api/[version]/admin')).toContain(
+      '`/api/2026-12-01/admin` also answers at `/api/admin`',
+    )
+    for (const check of [
+      "pathname.startsWith('/admin') || pathname.startsWith('/v2/admin')",
+      "pathname.startsWith('/health')",
+      "pathname.startsWith('/oauth2/login')",
+      "pathname.includes('/admin/')",
+      '/^\\/(v\\d+\\/)?admin/.test(pathname)',
+    ])
+      expect(await of(check), check).toBeUndefined()
+    // A page's folder, and one that is not where the versions are.
+    expect(await of("pathname.startsWith('/admin')", undefined, '/admin/[id]')).toBeUndefined()
+  })
+
   test('only where there is such an endpoint', async () => {
     const check = "pathname.startsWith('/v1/admin')"
     expect(await said(check, undefined, ['/health', '/v1-notes', '/api/v1/users'])).toBeUndefined()

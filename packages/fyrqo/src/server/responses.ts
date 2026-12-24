@@ -246,6 +246,30 @@ export function editHeaders(response: Response, edit: (headers: Headers) => void
 }
 
 /**
+ * An address from a header with its characters outside ASCII escaped, as `redirect()` escapes them. What another server
+ * wrote as UTF-8 comes as one character for each byte: those bytes are escaped as they are.
+ */
+export function asciiAddress(address: string): string {
+  if (!/[\u0080-\u00ff]/.test(address)) return address
+  let text = address
+  try {
+    const bytes = Uint8Array.from(address, (ch) => ch.charCodeAt(0))
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    // Characters that the app wrote: `/café`.
+  }
+  return text.replace(/[\u0080-\u{10ffff}]/gu, encodeURIComponent)
+}
+
+/** `response` with a `Location` that every client reads alike, whoever wrote it. */
+export function withAddress(response: Response): Response {
+  const location = response.headers.get('location')
+  const ascii = location && asciiAddress(location)
+  if (!ascii || ascii === location) return response
+  return editHeaders(response, (headers) => headers.set('location', ascii))
+}
+
+/**
  * An endpoint's answer, whatever gave it (the handler, a hook, a guard, an error): its operation's `Deprecation`
  * and `Sunset` where it set none, and `Vary` on the version header when `api.version` picks endpoints by it.
  * `operation` is `null` for a page's answer, which gets neither.
