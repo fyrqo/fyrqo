@@ -1,5 +1,15 @@
 # create-fyrqo
 
+## 0.12.2
+
+### Patch Changes
+
+- cdfa9ae: With a Bun older than 1.4.5, `fyrqo` and `bun create fyrqo` say so in one line and name `bun upgrade`. Before, the app was created, and each command in it stopped at a syntax error inside Fyrqo.
+  
+  The commands print no colours when `NO_COLOR` is set.
+- c951005: The rules for `main` and `button` in the `src/app.css` of a new app are in `@layer base`. Your own rules and those of a design system win over them, whatever the selector. Before, the look of the starter's buttons also covered the buttons inside a design system's menus. `fyrqo add prismora` still recognizes the stylesheet of an app that an older version created.
+- 1a91dad: `fyrqo init` in an existing project ends with what your own `package.json`, `tsconfig.json` and `.gitignore` still need: scripts that run Fyrqo, the compiler options for strict types, TSX and imports with an extension, and `.fyrqo`. `fyrqo doctor` finds the same. Before, it had nothing to say about them.
+
 ## 0.12.1
 
 ### Patch Changes
