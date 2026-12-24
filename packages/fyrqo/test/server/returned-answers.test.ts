@@ -456,3 +456,25 @@ describe('an app that starts and stops', () => {
     log.mockRestore()
   })
 })
+
+describe('a `Location` that the app wrote itself', () => {
+  const to = (location: string) => () => new Response(null, { status: 303, headers: { location } })
+  const utf8 = String.fromCharCode(...new TextEncoder().encode('/日本'))
+
+  test('has its characters outside ASCII escaped, from every place', async () => {
+    const endpoint: EndpointModule = { GET: to('/café?ü=1#é') }
+    expect((await ask({ endpoint })).location).toBe('/caf%C3%A9?%C3%BC=1#%C3%A9')
+    expect((await ask({ page: { loader: to('/café') } })).location).toBe('/caf%C3%A9')
+    expect((await ask({ hooks: { handle: to('/café') } })).location).toBe('/caf%C3%A9')
+    const session = { ...sameSite, headers: { ...sameSite.headers, 'x-fyrqo-nav': '1' } }
+    const away = await ask({ page: { action: to('http://other.test/café') } }, session)
+    expect(away).toMatchObject({ status: 204, location: 'http://other.test/caf%C3%A9' })
+  })
+
+  test('keeps the address of another server, whose bytes are UTF-8 already', async () => {
+    expect((await ask({ endpoint: { GET: to(utf8) } })).location).toBe('/%E6%97%A5%E6%9C%AC')
+    expect((await ask({ endpoint: { GET: to('/a%20b?q=%C3%A9') } })).location).toBe(
+      '/a%20b?q=%C3%A9',
+    )
+  })
+})

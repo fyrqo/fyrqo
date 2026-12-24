@@ -247,6 +247,9 @@ describe('prefix-except-source', () => {
       expect(await to('query', '/about?lang=es', handle)).toBe('/login?next=1&lang=es')
       expect(await to('domain', 'http://a.es/about', handle)).toBe('/entrar?next=1')
     }
+    const written: Handle = () =>
+      new Response(null, { status: 303, headers: { location: '/café' } })
+    expect(await to('prefix-except-source', '/es/about', written)).toBe('/es/caf%C3%A9')
     // One that names its language, or the whole address, is left as it is.
     const named =
       (location: string): Handle =>
