@@ -60,6 +60,8 @@ describe('readiness', () => {
       expect(await ready.json()).toEqual({ status: 'failed' })
       expect((await s.fetch(new Request('http://x/page'))).status).toBe(503)
       expect(errors.length).toBe(1)
+      // Its next tries would write to the log in the middle of other tests.
+      s.drain()
     } finally {
       console.error = original
     }
