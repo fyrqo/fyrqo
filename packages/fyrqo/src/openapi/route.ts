@@ -5,7 +5,7 @@
  */
 
 import { lifecycleHeaders } from '#config/api'
-import { SCHEMA_LARGE_BODY } from '#config/defaults'
+import { SCHEMA_LARGE_BODY } from '#config/defaults-schema'
 import { problemJson, statusTitle } from '#config/http'
 import {
   type After,

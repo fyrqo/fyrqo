@@ -1,4 +1,4 @@
-import { SCHEMA_MAX_DEPTH } from '#config/defaults'
+import { SCHEMA_MAX_DEPTH } from '#config/defaults-schema'
 import { isRecord, record } from '#config/guards'
 import { referenced } from './rules.ts'
 import type { Issue } from './validate.ts'
