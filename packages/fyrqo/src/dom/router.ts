@@ -284,8 +284,7 @@ function showLoading(to: URL): void {
   const target = path(to.pathname)
   const page = loadingPages.find((p) => target.match(p.test))
   if (!page || stashed || !path(current.pathname).match(page.test)) return
-  const outlets = document.querySelectorAll('fyrqo-outlet')
-  const outlet = outlets[outlets.length - 1]
+  const outlet = [...document.querySelectorAll('fyrqo-outlet')].at(-1)
   if (!outlet) return
   const skeleton = document.createElement('div')
   skeleton.slot = SLOT
@@ -456,10 +455,8 @@ function drop(key: string, took?: AbortSignal): Promise<Loaded> | undefined {
 
 /** Keeps what is held within its limits: the oldest pages go first. */
 function trim(): void {
-  for (const key of prefetched.keys()) {
-    if (prefetched.size <= maxPages && prefetchedBytes <= maxBytes) break
-    drop(key)
-  }
+  for (const key of prefetched.keys())
+    if (prefetched.size > maxPages || prefetchedBytes > maxBytes) drop(key)
 }
 
 function prefetch(url: URL): void {
@@ -887,7 +884,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
       if (signal.aborted) return
       const auto = find('[autofocus]')
       placeFocus(
-        deep(document).find((el) => el.matches('[aria-invalid="true"]')) ??
+        deep(document).find((el) => el.matches('[aria-invalid=true]')) ??
           (auto === had ? null : auto),
         false,
       )
@@ -958,7 +955,7 @@ if (!customElements.get('fyrqo-outlet'))
 
 // On `window`, after every handler on the page (islands' delegated ones on `document` included): a link an island
 // handles itself (`preventDefault()`) is left alone.
-window.addEventListener('click', (e) => {
+addEventListener('click', (e: MouseEvent) => {
   if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
   const url = linkTarget(e)
   if (!url) return
@@ -992,7 +989,7 @@ const pairs = (data: FormData): URLSearchParams =>
     ),
   )
 
-window.addEventListener('submit', (e) => {
+addEventListener('submit', (e) => {
   if (e.defaultPrevented) return
   const form = e.target as HTMLFormElement
   const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null
@@ -1065,7 +1062,7 @@ window.addEventListener('submit', (e) => {
   })
 })
 
-window.addEventListener('popstate', (e) => {
+addEventListener('popstate', (e: PopStateEvent) => {
   const state: HistoryState | null = e.state
   const ours = closeLayers(state)
   const url = pageUrl()
@@ -1110,7 +1107,7 @@ document.addEventListener(
     const el = e.target as HTMLElement
     const dialog = el.tagName === 'DIALOG'
     if (
-      !(dialog || el.matches?.('[popover]:not([popover="manual"])')) ||
+      !(dialog || el.matches?.('[popover]:not([popover=manual])')) ||
       el.closest('[data-no-history]')
     )
       return
@@ -1150,14 +1147,14 @@ else {
 // Leaving the document for good: the last position is written. Not when the page goes into the back/forward cache
 // (`persisted`): it comes back as it was, scroll included, and Chrome evicts a page that writes history while it is
 // put away (Lighthouse: "Page prevented back/forward cache restoration").
-window.addEventListener('pagehide', (e) => e.persisted || noteScroll())
+addEventListener('pagehide', (e: PageTransitionEvent) => e.persisted || noteScroll())
 // The position owed is tried again each time the page grows (`growing`), and given up once the visitor scrolls themselves.
 for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown'])
   addEventListener(type, () => owe(undefined), { capture: true, passive: true })
 
 // Restored from the back/forward cache: nothing is loading any more. What it shows of a session that is over is not for
 // the next visitor.
-window.addEventListener('pageshow', (e) => {
+addEventListener('pageshow', (e: PageTransitionEvent) => {
   if (!e.persisted) return
   if (over) location.reload()
   else if (shared.state.value !== 'idle') finish()
