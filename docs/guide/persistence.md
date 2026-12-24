@@ -240,10 +240,10 @@ export const prefs = defineStore('prefs', () => ({ mode: signal<'light' | 'dark'
 
 ```css
 html[data-mode='dark'] { color-scheme: dark; }
-aside { inline-size: var(--sidebar-width, 240px); }
+aside { inline-size: calc(var(--sidebar-width, 240) * 1px); }
 ```
 
-The build writes a small script that reads the saved copy and sets them, and the store keeps them in step after. `true` is an empty attribute, `false`, `null` and an omitted value remove it. Only `local` and `session` storage can be read before the paint; any other is a build error.
+The build writes a small script that reads the saved copy and sets them, and the store keeps them in step after. A property gets the value as text: a number has no unit, so the style adds it. `true` is an empty attribute, `false`, `null` and an omitted value remove it. Only `local` and `session` storage can be read before the paint; any other is a build error.
 
 **Anything else:** a before-paint module, listed in the config.
 
