@@ -93,8 +93,9 @@ export function tableOf(
   const places = new Map<string, number>()
   const data = write(node, out, (part) => {
     const name = constant(part)
-    const at = (name && places.get(name)) ?? parts.push(part) - 1
-    if (name) places.set(name, at)
+    if (name === undefined) return parts.push(part) - 1
+    const at = places.get(name) ?? parts.push(part) - 1
+    places.set(name, at)
     return at
   })
   const code = parts.reduce((sum, p) => sum + p.end - p.start, 0)
