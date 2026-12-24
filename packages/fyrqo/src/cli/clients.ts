@@ -146,14 +146,18 @@ export async function syncClients(
     try {
       loaded = await readClient(config.root, client, options)
     } catch (e) {
-      const why = e instanceof Error ? e.message : String(e)
+      const why = messageOf(e)
+      result.warning = why
       // Offline, the copy was what failed; online, a service that is down leaves the last copy in use.
-      if (options.offline || sourceKind(client.openapi) !== 'url' || !existsSync(client.cache)) {
-        result.warning = why
+      if (options.offline || sourceKind(client.openapi) !== 'url' || !existsSync(client.cache))
+        continue
+      try {
+        loaded = { doc: readCache(client.cache), from: client.openapi }
+        result.warning = `${why}; typed from the copy in ${client.cache}`
+      } catch (e) {
+        result.warning = `${why}; ${messageOf(e)}`
         continue
       }
-      result.warning = `${why}; typed from the copy in ${client.cache}`
-      loaded = { doc: readCache(client.cache), from: client.openapi }
     }
     const { doc, from } = loaded
     const dts = clientDts(name, doc, { source: client.openapi, baseUrl: serverUrl(doc, from) })
@@ -168,9 +172,16 @@ export async function syncClients(
   return results
 }
 
-/** A document `fyrqo sync` kept. */
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/** A document `fyrqo sync` kept: a committed file, which a merge can leave broken. */
 function readCache(file: string): Json {
-  const doc = record(JSON.parse(readFileSync(file, 'utf8')))
+  let doc: Json | undefined
+  try {
+    doc = record(JSON.parse(readFileSync(file, 'utf8')))
+  } catch (e) {
+    throw new Error(`${file}: ${messageOf(e)}`)
+  }
   if (!doc) throw new Error(`${file} is not a document`)
   return doc
 }

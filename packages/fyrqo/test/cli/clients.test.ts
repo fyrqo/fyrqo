@@ -159,6 +159,36 @@ describe('clients from OpenAPI documents', () => {
     expect(existsSync(types)).toBe(false)
   })
 
+  test('a copy that a merge left broken is named, and the other clients get their types', async () => {
+    const root = join(temp, 'merge')
+    const cache = join(root, 'clients', 'tree.json')
+    mkdirSync(dirname(cache), { recursive: true })
+    writeFileSync(cache, '<<<<<<< HEAD\n{ "openapi": "3.1.0" }\n')
+    const clients = resolveClients(root, {
+      tree: { openapi: 'https://tree.example/openapi.json' },
+      shop: { openapi: join(app, 'docs', 'shop-3.0.yaml') },
+    })
+    const config = { root, workDir: join(root, '.fyrqo'), clients }
+    const down = (async () => new Response('', { status: 503 })) as unknown as typeof fetch
+    const synced = await syncClients(config, { offline: false, fetch: down })
+    expect(synced[0]?.warning).toStartWith(
+      `https://tree.example/openapi.json answered 503; ${cache}: JSON Parse error`,
+    )
+    expect(synced[1]).toMatchObject({ name: 'shop', operations: 10 })
+    const built = await syncClients(config, { offline: true, fetch: noNetwork })
+    expect(built[0]?.warning).toStartWith(`${cache}: JSON Parse error`)
+    expect(built[1]).toMatchObject({ name: 'shop', operations: 10 })
+  })
+
+  test('a reference to a schema that the document does not have is `unknown`', () => {
+    const schema = { $ref: '#/components/schemas/Gone' }
+    const answer = { content: { 'application/json': { schema } } }
+    const doc = { openapi: '3.1.0', paths: { '/a': { get: { responses: { 200: answer } } } } }
+    const dts = clientDts('x', doc, { source: './x.json' })
+    expect(dts).toContain('response: unknown\n')
+    expect(dts).not.toContain('Gone')
+  })
+
   test('documents: files, URLs and packages; JSON or YAML; OpenAPI 3.x only', async () => {
     expect(sourceKind('https://x.example/openapi.json')).toBe('url')
     expect(sourceKind('./billing.yaml')).toBe('file')

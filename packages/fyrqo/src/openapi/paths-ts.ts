@@ -194,10 +194,13 @@ export function namedTs(
 ): { ctx: TsContext; named(indent: string): string; sent: string } {
   const all = Object.entries(record(record(doc.components)?.schemas) ?? {})
   const other = new Set<string>()
-  const uses = new Map<string, Set<string>>()
+  const uses = new Map<string, Set<string>>(all.map(([name]) => [name, new Set()]))
   const ctx: TsContext = {
     doc,
-    named: (name, sent) => `${sent && other.has(name) ? 'Sent' : label}[${JSON.stringify(name)}]`,
+    named: (name, sent) =>
+      uses.has(name)
+        ? `${sent && other.has(name) ? 'Sent' : label}[${JSON.stringify(name)}]`
+        : 'unknown',
     defaults,
     sent: false,
     open: new Set(),
