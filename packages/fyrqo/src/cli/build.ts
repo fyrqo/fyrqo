@@ -773,7 +773,13 @@ export async function build(
   options.progress?.('bundling server modules')
   // 1. Server bundle. Compiling it also discovers islands and imported CSS.
   const discovered: [id: string, file: string][] = []
-  const hooks: HooksFound = { uses: [], passing: [], files: appModules(), root: config.root }
+  const hooks: HooksFound = {
+    uses: [],
+    islands: [],
+    passing: [],
+    files: appModules(),
+    root: config.root,
+  }
   const reactive = reactiveModules(hooks.files)
   const cssFiles: string[] = []
   const onCss = (file: string): void => {
@@ -823,7 +829,10 @@ export async function build(
         ...(i18nCompile ? { i18n: i18nCompile } : {}),
         routes: { dir: config.routesDir, checkIds: config.routes.checkIds },
         reactive,
-        onIslands: (file, id) => discovered.push([id, file]),
+        onIslands: (file, id, names) => {
+          discovered.push([id, file])
+          hooks.islands.push({ file: id, names })
+        },
         onHooks: (file, calls) => hooks.uses.push(...calls.map((call) => ({ file, ...call }))),
         onPassesOn: (file) => hooks.passing.push(file),
         onCss,

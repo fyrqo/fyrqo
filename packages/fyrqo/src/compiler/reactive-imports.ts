@@ -10,7 +10,7 @@ import {
   type Program,
   parseSync,
 } from 'oxc-parser'
-import { type AnyNode, anyNode, asNode, asNodes, unwrapTs } from './ast.ts'
+import { type AnyNode, anyNode, asNode, asNodes, jsxAttrName, jsxName, unwrapTs } from './ast.ts'
 import { clientOnly, nameOf, patternNames, scopeNames, visit } from './routes.ts'
 
 const REACTIVE_IMPORTS = new Set([
@@ -76,6 +76,14 @@ export const importedName = (spec: ImportDeclarationSpecifier): string =>
 
 const exportName = (n: ModuleExportName): string => (n.type === 'Identifier' ? n.name : n.value)
 
+/** A component that another one gives its props to: `Account` of `<Account {...props} />`, or of `withAuth(Account)`. */
+export interface Given {
+  /** `Account`, or `account.Page` of a module. */
+  name: string
+  /** The function that gets the component and decides what it passes on: `withAuth`, `''` when it has no name. */
+  by?: string
+}
+
 interface Declared {
   /** The names of its module it uses: `cart`, `cart()` when it calls it, `stores.cart.total` of an import. */
   uses: Set<string>
@@ -83,6 +91,8 @@ interface Declared {
   component: boolean
   /** What it only gives another name: `Account` after `const Page = Account`. */
   same: string | undefined
+  /** The components it gives its props to. */
+  gives: readonly Given[]
 }
 
 /** What following an import needs of a module. */
@@ -111,6 +121,8 @@ export interface ModuleFiles {
  */
 export type ReactiveLookup = (importer: string, source: string, name: string) => boolean | undefined
 
+const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
+
 /** What `node` reads its member from: `cart` of `cart.total`. Not for `cart[id]`, which can read any member. */
 const readFrom = (node: AnyNode | undefined): AnyNode | undefined => {
   const from = node?.type === 'MemberExpression' && !node.computed ? asNode(node.object) : undefined
@@ -127,6 +139,45 @@ function pathOf(node: AnyNode): string | undefined {
 /** What a value only gives another name: `Account` of `const Page = Account`, `account.Page` of a module. */
 export const renamed = (value: AnyNode | undefined): string | undefined =>
   value && pathOf(unwrapTs(value))
+
+/**
+ * The components that get all props of the component `value`: those it renders with `{...props}`, and those it gives a
+ * function that makes a component of them. A `data` after the spread takes the place of the loader's.
+ */
+export function givesProps(value: AnyNode | undefined, by?: string): Given[] {
+  const node = value && unwrapTs(value)
+  if (node?.type === 'CallExpression') {
+    const callee = asNode(node.callee)
+    const maker = by ?? (callee && pathOf(unwrapTs(callee))) ?? ''
+    return asNodes(node.arguments).flatMap((arg) => {
+      const name = renamed(arg)
+      return name === undefined ? givesProps(arg, maker) : [{ name, by: maker }]
+    })
+  }
+  if (!node || !FUNCTIONS.has(node.type)) return []
+  const props = nameOf(asNodes(node.params)[0])
+  const found: Given[] = []
+  const look = (n: AnyNode): void => {
+    if (n !== node && props !== undefined && scopeNames(n).includes(props)) return
+    if (n.type === 'JSXOpeningElement') {
+      const attrs = asNodes(n.attributes)
+      const spreads = attrs.map(
+        (a) => a.type === 'JSXSpreadAttribute' && nameOf(a.argument) === props,
+      )
+      const all = spreads.lastIndexOf(true)
+      const name = jsxName(n.name)
+      const own = attrs.slice(all + 1).some((a) => jsxAttrName(a) === 'data')
+      if (all >= 0 && !own && /^[A-Z]|\./.test(name))
+        found.push(by === undefined ? { name } : { name, by })
+    }
+    visit(n, (child) => {
+      look(child)
+      return false
+    })
+  }
+  if (props !== undefined) look(node)
+  return found
+}
 
 /** The names a declaration gives a value, each with what it takes: `cart.total` for the `total` of `{ total } = cart`. */
 function taken(
@@ -210,8 +261,6 @@ function readUses(
   follow(root, new Set(), into)
 }
 
-const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
-
 /** What a module imports, exports and declares, before anybody asks what that uses. */
 export function moduleNames(program: Program): Omit<ModuleOutline, 'declared' | 'clientOnly'> & {
   /** The value or the declaration of each name. `default`: a default export that has no name. */
@@ -288,6 +337,7 @@ export function moduleOutline(file: string, source: string): ModuleOutline | und
         uses: new Set(),
         component: /^[A-Z]/.test(name) && !!node && FUNCTIONS.has(unwrapTs(node).type),
         same: renamed(node),
+        gives: givesProps(node),
       })
     for (const [name, { uses }] of declared) {
       const node = nodes.get(name)
@@ -392,14 +442,70 @@ export function findExport(
 ): { file: string; name: string } | undefined {
   const { exported, named } = finder(files)
   const outline = files.read(file)
-  let target = outline && exported({ file, outline, name: '*' }, name, new Set())
-  let found: { file: string; name: string } | undefined
+  return settled(outline && exported({ file, outline, name: '*' }, name, new Set()), named)
+}
+
+type Own = Exclude<Target, { fyrqo: string }>
+
+/** What `target` is when it is only another name for something. */
+function settled(
+  first: Target | undefined,
+  named: ReturnType<typeof finder>['named'],
+): Own | undefined {
+  let target = first
+  let found: Own | undefined
   const seen = new Set<string>()
   while (target && target.fyrqo === undefined && !seen.has(`${target.file}\n${target.name}`)) {
     seen.add(`${target.file}\n${target.name}`)
     found = target
     const same = target.outline.declared.get(target.name)?.same
     target = same === undefined ? undefined : named(target.file, target.outline, same)
+  }
+  return found
+}
+
+/** A component that gets the props of a route file's default export. */
+export interface Receiver {
+  file: string
+  name: string
+  /** How it gets them: it is the default export, that renders it with all props, or gives it to the function `by`. */
+  how: 'same' | 'props' | 'call'
+  by?: string
+}
+
+/**
+ * The islands that get the props of the default export of `file`: that component itself, or those it gives them to, on
+ * through the modules. What an island renders is in the browser with it, so nobody looks further there.
+ */
+export function receivers(
+  files: ModuleFiles,
+  file: string,
+  isIsland: (file: string, name: string) => boolean,
+): Receiver[] {
+  const { exported, named } = finder(files)
+  const outline = files.read(file)
+  const first = outline && exported({ file, outline, name: '*' }, 'default', new Set())
+  const queue: { to: Target | undefined; how: Receiver['how']; by?: string }[] = [
+    { to: first, how: 'same' },
+  ]
+  const seen = new Set<string>()
+  const found: Receiver[] = []
+  // The loop also visits what it adds.
+  for (const { to, how, by } of queue) {
+    const at = settled(to, named)
+    if (!at || seen.has(`${at.file}\n${at.name}`)) continue
+    seen.add(`${at.file}\n${at.name}`)
+    if (isIsland(at.file, at.name)) {
+      found.push({ file: at.file, name: at.name, how, ...(by === undefined ? {} : { by }) })
+      continue
+    }
+    for (const given of at.outline.declared.get(at.name)?.gives ?? []) {
+      const maker = by ?? given.by
+      queue.push({
+        to: named(at.file, at.outline, given.name),
+        ...(maker === undefined ? { how: 'props' } : { how: 'call', by: maker }),
+      })
+    }
   }
   return found
 }

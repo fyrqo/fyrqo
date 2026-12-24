@@ -92,7 +92,8 @@ warning.
 
 With [`api.version`](/docs/openapi#versions) an endpoint in a version's folder has a second address: `/v1/admin/users`
 also answers at `/admin/users` to a request that names version 1 in the header. They warn there too when a comparison
-holds for only one of the two.
+holds for only one of the two. A folder for every version, `src/routes/[version]/admin/users`, counts as well. A check
+that names both addresses gives no warning: `path.startsWith('/admin') || path.startsWith('/v1/admin')`, or a list with both.
 
 ## What `handle` can do
 

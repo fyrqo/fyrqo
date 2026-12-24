@@ -2,6 +2,7 @@ import type { Program } from 'oxc-parser'
 import { type AnyNode, anyNode, asNode, asNodes, isNode, jsxName, some, unwrapTs } from './ast.ts'
 import { usedNames } from './module-parts.ts'
 import {
+  givesProps,
   type ImportedName,
   importedName,
   isFyrqo,
@@ -42,7 +43,7 @@ export interface Islands {
   sites: IslandSite[]
   /** Components that only an imported hook makes an island, or would. */
   hooks?: HookCall[]
-  /** This route file does not declare its default export: a component of another file, also under a new name. */
+  /** The default export of this route file is a component of another file, or gives its props to other components. */
   passesOn?: true
 }
 
@@ -65,6 +66,10 @@ function hasDirective(body: AnyNode | undefined, directive: string): boolean {
 
 /** What `nameDefault` calls a component that has no name. */
 const UNNAMED = /^DefaultIsland_*$/
+
+/** The name of a component as its module exports it: `default` when it has none of its own. */
+export const ownName = (component: string): string =>
+  UNNAMED.test(component) ? 'default' : component
 
 /** Give a JSX default the same stable binding in the browser and both server compilers. */
 export function nameDefault(program: Program, source: string): string {
@@ -227,8 +232,7 @@ export function findIslands(
     if (!call) return false
     const uses = call.reactive === true
     const island = uses && !route
-    const name = UNNAMED.test(component) ? 'default' : component
-    hooks.push({ component: name, hook: call.hook, reactive: uses, island })
+    hooks.push({ component: ownName(component), hook: call.hook, reactive: uses, island })
     return island
   }
 
@@ -299,7 +303,8 @@ export function findIslands(
   // What a page renders is in the browser with it when the page is an island.
   const live = sites.some((s) => s.name === main)
   const page = typeof main === 'string' ? names?.nodes.get(main) : undefined
-  const passesOn = main !== undefined && (!page || renamed(page) !== undefined)
+  const passesOn =
+    main !== undefined && (!page || renamed(page) !== undefined || givesProps(page).length > 0)
   return {
     sites,
     ...(hooks.length > 0 && !live ? { hooks } : {}),

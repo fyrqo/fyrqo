@@ -296,6 +296,59 @@ export default function Open() { return <p>{useCart().value}</p> }`,
     expect((await check(root)).issues).toEqual(issues)
   })
 
+  test('is named when the page renders it with all props, or gives it to a function', async () => {
+    const Page = (body: string): string => `import { Account } from '../../components/Account.tsx'
+import { withAuth } from '../../lib/auth.tsx'
+${body}`
+    const root = create({
+      ...STORE,
+      'src/components/Account.tsx': account(),
+      'src/lib/auth.tsx': `export const withAuth = (Component, role = 'any') => (props) =>
+  role ? <Component {...props} /> : <p>Sign in</p>`,
+      'src/routes/+page.tsx': 'export default () => <p>Home</p>',
+      'src/routes/all/+page.tsx': Page(`${loader('private-all')}
+export default function Page(props) { return <main><Account {...props} /></main> }`),
+      'src/routes/call/+page.tsx': Page(`${loader('private-call')}
+const Guarded = withAuth(Account, 'admin')
+export default Guarded`),
+      // On through a component that is no island, in another file.
+      'src/routes/far/+page.tsx': `${loader('private-far')}
+export { Framed as default } from '../../components/Framed.tsx'`,
+      'src/components/Framed.tsx': `import { withAuth } from '../lib/auth.tsx'
+import { Account } from './Account.tsx'
+export const Framed = withAuth((props) => <main><Account {...props} /></main>)`,
+      // The page chooses what it sends, or has no loader.
+      'src/routes/some/+page.tsx': Page(`${loader('private-some')}
+export default (props) => <main><Account data={{ note: 'some' }} /><Account {...props} data={{ note: 'some' }} />
+  {[{ data: { note: 'row' } }].map((props) => <Account {...props} />)}</main>`),
+      'src/routes/none/+page.tsx': Page('export default withAuth(Account)'),
+      // An island of its own, which has all the data anyway.
+      'src/routes/live/+page.tsx': Page(`${loader('private-live')}
+export default function Page(props) { return <main onClick={() => {}}><Account {...props} /></main> }`),
+    })
+    const { result, warned } = await buildWith(root)
+    for (const [name, sent] of [
+      ['all', true],
+      ['call', true],
+      ['far', true],
+      ['some', false],
+      ['live', true],
+    ] as const) {
+      const html = await render(result.serverEntry, `/${name}`)
+      expect([name, html.includes(`private-${name}`)]).toEqual([name, sent])
+    }
+    const why = 'Account of src/components/Account.tsx, an island because it calls useItems().'
+    const all = "Everything the loader returns is in the page's HTML."
+    const part = "What withAuth() passes on of the loader's data is in the page's HTML."
+    const issues = [
+      `src/routes/all/+page.tsx: its default export gives all of its props to ${why} ${all}`,
+      `src/routes/call/+page.tsx: its default export calls withAuth() with ${why} ${part}`,
+      `src/routes/far/+page.tsx: its default export calls withAuth() with ${why} ${part}`,
+    ]
+    expect(warned).toEqual(issues.map((issue) => expect.stringContaining(issue)))
+    expect((await check(root)).issues).toEqual(issues)
+  })
+
   test('is not, when it says so itself or when that needs no browser', async () => {
     const files = { ...STORE, [page]: passOn, 'src/components/Account.tsx': account() }
     const quiet = {
@@ -404,7 +457,7 @@ test('a dev session says each warning when it appears', async () => {
   const menu = { ...cart, component: 'Menu' }
   const live = { ...cart, component: 'Live', island: true }
   const build = async (...uses: (typeof cart)[]) => {
-    const found = { uses, passing: [], files: appModules(), root: '/' }
+    const found = { uses, islands: [], passing: [], files: appModules(), root: '/' }
     const islands = uses.filter((use) => use.island)
     return (await warnings(() => expect(reportHooks(found, told)).toEqual(islands))).length
   }
