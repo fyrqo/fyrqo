@@ -124,6 +124,18 @@ pub fn session(ctx: &Ctx, how: String) -> Result<Vec<String>> {
 #[fyrqo::api(POST, "/api/twice")]
 pub async fn twice(ctx: &Ctx, body: Item) -> Result<String> { Ok(body.name + &ctx.text().await?) }
 
+/// Signs somebody in, and drops the copies of a page.
+#[fyrqo::api(POST, "/api/fresh")]
+pub async fn fresh(ctx: &Ctx, tag: Option<String>) {
+    ctx.audit("shelf.asked", Value::Undefined);
+    ctx.set_local("user", Value::object([("id", Value::str("u-2"))]));
+    ctx.audit("shelf.changed", Value::Undefined);
+    match tag {
+        Some(tag) => ctx.revalidate_tag(&tag).await,
+        None => ctx.revalidate_path("/shelf").await,
+    }
+}
+
 /// What only the log gets.
 #[fyrqo::api(GET, "/api/audited")]
 pub fn audited(ctx: &Ctx) -> bool {
@@ -154,6 +166,10 @@ export async function GET(ctx: RequestContext) {
     return json({ status: 0, message: (e as Error).message })
   }
 }
+`,
+  'src/routes/shelf/+page.tsx': `export const revalidate = { every: 3600, tags: ['shelf'] }
+export const loader = async () => ({ at: Date.now() })
+export default ({ data }: { data: { at: number } }) => <p>drawn at {data.at}</p>
 `,
   'src/routes/+page.tsx': 'export default () => <h1>root</h1>\n',
 }
@@ -378,6 +394,32 @@ test.skipIf(!cargo)('an audit event says who and where, on both', async () => {
       user: 'u-1',
       details: { shelf: 7 },
     })
+  }
+})
+
+test.skipIf(!cargo)('a page that an endpoint changed is drawn again, on both', async () => {
+  const drawn = (): Promise<(string | null)[]> =>
+    Promise.all(
+      servers.map(async ({ origin }) => {
+        const page = await fetch(`${origin}/shelf`, { headers: { accept: 'text/html' } })
+        await page.text()
+        return page.headers.get('x-fyrqo-cache')
+      }),
+    )
+  await drawn()
+  for (const query of ['?tag=shelf', '']) {
+    expect(await drawn()).toEqual(['HIT', 'HIT'])
+    await both('POST', `/api/fresh${query}`)
+    expect(await drawn()).toEqual(['MISS', 'MISS'])
+  }
+  // An audit event names the user of its moment.
+  for (const { printed } of servers) {
+    const lines = printed.split('\n').filter((l) => /shelf\.(asked|changed)/.test(l))
+    const said = lines.map((line) => JSON.parse(line).audit)
+    expect(said.slice(0, 2)).toMatchObject([
+      { event: 'shelf.asked', user: 'u-1', details: {} },
+      { event: 'shelf.changed', user: 'u-2', details: {} },
+    ])
   }
 })
 

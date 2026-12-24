@@ -298,17 +298,18 @@ pub async fn order(ctx: &Ctx, body: Order) -> Result<Order> {
 - Every other error stays a 500 whose text is [for the log](#errors-of-a-rust-function): `fyrqo::other("…")`, what `?`
   makes of an error of another type, and the `Err` of a function whose error is not `fyrqo::Error`.
 - The headers, cookies, session values, `ctx.locals` and audit events that the function sets are the request's, also
-  when it ends with an `Err`. An answer made from a cookie or the session is `private`, as in TypeScript.
+  when it ends with an `Err`. `ctx.revalidate_tag("news")` and `ctx.revalidate_path("/news")` drop cached pages. An answer made from a cookie or the session is `private`, as in TypeScript.
 
 On the Rust server, `ctx` is the request itself. Behind the TypeScript server (which `fyrqo dev` always is), the crate
-is an addon or a Wasm module, and the request is copied to it. Some things do not cross. Each is an error that says so
-in the log and answers with a 500, never an empty value:
+is an addon or a Wasm module, and the request is copied to it. Some things do not cross. What the function
+cannot read is an error that says so in the log and answers with a 500, never an empty value:
 
 | Not there behind the TypeScript server | Do this |
 | --- | --- |
 | A value on `ctx.locals`, or of a plugin's `derive`, that JSON has no form for: a function, a `Map`, an object of a class. (One with a `toJSON`, such as a `Date`, crosses as what that gives.) | Put what the function needs on `ctx.locals` as plain data, in a `before` hook. |
 | `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.jobs`: they are JavaScript there | Read in a `before` hook, or call an `#[fyrqo::export]` function from a `+server.ts`. |
 | The body as `ctx.text()` or `ctx.json()` | Take the argument `body`. |
+| A cookie that the function set, for `ctx.cookies.get()` of TypeScript that runs later in the request, such as an `after` hook. The visitor gets the cookie. | Put the value on `ctx.locals` too. |
 | The new `ctx.session_id()` after `session_regenerate()` or `session_destroy()` | Read it in the next request. |
 
 What a Rust hook keeps for itself on `ctx.extensions` is there on the Rust server only: use `ctx.locals`. On Cloudflare

@@ -91,6 +91,18 @@ pub async fn reads(ctx: &Ctx, what: String) -> fyrqo::Result<Json> {
     }
 }
 
+/// Signs somebody in, puts its own value where one did not cross, and drops what was cached.
+#[fyrqo::api(POST, "/sign-in")]
+pub async fn sign_in(ctx: &Ctx) -> String {
+    ctx.audit("asked", Value::Undefined);
+    ctx.set_local("user", Value::str("bo"));
+    ctx.audit("signed.in", Value::Undefined);
+    ctx.set_local("db", Value::str("mine"));
+    ctx.revalidate_tag("shelf").await;
+    ctx.revalidate_path("/shelf").await;
+    ctx.local("db").to_js_string()
+}
+
 fn request() -> Json {
     json!({
         "method": "POST",
@@ -132,6 +144,23 @@ fn what_a_function_did_goes_back_also_when_it_failed() {
         assert_eq!(calls[3], json!(["audit", "acted", { "how": how }]), "{how}");
         assert_eq!(calls.len(), 4, "{how}: {calls:?}");
     }
+}
+
+#[test]
+fn the_calls_go_back_in_their_order() {
+    let out = reply(__fyrqo_api_sign_in, vec![]);
+    assert_eq!(out["value"], "mine");
+    assert_eq!(
+        out["calls"],
+        json!([
+            ["audit", "asked", {}],
+            ["local", "user", "bo"],
+            ["audit", "signed.in", {}],
+            ["local", "db", "mine"],
+            ["revalidateTag", "shelf"],
+            ["revalidatePath", "/shelf"],
+        ])
+    );
 }
 
 #[test]

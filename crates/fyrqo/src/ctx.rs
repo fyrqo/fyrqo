@@ -150,7 +150,7 @@ impl Ctx {
     }
 
     /// Tells the TypeScript server of something a Rust endpoint did to its request: whether it is one.
-    fn crossed(&self, call: impl FnOnce() -> serde_json::Value) -> bool {
+    pub(crate) fn crossed(&self, call: impl FnOnce() -> serde_json::Value) -> bool {
         self.crossing.as_ref().map(|crossing| crossing.call(call())).is_some()
     }
 
@@ -422,7 +422,12 @@ impl Ctx {
     /// id and the address, to `audit` in hooks, else one JSON line on stdout. One the hook fails on is a line on stderr.
     pub fn audit(&self, event: &str, details: Value) {
         if self.crossing.is_some() {
-            let details = details.json_tree().unwrap_or_else(|e| serde_json::json!({ "error": e.to_string() }));
+            let details = match &details {
+                Value::Object(_) => {
+                    details.json_tree().unwrap_or_else(|e| serde_json::json!({ "error": e.to_string() }))
+                }
+                _ => serde_json::json!({}),
+            };
             self.crossed(|| serde_json::json!(["audit", event, details]));
             return;
         }
@@ -510,10 +515,12 @@ impl Ctx {
     /// In a Rust endpoint behind the TypeScript server, for a value that JSON has no form for (a `Map`, a function, a
     /// client of a database): the request ends with a 500, and the log says what to do.
     pub fn local(&self, name: &str) -> Value {
-        if let Some(crossing) = &self.crossing {
+        let value = self.locals.lock().ok().and_then(|l| l.get(name).cloned());
+        // One that the function set itself is there.
+        if let (None, Some(crossing)) = (&value, &self.crossing) {
             crossing.assert_came("ctx.locals", name);
         }
-        self.locals.lock().ok().and_then(|l| l.get(name).cloned()).unwrap_or_default()
+        value.unwrap_or_default()
     }
     /// A value a plugin's `derive` put on the context (`ctx.tenant`), `undefined` without it.
     ///
@@ -526,6 +533,12 @@ impl Ctx {
         self.derived.lock().ok().and_then(|d| d.get(name).cloned()).unwrap_or_default()
     }
     pub fn set_local(&self, name: &str, value: Value) {
+        // In its place among the calls: an audit event says who the user was at that moment.
+        if self.crossing.is_some()
+            && let Ok(json) = value.json_tree()
+        {
+            self.crossed(|| serde_json::json!(["local", name, json]));
+        }
         if let Ok(mut l) = self.locals.lock() {
             l.insert(name.to_string(), value);
         }

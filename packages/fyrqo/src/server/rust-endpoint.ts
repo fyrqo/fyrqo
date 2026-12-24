@@ -5,6 +5,7 @@
  */
 import type { RequestContext } from '#router'
 import { buffered } from '#router/codecs'
+import { revalidatePath, revalidateTag } from './cache.ts'
 import { field } from './platform.ts'
 import { clientAddress, traceIdOf } from './request-context.ts'
 import { error } from './responses.ts'
@@ -165,6 +166,7 @@ type Call =
   | ['local', name: string, value?: unknown]
   | ['set', key: string, value: unknown]
   | ['delete', key: string]
+  | ['revalidatePath' | 'revalidateTag', name: string]
   | ['audit', event: string, details: Record<string, unknown>]
 
 /** What the crate's side answers. */
@@ -203,6 +205,12 @@ async function perform(ctx: RequestContext, calls: readonly Call[]): Promise<voi
         break
       case 'delete':
         ctx.session.delete(call[1])
+        break
+      case 'revalidatePath':
+        await revalidatePath(call[1])
+        break
+      case 'revalidateTag':
+        await revalidateTag(call[1])
         break
       case 'audit':
         ctx.audit(call[1], call[2])

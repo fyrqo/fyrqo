@@ -160,17 +160,24 @@ impl Crossing {
             }
             calls.push(json!(["header", name.as_str(), latin1(value.as_bytes())]));
         }
+        calls.append(&mut self.calls.lock().unwrap_or_else(PoisonError::into_inner));
+        // What it did to `ctx.locals` without `set_local`.
+        let mut told = self.locals.clone();
+        for call in calls.iter().filter(|call| call[0] == "local") {
+            if let Some(name) = call[1].as_str() {
+                told.insert(name.into(), call[2].clone());
+            }
+        }
         let locals = ctx.locals.lock().map(|l| l.clone()).unwrap_or_default();
-        for name in self.locals.keys().filter(|name| !locals.contains_key(*name)) {
+        for name in told.keys().filter(|name| !locals.contains_key(*name)) {
             calls.push(json!(["local", name]));
         }
         for (name, value) in locals.iter() {
             let value = value.json_tree()?;
-            if self.locals.get(name) != Some(&value) {
+            if told.get(name) != Some(&value) {
                 calls.push(json!(["local", name, value]));
             }
         }
-        calls.append(&mut self.calls.lock().unwrap_or_else(PoisonError::into_inner));
         Ok(calls)
     }
 }
