@@ -637,6 +637,52 @@ async fn a_run_that_was_due_while_no_server_was_there_is_made_up_for_once() {
     assert_eq!(started(at(22, 9, 0), "database", early, false).await, 1, "the first one that is missed");
 }
 
+/// A clock that is set back: the next run comes by its new time, and none of them twice. The same case as in
+/// `packages/fyrqo/test/jobs/runtime.test.ts`.
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clock_that_is_set_back_keeps_no_schedule_waiting() {
+    // On 1 March 2026.
+    let at = |hour: u64, minute: u64, second: u64| 1_772_323_200_000 + ((hour * 60 + minute) * 60 + second) * 1000;
+    // A machine that started with its clock ten hours ahead.
+    let clock = Arc::new(Still(AtomicU64::new(at(22, 0, 30))));
+    let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (seen, list) = (clock.clone(), ran.clone());
+    let run = jobs::job_fn(move |_, _| {
+        list.lock().unwrap().push(seen.0.load(Ordering::SeqCst));
+        async { Ok(Value::Undefined) }
+    });
+    let mut manifest = manifest();
+    manifest.jobs["work"].schedule = Some("* * * * *".into());
+    let looks = Arc::new(AtomicU64::new(0));
+    let count = looks.clone();
+    let db: Arc<dyn fyrqo::data::Database> = Arc::new(fyrqo_server::sqlite::Sqlite::open(":memory:").unwrap());
+    let counted = Faulty::new(&db, move |_, sql: &str| {
+        count.fetch_add(u64::from(sql.starts_with("SELECT id FROM fyrqo_jobs WHERE name")), Ordering::SeqCst);
+        Fate::Works
+    });
+    let options = serde_json::from_value(serde_json::json!({ "driver": "database" })).unwrap();
+    let stores = jobs::Stores { db: Some(Arc::new(counted)), ..jobs::Stores::default() };
+    let jobs = Jobs::new(manifest, HashMap::from([("work".into(), run)]), Some(&options), stores, None);
+    let (runner, look) = jobs::runner(Arc::new(jobs.with_reporting(None, true)), clock.clone(), 5);
+    let task = tokio::spawn(look);
+    let right = [at(12, 0, 30), at(12, 1, 0), at(12, 0, 59), at(12, 1, 0), at(12, 2, 0)];
+    for time in [at(22, 0, 30), at(22, 1, 0)].into_iter().chain(right) {
+        clock.0.store(time, Ordering::SeqCst);
+        // Until the runner has seen it, and done what was due.
+        let seen = looks.load(Ordering::SeqCst) + 3;
+        soon("three looks", async {
+            while looks.load(Ordering::SeqCst) < seen {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await;
+    }
+    runner.stop(100);
+    soon("the runner's end", task).await.unwrap();
+    assert_eq!(*ran.lock().unwrap(), [at(22, 1, 0), at(12, 1, 0), at(12, 2, 0)]);
+}
+
 /// Jobs of a name that this build does not have wait for one that does, and are dead letters a week after their time.
 #[cfg(feature = "sqlite")]
 #[tokio::test(flavor = "multi_thread")]

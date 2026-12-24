@@ -187,6 +187,8 @@ struct Asking {
     poll: f64,
     /// When the runner started. A tick before that was missed.
     started: i64,
+    /// The time at the last look.
+    clock: i64,
     /// Each schedule's next tick.
     next: Vec<Option<i64>>,
     /// The runs of each job.
@@ -227,6 +229,7 @@ impl Asking {
         let next = jobs.schedules.iter().map(|s| s.last(started).filter(|_| catch_up).or_else(|| s.next(started)));
         Asking {
             started,
+            clock: started,
             next: next.collect(),
             jobs,
             platform,
@@ -251,6 +254,7 @@ impl Asking {
     /// be set meanwhile.
     fn go_on(&mut self) -> u64 {
         let now = self.platform.now_ms().floor();
+        self.follow(now as i64);
         if self.waiting.is_none() {
             if self.line.is_empty() && self.next_look() <= now {
                 self.look_at = f64::INFINITY;
@@ -271,6 +275,18 @@ impl Asking {
             (self.next_look() - now).min(self.poll)
         };
         pause.max(0.0).ceil() as u64
+    }
+
+    /// A clock that is set back, as on a machine that started with a wrong one, would reach the next ticks late. One
+    /// that was queued already does not come twice: its lock is still there.
+    fn follow(&mut self, now: i64) {
+        if now < self.clock {
+            self.started = self.started.min(now);
+            for (next, schedule) in self.next.iter_mut().zip(&self.jobs.schedules) {
+                *next = schedule.next(now).into_iter().chain(*next).min();
+            }
+        }
+        self.clock = now;
     }
 
     /// The pause of [`Asking::go_on`] is over.
@@ -358,7 +374,7 @@ impl Asking {
         self.jobs.queue_away.store(false, Ordering::Release);
         match (question, answer) {
             (Question::Schedule(i), Answer::Queued(at)) => {
-                self.next[i] = self.jobs.schedules[i].next(at);
+                self.next[i] = self.jobs.schedules[i].next(at.min(now as i64));
                 Vec::new()
             }
             (_, Answer::Claimed(jobs)) => jobs,

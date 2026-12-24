@@ -311,6 +311,34 @@ function lastTick(s: Schedule, now: number): number | undefined {
   return undefined
 }
 
+/** The clock of a runner. It may be set back: a machine can start with a wrong one. */
+class Clock {
+  /** When the runner started. A tick before that was missed. */
+  started = Date.now()
+  /** The time at the last look. */
+  now = this.started
+  /** Whether it was set back since the last look. */
+  wentBack(): boolean {
+    const last = this.now
+    this.now = Date.now()
+    this.started = Math.min(this.started, this.now)
+    return this.now < last
+  }
+}
+
+type NextTicks = Map<string, number | undefined>
+
+/**
+ * Notes the next tick of each schedule after `now`, unless one before that still waits. When a clock was set back, it
+ * would reach the ticks of before late. One that was queued already does not come twice: its lock is still there.
+ */
+function noteNext(next: NextTicks, scheduled: readonly Schedule[], now: number): void {
+  for (const s of scheduled) {
+    const due = nextRun(s.cron, now, s.offsetAt)
+    if (due !== undefined && due < (next.get(s.name) ?? Infinity)) next.set(s.name, due)
+  }
+}
+
 /**
  * Starts polling the queue and running the schedules. Where all instances share the queue's locks, a run that was due
  * while none of them was there is made up for, unless `catchUp` is false: the latest one of each schedule.
@@ -321,15 +349,12 @@ export function startRunner(
 ): Runner {
   const poll = options.poll ?? JOBS_POLL
   const scheduled = schedules(rt)
-  const started = Date.now()
+  const clock = new Clock()
   const mark = Math.floor(Math.random() * MINUTE)
   const catchUp = options.catchUp !== false && isShared(rt.queue)
-  const next = new Map<string, number | undefined>(
-    scheduled.map((s) => [
-      s.name,
-      (catchUp ? lastTick(s, started) : undefined) ?? nextRun(s.cron, started, s.offsetAt),
-    ]),
-  )
+  const next: NextTicks = new Map()
+  if (catchUp) for (const s of scheduled) next.set(s.name, lastTick(s, clock.started))
+  noteNext(next, scheduled, clock.started)
   /** Each run, also two of one job: a queue may give a job twice. `cut` sends the job back to the queue. */
   const running = new Set<{ cut: AbortController; done: Promise<unknown> }>()
   const busy = new Map<string, number>()
@@ -361,10 +386,11 @@ export function startRunner(
     const now = Date.now()
     const due = next.get(s.name)
     if (due === undefined) return
-    const missed = due <= started
+    const missed = due <= clock.started
     const notes = { mark, again: queue.fails(tickOf(s)), missed }
     await enqueueTick(rt, s, missed ? due : latestDue(s, due, now), now, notes)
-    next.set(s.name, nextRun(s.cron, missed ? started : now, s.offsetAt))
+    const upto = Math.min(missed ? clock.started : now, Date.now())
+    next.set(s.name, nextRun(s.cron, upto, s.offsetAt))
   }
 
   const free = (name: string, spec: JobSpec): number => spec.concurrency - (busy.get(name) ?? 0)
@@ -399,6 +425,7 @@ export function startRunner(
     looking = true
     do {
       again = false
+      if (clock.wentBack()) noteNext(next, scheduled, clock.now)
       for (const s of scheduled)
         if (!stopping && isDue(s, Date.now())) await queue.ask(tickOf(s), () => schedule(s))
       for (const [name, spec] of Object.entries(rt.specs))

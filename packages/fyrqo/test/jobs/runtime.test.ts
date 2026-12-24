@@ -265,6 +265,43 @@ describe('schedules', () => {
       said.mockRestore()
     }
   })
+  test('a clock that is set back: the next run comes by its new time, and none of them twice', async () => {
+    const now = spyOn(Date, 'now')
+    const said = spyOn(console, 'warn').mockImplementation(() => {})
+    const at = (time: string) => Date.parse(`2026-03-01T${time}Z`)
+    try {
+      for (const queue of [memoryQueue(), databaseQueue(sqlite(':memory:'))]) {
+        let looks = 0
+        const driver: JobQueue = {
+          ...queue,
+          claim: (...asked) => {
+            looks++
+            return queue.claim(...asked)
+          },
+        }
+        const ran: number[] = []
+        const each = job({ schedule: '* * * * *', run: () => void ran.push(Date.now()) })
+        const { rt } = runtime({ each }, { options: { driver } })
+        // A machine that started with its clock ten hours ahead.
+        now.mockReturnValue(at('22:00:30'))
+        const runner = startRunner(rt, { platform: {}, poll: 5, catchUp: false })
+        const right = ['12:00:30', '12:01:00', '12:00:59', '12:01:00', '12:02:00']
+        for (const time of ['22:00:30', '22:01:00', ...right]) {
+          now.mockReturnValue(at(time))
+          // Until the runner has seen it, and done what was due.
+          const seen = looks + 3
+          while (looks < seen) await Bun.sleep(1)
+        }
+        await runner.stop(100)
+        expect(ran).toEqual([at('22:01:00'), at('12:01:00'), at('12:02:00')])
+      }
+      // None of them was missed.
+      expect(said).not.toHaveBeenCalled()
+    } finally {
+      now.mockRestore()
+      said.mockRestore()
+    }
+  })
   test('a job slower than its schedule: one run waits or goes on at a time, unless the job wants them all', async () => {
     const at = (minute: number) => Date.parse('2026-03-01T02:00:01Z') + minute * 60_000
     for (const overlap of [undefined, false, true]) {
