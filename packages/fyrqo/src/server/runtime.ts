@@ -417,7 +417,15 @@ function boundary(render: () => unknown, fallback: () => unknown): SSRNode {
   }
   const id = ++r.ids
   r.deferred.push({ id, render, ...start, pending: own.pending })
-  return new SSRNode(`<fyrqo-suspense id="fq${id}">${esc(fallback())}</fyrqo-suspense>`)
+  // It has a place of its own in the tree: what it waits for there is not what the content waits for.
+  const after = { path, counter }
+  path = `${start.path}.${start.counter}?`
+  counter = 0
+  try {
+    return new SSRNode(`<fyrqo-suspense id="fq${id}">${esc(fallback())}</fyrqo-suspense>`)
+  } finally {
+    ;({ path, counter } = after)
+  }
 }
 
 /** Where a render pass starts: its place in the tree, its island depth, and what is around it there. */

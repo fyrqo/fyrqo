@@ -357,7 +357,7 @@ export async function load(id: number) { await sleep(30 - 5 * id); return 'n' + 
 `,
   'src/routes/listed/late/+page.tsx': `import { Await } from 'fyrqo'
 import { load } from '../../../load.ts'
-export default () => <p><Await value={load(2)} fallback={<i>wait</i>}>{(v) => [v, load(3)]}</Await></p>
+export default () => <p><Await value={load(2)} fallback={<i>{load(6)}</i>}>{(v) => [v, load(3)]}</Await></p>
 `,
   'src/routes/listed/+page.tsx': `import { For, Show } from 'fyrqo'
 import { load } from '../../load.ts'
@@ -690,7 +690,8 @@ test.skipIf(!cargo)('a page waits for each promise that it shows', async () => {
   expect(page).toContain('<p>n1</p>')
   expect(page).toContain('</ul>n1n2n3n4n5n1n2n3</main>')
   const [, late] = await ask('/listed/late', 'text/html')
-  expect(late).toContain('<i>wait</i>')
+  // The fallback waits too. What it waits for is not what the content waits for in the same place.
+  expect(late).toContain('<i>n6</i>')
   expect(late).toContain('<template data-fq="1">n2n3</template>')
 })
 

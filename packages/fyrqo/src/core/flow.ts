@@ -1,7 +1,9 @@
+declare const __FYRQO_BROWSER__: true | undefined
+// Before the imports, as in `reactive.ts`: the browser build leaves out what only a server needs.
+const server = typeof __FYRQO_BROWSER__ === 'undefined'
+
 import type { JSX } from './jsx.ts'
 import { batch, Computation, createRoot, ERROR, onCleanup, Signal, untrack } from './reactive.ts'
-
-declare const __FYRQO_BROWSER__: true | undefined
 
 type Accessor<T> = () => T
 
@@ -205,7 +207,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
       },
     ],
   ])
-  if (typeof __FYRQO_BROWSER__ === 'undefined') view.context.set(CAUGHT, fallback)
+  if (server) view.context.set(CAUGHT, fallback)
   return () => view.value
 }
 /* ---------------------------------------------------------------- async */
@@ -267,7 +269,8 @@ export interface SuspenseProps {
  */
 export function Suspense(props: SuspenseProps): JSX.Element {
   const children = (): unknown => resolveLazy(props.children)
-  return (SSR_HOOKS.boundary?.(children, () => props.fallback) ?? children) as JSX.Element
+  return ((server && SSR_HOOKS.boundary?.(children, () => props.fallback)) ||
+    children) as JSX.Element
 }
 
 export interface AwaitProps<T> {
@@ -282,7 +285,6 @@ export interface AwaitProps<T> {
 
 /** Renders `children(value)` once `value` resolves; `fallback` until then. */
 export function Await<T>(props: AwaitProps<T>): JSX.Element {
-  const { suspend, boundary } = SSR_HOOKS
   // The value last rendered, and the promise that settled last: only the current value's outcome renders the
   // region again. A late answer to an older request must not replace what the newer one rendered (and what was
   // typed into it), and the region renders again only when its value or that outcome changes.
@@ -305,10 +307,12 @@ export function Await<T>(props: AwaitProps<T>): JSX.Element {
       if (props.error) return untrack(() => (props.error as (e: unknown) => JSX.Element)(s.error))
       throw s.error
     }
-    return props.fallback
+    // The server renders the fallback of a region by itself.
+    return server && SSR_HOOKS.boundary ? undefined : props.fallback
   }
   // On the server: with its own fallback it is its own Suspense region.
-  if (suspend) {
+  if (server && SSR_HOOKS.suspend) {
+    const { suspend, boundary } = SSR_HOOKS
     const render = (): JSX.Element => view(suspend(props.value))
     return (
       props.fallback !== undefined && boundary ? boundary(render, () => props.fallback) : render()

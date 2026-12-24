@@ -91,6 +91,40 @@ describe('renderToStream', () => {
     ).toEqual(['2:[fast]<fyrqo-suspense id="fq3">…</fyrqo-suspense>', '3:[inner]', '1:[slow]'])
   })
 
+  test('what a fallback waits for never stands in the place of the content', async () => {
+    const Late = async (props: { text: string }) => html(await later(props.text, 1))
+    const content = (v: string) => join(`[${v}]`, c(Late, { text: 'a' }), later('b', 1)) as never
+    const waiting = () => join(c(Late, { text: 'please ' }), later('wait', 1)) as never
+    const regions = [
+      () =>
+        c(Await<string>, {
+          value: later('value', 20),
+          get fallback() {
+            return waiting()
+          },
+          children: content,
+        }),
+      () =>
+        c(Suspense, {
+          get fallback() {
+            return waiting()
+          },
+          get children() {
+            return Await({ value: later('value', 20), children: content })
+          },
+        }),
+    ]
+    for (const region of regions) {
+      const page = () => join(region(), later('!', 1))
+      const stream = await renderToStream(page, rctx())
+      expect(stream.shell).toBe('<fyrqo-suspense id="fq1">please wait</fyrqo-suspense>!')
+      expect(await collect(stream.chunks)).toEqual([
+        '<template data-fq="1">[value]ab</template><fyrqo-swap></fyrqo-swap>',
+      ])
+      expect(await renderToStringAsync(page, rctx())).toBe('[value]ab!')
+    }
+  })
+
   test('data outside any Suspense region holds the shell until it arrives', async () => {
     const stream = await renderToStream(
       () => join(html('<b>'), later('ready', 10), html('</b>')),
