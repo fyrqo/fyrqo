@@ -580,8 +580,12 @@ export interface LimitOptions {
   headersTimeout?: number
   /** Milliseconds to receive the whole request. Default 60 000. */
   requestTimeout?: number
-  /** Seconds an idle keep-alive connection stays open. Default 5. */
+  /** Seconds an idle keep-alive connection stays open. Default 5, or 75 where `connections` holds. */
   keepAliveTimeout?: number
+  /** Requests that run at once; more wait in `queue`. Default 0, no limit. */
+  requests?: number
+  /** Connections open at once on Node and the Rust server; one more closes the longest idle one. Default 0, no limit. */
+  connections?: number
 }
 
 /** A route rule's rate limit, with the name its count is kept under. */

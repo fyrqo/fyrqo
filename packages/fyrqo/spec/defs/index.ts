@@ -1290,7 +1290,17 @@ const LimitOptions = s
       .describe('Milliseconds to receive the whole request. Default 60 000.'),
     keepAliveTimeout: u64()
       .optional()
-      .describe('Seconds an idle keep-alive connection stays open. Default 5.'),
+      .describe(
+        'Seconds an idle keep-alive connection stays open. Default 5, or 75 where `connections` holds.',
+      ),
+    requests: u64()
+      .optional()
+      .describe('Requests that run at once; more wait in `queue`. Default 0, no limit.'),
+    connections: u64()
+      .optional()
+      .describe(
+        'Connections open at once on Node and the Rust server; one more closes the longest idle one. Default 0, no limit.',
+      ),
   })
   .named('LimitOptions')
 

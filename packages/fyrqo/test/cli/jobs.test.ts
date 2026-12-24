@@ -7,7 +7,7 @@ import { jobsHost } from '#jobs'
 import { loadConfig } from '../../src/cli/config.ts'
 import { jobFiles, jobsEntry } from '../../src/cli/jobs-build.ts'
 import { formatJobs, jobsCommand } from '../../src/cli/jobs-command.ts'
-import { serverlessJobsNotes } from '../../src/cli/workers.ts'
+import { serverlessJobsNotes, serverlessNote } from '../../src/cli/workers.ts'
 import { createData } from '../../src/data/index.ts'
 import { job } from '../../src/jobs/job.ts'
 import { routeTypes, scanRoutes } from '../../src/router/scan.ts'
@@ -86,6 +86,17 @@ test('serverless builds say what their host does with jobs', () => {
   const cf = serverlessJobsNotes({ adapter: adapter('cloudflare'), app: app('database') }, 1)
   expect(cf).toEqual([])
   expect(serverlessJobsNotes({ adapter: adapter('bun'), app: app() }, 3)).toEqual([])
+})
+
+test('a build for a host that starts instances by itself names the limits that do nothing there', () => {
+  const note = (name: string, server: Parameters<typeof serverlessNote>[0]['server']) =>
+    serverlessNote({ adapter: adapter(name), server })
+  expect(note('vercel', { limits: { bodyBytes: 1 } })).toBeUndefined()
+  expect(note('vercel', { limits: { requests: 5 } })).toContain('server.limits.requests: vercel')
+  expect(note('cloudflare', { queue: 1, limits: { connections: 5 } })).toContain(
+    'server.queue, server.limits.connections: cloudflare',
+  )
+  expect(note('node', { limits: { requests: 5 } })).toBeUndefined()
 })
 
 test('a build for a host without channels names those of the app', async () => {

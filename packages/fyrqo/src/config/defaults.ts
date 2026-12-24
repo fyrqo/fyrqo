@@ -111,6 +111,14 @@ export const HTTP3_HEADERS_AT_ONCE = 8
 export const HTTP3_RECEIVE_BYTES = 8 * 1024 * 1024
 /** Seconds an idle keep-alive connection stays open. */
 export const KEEP_ALIVE_TIMEOUT = 5
+/** The same where `limits.connections` holds: longer than the 60 seconds that proxies keep theirs. */
+export const KEEP_ALIVE_TIMEOUT_LIMITED = 75
+/** Connections open at once; `0`: no limit. */
+export const LIMIT_CONNECTIONS = 0
+/** Connections above `limits.connections` that may be open for as long as it takes to tell them so. */
+export const CONNECTIONS_OVER = 64
+/** Requests that run at once; `0`: no limit. */
+export const LIMIT_REQUESTS = 0
 /** Milliseconds between two reads of a request's body once it is answered; after more, the rest is dropped (Node). */
 export const BODY_READ_PAUSE = 1000
 /** Family the reverse proxy supplies when trust is enabled. */

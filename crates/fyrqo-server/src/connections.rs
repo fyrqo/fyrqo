@@ -1,0 +1,300 @@
+//! `server.limits.connections` (RFC 0045): how many connections are open at once. When one more comes, the one that has
+//! been idle for the longest is closed. When none is idle, the new one is told that the server is busy and closed after
+//! it. `packages/fyrqo/src/serve/hosts/connections.ts` does the same on Node.
+//!
+//! A connection is idle while no request of it is at work: also before its first one, and while the next one's headers
+//! arrive. An answer that still goes out, an upload, an event stream and a WebSocket keep it busy.
+
+use crate::options::ServeOptions;
+use fyrqo::defaults as d;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use tokio_util::sync::CancellationToken;
+
+/// The open connections of the server.
+pub(crate) struct Connections {
+    limit: usize,
+    open: Mutex<Open>,
+}
+
+#[derive(Default)]
+struct Open {
+    /// Gives each connection its name, and the idle ones their order.
+    last: u64,
+    all: HashMap<u64, One>,
+    /// How many have [`State::Counted`].
+    counted: usize,
+    /// The idle ones that count, the longest idle first.
+    idle: BTreeMap<u64, u64>,
+    /// Those above the limit, the oldest first: few, and only for as long as it takes to end them.
+    extra: BTreeMap<u64, u64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Counted,
+    /// It came when all others were busy, so what it asks for is refused.
+    Over,
+    /// It was closed for another one, and its client has not gone yet.
+    Leaving,
+}
+
+struct One {
+    state: State,
+    /// Its requests at work.
+    requests: usize,
+    /// Its place in `idle` or in `extra`.
+    place: u64,
+    ends: Ends,
+}
+
+/// How a connection hears that it has to end: with the protocol's own goodbye, and at once.
+#[derive(Clone, Default)]
+struct Ends {
+    close: CancellationToken,
+    cut: CancellationToken,
+}
+
+/// An open connection, until this drops.
+pub(crate) struct Held {
+    connections: Arc<Connections>,
+    name: u64,
+    ends: Ends,
+}
+
+/// A request at work on its connection, until this drops: with the end of its answer, or of its WebSocket.
+pub(crate) struct Busy {
+    held: Arc<Held>,
+    /// The server is full: the connection ends after this answer.
+    pub over: bool,
+}
+
+impl Connections {
+    /// `None` without a limit.
+    pub fn from_options(options: &ServeOptions) -> Option<Arc<Connections>> {
+        let limit = options.limits.connections.unwrap_or(d::LIMIT_CONNECTIONS);
+        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+        (limit > 0).then(|| Arc::new(Connections { limit, open: Mutex::default() }))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Open> {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A new connection.
+    pub fn open(self: &Arc<Self>) -> Arc<Held> {
+        let ends = Ends::default();
+        let mut open = self.lock();
+        let place = open.next();
+        open.all.insert(place, One { state: State::Over, requests: 0, place, ends: ends.clone() });
+        if open.room(self.limit) {
+            open.count(place);
+            open.idle.insert(place, place);
+        } else {
+            open.leave(place);
+        }
+        Arc::new(Held { connections: self.clone(), name: place, ends })
+    }
+}
+
+impl Open {
+    fn next(&mut self) -> u64 {
+        self.last += 1;
+        self.last
+    }
+
+    fn count(&mut self, name: u64) {
+        if let Some(one) = self.all.get_mut(&name) {
+            one.state = State::Counted;
+            self.counted += 1;
+        }
+    }
+
+    /// Whether one more may count, after the longest idle one has made room for it.
+    fn room(&mut self, limit: usize) -> bool {
+        if self.counted < limit {
+            return true;
+        }
+        let Some((_, oldest)) = self.idle.pop_first() else { return false };
+        self.counted -= 1;
+        if let Some(one) = self.all.get_mut(&oldest) {
+            one.state = State::Leaving;
+            one.ends.close.cancel();
+        }
+        self.leave(oldest);
+        true
+    }
+
+    /// The connection is above the limit. Past `CONNECTIONS_OVER` of them the oldest has no more time.
+    fn leave(&mut self, name: u64) {
+        let place = self.next();
+        if let Some(one) = self.all.get_mut(&name) {
+            one.place = place;
+            self.extra.insert(place, name);
+        }
+        if self.extra.len() > usize::try_from(d::CONNECTIONS_OVER).unwrap_or(usize::MAX)
+            && let Some((_, oldest)) = self.extra.pop_first()
+            && let Some(one) = self.all.remove(&oldest)
+        {
+            one.ends.close.cancel();
+            one.ends.cut.cancel();
+        }
+    }
+}
+
+impl Held {
+    /// A request has come. The server may have had time again since the connection did.
+    pub fn begin(self: &Arc<Self>) -> Busy {
+        let mut open = self.connections.lock();
+        let state = open.all.get(&self.name).map(|one| (one.state, one.place));
+        if let Some((State::Over, place)) = state
+            && open.room(self.connections.limit)
+        {
+            open.extra.remove(&place);
+            open.count(self.name);
+        }
+        let mut over = false;
+        if let Some(one) = open.all.get_mut(&self.name) {
+            one.requests += 1;
+            over = one.state == State::Over;
+            let place = one.place;
+            if one.state == State::Counted {
+                open.idle.remove(&place);
+            }
+        }
+        drop(open);
+        Busy { held: self.clone(), over }
+    }
+
+    /// Resolves when the connection has to end, once its answers are out.
+    pub async fn closed(&self) {
+        self.ends.close.cancelled().await;
+    }
+
+    /// Resolves when it has no more time for that.
+    pub async fn cut(&self) {
+        self.ends.cut.cancelled().await;
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut open = self.connections.lock();
+        let Some(one) = open.all.remove(&self.name) else { return };
+        if one.state == State::Counted {
+            open.counted -= 1;
+            open.idle.remove(&one.place);
+        } else {
+            open.extra.remove(&one.place);
+        }
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        if self.over {
+            self.held.ends.close.cancel();
+        }
+        let mut open = self.held.connections.lock();
+        let place = open.next();
+        let Some(one) = open.all.get_mut(&self.held.name) else { return };
+        one.requests -= 1;
+        if one.requests == 0 && one.state == State::Counted {
+            one.place = place;
+            open.idle.insert(place, self.held.name);
+        }
+    }
+}
+
+/// `work` of a connection that opens. `None` when it has to end meanwhile.
+pub(crate) async fn unless_closed<T>(held: Option<&Arc<Held>>, work: impl Future<Output = T>) -> Option<T> {
+    let Some(held) = held else { return Some(work.await) };
+    tokio::select! {
+        done = work => Some(done),
+        () = held.closed() => None,
+    }
+}
+
+/// Resolves when the connection has to end; never without a limit.
+pub(crate) async fn to_close(held: Option<&Arc<Held>>) {
+    match held {
+        Some(held) => held.closed().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Resolves when it has no more time; never without a limit.
+pub(crate) async fn to_cut(held: Option<&Arc<Held>>) {
+    match held {
+        Some(held) => held.cut().await,
+        None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn limited(limit: usize) -> Arc<Connections> {
+        Arc::new(Connections { limit, open: Mutex::default() })
+    }
+
+    /// Which of `held` have to end.
+    fn ending(held: &[&Arc<Held>]) -> Vec<bool> {
+        held.iter().map(|h| h.ends.close.is_cancelled()).collect()
+    }
+
+    #[test]
+    fn the_longest_idle_one_makes_room_and_a_busy_one_is_left_alone() {
+        let all = limited(3);
+        let [a, b, c] = std::array::from_fn(|_| all.open());
+        let at_work = b.begin();
+        drop(a.begin());
+        let d = all.open();
+        assert_eq!(ending(&[&a, &b, &c, &d]), [false, false, true, false]);
+        let e = all.open();
+        assert_eq!(ending(&[&a, &b, &d, &e]), [true, false, false, false]);
+        // Two requests at once, over HTTP/2: idle after both.
+        let other = b.begin();
+        drop(at_work);
+        let f = all.open();
+        assert_eq!(ending(&[&b, &d, &e, &f]), [false, true, false, false]);
+        drop(other);
+        let g = all.open();
+        let h = all.open();
+        assert_eq!(ending(&[&b, &e, &f, &g, &h]), [false, true, true, false, false]);
+        assert_eq!(all.lock().counted, 3);
+    }
+
+    #[test]
+    fn above_the_limit_it_is_refused_unless_there_is_room_by_the_time_of_the_request() {
+        let all = limited(1);
+        let a = all.open();
+        let at_work = a.begin();
+        assert!(!at_work.over);
+        let (b, c) = (all.open(), all.open());
+        let refused = b.begin();
+        assert!(refused.over);
+        assert_eq!(ending(&[&b]), [false], "not before its answer");
+        drop(refused);
+        assert_eq!(ending(&[&b, &c]), [true, false]);
+        drop(at_work);
+        assert!(!c.begin().over);
+        assert_eq!(ending(&[&a]), [true]);
+        drop((a, b, c));
+        let open = all.lock();
+        assert_eq!((open.all.len(), open.counted, open.idle.len(), open.extra.len()), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn those_that_are_told_to_go_are_few() {
+        let all = limited(1);
+        let busy = all.open();
+        let _at_work = busy.begin();
+        let over = usize::try_from(d::CONNECTIONS_OVER).unwrap();
+        let more: Vec<_> = (0..over + 2).map(|_| all.open()).collect();
+        let cut = more.iter().filter(|h| h.ends.cut.is_cancelled()).count();
+        assert_eq!((cut, more[1].ends.cut.is_cancelled()), (2, true));
+        assert!(!busy.ends.close.is_cancelled());
+    }
+}

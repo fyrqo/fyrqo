@@ -81,10 +81,10 @@ const app = async (
 }
 
 const args = (globalThis as { Deno?: { args: string[] } }).Deno?.args ?? process.argv.slice(2)
-const dir =
-  (globalThis as { Deno?: { env: { get(n: string): string | undefined } } }).Deno?.env.get(
-    'CONFORMANCE_STATIC',
-  ) ?? process.env.CONFORMANCE_STATIC
+const setting = (name: string): string | undefined =>
+  (globalThis as { Deno?: { env: { get(n: string): string | undefined } } }).Deno?.env.get(name) ??
+  process.env[name]
+const dir = setting('CONFORMANCE_STATIC')
 const running = await serve(
   app as never,
   {
@@ -107,6 +107,8 @@ const running = await serve(
     profile: true,
     env: { FYRQO_PROFILE_TOKEN: 'conformance-profile' },
     workers: 1,
+    // What one of the checks runs the server with.
+    ...JSON.parse(setting('CONFORMANCE_OPTIONS') ?? '{}'),
   },
   args,
 )

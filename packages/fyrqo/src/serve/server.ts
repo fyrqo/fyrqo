@@ -11,6 +11,7 @@ import {
   HEALTH_PATH,
   HEALTH_TIMEOUT,
   JOBS_MODE,
+  LIMIT_REQUESTS,
   METRICS_PATH,
   METRICS_TOKEN_ENV,
   OTEL_ENDPOINT_ENV,
@@ -110,6 +111,8 @@ export interface Connection {
   peer?: TlsPeer | undefined
   /** The request came to the admin listener (`server.admin`): only the internal endpoints answer there. */
   admin?: boolean | undefined
+  /** It is above `limits.connections`: only the internal endpoints answer, and the connection closes after it. */
+  over?: boolean | undefined
   upgradeWebSocket?: UpgradeWebSocket | undefined
 }
 
@@ -258,11 +261,14 @@ export function serverWith(
   /** `server.admin`: the internal endpoints move to the admin listener. */
   const admin = options.admin !== undefined
   const reserve = options.reserve ?? SERVER_RESERVE
+  const requests = options.limits?.requests ?? LIMIT_REQUESTS
   const capacity =
     internals.capacity ??
-    (reserve > 0 && internals.cpu ? new Capacity(reserve, options.queue ?? SERVER_QUEUE) : null)
+    (requests > 0 || (reserve > 0 && internals.cpu)
+      ? new Capacity(reserve, options.queue ?? SERVER_QUEUE, requests || undefined)
+      : null)
   const unwatch =
-    capacity && internals.cpu
+    capacity && internals.cpu && reserve > 0
       ? watchCpu(capacity, internals.cpu, Math.max(1, options.reserveInterval ?? CAPACITY_INTERVAL))
       : null
   const retryAfter = options.retryAfter ?? CAPACITY_RETRY_AFTER
@@ -439,18 +445,23 @@ export function serverWith(
       if (answer) return { response: await answer, id, ip }
     }
     if (connection?.admin) return { response: notFound(), id, ip }
+    if (connection?.over) return { response: busy(retryAfter), id, ip }
 
     // Its channels are closed. The client tries again, and another server answers.
     if (draining && request.method === 'GET' && url.pathname.startsWith(CHANNEL_PREFIX))
       return { response: busy(START_RETRY_AFTER), id, ip }
 
-    // Past the internal endpoints, which answer at once: the reserve (RFC 0026).
+    // Past the internal endpoints, which answer at once: the reserve (RFC 0026) and `limits.requests`. A place is held
+    // until the answer is there, not until the client has it: one who reads slowly keeps nobody waiting.
     const peer = connection?.peer
     if (!capacity)
       return { response: await run(request, id, ip, upgrade, trace, observe, peer), id, ip }
-    let admitted = capacity.admit()
+    let admitted = capacity.admit(request)
     if (typeof admitted !== 'boolean') admitted = await admitted
-    if (!admitted) return { response: busy(retryAfter), id, ip }
+    if (!admitted) {
+      const left = request.signal.aborted
+      return { response: left ? new Response(null, { status: 499 }) : busy(retryAfter), id, ip }
+    }
     try {
       return { response: await run(request, id, ip, upgrade, trace, observe, peer), id, ip }
     } finally {
@@ -586,6 +597,8 @@ export function serverWith(
     async stop(ms) {
       const deadline = performance.now() + ms
       const left = (): number => Math.max(0, deadline - performance.now())
+      // The requests that still run may never end. Who waits for their place hears it, and asks another server.
+      capacity?.close()
       // Before `onStop`, which may close their database. A queue that is away leaves it half of the time.
       if (jobsStopped) await within(jobsStopped, ms / 2)
       if (app.stop && !(await within(app.stop(), left())))
@@ -654,8 +667,9 @@ export function serverWith(
             )
         }
         let response = compression ? await compression.compress(request, raw, immutablePrefix) : raw
-        if (id || draining)
-          response = withHeaders(response, id && idHeader ? [[idHeader, id]] : [], draining)
+        const last = draining || connection?.over === true
+        if (id || last)
+          response = withHeaders(response, id && idHeader ? [[idHeader, id]] : [], last)
         const ms = performance.now() - started
         if (import.meta.fyrqoHostProfile !== false && timed)
           response = withServerTiming(response, entries, ms)

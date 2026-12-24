@@ -2,6 +2,9 @@ import { setImmediate } from 'node:timers'
 import { CAPACITY_LATE, LOOP_TURN } from '#config/defaults'
 import { errorJson } from '#config/http'
 
+/** A request in the queue: hears whether it runs. */
+type Waiting = (runs: boolean) => void
+
 /**
  * Admission (RFC 0026): while the server's CPU share is above `1 - reserve`, a new request waits in a bounded
  * queue instead of starting; running ones go on. Below it nothing waits: `admit` is one comparison. The limit on
@@ -11,25 +14,33 @@ import { errorJson } from '#config/http'
  * an answer meanwhile, a health check neither. Then requests start one after the other, with a pause every few
  * milliseconds for the loop to see what else has come. A count can't do that: a page that only computes is done before
  * the next request is read, so one is running however many come.
+ *
+ * `server.limits.requests` is a limit on those running that always holds, beside the measured one (RFC 0045).
  */
 export class Capacity {
-  /** Requests that may run at once: `Infinity` while the share is below the target. */
-  #limit = Number.POSITIVE_INFINITY
+  /** Requests that may run at once: `most` while the share is below the target. */
+  #limit: number
   #running = 0
   /** Requests waiting for a slot or for their turn, oldest first; never more than `queue`. */
-  #waiting: (() => void)[] = []
+  readonly #waiting = new Set<Waiting>()
   /** The event loop was late: requests start one after the other, until none waits. */
   #slow = false
   /** Whether the next one is on its way, while `#slow`. */
   #starting = false
   /** When the loop has its next pause, while `#slow`. */
   #pause = 0
+  /** The server has stopped: nobody waits any more. */
+  #closed = false
   readonly target: number
   readonly queue: number
+  /** `server.limits.requests`; `Infinity` without. */
+  readonly most: number
 
-  constructor(reserve: number, queue: number) {
+  constructor(reserve: number, queue: number, most = Number.POSITIVE_INFINITY) {
     this.target = 1 - reserve
     this.queue = queue
+    this.most = most
+    this.#limit = most
   }
 
   get limit(): number {
@@ -39,20 +50,35 @@ export class Capacity {
     return this.#running
   }
   get waiting(): number {
-    return this.#waiting.length
+    return this.#waiting.size
   }
 
-  /** `true`: run now. A promise: it waits for a slot. `false`: the queue is full, answer 503. */
-  admit(): boolean | Promise<boolean> {
+  /**
+   * `true`: run now. A promise: it waits for a slot. `false`: the queue is full, answer 503. A visitor who leaves
+   * while the request waits gives its place in the queue to another one.
+   */
+  admit(request?: Pick<Request, 'signal'>): boolean | Promise<boolean> {
     if (this.#running < this.#limit && !this.#slow) {
       this.#running++
       return true
     }
     // The next one to start waits for no slot.
     const next = this.#slow && this.#running < this.#limit ? 1 : 0
-    if (this.#waiting.length >= Math.max(this.queue, next)) return false
+    if (this.#closed || this.#waiting.size >= Math.max(this.queue, next)) return false
+    // Not before: on some hosts asking for the signal makes it.
+    const left = request?.signal
+    if (left?.aborted) return false
     return new Promise<boolean>((resolve) => {
-      this.#waiting.push(() => resolve(true))
+      const waiting: Waiting = (runs) => {
+        left?.removeEventListener('abort', leave)
+        resolve(runs)
+      }
+      const leave = (): void => {
+        this.#waiting.delete(waiting)
+        resolve(false)
+      }
+      this.#waiting.add(waiting)
+      left?.addEventListener('abort', leave, { once: true })
       if (next) this.#wake()
     })
   }
@@ -63,9 +89,16 @@ export class Capacity {
     this.#wake()
   }
 
+  /** The server has done what it could before its stop: who still waits is not let in any more. */
+  close(): void {
+    this.#closed = true
+    for (const refused of this.#waiting) refused(false)
+    this.#waiting.clear()
+  }
+
   /** Sets the limit by hand (tests, or a host that measures elsewhere). */
   setLimit(limit: number): void {
-    this.#limit = Math.max(1, limit)
+    this.#limit = Math.min(this.most, Math.max(1, limit))
     this.#wake()
   }
 
@@ -83,13 +116,18 @@ export class Capacity {
       const base = Math.min(this.#limit, Math.max(1, this.#running))
       const part = Math.min(this.target / share, slow ? 0.5 : 1)
       this.#limit = Math.max(1, Math.floor(base * part))
-    } else if (this.#waiting.length === 0 && !busy) {
-      this.#limit = Number.POSITIVE_INFINITY
+    } else if (this.#waiting.size === 0 && !busy) {
+      this.#limit = this.most
       this.#slow = false
     } else if (this.#limit !== Number.POSITIVE_INFINITY && !busy) {
-      this.#limit = Math.max(
-        this.#limit + 1,
-        Math.ceil((this.#limit * this.target) / Math.max(share, thread, 0.01)),
+      // Only `most` keeps them waiting now, not the thread.
+      if (this.#limit === this.most) this.#slow = false
+      this.#limit = Math.min(
+        this.most,
+        Math.max(
+          this.#limit + 1,
+          Math.ceil((this.#limit * this.target) / Math.max(share, thread, 0.01)),
+        ),
       )
     }
     if (slow) this.#slow = true
@@ -104,10 +142,11 @@ export class Capacity {
   /** Lets the oldest one in, if one waits and there is a slot. */
   #start(): boolean {
     if (this.#running >= this.#limit) return false
-    const next = this.#waiting.shift()
+    const [next] = this.#waiting
     if (!next) return false
+    this.#waiting.delete(next)
     this.#running++
-    next()
+    next(true)
     return true
   }
 

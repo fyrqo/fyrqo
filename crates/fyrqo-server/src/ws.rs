@@ -1,6 +1,7 @@
 //! WebSocket upgrades for realtime channels: the app answers 101 with a
 //! `fyrqo::realtime::WsUpgrade`; this completes the handshake and pumps frames both ways.
 
+use crate::connections::Busy;
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use fyrqo::defaults::WEBSOCKET_IDLE_TIMEOUT;
 use fyrqo::realtime::{WsSession, WsUpgrade};
@@ -19,12 +20,14 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig
 use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_util::task::TaskTracker;
 
-/// Finishes a WebSocket upgrade the app asked for, which `sockets` then has; other responses pass through.
+/// Finishes a WebSocket upgrade the app asked for, which `sockets` then has; other responses pass through. The
+/// WebSocket takes `busy` with it: its connection is not idle before its end.
 pub fn finish_upgrade(
     mut response: Response,
     key: Option<HeaderValue>,
     on_upgrade: OnUpgrade,
     sockets: &TaskTracker,
+    busy: &mut Option<Busy>,
 ) -> Response {
     if response.status() != StatusCode::SWITCHING_PROTOCOLS {
         return response;
@@ -41,7 +44,9 @@ pub fn finish_upgrade(
     if let Ok(v) = HeaderValue::from_str(&derive_accept_key(key.as_bytes())) {
         h.insert("sec-websocket-accept", v);
     }
+    let busy = busy.take();
     sockets.spawn(async move {
+        let _busy = busy;
         if let Ok(upgraded) = on_upgrade.await {
             pump(TokioIo::new(upgraded), &ws, Duration::from_secs(WEBSOCKET_IDLE_TIMEOUT)).await;
         }

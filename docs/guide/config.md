@@ -161,7 +161,9 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.limits.bodyBytes` | `number` | `10485760` | Largest request body (413 above). |
 | `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers. On Bun, and on the Rust server after the first request of a connection, `keepAliveTimeout` holds for them; Deno has limits of its own. `0`: no limit. |
 | `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request. On Bun, and over HTTP/2 on Node, the longest pause in its body: Bun takes seconds up to 255, and less than 16 KB a second is a pause to it. Also the longest time a client may take nothing of an answer. On Bun, from 1.5 on, that is for static files only, and up to three times as long. Deno has limits of its own. `0`: no limit. |
-| `server.limits.keepAliveTimeout` | `number` | `5` | Seconds a connection stays open without a request. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own. `0`: no limit. |
+| `server.limits.keepAliveTimeout` | `number` | `5` | Seconds a connection stays open without a request. With `connections` on Node and the Rust server the default is 75. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own. `0`: no limit. |
+| `server.limits.requests` | `number` | `0` | Requests that run at once in a TypeScript worker, or in the Rust server; more wait in `server.queue`. `0`: no limit. |
+| `server.limits.connections` | `number` | `0` | Connections that are open at once in a worker on Node, or in the Rust server. One more closes the longest idle one, and gets a 503 when none is idle. Not on Bun and Deno. `0`: no limit. |
 | `server.fetch` | `object` | — | `fetch` in server code (loaders, actions, endpoints, hooks), on both runtimes. |
 | `server.fetch.timeoutMs` | `number` | `10000` | Milliseconds a whole call may take, redirects and reading the body included; a `signal` may end it sooner. |
 | `server.fetch.responseBytes` | `number` | `5242880` | Bytes `text()` and `json()` read into memory, after decompression; past it they throw. |
@@ -649,6 +651,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `CROSS_ORIGIN_RESOURCE_POLICY` | `"same-origin"` | `security.crossOriginResourcePolicy` (the value `true` stands for) |
 | `PERMISSIONS_POLICY` | `["camera=()","microphone=()","geolocation=()","payment=()…` | `security.permissionsPolicy` (the value `true` stands for) |
 | `CSP_DIRECTIVES` | `["default-src 'self'","script-src 'self'","style-src 'sel…` | `security.csp` (the policy `true` stands for) |
+| `KEEP_ALIVE_TIMEOUT_LIMITED` | `75` | server.limits.keepAliveTimeout |
 | `COMPRESS_CACHE_ENTRY_BYTES` | `65536` | `server.compression.cacheEntries`: more copies may take more memory |
 | `IDEMPOTENCY_TTL` | `86400` | `export const idempotent = { ttl }` in the route |
 | `WEBHOOK_TOLERANCE` | `300` | `verifyWebhook(request, secret, { tolerance })` |
@@ -720,6 +723,7 @@ These can't be changed, and this is why.
 | `OTLP_RETRY_MAX_DELAY` | `30000` | Bound that pause, so a collector that is back is found soon. |
 | `LOG_BUFFER_BYTES` | `16777216` | Bound the memory of log lines nobody reads. |
 | `LOG_ERRORS` | `10` | Bound one entry of the log when errors name each other as their cause. |
+| `CONNECTIONS_OVER` | `64` | Only for as long as a refusal takes. Fewer would cut off health checks in a flood of new connections. |
 | `ACCEPT_RETRY_MS` | `100` | Back off after a socket accept error to avoid a busy loop. |
 | `ACCEPT_LOG_MS` | `60000` | Such errors come many times a second. One line a minute says all of it. |
 | `CONNECTION_RUNS` | `200` | A form or a write runs to its end on the Rust server when its visitor leaves. This bounds how many one connection leaves behind. |

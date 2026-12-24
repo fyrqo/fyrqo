@@ -2,7 +2,7 @@ import { JOBS_DRIVER } from '#config/defaults'
 import { JOBS_CRON_SECRET_ENV } from '#config/defaults-jobs'
 import type { ResolvedConfig } from './config.ts'
 
-/** Hosts that scale by starting more instances, where `workers`, `reserve` and `queue` don't apply. */
+/** Hosts that scale by starting more instances, where `workers`, `reserve`, `queue` and the limits don't apply. */
 const SERVERLESS = ['cloudflare', 'vercel', 'netlify', 'aws-lambda']
 
 /** The serverless host the build is for (`cloudflare`, `vercel`…), if it is for one. */
@@ -12,12 +12,18 @@ export function serverlessHost(config: Pick<ResolvedConfig, 'adapter'>): string 
 }
 
 /** The note for a serverless adapter with one of the capacity options set; the build goes on. */
-export function serverlessNote(config: ResolvedConfig): string | undefined {
+export function serverlessNote(
+  config: Pick<ResolvedConfig, 'adapter' | 'server'>,
+): string | undefined {
   const host = serverlessHost(config)
   if (!host) return undefined
-  const set = (['workers', 'reserve', 'queue'] as const).filter(
-    (k) => config.server[k] !== undefined,
-  )
+  const { server } = config
+  const set = [
+    ...(['workers', 'reserve', 'queue'] as const).filter((k) => server[k] !== undefined),
+    ...(['requests', 'connections'] as const)
+      .filter((k) => server.limits?.[k] !== undefined)
+      .map((k) => `limits.${k}`),
+  ]
   if (set.length === 0) return undefined
   return `[fyrqo] server.${set.join(', server.')}: ${host} runs more instances under load by itself, so ${set.length > 1 ? 'these do' : 'this does'} nothing there.`
 }

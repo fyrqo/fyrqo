@@ -26,6 +26,7 @@ import { parseProxyHeader } from '../proxy-protocol.ts'
 import type { Connection, FyrqoServer } from '../server.ts'
 import type { TlsMaterial } from '../tls.ts'
 import { peerOf } from '../x509.ts'
+import type { ConnectionLimit } from './connections.ts'
 import type { NodeRequest, NodeResponse } from './node.ts'
 
 type Listener = (req: NodeRequest, res: NodeResponse) => void
@@ -76,9 +77,11 @@ export interface ConnectionRequest {
 /** How a request's connection is described to the server: its client address, and its certificate with `clientCa`. */
 export function connectionOf(
   tls: TlsMaterial | undefined,
+  limit?: ConnectionLimit,
 ): (req: ConnectionRequest) => Connection | Promise<Connection> {
   return (req) => {
     const remoteAddress = clientOf(req.socket)
+    if (limit?.refuses(req.socket)) return { remoteAddress, over: true }
     if (!tls?.clientCa) return { remoteAddress }
     // HTTP/2's requests share their session; HTTP/1.1's their socket.
     const key = req.stream?.session ?? req.socket

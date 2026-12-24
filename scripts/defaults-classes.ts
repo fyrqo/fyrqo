@@ -104,6 +104,10 @@ export const CLASSES: Record<string, DefaultClass> = {
   OTLP_RETRY_MAX_DELAY: fixed('Bound that pause, so a collector that is back is found soon.'),
   LOG_BUFFER_BYTES: fixed('Bound the memory of log lines nobody reads.'),
   LOG_ERRORS: fixed('Bound one entry of the log when errors name each other as their cause.'),
+  KEEP_ALIVE_TIMEOUT_LIMITED: option('server.limits.keepAliveTimeout'),
+  CONNECTIONS_OVER: fixed(
+    'Only for as long as a refusal takes. Fewer would cut off health checks in a flood of new connections.',
+  ),
   ACCEPT_RETRY_MS: fixed('Back off after a socket accept error to avoid a busy loop.'),
   ACCEPT_LOG_MS: fixed('Such errors come many times a second. One line a minute says all of it.'),
   CONNECTION_RUNS: fixed(

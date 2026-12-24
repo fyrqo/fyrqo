@@ -136,9 +136,15 @@ pub struct LimitOptions {
     /// Milliseconds to receive the whole request. Default 60 000.
     #[serde(rename = "requestTimeout", default, skip_serializing_if = "Option::is_none")]
     pub request_timeout: Option<u64>,
-    /// Seconds an idle keep-alive connection stays open. Default 5.
+    /// Seconds an idle keep-alive connection stays open. Default 5, or 75 where `connections` holds.
     #[serde(rename = "keepAliveTimeout", default, skip_serializing_if = "Option::is_none")]
     pub keep_alive_timeout: Option<u64>,
+    /// Requests that run at once; more wait in `queue`. Default 0, no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requests: Option<u64>,
+    /// Connections open at once on Node and the Rust server; one more closes the longest idle one. Default 0, no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connections: Option<u64>,
 }
 
 /// `serve.json`: the `server` options, the same keys for `@fyrqo/serve` and `fyrqo-server`.

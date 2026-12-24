@@ -39,6 +39,8 @@ pub struct Conn {
     pub peer: Option<Arc<fyrqo::spec::TlsPeer>>,
     /// The request came to the admin listener (`server.admin`): only the internal endpoints answer there.
     pub admin: bool,
+    /// It is above `limits.connections`: only the internal endpoints answer, and the connection closes after it.
+    pub over: bool,
 }
 
 /// One access log line.
@@ -102,7 +104,7 @@ pub struct Server {
     profile: Option<crate::profile::Profile>,
     /// `server.admin`: the internal endpoints move to the admin listener.
     admin: bool,
-    /// `reserve` and `queue` (RFC 0026): admission before the app; `None` with `reserve: 0`.
+    /// `reserve`, `queue` and `limits.requests` (RFC 0026): admission before the app; `None` without a limit.
     capacity: Option<Arc<crate::capacity::Capacity>>,
     /// `telemetry`: the exporter, the share of new traces recorded, the send interval, and when counting began.
     pub(crate) telemetry: Option<Arc<Telemetry>>,
@@ -413,6 +415,7 @@ impl Server {
     /// Handles one request that came on `conn`.
     pub async fn fetch_on(&self, request: Request, conn: Conn) -> Response {
         let started = std::time::Instant::now();
+        let over = conn.over;
         self.inflight.fetch_add(1, Ordering::SeqCst);
         let _inflight = Inflight(self);
         let method = request.method().clone();
@@ -479,7 +482,7 @@ impl Server {
         {
             response.headers_mut().insert(k, v);
         }
-        if self.draining() {
+        if self.draining() || over {
             response.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
         }
         if let Some(m) = &self.metrics {
@@ -536,6 +539,11 @@ impl Server {
             })),
             body => body,
         })
+    }
+
+    /// `server.retryAfter`: when to come again after a busy 503.
+    fn retry_after(&self) -> u64 {
+        self.options.retry_after.unwrap_or(d::CAPACITY_RETRY_AFTER)
     }
 
     /// A request's path and query as the logs write it: the query's secrets redacted.
@@ -626,19 +634,21 @@ impl Server {
         if conn.admin {
             return (fyrqo::text("Not Found", 404), id, ip, log_path);
         }
+        if conn.over {
+            return (crate::capacity::busy(self.retry_after()), id, ip, log_path);
+        }
         // Its channels are closed. The client tries again, and another server answers.
         if self.draining() && parts.method == http::Method::GET && path.starts_with(d::CHANNEL_PREFIX) {
             return (crate::capacity::busy(d::START_RETRY_AFTER), id, ip, log_path);
         }
         let gone = parts.extensions.remove::<Gone>().map(|visitor| visitor.0);
-        // Past the internal endpoints, which answer at once: the reserve (RFC 0026). The permit is held until the
-        // response is ready.
+        // Past the internal endpoints, which answer at once: the reserve (RFC 0026) and `limits.requests`. The permit is
+        // held until the answer is there, not until the client has it: one who reads slowly keeps nobody waiting.
         let _permit = match &self.capacity {
             Some(c) => match while_here(gone.as_ref(), c.admit()).await {
                 Some(Some(p)) => Some(p),
                 Some(None) => {
-                    let retry_after = self.options.retry_after.unwrap_or(d::CAPACITY_RETRY_AFTER);
-                    return (crate::capacity::busy(retry_after), id, ip, log_path);
+                    return (crate::capacity::busy(self.retry_after()), id, ip, log_path);
                 }
                 None => return (fyrqo::response::empty(499), id, ip, log_path),
             },

@@ -7,6 +7,9 @@
 //! server is late, nobody has an answer meanwhile, a health check neither: as long as a task can run, tokio looks at the
 //! connections after 61 of them only. Then as many requests start at once as there are workers, each after that look.
 //! A count of those running can't do that: a page that only computes is done before the next request is read.
+//!
+//! `server.limits.requests` is a limit on those running that always holds, beside the measured one (RFC 0045). The worker
+//! threads share it.
 
 use crate::args::{Args, parse_args};
 use crate::options::ServeOptions;
@@ -110,11 +113,17 @@ pub fn runtime(options: &ServeOptions, argv: &[String]) -> std::io::Result<tokio
 
 /// What admits requests: the limit on those running, the ones running, and the ones waiting.
 pub struct Capacity {
-    /// Requests that may run at once; `usize::MAX` while the share is below the target.
+    /// Requests that may run at once; `most` while the share is below the target.
     limit: AtomicUsize,
+    /// `server.limits.requests`; `usize::MAX` without.
+    most: usize,
+    /// The server has done what it could before its stop: nobody waits any more.
+    closed: AtomicBool,
     running: AtomicUsize,
     /// Those that wait for a slot or for their turn, oldest first. `true` tells one that it starts slowly.
     waiting: Mutex<VecDeque<oneshot::Sender<bool>>>,
+    /// About how many of `waiting` belong to visitors who have left.
+    left: AtomicUsize,
     /// `waiting.len()`, read without the lock.
     queued: AtomicUsize,
     /// The workers were late: requests start slowly, until none waits.
@@ -149,6 +158,8 @@ impl Drop for Start {
 struct Waiting<'a> {
     capacity: &'a Arc<Capacity>,
     rx: oneshot::Receiver<bool>,
+    /// It has heard whether it runs.
+    heard: bool,
 }
 
 impl Drop for Waiting<'_> {
@@ -157,6 +168,8 @@ impl Drop for Waiting<'_> {
         if let Ok(slowly) = self.rx.try_recv() {
             drop(slowly.then(|| Start(self.capacity.clone())));
             self.capacity.release();
+        } else if !self.heard {
+            self.capacity.left.fetch_add(1, Ordering::SeqCst);
         }
     }
 }
@@ -165,8 +178,11 @@ impl Capacity {
     pub fn new(reserve: f64, queue: usize) -> Capacity {
         Capacity {
             limit: AtomicUsize::new(usize::MAX),
+            most: usize::MAX,
+            closed: AtomicBool::new(false),
             running: AtomicUsize::new(0),
             waiting: Mutex::new(VecDeque::new()),
+            left: AtomicUsize::new(0),
             queued: AtomicUsize::new(0),
             slow: AtomicBool::new(false),
             starting: AtomicUsize::new(0),
@@ -176,11 +192,21 @@ impl Capacity {
         }
     }
 
-    /// From `reserve` and `queue`; `None` with `reserve: 0`.
+    /// With `most` requests at once at any time.
+    #[must_use]
+    pub fn with_most(self, most: usize) -> Capacity {
+        Capacity { limit: AtomicUsize::new(most), most, ..self }
+    }
+
+    /// From `reserve`, `queue` and `limits.requests`; `None` with `reserve: 0` and no limit.
     pub fn from_options(options: &ServeOptions) -> Option<Capacity> {
         let reserve = options.reserve.unwrap_or(d::SERVER_RESERVE);
         let queue = usize::try_from(options.queue.unwrap_or(d::SERVER_QUEUE)).unwrap_or(usize::MAX);
-        (reserve > 0.0).then(|| Capacity::new(reserve, queue))
+        let most = match options.limits.requests.unwrap_or(d::LIMIT_REQUESTS) {
+            0 => usize::MAX,
+            most => usize::try_from(most).unwrap_or(usize::MAX),
+        };
+        (reserve > 0.0 || most < usize::MAX).then(|| Capacity::new(reserve, queue).with_most(most))
     }
 
     pub fn limit(&self) -> usize {
@@ -207,8 +233,12 @@ impl Capacity {
                 self.running.fetch_add(1, Ordering::SeqCst);
                 return Some(Permit(self));
             }
+            // Who has left keeps nobody out of the queue. All of them go at once, so that few requests look through it.
+            if q.len() >= self.queue && self.left.swap(0, Ordering::SeqCst) > 0 {
+                q.retain(|tx| !tx.is_closed());
+            }
             // The next one to start waits for no slot.
-            if q.len() >= self.queue.max(usize::from(free)) {
+            if self.closed.load(Ordering::SeqCst) || q.len() >= self.queue.max(usize::from(free)) {
                 return None;
             }
             let (tx, rx) = oneshot::channel();
@@ -216,11 +246,13 @@ impl Capacity {
             self.queued.store(q.len(), Ordering::SeqCst);
             (rx, slow)
         };
-        let mut waiting = Waiting { capacity: self, rx };
+        let mut waiting = Waiting { capacity: self, rx, heard: false };
         if slow {
             self.wake();
         }
-        let slowly = (&mut waiting.rx).await.ok()?;
+        let slowly = (&mut waiting.rx).await;
+        waiting.heard = true;
+        let slowly = slowly.ok()?;
         let permit = Permit(self);
         if slowly {
             let start = Start(self.clone());
@@ -240,9 +272,18 @@ impl Capacity {
         }
     }
 
+    /// The server has done what it could before its stop: who still waits is not let in any more.
+    pub fn close(&self) {
+        let mut q = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        self.closed.store(true, Ordering::SeqCst);
+        // Each hears it, as its sender drops.
+        q.clear();
+        self.queued.store(0, Ordering::SeqCst);
+    }
+
     /// Sets the limit by hand (tests, or a host that measures elsewhere).
     pub fn set_limit(&self, limit: usize) {
-        self.limit.store(limit.max(1), Ordering::SeqCst);
+        self.limit.store(limit.clamp(1, self.most), Ordering::SeqCst);
         self.wake();
     }
 
@@ -260,11 +301,15 @@ impl Capacity {
             let part = (self.target / share).min(if slow { 0.5 } else { 1.0 });
             self.limit.store(((base as f64 * part).floor() as usize).max(1), Ordering::SeqCst);
         } else if self.waiting() == 0 && !busy {
-            self.limit.store(usize::MAX, Ordering::SeqCst);
+            self.limit.store(self.most, Ordering::SeqCst);
             self.slow.store(false, Ordering::SeqCst);
         } else if limit != usize::MAX && !busy {
+            // Only `most` keeps them waiting now, not the workers.
+            if limit == self.most {
+                self.slow.store(false, Ordering::SeqCst);
+            }
             let grown = (limit as f64 * self.target / share.max(workers).max(0.01)).ceil() as usize;
-            self.limit.store((limit + 1).max(grown), Ordering::SeqCst);
+            self.limit.store((limit + 1).max(grown).min(self.most), Ordering::SeqCst);
         }
         if slow {
             self.slow.store(true, Ordering::SeqCst);
@@ -316,8 +361,12 @@ pub fn interval(options: &ServeOptions) -> Duration {
 }
 
 /// Measures the CPU share and the workers every `every` (`interval`) and feeds them to `capacity`, while it exists.
+/// With `reserve: 0` there is nothing to measure for.
 /// Where the CPU time can't be read the reserve is off, said once.
 pub fn watch(capacity: &Arc<Capacity>, every: Duration) {
+    if capacity.target >= 1.0 {
+        return;
+    }
     let Some(first) = cpu_seconds() else {
         eprintln!("[fyrqo] this system doesn't say how much CPU the process uses: server.reserve is off");
         return;
