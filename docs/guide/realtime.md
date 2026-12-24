@@ -143,6 +143,8 @@ In a handler `conn.close(error(…))` ends the connection itself, and `conn.to(r
   runs once, as always.
 - **A client can connect again at any time**, so end the session first and have `before` or `join` refuse it. A page
   that was loaded before you updated to 0.25 reports the problem and then reconnects, with backoff, until it is refused.
+- **A connection that is just opening** is not in the room yet, so a `close` at that moment misses it. In `join`, enter
+  the person's room first, and only then ask your store whether they may still come in.
 - **WebRTC:** a call between two browsers does not run through the server. Closing the signalling connection ends no
   call that is already open. Tell the clients to hang up with an event of your own.
 
