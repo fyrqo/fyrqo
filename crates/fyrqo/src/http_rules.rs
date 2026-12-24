@@ -2,6 +2,31 @@
 //! titles and `Retry-After`. One copy each here, as `packages/fyrqo/src/config/http.ts` is for the TypeScript runtime;
 //! `scripts/http-parity.test.ts` checks the status titles of both agree.
 
+use http::{HeaderMap, HeaderName, HeaderValue, header};
+
+/// One line for each header of a request, as JavaScript's `Headers` gives it: the values of a repeated one are joined.
+/// Browsers send several `Cookie` lines over HTTP/2 (RFC 9113 §8.2.3). Raw bytes in one are read as Latin-1, so that
+/// they do not hide the cookies beside them. `Host` stays as it came: whoever reads it takes the first.
+pub fn one_line_each(headers: &mut HeaderMap) {
+    if headers.len() != headers.keys_len() {
+        let repeated = |name: &HeaderName| *name != header::HOST && headers.get_all(name).iter().nth(1).is_some();
+        let names: Vec<HeaderName> = headers.keys().filter(|name| repeated(name)).cloned().collect();
+        for name in names {
+            let mark: &[u8] = if name == header::COOKIE { b"; " } else { b", " };
+            let lines: Vec<&[u8]> = headers.get_all(&name).iter().map(HeaderValue::as_bytes).collect();
+            if let Ok(line) = HeaderValue::from_bytes(&lines.join(mark)) {
+                headers.insert(name, line);
+            }
+        }
+    }
+    let cookies = headers.get(header::COOKIE).map(HeaderValue::as_bytes);
+    if let Some(raw) = cookies.filter(|line| std::str::from_utf8(line).is_err())
+        && let Ok(line) = HeaderValue::from_bytes(crate::response::latin1(raw).as_bytes())
+    {
+        headers.insert(header::COOKIE, line);
+    }
+}
+
 /// Whether `name` can be a cookie's name (an RFC 9110 token).
 pub fn is_cookie_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
@@ -42,6 +67,16 @@ pub fn vary_with(vary: Option<&str>, field: &str) -> Option<String> {
         Some(v) if !v.is_empty() => format!("{v}, {field}"),
         _ => field.to_string(),
     })
+}
+
+/// Adds `field` to the `Vary` of an answer, whose fields may be on lines of their own.
+pub fn add_vary(headers: &mut HeaderMap, field: &str) {
+    let lines: Vec<&str> = headers.get_all(header::VARY).iter().filter_map(|v| v.to_str().ok()).collect();
+    if let Some(vary) = vary_with(Some(&lines.join(", ")), field)
+        && let Ok(vary) = HeaderValue::from_str(&vary)
+    {
+        headers.insert(header::VARY, vary);
+    }
 }
 
 /// Whether a request id the client sent may be used: 1 to 128 letters, digits and `_.:-`.
@@ -196,12 +231,44 @@ mod tests {
         assert_eq!(read_cookie(None, "a"), None);
     }
 
+    /// As `new Headers()` joins what is appended to it.
+    #[test]
+    fn a_header_on_several_lines_is_one() {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("cookie", "a=1"),
+            ("x-tag", "one"),
+            ("host", "a.test"),
+            ("cookie", "b=2"),
+            ("x-tag", "two"),
+            ("host", "b"),
+        ] {
+            headers.append(name, HeaderValue::from_static(value));
+        }
+        one_line_each(&mut headers);
+        assert_eq!(
+            (&headers["cookie"], &headers["x-tag"]),
+            (&"a=1; b=2".parse().unwrap(), &"one, two".parse().unwrap())
+        );
+        assert_eq!(headers["host"], "a.test");
+        assert_eq!(headers.get_all("cookie").iter().count(), 1);
+    }
+
     #[test]
     fn vary_etag_and_ids() {
         assert_eq!(vary_with(None, "Accept").as_deref(), Some("Accept"));
         assert_eq!(vary_with(Some("Origin"), "accept").as_deref(), Some("Origin, accept"));
         assert_eq!(vary_with(Some("origin, Accept"), "accept"), None);
         assert_eq!(vary_with(Some("*"), "accept"), None);
+        let mut headers = HeaderMap::new();
+        for line in ["Cookie", "Accept-Language, origin"] {
+            headers.append("vary", HeaderValue::from_static(line));
+        }
+        for field in ["accept-encoding", "Origin", "cookie"] {
+            add_vary(&mut headers, field);
+        }
+        let lines: Vec<&HeaderValue> = headers.get_all("vary").iter().collect();
+        assert_eq!(lines, ["Cookie, Accept-Language, origin, accept-encoding"]);
         assert!(none_match(Some(r#"W/"a", "b""#), r#""a""#));
         assert!(none_match(Some("*"), r#"W/"x""#));
         assert!(!none_match(Some(r#""b""#), r#"W/"a""#));

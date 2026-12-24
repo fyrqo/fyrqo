@@ -620,6 +620,7 @@ impl Server {
         observe: fyrqo::timing::Observe,
     ) -> (Response, Option<String>, Option<String>, String) {
         let (mut parts, body) = request.into_parts();
+        fyrqo::http_rules::one_line_each(&mut parts.headers);
         let remote = conn.remote.clone();
         let mut ip = remote.clone();
         let mut scheme = parts.uri.scheme_str().unwrap_or("http").to_string();

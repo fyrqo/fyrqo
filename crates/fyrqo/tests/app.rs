@@ -1049,6 +1049,48 @@ fn i18n_locales_render_and_route() {
     assert_eq!(body, "{\"locale\":\"es\"}");
 }
 
+/// Over HTTP/2 a browser sends each cookie on a line of its own, and one beside the app's may hold raw bytes.
+#[test]
+fn the_language_and_the_preferences_are_found_among_other_cookies() {
+    let a = translated();
+    let es = "fyrqo-locale=es";
+    let large = "fyrqo-prefs=textSize%3Dlarge";
+    let raw = [b"city=Z\xfcrich; ".as_slice(), es.as_bytes(), b"; ", large.as_bytes()].concat();
+    for lines in [
+        vec![b"theme=dark".to_vec(), es.into(), large.into()],
+        vec![format!("city=Zürich; {es}; {large}").into()],
+        vec![raw],
+    ] {
+        let send = |uri: &str| {
+            let mut asked = req("GET", uri, &[HTML, ("accept-language", "en")], "");
+            for line in &lines {
+                asked.headers_mut().append("cookie", fyrqo::http::HeaderValue::from_bytes(line).unwrap());
+            }
+            send(&a, asked)
+        };
+        let (status, headers, _) = send("/");
+        assert_eq!((status, headers.get("location").map(|to| to.to_str().unwrap())), (302, Some("/es")));
+        let (_, _, body) = send("/es");
+        assert!(body.contains(" data-text-size=\"large\""), "{body}");
+    }
+}
+
+/// A shared cache goes by `Vary`: with `cors` on, it still names what chose the language.
+#[test]
+fn cors_keeps_the_fields_an_answer_varies_on() {
+    let mut options = translated_options();
+    options.cors = serde_json::from_value(serde_json::json!({ "origins": ["https://app.test"] })).unwrap();
+    let a = translated_with(options);
+    for (language, status) in [("en", 200), ("es", 302)] {
+        for origin in ["https://app.test", "https://other.test"] {
+            let asked = [HTML, ("accept-language", language), ("origin", origin)];
+            let (found, headers, _) = send(&a, req("GET", "/", &asked, ""));
+            let vary: Vec<&str> = headers.get_all("vary").iter().map(|line| line.to_str().unwrap()).collect();
+            assert_eq!((found, vary), (status, vec!["Cookie, Accept-Language, origin"]), "{language} {origin}");
+        }
+    }
+}
+
 /// `trailingSlash: 'always'`: the links to a page in every language are addresses that answer, as
 /// `packages/fyrqo/test/server/i18n.test.ts` checks on the TS runtime.
 #[test]

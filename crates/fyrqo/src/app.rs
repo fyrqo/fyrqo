@@ -1167,18 +1167,13 @@ fn cross_site(ctx: &Ctx, trusted: &[String]) -> bool {
     }
 }
 
-/// Copies headers set during the request (cookies...) onto an early response.
 /// Adds `field` to the response's `Vary` unless it's there (or `*`).
 fn vary_on(mut r: Response, field: &str) -> Response {
-    let vary: Vec<&str> = r.headers().get_all(header::VARY).iter().filter_map(|v| v.to_str().ok()).collect();
-    if let Some(v) = crate::http_rules::vary_with(Some(&vary.join(", ")), field)
-        && let Ok(v) = HeaderValue::from_str(&v)
-    {
-        r.headers_mut().insert(header::VARY, v);
-    }
+    crate::http_rules::add_vary(r.headers_mut(), field);
     r
 }
 
+/// Copies headers set during the request (cookies...) onto an early response.
 fn with_headers(mut r: Response, set: &HeaderMap) -> Response {
     // What the response had before: a header set several times (`RateLimit-Policy`) keeps all its values.
     let had: Vec<http::HeaderName> = set.keys().filter(|k| r.headers().contains_key(*k)).cloned().collect();
@@ -1595,7 +1590,8 @@ impl App {
             return r;
         }
         let inner = self.inner.clone();
-        let (parts, body) = request.into_parts();
+        let (mut parts, body) = request.into_parts();
+        crate::http_rules::one_line_each(&mut parts.headers);
         // A preflight gets its path's CORS, and the route's for the method it asks about.
         if is_preflight(&parts.method, &parts.headers)
             && let Some(c) = inner.preflight_cors(

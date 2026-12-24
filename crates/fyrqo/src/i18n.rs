@@ -27,9 +27,9 @@ pub struct LocaleRequest<'a> {
 }
 
 impl<'a> LocaleRequest<'a> {
-    /// Out of a request's headers.
+    /// Out of a request's headers, one line each (`http_rules::one_line_each`). A cookie beside it may hold UTF-8.
     pub fn of(headers: &'a http::HeaderMap) -> Self {
-        let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+        let get = |name: &str| headers.get(name).and_then(|v| std::str::from_utf8(v.as_bytes()).ok());
         LocaleRequest { cookie: get("cookie"), accept_language: get("accept-language"), user_agent: get("user-agent") }
     }
 }
