@@ -272,9 +272,10 @@ export function closeLayers(state: unknown): boolean {
     (!!entry || shared.under[at] === location.href)
   // If the overlay had closed already, the visitor sees no difference. So on to where Back leads.
   const past = under && !stepping && top() <= at
-  // A page has one address, and what the app keeps with it, however an overlay closes: what it was given last.
+  // A page has one address, and what the app keeps with it, however an overlay closes: what it was given last. (An entry
+  // the app added itself has no place in the count, and gets none: the router would walk back from there.)
   if (under && (entry || href !== location.href))
-    history.replaceState({ ...from, fyrqoLayer: at, fyrqoIndex: index(entry) }, '', href)
+    history.replaceState({ ...from, fyrqoLayer: at, fyrqoIndex: entry?.fyrqoIndex }, '', href)
   note()
   if (stepping) {
     arrived()

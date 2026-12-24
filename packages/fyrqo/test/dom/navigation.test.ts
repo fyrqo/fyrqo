@@ -343,6 +343,20 @@ describe('navigation (document mode)', () => {
     }
   })
 
+  test('closeLayers: an entry the app added itself has no place in the count, also after an overlay on it', () => {
+    shared.layers.length = 0
+    const own = { view: 2 }
+    history.replaceState(own, '')
+    try {
+      historyLayer(() => {})
+      history.replaceState(own, '')
+      expect(closeLayers(own)).toBe(true)
+      expect(history.state).toEqual({ view: 2, fyrqoLayer: 0 })
+    } finally {
+      history.replaceState(null, '')
+    }
+  })
+
   test('refresh() without the router loads the page again, also at a place in it, and sends no form again', async () => {
     const steps: unknown[] = []
     const reload = spyOn(location, 'reload').mockImplementation(() => void steps.push('reload'))
