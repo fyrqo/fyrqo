@@ -6,6 +6,7 @@
 import { record } from '#config/guards'
 import { schemaRules } from './rules.ts'
 
+export { holdsList } from './fields.ts'
 export { checkedByLibrary } from './source.ts'
 
 /** Why `pattern` is outside the portable subset, or `undefined` when both runtimes compile it. */

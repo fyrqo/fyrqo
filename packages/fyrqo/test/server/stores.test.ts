@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { PRERENDER_HEADER } from '#config/defaults'
 import { deserialize } from '#config/serial'
 import { signal } from '#core'
 import type { PageModule, RouteDef } from '#router'
@@ -205,6 +206,22 @@ describe('request scope', () => {
     )
     const state = handed(await (await get(handler, '/p')).text())
     expect(state).toEqual({ [picked.id]: { n: 0 } })
+  })
+
+  test('a page made for every visitor says so with the state of its stores', async () => {
+    const def = counter(uid('everybody'))
+    const kept: RouteDef = { ...page(def, '/kept') }
+    if (kept.page) kept.page.revalidate = 60
+    const handler = app([page(def), kept])
+    const start = '<script type="application/json" id="fyrqo-state"'
+    for (const [path, header, tag] of [
+      ['/page', '', `${start}>`],
+      ['/page', '1', `${start} data-everybody>`],
+      ['/kept', '', `${start} data-everybody>`],
+    ] as const) {
+      const res = await get(handler, path, { headers: header ? { [PRERENDER_HEADER]: '1' } : {} })
+      expect(await res.text()).toContain(tag)
+    }
   })
 
   test('scope browser: the server renders the defaults and hands nothing over', async () => {

@@ -20,7 +20,7 @@ export default function Layout(props: LayoutProps<'/'>) {
 
 At build time, all CSS is bundled and minified, and otherwise served as written: nesting, `light-dark()`, `:is()`, `oklch()` and the rest reach the browser unchanged, because every browser Fyrqo supports reads them (Baseline Widely available). Nothing is rewritten or prefixed for older browsers. If the result is **14 KB or less**, it's inlined into every page's `<head>`: the first paint needs no extra request. Larger CSS gets a hashed, immutable `<link>`. Change the threshold with `inlineCssLimit` in the config.
 
-Rules come in import order, the same on every build: `src/app.css` first, then the root layout's imports, then each route's (by folder name: its layouts, then its page), each module's imports in the order they are written, a file where it is first imported.
+Rules come in import order, the same on every build: `src/app.css` first, then the root layout's imports, then each route's (by folder name: its layouts, then its page), each module's imports in the order they are written, a file where it is first imported. A stylesheet that only browser code imports, such as the one of a dialog that `onClick` loads with `import()`, comes after them.
 
 The `css` options change how the build writes it (the dev server always writes one stylesheet, unminified):
 
@@ -41,7 +41,7 @@ export default defineConfig({
 By default every page links the same stylesheet: the whole app's CSS, cached once. With `css: { split: true }` each page loads only the CSS it uses:
 
 - The **shared** sheet holds `src/app.css`, the CSS of the root layout, of `+error`, `+404` and `+loading` files and their layouts (they can show on any page), and every file more than `css.shared` of the routes import (`0.5` by default; `1` shares only the files above, `0` shares everything).
-- Each route gets **its own** sheet with the rest of the CSS its layouts, page and components import, in their import order. Routes with the same CSS share one file. A route with nothing of its own links only the shared sheet.
+- Each route gets **its own** sheet with the rest of the CSS its layouts, page and components import, in their import order, with the CSS of what they load on a click. Routes with the same CSS share one file. A route with nothing of its own links only the shared sheet.
 - `inlineCssLimit` applies to each sheet. A small route sheet is inlined in that route's pages unless the [style policy](/docs/security#content-security-policy) requires hashes. In that case the page links its own sheet.
 - A page links the shared sheet first and its own after it, so its own rules still win over shared ones of equal specificity. Both runtimes write the same links.
 - With client navigation, the router stages missing sheets without applying them. It swaps after they load, fail or reach `navigation.cssTimeout` (3 seconds by default). A failed or slow stylesheet may still leave a page unstyled. A new navigation discards pending links. Prefetching a page can also preload its sheets.
@@ -123,12 +123,19 @@ URL under `/_fyrqo/`. Fragments such as `#symbol` survive extraction. Set the li
 to use separate files. A bare CSS import resolves beside the stylesheet before falling back to
 a package. Imports under different conditions keep their media queries and layers. Remote
 imports stay at the top of the bundle. Use a top-level remote import for anonymous layers
-or nested media queries. The basic-Latin subsets of your first three upright fonts are **preloaded** automatically, which removes late font swaps (layout shift).
+or nested media queries. A path from the root of the site names a file in `public/`, and the browser
+loads it: `@import "/fonts/site.css"`. The basic-Latin subsets of your first three upright fonts are **preloaded** automatically, which removes late font swaps (layout shift).
 
 Escapes, quotes and comments are read as a browser reads them, so class names such as Tailwind's
 `content-['(']` hide no file. Put quotes around a path with spaces, quotes or parentheses:
 `url("./my photo.png")`. The build names each `url()` that browsers skip and each file type it does
 not know.
+
+The build stops at a `{`, `(`, comment or text without an end and at a `}` too many, and names the
+file and the line. A browser would only lose the rest of that file, but in one stylesheet with the
+others it takes their rules too. In a package's stylesheet, which you cannot repair, it is a warning:
+the build closes it at the end of that file, so nothing after it is lost. An `@import` that browsers
+skip, such as one below other rules, is a warning too.
 
 TypeScript checks side-effect imports such as `import '../app.css'`. Fyrqo declares CSS imports in `.fyrqo/types/assets.d.ts`, which `fyrqo dev`, `fyrqo build` and `fyrqo sync` write; the starter's `tsconfig.json` already includes `.fyrqo/types`.
 
@@ -149,6 +156,11 @@ initialization. The command recognizes direct theme and foundation imports in th
 or `app.css`. With a theme in the layout it can drop the default import from an untouched
 starter and keep the button and focus rules. Review the plan, then apply it without `--dry-run`.
 For customized styles or indirect imports, keep just one palette in the files you maintain.
+
+The starter's own rules, such as the width of `main` and the look of `button`, are in `@layer base` in `src/app.css`.
+Rules outside a layer and Prismora's win over them, whatever the selector. A page that brings a whole application
+frame has a `<main>` of its own, and a document takes one: put `<main>` in a layout that the page is not under,
+for example `src/routes/(site)/+layout.tsx` for the others.
 
 Prismora's elements write their HTML through [Trusted Types](/docs/security) policies: `lit-html`, from the
 library they are built with, and `prismora`. With `securityHeaders({ preset: 'strict' })`, which every new

@@ -1,9 +1,10 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { nodeFiles } from '../../src/serve/files.ts'
 import { bunFiles } from '../../src/serve/hosts/bun.ts'
+import { createServer } from '../../src/serve/server.ts'
 import { fileEtag, noneMatch, parseRange, serveStatic } from '../../src/serve/static.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-static-'))
@@ -15,7 +16,10 @@ writeFileSync(join(dir, 'docs', 'intro.html'), '<h1>intro</h1>')
 writeFileSync(join(dir, '_fyrqo', 'a-123.js'), 'console.log(1)')
 writeFileSync(join(dir, 'data.bin'), '0123456789')
 writeFileSync(join(dir, 'model.glb'), 'glb')
-writeFileSync(join(dir, '.env'), 'SECRET=1')
+for (const folder of ['', '.well-known', '.well-known/.git', 'docs/.well-known']) {
+  mkdirSync(join(dir, folder), { recursive: true })
+  for (const file of ['.env', 'security.txt']) writeFileSync(join(dir, folder, file), 'SECRET=1')
+}
 writeFileSync(join(dir, 'noext'), 'plain')
 // Named as the build names a prerendered address, or by hand in public/.
 for (const file of [
@@ -74,6 +78,8 @@ for (const [name, files] of [
       expect(await text('/items/a%2Fb')).toBe('items/a%2Fb.html')
       expect(await text('/items/a/b')).toBe('items/a/b.html')
       expect(await text('/items%2Fa%20b')).toBe('items/a b.html')
+      expect(await text('/./about')).toBe('<h1>about</h1>')
+      expect(await text('/ar/../items/%2E/a%20b')).toBe('items/a b.html')
       const always = { trailingSlash: 'always' as const }
       expect(await (await serve(get('/ar/%D8%AD%D9%88%D9%84/'), always))?.text()).toBe(
         'ar/حول.html',
@@ -155,6 +161,12 @@ for (const [name, files] of [
       expect(
         (await serve(get('/data.bin', { range: 'bytes=0-1' }), { ranges: false }))?.status,
       ).toBe(200)
+    })
+    test('/.well-known/ is no hidden folder; one inside it is', async () => {
+      expect((await serve(get('/.well-known/security.txt')))?.status).toBe(200)
+      for (const path of ['.well-known/.env', '.well-known/.git/security.txt', '.well-known'])
+        expect(await serve(get(`/${path}`))).toBeNull()
+      expect(await serve(get('/docs/.well-known/security.txt'))).toBeNull()
     })
     test('refuses traversal, NUL, backslashes, dotfiles, directories, other methods', async () => {
       for (const p of [
@@ -268,4 +280,56 @@ test('helpers', () => {
   expect(parseRange('bytes=-', 10)).toBeNull()
   expect(parseRange('items=0-1', 10)).toBeNull()
   expect(parseRange('bytes=-20', 10)).toEqual({ start: 0, end: 9 })
+})
+
+describe('a server knows what its folder held when it started', () => {
+  const own = mkdtempSync(join(tmpdir(), 'fyrqo-names-'))
+  const elsewhere = mkdtempSync(join(tmpdir(), 'fyrqo-shared-'))
+  afterAll(() => {
+    for (const folder of [own, elsewhere]) rmSync(folder, { recursive: true, force: true })
+  })
+  const write = (file: string): void => {
+    mkdirSync(dirname(join(own, file)), { recursive: true })
+    writeFileSync(join(own, file), file)
+  }
+  for (const file of ['about.html', 'docs/intro.html', 'LICENSE', '_fyrqo/a-1.js']) write(file)
+  symlinkSync(elsewhere, join(own, 'shared'))
+
+  let asked: string[] = []
+  const counted = {
+    ...nodeFiles,
+    stat: (path: string) => {
+      asked.push(path.slice(own.length))
+      return nodeFiles.stat(path)
+    },
+  }
+  const server = createServer(
+    () => new Response('the app'),
+    { static: { dir: own } },
+    { files: counted },
+  )
+  const text = async (path: string): Promise<string> => (await server.fetch(get(path))).text()
+
+  test('and asks the disk for no page and no endpoint', async () => {
+    for (let i = 0; i < 100; i++)
+      for (const path of ['/', '/orders', `/api/orders/${i}`, '/docs'])
+        expect(await text(path)).toBe('the app')
+    expect(asked).toEqual([])
+    expect(await text('/about')).toBe('about.html')
+    expect(await text('/docs/intro')).toBe('docs/intro.html')
+    expect(await text('/LICENSE')).toBe('LICENSE')
+    expect(asked).toEqual(['/about.html', '/docs/intro.html', '/LICENSE'])
+  })
+  test('a file that comes later is served where its name says that it is one', async () => {
+    asked = []
+    for (const file of ['news.html', '_fyrqo/b-2.js', '.well-known/acme-challenge/token'])
+      write(file)
+    writeFileSync(join(elsewhere, 'NOTICE'), 'NOTICE')
+    expect(await text('/_fyrqo/b-2.js')).toBe('_fyrqo/b-2.js')
+    expect(await text('/news.html')).toBe('news.html')
+    expect(await text('/.well-known/acme-challenge/token')).toBe('.well-known/acme-challenge/token')
+    expect(await text('/shared/NOTICE')).toBe('NOTICE')
+    // A page is the build's: this server was started before it.
+    expect(await text('/news')).toBe('the app')
+  })
 })

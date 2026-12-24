@@ -4,7 +4,8 @@
  * would get either of them; `fyrqo build` and `fyrqo doctor` say it before.
  */
 import { SERVER_HOST, SERVER_PORT } from '#config/defaults'
-import { type Address, addresses, addressText, type ServeOptions } from '#serve'
+import { type Address, addresses, addressText } from '#serve/listen'
+import type { ServeOptions } from '#serve/types'
 import type { ResolvedConfig } from './config.ts'
 import { candidate } from './listen.ts'
 

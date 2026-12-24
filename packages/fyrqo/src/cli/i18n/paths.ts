@@ -1,9 +1,22 @@
 import { unlocalized } from '#i18n/resolve'
-import type { ResolvedI18n } from '../config.ts'
+import { byPrecedence } from '#router/match'
+import { endpointPrefixes } from '#router/scan'
+import { referencePages } from '../builtins.ts'
+import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import type { Entry, Extraction, Routes } from './index.ts'
 import { entryKey } from './po.ts'
 
 export const validSegment = (slug: string): boolean => /^[\p{L}\p{M}\p{N}_~-]+$/u.test(slug)
+
+/**
+ * The addresses that are the same in every language: the folders that hold endpoints alone, wherever they are (`/api`,
+ * `/v1`), the API's document and reference pages, and those the app names.
+ */
+export const unlocalizedPaths = (
+  config: ResolvedConfig,
+  i18n: ResolvedI18n,
+  routes: Parameters<typeof endpointPrefixes>[0],
+): string[] => [...endpointPrefixes(routes), ...referencePages(config.api), ...i18n.unlocalized]
 
 const keyOf = (msgid: string) => entryKey({ msgid, msgctxt: 'route' })
 
@@ -36,7 +49,10 @@ export function addPathMessages(out: Extraction, paths: Routes) {
     }
 }
 
-/** Validate once per build. Never let a translated label replace a URL delimiter, API or another route. */
+/**
+ * Validate once per build. Never let a translated label replace a URL delimiter, API or another route. The first
+ * pattern that matches spells a path, in both directions, so they stand in the order the router tries them.
+ */
 export function translatedPatterns(
   i: ResolvedI18n,
   out: Extraction,
@@ -49,8 +65,8 @@ export function translatedPatterns(
     if (locale === i.source) continue
     const pairs: Record<string, string> = {}
     const occupied = new Set(patterns.map(shape))
-    for (const route of patterns) {
-      if (unlocalized(route, excluded)) continue
+    for (const route of [...patterns].sort(byPrecedence)) {
+      if (unlocalized(example(route), excluded)) continue
       const result = route
         .split('/')
         .map((segment) => {
@@ -68,7 +84,7 @@ export function translatedPatterns(
       if (route === result) continue
       if (
         occupied.has(shape(result)) ||
-        unlocalized(result, excluded) ||
+        unlocalized(example(result), excluded) ||
         (i.routing.startsWith('prefix') && i.locales.includes(result.split('/')[1] ?? ''))
       )
         throw new Error(
@@ -81,6 +97,9 @@ export function translatedPatterns(
   }
   return Object.keys(byLocale).length ? byLocale : undefined
 }
+
+// An address of the pattern. The dots of `[...path]` are no file's.
+const example = (path: string) => path.replace(/\[[^/]+\]/g, 'x')
 
 // Parameter names are immaterial when looking for ambiguous URLs.
 const shape = (path: string) => path.replace(/\[(?:\[|\.\.\.)?\w+\]?\]/g, '[]')

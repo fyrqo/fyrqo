@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { bundleServer } from '#adapters/utils/bundle'
+import { startOptions } from '#adapters/utils/endpoints'
 
 /** Matches `Adapter` from `fyrqo/config`, kept structural so adapters don't depend on the CLI. */
 export interface BunAdapterOptions {
@@ -34,7 +35,7 @@ export function bunAdapter(options: BunAdapterOptions = {}): {
 import { serveBun } from ${JSON.stringify(Bun.resolveSync('#serve/bun', import.meta.dir))}
 const server = await serveBun(
   handler,
-  { ...serveOptions, static: { ...serveOptions.static, dir: import.meta.dir + '/client' } },
+  ${startOptions(ctx.serverEntry, "import.meta.dir + '/client'")},
   process.argv.slice(2),
 )
 console.log(server.port ? 'fyrqo listening on ' + server.url : 'fyrqo: running jobs, no HTTP (--jobs only)')
@@ -42,6 +43,8 @@ console.log(server.port ? 'fyrqo listening on ' + server.url : 'fyrqo: running j
         ctx.outDir,
         out,
         'bun',
+        [],
+        true,
       )
       const file = join(ctx.outDir, out)
       ctx.log(`bun server: ${file}  (run: NODE_ENV=production bun ${file})`)

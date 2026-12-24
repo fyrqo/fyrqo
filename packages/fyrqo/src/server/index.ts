@@ -79,6 +79,7 @@ export {
   serverLifecycle,
 } from './plugins.ts'
 export { rateLimitCode } from './rate-limit.ts'
+export { decodedOr } from './route-handler.ts'
 export type {
   IslandStrategy,
   IslandUse,
@@ -104,3 +105,4 @@ export type {
   WebhookHeaders,
 } from './webhooks.ts'
 export { sign, verifyWebhook } from './webhooks.ts'
+export { joinWorkers } from './workers.ts'

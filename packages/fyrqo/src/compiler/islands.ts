@@ -1,5 +1,6 @@
 import type { Program } from 'oxc-parser'
 import { type AnyNode, anyNode, asNode, asNodes, isNode, jsxName, some, unwrapTs } from './ast.ts'
+import { usedNames } from './module-parts.ts'
 import {
   type ImportedName,
   importedName,
@@ -10,7 +11,7 @@ import {
   type ReactiveLookup,
   renamed,
 } from './reactive-imports.ts'
-import { isRouteModule, nameOf } from './routes.ts'
+import { isRouteModule, nameOf, visit } from './routes.ts'
 
 export type IslandSite =
   | { kind: 'declaration'; name: string; end: number }
@@ -88,6 +89,61 @@ export function nameDefault(program: Program, source: string): string {
   return source
 }
 
+const isElement = (n: AnyNode): boolean => n.type === 'JSXElement'
+const isFunction = (n: AnyNode): boolean =>
+  n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression'
+/** `rows.map((row) => <Row />)`: a list, not a component. */
+const ITERATES = /^(?:map|flatMap|filter|from|reduce)$/
+
+/** The function in a value that is a component without a declaration: `memo(() => …)`, or one of two arrows. */
+function wrapped(value: AnyNode): AnyNode | undefined {
+  const n = unwrapTs(value)
+  if (isFunction(n)) return n
+  const first = (parts: unknown): AnyNode | undefined => {
+    for (const part of asNodes(parts)) {
+      const found = wrapped(part)
+      if (found) return found
+    }
+    return undefined
+  }
+  switch (n.type) {
+    case 'ConditionalExpression':
+      return first([n.consequent, n.alternate])
+    case 'LogicalExpression':
+      return first([n.left, n.right])
+    case 'CallExpression': {
+      const callee = asNode(n.callee)
+      const method = callee?.type === 'MemberExpression' ? nameOf(callee.property) : undefined
+      return method && ITERATES.test(method) ? undefined : first(n.arguments)
+    }
+    default:
+      return undefined
+  }
+}
+
+/** The constants of a statement, with their values. */
+const constants = (stmt: AnyNode): (readonly [string, AnyNode])[] =>
+  (stmt.type === 'VariableDeclaration' ? asNodes(stmt.declarations) : []).flatMap((decl) => {
+    const name = nameOf(decl.id)
+    return name && isNode(decl.init) ? [[name, unwrapTs(decl.init)] as const] : []
+  })
+
+/** Whether a module's own JSX names a component `Menu` or `Menu.Item`. Its tags are read once, when somebody asks. */
+function tagsOf(program: Program): (name: string) => boolean {
+  let tags: Set<string> | undefined
+  return (name) => {
+    if (!tags) {
+      const found = new Set<string>()
+      visit(anyNode(program), (n) => {
+        if (n.type === 'JSXOpeningElement') found.add(jsxName(n.name))
+        return undefined
+      })
+      tags = found
+    }
+    return tags.has(name)
+  }
+}
+
 /** What a module imports that can make a component an island, by local name. */
 function reactiveNames(program: Program): {
   direct: Set<string>
@@ -142,21 +198,27 @@ export function findIslands(
   const imported = reactiveNames(program)
   const hooks: HookCall[] = []
 
-  const needsClient = (component: string, fn: AnyNode): boolean => {
-    if (fileWide || hasDirective(asNode(fn.body), 'use island')) return true
-    const called = new Map<string, ImportedName>()
-    const own = some(fn, (n) => {
+  /** Constants with interactive JSX, such as the cells of a table's columns: what shows them needs the browser. */
+  const interactive = new Set<string>()
+  const shows = (code: AnyNode): boolean =>
+    interactive.size > 0 && [...usedNames(code)].some((name) => interactive.has(name))
+  /** Whether code binds an event or a ref, or calls a reactive function. Notes the imported hooks that it calls. */
+  const acts = (code: AnyNode, called?: Map<string, ImportedName>): boolean =>
+    some(code, (n) => {
       if (n.type === 'JSXAttribute') {
         const attr = jsxName(n.name)
         return attr === 'ref' || /^on[A-Z:]/.test(attr)
       }
       const callee = n.type === 'CallExpression' ? asNode(n.callee) : undefined
       const hook = callee && hookOf(callee, imported.hooks)
-      if (hook) called.set(...hook)
+      if (hook) called?.set(...hook)
       const name = nameOf(callee)
       return name !== undefined && imported.direct.has(name)
     })
-    if (own) return true
+  const needsClient = (component: string, fn: AnyNode): boolean => {
+    if (fileWide || hasDirective(asNode(fn.body), 'use island')) return true
+    const called = new Map<string, ImportedName>()
+    if (acts(fn, called) || shows(fn)) return true
     const calls = [...called].map(([hook, from]) => ({
       hook,
       reactive: reactive(file, from.source, from.name),
@@ -170,11 +232,31 @@ export function findIslands(
     return island
   }
 
-  const unsupported = (name: string, n: AnyNode): void => {
-    if (some(n, (a) => a.type === 'JSXElement') && needsClient(name, n))
+  const isTag = tagsOf(program)
+  /** Stops at a component that needs the browser and that only a call or an object makes. */
+  const refuse = (name: string, value: AnyNode, shown = name): void => {
+    const found = wrapped(value)
+    if (found && some(found, isElement) && needsClient(name, found))
       throw new Error(
-        `${file}:${source.slice(0, n.start).split('\n').length}: Declare interactive components as named top-level functions or arrows so they can load as islands.`,
+        `${file}:${source.slice(0, found.start).split('\n').length}: ${shown} needs the browser, but it is not a function of its own. Declare interactive components as named top-level functions or arrows so they can load as islands.`,
       )
+  }
+  /** Refuses the components in a constant: itself, or members of its object. */
+  const refuseParts = (name: string, value: AnyNode): void => {
+    // `COLUMNS`, `STEPS`: the usual name of data.
+    const component = /[a-z]/.test(name)
+    if (component || isTag(name)) refuse(name, value)
+    for (const member of value.type === 'ObjectExpression' ? asNodes(value.properties) : []) {
+      const key = nameOf(member.key)
+      if (!key || !isNode(member.value)) continue
+      if ((component && isComponentIdent(key)) || isTag(`${name}.${key}`))
+        refuse(name, member.value, `${name}.${key}`)
+    }
+  }
+  /** A constant that no function declares: components, or data that has JSX in it (always, as `columns`). */
+  const constant = (name: string, value: AnyNode): void => {
+    if (isComponentIdent(name)) refuseParts(name, value)
+    if (shows(value) || (some(value, isElement) && acts(value))) interactive.add(name)
   }
   const sites: IslandSite[] = []
   const consider = (stmt: AnyNode): void => {
@@ -184,21 +266,14 @@ export function findIslands(
         sites.push({ kind: 'declaration', name, end: stmt.end })
       return
     }
-    if (stmt.type === 'VariableDeclaration') {
-      for (const decl of asNodes(stmt.declarations)) {
-        const name = nameOf(decl.id)
-        const init = isNode(decl.init) ? unwrapTs(decl.init) : null
-        if (!name || !init || !isComponentIdent(name)) continue
-        if (init.type !== 'ArrowFunctionExpression' && init.type !== 'FunctionExpression') {
-          unsupported(name, init)
-          continue
-        }
-        if (needsClient(name, init))
-          sites.push({ kind: 'initializer', name, initStart: init.start, initEnd: init.end })
-      }
-    }
+    for (const [name, init] of constants(stmt))
+      if (isComponentIdent(name) && isFunction(init) && needsClient(name, init))
+        sites.push({ kind: 'initializer', name, initStart: init.start, initEnd: init.end })
   }
 
+  for (const stmt of asNodes(program.body))
+    for (const [name, value] of constants(asNode(stmt.declaration) ?? stmt))
+      if (!isFunction(value)) constant(name, value)
   for (const stmt of asNodes(program.body)) {
     if (stmt.type === 'ExportNamedDeclaration' || stmt.type === 'ExportDefaultDeclaration') {
       const decl = asNode(stmt.declaration)
@@ -213,7 +288,7 @@ export function findIslands(
         continue
       }
       if (stmt.type === 'ExportDefaultDeclaration' && decl?.type === 'CallExpression')
-        unsupported('default', decl)
+        refuse('default', decl, 'The default export')
       if (decl) consider(decl)
     } else {
       consider(stmt)

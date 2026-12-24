@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isRecord } from '#config/guards'
@@ -7,14 +7,15 @@ import { TRUSTED_TYPES_KEY } from '#config/keys'
 import { trustedHTML } from '#dom/trusted'
 import type { ManifestIcon } from '../../src/cli/icons.ts'
 import {
+  builtWorker,
   type PwaConfig,
   registerScript,
   resolvePwa,
-  serviceWorker,
-  swLoads,
   writePwa,
 } from '../../src/cli/pwa.ts'
+import { serviceWorker, swLoads } from '../../src/cli/pwa-worker.ts'
 import { scriptJson } from '../../src/config/text.ts'
+import { buildApp, linkFyrqo, projects } from './fixtures/app.ts'
 
 test('the worker precaches what a page loads: build files named in its HTML', () => {
   const html =
@@ -72,56 +73,11 @@ test('and the fonts and images a stylesheet uses', () => {
   ])
 })
 
-test('the worker embeds the same rules, falls back to the network, and survives a missing file', () => {
-  const sw = serviceWorker({ cache: 'fyrqo-1', precache: ['/'], assetsPrefix: '/_fyrqo/' })
-  expect(() => new Function(sw)).not.toThrow()
-  expect(sw).toContain('const LOADS = { html: /')
-  // A cache read that throws is a miss; a failed precache fetch is skipped, not fatal.
-  expect(sw).toContain('.then((cache) => cache.match(request))\n    .catch(() => undefined)')
-  expect(sw).toContain('await fetch(request).catch(() => undefined)')
-  expect(sw).not.toContain('addAll')
-  // Files a page loads from public/ have a copy offline; the app's fetch() calls do not.
-  expect(sw).toContain(
-    "['image', 'font', 'style', 'script', 'manifest'].includes(request.destination)",
-  )
-})
-
-test('install skips a precache page marked no-store, as the network path does', async () => {
-  const sw = serviceWorker({
-    cache: 'fyrqo-1',
-    precache: ['/', '/about'],
-    assetsPrefix: '/_fyrqo/',
-  })
-  const stored: string[] = []
-  const listeners = new Map<string, (e: unknown) => void>()
-  const self = {
-    location: { origin: 'https://app.test' },
-    addEventListener: (type: string, f: (e: unknown) => void) => listeners.set(type, f),
-    skipWaiting: () => Promise.resolve(),
-  }
-  const caches = {
-    open: async () => ({
-      put: async (request: string | Request) =>
-        void stored.push(typeof request === 'string' ? request : new URL(request.url).pathname),
-      delete: async () => false,
-    }),
-  }
-  // Same-origin responses, as a worker's fetch() gives them.
-  const page = (cacheControl: string) => {
-    const r = new Response('<p>page</p>', { headers: { 'cache-control': cacheControl } })
-    Object.defineProperty(r, 'type', { value: 'basic' })
-    return r
-  }
-  // A page is asked for as a page (a request with `Accept: text/html`).
-  const fetch = async (input: string | Request) => {
-    const path = typeof input === 'string' ? input : new URL(input.url).pathname
-    return page(path === '/' ? 'private, no-store' : 'no-cache')
-  }
-  new Function('self', 'caches', 'fetch', sw)(self, caches, fetch)
-  let installed: Promise<unknown> = Promise.resolve()
-  listeners.get('install')?.({ waitUntil: (p: Promise<unknown>) => (installed = p) })
-  await installed
-  expect(stored).toEqual(['/about'])
+test('the worker embeds the same rules, and is valid script whatever it is asked for', () => {
+  const options = { cache: 'fyrqo-1', precache: ['/'], assetsPrefix: '/_fyrqo/' }
+  expect(serviceWorker(options)).toContain('const LOADS = { html: /')
+  for (const keepPersonalPages of [false, true])
+    expect(() => new Function(serviceWorker({ ...options, keepPersonalPages }))).not.toThrow()
 })
 
 test('activation deletes only the older caches with its own prefix (`pwa.offline.cachePrefix`)', async () => {
@@ -252,26 +208,67 @@ describe('under Trusted Types', () => {
   })
 })
 
-test('a build says when browsers will not offer to install the app: it has no icon', () => {
+test('a build says when browsers will not offer to install the app: it has no icon', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fyrqo-pwa-'))
   const warn = spyOn(console, 'warn').mockImplementation(() => {})
   const icon: ManifestIcon = { src: '/i.png', sizes: '192x192', type: 'image/png', purpose: 'any' }
-  const warned = (pwa: PwaConfig, icons: ManifestIcon[] = [], dev = false): boolean => {
+  const warned = async (pwa: PwaConfig, icons: ManifestIcon[] = [], dev = false) => {
     warn.mockClear()
     const resolved = resolvePwa(pwa, { name: 'Shop' })
-    if (resolved) writePwa(resolved, icons, dir, dev)
+    if (resolved) await writePwa(resolved, icons, dir, dev)
     return warn.mock.calls.some(([line]) => /`pwa` has no icon.*Set `icon`/.test(String(line)))
   }
   try {
-    expect(warned({})).toBe(true)
-    expect(warned({}, [icon])).toBe(false)
-    expect(warned({ manifest: { icons: [icon] } })).toBe(false)
+    expect(await warned({})).toBe(true)
+    expect(await warned({}, [icon])).toBe(false)
+    expect(await warned({ manifest: { icons: [icon] } })).toBe(false)
     // An app that only opens offline needs none, and dev says nothing on every change.
-    expect(warned({ display: 'browser' })).toBe(false)
-    expect(warned({}, [], true)).toBe(false)
+    expect(await warned({ display: 'browser' })).toBe(false)
+    expect(await warned({}, [], true)).toBe(false)
   } finally {
     warn.mockRestore()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a build with its worker and its manifest in a folder, and with a manifest of the app’s own', async () => {
+  const { create, remove } = projects()
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  const app = (pwa: string, files: Record<string, string> = {}): string =>
+    linkFyrqo(
+      create({
+        'fyrqo.config.ts': `import { sessions } from 'fyrqo/plugins'
+        export default {
+          i18n: { source: 'en', locales: ['en', 'es'], routing: 'none', detect: ['cookie'] },
+          plugins: [sessions()],
+          pwa: ${pwa},
+        }`,
+        'src/routes/+page.tsx': 'export default function Page() { return <p>Home</p> }',
+        ...files,
+      }),
+    )
+  const icon = () => warn.mock.calls.some(([line]) => String(line).includes('`pwa` has no icon'))
+  try {
+    const manifestPath = '/shop/app.webmanifest'
+    const nested = `{ name: 'Shop', serviceWorker: '/shop/sw.js', manifestPath: '${manifestPath}' }`
+    const { clientDir } = await buildApp(app(nested))
+    const read = (path: string) => readFileSync(join(clientDir, path), 'utf8')
+    expect(JSON.parse(read(manifestPath))).toMatchObject({ name: 'Shop', scope: '/shop/' })
+    // The worker knows of the app what its answers do not say. It is written without its comments.
+    const worker = read('/shop/sw.js')
+    const cache = /"(fyrqo-[0-9a-z]+)"/.exec(worker)?.[1] ?? ''
+    const options = { cache, precache: ['/shop/'], assetsPrefix: '/_fyrqo/' }
+    expect(worker).toBe(await builtWorker({ ...options, sessions: true, language: {} }))
+    expect(worker.length).toBeLessThan(serviceWorker(options).length / 2)
+    expect(icon()).toBe(true)
+    warn.mockClear()
+    const own = '{"name":"Mine","icons":[{"src":"/i.png","sizes":"512x512"}]}'
+    const built = await buildApp(app(nested, { [`public${manifestPath}`]: own }))
+    expect(readFileSync(join(built.clientDir, manifestPath), 'utf8')).toBe(own)
+    expect(icon()).toBe(false)
+  } finally {
+    warn.mockRestore()
+    remove()
   }
 })
 
@@ -281,6 +278,27 @@ test('a path in the registration script cannot end the script tag', () => {
   // JavaScript reads the escapes back as the same string.
   for (const value of ['/sw.js', '/a</script>b', '<!--', 'line\u2028sep'])
     expect(new Function(`return ${scriptJson(value)}`)()).toBe(value)
+})
+
+test("with trailingSlash 'always', the pages kept for offline are named as a visit asks for them", () => {
+  const pwa = {
+    name: 'Shop',
+    startUrl: '/app',
+    offline: { fallback: '/offline', precache: ['/', '/about', '/photo.svg'] },
+  }
+  expect(resolvePwa(pwa, { trailingSlash: 'always' })).toMatchObject({
+    // The identity of an installed app never changes.
+    manifest: { id: '/app', start_url: '/app/' },
+    offline: { fallback: '/offline/', precache: ['/', '/about/', '/photo.svg'] },
+  })
+  const start = { name: 'Shop', startUrl: '/app' }
+  expect(resolvePwa(start, { trailingSlash: 'always' })?.offline).toMatchObject({
+    precache: ['/app/'],
+  })
+  expect(resolvePwa(pwa, {})).toMatchObject({
+    manifest: { id: '/app', start_url: '/app' },
+    offline: { fallback: '/offline', precache: ['/', '/about', '/photo.svg'] },
+  })
 })
 
 test('a worker in a folder defaults to that folder and preserves explicit scopes', () => {

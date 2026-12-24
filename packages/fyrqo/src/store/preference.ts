@@ -50,9 +50,10 @@ class PreferenceSignal<V extends string> extends Signal<V> {
     super(declaration.default as V)
   }
 
-  /** Apply a value from the page or another tab without writing it back to storage. */
+  /** Apply a value from the page, a saved one or another tab's, without writing it back to storage. */
   restore(next: V): void {
     super.value = next
+    document.documentElement.setAttribute(this.declaration.attribute, next)
   }
 
   /** On the server, the request's value; in the browser, the signal's. */
@@ -66,8 +67,7 @@ class PreferenceSignal<V extends string> extends Signal<V> {
   override set value(next: V) {
     const d = this.declaration
     if (!d.values.includes(next) || !browser()) return
-    super.value = next
-    document.documentElement.setAttribute(d.attribute, next)
+    this.restore(next)
     const all = { ...saved(), [d.name]: next }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(all))
@@ -112,10 +112,7 @@ export function preference<V extends string>(
     addEventListener('storage', (e: Event) => {
       if ((e as StorageEvent).key !== STORAGE_KEY) return
       const v = saved()[name]
-      if (own(v) && v !== s.peek()) {
-        s.restore(v)
-        document.documentElement.setAttribute(declaration.attribute, v)
-      }
+      if (own(v)) s.restore(v)
     })
   }
   return s

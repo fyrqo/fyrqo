@@ -2,7 +2,7 @@
  * What the build and the adapters read of an app's jobs (RFC 0023): the built server's job modules, their options
  * resolved with each zone's offsets (`jobs.json`), and the crons that call Fyrqo's tick on hosts with a scheduler.
  */
-import { JOBS_ZONE_YEARS } from '#config/defaults'
+import { JOBS_ZONE_YEARS } from '#config/defaults-jobs'
 import type { JobSpec, JobsManifest } from '#spec'
 import { parseCron } from './cron.ts'
 import { isJob, type Job, resolveJob } from './job.ts'
@@ -20,6 +20,15 @@ export async function builtJobs(serverEntry: string): Promise<Record<string, Job
     out[name] = value
   }
   return out
+}
+
+/** `jobs` without their schedules, which another app of the project runs: these run when they are sent. */
+export function unscheduled(jobs: Record<string, Job>): Record<string, Job> {
+  const sent = ({ schedule: _schedule, timezone: _timezone, ...rest }: Job): Job => rest
+  // A module without a job is told where the build reads them.
+  return Object.fromEntries(
+    Object.entries(jobs).map(([name, def]) => [name, isJob(def) ? sent(def) : def]),
+  )
 }
 
 /** Each job's options, resolved (warnings said once, at build time), with each scheduled zone's offsets. */

@@ -1,8 +1,8 @@
 import '../dom/setup.ts'
 import { describe, expect, test } from 'bun:test'
-import { NAVIGATION_KEY, STORES_KEY } from '#config/keys'
+import { BUILD_KEY, NAVIGATION_KEY, STORES_KEY } from '#config/keys'
 import { createRoot, effect, runInScope, signal } from '#core'
-import { invalidate, mutation, resource } from '../../src/store/index.ts'
+import { invalidate, mutation, resource, type StorageDriver } from '../../src/store/index.ts'
 
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms))
 let n = 0
@@ -91,6 +91,21 @@ describe('resource: source', () => {
     expect([r.data.value, r.status.value]).toEqual(['from loader', 'success'])
     expect(api.calls).toEqual([])
   })
+
+  test('on the server it loads without initial, as the browser does first', () => {
+    const api = server(1, () => 'fetched')
+    const seen = [() => 'x', () => null].map((source) =>
+      runInScope({ data: new Map() }, () => {
+        const r = resource(source, api.fetch, { cacheKey: uid('ssr') })
+        return [r.data.value, r.status.value, r.loading.value]
+      }),
+    )
+    expect(seen).toEqual([
+      [undefined, 'loading', true],
+      [undefined, 'idle', false],
+    ])
+    expect(api.calls).toEqual([])
+  })
 })
 
 describe('resource: shared cache', () => {
@@ -127,6 +142,70 @@ describe('resource: shared cache', () => {
     expect(once.data.value).toBe('fetched')
   })
 
+  test('the data of a page that opens later is newer than what is in memory, until something newer comes', async () => {
+    const key = uid('price')
+    let price = 110
+    const api = server(5, () => price)
+    /** An island of the page that is open, with the data of its loader. */
+    const mount = (initial?: number) =>
+      createRoot(() =>
+        resource(() => 1, api.fetch, {
+          key: [key],
+          staleTime: 60_000,
+          ...(initial === undefined ? {} : { initial }),
+        }),
+      )
+    const router = Reflect.get(globalThis, NAVIGATION_KEY)
+    /** Client navigation puts in a page that the server answered with at this time. */
+    const opens = (answered = performance.now()) =>
+      Reflect.set(globalThis, NAVIGATION_KEY, { answered })
+    try {
+      const shown = mount(100)
+      // A page that was fetched ahead: what it brings is as old as its answer.
+      opens(performance.now() - 50)
+      mount(80)
+      expect([shown.data.value, shown.status.value, api.calls.length]).toEqual([80, 'success', 0])
+      expect(Date.now() - shown.updatedAt.value).toBeGreaterThanOrEqual(50)
+      // Asked for after the page came: newer than the page, also for an island that starts later on it.
+      const page = performance.now()
+      await tick(1)
+      await shown.refetch()
+      expect(mount(80).data.value).toBe(110)
+      // So it is than a page that was fetched ahead before.
+      opens(page)
+      expect(mount(90).data.value).toBe(110)
+      // An answer that was asked for before the page is older, though it comes later.
+      price = 70
+      const late = shown.refetch()
+      expect(shown.status.value).toBe('refreshing')
+      await tick(1)
+      opens()
+      mount(60)
+      await late
+      await tick(10)
+      expect([shown.data.value, shown.status.value]).toEqual([60, 'success'])
+      expect(api.calls.at(-1)?.signal.aborted).toBe(true)
+    } finally {
+      Reflect.set(globalThis, NAVIGATION_KEY, router)
+    }
+  })
+
+  test('an `initial` that only stands in for the data does not take the place of data', async () => {
+    const key = uid('orders')
+    const api = server(5, () => ['chair'])
+    const mount = () => createRoot(() => resource(() => 1, api.fetch, { key: [key], initial: [] }))
+    const router = Reflect.get(globalThis, NAVIGATION_KEY)
+    try {
+      mount()
+      await tick(15)
+      Reflect.set(globalThis, NAVIGATION_KEY, { answered: performance.now() })
+      const next = mount()
+      expect([next.data.value, next.status.value]).toEqual([['chair'], 'refreshing'])
+    } finally {
+      Reflect.set(globalThis, NAVIGATION_KEY, router)
+    }
+  })
+
   test('invalidate by prefix or test refetches the entries in use, and marks the rest stale', async () => {
     const key = uid('todos')
     let version = 1
@@ -160,17 +239,36 @@ describe('resource: shared cache', () => {
   })
 
   test('an unused entry is freed after gcTime, and past maxEntries the least recently used goes', async () => {
-    const key = uid('gc')
-    const api = server(1, (n: number) => n)
-    const [, dispose] = createRoot(
-      (d) =>
-        [resource(() => 1, api.fetch, { key: [key], gcTime: 10, staleTime: 60_000 }), d] as const,
-    )
+    // `Infinity`, which a timer takes for no wait, is as long as the page is open.
+    for (const [gcTime, asked] of [[10, 2] as const, [Number.POSITIVE_INFINITY, 1] as const]) {
+      const key = uid('gc')
+      const api = server(1, (n: number) => n)
+      const [, dispose] = createRoot(
+        (d) =>
+          [resource(() => 1, api.fetch, { key: [key], gcTime, staleTime: 60_000 }), d] as const,
+      )
+      await tick(5)
+      dispose()
+      await tick(20)
+      resource(() => 1, api.fetch, { key: [key], staleTime: 60_000 })
+      expect(api.calls.length).toBe(asked)
+    }
+
+    // One that is used again in time stays, for the next reader too.
+    const back = server(1, (n: number) => n)
+    const key = uid('back')
+    const use = (): (() => void) =>
+      createRoot((d) => {
+        resource(() => 1, back.fetch, { key: [key], gcTime: 10, staleTime: 60_000 })
+        return d
+      })
+    const dispose = use()
     await tick(5)
     dispose()
+    use()
     await tick(20)
-    resource(() => 1, api.fetch, { key: [key], staleTime: 60_000 })
-    expect(api.calls.length).toBe(2)
+    use()
+    expect(back.calls.length).toBe(1)
 
     const lru = uid('lru')
     const many = server(1, (n: number) => n)
@@ -191,8 +289,15 @@ describe('resource: shared cache', () => {
 })
 
 describe('resource: a saved copy (`cacheKey`)', () => {
-  const copies = (cacheKey: string): string[] =>
-    Object.keys(sessionStorage).filter((k) => k.startsWith(`resource:${cacheKey}`))
+  /** The copies in a storage, without the list of their names. */
+  const copies = (cacheKey: string, keys: Iterable<string> = Object.keys(sessionStorage)) =>
+    [...keys].filter((k) => k.startsWith(`resource:${cacheKey}`) && !k.endsWith(':'))
+  /** The page's stores of `cacheKey`, by id. */
+  const stores = (cacheKey: string): Map<unknown, unknown> => {
+    const map: unknown = Reflect.get(Object(Reflect.get(globalThis, STORES_KEY)), 'stores')
+    const found = map instanceof Map ? [...map] : []
+    return new Map(found.filter(([id]) => String(id).startsWith(`persisted:resource:${cacheKey}`)))
+  }
 
   test('each value of the source has an entry and a copy of its own', async () => {
     const cacheKey = uid('product')
@@ -302,13 +407,8 @@ describe('resource: a saved copy (`cacheKey`)', () => {
     expect(all.map((r) => r.data.value)).toEqual(values.map(String))
   })
 
-  test('an entry that is freed gives up the store of its copy, and the copy stays', async () => {
+  test('an entry that is freed gives up the store of its copy, and the newest copies stay', async () => {
     const cacheKey = uid('search')
-    const stores = (): string[] => {
-      const known: unknown = Reflect.get(globalThis, STORES_KEY)
-      const map: unknown = Reflect.get(Object(known), 'stores') ?? known
-      return map instanceof Map ? [...map.keys()].filter((k) => String(k).includes(cacheKey)) : []
-    }
     const q = signal('a')
     const api = server(0, (text: string) => `results for ${text}`)
     const options = { key: (text: string) => [cacheKey, text], cacheKey, maxEntries: 3, gcTime: 30 }
@@ -321,15 +421,81 @@ describe('resource: a saved copy (`cacheKey`)', () => {
     }
     await tick(10)
     expect(r.data.value).toBe('results for j')
-    // The one in use, and the three that may be used again.
-    expect(stores().length).toBe(4)
+    // The one in use, the three that may be used again, and the list of the names.
+    expect(stores(cacheKey).size).toBe(5)
     dispose()
     await tick(60)
-    expect(stores()).toEqual([])
-    expect(copies(cacheKey).length).toBe(10)
-    // A later visit shows the copy at once.
-    const again = resource(() => 'b', api.fetch, options)
-    expect([again.data.value, again.status.value]).toEqual(['results for b', 'refreshing'])
+    expect(stores(cacheKey).size).toBe(1)
+    expect(copies(cacheKey).map((k) => k.at(-3))).toEqual(['h', 'i', 'j'])
+    // A later visit shows a copy at once.
+    const again = resource(() => 'i', api.fetch, options)
+    expect([again.data.value, again.status.value]).toEqual(['results for i', 'refreshing'])
+  })
+
+  test('the oldest copies go over visits too, and in a storage that takes its time', async () => {
+    const cacheKey = uid('found')
+    const saved = new Map<string, unknown>()
+    const later =
+      <A extends unknown[], R>(run: (...args: A) => R) =>
+      async (...args: A): Promise<R> => {
+        await tick(1)
+        return run(...args)
+      }
+    const storage: StorageDriver = {
+      get: later((key: string) => saved.get(key)),
+      set: later((key: string, value: unknown) => void saved.set(key, value)),
+      remove: later((key: string) => void saved.delete(key)),
+    }
+    const api = server(1, (text: string) => `results for ${text}`)
+    const visit = async (texts: string): Promise<void> => {
+      const q = signal('')
+      const options = { cacheKey, storage, maxEntries: 3, gcTime: 1 }
+      const dispose = createRoot((d) => {
+        resource(() => q.value || null, api.fetch, options)
+        return d
+      })
+      for (const text of texts) {
+        q.value = text
+        await tick(12)
+      }
+      dispose()
+      await tick(12)
+      // The next page starts with what is saved.
+      const all: unknown = Reflect.get(Object(Reflect.get(globalThis, STORES_KEY)), 'stores')
+      if (all instanceof Map) for (const id of stores(cacheKey).keys()) all.delete(id)
+    }
+    await visit('abcd')
+    await visit('be')
+    const left = copies(cacheKey, saved.keys()).map((k) => k.at(-3))
+    expect(left.sort()).toEqual(['b', 'd', 'e'])
+  })
+
+  test('a copy is for the build that saved it, or for its own `version`', async () => {
+    const cacheKey = uid('news')
+    /** A visit with the browser code of build `build`: what the page shows first. */
+    const visit = async (build: number, options: { version?: number } = {}) => {
+      Reflect.set(globalThis, BUILD_KEY, build)
+      const [r, dispose] = createRoot(
+        (d) => [resource(async () => 'answer', { cacheKey, gcTime: 1, ...options }), d] as const,
+      )
+      const first = r.data.value
+      await tick(10)
+      dispose()
+      await tick(10)
+      return first
+    }
+    try {
+      expect([await visit(101), await visit(101), await visit(102), await visit(102)]).toEqual([
+        undefined,
+        'answer',
+        undefined,
+        'answer',
+      ])
+      const own = { version: 2 }
+      expect([await visit(102, own), await visit(103, own)]).toEqual([undefined, 'answer'])
+    } finally {
+      Reflect.deleteProperty(globalThis, BUILD_KEY)
+    }
   })
 })
 

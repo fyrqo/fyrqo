@@ -5,30 +5,30 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
-import { type ExtractedMessage, type LocalizeOptions, localize } from '#compiler'
+import { fileURLToPath } from 'node:url'
+import {
+  type ComponentAttributes,
+  type ExtractedMessage,
+  type LocalizeOptions,
+  localize,
+} from '#compiler'
 import { I18N_CHUNK_PREFIX } from '#config/defaults-assets'
-import { pathExpression, pathMatches } from '#config/paths'
+import { pathMatches } from '#config/paths'
 import { scriptJson } from '#config/text'
-import { besideSource, matchRange } from '#i18n/resolve'
+import type { FileRules } from '#i18n/choose'
+import { neutralPages, pageExpression } from '#i18n/resolve'
 import { type ScanResult, scanRoutes } from '#router/scan'
 import type { I18nOptions } from '#spec'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import { importClosure } from '../fresh.ts'
+import { inlineCode } from '../head-scripts.ts'
+import { warnOnce } from '../warn-once.ts'
+import { catalogFile, catalogHeader, catalogText, readCatalog } from './catalog.ts'
 import { componentAttributes, contentMessages, pathMatcher, sourceLanguage } from './content.ts'
 import { localeInfo, scriptHints } from './locale-info.ts'
 import { addPathMessages } from './paths.ts'
 import { pluralRule } from './plural.ts'
-import {
-  entryKey,
-  mergeCatalog,
-  type PoEntry,
-  type PoFile,
-  parseJsonCatalog,
-  parsePo,
-  type SourceMessage,
-  writeJsonCatalog,
-  writePo,
-} from './po.ts'
+import { entryKey, mergeCatalog, type PoEntry, type PoFile, type SourceMessage } from './po.ts'
 
 export type Entry = string | string[]
 
@@ -50,9 +50,17 @@ export interface Extraction {
   islandLocales?: ReadonlyMap<string, ReadonlySet<string>>
   /** Message key → id (its index in `messages`). */
   ids: Map<string, number>
-  attributes: Map<string, Set<string>>
+  attributes: ComponentAttributes
   deferred: Map<string, Map<string, string>>
+  /** Texts that look translated and are not, by `file:line`. */
+  warnings: { reference: string; text: string }[]
 }
+
+/** Whether a file is the app's own code, not a test or a declaration. */
+const isSource = (config: ResolvedConfig, file: string): boolean =>
+  !relative(config.srcDir, file).startsWith('..') &&
+  !file.includes('/node_modules/') &&
+  !/\.(test|spec|d)\.[cm]?[jt]sx?$/.test(file)
 
 /** Absolute file → its globbed options, for the compiler. */
 export function localizeOptions(
@@ -65,12 +73,7 @@ export function localizeOptions(
   const scripts = i18n.scripts.map(pathMatcher)
   const language = sourceLanguage(i18n)
   return (file) => {
-    if (
-      relative(config.srcDir, file).startsWith('..') ||
-      file.includes('/node_modules/') ||
-      /\.(test|spec|d)\.[cm]?[jt]sx?$/.test(file)
-    )
-      return undefined
+    if (!isSource(config, file)) return undefined
     const rel = relative(config.root, file).split('\\').join('/')
     const declared = scripts.some((test) => test(rel))
     if (!declared && !/\.[jt]sx$/.test(file)) return undefined
@@ -95,6 +98,7 @@ export function localizeOptions(
         : {}),
       attributes: i18n.attributes,
       componentAttributes: attributes,
+      ...(i18n.routing === 'query' ? { queryParam: i18n.queryParam } : {}),
       scripts: declared,
       ...(lang && lang !== i18n.source ? { lang } : {}),
     }
@@ -162,6 +166,18 @@ export const fileOf = (ref: string): string => ref.replace(/:\d+$/, '')
 
 /** Scope extraction to the selected app and apply the same publication rules as the runtime. */
 export async function extractProject(
+  config: ResolvedConfig,
+  i: ResolvedI18n,
+  known?: Routes,
+  scanned?: ScanResult,
+): Promise<Extraction> {
+  const extraction = await scoped(config, i, known, scanned)
+  for (const { reference, text } of extraction.warnings)
+    warnOnce(config.root, `i18n: ${reference}: ${text}`)
+  return extraction
+}
+
+async function scoped(
   config: ResolvedConfig,
   i: ResolvedI18n,
   known?: Routes,
@@ -265,56 +281,55 @@ export function extract(config: ResolvedConfig, i18n: ResolvedI18n, only?: Route
       ...(m.head ? { head: true } : {}),
     })
   }
+  const warnings: Extraction['warnings'] = []
   for (const file of sourceFiles(config.srcDir)) {
-    const o = options(file)
-    if (!o) continue
     const ref = relative(config.root, file).split('\\').join('/')
-    if (only && !only.has(ref)) continue
-    const found = localize(readFileSync(file, 'utf8'), ref, o)
+    if (!isSource(config, file) || (only && !only.has(ref))) continue
+    const o = options(file)
+    const source = readFileSync(file, 'utf8')
+    if (!o) {
+      const line = unreadText(source, ref)
+      if (line) warnings.push({ reference: `${ref}:${line}`, text: UNREAD })
+      continue
+    }
+    const found = localize(source, ref, o)
     if (found.deferred) deferred.set(file, found.deferred)
     for (const message of found.messages) add(ref, message)
+    for (const w of found.warnings ?? [])
+      warnings.push({ reference: `${ref}:${w.line}`, text: w.text })
   }
   for (const { file, message, routes } of contentMessages(config, i18n)) add(file, message, routes)
   const messages = [...byKey.values()]
-  return { messages, attributes, deferred, ids: new Map(messages.map((m, i) => [m.key, i])) }
+  const ids = new Map(messages.map((m, i) => [m.key, i]))
+  return { messages, attributes, deferred, ids, warnings }
 }
 
+const UNREAD =
+  'the texts of this file are not translated. They are found in .tsx files and in those that `i18n.scripts` names: add this file there, or mark it with /* @i18n-ignore-file */.'
+
+/** The line of the first marked text of a module that is not searched for texts. */
+function unreadText(source: string, ref: string): number | undefined {
+  if (!/fyrqo\/i18n|@i18n\b/.test(source)) return undefined
+  try {
+    return localize(source, ref).messages.find((m) => !m.head)?.line
+  } catch {
+    // What is wrong in it is said when it is searched, or by the bundler.
+    return undefined
+  }
+}
+
+export { catalogFile, readCatalog } from './catalog.ts'
 export { localeInfo, localeWarnings } from './locale-info.ts'
-
-/** The catalog file of a locale. */
-export const catalogFile = (i18n: ResolvedI18n, locale: string): string =>
-  join(i18n.dir, `${locale}.${i18n.format}`)
-
-/** Reads a locale's catalog (empty when there is none yet). */
-export function readCatalog(i18n: ResolvedI18n, locale: string): PoFile {
-  const file = catalogFile(i18n, locale)
-  if (!existsSync(file)) return { header: [], entries: [] }
-  const text = readFileSync(file, 'utf8')
-  return i18n.format === 'json' ? parseJsonCatalog(text) : parsePo(text, file)
-}
-
-/** The header of a locale's catalog. */
-export function catalogHeader(
-  locale: string,
-  old: [string, string][] = [],
-  pluralLocale = locale,
-): [string, string][] {
-  const rule = pluralRule(pluralLocale)
-  const fixed: [string, string][] = [
-    ['Content-Type', 'text/plain; charset=UTF-8'],
-    ['Language', locale],
-    ['Plural-Forms', `nplurals=${rule.categories.length}; plural=${rule.expr};`],
-  ]
-  const names = new Set(fixed.map(([k]) => k))
-  return [...fixed, ...old.filter(([k]) => !names.has(k))]
-}
 
 /** The locales whose catalogs hold `m`: every locale but the one it is written in. */
 /** Whether this locale ever publishes a page needing this translation. */
 export const needs = (i18n: ResolvedI18n, m: AppMessage, locale: string): boolean =>
   locale !== (m.lang ?? i18n.source) && (!m.locales || m.locales.includes(locale))
 
-/** Brings every catalog in step with the code; writes the files that changed. */
+/**
+ * Brings every catalog in step with the code; writes the files that changed. In a folder that services share, a
+ * build only adds what is missing: the rest is the other services', whose dev servers would write it back again.
+ */
 export function syncCatalogs(
   i18n: ResolvedI18n,
   messages: AppMessage[],
@@ -325,7 +340,8 @@ export function syncCatalogs(
   for (const locale of i18n.locales) {
     if (scope?.locale && scope.locale !== locale) continue
     const own = messages.filter((m) => needs(i18n, m, locale))
-    if (!own.length && scope?.partial) continue
+    const partial = scope?.partial || i18n.shared
+    if (!own.length && partial) continue
     const path = catalogFile(i18n, locale)
     if (own.length === 0 && !existsSync(path)) continue
     const old = readCatalog(i18n, locale)
@@ -334,11 +350,15 @@ export function syncCatalogs(
       own,
       pluralRule(i18n.metadata[locale]?.pluralLocale ?? locale).categories.length,
       i18n.fuzzyMatch,
-      scope?.partial,
+      partial,
     )
     merged.header = catalogHeader(locale, old.header, i18n.metadata[locale]?.pluralLocale)
-    const text = i18n.format === 'json' ? writeJsonCatalog(merged) : writePo(merged)
-    const changed = !existsSync(path) || readFileSync(path, 'utf8') !== text
+    const text = catalogText(i18n, merged)
+    const known = new Set(old.entries.flatMap((e) => (e.obsolete ? [] : [entryKey(e)])))
+    const changed =
+      i18n.shared && !scope
+        ? own.some((m) => !known.has(m.key))
+        : !existsSync(path) || readFileSync(path, 'utf8') !== text
     if (write && changed) {
       mkdirSync(dirname(path), { recursive: true })
       writeFileSync(path, text)
@@ -348,7 +368,8 @@ export function syncCatalogs(
   return out
 }
 
-const TOKEN = /\\[\s\S]|\{([\w$]+)\}|<(\/?\d+\/?)>/g
+/** What is no text in a message: an escaped character, a slot (its name in group 1), a tag (group 2). */
+export const TOKEN = /\\[\s\S]|\{([\w$]+)\}|<(\/?\d+\/?)>/g
 
 /** Stress layout in dev while keeping placeholders, markup and protected words byte-for-byte. */
 function pseudo(text: string, i: ResolvedI18n): string {
@@ -394,12 +415,13 @@ export function brokenTranslation(
   entry: PoEntry,
   protect?: ResolvedI18n['protect'],
 ): string | undefined {
-  const want = shape(m.msgid)
+  // A value can stand in one form of a plural only: each form of a translation is like one of the source's.
+  const wanted = [m.msgid, m.plural ?? m.msgid].map(shape)
   const tokens = (text: string) => protect && JSON.stringify([...protect(text)].sort())
   const original = tokens(m.msgid)
   const plural = m.plural && tokens(m.plural)
   for (const s of entry.msgstr) {
-    if (s && (want === undefined || shape(s) !== want))
+    if (s && !wanted.some((w) => w !== undefined && w === shape(s)))
       return `placeholders or tags differ from the source ("${s}")`
     if (s && protect) {
       const found = tokens(s)
@@ -589,6 +611,7 @@ export function runtimeConfig(
   unlocalized: string[] = [],
   pathTranslations?: I18nOptions['pathTranslations'],
 ): Record<string, unknown> {
+  const neutral = neutralPages(i18n)
   return {
     source: i18n.source,
     locales: i18n.locales.map((code) => {
@@ -606,8 +629,8 @@ export function runtimeConfig(
     ...(i18n.routing === 'domain' ? { domains: i18n.domains } : {}),
     ...(i18n.routing === 'query' ? { queryParam: i18n.queryParam } : {}),
     ...(i18n.cookie && i18n.detect.includes('cookie') ? { cookie: i18n.cookie } : {}),
-    ...(besideSource(i18n) ? { detect: i18n.detect } : {}),
     switch: i18n.switch,
+    ...(neutral ? { neutral } : {}),
     ...publication(i18n),
     ...(pathTranslations ? { pathTranslations } : {}),
     ...(unlocalized.length ? { unlocalized } : {}),
@@ -669,58 +692,38 @@ export function writeIslandChunks(
   return out
 }
 
-/**
- * The head script of a prerendered page with `query` or `none` routing, whose languages are files beside one another
- * (`pricing.html`, `pricing.es.html`): before the first paint it opens the reader's. The address stays the page's own
- * (`<html data-fyrqo-page>`), so a reload, a copied link and the language switch start from there. The page is hidden
- * until the file is there, `guard` milliseconds at most. A page the client router swapped in is in the reader's
- * language already.
- */
-export function staticLocaleScript(i18n: ResolvedI18n, guard: number): string {
-  const codes = scriptJson(i18n.locales)
-  const cookie = i18n.cookie && i18n.detect.includes('cookie') ? scriptJson(i18n.cookie.name) : '0'
-  const param = i18n.routing === 'query' ? scriptJson(i18n.queryParam) : '0'
-  const rules = Object.entries(i18n.pages).map(([key, page]) => [
-    pathExpression(key, true).source,
-    page.locales,
-  ])
-  const restrict = rules.length
-    ? `for(var [re,codes]of ${scriptJson(rules)})if(new RegExp(re).test(u)){if(codes)L=L.filter(c=>codes.includes(c));break}`
-    : ''
-  const policy = scriptJson({
+/** What a browser reads of `i18n` to choose a page's file (`chooseFile`): in the head script, the router, the switch. */
+export function fileRules(i18n: ResolvedI18n): FileRules {
+  return {
+    source: i18n.source,
+    codes: i18n.locales,
+    pages: Object.entries(i18n.pages).map(([path, page]) => [pageExpression(path), page.locales]),
+    ...(i18n.routing === 'query' ? { param: i18n.queryParam } : {}),
+    ...(i18n.cookie ? { cookie: i18n.cookie.name } : {}),
+    detect: i18n.detect.filter((d) => d === 'cookie' || d === 'header'),
+    crawlers: i18n.crawlers,
     aliases: i18n.aliases,
     crossScript: i18n.crossScript,
     scripts: scriptHints(i18n),
+  }
+}
+
+/**
+ * The head script of a prerendered page with `query` or `none` routing, whose languages are files beside one another
+ * (`pricing.html`, `pricing.es.html`): `i18n/open-file.ts`, which hides the page `guard` milliseconds at most.
+ */
+export async function staticLocaleScript(i18n: ResolvedI18n, guard: number): Promise<string> {
+  const { outputs } = await Bun.build({
+    entrypoints: [fileURLToPath(import.meta.resolve('#i18n/open-file'))],
+    target: 'browser',
+    format: 'iife',
+    minify: true,
+    define: {
+      __FYRQO_I18N_FILES__: JSON.stringify(fileRules(i18n)),
+      __FYRQO_GUARD__: String(guard),
+    },
   })
-  const steps = i18n.detect
-    .map((detector) => {
-      if (detector === 'cookie' && cookie !== '0')
-        return 'if(!L.includes(w)&&k)try{w=decodeURIComponent((document.cookie.split(/;\\s*/).find(v=>v.startsWith(k+"="))||"").slice(k.length+1))}catch{}'
-      if (detector !== 'header') return ''
-      // The static page runs the same pure matcher, without loading the server module.
-      const match = new Bun.Transpiler({
-        loader: 'js',
-        minifyWhitespace: true,
-      }).transformSync(`const fit=${matchRange.toString()};`)
-      return `if(!L.includes(w)){${match}for(var n of navigator.languages){w=fit(n,L,${policy});if(w)break}}`
-    })
-    .join('')
-  // `u`: the page's address; `s`: the source, which has the file named after it; `w`: the reader's language; `f(c)`:
-  // the name of the file in `c`, which hosts answer with and without `.html`. A file that is not what its name says
-  // stays: no loop.
-  return [
-    `(()=>{var d=document.documentElement,u=d.dataset.fyrqoPage,l=location,L=${codes},s=${scriptJson(i18n.source)},w,p=${param},k=${cookie};`,
-    `if(!u)return;delete d.dataset.fyrqoPage;`,
-    restrict,
-    `if(p)w=new URLSearchParams(l.search).get(p);`,
-    steps,
-    `if(!L.includes(w))w=s;`,
-    `var f=c=>(u.replace(/\\/$/,"")||"/index")+(c==s?"":"."+c),q=l.search+l.hash;`,
-    `if(w==d.lang){if(w!=s&&l.pathname!=u)history.replaceState(history.state,"",u+q)}`,
-    `else if((l.pathname.replace(/(\\.html)?\\/?$/,"")||"/index")!=f(w)){`,
-    `d.style.visibility="hidden";setTimeout(()=>d.style.visibility="",${guard});`,
-    `l.replace((w==s?u:f(w)+".html")+q)}})()`,
-  ].join('')
+  return inlineCode((await outputs[0]?.text()) ?? '')
 }
 
 /**

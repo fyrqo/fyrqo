@@ -4,8 +4,8 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import { CHANNELS_DIR, HOOKS_FILE, JOBS_DIR, ROUTES_DIR } from '#config/defaults'
-import type { RouteLists } from '#config/paths'
+import { CHANNEL_PREFIX, CHANNELS_DIR, HOOKS_FILE, JOBS_DIR, ROUTES_DIR } from '#config/defaults'
+import { type RouteLists, served } from '#config/paths'
 import {
   ACTION,
   buildRules,
@@ -85,8 +85,8 @@ export interface RustApp {
   /** Prerender pages the Rust build leaves to the server, with the reason. */
   prerenderSkipped: string[]
   /**
-   * What of the app runs on the TypeScript runtime only (`cdn` in src/hooks.ts, a codec with no Rust half), for a
-   * warning.
+   * What of the app runs on the TypeScript runtime only (`cdn` in src/hooks.ts, a codec with no Rust half, an argument
+   * of `console.log` that is not portable), for a warning.
    */
   tsOnly: string[]
 }
@@ -205,8 +205,10 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     for (const b of [f.error, f.notFound])
       if (b) for (const file of [b.file, ...b.layouts]) load(file)
   if (existsSync(hooksFile)) load(hooksFile)
-  // Realtime channels: src/channels/<name>.ts.
-  const channelFiles = conventionFiles(channelDir)
+  // Realtime channels: src/channels/<name>.ts, without those the route lists leave out.
+  const channelFiles = conventionFiles(channelDir).filter((f) =>
+    served(options.routes, CHANNEL_PREFIX + basename(f, '.ts')),
+  )
   for (const f of channelFiles) load(f)
   // Jobs: src/jobs/<name>.ts.
   const jobFiles = conventionFiles(jobDir)
@@ -216,7 +218,21 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     for (const file of r.ruleLayouts ?? []) if (!metadata.has(file)) load(file, true)
   nameModules([...modules.values()])
 
+  /** The `.json` files that modules import. */
+  const dataFiles = new Set<string>()
+  const readFile = (from: ModuleScan, spec: string): unknown => {
+    if (!/\.json$/i.test(spec)) return options.image?.(Bun.resolveSync(spec, dirname(from.file)))
+    const file = Bun.resolveSync(spec, dirname(from.file))
+    dataFiles.add(file)
+    try {
+      return JSON.parse(readFileSync(file, 'utf8'))
+    } catch (e) {
+      throw new Error(`${file}: ${e instanceof Error ? e.message : e}`)
+    }
+  }
+
   const clientOnlyIslands: string[] = []
+  const tsOnly: string[] = []
   const rustExports = options.crates
     ? new Map(
         options.crates.flatMap((c) =>
@@ -237,12 +253,8 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
         browser,
         schemaConstants: descriptors,
         clientOnlyIslands,
-        ...(options.image
-          ? {
-              image: (from: ModuleScan, spec: string) =>
-                options.image?.(Bun.resolveSync(spec, dirname(from.file))),
-            }
-          : {}),
+        tsOnly,
+        file: readFile,
         ...(rustExports ? { rustExports } : {}),
         ...(options.bindings ? { bindings: options.bindings } : {}),
         ...(listed ? { codecs: true } : {}),
@@ -592,7 +604,7 @@ ${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${registratio
 `)
   return {
     code: parts.join('\n') + (options.validators ?? ''),
-    files: [...modules.keys(), ...metadata.keys()],
+    files: [...modules.keys(), ...metadata.keys(), ...dataFiles],
     clientOnlyIslands,
     prerenderSkipped: skipped,
     tsOnly: [
@@ -600,6 +612,7 @@ ${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${registratio
         ? ['`cdn` in src/hooks.ts: the custom CDN purge runs only on the TypeScript runtime']
         : []),
       ...(listed ? codecWarnings(listed, rustCodecs) : []),
+      ...tsOnly,
     ],
   }
 }

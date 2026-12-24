@@ -6,19 +6,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import { ConfigEdit } from '../config-edit.ts'
-import {
-  catalogFile,
-  catalogHeader,
-  extractProject,
-  forRoutes,
-  needs,
-  pages,
-  readCatalog,
-  syncCatalogs,
-} from './index.ts'
+import { catalogFile, catalogHeader, catalogText, readCatalog } from './catalog.ts'
+import { extractProject, forRoutes, needs, pages, syncCatalogs } from './index.ts'
 import { pluralRule } from './plural.ts'
-import { pruneCatalog, writeJsonCatalog, writePo } from './po.ts'
-
+import { pruneCatalog } from './po.ts'
 import { exportCatalog, flag, inspect, report } from './report.ts'
 
 export { coverage } from './report.ts'
@@ -88,12 +79,8 @@ export async function i18nCommand(
     const { messages } = await extractProject(config, withIt)
     // A regional variant translated from its language starts empty: it falls back to it.
     const header = catalogHeader(code, [], i18n.metadata[code]?.pluralLocale)
-    const empty =
-      i18n.format === 'json'
-        ? writeJsonCatalog({ header, entries: [] })
-        : writePo({ header, entries: [] })
     mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, empty)
+    writeFileSync(file, catalogText(i18n, { header, entries: [] }))
     syncCatalogs({ ...withIt, locales: [code] }, messages)
     log(
       `+ ${rel(file)} (${pluralRule(i18n.metadata[code]?.pluralLocale ?? code).categories.length} plural forms)`,
@@ -127,7 +114,7 @@ export async function i18nCommand(
       if (!existsSync(file)) continue
       const { file: pruned, removed } = pruneCatalog(readCatalog(i18n, locale))
       if (removed === 0) continue
-      writeFileSync(file, i18n.format === 'json' ? writeJsonCatalog(pruned) : writePo(pruned))
+      writeFileSync(file, catalogText(i18n, pruned))
       log(`${rel(file)}: ${removed} obsolete entr${removed === 1 ? 'y' : 'ies'} removed`)
       total += removed
     }

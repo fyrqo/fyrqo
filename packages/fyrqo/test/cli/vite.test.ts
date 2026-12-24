@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
+import { SourceMap } from 'node:module'
 import { join } from 'node:path'
 import { type FyrqoViteOptions, fyrqo } from '../../src/cli/vite.ts'
 import { renderToString } from '../../src/cli/vite-server.ts'
@@ -144,6 +145,86 @@ test('Vite handles its own public variables and the compiler drops route-only re
   }
   const script = 'process.env.NODE_ENV + import.meta.env.DEV + import.meta.env.SSR'
   expect(p.transform(script, join(root, 'a.ts'))).toBeNull()
+})
+
+test("the app's own `define`, files of other plugins and tests in Node may read any variable", () => {
+  const file = join(root, 'src', 'a.ts')
+  const read = (code: string, define: Record<string, string>, options?: FyrqoViteOptions) => {
+    const p = fyrqo(options)
+    p.configResolved({ ...config, define })
+    return () => p.transform(`export const value = ${code}`, file)
+  }
+  const value = JSON.stringify('https://api.example')
+  for (const key of ['process.env.API_URL', 'import.meta.env.API_URL']) {
+    expect(read(key, {})).toThrow(
+      `${key} is not a public Vite variable. For a value that everybody may read, set define: { '${key}': JSON.stringify(…) } in the Vite config, or give it a name with envPrefix (PUBLIC_)`,
+    )
+    expect(read(key, { [key]: value })).not.toThrow()
+    expect(read(key, { [key.replace('.API_URL', '')]: '{}' })).not.toThrow()
+    expect(read(key, {}, { include: (path) => path.startsWith('widgets/') })).not.toThrow()
+  }
+  const before = process.env.VITEST
+  process.env.VITEST = 'true'
+  try {
+    expect(read('process.env.CI', {})).not.toThrow()
+  } finally {
+    if (before === undefined) delete process.env.VITEST
+    else process.env.VITEST = before
+  }
+})
+
+test('what a worker imports is held to the same rules', () => {
+  const own = plugin({ serverOnly: ['backend'] })
+    .config()
+    .worker.plugins()
+  expect(own.map((p) => p.name)).toEqual(['fyrqo'])
+})
+
+test('the source map leads to the line of the file as it was written', () => {
+  const source = `import { signal } from 'fyrqo'
+const start = 1
+
+export function Count() {
+  const count = signal(start)
+  const fail = () => {
+    throw new Error('here')
+  }
+  return (
+    <p>
+      <button
+        onClick={fail}
+      >
+        {count.value}
+      </button>
+    </p>
+  )
+}
+
+export const after = () => 'the end'
+`
+  const file = join(root, 'Count.tsx')
+  const at = (text: string, part: string) =>
+    text.slice(0, text.indexOf(part)).split('\n').length - 1
+  for (const ssr of [false, true]) {
+    const out = plugin().transform(source, file, { ssr })
+    if (!out) throw new Error('Not compiled')
+    const { sources, sourcesContent, names, mappings } = out.map
+    expect([sources, sourcesContent]).toEqual([[file], [source]])
+    const map = new SourceMap({
+      version: 3,
+      file,
+      sourceRoot: '',
+      sources,
+      sourcesContent,
+      names,
+      mappings,
+    })
+    for (const part of ["Error('here')", "'the end'", 'signal(start)'])
+      expect(map.findEntry(at(out.code, part), 40)).toMatchObject({
+        originalSource: file,
+        originalLine: at(source, part),
+      })
+  }
 })
 
 test('the Vite SSR helper escapes data in a separate render scope', async () => {

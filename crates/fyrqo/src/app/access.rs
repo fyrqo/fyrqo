@@ -98,7 +98,10 @@ impl Inner {
         if self.plugins.is_empty() {
             ctx.access.enter();
         }
-        let answer = self.from_thrown(e, &ctx, None).await;
+        let mut answer = self.from_thrown(e, &ctx, None).await;
+        // It may be a built file of the release that another instance runs. A cache in front of the app would keep its
+        // 404 for minutes, also once this instance has the file.
+        answer.headers_mut().insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static("no-store"));
         hand_back(&ctx, base);
         answer
     }
@@ -316,11 +319,14 @@ impl<'a> Admission<'a> {
             limits.retain(|(name, _)| !counted.contains(name));
             counted.extend(limits.iter().map(|(name, _)| name.clone()));
         }
-        let limited = self.app.rate_limited(&limits, &folder.id, at).await.unwrap_or_else(|e| {
-            self.report(&e, at);
-            Some(crate::Response::new(crate::Body::Empty))
-        });
-        if limited.is_some() || Inner::over_body_limit(&rules, self.ctx).is_some() {
+        let limited = match self.app.rate_limited(&limits, &folder.id, at).await {
+            Ok(limited) => limited.is_some(),
+            Err(e) => {
+                self.report(&e, at);
+                true
+            }
+        };
+        if limited || Inner::over_body_limit(&rules, self.ctx) {
             self.ctx.access.end();
             return None;
         }

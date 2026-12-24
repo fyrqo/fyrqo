@@ -217,9 +217,11 @@ expectTypeOf<BeforeResult>().toEqualTypeOf<
   undefined | Response | HttpError | { locals: Partial<Locals> }
 >()
 // Hooks run past routing: their ctx has the matched route's id (a channel's path on a connection), never null.
-expectTypeOf<HookRequestContext>().toEqualTypeOf<
-  RequestContext & { route: RouteInfo<string | `/_fyrqo/ch/${string}`> }
+// One type, not the intersection of two: TypeScript would pair each route id with every other, too many in a large app.
+expectTypeOf<HookRequestContext['route']>().toEqualTypeOf<
+  RouteInfo<string | `/_fyrqo/ch/${string}`>
 >()
+expectTypeOf<Omit<HookRequestContext, 'route'>>().toEqualTypeOf<Omit<RequestContext, 'route'>>()
 expectTypeOf<HookRequestContext['route']['id']>().toBeString()
 expectTypeOf<RequestContext['route']['id']>().toEqualTypeOf<string | null>()
 expectTypeOf<Before>().parameter(0).toEqualTypeOf<HookRequestContext>()
@@ -314,6 +316,10 @@ expectTypeOf(prerenderEntries).returns.toEqualTypeOf<
 
 // hostPlatform: what the host passed, typed as the app's Platform.
 expectTypeOf(hostPlatform).toEqualTypeOf<(platform: unknown) => Platform>()
+// What Fyrqo's servers pass is there without a declaration. None of it is certain: another host passes its own.
+expectTypeOf<Platform['clientAddress']>().toEqualTypeOf<string | undefined>()
+expectTypeOf<Platform['requestId']>().toEqualTypeOf<string | undefined>()
+expectTypeOf<Platform['trace']>().toEqualTypeOf<{ traceparent: string } | undefined>()
 
 // Route rules (RFC 0019 §7): the same keys at every level; `null` turns one off.
 expectTypeOf<Rules['timeout']>().toEqualTypeOf<number | string | null | undefined>()

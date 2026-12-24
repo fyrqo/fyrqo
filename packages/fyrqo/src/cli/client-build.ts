@@ -2,6 +2,7 @@ import { copyFileSync, linkSync, mkdirSync, readFileSync, renameSync } from 'nod
 import { dirname, join, relative } from 'node:path'
 import type { BuildArtifact, BunPlugin } from 'bun'
 import { ISLAND_LIFECYCLE } from '#config/defaults'
+import { BUILD_KEY } from '#config/keys'
 import type { ClientManifest } from '#server'
 import type { ResolvedConfig } from './config.ts'
 
@@ -55,6 +56,14 @@ export async function islandLoader(config: ResolvedConfig, router: boolean): Pro
     throw new Error(`Loader build failed: ${loaderBuild.logs.map((m) => m.message).join('\n')}`)
   return (await loaderBuild.outputs[0]?.text())?.trim() ?? ''
 }
+
+/**
+ * The line before the loader of an app whose browser code has `resource`: the number of that code, by the names of the
+ * islands' files. The copies that `resource` saves are for that code only. In a file, the number would give the file a
+ * new name with every build.
+ */
+export const buildNumber = (islands: Readonly<Record<string, string>>): string =>
+  `self[Symbol.for("${BUILD_KEY.description}")]=${Bun.hash.crc32(JSON.stringify(islands))};`
 
 /** Moves the browser build's source maps out of what is served (`sourcemap: 'hidden'`), keeping their paths. */
 export function hideMaps(outputs: readonly BuildArtifact[], from: string, to: string): void {

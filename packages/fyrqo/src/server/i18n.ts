@@ -5,7 +5,13 @@
  */
 
 import { readCookie } from '#config/http'
-import { type PageFile, type TrailingSlash, trailingSlash } from '#config/paths'
+import {
+  canonicalPath,
+  type PageFile,
+  readable,
+  type TrailingSlash,
+  trailingSlash,
+} from '#config/paths'
 import { escapeMessage, unescapeMessage } from '#config/text'
 import {
   besideSource,
@@ -28,6 +34,7 @@ export interface I18nRuntime {
   linkOptions(o: Spec.I18nOptions): unknown
   localizeHref(o: never, href: string, target: string, current: string, protocol: string): string
   splitPrefix(o: never, path: string): [string | undefined, string]
+  routeSpelling: typeof routeSpelling
 }
 
 /** Key of the request's locale state in the render scope (read by `fyrqo/i18n`). */
@@ -68,9 +75,27 @@ export function requestLocale(
 }
 
 /**
- * What a server needs to know of the prerendered page at `address` before it sends a file. Where a page has one
- * address for all its languages, it is the request that says which file: the same rules as for a rendered page.
- * `null`: the app answers.
+ * Where a redirect within the app leads: to the page in the request's locale. A hook that knows its page as `/login`
+ * alone sends the reader of `/es/login` there again, at every request: where that is the page asked for, the redirect
+ * stays as the hook wrote it (`ofHook`). Its query does not count, for it can hold the address asked for.
+ */
+export function redirectTo(
+  { o, rt }: { o: Spec.I18nOptions; rt: I18nRuntime },
+  location: string,
+  { request, locale, url }: { request: Request; locale: string; url: URL },
+  ofHook: boolean,
+  slashes: TrailingSlash,
+): string {
+  const to = rt.localizeHref(rt.linkOptions(o) as never, location, locale, locale, url.protocol)
+  if (!ofHook || (request.method !== 'GET' && request.method !== 'HEAD')) return to
+  const path = (address: string) => readable(canonicalPath(address.split(/[?#]/)[0] ?? '', slashes))
+  return path(to) === path(url.pathname) ? location : to
+}
+
+/**
+ * What a server needs to know of the prerendered page at `address` before it sends a file. Where an address names no
+ * language, it is the request that says which one: the same rules as for a rendered page. `null`: the app answers, with
+ * a redirect to the page in the reader's language or with a page the build did not write.
  */
 export function pageFile(
   i18n: { o: Spec.I18nOptions; rt: I18nRuntime },
@@ -80,15 +105,20 @@ export function pageFile(
 ): PageFile | null {
   const { o, rt } = i18n
   const { path, locale } = rt.pageAt(o, address)
-  if (locale || !besideSource(o)) return { path }
   const url = new URL(request.url)
+  const beside = besideSource(o)
+  // The address names the language, or its host does. `/about.html` names a file, and no other address stands for it.
+  if (locale || o.routing === 'domain' || (!beside && url.pathname.endsWith('.html')))
+    return { path }
   url.pathname = path
   const found = requestLocale(i18n, request, url, platform)
-  if (found.notFound) return null
+  // The app also keeps the language a country suggests in a cookie.
+  const suggested = o.persistCountry && found.matched === 'country'
+  if (found.redirect || (beside && found.notFound) || suggested) return null
   return {
     path,
     ...(found.locale === o.source ? {} : { locale: found.locale }),
-    ...(found.vary ? { vary: found.vary } : {}),
+    ...(found.vary ? { vary: found.vary, noStore: !!(o.neutralPaths || o.persistCountry) } : {}),
   }
 }
 
@@ -122,7 +152,14 @@ export function pageMark(path: string, mode: TrailingSlash): string {
  */
 export function seoTags(
   o: Spec.I18nOptions,
-  page: { locale: string; path: string; search: string; origin: string | null; protocol: string },
+  page: {
+    locale: string
+    path: string
+    search: string
+    origin: string | null
+    protocol: string
+    slashes: TrailingSlash
+  },
   hasCanonical: boolean,
 ): string {
   const policy = localePage(
@@ -131,6 +168,7 @@ export function seoTags(
     page.origin ?? '',
     page.search,
     page.protocol,
+    page.slashes,
   )
   const alternatives = policy.alternates ? policy.languages : []
   let h = policy.index ? '' : '<meta name="robots" content="noindex">'

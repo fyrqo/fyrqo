@@ -84,6 +84,8 @@ test = []
 # The tests run apps that use the built-in plugins.
 fyrqo = { workspace = true, features = ["cors", "rate-limit", "cache", "etag", "security-headers", "idempotency"] }
 rcgen.workspace = true
+# A clock that the tests move.
+tokio = { workspace = true, features = ["test-util"] }
 
 # It takes its own standard output away, which the test harness writes to.
 [[test]]

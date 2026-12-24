@@ -8,11 +8,13 @@
 import { processEnv } from '#config'
 import { KV_DRIVER } from '#config/defaults'
 import { hasMethods } from '#config/guards'
+import type { JobQueue } from '#jobs'
 import type { DataOptions, DriverOptions } from '#spec'
 import { type Bindings, cloudflareKv, d1, fsFiles, memoryKv, r2 } from './index.ts'
 import type { PubSub } from './pubsub.ts'
 import { sqlite, sqliteKv } from './sqlite.ts'
 import type { Database, FileStore, KvStore } from './types.ts'
+import type { ClientKeys } from './values.ts'
 
 /** What a driver function in `drivers` is given. */
 export interface DriverInput {
@@ -52,6 +54,11 @@ export interface Drivers {
    * reach every instance through it. None by default: each instance keeps its own.
    */
   pubsub?: DriverSource<PubSub>
+  /**
+   * Where the jobs of `src/jobs` wait, in place of `jobs.driver`: a broker's queue, or `databaseQueue(db)` on a
+   * database of its own. Its `lock` has to hold for every instance of the app.
+   */
+  queue?: DriverSource<JobQueue>
 }
 
 /** An app's stores: `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.kvs` and `ctx.dbs`. A driver function runs on first use. */
@@ -80,6 +87,7 @@ const METHODS = {
   db: ['query', 'run'],
   files: ['get', 'put', 'delete', 'list'],
   pubsub: ['publish', 'subscribe'],
+  queue: ['push', 'claim', 'complete', 'fail', 'release', 'failed', 'retry', 'lock'],
 } as const
 
 const KINDS: Record<keyof typeof METHODS, string> = {
@@ -87,12 +95,14 @@ const KINDS: Record<keyof typeof METHODS, string> = {
   db: 'Database',
   files: 'FileStore',
   pubsub: 'PubSub',
+  queue: 'JobQueue',
 }
 
 const isKv = (v: unknown): v is KvStore => hasMethods(v, ...METHODS.kv)
 const isDb = (v: unknown): v is Database => hasMethods(v, ...METHODS.db)
 const isFiles = (v: unknown): v is FileStore => hasMethods(v, ...METHODS.files)
 const isPubSub = (v: unknown): v is PubSub => hasMethods(v, ...METHODS.pubsub)
+const isQueue = (v: unknown): v is JobQueue => hasMethods(v, ...METHODS.queue)
 
 const isFactory = <T>(s: DriverSource<T>): s is (input: DriverInput) => T => typeof s === 'function'
 
@@ -120,11 +130,16 @@ function lazy<T>(
 }
 
 /** A built-in KV store by its options. */
-function kvOf(o: DriverOptions | undefined, bindings: Bindings, where: string): KvStore {
+function kvOf(
+  o: DriverOptions | undefined,
+  bindings: Bindings,
+  where: string,
+  clients?: ClientKeys,
+): KvStore {
   const driver = o?.driver ?? KV_DRIVER
   if (driver === 'sqlite') return sqliteKv(o?.path)
   if (driver === 'cloudflare-kv') return cloudflareKv(bindings, o?.binding)
-  if (driver === 'memory') return memoryKv()
+  if (driver === 'memory') return memoryKv(clients)
   throw new Error(`${where}: unknown driver "${driver}"`)
 }
 
@@ -197,19 +212,22 @@ const replaced = (option: string): string =>
 
 /**
  * The stores the `data` options and the app's `drivers` describe (the Rust runtime reads the same options).
- * `bindings` gives the platform's `env` for the Workers drivers and the driver functions.
+ * `bindings` gives the platform's `env` for the Workers drivers and the driver functions. `clients`: the keys of
+ * `ctx.kv` that clients choose, which a store in memory keeps apart.
  */
 export function createData(
   options: DataOptions = {},
   bindings: Bindings = () => undefined,
   drivers: Drivers = {},
   warn: (message: string) => void = (m) => console.warn(m),
+  clients?: ClientKeys,
 ): Data {
   const env = (): Record<string, unknown> => ({ ...processEnv(), ...bindings() })
   for (const key of ['kv', 'db', 'files'] as const)
     if (drivers[key] !== undefined && options[key] !== undefined) warn(replaced(key))
   // Unknown driver names fail now, not on first use.
-  const kvBuilt = drivers.kv === undefined ? kvOf(options.kv, bindings, 'data.kv') : undefined
+  const kvBuilt =
+    drivers.kv === undefined ? kvOf(options.kv, bindings, 'data.kv', clients) : undefined
   const dbBuilt = drivers.db === undefined ? dbOf(options.db, bindings, 'data.db') : undefined
   const filesBuilt = drivers.files === undefined ? filesOf(options.files, bindings) : undefined
   const kv = lazy('drivers.kv', drivers.kv, () => kvBuilt ?? memoryKv(), isKv, 'kv', env)
@@ -267,6 +285,17 @@ export function createPubSub(
   if (source === undefined) return () => undefined
   const env = (): Record<string, unknown> => ({ ...processEnv(), ...bindings() })
   return lazy('drivers.pubsub', source, () => missing('drivers.pubsub'), isPubSub, 'pubsub', env)
+}
+
+/** The app's own job queue (`drivers.queue`), made on first use; `undefined` when `jobs.driver` names the queue. */
+export function createQueue(
+  drivers: Drivers = {},
+  bindings: Bindings = () => undefined,
+): (() => JobQueue) | undefined {
+  const source = drivers.queue
+  if (source === undefined) return undefined
+  const env = (): Record<string, unknown> => ({ ...processEnv(), ...bindings() })
+  return lazy('drivers.queue', source, () => missing('drivers.queue'), isQueue, 'queue', env)
 }
 
 /** A database whose driver is looked up on each call: for code made before the first request (job queues). */

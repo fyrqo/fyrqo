@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test'
+import { expect, jest, test } from 'bun:test'
+import { PEER_FIRST_OFFER } from '#config/defaults'
 import { peer } from '../../src/realtime/rtc.ts'
 
 function harness() {
@@ -59,6 +60,62 @@ test('a host peer serializes SDP and ICE, answers a remote offer and unsubscribe
   abort.abort()
   expect(log.at(-1)).toBe('closed')
   expect(listeners.size).toBe(0)
+})
+
+test('an offer that does not count takes only its own candidates with it', async () => {
+  const { conn, connection, log, notify } = harness()
+  const errors: unknown[] = []
+  const state: { signalingState: RTCSignalingState } = { signalingState: 'have-local-offer' }
+  const engine = Object.assign(state, {
+    ...connection,
+    signalingState: state.signalingState,
+    async addIceCandidate({ candidate = '' }: RTCIceCandidateInit) {
+      if (candidate.startsWith('unknown')) throw new Error('Unknown ufrag')
+      log.push(candidate)
+    },
+  })
+  const onError = (error: unknown) => errors.push(error)
+  peer(conn, { to: 'other', initiator: true, connection: engine, onError })
+  // Both offer at the start, and this side's counts.
+  notify({ sdp: { type: 'offer' } })
+  notify({ candidate: { candidate: 'unknown, of the first offer' } })
+  notify({ sdp: { type: 'answer' } })
+  notify({ candidate: { candidate: 'home address' } })
+  // Both offer again. The other side still finds addresses for the connection they have.
+  notify({ sdp: { type: 'offer' } })
+  notify({ candidate: { candidate: 'relay address' } })
+  notify({ candidate: { candidate: 'unknown, of the second offer' } })
+  await Bun.sleep(0)
+  expect(log).toEqual(['remote', 'home address', 'relay address'])
+  expect(errors).toEqual([])
+})
+
+test('the first offer is left to who calls, for a moment', async () => {
+  const settled = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+  }
+  jest.useFakeTimers()
+  try {
+    for (const answers of [false, true]) {
+      const { conn, connection, log, notify } = harness()
+      const asks: { onnegotiationneeded: (() => void) | null } = { onnegotiationneeded: null }
+      const { onnegotiationneeded } = asks
+      const engine = Object.assign(asks, { ...connection, onnegotiationneeded })
+      const pc = peer(conn, { to: 'other', initiator: false, connection: engine })
+      engine.onnegotiationneeded?.()
+      jest.advanceTimersByTime(PEER_FIRST_OFFER - 1)
+      if (answers) notify({ sdp: { type: 'offer' } })
+      await settled()
+      const before = answers ? ['remote', 'answer', 'local', 'send'] : []
+      expect(log).toEqual(before)
+      jest.advanceTimersByTime(1)
+      await settled()
+      expect(log).toEqual(answers ? before : ['local', 'send'])
+      pc.close()
+    }
+  } finally {
+    jest.useRealTimers()
+  }
 })
 
 test('early ICE is bounded and an overflow closes only its peer', async () => {

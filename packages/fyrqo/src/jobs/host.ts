@@ -3,7 +3,8 @@
  * calls a host's cron and Cloudflare's queue consumer make, the cron path, and the list `fyrqo jobs` prints.
  */
 
-import { JOBS_CRON_PATH, JOBS_CRON_SECRET_ENV, JOBS_QUEUE_BINDING } from '#config/defaults'
+import { JOBS_QUEUE_BINDING } from '#config/defaults'
+import { JOBS_CRON_PATH, JOBS_CRON_SECRET_ENV } from '#config/defaults-jobs'
 import { sameSecret } from '#config/text'
 import { deferredDb, deferredKv } from '#data'
 import type { JobSpec } from '#spec'
@@ -11,8 +12,23 @@ import { cloudflareQueue, consume, type QueueBatch } from './cloudflare.ts'
 import { nextRun } from './cron.ts'
 import { databaseQueue } from './database.ts'
 import type { Jobs } from './job.ts'
-import { isShared, memoryQueue } from './queue.ts'
-import { drain, type Runner, schedules, startRunner, tick } from './runner.ts'
+import {
+  deferredQueue,
+  isShared,
+  type JobQueue,
+  memoryQueue,
+  type QueueNames,
+  renamed,
+} from './queue.ts'
+import {
+  drain,
+  type Runner,
+  schedules,
+  sortOut,
+  startRunner,
+  throwFailures,
+  tick,
+} from './runner.ts'
 import { createJobs, type JobsRuntime, type JobsRuntimeOptions } from './runtime.ts'
 
 export interface JobsHostOptions extends Omit<JobsRuntimeOptions, 'queue'> {
@@ -26,6 +42,12 @@ export interface JobsHostOptions extends Omit<JobsRuntimeOptions, 'queue'> {
   unvisited(platform: unknown): unknown
   /** `data.db` is set: the `cloudflare-queues` driver keeps its dead letters there. */
   hasDb: boolean
+  /** The app's own queue (`drivers.queue` in `src/hooks.ts`), in place of the one `jobs.driver` names. */
+  own?: (() => JobQueue) | undefined
+  /** The jobs that have another name in the queue, which other apps use too. */
+  names?: QueueNames | undefined
+  /** The jobs of those apps, by their names in the queue. */
+  others?: readonly string[] | undefined
 }
 
 /** A job, as `fyrqo jobs` lists it. */
@@ -68,28 +90,46 @@ export interface JobsHost {
 
 /** The jobs of an app, as its handler and hosts use them. */
 export function jobsHost(o: JobsHostOptions): JobsHost {
-  const driver = o.options?.driver
+  const options = o.own
+    ? { ...o.options, driver: renamed(deferredQueue(o.own), o.names, o.others) }
+    : o.options
+  if (o.own && o.options?.driver !== undefined)
+    (o.warn ?? console.warn)(
+      '[fyrqo] `jobs.driver` in fyrqo.config.ts is replaced by `drivers.queue` in src/hooks.ts',
+    )
+  const driver = options?.driver
+  const inDatabase = (): JobQueue =>
+    renamed(databaseQueue(deferredDb(() => o.data.db)), o.names, o.others)
   const cf =
     driver === 'cloudflare-queues'
       ? cloudflareQueue({
           bindings: o.bindings,
           binding: o.options?.binding ?? JOBS_QUEUE_BINDING,
-          store: o.hasDb ? databaseQueue(deferredDb(() => o.data.db)) : memoryQueue(),
+          store: o.hasDb ? inDatabase() : memoryQueue(),
           kv: deferredKv(() => o.data.kv),
         })
       : undefined
-  const runtime = createJobs({ ...o, ...(cf ? { queue: cf } : {}) })
+  const queue = cf ?? (driver === 'database' ? inDatabase() : undefined)
+  const runtime = createJobs({ ...o, options, ...(queue ? { queue } : {}) })
   // Where no runner lives (serverless hosts), a send runs what is due in the background of its request; a server's
   // runner takes this over when it starts. Cloudflare's consumer runs the queue's jobs itself.
   const background = (platform: unknown): void => {
-    // Whoever sent them: they are no jobs of this visitor's.
-    if (!cf) o.waitUntil(platform, drain(runtime, o.unvisited(platform)))
+    if (cf) return
+    // Whoever sent them: they are no jobs of this visitor's. And nobody else hears of a queue that fails here.
+    const ran = drain(runtime, o.unvisited(platform)).catch((e) =>
+      console.error('[fyrqo] jobs: the queue failed:', e),
+    )
+    o.waitUntil(platform, ran)
   }
   runtime.onSend(background)
   const scheduled = async (time: number, platform: unknown, jobsCron = true): Promise<void> => {
     o.bind(platform)
-    if (jobsCron || isShared(runtime.queue)) await tick(runtime, time)
-    if (!cf) await drain(runtime, platform)
+    const failures: unknown[] = []
+    const failed = (e: unknown): void => void failures.push(e)
+    if (jobsCron || isShared(runtime.queue)) await tick(runtime, time).catch(failed)
+    if (!cf) await drain(runtime, platform).catch(failed)
+    if (!cf && new Date(time).getUTCMinutes() === 0) await sortOut(runtime, platform).catch(failed)
+    throwFailures(failures)
   }
   return {
     runtime,
@@ -98,7 +138,8 @@ export function jobsHost(o: JobsHostOptions): JobsHost {
     client: (platform, requestId) => runtime.client(platform, requestId),
     start(platform) {
       o.bind(platform)
-      return startRunner(runtime, { platform, poll: o.options?.poll })
+      // Whoever starts `fyrqo dev` in the morning wants no nightly report.
+      return startRunner(runtime, { platform, poll: o.options?.poll, catchUp: !o.dev })
     },
     scheduled,
     async consume(batch, platform) {

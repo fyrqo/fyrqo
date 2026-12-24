@@ -6,12 +6,14 @@
 
 pub mod cron;
 pub mod database;
+mod ended;
 pub mod queue;
 mod runner;
+mod schedule;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures_util::FutureExt;
@@ -23,8 +25,10 @@ use crate::spec::{Backoff, JobDriver, JobRecord, JobSpec, JobsManifest, JobsOpti
 use crate::{BoxFuture, Ctx, MaybeSend, MaybeSync, Platform, Result, Value};
 
 pub use database::DatabaseQueue;
-pub use queue::{JobQueue, MemoryQueue, scoped_key};
+use ended::Ended;
+pub use queue::{JobQueue, MemoryQueue, renamed, scoped_key};
 pub use runner::{Runner, runner};
+use schedule::Schedule;
 
 #[cfg(not(target_arch = "wasm32"))]
 /// A job's `run`: `(ctx, payload)`.
@@ -131,29 +135,14 @@ pub fn backoff_delay(spec: &JobSpec, failures: u64) -> u64 {
     grown.min(spec.max_delay)
 }
 
-/// A scheduled job: its expression and its zone's offsets.
-struct Schedule {
-    name: String,
-    cron: cron::Cron,
-    zone: Option<Vec<Vec<f64>>>,
-}
+/// How many jobs of an unknown name are taken at once.
+const UNKNOWN_BATCH: usize = 100;
 
-impl Schedule {
-    fn next(&self, after: i64) -> Option<i64> {
-        match &self.zone {
-            Some(table) => cron::next_run(&self.cron, after, &cron::offset_in(table)),
-            None => cron::next_run(&self.cron, after, &cron::utc),
-        }
-    }
-
-    /// The latest tick from `due` on that is not past `at`: ticks missed while the process was away run once.
-    fn latest(&self, due: i64, at: i64) -> i64 {
-        let mut last = due;
-        while let Some(k) = self.next(last).filter(|k| *k <= at) {
-            last = k;
-        }
-        last
-    }
+fn tell_unknown(name: &str, jobs: u64) {
+    eprintln!(
+        "[fyrqo] jobs: {jobs} due under the name \"{name}\", which this build does not have: they wait for one that does, and become dead letters {} days after their time",
+        d::JOBS_UNKNOWN_KEPT / 86_400_000
+    );
 }
 
 /// The stores a job's context gets.
@@ -179,8 +168,12 @@ pub struct Jobs {
     /// The driver's name (`memory`, `database`, `cloudflare-queues`, `custom`).
     pub driver: String,
     mode: AtomicU8,
-    /// The runner's wake-up, while it waits.
+    /// The runner's wake-up.
     waker: Mutex<Option<futures_channel::oneshot::Sender<()>>>,
+    /// Whether the queue has answered none of the runner's last questions.
+    queue_away: AtomicBool,
+    /// The runs that have ended and whose note the queue did not take yet, by their job's id.
+    unnoted: Mutex<HashMap<String, Arc<Ended>>>,
     /// What was sent, once [`Jobs::record_sends`] has been called (`fyrqo/test`).
     sent: Mutex<Option<Vec<JobRecord>>>,
 }
@@ -202,9 +195,9 @@ impl Jobs {
         let driver = options.and_then(|o| o.driver);
         let (queue, name): (Arc<dyn JobQueue>, String) = match (queue, driver, &stores.db) {
             (Some(q), Some(JobDriver::CloudflareQueues), _) => (q, "cloudflare-queues".into()),
-            (Some(q), _, _) => (q, "custom".into()),
+            (Some(q), _, _) => (renamed(q, &manifest), "custom".into()),
             (None, Some(JobDriver::Database), Some(db)) => {
-                (Arc::new(DatabaseQueue::new(db.clone())), "database".into())
+                (renamed(Arc::new(DatabaseQueue::new(db.clone())), &manifest), "database".into())
             }
             (None, driver, _) => {
                 if driver.is_some_and(|d| d != JobDriver::Memory) {
@@ -243,6 +236,8 @@ impl Jobs {
             driver: name,
             mode: AtomicU8::new(BACKGROUND),
             waker: Mutex::new(None),
+            queue_away: AtomicBool::new(false),
+            unnoted: Mutex::default(),
             sent: Mutex::new(None),
         }
     }
@@ -294,6 +289,21 @@ impl Jobs {
         {
             list.clear();
         }
+    }
+
+    /// Whether the queue answers nothing, as the runner of this process sees it: every question of its last looks
+    /// failed, and at least two of them.
+    pub fn queue_away(&self) -> bool {
+        self.queue_away.load(Ordering::Acquire)
+    }
+
+    /// Resolves at the next [`Jobs::wake`].
+    fn listen(&self) -> futures_channel::oneshot::Receiver<()> {
+        let (tx, rx) = futures_channel::oneshot::channel();
+        if let Ok(mut waker) = self.waker.lock() {
+            *waker = Some(tx);
+        }
+        rx
     }
 
     fn wake(&self) {
@@ -364,7 +374,7 @@ impl Jobs {
             error: None,
             failed_at: None,
         };
-        let id = self.queue.push(job.clone()).await?;
+        let id = in_time(platform, self.queue.push(job.clone())).await?;
         if id == job.id {
             self.log("queued", &job, None, None);
             if let Ok(mut sent) = self.sent.lock()
@@ -417,11 +427,42 @@ impl Jobs {
 
     /// `ctx.jobs.retry(id)`: a dead letter queued again.
     pub async fn retry(&self, platform: &Arc<dyn Platform>, id: &str) -> Result<bool> {
-        let ok = self.queue.retry(id, platform.now_ms().floor()).await?;
+        let ok = in_time(platform, self.queue.retry(id, platform.now_ms().floor())).await?;
         if ok && self.mode.load(Ordering::Acquire) == RUNNER {
             self.wake();
         }
         Ok(ok)
+    }
+
+    /// Takes up to `limit` jobs of `name` that are due at `now`. Those that the queue gives too late go back.
+    async fn claim(&self, platform: &Arc<dyn Platform>, name: &str, limit: usize, now: f64) -> Result<Vec<JobRecord>> {
+        let until = self.lease_until(name, now);
+        let (queue, name) = (self.queue.clone(), name.to_owned());
+        let asked = Box::pin(async move { queue.claim(&name, limit, now, until).await });
+        let queue = self.queue.clone();
+        let late = move |jobs: Vec<JobRecord>| -> BoxFuture<'static, ()> {
+            Box::pin(async move {
+                if !jobs.is_empty() {
+                    let _ = queue.release(&jobs).await;
+                }
+            })
+        };
+        in_time_or(platform, asked, late).await
+    }
+
+    /// Takes `key` until `until`. A lock that the queue gives too late is given back.
+    async fn lock(&self, platform: &Arc<dyn Platform>, key: &str, now: f64, until: f64) -> Result<bool> {
+        let (queue, own) = (self.queue.clone(), key.to_owned());
+        let asked = Box::pin(async move { queue.lock(&own, now, until).await });
+        let (queue, own) = (self.queue.clone(), key.to_owned());
+        let late = move |got: bool| -> BoxFuture<'static, ()> {
+            Box::pin(async move {
+                if got {
+                    let _ = queue.unlock(&own, until).await;
+                }
+            })
+        };
+        in_time_or(platform, asked, late).await
     }
 
     /// A job claimed until: now, plus its timeout and a margin.
@@ -440,70 +481,42 @@ impl Jobs {
 
     async fn run_on(self: &Arc<Self>, job: JobRecord, platform: &Arc<dyn Platform>) -> RunResult {
         let started = platform.now_ms();
-        let (failure, ctx) = if self.specs.get(&job.name).is_some_and(|spec| job.attempts > u64::from(spec.attempts)) {
-            (Some("Attempt limit exhausted after an expired lease".to_owned()), None)
+        let ctx = Arc::new(self.context(&job, platform));
+        let failure = if self.specs.get(&job.name).is_some_and(|spec| job.attempts > u64::from(spec.attempts)) {
+            Some("Attempt limit exhausted after an expired lease".to_owned())
         } else {
-            self.execute(&job, platform).await
+            self.execute(&job, &ctx).await
         };
         let now = platform.now_ms().floor();
-        let took = Some(now - started.floor());
-        let result = |outcome: Outcome, error: Option<&str>| RunResult {
-            id: job.id.clone(),
-            name: job.name.clone(),
-            attempt: job.attempts,
-            outcome,
-            error: error.map(str::to_string),
-        };
-        let Some(error) = failure else {
-            if let Err(e) = self.queue.complete(&job.id).await {
-                eprintln!("[fyrqo] job {}: the queue failed: {e}", job.name);
-            }
-            self.log("done", &job, took, None);
-            return result(Outcome::Done, None);
-        };
         let spec = self.specs.get(&job.name);
-        let retry = spec.filter(|s| job.attempts < u64::from(s.attempts));
+        let retry = spec.filter(|s| failure.is_some() && job.attempts < u64::from(s.attempts));
         #[allow(clippy::cast_precision_loss)]
         let run_at = retry.map(|s| now + backoff_delay(s, job.attempts) as f64);
-        if let Err(e) = self.queue.fail(&job, &error, run_at, now).await {
-            eprintln!("[fyrqo] job {}: the queue failed: {e}", job.name);
-        }
-        if run_at.is_some() {
-            self.log("retry", &job, took, Some(&error));
-            return result(Outcome::Retry, Some(&error));
-        }
-        self.log("failed", &job, took, Some(&error));
-        if let Some(ctx) = ctx {
-            self.report(&error, &ctx);
-        }
-        result(Outcome::Failed, Some(&error))
+        let held = self.lease_until(&job.name, started);
+        let ended = Arc::new(Ended { job, ctx, error: failure, run_at, at: now, took: now - started.floor() });
+        self.noted(&ended, platform, held).await;
+        self.told(&ended)
     }
 
-    /// Runs one job's code with its context and timeout: the error's text when it failed, and the context.
-    async fn execute(
-        self: &Arc<Self>,
-        job: &JobRecord,
-        platform: &Arc<dyn Platform>,
-    ) -> (Option<String>, Option<Arc<Ctx>>) {
+    /// Runs one job's code with its context and timeout: the error's text when it failed.
+    async fn execute(self: &Arc<Self>, job: &JobRecord, ctx: &Arc<Ctx>) -> Option<String> {
         let (Some(handler), Some(spec)) = (self.handlers.get(&job.name), self.specs.get(&job.name)) else {
-            return (Some(format!("no job named \"{}\" in this build", job.name)), None);
+            return Some(format!("no job named \"{}\" in this build", job.name));
         };
-        let ctx = Arc::new(self.context(job, spec, platform));
         let payload = job.payload.clone().map_or(Value::Undefined, Value::from);
         // An application handler can unwind while creating its future or while polling it.
         // Only this attempt fails. Other jobs and the scheduler share the runner's task.
         let run_ctx = ctx.clone();
         let run = std::pin::pin!(AssertUnwindSafe(async move { handler(run_ctx, payload).await }).catch_unwind());
-        let failure = match select(run, platform.sleep(spec.timeout)).await {
+        match select(run, ctx.platform.sleep(spec.timeout)).await {
             Either::Left((Ok(ran), _)) => ran.and_then(crate::answers::unless_error).err().map(|e| e.to_string()),
             Either::Left((Err(_), _)) => Some("Job handler panicked".into()),
             Either::Right(_) => Some(format!("timed out after {} ms", spec.timeout)),
-        };
-        (failure, Some(ctx))
+        }
     }
 
     /// A job's context: no request; the stores, `ctx.jobs`, `ctx.job`, and the id of the request that sent it.
-    fn context(self: &Arc<Self>, job: &JobRecord, spec: &JobSpec, platform: &Arc<dyn Platform>) -> Ctx {
+    fn context(self: &Arc<Self>, job: &JobRecord, platform: &Arc<dyn Platform>) -> Ctx {
         let (parts, ()) = http::Request::new(()).into_parts();
         let url = crate::Url::new("http", "localhost", &format!("/_fyrqo/jobs/{}", job.name));
         let mut ctx = Ctx::new(parts, url, crate::Body::default(), platform.clone());
@@ -519,14 +532,14 @@ impl Jobs {
             id: job.id.clone(),
             name: job.name.clone(),
             attempt: job.attempts.max(1),
-            attempts: spec.attempts,
+            attempts: self.specs.get(&job.name).map_or(1, |spec| spec.attempts),
         });
         ctx
     }
 
     /// Tells `handleError` of a dead letter: `{ error, ctx, status: 500, where: "job", job }`.
     fn report(&self, message: &str, ctx: &Arc<Ctx>) {
-        let Some(hook) = self.on_error.clone() else { return };
+        let Some(hook) = &self.on_error else { return };
         let job = ctx.job.as_ref().map_or(Value::Undefined, JobInfo::to_value);
         let input = Value::object([
             ("error", crate::answers::caught(crate::other(message))),
@@ -535,7 +548,7 @@ impl Jobs {
             ("where", Value::str("job")),
             ("job", job),
         ]);
-        crate::background::run(&ctx.platform, "handleError", || hook(ctx.clone(), input), || {});
+        crate::background::tell(hook, ctx, input);
     }
 
     /// One event of a job: a readable line in dev; one JSON line per finished run otherwise (queued is quiet).
@@ -544,6 +557,12 @@ impl Jobs {
         if self.dev {
             match (event, error) {
                 ("queued", _) => println!("[fyrqo] job {}#{short} queued", job.name),
+                ("skipped", _) => {
+                    println!(
+                        "[fyrqo] job {}#{short} has not ended: the next run of its schedule is left out",
+                        job.name
+                    );
+                }
                 ("done", _) => println!("[fyrqo] job {}#{short} done in {} ms", job.name, ms.unwrap_or(0.0)),
                 (_, e) => eprintln!(
                     "[fyrqo] job {}#{short} failed (attempt {}): {}",
@@ -576,48 +595,6 @@ impl Jobs {
         println!("{}", Value::object([("job", Value::object(fields))]).to_json().unwrap_or_default());
     }
 
-    /// Queues the run of `name` for its schedule's `tick` (ms), unless another instance did. True when this call did.
-    #[allow(clippy::cast_precision_loss)]
-    async fn enqueue_tick(&self, name: &str, tick: i64, now: f64) -> Result<bool> {
-        let until = tick as f64 + d::JOBS_LOCK_TTL as f64;
-        let key = format!("{name}@{tick}");
-        if !self.queue.lock(&key, now, until).await? {
-            return Ok(false);
-        }
-        let job = JobRecord {
-            id: crate::app::uuid(),
-            name: name.to_string(),
-            run_at: tick as f64,
-            created_at: now,
-            ..JobRecord::default()
-        };
-        if let Err(e) = self.queue.push(job.clone()).await {
-            self.queue.unlock(&key, until).await?;
-            return Err(e);
-        }
-        self.log("queued", &job, None, None);
-        Ok(true)
-    }
-
-    /// A host's cron fired at `time` (ms): queues the schedules that are due. Returns how many. Where all instances
-    /// share the queue's locks, this makes up the latest run missed in the last hour. Otherwise only the minute of the
-    /// call counts: nothing here can tell a missed run from one that another instance made.
-    #[allow(clippy::cast_possible_truncation)]
-    pub async fn tick(&self, time: f64) -> Result<usize> {
-        let minute = (time as i64).div_euclid(60_000) * 60_000;
-        let lookback = if self.queue.is_shared() { i64::try_from(d::JOBS_CRON_CATCHUP).unwrap_or(1) } else { 1 };
-        let mut queued = 0;
-        for s in &self.schedules {
-            if let Some(due) = s.next(minute - lookback * 60_000)
-                && due <= minute
-                && self.enqueue_tick(&s.name, s.latest(due, minute), time).await?
-            {
-                queued += 1;
-            }
-        }
-        Ok(queued)
-    }
-
     /// Runs every due job, each job's `concurrency` at a time, until none is left (passes are bounded): where no
     /// runner lives, after a send and a host's cron. Returns the runs it made, in the order they were claimed.
     pub async fn drain(self: &Arc<Self>, platform: &Arc<dyn Platform>) -> Vec<RunResult> {
@@ -627,7 +604,7 @@ impl Jobs {
             let mut runs = Vec::new();
             for (name, spec) in &self.specs {
                 let limit = usize::try_from(spec.concurrency).unwrap_or(1);
-                match self.queue.claim(name, limit, now, self.lease_until(name, now)).await {
+                match self.claim(platform, name, limit, now).await {
                     Ok(jobs) => runs.extend(jobs.into_iter().map(|job| self.run(job, platform))),
                     Err(e) => eprintln!("[fyrqo] jobs: the queue failed: {e}"),
                 }
@@ -640,33 +617,103 @@ impl Jobs {
         ran
     }
 
-    /// What a runner would have done between `since` and `now`, done at once (`runJobs()` of `fyrqo/test`): each
-    /// schedule with a tick in that time queues its latest one (missed ticks run once, as the runner makes them up),
-    /// then every due job runs, as [`Jobs::drain`] runs them.
-    #[allow(clippy::cast_possible_truncation)]
-    pub async fn run_due(
+    /// Runs claimed jobs that a host brings (Cloudflare's queue), each job's `concurrency` at a time. The answer: those
+    /// not started, because their `timeout` could end after `until`. The first ones of each job always start.
+    pub async fn run_all(
         self: &Arc<Self>,
+        jobs: Vec<JobRecord>,
         platform: &Arc<dyn Platform>,
-        since: i64,
-        now: f64,
-    ) -> Result<Vec<RunResult>> {
-        let at = now as i64;
-        for s in &self.schedules {
-            let Some(due) = s.next(since).filter(|k| *k <= at) else { continue };
-            self.enqueue_tick(&s.name, s.latest(due, at), now).await?;
+        until: f64,
+    ) -> Vec<JobRecord> {
+        let mut by_name: IndexMap<String, VecDeque<JobRecord>> = IndexMap::new();
+        for job in jobs {
+            by_name.entry(job.name.clone()).or_default().push_back(job);
         }
-        Ok(self.drain(platform).await)
+        let by_name: Vec<_> = by_name.into_iter().map(|(name, waiting)| (name, Mutex::new(waiting))).collect();
+        let lanes = by_name.iter().flat_map(|(name, waiting)| {
+            let (concurrency, timeout) = self.specs.get(name).map_or((1, 0), |s| (s.concurrency, s.timeout));
+            let count = waiting.lock().map_or(0, |w| w.len()).min(usize::try_from(concurrency).unwrap_or(1));
+            #[allow(clippy::cast_precision_loss)]
+            let last_start = until - timeout as f64;
+            (0..count).map(move |_| async move {
+                loop {
+                    let Some(job) = waiting.lock().ok().and_then(|mut w| w.pop_front()) else { return };
+                    self.run(job, platform).await;
+                    if platform.now_ms() > last_start {
+                        return;
+                    }
+                }
+            })
+        });
+        futures_util::future::join_all(lanes).await;
+        by_name.into_iter().flat_map(|(_, waiting)| waiting.into_inner().unwrap_or_default()).collect()
     }
 
-    /// A host's cron: the ticks, then (where the queue is this runtime's) the runs.
-    pub async fn scheduled(self: &Arc<Self>, time: f64, platform: &Arc<dyn Platform>) {
-        if let Err(e) = self.tick(time).await {
-            eprintln!("[fyrqo] jobs: the schedule's tick failed: {e}");
+    /// Looks for due jobs under names that this build does not have: renamed, or removed, since they were sent. They
+    /// wait, as another build may still run them (a deployment that goes on, or is taken back), but not for good: the
+    /// second part of the answer are those that have waited for long enough.
+    #[allow(clippy::cast_precision_loss)]
+    async fn unknown_jobs(
+        &self,
+        platform: &Arc<dyn Platform>,
+        now: f64,
+    ) -> Result<(Vec<(String, u64)>, Vec<JobRecord>)> {
+        let mut names = in_time(platform, self.queue.names(now)).await?;
+        names.retain(|(name, _)| !self.specs.contains_key(name));
+        let mut overdue = Vec::new();
+        for (name, _) in &names {
+            let before = now - d::JOBS_UNKNOWN_KEPT as f64;
+            let until = self.lease_until(name, now);
+            overdue.extend(in_time(platform, self.queue.claim(name, UNKNOWN_BATCH, before, until)).await?);
         }
-        if self.driver != "cloudflare-queues" {
-            self.drain(platform).await;
+        Ok((names, overdue))
+    }
+
+    /// What a host without a runner does once an hour: tells of the jobs that no build knows, and ends the oldest.
+    async fn sort_out(self: &Arc<Self>, platform: &Arc<dyn Platform>) {
+        match self.unknown_jobs(platform, platform.now_ms().floor()).await {
+            Ok((names, overdue)) => {
+                for (name, jobs) in &names {
+                    tell_unknown(name, *jobs);
+                }
+                futures_util::future::join_all(overdue.into_iter().map(|job| self.run(job, platform))).await;
+            }
+            Err(e) => eprintln!("[fyrqo] jobs: the queue failed: {e}"),
         }
     }
+}
+
+fn no_answer() -> crate::Error {
+    crate::other(format!("the queue did not answer in {} s", d::JOBS_QUEUE_TIMEOUT / 1000))
+}
+
+/// What `asked` gives, if the queue answers in time. A database that fails over can lose a statement without a word, and
+/// whoever waits for its answer would stand still for good: all jobs of the server.
+pub(crate) async fn in_time<T>(platform: &Arc<dyn Platform>, asked: BoxFuture<'_, Result<T>>) -> Result<T> {
+    match select(asked, platform.sleep(d::JOBS_QUEUE_TIMEOUT)).await {
+        Either::Left((answer, _)) => answer,
+        Either::Right(_) => Err(no_answer()),
+    }
+}
+
+/// As [`in_time`]. `late` gets what comes after that, for as long as it is of use.
+async fn in_time_or<T: MaybeSend + 'static>(
+    platform: &Arc<dyn Platform>,
+    asked: BoxFuture<'static, Result<T>>,
+    late: impl FnOnce(T) -> BoxFuture<'static, ()> + MaybeSend + 'static,
+) -> Result<T> {
+    let asked = match select(asked, platform.sleep(d::JOBS_QUEUE_TIMEOUT)).await {
+        Either::Left((answer, _)) => return answer,
+        Either::Right(((), asked)) => asked,
+    };
+    let limit = platform.sleep(d::JOBS_LEASE_MARGIN);
+    let undo = async move {
+        if let Either::Left((Ok(answer), _)) = select(asked, limit).await {
+            late(answer).await;
+        }
+    };
+    crate::platform::background(platform, Box::pin(undo));
+    Err(no_answer())
 }
 
 /// A delay option: milliseconds, or a duration (`"30s"`, `"5m"`).

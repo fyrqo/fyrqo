@@ -29,10 +29,11 @@ regex-lite = "0.1"
 # WHATWG URLs for `fetch` (RFC 0025): what `new URL()` parses, redirects resolved as browsers and undici do.
 url = "2"
 ryu-js = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "signal", "fs", "time", "sync", "io-util"] }
+# 1.45: how long each worker thread was busy (`worker_total_busy_duration`), for `server.reserve`.
+tokio = { version = "1.45", features = ["rt-multi-thread", "net", "macros", "signal", "fs", "time", "sync", "io-util"] }
 hyper = { version = "1", features = ["server", "client", "http1", "http2"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
-hyper-util = { version = "0.1", features = ["server-auto", "server-graceful", "tokio"] }
+hyper-util = { version = "0.1", features = ["server-auto", "tokio"] }
 # `fetch` on the native server (RFC 0025): hyper's pooled client over rustls, HTTP/2 by ALPN, Mozilla's roots (the
 # same trust as Node's and Bun's own `fetch`, and the same on every machine).
 hyper-rustls = { version = "0.27", default-features = false, features = ["aws-lc-rs", "http1", "http2", "tls12", "logging"] }

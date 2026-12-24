@@ -23,11 +23,11 @@ export default defineConfig({ adapter: cloudflareAdapter() })
 | Bun *(default)* | `fyrqo/adapters/bun` | `dist/index.js` | `NODE_ENV=production bun dist/index.js` |
 | Node | `fyrqo/adapters/node` | `dist/node/` | `node dist/node/index.js` |
 | Deno | `fyrqo/adapters/deno` | `dist/deno/` | `deno run -A --unstable-net dist/deno/server.js` |
-| Static | `fyrqo/adapters/static` | `dist/static/` | any static host, GitHub Pages, S3 |
+| Static | `fyrqo/adapters/static` | `dist/static/` | any static host. [S3 and GitHub Pages](#what-a-static-host-has-to-do) need a little more |
 | Cloudflare | `fyrqo/adapters/cloudflare` | `dist/cloudflare/` | `wrangler deploy` ([Cloudflare](/docs/cloudflare)) |
 | Vercel | `fyrqo/adapters/vercel` | `.vercel/output/` | `vercel deploy --prebuilt` |
 | Netlify | `fyrqo/adapters/netlify` | `.netlify/functions-internal/` | `netlify deploy` |
-| AWS Lambda | `fyrqo/adapters/aws-lambda` | `dist/lambda/` | zip, then deploy behind a Function URL or API Gateway |
+| AWS Lambda | `fyrqo/adapters/aws-lambda` | `dist/lambda/` | the function behind a Function URL, API Gateway or a load balancer, and its files on S3 ([AWS Lambda](#aws-lambda)) |
 | Rust *(Rust runtime)* | `fyrqo/adapters/rust` | `dist/server/app` + `Dockerfile` | `./dist/server/app --port 8080` |
 | Tauri | `fyrqo/tauri` | `dist/tauri/` | `bunx @tauri-apps/cli build` ([Apps](/docs/apps)) |
 
@@ -84,7 +84,7 @@ What a static host can't serve, the build lists at the end, with why: a dynamic 
 `prerender = { entries }`, an endpoint's `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`, and a page's `action`.
 They answer 404 there; a server adapter serves them.
 
-`/about` is written to `about.html`, which hosts serve at `/about`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
+`/about` is written to `about.html`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
 
 A file has the decoded name of its address, because a file server decodes an address before it looks for the file:
 `/%C3%BCber-uns` is `über-uns.html`, `/tags/a%20b` is `tags/a b.html`. A character that Windows or a host refuses in
@@ -103,6 +103,25 @@ The `_headers` file holds long-lived caching for the hashed build files, then th
 your config: see [Headers & security](/docs/security). A `_headers` file of your own in `public/` is kept, after
 them.
 
+### What a static host has to do
+
+A host needs three things for an export to work as the app does. Netlify and Cloudflare Pages have them all.
+
+| Host | Finds `/about` in `about.html` | Sends the headers in `_headers` | Sends `404.html` for a missing page |
+| --- | --- | --- | --- |
+| Netlify, Cloudflare Pages | yes | yes | yes |
+| GitHub Pages | yes | no | yes |
+| S3 website hosting | no | no | when you name it as the error document |
+
+- **S3** looks for a file with exactly the name in the address, or for a folder's `index.html`. Set
+  `app: { trailingSlash: 'always' }`: the page is then `about/index.html` at `/about/`, which every host finds. With
+  CloudFront in front, use the bucket's *website* address as the origin, since only that one looks into folders.
+- **Headers.** Without `_headers`, the rules of `security` and `headers` do nothing, and browsers ask for the build's files
+  again and again. Set both at the CDN in front of S3: a long `Cache-Control` for `/_fyrqo/*`, and your security headers.
+  GitHub Pages has no place for them.
+- **GitHub Pages** leaves out every folder that begins with `_`, unless there is a file `.nojekyll`. The build writes it.
+  The site's links start at `/`, so it needs a domain of its own, or a repository named `<you>.github.io`.
+
 ## Cloudflare
 
 Wrangler and the Workers types are your app's dev dependencies, not Fyrqo's:
@@ -117,7 +136,7 @@ Workers with static assets is the default target, on either runtime. You keep yo
 
 ## Vercel
 
-Writes the [Build Output API v3](https://vercel.com/docs/build-output-api/v3) to `.vercel/output`. Rendering runs as an Edge Function, and static files come from Vercel's CDN with the same response headers: `security`, `headers` and `server.static` become routes in `config.json`. A Vercel route can set a header and can't take one away, so a `null` in `headers` is written into the routes before it: the rule that sets the header leaves out the paths where a later rule removes it, and a static file ends up with the headers the function's responses have. One removal can't be written that way: of a header Vercel adds to static files itself (`Cache-Control`, `ETag`, `Last-Modified`, `Accept-Ranges`, `Age`, `Content-Disposition`, `Access-Control-Allow-Origin`), on a path that has a static file or a prerendered page. The build stops and names the rule and the files; set the header to the value you want there, or narrow the rule to URLs the function answers. Choose regions with `vercelAdapter({ regions: ['fra1'] })`. The schedules of [jobs](/docs/jobs#serverless-hosts) become Vercel crons calling `/_fyrqo/jobs/cron` (set `CRON_SECRET`). With `images.loader: 'vercel'`, it also configures Vercel's image optimization for [`<Image>`](/docs/images) with a string `src`: the widths and quality Fyrqo asks for, and `images.remote` as `remotePatterns`.
+Writes the [Build Output API v3](https://vercel.com/docs/build-output-api/v3) to `.vercel/output`. Rendering runs as an Edge Function, and static files come from Vercel's CDN with the same response headers: `security`, `headers` and `server.static` become routes in `config.json`. A Vercel route can set a header and can't take one away, so a `null` in `headers` is written into the routes before it: the rule that sets the header leaves out the paths where a later rule removes it, and a static file ends up with the headers the function's responses have. One removal can't be written that way: of a header Vercel adds to static files itself (`Cache-Control`, `ETag`, `Last-Modified`, `Accept-Ranges`, `Age`, `Content-Disposition`, `Access-Control-Allow-Origin`), on a path that has a static file or a prerendered page. The build stops and names the rule and the files; set the header to the value you want there, or narrow the rule to URLs the function answers. Choose regions with `vercelAdapter({ regions: ['fra1'] })`. The schedules of [jobs](/docs/jobs#serverless-hosts) become Vercel crons calling `/_fyrqo/jobs/cron` (set `CRON_SECRET`). With `images.loader: 'vercel'`, with `images.remote`, or when a single image names the loader, it also configures Vercel's image optimization for [`<Image>`](/docs/images) with a string `src`: the widths and quality Fyrqo asks for, and `images.remote` as `remotePatterns`.
 
 ### Node's modules on Vercel
 
@@ -159,6 +178,11 @@ of cookies and query strings. The first request fills the cache. Other routes ke
 Use simple segment names containing letters, digits, hyphens or underscores. The build rejects
 dynamic routes, actions, endpoints, prerendered files and the reserved paths `/index` and `/render`.
 
+With [languages in the path](/docs/i18n), `/news` stands for `/es/news` and `/es/noticias` too: each has a copy of its own.
+The copy of `/` is the same for every reader, so it sends nobody to another language. An address with other letters is
+rendered for each request, and the build names it. With `i18n.routing` `domain`, `query`
+or `none`, one path has several languages, so the build stops: use [`revalidate`](/docs/rendering) there.
+
 A normal page needs nothing for this: Vercel stores it for its interval, and browsers ask again each time. A page that is not
 for everybody is refused: one with `Cache-Control: private` or `no-store`, one that sets a cookie, one that is not HTML or
 does not answer 200. The function then answers 503 and logs the path with the reason, and Vercel keeps the last good copy
@@ -169,17 +193,50 @@ public one, whatever its `private` header says to other caches.
 
 ## Netlify
 
-Writes a Netlify Functions v2 function and prints the `publish` directory to put in `netlify.toml`. The schedules of [jobs](/docs/jobs) become scheduled functions. With `images.loader: 'netlify'`, string sources of [`<Image>`](/docs/images) go through the Netlify Image CDN; it prints the `[images] remote_images` for `images.remote` too.
+Writes a Netlify Functions v2 function and prints the `publish` directory to put in `netlify.toml`. The schedules of [jobs](/docs/jobs) become scheduled functions. With `images.loader: 'netlify'`, string sources of [`<Image>`](/docs/images) go through the Netlify Image CDN. For `images.remote` the build prints the `[images] remote_images` that belong in `netlify.toml`.
 
 ## AWS Lambda
 
-Writes the function to `dist/lambda/index.mjs` and the static files to `dist/lambda/client`. Serve `/_fyrqo/*` and your
-public files from S3 (behind CloudFront), and everything else from the function. The function has two handlers:
+Writes the function to `dist/lambda/index.mjs` and the static files to `dist/lambda/client`. The function answers pages
+and endpoints. It has no files: without the second part, a page comes without styles, pictures and islands.
+
+1. Upload what is in `dist/lambda/client` to an S3 bucket.
+2. Zip the rest of `dist/lambda` (`index.mjs`, and `node_modules` if there is one) and give the function a Function URL.
+3. Put a CloudFront distribution in front, with both as its origins. `/_fyrqo/*` (or your `assetsPrefix`) and the paths of
+   your files in `public/` go to the bucket. All other paths go to the function: allow every method there, and choose the
+   managed policies `CachingDisabled` and `AllViewerExceptHostHeader`.
+4. Tell the app about CloudFront:
+
+```ts title="fyrqo.config.ts"
+import { awsLambdaAdapter } from 'fyrqo/adapters/aws-lambda'
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({
+  adapter: awsLambdaAdapter(),
+  // One proxy in front of AWS's own address: limits count each visitor, not CloudFront.
+  server: { trustProxy: 1 },
+  // The function sees its own host name, so the forms of the site come from another one.
+  app: { trustedOrigins: ['https://www.example.com'] },
+})
+```
+
+`server.trustProxy` counts the proxies in front of the Function URL, the gateway or the load balancer. Without it, the
+visitor is whoever asked that one. Whoever finds out the function's own address can go around CloudFront and write any
+visitor's address: let CloudFront add a header with a secret, and refuse requests without it in `src/hooks.ts`.
+
+The function has two handlers:
 
 | Handler | Use it for | The answer |
 | --- | --- | --- |
-| `index.handler` | API Gateway (HTTP API), or a Function URL in its default mode | Goes out whole, after the work that follows it |
+| `index.handler` | A Function URL in its default mode, API Gateway (an HTTP API, or a REST API), a load balancer | Goes out whole, after the work that follows it |
 | `index.stream` | A Function URL with the invoke mode `RESPONSE_STREAM` | Goes out as the page renders, before the work that follows it |
+
+- **A REST API** needs the binary media type `*/*`. Without it, pictures and compressed answers arrive as text.
+- **A load balancer** keeps only the last of several values with one name. Turn on *multi value headers* in its target
+  group to get them all. Leave its setting for `X-Forwarded-For` on *append*, the default: the visitor's address comes
+  from there. It takes answers of up to 1 MB from a function.
+- **The stage of an HTTP API** is taken off the path. The links of the site do not have it: use the stage `$default`, or
+  a domain of your own.
 
 Lambda stops the process when the function ends, so the function ends only when the work after the answer is done:
 `ctx.defer`, `background()` hooks, the [jobs](/docs/jobs#where-jobs-run) a request sends, the refresh of a page with
@@ -242,8 +299,13 @@ workers use [WebSocket-only channels or sticky upstreams](/docs/realtime).
 metrics and profile endpoints answer at once, so an orchestrator still sees a live server. Below the limit nothing
 waits: the check is one comparison.
 
+On a machine with more cores than workers the process never comes near 90%, however busy a worker is. So the server
+measures its workers too. When they have no time left and answer nobody for more than a tenth of a second, requests wait
+in the same queue and start one after the other (on Rust one for each worker). A health check, or an answer of the
+database that has come meanwhile, goes before the next one. When that is not enough, fewer requests run at once.
+
 **Its 503.** When the queue is full, a request gets `503` with `Retry-After: 1` (`server.retryAfter`) and
-`{"status":503,"message":"Service Unavailable"}`, counted in `fyrqo_requests_total{status="503"}`. It means this
+`Service Unavailable` as [JSON](/docs/error-handling), counted in `fyrqo_requests_total{status="503"}`. It means this
 server is at its limit: add instances or cores, or find what made requests slower. A `503` with `Retry-After: 5` is
 something else: the app's `init` failed, and is tried again (the server's log says why, once for each try).
 
@@ -257,33 +319,48 @@ next request can reach another one:
 | Rate limit counts | a client gets the limit once per worker | the same `data.kv` |
 | Sessions with `store: 'kv'` | the visitor is signed out at another worker | the same `data.kv` (cookie sessions need nothing) |
 | `ctx.kv`'s memory driver | each worker has its own values | the same `data.kv` |
-| The response cache (`revalidate`) | each worker renders its own copy | a `cache({ store })` |
-| Realtime channels and [`app` stores](/docs/state-management#across-server-instances) | a message or a change stays in its worker | `drivers.pubsub` in `src/hooks.ts` |
+| [Realtime channels](/docs/realtime#across-instances) | a message stays in its worker | `drivers.pubsub` in `src/hooks.ts` |
 | The memory job queue | jobs wait, and schedules run, in every worker | `jobs: { driver: 'database' }` |
 
-When it starts more than one worker, the server names those of them that your app uses, and starts. Share them, or set
+The workers tell each other the rest: [`revalidatePath()` and `revalidateTag()`](/docs/rendering#refresh-on-demand) drop
+the copies of all workers, an [`app` store](/docs/state-management#across-server-instances) is the same in all, and a
+scrape of the [metrics](#health-readiness-and-metrics) has the counts of all.
+
+When it starts more than one worker, the server names what your app uses of the table, and starts. Share them, or set
 `server.workers: 1`. Cloudflare, Vercel, Netlify and AWS Lambda start more instances by themselves: the options
 do nothing there, and the build says so when one is set.
 
-For shared SQLite state point each process at the same writable local file. The default
-`:memory:` database stays private. File-backed connections enable WAL and wait up to five
-seconds on a busy database. Keep writable space for the WAL and shared-memory files.
+For shared SQLite state point each process at the same writable local file. The default `:memory:` database stays
+private. A write waits up to five seconds for the other writers. SQLite keeps
+[two more files](/docs/storage#the-files-of-a-sqlite-database) beside a database that Fyrqo made, so a plain copy is
+no backup.
 
-The managed adapters pass the visitor address from the Lambda v2 HTTP event, Netlify context
-or Vercel’s forwarded visitor header. A missing address makes IP limits share a bucket and
-triggers a warning. Lambda strips a matching named stage prefix from API Gateway’s raw path.
+The managed adapters pass the visitor's address: AWS's event has it, Netlify's context, and a header that Vercel writes.
+Requests without an address share one [IP limit](/docs/sessions#rate-limits), and the log says so.
 
 ### Slow and silent clients
 
 A client that keeps the server waiting too long loses its connection:
 
-- **Between two requests** a connection may be silent for `server.limits.keepAliveTimeout` (5 seconds).
+- **Between two requests** a connection may be silent for `server.limits.keepAliveTimeout` (5 seconds), over HTTP/2 as
+  well.
 - **In the middle of a request** it has `headersTimeout` (30 seconds) and `requestTimeout` (60 seconds). Raise the
   second one for long uploads over slow lines. On Node and in Rust it counts from the start of the request, so read a
   large body before you do other slow work.
-- **While your code works or a stream is open** nothing is closed, however long it takes.
+- **In the middle of an answer** it has `requestTimeout` as well: a client that takes nothing for that long loses its
+  connection, and over HTTP/2 and HTTP/3 only that answer. A slow client keeps it. A download that somebody pauses for
+  longer goes on later where the answer has ranges: static files do, and files of your own with
+  [`file()`](/docs/openapi#download-ranges). Others start again.
+- **While your code works or a stream has nothing to send** nothing is closed, however long it takes.
 
 The [config reference](/docs/config) says how Bun and Deno count each limit.
+
+Every connection is an open file for the system, and a process may have only so many. The server uses all that its system
+lets it: `LimitNOFILE` in a systemd unit, `ulimit -Hn` in a shell. When they are used up, new visitors wait until others
+leave. The Rust server says so in the log.
+
+nginx keeps up to 1 GB of an answer for a slow visitor. Then it reads nothing until the visitor has taken that. If your
+app sends larger files through nginx, set `proxy_max_temp_file_size 0;` there.
 
 A proxy or load balancer in front keeps its connections open too. Set `keepAliveTimeout` higher than its time, for
 example to 75 seconds when it keeps them for 60. Otherwise it may send a request just when the server closes the
@@ -295,14 +372,47 @@ over HTTP/2 they end the request's own stream.
 
 ### Forwarded request headers
 
-Keep `server.trustProxy` off on a directly reachable host. Behind a trusted proxy that overwrites
-client input, restrict access to that proxy and set the trusted hop count. By default the server
-uses only `X-Forwarded-*`. Select `server.forwardedHeaders: 'forwarded'` when the proxy writes
-RFC 7239 `Forwarded`. Both runtimes ignore the other family. The TCP PROXY protocol has its
-own listener setting.
+Behind a proxy the server sees the proxy's address, and plain HTTP where the browser has HTTPS. The proxy tells the
+rest in headers, and `server.trustProxy` is the number of proxies whose headers count:
 
-The client's address is the element your proxies vouch for: with `trustProxy: 2` the second from the end, with `true`
-the first. When it is no IP address (`unknown`, a name, nothing), the request has no client address:
+```ts
+export default defineConfig({ server: { trustProxy: 1 } })
+```
+
+| In front of the app | `trustProxy` |
+| --- | --- |
+| nginx, Caddy, Traefik or an ingress controller | `1` |
+| AWS Application Load Balancer | `1` |
+| Cloudflare's proxy | `1` |
+| Google Cloud's Application Load Balancer, which adds its own address too | `2` |
+| Cloudflare, and nginx behind it | `2` |
+
+Each proxy adds the address it was asked from to the end of `X-Forwarded-For`, after what the visitor sent. So the
+server counts from the end. nginx sends nothing by itself and needs these lines:
+
+```text
+location / {
+  proxy_pass http://127.0.0.1:3000;
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+- **Without `trustProxy`**, the headers are ignored. [Rate limits](/docs/sessions#rate-limits) then count all visitors as
+  one, `ctx.url` says `http:`, and older browsers' [forms](/docs/security#cross-site-form-posts) are refused. The log says
+  so when a page comes from HTTPS.
+- **On a host that visitors reach directly**, leave it off. Behind a proxy, let nobody else reach the server: whoever does
+  can write these headers.
+- **`trustProxy: true`** takes the first address in the header. A visitor can write that one, and get past every rate
+  limit, unless the proxy replaces the header (nginx with `X-Forwarded-For $remote_addr`). `fyrqo build` warns of it.
+- **The site's host** is the request's `Host`. Few proxies change it, such as Apache without `ProxyPreserveHost` or Azure
+  Front Door. They send the visitor's in `X-Forwarded-Host`: take it with `server.forwardedHost: true`. Most others
+  pass that header on as a visitor sent it, and links made from `ctx.url` would then lead to a host of their choice.
+- **`Forwarded`** (RFC 7239) instead of `X-Forwarded-*`: `server.forwardedHeaders: 'forwarded'`. The server reads one of
+  the two families and ignores the other. The TCP PROXY protocol has its [own setting](#behind-a-tcp-load-balancer-the-proxy-protocol).
+
+When the entry of your first proxy is no IP address (`unknown`, a name, nothing), the request has no client address:
 `ctx.platform.clientAddress` is `undefined`, and [IP rate limits](/docs/sessions#rate-limits) count such requests
 together and warn. The server never puts the proxy's own address in its place. A request without the header did not
 come through the proxy, such as a check on the machine itself, and has the address of its connection.
@@ -322,7 +432,11 @@ export default defineConfig({
 An address is `host:port`, `[ipv6]:port` or `unix:/path`. IPv4 and IPv6 on the same port both open: the IPv6 socket
 then takes IPv6 alone. A Unix socket's file left by a server that did not stop cleanly is replaced, and the file
 goes when the server stops. An address the server can't open (taken, not an address of this machine, a Unix socket
-on Windows) stops the start, naming it.
+on Windows) stops the start, naming it. That holds with any number of [workers](#capacity), and for a Unix socket
+that another server still answers on. For a release without a gap, see [blue-green deployment](/docs/blue-green).
+
+Deno has no sockets for IPv6 alone. Beside `0.0.0.0` its `[::]` serves both, and beside one IPv4 address on the same
+port, such as `127.0.0.1:3000`, it does not open: name an IPv6 address there, such as `[::1]:3000`.
 
 Which wins, from the first:
 
@@ -331,7 +445,8 @@ Which wins, from the first:
 2. `server.listen`: it replaces `server.port` and `server.host`, and the server says so when those are set too.
 3. `server.port` and `server.host`.
 
-Every host listens on every address, Unix sockets included. `fyrqo preview` keeps to localhost on its own port.
+Every host listens on every address, Unix sockets included. With one of those Bun runs one process, and Deno serves the
+socket in one thread. `fyrqo preview` keeps to localhost on its own port.
 
 ### The admin port
 
@@ -412,8 +527,9 @@ off behind it unless your ingress terminates QUIC separately.
 
 During graceful shutdown the Rust server stops accepting QUIC connections and sends HTTP/3
 `GOAWAY`. In-flight responses can finish under the same `server.shutdown.timeout` deadline as
-TCP traffic. A client still receiving data should close the connection once it finishes reading.
-The server cancels any requests that remain when the deadline expires.
+TCP traffic. A connection stays open until its client closes it, or has said nothing for two
+seconds: then it has its answers. When the deadline expires, the server cancels the requests that
+remain and tells their clients.
 
 On the Rust server `server.limits` holds for HTTP/3 too. A request whose headers are not complete
 after `headersTimeout` ends, and so does a connection whose handshake takes longer. Headers may
@@ -502,6 +618,17 @@ writes it (`/blog/[slug]`), and is left out when none matched; `traceId` and `sp
 `server.telemetry` is.
 `format: 'text'` writes `GET /path 200 4.1ms` instead.
 
+An unexpected error of the app is then one JSON line as well, on standard error:
+
+```json
+{"error":{"at":"2026-12-13T09:30:00.120Z","what":"route /orders","requestId":"4bf9…","route":"/orders","where":"request","status":500,"name":"Error","message":"get failed","stack":"Error: get failed\n    at …","cause":{"name":"Error","message":"connect ECONNREFUSED 10.0.0.5:6379","code":"ECONNREFUSED"}}}
+```
+
+`cause` and `errors` hold the errors behind it, and `where` and `status` are what
+[`handleError`](/docs/error-handling#reporting-errors) gets. The Rust binary writes the same line without a `stack`.
+Without `logs()`, and with `format: 'text'`, the log has the error, its stack and its causes as text. A line break in a
+message is written as `\n` there, so that a text a visitor sent never begins a line of the log.
+
 A line that can't be written is lost, and the server goes on answering: the disk is full, or the program that reads
 the log has ended (on Node also when it is so slow that 16 MB of lines wait). `fyrqo_log_lines_lost_total` in the
 [metrics](#health-readiness-and-metrics) counts the lost lines: requests,
@@ -521,7 +648,7 @@ not counted. Two ways of writing are yours to guard:
 | Path | Answers | Use it as |
 | --- | --- | --- |
 | `/_fyrqo/health` (`health.path`) | 200 `{"status":"ok"}` while the process serves, 503 `{"status":"draining"}` once shutdown began | the liveness check |
-| `/_fyrqo/ready` (`health.readyPath`) | 503 `{"status":"starting"}` until `init` in `src/hooks.ts` has finished, then 200 `{"status":"ready"}`; 503 `{"status":"failed"}` from an `init` that threw until a later try works, and 503 while draining | the readiness check |
+| `/_fyrqo/ready` (`health.readyPath`) | 503 `{"status":"starting"}` until `init` in `src/hooks.ts` has finished, then 200 `{"status":"ready"}`; 503 `{"status":"failed"}` from an `init` that threw until a later try works, 503 `{"status":"no queue"}` while the queue of the app's [jobs](/docs/jobs#retries-and-dead-letters) does not answer, and 503 while draining | the readiness check |
 
 `init` is in [Middleware](/docs/middleware#before-the-first-request-init). In Kubernetes:
 
@@ -547,6 +674,10 @@ several replicas share. For a network with no internet access, see [Air-gapped i
 `route` is the pattern of the route that answered (`/blog/[slug]`, the same string from both runtimes), and `""` for a
 URL no route matched (a 404, a static file). Labels come from fixed sets and your app's routes, never from the URLs
 requested, so memory stays flat whatever the traffic. Health checks and scrapes are not counted.
+
+With several TypeScript workers a scrape reaches one of them and has the counts of all. The main process adds them up,
+and keeps what a worker had counted that has ended, so no counter goes back when another takes its place. If the main
+process does not answer, the scrape gets a `503`.
 
 The last two should stay 0: log lines that could not be written ([Access logs](#access-logs)), and, with telemetry on,
 spans that never reached the collector ([Tracing](#tracing-opentelemetry)).
@@ -714,7 +845,11 @@ export default defineConfig({
 - In TS, `platform.trace.traceparent` is the header to send on your own calls to other services, so they join the
   trace.
 - The standard variables win over the config: `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` and
-  `OTEL_EXPORTER_OTLP_HEADERS` (`api-key=…`; keep keys there, not in the config).
+  `OTEL_EXPORTER_OTLP_HEADERS` (`api-key=…`; keep keys there, not in the config). `OTEL_RESOURCE_ATTRIBUTES` adds to
+  what names the service: `deployment.environment.name=production,service.version=1.4.0`.
+- Each process, and each TypeScript worker, sends a `service.instance.id` of its own, a new random one at every start.
+  So the metrics of two workers or two replicas are two series: add them up in your queries. You can name the instance
+  in `OTEL_RESOURCE_ATTRIBUTES`; each of several workers then puts its number behind that name (`web-1-2`).
 - Spans are sent in batches of `telemetry.batch` (512), when one is full and every `telemetry.interval` ms (5000), one
   send at a time. At most `telemetry.queue` (2048) wait while the collector is slow or away; the oldest go first, so
   memory stays bounded.
@@ -723,6 +858,8 @@ export default defineConfig({
   the collector refuses with another status is dropped, since it would refuse it again. One line on standard error says
   when sending starts to fail and one when it works again; `fyrqo_telemetry_spans_dropped_total` in the metrics counts
   the spans that never arrived.
+- A request that is too large for the collector (`413`) goes again in halves, and later ones are that small from the
+  start. What a visitor writes (the path, the host, the user agent) is cut in a span after 512 characters.
 - When the server stops, it sends what is left once more, after `onStop`. It waits at most `telemetry.stopTimeout` ms
   (2000), and never past `shutdown.timeout`.
 - The Rust binary sends over plain HTTP, to a collector next to it (a sidecar or node agent), which forwards to a
@@ -750,6 +887,8 @@ export function myHost(): Adapter {
 ```
 
 Write below `ctx.outDir`: with [services](/docs/services) each one has its own. `ctx.service` says which one a build is for, so that two of them get two names on the host.
+
+`ctx.outDir` is a folder beside `dist` that [takes its place](/docs/cli#what-a-build-leaves-in-dist) when the whole build, with your adapter, has succeeded. What you log, and the message of an error, name the files in `dist`. Use `ctx.finalPath` for a path that you write down yourself, as in a config file of the host or a script: `ctx.finalPath(ctx.serverEntry)`.
 
 | Helper (`fyrqo/adapters/utils`) | What it does |
 | --- | --- |

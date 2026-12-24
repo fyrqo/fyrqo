@@ -1,6 +1,7 @@
 /** JSX sentence boundaries, slots and language-bearing literals in a parsed module. */
+import { isRecord } from '#config/guards'
 import { escapeMessage } from '#config/text'
-import { type AnyNode, isNode, jsxAttrName, jsxName } from './ast.ts'
+import { type AnyNode, asNode, asNodes, isNode, jsxAttrName, jsxName } from './ast.ts'
 import { cleanJsxText, decodeEntities } from './html.ts'
 import type { MessageSource } from './i18n-source.ts'
 
@@ -77,6 +78,9 @@ export const LINKS: Record<string, string> = {
   input: 'formaction',
 }
 
+/** What HTML calls a link's address: a custom element that declares one of these means the same. */
+export const LINK_ATTRIBUTES: ReadonlySet<string> = new Set(Object.values(LINKS))
+
 export const META_NAME = /^(description|og:.+|twitter:.+)$/
 /** URLs, paths, emails: not language. */
 export const NOT_TEXT = /^(\w+:|\/|\.\.?\/|#|www\.|[\w.+-]+@[\w-]+\.)/
@@ -114,6 +118,33 @@ export function attrLiteral(el: Node, name: string): string | undefined {
     if (e.type === 'Literal' && typeof e.value === 'string') return e.value
   }
   return undefined
+}
+
+/** Whether a form field called `name` is in here, between the elements too. */
+function hasField(node: Node, name: string): boolean {
+  if (node.type === 'JSXElement' && attrLiteral(node, 'name') === name) return true
+  return Object.entries(node).some(
+    ([key, v]) =>
+      key !== 'parent' && [v].flat().some((child) => isNode(child) && hasField(child, name)),
+  )
+}
+
+/**
+ * Where a form ends that needs the language as a field called `name`: one the browser sends with GET, whose fields
+ * take the place of the query of its `action`. At its end an app's own field of that name comes first and counts,
+ * also one that a component renders. A form that leads to another site has nothing to say there.
+ */
+export function endOfQueryForm(el: Node, name: string | undefined): number | undefined {
+  const opening = el.openingElement as Node
+  if (!name || jsxName(opening.name as Node) !== 'form') return undefined
+  const method = attrs(el).find((a) => jsxAttrName(a) === 'method')
+  const get = method
+    ? /^get$/i.test(attrLiteral(el, 'method') ?? '')
+    : attrs(el).length === (opening.attributes as Node[]).length
+  const away = /^(?:[a-z][\w+.-]*:|[/\\]{2})/i.test(attrLiteral(el, 'action')?.trim() ?? '')
+  if (!get || away || attrLiteral(el, 'data-locale') === 'off' || hasField(el, name))
+    return undefined
+  return (el.closingElement as Node | null)?.start
 }
 
 /** Collapses whitespace runs (not `&nbsp;`, which is kept as the character it stands for). */
@@ -193,6 +224,34 @@ export function trimmed(first: Node, last: Node): [number, number] {
     end = last.start + raw.replace(/[ \t\n\r]+$/, '').length
   }
   return [start, end]
+}
+
+/** A string, a template or a sum that is text from its first or second operand on: its texts and values in order. */
+export function textParts(node: Node): (string | Node)[] | undefined {
+  const e = unwrap(node)
+  if (e.type === 'Literal') return typeof e.value === 'string' ? [e.value] : undefined
+  if (e.type === 'TemplateLiteral') {
+    const values = asNodes(e.expressions)
+    return asNodes(e.quasis).flatMap((quasi, i) => {
+      const cooked = isRecord(quasi.value) ? quasi.value.cooked : undefined
+      const value = values[i]
+      return [typeof cooked === 'string' ? cooked : '', ...(value ? [value] : [])]
+    })
+  }
+  const parts = operands(e).map((o) =>
+    o.type === 'Literal' && typeof o.value === 'string' ? o.value : o,
+  )
+  return parts.length > 1 && parts.slice(0, 2).some((o) => typeof o === 'string')
+    ? parts
+    : undefined
+}
+
+/** What a sum adds, from left to right. A parenthesised sum on the right is one: JS adds it before it is text. */
+function operands(node: Node): Node[] {
+  const [left, right] = [asNode(node.left), asNode(node.right)]
+  return node.type === 'BinaryExpression' && node.operator === '+' && left && right
+    ? [...operands(unwrap(left)), unwrap(right)]
+    : [node]
 }
 
 /** Slots of one message: simple names keep their last name (`{seats}`), anything else is numbered. */

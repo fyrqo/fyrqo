@@ -25,7 +25,7 @@ export async function join(conn: Conn) {
   conn.join('lobby')
 }
 
-export async function send(conn: Conn, msg: { room: string; text: string }) {
+export async function send(conn: Conn<typeof contract>, msg: { room: string; text: string }) {
   if (msg.room !== 'lobby') throw error(403)
   conn.to(msg.room).emit('message', { from: conn.id, text: msg.text })
 }
@@ -62,26 +62,42 @@ Channel names are typed from `src/channels` (`.fyrqo/types/routes.d.ts`): `conne
 - **While a server renders the page** `connect()` opens nothing: its state is `connecting`, events go nowhere and calls get no answer. The browser connects. Data for the first HTML comes from the page's `loader`. A connection at the top of an island's file is shared by every place that uses it, and stays open as long as the page.
 - **Outside a browser** (a script, an endpoint, another server) pass `baseUrl`: `connect<typeof contract>('chat', { baseUrl: 'https://app.example.com' })`. Without it nothing connects, and calls reject with a `ChannelError`. Keep a `connect()` with `baseUrl` out of the top of an island's file: a server loads that file too, and would connect.
 - **Closing:** `close()` returns at once. What was sent over an open connection still reaches the server, on every transport, and then the connection ends. What waited for a connection is dropped, and calls without an answer reject. A server that takes nothing for 5 seconds is left.
+- **`leave`** runs once for each connection that `join` let in, after the last of its messages, also when the visitor left while `join` ran. A handler that takes more than 5 seconds then holds `leave` up no longer. It runs to its end, and the messages behind it are dropped, with a line in the server's log.
 - **Hooks:** opening a connection runs `src/hooks.ts`'s `before` hooks, then the `before` the channel exports (`export const before = [member]`). One can refuse the connection (return a `Response`, `throw error(401)`) before `join` runs, or add to `locals`. See [channel connections](/docs/middleware#channel-connections).
 - **`conn`:** `id`, `locals` (from the `before` hooks), `url` (the address the connection was opened with), `platform` (the host's bindings, as `ctx.platform`; not in [portable code](/docs/rust-backend#portable-ts)), `data`/`set()` (shown in presence), `emit`, `join`/`leave`, `to(room).emit`, `broadcast`, `presence(room)`. Each connection is also in the room `conn:<id>`.
-- **Validation:** every incoming message is checked against the contract; bad ones get an error frame with an RFC 9457 problem (RPC calls reject with `ChannelError`).
-- **A handler that fails** answers its own message only: `throw error(403)` (an `Err(error(403, …))` in Rust) with that status, anything else, a Rust panic included, with a 500 and a line in the server's log. The connection stays open, and other visitors notice nothing. A `join` that fails refuses the connection.
+- **Validation:** every incoming message is checked against the contract; bad ones get an error frame with an RFC 9457 problem (RPC calls reject with `ChannelError`). Data whose schema is `.optional()` may be left out, and the handler gets `undefined`. With `.default(…)` it gets the default.
+- **What the channel sends** is held to the contract too. `Conn<typeof contract>` takes only the events of `server`, each with its data. `fyrqo sync`, `dev` and `build` write the comparison of every channel with its contract to `.fyrqo/types/channels.ts`, so a missing handler, or one that takes or replies something else, is a type error there. `fyrqo dev` also compares what is sent (`api.validateResponses`, as for [endpoints](/docs/openapi#response-validation)): a reply that differs fails its call with a 500 that names the fields, an event that differs goes out, and the log says so.
+- **A handler that fails** answers its own message only: `throw error(403)` (an `Err(error(403, …))` in Rust) with that status, anything else, a Rust panic included, with a 500 and a line in the server's log. [`handleError`](/docs/error-handling#reporting-errors) hears of the second kind (`where: 'channel'`). The connection stays open, and other visitors notice nothing. A `join` that fails refuses the connection.
+- **A refused connection** (`throw error(401)` in a hook or `join`) stays closed: `onError` gets the problem once, `state` is `closed`, and calls reject with it. When the client router has shown the next page, the client asks once more, since the visitor may have signed in (not with `reconnect: false`). Every 4xx is a refusal except 400, 408, 425, 426 and 429, and so is a 501. After any other 5xx or a lost network it reconnects. With `transport: 'websocket'` it always reconnects: a browser does not say why a WebSocket was refused.
 - **Room authorization** happens in the channel. `connect('chat', { room: 'lobby' })` sends a request for a room. Read `conn.url.searchParams.get('room')`, check it against the authenticated user’s allowed rooms and call `conn.join(room)`. A URL alone grants no membership. Only the connection’s own `conn:<id>` room is automatic. Check the destination of each send and history request as well.
-- **Transports:** WebSocket, falling back to SSE + POST through any proxy. The client reconnects with backoff, sends heartbeats and times out RPCs. `realtime.transports`, `heartbeat`, `maxMessageBytes` and `maxQueuedBytes` are [options](/docs/config).
+- **Transports:** WebSocket, falling back to SSE + POST through any proxy, each time it connects: also when a WebSocket has not opened after 5 seconds, unless the server has said that it offers no SSE. The client reconnects with backoff, sends heartbeats and times out RPCs. `realtime.transports`, `heartbeat`, `maxMessageBytes` and `maxQueuedBytes` are [options](/docs/config).
 - **Calls and retries:** a call or event made before the connection is open waits for it, through reconnections, and leaves once the server's `hello` has come (on any transport, IPC included, whatever order the link and the `hello` arrive in). A call that times out (`timeout`, 15 s by default) or meets `close()` before it left is never sent: retrying it cannot run it twice. A call that was sent and then timed out or lost its connection fails too, but the server may have run it: give a mutation an id of your own (`enqueue({ job, key: crypto.randomUUID() })`, kept across retries) and have the channel skip a key it has seen.
-- **Slow clients:** a connection with more than 1 MiB of frames waiting to be sent (`realtime.maxQueuedBytes`; a stalled tab, a bad network) is closed instead of growing the server's memory. The client reconnects and `join` runs again; events sent while it was away are not replayed, so send state that matters again on `join`.
-- **Fast clients:** a connection's messages are handled one at a time, in order. What waits for a handler has the same limit. Above it a WebSocket is closed with code 1008 and an SSE client's POST gets 429; the client reconnects in both cases. Raise the limit, or use calls and send the next one after the answer. The Rust runtime takes the next message only when the handler is done, so nothing piles up there.
+- **Slow clients:** a connection with more than 1 MiB of frames waiting to be sent (`realtime.maxQueuedBytes`; a stalled tab, a bad network) is closed at the next one instead of growing the server's memory (a WebSocket with code 1013), and the server's log says so once. A single frame may be larger than that. After such an end the client reconnects and `join` runs again; events sent while it was away are not replayed, so send state that matters again on `join`. A client's own calls never end its connection that way: while more than half of the limit waits for the client, its next message waits too. So a client can make many calls at once, however large the answers are (not on Workers with `realtime: 'isolate'`).
+- **Fast clients:** a connection's messages are handled one at a time, in order. What waits for its turn has the same limit. Above it a WebSocket is closed with code 1008 and an SSE client's POST gets 429; the client reconnects in both cases. Raise the limit, or use calls and send the next one after the answer. The Rust server closes no connection for that: it reads the next message of a WebSocket or WebTransport stream when there is room again, so the client waits too.
+- **Large messages:** a message over `realtime.maxMessageBytes` (64 KB) does not reach the channel, and `onError` hears of it with status 413. Node and the Rust server end the WebSocket then, before the message has come in whole (code 1009), and the client connects again. On the other hosts the connection stays open.
+- **Clients out of reach:** a phone that loses its network closes nothing. A silent client gets a ping, and about two minutes after its last sign its connection is closed: `leave` runs and `presence` forgets it. A client that still takes what waits for it is there, however slow its network is. That holds for WebSockets on Bun, Deno, Node and the Rust server.
+- **A server that stops** (`SIGTERM` at a deployment, or `stop()`) ends its connections at once: a WebSocket with code 1001, an SSE stream with its end. It first handles the messages that have come, and `leave` runs for each connection before `onStop` does, within `server.shutdown.timeout`. The client reconnects, to the new instance.
+- **Servers out of reach:** the client notices them too, without an event from the browser. Over WebSocket it sends a ping every 25 seconds (its `heartbeat` option), and reconnects when no answer has come by the next one. A long message on a slow network looks the same, so each such connection is followed by one that waits twice as long, until a ping is answered in time again. Over SSE it reconnects when the server's own sign (`realtime.heartbeat`) has been missing twice.
+- **Other origins:** pages of the origins in `app.trustedOrigins` and `cors` may connect, over WebSocket and SSE, with the visitor's cookies. A channel's address answers these origins with the CORS headers they need, whatever `cors` says for its path. A cookie crosses sites only with `SameSite=None`.
 - **Security:** cross-site connections are refused (403), like cross-site forms. `conn.id` is not a secret, so you can show it to others (as `from` above): over SSE, the client's POSTs carry a separate token that only it received, in its `hello` frame, and the server takes frames only with that token, only for SSE sessions, and only when `sse` is among `realtime.transports`.
 
 **Migrating an existing app** requires adding the membership check above wherever clients used the URL to subscribe. Reconnect established clients, including hibernating sockets, to apply the new checks. Restrict `broadcast` to information every connected client may see.
 
-**SSE requires affinity.** Each POST must reach the process holding that stream. An automatic TypeScript worker count selects one process when the built app offers SSE channels. Explicit worker counts still apply. Run one worker per sticky upstream, or configure `realtime: { transports: ['websocket'] }` for a non-sticky pool. Room pub/sub does not route SSE POSTs. The client reports refused POSTs to `onError` and reconnects according to its policy. Automatic connections retry WebSocket after an SSE disconnect. After WebSocket has opened they keep retrying WebSocket during outages.
+**SSE requires affinity.** Each POST must reach the process holding that stream. An automatic TypeScript worker count selects one process when the built app offers SSE channels. Explicit worker counts still apply. Run one worker per sticky upstream, or configure `realtime: { transports: ['websocket'] }` for a non-sticky pool. Room pub/sub does not route SSE POSTs. The client reports refused POSTs to `onError` and opens the connection again.
+
+## Where channels run
 
 | Host | WebSocket | SSE |
 | --- | --- | --- |
 | Rust server, Bun, Node, Deno | yes | yes |
 | Cloudflare Workers (TS or Rust) | yes, on Durable Objects | yes, on Durable Objects |
 | Tauri app with the Rust runtime | IPC, no network | |
+| Vercel, Netlify, AWS Lambda | no | no |
+
+On Vercel, Netlify and AWS Lambda a function ends with its answer, and the next message can reach another one. So
+nothing there keeps the connections and the rooms, and `fyrqo build` says so for an app with channels. AWS Lambda
+refuses them with a 501. Run the channels as an app of their own on one of the other hosts. The pages connect to it with
+`connect('chat', { baseUrl: 'https://live.example.com' })`, and it names their origin in `app.trustedOrigins`.
 
 Rooms live in the server's memory, one hub per channel per instance. Several instances share them through a pub/sub broker (below), or keep one instance, or sticky sessions.
 
@@ -89,7 +105,7 @@ Rooms live in the server's memory, one hub per channel per instance. Several ins
 
 With `drivers.pubsub` in `src/hooks.ts` (the same broker as [`sync` stores](/docs/state-management#across-server-instances): your own Redis, Valkey or NATS client, or `memoryPubSub()` in tests), `to(room).emit` and `broadcast` on one instance reach the channel's connections on every other, once each: an instance ignores its own messages, since its connections already have the frame. `to('conn:<id>')` for a connection on another instance finds it there. `presence(room)` and `join` see the instance's own connections only. The messages, on the topic `fyrqo:ch:<channel>`, are the same bytes on the Rust runtime (`App::builder().pubsub(…)`), so TS and Rust instances can share a broker. On Cloudflare Workers, Durable Objects already reach every instance, so the broker isn't used for channels there.
 
-**On Cloudflare Workers** channels run on Durable Objects, one per room, with no setup: the build adds the `FYRQO_CHANNELS` binding and the `FyrqoChannels` class to the Worker. A connection lives in the object of the room it connected with (`connect(name, { room })`; without one, the channel's own object). There, rooms, presence and `to()` work as on any host, and idle sockets hibernate, so a quiet room costs nothing. Across objects, `to(room)` reaches the members that connected with that room, and `broadcast` reaches every room; `presence(room)` and `join(room)` see only the connection's own object. `ctx.locals` cross into the object as JSON, so keep them serializable. The Rust runtime does the same with its own `FyrqoChannels` class, compiled into the Worker. `cloudflareAdapter({ realtime: 'isolate' })` keeps channels in the isolate instead (as on Pages; SSE only with the Rust runtime), and `fyrqo dev` runs them in-process.
+**On Cloudflare Workers** channels run on Durable Objects, one per room, with no setup: the build adds the `FYRQO_CHANNELS` binding and the `FyrqoChannels` class to the Worker. A connection lives in the object of the room it connected with (`connect(name, { room })`; without one, the channel's own object). There, rooms, presence and `to()` work as on any host, and idle sockets hibernate, so a quiet room costs nothing. Across objects, `to(room)` reaches the members that connected with that room, and `broadcast` reaches every room; `presence(room)` and `join(room)` see only the connection's own object. `ctx.locals` cross into the object as JSON, so keep them serializable. The Rust runtime does the same with its own `FyrqoChannels` class, compiled into the Worker. `cloudflareAdapter({ realtime: 'isolate' })` keeps channels in the isolate instead, as on Pages. Clients connect over SSE there: a Worker cannot send one visitor's event to a WebSocket that another visitor's request opened, so it refuses WebSockets with 426, and the client goes on over SSE by itself. `fyrqo dev` runs channels in-process.
 
 ## Export channel contracts
 
@@ -140,10 +156,18 @@ const chat = connect('chat', {
 The client accepts `webTransport({ create, maxMessageBytes, maxQueuedBytes, timeout })`.
 `create(url)` can construct a host-native session. The default calls `new WebTransport(url)`.
 The default connection deadline is 60 seconds. The default message and outgoing queue limits
-are 64 KiB and 1 MiB. Configure both sides if changing those limits. A client call that exceeds
-the queue before sending fails with 413. A stream whose write queue is full takes no more:
+are 64 KiB and 1 MiB. Configure both sides if changing those limits. `maxMessageBytes` is for what a
+client sends: an answer or an event of the server may be larger, as over every transport. A client call
+that exceeds the queue before sending fails with 413. A stream whose write queue is full takes no more:
 what it has still arrives and is answered, then it closes, and the rest leaves over the next
 connection.
+
+When its page goes away, the client ends the session, and `leave` runs at once. What the page
+sends in its own `pagehide` and `visibilitychange` functions goes out before that. Keep it small: a
+browser gives a page that closes little time. A page that comes back from the browser's cache (the
+Back button) connects again. A client that vanishes without a word, because its network is gone, is
+let go when the connection has been silent for the idle time of the host or of the browser,
+whichever is shorter. In Chrome that is 30 seconds.
 
 ```ts title="src/server/web-transport.ts"
 import { acceptWebTransport } from 'fyrqo/realtime'
@@ -221,9 +245,9 @@ operations and broadcasts until it succeeds.
 `max_sessions` counts every connection, from its first packet to its end. A client has
 `handshake_timeout` to be admitted and open its stream, and then once more to send the first
 bytes. Later its connection is closed. Until it is admitted the server holds at most 64 KiB of
-what it sends. After that, 1 MiB of its messages can wait for a slow handler. When a client goes
-away or the listener stops, the messages that have arrived still have `handshake_timeout` to be
-handled, and then `leave` runs.
+what it sends. After that, `realtime.maxQueuedBytes` of its messages can wait for a slow handler,
+and 1 MiB more in the stream. When a client goes away or the listener stops, the messages that
+have arrived still have `handshake_timeout` to be handled, and then `leave` runs.
 
 ```ts
 const chat = connect('chat', { baseUrl: 'https://stream.example.org:4433', transport: webTransport() })
@@ -234,7 +258,10 @@ const chat = connect('chat', { baseUrl: 'https://stream.example.org:4433', trans
 `peer(signalling, { to: otherId, initiator: true })` returns a browser `RTCPeerConnection`.
 Add data channels or media tracks as usual. Relay the `signal` event in your channel, as
 `examples/basic` does. Authorize both participants and set `from` to the sender's server-assigned
-`conn.id`. Only one peer should initiate.
+`conn.id`. Either side can add a track or a channel at any time, also during the call. Give
+`initiator: true` to one of them: when both add something in the same moment, its offer goes first.
+The other side also leaves it the first offer of the call, and sends its own when none has come
+after a second.
 
 ```ts
 import { connect, peer } from 'fyrqo/realtime'
@@ -289,7 +316,10 @@ async fn receive(socket: UdpSocket, remote: SocketAddr, offer: serde_json::Value
 This receiver assumes a complete offer. For trickle ICE, drive `peer.next_event()` alongside the
 authenticated channel receiver in `tokio::select!`. Apply each `signal.data` with `peer.signal`
 and deliver any answer to that sender only. To initiate, call `peer.offer` with a closure that
-adds media or a channel, send the returned offer and apply the answer. One side initiates.
+adds media or a channel, send the returned offer and apply the answer. Then give the browser's
+`peer()` `initiator: false`: when both offer in the same moment, the Rust peer's offer goes first,
+`peer.signal` gives no answer to the other one, and the browser offers again. For a Rust peer that
+only answers, give the browser `initiator: true`: it sends its offer at once.
 Use `peer.send_data` after `Event::ChannelOpen` and respect `false` for backpressure.
 `Event::MediaData` carries encoded frames. `peer.media` provides a writer for negotiated payloads.
 

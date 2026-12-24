@@ -6,18 +6,31 @@
  */
 import { createHash } from 'node:crypto'
 import type { Socket } from 'node:net'
-import { WEBSOCKET_FRAGMENTS } from '#config/defaults'
+import { WEBSOCKET_FRAGMENTS, WEBSOCKET_IDLE_TIMEOUT } from '#config/defaults'
 import { endSocket } from './end-socket.ts'
 
 export interface ServerSocket {
   readonly bufferedAmount?: number
+  /** Calls `fn` once, when some of `bufferedAmount` has gone. */
+  drained?(fn: () => void): void
   send(text: string): void
   close(code?: number, reason?: string): void
   addEventListener(type: 'message', fn: (e: { data: unknown }) => void): void
   addEventListener(type: 'close', fn: () => void): void
 }
 
-export type UpgradeWebSocket = (request: Request) => { socket: ServerSocket; response: Response }
+export interface UpgradeOptions {
+  /**
+   * The largest message, in bytes. Node ends the connection (code 1009) before a larger one has come. The other hosts
+   * hand it over, up to their own limit.
+   */
+  maxMessageBytes?: number
+}
+
+export type UpgradeWebSocket = (
+  request: Request,
+  options?: UpgradeOptions,
+) => { socket: ServerSocket; response: Response }
 
 /** A socket whose sends wait until the host has opened the connection. */
 export class SocketShim implements ServerSocket {
@@ -26,8 +39,16 @@ export class SocketShim implements ServerSocket {
   private queue: string[] = []
   private queued = 0
   private pending?: () => number
+  private onDrain: (() => void) | undefined
   get bufferedAmount(): number {
     return this.queued + (this.pending?.() ?? 0)
+  }
+  drained(fn: () => void): void {
+    this.onDrain = fn
+  }
+  /** The host calls it whenever some of what waited has gone. */
+  drain(): void {
+    this.onDrain?.()
   }
   private listeners = {
     message: new Set<(e: { data: unknown }) => void>(),
@@ -141,55 +162,190 @@ function closeFrame(code: number, reason: string): Buffer {
   return frame(0x8, body.subarray(0, 2 + written))
 }
 
+const TOO_LARGE = 'Message too large'
+
+/** What has come and is not read yet. Its room doubles: a large message is not copied again for every piece of it. */
+class Unread {
+  private room: Buffer = Buffer.alloc(0)
+  private size = 0
+  get bytes(): Buffer {
+    return this.room.subarray(0, this.size)
+  }
+  add(piece: Buffer): void {
+    const size = this.size + piece.length
+    if (this.size === 0) this.room = piece
+    else {
+      if (size > this.room.length) {
+        const larger = Buffer.allocUnsafe(size * 2)
+        this.room.copy(larger, 0, 0, this.size)
+        this.room = larger
+      }
+      piece.copy(this.room, this.size)
+    }
+    this.size = size
+  }
+  /** The first `length` bytes are read. A connection that waits for its next message keeps no room. */
+  take(length: number): void {
+    this.size -= length
+    this.room = this.size > 0 ? this.room.subarray(length) : Buffer.alloc(0)
+  }
+}
+
 /**
- * RFC 6455 server framing for Node's `upgrade` event: text and binary messages, fragments,
- * ping/pong, close, client masking required, and a message size limit.
+ * A client out of reach closes nothing, so one that is silent is asked (`ping`), and has a third of `idle` seconds to
+ * answer before its connection is let go. One that takes what waits for it is there too. Returns what to call when it
+ * was heard.
  */
-export function nodeWebSocket(socket: Socket, head: Buffer, maxBytes: number): SocketShim {
-  const shim = new SocketShim()
-  let buf: Buffer = head.length > 0 ? Buffer.from(head) : Buffer.alloc(0)
-  let parts: Buffer[] = []
-  let partsLen = 0
-  let fragments = 0
-  let ended = false
+function watched(socket: Socket, idle: number, ping: () => void): () => void {
+  let silent = 0
+  /** How much had gone at the last look, when more waited. */
+  let gone: number | undefined
+  const watch = setInterval(
+    () => {
+      const now = socket.bytesWritten - socket.writableLength
+      if (gone !== undefined && now > gone) silent = 0
+      gone = socket.writableLength > 0 ? now : undefined
+      if (++silent > 2) socket.destroy()
+      else if (silent === 2) ping()
+    },
+    (idle * 1000) / 3,
+  )
+  watch.unref()
+  socket.once('close', () => clearInterval(watch))
+  return () => {
+    silent = 0
+  }
+}
+
+/**
+ * Writes frames to `socket`, and keeps those that its client has no room for yet. Node makes one write of all that waits
+ * in a socket, and tells only at its end that something has gone. So the socket gets one piece at a time.
+ */
+class Outbox {
+  private frames: Buffer[] = []
+  private size = 0
+  /** Writes that have not ended. */
+  private writes = 0
+  /** `drained` hears of each write that has ended. */
+  constructor(
+    private readonly socket: Socket,
+    private readonly drained: () => void,
+  ) {}
+  /** How many bytes wait, here and in the socket. */
+  get length(): number {
+    return this.size + this.socket.writableLength
+  }
+  write(frame: Buffer): void {
+    // Nothing waits here that the network takes at once.
+    if (this.size === 0 && (this.writes === 0 || this.socket.writableLength === 0)) this.next(frame)
+    else {
+      this.frames.push(frame)
+      this.size += frame.length
+    }
+  }
+  /** Goes ahead of what waits here. `written` runs when it has gone. */
+  next(bytes: Buffer, written = this.written): void {
+    this.writes++
+    this.socket.write(bytes, written)
+  }
+  /** A write has ended. */
+  readonly written = (): void => {
+    if (--this.writes === 0 && this.size > 0) this.piece()
+    this.drained()
+  }
+  private piece(): void {
+    let size = 0
+    let count = 0
+    for (const frame of this.frames) {
+      size += frame.length
+      count++
+      if (size >= this.socket.writableHighWaterMark) break
+    }
+    this.size -= size
+    this.next(Buffer.concat(this.frames.splice(0, count), size))
+  }
+  /** Gives the socket all that waits: nothing comes after it but the end. */
+  flush(): void {
+    for (const frame of this.frames) this.socket.write(frame)
+    this.clear()
+  }
+  clear(): void {
+    this.frames = []
+    this.size = 0
+  }
+}
+
+/** One pong at a time, then one for the newest ping: a client that doesn't read has no more of them waiting. */
+function pongs(outbox: Outbox, open: () => boolean): (payload: Buffer) => void {
   /** A pong is on its way out, and the newest ping since. */
   let ponging = false
   let ping: Buffer | undefined
-
-  const end = (code = 1000, reason = ''): void => {
-    if (ended) return
-    ended = true
-    parts = []
-    buf = Buffer.alloc(0)
-    socket.write(closeFrame(code, reason))
-    endSocket(socket)
-    shim.ended()
-  }
-  /** One pong at a time, then one for the newest ping: a client that doesn't read has no more of them waiting. */
   const pong = (payload: Buffer): void => {
     if (ponging) {
       ping = payload
       return
     }
     ponging = true
-    socket.write(frame(0xa, payload), () => {
+    outbox.next(frame(0xa, payload), () => {
       ponging = false
+      outbox.written()
       const next = ping
       ping = undefined
-      if (next && !ended) pong(next)
+      if (next && open()) pong(next)
     })
+  }
+  return pong
+}
+
+/**
+ * RFC 6455 server framing for Node's `upgrade` event: text and binary messages, fragments,
+ * ping/pong, close, client masking required, a message size limit, and an end for a client that is `idle` seconds
+ * silent and answers no ping.
+ */
+export function nodeWebSocket(
+  socket: Socket,
+  head: Buffer,
+  maxBytes: number,
+  idle: number = WEBSOCKET_IDLE_TIMEOUT,
+): SocketShim {
+  const shim = new SocketShim()
+  const unread = new Unread()
+  if (head.length > 0) unread.add(Buffer.from(head))
+  let parts: Buffer[] = []
+  let partsLen = 0
+  let fragments = 0
+  let ended = false
+  const outbox = new Outbox(socket, () => shim.drain())
+  /** Whether the client may still be sent something. */
+  const open = (): boolean => !ended && socket.writable
+  const pong = pongs(outbox, open)
+  const heard = watched(socket, idle, () => {
+    if (open()) outbox.next(frame(0x9, Buffer.alloc(0)))
+  })
+
+  const end = (code = 1000, reason = ''): void => {
+    if (ended) return
+    ended = true
+    parts = []
+    unread.take(unread.bytes.length)
+    outbox.flush()
+    socket.write(closeFrame(code, reason))
+    endSocket(socket)
+    shim.ended()
   }
   shim.open(
     (text) => {
-      if (!ended && socket.writable) socket.write(frame(0x1, Buffer.from(text)))
+      if (open()) outbox.write(frame(0x1, Buffer.from(text)))
     },
     end,
-    () => socket.writableLength,
+    () => outbox.length,
   )
   const consume = (chunk: Buffer) => {
     if (ended) return
-    buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk])
+    heard()
+    unread.add(chunk)
     while (!ended) {
+      const buf = unread.bytes
       if (buf.length < 2) return
       const b0 = buf[0] as number
       const b1 = buf[1] as number
@@ -205,18 +361,18 @@ export function nodeWebSocket(socket: Socket, head: Buffer, maxBytes: number): S
       } else if (len === 127) {
         if (buf.length < 10) return
         const big = Number(buf.readBigUInt64BE(2))
-        if (big > maxBytes) return end(1009)
+        if (big > maxBytes) return end(1009, TOO_LARGE)
         len = big
         at = 10
       }
       if (opcode >= 8 && (!fin || len > 125)) return end(1002)
-      if (opcode < 8 && (len > maxBytes || partsLen + len > maxBytes)) return end(1009)
+      if (opcode < 8 && (len > maxBytes || partsLen + len > maxBytes)) return end(1009, TOO_LARGE)
       if (buf.length < at + 4 + len) return
       const mask = buf.subarray(at, at + 4)
       const payload = Buffer.alloc(len)
       for (let i = 0; i < len; i++)
         payload[i] = (buf[at + 4 + i] as number) ^ (mask[i & 3] as number)
-      buf = buf.subarray(at + 4 + len)
+      unread.take(at + 4 + len)
       if (opcode === 0x8) return end(1000)
       if (opcode === 0x9) {
         pong(payload)
@@ -242,9 +398,13 @@ export function nodeWebSocket(socket: Socket, head: Buffer, maxBytes: number): S
   }
   socket.on('data', consume)
   if (head.length > 0) queueMicrotask(() => consume(Buffer.alloc(0)))
-  socket.once('end', () => socket.end())
+  socket.once('end', () => {
+    outbox.flush()
+    socket.end()
+  })
   socket.on('close', () => {
     ended = true
+    outbox.clear()
     shim.ended()
   })
   socket.on('error', () => socket.destroy())

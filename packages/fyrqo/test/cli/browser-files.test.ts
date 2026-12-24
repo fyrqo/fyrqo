@@ -134,6 +134,18 @@ export function Ask() { const said = signal(''); return <button onClick={${onCli
           "async () => (said.value = (await import('../routes/pay/+layout.tsx')).shared.text)",
         ),
       },
+      'by a path between backticks': {
+        'src/components/Ask.tsx': asks(
+          '',
+          'async () => (said.value = (await import(`../routes/pay/+layout.tsx`)).shared.text)',
+        ),
+      },
+      'by require': {
+        'src/components/Ask.tsx': asks(
+          '',
+          "() => (said.value = require('../routes/pay/+layout.tsx').shared.text)",
+        ),
+      },
       'from a layout without JSX': {
         'src/components/Ask.tsx': asks("import { shared } from '../routes/open/+layout.ts'", says),
         'src/routes/open/+layout.ts': `import { audit, mark, partner } from '../../lib/hooks.ts'

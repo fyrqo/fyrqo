@@ -343,8 +343,13 @@ pub fn allowed_host(url: &url::Url, allow: Option<&[String]>) -> bool {
     allow.iter().any(|a| *a == host || *a == with_port || (a.starts_with("*.") && host.ends_with(&a[1..])))
 }
 
-/// One exchange's target: http or https, and a host `allow` lets through.
+/// One exchange's target: http or https, a host `allow` lets through, and (Fetch) no user name or password in it.
 fn check_target(url: &url::Url, limits: &Limits) -> Result<()> {
+    if !url.username().is_empty() || url.password().is_some_and(|p| !p.is_empty()) {
+        return Err(type_error(
+            "fetch: an address cannot have a user name or a password in it: send an `authorization` header",
+        ));
+    }
     if url.scheme() != "http" && url.scheme() != "https" {
         return Err(type_error(format!("fetch: {}: URLs are not supported in server code", url.scheme())));
     }

@@ -297,6 +297,11 @@ fn a_body_that_streams_late_runs_on_the_platform_of_its_request() {
     }
 }
 
+async fn broken_chunk() -> Result<bytes::Bytes, fyrqo::body::BoxError> {
+    meanwhile().await;
+    panic!("in a body")
+}
+
 #[test]
 fn a_request_made_while_another_runs_gives_the_platform_back() {
     let inner = App::builder()
@@ -312,14 +317,13 @@ fn a_request_made_while_another_runs_gives_the_platform_back() {
                 Ok(fyrqo::text(format!("{nested}, then {}", ask().await), 200))
             }
         })
-        .api(Method::GET, "/panic", |_ctx| async move {
-            meanwhile().await;
-            panic!("in a handler")
+        .api(Method::GET, "/panic", |_ctx| async {
+            Ok(Response::new(Body::stream(futures_util::stream::once(broken_chunk()))))
         })
         .build()
         .unwrap();
     assert_eq!(block_on(get(&app, "/outer", &host("ada"))), "grace grace, then ada");
-    // A handler that panics leaves nothing behind on the thread either: the server goes on with the next request.
+    // A body that panics leaves nothing behind on the thread either: the server goes on with the next request.
     let run = std::panic::AssertUnwindSafe(|| block_on(get(&app, "/panic", &host("ada"))));
     assert!(std::panic::catch_unwind(run).is_err());
     assert_eq!(block_on(ask()), "nobody");
@@ -589,6 +593,58 @@ fn a_job_and_its_failure_report_run_on_the_host_that_hands_the_job_over() {
         edsger.settle().await;
     });
     assert_eq!(seen(&list), ["the job: nobody nobody on edsger", "its report: nobody nobody on edsger"]);
+}
+
+#[test]
+fn what_handle_error_defers_itself_is_only_logged() {
+    fn away() -> fyrqo::Result<Value> {
+        Err(fyrqo::other("the reporter is away"))
+    }
+    let list = Seen::default();
+    let told = list.clone();
+    let report = fyrqo::jobs::job_fn(move |ctx: Arc<Ctx>, failure: Value| {
+        let mut told = told.lock().unwrap();
+        told.push(failure.get("where").to_js_string());
+        // Told of its own work too, it would try again, and so on: here for twenty times at most.
+        let again = told.len() < 20;
+        async move {
+            if again {
+                let own = ctx.clone();
+                ctx.defer(Box::pin(async move {
+                    own.defer(Box::pin(async { away() })).await;
+                    away()
+                }))
+                .await;
+            }
+            Ok(Value::Undefined)
+        }
+    });
+    let app = App::builder()
+        .api(Method::GET, "/down", |_ctx| async { Err(fyrqo::other("down")) })
+        .api(Method::GET, "/later", |ctx| async move {
+            ctx.defer(Box::pin(async { away() })).await;
+            Ok(fyrqo::text("ok", 200))
+        })
+        .job("mail", fyrqo::jobs::job_fn(|_ctx, _payload| async { Err(fyrqo::other("down")) }))
+        .on_error_ctx(report)
+        .jobs_manifest(mail_job())
+        .build()
+        .unwrap();
+    let job = serde_json::json!({ "id": "1", "name": "mail", "attempts": 1, "runAt": 0, "createdAt": 0 });
+    let ada = host("ada");
+    let platform: Arc<dyn Platform> = ada.clone();
+    block_on(async {
+        get(&app, "/down", &ada).await;
+        ada.settle().await;
+        assert_eq!(seen(&list), ["request"]);
+        app.jobs().unwrap().run(serde_json::from_value(job).unwrap(), &platform).await;
+        ada.settle().await;
+        assert_eq!(seen(&list), ["job"]);
+        // What the app defers is told, also after that.
+        get(&app, "/later", &ada).await;
+        ada.settle().await;
+        assert_eq!(seen(&list), ["background"]);
+    });
 }
 
 #[test]

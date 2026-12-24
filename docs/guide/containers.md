@@ -184,8 +184,8 @@ Nothing, unless the app asks for it. These options write files, so they need a w
 
 | Option | Writes to |
 | --- | --- |
-| `data.files: { driver: 'fs' }` | `data.files.path` (`.data/files`), from the working directory |
-| `data.kv` or `data.db` with `driver: 'sqlite'` and a `path` | that file (the default, `:memory:`, writes nothing) |
+| `data.files: { driver: 'fs' }` | `data.files.path` (`.data/files`), from the working directory: `/app/.data/files` in the images above |
+| `data.kv` or `data.db` with `driver: 'sqlite'` and a `path` | that file and [SQLite's own beside it](/docs/storage#the-files-of-a-sqlite-database), from the working directory (the default, `:memory:`, writes nothing) |
 | `server.profile: { heap: true }` (Rust) | `server/memory-profile.json` when the server stops |
 | `server.tls` without a certificate of yours | `.fyrqo/tls/`, the [self-signed one](/docs/deployment#a-self-signed-certificate) |
 
@@ -199,10 +199,12 @@ On a read-only root filesystem, mount a volume at that path.
 | Probe | Path | 200 | 503 |
 | --- | --- | --- | --- |
 | liveness | `/_fyrqo/health` | the process serves | shutdown has begun |
-| readiness | `/_fyrqo/ready` | `init` in `src/hooks.ts` has finished | before that, after `init` threw until a later try works, and during shutdown |
+| readiness | `/_fyrqo/ready` | `init` in `src/hooks.ts` has finished | before that, after `init` threw until a later try works, while the queue of the app's jobs does not answer, and during shutdown |
 
 - **Probes don't wait in the queue.** At the CPU limit (`server.reserve`), requests wait in a queue, but probes,
-  metrics and profiles answer at once. A busy pod is not restarted for being busy.
+  metrics and profiles answer at once. A busy pod is not restarted for being busy. A probe still waits for the page that
+  is being made right now, and in the first seconds of a peak for several of them: give it more time than the one second
+  that Kubernetes has as the default (`timeoutSeconds`, below).
 - **A failed `init` doesn't restart the pod.** The pod stays alive, is not ready, and tries `init` again: after
   1 second, 2, 4 and so on, up to 30. It becomes ready when, say, the database is back. A rollout waits at that pod
   meanwhile. The server's log says why `init` failed, once for each try.
@@ -239,12 +241,14 @@ Leave `admin` out of the Service's ports; a Prometheus `PodMonitor` scrapes the 
 On `SIGTERM` (or `SIGINT`), both runtimes:
 
 1. stop accepting connections;
-2. answer 503 on both probes;
-3. wait for in-flight requests, `ctx.defer` work, `audit` and `handleError` hooks, and running jobs;
+2. answer 503 on both probes, and end the connections to the app's channels, each with its `leave`;
+3. wait for in-flight requests, answers that are still streamed, `ctx.defer` work, `audit` and `handleError` hooks, and
+   running jobs. An event stream of the app's own (`text/event-stream`) may never end, so nothing waits for it;
 4. run `onStop`, then send the spans that still wait for the collector (at most `server.telemetry.stopTimeout` ms, 2000);
 5. close what is left, and exit.
 
-All of it takes at most `server.shutdown.timeout` ms (10000). Jobs that didn't finish go back to the queue.
+All of it takes at most `server.shutdown.timeout` ms (10000). Step 3 ends a second before that (at half of a timeout
+below two seconds): jobs that didn't finish then go back to the queue, and `onStop` has the time that is left.
 
 A signal that comes again changes nothing: what is in flight still finishes. So it doesn't matter whether your service
 manager signals one process or all of them (systemd does by default), or signals twice. Only at a terminal does a
@@ -305,9 +309,11 @@ spec:
           livenessProbe:
             httpGet: { path: /_fyrqo/health, port: http }
             periodSeconds: 10
+            timeoutSeconds: 5
           readinessProbe:
             httpGet: { path: /_fyrqo/ready, port: http }
             periodSeconds: 5
+            timeoutSeconds: 5
           lifecycle:
             preStop:
               sleep: { seconds: 5 }
@@ -321,6 +327,29 @@ spec:
   ports:
     - { name: http, port: 80, targetPort: http }
 ```
+
+An ingress in front of the Service ends HTTPS and tells the server who the visitor is in headers, which the server
+reads when you say so:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({ server: { trustProxy: 1 } })
+```
+
+Count a load balancer before the ingress too. Without this setting, rate limits count all visitors as one, `ctx.url`
+says `http:`, and older browsers cannot post your forms: [Forwarded request headers](/docs/deployment#forwarded-request-headers).
+
+### While a release rolls out
+
+During a rolling update both releases answer. A page of one names style sheets and scripts that the pods of the other
+don't have. A visitor whose requests reach both gets a page without its styles, or with buttons that do nothing, until
+the next load. There are two ways around it:
+
+- **Keep a visitor on one pod:** `sessionAffinity: ClientIP` in the `spec` of the Service. An ingress that sends its
+  requests to the pods by itself needs its own setting for that, usually a cookie.
+- **Serve `/_fyrqo/` from a storage that keeps the files of the last releases,** such as a bucket behind your CDN. Every
+  name has a hash of the content, so the files of two releases can lie side by side.
+
+A file that a pod doesn't have is a 404 with `Cache-Control: no-store`, so no cache in front of the app keeps it.
 
 ### Resources
 
@@ -366,21 +395,19 @@ work on any replica, as long as every replica has the same `SESSION_SECRET`. The
 | State | With several replicas | To share it |
 | --- | --- | --- |
 | response cache (`revalidate`) | each replica renders and caches its own copy; `revalidatePath` clears the copy of the replica that ran it | a [store of your own](/docs/rendering#where-the-cache-lives) |
-| `ctx.kv` (`memory`) | each replica has its own values | no network driver yet (below) |
-| rate limits | each replica counts on its own, so a client gets up to `limit` requests on each replica | through `ctx.kv`, as above |
-| idempotency keys | a retry that lands on another replica runs again | through `ctx.kv`, as above |
-| sessions with `store: 'kv'` | a session exists on one replica only | use the default cookie sessions, or share `ctx.kv` |
-| webhook deliveries seen by `verifyWebhook()` | a copy that lands on another replica passes | `store: ctx.kv`, shared as above |
+| `ctx.kv` (`memory`) | each replica has its own values | `drivers.kv` in `src/hooks.ts`: [a driver of your own](/docs/storage#your-own-driver) for a store every replica reaches |
+| rate limits | each replica counts on its own, so a client gets up to `limit` requests on each replica | the same `drivers.kv` |
+| idempotency keys | a retry that lands on another replica runs again | the same `drivers.kv` |
+| sessions with `store: 'kv'` | a session exists on one replica only | the same `drivers.kv`, or the default cookie sessions, which need nothing |
+| webhook deliveries seen by `verifyWebhook()` | a copy that lands on another replica passes | the same `drivers.kv`, and `store: ctx.kv` in the call |
 | realtime channels | a message reaches the clients of its own replica only | `drivers.pubsub`, a broker every replica shares ([across instances](/docs/realtime#across-instances)) |
 | `app` stores | each replica has its own copy | `sync: true` and `drivers.pubsub` ([across server instances](/docs/state-management#across-server-instances)) |
-| jobs (`memory` driver) | each replica runs its own queue and its own schedules, so a schedule runs once per replica | `jobs.driver: 'database'` on a database every replica shares |
+| jobs (`memory` driver) | each replica runs its own queue and its own schedules, so a schedule runs once per replica | `jobs.driver: 'database'` on a database every replica shares (`drivers.db`), or [a queue of your own](/docs/jobs#drivers) |
 
 `sqlite` is shared by the processes of one pod (a file), not by pods. Kubernetes volumes that several pods write to
-at once are not a place for SQLite. Drivers for a network store (Postgres, Redis, …) are the app's own, through the
-driver interfaces of [RFC 0023](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0023-data-drivers-and-jobs.md),
-which `ctx.kv` and `ctx.db` don't take yet. Channels and `app` stores reach every replica through a pub/sub
-broker the app brings (`drivers.pubsub`); keep anything else that needs shared state on one replica, or in your own
-code.
+at once are not a place for SQLite. Fyrqo has the interfaces for a network store (Postgres, Redis, …), and no driver
+for one: write it over the client you use, or take a package's. `drivers` works on the TypeScript servers. The Rust
+server takes [a driver written in Rust](/docs/storage#on-the-rust-runtime).
 
 Splitting HTTP from jobs works on Kubernetes as two Deployments of the same image: one with `--jobs off`
 (`FYRQO_JOBS=off`) for HTTP, and one with `--jobs only` for the jobs. See

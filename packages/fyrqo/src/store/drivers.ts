@@ -30,7 +30,7 @@ export function webStorage(kind: 'local' | 'session'): StorageDriver {
   try {
     area = kind === 'local' ? globalThis.localStorage : globalThis.sessionStorage
   } catch {
-    area = undefined
+    // The browser does not let the page have one.
   }
   if (!area) return memoryStorage()
   const s = area

@@ -13,7 +13,7 @@ import { contract, implement } from '../../src/openapi/contract.ts'
 import { route } from '../../src/openapi/route.ts'
 import { s } from '../../src/openapi/schema.ts'
 import { createHandler, redirect } from '../../src/server/index.ts'
-import { SSRNode } from '../../src/server/runtime.ts'
+import { SSRNode, ssrTag } from '../../src/server/runtime.ts'
 
 const manifest = { islands: {}, loader: 'LOADER()', css: { inline: '' } }
 
@@ -100,12 +100,48 @@ describe('the shared vectors (crates/fyrqo/tests/fixtures/forms.json)', () => {
 describe('what each control becomes (crates/fyrqo/tests/fixtures/form-fields.json)', () => {
   const c = contract({ method: 'POST', path: '/signup', body: controls.schema })
   const handle = app(implement(c, async (_ctx, input) => ({ body: input.body as unknown })))
-  for (const { name, contentType, payload, body, errors } of controls.cases)
+  for (const { name, contentType, payload, body, errors, values } of controls.cases)
     test(name, async () => {
       const { status, form } = await send(handle, post(payload, contentType))
-      if (body) expect({ status, form }).toEqual({ status: 200, form: JSON.stringify({ body }) })
-      else expect([status, JSON.parse(form).errors]).toEqual([400, errors])
+      if (body)
+        return expect({ status, form }).toEqual({ status: 200, form: JSON.stringify({ body }) })
+      const state = JSON.parse(form)
+      expect([status, state.errors]).toEqual([400, errors])
+      if (values) expect(state.values).toEqual(values)
     })
+
+  test('the name of a file', async () => {
+    const one = contract({ method: 'POST', path: '/signup', body: s.object({ f: s.file() }) })
+    const files = app(implement(one, async (_ctx, { body }) => ({ name: body.f.name })))
+    for (const { sent, name } of controls.files) {
+      const part = `--b\r\nContent-Disposition: form-data; name="f"; ${sent}\r\n\r\nx\r\n--b--\r\n`
+      const answer = await send(files, post(part, 'multipart/form-data; boundary=b'))
+      expect([sent, answer]).toEqual([sent, { status: 200, form: JSON.stringify({ name }) }])
+    }
+  })
+
+  test('a name that is a list in one branch of a union and one value in another', async () => {
+    const { schemas, cases, form } = controls.unions
+    for (const schema of schemas) {
+      const both = contract({ method: 'POST', path: '/signup', query: schema, body: schema })
+      const handle = app(implement(both, async (_ctx, input) => ({ got: { ...input } })))
+      for (const { name, fields, value } of cases) {
+        const answer = await handle(
+          new Request(`http://localhost/signup?${fields}`, {
+            method: 'POST',
+            headers: { accept: 'text/html', 'content-type': FORM },
+            body: fields,
+          }),
+        )
+        const got = JSON.stringify({ got: { params: {}, query: value, body: value } })
+        expect([name, await answer.text()]).toEqual([name, expect.stringContaining(got)])
+      }
+      const alone = contract({ method: 'POST', path: '/signup', body: schema })
+      const loose = app(implement(alone, async (_ctx, input) => ({ got: input.body as unknown })))
+      const sent = await send(loose, post(form.fields))
+      expect(sent).toEqual({ status: 200, form: JSON.stringify({ got: form.value }) })
+    }
+  })
 })
 
 describe('any schema source in a page action', () => {
@@ -262,4 +298,23 @@ describe('without JavaScript', () => {
       await Bun.file(file).delete()
     }
   })
+})
+
+/** What a select has selected, and the HTML of the option for it. The same cases on Rust: `crates/fyrqo/src/render.rs`. */
+const OPTIONS: [string, string][] = [
+  ['Bosnia & Herzegovina', 'Bosnia &amp; Herzegovina'],
+  ["Côte d'Ivoire", 'Côte d&#39;Ivoire'],
+  ['"5 < 6" > 4', '&quot;5 &lt; 6&quot; &gt; 4'],
+  ['&amp; itself', '&amp;amp; itself'],
+  ['New York', '\n  New\t York <!--[--><!--]-->'],
+  ['Bold one', '<b title="a">Bold</b> one'],
+]
+
+test('a select finds an option without a `value` by its text, as a browser reads it', () => {
+  for (const [value, label] of OPTIONS) {
+    const select = (selected: string) =>
+      ssrTag('select', { value: selected }, () => ssrTag('option', {}, () => label))
+    expect(select(value)).toBe(`<select><option selected>${label}</option></select>`)
+    expect(select(label)).toBe(`<select><option>${label}</option></select>`)
+  }
 })

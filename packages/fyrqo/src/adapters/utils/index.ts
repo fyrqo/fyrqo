@@ -2,13 +2,22 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import type { FileRule } from '#config/headers'
-import { hostPaths, overlap, pathRegex, type TrailingSlash } from '#config/paths'
+import {
+  hostPaths,
+  normalizedPath,
+  otherSpelling,
+  overlap,
+  pathRegex,
+  type TrailingSlash,
+} from '#config/paths'
 import { bundleServer } from './bundle.ts'
 import { fileRules, staticRules } from './rules.ts'
 
 export interface AdapterContext extends HeadersContext {
   root: string
   outDir: string
+  /** Where a file of `outDir` is after the build: for a path that is written down. */
+  finalPath?: (path: string) => string
   clientDir: string
   serverEntry: string
   /** Fixed pages without actions or endpoints, before static output is removed from consideration. */
@@ -32,22 +41,50 @@ export interface AdapterContext extends HeadersContext {
   log: (message: string) => void
 }
 
-/** A remote image pattern (`https://cms.example.com/uploads/**`) split into its parts. */
+/**
+ * The parts of a remote image pattern (`https://cms.example.com/uploads/**`) as regular expressions. `*` stays within a
+ * segment of the path, `**` does not. Neither leaves its part of the address.
+ *
+ * The hosts compare them with a parsed address: small letters in the host, no port that is the protocol's own, and a
+ * path with its letters escaped.
+ */
+function remoteParts(pattern: string) {
+  const m = /^(https?):\/\/([^/:]+)(?::(\d+))?(\/.*)?$/.exec(pattern)
+  if (!m) throw new Error(`[fyrqo] images.remote: "${pattern}" is not an http(s) URL pattern`)
+  const [, protocol = '', host = '', port = '', path = '/**'] = m
+  const literal = (text: string): string => text.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+  const expression = (text: string, one: string, all: string): string =>
+    text
+      .split('**')
+      .map((part) => part.split('*').map(literal).join(one))
+      .join(all)
+  const address = normalizedPath(path.replace(/[^!-~]+/g, encodeURIComponent))
+  return {
+    protocol,
+    hostname: expression(host.toLowerCase(), '[\\w.-]*', '[\\w.-]*'),
+    port: port === (protocol === 'https' ? '443' : '80') ? '' : port,
+    pathname: expression(address, '[^/?#]*', '[^?#]*'),
+  }
+}
+
+/**
+ * A remote image pattern as Vercel reads it: an anchored expression for the host, and one for the path. The port is
+ * always there: Vercel takes every port of a pattern without one.
+ */
 export function remotePattern(pattern: string): {
   protocol: string
   hostname: string
+  port: string
   pathname: string
 } {
-  const m = /^(https?):\/\/([^/]+)(\/.*)?$/.exec(pattern)
-  if (!m) throw new Error(`[fyrqo] images.remote: "${pattern}" is not an http(s) URL pattern`)
-  return { protocol: m[1] as string, hostname: m[2] as string, pathname: m[3] ?? '/**' }
+  const { protocol, hostname, port, pathname } = remoteParts(pattern)
+  return { protocol, hostname: `^${hostname}$`, port, pathname: `^${pathname}$` }
 }
 
-/** A remote image pattern as a regular expression (`*`: within a segment, `**`: anything). */
+/** A remote image pattern as Netlify reads it: one anchored expression for the address, with any query. */
 export function remoteRegex(pattern: string): string {
-  const literal = (part: string): string => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-  const segment = (part: string): string => part.split('*').map(literal).join('[^/]*')
-  return `^${pattern.split('**').map(segment).join('.*')}$`
+  const { protocol, hostname, port, pathname } = remoteParts(pattern)
+  return `^${protocol}://${hostname}${port && `:${port}`}${pathname}(?:\\?.*)?$`
 }
 
 /**
@@ -62,8 +99,13 @@ export async function bundle(
   target: 'node' | 'browser' | 'bun',
   /** More imports to leave to the platform (`cloudflare:*` on Workers). */
   external: string[] = [],
+  /**
+   * With `sourcemap` in the config, the source map stays next to the file, linked: for a server that is started from
+   * its folder. Default: it goes to `dist/sourcemaps/server/`, since a host gets the whole folder of a function.
+   */
+  mapBeside = false,
 ): Promise<void> {
-  return bundleServer(ctx, code, outdir, naming, target, external)
+  return bundleServer(ctx, code, outdir, naming, target, external, mapBeside)
 }
 
 /** What the `_headers` file is made of. */
@@ -125,13 +167,21 @@ export function headersFile(ctx: HeadersContext = {}): string {
       before.some((r) =>
         Object.keys(r.set ?? {}).some((n) => n.toLowerCase() === name.toLowerCase()),
       )
-    const body: string[] = []
-    for (const [name, value] of Object.entries(rule.set ?? {})) {
-      if (setBefore(name)) body.push(`  ! ${name}`)
-      body.push(`  ${name}: ${value}`)
+    /** `again`: for the other spelling of the path before, which some hosts take for the same path. */
+    const add = (path: string, again: boolean): void => {
+      const body: string[] = []
+      for (const [name, value] of Object.entries(rule.set ?? {})) {
+        if (again || setBefore(name)) body.push(`  ! ${name}`)
+        body.push(`  ${name}: ${value}`)
+      }
+      for (const name of rule.remove ?? []) body.push(`  ! ${name}`)
+      if (body.length > 0) lines.push(path, ...body)
     }
-    for (const name of rule.remove ?? []) body.push(`  ! ${name}`)
-    if (body.length > 0) for (const path of hostPaths(rule)) lines.push(path, ...body)
+    for (const path of hostPaths(rule)) {
+      add(path, false)
+      const other = otherSpelling(path)
+      if (other) add(other, true)
+    }
   })
   return `${lines.join('\n')}\n`
 }
@@ -176,14 +226,18 @@ export interface NativeRenderJob {
   headers?: Record<string, string>
 }
 
-/** Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin). */
+/**
+ * Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin). `answers`: a file for the
+ * headers of the endpoints' answers, as JSON by the job's file.
+ */
 export async function renderNative(
   binary: string,
   outDir: string,
   out: string,
   jobs: readonly NativeRenderJob[],
+  answers?: string,
 ): Promise<void> {
-  const proc = Bun.spawn([binary, 'render', out], {
+  const proc = Bun.spawn([binary, 'render', out, ...(answers ? [answers] : [])], {
     env: { ...process.env, FYRQO_DIST: outDir },
     // Bytes, not a `Blob`: a DOM shim in the same process (tests) may have replaced `Blob`.
     stdin: new TextEncoder().encode(

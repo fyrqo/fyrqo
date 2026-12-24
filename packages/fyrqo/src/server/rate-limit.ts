@@ -2,7 +2,8 @@
  * Rate limits (RFC 0018): fixed windows counted in `ctx.kv`, answered with the IETF `RateLimit` header fields
  * (draft-ietf-httpapi-ratelimit-headers). The Rust runtime counts and answers the same (crates/fyrqo/src/rate_limit.rs).
  */
-import { RATE_LIMIT_KEY } from '#config/defaults'
+import { RATE_LIMIT_IPV6_PREFIX, RATE_LIMIT_KEY } from '#config/defaults'
+import { networkOf } from '#config/ip'
 import { pathCovers } from '#config/paths'
 import { Expiring, type KvStore, tooSoon } from '#data'
 
@@ -53,6 +54,8 @@ export interface RateLimitRule {
   limit: number
   window: number
   key?: 'ip' | 'session' | 'global'
+  /** How many bits of an IPv6 address are one client. */
+  ipv6Prefix?: number
 }
 
 /** What the limits say about a request: headers for its answer, and whether it is refused. */
@@ -100,7 +103,7 @@ export async function checkRateLimits(
       )
     }
     const slot = Math.floor(now / window)
-    const id = `fyrqo:rate:${name}:${client}:${slot}`
+    const id = `fyrqo:rate:${name}:${networkOf(client, rule.ipv6Prefix ?? RATE_LIMIT_IPV6_PREFIX)}:${slot}`
     const requests = await count(kv, id, window)
     const reset = (slot + 1) * window - now
     const remaining = Math.max(0, rule.limit - requests)
@@ -113,20 +116,8 @@ export async function checkRateLimits(
   return out
 }
 
-/** The 429 for a refused request. */
-export function tooManyRequests(limited: RateLimited): Response {
-  const headers = new Headers({
-    'content-type': 'text/plain; charset=utf-8',
-    'cache-control': 'no-store',
-    'retry-after': String(limited.retryAfter ?? 1),
-  })
-  for (const [k, v] of limited.headers) headers.append(k, v)
-  return new Response('Too Many Requests', { status: 429, headers })
-}
-
 /** The `rateLimit()` plugin's code on the server (RFC 0031 §1): only an app with rate limits bundles it. */
 export const rateLimitCode = {
   matching: matchingRules,
   check: checkRateLimits,
-  refuse: tooManyRequests,
 }

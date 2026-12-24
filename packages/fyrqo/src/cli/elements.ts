@@ -5,8 +5,9 @@ import { parseSync, Visitor } from 'oxc-parser'
 import * as d from '#config/defaults'
 import { scriptJson } from '#config/text'
 import type { RouteFile } from '#router/scan'
+import { ANY_ROUTE } from '#server'
 import type { ResolvedConfig } from './config.ts'
-import { reach, routeFiles } from './inventory.ts'
+import { boundaryFiles, elementsId, reach, routeFiles } from './inventory.ts'
 import type { LoadingReport } from './loading-report.ts'
 
 type Source = string | (() => Promise<unknown>)
@@ -42,6 +43,21 @@ export function elementDefinitions(input: Record<string, Input> = {}): Definitio
   return definitions
 }
 
+/** Gives the bundler the loaders made here, which are on no disk. */
+const loaderFiles = (modules: ReadonlyMap<string, string>): BunPlugin => ({
+  name: 'fyrqo:elements',
+  setup(builder) {
+    const filter = /fyrqo-elements-[0-9a-f]{16}\.js$/
+    builder.onResolve({ filter }, ({ path, importer }) =>
+      !importer && modules.has(path) ? { path } : undefined,
+    )
+    builder.onLoad({ filter }, ({ path }) => {
+      const contents = modules.get(path)
+      return contents ? { contents, loader: 'js' } : undefined
+    })
+  },
+})
+
 /** Find only the tags reachable from each page, including layouts and conditional island JSX. */
 export function elementEntries(
   config: ResolvedConfig,
@@ -63,9 +79,13 @@ export function elementEntries(
     timing?.idleFallback ?? d.ISLAND_IDLE_FALLBACK,
   ]
   const library = Bun.resolveSync('#dom/elements', import.meta.dir)
-  for (const route of routes) {
-    if (!route.page) continue
-    const files = reach(routeFiles(route), graph)
+  // What a page drawn without a route (an unknown address) shows: the boundaries and the layouts around them.
+  const drawn = [
+    ...routes.flatMap((r) => (r.page ? [{ pattern: r.pattern, from: routeFiles(r) }] : [])),
+    { pattern: ANY_ROUTE, from: routes.flatMap(boundaryFiles) },
+  ]
+  for (const { pattern, from } of drawn) {
+    const files = reach(from, graph)
     const tags = new Set<string>()
     const clients: string[] = []
     for (const file of files) {
@@ -79,7 +99,7 @@ export function elementEntries(
     }
     if (!tags.size) continue
     const ordered = [...tags].sort()
-    registrations.set(route.pattern, { tags: ordered, clients })
+    registrations.set(pattern, { tags: ordered, clients })
     const rows = ordered.map((tag) => {
       const item = entries[tag]
       if (!item) throw new Error(`Missing definition for ${tag}`)
@@ -94,25 +114,12 @@ export const __fi_Elements = () => watchElements({${rows.join(',')}},${args.map(
       `fyrqo-elements-${Bun.SHA256.hash(JSON.stringify([rows, args]), 'hex').slice(0, 16)}.js`,
     )
     modules.set(file, code)
-    islands.set(`:elements:${route.pattern}`, file)
+    islands.set(elementsId(pattern), file)
   }
   for (const tag of Object.keys(entries))
     if (!used.has(tag)) console.warn(`[fyrqo] elements: no page uses <${tag}>`)
-  const plugin: BunPlugin = {
-    name: 'fyrqo:elements',
-    setup(builder) {
-      const filter = /fyrqo-elements-[0-9a-f]{16}\.js$/
-      builder.onResolve({ filter }, ({ path, importer }) =>
-        !importer && modules.has(path) ? { path } : undefined,
-      )
-      builder.onLoad({ filter }, ({ path }) => {
-        const contents = modules.get(path)
-        return contents ? { contents, loader: 'js' } : undefined
-      })
-    },
-  }
   return {
-    plugin,
+    plugin: loaderFiles(modules),
     analyze(meta: BuildMetafile, urls: Record<string, string>, report?: LoadingReport) {
       const staticImports = new Map<string, string[]>()
       const owners = new Map<string, string[]>()
@@ -138,7 +145,7 @@ export const __fi_Elements = () => watchElements({${rows.join(',')}},${args.map(
         }
       }
       for (const [pattern, { tags, clients }] of registrations) {
-        const id = `:elements:${pattern}`
+        const id = elementsId(pattern)
         const url = urls[id]
         const from = targets.get(islands.get(id) ?? '')
         if (!url) continue

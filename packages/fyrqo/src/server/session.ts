@@ -13,7 +13,9 @@
 
 import { readEnv } from '#config'
 import {
+  COOKIE_MAX_BYTES,
   SESSION_COOKIE,
+  SESSION_COOKIE_FULL,
   SESSION_IDLE,
   SESSION_KV_PREFIX,
   SESSION_MAX_AGE,
@@ -171,6 +173,7 @@ export interface SessionConfig {
   idle: number
   secretEnv: string
   store: 'cookie' | 'kv' | SessionStore
+  dev?: boolean
 }
 
 /**
@@ -191,6 +194,7 @@ export function sessionConfig(options: SessionSettings, dev: boolean): SessionCo
     idle: options.idle ?? SESSION_IDLE,
     secretEnv: options.secretEnv ?? SESSION_SECRET_ENV,
     store,
+    ...(dev ? { dev } : {}),
   }
 }
 
@@ -324,6 +328,11 @@ export const noSession: Session = unavailableSession(
   '[fyrqo] ctx.session needs the sessions plugin in fyrqo.config.ts: `plugins: [sessions()]`',
 )
 
+/** `ctx.session` of a request whose session could not be read, for its error page. */
+const unreadSession: Session = unavailableSession(
+  '[fyrqo] ctx.session: the session store failed, so this request has no session',
+)
+
 /** `ctx.session` in the render `revalidate` keeps for everybody. */
 export const nobodysSession: Session = unavailableSession(
   '[fyrqo] ctx.session: a route with `revalidate` is rendered for everybody, so it has no session (read it in an island, or remove `revalidate`)',
@@ -346,7 +355,10 @@ export function requestSession(
   // Without keys nothing is read: not the cookies, and no promise to wait for.
   if (typeof secrets === 'string') return unavailable(secrets)
   const raw = cookie(config.cookie)
-  if (raw) return opened(raw, config, secrets, onEvent, store)
+  if (raw)
+    return opened(raw, config, secrets, onEvent, store).catch(
+      (failure): LoadedSession => ({ session: unreadSession, commit: () => null, failure }),
+    )
   // A visitor without a session: one is made if the request reads it, else nothing is.
   return new Unopened(() => sessionOf(null, undefined, config, secrets, onEvent, store))
 }
@@ -383,8 +395,12 @@ function unavailable(why: string): LoadedSession {
 /** A session read from the request, and what it writes to the response. */
 export interface LoadedSession {
   readonly session: Session
+  /** The session the visitor came with, and whether anything has used it yet. None for a new one. */
+  readonly known?: { used: boolean } | undefined
   /** The `Set-Cookie` value to send, if the session changed or must be kept alive; `null` otherwise. */
   commit(): string | null | Promise<string | null>
+  /** What the store threw when the session was read: the request fails with it. */
+  readonly failure?: unknown
 }
 
 /**
@@ -437,6 +453,56 @@ async function openPayload(
   return isRecord(data) ? { ...payload, d: data } : null
 }
 
+let toldFull = false
+
+/**
+ * A browser drops a cookie that is too large without a word, and keeps the one before. So the request fails that would
+ * send it: its answer must not say that something was saved. In development the log says it before that, once.
+ */
+function checkSize(size: number, data: SessionValues, dev: boolean | undefined): void {
+  const tooLarge = size > COOKIE_MAX_BYTES
+  if (!tooLarge && !(dev && size >= SESSION_COOKIE_FULL && !toldFull)) return
+  const largest = Object.entries(data)
+    .map(([key, value]) => ({ key, bytes: enc.encode(JSON.stringify(value)).length }))
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, 3)
+    .map(({ key, bytes }) => `\`${key}\` (${bytes} bytes)`)
+  const message = `[fyrqo] ctx.session: the session makes a cookie of ${size} bytes, and browsers take ${COOKIE_MAX_BYTES} at most. Its largest values: ${largest.join(', ')}. Keep its data on the server with \`sessions({ store: 'kv' })\`, or keep less in it.`
+  if (tooLarge) throw new Error(message)
+  toldFull = true
+  console.warn(message)
+}
+
+/** Reads a value of a session's data. */
+type ReadValue = (data: SessionValues, key: string) => unknown
+const valueIn: ReadValue = (data, key) => data[key]
+
+/**
+ * Gives `payload` data of its own, and reads from it: a value that can change is a copy, made when it is first read. Most
+ * requests read an id alone, and a copy of a large session takes longer than the rest of the read.
+ */
+function copying(payload: Payload, json: string): ReadValue {
+  const given = payload.d
+  payload.d = { ...given }
+  let copy: SessionValues | undefined
+  return (data, key) => {
+    const value = data[key]
+    if (typeof value !== 'object' || value === null || value !== given[key]) return value
+    copy ??= JSON.parse(json)
+    data[key] = copy?.[key]
+    return data[key]
+  }
+}
+
+/**
+ * Keeps the data of a session in `store` for as long as it can live (a second at least: a TTL of 0 means "forever" to
+ * some stores). Returns what its cookie carries: only the id.
+ */
+async function stored(store: SessionStore, state: Payload, live: number): Promise<Payload> {
+  await guarded('set', () => store.set(state.i, state.d, { ttl: Math.max(1, live) }))
+  return { ...state, d: {}, s: 1 }
+}
+
 /** The session over `payload` (a new one when `null`), and what it writes to the response. */
 function sessionOf(
   payload: Payload | null,
@@ -452,6 +518,8 @@ function sessionOf(
     store && payload
       ? { id: payload.i, read: JSON.stringify(payload.d), signedIn: payload.r !== undefined }
       : undefined
+  // A store may give the object it keeps. This request changes one of its own, and the store learns of it at the end.
+  const read = original && payload ? copying(payload, original.read) : valueIn
   /** The keys this request set or deleted. */
   const touched = new Set<string>()
   /** `destroy` ended the session the request came with: one that is written after all has nothing of it. */
@@ -471,7 +539,7 @@ function sessionOf(
       return idOf()
     },
     isNew,
-    get: (key) => state.d[key],
+    get: (key) => read(state.d, key),
     has: (key) => Object.hasOwn(state.d, key),
     set(key, value) {
       state.d[key] = value
@@ -509,19 +577,10 @@ function sessionOf(
     idOf()
     state.a = now()
     const left = Math.max(0, state.c + config.maxAge - state.a)
-    let sealed: Payload = state
-    if (store) {
-      // The store keeps the data as long as the session can live (a second at least: a TTL of 0 means "forever"
-      // to some stores); the cookie carries only the id.
-      const ttl = Math.max(1, Math.min(left, config.idle))
-      await guarded('set', () => store.set(idOf(), state.d, { ttl }))
-      sealed = { ...state, d: {}, s: 1 }
-    }
-    return serializeCookie(
-      config.cookie,
-      await sealSession(sealed, secrets[0] ?? '', config.cookie),
-      { ...options, maxAge: left },
-    )
+    const sealed = store ? await stored(store, state, Math.min(left, config.idle)) : state
+    const value = await sealSession(sealed, secrets[0] ?? '', config.cookie)
+    if (!store) checkSize(config.cookie.length + value.length, state.d, config.dev)
+    return serializeCookie(config.cookie, value, { ...options, maxAge: left })
   }
   // Kept alive: written again once a quarter of the idle time has passed, so busy sessions don't time out.
   const stale = () => now() - state.a >= Math.floor(config.idle / 4)
@@ -536,8 +595,13 @@ function sessionOf(
   // The replaced or ended ids go first: a failure fails the request, so a signed-out session is never left
   // alive in the store behind an expired cookie.
   const commit = () => (store && gone.length ? forget(store, gone).then(write) : write())
+  const known = payload ? { used: false } : undefined
   return {
-    session,
+    get session() {
+      if (known) known.used = true
+      return session
+    },
+    known,
     commit() {
       if (!store || !original) return commit()
       const changed = dirty || gone.length > 0 || destroyed

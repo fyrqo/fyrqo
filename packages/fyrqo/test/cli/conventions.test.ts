@@ -200,9 +200,7 @@ describe('conventions are defaults: every folder Fyrqo reads or writes can be re
     for (const url of [manifest.router, manifest.loading, chunk])
       expect(existsSync(join(result.clientDir, url ?? 'missing'))).toBe(true)
     // The service worker caches the build's files by their prefix.
-    expect(readFileSync(join(result.clientDir, 'sw.js'), 'utf8')).toContain(
-      'const ASSETS = "/assets/"',
-    )
+    expect(readFileSync(join(result.clientDir, 'sw.js'), 'utf8')).toContain('"/assets/"')
     expect(existsSync(join(result.clientDir, ASSETS_PREFIX))).toBe(false)
     // The Spanish page loads the same files: a file keeps its URL in every locale, in any folder.
     const server: { default: { fetch(request: Request): Promise<Response> } } = await import(

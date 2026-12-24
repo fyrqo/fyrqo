@@ -6,7 +6,10 @@ type Mount = (start: () => unknown, island: HTMLElement) => () => void
 type Signals = Map<string, LocalSignal>
 type Snapshot = Map<string, unknown>
 
-/** Sent as source to the dev page. Weak keys let removed and never-activated islands fall out. */
+/**
+ * Sent as source to the dev page, for the islands to find under `key`. Weak keys let removed and never-activated
+ * islands fall out.
+ */
 export function liveSignals(key: string) {
   const live = new WeakMap<HTMLElement, Signals>()
   const pending = new WeakMap<HTMLElement, Snapshot>()
@@ -37,8 +40,6 @@ export function liveSignals(key: string) {
     const saved = pending.get(current)
     if (saved?.has(slot)) value.value = saved.get(slot)
   }
-  Reflect.set(globalThis, Symbol.for(key), { mount, capture })
-
   const groups = (root: Element) => {
     const map = new Map<string, HTMLElement[]>()
     for (const island of root.querySelectorAll<HTMLElement>('fyrqo-island')) {
@@ -65,16 +66,17 @@ export function liveSignals(key: string) {
           Object.getPrototypeOf(value) !== Object.prototype
         )
           continue
-        saved.set(slot, structuredClone(value))
-      } catch {
-        // DOM references and callbacks belong to the old instance.
-      }
+        // DOM references and callbacks belong to the old instance: a copy of them fails.
+        structuredClone(value)
+        // The value itself, not the copy: two signals can hold the same object, and what a list holds can have methods.
+        saved.set(slot, value)
+      } catch {}
     }
     return saved
   }
   // The loader awaits import() before hydrating. Pair the replacement nodes synchronously
   // after the morph so their first binding reads the saved value, including on delayed activation.
-  return (root: Element, morph: () => void) => {
+  const refresh = (root: Element, morph: () => void): void => {
     const before = groups(root)
     morph()
     for (const [id, list] of groups(root)) {
@@ -94,4 +96,7 @@ export function liveSignals(key: string) {
       }
     }
   }
+  const state = { mount, capture, refresh }
+  Reflect.set(globalThis, Symbol.for(key), state)
+  return state
 }

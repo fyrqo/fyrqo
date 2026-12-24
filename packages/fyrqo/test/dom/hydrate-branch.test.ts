@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto'
 import { describe, expect, test } from 'bun:test'
 import { hydrate } from '../../src/dom/index.ts'
 import { withoutComments } from '../core/markup.ts'
@@ -54,6 +55,39 @@ export function Plan(props) {
       }
     })
   }
+
+  for (const [name, storage] of [
+    ['IndexedDB', "'indexeddb'"],
+    ["a driver of the app's own", 'later'],
+  ] as const)
+    test(`a cart in ${name}: the HTML waits for it as the browser does`, async () => {
+      const source = `import { Show, signal } from 'fyrqo'
+import { defineStore, useStore } from 'fyrqo/store'
+const later = { get: async () => undefined, set: async () => {}, remove: async () => {} }
+const shop = defineStore('waits-${name.length}', () => ({ items: signal([]) }), {
+  scope: 'browser',
+  persist: { storage: ${storage} },
+})
+export function Cart() {
+  'use island'
+  const cart = useStore(shop)
+  globalThis.cartRead = cart.$ready
+  return <div><Show when={cart.$hydrated.value} fallback={<p class="skeleton">Loading cart…</p>}>
+    <ul><li>{cart.items.value.length || 'Your cart is empty'}</li></ul>
+  </Show></div>
+}`
+      const { el, Comp } = await serve(source, 'Cart')
+      expect(el.textContent).toBe('Loading cart…')
+      // Nor does the server say so once its own render has gone on.
+      await Reflect.get(globalThis, 'cartRead')
+      const reports = mismatches(el)
+      const skeleton = el.querySelector('p')
+      hydrate(() => Comp({}), el)
+      expect(reports).toEqual([])
+      expect(el.querySelector('p') === skeleton).toBe(true)
+      await Reflect.get(globalThis, 'cartRead')
+      expect(el.textContent).toBe('Your cart is empty')
+    })
 
   test('the whole island can be one: its root changes too', async () => {
     const source = `export function Mute(props) {
@@ -165,6 +199,31 @@ export function Post(props) {
     const own = { href: '/app', role: 'button', size: 'big', tabindex: '0' }
     expect(attributes(button)).toMatchObject(own)
     expect(button?.hasAttribute('disabled')).toBe(false)
+  })
+
+  test('data for a custom element is one of its properties, also when the name has a dash', async () => {
+    const source = `import { signal } from 'fyrqo'
+export function Table(props) {
+  'use island'
+  const pinned = signal(['3'])
+  return <div>
+    <x-table rows={props.rows} page-sizes={[10, 20]} pinned-rows={pinned.value} row-label={props.label} {...props.more} />
+    <button onClick={() => pinned.value = [...pinned.value, '4']}>Pin</button>
+  </div>
+}`
+    const more = { 'sort-by': { name: 'up' }, 'max-rows': 5, 'aria-busy': false, class: ['a', 'b'] }
+    const props = { rows: [{ id: 1 }], label: 'Row', more }
+    const { el, Comp } = await serve(source, 'Table', props)
+    const table = el.querySelector('x-table') as Element
+    const names = ['rows', 'pageSizes', 'pinnedRows', 'sortBy']
+    const data = () => names.map((name) => Reflect.get(table, name))
+    hydrate(() => Comp(props), el)
+    expect(data()).toEqual([[{ id: 1 }], [10, 20], ['3'], { name: 'up' }])
+    click(el.querySelector('button'))
+    expect(data()).toEqual([[{ id: 1 }], [10, 20], ['3', '4'], { name: 'up' }])
+    // The island has the data already: it is not in the HTML a second time.
+    const own = { 'row-label': 'Row', 'max-rows': '5', 'aria-busy': 'false', class: 'a b' }
+    expect(attributes(table)).toEqual(own)
   })
 
   test('an element that shows nothing has nothing of the other one in it', async () => {
@@ -382,6 +441,44 @@ export function Reveal() {
     const { el: old, Comp: Post } = await serve(source, 'Post', { html: '<img src="a.png">' })
     hydrate(() => Post({ html: '<img src="b.png">' }), old)
     expect(old.innerHTML).toBe('<article><img src="b.png"></article>')
+  })
+
+  test('a drawing stays when it is the same one, not when only its title is', async () => {
+    const path = (d: string): string => `<title>Theme</title><path d="${d}"/>`
+    const svg = (d: string): string => `<svg viewBox="0 0 9 9">${path(d)}</svg>`
+    const views: [view: string, html: (d: string) => string][] = [
+      ['<i innerHTML={props.html} />', svg],
+      ['<svg viewBox="0 0 9 9" innerHTML={props.html} />', path],
+      ['<i innerHTML={props.html} />', (d) => `${svg('M0 0')} Theme ${svg(d)}`],
+    ]
+    for (const [view, html] of views) {
+      const source = `export function Theme(props) { 'use island'; return ${view} }`
+      // The saved theme is dark, which the server cannot know.
+      for (const [d, same] of [
+        ['M1 1', true],
+        ['M2 2', false],
+      ] as const) {
+        const { el, Comp } = await serve(source, 'Theme', { html: html('M1 1') })
+        const before = nodes(el)
+        hydrate(() => Comp({ html: html(d) }), el)
+        expect([...el.querySelectorAll('path')].at(-1)?.getAttribute('d')).toBe(d)
+        expect(identical(nodes(el), before)).toBe(same)
+      }
+    }
+  })
+
+  test('a text beside a drawing is the one of the state, and what others changed around it stays', async () => {
+    const source = `export function Count(props) { 'use island'; return <div innerHTML={props.html} /> }`
+    const html = (n: number): string =>
+      `${n} items <svg><path d="M1 1"/></svg><details><summary>More</summary>Text</details>`
+    const { el, Comp } = await serve(source, 'Count', { html: html(2) })
+    hydrate(() => Comp({ html: html(3) }), el)
+    expect(el.textContent).toBe('3 items MoreText')
+    const { el: same, Comp: Same } = await serve(source, 'Count', { html: html(2) })
+    same.querySelector('details')?.setAttribute('open', '')
+    const before = nodes(same)
+    hydrate(() => Same({ html: html(2) }), same)
+    expect(identical(nodes(same), before)).toBe(true)
   })
 
   test('details the visitor opened, and a text written in place', async () => {

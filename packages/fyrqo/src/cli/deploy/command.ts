@@ -2,10 +2,11 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isRecord } from '#config/guards'
-import { type ConfigOverrides, loadConfig } from '../config.ts'
+import { type ConfigOverrides, loadConfig, type ResolvedConfig } from '../config.ts'
 import { resourceFlags } from '../resource-options.ts'
 import { chooseApps, runApps } from '../services.ts'
 import { onEachSignal } from '../signals.ts'
+import { usesOf } from '../worker-state.ts'
 import {
   isAction,
   type Journal,
@@ -19,7 +20,7 @@ import { persist } from './files.ts'
 import { deploymentDir, hostDriver, requestHost } from './host.ts'
 import { pendingCounts, withPeers } from './peers.ts'
 import { proxyRequest, serveProxy } from './proxy.ts'
-import { managedRuntime } from './runtime.ts'
+import { managedRuntime, managedUnits } from './runtime.ts'
 
 interface Selection {
   names: string[]
@@ -53,6 +54,7 @@ function readStatus(dir: string, plan: Plan) {
     steps,
     failed: raw.failed,
     pending: raw.pending === undefined ? undefined : pendingCounts(raw.pending),
+    closed: typeof raw.closed === 'number' ? raw.closed : undefined,
   }
 }
 
@@ -164,6 +166,7 @@ async function execute(
       steps: journal?.steps,
       failed: journal?.failed,
       pending: journal?.pending,
+      closed: journal?.closed,
     }
   }
   if (['status', 'verify', 'doctor'].includes(op)) {
@@ -213,19 +216,33 @@ async function execute(
       if (!json)
         console.error(`  ${plan.service} · ${j.steps.at(-1)?.phase ?? j.status} · ${j.status}`)
     }
+    const units = managedUnits(dir)
     await switchRelease(
       journal,
-      managedRuntime(dir, withPeers(dir, hostDriver(dir, plan), journal, save)),
+      managedRuntime(units, withPeers(dir, hostDriver(dir, plan, units), journal, save)),
       save,
       op === 'recover',
     )
+    const { closed } = journal
+    if (closed && !json)
+      console.error(
+        `  ${plan.service} · closed ${closed} ${closed === 1 ? 'connection' : 'connections'} to the previous release, still open after ${plan.drainTimeout} ms`,
+      )
     return {
       service: plan.service,
       status: journal.status,
       pending: journal.pending,
+      closed,
       release: journal.status === 'live' ? journal.change.revision : journal.change.previous,
     }
   })
+}
+
+/** For the start of the built-in proxy: whether the app's limits take all visitors for one, with what helps. */
+function addressNote(config: ResolvedConfig): string | undefined {
+  const { trustProxy, proxyProtocol } = config.server
+  if (trustProxy || proxyProtocol || !usesOf(config).limits) return undefined
+  return `${config.service?.name}: rateLimit takes all visitors for one, since the app sees the proxy's address for each. Let an HTTP proxy or a load balancer in front name them, and set server.trustProxy or server.proxyProtocol: https://www.fyrqo.com/docs/blue-green#visitors-addresses`
 }
 
 /** Resolve the whole selection before making a change, then serialize unless explicitly bounded. */
@@ -286,6 +303,8 @@ export async function deployCommand(
     const config = await loadConfig(root, 'production', overrides, name)
     if (!config.deploy && !selected.length) continue
     plans.push(planFor(config))
+    const note = op === 'proxy' && addressNote(config)
+    if (note) console.warn(`[fyrqo] ${note}`)
   }
   if (!plans.length) throw new Error('No named services enabled for deployment')
   if (op === 'proxy' && plans.length !== 1) throw new Error('Run one proxy process per service')

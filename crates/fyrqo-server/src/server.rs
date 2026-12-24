@@ -4,7 +4,7 @@
 
 #[cfg(feature = "compression")]
 use crate::compress::Compressor;
-use crate::files::serve_file;
+use crate::files::{Names, serve_file};
 use crate::options::{ServeOptions, feature};
 pub use crate::platform::ServerPlatform;
 use crate::proxy::{Trust, client_address, trusted_forwarded, valid_host};
@@ -23,6 +23,8 @@ use tokio_util::task::TaskTracker;
 
 mod init;
 mod internal;
+mod telemetry;
+pub use telemetry::{Telemetry, telemetry_of};
 
 /// What the listener knows of a request's connection.
 #[derive(Clone, Debug, Default)]
@@ -69,6 +71,10 @@ pub trait Fetch: Send + Sync + 'static {
     fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
         None
     }
+    /// Ends the connections to the app's channels, each with its `leave`: a stop begins with it.
+    fn close_channels(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// What the app's hooks get as `env`: the server's own over the variables of the process.
@@ -104,6 +110,9 @@ impl Fetch for fyrqo::App {
     }
     fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
         fyrqo::App::jobs(self).cloned()
+    }
+    fn close_channels(&self) -> BoxFuture<'_, ()> {
+        Box::pin(fyrqo::App::close_channels(self))
     }
 }
 
@@ -157,8 +166,12 @@ pub struct Server {
     pub(crate) app: Arc<dyn Fetch>,
     pub(crate) options: ServeOptions,
     pub(crate) env: Arc<HashMap<String, String>>,
+    /// What the `static` folder held at the start.
+    names: Names,
     limit: u64,
     trust: Trust,
+    /// A forwarded host that is not used is told once.
+    told_host: std::sync::Once,
     #[cfg(feature = "compression")]
     compressor: Option<Compressor>,
     id_header: Option<String>,
@@ -185,6 +198,8 @@ pub struct Server {
     /// The client every request's `fetch` shares (RFC 0025).
     pub(crate) outbound: Arc<crate::outbound::Client>,
     logs: Option<LogWriter>,
+    /// Whether the log is JSON: errors are lines of it too.
+    json_log: bool,
     /// Where slow-request lines go (`profile.slow`): stderr by default.
     slow_log: crate::observe::SlowWriter,
     /// Query parameters whose values the access log never writes, lowercased.
@@ -192,10 +207,17 @@ pub struct Server {
     draining: AtomicBool,
     inflight: AtomicUsize,
     pub(crate) tasks: TaskTracker,
-    idle: tokio::sync::Notify,
+    sending: Arc<Sending>,
+    /// The WebSockets, until the network has the last of each.
+    pub(crate) sockets: TaskTracker,
     /// `FYRQO_TEST_KEY`: the test kit started this server, and its hooks answer this key.
     #[cfg(feature = "test")]
     pub(crate) test_key: Option<String>,
+}
+
+/// Whether an answer may never end, so that nothing waits for its end.
+fn is_event_stream(response: &Response) -> bool {
+    response.headers().get(header::CONTENT_TYPE).is_some_and(|t| t.as_bytes().starts_with(b"text/event-stream"))
 }
 
 /// Cancelling a request must make the same progress toward shutdown as answering it.
@@ -204,18 +226,35 @@ struct Inflight<'a>(&'a Server);
 impl Drop for Inflight<'_> {
     fn drop(&mut self) {
         if self.0.inflight.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.0.idle.notify_waiters();
+            self.0.sending.less.notify_waiters();
         }
     }
 }
 
-/// `telemetry` as the server runs it.
-pub struct Telemetry {
-    pub exporter: Arc<crate::otlp::Exporter>,
-    pub sample: f64,
-    pub interval: std::time::Duration,
-    pub stop_timeout: std::time::Duration,
-    pub since: u128,
+/// The answers that are still made while they go out.
+#[derive(Default)]
+struct Sending {
+    count: AtomicUsize,
+    /// This count or the one of the requests in flight has reached 0.
+    less: tokio::sync::Notify,
+}
+
+/// One of [`Sending`]: its body has it, and drops it at its end or when the client leaves.
+struct Unsent(Arc<Sending>);
+
+impl Unsent {
+    fn new(sending: &Arc<Sending>) -> Unsent {
+        sending.count.fetch_add(1, Ordering::SeqCst);
+        Unsent(sending.clone())
+    }
+}
+
+impl Drop for Unsent {
+    fn drop(&mut self) {
+        if self.0.count.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.0.less.notify_waiters();
+        }
+    }
 }
 
 /// A variable from the server's `env` bindings or the process, when set and not empty.
@@ -223,46 +262,20 @@ fn setting(options: &ServeOptions, name: &str) -> Option<String> {
     options.env.get(name).cloned().or_else(|| std::env::var(name).ok()).filter(|v| !v.is_empty())
 }
 
-/// `telemetry` from the options and the OpenTelemetry environment variables; `Err` when it can't run.
-pub fn telemetry_of(options: &ServeOptions) -> Result<Option<Telemetry>, String> {
-    if !cfg!(feature = "telemetry") {
-        return Ok(None);
-    }
-    let Some(o) = feature(options.telemetry.as_ref()) else { return Ok(None) };
-    let text = |k: &str| o.get(k).and_then(|v| v.as_str()).map(str::to_string);
-    let endpoint = setting(options, d::OTEL_ENDPOINT_ENV)
-        .or_else(|| text("endpoint"))
-        .unwrap_or_else(|| d::OTLP_ENDPOINT.to_string());
-    let service = setting(options, d::OTEL_SERVICE_NAME_ENV)
-        .or_else(|| text("serviceName"))
-        .unwrap_or_else(|| d::TELEMETRY_SERVICE_NAME.to_string());
-    let mut headers: Vec<(String, String)> = o
-        .get("headers")
-        .and_then(|v| v.as_object())
-        .map(|h| h.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
-        .unwrap_or_default();
-    headers.extend(crate::otlp::otel_headers(setting(options, d::OTEL_HEADERS_ENV).as_deref()));
-    let count = |k: &str, default: u64| o.get(k).and_then(serde_json::Value::as_u64).unwrap_or(default);
-    Ok(Some(Telemetry {
-        exporter: Arc::new(crate::otlp::Exporter::new(
-            &endpoint,
-            service,
-            headers,
-            count("batch", d::OTLP_BATCH),
-            count("queue", d::OTLP_QUEUE),
-        )?),
-        sample: o.get("sample").and_then(serde_json::Value::as_f64).unwrap_or(d::TELEMETRY_SAMPLE as f64),
-        interval: std::time::Duration::from_millis(count("interval", d::OTLP_INTERVAL)),
-        stop_timeout: std::time::Duration::from_millis(count("stopTimeout", d::OTLP_STOP_TIMEOUT)),
-        since: crate::otlp::now_nanos(),
-    }))
+/// Writes the line of each request to stdout: as text, or as JSON.
+fn log_writer(text: bool) -> LogWriter {
+    Arc::new(move |e: &LogEntry| {
+        if text {
+            let id = e.id.as_ref().map(|id| format!(" {id}")).unwrap_or_default();
+            println!("{} {} {} {}ms{id}", e.method, e.path, e.status, e.ms);
+        } else {
+            println!("{}", serde_json::to_string(e).unwrap_or_default());
+        }
+    })
 }
 
 fn too_large(limit: u64) -> Response {
-    let mut r = fyrqo::json_status(
-        &serde_json::json!({ "status": 413, "message": format!("Request body is larger than {limit} bytes") }),
-        413,
-    );
+    let mut r = fyrqo::schema::error_json(413, &format!("Request body is larger than {limit} bytes"));
     r.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
     r
 }
@@ -326,23 +339,9 @@ impl Server {
         {
             redact.extend(extra.iter().filter_map(|v| v.as_str()).map(str::to_lowercase));
         }
-        let logs: Option<LogWriter> = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs"))).map(|o| {
-            let text = o.get("format").and_then(|v| v.as_str()) == Some("text");
-            Arc::new(move |e: &LogEntry| {
-                if text {
-                    println!(
-                        "{} {} {} {}ms{}",
-                        e.method,
-                        e.path,
-                        e.status,
-                        e.ms,
-                        e.id.as_ref().map(|i| format!(" {i}")).unwrap_or_default()
-                    );
-                } else {
-                    println!("{}", serde_json::to_string(e).unwrap_or_default());
-                }
-            }) as LogWriter
-        });
+        let as_text = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
+            .map(|o| o.get("format").and_then(|v| v.as_str()) == Some("text"));
+        let logs = as_text.map(log_writer);
         #[cfg(not(feature = "compression"))]
         if options.compression().is_some() {
             eprintln!(
@@ -354,8 +353,15 @@ impl Server {
             test_key: crate::test_hooks::start(&options, &app),
             app,
             env: Arc::new(options.env.clone()),
+            names: options
+                .r#static
+                .as_ref()
+                .and_then(|s| s.dir.as_ref())
+                .map(|dir| Names::read(dir.as_ref()))
+                .unwrap_or_default(),
             limit: options.limits.body_bytes.unwrap_or(d::BODY_LIMIT),
             trust: Trust::from_option(options.trust_proxy.as_ref()),
+            told_host: std::sync::Once::new(),
             #[cfg(feature = "compression")]
             compressor: options.compression().map(|c| Compressor::new(&c)),
             id_header,
@@ -372,19 +378,22 @@ impl Server {
             life_done: tokio::sync::Notify::new(),
             outbound: Arc::new(crate::outbound::Client::new(options.fetch.as_ref())),
             logs,
+            json_log: as_text == Some(false),
             slow_log: crate::observe::stderr_writer(),
             redact,
             options,
             draining: AtomicBool::new(false),
             inflight: AtomicUsize::new(0),
             tasks: TaskTracker::new(),
-            idle: tokio::sync::Notify::new(),
+            sending: Arc::default(),
+            sockets: TaskTracker::new(),
         }
     }
 
     /// Replaces the log writer (tests, custom sinks).
     pub fn with_logs(mut self, write: impl Fn(&LogEntry) + Send + Sync + 'static) -> Server {
         self.logs = Some(Arc::new(write));
+        self.json_log = false;
         self
     }
 
@@ -429,7 +438,8 @@ impl Server {
 
     /// The platform of work outside a request: `init`, and what a request's platform starts from.
     fn background(&self) -> ServerPlatform {
-        ServerPlatform::background(self.env.clone(), self.tasks.clone(), self.outbound.clone())
+        let platform = ServerPlatform::background(self.env.clone(), self.tasks.clone(), self.outbound.clone());
+        ServerPlatform { json_log: self.json_log, ..platform }
     }
 
     pub fn draining(&self) -> bool {
@@ -445,11 +455,12 @@ impl Server {
     pub fn capacity(&self) -> Option<&Arc<crate::capacity::Capacity>> {
         self.capacity.as_ref()
     }
-    /// Resolves when no request is in flight and background tasks have finished.
+    /// Resolves when no request is in flight, no answer but an event stream is still made, and background tasks have
+    /// finished.
     pub async fn idle(&self) {
         loop {
-            let notified = self.idle.notified();
-            if self.inflight() == 0 {
+            let notified = self.sending.less.notified();
+            if self.inflight() == 0 && self.sending.count.load(Ordering::SeqCst) == 0 {
                 break;
             }
             notified.await;
@@ -458,27 +469,9 @@ impl Server {
         self.tasks.wait().await;
     }
 
-    /// Sends the queued spans and the metrics to the collector (`telemetry`); nothing without it.
-    pub async fn flush_telemetry(&self) {
-        if let Some(t) = &self.telemetry {
-            t.exporter.flush(self.counts(t)).await;
-        }
-    }
-
-    /// The last send, once `onStop` has run: at most `telemetry.stopTimeout`, and no more than is `left` for the stop.
-    pub async fn stop_telemetry(&self, left: std::time::Duration) {
-        if let Some(t) = &self.telemetry {
-            t.exporter.stop(left.min(t.stop_timeout), self.counts(t)).await;
-        }
-    }
-
-    fn counts(&self, t: &Telemetry) -> Option<crate::otlp::Counts> {
-        self.metrics.as_ref().map(|m| (m.snapshot(), self.inflight(), t.since))
-    }
-
-    /// How often `flush_telemetry` runs, when `telemetry` is on.
-    pub fn telemetry_interval(&self) -> Option<std::time::Duration> {
-        self.telemetry.as_ref().map(|t| t.interval)
+    /// Ends the connections to the app's channels, each with its `leave`.
+    pub(crate) async fn close_channels(&self) {
+        self.app.close_channels().await;
     }
 
     /// Handles one request. `remote`: the socket peer address.
@@ -597,7 +590,21 @@ impl Server {
                 span_id: trace.as_ref().map(|t| t.span_id.clone()),
             });
         }
-        response
+        self.until_sent(response)
+    }
+
+    /// Counts an answer in pieces until the last one is out: a stop waits for it. An event stream may have no end.
+    fn until_sent(&self, response: Response) -> Response {
+        if !matches!(response.body(), Body::Stream(_)) || is_event_stream(&response) {
+            return response;
+        }
+        let unsent = Unsent::new(&self.sending);
+        response.map(|body| match body {
+            Body::Stream(chunks) => Body::stream(chunks.inspect(move |_| {
+                let _ = &unsent;
+            })),
+            body => body,
+        })
     }
 
     /// A request's path and query as the logs write it: the query's secrets redacted.
@@ -613,6 +620,7 @@ impl Server {
         observe: fyrqo::timing::Observe,
     ) -> (Response, Option<String>, Option<String>, String) {
         let (mut parts, body) = request.into_parts();
+        fyrqo::http_rules::one_line_each(&mut parts.headers);
         let remote = conn.remote.clone();
         let mut ip = remote.clone();
         let mut scheme = parts.uri.scheme_str().unwrap_or("http").to_string();
@@ -629,8 +637,17 @@ impl Server {
             if let Some(p) = fwd.proto.filter(|p| p == "http" || p == "https") {
                 scheme = p;
             }
+            // An entry of `Forwarded` is the proxy's as a whole. `X-Forwarded-Host` passes through one that does not
+            // know it.
+            let asked = self.options.forwarded_host;
             if let Some(h) = fwd.host.filter(|h| valid_host(h)) {
-                host = h;
+                if standard || asked.unwrap_or(fyrqo::defaults::FORWARDED_HOST) {
+                    host = h;
+                } else if asked.is_none() && h != host {
+                    self.told_host.call_once(|| {
+                        eprintln!("[fyrqo] X-Forwarded-Host is {h} and Host is {host}: the server goes by Host, as a visitor can send the other one too. Set `server.forwardedHost: true` when your proxy writes it, or `false` to end this message.");
+                    });
+                }
             }
         }
         let path_and_query = parts.uri.path_and_query().map_or("/", |p| p.as_str()).to_string();
@@ -647,7 +664,7 @@ impl Server {
         if let Some(uri) = uri {
             parts.uri = uri;
         }
-        let path = parts.uri.path().to_string();
+        let path = fyrqo::url::pathname(parts.uri.path());
         let log_path = path_and_query.clone();
         let id = self.id_header.as_ref().map(|h| {
             let incoming = if self.trust == Trust::None {
@@ -677,6 +694,10 @@ impl Server {
         }
         if conn.admin {
             return (fyrqo::text("Not Found", 404), id, ip, log_path);
+        }
+        // Its channels are closed. The client tries again, and another server answers.
+        if self.draining() && parts.method == http::Method::GET && path.starts_with(d::CHANNEL_PREFIX) {
+            return (crate::capacity::busy(d::START_RETRY_AFTER), id, ip, log_path);
         }
         let gone = parts.extensions.remove::<Gone>().map(|visitor| visitor.0);
         // Past the internal endpoints, which answer at once: the reserve (RFC 0026). The permit is held until the
@@ -718,12 +739,18 @@ impl Server {
         };
         if let Some(s) = &self.options.r#static
             && s.dir.as_deref().is_some_and(|d| !d.is_empty())
-            && let Some(file) =
-                serve_file(&parts.method, &path, &search_of(&parts.uri), &parts.headers, s, &|address| {
+            && let Some(file) = serve_file(
+                &parts.method,
+                &path,
+                &search_of(&parts.uri),
+                &parts.headers,
+                (s, Some(&self.names)),
+                &|address| {
                     let env = |name: &str| self.env.get(name).cloned().or_else(|| std::env::var(name).ok());
                     self.app.page(&parts, address, &env)
-                })
-                .await
+                },
+            )
+            .await
         {
             return (file, id, ip, log_path);
         }
@@ -736,8 +763,7 @@ impl Server {
         match while_here(gone.as_ref(), ready).await {
             Some(true) => {}
             Some(false) => {
-                let mut r =
-                    fyrqo::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
+                let mut r = fyrqo::schema::error_json(503, "Service Unavailable");
                 r.headers_mut().insert(header::RETRY_AFTER, d::START_RETRY_AFTER.into());
                 return (r, id, ip, log_path);
             }

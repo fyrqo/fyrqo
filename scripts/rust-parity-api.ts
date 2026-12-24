@@ -28,12 +28,13 @@ const semanticsCases: Case[] = [
     { path: `/api/semantics/missing?as=${as}` },
     { path: `/api/semantics/missing?as=${as}&name=x` },
   ]),
-  // A body that is what its type says, and three that are not.
+  // A body that is what its type says, three that are not, and one that is no JSON.
   ...[
     '{"name":"Ada","tags":["ab","c"],"team":{"name":"blue"}}',
     '{"name":"Bo","tags":[],"team":null}',
     '{"name":5,"tags":["ab"]}',
     'null',
+    '{"name":',
   ].flatMap((body) =>
     ['', '?caught'].map((query) => ({
       path: `/api/semantics/missing${query}`,

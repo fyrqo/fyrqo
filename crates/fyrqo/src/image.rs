@@ -10,11 +10,6 @@ use crate::js::{Value, number_to_string};
 #[cfg(feature = "renderer")]
 use crate::render::Render;
 
-/// An image import: the `ImageSource` the build wrote into the compiled app.
-pub fn source(json: &str) -> Value {
-    crate::js::parse(json).unwrap_or_default()
-}
-
 /// The `images` options when the build wrote none.
 pub fn default_options() -> Value {
     let nums = |v: &[u64]| Value::array(v.iter().map(|n| Value::Number(*n as f64)).collect());

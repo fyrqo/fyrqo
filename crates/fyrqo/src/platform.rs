@@ -2,13 +2,14 @@
 
 use crate::{BoxFuture, MaybeSend, MaybeSync, Result, Value};
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 
 mod current;
 mod shared;
 #[doc(hidden)]
 pub use current::forget_running;
 pub use current::{Scoped, current, inherit, scope, set_current};
-pub(crate) use current::{SharedRun, adopt, background, outside, running, unvisited};
+pub(crate) use current::{SharedRun, adopt, background, is_telling, outside, running, telling, unvisited};
 pub(crate) use shared::{Joint, Life, TURN_PAUSE, look_for};
 
 /// Cancels a timer `Platform::timer` armed.
@@ -59,6 +60,12 @@ pub trait Platform: MaybeSend + MaybeSync {
     fn now_ms(&self) -> f64;
     /// Resolves after `ms` milliseconds (render timeouts).
     fn sleep(&self, ms: u64) -> BoxFuture<'static, ()>;
+    /// Runs `call`, a function of the app without `async`, which may take long. A host that has other requests on this
+    /// thread lets them go on meanwhile. `quick` is for the host, one count for each function.
+    fn block(&self, quick: &AtomicU32, call: &mut dyn FnMut()) {
+        let _ = quick;
+        call();
+    }
     /// Sends one request of a `fetch` call (RFC 0025): no redirect followed, the body left for the code to read.
     /// [`crate::fetch`] does the rest (redirects, limits, the deadline), the same on every host. `Err`: why the
     /// exchange failed (a refused connection, a TLS error), which the code sees as `TypeError: fetch failed`. A host
@@ -95,6 +102,10 @@ pub trait Platform: MaybeSend + MaybeSync {
     /// This request's id, when the host makes them (`fyrqo-server`'s `requestId`).
     fn request_id(&self) -> Option<String> {
         None
+    }
+    /// Whether the host writes its log as JSON (`logs()`): an error of the app is one line `{"error":{…}}` then.
+    fn json_log(&self) -> bool {
+        false
     }
     /// The request's trace id, when the host traces requests (`fyrqo-server`'s `telemetry`).
     fn trace_id(&self) -> Option<String> {

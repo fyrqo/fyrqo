@@ -70,7 +70,22 @@ describe('error pages', () => {
       expect(await res.text()).toContain('docs-404:404')
     }
     const res = await handler(get('/docs/a', 'application/json'), platform)
-    expect(res.headers.get('content-type')).toContain('application/json')
+    expect(res.headers.get('content-type')).toBe('application/problem+json')
+  })
+
+  test('nobody keeps the 404 of an address no route has: the next release may have it', async () => {
+    const handler = app({
+      default: () => 'x' as never,
+      loader: () => {
+        throw notFound()
+      },
+    })
+    const cache = async (path: string, accept?: string) =>
+      (await handler(get(path, accept))).headers.get('cache-control')
+    expect(await cache('/_fyrqo/styles-old.css', 'text/css,*/*;q=0.1')).toBe('no-store')
+    expect(await cache('/_fyrqo/styles-old.css')).toBe('no-store')
+    // A route's own 404 as JSON is the app's to keep or not.
+    expect(await cache('/docs/a', 'application/json')).toBeNull()
   })
 
   test('a thrown error(…) renders the nearest +error inside its layouts', async () => {
@@ -190,7 +205,7 @@ describe('error pages', () => {
       },
     })(get('/docs/a', 'application/json'))
     expect(res.status).toBe(422)
-    expect(await res.json()).toEqual({ status: 422, message: 'Bad input' })
+    expect(await res.json()).toMatchObject({ status: 422, detail: 'Bad input' })
   })
 
   test('without any error page, a plain page is returned', async () => {

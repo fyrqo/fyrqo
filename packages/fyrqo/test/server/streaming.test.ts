@@ -1,6 +1,16 @@
 import { describe, expect, test } from 'bun:test'
 import { STATE_KEY } from '#config/keys'
-import { Await, currentScope, ErrorBoundary, Suspense } from '#core'
+import {
+  Await,
+  createContext,
+  currentScope,
+  ErrorBoundary,
+  For,
+  provide,
+  Suspense,
+  signal,
+  useContext,
+} from '#core'
 import type { LayoutModule, PageModule } from '#router'
 import { createHandler, defer } from '../../src/server/index.ts'
 import {
@@ -83,6 +93,40 @@ describe('renderToStream', () => {
     ).toEqual(['2:[fast]<fyrqo-suspense id="fq3">…</fyrqo-suspense>', '3:[inner]', '1:[slow]'])
   })
 
+  test('what a fallback waits for never stands in the place of the content', async () => {
+    const Late = async (props: { text: string }) => html(await later(props.text, 1))
+    const content = (v: string) => join(`[${v}]`, c(Late, { text: 'a' }), later('b', 1)) as never
+    const waiting = () => join(c(Late, { text: 'please ' }), later('wait', 1)) as never
+    const regions = [
+      () =>
+        c(Await<string>, {
+          value: later('value', 20),
+          get fallback() {
+            return waiting()
+          },
+          children: content,
+        }),
+      () =>
+        c(Suspense, {
+          get fallback() {
+            return waiting()
+          },
+          get children() {
+            return Await({ value: later('value', 20), children: content })
+          },
+        }),
+    ]
+    for (const region of regions) {
+      const page = () => join(region(), later('!', 1))
+      const stream = await renderToStream(page, rctx())
+      expect(stream.shell).toBe('<fyrqo-suspense id="fq1">please wait</fyrqo-suspense>!')
+      expect(await collect(stream.chunks)).toEqual([
+        '<template data-fq="1">[value]ab</template><fyrqo-swap></fyrqo-swap>',
+      ])
+      expect(await renderToStringAsync(page, rctx())).toBe('[value]ab!')
+    }
+  })
+
   test('data outside any Suspense region holds the shell until it arrives', async () => {
     const stream = await renderToStream(
       () => join(html('<b>'), later('ready', 10), html('</b>')),
@@ -105,6 +149,56 @@ describe('renderToStream', () => {
     )
     expect(out).toBe('<span>user 1</span><span>user 2</span>!')
     expect(calls).toBe(2)
+  })
+
+  describe('what comes after a part keeps its place when a later pass shows more of that part', () => {
+    const Side = async (): Promise<unknown> => html(await later('side', 1))
+    const Row = (p: { id: number }): unknown => html(`<li>${p.id}</li>`)
+    const Slow = async (p: { id: number }): Promise<unknown> =>
+      html(`<li>slow ${await later(p.id, 2)}</li>`)
+    const Rows = (p: { ids: number[] }): unknown =>
+      c(For<number, never>, { each: p.ids, children: (id) => c(Row, { id }) as never })
+    const Late = async (): Promise<unknown> => c(Rows, { ids: await later([1, 2], 5) })
+    const ids = (show: (ids: number[]) => unknown): unknown =>
+      c(Await<number[]>, { value: later([1, 2], 5), children: (v) => show(v) as never })
+
+    const parts: Record<string, [part: () => unknown, shown: string]> = {
+      'the rows of an <Await>': [() => ids((v) => c(Rows, { ids: v })), '<li>1</li><li>2</li>'],
+      'its async components': [
+        () => ids((v) => v.map((id) => c(Slow, { id }))),
+        '<li>slow 1</li><li>slow 2</li>',
+      ],
+      'a promise in its list': [() => ids((v) => [v.length, later(' rows', 1)]), '2 rows'],
+      'the rows of an async component': [() => c(Late, {}), '<li>1</li><li>2</li>'],
+    }
+    for (const [name, [part, shown]] of Object.entries(parts))
+      test(name, async () => {
+        const page = (): unknown => join(part(), c(Side, {}), later('!', 1))
+        expect(await renderToStringAsync(page, rctx())).toBe(`${shown}side!`)
+        const region = {
+          fallback: '…',
+          get children() {
+            return page() as never
+          },
+        }
+        const stream = await renderToStream(
+          () => join(c(Suspense, region), c(Side, {}), later('?', 1)),
+          rctx(),
+        )
+        expect(stream.shell).toBe('<fyrqo-suspense id="fq1">…</fyrqo-suspense>side?')
+        expect((await collect(stream.chunks)).join('')).toContain(`>${shown}side!</template>`)
+      })
+
+    test('a condition that another component changes', async () => {
+      const name = signal('')
+      const Names = async (): Promise<unknown> => {
+        name.value = await later('bea', 2)
+        return 'names '
+      }
+      const page = (): unknown =>
+        join(() => name.value && c(Row, { id: 3 }), c(Names, {}), c(Side, {}))
+      expect(await renderToStringAsync(page, rctx())).toBe('<li>3</li>names side')
+    })
   })
 
   test('an island rendered after an `await` in an async component still becomes interactive', async () => {
@@ -205,6 +299,160 @@ describe('renderToStream', () => {
     expect(out).toBe('[db down]{db down}')
   })
 
+  test('an ErrorBoundary shows its fallback for whatever fails in it', async () => {
+    const down = async (): Promise<never> => {
+      await later(0, 1)
+      throw new Error('down')
+    }
+    const around = (children: () => unknown, fallback: (e: Error) => unknown): unknown =>
+      c(ErrorBoundary, {
+        fallback: (e) => fallback(e as Error) as never,
+        get children() {
+          return children() as never
+        },
+      })
+    const says = (e: Error): unknown => html(`[${e.message}]`)
+    const beside = html('<b>beside</b>')
+    const throws = (): never => {
+      throw new Error('down')
+    }
+    const views: Record<string, () => unknown> = {
+      'an async component': () => c(down, {}),
+      'one beside something else': () => [beside, c(down, {})],
+      'a promise': () => down(),
+      'a row': () => c(For<number, never>, { each: [1, 2], children: () => c(down, {}) as never }),
+      'what is worked out last': () => [beside, throws],
+    }
+    for (const [name, view] of Object.entries(views)) {
+      const page = (): unknown => join(around(view, says), '!')
+      expect([name, await renderToStringAsync(page, rctx())]).toEqual([name, '[down]!'])
+    }
+    // What it shows may wait too. That is not what the children waited for in the same place.
+    const Side = async (): Promise<unknown> => html(await later('side', 1))
+    const Sorry = async (): Promise<unknown> => html(await later('sorry ', 3))
+    const Waits = (): unknown => Await({ value: down(), children: () => 'never' })
+    const page = (): unknown =>
+      join(
+        around(
+          () => [c(Waits, {}), c(Side, {})],
+          () => c(Sorry, {}),
+        ),
+        c(Side, {}),
+      )
+    expect(await renderToStringAsync(page, rctx())).toBe('sorry side')
+  })
+
+  describe('a region that fails when the page is sent already', () => {
+    type View = () => unknown
+    const fails = (why = 'down'): Promise<string> =>
+      new Promise((_, reject) => setTimeout(() => reject(new Error(why)), 5))
+    const waits = (value: unknown, show = (v: unknown): unknown => html(`${v}`)): unknown =>
+      Await({ value, children: (v) => show(v) as never })
+    const region = (children: View): unknown =>
+      Suspense({
+        fallback: html('…') as never,
+        get children() {
+          return children() as never
+        },
+      })
+    const around = (children: View, fallback: (e: Error) => unknown): unknown =>
+      ErrorBoundary({
+        fallback: (e) => fallback(e as Error) as never,
+        get children() {
+          return children() as never
+        },
+      })
+    const says = (e: Error): unknown => html(`[${e.message}]`)
+    const throws = (): never => {
+      throw new Error('worse')
+    }
+    /** What replaces the regions of `view`, in the order they finish, and what `onError` heard. */
+    async function sent(view: View, timeout = 1000): Promise<[parts: string[], heard: string[]]> {
+      const heard: string[] = []
+      const onError = (e: unknown): void => void heard.push((e as Error).message)
+      const stream = await renderToStream(() => join(view()), rctx(), { timeout, onError })
+      expect(stream.shell).toContain('…')
+      const chunks = await collect(stream.chunks)
+      const html = chunks.map((c) => c.slice(c.indexOf('>') + 1, c.indexOf('</template>')))
+      return [html, heard]
+    }
+
+    test('shows what the boundary around it shows, and nobody else hears of the error', async () => {
+      const views: [View, string[]][] = [
+        [() => around(() => region(() => waits(fails())), says), ['[down]']],
+        // It fails while it renders what came.
+        [() => around(() => region(() => waits(later(1, 5), throws)), says), ['[worse]']],
+        // Two regions, each with its own error.
+        [
+          () =>
+            around(
+              () => [region(() => waits(fails('one'))), region(() => waits(fails('two')))],
+              says,
+            ),
+          ['[one]', '[two]'],
+        ],
+        // The nearest one, also from a region inside a region.
+        [() => around(() => region(() => around(() => waits(fails()), says)), throws), ['[down]']],
+        // A region that comes after something else.
+        [() => around(() => ['also ', () => region(() => waits(fails()))], says), ['[down]']],
+        [
+          () =>
+            around(
+              () => region(() => waits(later(1, 5), () => region(() => waits(fails())))),
+              says,
+            ),
+          ['<fyrqo-suspense id="fq2">…</fyrqo-suspense>', '[down]'],
+        ],
+        // One that fails itself leaves it to the next one.
+        [() => around(() => around(() => region(() => waits(fails())), throws), says), ['[worse]']],
+        // What it shows may wait too, and its components are its own.
+        [
+          () => {
+            const Failing = async (): Promise<unknown> => html(await fails())
+            const Shown = async (): Promise<unknown> => html(await later('sorry', 5))
+            return around(
+              () => region(() => c(Failing, {})),
+              () => c(Shown, {}),
+            )
+          },
+          ['sorry'],
+        ],
+      ]
+      for (const [view, parts] of views) {
+        expect(await sent(view)).toEqual([parts, []])
+      }
+    })
+
+    test('data that takes too long is such an error; without a boundary the fallback stays', async () => {
+      const late = (): unknown => region(() => waits(new Promise(() => {})))
+      // In the words of the error page, on the Rust server too (`crates/fyrqo/tests/app.rs`).
+      const [shown, unheard] = await sent(() => around(late, says), 20)
+      expect([shown, unheard]).toEqual([['[The page took too long to load]'], []])
+      const [none, heard] = await sent(late, 20)
+      expect([none, heard.length]).toEqual([[], 1])
+      expect(await sent(() => region(() => waits(fails())))).toEqual([[], ['down']])
+    })
+
+    test('a region has the contexts around it also when it streams', async () => {
+      const Theme = createContext('light')
+      const themed = (): unknown => html(useContext(Theme))
+      const [parts] = await sent(() =>
+        provide(Theme, 'dark', () =>
+          region(() =>
+            waits(later(1, 5), () =>
+              join(
+                themed(),
+                region(() => waits(later(1, 5), themed)),
+              ),
+            ),
+          ),
+        ),
+      )
+      expect(parts[0]).toStartWith('dark')
+      expect(parts[1]).toBe('dark')
+    })
+  })
+
   test('timeouts: the shell fails; a late region keeps its fallback', async () => {
     const never = new Promise(() => {})
     await expect(renderToStream(() => join(never), rctx(), { timeout: 20 })).rejects.toBeInstanceOf(
@@ -227,7 +475,8 @@ describe('renderToStream', () => {
     console.error = original
     expect(stream.shell).toContain('waiting')
     expect(chunks).toEqual([])
-    expect(errors.length).toBe(1)
+    // (What an earlier test left running can log in the meantime.)
+    expect(errors.filter((line) => String(line).includes('streamed region')).length).toBe(1)
   })
 })
 

@@ -57,7 +57,7 @@ export function initialize(
       throw error
     }
     console.log(
-      'Created ' + target + '. Review the files, then use bun run dev after installation.',
+      'Created ' + target + '. Review the files, then use bunx fyrqo dev after installation.',
     )
     if (!options.template)
       console.log('Use --include and --exclude on a build to select routes for each deployment.')

@@ -118,6 +118,16 @@ export function problemJson(body: object, status: number): Response {
   })
 }
 
+/**
+ * An error as a server writes it for a request that does not take HTML: an RFC 9457 problem. `message` repeats
+ * `detail`, where clients of earlier versions read it.
+ */
+export const errorJson = (status: number, detail: string): Response =>
+  problemJson(
+    { type: 'about:blank', title: statusTitle(status), status, detail, message: detail },
+    status,
+  )
+
 /** A `Content-Type` (or `Accept` range) without its parameters, lowercase: `application/json`; `''` for none. */
 export const mediaType = (header: string | null | undefined): string =>
   (header ?? '').split(';')[0]?.trim().toLowerCase() ?? ''

@@ -1,6 +1,6 @@
 /**
  * The SQLite drivers: `ctx.db` on SQLite, and `ctx.kv` in a SQLite table. `bun:sqlite` on Bun, `node:sqlite` on
- * Node (22.5+) and Deno (2.2+). One connection per store, opened on first use. Stores may share a file: reads pass a
+ * Node (22.13+) and Deno (2.2+). One connection per store, opened on first use. Stores may share a file: reads pass a
  * transaction that is open on another connection, and writes take turns (`turns.ts`).
  */
 
@@ -10,7 +10,9 @@ import {
   SQLITE_KV_SWEEP_WRITES,
   SQLITE_PATH,
 } from '#config/defaults'
-import { enter, isBusy, leave, patiently, pause } from './turns.ts'
+import { makeFolder } from './fs-files.ts'
+import { oneStatement } from './one-statement.ts'
+import { enter, inLoop, isBusy, leave, patiently, pause } from './turns.ts'
 import type { Database, KvStore, RunResult, SqlStatement } from './types.ts'
 import { encode, expired, expiresAt } from './values.ts'
 
@@ -28,15 +30,23 @@ interface Opened {
   file: string
 }
 
-/** Values as SQLite takes them: `undefined` is `NULL`, booleans are 0 and 1 (as on the Rust runtime). */
+/** Values as SQLite takes them: `undefined` is `NULL`, booleans are 0 and 1, `-0` is 0 (as on the Rust runtime). */
 export const bind = (params: readonly unknown[]): unknown[] =>
   params.map((p) => {
     if (p != null && typeof p === 'object' && !ArrayBuffer.isView(p) && !(p instanceof ArrayBuffer))
       throw new TypeError(
         'SQLite parameters must be scalar. Encode arrays and objects as JSON first.',
       )
-    return p === undefined ? null : typeof p === 'boolean' ? (p ? 1 : 0) : p
+    // Bun would keep its lowest 64 bits.
+    if (typeof p === 'bigint' && BigInt.asIntN(64, p) !== p)
+      throw new RangeError(`SQLite has 64 bits for a whole number: ${p} does not fit.`)
+    return p === undefined ? null : typeof p === 'boolean' ? (p ? 1 : 0) : p === 0 ? 0 : p
   })
+
+/** Node has SQLite from 22.5 on, and without a flag from 22.13 on. */
+const missing = (cause: unknown): never => {
+  throw new Error('SQLite needs Node 22.13 or later (or Bun, or Deno 2.2 or later).', { cause })
+}
 
 async function driver(path: string): Promise<Connection> {
   // Module names built at run time (bundlers fold plain constants): each runtime loads its own,
@@ -47,21 +57,51 @@ async function driver(path: string): Promise<Connection> {
     return new Database(path)
   }
   const name = ['node', 'sqlite'].join(':')
-  const { DatabaseSync } = (await import(name)) as {
-    DatabaseSync: new (path: string) => Connection
+  const { DatabaseSync } = (await import(name).catch(missing)) as {
+    DatabaseSync: new (path: string) => NodeConnection
   }
-  return new DatabaseSync(path)
+  const c = new DatabaseSync(path)
+  return {
+    close: () => c.close(),
+    prepare: (sql) => {
+      const statement = c.prepare(sql)
+      statement.setReadBigInts(true)
+      return {
+        all: (...params) => statement.all(...params.map(whole)),
+        run: (...params) => statement.run(...params.map(whole)),
+      }
+    },
+  }
+}
+
+interface NodeConnection extends Connection {
+  prepare(sql: string): Prepared & { setReadBigInts(enabled: boolean): void }
+}
+
+/**
+ * `node:sqlite` stores every number as a decimal, so `4711` in a text column became "4711.0", and it refuses to read
+ * a whole number that JavaScript would round. As BigInts, whole numbers go in and out as on Bun and in Rust.
+ */
+const whole = (p: unknown): unknown => (Number.isSafeInteger(p) ? BigInt(Number(p)) : p)
+
+/** A statement of the app's. */
+const prepare = (c: Connection, sql: string): Prepared => {
+  oneStatement(sql)
+  return c.prepare(sql)
 }
 
 /** Plain objects, column order kept (like the Rust driver). */
 const rows = <T>(c: Connection, sql: string, params: readonly unknown[]): T[] =>
-  c
-    .prepare(sql)
+  prepare(c, sql)
     .all(...bind(params))
-    .map((r) => ({ ...(r as object) })) as T[]
+    .map((r) => {
+      const row: Record<string, unknown> = { ...(r as object) }
+      for (const name in row) if (typeof row[name] === 'bigint') row[name] = Number(row[name])
+      return row
+    }) as T[]
 
 function exec(c: Connection, sql: string, params: readonly unknown[]): RunResult {
-  const r = c.prepare(sql).run(...bind(params))
+  const r = prepare(c, sql).run(...bind(params))
   return { changes: Number(r.changes), lastInsertRowid: Number(r.lastInsertRowid) }
 }
 
@@ -101,9 +141,9 @@ function transactionHandle(c: Connection, depth: number, live: () => boolean): D
   }
   return {
     dialect: 'sqlite',
-    query: async (sql, params = []) => rows(open(), sql, params),
-    run: async (sql, params = []) => exec(open(), sql, params),
-    batch: async (statements) => batchOn(open(), statements),
+    query: async (sql, params = []) => inLoop(rows(open(), sql, params)),
+    run: async (sql, params = []) => inLoop(exec(open(), sql, params)),
+    batch: async (statements) => inLoop(batchOn(open(), statements)),
     async transaction<T>(fn: (tx: Database) => Promise<T>): Promise<T> {
       const name = `fyrqo_tx${depth}`
       open().prepare(`SAVEPOINT ${name}`).run()
@@ -125,18 +165,34 @@ function transactionHandle(c: Connection, depth: number, live: () => boolean): D
 /** How long a write waits for another writer, from `since` on: the milliseconds left. */
 const waitFrom = (since: number): number => since + SQLITE_BUSY_TIMEOUT - performance.now()
 
-/** WAL, so that reads and the one writer of a file don't wait for each other. The mode stays in the file. */
+/**
+ * A new file gets WAL, so that reads and its one writer don't wait for each other. The mode stays in the file, so one
+ * that exists keeps its own: other programs and a backup may count on it, and a file that can only be read has no other.
+ */
 async function connect(path: string): Promise<Opened> {
-  const c = await driver(path)
+  const c = await driver(path).catch(async (e: unknown) => {
+    // A `file:` address names its file in its own way.
+    if (path.startsWith('file:')) throw e
+    await makeFolder(path)
+    return driver(path)
+  })
   try {
     const [main] = rows<{ file: string | null }>(c, 'PRAGMA database_list', [])
     const file = main?.file ?? ''
     const start = performance.now()
-    if (file)
-      await patiently(
+    if (file) {
+      const isNew = await patiently(
         () => waitFrom(start),
-        () => c.prepare('PRAGMA journal_mode = WAL').all(),
+        () => {
+          const [size] = rows<{ page_count: number }>(c, 'PRAGMA page_count', [])
+          if (size?.page_count !== 0) return false
+          c.prepare('PRAGMA journal_mode = WAL').all()
+          return true
+        },
       )
+      // A server started in another folder than before begins with one.
+      if (isNew) console.warn(`[fyrqo] new, empty database: ${file}`)
+    }
     return { c, file }
   } catch (error) {
     c.close()
@@ -190,11 +246,11 @@ function connection(path: string) {
       const o = await open()
       if (passes || queued === 0)
         try {
-          return f(o.c)
+          return inLoop(f(o.c))
         } catch (e) {
           if (!isBusy(e)) throw e
         }
-      return inTurn(o, 'short', (left) => patiently(left, () => f(o.c)))
+      return inLoop(await inTurn(o, 'short', (left) => patiently(left, () => f(o.c))))
     },
     async transaction<T>(fn: (tx: Database) => Promise<T>): Promise<T> {
       const o = await open()
@@ -305,7 +361,7 @@ export function sqliteKv(path = SQLITE_PATH): KvStore {
       return Number(r.value)
     },
     async set(key, value, options) {
-      const text = encode(value)
+      const text = encode(key, value)
       await write((c) =>
         exec(c, 'INSERT OR REPLACE INTO fyrqo_kv (key, value, expires) VALUES (?, ?, ?)', [
           key,

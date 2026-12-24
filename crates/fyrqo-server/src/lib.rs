@@ -4,7 +4,7 @@
 //! same features, options and defaults as `@fyrqo/serve` on Bun, Node and Deno: static files
 //! (ranges, ETag/304), brotli/gzip, body limits and timeouts, `trustProxy`, request ids, a
 //! health endpoint, access logs, graceful shutdown, a CPU reserve with a bounded queue (RFC 0026), and
-//! `--port`/`--host`/`--mode`/`--workers` flags.
+//! `--port`/`--host`/`--include`/`--workers` flags.
 //!
 //! ```no_run
 //! # async fn run(app: fyrqo::App) -> std::io::Result<()> {
@@ -33,11 +33,15 @@ pub mod files;
 #[cfg(feature = "tls")]
 pub mod h3;
 pub mod host;
+mod http2;
+mod idle;
 pub mod jobs;
 pub mod listen;
 pub mod listeners;
+mod lookout;
 pub mod metrics;
 pub mod observe;
+mod open_files;
 pub mod options;
 pub mod otlp;
 pub mod outbound;
@@ -76,18 +80,16 @@ pub use host::{Running, serve};
 pub use options::ServeOptions;
 pub use server::{Fetch, FetchFn, LogEntry, Server, ServerPlatform};
 pub use service::FetchService;
-pub use start::start;
+pub use start::{exit_code, start};
 
 /// Runs `app` until a shutdown signal: reads `server.json` options if given and the process
-/// arguments. The usual `main` of a Fyrqo Rust app.
+/// arguments. The usual `main` of a Fyrqo Rust app, with [`exit_code`].
 pub fn run(app: impl Fetch, options: ServeOptions) -> std::io::Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     // `workers` threads (RFC 0026): known before the runtime starts.
     let rt = capacity::runtime(&options, &argv)?;
     rt.block_on(async move {
-        let running = serve(std::sync::Arc::new(app), options, argv).await?;
-        println!("{}", running.banner());
-        running.wait().await;
+        serve(std::sync::Arc::new(app), options, argv).await?.run().await;
         Ok(())
     })
 }

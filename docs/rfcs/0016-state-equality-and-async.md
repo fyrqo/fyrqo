@@ -174,7 +174,8 @@ const product = resource(
 - **Shared cache.** Resources with the same key share one in-memory entry and one request in flight.
   `invalidate(key | prefix | predicate)` marks entries stale and refetches the ones in use. The cache is bounded:
   an entry nothing uses is freed after `gcTime` (default 5 minutes), and past `maxEntries` the oldest go first
-  (defaults in `defaults.ts`; RFC 0017). `cacheKey` (persisted) stays for instant revisits.
+  (defaults in `defaults.ts`; RFC 0017). `cacheKey` (persisted) stays for instant revisits: at most `maxEntries`
+  copies each, for the browser code of the build that saved them, or for the resource's own `version`.
 - **State.** `status: 'idle' | 'loading' | 'refreshing' | 'success' | 'error'`, next to `data`, `error`,
   `loading` and `updatedAt`. `<Suspense>` and `<Await>` work with resources as they do with promises.
 - **Mutations:**
@@ -279,6 +280,9 @@ cart.$patch({})       // type error: writable: false hides $patch and $reset
   function).
 - `writable: false` removes `$patch`, `$reset` and `$revert` from the store's type, so only its functions change it.
   The default stays `true`, so existing stores keep working.
+- The `$` members know the store's fields and what each holds: `StoreData<T>` is the type of a snapshot, `StorePatch<T>`
+  of a patch (it leaves out read-only fields). Names of fields (`$reset`, `pick`, `handoff`, `history({ fields })`) are
+  those of `StoreData<T>`: no functions and no constants.
 
 **Only on some routes.**
 

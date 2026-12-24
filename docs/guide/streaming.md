@@ -92,7 +92,9 @@ async function Forecast(props: { city: string }) {
 
 Put it inside a `<Suspense>` to stream it; otherwise the page waits for it. Each async component is called **once** per request, however the page renders.
 
-Islands inside an async component still become interactive on runtimes with `AsyncLocalStorage`: Bun, Node 22+, Deno, and Cloudflare with `nodejs_compat`. Where it's missing, an island rendered after an `await` stays static HTML and Fyrqo logs a warning. Render the island outside the async component, or pass it data from an `<Await>`. Async components run on the server only. In islands, use `<Await>` or `resource()`.
+What it returns may wait for more: another async component, a promise, an `<Await>` or a `<Suspense>` works there as anywhere else on the page, and contexts hold after an `await`. For that the TypeScript servers need a runtime with `AsyncLocalStorage`: Bun, Node 22+, Deno, and Cloudflare with `nodejs_compat`. Where it's missing, let the component `await` everything that it shows.
+
+Islands inside an async component become interactive on the same runtimes. Elsewhere an island rendered after an `await` stays static HTML and Fyrqo logs a warning. Render the island outside the async component, or pass it data from an `<Await>`. Async components run on the server only. In islands, use `<Await>` or `resource()`.
 
 ## Pages that wait: `+loading.tsx`
 
@@ -103,7 +105,7 @@ A route with a [`+loading.tsx`](/docs/loading-states) streams automatically. If 
 If a promise rejects, or gives an `error()` or another answer, which counts the same here:
 
 - `<Await error={(e) => …}>` shows that instead.
-- Otherwise the error goes to the nearest [`<ErrorBoundary>`](/docs/error-handling).
+- Otherwise the error goes to the nearest [`<ErrorBoundary>`](/docs/error-handling), inside the region or around it. One around a `<Suspense>` shows its fallback in the region's place; what it holds beside the region stays.
 - If nothing catches it, the region keeps its fallback and the error is logged on the server. The response status was already sent, so a region can't turn the page into a 500.
 
 A value the page doesn't show can fail too: the loader threw `notFound()`, a layout redirected, or no `<Await>` uses it.
@@ -121,7 +123,7 @@ Data gets 10 seconds by default. Change it with `renderTimeout` (milliseconds) i
 export default defineConfig({ app: { renderTimeout: 5000 } })
 ```
 
-Past the timeout, a region keeps its fallback. Data outside any region fails the page with **504**.
+Past the timeout, a region shows what the nearest `<ErrorBoundary>` shows, and keeps its fallback without one. Data outside any region fails the page with **504**.
 
 ## Where streaming happens
 
@@ -132,6 +134,6 @@ Past the timeout, a region keeps its fallback. Data outside any region fails the
 | Static sites and prerendered pages | Complete HTML: the build waits for every region. |
 | Client navigation | The router reads the whole response, with the progress bar, then shows it. |
 
-Streamed regions are put in place by a tiny inline script, about 140 bytes, added only to pages that stream. Without JavaScript, readers see the fallbacks, so don't defer content that matters to search engines. Prerendered and static pages are always complete.
+Streamed regions are put in place by a tiny inline script, under 0.25 KB compressed, added only to pages that stream. Without JavaScript, readers see the fallbacks, so don't defer content that matters to search engines. Prerendered and static pages are always complete.
 
 If you run behind nginx or another proxy, Fyrqo sets `X-Accel-Buffering: no` so the proxy doesn't hold the stream back.

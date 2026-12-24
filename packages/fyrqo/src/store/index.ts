@@ -32,10 +32,12 @@ export type {
   PersistOptions,
   ReadonlyStore,
   Store,
+  StoreData,
   StoreDefinition,
   StoreHistory,
   StoreMeta,
   StoreOptions,
+  StorePatch,
   UseStoreOptions,
 } from './store.ts'
 export { bootValue, defineStore, provideStore, readonly, select, useStore } from './store.ts'

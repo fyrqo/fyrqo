@@ -1,13 +1,25 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, jest, test } from 'bun:test'
 import {
+  brotliCompressSync,
   brotliDecompressSync,
+  constants,
   createBrotliDecompress,
   createGunzip,
   gunzipSync,
   gzipSync,
 } from 'node:zlib'
-import { COMPRESS_CACHE_ENTRIES, COMPRESS_CACHE_ENTRY_BYTES } from '../../src/config/defaults.ts'
+import type { RequestContext } from '#router'
+import {
+  BROTLI_QUALITY_STATIC,
+  COMPRESS_CACHE_ENTRIES,
+  COMPRESS_CACHE_ENTRY_BYTES,
+  COMPRESS_COPY_BYTES,
+  COMPRESS_COPY_WAIT,
+} from '../../src/config/defaults.ts'
 import { compressor, negotiate, streamCompress } from '../../src/serve/compress.ts'
+import { createServer } from '../../src/serve/server.ts'
+import { createHandler } from '../../src/server/handler.ts'
+import { json } from '../../src/server/responses.ts'
 
 const big = 'hello fyrqo '.repeat(200)
 const req = (accept: string, path = '/page', method = 'GET'): Request =>
@@ -17,6 +29,10 @@ const res = (
   type = 'text/html',
   extra: Record<string, string> = {},
 ): Response => new Response(body, { headers: { 'content-type': type, ...extra } })
+
+const bytes = async (r: Response): Promise<Buffer> => Buffer.from(await r.arrayBuffer())
+const atQuality = (text: string, quality: number): Buffer =>
+  brotliCompressSync(text, { params: { [constants.BROTLI_PARAM_QUALITY]: quality } })
 
 describe('negotiation', () => {
   test('prefers higher client quality, using server order for ties', () => {
@@ -109,7 +125,96 @@ describe('compressor', () => {
     const asset = (body: string): Response => res(body, 'text/javascript', { etag: '"v1"' })
     const one = await c.compress(req('br', '/_fyrqo/x.js'), asset(big))
     const two = await c.compress(req('br', '/_fyrqo/x.js'), asset('ignored because cached'))
-    expect(new Uint8Array(await two.arrayBuffer())).toEqual(new Uint8Array(await one.arrayBuffer()))
+    const best = atQuality(big, BROTLI_QUALITY_STATIC)
+    expect(await bytes(one)).toEqual(best)
+    expect(await bytes(two)).toEqual(best)
+  })
+  describe('a file that takes long to compress', () => {
+    const script = Array.from(
+      { length: 6000 },
+      (_, i) => `const v${i} = f(${(i * 7919) % 104_729})`,
+    )
+    const text = script.join('\n')
+    const ask = (one: ReturnType<typeof compressor>, name = 'long') =>
+      one.compress(req('br', `/_fyrqo/${name}.js`), res(text, 'text/javascript', { etag: '"v1"' }))
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+    test('other requests go on meanwhile', async () => {
+      const cold = compressor()
+      const order: string[] = []
+      const files = ['a', 'b', 'c'].map((name) => ask(cold, name).then(() => order.push('a file')))
+      setTimeout(() => order.push('another request'), 0)
+      await Promise.all(files)
+      expect(order).toEqual(['another request', 'a file', 'a file', 'a file'])
+    })
+    test('whoever waits too long gets it at the dynamic quality; the copy is for the next', async () => {
+      jest.useFakeTimers()
+      const cold = compressor()
+      const visitors = [ask(cold), ask(cold)]
+      jest.advanceTimersByTime(COMPRESS_COPY_WAIT)
+      const best = atQuality(text, BROTLI_QUALITY_STATIC)
+      for (const visitor of visitors) {
+        const got = await bytes(await visitor)
+        expect(brotliDecompressSync(got).toString()).toBe(text)
+        expect(got.length).toBeGreaterThan(best.length)
+      }
+      jest.useRealTimers()
+      expect(await bytes(await ask(cold))).toEqual(best)
+    })
+    test('all who wait too long get one copy, and other requests go on while it is made', async () => {
+      jest.useFakeTimers()
+      const cold = compressor()
+      const file = new TextEncoder().encode(text.repeat(10))
+      let opened = 0
+      const visitors = Array.from({ length: 5 }, () => {
+        const body = new ReadableStream<Uint8Array>(
+          {
+            pull(ctrl) {
+              opened++
+              ctrl.enqueue(file)
+              ctrl.close()
+            },
+          },
+          { highWaterMark: 0 },
+        )
+        return cold.compress(
+          req('br', '/_fyrqo/long.js'),
+          res(body, 'text/javascript', { etag: '"v1"' }),
+        )
+      })
+      jest.advanceTimersByTime(COMPRESS_COPY_WAIT)
+      jest.useRealTimers()
+      const order: string[] = []
+      setTimeout(() => order.push('another request'), 0)
+      for (const visitor of visitors) {
+        const got = await bytes(await visitor)
+        order.push('a visitor')
+        expect(brotliDecompressSync(got).equals(file)).toBe(true)
+        expect(got.length).toBeGreaterThan(atQuality(text.repeat(10), BROTLI_QUALITY_STATIC).length)
+      }
+      expect(order).toEqual(['another request', ...visitors.map(() => 'a visitor')])
+      expect(opened).toBe(1)
+    })
+    test('a file that cannot be read fails for that visitor, not for those who wait with it', async () => {
+      const cold = compressor()
+      const gone = new ReadableStream<Uint8Array>({ pull: (ctrl) => ctrl.error(new Error('gone')) })
+      const first = cold.compress(
+        req('br', '/_fyrqo/long.js'),
+        res(gone, 'text/javascript', { etag: '"v1"' }),
+      )
+      const second = ask(cold)
+      await expect(first).rejects.toThrow('gone')
+      expect(brotliDecompressSync(await bytes(await second)).toString()).toBe(text)
+    })
+  })
+  test('a very large file is compressed as it is sent, and no copy is kept', async () => {
+    const cold = compressor()
+    const length = { etag: '"v1"', 'content-length': String(COMPRESS_COPY_BYTES + 1) }
+    const large = (body: string) =>
+      cold.compress(req('br', '/_fyrqo/data.json'), res(body, 'application/json', length))
+    for (const body of [big, `${big}!`])
+      expect(brotliDecompressSync(await bytes(await large(body))).toString()).toBe(body)
   })
   test('one copy of a hashed file, however its URL is written and however many ask at once', async () => {
     const shared = compressor()
@@ -299,4 +404,48 @@ test('types can be a pattern string (as written into the build)', async () => {
       'content-encoding',
     ),
   ).toBeNull()
+})
+
+test("an app's small answer goes out as it is, whatever adds a header to it", async () => {
+  const segments = (id: string) => [{ kind: 'static' as const, value: id.slice(1) }]
+  const answer = { n: 1, name: 'Ada' }
+  const route = (id: string, GET: (ctx: RequestContext) => Response, rules = {}) => ({
+    id,
+    pattern: id,
+    segments: segments(id),
+    layouts: [],
+    endpoint: { GET, rules },
+  })
+  const app = createHandler({
+    manifest: { islands: {}, loader: '' },
+    hooks: {
+      after: [
+        ({ ctx, response }) => {
+          if (ctx.route.id === '/hook') response.headers.set('x-hook', '1')
+        },
+      ],
+    },
+    routes: [
+      route('/plain', () => json(answer)),
+      route('/limited', () => json(answer), { rateLimit: { limit: 100, window: 60 } }),
+      route('/hook', () => json(answer)),
+      route('/cookie', (ctx) => {
+        ctx.cookies.set('seen', '1')
+        return json(answer)
+      }),
+    ],
+  })
+  const server = createServer(app, { compression: true, requestId: true })
+  using bun = Bun.serve({ port: 0, fetch: (r) => server.fetch(r) })
+  for (const path of ['/plain', '/limited', '/hook', '/cookie']) {
+    const got = await fetch(new URL(path, bun.url), { headers: { 'accept-encoding': 'br' } })
+    const { headers } = got
+    expect([
+      path,
+      got.status,
+      headers.get('content-length'),
+      headers.get('content-encoding'),
+    ]).toEqual([path, 200, '20', null])
+    expect(await got.text()).toBe(JSON.stringify(answer))
+  }
 })

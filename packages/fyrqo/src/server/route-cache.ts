@@ -67,7 +67,7 @@ function shared(
   const locals = requestLocals()
   return withPluginValues({
     request,
-    url: new URL(request.url),
+    url: new URL(ctx.url),
     params: ctx.params,
     search: ctx.search,
     route: ctx.route,
@@ -100,6 +100,8 @@ function shared(
  */
 function sharedContext({ app, dev, report }: PageContext) {
   const { writeAudit } = requestObservers(app)
+  /** The routes for which a plugin failed, by id: each is reported once, until it works again. */
+  const failing = new Set<string | null>()
   return async (
     ctx: RequestContext,
     request: Request,
@@ -109,10 +111,12 @@ function sharedContext({ app, dev, report }: PageContext) {
     if (dev) observeAs(request, ctx.request)
     try {
       await app.plugins?.derive(routed(copy))
+      failing.delete(ctx.route.id)
       return copy
     } catch (e) {
       const why = `a plugin's \`derive\` failed without a visitor, so ${ctx.url.pathname} is not cached`
-      report(e, ctx, 'regenerate', 200, why)
+      if (!failing.has(ctx.route.id)) report(e, ctx, 'regenerate', 200, why)
+      failing.add(ctx.route.id)
       return undefined
     }
   }
@@ -160,6 +164,9 @@ export function routeCache(
     maxEntries: app.options?.cache?.maxEntries ?? CACHE_MAX_ENTRIES,
     maxHosts: app.options?.cache?.maxHosts,
     translated: i18n !== null,
+    spell:
+      i18n?.o.pathTranslations &&
+      ((path, locale, back) => i18n.rt.routeSpelling(i18n.o, path, locale, back)),
     seed: app.seed,
     report: (e, ctx, label) => report(e, ctx, 'regenerate', 200, label),
     buffered,
@@ -203,7 +210,8 @@ export function routeCache(
       notShared(requestHeaders.get('cache-control'))
     )
       return undefined
-    const url = ctx.request.url
+    // As it names the copy, not as the first visitor wrote it: without the slash, `k` for `%6b`.
+    const url = ctx.url.href
     const cacheControl = outside(pages, rule, own, endpoint, gated)
     if (endpoint) {
       // With codecs, data is written by `Accept`: one copy per type, rendered in that type; none when Accept names

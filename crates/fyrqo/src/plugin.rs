@@ -20,6 +20,7 @@
 use crate::answers::unless_error;
 pub use crate::app::Before;
 use crate::app::HandlerFn;
+use crate::error::unless_panic;
 use crate::jobs::JobFn;
 use crate::js::Value;
 use crate::{BoxFuture, Ctx, MaybeSend, MaybeSync, Response, Result};
@@ -234,7 +235,7 @@ impl Lifecycle {
     /// `on_start` of each plugin, then the hooks'; on a failure, what started stops again, and the error names it.
     pub async fn start(&self, app: &RunningApp) -> std::result::Result<(), String> {
         for (i, plugin) in self.plugins.iter().enumerate() {
-            if let Err(e) = plugin.on_start(app).await {
+            if let Err(e) = unless_panic("it", async { plugin.on_start(app).await }).await {
                 self.set(i, false);
                 self.stop(app).await;
                 return Err(format!("[fyrqo] onStart of plugin {} failed: {e}", plugin.name()));
@@ -242,7 +243,7 @@ impl Lifecycle {
         }
         self.set(self.plugins.len(), false);
         if let Some(hook) = &self.on_start
-            && let Err(e) = app.run(hook).await.and_then(unless_error)
+            && let Err(e) = unless_panic("it", async { app.run(hook).await }).await.and_then(unless_error)
         {
             self.stop(app).await;
             return Err(format!("[fyrqo] onStart of src/hooks.ts failed: {e}"));
@@ -256,12 +257,12 @@ impl Lifecycle {
         let (plugins, hooks) = self.started.lock().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default();
         if hooks
             && let Some(hook) = &self.on_stop
-            && let Err(e) = app.run(hook).await.and_then(unless_error)
+            && let Err(e) = unless_panic("it", async { app.run(hook).await }).await.and_then(unless_error)
         {
             eprintln!("[fyrqo] onStop of src/hooks.ts failed: {e}");
         }
         for plugin in self.plugins.iter().take(plugins).rev() {
-            if let Err(e) = plugin.on_stop(app).await {
+            if let Err(e) = unless_panic("it", async { plugin.on_stop(app).await }).await {
                 eprintln!("[fyrqo] onStop of plugin {} failed: {e}", plugin.name());
             }
         }

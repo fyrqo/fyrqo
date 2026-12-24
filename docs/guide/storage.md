@@ -22,13 +22,14 @@ export async function GET(ctx: RequestContext) {
 
 - `ctx.kv.get(key)`, `set(key, value, { ttl })` (seconds), `delete(key)`: JSON values. A missing key is `null`.
 - `ctx.db.query(sql, params)` returns rows as objects; `run(sql, params)` returns `{ changes, lastInsertRowid }`. Use `?` placeholders. For portable SQLite bindings use strings, numbers, booleans or null. Encode arrays and objects as JSON first. To return a binary value in portable JSON use SQL `hex(column)` because native byte buffers differ between drivers.
+- One text is one statement. SQLite refuses a text with a second one (a schema file, say) and runs none of it: give each statement to `batch`.
 - `ctx.db.batch(statements)` and `transaction(fn)` write atomically, and `ctx.db.dialect` names the SQL ([Transactions and batches](#transactions-and-batches)).
 - `ctx.kvs.<name>` and `ctx.dbs.<name>` are more stores, by name ([Named stores](#named-stores)), and any store can be a driver of your own ([Your own driver](#your-own-driver)).
 
 | Driver | `kv` | `db` | Where |
 | --- | --- | --- | --- |
 | `memory` *(default)* | yes | — | anywhere, per process |
-| `sqlite` | yes | yes | Bun, Node 22.5+, Deno 2.2+, the Rust server (`path`, or `:memory:`) |
+| `sqlite` | yes | yes | Bun, Node 22.13+, Deno 2.2+, the Rust server (`path`, or `:memory:`; a missing folder is made) |
 | `cloudflare-kv` | yes | — | Cloudflare, both runtimes (`binding`) |
 | `d1` | — | yes | Cloudflare, both runtimes (`binding`) |
 
@@ -42,6 +43,30 @@ export default defineConfig({
 ```
 
 `ctx.db` is off unless configured. Workers KV keeps values at least 60 seconds when a `ttl` is set.
+
+A relative `path`, such as `data/app.db`, starts in the folder the server is started in, on both runtimes. In a
+container that is its `WORKDIR`. `fyrqo dev`, `fyrqo preview`, `fyrqo start` and `loadApp()` in tests use the app's
+folder. The build itself stores no path of the machine it ran on. If a service manager starts your server in another
+folder, set its working directory, or write an absolute path. Do not start it in `dist`, which the next build replaces.
+
+A server that finds no file at the path begins an empty database, and says so in the log with the whole path:
+
+```text
+[fyrqo] new, empty database: /srv/shop/data/app.db
+```
+
+## The files of a SQLite database
+
+A new database gets SQLite's WAL mode, in which reads and the one writer do not wait for each other. A database that
+exists keeps the mode it has, and one that can only be read is read. In WAL mode:
+
+- The latest changes are in `app.db-wal`, beside `app.db-shm`. The server needs a folder that it can write to, on a local
+  disk: WAL does not work on a network file system.
+- **A copy of `app.db` alone is no backup.** Let SQLite write one while the server runs, into a new file:
+  `sqlite3 data/app.db ".backup data/backup.db"`, or `await ctx.db.run("VACUUM INTO 'data/backup.db'")` in a
+  [job](/docs/jobs).
+
+To change the mode of a file, stop the server and run `sqlite3 data/app.db "PRAGMA journal_mode = WAL"` (or `DELETE`).
 
 ## Transactions and batches
 
@@ -79,6 +104,11 @@ export async function move(db: AppDatabase, from: string, to: string, amount: nu
   })
 }
 ```
+
+For thousands of rows, use `batch` in place of a loop of `await ctx.db.run(…)`: it writes them in one go, much faster.
+On the TypeScript runtime SQLite works in the server's own process. A loop lets other requests in every 10 ms, and a
+`batch` keeps them waiting until it is done, so split a large one (1000 statements, say). A [job](/docs/jobs#where-jobs-run)
+that writes a lot is best run in a process of its own (`--jobs only`).
 
 Stores may share a SQLite file (`ctx.kv` and `ctx.db` in `data/app.db`), and the file has one writer at a time. While a
 `ctx.db` transaction is open, `ctx.kv` still reads, and its writes wait for the end, at most five seconds. So keep slow
@@ -123,6 +153,8 @@ await ctx.kvs.cache.set(`page:${slug}`, html, { ttl: 300 })
 `KvStore`, `Database` and `FileStore` (from `fyrqo/server`) are the interfaces every store implements, built-in or
 not. A driver of your own (a package's, or your code over any client) is exported as `drivers` from
 `src/hooks.ts`; each one takes the place of the `data` option of the same name, and `kvs` and `dbs` add named ones.
+Two more go there: `pubsub`, the broker between [server instances](/docs/realtime#across-instances), and `queue`, where
+[jobs](/docs/jobs#drivers) wait.
 It runs on the TypeScript runtime. [The Rust one](#on-the-rust-runtime) takes a driver written in Rust:
 
 <!-- TypeScript runtime only: a driver of the Rust server is written in Rust -->

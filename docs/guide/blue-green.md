@@ -91,7 +91,8 @@ journal files. Restrict write access to the operator. Each call executes `contro
 directly. Do not pass credentials in either argument. Use the host's credential store.
 
 The JSON plan includes `version: 1`, service, target, state, isolation, runtime, resources, timeout,
-successes, drainTimeout and retain. A change adds a unique id, the next ownership generation,
+successes, drainTimeout, stopTimeout (the app's `server.shutdown.timeout`) and retain. A change adds
+a unique id, the next ownership generation,
 from/to slots, revision, previous revision and the verified digest after checking the release.
 Return a single JSON object on stdout with `ok: true`, `version: 1`, the exact service name
 and the change id when present. Return a nonzero exit code for failures. The driver must enforce
@@ -109,14 +110,20 @@ the service identity, prevent stale generations, and make retries of an id and p
 | `seal` | For transfer mode, apply final changes and acknowledge matching `sequence`, `validated: true` and `durable: true` |
 | `route`, `promote` | Report the actual `slot`, `generation` and `revision` for `route`. Switch traffic with a generation check for `promote` |
 | `activate` | Grant only the new instance write ownership. Report `owner` and `generation` |
-| `verify`, `drain` | Verify live `revision` and `healthy`, then wait for requests, jobs and streams to finish and report `idle` |
+| `verify` | Verify live `revision` and `healthy` |
+| `drain` | Wait for requests, jobs and streams of the old release to finish and report `idle`. Behind the built-in proxy it has no connection left by then, and with `runtime.json` its unit has stopped: report `idle` then too |
 | `abort` | Restore the old owner after a confirmed pre-switch failure. Report `staged` when the candidate should stop |
 | `cleanup` | Keep active and rollback artifacts, durable state and old fingerprinted files needed by open browser tabs |
 
 An optional operator file `runtime.json` starts and stops preconfigured slots. For example,
 `{"provider":"systemd","blue":"api-blue","green":"api-green"}` names two user units.
 Use `docker` or `podman` for existing containers, or `kubernetes` with a namespace and positive
-replicas for two existing Deployments. The operator still prepares the verified version, applies
+replicas for two existing Deployments. Behind the [built-in proxy](#built-in-tcp-proxy) the old unit is
+[told to stop](#connections-to-the-old-release) once the new release is verified, so its server has to finish
+its requests on `SIGTERM`, as Fyrqo's does. Without that proxy it is stopped when `drain` has reported `idle`.
+Give a systemd unit (`TimeoutStopSec`) and pods (`terminationGracePeriodSeconds`) more time for their stop than
+`server.shutdown.timeout`. For containers Fyrqo does that itself (`docker stop -t`).
+The operator still prepares the verified version, applies
 resource constraints, supplies health checks and manages ownership. Go, Python and other servers can
 use the same lifecycle through the operator. Their builds remain external.
 
@@ -151,12 +158,39 @@ object with a numeric IP `host` and a `port`. Configure `maxConnections`, `conne
 `idleTimeout` in the same object as `listen`. Durations are milliseconds. The connection timeout
 inherits the readiness timeout. Long-lived streams have no proxy idle timeout unless configured.
 
-The proxy forwards bytes with backpressure, including TLS, HTTP, SSE and WebSockets. It adds no
-HTTP headers. The backend sees the proxy's IP. Never trust forwarded headers supplied by clients.
-Keep backend ports private. New TCP connections follow the committed route. HTTP keep-alive and
-multiplexed requests on an existing connection remain on their original slot. Retire idle connections,
-send protocol-specific shutdown signals and support reconnects in the application. The proxy will
-neither replay writes nor fall back to an unfenced writer when a backend fails.
+The proxy forwards bytes with backpressure, including TLS, HTTP, SSE and WebSockets. Keep backend
+ports private. New TCP connections follow the committed route. HTTP keep-alive and multiplexed
+requests on an existing connection remain on their original slot. The proxy will neither replay writes
+nor fall back to an unfenced writer when a backend fails.
+
+### Connections to the old release
+
+They end in this order, so that no client holds a deployment. All of it takes at most `deploy.drainTimeout`
+(10 seconds):
+
+1. With `runtime.json` the old unit is told to stop once the new release is verified. A Fyrqo server
+   finishes its requests, closes idle connections and sends the clients of channels away.
+   They connect again through the proxy, to the new release. Without `runtime.json`, do the same from your
+   control program or in the `retire` phase of the [application handoff](#application-handoff).
+2. The proxy closes the rest: a slow download, a stream without an end, a client that reads nothing. The
+   deployment ends well, and says how many connections that were. `deploy logs` has the number too (`closed`).
+
+A server that is told to stop ends everything after its own [`server.shutdown.timeout`](/docs/containers#graceful-shutdown).
+So where `deploy.drainTimeout` is longer, for uploads and downloads that take their time, the unit is told later, by
+the difference. Set both to the same value, and it is told at once.
+
+### Visitors' addresses
+
+The proxy adds no headers, so the app sees the proxy's address for every visitor. `rateLimit` then counts all of
+them as one, so a single visitor can use up everybody's limit, and access logs and audit events don't tell them
+apart. `fyrqo deploy proxy` warns when it starts and the app has limits. Let something in front of the proxy name
+the visitors:
+
+- an HTTP proxy or load balancer that sets `X-Forwarded-For`, with `server.trustProxy: 1`. Fyrqo's proxy does not count.
+- a TCP load balancer that speaks the [PROXY protocol](/docs/deployment#behind-a-tcp-load-balancer-the-proxy-protocol),
+  with `server.proxyProtocol: true`. Its header passes through to the app.
+
+Without either, clients can write the forwarded headers themselves: never trust them then.
 
 Keep the service profile private (mode `0700`). A separate `proxy.sock` accepts local management
 requests. The proxy checks the prior slot, revision and generation, persists `route.json` before
@@ -221,9 +255,10 @@ and health, and repeats the proxy and operator checks even if the drained app is
 With peers enabled, the app supplies snapshot and delta acknowledgements in place of operator
 `sync` and `seal`. The operator still enforces fencing and activation. For uninterrupted writes
 use a compatible shared store or a bounded durable admission queue while ownership changes.
-Application, proxy and operator checks share the drain deadline. The last reported counts are
-available in `deploy logs` and `deploy status` once a drain finishes or fails.
-A drain timeout leaves the old instance available for inspection and blocks a new deployment.
+The application and the proxy share the drain deadline. The operator's `drain` comes after them, with
+the time of every phase (`deploy.readiness.timeout`). The last reported counts are available in `deploy logs` and `deploy status` once a drain
+finishes or fails. An application that still reports pending work at the deadline leaves the old instance
+available for inspection and blocks a new deployment.
 Recover the same transaction after resolving the outstanding work. Never force a stale instance
 back into service just because it still accepts connections.
 

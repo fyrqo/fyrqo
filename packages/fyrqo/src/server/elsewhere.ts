@@ -34,11 +34,14 @@ function rulesFirst(
     const own = rulesFor(folder, 'page', path)
     const limits = limitsOf(app, code, own, path).filter(([name]) => !counted.has(name))
     for (const [name] of limits) counted.add(name)
-    if (limits.length > 0 && (await applyLimits(code, limits, ctx, folder.id, headers)))
-      return false
+    if (limits.length > 0) {
+      const counts = new Headers()
+      if (await applyLimits(code, limits, ctx, folder.id, counts)) return false
+      for (const [name, value] of counts) headers.append(name, value)
+    }
     if (own.bodyLimit !== undefined) {
       const limited = await limitBody(ctx.request, own.bodyLimit)
-      if (limited instanceof Response) return false
+      if (!limited) return false
       ctx.request = limited
     }
     jsonInput(ctx.request)
@@ -62,6 +65,9 @@ export function answerElsewhere(
     const answer = await fromThrown(pages, e, ctx, headers, null, letIn ? access : undefined)
     // Its body may have been read, up to the limit: this is the request to read it from.
     base.request = ctx.request
+    // It may be a built file of the release that another instance runs. A cache in front of the app would keep its
+    // 404 for minutes, also once this instance has the file.
+    answer.headers.set('cache-control', 'no-store')
     return answer
   }
 }

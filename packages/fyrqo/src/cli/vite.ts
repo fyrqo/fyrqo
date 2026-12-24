@@ -21,6 +21,7 @@ interface ViteConfig {
   root: string
   env: Record<string, unknown>
   envPrefix?: string | string[] | undefined
+  define?: Record<string, unknown> | undefined
   resolve?: Pick<ResolverOptions, 'alias'>
 }
 interface TransformContext {
@@ -37,7 +38,8 @@ const SERVER = /^fyrqo\/(?:server(?:-only)?|openapi|serve|vite(?:\/server)?|adap
 const ASSET = /[?&](?:raw|url|worker|sharedworker|inline)(?:[=&#]|$)/
 
 function checkEnv(file: string, code: string, config: ViteConfig): void {
-  if (!mayReadEnv(code)) return
+  // Vitest runs a browser's modules in Node, which has the variables.
+  if (!mayReadEnv(code) || process.env.VITEST) return
   const { program } = parseSync(file, code, { lang: /\.[jt]sx$/.test(file) ? 'tsx' : 'ts' })
   const prefixes = [config.envPrefix ?? []].flat()
   for (const { object, name } of envReads(program)) {
@@ -49,8 +51,21 @@ function checkEnv(file: string, code: string, config: ViteConfig): void {
           prefixes.some((p) => p && name.startsWith(p))
     )
       continue
-    throw new Error(`[fyrqo] ${file}: ${object}.${name} is not a public Vite variable`)
+    const read = `${object}.${name}`
+    // What the app puts into the bundle itself.
+    if ([read, object].some((key) => Object.hasOwn(config.define ?? {}, key))) continue
+    throw new Error(
+      `[fyrqo] ${file}: ${read} is not a public Vite variable. For a value that everybody may read, set define: { '${read}': JSON.stringify(…) } in the Vite config, or give it a name with envPrefix (${prefixes.join(', ')})`,
+    )
   }
+}
+
+/** The source map of code that has each statement on its line of the source. */
+function lineMap(file: string, source: string, code: string) {
+  const lines = Math.min(source.split('\n').length, code.split('\n').length)
+  // One entry a line: the first column, in the same line of the source.
+  const mappings = Array.from({ length: lines }, (_, i) => (i ? 'AACA' : 'AAAA')).join(';')
+  return { version: 3 as const, names: [], sources: [file], sourcesContent: [source], mappings }
 }
 
 /** Compile Fyrqo components for Vite's browser and SSR environments. No Vite import is needed. */
@@ -79,6 +94,8 @@ export function fyrqo(options: FyrqoViteOptions = {}) {
             : { rolldownOptions: { transform: { jsx: { importSource: 'fyrqo' } } } }),
         },
         ssr: { noExternal: ['fyrqo'] },
+        // Vite bundles a worker with these alone: the same rules hold for what it imports. The app's own list stays.
+        worker: { plugins: (): { name: string }[] => [fyrqo(options)] },
         environments: { client: { define: BROWSER_DEFINE } },
       }
     },
@@ -111,7 +128,9 @@ export function fyrqo(options: FyrqoViteOptions = {}) {
       const path = relative(config.root, file).split(sep).join('/')
       if (/(?:^|\/)node_modules\//.test(path)) return null
       if (!/\.[cm]?[jt]sx?$/.test(file) || ASSET.test(id)) return null
-      if (!/\.[jt]sx$/.test(file) || options.include?.(path) === false) {
+      // Another plugin's file, with the variables that its framework knows.
+      if (options.include?.(path) === false) return null
+      if (!/\.[jt]sx$/.test(file)) {
         if (mode === 'dom') checkEnv(file, source, config)
         return null
       }
@@ -119,6 +138,7 @@ export function fyrqo(options: FyrqoViteOptions = {}) {
       const { read, ...known } = files
       const { code, islands } = compile(source, file, {
         mode,
+        keepLines: true,
         id: path,
         domRuntime: DOM,
         ssrRuntime: SSR,
@@ -133,7 +153,7 @@ export function fyrqo(options: FyrqoViteOptions = {}) {
       // The client compiler has first removed route loaders, actions and their private imports.
       if (mode === 'dom') checkEnv(file, code, config)
       options.onIslands?.(path, islands, mode)
-      return { code, map: null }
+      return { code, map: lineMap(file, source, code) }
     },
     /** A new build and a changed file (`hotUpdate` follows): the hooks are read again. */
     buildStart: renew,

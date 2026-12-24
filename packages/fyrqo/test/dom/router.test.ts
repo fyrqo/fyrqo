@@ -17,6 +17,7 @@ import {
   refresh,
   shared,
 } from '../../src/dom/navigation.ts'
+import type { FileRules } from '../../src/i18n/choose.ts'
 
 interface Page {
   html: string
@@ -26,10 +27,24 @@ interface Page {
   cacheControl?: string
   disposition?: string
   retryAfter?: string
+  /** The connection is lost after the first piece of it. */
+  cut?: boolean
+  /** The server says that the session ended or another one began. */
+  session?: boolean
+  /** Where only the document can go. */
+  to?: string
+  /** Its `Content-Security-Policy`. */
+  policy?: string
 }
 const pages: Record<string, Page> = {
   '/_fyrqo/loading.json': {
-    html: JSON.stringify([{ pattern: '/', html: '<p class="skeleton">Loading…</p>' }]),
+    html: JSON.stringify([
+      {
+        test: '^(?:/|$)',
+        html: '<p class="skeleton">Loading…</p>',
+        in: { es: '<p class="skeleton">Cargando…</p>' },
+      },
+    ]),
     type: 'application/json',
   },
 }
@@ -70,6 +85,18 @@ const submit = (form: HTMLFormElement): void => {
   form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter }))
 }
 
+/** Whether the router takes a click on `link`. (Heard after it, so that the browser does not follow the link here.) */
+const takes = (link: Element | null | undefined): boolean => {
+  let taken = false
+  const last = (e: Event): void => {
+    taken = e.defaultPrevented
+    e.preventDefault()
+  }
+  addEventListener('click', last, { once: true })
+  link?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+  return taken
+}
+
 const ended = (): Promise<CustomEvent> =>
   new Promise((resolve) =>
     document.addEventListener('fyrqo:navigate-end', (e) => resolve(e as CustomEvent), {
@@ -78,12 +105,23 @@ const ended = (): Promise<CustomEvent> =>
   )
 
 const nativeFetch = globalThis.fetch
-// Other test files share this process: give them the real fetch back.
+const nativeBlob = Response.prototype.blob
+// Other test files share this process: give them the real fetch back, and a page that no router works on.
 afterAll(() => {
   globalThis.fetch = nativeFetch
+  Response.prototype.blob = nativeBlob
+  Reflect.deleteProperty(document.body, '$$tag')
+  shared.state.value = 'idle'
+  shared.to.value = null
+  shared.progress.value = 0
 })
 
 beforeAll(async () => {
+  // As in browsers: the headers say the type of a file. Bun 1.4 forgets it for one that it reads from a stream.
+  Response.prototype.blob = async function (this: Response) {
+    const file = await nativeBlob.call(this)
+    return file.type ? file : new Blob([file], { type: this.headers.get('content-type') ?? '' })
+  }
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request =
       input instanceof Request ? input : new Request(new URL(String(input), location.href), init)
@@ -120,7 +158,8 @@ beforeAll(async () => {
     const stream = new ReadableStream<Uint8Array>({
       pull(controller) {
         if (sent) {
-          controller.close()
+          if (page.cut) controller.error(new TypeError('network down'))
+          else controller.close()
           whole()
         } else {
           sent = true
@@ -128,19 +167,23 @@ beforeAll(async () => {
         }
       },
     })
-    return {
-      url: page.url ? new URL(page.url, location.href).href : url.href,
-      status: page.status ?? 200,
-      headers: new Headers({
+    const { status = 200 } = page
+    const res = new Response(status === 204 ? null : stream, {
+      status,
+      headers: {
         'content-type': page.type ?? 'text/html; charset=utf-8',
         ...(page.cacheControl ? { 'cache-control': page.cacheControl } : {}),
         ...(page.disposition ? { 'content-disposition': page.disposition } : {}),
         ...(page.retryAfter ? { 'retry-after': page.retryAfter } : {}),
-      }),
-      body: stream,
-      blob: () => new Response(page.html).blob(),
-      json: async () => JSON.parse(page.html),
-    } as unknown as Response
+        ...(page.session ? { 'x-fyrqo-nav': 'session' } : {}),
+        ...(page.to ? { location: page.to } : {}),
+        ...(page.policy ? { 'content-security-policy': page.policy } : {}),
+      },
+    })
+    return Object.defineProperties(res, {
+      url: { value: page.url ? new URL(page.url, location.href).href : url.href },
+      redirected: { value: page.url !== undefined },
+    })
   }) as typeof fetch
   document.documentElement.innerHTML = new DOMParser().parseFromString(
     doc_('Start', '<h1>Start</h1>'),
@@ -214,11 +257,7 @@ describe('client router', () => {
       const wrap = document.createElement('div')
       wrap.innerHTML = html
       document.body.append(wrap)
-      const a = wrap.querySelector('a') as HTMLAnchorElement
-      const event = new MouseEvent('click', { bubbles: true, cancelable: true })
-      // Stop the browser (happy-dom) from following it: only the router's decision matters here.
-      wrap.addEventListener('click', (e) => e.preventDefault())
-      a.dispatchEvent(event)
+      expect(takes(wrap.querySelector('a'))).toBe(false)
       wrap.remove()
     }
     expect(requests.length).toBe(before)
@@ -385,6 +424,32 @@ describe('client router', () => {
     await navigate('/a')
   })
 
+  test('an address that the app gave its page itself is that of the page on screen', async () => {
+    pages['/list'] = {
+      html: doc_('List', '<h1>List</h1><form method="post"><button>Mark as read</button></form>'),
+    }
+    await navigate('/list')
+    // As a filter does that keeps itself in the address.
+    history.replaceState(history.state, '', '/list?unread')
+    const from: string[] = []
+    const off = beforeNavigate((nav) => void from.push(nav.from.search))
+    const entries = history.length
+    const button = document.querySelector('button')
+    button?.focus()
+    const done = ended()
+    submit(document.querySelector('form') as HTMLFormElement)
+    await done
+    // Answered where it was sent: the visitor has not gone anywhere.
+    expect([document.activeElement === button, history.length, location.search]).toEqual([
+      true,
+      entries,
+      '?unread',
+    ])
+    await navigate('/a')
+    off()
+    expect(from).toEqual(['?unread', '?unread'])
+  })
+
   test('after a redirect, afterNavigate and navigate-end report where the navigation ended', async () => {
     pages['/legacy'] = { html: doc_('Record 2', '<h1>Record 2</h1>'), url: '/records/2' }
     const seen: string[] = []
@@ -454,6 +519,74 @@ describe('client router', () => {
     dispatchEvent(new PopStateEvent('popstate', { state: { fyrqo: 1, fyrqoScroll: [0, 0] } }))
     await done
     expect(document.title).toBe('Page A')
+  })
+
+  test('after Back the focus is on the link that was used, also where its list has other entries by then', async () => {
+    const list = (items: readonly number[]): Page => ({
+      html: doc_(
+        'List',
+        `<h1>List</h1>${items.map((i) => `<a href="/item/${i}">Item ${i}</a>`).join('')}`,
+      ),
+    })
+    pages['/item/2'] = { html: doc_('Item', '<h1>Item</h1>') }
+    for (const [items, focused] of [
+      [[1, 2, 3], 'Item 2'],
+      [[4, 1, 2, 3], 'Item 2'],
+      // Its entry is gone: not another link, which nobody chose.
+      [[1, 3], 'List'],
+    ] as const) {
+      pages['/list'] = list([1, 2, 3])
+      await navigate('/list')
+      const { state } = history
+      document.querySelector<HTMLElement>('a[href="/item/2"]')?.focus()
+      await navigate('/item/2')
+      pages['/list'] = list(items)
+      const done = ended()
+      history.replaceState(state, '', '/list')
+      dispatchEvent(new PopStateEvent('popstate', { state }))
+      await done
+      expect(document.activeElement?.textContent).toBe(focused)
+    }
+  })
+
+  test('after Back further down on a page the focus is not at its start', async () => {
+    const link = '<a href="/item/2">Item 2</a>'
+    pages['/item/2'] = { html: doc_('Item', '<input autofocus>') }
+    pages['/read'] = { html: doc_('Read', `<h1>Read</h1>${link}`) }
+    for (const [clicked, focused] of [
+      [false, 'BODY'],
+      [true, 'A'],
+    ] as const) {
+      await navigate('/read')
+      const { state } = history
+      if (clicked) document.querySelector<HTMLElement>('a[href="/item/2"]')?.focus()
+      expect(document.activeElement?.tagName).toBe(clicked ? 'A' : 'H1')
+      await navigate('/item/2')
+      const done = ended()
+      const back = { ...state, fyrqoScroll: [0, 120] }
+      history.replaceState(back, '', '/read')
+      dispatchEvent(new PopStateEvent('popstate', { state: back }))
+      await done
+      expect([scrollY, document.activeElement?.tagName]).toEqual([120, focused])
+    }
+    scrollTo(0, 0)
+  })
+
+  test('a heading or a section can take the focus for as long as it has it', async () => {
+    const link = '<a href="/item/2">Item 2</a>'
+    pages['/item/2'] = { html: doc_('Item', `<h1>Item</h1>${link}`) }
+    pages['/parts'] = { html: doc_('Parts', `<h1>Parts</h1><section id="end">${link}</section>`) }
+    for (const [to, tag] of [
+      ['/parts', 'H1'],
+      ['/item/2', 'H1'],
+      ['/parts#end', 'SECTION'],
+    ] as const) {
+      await navigate(to)
+      const el = document.activeElement
+      expect([el?.tagName, el?.hasAttribute('tabindex')]).toEqual([tag, true])
+      document.querySelector<HTMLElement>('a[href="/item/2"]')?.focus()
+      expect(el?.hasAttribute('tabindex')).toBe(false)
+    }
   })
 
   test('returning to the on-screen entry cancels an earlier slow history navigation', async () => {
@@ -541,7 +674,7 @@ describe('client router', () => {
       Object.defineProperty(window, 'scrollY', { value: top, configurable: true })
       // The browser's word that scrolling has ended, or (without it) a scroll and a moment of rest.
       dispatchEvent(new Event('onscrollend' in window ? 'scrollend' : 'scroll'))
-      await Bun.sleep(130)
+      await Bun.sleep(180)
     }
     await scrollBy(660)
     expect(position()).toEqual([0, 660])
@@ -560,6 +693,41 @@ describe('client router', () => {
     dispatchEvent(new Event('pagehide'))
     expect(position()).toEqual([0, 1470])
     Object.defineProperty(window, 'scrollY', { value: 0, configurable: true })
+  })
+
+  test('many small scrolls change the history a few times only, and the last position is kept', async () => {
+    const writes = spyOn(history, 'replaceState')
+    const began = Date.now()
+    let top = 0
+    while (Date.now() - began < 900) {
+      Object.defineProperty(window, 'scrollY', { value: ++top, configurable: true })
+      dispatchEvent(new Event('onscrollend' in window ? 'scrollend' : 'scroll'))
+      await Bun.sleep(5)
+    }
+    await Bun.sleep(180)
+    expect(history.state.fyrqoScroll).toEqual([0, top])
+    // Safari refuses more than 100 in 10 seconds.
+    expect(writes.mock.calls.length).toBeLessThanOrEqual(Math.ceil((Date.now() - began) / 150) + 1)
+    writes.mockRestore()
+    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true })
+  })
+
+  test('the position is kept when the clock of the device is set back', async () => {
+    const scrollTo = async (top: number): Promise<void> => {
+      Object.defineProperty(window, 'scrollY', { value: top, configurable: true })
+      dispatchEvent(new Event('onscrollend' in window ? 'scrollend' : 'scroll'))
+      await Bun.sleep(180)
+    }
+    await scrollTo(300)
+    const hourAgo = Date.now() - 3_600_000
+    const clock = spyOn(Date, 'now').mockImplementation(() => hourAgo)
+    try {
+      await scrollTo(700)
+      expect(history.state.fyrqoScroll).toEqual([0, 700])
+    } finally {
+      clock.mockRestore()
+      await scrollTo(0)
+    }
   })
 
   test('Back to a place the page is not tall enough for yet: the entry keeps it until the page gets there or the visitor scrolls', async () => {
@@ -596,7 +764,7 @@ describe('client router', () => {
     const watching = (): boolean => watched.lastIndexOf('html') > watched.lastIndexOf('-')
     const scrolled = async (): Promise<void> => {
       dispatchEvent(new Event('onscrollend' in window ? 'scrollend' : 'scroll'))
-      await Bun.sleep(130)
+      await Bun.sleep(180)
     }
     pages['/b'] = { html: doc_('Page B', '<h1>B</h1>') }
     await navigate('/b')
@@ -676,6 +844,26 @@ describe('client router', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Slow page')
     expect(document.querySelector('fyrqo-outlet')?.hasAttribute('data-loading')).toBe(false)
     expect(document.documentElement.dataset.nav).toBeUndefined()
+  })
+
+  test('+loading: it speaks the language of the page on screen, or its own where that has no other text', async () => {
+    const root = document.documentElement
+    for (const [lang, text] of [
+      ['es', 'Cargando…'],
+      ['fr', 'Loading…'],
+    ] as const) {
+      root.lang = lang
+      const { promise, resolve } = Promise.withResolvers<void>()
+      gate = promise
+      const done = ended()
+      void navigate('/slow')
+      await Bun.sleep(20)
+      const said = document.querySelector('.skeleton')?.textContent
+      resolve()
+      gate = null
+      await done
+      expect([lang, said, root.lang]).toEqual([lang, text, 'en'])
+    }
   })
 
   test('+loading: nothing leaves the page while a guard is asked; it shows once the guard agrees', async () => {
@@ -801,11 +989,20 @@ describe('client router', () => {
       .querySelector('fyrqo-outlet')
       ?.insertAdjacentHTML('beforeend', '<a id="to-quick" href="/quick">Quick</a>')
     const link = document.getElementById('to-quick') as HTMLAnchorElement
+    const point = async (): Promise<void> => {
+      link.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+      await Bun.sleep(90)
+    }
+    delays['/quick'] = 150
     const done = ended()
     link.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
     link.click()
+    // Pointed at again while its page is on its way, and once that is the page on screen.
+    await point()
     await done
-    await Bun.sleep(90)
+    delete delays['/quick']
+    document.querySelector('fyrqo-outlet')?.append(link)
+    await point()
     expect(requests.filter((r) => r.path === '/quick').length).toBe(1)
   })
 
@@ -936,6 +1133,9 @@ describe('client router', () => {
       },
     }
   }
+  /** The turn after the next frame, in which the entry of a closed overlay is looked at. */
+  const settled = (): Promise<unknown> =>
+    new Promise((done) => requestAnimationFrame(() => setTimeout(done)))
   /** The page has answered in full, and the router has had its turn with the answer. */
   const answered = async (path: string): Promise<void> => {
     await read[path]
@@ -955,8 +1155,9 @@ describe('client router', () => {
     const release = historyLayer(() => closed++)
     const layer: Entry = history.state
     expect(layer.fyrqoLayer).toBe(1)
-    // The menu closes on the click that follows the link: its step back is asked for, and on its way.
+    // The menu closes on the click that follows the link: its step back is asked for with the next frame, and on its way.
     release()
+    await settled()
     expect(history_.asked).toEqual([-1])
     const done = ended()
     void navigate('/chosen')
@@ -1018,6 +1219,7 @@ describe('client router', () => {
     const drawer: Entry = history.state
     const release = historyLayer(() => closed.push('menu'))
     release()
+    await settled()
     expect(history_.asked).toEqual([-1])
     const done = ended()
     void navigate('/chosen')
@@ -1025,7 +1227,7 @@ describe('client router', () => {
     // Nothing is closed or asked for while the menu's step is on its way.
     expect([closed, history_.asked]).toEqual([[], [-1]])
     history_.arrive(drawer, '/a')
-    await Bun.sleep(5)
+    await Bun.sleep(40)
     // On the drawer's entry now: the drawer is closed, and its entry left.
     expect([closed, history_.asked, location.pathname]).toEqual([['drawer'], [-1, -1], '/a'])
     history_.arrive(page, '/a')
@@ -1055,11 +1257,61 @@ describe('client router', () => {
     history_.restore()
     // The page's own entry, in its place: nothing was added.
     const now: Entry = history.state
-    expect([history.length, now.fyrqoIndex, now.fyrqoLayer]).toEqual([
-      entries,
-      page.fyrqoIndex,
-      undefined,
-    ])
+    expect([history.length, now.fyrqoIndex, now.fyrqoLayer]).toEqual([entries, page.fyrqoIndex, 0])
+  })
+
+  test("a page put in the place of a closed menu's entry has its own address after Back past the entry under it", async () => {
+    pages['/chosen'] = { html: doc_('Chosen', '<h1>Chosen</h1>') }
+    await navigate('/a')
+    const page: Entry = history.state
+    const close = historyLayer(() => {})
+    // With a filter chosen in it, the page stays on the menu's entry.
+    history.replaceState(history.state, '', '/a?sort=name')
+    close()
+    await settled()
+    await navigate('/chosen', { replace: true })
+    const history_ = steps()
+    history_.arrive(page, '/a')
+    history_.restore()
+    expect([location.pathname + location.search, history_.asked]).toEqual(['/chosen', [-1]])
+  })
+
+  test('after Back the focus is on the link that was used, also where the entry of a closed menu stayed', async () => {
+    pages['/list'] = { html: doc_('List', '<h1>List</h1><a href="/item/2">Item 2</a>') }
+    pages['/item/2'] = { html: doc_('Item', '<h1>Item</h1>') }
+    await navigate('/list')
+    const close = historyLayer(() => {})
+    // With a filter chosen in it, the page stays on the menu's entry.
+    history.replaceState(history.state, '', '/list?sort=name')
+    close()
+    await settled()
+    const { state } = history
+    expect(state.fyrqoLayer).toBe(1)
+    document.querySelector<HTMLElement>('a[href="/item/2"]')?.focus()
+    await navigate('/item/2')
+    const done = ended()
+    history.replaceState(state, '', '/list?sort=name')
+    dispatchEvent(new PopStateEvent('popstate', { state }))
+    await done
+    expect(document.activeElement?.textContent).toBe('Item 2')
+  })
+
+  test('Back closes an overlay and nothing else, also when the app gave the page another address before', async () => {
+    await navigate('/a')
+    // As `searchParam()` writes it: the router is not told.
+    history.replaceState(history.state, '', '/a?sort=name')
+    const page: Entry = history.state
+    let closed = 0
+    historyLayer(() => closed++)
+    let guards = 0
+    const off = beforeNavigate(() => void guards++)
+    const before = requests.length
+    history.replaceState(page, '')
+    dispatchEvent(new PopStateEvent('popstate', { state: page }))
+    await Bun.sleep(20)
+    off()
+    expect([closed, guards, requests.length - before]).toEqual([1, 0, 0])
+    expect([location.search, navigation.state.value]).toEqual(['?sort=name', 'idle'])
   })
 
   test('a newer navigation started while one waits for the step wins: only it gets an entry', async () => {
@@ -1090,6 +1342,7 @@ describe('client router', () => {
     const history_ = steps()
     // An overlay that closed on the click, and one still open when the page arrives.
     historyLayer(() => {})()
+    await settled()
     let closed = 0
     historyLayer(() => closed++)
     const entries = history.length
@@ -1171,6 +1424,8 @@ describe('client router', () => {
     let closed = 0
     historyLayer(() => closed++)
     expect(choose()).toBe(true)
+    await settled()
+    await Bun.sleep(1)
     expect([closed, history_.asked, assigned]).toEqual([1, [-1], []])
     history_.arrive(page, '/a')
     // Not from inside the step's `popstate`: in a turn of its own.
@@ -1181,6 +1436,8 @@ describe('client router', () => {
     // An overlay that closed on the click and is stepping back: the place waits for that step.
     historyLayer(() => closed++)()
     expect(choose()).toBe(true)
+    await settled()
+    await Bun.sleep(1)
     expect([closed, history_.asked, assigned.length]).toEqual([1, [-1, -1], 1])
     history_.arrive(page, '/a')
     await Bun.sleep(5)
@@ -1224,6 +1481,47 @@ describe('client router', () => {
     expect(navigation.state.value).toBe('idle')
     Object.defineProperty(location, 'assign', { value: original, configurable: true })
     expect(assigned.map((u) => new URL(u).pathname)).toEqual(['/new', '/data'])
+  })
+
+  test('a file that a link leads to is not read here: the browser asks for it, now and the next time', async () => {
+    const assigned: string[] = []
+    const assign = spyOn(location, 'assign').mockImplementation((to) => {
+      assigned.push(new URL(to, location.href).pathname)
+    })
+    pages['/report'] = { html: 'a;b', type: 'text/csv' }
+    // A page to keep is a file as well.
+    pages['/copy'] = { html: doc_('Copy', '<h1>Copy</h1>'), disposition: 'attachment' }
+    const seen: string[] = []
+    const heard = (e: Event): void => void seen.push(e.type)
+    const events = ['start', 'cancel', 'end', 'error'].map((name) => `fyrqo:navigate-${name}`)
+    for (const name of events) document.addEventListener(name, heard)
+    const outlet = document.querySelector('fyrqo-outlet')
+    const count = (path: string) => requests.filter((r) => r.path === path).length
+    try {
+      for (const path of ['/report', '/copy']) {
+        outlet?.insertAdjacentHTML('beforeend', `<a href="${path}">File</a>`)
+        const link = outlet?.querySelector<HTMLAnchorElement>(`a[href="${path}"]`)
+        const point = async (): Promise<void> => {
+          link?.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+          await Bun.sleep(90)
+        }
+        // Fetched ahead, it stops at its first bytes, and is not asked for ahead again.
+        await point()
+        expect([count(path), signals[path]?.aborted]).toEqual([1, true])
+        await point()
+        expect(count(path)).toBe(1)
+        await navigate(path)
+        expect([count(path), signals[path]?.aborted]).toEqual([2, true])
+        expect(navigation.state.value).toBe('idle')
+        expect(takes(link)).toBe(false)
+      }
+      expect(assigned).toEqual(['/report', '/copy'])
+      expect(seen).toEqual([...events.slice(0, 2), ...events.slice(0, 2)])
+    } finally {
+      for (const name of events) document.removeEventListener(name, heard)
+      assign.mockRestore()
+      await navigate('/a')
+    }
   })
 
   test('the progress shows on until the page that the browser loads is there', async () => {
@@ -1356,6 +1654,9 @@ describe('client router', () => {
     const errors: string[] = []
     const heard = (e: Event): void => void errors.push(String((e as CustomEvent).detail.error))
     document.addEventListener('fyrqo:navigate-error', heard)
+    // A page over plain http, on an address of the local network, has no `crypto.randomUUID`.
+    const uuid = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(crypto), 'randomUUID')
+    Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true })
     /** Sends the form, and gives its request once the router is done with it. */
     const send = async () => {
       submit(form)
@@ -1372,7 +1673,7 @@ describe('client router', () => {
       expect(form.hasAttribute('data-nav-error')).toBe(true)
       expect(navigation.error.value).toBeInstanceOf(TypeError)
       // The same key and the same bytes, the boundary between the fields included.
-      expect(first?.key).toMatch(/^"[\w-]{36}"$/)
+      expect(first?.key).toMatch(/^"\d+(-\d+){3}"$/)
       expect(await send()).toEqual(first)
       // Something else is another order.
       item.value = 'chair'
@@ -1415,6 +1716,13 @@ describe('client router', () => {
         ])
         expect(errors.at(-1)).toBe(`Error: HTTP ${status}`)
       }
+      // So is one that breaks after its first bytes, whatever it was to be.
+      for (const type of ['text/html', 'application/json']) {
+        pages['/order'] = { html: '{"order":', type, cut: true }
+        expect(await send()).toEqual(last)
+        expect(form.hasAttribute('data-nav-error')).toBe(true)
+        expect(errors.at(-1)).toBe('TypeError: network down')
+      }
       // The page may be loaded again meanwhile: that does not answer the form.
       pages['/order'] = { html: page }
       await refresh()
@@ -1433,6 +1741,7 @@ describe('client router', () => {
       expect(next?.key).not.toBe(last?.key)
     } finally {
       down.delete('/order')
+      if (uuid) Object.defineProperty(crypto, 'randomUUID', uuid)
       document.removeEventListener('fyrqo:navigate-error', heard)
       await navigate('/a')
     }
@@ -1490,7 +1799,7 @@ describe('client router', () => {
     pages['/export'] = {
       html: 'invoice,total',
       type: 'text/csv',
-      disposition: 'attachment; filename="invoices.csv"',
+      disposition: `attachment; filename="invoices.csv"; filename*=UTF-8''f%C3%A9vrier.csv`,
     }
     const outlet = document.querySelector('fyrqo-outlet') as HTMLElement
     outlet.insertAdjacentHTML(
@@ -1515,7 +1824,7 @@ describe('client router', () => {
     await settle()
     HTMLAnchorElement.prototype.click = click
     expect(clicked.length).toBe(1)
-    expect(clicked[0]?.download).toBe('invoices.csv')
+    expect(clicked[0]?.download).toBe('février.csv')
     expect(clicked[0]?.href).toStartWith('blob:')
     expect(requests.slice(before).map((r) => `${r.method} ${r.path}`)).toEqual([
       'POST /receipt',
@@ -2060,5 +2369,231 @@ describe('each page its own stylesheet (`css.split`)', () => {
     await navigate('/rows-b')
     expect(read).toEqual(['', 'not all'])
     expect(document.querySelector('x-row')?.textContent).toBe('rows-b')
+  })
+})
+
+test('the texts of the islands come before a page in another language, also while no island has started', async () => {
+  // The code of the first one is still on its way, and `fyrqo/i18n` with it: nobody else loads them.
+  Object.assign(globalThis, { __FYRQO_I18N_ON__: true, saw: [] })
+  const page = (lang: string, name: string): string => {
+    const code = `saw.push("${name} "+document.documentElement.lang)`
+    // (Bun 1.4 runs no other `data:` module.)
+    const texts = `data:text/javascript;base64,${btoa(code)}`
+    const island = `<fyrqo-island data-c="/i.js" data-l='${texts}'></fyrqo-island>`
+    return doc_(name, `<h1>${name}</h1>${island}`).replace('lang="en"', `lang="${lang}"`)
+  }
+  pages['/one'] = { html: page('en', 'One') }
+  pages['/es/uno'] = { html: page('es', 'Uno') }
+  pages['/es/dos'] = { html: page('es', 'Dos') }
+  document.documentElement.lang = 'en'
+  try {
+    await navigate('/es/uno')
+    expect(document.documentElement.lang).toBe('es')
+    // In the same language the islands load them by themselves, once they start.
+    await navigate('/es/dos')
+    expect(document.querySelector('h1')?.textContent).toBe('Dos')
+    await navigate('/one')
+    expect(Reflect.get(globalThis, 'saw')).toEqual(['Uno en', 'One es'])
+  } finally {
+    for (const name of ['__FYRQO_I18N_ON__', 'saw']) Reflect.deleteProperty(globalThis, name)
+  }
+})
+
+describe('a page that a host answers with in the source language', () => {
+  // `routing: 'query'` as the build defines it. The files in the other languages are beside the page.
+  const rules: FileRules = {
+    source: 'en',
+    codes: ['en', 'es'],
+    pages: [],
+    param: 'lang',
+    detect: [],
+    crawlers: [],
+  }
+  const defines = { __FYRQO_I18N_ONE_ADDRESS__: true, __FYRQO_I18N_FILES__: rules }
+  const file = (lang: string, main: string): string =>
+    doc_('Team', main).replace('lang="en"', `lang="${lang}" data-fyrqo-page="/team"`)
+  beforeAll(() => {
+    Object.assign(globalThis, defines)
+    pages['/team'] = { html: file('en', '<h1>Team</h1>') }
+    pages['/office'] = { html: doc_('Office', '<h1>Office</h1>') }
+  })
+  afterAll(() => {
+    for (const name of Object.keys(defines)) Reflect.deleteProperty(globalThis, name)
+  })
+  const title = (): string | null | undefined => document.querySelector('h1')?.textContent
+
+  test('its file in the language of the reader takes its place, with the shadow roots', async () => {
+    const card = '<div class="card"><template shadowrootmode="open"><i>Ana</i></template></div>'
+    pages['/team.es.html'] = { html: file('es', `<h1>Equipo</h1>${card}`) }
+    await navigate('/team?lang=es')
+    const root = document.querySelector('.card')?.shadowRoot
+    expect([title(), root?.textContent]).toEqual(['Equipo', 'Ana'])
+  })
+
+  /** Where the browser is told to load a page, while `run` does. */
+  const loaded = async (run: (assigned: string[]) => Promise<void>): Promise<void> => {
+    const assigned: string[] = []
+    const assign = spyOn(location, 'assign').mockImplementation((to) => {
+      assigned.push(to.toString().slice(location.origin.length))
+    })
+    await run(assigned).finally(() => assign.mockRestore())
+  }
+
+  test('its file from another version, or with a policy that keeps it apart, is the browser’s to load', () =>
+    loaded(async (assigned) => {
+      const html = file('es', '<h1>Equipo</h1>')
+      // (The next version goes live between the page and its file.)
+      for (const page of [{ html: html.replace('"b1"', '"b2"') }, { html, policy: 'sandbox' }]) {
+        await navigate('/office')
+        pages['/team.es.html'] = page
+        await navigate('/team?lang=es')
+        expect([title(), assigned.pop()]).toEqual(['Office', '/team?lang=es'])
+      }
+    }))
+
+  test('its file has as much time as a page: a host that does not answer holds no navigation', () =>
+    loaded(async (assigned) => {
+      await navigate('/office')
+      const path = '/team.es.html'
+      pages[path] = { html: file('es', '<h1>Equipo</h1>') }
+      delays[path] = 60
+      delete signals[path]
+      const limits: (() => void)[] = []
+      const set = globalThis.setTimeout
+      const timers = spyOn(globalThis, 'setTimeout').mockImplementation(
+        Object.assign((run: () => void, ms?: number, ...rest: unknown[]) => {
+          if (ms === NAV_FETCH_TIMEOUT) limits.push(run)
+          return set(run, ms, ...rest)
+        }, set),
+      )
+      try {
+        const done = navigate('/team?lang=es')
+        while (!signals[path]) await Bun.sleep(1)
+        for (const passed of limits) passed()
+        await done
+        expect([title(), assigned]).toEqual(['Office', ['/team?lang=es']])
+      } finally {
+        timers.mockRestore()
+        delete delays[path]
+      }
+    }))
+})
+
+// The last ones: from then on, the router of this file leaves the pages to the browser.
+describe('what comes from another version of the app, or for another session', () => {
+  const sheet = (name: string): string => `<link rel="stylesheet" href="/${name}.css">`
+  const post = async (path: string, html: string, by = '"b1"'): Promise<void> => {
+    pages[path] = {
+      html: doc_('Form', `<form method="post" action="${path}"></form>`, sheet('b1')),
+    }
+    if (location.pathname !== path) await navigate(path)
+    pages[path] = { html: doc_('Answer', html, sheet('b2')).replace('"b1"', by) }
+    const done = ended()
+    submit(document.querySelector('form') as HTMLFormElement)
+    await done
+  }
+
+  test("HTML that is no page of the app is the browser's to show, also as the answer to a form", async () => {
+    const assign = spyOn(location, 'assign').mockImplementation(() => {})
+    try {
+      pages['/pay'] = {
+        html: doc_('Pay', '<h1>Pay</h1><form method="post" action="/bank"></form>'),
+      }
+      pages['/bank'] = { html: '<!doctype html><title>Bank</title><h1>Bank</h1>' }
+      await navigate('/pay')
+      submit(document.querySelector('form') as HTMLFormElement)
+      await Bun.sleep(20)
+      expect([document.title, document.querySelector('h1')?.textContent]).toEqual(['Pay', 'Pay'])
+      expect(assign.mock.calls.map(([to]) => new URL(to, location.href).pathname)).toEqual([
+        '/bank',
+      ])
+    } finally {
+      assign.mockRestore()
+    }
+  })
+
+  test('what a newer version answers to a form is shown, without its scripts; the next page is loaded', async () => {
+    const assigned: string[] = []
+    const assign = spyOn(location, 'assign').mockImplementation((to) => {
+      assigned.push(new URL(to, location.href).pathname)
+    })
+    try {
+      const before = requests.length
+      const html = `<h1>Sent</h1><script>globalThis.ranNewer = 1</script><script type="application/ld+json">{}</script><form method="post" action="/contact"></form>`
+      await post('/contact', html, '"b2"')
+      expect(document.querySelector('h1')?.textContent).toBe('Sent')
+      expect(document.querySelectorAll('fyrqo-outlet script').length).toBe(1)
+      expect(Reflect.get(globalThis, 'ranNewer')).toBeUndefined()
+      // Its styles are still to load: the ones the page had stay until then, before them.
+      const sheets = [...document.head.querySelectorAll('link[rel=stylesheet]')]
+      expect(sheets.map((el) => el.getAttribute('href'))).toEqual(['/b1.css', '/b2.css'])
+      // So is the next answer on that page.
+      const done = ended()
+      submit(document.querySelector('form') as HTMLFormElement)
+      await done
+      expect(requests.slice(before).map((r) => `${r.method} ${r.path}`)).toEqual([
+        'GET /contact',
+        'POST /contact',
+        'POST /contact',
+      ])
+      expect(assigned).toEqual([])
+      await navigate('/a')
+      expect(assigned).toEqual(['/a'])
+    } finally {
+      assign.mockRestore()
+    }
+  })
+
+  test('what is saved for a session goes with the answer that ends it, also with one that was fetched ahead', async () => {
+    const reload = spyOn(location, 'reload').mockImplementation(() => {})
+    const stores = [sessionStorage, localStorage]
+    try {
+      for (const storage of stores)
+        for (const key of ['resource:orders', 'theme']) storage.setItem(key, '1')
+      pages['/out'] = { html: doc_('Out', ''), session: true }
+      const link = document.createElement('a')
+      link.href = '/out'
+      notify([{ isIntersecting: true, target: link }])
+      await read['/out']
+      expect(stores.map((s) => [s.getItem('resource:orders'), s.getItem('theme')])).toEqual([
+        [null, '1'],
+        [null, '1'],
+      ])
+      // Back can show this page again as the browser kept it: from the server then.
+      dispatchEvent(new Event('pageshow'))
+      expect(reload).not.toHaveBeenCalled()
+      dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+      expect(reload).toHaveBeenCalled()
+    } finally {
+      reload.mockRestore()
+      for (const storage of stores) storage.removeItem('theme')
+    }
+  })
+
+  test('the browser asks anew for the open address after a form: a reload can put back what was typed', async () => {
+    const calls: string[] = []
+    const assign = spyOn(location, 'assign').mockImplementation((to) => {
+      calls.push(`assign ${new URL(to, location.href).pathname}`)
+    })
+    const reload = spyOn(location, 'reload').mockImplementation(() => {
+      calls.push('reload')
+    })
+    const { href } = location
+    history.replaceState(history.state, '', '/account')
+    document.body.innerHTML = '<form method="post" action="/account"><input name="note"></form>'
+    try {
+      for (const answer of [
+        { html: doc_('Account', '').replace('"b1"', '"b3"'), url: '/account' },
+        { html: '', status: 204, session: true, to: '/account' },
+      ]) {
+        pages['/account'] = answer
+        submit(document.querySelector('form') as HTMLFormElement)
+        while (!calls.length) await Bun.sleep(1)
+        expect(calls.splice(0)).toEqual(['assign /account'])
+      }
+    } finally {
+      for (const spy of [assign, reload]) spy.mockRestore()
+      history.replaceState(history.state, '', href)
+    }
   })
 })

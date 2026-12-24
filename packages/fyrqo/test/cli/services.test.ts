@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, spyOn, test } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { build } from '../../src/cli/build.ts'
 import { buildServices } from '../../src/cli/build-command.ts'
 import { appArguments, positionals, run } from '../../src/cli/cli.ts'
 import { loadConfig } from '../../src/cli/config.ts'
-import type { DevApp } from '../../src/cli/dev.ts'
+import { type DevApp, devApp } from '../../src/cli/dev.ts'
 import { pickService } from '../../src/cli/dev-services.ts'
 import { readPlugins } from '../../src/cli/plugin-source.ts'
 import { pluginTypes, writePluginsModule } from '../../src/cli/plugins.ts'
@@ -18,7 +18,7 @@ import {
 } from '../../src/cli/service-run.ts'
 import { chooseApps, ownerOf, runApps } from '../../src/cli/services.ts'
 import { scanRoutes } from '../../src/router/scan.ts'
-import { projects } from './fixtures/app.ts'
+import { island, linkFyrqo, PAGE, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
 
@@ -83,7 +83,7 @@ describe('without `services`, nothing changes', () => {
     expect(config.services).toEqual({})
     expect(config.service).toBeUndefined()
     expect(config.isolation).toBe('warn')
-    expect(config.dev).toEqual({ servicePorts: false })
+    expect(config.dev).toEqual({ servicePorts: false, hosts: [] })
     expect(config.outDir).toBe(join(root, 'dist'))
     expect(config.workDir).toBe(join(root, '.fyrqo'))
   })
@@ -393,17 +393,21 @@ export async function GET() { return new Response(String(used)) }
 })
 
 describe('the dev server on one port', () => {
-  const app = (name: string, hosts: string[] = []): DevApp => ({
+  const app = (name: string, hosts: string[] = [], own: Partial<DevApp> = {}): DevApp => ({
     name,
     hosts,
+    names: hosts,
+    prefixed: false,
+    built: () => false,
     port: 0,
     portAttempts: 1,
     topic: `reload:${name}`,
     publish: () => {},
     fetch: async () => new Response(name),
     stop: async () => {},
+    ...own,
   })
-  const apps = [app('web'), app('billing', ['billing.localhost'])]
+  const apps = [app('web'), app('billing', ['billing.localhost', 'Bücher.test'])]
 
   test('picks a service by its prefix, which the request loses, and says it in X-Forwarded-Prefix', () => {
     const to = pickService(apps, new Request('http://localhost:3977/billing/invoices/1?x=1'))
@@ -437,10 +441,106 @@ describe('the dev server on one port', () => {
     )
     expect(byHost?.app.name).toBe('billing')
     expect(byHost?.request.url).toBe('http://localhost:3977/invoices/1')
+    // As a browser asks for it.
+    expect(pickService(apps, new Request('http://bücher.test/'))?.app.name).toBe('billing')
     expect(pickService(apps, new Request('http://localhost/billingx'))?.app.name).toBe('web')
     expect(pickService(apps, new Request('http://localhost/'))?.app.name).toBe('web')
     expect(pickService([], new Request('http://localhost/'))).toBeUndefined()
   })
+
+  test('apps that share the sources: the printed addresses are those of production, islands and updates work', async () => {
+    const root = create({
+      'fyrqo.config.ts': `export default { services: {
+  web: { routes: { exclude: ['/admin', '/api', '/_fyrqo/ch/ops'] } },
+  admin: { routes: { include: ['/admin', '/_fyrqo/ch'], exclude: ['/admin/internal'] } },
+  api: { routes: { include: ['/api/users', '/api/teams'] } },
+} }`,
+      'src/channels/chat.ts': 'export const join = () => {}',
+      'src/channels/ops.ts': 'export const join = () => {}',
+      'src/routes/+page.tsx': PAGE,
+      'src/routes/admin/+page.tsx': `import { Badge } from '../../components/Größe.tsx'
+export default () => <Badge />`,
+      'src/routes/api/users/+server.ts': `export const GET = () => new Response('Ada')`,
+      'src/components/Cart.tsx': island(),
+      'src/components/Größe.tsx': `export function Badge() {
+  return <button onClick={() => {}}>New</button>
+}`,
+    })
+    const running = await Promise.all(
+      ['web', 'admin', 'api'].map((service) => devApp({ root, overrides: {}, service })),
+    )
+    const get = async (path: string): Promise<[string | undefined, Response | undefined]> => {
+      const to = pickService(running, new Request(`http://localhost:3977${path}`))
+      const srv = { upgrade: () => false, timeout: () => {} }
+      return [to?.app.name, to && (await to.app.fetch(to.request, srv))]
+    }
+    try {
+      const [name, page] = await get('/admin')
+      expect([name, page?.status]).toEqual(['admin', 200])
+      const html = (await page?.text()) ?? ''
+      const script = /data-c="([^"]+)"/.exec(html)?.[1] ?? ''
+      expect(script).toStartWith('/_fyrqo/')
+      expect([(await get(script))[0], (await get(script))[1]?.status]).toEqual(['admin', 200])
+      // The page asks for the updates of its own app.
+      expect(html).toContain('"/__fyrqo/reload?service=admin"')
+      expect((await get('/__fyrqo/reload?service=admin'))[0]).toBe('admin')
+      const [api, users] = await get('/api/users')
+      expect([api, await users?.text()]).toEqual(['api', 'Ada'])
+      expect((await get('/admin/internal'))[1]?.status).toBe(404)
+      // A page's channel is on the page's own address: the first app that serves it answers.
+      for (const [channel, name] of Object.entries({ chat: 'web', ops: 'admin' })) {
+        const [app, stream] = await get(`/_fyrqo/ch/${channel}`)
+        expect([app, stream?.status]).toEqual([name, 200])
+        await stream?.body?.cancel()
+      }
+      expect((await get('/web'))[1]?.status).toBe(200)
+    } finally {
+      for (const app of running) await app.stop()
+    }
+  }, 30_000)
+
+  test('services that keep their translations in one folder do not build each other again without end', async () => {
+    const service = (name: string) => ({
+      [`services/${name}/server.ts`]: `import { defineService } from 'fyrqo/server'
+export default defineService({ routes: './routes' })`,
+      [`services/${name}/routes/+page.tsx`]: `export default () => <h1>Welcome to ${name}</h1>`,
+    })
+    const root = linkFyrqo(
+      create({
+        'fyrqo.config.ts': `export default { i18n: { source: 'en', locales: ['en', 'fr'] }, services: {
+  sales: { entry: 'services/sales/server.ts' }, stock: { entry: 'services/stock/server.ts' },
+} }`,
+        ...service('sales'),
+        ...service('stock'),
+      }),
+    )
+    const apps: DevApp[] = []
+    for (const service of ['sales', 'stock'])
+      apps.push(await devApp({ root, overrides: {}, service }))
+    // The first builds write the folder.
+    await Bun.sleep(700)
+    let updates = 0
+    try {
+      for (const app of apps)
+        app.publish = () => {
+          updates++
+        }
+      writeFileSync(
+        join(root, 'services/sales/routes/+page.tsx'),
+        `export default () => <h1>Good morning</h1>`,
+      )
+      await Bun.sleep(1500)
+    } finally {
+      for (const app of apps) await app.stop()
+    }
+    // The edit, and the new text that it brought into the folder both read.
+    expect(updates).toBeGreaterThan(0)
+    expect(updates).toBeLessThanOrEqual(4)
+    const file = [...new Bun.Glob('**/fr.po').scanSync(root)][0] ?? ''
+    const texts = readFileSync(join(root, file), 'utf8')
+    for (const text of ['Good morning', 'Welcome to stock']) expect(texts).toContain(text)
+    expect(texts).not.toContain('#~')
+  }, 30_000)
 })
 
 test('positionals: the service names of `fyrqo build billing --runtime rust search`', () => {
@@ -657,6 +757,28 @@ describe('inline named apps', () => {
       expect(module).toContain(name + '-only')
       expect(module).not.toContain(sibling + '-only')
     }
+  })
+  test('a channel of the shared folder is built into the apps whose route lists keep it', async () => {
+    const root = create({
+      'fyrqo.config.ts': `export default { portable: false, services: {
+  web: { routes: { exclude: ['/admin', '/_fyrqo/ch/ops'] } },
+  admin: { routes: { include: ['/admin', '/_fyrqo/ch/ops'] } },
+} }`,
+      'src/routes/+page.tsx': 'export default () => <h1>Shop</h1>',
+      'src/routes/admin/+page.tsx': 'export default () => <h1>Admin</h1>',
+      'src/channels/chat.ts': 'export const join = () => {}',
+      'src/channels/ops.ts': 'export const join = () => {}',
+    })
+    const log = spyOn(console, 'log').mockImplementation(() => {})
+    const built = async (name: string) => {
+      const { serverEntry } = await build(await loadConfig(root, 'production', {}, name))
+      return Object.keys((await import(serverEntry)).channels)
+    }
+    const [web, admin] = [await built('web'), await built('admin')]
+    const said = log.mock.calls.flat().join('\n')
+    log.mockRestore()
+    expect([web, admin]).toEqual([['chat'], ['ops']])
+    expect(said).toContain('web: channels: 1 served, 1 left out (/_fyrqo/ch/ops)')
   })
   test('unknown options and ambiguous sources identify the named app', async () => {
     await expect(

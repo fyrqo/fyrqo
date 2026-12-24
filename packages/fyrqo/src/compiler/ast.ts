@@ -3,6 +3,8 @@
  * exports, the Rust translator): what a node is, TypeScript-only wrappers to see through, and JSX names.
  */
 
+import type { JSXElement, JSXFragment } from 'oxc-parser'
+
 /** What every oxc node has. */
 export interface Spanned {
   type: string
@@ -66,6 +68,23 @@ export function unwrapTs<T extends Spanned>(node: T): T {
   }
 }
 
+/** The value of a literal, and of a template without expressions. */
+export function literalValue(
+  expr: AnyNode,
+): { value: string | number | boolean | null } | undefined {
+  const e = unwrapTs(expr)
+  if (e.type === 'Literal') {
+    const v = e.value
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' || v === null)
+      return { value: v }
+  }
+  if (e.type === 'TemplateLiteral' && (e.expressions as unknown[]).length === 0) {
+    const quasi = (e.quasis as { value: { cooked: string | null } }[])[0]
+    if (quasi?.value.cooked != null) return { value: quasi.value.cooked }
+  }
+  return undefined
+}
+
 const field = (o: unknown, key: string): unknown =>
   typeof o === 'object' && o !== null ? Reflect.get(o, key) : undefined
 
@@ -104,3 +123,24 @@ export function some(node: AnyNode, test: (n: AnyNode) => boolean): boolean {
   }
   return false
 }
+
+/** Visits child nodes of `node` (not `node` itself). Return `false` from `fn` to skip a subtree. */
+export function walk(
+  node: Spanned,
+  fn: (child: AnyNode, parent: Spanned) => boolean | undefined,
+): void {
+  for (const key in node) {
+    if (key === 'parent') continue
+    const value: unknown = Reflect.get(node, key)
+    if (Array.isArray(value)) {
+      for (const item of value) if (isNode(item) && fn(item, node) !== false) walk(item, fn)
+    } else if (isNode(value) && fn(value, node) !== false) {
+      walk(value, fn)
+    }
+  }
+}
+
+export type JSXRoot = JSXElement | JSXFragment
+
+export const isJsx = (n: Spanned): n is JSXRoot =>
+  n.type === 'JSXElement' || n.type === 'JSXFragment'

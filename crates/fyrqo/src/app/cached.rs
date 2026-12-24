@@ -4,17 +4,16 @@
 //! refreshes each copy.
 
 use super::{Inner, Route, set_header};
-use crate::cache::{CacheEntry, Rule, cache_key, locked, not_shared, variant_key};
+use crate::cache::{CacheEntry, Rule, Unshared, bound, cache_key, locked, not_shared, variant_key};
 use crate::defaults as d;
+use crate::error::unless_panic;
 use crate::platform::Joint;
 use crate::response::{header_value, html, latin1};
 use crate::{Body, BoxFuture, Ctx, Error, Response, Result};
 use futures_util::FutureExt;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
-use indexmap::IndexMap;
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
@@ -40,7 +39,17 @@ pub(crate) struct Render {
     /// The first render of this copy since it was last invalidated: this one, or one that took so long that another was
     /// begun beside it. Each from here on may store what it gives.
     pub(super) since: u64,
+    tags: Vec<String>,
 }
+
+impl Render {
+    pub(crate) fn has_tag(&self, tag: &str) -> bool {
+        self.tags.iter().any(|t| t == tag)
+    }
+}
+
+/// What the server itself tells each visitor beside the copy: where they stand with the rate limits.
+const OWN_HEADERS: [&str; 2] = ["ratelimit-policy", "ratelimit"];
 
 /// A request answered from the cache: the copy it gets, how that is rendered, and how long it is kept.
 pub(super) struct Cached {
@@ -65,13 +74,6 @@ impl Cached {
         }
         let path = self.ctx.url.pathname.as_str();
         Some(if self.endpoint { Cow::Owned(format!("GET {path}")) } else { Cow::Borrowed(path) })
-    }
-}
-
-/// Drops the oldest entries of a map past `max`.
-fn bound<V>(map: &mut IndexMap<String, V>, max: usize) {
-    while map.len() > max {
-        map.shift_remove_index(0);
     }
 }
 
@@ -143,6 +145,11 @@ impl Inner {
     pub(super) async fn from_cache(self: &Arc<Self>, cached: Cached) -> Result<Response> {
         let c = Arc::new(cached);
         let mut now = 0.0;
+        if c.rule.every.is_some() && !self.dev() {
+            let asked = &mut locked(&self.index).asked;
+            asked.insert(c.key.clone(), ());
+            bound(asked, self.max_entries);
+        }
         // Again when another request's render is lost, or takes too long: there may be a copy by now, else this request
         // renders it.
         let made = loop {
@@ -152,6 +159,7 @@ impl Inner {
                     None => c.built().and_then(|path| locked(&self.index).seed.get(path.as_ref()).cloned()),
                 };
                 now = c.ctx.platform.now_ms();
+                let entry = entry.filter(|copy| !locked(&self.index).changed_since(copy, &c.rule.tags));
                 if let Some(entry) = entry {
                     let age = (now - entry.time) / 1000.0;
                     if age < c.rule.fresh + c.rule.stale {
@@ -165,7 +173,7 @@ impl Inner {
                         return Ok(Self::send(&c, entry, Some("STALE"), now));
                     }
                 }
-                if locked(&self.index).uncacheable.get(&c.key).is_some_and(|until| *until > now) {
+                if locked(&self.index).uncacheable.get(&c.key).is_some_and(|wait| wait.until > now) {
                     break None;
                 }
             }
@@ -175,8 +183,19 @@ impl Inner {
         };
         match made {
             Some(made) => Ok(Self::send(&c, made, (!self.dev()).then_some("MISS"), now)),
-            // Not cacheable (a cookie was set, a binary body): answered for this visitor alone.
-            None => self.rendered(&c, &c.ctx).await,
+            // Not cacheable (a cookie was set, a binary body): answered for this visitor alone. The first such answer
+            // that could be shared ends the wait for the next try, once: where only the answer for nobody can't be
+            // shared (it sets a new visitor's cookie), each visitor would cost two renders.
+            None => {
+                let own = self.rendered(&c, &c.ctx).await?;
+                if let Some(wait) = locked(&self.index).uncacheable.get_mut(&c.key)
+                    && !wait.tried
+                    && shareable(&own)
+                {
+                    *wait = Unshared { until: 0.0, tried: true };
+                }
+                Ok(own)
+            }
         }
     }
 
@@ -198,7 +217,16 @@ impl Inner {
             set_header(headers, "age", &age.to_string());
         }
         set_header(headers, "cache-control", &c.control);
-        super::with_headers(r, &Self::out_headers(&c.ctx))
+        // What the hooks set for this visitor stays off: caches in front of the app give the copy to others.
+        let own = Self::out_headers(&c.ctx);
+        for name in OWN_HEADERS.map(HeaderName::from_static) {
+            if !headers.contains_key(&name) {
+                for v in own.get_all(&name) {
+                    headers.append(&name, v.clone());
+                }
+            }
+        }
+        r
     }
 
     /// The route's answer in `ctx`: the one everybody gets, or this visitor's alone when there is no copy to share.
@@ -220,7 +248,8 @@ impl Inner {
         }
     }
 
-    /// Refreshes a copy on the host's timer, `every` seconds from now; nothing on a host that keeps no time.
+    /// Refreshes a copy on the host's timer, `every` seconds from now; nothing on a host that keeps no time. A copy
+    /// nobody asked for meanwhile goes stale: the next request refreshes it, and has the timer run again.
     fn arm(self: &Arc<Self>, c: &Arc<Cached>) {
         let Some(every) = c.rule.every else { return };
         let id = self.renders.fetch_add(1, Relaxed);
@@ -247,7 +276,7 @@ impl Inner {
                 }
                 mine
             };
-            if armed {
+            if armed && locked(&this.index).asked.shift_remove(&copy.key).is_some() {
                 this.refresh(&copy).await;
             }
         });
@@ -270,7 +299,7 @@ impl Inner {
 
     /// Renders a copy nobody waits for. When that fails, the copy there is stays, and who began the render reports it.
     fn refresh(self: &Arc<Self>, c: &Arc<Cached>) -> BoxFuture<'static, ()> {
-        let (this, copy, mut begun) = (self.clone(), c.clone(), self.regenerate(c));
+        let (this, copy, mut begun) = (self.clone(), c.clone(), self.regenerate(c, true));
         Box::pin(async move {
             let platform = &*copy.ctx.platform;
             loop {
@@ -280,13 +309,14 @@ impl Inner {
                     return;
                 }
                 match render.wait(platform, first).await {
-                    Some(Err(e)) if first => {
-                        let label = format!("regenerating {} failed", &copy.key[this.build.len()..]);
+                    Some(Err(e)) if first && !gone(locked(&e).status()) => {
+                        // Without the query: what a visitor sent there may be a secret, and this log is not redacted.
+                        let label = format!("regenerating {}{} failed", copy.ctx.url.host, copy.ctx.url.pathname);
                         let message = locked(&e).to_string();
                         return this.report(&message, &copy.ctx, "regenerate", 200, &label);
                     }
                     Some(_) => return,
-                    None => begun = this.regenerate(&copy),
+                    None => begun = this.regenerate(&copy, true),
                 }
             }
         })
@@ -295,7 +325,7 @@ impl Inner {
     /// What one render gives everybody who asks while it runs; `None` when it is lost, or takes too long.
     async fn copy(self: &Arc<Self>, c: &Arc<Cached>) -> Option<Rendered> {
         let platform = &c.ctx.platform;
-        let (render, first) = self.regenerate(c);
+        let (render, first) = self.regenerate(c, false);
         let got = Arc::new(AtomicBool::new(false));
         if first && render.work().now_or_never().is_none() {
             platform.wait_until(self.behind(c, &render, got.clone()));
@@ -324,8 +354,8 @@ impl Inner {
     }
 
     /// Renders a copy into the cache, once however many requests ask at the same time; `None` when it must not be
-    /// stored. With whether this call began the render.
-    fn regenerate(self: &Arc<Self>, c: &Arc<Cached>) -> (Joint<Rendered>, bool) {
+    /// stored. With whether this call began the render. `behind`: an older copy is there.
+    fn regenerate(self: &Arc<Self>, c: &Arc<Cached>, behind: bool) -> (Joint<Rendered>, bool) {
         let platform = &*c.ctx.platform;
         let mut renders = locked(&self.regenerating);
         if let Some(render) = renders.get(&c.key).filter(|render| !render.run.over(platform)) {
@@ -341,13 +371,19 @@ impl Inner {
         let (this, copy) = (self.clone(), c.clone());
         let run: BoxFuture<'static, Rendered> = Box::pin(async move {
             let work = async {
-                let answer = this.render_shared(&copy).await?;
-                Ok(this.keep(&copy, id, answer).await)
+                let answer = this.render_shared(&copy).await;
+                let status = match &answer {
+                    Ok(answer) => answer.as_ref().map(|r| r.status().as_u16()),
+                    Err(e) => e.status(),
+                };
+                // The page is gone: its copy goes too, and the next request gets what the route answers now.
+                if behind && gone(status) && this.renders_still(&copy.key, id) {
+                    this.drop_copy(&copy, id).await;
+                }
+                Ok(this.keep(&copy, id, answer?).await)
             };
             // A panic fails this render alone: an error to all who wait for it, and the next request renders anew.
-            let made = AssertUnwindSafe(work).catch_unwind().await;
-            let made = made.unwrap_or_else(|_| Err(crate::other("the route panicked")));
-            let made = made.map_err(|e| Arc::new(Mutex::new(e)));
+            let made = unless_panic("the route", work).await.map_err(|e| Arc::new(Mutex::new(e)));
             let mut renders = locked(&this.regenerating);
             // Not the render a later request started for the same copy.
             if renders.get(&copy.key).is_some_and(|render| render.id == id) {
@@ -359,7 +395,7 @@ impl Inner {
         let host = crate::platform::unvisited(&c.ctx.platform);
         let run = Joint::new(Some(host.clone()), crate::platform::scope(host, run));
         let run = run.within(platform, d::SHARED_RUN_TIMEOUT);
-        renders.insert(c.key.clone(), Render { run: run.clone(), id, since });
+        renders.insert(c.key.clone(), Render { run: run.clone(), id, since, tags: c.rule.tags.clone() });
         (run, true)
     }
 
@@ -372,11 +408,17 @@ impl Inner {
     /// when a plugin can't do that without a visitor: each visitor then gets a render of their own.
     async fn render_shared(self: &Arc<Self>, c: &Cached) -> Result<Option<Response>> {
         let ctx = shared_ctx(c, self.dev());
-        if let Err(e) = crate::plugin::derive(&self.plugins, &ctx).await {
-            let path = &c.ctx.url.pathname;
-            let why = format!("a plugin's `derive` failed without a visitor, so {path} is not cached");
-            self.report(&e.to_string(), &c.ctx, "regenerate", 200, &why);
+        let (derived, route) = (crate::plugin::derive(&self.plugins, &ctx).await, &c.route.pattern);
+        if let Err(e) = derived {
+            if locked(&self.index).underived.insert(route.clone()) {
+                let path = &c.ctx.url.pathname;
+                let why = format!("a plugin's `derive` failed without a visitor, so {path} is not cached");
+                self.report(&e.to_string(), &c.ctx, "regenerate", 200, &why);
+            }
             return Ok(None);
+        }
+        if !self.plugins.is_empty() {
+            locked(&self.index).underived.remove(route);
         }
         self.rendered(c, &ctx).await.map(Some)
     }
@@ -387,10 +429,11 @@ impl Inner {
         let personal = answer.as_ref().is_none_or(|r| r.status() == StatusCode::OK);
         let Some(r) = answer.filter(shareable) else {
             if personal && self.renders_still(&c.key, id) {
-                let until = c.ctx.platform.now_ms() + c.rule.fresh * 1000.0;
+                #[allow(clippy::cast_precision_loss)]
+                let until = c.ctx.platform.now_ms() + (c.rule.fresh * 1000.0).min(d::CACHE_UNSHARED_TIME as f64);
                 let uncacheable = &mut locked(&self.index).uncacheable;
-                uncacheable.shift_remove(&c.key);
-                uncacheable.insert(c.key.clone(), until);
+                let tried = uncacheable.shift_remove(&c.key).is_some_and(|wait| wait.tried);
+                uncacheable.insert(c.key.clone(), Unshared { until, tried });
                 bound(uncacheable, self.max_entries);
             }
             return None;
@@ -408,6 +451,12 @@ impl Inner {
         }
         Some(entry)
     }
+}
+
+/// Whether a refresh found that the page is gone (404, 410) or has moved (a redirect): an answer, and no failure. Any
+/// other error may be passed on from a service that is away for a moment.
+fn gone(status: Option<u16>) -> bool {
+    matches!(status, Some(404 | 410 | 300..=399))
 }
 
 /// Only successful, non-personal answers are shared between visitors: no cookie, and no `private` or `no-store` from

@@ -9,8 +9,10 @@ import { resolveSecurity } from '#config/headers'
 import { describeLists } from '#config/paths'
 import { sharedInConfig } from './addresses.ts'
 import { oldKeyFix } from './builtins.ts'
+import { oldBun } from './bun-version.ts'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { findCrates } from './crates.ts'
+import { ignored, projectNeeds } from './project-needs.ts'
 
 /** Something `doctor` found: how bad, what, and how to fix it. */
 export interface Finding {
@@ -19,9 +21,6 @@ export interface Finding {
   message: string
   fix: string
 }
-
-/** The lowest Bun the package runs on (`engines.bun`), which CI runs the tests on, too. */
-const MIN_BUN = [1, 4, 5]
 
 const json = (file: string): unknown => {
   try {
@@ -35,26 +34,6 @@ const record = (value: unknown, key: string): Record<string, unknown> => {
   const v: unknown = value && typeof value === 'object' ? Reflect.get(value, key) : undefined
   return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v)) : {}
 }
-
-const older = (version: string, min: number[]): boolean => {
-  const parts = version.split(/[.-]/).map(Number)
-  for (let i = 0; i < min.length; i++) {
-    const a = parts[i] ?? 0
-    const b = min[i] ?? 0
-    if (a !== b) return a < b
-  }
-  return false
-}
-
-/** What a project is told that runs on an older Bun than Fyrqo needs. */
-export const oldBun = (version: string): Finding | undefined =>
-  older(version, MIN_BUN)
-    ? {
-        level: 'error',
-        message: `Bun ${version} is older than Fyrqo needs (${MIN_BUN.join('.')})`,
-        fix: 'bun upgrade',
-      }
-    : undefined
 
 /** `major.minor` of a version: what has to match between the package and the crate. */
 const line = (version: string): string => version.split('.').slice(0, 2).join('.')
@@ -166,7 +145,7 @@ export async function doctor(
   const deps = { ...record(pkg, 'dependencies'), ...record(pkg, 'devDependencies') }
 
   const oldRuntime = runtime.bun && oldBun(runtime.bun)
-  if (oldRuntime) out.push(oldRuntime)
+  if (oldRuntime) out.push({ level: 'error', ...oldRuntime })
   const old = Object.keys(deps).filter((name) => name.startsWith('@fyrqo/'))
   if (old.length > 0)
     out.push({
@@ -238,16 +217,7 @@ export async function doctor(
         fix: 'bunx fyrqo sync',
       })
   }
-  const tsconfig = existsSync(join(root, 'tsconfig.json'))
-    ? readFileSync(join(root, 'tsconfig.json'), 'utf8')
-    : ''
-  const work = relative(root, config.workDir)
-  if (tsconfig && !tsconfig.includes(work))
-    out.push({
-      level: 'warning',
-      message: `tsconfig.json does not include ${work}/types, so routes, env and locales are untyped`,
-      fix: `add "${work}/types/**/*.d.ts" to "include" in tsconfig.json`,
-    })
+  out.push(...projectNeeds(root, config))
 
   // Secrets in files git would commit (RFC 0015).
   const ignore = existsSync(join(root, '.gitignore'))
@@ -263,18 +233,6 @@ export async function doctor(
       fix: 'add .env* and .dev.vars* to .gitignore (keep a .env.example without values)',
     })
   return out
-}
-
-// Only top-level files are checked. The last matching rule wins, including negations.
-function ignored(name: string, text: string) {
-  let skip = false
-  for (const raw of text.split(/\r?\n/)) {
-    const rule = raw.trimEnd()
-    if (!rule || rule.startsWith('#') || rule.endsWith('/')) continue
-    const pattern = rule.replace(/^!\/?|^\//, '')
-    if (new Bun.Glob(pattern).match(name)) skip = !rule.startsWith('!')
-  }
-  return skip
 }
 
 /** What a bug report needs: versions, runtime, adapter, OS and the features in use. No values of anything secret. */

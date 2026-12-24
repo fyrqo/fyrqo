@@ -185,7 +185,7 @@ export interface ClientManifest {
   build?: string
   /** What the keys of the response cache start with. Changes whenever anything of the build does, so no build answers with another's copies. */
   cacheId?: string
-  /** Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON). */
+  /** Prerendered `+loading` pages for the router: `[{ test, html }]`, deepest first (JSON); `test` is the regex of the paths a page is for. */
   loading?: string
   /** Island module id → locale → the island's catalog chunk (only islands with text, only locales that translate it). */
   i18n?: Record<string, Record<string, string>>
@@ -240,6 +240,12 @@ export interface ContractSchemas {
   client: Record<string, JsonSchema>
   /** RPC name → schema of its input. */
   rpc: Record<string, JsonSchema>
+  /** The events whose data may be left out. */
+  clientOptional?: string[]
+  /** The RPCs whose input may be left out. */
+  rpcOptional?: string[]
+  /** Replies and events are compared with these (`api.validateResponses`). */
+  sent?: SentSchemas
 }
 
 /** Cross-origin access (CORS) for browsers on other origins. Off unless configured. */
@@ -508,6 +514,10 @@ export interface JobsManifest {
   jobs?: Record<string, JobSpec>
   /** The schedules' time zones: `[[from, offset], …]`, the UTC offset in minutes from each instant (ms), for the Rust runtime, which has no time zone database. */
   zones?: Record<string, number[][]>
+  /** What jobs are called in the queue, by their names here: where another app with the same queue has a job of that name. */
+  names?: Record<string, string>
+  /** The jobs of the other apps with the same queue, by their names there. */
+  others?: string[]
 }
 
 export type JobsMode = 'on' | 'off' | 'only'
@@ -549,6 +559,8 @@ export interface JobSpec {
   schedule?: string
   /** The schedule's IANA time zone. Default UTC. */
   timezone?: string
+  /** Whether a tick queues a run while the last one waits or runs. Default false. */
+  overlap?: boolean
 }
 
 /** A JSON Schema 2020-12 document. */
@@ -651,6 +663,8 @@ export interface RateLimitRule {
   window: number
   /** Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together). */
   key?: RateLimitKey
+  /** How many bits of an IPv6 address are one client. Default 64. */
+  ipv6Prefix?: number
 }
 
 /** Realtime channels: heartbeat, message size limit, transports. */
@@ -659,7 +673,7 @@ export interface RealtimeOptions {
   heartbeat?: number
   /** Largest accepted message, in bytes. */
   maxMessageBytes?: number
-  /** Bytes one connection may have waiting, each way: frames its client has not read, and messages a TypeScript handler has not got to. Above it the connection is closed (the client reconnects). */
+  /** Bytes one connection may have waiting, each way: frames its client has not read, and messages its handlers have not got to. Above it the connection is closed (the client reconnects); the Rust server reads the next message later instead. */
   maxQueuedBytes?: number
   /** Transports offered: `websocket`, `sse`, `webtransport` (explicit host stream). */
   transports?: Transport[]
@@ -833,6 +847,18 @@ export interface SecurityReportOptions {
   inventory: ScriptInventory
 }
 
+/** What a channel sends (`ContractSchemas`), for a build that checks it. */
+export interface SentSchemas {
+  /** Event name → schema of what the server sends. */
+  events: Record<string, JsonSchema>
+  /** RPC name → schema of its output. */
+  replies: Record<string, JsonSchema>
+  /** The events that may be sent without data. */
+  eventsOptional?: string[]
+  /** The RPCs that may answer with nothing. */
+  repliesOptional?: string[]
+}
+
 /** `serve.json`: the `server` options, the same keys for `@fyrqo/serve` and `fyrqo-server`. */
 export interface ServeOptions {
   /** Port. Default: `--port`, then `$PORT`, then 3000. `0` picks a free port. */
@@ -851,7 +877,7 @@ export interface ServeOptions {
   retryAfter?: number
   /** Milliseconds before a TypeScript worker process (or Deno thread) that died is started again, and before an `init` that failed is tried again; each further pause is twice as long, up to 30 seconds. Default 1000. */
   restartDelay?: number
-  /** Written by the build: what the app keeps in one process's memory, such as `cache`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker. */
+  /** Written by the build: what the app keeps in one process's memory, such as `kv`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker. */
   perProcess?: string[]
   /** Static files, served before the app. */
   static?: StaticOptions
@@ -862,7 +888,9 @@ export interface ServeOptions {
   fetch?: FetchOptions
   /** Header family written by the trusted proxy. */
   forwardedHeaders?: ForwardedHeaders
-  /** Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default. */
+  /** Take the site's host from `X-Forwarded-Host`, not from `Host`: for a proxy that changes `Host` and writes this header itself. A visitor can send it through any other. Off by default. */
+  forwardedHost?: boolean
+  /** Trust the `X-Forwarded-*` (or `Forwarded`) headers of the proxies in front: their number. The visitor's address is the entry that the first of them wrote. `true` takes the first entry of all, which a visitor can write unless the proxy replaces the header. Off by default. */
   trustProxy?: boolean | number
   /** Give every request an id (reused from a trusted proxy) and echo it in a response header. Off by default. */
   requestId?:
@@ -952,7 +980,7 @@ export interface ServeOptions {
   admin?: AdminOptions
   /** Every connection starts with a PROXY protocol header (v1 or v2, from a layer-4 load balancer), whose source address is the client address; one without it is refused. Off by default. */
   proxyProtocol?: boolean
-  /** Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`. */
+  /** Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_ROUTES_INCLUDE: '/api' }`. */
   env?: Record<string, string>
   /** Where jobs run in this server: `on` (default: next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it. */
   jobs?: JobsMode
@@ -966,6 +994,7 @@ export type ServerFrame =
       t: 'hello'
       id: string
       token?: string
+      heartbeat?: number
     }
   | {
       t: 'emit'
@@ -1004,7 +1033,7 @@ export interface SessionOptions {
 export interface ShutdownOptions {
   /** Signals that stop the server. Default `['SIGTERM', 'SIGINT']`; `false` for none. */
   signals?: string[] | false
-  /** Milliseconds in-flight requests get to finish. Default 10 000. */
+  /** Milliseconds a stop takes at most. Requests and jobs have all but the last second of it. Default 10 000. */
   timeout?: number
 }
 
@@ -1035,6 +1064,8 @@ export interface StaticOptions {
   headers?: HeaderRule[]
   /** Written by the build from `app.trailingSlash`: prerendered pages follow the app's rule. Default `never`. */
   trailingSlash?: TrailingSlash
+  /** Written by the build: the prerendered endpoints by the path of their file (`/api/plans`), with the headers their answer had. The file is sent with them, and the route lists count for it. */
+  endpoints?: Record<string, Record<string, string>>
 }
 
 /** HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time. */

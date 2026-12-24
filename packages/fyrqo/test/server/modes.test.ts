@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { RouteDef } from '#router'
-import { createHandler, json } from '../../src/server/index.ts'
+import type { RouteLists } from '#spec'
+import { createHandler, type Handler, json } from '../../src/server/index.ts'
 import { SSRNode } from '../../src/server/runtime.ts'
 
 const manifest = { islands: {}, loader: '' }
@@ -47,10 +48,10 @@ describe('route lists (backend.routes)', () => {
     const page = await api(new Request('http://x/', { headers: html }))
     expect(page.status).toBe(404)
     // No page is served: errors are JSON, even for browsers.
-    expect(page.headers.get('content-type')).toContain('application/json')
-    expect(await page.json()).toEqual({ status: 404, message: 'Not found' })
+    expect(page.headers.get('content-type')).toBe('application/problem+json')
+    expect(await page.json()).toMatchObject({ status: 404, detail: 'Not found' })
     const unknown = await api(new Request('http://x/nope', { headers: html }))
-    expect(unknown.headers.get('content-type')).toContain('application/json')
+    expect(unknown.headers.get('content-type')).toBe('application/problem+json')
   })
   test('a served route with a page and an endpoint serves both', async () => {
     const both = createHandler({
@@ -97,6 +98,29 @@ describe('route lists (backend.routes)', () => {
     expect((await api(new Request('http://x/', { headers: html }))).status).toBe(404)
     expect(api.served('/api/users')).toBe(true)
     expect(api.served('/')).toBe(false)
+  })
+  test('the lists cover realtime channels, however a request spells the name', async () => {
+    const serving = (lists: RouteLists) =>
+      createHandler({
+        routes,
+        manifest,
+        channels: { chat: {}, ops: {} },
+        options: { routes: lists },
+      })
+    const status = async (app: Handler, name: string, env = {}) => {
+      const headers = { accept: 'text/event-stream' }
+      const answer = await app(new Request(`http://x/_fyrqo/ch/${name}`, { headers }), { env })
+      await answer.body?.cancel()
+      return answer.status
+    }
+    const web = serving({ exclude: [{ path: '/_fyrqo/ch/ops', exact: false }] })
+    expect(await status(web, 'chat')).toBe(200)
+    for (const name of ['ops', '%6Fps']) expect(await status(web, name)).toBe(404)
+    expect(await status(web, 'chat', { FYRQO_ROUTES_EXCLUDE: '/_fyrqo/ch' })).toBe(404)
+    const include = [{ path: '/api', exact: false }]
+    expect(await status(serving({ include }), 'chat')).toBe(404)
+    const both = serving({ include: [...include, { path: '/_fyrqo/ch', exact: false }] })
+    expect(await status(both, 'chat')).toBe(200)
   })
 })
 

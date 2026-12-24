@@ -27,9 +27,9 @@ pub struct LocaleRequest<'a> {
 }
 
 impl<'a> LocaleRequest<'a> {
-    /// Out of a request's headers.
+    /// Out of a request's headers, one line each (`http_rules::one_line_each`). A cookie beside it may hold UTF-8.
     pub fn of(headers: &'a http::HeaderMap) -> Self {
-        let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+        let get = |name: &str| headers.get(name).and_then(|v| std::str::from_utf8(v.as_bytes()).ok());
         LocaleRequest { cookie: get("cookie"), accept_language: get("accept-language"), user_agent: get("user-agent") }
     }
 }
@@ -77,13 +77,15 @@ fn has_code(o: &I18nOptions, code: &str) -> bool {
 }
 
 /// Whether a path keeps its URL in every locale: Fyrqo's own, the app's API folders (`prefixes`, found by the
-/// build) and files.
+/// build) and files, whose last segment ends in an extension: letters and digits after the last dot, not digits
+/// alone. `/releases/1.2` and `/blog/node.js-tips` are pages.
 pub fn unlocalized(path: &str, prefixes: &[String]) -> bool {
     let under = |p: &str| path == p || path.strip_prefix(p).is_some_and(|rest| rest.starts_with('/'));
-    if d::I18N_UNLOCALIZED.iter().any(|p| under(p)) || prefixes.iter().any(|p| under(p)) {
-        return true;
-    }
-    path[path.rfind('/').unwrap_or(0)..].contains('.')
+    let file = path.rsplit_once('.').is_some_and(|(_, end)| {
+        end.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(|c: char| c.is_ascii_alphabetic())
+            && end.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    });
+    file || d::I18N_UNLOCALIZED.iter().any(|p| under(p)) || prefixes.iter().any(|p| under(p))
 }
 
 /// The locale a path's first segment names (prefix routing) and the path without it.
@@ -105,14 +107,30 @@ fn parse_params(s: &str) -> Vec<(String, String)> {
 /// `href` in `target`, from a page in `current`. Only root-relative URLs change; external links,
 /// API routes, files and URLs that already name a locale are left alone.
 pub fn localize_href(o: &I18nOptions, href: &str, target: &str, current: &str, protocol: &str) -> String {
-    localized(o, href, target, current, protocol, &o.unlocalized)
+    localized(o, href, target, current, protocol, false)
 }
+
+/// [`localize_href`]; `named`: the link says its language itself (`hreflang`).
+fn localized(o: &I18nOptions, href: &str, target: &str, current: &str, protocol: &str, named: bool) -> String {
+    let b = href.as_bytes();
+    if b.first() != Some(&b'/') || matches!(b.get(1), Some(b'/' | b'\\')) {
+        return href.to_string();
+    }
+    let (path, rest) = href.split_at(href.find(['?', '#']).unwrap_or(href.len()));
+    if unlocalized(path, &o.unlocalized) {
+        return href.to_string();
+    }
+    page_address(o, path, rest, target, current, protocol, named)
+}
+
 /// Resolve a translated pattern in either direction, preserving the original encoded parameters.
 pub(crate) fn spelling<'a>(o: &I18nOptions, path: &'a str, code: &str, reverse: bool) -> std::borrow::Cow<'a, str> {
     if let Some(rules) = o.path_translations.as_ref().and_then(|all| all.get(code)) {
+        // The patterns are escaped, as the path of a request is. A link is often written with its letters.
+        let asked = crate::router::static_path(path);
         for (from, to) in rules {
             let (a, b) = if reverse { (to, from) } else { (from, to) };
-            if let Some(local) = crate::router::rewrite_pattern(path, a, b) {
+            if let Some(local) = crate::router::rewrite_pattern(&asked, a, b) {
                 return local.into();
             }
         }
@@ -120,16 +138,16 @@ pub(crate) fn spelling<'a>(o: &I18nOptions, path: &'a str, code: &str, reverse: 
     path.into()
 }
 
-fn localized(o: &I18nOptions, href: &str, target: &str, current: &str, protocol: &str, excluded: &[String]) -> String {
-    let b = href.as_bytes();
-    if b.first() != Some(&b'/') || matches!(b.get(1), Some(b'/' | b'\\')) {
-        return href.to_string();
-    }
-    let cut = href.find(['?', '#']);
-    let (path, rest) = href.split_at(cut.unwrap_or(href.len()));
-    if unlocalized(path, excluded) {
-        return href.to_string();
-    }
+/// [`localized`] for the `path` of a page, whatever it ends in. `rest`: the query and fragment after it.
+fn page_address(
+    o: &I18nOptions,
+    path: &str,
+    rest: &str,
+    target: &str,
+    current: &str,
+    protocol: &str,
+    named: bool,
+) -> String {
     let policy = page_policy(o, path);
     let target = if published(policy, target) {
         target
@@ -139,10 +157,12 @@ fn localized(o: &I18nOptions, href: &str, target: &str, current: &str, protocol:
         codes(o).find(|code| published(policy, code)).unwrap_or(&o.source)
     };
     let local = spelling(o, path, target, false);
+    let unchanged = || format!("{path}{rest}");
     match o.routing {
         I18nRouting::Prefix | I18nRouting::PrefixExceptSource => {
-            if split_prefix(o, path).0.is_some() || (o.routing != I18nRouting::Prefix && target == o.source) {
-                return href.to_string();
+            let bare = o.routing != I18nRouting::Prefix && target == o.source && !(named && source_prefixed(o, path));
+            if bare || split_prefix(o, path).0.is_some() {
+                return unchanged();
             }
             format!("/{target}{}{rest}", if path == "/" { "" } else { &local })
         }
@@ -152,7 +172,7 @@ fn localized(o: &I18nOptions, href: &str, target: &str, current: &str, protocol:
             }
             match o.domains.iter().find(|(_, l)| *l == target) {
                 Some((host, _)) => format!("{protocol}//{host}{local}{rest}"),
-                None => href.to_string(),
+                None => unchanged(),
             }
         }
         I18nRouting::Query => {
@@ -161,7 +181,7 @@ fn localized(o: &I18nOptions, href: &str, target: &str, current: &str, protocol:
             set_param(&mut pairs, &o.query_param, target);
             format!("{path}?{}{hash}", search_params(&pairs))
         }
-        I18nRouting::None => href.to_string(),
+        I18nRouting::None => unchanged(),
     }
 }
 
@@ -305,14 +325,26 @@ fn published(rule: Option<&I18nPage>, code: &str) -> bool {
     rule.and_then(|p| p.locales.as_ref()).is_none_or(|languages| languages.iter().any(|l| l == code))
 }
 
+/// Whether an unprefixed address opens in the reader's language (`prefix-except-source` routing).
 fn neutral_path(o: &I18nOptions, path: &str) -> bool {
-    if unlocalized(path, &o.unlocalized) {
-        return false;
-    }
-    match &o.neutral_paths {
-        Some(patterns) => patterns.iter().any(|p| crate::paths::path_matches(p, path, true)),
-        None => d::I18N_NEUTRAL_PATHS.contains(&path),
-    }
+    !unlocalized(path, &o.unlocalized)
+        && match &o.neutral_paths {
+            Some(patterns) => patterns.iter().any(|p| crate::paths::path_matches(p, path, true)),
+            None => d::I18N_NEUTRAL_PATHS.iter().any(|p| crate::paths::path_matches(p, path, true)),
+        }
+}
+
+/// Whether the page at `path` opens in the reader's language: its address does not name the source language, which
+/// has the page under its prefix as well (`/en`). By the page's own address (`neutralPages` in TS), so not `///`.
+fn source_prefixed(o: &I18nOptions, path: &str) -> bool {
+    let path = crate::paths::readable(path);
+    let own = |pattern: &str| crate::paths::reads(pattern, &path, true);
+    o.routing == I18nRouting::PrefixExceptSource
+        && o.detect.iter().any(|d| *d != I18nOptionsDetectItem::Url)
+        && match &o.neutral_paths {
+            Some(patterns) => patterns.iter().any(|p| own(p)),
+            None => d::I18N_NEUTRAL_PATHS.iter().any(|p| own(p)),
+        }
 }
 
 /// Like [`resolve`] with trusted platform metadata. No HTTP country header is interpreted.
@@ -333,10 +365,10 @@ pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, 
                     ..Resolution::default()
                 };
             }
-            // The source's own prefix is not its URL: send it to the canonical one.
-            // Leading slashes collapse to one: `/en//evil.example` must not send anyone to the
+            // The source's own prefix is not its URL: send it to the canonical one, but where that one opens in the
+            // reader's language. Leading slashes collapse to one: `/en//evil.example` must not send anyone to the
             // protocol-relative `//evil.example`.
-            if o.routing == I18nRouting::PrefixExceptSource && code == o.source {
+            if o.routing == I18nRouting::PrefixExceptSource && code == o.source && !source_prefixed(o, &stripped) {
                 return Resolution {
                     locale: code.to_string(),
                     matched: "url",
@@ -455,7 +487,8 @@ fn file_for(path: &str) -> String {
     crate::router::file_for(path, true)
 }
 
-/// The files a prerendered page is written to, one per locale (RFC 0007 §6).
+/// The files a prerendered page is written to, one per locale (RFC 0007 §6). Where `/` opens in the reader's language,
+/// the source's page is at `/en` too.
 pub fn static_pages(o: &I18nOptions, path: &str) -> Vec<StaticPage> {
     let page = |url: String, file: String| StaticPage { url, file, headers: Vec::new() };
     let prefixed = |code: &str| {
@@ -470,12 +503,11 @@ pub fn static_pages(o: &I18nOptions, path: &str) -> Vec<StaticPage> {
     match o.routing {
         I18nRouting::Prefix => locales.map(|c| page(prefixed(c), file_for(&prefixed(c)))).collect(),
         I18nRouting::PrefixExceptSource => locales
-            .map(|c| {
-                if c == o.source {
-                    page(path.to_string(), file_for(path))
-                } else {
-                    page(prefixed(c), file_for(&prefixed(c)))
-                }
+            .flat_map(|c| {
+                let source = c == o.source;
+                let bare = source.then(|| page(path.to_string(), file_for(path)));
+                let own = (!source || source_prefixed(o, path)).then(|| page(prefixed(c), file_for(&prefixed(c))));
+                [bare, own].into_iter().flatten()
             })
             .collect(),
         I18nRouting::Domain => o
@@ -535,22 +567,27 @@ pub fn page_at(o: &I18nOptions, address: &str) -> (String, Option<String>) {
     }
 }
 
-/// What a server needs to know of the prerendered page at `address` before it sends a file. Where a page has one
-/// address for all its languages, it is the request that says which file: the same rules as for a rendered page.
-/// `None`: the app answers.
+/// What a server needs to know of the prerendered page at `address` before it sends a file. Where an address names no
+/// language, it is the request that says which one: the same rules as for a rendered page. `None`: the app answers, with
+/// a redirect to the page in the reader's language or with a page the build did not write.
 pub(crate) fn page_file(o: &I18nOptions, request: &http::request::Parts, address: &str) -> Option<PageFile> {
     let (path, locale) = page_at(o, address);
     let mut page = PageFile { path, ..PageFile::default() };
-    if locale.is_none() && matches!(o.routing, I18nRouting::Query | I18nRouting::None) {
-        let mut url = Url::new("http", "", request.uri.path_and_query().map_or("/", |p| p.as_str()));
-        url.pathname.clone_from(&page.path);
-        let found = resolve(o, &url, LocaleRequest::of(&request.headers));
-        if found.not_found {
-            return None;
-        }
-        page.locale = Some(found.locale).filter(|locale| *locale != o.source);
-        page.vary = found.vary;
+    let beside = matches!(o.routing, I18nRouting::Query | I18nRouting::None);
+    // The address names the language, or its host does. `/about.html` names a file, and no other address stands for it.
+    if locale.is_some() || o.routing == I18nRouting::Domain || (!beside && request.uri.path().ends_with(".html")) {
+        return Some(page);
     }
+    let mut url = Url::new("http", "", request.uri.path_and_query().map_or("/", |p| p.as_str()));
+    url.pathname.clone_from(&page.path);
+    let found = resolve(o, &url, LocaleRequest::of(&request.headers));
+    if found.redirect.is_some() || (beside && found.not_found) {
+        return None;
+    }
+    let persists = o.persist_country.unwrap_or(crate::defaults::I18N_PERSIST_COUNTRY);
+    page.no_store = !found.vary.is_empty() && (o.neutral_paths.is_some() || persists);
+    page.locale = Some(found.locale).filter(|locale| *locale != o.source);
+    page.vary = found.vary;
     Some(page)
 }
 
@@ -1020,15 +1057,12 @@ impl I18n {
             params.retain(|(k, _)| *k != o.query_param);
         }
         let query = if params.is_empty() { String::new() } else { format!("?{}", search_params(&params)) };
+        let https = o.site.as_deref().is_some_and(|s| s.starts_with("https:"));
         let href = |code: &str| {
-            let local = localized(
-                o,
-                &format!("{}{query}", page.path),
-                code,
-                "",
-                if o.site.as_deref().is_some_and(|s| s.starts_with("https:")) { "https:" } else { page.protocol },
-                &[],
-            );
+            // A page, whatever its address ends in or `unlocalized` says of links to it.
+            let protocol = if https { "https:" } else { page.protocol };
+            let local = page_address(o, page.path, &query, code, "", protocol, false);
+            let local = crate::paths::slash_href(local, page.slashes);
             if local.starts_with("http:") || local.starts_with("https:") { local } else { format!("{base}{local}") }
         };
         let policy = page_policy(o, page.path);
@@ -1077,6 +1111,8 @@ pub struct SeoPage<'a> {
     /// `None` when prerendering.
     pub origin: Option<&'a str>,
     pub protocol: &'a str,
+    /// The app's `trailingSlash`: the links are addresses that answer without a redirect.
+    pub slashes: &'a str,
 }
 
 /// One page's locale: what compiled lookups (`fyrqo/i18n`) read while it renders.
@@ -1127,8 +1163,16 @@ pub fn resolve_message(page: Option<&Page>, value: &Value, catalog: &Value) -> V
     t(page, id.to_number() as u32, &source, &Value::Undefined)
 }
 
-/// `plural(n, forms, id, lang)`: the form for `n`, with `#` replaced by it.
-pub fn plural(page: Option<&Page>, n: &Value, forms: &Value, id: Option<u32>, lang: Option<&str>) -> Value {
+/// `plural(n, forms, id, lang, slots)`: the form for `n`, with `#` replaced by it. The compiler writes the forms as
+/// message texts and gives them an `id`: without one they are plain text.
+pub fn plural(
+    page: Option<&Page>,
+    n: &Value,
+    forms: &Value,
+    id: Option<u32>,
+    lang: Option<&str>,
+    slots: &Value,
+) -> Value {
     let count = n.to_js_string();
     let translated = match (page, id) {
         (Some(p), Some(id)) => match p.i18n.entry(&p.locale, id) {
@@ -1151,7 +1195,10 @@ pub fn plural(page: Option<&Page>, n: &Value, forms: &Value, id: Option<u32>, la
         let v = forms.get(&cat);
         if v.is_nullish() { forms.get("other").to_js_string() } else { v.to_js_string() }
     };
-    Value::str(render_plain(&msg, &Value::Undefined, Some(&count)))
+    if id.is_none() {
+        return Value::str(msg.replace('#', &count));
+    }
+    Value::str(render_plain(&msg, slots, Some(&count)))
 }
 
 fn english(n: &Value) -> String {
@@ -1165,8 +1212,8 @@ fn english(n: &Value) -> String {
 pub fn l(page: Option<&Page>, href: &Value, target: &Value) -> Value {
     let (Some(p), Some(h)) = (page, href.as_str()) else { return href.clone() };
     let o = &p.i18n.options;
-    let to = target.as_str().filter(|t| has_code(o, t)).unwrap_or(&p.locale);
-    Value::str(localize_href(o, h, to, &p.locale, &p.protocol))
+    let named = target.as_str().filter(|t| has_code(o, t));
+    Value::str(localized(o, h, named.unwrap_or(&p.locale), &p.locale, &p.protocol, named.is_some()))
 }
 
 /// `locale()`.

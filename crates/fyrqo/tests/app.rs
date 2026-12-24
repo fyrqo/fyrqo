@@ -267,13 +267,16 @@ fn errors_html_json_and_dev_messages() {
     assert!(body.contains("<h1>404</h1><p>Not found</p>"));
     let (status, h, body) = send(&a, req("GET", "/blog/boom", &[], ""));
     assert_eq!(status, 500);
-    assert_eq!(body, "{\"status\":500,\"message\":\"Something went wrong\"}");
-    assert_eq!(h["content-type"], "application/json; charset=utf-8");
+    assert!(body.contains(r#""status":500,"detail":"Something went wrong""#), "{body}");
+    assert_eq!(h["content-type"], "application/problem+json");
     let dev = app(AppOptions { dev: true, ..AppOptions::default() });
     let (_, _, body) = send(&dev, req("GET", "/blog/boom", &[], ""));
     assert!(body.contains("database down"));
-    let (status, _, body) = send(&a, req("GET", "/nowhere", &[], ""));
-    assert_eq!((status, body.as_str()), (404, "{\"status\":404,\"message\":\"Not found\"}"));
+    let (status, h, body) = send(&a, req("GET", "/nowhere", &[], ""));
+    assert_eq!((status, body.contains(r#""detail":"Not found""#)), (404, true));
+    // The next release may have the address. An endpoint's own error is the app's to keep or not.
+    assert_eq!(h["cache-control"], "no-store");
+    assert!(!send(&a, req("GET", "/blog/boom", &[], "")).1.contains_key("cache-control"));
     let (status, _, _) = send(&a, req("GET", "/blog/%E0%A4%A", &[], ""));
     assert_eq!(status, 400);
 }
@@ -352,6 +355,26 @@ fn forms_actions_and_csrf() {
 }
 
 #[test]
+fn a_browser_that_says_where_the_page_is_from_is_believed_whatever_address_the_server_sees() {
+    let a = app(AppOptions { trusted_origins: vec!["https://pay.test".into()], ..AppOptions::default() });
+    let status = |origin: &str, site: Option<&str>| {
+        let form = ("content-type", "application/x-www-form-urlencoded");
+        let mut headers = vec![HTML, form, ("origin", origin)];
+        headers.extend(site.map(|site| ("sec-fetch-site", site)));
+        send(&a, req("POST", "/form", &headers, "x=1")).0
+    };
+    // A proxy that ends HTTPS, and `Referrer-Policy: no-referrer` on the page.
+    for origin in ["https://site.test", "null"] {
+        assert_eq!(status(origin, Some("same-origin")), 200, "{origin}");
+        assert_eq!(status(origin, None), 403, "{origin}");
+    }
+    assert_eq!(status("null", Some("cross-site")), 403);
+    assert_eq!(status("http://site.test", Some("cross-site")), 403);
+    assert_eq!(status("http://shop.site.test", Some("same-site")), 403);
+    assert_eq!(status("https://pay.test", Some("cross-site")), 200);
+}
+
+#[test]
 fn route_lists_from_options_or_env() {
     let rule = |path: &str, exact: bool| fyrqo::spec::PathRule { path: path.into(), exact };
     let lists = |include: Option<Vec<fyrqo::spec::PathRule>>, exclude: Option<Vec<fyrqo::spec::PathRule>>| {
@@ -359,8 +382,8 @@ fn route_lists_from_options_or_env() {
     };
     let api = app(AppOptions { routes: lists(Some(vec![rule("/api", false)]), None), ..AppOptions::default() });
     // No page is served: errors are JSON, even for browsers.
-    let (status, _, body) = send(&api, req("GET", "/blog/hi", &[HTML], ""));
-    assert_eq!((status, body.as_str()), (404, "{\"status\":404,\"message\":\"Not found\"}"));
+    let (status, h, _) = send(&api, req("GET", "/blog/hi", &[HTML], ""));
+    assert_eq!((status, h["content-type"].to_str().unwrap()), (404, "application/problem+json"));
     assert_eq!(send(&api, req("GET", "/api/hello", &[], "")).0, 200);
     let some = app(AppOptions { routes: lists(None, Some(vec![rule("/api", false)])), ..AppOptions::default() });
     assert_eq!(send(&some, req("GET", "/api/hello", &[], "")).0, 404);
@@ -381,6 +404,24 @@ fn route_lists_from_options_or_env() {
     }
     assert!(api.served_with("/api/users", &|_| None));
     assert!(!api.served_with("/", &|_| None));
+    // Realtime channels too, however a request spells the name.
+    let channels = |routes| {
+        let named = |name: &str| fyrqo::realtime::Channel::new(name);
+        let options = AppOptions { routes, ..AppOptions::default() };
+        App::builder().channel(named("chat")).channel(named("ops")).options(options).build().unwrap()
+    };
+    let open = |name: &str| req("GET", &format!("/_fyrqo/ch/{name}"), &[("accept", "text/event-stream")], "");
+    let status = |app: &App, name: &str| block_on(app.fetch(open(name), platform(&[]))).status();
+    let web = channels(lists(None, Some(vec![rule("/_fyrqo/ch/ops", false)])));
+    assert_eq!(status(&web, "chat"), 200);
+    for name in ["ops", "%6Fps"] {
+        assert_eq!(status(&web, name), 404);
+    }
+    let without = block_on(web.fetch(open("chat"), platform(&[("FYRQO_ROUTES_EXCLUDE", "/_fyrqo/ch")])));
+    assert_eq!(without.status(), 404);
+    assert_eq!(status(&channels(lists(Some(vec![rule("/api", false)]), None)), "chat"), 404);
+    let both = channels(lists(Some(vec![rule("/api", false), rule("/_fyrqo/ch", false)]), None));
+    assert_eq!(status(&both, "chat"), 200);
 }
 
 #[test]
@@ -500,6 +541,100 @@ fn streaming_suspense_sends_the_shell_then_regions() {
     });
 }
 
+/// A platform whose timers end.
+struct KeepsTime;
+
+impl Platform for KeepsTime {
+    fn env(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn wait_until(&self, task: fyrqo::BoxFuture<'static, ()>) {
+        drop(task);
+    }
+    fn now_ms(&self) -> f64 {
+        real_now_ms()
+    }
+    #[allow(clippy::cast_precision_loss)]
+    fn sleep(&self, ms: u64) -> fyrqo::BoxFuture<'static, ()> {
+        let end = real_now_ms() + ms as f64;
+        Box::pin(std::future::poll_fn(move |cx| {
+            cx.waker().wake_by_ref();
+            if real_now_ms() < end { std::task::Poll::Pending } else { std::task::Poll::Ready(()) }
+        }))
+    }
+}
+
+/// A region that streams, and fails or never ends: `<Suspense><Await value={data.late}>…`.
+async fn late_region(r: fyrqo::Render, late: Value) -> fyrqo::Result<Value> {
+    r.suspense(
+        move |r| Box::pin(async move { Ok(Value::html(esc(&r.wait(late).await?))) }),
+        |_| async { Ok(Value::html("…")) },
+    )
+    .await
+}
+
+#[test]
+fn a_region_that_fails_while_it_streams_shows_what_the_boundary_around_it_shows() {
+    use fyrqo::BoxFuture;
+    type Shows = fn(fyrqo::Render, Value) -> BoxFuture<'static, fyrqo::Result<Value>>;
+    let says: Shows = |_, e| Box::pin(async move { Ok(Value::html(format!("[{}]", esc(&e.get("message"))))) });
+    let fails: Shows = |_, _| Box::pin(async { Err(fyrqo::other("worse")) });
+    // What the page has around its region, the inner one first, what takes the place of the region, and what is reported.
+    let cases: [(&[Shows], &str, Option<&str>, usize); 6] = [
+        (&[says], "/fails", Some("[down]"), 0),
+        (&[says, fails], "/fails", Some("[down]"), 0),
+        (&[fails, says], "/fails", Some("[worse]"), 0),
+        (&[says], "/hangs", Some("[The page took too long to load]"), 0),
+        (&[], "/fails", None, 1),
+        (&[], "/hangs", None, 1),
+    ];
+    for (around, path, shown, reported) in cases {
+        let mut route = Route::new("/[how]");
+        let around = around.to_vec();
+        route.page = Some(PageModule::new(Arc::new(move |r: fyrqo::Render, props: Value| {
+            let late = props.get("data").get("late");
+            let mut view: Box<dyn FnOnce(fyrqo::Render) -> BoxFuture<'static, fyrqo::Result<Value>> + Send> =
+                Box::new(move |r| Box::pin(late_region(r, late)));
+            for shows in around.clone() {
+                let inner = view;
+                view = Box::new(move |r| Box::pin(async move { r.error_boundary(inner, shows).await }));
+            }
+            view(r)
+        })));
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let told = heard.clone();
+        let a = App::builder()
+            .route(route)
+            .loader("/[how]", |ctx| async move {
+                let hangs = ctx.param("how") == Some("hangs");
+                let late = fyrqo::defer(async move {
+                    let mut asked = 0;
+                    std::future::poll_fn(move |cx| {
+                        asked += 1;
+                        cx.waker().wake_by_ref();
+                        if hangs || asked < 3 { std::task::Poll::Pending } else { std::task::Poll::Ready(()) }
+                    })
+                    .await;
+                    Err::<String, _>(fyrqo::other("down"))
+                });
+                Ok(HashMap::from([("late", late)]))
+            })
+            .on_error(fyrqo::app::error_fn(move |e: Value| {
+                told.lock().unwrap().push(e.get("where").to_js_string());
+                async { Ok(Value::Undefined) }
+            }))
+            .options(serde_json::from_str(r#"{ "renderTimeout": 40 }"#).unwrap())
+            .build()
+            .unwrap();
+        let (status, _, body) = send_on(&a, req("GET", path, &[HTML], ""), Arc::new(KeepsTime));
+        assert_eq!(status, 200);
+        assert!(body.contains("<fyrqo-suspense id=\"fq1\">…</fyrqo-suspense>"), "{body}");
+        let sent = body.split_once("<template data-fq=\"1\">").and_then(|(_, rest)| rest.split_once("</template>"));
+        assert_eq!(sent.map(|(html, _)| html), shown, "{path}");
+        assert_eq!(*heard.lock().unwrap(), vec!["stream"; reported], "{path}");
+    }
+}
+
 /// A one-shot signal usable from the test thread.
 fn futures_channel_like() -> (impl FnOnce(), futures_util::future::Shared<fyrqo::BoxFuture<'static, ()>>) {
     use futures_util::FutureExt;
@@ -551,6 +686,42 @@ fn isr_caches_with_hit_and_miss() {
     assert_eq!(h2["cache-control"], "public, max-age=0, s-maxage=60, stale-while-revalidate=86400");
     assert_eq!(b1, b2);
     assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn isr_revalidate_path_finds_a_page_however_its_address_is_written() {
+    let written = Arc::new(std::sync::Mutex::new(""));
+    let next = written.clone();
+    let options = AppOptions { trailing_slash: Some(fyrqo::spec::TrailingSlash::Always), ..AppOptions::default() };
+    let mut b = App::builder().options(options).api(Method::POST, "/api/refresh", move |ctx| {
+        let path = *next.lock().unwrap();
+        async move {
+            ctx.revalidate_path(path).await;
+            Ok(json(&true))
+        }
+    });
+    for path in ["/caf%C3%A9", "/news/[slug]"] {
+        let mut r = Route::new(path);
+        let mut p = page(|_| "page".into());
+        p.revalidate = Some(fyrqo::Revalidate::after(60.0));
+        r.page = Some(p);
+        b = b.route(r);
+    }
+    let a = b.build().unwrap();
+    let state = |path: &str| send(&a, req("GET", path, &[HTML], "")).1["x-fyrqo-cache"].to_str().unwrap().to_string();
+    for (asked, all) in [
+        ("/caf%C3%A9/", ["/café", "/café/", "/caf%c3%a9"].as_slice()),
+        ("/news/a%20b%2Fc/", &["/news/a b%2Fc", "/news/a%20b%2fc/"]),
+        ("/news/a/?page=2", &["/news/a/?page=2"]),
+    ] {
+        for path in all {
+            state(asked);
+            assert_eq!(state(asked), "HIT", "{path}");
+            *written.lock().unwrap() = path;
+            assert_eq!(send(&a, req("POST", "/api/refresh/", &[], "")).0, 200);
+            assert_eq!(state(asked), "MISS", "{path}");
+        }
+    }
 }
 
 /// A `/news` page with `revalidate = 0.05` that renders the number of times its loader ran, under `app.revalidate`.
@@ -702,6 +873,10 @@ fn isr_a_render_that_began_before_revalidate_path_is_not_cached_after_it() {
         ("/catalog", translated_options()),
         ("/es/catalog", translated_options()),
         ("/es/catalog?page=2", translated_options()),
+        // Where its address is translated too: that one, and the folders' own spelling.
+        ("/es/catalogo?page=2", translated_paths("prefix-except-source")),
+        ("/es/catalog", translated_paths("prefix-except-source")),
+        ("/catalogo", translated_paths("domain")),
     ] {
         let c = catalog(options);
         block_on(async {
@@ -792,10 +967,10 @@ impl Platform for Forwarding {
 
 #[test]
 fn a_forwarded_websocket_upgrade_keeps_its_socket_and_no_body() {
-    let cors = serde_json::from_str(r#"{"origins":["https://app.test"]}"#).unwrap();
+    let options = r#"{"cors":{"origins":["https://app.test"]},"headers":[{"path":"/*","set":{"x-rule":"1"}}]}"#;
     let a = App::builder()
         .channel(fyrqo::realtime::Channel::new("chat"))
-        .options(AppOptions { cors: Some(cors), ..AppOptions::default() })
+        .options(serde_json::from_str(options).unwrap())
         .build()
         .unwrap();
     let r = req("GET", "/_fyrqo/ch/chat", &[("upgrade", "websocket"), ("origin", "https://app.test")], "");
@@ -803,8 +978,9 @@ fn a_forwarded_websocket_upgrade_keeps_its_socket_and_no_body() {
     assert_eq!(res.status(), 101);
     assert!(res.extensions().get::<Socket>().is_some());
     assert!(matches!(res.body(), Body::Empty));
-    // Headers are added in place: the response is never rebuilt.
-    assert_eq!(res.headers()["access-control-allow-origin"], "https://app.test");
+    // Headers are added in place: the response is never rebuilt. CORS adds none: browsers look at them on no WebSocket.
+    assert_eq!(res.headers()["x-rule"], "1");
+    assert!(!res.headers().contains_key("access-control-allow-origin") && !res.headers().contains_key("vary"));
     assert!(fyrqo::response::null_body_status(res.status()));
     assert!(!fyrqo::response::null_body_status(fyrqo::http::StatusCode::OK));
 }
@@ -842,6 +1018,15 @@ fn translated_options() -> AppOptions {
     .unwrap()
 }
 
+/// The same with `/catalog` at `/catalogo` in Spanish, the language of `site.test` with `domain` routing.
+fn translated_paths(routing: &str) -> AppOptions {
+    let mut options = serde_json::to_value(translated_options()).unwrap();
+    options["i18n"]["routing"] = routing.into();
+    options["i18n"]["domains"] = serde_json::json!({ "site.test": "es" });
+    options["i18n"]["pathTranslations"] = serde_json::json!({ "es": { "/catalog": "/catalogo" } });
+    serde_json::from_value(options).unwrap()
+}
+
 fn translated_with(options: AppOptions) -> App {
     let mut home = Route::new("/");
     let mut p = PageModule::new(Arc::new(|r: fyrqo::Render, _props| {
@@ -854,6 +1039,7 @@ fn translated_with(options: AppOptions) -> App {
                 &Value::object([("one", "# file".into()), ("other", "# files".into())]),
                 Some(2),
                 None,
+                &Value::Undefined,
             );
             let link = fyrqo::i18n::l(page, &Value::str("/about"), &Value::Undefined);
             Ok(Value::html(format!(
@@ -911,6 +1097,168 @@ fn i18n_locales_render_and_route() {
     assert_eq!(send(&a, req("GET", "/fr", &[HTML], "")).0, 404);
     let (_, _, body) = send(&a, req("GET", "/es/api/where", &[], ""));
     assert_eq!(body, "{\"locale\":\"es\"}");
+}
+
+/// Over HTTP/2 a browser sends each cookie on a line of its own, and one beside the app's may hold raw bytes.
+#[test]
+fn the_language_and_the_preferences_are_found_among_other_cookies() {
+    let a = translated();
+    let es = "fyrqo-locale=es";
+    let large = "fyrqo-prefs=textSize%3Dlarge";
+    let raw = [b"city=Z\xfcrich; ".as_slice(), es.as_bytes(), b"; ", large.as_bytes()].concat();
+    for lines in [
+        vec![b"theme=dark".to_vec(), es.into(), large.into()],
+        vec![format!("city=Zürich; {es}; {large}").into()],
+        vec![raw],
+    ] {
+        let send = |uri: &str| {
+            let mut asked = req("GET", uri, &[HTML, ("accept-language", "en")], "");
+            for line in &lines {
+                asked.headers_mut().append("cookie", fyrqo::http::HeaderValue::from_bytes(line).unwrap());
+            }
+            send(&a, asked)
+        };
+        let (status, headers, _) = send("/");
+        assert_eq!((status, headers.get("location").map(|to| to.to_str().unwrap())), (302, Some("/es")));
+        let (_, _, body) = send("/es");
+        assert!(body.contains(" data-text-size=\"large\""), "{body}");
+    }
+}
+
+/// A shared cache goes by `Vary`: with `cors` on, it still names what chose the language.
+#[test]
+fn cors_keeps_the_fields_an_answer_varies_on() {
+    let mut options = translated_options();
+    options.cors = serde_json::from_value(serde_json::json!({ "origins": ["https://app.test"] })).unwrap();
+    let a = translated_with(options);
+    for (language, status) in [("en", 200), ("es", 302)] {
+        for origin in ["https://app.test", "https://other.test"] {
+            let asked = [HTML, ("accept-language", language), ("origin", origin)];
+            let (found, headers, _) = send(&a, req("GET", "/", &asked, ""));
+            let vary: Vec<&str> = headers.get_all("vary").iter().map(|line| line.to_str().unwrap()).collect();
+            assert_eq!((found, vary), (status, vec!["Cookie, Accept-Language, origin"]), "{language} {origin}");
+        }
+    }
+}
+
+/// The home page in the source language is one link away, whatever the browser prefers.
+#[test]
+fn the_source_language_has_an_address_for_the_home_page() {
+    let mut picker = Route::new("/picker");
+    picker.page = Some(PageModule::new(Arc::new(|r: fyrqo::Render, _props| {
+        Box::pin(async move {
+            let link = fyrqo::i18n::l(r.i18n(), &Value::str("/"), &Value::str("en"));
+            Ok(Value::html(format!("<a href=\"{}\">English</a>", esc(&link))))
+        })
+    })));
+    let mut home = Route::new("/");
+    home.page = Some(page(|_| "home".into()));
+    let a = App::builder().route(home).route(picker).options(translated_options()).build().unwrap();
+    for reader in [("accept-language", "es-ES"), ("cookie", "fyrqo-locale=es")] {
+        let (_, _, body) = send(&a, req("GET", "/es/picker", &[HTML, reader], ""));
+        assert!(body.contains("<a href=\"/en\">English</a>"), "{body}");
+        let (status, h, body) = send(&a, req("GET", "/en", &[HTML, reader], ""));
+        assert_eq!((status, h.get("vary")), (200, None));
+        assert!(body.contains("<html lang=\"en\" dir=\"ltr\""), "{body}");
+        assert!(body.contains("<link rel=\"canonical\" href=\"https://acme.dev/\">"), "{body}");
+    }
+}
+
+/// A redirect of `handle` stays in the request's locale, as a loader's does (`packages/fyrqo/test/server/i18n.test.ts`).
+#[test]
+fn a_redirect_of_the_hook_stays_in_the_locale() {
+    let app = |routing: &str| {
+        let mut options = serde_json::to_value(translated_paths(routing)).unwrap();
+        options["i18n"]["pathTranslations"]["es"] = serde_json::json!({ "/about": "/datos", "/datos": "/cifras" });
+        let mut go = Route::new("/go");
+        go.page = Some(page(|_| String::new()));
+        App::builder()
+            .options(serde_json::from_value(options).unwrap())
+            .route(go)
+            .loader("/go", |_| async { Err::<(), _>(fyrqo::redirect("/about", 303)) })
+            .hooks(Arc::new(|ctx, next| {
+                Box::pin(async move {
+                    let to = "/about?next=1";
+                    match ctx.query("by").as_deref() {
+                        Some("throw") => Err(fyrqo::redirect(to, 303)),
+                        Some("return") => Ok(fyrqo::response::redirect(to, 303)),
+                        Some("name") => Ok(fyrqo::response::redirect("/en/about", 303)),
+                        // A new answer with what the route's says.
+                        _ => {
+                            let routed = next.resolve(ctx).await;
+                            let mut own = Response::new(Body::Empty);
+                            *own.status_mut() = routed.status();
+                            own.headers_mut().clone_from(routed.headers());
+                            Ok(own)
+                        }
+                    }
+                })
+            }))
+            .build()
+            .unwrap()
+    };
+    let to = |app: &App, path: &str| {
+        let (status, h, _) = send(app, req("GET", path, &[HTML], ""));
+        assert_eq!(status, 303, "{path}");
+        h["location"].to_str().unwrap().to_string()
+    };
+    let (prefix, query, domain) = (app("prefix-except-source"), app("query"), app("domain"));
+    for by in ["throw", "return"] {
+        assert_eq!(to(&prefix, &format!("/es/go?by={by}")), "/es/datos?next=1");
+        assert_eq!(to(&prefix, &format!("/go?by={by}")), "/about?next=1");
+        assert_eq!(to(&query, &format!("/go?lang=es&by={by}")), "/about?next=1&lang=es");
+        assert_eq!(to(&domain, &format!("/go?by={by}")), "/datos?next=1");
+    }
+    assert_eq!(to(&prefix, "/es/go?by=name"), "/en/about");
+    assert_eq!(to(&prefix, "/es/go"), "/es/datos");
+    assert_eq!(to(&domain, "/go"), "/datos");
+}
+
+/// As in `packages/fyrqo/test/server/i18n.test.ts`.
+#[test]
+fn a_hook_that_knows_its_page_by_one_address_only_sends_nobody_around_for_ever() {
+    let mut options = serde_json::to_value(translated_paths("prefix-except-source")).unwrap();
+    options["i18n"]["pathTranslations"]["es"] = serde_json::json!({ "/about": "/qu%C3%A9-es" });
+    let mut about = Route::new("/about");
+    about.page = Some(page(|_| String::new()));
+    let app = App::builder()
+        .options(serde_json::from_value(options).unwrap())
+        .route(about)
+        .hooks(Arc::new(|ctx, next| {
+            Box::pin(async move {
+                if ctx.url.pathname == "/about" {
+                    return Ok(next.resolve(ctx).await);
+                }
+                Err(fyrqo::redirect(&format!("/about?next={}", ctx.url.pathname), 303))
+            })
+        }))
+        .build()
+        .unwrap();
+    let to = |method: &str, path: &str| {
+        let (status, h, _) = send(&app, req(method, path, &[HTML], ""));
+        h.get("location").map_or_else(|| status.to_string(), |to| to.to_str().unwrap().to_owned())
+    };
+    let there = "/es/qu%C3%A9-es";
+    assert_eq!(to("GET", "/es/go"), format!("{there}?next=/es/go"));
+    assert_eq!(to("GET", &format!("{there}?next=/es/go")), format!("/about?next={there}"));
+    assert_eq!(to("GET", &format!("/about?next={there}")), "200");
+    assert_eq!(to("POST", there), format!("{there}?next={there}"));
+}
+
+/// `trailingSlash: 'always'`: the links to a page in every language are addresses that answer, as
+/// `packages/fyrqo/test/server/i18n.test.ts` checks on the TS runtime.
+#[test]
+fn i18n_links_have_the_slash_that_pages_have() {
+    let mut options = translated_options();
+    options.trailing_slash = Some(fyrqo::spec::TrailingSlash::Always);
+    let a = translated_with(options);
+    let (status, _, body) = send(&a, req("GET", "/es/about/?q=1", &[HTML], ""));
+    assert_eq!(status, 200);
+    let links = "<link rel=\"alternate\" hreflang=\"en\" href=\"https://acme.dev/about/?q=1\"><link rel=\"alternate\" hreflang=\"es\" href=\"https://acme.dev/es/about/?q=1\"><link rel=\"alternate\" hreflang=\"ar\" href=\"https://acme.dev/ar/about/?q=1\"><link rel=\"alternate\" hreflang=\"x-default\" href=\"https://acme.dev/about/?q=1\"><link rel=\"canonical\" href=\"https://acme.dev/es/about/?q=1\">";
+    assert!(body.contains(links), "{body}");
+    let (_, _, body) = send(&a, req("GET", "/es/", &[HTML], ""));
+    let links = "<link rel=\"alternate\" hreflang=\"x-default\" href=\"https://acme.dev/\"><link rel=\"canonical\" href=\"https://acme.dev/es/\">";
+    assert!(body.contains(links), "{body}");
 }
 
 #[test]
@@ -1253,6 +1601,13 @@ fn sessions_carry_between_requests_and_guards_refuse_without_one() {
     assert_eq!(send_on(&app, req("GET", "/me", &[], ""), keys.clone()).0, 403);
     let (status, _, body) = send_on(&app, req("GET", "/me", &[("cookie", session)], ""), keys.clone());
     assert_eq!((status, body.as_str()), (200, r#"{"user":"ada"}"#));
+    // The browser is told that another session began (the client router, or a service worker), and nothing while one
+    // goes on.
+    let told = |r| send_on(&app, r, keys.clone()).1.get("x-fyrqo-nav").map(|v| v.to_str().unwrap().to_owned());
+    let json = ("content-type", "application/json");
+    assert_eq!(told(req("POST", "/login", &[json, ("x-fyrqo-nav", "1")], "{}")).as_deref(), Some("session"));
+    assert_eq!(told(req("POST", "/login", &[json], "{}")).as_deref(), Some("session"));
+    assert_eq!(told(req("GET", "/me", &[("cookie", session), ("x-fyrqo-nav", "1")], "")), None);
     // A cookie sealed with another key is no session.
     let other = platform(&[("SESSION_SECRET", "z-0123456789abcdef-0123456789abcdef")]);
     assert_eq!(send_on(&app, req("GET", "/me", &[("cookie", session)], ""), other).0, 403);
@@ -1260,6 +1615,33 @@ fn sessions_carry_between_requests_and_guards_refuse_without_one() {
     let (status, _, body) = send_on(&app, req("GET", "/me", &[], ""), platform(&[]));
     assert_eq!(status, 500);
     assert!(!body.contains("SESSION_SECRET") || body.contains("set SESSION_SECRET"));
+}
+
+/// No cache keeps an answer that only the client router understands, whatever the config says of the address: a visitor
+/// who opens it without the router would get nothing.
+#[test]
+fn an_answer_for_the_client_router_is_kept_by_no_cache() {
+    use fyrqo::app::{EndpointModule, handler_fn};
+    let mut pay = Route::new("/api/pay");
+    let mut e = EndpointModule::default();
+    e.handlers.insert(
+        "GET".to_string(),
+        handler_fn(|_ctx| async move { Err(fyrqo::redirect("https://pay.example/order", 303)) }),
+    );
+    pay.endpoint = Some(e);
+    let options: AppOptions = serde_json::from_value(serde_json::json!({
+        "headers": [{ "path": "/api/*", "set": { "CDN-Cache-Control": "max-age=300" } }]
+    }))
+    .unwrap();
+    let app = App::builder().route(pay).options(options).build().unwrap();
+    let ask = |sent: &[(&str, &str)]| {
+        let (status, headers, _) = send(&app, req("GET", "/api/pay", sent, ""));
+        let header = |name: &str| headers.get(name).map(|v| v.to_str().unwrap().to_owned());
+        (status, header("cache-control"), header("cdn-cache-control"))
+    };
+    let form = [("x-fyrqo-nav", "1"), HTML, ("idempotency-key", "\"one\"")];
+    assert_eq!(ask(&form), (204, Some("private, no-store".into()), None));
+    assert_eq!(ask(&[]).2.as_deref(), Some("max-age=300"));
 }
 
 #[test]
@@ -1301,7 +1683,7 @@ fn rate_limits_answer_429_before_the_handler() {
     use fyrqo::app::{EndpointModule, handler_fn};
     let mut r = Route::new("/api/login");
     let mut e = EndpointModule {
-        rate_limit: Some(fyrqo::spec::RateLimitRule { limit: 1, window: 60, key: None }),
+        rate_limit: Some(fyrqo::spec::RateLimitRule { limit: 1, window: 60, key: None, ipv6_prefix: None }),
         ..Default::default()
     };
     e.handlers.insert("POST".to_string(), handler_fn(|_ctx| async move { Ok(json(&HashMap::from([("ok", true)]))) }));
@@ -1313,8 +1695,8 @@ fn rate_limits_answer_429_before_the_handler() {
     assert_eq!(status, 200);
     let policies: Vec<&str> = h.get_all("ratelimit-policy").iter().map(|v| v.to_str().unwrap()).collect();
     assert_eq!(policies, ["\"/api/*\";q=5;w=60", "\"/api/login\";q=1;w=60"]);
-    let (status, h, body) = send(&a, req("POST", "/api/login", &[], ""));
-    assert_eq!((status, body.as_str()), (429, "Too Many Requests"));
+    let (status, h, _) = send(&a, req("POST", "/api/login", &[], ""));
+    assert_eq!(status, 429);
     assert_eq!(h["cache-control"], "no-store");
     assert!(h["retry-after"].to_str().unwrap().parse::<u64>().unwrap() <= 60);
 }
@@ -1375,6 +1757,44 @@ fn unexpected_errors_reach_on_error_with_the_request_id() {
     assert_eq!(seen[0].get("status").to_js_string(), "500");
     assert_eq!(seen[0].get("where").to_js_string(), "request");
     assert_eq!(seen[1].get("ctx").get("requestId").to_js_string(), "4bf92f3577b34da6a3ce929d0e0e4736");
+}
+
+#[test]
+fn an_endpoints_stream_that_breaks_half_way_is_told_to_on_error_once() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let sink = seen.clone();
+    let rows = |fails: bool| {
+        let rows = futures_util::stream::iter(0..3);
+        Body::stream(futures_util::StreamExt::map(rows, move |row| match row {
+            1 if fails => Err("the database is gone".into()),
+            row => Ok(format!("row {row}\n").into()),
+        }))
+    };
+    let a = App::builder()
+        .api(Method::GET, "/export", move |_ctx| async move {
+            Ok(fyrqo::http::Response::builder().status(206).body(rows(true)).unwrap())
+        })
+        .api(Method::GET, "/whole", move |_ctx| async move { Ok(Response::new(rows(false))) })
+        .on_error(fyrqo::app::error_fn(move |v| {
+            sink.lock().unwrap().push(v);
+            async { Ok(Value::Undefined) }
+        }))
+        .build()
+        .unwrap();
+    assert_eq!(send(&a, req("GET", "/whole", &[], "")).2, "row 0\nrow 1\nrow 2\n");
+    let export = req("GET", "/export", &[("x-request-id", "r-9")], "");
+    let read = block_on(async { a.fetch(export, platform(&[])).await.into_body().bytes(None).await });
+    assert_eq!(read.unwrap_err().to_string(), "the database is gone");
+    let seen = seen.lock().unwrap();
+    let heard: Vec<String> = seen
+        .iter()
+        .map(|v| {
+            let of = |value: Value| value.to_js_string();
+            let (error, id) = (v.get("error").get("message"), v.get("ctx").get("requestId"));
+            [of(v.get("where")), of(v.get("status")), of(id), of(error)].join(" ")
+        })
+        .collect();
+    assert_eq!(heard, ["stream 206 r-9 the database is gone"]);
 }
 
 #[test]
@@ -1458,6 +1878,29 @@ fn sri_puts_the_import_map_first_and_integrity_on_the_build_files() {
     let (_, _, body) = send(&a, req("GET", "/plain", &[HTML], ""));
     assert!(!body.contains("importmap"), "{body}");
     assert!(body.contains("integrity=\"sha384-BBB\""), "{body}");
+}
+
+/// `elements`: a page registers those of its route, and one drawn without a route has a loader of its own.
+#[test]
+fn a_page_drawn_without_a_route_loads_its_elements() {
+    let manifest: fyrqo::spec::ClientManifest = serde_json::from_value(serde_json::json!({
+        "islands": { ":elements:/": "/_fyrqo/home.js", ":elements:*": "/_fyrqo/missing.js" },
+        "loader": "",
+    }))
+    .unwrap();
+    let page = |html: &'static str| {
+        PageModule::new(Arc::new(move |_r: fyrqo::Render, _props: Value| {
+            Box::pin(async move { Ok(Value::html(html)) })
+        }))
+    };
+    let mut home = Route::new("/");
+    home.page = Some(page("<p>home</p>"));
+    let a = App::builder().manifest(manifest).route(home).not_found(page("<x-one></x-one>")).build().unwrap();
+    for (path, status, script) in [("/", 200, "home"), ("/nowhere", 404, "missing")] {
+        let (s, _, body) = send(&a, req("GET", path, &[HTML], ""));
+        let loader = format!("<fyrqo-island data-c=\"/_fyrqo/{script}.js\" data-e=\"Elements\"");
+        assert!(s == status && body.contains(&loader), "{path}: {s} {body}");
+    }
 }
 
 /// `css.split` (RFC 0009): a page links the shared sheet, then its route's own (inlined or linked), with its fonts,

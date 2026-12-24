@@ -131,6 +131,76 @@ test('the local editor checks the peer, origin, revision and translation structu
   expect(await (await get()).text()).toContain('edited')
 })
 
+test("the plural forms of another tool's file are taken by its header, once", async () => {
+  const { i, messages } = await app({ locales: ['en', 'lv'] })
+  const files = {
+    key: '# file',
+    msgid: '# file',
+    plural: '# files',
+    notes: [],
+    references: ['src/a.tsx:1'],
+  }
+  const path = catalogFile(i, 'lv')
+  const file = (header: string) =>
+    `msgid ""\nmsgstr ""\n"Plural-Forms: ${header}\\n"\n
+msgid "# file"\nmsgid_plural "# files"\nmsgstr[0] "# fails"\nmsgstr[1] "# faili"\nmsgstr[2] "# failu"\n`
+  const forms = () => {
+    const catalogs = new Map([['lv', readCatalog(i, 'lv')]])
+    return compileCatalogs(i, [files], catalogs, false).catalogs.lv?.[0]
+  }
+  // zero, one, other
+  const right = ['# failu', '# fails', '# faili']
+  writeFileSync(path, file('nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n != 0 ? 1 : 2);'))
+  expect(forms()).toEqual(right)
+  // The build writes the file in its own order, with the header that says so.
+  for (const changed of [true, false]) {
+    expect(syncCatalogs(i, [...messages, files])[0]?.changed).toBe(changed)
+    expect(forms()).toEqual(right)
+  }
+  // Without a rule they are taken in the locale's order.
+  writeFileSync(path, file('nplurals=INTEGER; plural=EXPRESSION;'))
+  expect(forms()).toEqual(['# fails', '# faili', '# failu'])
+  writeFileSync(path, file('nplurals=3; plural=gt(n, 1);'))
+  expect(forms).toThrow(
+    `${path}: Cannot read its header "Plural-Forms: nplurals=3; plural=gt(n, 1);" (unexpected "gt(n, 1)")`,
+  )
+})
+
+test('a byte order mark at the start of a file is not a part of its text', async () => {
+  const mark = '\uFEFF'
+  const { root, i, config } = await app({
+    format: 'json',
+    content: [
+      { include: 'content/fr/*.md', fields: ['frontmatter.title', 'heading', 'paragraph'] },
+    ],
+  })
+  writeFileSync(join(root, 'content/fr/guide.md'), `${mark}---\ntitle: Deep page\n---\nA text`)
+  expect(extract(config, i).messages.map((m) => m.msgid)).toEqual(
+    expect.arrayContaining(['Deep page', 'A text']),
+  )
+  const path = catalogFile(i, 'fr')
+  const entry = { msgid: 'Save', msgstr: 'Enregistrer' }
+  writeFileSync(path, mark + JSON.stringify({ entries: [entry] }))
+  expect(readCatalog(i, 'fr').entries).toMatchObject([{ msgid: 'Save', msgstr: ['Enregistrer'] }])
+  writeFileSync(path, '<<<<<<< HEAD')
+  expect(() => readCatalog(i, 'fr')).toThrow(`${path}:1: Unresolved merge conflict`)
+})
+
+test('a catalog in another encoding is refused: a build would write it back without its letters', async () => {
+  for (const [format, text] of [
+    ['po', 'msgid "Save"\nmsgstr "Équipe"\n'],
+    ['json', '{ "entries": [{ "msgid": "Save", "msgstr": "Équipe" }] }'],
+  ] as const) {
+    const { i, messages } = await app({ format })
+    const path = catalogFile(i, 'fr')
+    writeFileSync(path, text)
+    expect(readCatalog(i, 'fr').entries[0]?.msgstr).toEqual(['Équipe'])
+    writeFileSync(path, text, 'latin1')
+    expect(() => syncCatalogs(i, messages)).toThrow(`${path}: This catalog is not UTF-8.`)
+    expect(readFileSync(path, 'latin1')).toBe(text)
+  }
+})
+
 test('the pseudo locale is dev-only and explicit locale folders set the source language', async () => {
   const { i, config, messages } = await app({
     pseudo: 'fr',

@@ -60,6 +60,8 @@ Both components are islands, because they call `useStore`. They load independent
 
 That's why `defineStore` takes a *setup function* instead of an object: it can run once per request on the server.
 
+An `effect` in a store ends with the request too: once the answer is sent, its late parts included, and the work given to `ctx.defer` is done. An endpoint that answers with anything other than JSON (a text, a file, a stream) ends it itself, with the store's `$dispose()`: the server cannot see when such a body is done.
+
 ### Scopes on the server
 
 `scope` decides which instance `useStore` gets on the server. In the browser every scope is the page's one instance.
@@ -67,20 +69,20 @@ That's why `defineStore` takes a *setup function* instead of an object: it can r
 ```ts
 defineStore('cart', setup)                                    // 'request' (default)
 defineStore('wizard', setup, { scope: 'session' })            // per visitor, kept in their session
-defineStore('flags', setup, { scope: 'app', handoff: false }) // one per server instance, shared by all requests
+defineStore('flags', setup, { scope: 'app', handoff: false }) // one per server, shared by all requests
 defineStore('drawer', setup, { scope: 'browser' })            // none: the server renders the defaults
 ```
 
 | Scope | One instance per | Sent to the browser | Typical use |
 | --- | --- | --- | --- |
 | `request` | Request | Yes, when a page with islands uses it in rendering | Data assembled for this response |
-| `session` | [Session](/docs/sessions): loaded from it on first use, saved to it when the response is ready, if it changed | Yes, as `request` | Multi-step flows, per-visitor state kept on the server |
-| `app` | Server instance (one process or isolate), shared by every request and user | Only the fields `handoff` names | Caches, feature flags, counters, configuration loaded at start |
+| `session` | [Session](/docs/sessions): loaded from it on first use, saved to it when the response is ready, if it changed | Yes, as `request` | Per-visitor state kept on the server; multi-step flows with `store: 'kv'` |
+| `app` | Server (all its workers) or isolate, shared by every request and user | Only the fields `handoff` names | Caches, feature flags, configuration loaded at start |
 | `browser` | None on the server | No | State that only means something in the browser |
 
 - **`handoff`** says what goes to the browser, for any scope: `true`, `false`, or a list of fields, so server-only fields (a token, an internal id) never reach the HTML. An `app` store is shared by every user, so it sends nothing unless `handoff` lists fields; development warns when a page uses one without it.
-- **A `session` store** is kept in the session under `fyrqo:<id>`, wherever the [session store](/docs/sessions) keeps its data (with the default cookie store, it counts toward the cookie's size). An action that changes it and redirects has saved it. When the session ends or expires it starts from the defaults again. Changes made while a page streams after its first bytes aren't saved: make them in a loader or an action. Without `session` in the config it lives for the request, and development says so.
-- **An `app` store with `persist`** is saved on the server to the `storage` driver you give it (`persist: { storage: myDriver }`, any [`StorageDriver`](/docs/persistence#custom-drivers)); without one it lives in memory and a restart starts it from `setup`. It is one copy per process or isolate: on Workers, each isolate has its own, and three servers have three copies.
+- **A `session` store** is kept in the session under `fyrqo:<id>`, wherever the [session store](/docs/sessions) keeps its data. In the default cookie it shares about 2,900 letters with the rest of the session, and a request that writes more fails: keep what a visitor types on the server, with `sessions({ store: 'kv' })`. An action that changes it and redirects has saved it. When the session ends or expires it starts from the defaults again. Changes made while a page streams after its first bytes aren't saved: make them in a loader or an action. Without `session` in the config it lives for the request, and development says so.
+- **An `app` store with `persist`** is saved on the server to the `storage` driver you give it (`persist: { storage: myDriver }`, any [`StorageDriver`](/docs/persistence#custom-drivers)); without one it lives in memory and a restart starts it from `setup`. It is one copy per server or isolate: on Cloudflare Workers, each isolate has its own, and three servers have three copies.
 - **An `app` store belongs to no request,** also when a page is the first to use it. Its computeds, effects and subscribers go on for every request after that. Its `setup` and its effects have no visitor: `useStore` of a `request` or `session` store gives a fresh instance there. A computed may read one, and then has a value for each request.
 - **Concurrent requests:** a signal write is synchronous, so one update can't interleave with another. For an `await` between reading and writing, `$queue(async () => …)` runs such steps on one instance one at a time, in order; a step that throws rejects its own promise and the next still runs.
 - **`routes`** is checked on the server too, against the request's path.
@@ -89,7 +91,15 @@ The request's instance follows it across `await` through AsyncLocalStorage (Bun,
 
 ### Across server instances
 
-An `app` store is one copy per server instance. With `sync: true`, every instance keeps it in step through a pub/sub broker the app brings: each change is published, and changes from the other instances are applied.
+**The workers of one server share it.** A TypeScript server starts one process per core ([`server.workers`](/docs/deployment#capacity)), and Fyrqo keeps every `app` store the same in all of them: a feature flag that is switched in one is switched in all, a few milliseconds later. A store that changes all the time is sent every 50 milliseconds. The rules for changes made at once are those [below](#how-changes-travel). There is nothing to set. What stays in its worker:
+
+- a store with `sync: false`: for something each worker keeps for itself, such as what it has loaded, its own statistics or a lock;
+- a field with a value that only this process has (a function, a connection, an instance of a class of yours or of a package) or a change larger than 64 KB. The server says so once, naming the field. `sync: true` sends any size, and of an instance what its `toJSON` writes;
+- a store with a key, once 1,000 others have changed after it: a worker that uses it for the first time then starts it from `setup`.
+
+**It is no place to count.** Each worker adds to the number it knows, and the later number wins: with visitors on several workers most of what they add is lost, also when no two come at the same moment. Count in your database, or with `sync: false` in each worker for itself.
+
+**Several servers, isolates, or processes that something else starts** (PM2, for example) each have their own copy. With `sync: true`, all of them keep it in step through a pub/sub broker the app brings: each change is published, and changes from the other instances are applied.
 
 ```ts
 defineStore('flags', setup, { scope: 'app', sync: true, handoff: false })
@@ -128,13 +138,15 @@ export const drivers = { pubsub: ({ env }) => redisPubSub(String(env.REDIS_URL))
 
 `memoryPubSub()` from `fyrqo/server` is the in-process one, for one instance and for tests; `pubsubConformance` from `fyrqo/test/drivers` checks an adapter of yours behaves as it does (`for (const c of pubsubConformance(() => mine)) test(c.name, c.run)`).
 
+#### How changes travel
+
 - **Messages are text**, JSON with the changed fields in the [serialized form](#server-browser-handoff), so a `Date` or a `Map` arrives as one. Only the fields a change touched travel. A store `id` (with `:<key>` for a keyed instance) is its topic, `fyrqo:store:<id>`; if your broker serves other apps too, prefix the topics in your adapter.
 - **Of two changes to one field, the later wins, on every instance.** A change carries a time (later than every change its instance has seen) and the instance's id, which decides a tie. A change made after another arrived is later than it, so it wins everywhere; two made at once end the same on every instance, whatever order the messages arrive in. Fields are decided one by one.
 - **No echo:** an instance ignores its own messages, and a change that arrived is not published again.
 - **Versions:** an instance takes changes of its own `persist.version` only, so during a deploy the previous release's shape is not applied.
 - **`$queue` stays per instance:** it orders the steps of one instance, and two instances may each run one at the same time. A read-modify-write that must be one across instances belongs in your database.
-- **A new instance starts from `setup`** (or its `persist` copy) and hears the changes made after it subscribed. For state every instance must start from, pair `sync` with `persist` on a shared driver.
-- **Without `drivers.pubsub`**, a `sync` store warns once and each instance keeps its own; `sync` on a store that isn't `app` warns and does nothing.
+- **A new instance starts from `setup`** (or its `persist` copy) and hears the changes made after it subscribed. (A new worker of the same server begins with what the others have.) For state every instance must start from, pair `sync` with `persist` on a shared driver.
+- **Without `drivers.pubsub`**, a store with `sync: true` warns once and only the workers of one server share it; `sync` on a store that isn't `app` warns and does nothing.
 - On the Rust runtime the same: `App::builder().pubsub(Arc::new(MyBroker))` takes any `fyrqo::pubsub::PubSub`, `fyrqo::pubsub::MemoryPubSub` is the in-process one, and the messages are the same bytes, so TS and Rust instances can share a broker. [Channels](/docs/realtime#across-instances) use the same broker for their rooms.
 
 ### Stores on the Rust runtime
@@ -167,6 +179,8 @@ When a store is used while a page with islands renders on the server, its writab
 
 When the store is created in the browser, it starts from those values, so the islands render exactly what the server sent. Only signals are serialized: computed values and functions are rebuilt by `setup`.
 
+A page made for every visitor (`prerender`, `revalidate`) marks its script with `data-everybody`. A field that is still as `setup` makes it says nothing there: the visitor's own state is used, the saved copy or what the store holds since the page before.
+
 The form keeps what JSON loses: `Date`, `Map`, `Set`, `BigInt`, `URL`, `RegExp`, `undefined`, `NaN`, `±Infinity`, `-0`, and an object used in two places (or inside itself) stays one object. A field it can't keep (a function, a class instance without `toJSON`) is an error that says where: `a function can't be serialized at .cart.onPay`. Nothing is dropped without a word. Saved copies use the same form (see [persistence](/docs/persistence)); both runtimes write it byte for byte the same.
 
 The server's values, a saved copy and other tabs' changes are [reconciled](/docs/signals#keeping-what-didnt-change-reconcile) into the store: what equals the current value keeps its object, so nothing renders again for it.
@@ -190,13 +204,15 @@ The server's values, a saved copy and other tabs' changes are [reconciled](/docs
 | `$dispose()` | Ends this instance (see [instances](#an-instance-per-key)) |
 | `$queue(step)` | Runs async steps on this instance one at a time (see [scopes](#scopes-on-the-server)) |
 | `$ready` | Promise that resolves once persisted data is loaded, and an async `schema` has checked it |
-| `$hydrated` | Signal: `true` once persisted data has been applied |
+| `$hydrated` | Signal: `true` once persisted data has been applied. On the server, `false` for a copy only the browser can read later (IndexedDB, your own driver) |
 
 ```ts
 const cart = useStore(cartStore)
 cart.$patch({ items: [] })
 await cart.$ready
 ```
+
+These members know the fields of your store and what each holds: `cart.$snapshot().items` is typed, and `cart.$patch({ itmes: [] })` is a type error. For functions of your own, `StoreData<T>` is the type of a snapshot and `StorePatch<T>` that of a patch. Data without a type, such as the answer of an API, can have other names in it: `$patch` leaves them out, and development names them in the console.
 
 ## Defaults, baseline and unsaved changes
 
@@ -222,6 +238,8 @@ async function save(): Promise<void> {
 ```
 
 `$commit()` without an argument takes the state of that moment. Give it some of the fields and only their baseline moves.
+
+With client navigation a store goes on from page to page, and the server's snapshot comes with each page. When the server says something else about a field than it said before, the field and its baseline take that. A field that differs from its baseline is the visitor's, and stays as it is until you save it or give it up. Of a saved store, [`persist.source`](/docs/persistence#whose-state-a-store-starts-from-persistsource) says who decides.
 
 Equal data never counts as a change: an object replaced by an equal copy, or reconciled data from the server, leaves `$dirty` false. A saved copy that arrives later sets the baseline of the fields it brings. What was changed before it arrived stays a change, and a `$commit()` made before keeps its baseline.
 

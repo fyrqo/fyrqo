@@ -3,7 +3,10 @@
  * the runtime: `WebSocketPair`, `DurableObjectState` (hibernatable sockets, attachments, storage)
  * and a namespace that routes `idFromName` to one object per name.
  */
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, jest, spyOn, test } from 'bun:test'
+import { REALTIME_CLOSE_TIMEOUT } from '#config/defaults'
+import { s } from '../../src/openapi/index.ts'
+import { channel } from '../../src/realtime/channel.ts'
 import {
   ATTACHMENT_MAX_BYTES,
   asciiJson,
@@ -13,7 +16,8 @@ import {
   LOCALS_HEADER,
   roomObjectName,
 } from '../../src/realtime/cloudflare.ts'
-import type { ChannelModule, Conn } from '../../src/realtime/server.ts'
+import { PING } from '../../src/realtime/protocol.ts'
+import { type ChannelModule, type Conn, serveChannel } from '../../src/realtime/server.ts'
 
 /** The server end of a pair: what it sends, and an attachment like workerd's. */
 class FakeSocket {
@@ -25,6 +29,8 @@ class FakeSocket {
     this.sent.push(text)
   }
   close(code?: number): void {
+    // As the runtime does: 1005 is what it reports for a close without a code, and nobody may send it.
+    if (code === 1005) throw new TypeError(`Invalid WebSocket close code: ${code}.`)
     this.code ??= code
     this.closed = true
   }
@@ -46,6 +52,10 @@ class FakeSocket {
 
 class FakeState implements ChannelsState {
   sockets: FakeSocket[] = []
+  answers: unknown
+  setWebSocketAutoResponse(pair: unknown): void {
+    this.answers = pair
+  }
   store = new Map<string, unknown>()
   pending: Promise<unknown>[] = []
   acceptWebSocket(ws: unknown): void {
@@ -64,9 +74,15 @@ class FakeState implements ChannelsState {
 }
 
 let last: FakeSocket | undefined
-const g = globalThis as { WebSocketPair?: unknown }
-const before = g.WebSocketPair
+const g = globalThis as { WebSocketPair?: unknown; WebSocketRequestResponsePair?: unknown }
+const before = { ...g }
 beforeAll(() => {
+  g.WebSocketRequestResponsePair = class {
+    constructor(
+      readonly request: string,
+      readonly response: string,
+    ) {}
+  }
   g.WebSocketPair = class {
     0 = {}
     1 = new FakeSocket()
@@ -76,7 +92,8 @@ beforeAll(() => {
   }
 })
 afterAll(() => {
-  g.WebSocketPair = before
+  g.WebSocketPair = before.WebSocketPair
+  g.WebSocketRequestResponsePair = before.WebSocketRequestResponsePair
 })
 // Bun's Response refuses status 101 outside a server; the runtime allows it with `webSocket`.
 const RealResponse = Response
@@ -124,7 +141,7 @@ const FyrqoChannels = channelsObject({ chat }, { binding: 'FYRQO_CHANNELS', defa
 type Instance = InstanceType<typeof FyrqoChannels>
 
 /** One object per name; `wake` replaces an object with a fresh instance over the same state. */
-function namespace() {
+function namespace(Channels = FyrqoChannels) {
   const states = new Map<string, FakeState>()
   const objects = new Map<string, Instance>()
   const env: Record<string, unknown> = {}
@@ -146,7 +163,7 @@ function namespace() {
   const object = (name: string): Instance => {
     let o = objects.get(name)
     if (!o) {
-      o = new FyrqoChannels(state(name), env)
+      o = new Channels(state(name), env)
       objects.set(name, o)
     }
     return o
@@ -210,6 +227,62 @@ test('a hibernated object rebuilds its hub from the attachments: rooms, data, lo
   await woken.webSocketClose(a, 1000, 'bye')
   await woken.webSocketMessage(b, rpc(4, 'enter', 'lobby'))
   expect(b.frames().at(-1)).toEqual({ t: 'rpc', id: 4, d: [{ user: 'bob' }] })
+})
+
+test('a client that closes its socket is answered, also when it gave no code', async () => {
+  const world = namespace()
+  const object = world.object(roomObjectName('chat', ''))
+  for (const [got, answer] of [
+    [1000, 1000],
+    [4001, 4001],
+    [1005, undefined],
+  ] as const) {
+    const a = await connect(world)
+    await object.webSocketClose(a, got, '')
+    expect({ got, closed: a.closed, answer: a.code }).toEqual({ got, closed: true, answer })
+  }
+})
+
+test('what a channel sends is compared with its contract, also when the object has slept', async () => {
+  const output = s.array(s.string())
+  const contract = channel({ rpc: { list: { input: s.object({}), output } } })
+  const chat: ChannelModule = { contract, list: () => [1] }
+  const error = spyOn(console, 'error').mockImplementation(() => {})
+  const last = async (check: boolean): Promise<unknown[]> => {
+    const world = namespace(
+      channelsObject({ chat }, { binding: 'FYRQO_CHANNELS', defaults, check }),
+    )
+    const a = await connect(world)
+    const name = roomObjectName('chat', '')
+    await world.object(name).webSocketMessage(a, rpc(1, 'list', {}))
+    await world.wake(name).webSocketMessage(a, rpc(2, 'list', {}))
+    return a.frames().slice(-2)
+  }
+  try {
+    const wrong = { problem: expect.objectContaining({ status: 500 }) }
+    expect(await last(true)).toEqual([
+      { t: 'error', id: 1, ...wrong },
+      { t: 'error', id: 2, ...wrong },
+    ])
+    expect(await last(false)).toEqual([
+      { t: 'rpc', id: 1, d: [1] },
+      { t: 'rpc', id: 2, d: [1] },
+    ])
+    expect(error).toHaveBeenCalledTimes(2)
+  } finally {
+    error.mockRestore()
+  }
+})
+
+test('the pings of the clients do not wake the object: its host answers them', async () => {
+  const world = namespace()
+  await connect(world)
+  const name = roomObjectName('chat', '')
+  const answers = { request: PING, response: '{"t":"pong"}' }
+  expect(world.state(name).answers).toEqual(answers)
+  world.state(name).answers = undefined
+  world.wake(name)
+  expect(world.state(name).answers).toEqual(answers)
 })
 
 test('locals in any script reach the room object: the header carries them as ASCII JSON', async () => {
@@ -295,17 +368,51 @@ test('a relay before first join leaves a usable room, including SSE cleanup', as
   expect(next.frames().filter((f) => f.d === 'once')).toHaveLength(1)
 })
 
+test('without the object, a Worker refuses the WebSocket before `join` runs, and serves the client over SSE', async () => {
+  let joined = 0
+  const mod: ChannelModule = { join: () => void joined++ }
+  const url = new URL('https://app.test/_fyrqo/ch/isolate')
+  const visit = (headers: Record<string, string>) =>
+    serveChannel({
+      name: 'isolate',
+      mod,
+      request: new Request(url, { headers }),
+      url,
+      locals: {},
+      defaults,
+    })
+  const refused = await visit({ upgrade: 'websocket' })
+  expect([refused.status, joined]).toEqual([426, 0])
+  expect(await refused.json()).toMatchObject({
+    status: 426,
+    detail: expect.stringContaining('SSE'),
+  })
+  const stream = await visit({ accept: 'text/event-stream' })
+  expect([stream.status, joined]).toEqual([200, 1])
+  await stream.body?.cancel()
+})
+
 test('messages that wait for a handler have a limit: above it the socket is closed, and `leave` runs once', async () => {
   const world = namespace()
   const a = await connect(world, 'busy')
   const object = world.object(roomObjectName('chat', 'busy'))
   void object.webSocketMessage(a, rpc(1, 'hang', null))
   const shout = JSON.stringify({ t: 'emit', e: 'shout', d: 'x'.repeat(60_000) })
-  let sent = 0
-  for (; !a.closed && sent < 100; sent++) void object.webSocketMessage(a, shout)
-  expect({ code: a.code, sent }).toEqual({ code: 1008, sent: 18 })
+  const gone = () => left.filter((url) => url.endsWith('room=busy')).length
+  let [sent, last] = [0, Promise.resolve()]
+  jest.useFakeTimers()
+  try {
+    for (; !a.closed && sent < 100; sent++) last = object.webSocketMessage(a, shout)
+    expect({ code: a.code, sent, gone: gone() }).toEqual({ code: 1008, sent: 18, gone: 0 })
+    // The handler has its time.
+    jest.advanceTimersByTime(REALTIME_CLOSE_TIMEOUT)
+    await last
+  } finally {
+    jest.useRealTimers()
+  }
+  expect(gone()).toBe(1)
   // The socket's last events, one of them after the object has slept.
   await object.webSocketMessage(a, shout)
   await world.wake(roomObjectName('chat', 'busy')).webSocketClose(a, 1008, '')
-  expect(left.filter((url) => url.endsWith('room=busy'))).toHaveLength(1)
+  expect(gone()).toBe(1)
 })

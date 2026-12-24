@@ -29,6 +29,7 @@ import type {
 import type { DepEquivalent } from './add.ts'
 import { noteReferencePages, type OldKeyUse, withBuiltins } from './builtins.ts'
 import { resolveClients } from './clients.ts'
+import { withAddresses } from './config-paths.ts'
 import { type CreateOptions, checkCreate } from './create-options.ts'
 import { type Definitions, elementDefinitions } from './elements.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
@@ -40,7 +41,8 @@ import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
 import { type DataConfig, resolveData } from './native-data.ts'
 import type { OgOptions } from './og.ts'
-import { CONFIG_FILE, checkOutDir } from './out-dir.ts'
+import { withBuildLists } from './options.ts'
+import { CONFIG_FILE, checkOutDir, otherConfigs } from './out-dir.ts'
 import { checkPlugins } from './plugins.ts'
 import { type PublicAssets, type PublicAssetsConfig, publicAssets } from './public-assets.ts'
 import { type PwaConfig, type ResolvedPwa, resolvePwa } from './pwa.ts'
@@ -69,8 +71,13 @@ export type Runtime = 'ts' | 'rust'
 /** What a deployment adapter receives after `fyrqo build`. */
 export interface AdapterContext {
   root: string
-  /** `dist` by default. */
+  /** The folder the build is made in. It takes the place of the config's `outDir` (`dist`) when all has succeeded. */
   outDir: string
+  /**
+   * Where a file of `outDir` is after the build. For a path that is written down: in a config file of the host, in a
+   * script. In what `log` is given and in errors it is done already.
+   */
+  finalPath?: (path: string) => string
   /** Static assets to serve as-is: `public/` plus the hashed bundles under `assetsPrefix` (`/_fyrqo/*`). */
   clientDir: string
   /** The app's sources (`srcDir`), for adapters that read files there (Cloudflare's `src/worker.ts`). */
@@ -469,7 +476,7 @@ export interface FyrqoConfig {
   sbom?: boolean
   /**
    * `document` (default): normal page loads, made instant by prerendering, 0 KB of JS.
-   * `client`: links and forms update the page in place (about 8 KB), with navigation state,
+   * `client`: links and forms update the page in place (about 9 KB), with navigation state,
    * loading UI, prefetching and enhanced forms. Same as `app.navigation`.
    */
   navigation?: AppOptions['navigation']
@@ -490,9 +497,14 @@ export interface FyrqoConfig {
    * or folder). Types and shared code are fine. `'warn'` (default), `'error'` fails the build, `'off'` never checks.
    */
   isolation?: Isolation
-  /** `fyrqo dev` with `services`. */
+  /** `fyrqo dev`. */
   dev?: {
-    /** Each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */
+    /**
+     * Host names that the dev server answers for, besides `localhost`, `*.localhost`, addresses, the `hosts` of a
+     * service, the domains of `i18n` and its `site`: `['app.test']` behind a proxy, `['.example.com']` with subdomains.
+     */
+    hosts?: string[]
+    /** With `services`: each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */
     servicePorts?: boolean
   }
 }
@@ -582,6 +594,10 @@ export interface I18nConfig {
     timeoutMs?: number
     retries?: number
     costPerMillion?: number
+    /**
+     * Terms, matched as whole words. `false` keeps one as it is: a draft without it is refused. A text is its
+     * translation: the provider gets it, and `fyrqo i18n review` names it where a draft has another word.
+     */
     glossary?: Record<string, string | false>
     instructions?: string
   }
@@ -603,7 +619,7 @@ export interface I18nConfig {
   dir?: string
   format?: 'po' | 'json'
   attributes?: string[]
-  /** Custom Elements Manifests with translatable attributes, by package path or file. */
+  /** Custom Elements Manifests by package path or file: which attributes of a tag are text, and which are links. */
   manifests?: string[]
   /** Build-only extractor for tokens that must keep identical spelling and counts after translation. */
   protect?: (text: string) => readonly string[]
@@ -630,7 +646,7 @@ export interface I18nConfig {
   /** Collect route segments and publish translated links with prefix or domain routing. */
   translatePaths?: boolean
   switch?: 'swap' | 'reload'
-  /** Absolute origin for alternate, canonical and sitemap URLs. */
+  /** Absolute origin for alternate, canonical and sitemap URLs, and in the `url` of prerendered pages. */
   site?: string
   /**
    * User agents never redirected by `Accept-Language`, as substrings (any case): crawlers index every locale from
@@ -674,6 +690,8 @@ export interface ResolvedI18n {
   fuzzyMatch: number
   /** Absolute. */
   dir: string
+  /** Several services keep their translations in `dir`: what one of them does not use belongs to another. */
+  shared?: boolean
   format: 'po' | 'json'
   attributes: string[]
   manifests: string[]
@@ -946,7 +964,7 @@ export interface ResolvedConfig {
   services: Record<string, ServiceConfig>
   defaultService?: string
   isolation: Isolation
-  dev: { servicePorts: boolean }
+  dev: { servicePorts: boolean; hosts: readonly string[] }
   /** Set when this config is one service's (`loadConfig(root, stage, overrides, name)`). */
   service?: ResolvedService
 }
@@ -955,6 +973,10 @@ export interface ResolvedConfig {
 export interface ConfigOverrides {
   resources?: Resources
   runtime?: string | undefined
+  /** `--allow-host`: names besides `dev.hosts`. */
+  hosts?: string[] | undefined
+  /** `fyrqo build --include / --exclude`: besides `backend.routes`. */
+  routes?: RouteLists | undefined
 }
 
 /**
@@ -1084,8 +1106,9 @@ export interface ApiConfig {
   base?: string
   /**
    * Checks each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't
-   * match becomes a 500 problem naming the operation and the fields. Default: on in `fyrqo dev` and tests, off in
-   * `preview` and production builds (which then carry none of it).
+   * match becomes a 500 problem naming the operation and the fields. Also what a channel sends, against its contract: a
+   * reply that differs fails its call, an event that differs is named in the log. Default: on in `fyrqo dev` and tests,
+   * off in `preview` and production builds.
    */
   validateResponses?: Env<boolean>
   docs?: Omit<ApiDocsOptions, 'tryIt' | 'services' | 'client'> & {
@@ -1343,6 +1366,7 @@ export function resolveImages(
     remote: i.remote ?? [],
     public: i.public ?? [],
     jobs: i.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)),
+    jobsFit: i.jobs === undefined,
     maxPixels: i.maxPixels ?? d.IMAGE_MAX_PIXELS,
     maxAgeDays: i.cache?.maxAgeDays ?? d.IMAGE_CACHE_MAX_AGE_DAYS,
     cacheDir: join(workDir, 'cache', 'images'),
@@ -1394,10 +1418,10 @@ function sessionStoreObject(app: unknown, file: string): void {
 }
 
 /**
- * A driver object in `data` is refused with where it goes: the options reach the built server as JSON, where it
- * would lose its methods. `drivers` in src/hooks.ts is bundled into every server instead.
+ * A driver object in `data` or `jobs.driver` is refused with where it goes: the options reach the built server as
+ * JSON, where it would lose its methods. `drivers` in src/hooks.ts is bundled into every server instead.
  */
-function driverObjects(data: unknown, file: string): void {
+function driverObjects({ data, jobs }: FyrqoConfig, file: string): void {
   /** A function, a class instance, or an object with methods: not options. */
   const isDriverObject = (v: unknown): boolean =>
     typeof v === 'function' ||
@@ -1405,6 +1429,12 @@ function driverObjects(data: unknown, file: string): void {
       v !== null &&
       (![Object.prototype, null].includes(Object.getPrototypeOf(v)) ||
         Object.values(v).some((x) => typeof x === 'function')))
+  const refuse = (option: string, drivers: string): never => {
+    throw new Error(
+      `[fyrqo] ${file}: \`${option}\` is a driver object. The options reach the built server as JSON, where it would lose its methods: export it from src/hooks.ts instead, \`export const drivers = { ${drivers} } satisfies Drivers\` (\`import type { Drivers } from 'fyrqo/server'\`).`,
+    )
+  }
+  if (isDriverObject(jobs?.driver)) refuse('jobs.driver', 'queue: …')
   if (typeof data !== 'object' || data === null) return
   const slots: [string, unknown][] = []
   for (const key of ['kv', 'db', 'files']) slots.push([key, Reflect.get(data, key)])
@@ -1416,11 +1446,9 @@ function driverObjects(data: unknown, file: string): void {
   for (const [where, slot] of slots) {
     const driver: unknown =
       typeof slot === 'object' && slot !== null ? Reflect.get(slot, 'driver') : undefined
-    const object = isDriverObject(slot) || isDriverObject(driver)
-    if (object)
-      throw new Error(
-        `[fyrqo] ${file}: \`data.${where}\` is a driver object. The options reach the built server as JSON, where it would lose its methods: export it from src/hooks.ts instead, \`export const drivers = { ${where.includes('.') ? `${where.split('.')[0]}: { ${where.split('.')[1]}: … }` : `${where}: …`} } satisfies Drivers\` (\`import type { Drivers } from 'fyrqo/server'\`).`,
-      )
+    const [group, name] = where.split('.')
+    if (isDriverObject(slot) || isDriverObject(driver))
+      refuse(`data.${where}`, name ? `${group}: { ${name}: … }` : `${group}: …`)
   }
 }
 
@@ -1428,14 +1456,20 @@ function driverObjects(data: unknown, file: string): void {
 function appChecks(config: FyrqoConfig, file: string): void {
   movedCacheOptions(config.app, file)
   sessionStoreObject(config.app, file)
-  driverObjects(config.data, file)
+  driverObjects(config, file)
   cdnPurgeFunction(config.app, file)
 }
 
 /** `fyrqo.config.ts` in `root` as written, checked against the options; `{}` without one. */
 async function readConfigFile(root: string, prepare: typeof freshModule): Promise<FyrqoConfig> {
   const file = join(root, CONFIG_FILE)
-  if (!existsSync(file)) return {}
+  if (!existsSync(file)) {
+    const [other] = existsSync(root) ? otherConfigs(root) : []
+    if (!other) return {}
+    throw new Error(
+      `[fyrqo] ${other} is not read, so none of its options count: rename it to ${CONFIG_FILE}.`,
+    )
+  }
   const mod = (await import(prepare(file))) as { default?: FyrqoConfig }
   // An empty file, or one of comments, is a config without options. Anything else would be left out unsaid.
   const comments = /\/\*[\s\S]*?\*\/|\/\/.*/g
@@ -1499,10 +1533,10 @@ export async function loadConfig(
       overrides.trace,
     )
     appChecks(own, `services.${service}`)
-    return {
-      ...(await resolveConfig(root, stage, overrides, own, written, service)),
-      service: resolved,
-    }
+    const config = await resolveConfig(root, stage, overrides, own, written, service)
+    if (config.i18n && names.length > 1)
+      config.i18n.shared = config.i18n.dir === resolve(root, written.i18n?.dir ?? d.I18N_DIR)
+    return { ...config, service: resolved }
   } catch (cause) {
     throw new Error(
       `[fyrqo] Service ${service} (${resolved.entry ?? CONFIG_FILE}): ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -1568,7 +1602,7 @@ function resolvePlugins(input: FyrqoConfig, root: string) {
     assertValid(config, configSpec, CONFIG_FILE)
   }
   checkLoading(config)
-  return resolved
+  return { ...resolved, config: withAddresses(config) }
 }
 
 function serviceResources(
@@ -1600,6 +1634,14 @@ function serviceResources(
   }
 }
 
+const resolveDev = (
+  dev: FyrqoConfig['dev'],
+  overrides: ConfigOverrides,
+): ResolvedConfig['dev'] => ({
+  servicePorts: dev?.servicePorts ?? d.DEV_SERVICE_PORTS,
+  hosts: [...(dev?.hosts ?? []), ...(overrides.hosts ?? [])],
+})
+
 /** `config` with every default filled in; `written` is the config file as written (its `services`). */
 async function resolveConfig(
   root: string,
@@ -1611,7 +1653,7 @@ async function resolveConfig(
 ): Promise<ResolvedConfig> {
   const { config, plugins, oldKeys, idempotency } = resolvePlugins(input, root)
   const { runtime } = resolveBackend(config.backend, overrides)
-  const routes = routeLists(config.backend?.routes)
+  const routes = routeLists(withBuildLists(config.backend?.routes, overrides.routes))
   const workspace = Object.keys(input.services ?? {}).length > 0
   if (!workspace) checkAdapter(config.adapter, runtime)
   if (!workspace && runtime === 'rust' && config.portable === false)
@@ -1626,13 +1668,14 @@ async function resolveConfig(
   const pwa = config.pwa
     ? resolvePwa(config.pwa, {
         ...(config.app?.lang ? { lang: config.app.lang } : {}),
+        ...(config.app?.trailingSlash ? { trailingSlash: config.app.trailingSlash } : {}),
         ...(await packageName(root)),
       })
     : undefined
   const { app, beforePaint, beforePaintMaxBytes } = resolveApp(config)
   const api = await resolveApi(root, config.api, stage)
   noteReferencePages(api, config.api ?? {}, Object.keys(written.services ?? {}))
-  const { data, rustDrivers } = resolveData(root, config.data)
+  const { data, rustDrivers } = resolveData(config.data)
   const resolved: ResolvedConfig = {
     root,
     stage,
@@ -1715,7 +1758,7 @@ async function resolveConfig(
     services: written.services ?? {},
     ...(written.defaultService ? { defaultService: written.defaultService } : {}),
     isolation: written.isolation ?? d.SERVICE_ISOLATION,
-    dev: { servicePorts: written.dev?.servicePorts ?? d.DEV_SERVICE_PORTS },
+    dev: resolveDev(written.dev, overrides),
   }
   checkOutDir(resolved, resolved.outDir)
   return resolved

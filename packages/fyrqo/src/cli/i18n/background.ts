@@ -1,12 +1,16 @@
 import type { ResolvedConfig } from '../config.ts'
+import type { AppMessage } from './index.ts'
 
 /** Coalesce source changes, revisit the latest catalog once and abort active work on config changes. */
 export function developmentDrafts(warn: (message: string) => void) {
+  /** Messages that no answer fitted: a save must not pay for them again. A changed text is another message. */
+  const refused = new Set<string>()
+  const id = (locale: string, m: AppMessage) => JSON.stringify([locale, m.key, m.plural])
   let controller: AbortController | undefined
   let pending: ResolvedConfig | undefined
   let task: Promise<void> | undefined
   async function run(signal: AbortSignal) {
-    const { drafts } = await import('./drafts.ts')
+    const { drafts, Refusal } = await import('./drafts.ts')
     const { extractProject, needs } = await import('./index.ts')
     while (pending && !signal.aborted) {
       const config = pending
@@ -23,16 +27,17 @@ export function developmentDrafts(warn: (message: string) => void) {
         )
           continue
         try {
-          await drafts(
-            config,
-            i,
-            ['translate', '--locale', locale, '--watch'],
-            () => {},
+          await drafts(config, i, ['translate', '--locale', locale, '--watch'], () => {}, {
             signal,
             messages,
-          )
-        } catch {
-          if (!signal.aborted)
+            skip: (m) => refused.has(id(locale, m)),
+          })
+        } catch (error) {
+          if (signal.aborted) return
+          if (error instanceof Refusal) {
+            for (const { message } of error.refused) refused.add(id(locale, message))
+            warn(error.message.replace('[fyrqo] ', ''))
+          } else
             warn(
               `Translation drafts paused for ${locale}. Run fyrqo i18n translate --locale ${locale} --dry-run to check the catalog.`,
             )
@@ -62,6 +67,7 @@ export function developmentDrafts(warn: (message: string) => void) {
       pending = undefined
       controller?.abort()
       task = undefined
+      refused.clear()
     },
   }
 }

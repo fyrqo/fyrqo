@@ -13,7 +13,7 @@ import type { ReactiveLookup } from '../reactive-imports.ts'
 import { nameOf } from '../routes.ts'
 import { EXIT } from './answers.ts'
 import { isCodecLiteral } from './codecs.ts'
-import { constantBinding, imageConstant, stateBinding, TopLevel } from './constants.ts'
+import { constantBinding, fileConstant, stateBinding, TopLevel } from './constants.ts'
 import {
   type About,
   type Binding,
@@ -405,15 +405,17 @@ export interface EmitOptions {
   resolve: (scan: ModuleScan, source: string) => ModuleScan | undefined
   /** Islands that failed to translate: rendered client-only. Filled in. */
   clientOnlyIslands?: string[]
+  /** See `EmitContext`. Filled in. */
+  tsOnly?: string[]
   /** `#[fyrqo::export]` functions by `crate.name` → wrapper path. */
   rustExports?: Map<string, string>
   /** Cloudflare bindings by name → kind, for `platform.env.X`. */
   bindings?: Record<string, string>
   /**
-   * The `ImageSource` an image import of `scan` gives (`fyrqo/image`), as the TS build computes
-   * it. Without it (portability checks), image imports are `undefined`.
+   * What a file is that `scan` imports: the `ImageSource` of an image (`fyrqo/image`), as the TS build computes it, or
+   * the value of a `.json` file. Without it, such an import is `undefined`.
    */
-  image?: (scan: ModuleScan, source: string) => unknown
+  file?: (scan: ModuleScan, source: string) => unknown
   /** The app has `codecs` in src/hooks.ts: an endpoint may return data, written by `Accept`. */
   codecs?: boolean
   /** Whether an import of `scan` names a package that is a style sheet (`import '@fontsource/inter'`). */
@@ -454,8 +456,8 @@ export function crateHookPath(
   return undefined
 }
 
-/** Image files: imports give an `ImageSource` (`fyrqo/image`). */
-const IMAGE_IMPORT = /\.(jpe?g|png|webp|avif|gif|svg)$/i
+/** Files whose import gives what the build knows of them. */
+const BUILD_FILE = /\.(jpe?g|png|webp|avif|gif|svg|json)$/i
 
 const HEADER =
   '#[allow(non_upper_case_globals, unused_variables, unused_mut, unused_labels, unused_braces, unused_parens, non_snake_case, unreachable_code, dead_code, unused_imports, clippy::all)]'
@@ -467,6 +469,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     source: scan.source,
     types: objectTypes(scan.program),
     uses: new Set(),
+    tsOnly: options.tsOnly,
     ...(options.bindings ? { bindings: options.bindings } : {}),
     ...(options.codecs ? { codecs: true } : {}),
   }
@@ -486,14 +489,12 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     if (node.importKind === 'type') continue
     const src = imp.source as string
     if (isStyle(src)) continue
-    if (IMAGE_IMPORT.test(src)) {
-      // The build's `ImageSource`, as a constant (the default import; there are no others).
-      const image = options.image?.(scan, src)
+    if (BUILD_FILE.test(src)) {
+      const value = options.file?.(scan, src)
       for (const spec of (node.specifiers ?? []) as Node[]) {
-        const local = spec.local.name as string
-        const { items, binding } = imageConstant(scan.rust, local, image)
+        const { items, binding } = fileConstant(scan, spec, value)
         out.push(...items)
-        scope.set(local, binding)
+        scope.set(spec.local.name, binding)
       }
       continue
     }
@@ -770,6 +771,7 @@ const boxedFn = (rustName: string, params: readonly string[], result: string): s
 function fnBody(em: Emitter, fn: Node, scope: Scope, binds = ''): string {
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
     em.keep(fn.body)
+    em.gives(fn.body)
     return em.guarded(`${binds} ${em.result(em.expr(fn.body, scope))}`)
   }
   return em.guarded(

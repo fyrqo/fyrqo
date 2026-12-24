@@ -54,7 +54,8 @@ describe('a version picked by its header', () => {
     for (const headers of [{}, { 'api-version': '1' }]) {
       const r = await send(h, '/slow', { headers })
       expect(r.status).toBe(504)
-      expect(r.headers.get('vary')).toBe('Api-Version')
+      // `Accept`: a browser gets the error page.
+      expect(r.headers.get('vary')).toBe('Accept, Api-Version')
       expect(r.headers.get('deprecation')).toBe('@1796083200')
     }
     const v2 = await send(h, '/slow', { headers: { 'api-version': '2' } })

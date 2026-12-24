@@ -82,8 +82,8 @@ test('<Image>: a missing codec package fails with the images command', () => {
   expect(() => jsquash(app(), ['@jsquash/avif', '@jsquash/no-such-codec'])).toThrow(
     missingPackages('images', ['@jsquash/no-such-codec']),
   )
-  // Found: its version is part of the cache key, read from the installed package.
+  // Found: its version is part of the cache key, read from the installed package. So is a number for the steps.
   expect(jsquash(app()).version).toMatch(
-    /^@jsquash\/avif@\d+\.\d+\.\d+,@jsquash\/webp@[\d.]+,@jsquash\/jpeg@[\d.]+,@jsquash\/png@[\d.]+,@jsquash\/oxipng@[\d.]+,@jsquash\/resize@[\d.]+$/,
+    /^\d+,@jsquash\/avif@\d+\.\d+\.\d+,@jsquash\/webp@[\d.]+,@jsquash\/jpeg@[\d.]+,@jsquash\/png@[\d.]+,@jsquash\/oxipng@[\d.]+,@jsquash\/resize@[\d.]+$/,
   )
 })

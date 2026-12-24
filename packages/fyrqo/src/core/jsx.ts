@@ -10,6 +10,12 @@ export type EventHandler<E extends Event, T extends EventTarget = HTMLElement> =
   event: E & { currentTarget: T },
 ) => void
 
+/** A method's parameter also takes a handler of a narrower event: `(event: CustomEvent<Change>) => …`. */
+interface AnyEventHandler {
+  handle(event: Event): void
+}
+
+/** Every event of TypeScript's DOM library, in the spelling of JSX (`intrinsic-events.test-d.tsx` compares them). */
 interface EventAttributes<T extends EventTarget = HTMLElement> {
   onClick?: EventHandler<MouseEvent, T> | undefined
   onDblClick?: EventHandler<MouseEvent, T> | undefined
@@ -86,6 +92,49 @@ interface EventAttributes<T extends EventTarget = HTMLElement> {
   onTransitionStart?: EventHandler<TransitionEvent, T> | undefined
   onTransitionRun?: EventHandler<TransitionEvent, T> | undefined
   onTransitionCancel?: EventHandler<TransitionEvent, T> | undefined
+  /** `<audio>` and `<video>`. */
+  onAbort?: EventHandler<UIEvent, T> | undefined
+  onCanPlay?: EventHandler<Event, T> | undefined
+  onCanPlayThrough?: EventHandler<Event, T> | undefined
+  onCueChange?: EventHandler<Event, T> | undefined
+  onDurationChange?: EventHandler<Event, T> | undefined
+  onEmptied?: EventHandler<Event, T> | undefined
+  onEncrypted?: EventHandler<MediaEncryptedEvent, T> | undefined
+  onEnded?: EventHandler<Event, T> | undefined
+  onEnterPictureInPicture?: EventHandler<PictureInPictureEvent, T> | undefined
+  onLeavePictureInPicture?: EventHandler<PictureInPictureEvent, T> | undefined
+  onLoadedData?: EventHandler<Event, T> | undefined
+  onLoadedMetadata?: EventHandler<Event, T> | undefined
+  onLoadStart?: EventHandler<Event, T> | undefined
+  onPause?: EventHandler<Event, T> | undefined
+  onPlay?: EventHandler<Event, T> | undefined
+  onPlaying?: EventHandler<Event, T> | undefined
+  onProgress?: EventHandler<ProgressEvent, T> | undefined
+  onRateChange?: EventHandler<Event, T> | undefined
+  onSeeked?: EventHandler<Event, T> | undefined
+  onSeeking?: EventHandler<Event, T> | undefined
+  onStalled?: EventHandler<Event, T> | undefined
+  onSuspend?: EventHandler<Event, T> | undefined
+  onTimeUpdate?: EventHandler<Event, T> | undefined
+  onVolumeChange?: EventHandler<Event, T> | undefined
+  onWaiting?: EventHandler<Event, T> | undefined
+  onWaitingForKey?: EventHandler<Event, T> | undefined
+  /** `<canvas>`. */
+  onContextLost?: EventHandler<Event, T> | undefined
+  onContextRestored?: EventHandler<Event, T> | undefined
+  /** The others. */
+  onFullscreenChange?: EventHandler<Event, T> | undefined
+  onFullscreenError?: EventHandler<Event, T> | undefined
+  onKeyPress?: EventHandler<KeyboardEvent, T> | undefined
+  onPointerRawUpdate?: EventHandler<Event, T> | undefined
+  onResize?: EventHandler<UIEvent, T> | undefined
+  onSecurityPolicyViolation?: EventHandler<SecurityPolicyViolationEvent, T> | undefined
+  onSelectionChange?: EventHandler<Event, T> | undefined
+  onSelectStart?: EventHandler<Event, T> | undefined
+  onSlotChange?: EventHandler<Event, T> | undefined
+
+  /** Any event by its own name, `on:shop-change`. Give the event a type where it is more than an `Event`. */
+  [event: `on:${string}`]: AnyEventHandler['handle'] | undefined
 }
 
 export type ClassValue =
@@ -109,6 +158,8 @@ export interface HTMLAttributes<T extends EventTarget = HTMLElement> extends Eve
   slot?: string | undefined
   draggable?: Booleanish | undefined
   contentEditable?: Booleanish | 'plaintext-only' | undefined
+  contenteditable?: Booleanish | 'plaintext-only' | '' | undefined
+  writingsuggestions?: Booleanish | undefined
   inert?: boolean | undefined
   popover?: 'auto' | 'manual' | 'hint' | '' | undefined
   popovertarget?: string | undefined
@@ -133,9 +184,19 @@ export interface HTMLAttributes<T extends EventTarget = HTMLElement> extends Eve
   part?: string | undefined
   exportparts?: string | undefined
   is?: string | undefined
+  headingoffset?: number | undefined
+  headingreset?: boolean | undefined
+  /** Microdata: what an element says about an item, for search engines. */
+  itemscope?: boolean | undefined
+  itemtype?: string | undefined
+  itemprop?: string | undefined
+  itemid?: string | undefined
+  itemref?: string | undefined
   /** Invoker commands: the element `commandfor` names runs `command` when this button is pressed. */
   command?: string | undefined
   commandfor?: string | undefined
+  /** The popover to show while the pointer or the focus rests on this link or button. */
+  interestfor?: string | undefined
 
   // Forms, media, links: the commonly used subset across elements.
   href?: Value<string | undefined>
@@ -231,7 +292,47 @@ export interface HTMLAttributes<T extends EventTarget = HTMLElement> extends Eve
   ping?: string | undefined
   hreflang?: string | undefined
   usemap?: string | undefined
+  ismap?: boolean | undefined
+  shape?: 'rect' | 'circle' | 'poly' | 'default' | undefined
+  coords?: string | undefined
   shadowrootmode?: 'open' | 'closed' | undefined
+  shadowrootdelegatesfocus?: boolean | undefined
+  shadowrootclonable?: boolean | undefined
+  shadowrootserializable?: boolean | undefined
+  shadowrootcustomelementregistry?: string | undefined
+  /** `<script>`, and `<link rel="preload">`. */
+  async?: boolean | undefined
+  defer?: boolean | undefined
+  nomodule?: boolean | undefined
+  blocking?: string | undefined
+  imagesrcset?: string | undefined
+  imagesizes?: string | undefined
+  /** The colour of a `<link rel="mask-icon">`. */
+  color?: string | undefined
+  /** `<meta property="og:title">`. */
+  property?: string | undefined
+  /** `<audio>` and `<video>`. */
+  preload?: 'none' | 'metadata' | 'auto' | '' | undefined
+  controlslist?: string | undefined
+  disablepictureinpicture?: boolean | undefined
+  disableremoteplayback?: boolean | undefined
+  /** `<iframe>`, with the two that embed codes still have. */
+  srcdoc?: string | undefined
+  frameborder?: number | string | undefined
+  scrolling?: 'yes' | 'no' | 'auto' | undefined
+  /** `<object>`. */
+  data?: string | undefined
+  /** `<dialog>`. */
+  closedby?: 'any' | 'closerequest' | 'none' | undefined
+  /** `<form>` and its fields. */
+  'accept-charset'?: string | undefined
+  formenctype?: string | undefined
+  size?: number | string | undefined
+  webkitdirectory?: boolean | undefined
+  alpha?: boolean | undefined
+  colorspace?: 'limited-srgb' | 'display-p3' | undefined
+  /** A property of a checkbox: neither on nor off. */
+  indeterminate?: Value<boolean | undefined>
 
   [attr: `data-${string}`]: unknown
   [attr: `aria-${string}`]: unknown
@@ -267,9 +368,16 @@ export interface SVGAttributes<T extends SVGElement = SVGElement> extends HTMLAt
   [attr: string]: unknown
 }
 
+/** The elements of a formula. */
+interface MathMLAttributes<T extends MathMLElement> extends HTMLAttributes<T> {
+  display?: 'block' | 'inline' | undefined
+  [attr: string]: unknown
+}
+
 /**
  * A custom element (any tag with a dash) takes the HTML attributes plus its own, which Fyrqo
- * cannot know: `<pm-button variant="soft">`. Functions are reactive, as on any element.
+ * cannot know: `<pm-button variant="soft">`. An array or an object is given to the element as a property in an island,
+ * and as JSON text elsewhere. Functions are reactive, as on any element: give the element one of its own with `ref`.
  */
 export type CustomElementAttributes = Pick<
   HTMLAttributes,
@@ -311,6 +419,10 @@ export declare namespace JSX {
   } & {
     [K in Exclude<keyof SVGElementTagNameMap, keyof HTMLElementTagNameMap>]: SVGAttributes<
       SVGElementTagNameMap[K]
+    >
+  } & {
+    [K in Exclude<keyof MathMLElementTagNameMap, keyof HTMLElementTagNameMap>]: MathMLAttributes<
+      MathMLElementTagNameMap[K]
     >
   } & {
     [tag: `${string}-${string}`]: CustomElementAttributes

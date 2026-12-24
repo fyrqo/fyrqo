@@ -221,7 +221,8 @@ test('SSE + POST: hello, presence, events, RPC, validation errors', async () => 
   const sseFrames = sseReader(res)
   const [hello, presence] = await sseFrames(2)
   const { id, token } = hello as { id: string; token: string }
-  expect(hello).toEqual({ t: 'hello', id, token })
+  // How often the stream says something at least, so that the client finds out when it is dead.
+  expect(hello).toEqual({ t: 'hello', id, token, heartbeat: defaults.heartbeat })
   expect(token).toMatch(/^[\da-f]{64}$/)
   expect(presence).toEqual({ t: 'emit', e: 'presence', d: [{ id }] })
   const post = (body: string) =>

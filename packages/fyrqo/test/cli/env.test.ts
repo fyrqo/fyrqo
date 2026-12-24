@@ -607,3 +607,65 @@ test('mixed escapes in single-quoted and template literals are checked without e
     { name: 'KEY', file: 'b.js' },
   ])
 })
+
+test('a key is found however its line breaks are written, and in a JSON value by its own', () => {
+  const root = create({ '.env': 'KEY=x\nACCOUNT=x\n' })
+  const config = resolveEnvConfig({})
+  const LINES = ['-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADAN', '-----END PRIVATE KEY-----']
+  const account = JSON.stringify({
+    type: 'service_account',
+    project_id: 'my-project',
+    private_key: `${LINES.join('\n')}\n`,
+    token_uri: 'https://oauth2.example.org/token',
+  })
+  /** The names found in a script that has `key` as a constant, with `KEY` and `ACCOUNT` as they are set. */
+  const found = (key: string, env: Record<string, string>): string[] =>
+    findSecrets(
+      [{ file: 'a.js', text: `const k=${JSON.stringify(key)}` }],
+      secrets(config, root, env),
+    ).map(({ name }) => name)
+  const breaks = {
+    'a line break': '\n',
+    'Windows line breaks': '\r\n',
+    'a backslash and an n': '\\n',
+  }
+  for (const [set, one] of Object.entries(breaks))
+    for (const [written, other] of Object.entries(breaks))
+      for (const end of ['', one])
+        expect([set, written, found(LINES.join(other), { KEY: LINES.join(one) + end })]).toEqual([
+          set,
+          written,
+          ['KEY'],
+        ])
+  expect(found(LINES.join('\n'), { ACCOUNT: account })).toEqual(['ACCOUNT'])
+  // The rest of such a value is in honest code too.
+  for (const text of ['my-project', 'service_account', 'https://oauth2.example.org/token'])
+    expect(found(text, { ACCOUNT: account })).toEqual([])
+  // A part with such a name can be made of words, which are in honest code too.
+  const plain = {
+    credentials: 'same-origin',
+    tokenType: 'Bearer token',
+    token_endpoint_auth_method: 'client_secret_basic',
+    tokenField: 'accessToken',
+    tokenHeader: 'X-CSRF-TOKEN',
+    tokenPath: '/oauth2/token',
+  }
+  for (const text of Object.values(plain))
+    expect([text, found(text, { ACCOUNT: JSON.stringify(plain) })]).toEqual([text, []])
+  const keys = {
+    password: 'summer2026',
+    clientSecret: 'dGhpcyBpcyBhIGtleQ',
+    apiToken: '/kQ4zR+vT8mW2x',
+    secret: 'xkcd=horse!',
+    privateKeys: { old: 'words', privateKey: 'A1B2C3D4E5F6' },
+  }
+  const values = [
+    'summer2026',
+    'dGhpcyBpcyBhIGtleQ',
+    '/kQ4zR+vT8mW2x',
+    'xkcd=horse!',
+    'A1B2C3D4E5F6',
+  ]
+  for (const text of values)
+    expect([text, found(text, { ACCOUNT: JSON.stringify(keys) })]).toEqual([text, ['ACCOUNT']])
+})

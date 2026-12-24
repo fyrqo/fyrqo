@@ -195,6 +195,47 @@ fn several_programs_open_a_new_file_at_once() {
     }
 }
 
+/// What the copy of a file has, alone, without the ones SQLite keeps beside it.
+async fn titles_in_a_copy(file: &str) -> Vec<Value> {
+    let copy = format!("{file}.copy");
+    std::fs::copy(file, &copy).unwrap();
+    Sqlite::open(&copy).unwrap().query("SELECT title FROM posts", &[]).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_file_that_exists_keeps_its_journal_mode_and_one_that_can_only_be_read_is_read() {
+    let file = TempFile::new("mode");
+    let path = file.path();
+    let first = rusqlite::Connection::open(&path).unwrap();
+    first.execute_batch("CREATE TABLE posts (title TEXT)").unwrap();
+    drop(first);
+    let db = Sqlite::open(&path).unwrap();
+    db.run("INSERT INTO posts VALUES ('hello')", &[]).await.unwrap();
+    let mode = db.query("PRAGMA journal_mode", &[]).await.unwrap();
+    assert_eq!(mode[0].get("journal_mode").as_str(), Some("delete"));
+    // So a plain copy of the file has everything, as it always had.
+    assert_eq!(titles_in_a_copy(&path).await[0].get("title").as_str(), Some("hello"));
+    drop(db);
+    let mut only_read = std::fs::metadata(&path).unwrap().permissions();
+    only_read.set_readonly(true);
+    std::fs::set_permissions(&path, only_read).unwrap();
+    let rows = Sqlite::open(&path).unwrap().query("SELECT title FROM posts", &[]).await.unwrap();
+    assert_eq!(rows[0].get("title").as_str(), Some("hello"));
+}
+
+#[tokio::test]
+async fn a_new_file_is_in_wal_mode_and_sqlite_writes_a_whole_copy_of_it_while_it_is_in_use() {
+    let file = TempFile::new("backup");
+    let db = Sqlite::open(&file.path()).unwrap();
+    db.run("CREATE TABLE posts (title TEXT)", &[]).await.unwrap();
+    db.run("INSERT INTO posts VALUES ('hello')", &[]).await.unwrap();
+    let mode = db.query("PRAGMA journal_mode", &[]).await.unwrap();
+    assert_eq!(mode[0].get("journal_mode").as_str(), Some("wal"));
+    let backup = file.0.join("backup.db").to_str().unwrap().to_string();
+    db.run(&format!("VACUUM INTO '{backup}'"), &[]).await.unwrap();
+    assert_eq!(titles_in_a_copy(&backup).await[0].get("title").as_str(), Some("hello"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_kv_write_inside_a_transaction_on_the_same_file_fails_instead_of_waiting_for_ever() {
     let file = TempFile::new("inside");
@@ -218,4 +259,53 @@ async fn a_kv_write_inside_a_transaction_on_the_same_file_fails_instead_of_waiti
     assert_eq!(stock(&db).await, 9.0);
     kv.set("session", &Value::from("new"), None).await.unwrap();
     assert_eq!(kv.get("session").await.unwrap().as_str(), Some("new"));
+}
+
+#[tokio::test]
+async fn a_new_file_gets_its_folder_which_a_fresh_checkout_lacks() {
+    let file = TempFile::new("folder");
+    let folder = file.0.join("data").join("shop");
+    let path = folder.join("app.db").to_str().unwrap().to_string();
+    SqliteKv::open(&path).unwrap().set("session", &Value::from("new"), None).await.unwrap();
+    let kv = SqliteKv::open(&path).unwrap();
+    assert_eq!(kv.get("session").await.unwrap().as_str(), Some("new"));
+    // What keeps the folder from being made is named, with its path.
+    std::fs::write(folder.join("notes"), "").unwrap();
+    let below = folder.join("notes").join("app.db");
+    let error = Sqlite::open(below.to_str().unwrap()).err().expect("no folder below a file").to_string();
+    assert!(error.contains("notes"), "{error}");
+}
+
+/// The test starts itself again as a server in a folder of its own, with relative paths, and reads what that says.
+#[tokio::test]
+async fn a_server_says_where_it_begins_with_empty_data() {
+    const STARTED: &str = "FYRQO_TEST_STARTED_WITH_DATA";
+    if std::env::var(STARTED).is_ok() {
+        let data = serde_json::json!({
+            "kv": { "driver": "sqlite" },
+            "db": { "driver": "sqlite", "path": "data/app.db" },
+            "files": { "driver": "fs", "path": ".data/files" },
+        });
+        fyrqo_server::start::with_data(fyrqo::App::builder(), serde_json::from_value(data).unwrap()).unwrap();
+        return;
+    }
+    let file = TempFile::new("started");
+    let start = || {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "a_server_says_where_it_begins_with_empty_data", "--nocapture"])
+            .current_dir(&file.0)
+            .env(STARTED, "1")
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stdout));
+        let said = String::from_utf8(child.stderr).unwrap();
+        said.lines().filter(|line| line.starts_with("[fyrqo] ")).map(String::from).collect::<Vec<_>>()
+    };
+    let at = file.0.canonicalize().unwrap();
+    let folder = format!("[fyrqo] new, empty folder for ctx.files: {}/.data/files", at.display());
+    assert_eq!(start(), [format!("[fyrqo] new, empty database: {}/data/app.db", at.display()), folder.clone()]);
+    // The folder is made with the first file.
+    assert_eq!(start(), [folder]);
+    std::fs::create_dir_all(file.0.join(".data/files")).unwrap();
+    assert_eq!(start(), [""; 0]);
 }

@@ -9,23 +9,33 @@ use futures_util::future::Shared;
 use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Once};
 use std::task::{Context, Poll};
 
 type Slot = Option<Arc<dyn Platform>>;
 
-thread_local! {
-    /// The platform of the work this thread polls now; `None` between polls, and in the process's own work.
-    static RUNNING: RefCell<Slot> = const { RefCell::new(None) };
+/// Whose work runs.
+#[derive(Clone, Default)]
+struct Owner {
+    /// `None`: the process's own.
+    platform: Slot,
+    /// Whether it is `handleError`, or something that it has started.
+    telling: bool,
 }
 
-/// One poll: the platform is the running one until this drops, which a panic does too.
-struct Turn<'a>(&'a mut Slot);
+thread_local! {
+    /// Whose work this thread polls now; the process's own between polls.
+    static RUNNING: RefCell<Owner> = const { RefCell::new(Owner { platform: None, telling: false }) };
+}
+
+/// One poll: the owner is the running one until this drops, which a panic does too.
+struct Turn<'a>(&'a mut Owner);
 
 impl<'a> Turn<'a> {
-    fn new(platform: &'a mut Slot) -> Self {
-        exchange(platform);
-        Turn(platform)
+    fn new(owner: &'a mut Owner) -> Self {
+        exchange(owner);
+        Turn(owner)
     }
 }
 
@@ -35,14 +45,19 @@ impl Drop for Turn<'_> {
     }
 }
 
-/// Swaps the running platform with `slot` (a thread that is ending has none any more).
-fn exchange(slot: &mut Slot) {
-    let _ = RUNNING.try_with(|running| std::mem::swap(&mut *running.borrow_mut(), slot));
+/// Swaps the running owner with `owner` (a thread that is ending has none any more).
+fn exchange(owner: &mut Owner) {
+    let _ = RUNNING.try_with(|running| std::mem::swap(&mut *running.borrow_mut(), owner));
 }
 
 /// The platform of the work that runs now, `None` outside every request.
 pub(crate) fn running() -> Slot {
-    RUNNING.try_with(|running| running.borrow().clone()).ok().flatten()
+    RUNNING.try_with(|running| running.borrow().platform.clone()).ok().flatten()
+}
+
+/// Whether `handleError` is at work. An error of its own is not for it: it would have the same one again, for good.
+pub(crate) fn is_telling() -> bool {
+    RUNNING.try_with(|running| running.borrow().telling).unwrap_or_default()
 }
 
 /// Forgets whose work ran last. For a host whose panics do not unwind (Wasm): there no [`Turn`] drops, and code outside
@@ -54,7 +69,7 @@ pub fn forget_running() {
 
 /// A future or stream that runs on one platform, whoever polls or drops it: see [`scope`] and [`inherit`].
 pub struct Scoped<W> {
-    platform: Slot,
+    owner: Owner,
     /// `None` only while this drops.
     work: Option<W>,
 }
@@ -62,7 +77,7 @@ pub struct Scoped<W> {
 /// What the work holds lets go on its platform too, also when another request drops it unfinished.
 impl<W> Drop for Scoped<W> {
     fn drop(&mut self) {
-        let _turn = Turn::new(&mut self.platform);
+        let _turn = Turn::new(&mut self.owner);
         self.work = None;
     }
 }
@@ -70,18 +85,24 @@ impl<W> Drop for Scoped<W> {
 /// Runs `work` on `platform`: [`current`] gives it, and so does the `ctx` of a Rust function called from TypeScript.
 /// `work` is pinned already: a boxed future or stream, or `std::pin::pin!(…)`.
 pub fn scope<W>(platform: Arc<dyn Platform>, work: W) -> Scoped<W> {
-    Scoped { platform: Some(platform), work: Some(work) }
+    Scoped { owner: Owner { platform: Some(platform), telling: is_telling() }, work: Some(work) }
+}
+
+/// Runs `handleError` on `platform`: [`is_telling`] in it, and in what it starts.
+pub(crate) fn telling<W>(platform: Arc<dyn Platform>, work: W) -> Scoped<W> {
+    Scoped { owner: Owner { platform: Some(platform), telling: true }, work: Some(work) }
 }
 
 /// Keeps `work` on the platform that runs now when it is polled elsewhere: for a task spawned on behalf of a request.
 /// A host's [`Platform::wait_until`] and [`Platform::timer`] wrap what they are handed in it.
 pub fn inherit<W>(work: W) -> Scoped<W> {
-    Scoped { platform: running(), work: Some(work) }
+    let owner = RUNNING.try_with(|running| running.borrow().clone()).unwrap_or_default();
+    Scoped { owner, work: Some(work) }
 }
 
 /// Runs `work` as the process's own, on behalf of no request, even when one starts it and waits for it.
 pub(crate) fn outside<W>(work: W) -> Scoped<W> {
-    Scoped { platform: None, work: Some(work) }
+    Scoped { owner: Owner::default(), work: Some(work) }
 }
 
 /// One run that several requests may wait for: it stays on the platform it was started on, whichever of them polls it.
@@ -96,8 +117,8 @@ impl<W: Future + Unpin> Future for Scoped<W> {
     type Output = W::Output;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<W::Output> {
-        let Scoped { platform, work } = self.get_mut();
-        let _turn = Turn::new(platform);
+        let Scoped { owner, work } = self.get_mut();
+        let _turn = Turn::new(owner);
         work.as_mut().map_or(Poll::Pending, |work| Pin::new(work).poll(cx))
     }
 }
@@ -106,8 +127,8 @@ impl<W: Stream + Unpin> Stream for Scoped<W> {
     type Item = W::Item;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<W::Item>> {
-        let Scoped { platform, work } = self.get_mut();
-        let _turn = Turn::new(platform);
+        let Scoped { owner, work } = self.get_mut();
+        let _turn = Turn::new(owner);
         work.as_mut().map_or(Poll::Ready(None), |work| Pin::new(work).poll_next(cx))
     }
 }
@@ -139,6 +160,9 @@ impl Platform for Unvisited {
     }
     fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
         self.0.sleep(ms)
+    }
+    fn block(&self, quick: &AtomicU32, call: &mut dyn FnMut()) {
+        self.0.block(quick, call);
     }
     fn fetch(&self, request: crate::fetch::Request) -> BoxFuture<'static, Result<crate::fetch::Exchange, String>> {
         self.0.fetch(request)
@@ -210,11 +234,11 @@ mod tests {
 
     #[test]
     fn a_poll_that_never_ends_leaves_nobody_behind_once_forgotten() {
-        let mut platform: Slot = Some(Arc::new(crate::TestPlatform::default()));
+        let mut owner = Owner { platform: Some(Arc::new(crate::TestPlatform::default())), telling: true };
         // What a trap leaves on Wasm: the turn began, and nothing ends it.
-        std::mem::forget(Turn::new(&mut platform));
-        assert!(running().is_some());
+        std::mem::forget(Turn::new(&mut owner));
+        assert!(running().is_some() && is_telling());
         forget_running();
-        assert!(running().is_none());
+        assert!(running().is_none() && !is_telling());
     }
 }

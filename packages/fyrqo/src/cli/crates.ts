@@ -20,8 +20,12 @@ import {
   type DataType,
   dataFields,
   dataRef,
+  isBuilt,
+  leadingAttrs,
   matching,
+  readable,
   scanDataTypes,
+  serdeItems,
   splitTop,
 } from './data-types.ts'
 import { ADDON_DEPENDENCIES, ADDON_LIB, addonLoader } from './rust-addon.ts'
@@ -61,8 +65,14 @@ export interface RustExport {
 
 export interface RustStruct {
   name: string
-  fields: { name: string; rust: string; optional: boolean }[]
-  customSerde?: boolean
+  /** `missing`: a body can go without it. `skipIf`: an answer can. `optional`: either, as TypeScript has one type. */
+  fields: { name: string; rust: string; optional: boolean; missing: boolean; skipIf: boolean }[]
+  /** What serde does to it that a contract can't say: `#[serde(flatten)]`. */
+  custom?: string
+  /** The same for a body alone. */
+  customBody?: string
+  /** `#[serde(deny_unknown_fields)]` */
+  strict?: boolean
 }
 
 /** Cloudflare Worker entries a crate defines (RFC 0003 §7), as paths from the crate root. */
@@ -200,23 +210,75 @@ function addMarked(
     crate.worker.queues.push({ queue: textOf(args) ?? '', path: path(name) })
 }
 
+/** What serde changes about the JSON of a struct in a way that a contract can't say. */
+const CUSTOM = [
+  'transparent',
+  'flatten',
+  'with',
+  'serialize_with',
+  'deserialize_with',
+  'skip_serializing',
+  'skip_deserializing',
+  'from',
+  'into',
+  'try_from',
+  'tag',
+]
+
+/** The first of these attributes on a struct or on a field of it, as it is written. */
+function customOf(attrs: string, body: string): string | undefined {
+  for (const text of [attrs, ...splitTop(body).map((field) => leadingAttrs(field).attrs)]) {
+    if (!isBuilt(text)) continue
+    const own = serdeItems(text)
+    const name = CUSTOM.find((item) => own.has(item))
+    if (name) return `#[serde(${name})]`
+    // One name to read and one to write.
+    for (const item of ['rename', 'rename_all'])
+      if (own.get(item)?.inner) return `#[serde(${item}(…))]`
+  }
+  return undefined
+}
+
 /** Structs with named fields: an approximate TS type (prefer `#[derive(fyrqo::Data)]`), and an endpoint's schema. */
 function structsIn(code: string): RustStruct[] {
   const head = /\bpub\s+struct\s+([A-Za-z_]\w*)\s*\{/g
-  return Array.from(code.matchAll(head), ({ 0: all, 1: name = '', index }) => {
+  return Array.from(code.matchAll(head)).flatMap(({ 0: all, 1: name = '', index }) => {
     const attrs = attributesBefore(code, index)
+    if (!isBuilt(attrs)) return []
     const open = index + all.length - 1
     const body = code.slice(open + 1, matching(code, open))
     const named = dataFields(attrs, body)
     const fields = /\bData\b/.test(attrs) ? named : named.filter((f) => f.public)
-    const customSerde =
-      fields.length !== named.length ||
-      /#\[\s*serde\([^\]]*\b(?:transparent|flatten|with|serialize_with|deserialize_with|skip_serializing|skip_deserializing|from|into|try_from|tag|serialize|deserialize)\b/.test(
-        attrs + body,
-      )
-    return { name, fields, ...(customSerde && { customSerde }) }
+    const custom =
+      customOf(attrs, body) ??
+      (readable(body) ? undefined : 'a field that the build cannot read') ??
+      (fields.length === named.length
+        ? undefined
+        : 'a private field: make it public, or derive `fyrqo::Data`')
+    const alias = splitTop(body).some((f) => serdeItems(leadingAttrs(f).attrs).has('alias'))
+    return [
+      {
+        name,
+        fields,
+        ...(custom && { custom }),
+        ...(alias && { customBody: '#[serde(alias)]' }),
+        ...(serdeItems(attrs).has('deny_unknown_fields') && { strict: true }),
+      },
+    ]
   })
 }
+
+/**
+ * The types with a `Serialize` or `Deserialize` of their own: nothing says what their JSON is. The trait stands right
+ * before the `for`; as the bound of a type (`impl<T: Serialize> From<T> for …`) it is another trait's.
+ */
+const byHand = (code: string): string[] =>
+  Array.from(
+    code.matchAll(
+      /\b(?:Serialize|Deserialize\s*<\s*'\w+\s*>)\s*for\s+(?:(?:::\s*)?\w+\s*::\s*)*(\w+)/g,
+    ),
+    ([, name = '']) => name,
+  )
 
 /** Reads one crate for a build: what Fyrqo's attributes stand on in its files, and its serde structs. */
 function scan(from: AppCrate, target?: RustTarget): CrateInfo | undefined {
@@ -242,6 +304,7 @@ function scan(from: AppCrate, target?: RustTarget): CrateInfo | undefined {
     return { file, source, module: modulePath(lib, file) }
   })
   const absent = files.flatMap((f) => f.source.absent.map((name) => joined(f.module, name)))
+  const own = new Set(files.flatMap((f) => byHand(f.source.code)))
   for (const { file, source, module } of files) {
     if (absent.some((name) => `${module}::`.startsWith(`${name}::`))) continue
     const path = (name: string, inner: string): string => joined(ident, module, inner, name)
@@ -256,7 +319,12 @@ function scan(from: AppCrate, target?: RustTarget): CrateInfo | undefined {
       )
     halves.push(readRustHalves(source, path))
     crate.data.push(...scanDataTypes(source.attributed))
-    crate.structs.push(...structsIn(source.attributed))
+    for (const struct of structsIn(source.attributed))
+      crate.structs.push(
+        own.has(struct.name)
+          ? { ...struct, custom: 'a Serialize or Deserialize of its own' }
+          : struct,
+      )
   }
   return { ...crate, plugins: rustHalves(halves) }
 }
@@ -551,10 +619,12 @@ function loaderModule(loader: RustLoader): string {
 
 /**
  * How a crate's hooks are called from the TS runtime: the context goes as JSON (its request's head, params, `locals`,
- * `route.id`, locale and request id), and `{ locals }`, an answer, or the `after` hook's response come back. A
- * response with no body keeps the original's (an `after` hook gets the status and headers only).
+ * `route.id`, locale and request id), and `{ locals }`, an answer, or the `after` hook's response come back. A response
+ * with no body keeps the original's (an `after` hook gets the status and headers only). What the hook gave as an `Err`
+ * is thrown here.
  */
-const HOOK_BRIDGE = `const hookContext = (ctx) => ({
+const HOOK_BRIDGE = `import { error } from 'fyrqo/server'
+const hookContext = (ctx) => ({
   method: ctx.request.method,
   url: ctx.request.url,
   headers: [...ctx.request.headers],
@@ -565,15 +635,19 @@ const HOOK_BRIDGE = `const hookContext = (ctx) => ({
   requestId: ctx.requestId,
 })
 const NULL_BODY = new Set([101, 103, 204, 205, 304])
-const answer = (r, original) =>
-  new Response(r.body ?? (original && !NULL_BODY.has(r.status) ? original.body : null), {
-    status: r.status,
-    headers: r.headers,
-  })
+const answer = ({ status, headers, body }, original) =>
+  new Response(NULL_BODY.has(status) ? null : (body ?? original?.body ?? null), { status, headers })
+const thrown = ({ response, status, message }) =>
+  response ? answer(response) : status ? error(status, message) : new Error(message)
 const fromBefore = (ctx, out) => {
   for (const [k, v] of out.headers ?? []) ctx.setHeader(k, v)
+  if (out.thrown) throw thrown(out.thrown)
   if (out.response) return answer(out.response)
   return out.locals && typeof out.locals === 'object' ? { locals: out.locals } : undefined
+}
+const fromAfter = (response, out) => {
+  if (out.thrown) throw thrown(out.thrown)
+  return answer(out, response)
 }
 `
 
@@ -611,7 +685,7 @@ export function rustImportPlugin(crates: CrateInfo[], loader: RustLoader): BunPl
               e.hook === 'before'
                 ? `async (ctx) => fromBefore(ctx, await call(${id}, [hookContext(ctx)]))`
                 : e.hook === 'after'
-                  ? `async ({ ctx, response }) => answer(await call(${id}, [hookContext(ctx), { status: response.status, headers: [...response.headers] }]), response)`
+                  ? `async ({ ctx, response }) => fromAfter(response, await call(${id}, [hookContext(ctx), { status: response.status, headers: [...response.headers] }]))`
                   : `(...args) => call(${id}, args)`
             // Its own name only in the list: a function may be called `delete`.
             return `const fn${i} = ${code}\nexport { fn${i} as ${e.name} }`

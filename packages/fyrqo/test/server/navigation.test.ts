@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import type { PageModule } from '#router'
+import { SocketShim } from '../../src/serve/websocket.ts'
 import type { AppOptions } from '../../src/server/app-types.ts'
-import { createHandler } from '../../src/server/index.ts'
+import { createHandler, redirect } from '../../src/server/index.ts'
 
 const page: PageModule = { default: () => 'hello' as never }
 const get = (path: string): Request =>
@@ -129,6 +130,94 @@ describe('the answer to a change lets go of the pages the browser made ahead', (
     expect(await answers({ dev: true })).toEqual(nothing)
     expect(await answers({}, routes.slice(1))).toEqual(nothing)
   })
+})
+
+test('a form that reaches the other site in two steps is handed over at the second', async () => {
+  const handler = createHandler({
+    manifest,
+    routes: [
+      {
+        id: '/order',
+        pattern: '/order',
+        layouts: [],
+        page: { default: () => null as never, action: () => redirect('/api/pay') },
+      },
+      {
+        id: '/api/pay',
+        pattern: '/api/pay',
+        layouts: [],
+        endpoint: { GET: () => redirect('https://pay.example/order') },
+      },
+      {
+        id: '/api/moved',
+        pattern: '/api/moved',
+        layouts: [],
+        endpoint: {
+          GET: () => redirect('https://pay.example/order', 307),
+          POST: () => redirect('https://pay.example/order', 307),
+        },
+      },
+    ],
+  })
+  const router = { 'x-fyrqo-nav': '1', accept: 'text/html' }
+  const form = { ...router, 'idempotency-key': '"one"' }
+  const ask = async (method: string, path: string, headers: Record<string, string>) => {
+    const res = await handler(new Request(`https://shop.example${path}`, { method, headers }))
+    return [res.status, res.headers.get('location'), res.headers.get('x-fyrqo-nav')]
+  }
+  expect(await ask('POST', '/order', form)).toEqual([303, '/api/pay', null])
+  // The browser follows with the headers of the form.
+  const there = 'https://pay.example/order'
+  expect(await ask('GET', '/api/pay', form)).toEqual([204, there, 'redirect'])
+  // After a link the router opens the address when its own request fails.
+  expect(await ask('GET', '/api/pay', router)).toEqual([303, there, null])
+  // One that repeats the request: a `GET` can go on as a visit, a post would lose its fields.
+  expect(await ask('GET', '/api/moved', form)).toEqual([204, there, 'redirect'])
+  expect(await ask('POST', '/api/moved', form)).toEqual([307, there, null])
+})
+
+test('no cache keeps an answer that only the client router understands, whatever the config says of the address', async () => {
+  const handler = createHandler({
+    manifest,
+    routes: [
+      {
+        id: '/api/pay',
+        pattern: '/api/pay',
+        layouts: [],
+        endpoint: { GET: () => redirect('https://pay.example/order') },
+      },
+    ],
+    options: { headers: [{ path: '/api/*', set: { 'CDN-Cache-Control': 'max-age=300' } }] },
+  })
+  const ask = async (sent: Record<string, string>): Promise<unknown[]> => {
+    const res = await handler(new Request('http://localhost/api/pay', { headers: sent }))
+    return [res.status, res.headers.get('cache-control'), res.headers.get('cdn-cache-control')]
+  }
+  const form = { 'x-fyrqo-nav': '1', accept: 'text/html', 'idempotency-key': '"one"' }
+  expect(await ask(form)).toEqual([204, 'private, no-store', null])
+  expect((await ask({})).slice(1)).toEqual([null, 'max-age=300'])
+})
+
+test('an opened WebSocket goes out without a look at its request: Deno gives nobody its headers by then', async () => {
+  const handler = createHandler({
+    manifest,
+    routes: [],
+    channels: { box: { echo: (_: unknown, data: unknown) => data } },
+  })
+  const request = new Request('http://localhost/_fyrqo/ch/box', {
+    headers: { connection: 'Upgrade', upgrade: 'websocket' },
+  })
+  const opened = await handler(request, {
+    upgradeWebSocket: () => {
+      Object.defineProperty(request, 'headers', {
+        get: () => {
+          throw new TypeError('Request closed')
+        },
+      })
+      return { socket: new SocketShim(), response: new Response(null, { status: 101 }) }
+    },
+  })
+  expect(opened.status).toBe(101)
 })
 
 test('only a navigation POST hands an external redirect to the browser, preserving cookies', async () => {

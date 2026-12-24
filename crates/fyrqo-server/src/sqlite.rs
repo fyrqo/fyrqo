@@ -36,12 +36,22 @@ fn err(e: impl std::fmt::Display) -> fyrqo::Error {
     fyrqo::other(format!("sqlite: {e}"))
 }
 
+/// What SQLite says of a statement. Of a text with several, what the TypeScript runtime says.
+fn refusal(e: rusqlite::Error) -> fyrqo::Error {
+    match e {
+        rusqlite::Error::MultipleStatement => fyrqo::other(
+            "SQLite runs one statement at a time, and this text has more. Give each of them to `batch`: ctx.db.batch([{ sql }, …]).",
+        ),
+        e => err(e),
+    }
+}
+
 #[allow(clippy::cast_possible_truncation)]
 fn to_sql(v: &Value) -> Sql {
     match v {
         Value::Undefined | Value::Null => Sql::Null,
         Value::Bool(b) => Sql::Integer(i64::from(*b)),
-        Value::Number(n) if n.fract() == 0.0 && n.abs() < 9.0e15 => Sql::Integer(*n as i64),
+        Value::Number(n) if fyrqo::js::is_safe_integer(*n) => Sql::Integer(*n as i64),
         Value::Number(n) => Sql::Real(*n),
         other => Sql::Text(other.to_js_string()),
     }
@@ -66,14 +76,26 @@ async fn with<T: Send + 'static>(
     let conn = conn.clone();
     tokio::task::spawn_blocking(move || {
         let c = conn.lock().map_err(|_| fyrqo::other("sqlite: connection poisoned"))?;
-        f(&c).map_err(err)
+        f(&c).map_err(refusal)
     })
     .await
     .map_err(err)?
 }
 
+/// A statement of the app's: the only one of its text.
+fn prepare<'c>(c: &'c rusqlite::Connection, sql: &str) -> rusqlite::Result<rusqlite::CachedStatement<'c>> {
+    c.prepare_cached(sql).map_err(|e| {
+        use rusqlite::fallible_iterator::FallibleIterator;
+        // It looks at what follows the first statement too, and tells what is wrong with that.
+        match rusqlite::Batch::new(c, sql).next() {
+            Ok(Some(_)) => rusqlite::Error::MultipleStatement,
+            _ => e,
+        }
+    })
+}
+
 fn rows(c: &rusqlite::Connection, sql: &str, params: Vec<Sql>) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt = c.prepare_cached(sql)?;
+    let mut stmt = prepare(c, sql)?;
     let names: Vec<String> = stmt.column_names().map(str::to_string).collect();
     let mut rows = stmt.query(rusqlite::params_from_iter(params))?;
     let mut out = Vec::new();
@@ -90,7 +112,7 @@ fn rows(c: &rusqlite::Connection, sql: &str, params: Vec<Sql>) -> rusqlite::Resu
 #[allow(clippy::cast_precision_loss)]
 fn exec(c: &rusqlite::Connection, sql: &str, params: Vec<Sql>) -> rusqlite::Result<Value> {
     // SQLite can write before returning the first row. Drain RETURNING/PRAGMA once, never execute twice.
-    let mut stmt = c.prepare_cached(sql)?;
+    let mut stmt = prepare(c, sql)?;
     let before = c.total_changes();
     {
         let mut result = stmt.query(rusqlite::params_from_iter(params))?;
@@ -217,16 +239,33 @@ async fn transaction_on(
     out
 }
 
+/// A connection to the file at `path`. Its folder is made where it is missing: a fresh checkout has no `data/`.
+fn connect(path: &str) -> Result<rusqlite::Connection> {
+    let folder = std::path::Path::new(path).parent().filter(|f| !f.as_os_str().is_empty());
+    match (rusqlite::Connection::open(path), folder) {
+        // A `file:` address names its file in its own way.
+        (Err(_), Some(folder)) if !path.starts_with("file:") => {
+            std::fs::create_dir_all(folder).map_err(|e| fyrqo::other(format!("{}: {e}", folder.display())))?;
+            rusqlite::Connection::open(path).map_err(err)
+        }
+        (opened, _) => opened.map_err(err),
+    }
+}
+
 impl Sqlite {
-    /// Opens (or creates) a database file; `:memory:` for a temporary one.
+    /// Opens (or creates) a database file, and makes its folder where it is missing; `:memory:` for a temporary one.
     pub fn open(path: &str) -> Result<Sqlite> {
-        let conn = rusqlite::Connection::open(path).map_err(err)?;
+        let conn = connect(path)?;
+        // By the real path. A temporary database has none, and a turn of its own.
+        let file = conn.path().filter(|file| !file.is_empty());
         if !path.is_empty() && path != fyrqo::defaults::SQLITE_PATH {
             conn.busy_timeout(WAIT).map_err(err)?;
-            wal(&conn).map_err(err)?;
+            if let (true, Some(file)) = (made(&conn).map_err(err)?, file) {
+                // A server started in another folder than before begins with one.
+                eprintln!("[fyrqo] new, empty database: {file}");
+            }
         }
-        // By the real path. A temporary database has none, and a turn of its own.
-        let turn = conn.path().filter(|file| !file.is_empty()).map(turn_of).unwrap_or_default();
+        let turn = file.map(turn_of).unwrap_or_default();
         Ok(Sqlite { conn: Arc::new(Mutex::new(conn)), gate: Arc::default(), turn })
     }
 
@@ -272,12 +311,18 @@ impl Sqlite {
     }
 }
 
-/// WAL, so that reads and the one writer of a file don't wait for each other. SQLite's own wait does not cover this
-/// change, which needs the file for itself: several programs that open a new file at once try again here.
-fn wal(conn: &rusqlite::Connection) -> rusqlite::Result<String> {
+/// Whether the file is new: it has no pages yet. A new one gets WAL, so that reads and its one writer don't wait for each
+/// other. The mode stays in the file, so one that exists keeps its own: other programs and a backup may count on it, and
+/// a file that can only be read has no other. SQLite's own wait does not cover this change, which needs the file for
+/// itself: several programs that open a new file at once try again here.
+fn made(conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
     let start = Instant::now();
+    let change = |pages: i64| match pages {
+        0 => conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(true)),
+        _ => Ok(false),
+    };
     loop {
-        match conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0)) {
+        match conn.query_row("PRAGMA page_count", [], |row| row.get(0)).and_then(change) {
             Err(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) && start.elapsed() < WAIT => {
                 std::thread::sleep(Duration::from_millis(fyrqo::defaults::SQLITE_BUSY_PAUSE));
             }
@@ -322,7 +367,7 @@ impl SqliteTx {
             if !live.load(Ordering::SeqCst) {
                 return Err(fyrqo::other(ENDED));
             }
-            f(&c).map_err(err)
+            f(&c).map_err(refusal)
         })
         .await
         .map_err(err)?
@@ -429,7 +474,7 @@ impl KvStore for SqliteKv {
         })
     }
     fn set<'a>(&'a self, key: &'a str, value: &'a Value, ttl: Option<f64>) -> BoxFuture<'a, Result<()>> {
-        let (key, text, expires) = (key.to_string(), encode(value), expires_at(ttl));
+        let (key, text, expires) = (key.to_string(), encode(key, value), expires_at(ttl));
         let sweep = if self.sweep_due() { expires_at(Some(0.0)) } else { None };
         Box::pin(async move {
             let text = text?;

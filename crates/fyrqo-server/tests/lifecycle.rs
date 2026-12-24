@@ -114,6 +114,117 @@ async fn check_startup() {
     assert_eq!(*seen.lock().unwrap(), ["start", "started", "stop"]);
 }
 
+/// Answers `/events` with an event stream without an end, and everything else with one that takes 300 ms.
+struct Streams(Seen);
+
+impl Fetch for Streams {
+    fn fetch(&self, request: Request, _platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
+        let events = request.uri().path() == "/events";
+        let seen = self.0.clone();
+        let chunks = futures_util::stream::unfold(0, move |i| {
+            let seen = seen.clone();
+            async move {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                if i == 10 && !events {
+                    seen.lock().unwrap().push("sent".into());
+                    return None;
+                }
+                Some((Ok(Bytes::from(format!("line {i}\n"))), i + 1))
+            }
+        });
+        let kind = if events { "text/event-stream" } else { "text/plain" };
+        let answer = http::Response::builder().header("content-type", kind).body(fyrqo::Body::stream(chunks)).unwrap();
+        Box::pin(async move { answer })
+    }
+    fn on_stop(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, ()> {
+        let seen = self.0.clone();
+        Box::pin(async move { seen.lock().unwrap().push("stop".into()) })
+    }
+}
+
+#[tokio::test]
+async fn on_stop_waits_for_an_answer_that_is_still_made_not_for_an_event_stream() {
+    let seen: Seen = Arc::default();
+    let options = serde_json::json!({ "listen": ["127.0.0.1:0"], "shutdown": { "signals": false, "timeout": 2000 } });
+    let options = ServeOptions::from_json(&options.to_string()).unwrap();
+    let running = fyrqo_server::serve(Arc::new(Streams(seen.clone())), options, Vec::new()).await.unwrap();
+    let port = running.addr.port();
+    let answer = tokio::spawn(get(port, "/"));
+    let events = tokio::spawn(get(port, "/events"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let stop = tokio::spawn(running.stop());
+    let (seen_at, at) = (seen.clone(), std::time::Instant::now());
+    until(move || seen_at.lock().unwrap().iter().any(|line| line == "stop")).await;
+    assert!(at.elapsed() < Duration::from_millis(900), "onStop waited for the event stream");
+    assert_eq!(*seen.lock().unwrap(), ["sent", "stop"]);
+    let (status, text) = answer.await.unwrap().unwrap();
+    assert_eq!((status, text.lines().count()), (200, 10));
+    events.abort();
+    stop.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_channels_each_with_its_leave() {
+    use futures_util::{SinkExt, StreamExt};
+    use fyrqo::realtime::{Channel, handler_fn};
+    use tokio_tungstenite::tungstenite::Message;
+    let seen: Seen = Arc::default();
+    let note = |line: &'static str, ms: u64| {
+        let seen = seen.clone();
+        handler_fn(move |_, _| {
+            let seen = seen.clone();
+            async move {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                seen.lock().unwrap().push(line.into());
+                Ok(fyrqo::Value::Undefined)
+            }
+        })
+    };
+    let stops = seen.clone();
+    let app = fyrqo::App::builder()
+        .channel(Channel::new("chat").handler("save", note("saved", 200)).handler("leave", note("left", 100)))
+        .on_stop(Arc::new(move |_| {
+            stops.lock().unwrap().push("stop".into());
+            Box::pin(async { Ok(fyrqo::Value::Undefined) })
+        }))
+        .build()
+        .unwrap();
+    let options = ServeOptions::from_json(r#"{"listen":["127.0.0.1:0"],"shutdown":{"signals":false}}"#).unwrap();
+    let running = fyrqo_server::serve(Arc::new(app), options, Vec::new()).await.unwrap();
+    let port = running.addr.port();
+    let mut sockets = Vec::new();
+    let mut streams = Vec::new();
+    for _ in 0..3 {
+        let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let url = format!("ws://127.0.0.1:{port}/_fyrqo/ch/chat");
+        let (mut socket, _) = tokio_tungstenite::client_async(url.as_str(), tcp).await.unwrap();
+        assert!(socket.next().await.unwrap().unwrap().into_text().unwrap().contains("hello"));
+        sockets.push(socket);
+        streams.push(tokio::spawn(get(port, "/_fyrqo/ch/chat")));
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    sockets[0].send(Message::text(r#"{"t":"emit","e":"save"}"#)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let clients = async {
+        for mut socket in sockets {
+            let Some(Ok(Message::Close(Some(why)))) = socket.next().await else { panic!("ended without a reason") };
+            assert_eq!((u16::from(why.code), why.reason.as_str()), (1001, "Going away"));
+            // The client's own side of the end.
+            let _ = socket.next().await;
+        }
+        for stream in streams {
+            let (status, text) = stream.await.unwrap().expect("the whole stream");
+            assert!(status == 200 && text.starts_with(r#"data: {"t":"hello""#), "{text}");
+        }
+    };
+    let stop = async { tokio::join!(running.stop(), clients) };
+    tokio::time::timeout(Duration::from_secs(3), stop).await.expect("long before the timeout");
+    let mut seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.pop().as_deref(), Some("stop"));
+    seen.sort();
+    assert_eq!(seen, ["left", "left", "left", "left", "left", "left", "saved"]);
+}
+
 #[tokio::test]
 async fn a_failed_on_start_closes_the_listeners_and_stops_the_start() {
     let gate = Arc::new(tokio::sync::Notify::new());
@@ -125,6 +236,31 @@ async fn a_failed_on_start_closes_the_listeners_and_stops_the_start() {
     // Nothing stays running: both ports are free again.
     std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
     std::net::TcpListener::bind(("127.0.0.1", admin)).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_signal_while_on_start_works_ends_the_server_and_waits_for_nothing() {
+    // The tests hear it too, so that it never ends them.
+    let _heard = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).unwrap();
+    for args in [vec![], vec!["--jobs".to_string(), "only".to_string()]] {
+        let seen: Seen = Arc::default();
+        // Nobody opens its gate: a database that does not come.
+        let app = Arc::new(Lifecycle { seen: seen.clone(), gate: Arc::default(), fail: false });
+        let (port, admin) = free_ports();
+        let mut options = options(port, admin);
+        options.shutdown.signals = Some(fyrqo::spec::Toggle::On(vec!["SIGHUP".into()]));
+        let mut serving = tokio::spawn(fyrqo_server::serve(app, options, args.clone()));
+        while seen.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let own = std::process::id().to_string();
+        assert!(std::process::Command::new("kill").args(["-HUP", &own]).status().unwrap().success());
+        let ended = tokio::time::timeout(Duration::from_secs(5), &mut serving).await;
+        ended.unwrap_or_else(|_| panic!("still waits for onStart {args:?}")).unwrap().unwrap().wait().await;
+        assert_eq!(*seen.lock().unwrap(), ["start", "stop"], "{args:?}");
+    }
 }
 
 #[tokio::test]
@@ -167,7 +303,7 @@ async fn an_init_that_fails_is_tried_again_until_it_works() {
     };
     ready(503, "failed").await;
     // Between the tries a request waits for nothing, and starts nothing.
-    let unavailable = r#"{"status":503,"message":"Service Unavailable"}"#.to_string();
+    let unavailable = r#"{"type":"about:blank","title":"Service Unavailable","status":503,"detail":"Service Unavailable","message":"Service Unavailable"}"#.to_string();
     assert_eq!(get(port, "/").await, Some((503, unavailable)));
     assert_eq!(runs.load(Ordering::SeqCst), 1);
     ready(200, "ready").await;
@@ -297,8 +433,14 @@ type Http2 = hyper::client::conn::http2::SendRequest<Empty<Bytes>>;
 
 /// An HTTP/2 connection to the server, and the task that drives it.
 async fn http2(server: &Running) -> (Http2, tokio::task::JoinHandle<()>) {
+    http2_with_room(server, 2 << 20).await
+}
+
+/// `room`: the bytes of an answer that the server may send before the client reads them.
+async fn http2_with_room(server: &Running, room: u32) -> (Http2, tokio::task::JoinHandle<()>) {
     let io = TokioIo::new(tokio::net::TcpStream::connect(server.addr).await.unwrap());
-    let (send, conn) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io).await.unwrap();
+    let mut client = hyper::client::conn::http2::Builder::new(TokioExecutor::new());
+    let (send, conn) = client.initial_stream_window_size(room).handshake(io).await.unwrap();
     (send, tokio::spawn(async move { conn.await.unwrap_or_default() }))
 }
 
@@ -432,6 +574,179 @@ async fn a_request_whose_body_does_not_arrive_does_not_run_without_it() {
     }
     assert_eq!([&runs, &reads].map(|n| n.load(Ordering::SeqCst)), [0, 2]);
     assert_eq!(*reported.lock().unwrap(), Vec::<String>::new());
+    server.stop().await;
+}
+
+/// Between two requests `keepAliveTimeout` holds, also when it is longer than the limit of the headers. 0 is no limit, as
+/// on the TypeScript servers.
+#[tokio::test]
+async fn each_part_of_a_request_has_the_limit_that_is_set_for_it() {
+    // The answers on one connection to a request that comes bit by bit, and to one more after a pause.
+    let answers = async |limits: &str, pause: u64| {
+        let app = FetchFn(|request: Request, _: Arc<dyn Platform>| async move {
+            let body = request.into_body().bytes(None).await;
+            fyrqo::text("", if body.is_ok() { 200 } else { 408 })
+        });
+        let options = format!(r#"{{ "shutdown": {{ "signals": false }}, "limits": {{ {limits} }} }}"#);
+        let options = ServeOptions::from_json(&options).unwrap();
+        let server = fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap();
+        let mut socket = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+        let parts = [
+            ("POST / HTTP/1.1\r\nHost: localhost\r\n", 50),
+            ("Content-Length: 4\r\n\r\n", 50),
+            ("body", pause),
+            ("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", 0),
+        ];
+        for (part, after) in parts {
+            let _ = socket.write_all(part.as_bytes()).await;
+            tokio::time::sleep(Duration::from_millis(after)).await;
+        }
+        let mut told = Vec::new();
+        let _ = socket.read_to_end(&mut told).await;
+        server.stop().await;
+        String::from_utf8_lossy(&told).matches("HTTP/1.1 200 ").count()
+    };
+    let counts = tokio::join!(
+        answers(r#""headersTimeout": 1000, "keepAliveTimeout": 5"#, 1500),
+        answers(r#""headersTimeout": 0"#, 50),
+        answers(r#""requestTimeout": 0"#, 50),
+        answers(r#""keepAliveTimeout": 0"#, 50),
+    );
+    assert_eq!(counts, (2, 2, 2, 2));
+}
+
+/// Serves `/large`, a text of that many bytes, and `/quiet`, a stream that says one word after three seconds. A client
+/// may take nothing of an answer for one second.
+async fn patient(large: usize) -> Running {
+    let app = FetchFn(move |request: Request, _: Arc<dyn Platform>| async move {
+        if request.uri().path() == "/large" {
+            return fyrqo::text("x".repeat(large), 200);
+        }
+        let last = futures_util::stream::once(async {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            Ok(Bytes::from_static(b"last"))
+        });
+        http::Response::new(fyrqo::Body::stream(last))
+    });
+    let options = r#"{ "shutdown": { "signals": false }, "limits": { "requestTimeout": 1000 } }"#;
+    let options = ServeOptions::from_json(options).unwrap();
+    fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap()
+}
+
+/// A client that takes nothing of an answer for `requestTimeout` loses its connection. A slow one keeps it, and so does
+/// one whose answer has nothing to send for longer.
+#[tokio::test]
+async fn a_client_that_takes_nothing_of_an_answer_is_let_go() {
+    const LARGE: usize = 30_000_000;
+    let server = patient(LARGE).await;
+    // Waits for `first` milliseconds, then takes a megabyte at a time with a pause of `each` after it.
+    let take = async |path: &str, first: u64, each: u64| {
+        let mut socket = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+        let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        socket.write_all(request.as_bytes()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(first)).await;
+        let mut got = Vec::new();
+        loop {
+            let before = got.len();
+            // An error is the end as well: the connection was closed before everything had come.
+            let _ = (&mut socket).take(1_000_000).read_to_end(&mut got).await;
+            if got.len() == before {
+                return got;
+            }
+            tokio::time::sleep(Duration::from_millis(each)).await;
+        }
+    };
+    let (nothing, slowly, quiet) = tokio::join!(take("/large", 4000, 0), take("/large", 0, 100), take("/quiet", 0, 0));
+    assert!(nothing.len() < LARGE, "{} bytes", nothing.len());
+    assert!(slowly.len() > LARGE, "{} bytes", slowly.len());
+    assert!(String::from_utf8_lossy(&quiet).contains("last"));
+    server.stop().await;
+}
+
+/// `keepAliveTimeout` over HTTP/2: a browser answers the server's PINGs for as long as its tab is open, which is not a
+/// request. The time begins when the last answer has gone out.
+#[tokio::test]
+async fn an_http2_connection_without_a_request_is_closed_too() {
+    let app = FetchFn(|_: Request, _: Arc<dyn Platform>| async {
+        // Longer than the limit before the answer, and in the middle of it.
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        let late = futures_util::stream::once(async {
+            tokio::time::sleep(Duration::from_millis(1300)).await;
+            Ok(Bytes::from_static(b"late"))
+        });
+        http::Response::new(fyrqo::Body::stream(late))
+    });
+    let options = r#"{ "shutdown": { "signals": false }, "limits": { "keepAliveTimeout": 1, "headersTimeout": 500 } }"#;
+    let options = ServeOptions::from_json(options).unwrap();
+    let server = fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap();
+    let (mut send, driver) = http2(&server).await;
+    let answer = send.send_request(order(&server)).await.unwrap();
+    assert_eq!(answer.into_body().collect().await.unwrap().to_bytes(), "late");
+    let idle = std::time::Instant::now();
+    // The client holds on to it.
+    let closed = tokio::time::timeout(Duration::from_secs(5), driver).await;
+    closed.expect("an idle HTTP/2 connection stays open").unwrap();
+    assert!(idle.elapsed() >= Duration::from_millis(900), "closed after {:?}", idle.elapsed());
+    assert!(send.is_closed());
+
+    // Neither is one kept that never says a word.
+    let mut silent = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), silent.read_to_end(&mut Vec::new())).await;
+    ended.expect("a client that says nothing keeps its connection").unwrap();
+    server.stop().await;
+}
+
+/// Nor is a connection idle while its client still takes an answer that the server has whole in memory: on a slow network
+/// a page asks for its next files long after the server made the first ones.
+#[tokio::test]
+async fn an_http2_connection_stays_while_its_client_takes_an_answer() {
+    const LARGE: usize = 4_000_000;
+    let app = FetchFn(|_: Request, _: Arc<dyn Platform>| async { fyrqo::text("x".repeat(LARGE), 200) });
+    let options = r#"{ "shutdown": { "signals": false }, "limits": { "keepAliveTimeout": 1, "headersTimeout": 500 } }"#;
+    let options = ServeOptions::from_json(options).unwrap();
+    let server = fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap();
+    let (mut send, _driver) = http2_with_room(&server, 1 << 16).await;
+    let started = std::time::Instant::now();
+    for _ in 0..2 {
+        assert!(!send.is_closed(), "closed after {:?}", started.elapsed());
+        let (mut body, mut bytes) = (send.send_request(order(&server)).await.unwrap().into_body(), 0);
+        while let Some(frame) = body.frame().await {
+            bytes += frame.unwrap().into_data().unwrap().len();
+            tokio::time::sleep(Duration::from_millis(8)).await;
+        }
+        assert_eq!(bytes, LARGE);
+    }
+    assert!(started.elapsed() > Duration::from_secs(3), "{:?}", started.elapsed());
+    server.stop().await;
+}
+
+/// Over HTTP/2 the answer ends that the client takes nothing of, and the others of the connection go on.
+#[tokio::test]
+async fn an_http2_answer_that_the_client_takes_nothing_of_ends_alone() {
+    const LARGE: usize = 4_000_000;
+    let server = patient(LARGE).await;
+    let (send, _driver) = http2(&server).await;
+    let ask = async |path: &str| {
+        let request = hyper::Request::get(format!("http://{}{path}", server.addr)).body(Empty::new()).unwrap();
+        send.clone().send_request(request).await.unwrap().into_body()
+    };
+    let unread = async {
+        let body = ask("/large").await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        body.collect().await.map(|all| all.to_bytes().len())
+    };
+    let slowly = async {
+        let (mut body, mut bytes) = (ask("/large").await, 0);
+        while let Some(frame) = body.frame().await {
+            bytes += frame.unwrap().into_data().unwrap().len();
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        bytes
+    };
+    let quiet = async { ask("/quiet").await.collect().await.unwrap().to_bytes() };
+    let (unread, slowly, quiet) = tokio::join!(unread, slowly, quiet);
+    assert!(unread.is_err(), "{unread:?}");
+    assert_eq!((slowly, quiet), (LARGE, Bytes::from_static(b"last")));
     server.stop().await;
 }
 

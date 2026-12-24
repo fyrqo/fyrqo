@@ -1,6 +1,7 @@
 import { cpSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type AdapterContext, bundle } from '#adapters/utils'
+import { startOptions } from '#adapters/utils/endpoints'
 
 export interface DenoAdapterOptions {
   /** Output directory relative to `outDir`. Default `deno`. */
@@ -12,7 +13,7 @@ import { serveDeno } from __SERVE_DENO__
 import { handler, serveOptions } from __SERVER_ENTRY__
 
 const dir = fileURLToPath(new URL('./client', import.meta.url))
-const server = await serveDeno(handler, { ...serveOptions, static: { ...serveOptions.static, dir } }, Deno.args)
+const server = await serveDeno(handler, __OPTIONS__, Deno.args)
 console.log(server.port ? 'fyrqo listening on ' + server.url : 'fyrqo: running jobs, no HTTP (--jobs only)')
 `
 
@@ -39,10 +40,12 @@ export function denoAdapter(options: DenoAdapterOptions = {}): {
         SERVER.replace(
           '__SERVE_DENO__',
           JSON.stringify(Bun.resolveSync('#serve/deno', import.meta.dir)),
-        ),
+        ).replace('__OPTIONS__', () => startOptions(ctx.serverEntry, 'dir')),
         out,
         'server.js',
         'node',
+        [],
+        true,
       )
       // Deno takes packages from `node_modules` only next to a package.json. It stays empty: Deno also asks it for the
       // kind of files in there that have none of their own.

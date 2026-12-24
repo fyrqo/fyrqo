@@ -22,6 +22,7 @@ fn spec(schedule: Option<&str>) -> JobSpec {
         concurrency: 1,
         schedule: schedule.map(str::to_string),
         timezone: None,
+        overlap: None,
     }
 }
 
@@ -32,7 +33,7 @@ fn app(runs: Arc<Mutex<Vec<String>>>) -> App {
         jobs: [("email".to_string(), spec(None)), ("nightly".to_string(), spec(Some("0 2 * * *")))]
             .into_iter()
             .collect(),
-        zones: Default::default(),
+        ..Default::default()
     };
     let nightly = runs.clone();
     App::builder()

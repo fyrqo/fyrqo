@@ -67,6 +67,8 @@ Two effects can wake each other until their values agree. When they never do, th
 
 Computeds work the same while a page renders. One runs once however often the page reads it, and again only after something it read changed. A computed in a module or an `app` store that reads something of the request (a `request` or `session` store, a preference, the language) has its own value for each request, so no visitor sees another's.
 
+In an endpoint, and in the guards, hooks, loaders and the action of a page, Fyrqo knows that only from what the computed reads of Fyrqo before its first `await`. So keep what belongs to a visitor in a `request` store. A shared computed that finds the visitor in an `AsyncLocalStorage` of your own gives the value of one visitor to the next.
+
 An effect made while a page renders doesn't run there. An island's effects run in the browser.
 
 ## When a value counts as changed
@@ -144,7 +146,9 @@ move(todos, 0, 3)                                    // reorder (indexes clamped
 
 - A draft can return a new value instead, but not change the draft and return one (that throws). Writing what is
   already there changes nothing, so the same value comes back and nothing updates.
-- Dates, maps and sets in a draft are copies: change them as usual. A map's values are drafts too.
+- Dates, maps and sets in a draft are copies: change them as usual, or put new ones in, made of parts of the draft
+  (`d.byId = new Map(d.list.map((row) => [row.id, row]))`). A map's values are drafts too. The objects in a set are the
+  ones of the old value: do not change them, put changed copies in their place.
 - `merge` makes a missing object, copies only what differs (it ends with `reconcile`), and with
   `arrays: 'byKey'` merges items by `id` (or `key`). An array over an object, or the reverse, takes the partial's
   value, with a warning in development. For a partial update of one item, `merge(todos, [patch], { arrays: 'byKey' })`.

@@ -192,7 +192,8 @@ pub async fn read_input_with(
     ctx: &crate::Ctx,
     codecs: Option<&[std::sync::Arc<dyn crate::codec::Codec>]>,
 ) -> std::result::Result<(Value, Vec<Issue>), crate::Response> {
-    let (input, issues, _) = read_input_coded(op, ctx, codecs, &Program::default()).await?;
+    let read = read_input_coded(op, ctx, codecs, &Program::default()).await;
+    let (input, issues, _) = read.map_err(unread_answer)?;
     Ok((input, issues))
 }
 
@@ -218,18 +219,26 @@ pub async fn read_form_input(
     ctx: &crate::Ctx,
 ) -> std::result::Result<(Value, Vec<Issue>, Value), crate::Response> {
     // Without codecs every body type is read: there is no 415 to answer.
-    read_input_coded(op, ctx, None, &Program::default()).await
+    read_input_coded(op, ctx, None, &Program::default()).await.map_err(unread_answer)
 }
 
-/// The answer to a request whose body could not be read to its end. The handler does not run: part of a body is not
-/// "no body". The 413 is that of a body without a `Content-Length`, which is only measured as it is read, here.
-fn unread(e: &crate::Error) -> crate::Response {
+/// The error of a request whose body could not be read to its end. The handler does not run: part of a body is not
+/// "no body". A 413 is that of a body without a `Content-Length`, which is only measured as it is read, here.
+fn unread(e: crate::Error) -> crate::Error {
     match e {
+        crate::Error::Http { .. } | crate::Error::Thrown { name: "AbortError", .. } => e,
+        _ => crate::error(400, "Bad Request"),
+    }
+}
+
+/// Such an error as an answer, for who reads the input without a request to answer.
+fn unread_answer(e: crate::Error) -> crate::Response {
+    match e {
+        crate::Error::Response(r) => r,
         crate::Error::Http { status: 413, .. } => crate::response::payload_too_large(),
-        crate::Error::Http { status, message } => crate::response::text(message.as_str(), *status),
+        crate::Error::Http { status, message } => error_json(status, &message),
         // The visitor left while sending it: nobody reads this.
-        crate::Error::Thrown { name: "AbortError", .. } => crate::response::empty(499),
-        _ => crate::response::text("Bad Request", 400),
+        _ => crate::response::empty(499),
     }
 }
 
@@ -239,7 +248,7 @@ fn unread(e: &crate::Error) -> crate::Response {
 async fn coded_body(
     ctx: &crate::Ctx,
     codecs: Option<&[std::sync::Arc<dyn crate::codec::Codec>]>,
-) -> std::result::Result<Option<std::result::Result<Value, String>>, crate::Response> {
+) -> crate::Result<Option<std::result::Result<Value, String>>> {
     let Some(codecs) = codecs else { return Ok(None) };
     let content_type = ctx.header("content-type");
     let ty = crate::http_rules::media_type(content_type);
@@ -248,7 +257,7 @@ async fn coded_body(
     let bytes = if ours {
         match ctx.bytes().await {
             Ok(b) => b,
-            Err(e) => return Err(unread(&e)),
+            Err(e) => return Err(unread(e)),
         }
     } else {
         bytes::Bytes::new()
@@ -257,7 +266,7 @@ async fn coded_body(
         None => Ok(None),
         Some(crate::codec::Read::Value(v)) => Ok(Some(Ok(v))),
         Some(crate::codec::Read::Issue(message)) => Ok(Some(Err(message))),
-        Some(crate::codec::Read::Unsupported(r)) => Err(r),
+        Some(crate::codec::Read::Unsupported(r)) => Err(crate::Error::Response(r)),
     }
 }
 
@@ -266,7 +275,7 @@ pub(crate) async fn read_input_coded(
     ctx: &crate::Ctx,
     codecs: Option<&[std::sync::Arc<dyn crate::codec::Codec>]>,
     program: &Program,
-) -> std::result::Result<(Value, Vec<Issue>, Value), crate::Response> {
+) -> crate::Result<(Value, Vec<Issue>, Value)> {
     let mut issues = Vec::new();
     let params = Value::object(ctx.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))));
     let params = match &op.params {
@@ -299,10 +308,10 @@ pub(crate) async fn read_input_coded(
             },
             None => built_in_body(s, ctx, &mut issues).await?,
         };
+        raw = value.clone();
         if issues.len() > before {
             return Ok((Value::object([("params", params), ("query", query), ("body", body)]), issues, raw));
         }
-        raw = value.clone();
         if let Some(message) = bad {
             issue(&mut issues, "/body", message);
         } else if matches!(value, Value::Undefined) {
@@ -325,7 +334,7 @@ async fn built_in_body(
     s: &Json,
     ctx: &crate::Ctx,
     issues: &mut Vec<Issue>,
-) -> std::result::Result<(Value, bool, Option<String>), crate::Response> {
+) -> crate::Result<(Value, bool, Option<String>)> {
     let ty = crate::http_rules::media_type(ctx.header("content-type"));
     if matches!(ty.as_str(), "application/x-www-form-urlencoded" | "multipart/form-data") {
         return match ctx.form().await {
@@ -334,7 +343,7 @@ async fn built_in_body(
                 Ok((value, true, None))
             }
             Err(crate::Error::Http { status: 400, message }) => Ok((Value::Undefined, true, Some(message))),
-            Err(e) => Err(unread(&e)),
+            Err(e) => Err(unread(e)),
         };
     }
     Ok(match ctx.text().await {
@@ -343,7 +352,7 @@ async fn built_in_body(
             Ok(j) => (Value::from(j), false, None),
             Err(_) => (Value::Undefined, false, Some("Invalid JSON".to_string())),
         },
-        Err(e) => return Err(unread(&e)),
+        Err(e) => return Err(unread(e)),
     })
 }
 
@@ -364,14 +373,16 @@ fn field_of(rest: &str, sent: &[&str]) -> String {
 }
 
 /// The `form` of a page whose action's input was invalid, as `formState` in `@fyrqo/openapi` (RFC 0019): the body's
-/// text fields as sent, the first message of each field under `/body`, and every issue.
+/// text fields as sent (a list for one that holds a list), the first message of each field under `/body`, and every
+/// issue.
 pub fn form_state(raw: &Value, issues: &[Issue]) -> Value {
     let mut values = Object::new();
     let mut sent: Vec<&str> = Vec::new();
     if let Value::Object(o) = raw {
         for (k, v) in o.iter() {
             sent.push(k);
-            if let Value::String(_) = v {
+            let text = |v: &Value| matches!(v, Value::String(_));
+            if text(v) || matches!(v, Value::Array(items) if items.iter().all(text)) {
                 values.insert(k.clone(), v.clone());
             }
         }
@@ -397,6 +408,28 @@ pub fn problem(status: u16, title: &str, detail: Option<&str>, errors: Option<&[
     typed_problem("about:blank", status, title, detail, errors)
 }
 
+/// An error as a server writes it for a request that does not take HTML: an RFC 9457 problem. `message` repeats
+/// `detail`, where clients of earlier versions read it.
+pub fn error_json(status: u16, detail: &str) -> crate::Response {
+    problem_answer(
+        status,
+        vec![
+            ("type", Value::str("about:blank")),
+            ("title", Value::str(crate::http_rules::status_title(status))),
+            ("status", Value::from(status)),
+            ("detail", Value::str(detail)),
+            ("message", Value::str(detail)),
+        ],
+    )
+}
+
+fn problem_answer(status: u16, fields: Vec<(&str, Value)>) -> crate::Response {
+    let mut r = http::Response::new(crate::Body::from(Value::object(fields).to_json().unwrap_or_default()));
+    *r.status_mut() = http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::BAD_REQUEST);
+    r.headers_mut().insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/problem+json"));
+    r
+}
+
 /// `problem`, of the problem type `kind` (RFC 9457 §3.1.1) rather than `about:blank`.
 pub fn typed_problem(
     kind: &str,
@@ -419,11 +452,7 @@ pub fn typed_problem(
             .collect();
         fields.push(("errors", Value::array(list)));
     }
-    let body = Value::object(fields).to_json().unwrap_or_default();
-    let mut r = http::Response::new(crate::Body::from(body));
-    *r.status_mut() = http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::BAD_REQUEST);
-    r.headers_mut().insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/problem+json"));
-    r
+    problem_answer(status, fields)
 }
 
 /// `problem(status, details)` from compiled TS: `{ type, title, status, ...details }`.

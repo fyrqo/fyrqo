@@ -106,13 +106,14 @@ impl Inner {
         limits
     }
 
-    /// Counts a request against these limits: the 429 of one past any of them, else their headers go on its answer.
+    /// Counts a request against these limits. Their headers go on its answer; for one past any of them they are given,
+    /// with the time to wait.
     pub(super) async fn rate_limited(
         &self,
         limits: &[(String, RateLimitRule)],
         route: &str,
         ctx: &Ctx,
-    ) -> Result<Option<Response>> {
+    ) -> Result<Option<crate::builtins::Limited>> {
         let Some(kv) = ctx.kv.as_ref().filter(|_| !limits.is_empty()) else { return Ok(None) };
         let who = |key: &RateLimitKey| match key {
             RateLimitKey::Session => ctx.known_session_id().or_else(|| ctx.platform.client_address()),
@@ -121,7 +122,7 @@ impl Inner {
         let limited = crate::builtins::check_in(&self.counts, limits, kv.as_ref(), who, ctx.platform.now_ms()).await?;
         if limited.retry_after.is_some() {
             ctx.audit("rate.limited", Value::object([("route", Value::str(route))]));
-            return Ok(Some(crate::builtins::too_many_requests(&limited)));
+            return Ok(Some(limited));
         }
         if let Ok(mut h) = ctx.out_headers.lock() {
             crate::builtins::append(&mut h, &limited);
@@ -154,6 +155,9 @@ impl Inner {
         headers: &HeaderMap,
         platform: &dyn Platform,
     ) -> Option<crate::spec::CorsOptions> {
+        if self.channel_at(path, platform).is_some() {
+            return self.channel_rules.cors.as_ref().and_then(Toggle::on).cloned();
+        }
         let unprefixed = self
             .i18n
             .as_ref()
@@ -172,18 +176,16 @@ impl Inner {
 
     /// `bodyLimit`: a request whose `Content-Length` is over it gets the 413 before anything of the app reads it (a
     /// body without one is cut at the limit when read, `ctx.bytes()`).
-    pub(super) fn over_body_limit(rules: &RouteRules, ctx: &Ctx) -> Option<Response> {
-        let limit = rules.body_limit?;
-        let length = ctx.header("content-length")?.trim().parse::<u64>().ok()?;
-        (length > limit).then(crate::response::payload_too_large)
+    pub(super) fn over_body_limit(rules: &RouteRules, ctx: &Ctx) -> bool {
+        let length = || ctx.header("content-length")?.trim().parse::<u64>().ok();
+        rules.body_limit.is_some_and(|limit| length().is_some_and(|length| length > limit))
     }
 
-    /// `run`, or the 504 error page past the route's `timeout`.
+    /// `run`, or the 504 past the route's `timeout`.
     pub(super) async fn within_timeout(
-        self: &Arc<Self>,
+        &self,
         rules: &RouteRules,
-        ctx: &Arc<Ctx>,
-        route: &Route,
+        ctx: &Ctx,
         run: impl Future<Output = Result<Response>>,
     ) -> Result<Response> {
         let Some(ms) = rules.timeout else { return run.await };
@@ -191,7 +193,7 @@ impl Inner {
             Some(answer) => answer,
             None => {
                 ctx.access.end();
-                Ok(self.from_thrown(crate::error(504, "Gateway Timeout"), ctx, Some(route)).await)
+                Err(crate::error(504, "Gateway Timeout"))
             }
         }
     }

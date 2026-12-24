@@ -1,12 +1,22 @@
-import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 import { type AdapterContext, headerRoutes, remotePattern } from '#adapters/utils'
 import { bundleServer } from '#adapters/utils/bundle'
 import { appName, serviceName } from '#adapters/utils/names'
 import { hostRoot } from '#adapters/utils/paths'
 import { unremovable } from '#adapters/utils/rules'
-import { CHANNEL_PREFIX, JOBS_CRON_PATH } from '#config/defaults'
+import { CHANNEL_PREFIX } from '#config/defaults'
 import { VERCEL_STATIC_HEADERS } from '#config/defaults-hosts'
+import { JOBS_CRON_PATH } from '#config/defaults-jobs'
+import { firstOf } from '#config/text'
 import { builtJobs, hostCrons, jobsManifest } from '#jobs'
 import { fileFor } from '#router'
 import { checkPrerenders, writePrerenders } from './prerenders.ts'
@@ -35,6 +45,15 @@ function cdnPath(page: string): string {
   }
 }
 
+/** The files of prerendered endpoints whose name doesn't tell the CDN their type (`/api/plans`): the build has a rule. */
+const endpointTypes = (ctx: AdapterContext): Record<string, { contentType: string }> =>
+  Object.fromEntries(
+    (ctx.headers ?? []).flatMap(({ path, exact, set }) => {
+      const contentType = exact && set?.['content-type']
+      return contentType ? [[fileFor(path, false), { contentType }]] : []
+    }),
+  )
+
 /** The URLs the CDN serves from `dir`: every file by its path, a prerendered page by the page's (`/about`). */
 function staticUrls(dir: string, prerendered: readonly string[]): string[] {
   const pages = new Map(prerendered.map((p) => [fileFor(p), p]))
@@ -56,15 +75,21 @@ function staticUrls(dir: string, prerendered: readonly string[]): string[] {
  */
 function checkRemovals(ctx: AdapterContext): void {
   const urls = staticUrls(ctx.clientDir, ctx.prerendered ?? [])
-  const shown = 5
   const lines = unremovable(ctx, urls, VERCEL_STATIC_HEADERS).map(
     (r) =>
-      `headers[${JSON.stringify(r.path)}] removes ${r.header}, which Vercel adds to the static files it serves and a route cannot take away: ${r.urls.slice(0, shown).join(', ')}${r.urls.length > shown ? ` and ${r.urls.length - shown} more` : ''}`,
+      `headers[${JSON.stringify(r.path)}] removes ${r.header}, which Vercel adds to the static files it serves and a route cannot take away: ${firstOf(r.urls)}`,
   )
   if (lines.length > 0)
     throw new Error(
       `fyrqo/adapters/vercel: ${lines.join('\n')}\nSet the header to the value you want there instead of removing it, or narrow the rule to URLs the function answers.`,
     )
+}
+
+/** Whether Vercel converts images of this app: for all of them, for those of `images.remote`, or for a single one. */
+function converts(images: NonNullable<AdapterContext['images']>, serverEntry: string): boolean {
+  if (images.loader === 'vercel' || images.remote.length > 0) return true
+  const app = join(dirname(serverEntry), 'app.js')
+  return existsSync(app) && /\bloader:\s*["'`]vercel["'`]/.test(readFileSync(app, 'utf8'))
 }
 
 /** Writes `.vercel/output` (Build Output API v3): static files on the CDN, the app as an edge function. */
@@ -80,7 +105,7 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
       // Before anything is written: a configuration the CDN's rules cannot express is an error, not a difference
       // between a static file and the function found after the deploy.
       checkRemovals(ctx)
-      const pages = checkPrerenders(ctx, options.isr)
+      const pages = await checkPrerenders(ctx, options.isr)
       const base = hostRoot(ctx, 'VERCEL', '.vercel/output')
       const output = join(base, '.vercel', 'output')
       // Also the root's for a service: `vercel deploy --prebuilt` would send what an earlier build left there.
@@ -112,8 +137,9 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
             ...(crons.length > 0
               ? { crons: crons.map((schedule) => ({ path: JOBS_CRON_PATH, schedule })) }
               : {}),
-            // `<Image>` with `images.loader: 'vercel'`: the widths and quality it asks for.
-            ...(ctx.images?.loader === 'vercel'
+            // `<Image>` with the loader `vercel`: the widths and quality it asks for. Without this part, Vercel
+            // answers each of its addresses with a 404.
+            ...(ctx.images && converts(ctx.images, ctx.serverEntry)
               ? {
                   images: {
                     sizes: [...new Set(ctx.images.widths)].sort((a, b) => a - b),
@@ -124,15 +150,18 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
                   },
                 }
               : {}),
-            // Prerendered pages: serve `about.html` at `/about`, straight from the CDN.
-            overrides: Object.fromEntries(
-              (ctx.prerendered ?? [])
-                .filter((p) => p !== '/')
-                .map((p) => [
-                  fileFor(p),
-                  { path: cdnPath(p), contentType: 'text/html; charset=utf-8' },
-                ]),
-            ),
+            overrides: {
+              ...endpointTypes(ctx),
+              // Prerendered pages: serve `about.html` at `/about`, straight from the CDN.
+              ...Object.fromEntries(
+                (ctx.prerendered ?? [])
+                  .filter((p) => p !== '/')
+                  .map((p) => [
+                    fileFor(p),
+                    { path: cdnPath(p), contentType: 'text/html; charset=utf-8' },
+                  ]),
+              ),
+            },
             routes: [
               // Hashed build files: cached for good, before anything else.
               ...headerRoutes(ctx).slice(0, 1),

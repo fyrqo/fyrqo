@@ -174,7 +174,9 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let dist = fyrqo_tauri::dist_in(&app.path().resource_dir()?);
-            let handler = fyrqo_tauri::Handler::load(app::app(), &dist)?;
+            // Its databases and files (\`path: 'app.db'\`) are in this user's folder for the app.
+            let data = app.path().app_data_dir()?;
+            let handler = fyrqo_tauri::Handler::load_in(app::app(), &dist, &data)?;
             app.manage(Fyrqo { handler: Arc::new(handler), bridge: Arc::new(fyrqo_tauri::Bridge::new()) });
             // \`tauri dev\` shows the TS dev server (devUrl); builds show the embedded app.
             #[cfg(dev)]
@@ -194,8 +196,14 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![fyrqo_open, fyrqo_send, fyrqo_close])
-        .run(tauri::generate_context!())
-        .expect("error while running the app");
+        .build(tauri::generate_context!())
+        .expect("error while building the app")
+        .run(|app, event| {
+            // The running jobs end, then \`onStop\` runs.
+            if let tauri::RunEvent::Exit = event {
+                tauri::async_runtime::block_on(app.state::<Fyrqo>().handler.stop());
+            }
+        });
 }
 `
   return {

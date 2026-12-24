@@ -31,4 +31,5 @@ builtins = ["fyrqo/cors", "fyrqo/rate-limit", "fyrqo/cache", "fyrqo/etag", "fyrq
 fetch = ["fyrqo-server/fetch"]
 
 [dev-dependencies]
+fyrqo = { workspace = true, features = ["sessions"] }
 tokio.workspace = true

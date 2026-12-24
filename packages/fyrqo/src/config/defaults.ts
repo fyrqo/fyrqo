@@ -115,8 +115,12 @@ export const KEEP_ALIVE_TIMEOUT = 5
 export const BODY_READ_PAUSE = 1000
 /** Family the reverse proxy supplies when trust is enabled. */
 export const FORWARDED_HEADERS = 'x-forwarded'
+/** Whether the site's host is the one in `X-Forwarded-Host`. A visitor can send it through a proxy that does not know it. */
+export const FORWARDED_HOST = false
 /** Upper bound on fragmentation independent of the message byte count. */
 export const WEBSOCKET_FRAGMENTS = 1024
+/** Seconds a WebSocket's client may be silent before it is let go, as with `Bun.serve`. A ping asks it before. */
+export const WEBSOCKET_IDLE_TIMEOUT = 120
 /** How many run requests in parallel (RFC 0026): `'auto'` is every core the process may use. */
 export const SERVER_WORKERS = 'auto' as const
 /** The part of the machine's CPU the server leaves free: above `1 - reserve`, new requests wait. */
@@ -127,6 +131,13 @@ export const SERVER_QUEUE = 1024
 export const ENV_WORKERS = 'FYRQO_WORKERS'
 /** `server.reserveInterval`: milliseconds between two measurements of the CPU the server uses, for the reserve. */
 export const CAPACITY_INTERVAL = 1000
+/** The server is busy and answers nobody for this long (ms) at a stretch: half as many requests run from then on. */
+export const CAPACITY_LATE = 100
+/**
+ * How long (ms) the event loop of a TypeScript server goes without a turn for work that waits for nothing: statements
+ * in a row, the next requests of a server at its limit.
+ */
+export const LOOP_TURN = 10
 /** `server.retryAfter`: `Retry-After` seconds of the 503 a full queue answers. */
 export const CAPACITY_RETRY_AFTER = 1
 /**
@@ -157,6 +168,13 @@ export const FETCH_USER_AGENT = 'fyrqo'
 export const FETCH_ACCEPT_ENCODING = 'gzip, deflate, br'
 /** Milliseconds in-flight requests get to finish on shutdown before connections are closed. */
 export const SHUTDOWN_TIMEOUT = 10_000
+/**
+ * Milliseconds of `SHUTDOWN_TIMEOUT` that are kept from what still works (half of a timeout below two seconds): in them
+ * the jobs that were cut off go back to the queue, and `onStop` runs.
+ */
+export const SHUTDOWN_RESERVE = 1_000
+/** Milliseconds between two looks, during a stop, at the answers that still go out. */
+export const SHUTDOWN_LOOK = 20
 /** `server.tls.http3`: HTTP/3 next to HTTP/1.1 and HTTP/2 where the server has it. Off unless asked for (RFC 0031). */
 export const TLS_HTTP3 = false
 /** `server.tls.reload`: seconds between checks for a renewed certificate (`0`: never). */
@@ -205,6 +223,8 @@ export const OTLP_SEND_TIMEOUT = 10_000
 export const OTLP_STOP_TIMEOUT = 2_000
 /** The answers after which OTLP/HTTP sends the same data again; any other error loses it. */
 export const OTLP_RETRY_STATUSES = [408, 429, 502, 503, 504]
+/** The longest text (characters) that a span says of a request: the visitor writes its path, host and user agent. */
+export const OTLP_TEXT = 512
 /** After a failed send without `Retry-After`: the first pause's ceiling (ms), doubled for each failure in a row. */
 export const OTLP_RETRY_DELAY = 1_000
 /** The highest ceiling (ms). */
@@ -225,6 +245,7 @@ export const TELEMETRY_SAMPLE = 1
 export const OTEL_ENDPOINT_ENV = 'OTEL_EXPORTER_OTLP_ENDPOINT'
 export const OTEL_SERVICE_NAME_ENV = 'OTEL_SERVICE_NAME'
 export const OTEL_HEADERS_ENV = 'OTEL_EXPORTER_OTLP_HEADERS'
+export const OTEL_RESOURCE_ATTRIBUTES_ENV = 'OTEL_RESOURCE_ATTRIBUTES'
 /** Request id header, when `requestId` is enabled. */
 export const REQUEST_ID_HEADER = 'x-request-id'
 /** Bytes of log lines Node holds for a reader of its output that is slow; past this, lines are lost (and counted). */
@@ -247,6 +268,8 @@ export const LOG_REDACT = [
 ]
 /** What a redacted value is written as. */
 export const LOG_REDACTED = '[redacted]'
+/** How many errors one entry of the log names: the one that was thrown, and those behind it (`cause`, `errors`). */
+export const LOG_ERRORS = 10
 /** `server.compression`: off unless the app turns it on (`true` or settings). */
 export const COMPRESSION = false
 /** Responses under this many bytes are sent uncompressed. */
@@ -262,10 +285,17 @@ export const GZIP_LEVEL_STATIC = 9
 export const COMPRESS_CACHE_ENTRIES = 1000
 /** Their memory in all: this many bytes for each of `COMPRESS_CACHE_ENTRIES`, or of `cacheEntries` when it is more. */
 export const COMPRESS_CACHE_ENTRY_BYTES = 65_536
-/** Rust: a file over this many bytes is compressed as it is sent, and no copy of it is kept. */
+/** A file over this many bytes is compressed as it is sent, and no copy of it is kept. */
 export const COMPRESS_COPY_BYTES = 32 * 1024 * 1024
-/** Rust: milliseconds a request waits for a file's first copy. After them it gets the file at the dynamic quality. */
+/** Milliseconds a request waits for a file's first copy. After them it gets the file at the dynamic quality. */
 export const COMPRESS_COPY_WAIT = 1000
+/**
+ * TypeScript: best copies made at once, and as many quick ones. Node has four threads for zlib, file reads and DNS
+ * (Rust: half of the cores).
+ */
+export const COMPRESS_COPY_RUNS = 2
+/** Bytes of a file that one piece of work compresses. A server that stops waits for the piece it has begun. */
+export const COMPRESS_COPY_PIECE = 256 * 1024
 /** Rust: a page or answer over this many bytes is compressed off the threads that serve requests, as files are. */
 export const COMPRESS_INLINE_BYTES = 16_384
 /** Media types worth compressing. */
@@ -366,8 +396,14 @@ export const SESSION_SECRET_ENV = 'SESSION_SECRET'
 export const SESSION_STORE = 'cookie'
 /** `app.session.store: 'kv'`: the `ctx.kv` key of a session's data is this and its id. */
 export const SESSION_KV_PREFIX = 'fyrqo:session:'
+/** Bytes of name and value a browser takes in one cookie (RFC 6265bis); it drops a larger one and keeps the last. */
+export const COOKIE_MAX_BYTES = 4096
+/** Bytes from which `fyrqo dev` says that the session's cookie is getting full. */
+export const SESSION_COOKIE_FULL = 3000
 /** `rateLimit` rules count per client address unless they say otherwise. */
 export const RATE_LIMIT_KEY = 'ip'
+/** Bits of an IPv6 address that are one client: a home or a server usually has a whole /64 (RFC 6177). */
+export const RATE_LIMIT_IPV6_PREFIX = 64
 /** `app.cdn`: each host's purge API (`{zone}`: the zone id), tag header and credential variables (`env`). */
 export const CDN_PURGE_CLOUDFLARE = 'https://api.cloudflare.com/client/v4/zones/{zone}/purge_cache'
 export const CDN_PURGE_VERCEL = 'https://api.vercel.com/v1/edge-cache/invalidate-by-tags'
@@ -388,6 +424,14 @@ export const IDEMPOTENCY_TTL = 86_400
 export const IDEMPOTENCY_PENDING_TTL = 300
 /** Seconds (`Retry-After`) after which to repeat a request whose `Idempotency-Key` is in use by one that still runs. */
 export const IDEMPOTENCY_RETRY_AFTER = 1
+/** What each `ctx.kv` key of an `Idempotency-Key` begins with. */
+export const IDEMPOTENCY_KV_PREFIX = 'fyrqo:idem'
+/**
+ * What `ctx.kv` in memory keeps for `Idempotency-Key`s at most, per process: entries, two for each request, and the
+ * bytes of their keys and values. Past either, the oldest are dropped first.
+ */
+export const IDEMPOTENCY_MAX_ENTRIES = 50_000
+export const IDEMPOTENCY_MAX_BYTES = 32_000_000
 /** Seconds a `webhook-timestamp` may be from now, either way (`verifyWebhook(…, { tolerance })`): Standard Webhooks' 5 min. */
 export const WEBHOOK_TOLERANCE = 300
 /**
@@ -408,6 +452,8 @@ export const ISLAND_VISIBLE_MARGIN = '200px'
 export const ISLAND_IDLE_TIMEOUT = 2000
 /** Milliseconds before an idle island hydrates in browsers without `requestIdleCallback`. */
 export const ISLAND_IDLE_FALLBACK = 200
+/** Milliseconds a pressed "Send" waits for the code of its island; then the browser sends the form, if it has an address. */
+export const ISLAND_SUBMIT_TIMEOUT = 5000
 /** `client:load` islands get a `modulepreload` in `<head>` (`app.islands.preload`). */
 export const ISLAND_PRELOAD = true
 /** Extra uncompressed bytes of static dependencies to preload across load-time entries. */
@@ -426,6 +472,8 @@ export const CACHE_READ_TIMEOUT = 1000
 export const CACHE_WRITE_TIMEOUT = 10_000
 /** Milliseconds between two writes of one key: Workers KV takes one write per second to a key. */
 export const CACHE_WRITE_INTERVAL = 1000
+/** Milliseconds after an answer that could not be shared (`private`, a cookie) until the page is tried for a copy again. */
+export const CACHE_UNSHARED_TIME = 5000
 /** Times a session or the note of an `Idempotency-Key` is written before Workers KV's refusal counts as a failure. */
 export const KV_WRITE_TRIES = 3
 /** Milliseconds a request waits at most for a page that another one renders for both; past it, it renders the page. */
@@ -436,7 +484,7 @@ export const SHARED_RUN_SILENCE = 3000
 export const WRITE_TURN_TIMEOUT = 5000
 /** Most seconds a copy stays in a store that expires, so those of earlier builds leave it: 30 days. */
 export const CACHE_TTL_MAX = 2_592_000
-/** `Cache-Control` of a cached route behind a guard or a `before` hook: caches in front would not ask either. */
+/** `Cache-Control` of a page made for one visitor, and of a cached route behind a guard or a `before` hook. */
 export const CACHE_GUARDED = 'private, no-cache'
 /**
  * Seconds past `after` a stale copy may be served while a fresh one renders (CDN `stale-while-revalidate`), for
@@ -472,12 +520,15 @@ export const PERMISSIONS_POLICY = [
   'payment=()',
   'usb=()',
 ]
-/** `csp: true`: a strict policy. The build adds the hashes of the inline scripts Fyrqo writes to `script-src`. */
+/**
+ * `csp: true`: a strict policy. The build adds the hashes of the inline scripts Fyrqo writes to `script-src`. A `blob:`
+ * picture is one that the page's own script made, such as the preview of a chosen file.
+ */
 export const CSP_DIRECTIVES = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "connect-src 'self'",
   "object-src 'none'",
@@ -575,35 +626,12 @@ export const CLIENT_RETRY_METHODS = ['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']
 /** Statuses `backoff()` retries: timeouts, too early, too many requests, and the server errors a retry may get past. */
 export const CLIENT_RETRY_STATUSES = [408, 425, 429, 500, 502, 503, 504]
 
-// Request validation: the rules both runtimes check values with, written once. Each runs in linear time in a
-// backtracking engine (JavaScript's) as well as in Rust's regex-lite, and spells out JavaScript's `\s`, which
-// regex-lite reads as ASCII whitespace only. Plain literals, not `String.raw`: a tagged template is a call, which
-// a bundler keeps in every bundle that imports this module.
-const SPACE =
-  '\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff'
-/** `format: 'email'`: one `@`, and a dot in the domain that is neither its first nor its last character. */
-export const SCHEMA_FORMAT_EMAIL = `^[^${SPACE}@]+@[^${SPACE}@][^${SPACE}@.]*\\.[^${SPACE}@]+$`
-export const SCHEMA_FORMAT_UUID =
-  '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-export const SCHEMA_FORMAT_URI = `^[a-zA-Z][a-zA-Z0-9+.-]*:[^${SPACE}]*$`
-export const SCHEMA_FORMAT_DATE = '^\\d{4}-\\d{2}-\\d{2}$'
-export const SCHEMA_FORMAT_DATE_TIME =
-  '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$'
-/** A number in a query string or a path param: decimal only. */
-export const SCHEMA_NUMERIC = '^-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?$'
-/** Compiled `pattern`s each runtime keeps for reuse; one past it compiles on each use. */
-export const SCHEMA_PATTERN_CACHE = 256
-/** Bound request validation work and diagnostic responses in both runtimes. */
-export const SCHEMA_MAX_ISSUES = 100
-export const SCHEMA_MAX_DEPTH = 64
 /** How long (ms) a write to a SQLite file waits for another writer, in this process or another one. */
 export const SQLITE_BUSY_TIMEOUT = 5000
 /** The longest pause (ms) between two tries while another process writes to a SQLite file. */
 export const SQLITE_BUSY_PAUSE = 25
 /** Write interval for bounded expiry collection in SQLite KV. */
 export const SQLITE_KV_SWEEP_WRITES = 64
-/** How far back (minutes) a call of the host's scheduler looks for a missed run, where all instances share the locks. */
-export const JOBS_CRON_CATCHUP = 60
 
 // Realtime channels (`src/channels/<name>.ts`, served at `/_fyrqo/ch/<name>`)
 export const CHANNEL_PREFIX = '/_fyrqo/ch/'
@@ -616,6 +644,10 @@ export const REALTIME_MAX_MESSAGE_BYTES = 65_536
  * not got to. Above it the connection is closed (the client reconnects).
  */
 export const REALTIME_MAX_QUEUED_BYTES = 1_048_576
+/** Milliseconds a WebSocket may take to open before a client that can falls back to SSE. */
+export const REALTIME_HANDSHAKE_TIMEOUT = 5_000
+/** How long the side of `peer()` with `initiator: false` leaves the first offer to the other one (ms). */
+export const PEER_FIRST_OFFER = 1_000
 /** Milliseconds the end of a channel connection waits for the other side to take the next of the last messages. */
 export const REALTIME_CLOSE_TIMEOUT = 5_000
 /** What a received message takes of `realtime.maxQueuedBytes` besides its text, while it waits for its handler. */
@@ -724,6 +756,8 @@ export const JOB_MAX_DELAY = 3_600_000
 export const JOB_TIMEOUT = 60_000
 /** Runs of one job at once, per process (`concurrency`). */
 export const JOB_CONCURRENCY = 1
+/** Whether a schedule's tick queues a run while the last one waits or runs (`overlap`). */
+export const JOB_OVERLAP = false
 /** `jobs.poll`: milliseconds between two looks at a shared queue (the `database` driver) for due jobs. */
 export const JOBS_POLL = 1000
 /** `jobs.maxQueued`: jobs the memory driver holds; past it, `ctx.jobs.send()` throws (RFC 0017). */
@@ -734,24 +768,9 @@ export const JOBS_MAX_FAILED = 1000
 export const JOBS_MAX_PAYLOAD_BYTES = 65_536
 /** Dead letters `ctx.jobs.failed()` lists when asked for no number. */
 export const JOBS_FAILED_LIST = 100
-/** Milliseconds a claimed job is held past its `timeout`: a worker that died lets it go after that. */
-export const JOBS_LEASE_MARGIN = 30_000
-/** The `database` driver's tables: the jobs (queued, running and dead letters) and the schedule locks. */
-export const JOBS_TABLE = 'fyrqo_jobs'
-export const JOBS_LOCK_TABLE = 'fyrqo_job_locks'
-/** Milliseconds a schedule's lock on one tick is kept, so a slow instance can't take the same tick later. */
-export const JOBS_LOCK_TTL = 86_400_000
 /** `jobs.binding`: the Workers binding of the Cloudflare Queues producer the `cloudflare-queues` driver sends to. */
 export const JOBS_QUEUE_BINDING = 'FYRQO_JOBS_QUEUE'
-/** `ctx.kv` keys that remember a `key`'s job on Cloudflare Queues (it has no lookup of its own). */
-export const JOBS_KEY_PREFIX = 'fyrqo:job-key:'
 /** Where jobs run in a built server (`--jobs`, `server.jobs`): `on` (with HTTP), `off` (HTTP only), `only` (no HTTP). */
 export const JOBS_MODE = 'on' as const
 /** Overrides `server.jobs` where the server runs, as `--jobs` does. */
 export const ENV_JOBS = 'FYRQO_JOBS'
-/** The path serverless hosts' crons (Vercel) call to run a schedule; the request must carry `CRON_SECRET`. */
-export const JOBS_CRON_PATH = '/_fyrqo/jobs/cron'
-/** The variable holding the secret a host's cron call carries as a bearer token (Vercel sets it). */
-export const JOBS_CRON_SECRET_ENV = 'CRON_SECRET'
-/** Years of a time zone's offsets the build writes for the Rust runtime (it has no time zone database). */
-export const JOBS_ZONE_YEARS = 30

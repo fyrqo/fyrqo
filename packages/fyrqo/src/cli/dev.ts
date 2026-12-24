@@ -1,15 +1,23 @@
-import { type FSWatcher, rmSync, watch } from 'node:fs'
-import { isIP } from 'node:net'
+import { existsSync, type FSWatcher, rmSync, watch } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DevTransforms } from '#compiler'
 import { processEnv } from '#config'
-import { DEV_BATCH_MS, DEV_PATH_PREFIX, PREVIEW_HOST, PROFILE_TOKEN_ENV } from '#config/defaults'
+import {
+  BODY_LIMIT,
+  CHANNEL_PREFIX,
+  DEV_BATCH_MS,
+  DEV_PATH_PREFIX,
+  PREVIEW_HOST,
+  PROFILE_TOKEN_ENV,
+} from '#config/defaults'
 import { isRecord } from '#config/guards'
 import type { HeaderRule } from '#config/headers'
 import type { JobsHost, Runner } from '#jobs'
-import { isUpgraded, profileOf, profileResponse, serveStatic } from '#serve'
+import { isUpgraded, limitBody, profileOf, profileResponse, serveStatic } from '#serve'
 import { bunFiles, bunMemory, bunProfiler, bunUpgrader, bunWebSocket } from '#serve/bun'
+import { decodedOr } from '#server'
 import { BoundaryError, type BuildResult, build } from './build.ts'
+import { colour } from './colour.ts'
 import {
   type ConfigOverrides,
   type DevPlatform,
@@ -18,11 +26,13 @@ import {
 } from './config.ts'
 import { findCrates } from './crates.ts'
 import { buildMorph, devClient, MORPH_PATH, RELOAD_PATH } from './dev-client.ts'
+import { devHosts, refuseHost } from './dev-hosts.ts'
 import { DevModules } from './dev-modules.ts'
 import { DevPackages } from './dev-packages.ts'
 import { DevStack, STACK_PATH } from './dev-stack.ts'
 import {
   changeKind,
+  changesStores,
   DevConfig,
   inputWatches,
   inside,
@@ -33,11 +43,13 @@ import { bindingsFor } from './env.ts'
 import { developmentDrafts } from './i18n/background.ts'
 import { ImagePipeline } from './images/index.ts'
 import { listen, movedNote } from './listen.ts'
+import { servedChannels } from './modules.ts'
 import { publicFiles } from './public-assets.ts'
 import { hookNote } from './reactive-modules.ts'
 import { buildAddon, checkPortable } from './rust.ts'
 import { releaseBuildModules, removeStaleSessions } from './sessions.ts'
 import { typeGenerators } from './type-generators.ts'
+import { serverlessHost } from './workers.ts'
 
 type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
   jobs?: JobsHost
@@ -61,6 +73,12 @@ export interface DevApp {
   name: string
   /** `services.<name>.hosts`: on the shared port, requests for these hosts come here. */
   hosts: string[]
+  /** All host names that it answers for, besides `localhost` and addresses. */
+  readonly names: readonly string[]
+  /** Its route list has `/<name>` in it: its addresses have the prefix without the shared port, too. */
+  readonly prefixed: boolean
+  /** Whether a path is one of its build's files, which pages ask for without the prefix `/<name>`. */
+  built(path: string): boolean
   /** Its port when it listens on its own (`dev.servicePorts`): its `port`, else the dev port. */
   port: number
   portAttempts: number
@@ -142,7 +160,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   process.once('exit', cleanup)
   const fail = (e: unknown): string => {
     const message = e instanceof Error ? e.message : String(e)
-    console.error(`\x1b[31m✗\x1b[0m ${say}${message}`)
+    console.error(`${colour('red', '✗')} ${say}${message}`)
     return e instanceof BoundaryError
       ? 'Browser output blocked. See the server terminal for details.'
       : message
@@ -274,7 +292,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         modules,
         edits,
         dev: true,
-        devClient: devClient(),
+        devClient: devClient(null, options.service),
         transforms,
         told,
         packages,
@@ -328,7 +346,9 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       for (const note of notes) if (hookNotes?.has(note) === false) console.log(`  ${say}${note}`)
       hookNotes = notes
       options.onBuilt?.()
-      console.log(`\x1b[32m✓\x1b[0m ${say}built in ${Math.round(performance.now() - started)} ms`)
+      console.log(
+        `${colour('green', '✓')} ${say}built in ${Math.round(performance.now() - started)} ms`,
+      )
     } catch (e) {
       buildError = fail(e)
     } finally {
@@ -352,6 +372,21 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const app: DevApp = {
     name: options.service ?? '',
     hosts: config.service?.hosts ?? [],
+    get names() {
+      return devHosts(config)
+    },
+    get prefixed() {
+      const own = `/${options.service}/`
+      return !!config.backend.routes?.include?.some(({ path }) => `${path}/`.startsWith(own))
+    },
+    built: (path) =>
+      (path.startsWith(CHANNEL_PREFIX) &&
+        servedChannels(config).some((c) => CHANNEL_PREFIX + c.name === path)) ||
+      (path.startsWith(config.assetsPrefix) &&
+        (images.has(path) ||
+          [activeBuild, retired].some(
+            (dir) => dir && existsSync(join(dir, 'client', decodedOr(path))),
+          ))),
     port: config.service?.port ?? config.port,
     portAttempts: config.portAttempts,
     topic,
@@ -417,21 +452,28 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       if (buildError && !(handler && page && request.method === 'GET')) {
         return page
           ? new Response(
-              `<!doctype html><meta charset="utf-8"><title>Build error</title>${config.app.head ?? ''}<body style="background:#100c0a">${devClient(buildError)}`,
+              `<!doctype html><meta charset="utf-8"><title>Build error</title>${config.app.head ?? ''}<body style="background:#100c0a">${devClient(buildError, options.service)}`,
               { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } },
             )
           : new Response(`Build error: ${buildError}`, { status: 500 })
       }
       if (!handler) return new Response('Starting…', { status: 503 })
-      await platformChain
-      // Channels can upgrade to WebSocket in dev too.
-      const response = await handler(request, {
-        waitUntil,
-        ...platform?.platform,
-        env: envWith(bindings),
-        upgradeWebSocket: bunUpgrader(srv, request),
+      const answer = handler
+      // As the built server does it, so that an upload which works here works there. A serverless host has its own limit.
+      const limit = serverlessHost(config)
+        ? Number.POSITIVE_INFINITY
+        : (config.server.limits?.bodyBytes ?? BODY_LIMIT)
+      return withinLimit(request, limit, say, async (counted) => {
+        await platformChain
+        // Channels can upgrade to WebSocket in dev too.
+        const response = await answer(counted, {
+          waitUntil,
+          ...platform?.platform,
+          env: envWith(bindings),
+          upgradeWebSocket: bunUpgrader(srv, request),
+        })
+        return isUpgraded(response) ? undefined : response
       })
-      return isUpgraded(response) ? undefined : response
     },
     async stop() {
       stopped = true
@@ -587,7 +629,16 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         JSON.stringify(
           buildError
             ? { type: 'error', message: buildError }
-            : { type: kind, swap, patterns: kind === 'update' ? styles?.patterns : undefined },
+            : {
+                type: kind,
+                swap,
+                ...(kind === 'update'
+                  ? {
+                      patterns: styles?.patterns,
+                      stores: changesStores(files, reuse?.browser.graph ?? new Map()),
+                    }
+                  : {}),
+              },
         ),
       )
     } finally {
@@ -623,24 +674,30 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
 /** The data of a dev server's WebSocket: a page's live updates (`reload`, its topic) or a channel's socket. */
 export type DevSocket = { fyrqo?: unknown; reload?: string; error?: string } | undefined
 
-/** Restrict the development server to the selected interface and the app's declared hosts. */
-function devRequestAllowed(request: Request, app: DevApp, listenHost: string): boolean {
-  const raw = request.headers.get('host') ?? new URL(request.url).host
-  if (!raw || /[/@?#\s\\]/.test(raw) || !URL.canParse(`http://${raw}`)) return false
-  const host = new URL(`http://${raw}`).hostname.toLowerCase()
-  if (
-    host !== 'localhost' &&
-    !isIP(host.replace(/^\[|\]$/g, '')) &&
-    host !== listenHost.toLowerCase() &&
-    !app.hosts.some((name) => name.toLowerCase() === host)
-  )
-    return false
-  const path = new URL(request.url).pathname
-  if (!path.startsWith(DEV_PATH_PREFIX) && path !== RELOAD_PATH && path !== MORPH_PATH) return true
-  const origin = request.headers.get('origin')
-  return origin === null
-    ? request.headers.get('sec-fetch-site') !== 'cross-site'
-    : origin === new URL(request.url).origin
+/** `answer` for a request whose body is within the server's limit. The console says which option stopped a larger one. */
+async function withinLimit(
+  request: Request,
+  limit: number,
+  say: string,
+  answer: (request: Request) => Promise<Response | undefined>,
+): Promise<Response | undefined> {
+  const body = limitBody(request, limit)
+  const refuse = (response: Response): Response => {
+    console.warn(
+      `  ${say}${request.method} ${new URL(request.url).pathname}: 413, its body is larger than server.limits.bodyBytes (${limit})`,
+    )
+    return response
+  }
+  if (body instanceof Response) return refuse(body)
+  try {
+    const response = await answer(body.request)
+    const refused = body.refused()
+    return refused ? refuse(refused) : response
+  } catch (e) {
+    const refused = body.refused()
+    if (refused) return refuse(refused)
+    throw e
+  }
 }
 
 /** Serves dev apps on one port: `pick` chooses the app of each request (and the request it gets). */
@@ -654,11 +711,14 @@ export function serveDev(
       Bun.serve<DevSocket>({
         port: p,
         hostname: options.host ?? PREVIEW_HOST,
+        // Each app holds its own limit (`withinLimit`).
+        maxRequestBodySize: Number.MAX_SAFE_INTEGER,
         async fetch(request, srv) {
-          const to = pick(request)
+          // HTTP/1.0 without a Host header: the request has no address.
+          const to = URL.canParse(request.url) ? pick(request) : undefined
           if (!to) return new Response('Not found', { status: 404 })
-          if (!devRequestAllowed(to.request, to.app, options.host ?? PREVIEW_HOST))
-            return new Response('Forbidden', { status: 403 })
+          const refusal = refuseHost(to.request, to.app.names, options.host ?? PREVIEW_HOST)
+          if (refusal) return refusal
           srv.timeout(request, 0)
           // The server upgrades and times out the request it was given, whatever the app was handed.
           return to.app.fetch(to.request, {
@@ -668,17 +728,12 @@ export function serveDev(
           })
         },
         websocket: {
+          // Those of the app's channels, all of them. They let a page's live updates be.
+          ...bunWebSocket,
           open(ws) {
-            if (ws.data?.reload !== undefined) {
-              ws.subscribe(ws.data.reload)
-              if (ws.data.error) ws.send(JSON.stringify({ type: 'error', message: ws.data.error }))
-            } else if (ws.data) bunWebSocket.open(ws)
-          },
-          message(ws, message) {
-            if (ws.data?.reload === undefined && ws.data) bunWebSocket.message(ws, message)
-          },
-          close(ws) {
-            if (ws.data?.reload === undefined && ws.data) bunWebSocket.close(ws)
+            if (ws.data?.reload === undefined) return bunWebSocket.open(ws)
+            ws.subscribe(ws.data.reload)
+            if (ws.data.error) ws.send(JSON.stringify({ type: 'error', message: ws.data.error }))
           },
         },
       }),
@@ -731,5 +786,7 @@ export async function dev(
   const server = listening.server
   if (listening.moved) console.log(movedNote(wanted, listening.port))
   app.publish = (message) => server.publish(app.topic, message)
-  console.log(`\n  \x1b[38;5;208mfyrqo\x1b[0m dev server ready at \x1b[36m${server.url}\x1b[0m\n`)
+  console.log(
+    `\n  ${colour('orange', 'fyrqo')} dev server ready at ${colour('cyan', server.url.href)}\n`,
+  )
 }

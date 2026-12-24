@@ -110,8 +110,8 @@ function effect(fn: () => void): () => void
 
 #### `ErrorBoundary`
 
-Renders `fallback` instead of `children` when they throw: while rendering on the server,
-or while rendering or updating in the browser. `reset()` renders `children` again.
+Renders `fallback` instead of `children` when they throw: while rendering on the server, also in a `Suspense`
+region that streams later, or while rendering or updating in the browser. `reset()` renders `children` again.
 
 ```ts
 function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element
@@ -176,6 +176,8 @@ namespace JSX {
         [K in keyof HTMLElementTagNameMap]: K extends `${string}-${string}` ? CustomElementAttributes : HTMLAttributes<HTMLElementTagNameMap[K]>;
     } & {
         [K in Exclude<keyof SVGElementTagNameMap, keyof HTMLElementTagNameMap>]: SVGAttributes<SVGElementTagNameMap[K]>;
+    } & {
+        [K in Exclude<keyof MathMLElementTagNameMap, keyof HTMLElementTagNameMap>]: MathMLAttributes<MathMLElementTagNameMap[K]>;
     } & {
         [tag: `${string}-${string}`]: CustomElementAttributes;
     };
@@ -299,20 +301,24 @@ function signal<T>(value: T, options?: SignalOptions<T>): Signal<T>
 #### `SSR_HOOKS`
 
 Hooks the server renderer installs while it renders (unset in the browser). `suspend` makes
-the current region wait for a promise; `boundary` renders a Suspense region; `image` is the
-state of the automatic image priority; `rendering` is there on every server.
+the current region wait for a promise; `boundary` renders a Suspense region; `attempt` renders the
+children of an ErrorBoundary; `image` is the state of the automatic image priority; `rendering` is
+there on every server.
 
 ```ts
 const SSR_HOOKS: {
     /** Returns the promise to use for this place in the tree, waiting for it if pending. */
     suspend?: (<T>(value: T) => T) | undefined;
     boundary?: ((render: () => unknown, fallback: () => unknown) => unknown) | undefined;
+    attempt?: ((children: () => unknown, instead: (error: unknown) => unknown) => unknown) | undefined;
     /** `fyrqo/image`: the document's automatic priority choice (unset in islands and Suspense regions). */
     image?: {
         auto: boolean;
     } | undefined;
     /** Whether the code that asks belongs to a page's render, also after an `await`. */
     rendering?: () => boolean;
+    /** The owner of the code that runs, also after an `await` in an async component. */
+    around?: () => Owner | null;
 }
 ```
 
@@ -661,12 +667,12 @@ type ParentProps<P = Record<string, never>> = P & {
 
 #### `Platform`
 
-What the host passes with each request: Cloudflare's `env`, `ctx` and `cf`, and so on. Empty
-here; `fyrqo sync` fills it in for the configured adapter (`.fyrqo/types/cloudflare.d.ts`), so
-`ctx.platform.env.DB` is typed without a cast.
+What the host passes with each request. `fyrqo sync` adds Cloudflare's `env`, `ctx` and `cf`
+(`.fyrqo/types/cloudflare.d.ts`), so `ctx.platform.env.DB` is typed without a cast. For another host, the app names
+the `env` it reads in a declaration of its own.
 
 ```ts
-interface Platform {
+interface Platform extends ServerPlatform {
 }
 ```
 
@@ -913,7 +919,7 @@ function draft<T>(recipe: (draft: T) => T | undefined): (value: T) => T
 Undo and redo for the store it is given to: `$undo()`, `$redo()`, `$canUndo`, `$canRedo`, `$batch(fn)`.
 
 ```ts
-function history<K extends string = string>(options?: HistoryOptions<K>): StoreHistory
+function history<K extends string = never>(options?: HistoryOptions<K>): StoreHistory<string extends K ? never : K>
 ```
 
 #### `indexedDBStorage`
@@ -1007,7 +1013,9 @@ const theme = persisted('theme', 'system')
 ```
 
 ```ts
-function persisted<T>(key: string, initial: T, options?: Omit<PersistOptions<never>, 'key' | 'pick' | 'omit'>): Signal<T>
+function persisted<T>(key: string, initial: T, options?: Omit<PersistOptions<{
+    value: Signal<T>;
+}>, 'key' | 'pick' | 'omit'>): Signal<T>
 ```
 
 #### `preference`
@@ -1085,7 +1093,7 @@ function remove<U>(target: Writable<U[]>, which: ((item: U, index: number) => bo
 #### `resource`
 
 Async data with its state. In the browser it fetches at once (or when `source` gives a value, and again when the
-value changes, aborting the old request); during server rendering it stays at `initial` and fetches nothing.
+value changes, aborting the old request). The server fetches nothing: there it shows `initial`, or it is `loading`.
 
 ```ts
 const product = resource(() => id.value, (id, { signal }) => api(`/products/${id}`, { signal }), { key: (id) => ['product', id] })
@@ -1220,10 +1228,12 @@ function webStorage(kind: 'local' | 'session'): StorageDriver
 | `StorageDriver` | Storage drivers. |
 | `StorageKind` |  |
 | `Store` |  |
+| `StoreData` | A store's data by field, as `$snapshot()` gives it. |
 | `StoreDefinition` |  |
 | `StoreHistory` | Undo and redo for a store (`history()`); loaded only by apps that use it. |
-| `StoreMeta` |  |
+| `StoreMeta` | What `useStore` adds to the fields `T` of a store. |
 | `StoreOptions` |  |
+| `StorePatch` | What `$patch()` takes. |
 | `UseStoreOptions` |  |
 | `Writable` | A value that can be read and written. |
 
@@ -1344,7 +1354,7 @@ Options of `mutation`.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `optimistic?` | `(input: I) => void` | Changes the page at once, as if the write had worked; undone on its own when it fails. |
-| `invalidate?` | `readonly KeyFilter[] \| ((result: R, input: I) => readonly KeyFilter[])` | The resource keys to mark stale and fetch again when the write worked. |
+| `invalidate?` | `readonly KeyFilter[] \| ((result: R, input: I) => readonly KeyFilter[])` | The resource keys to mark stale and fetch again when the write worked. A list of keys also counts when it failed and something else has changed a signal since that `optimistic` changed. |
 
 #### `Path`
 
@@ -1364,13 +1374,13 @@ type Path<T, D extends number = 8> = [D] extends [never] ? never : T extends rea
 | `key?` | `string` | Storage key. Default `fyrqo:<store id>`. |
 | `version?` | `number` | Bump when the persisted shape changes; `migrate` upgrades older data. |
 | `migrate?` | `(data: Data, fromVersion: number) => Data` |  |
-| `pick?` | `(keyof T & string)[]` | Only persist these signal fields (default: all writable signals). |
-| `omit?` | `(keyof T & string)[]` | Never persist these signal fields. |
+| `pick?` | `(keyof StoreData<T> & string)[]` | Only persist these signal fields (default: all writable signals). |
+| `omit?` | `(keyof StoreData<T> & string)[]` | Never persist these signal fields. |
 | `sync?` | `boolean` | Keep other tabs in sync (BroadcastChannel). Defaults to false for session storage, true otherwise. |
 | `debounce?` | `number` | Delay writes by this many ms to coalesce bursts. Default 0 (next tick). |
 | `enabled?` | `boolean \| (() => boolean)` | Whether saving is allowed right now, e.g. `() => consent.value.preferences`. Checked on every write: while it's `false` nothing is read or written. Turning it off removes the saved copy; a store that starts off leaves it alone, and merges what changed meanwhile with it once allowed. Default `true`. |
 | `maxAge?` | `number` | Drops a saved copy older than this (ms), counted from when it was written. One written "in the future" (the clock was changed) counts as expired too, and so does one saved before write times were kept. |
-| `reflect?` | `{ [K in keyof T & string]?: ReflectTarget; }` | Fields mirrored onto `<html>` (RFC 0014): `{ mode: 'data-mode' }`, `{ mode: { attribute: 'data-mode', omit: ['system'] } }` (those values leave it off), or `{ width: { property: '--sidebar-width' } }`. The build writes a before-paint script that sets them from the saved copy, so the first frame is right; the store keeps them in step after. Only `local` and `session` storage, which can be read before the paint. |
+| `reflect?` | `{ [K in keyof StoreData<T> & string]?: ReflectTarget; }` | Fields mirrored onto `<html>` (RFC 0014): `{ mode: 'data-mode' }`, `{ mode: { attribute: 'data-mode', omit: ['system'] } }` (those values leave it off), or `{ width: { property: '--sidebar-width' } }`. The build writes a before-paint script that sets them from the saved copy, so the first frame is right; the store keeps them in step after. Only `local` and `session` storage, which can be read before the paint. |
 | `source?` | `'storage' \| 'server' \| ((server: Data \| undefined, saved: Data \| undefined) => Data)` | Who owns the state, which decides what the browser starts from (RFC 0014): |
 
 #### `PreferenceDeclaration`
@@ -1406,7 +1416,7 @@ What `compute` is given besides the source's value: the source and value before 
 A store defined with `writable: false`: only its own functions change it.
 
 ```ts
-type ReadonlyStore<T extends object> = T & Omit<StoreMeta<keyof T & string>, '$patch' | '$reset' | '$revert'>
+type ReadonlyStore<T extends object> = T & Omit<StoreMeta<T>, '$patch' | '$reset' | '$revert'>
 ```
 
 #### `ReconcileOptions`
@@ -1458,10 +1468,11 @@ Options of `resource`.
 | `key?` | `ResourceKey \| ((source: S) => ResourceKey)` | Resources with one key share one entry: its data, its state and the request in flight. With a source, a function of the source's value. Results under one key must be of one type. |
 | `cacheKey?` | `string` | Keep the last result in storage under this key, so revisits render it at once while it is fetched again. Without `key`, resources with one `cacheKey` share their entry, one for each value of the source. |
 | `storage?` | `StorageKind \| StorageDriver` | Where the `cacheKey` copy is kept. Default `'session'`. |
+| `version?` | `number` | The version of the `cacheKey` copy: one of another version is not used. Default: the build, so a release that changes the code of an island starts without copies. With your own, they stay until you raise it. |
 | `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing. `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. |
 | `staleTime?` | `number` | How long a result is fresh (ms): no fetch on use, focus or reconnect until then. Default `0`. |
 | `gcTime?` | `number` | How long a shared entry nothing uses is kept (ms). Default 5 minutes. |
-| `maxEntries?` | `number` | The most shared entries kept that nothing uses; past it, the least recently used goes. Default 100. |
+| `maxEntries?` | `number` | The most shared entries kept that nothing uses; past it, the least recently used goes. Also the most copies that one `cacheKey` keeps in its storage. Default 100. |
 | `keepPrevious?` | `boolean` | Keep showing the last data while the next source's first fetch runs. Default `false`. |
 | `retry?` | `number \| RetryOptions` | Try a failed fetch again: a count, or a count and the wait before each. Default `0`. |
 | `refetchOn?` | `RefetchOn` | Fetch again when the page is shown, when back online, or on an interval. Default: none. |
@@ -1494,6 +1505,15 @@ mode); a store reports a custom driver's, thrown or rejected, to the page's `err
 | `set` | `(key: string, value: unknown): void \| Promise<void>` |  |
 | `remove` | `(key: string): void \| Promise<void>` |  |
 
+#### `StoreData`
+
+A store's data by field, as `$snapshot()` gives it: the value of each signal, and each `reactive` object. A read-only
+field is optional: a `readonly(signal)` is there and a computed is not, and one type stands for both.
+
+```ts
+type StoreData<T> = FieldsOf<T, 'state'> & Partial<FieldsOf<T, 'readonly'>>
+```
+
 #### `StoreDefinition`
 
 | Member | Type | What it is |
@@ -1510,23 +1530,26 @@ Undo and redo for a store (`history()`); loaded only by apps that use it.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `attach` | `(host: HistoryHost): HistoryControls` |  |
+| `~fields?` | `K` | Type only: the fields it was limited to, which its store has to have. |
 
 #### `StoreMeta`
+
+What `useStore` adds to the fields `T` of a store.
 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `$id` | `string` | The store's id, and `:<key>` for a keyed instance. |
 | `$ready` | `Promise<void>` | Resolves once the store holds what it starts with: persisted data has been loaded (or its read failed), and an async `schema` has checked what arrived. At once without either. |
 | `$hydrated` | `ReadonlySignal<boolean>` | True after persisted data has been applied. |
-| `$snapshot` | `(): Data` | Plain values of every writable signal field. |
-| `$patch` | `(data: Data): void` | Sets several fields at once (one batch). |
-| `$reset` | `(fields?: K[]): void` | Back to the values the store was created with (`setup`'s): all fields, or these. |
-| `$revert` | `(fields?: K[]): void` | Back to the baseline (the data the store started from, or the last `$commit`): all fields, or these. |
+| `$snapshot` | `(): StoreData<T>` | Plain values of every writable signal field. |
+| `$patch` | `(data: StorePatch<T>): void` | Sets several fields at once (one batch). |
+| `$reset` | `(fields?: (keyof StoreData<T> & string)[]): void` | Back to the values the store was created with (`setup`'s): all fields, or these. |
+| `$revert` | `(fields?: (keyof StoreData<T> & string)[]): void` | Back to the baseline (the data the store started from, or the last `$commit`): all fields, or these. |
 | `$commit` | `(saved?: object): void` | The current state becomes the baseline: nothing is dirty. With what was saved (a `$snapshot()` taken before the request), that is the baseline, and what changed while the request ran stays dirty. |
 | `$dirty` | `ReadonlySignal<boolean>` | Whether anything differs from the baseline, compared all the way down. |
-| `$isDirty` | `(field: K): boolean` |  |
+| `$isDirty` | `(field: keyof StoreData<T> & string): boolean` |  |
 | `$changes` | `(): Changes` | What differs from the baseline, by path. |
-| `$subscribe` | `(fn: (state: Data, changes: Changes) => void, options?: { fields?: K[]; }): () => void` | Calls `fn` after each change (all fields, or these), outside components; returns the unsubscribe. |
+| `$subscribe` | `(fn: (state: StoreData<T>, changes: Changes) => void, options?: { fields?: (keyof StoreData<T> & string)[]; }): () => void` | Calls `fn` after each change (all fields, or these), outside components; returns the unsubscribe. |
 | `$dispose` | `(): void` | Ends this instance: its effects, saving and cross-tab sync stop, and later writes are dropped. |
 | `$undo` | `(): void` | With `history()`: one step back, or forward again. |
 | `$redo` | `(): void` |  |
@@ -1543,12 +1566,20 @@ Undo and redo for a store (`history()`); loaded only by apps that use it.
 | `reconcile?` | `boolean \| ReconcileOptions` | Data from outside (the server's snapshot, the saved copy, other tabs) keeps the objects that didn't change, so equal data updates nothing (RFC 0016). `key` names the field that identifies array items (default `'id'`); `false` writes the data as it comes. Default `true`. |
 | `schema?` | `StandardSchemaV1` | Checks data arriving from outside (the server's snapshot, the saved copy, other tabs) with any Standard Schema (`s.object(…)`, Zod, Valibot, ArkType…). What it rejects is dropped, and shown in development; what it accepts is what it parsed to. |
 | `guard?` | `'dirty' \| { message: string \| (() => string); }` | `'dirty'`: while the store differs from its baseline, leaving the page asks first (a client navigation, a reload, closing the tab). `{ message }` words the question a client navigation asks. |
-| `history?` | `StoreHistory` | Undo and redo: `history()`, with its options. Without it `$undo` and `$redo` do nothing. |
+| `history?` | `StoreHistory<keyof StoreData<T> & string>` | Undo and redo: `history()`, with its options. Without it `$undo` and `$redo` do nothing. |
 | `writable?` | `boolean` | `false`: only the store's own functions change it. `$patch`, `$reset` and `$revert` leave its type (pair it with `readonly(signal)` for its fields). Saving, other tabs and the server's data still apply. Default `true`. |
 | `routes?` | `string[]` | The paths the store lives on, as header rules match them: `/checkout` exactly, `/checkout/*` everything under it. Leaving them by client navigation ends the instance and clears its saved copy; in development, using it elsewhere is an error. |
 | `scope?` | `'request' \| 'session' \| 'app' \| 'browser'` | Which instance `useStore` gets on the server (RFC 0016). In the browser every scope is the page's one instance. |
-| `handoff?` | `boolean \| (keyof T & string)[]` | What goes to the browser with a page that uses the store: `true` (the default, except for `app`), `false`, or the fields that may (server-only fields such as tokens never reach the HTML). |
-| `sync?` | `boolean` | `true` on an `app` store: every server instance (process, server or isolate) keeps it in step through the app's pub/sub adapter (`drivers.pubsub` in src/hooks.ts). Each change is published, and of two changes to one field the later one wins on every instance. Without an adapter it warns, and each instance keeps its own. Default `false`. |
+| `handoff?` | `boolean \| (keyof StoreData<T> & string)[]` | What goes to the browser with a page that uses the store: `true` (the default, except for `app`), `false`, or the fields that may (server-only fields such as tokens never reach the HTML). |
+| `sync?` | `boolean` | `true` on an `app` store: every server instance (process, server or isolate) keeps it in step through the app's pub/sub adapter (`drivers.pubsub` in src/hooks.ts). Each change is published, and of two changes to one field the later one wins on every instance. Without an adapter it warns, and only the workers of one server share it, as they do by default (`server.workers`), save for instances of classes and changes over 64 KB. `false`: each worker keeps its own. |
+
+#### `StorePatch`
+
+What `$patch()` takes: any of a store's fields that hold state, without the read-only ones.
+
+```ts
+type StorePatch<T> = Partial<FieldsOf<T, 'state'>>
+```
 
 #### `UseStoreOptions`
 
@@ -1727,7 +1758,7 @@ Navigation state and hooks. See [Navigation](/docs/navigation).
 | --- | --- |
 | `afterNavigate` | Runs after every client navigation has rendered. |
 | `beforeNavigate` | Runs before every client navigation. |
-| `closeLayers` | Closes layers above the history entry we arrived at. |
+| `closeLayers` | What Back and Forward do to overlays, told the state of the entry arrived at. |
 | `historyLayer` | Gives an open overlay (dialog, menu, sheet) its own history entry, so the back button (Android back, iOS swipe, browser back) closes it instead of leaving the page. |
 | `href` | A link to a route, checked by the compiler. |
 | `navigate` | Goes to `href`. |
@@ -1755,7 +1786,8 @@ function beforeNavigate(guard: Guard): () => void
 
 #### `closeLayers`
 
-Closes layers above the history entry we arrived at. Returns true if any were closed.
+What Back and Forward do to overlays, told the state of the entry arrived at. Returns true if the page stays: for
+our own step, and for one from the entry of an overlay to one under it.
 
 ```ts
 function closeLayers(state: unknown): boolean
@@ -2042,10 +2074,11 @@ function localeHandler(manifest: LocaleManifest): (request: Request, next: (requ
 
 #### `localePage`
 
-Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools.
+Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools. `slashes`: the
+app's `trailingSlash`, so that each link is an address that answers without a redirect.
 
 ```ts
-function localePage(o: LocaleManifest, path: string, origin?: string, search?: string, protocol?: string): {
+function localePage(o: LocaleManifest, path: string, origin?: string, search?: string, protocol?: string, slashes?: TrailingSlash): {
     languages: {
         code: string;
         og: string;
@@ -2120,7 +2153,8 @@ function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleResolution
 
 Drops the cached copy of `path` (and its query-string variants) for every host and locale, so the next
 request renders it fresh. Call it after changing data, from an action or an endpoint: a render of the page
-that is on its way when it is called read the data before, and is not cached.
+that is on its way when it is called read the data before, and is not cached. With several workers on this machine
+(`server.workers`), each drops its copy.
 
 ```ts
 function revalidatePath(path: string): Promise<void>
@@ -2129,9 +2163,10 @@ function revalidatePath(path: string): Promise<void>
 #### `revalidateTag`
 
 Drops every cached copy whose route lists `tag` in `revalidate.tags`, in every app this instance serves, so
-the next request renders it fresh. A render of such a copy on its way when it is called is not cached. The tags
-are this instance's: with a store shared between instances, call it where the copies were made. With `app.cdn`,
-the host's CDN drops its copies of the tag too (a failed purge is logged, not thrown).
+the next request renders it fresh. A render of such a copy on its way when it is called is not cached. This
+instance serves no older copy from then on, however many its store holds, and neither do the other workers of its
+machine. Other servers that share the store go on with the copies this one never saw. With `app.cdn`, the host's
+CDN drops its copies of the tag too (a failed purge is logged, not thrown).
 
 ```ts
 function revalidateTag(tag: string): Promise<void>
@@ -2263,7 +2298,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `SqlStatement` | One statement of a `batch`. |
 | `StoredFile` | A stored file. |
 | `TlsInfo` | `ctx.tls`. |
-| `TypedResponse` | A `Response` that remembers the type of its JSON body, for the typed API client (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). |
+| `TypedResponse` | A `Response` that remembers the type of its JSON body, as the client reads it, for the typed API client (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). |
 | `VerifyWebhookOptions` | `verifyWebhook()`'s options. |
 | `WebhookEvent` | A delivery that passed. |
 | `WebhookHeaders` | The headers of a signed delivery, to send with its body (a type, so it is a `HeadersInit` as is). |
@@ -2501,6 +2536,7 @@ export const drivers = {
 | `kvs?` | `Record<string, DriverSource<KvStore>>` | Named KV stores, `ctx.kvs.<name>`, next to those of `data.kvs`. |
 | `dbs?` | `Record<string, DriverSource<Database>>` | Named databases, `ctx.dbs.<name>`, next to those of `data.dbs`. |
 | `pubsub?` | `DriverSource<PubSub>` | The broker between the app's server instances (RFC 0016): `app` stores with `sync: true` and realtime rooms reach every instance through it. None by default: each instance keeps its own. |
+| `queue?` | `DriverSource<JobQueue>` | Where the jobs of `src/jobs` wait, in place of `jobs.driver`: a broker's queue, or `databaseQueue(db)` on a database of its own. Its `lock` has to hold for every instance of the app. |
 
 #### `DriverSource`
 
@@ -2545,8 +2581,8 @@ Files by key (`avatars/ann.png`): R2 on Workers, a folder on servers.
 #### `HandleError`
 
 `handleError` in `src/hooks.ts`: told of every unexpected error on the server (loaders, actions, endpoints,
-rendering, streaming, regeneration, error pages), to report it (Sentry, your own system). What it returns is not
-used, and an error it throws is logged, never shown.
+rendering, streaming, regeneration, error pages, channels), to report it (Sentry, your own system). What it returns
+is not used, and an error it throws is logged, never shown.
 
 ```ts
 type HandleError = (input: {
@@ -2555,7 +2591,7 @@ type HandleError = (input: {
     /** The status the visitor gets (500 for most; 200 when a streamed region or a regeneration failed). */
     status: number;
     /** Where it happened. */
-    where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background';
+    where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background' | 'channel';
 } | {
     error: unknown;
     /** The job's context (`src/jobs`): its last attempt failed, and it is a dead letter now. */
@@ -2595,9 +2631,7 @@ What hooks get: a request past routing, so `ctx.route.id` is always set: a route
 (`'/_fyrqo/ch/chat'`) when the request opens a channel connection.
 
 ```ts
-type HookRequestContext = RequestContext & {
-    route: RouteInfo<AnyRouteId | ChannelPath>;
-}
+type HookRequestContext = PluginContext & PluginValues
 ```
 
 #### `Init`
@@ -2660,12 +2694,12 @@ The request, as resolution reads it.
 
 #### `Platform`
 
-What the host passes with each request: Cloudflare's `env`, `ctx` and `cf`, and so on. Empty
-here; `fyrqo sync` fills it in for the configured adapter (`.fyrqo/types/cloudflare.d.ts`), so
-`ctx.platform.env.DB` is typed without a cast.
+What the host passes with each request. `fyrqo sync` adds Cloudflare's `env`, `ctx` and `cf`
+(`.fyrqo/types/cloudflare.d.ts`), so `ctx.platform.env.DB` is typed without a cast. For another host, the app names
+the `env` it reads in a declaration of its own.
 
 ```ts
-interface Platform {
+interface Platform extends ServerPlatform {
 }
 ```
 
@@ -2710,11 +2744,9 @@ What a plugin's build step is told.
 What a plugin's hooks get (`definePlugin`): a routed request's context without what other plugins add, so a
 plugin's types never depend on the app's list. Its own `derive` result is added to it.
 
-```ts
-type PluginContext = OwnContext<Params> & {
-    route: RouteInfo<AnyRouteId | ChannelPath>;
-}
-```
+| Member | Type | What it is |
+| --- | --- | --- |
+| `route` | `RouteInfo<AnyRouteId \| ChannelPath>` | The route the request matched, or the channel it opens: `ctx.route.id` is always set. |
 
 #### `PluginRoute`
 
@@ -3042,12 +3074,12 @@ A stored file: its bytes as a stream, and what is known about it.
 
 #### `TypedResponse`
 
-A `Response` that remembers the type of its JSON body, for the typed API client
+A `Response` that remembers the type of its JSON body, as the client reads it, for the typed API client
 (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). Types only.
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `~data?` | `() => T` |  |
+| `~data?` | `() => FromJson<T>` |  |
 
 #### `VerifyWebhookOptions`
 
@@ -3498,7 +3530,8 @@ What a deployment adapter receives after `fyrqo build`.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `root` | `string` |  |
-| `outDir` | `string` | `dist` by default. |
+| `outDir` | `string` | The folder the build is made in. It takes the place of the config's `outDir` (`dist`) when all has succeeded. |
+| `finalPath?` | `(path: string) => string` | Where a file of `outDir` is after the build. For a path that is written down: in a config file of the host, in a script. In what `log` is given and in errors it is done already. |
 | `clientDir` | `string` | Static assets to serve as-is: `public/` plus the hashed bundles under `assetsPrefix` (`/_fyrqo/*`). |
 | `srcDir?` | `string` | The app's sources (`srcDir`), for adapters that read files there (Cloudflare's `src/worker.ts`). |
 | `workDir?` | `string` | Fyrqo's work folder (`workDir`, `.fyrqo` by default), absolute: generated files and caches go here. |
@@ -3555,7 +3588,7 @@ What `types` and `devPlatform` receive.
 | `securityCheck?` | `'enforce' \| 'document'` | `'document'` (the default): the schemes only go into the document and the typed client, and checking the credential is the app's. `'enforce'`: a request without the credential a route's `security` needs is also a 401. |
 | `version?` | `{ header: string; /** Where a version's endpoints are, below `api.base`, `{version}` in its last segment. Default `/v{version}`. */ path?: string; /** The version of a request without the header. Default: none (routed as its path says). */ default?: string; }` | Versions picked by a request header as well as by path: `{ header: 'Api-Version' }` routes `/users` with `Api-Version: 2` to `src/routes/v2/users` (`path`, below `api.base`: `'/v{version}'`), when it exists. |
 | `base?` | `string` | Serves every endpoint under this prefix without moving its folder: `'/v1'` answers `src/routes/users/+server.ts` at `/v1/users`. Pages stay where their folders put them. Default: none. |
-| `validateResponses?` | `Env<boolean>` | Checks each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Default: on in `fyrqo dev` and tests, off in `preview` and production builds (which then carry none of it). |
+| `validateResponses?` | `Env<boolean>` | Checks each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Also what a channel sends, against its contract: a reply that differs fails its call, an event that differs is named in the log. Default: on in `fyrqo dev` and tests, off in `preview` and production builds. |
 | `docs?` | `Omit<ApiDocsOptions, 'tryIt' \| 'services' \| 'client'> & { /** * The API reference page. Default `false`. No guard and no `before` hook runs for it: check `ctx.url.pathname` in * `handle` if it needs auth. */ enabled?: Env<boolean>; /** `clients` whose documents get a reference page too, at `<path>/<name>`, with a service switcher. */ clients?: string[]; /** Default `/docs/api`. */ path?: string; tryIt?: Env<boolean>; /** Write the page as static HTML at build time. */ staticExport?: { enabled: boolean; out?: string; }; }` |  |
 
 #### `BackendOptions`
@@ -3593,6 +3626,8 @@ Overrides from the command line; they win over the environment and the config fi
 | --- | --- | --- |
 | `resources?` | `Resources` |  |
 | `runtime?` | `string \| undefined` |  |
+| `hosts?` | `string[] \| undefined` | `--allow-host`: names besides `dev.hosts`. |
+| `routes?` | `RouteLists \| undefined` | `fyrqo build --include / --exclude`: besides `backend.routes`. |
 
 #### `CssOptions`
 
@@ -3669,13 +3704,13 @@ A running dev platform (see `Adapter.devPlatform`).
 | `budgets?` | `Budgets` | Size budgets enforced by `fyrqo build`. |
 | `sourcemap?` | `boolean \| 'hidden'` | Source maps of a production build. `'hidden'`: written to `dist/sourcemaps/`, never served or linked, for an error reporter to read stacks with; `true`: next to the files, linked, so anyone can read the source. The dev server always has them. |
 | `sbom?` | `boolean` | Write the app's SBOM (CycloneDX JSON) to `dist/sbom.cdx.json` on every production build: its npm packages, those bundled into the browser build, and the crates of the Rust server binary. `fyrqo build --sbom` turns it on for one build. |
-| `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 8 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
+| `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 9 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
 | `port?` | `number` | Dev server port; preview uses the next one. Taken ports fall through to the next free one. |
 | `portAttempts?` | `number` | How many ports dev/preview try when the port is taken. |
 | `services?` | `Record<string, ServiceConfig>` | Named applications. Each inherits the root config and can set routes, CORS, plugins, localization, adapter and other app options inline or in an optional `defineService()` file. `fyrqo build` writes `dist/<name>/` for each, `fyrqo dev` runs them all, `fyrqo start <name>` runs one. Default: none (the app is one service). |
 | `defaultService?` | `string` | Named app to select for dev, preview and build when no name is given. Use --all for the workspace. |
 | `isolation?` | `Isolation` | Services: a service's runtime import of another service's code (its routes, hooks, channels, jobs, start file or folder). Types and shared code are fine. `'warn'` (default), `'error'` fails the build, `'off'` never checks. |
-| `dev?` | `{ /** Each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */ servicePorts?: boolean; }` | `fyrqo dev` with `services`. |
+| `dev?` | `{ /** * Host names that the dev server answers for, besides `localhost`, `*.localhost`, addresses, the `hosts` of a * service, the domains of `i18n` and its `site`: `['app.test']` behind a proxy, `['.example.com']` with subdomains. */ hosts?: string[]; /** With `services`: each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */ servicePorts?: boolean; }` | `fyrqo dev`. |
 
 #### `I18nConfig`
 
@@ -3701,7 +3736,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `cookie?` | `{ name?: string; maxAge?: number; } \| false` |  |
 | `editor?` | `boolean` | Enable a loopback-only catalog editor on the development server. |
 | `pseudo?` | `string` | Preview an expanded pseudo-translation in this existing locale during development. |
-| `ai?` | `{ /** Draft missing messages after successful development builds. */ dev?: boolean; requestsPerMinute?: number; requestsPerHour?: number; requestsPerDay?: number; tokensPerMinute?: number; tokensPerDay?: number; /** Only messages in these source globs can leave the project. */ include: readonly string[]; provider?: TranslationProvider \| { command: readonly [string, ...string[]]; } \| { endpoint: string; tokenEnv?: string; }; store?: TranslationStore; batch?: { maxMessages?: number; maxTokens?: number; }; timeoutMs?: number; retries?: number; costPerMillion?: number; glossary?: Record<string, string \| false>; instructions?: string; }` | Drafting is explicit. A production build never calls a provider. |
+| `ai?` | `{ /** Draft missing messages after successful development builds. */ dev?: boolean; requestsPerMinute?: number; requestsPerHour?: number; requestsPerDay?: number; tokensPerMinute?: number; tokensPerDay?: number; /** Only messages in these source globs can leave the project. */ include: readonly string[]; provider?: TranslationProvider \| { command: readonly [string, ...string[]]; } \| { endpoint: string; tokenEnv?: string; }; store?: TranslationStore; batch?: { maxMessages?: number; maxTokens?: number; }; timeoutMs?: number; retries?: number; costPerMillion?: number; /** * Terms, matched as whole words. `false` keeps one as it is: a draft without it is refused. A text is its * translation: the provider gets it, and `fyrqo i18n review` names it where a draft has another word. */ glossary?: Record<string, string \| false>; instructions?: string; }` | Drafting is explicit. A production build never calls a provider. |
 | `authored?` | `string[]` | Locales written by people, never machine-translated. |
 | `from?` | `Record<string, string>` | The language each locale is translated from. |
 | `sourceByPath?` | `Record<string, string>` | Glob → source language, for code written in another language. |
@@ -3713,13 +3748,13 @@ A running dev platform (see `Adapter.devPlatform`).
 | `dir?` | `string` |  |
 | `format?` | `'po' \| 'json'` |  |
 | `attributes?` | `string[]` |  |
-| `manifests?` | `string[]` | Custom Elements Manifests with translatable attributes, by package path or file. |
+| `manifests?` | `string[]` | Custom Elements Manifests by package path or file: which attributes of a tag are text, and which are links. |
 | `protect?` | `(text: string) => readonly string[]` | Build-only extractor for tokens that must keep identical spelling and counts after translation. |
 | `content?` | `readonly { include: string; fields: readonly string[]; /** Neutral page patterns that use these fields, independent of shared module imports. */ routes?: readonly string[]; extract?: (source: string, file: string) => readonly { field: string; /** Overrides the rule's pages for this field. */ routes?: readonly string[]; text: string; line: number; context?: string; notes?: string[]; }[]; }[]` | Explicit text fields in JSON, Markdown or a custom document format. |
 | `scripts?` | `string[]` |  |
 | `translatePaths?` | `boolean` | Collect route segments and publish translated links with prefix or domain routing. |
 | `switch?` | `'swap' \| 'reload'` |  |
-| `site?` | `string` | Absolute origin for alternate, canonical and sitemap URLs. |
+| `site?` | `string` | Absolute origin for alternate, canonical and sitemap URLs, and in the `url` of prerendered pages. |
 | `crawlers?` | `string[]` | User agents never redirected by `Accept-Language`, as substrings (any case): crawlers index every locale from its own URL. Replaces the built-in list of search and link-preview bots. A client that sends no `Accept-Language` is never redirected either way. |
 | `redirectStatus?` | `301 \| 302 \| 303 \| 307 \| 308` | Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale. Default 302. |
 
@@ -3805,7 +3840,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `services` | `Record<string, ServiceConfig>` | `services` as written (each one's entry); `{}` without. |
 | `defaultService?` | `string` |  |
 | `isolation` | `Isolation` |  |
-| `dev` | `{ servicePorts: boolean; }` |  |
+| `dev` | `{ servicePorts: boolean; hosts: readonly string[]; }` |  |
 | `service?` | `ResolvedService` | Set when this config is one service's (`loadConfig(root, stage, overrides, name)`). |
 
 #### `ResolvedI18n`
@@ -3843,6 +3878,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `fuzzy` | `'source' \| 'show'` |  |
 | `fuzzyMatch` | `number` |  |
 | `dir` | `string` | Absolute. |
+| `shared?` | `boolean` | Several services keep their translations in `dir`: what one of them does not use belongs to another. |
 | `format` | `'po' \| 'json'` |  |
 | `attributes` | `string[]` |  |
 | `manifests` | `string[]` |  |
@@ -3972,6 +4008,11 @@ function fyrqo(options?: FyrqoViteOptions): {
         ssr: {
             noExternal: string[];
         };
+        worker: {
+            plugins: () => {
+                name: string;
+            }[];
+        };
         environments: {
             client: {
                 define: {
@@ -3984,7 +4025,13 @@ function fyrqo(options?: FyrqoViteOptions): {
     resolveId(source: string, _importer?: string, context?: TransformContext): string | null;
     transform(source: string, id: string, context?: TransformContext): {
         code: string;
-        map: null;
+        map: {
+            version: 3;
+            names: never[];
+            sources: string[];
+            sourcesContent: string[];
+            mappings: string;
+        };
     } | null;
     /** A new build and a changed file (`hotUpdate` follows): the hooks are read again. */
     buildStart: () => void;
@@ -4092,7 +4139,8 @@ The typed client for the app's own endpoints. See [Serving some routes](/docs/ap
 #### `ApiError`
 
 A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
-`null`). `isApiError<typeof getUser>(e)` types `problem` by `status`.
+`null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
+`isApiError<typeof getUser>(e)` types `problem` by `status`.
 
 ```ts
 class ApiError<F extends {
@@ -4134,7 +4182,7 @@ Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI pat
 hooks apply to every call; a call's own `timeout` and `retry` win.
 
 ```ts
-function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
+function createClient<P = AppPaths>(options?: ClientOptions): Client<P>
 ```
 
 #### `createDataClient`
@@ -4142,7 +4190,7 @@ function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Clien
 Create the opt-in data client. JSON-only clients tree-shake the file, cursor and event code.
 
 ```ts
-function createDataClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): DataClient<P>
+function createDataClient<P = AppPaths>(options?: ClientOptions): DataClient<P>
 ```
 
 #### `credentials`
@@ -4176,6 +4224,7 @@ function isApiError<E = never, M extends HttpMethod = 'GET'>(error: unknown): er
 | `ApiResult` | What a call with `throw. |
 | `ApiSchemas` | Named schemas (`components.schemas`), filled in by the generated declarations. |
 | `ApiWebhooks` | The payload of each webhook the document lists (`api.webhooks`), by event name. |
+| `AppPaths` | Every path of the app's own API. |
 | `AuthHook` | The credential for `scheme` (a token, a key), or nothing to send none. |
 | `AuthScheme` | A scheme an operation asked for (a 401's `WWW-Authenticate`). |
 | `BackoffOptions` |  |
@@ -4204,7 +4253,7 @@ function isApiError<E = never, M extends HttpMethod = 'GET'>(error: unknown): er
 | `Result` | What a call with `throw. |
 | `RetryContext` | What a retry policy is told about a try that failed. |
 | `RetryPolicy` | Milliseconds to wait before the next try, or `undefined` to stop and fail with what the last try got. |
-| `RoutePaths` | The app's endpoints by route id, typed from their modules; when the OpenAPI document describes the same path, its schema-derived types win. |
+| `RoutePaths` | The app's endpoints by route id, typed from their modules. |
 | `ServiceApi` | One service's endpoints (RFC 0031 §3), by route id. |
 | `Services` | This repository's services (RFC 0031 §3), by the name `services` gives each in the config. |
 | `SuccessStatus` | Every 2xx status. |
@@ -4251,6 +4300,14 @@ Filled in by the generated declarations.
 ```ts
 interface ApiWebhooks {
 }
+```
+
+#### `AppPaths`
+
+Every path of the app's own API: a route id, or a path as its OpenAPI document spells it.
+
+```ts
+type AppPaths = RoutePaths & Omit<ApiPaths, keyof RoutePaths>
 ```
 
 #### `AuthHook`
@@ -4472,13 +4529,13 @@ type RequestHook = (request: ClientRequest) => unknown
 
 #### `RequestOf`
 
-Everything a call sends.
+Everything a call sends: a field with a default may be left out, and a transform is still to come.
 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `params` | `Params<E, M>` |  |
-| `query` | `Query<E, M>` |  |
-| `body` | `Body<E, M>` |  |
+| `query` | `Field<Sent<Found<E, M>>, 'query', Record<string, never>>` |  |
+| `body` | `Field<Sent<Found<E, M>>, 'body', undefined>` |  |
 | `headers` | `Headers` |  |
 
 #### `ResponseHook`
@@ -4523,8 +4580,8 @@ What a retry policy is told about a try that failed.
 | `attempt` | `number` | Tries made so far: 1 after the first. |
 | `method` | `string` | The request's method, upper case. |
 | `headers` | `Headers` | The request's headers: an `Idempotency-Key` makes any method safe to send again. |
-| `response` | `Response \| undefined` | The answer, when there was one (a status that is not 2xx). |
-| `error` | `unknown` | What `fetch` threw, when there was no answer (a network failure, a `TimeoutError`). |
+| `response` | `Response \| undefined` | The answer, when there was one: of a status that is not 2xx, or a 2xx that could not be read (`error`). |
+| `error` | `unknown` | What was thrown when no answer came (a network failure, a `TimeoutError`) or a 2xx broke off. |
 
 #### `RetryPolicy`
 
@@ -4536,12 +4593,12 @@ type RetryPolicy = (failure: RetryContext) => number | undefined
 
 #### `RoutePaths`
 
-The app's endpoints by route id, typed from their modules; when the OpenAPI document
-describes the same path, its schema-derived types win.
+The app's endpoints by route id, typed from their modules: the same on every machine, whether or not a build has
+written the OpenAPI document's types (`ApiPaths`, by `/api/users/{id}`) there.
 
 ```ts
 type RoutePaths = {
-    [R in EndpointId]: OpenApiPath<R> extends keyof ApiPaths ? ApiPaths[OpenApiPath<R>] : EndpointOps<R>;
+    [R in EndpointId]: EndpointOps<R>;
 }
 ```
 
@@ -4645,7 +4702,8 @@ function apiDts(doc: Json, module?: string): string
 #### `ApiError`
 
 A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
-`null`). `isApiError<typeof getUser>(e)` types `problem` by `status`.
+`null`). Its `message` is the problem's `detail`, else its `title`; the text of `error(404, '…')`, say.
+`isApiError<typeof getUser>(e)` types `problem` by `status`.
 
 ```ts
 class ApiError<F extends {
@@ -4732,7 +4790,7 @@ Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI pat
 hooks apply to every call; a call's own `timeout` and `retry` win.
 
 ```ts
-function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
+function createClient<P = AppPaths>(options?: ClientOptions): Client<P>
 ```
 
 #### `EnumSchema`
@@ -4760,10 +4818,10 @@ function file(source: Response | Blob, options?: Download): Response
 The server side of a contract: validated, typed input, and a response that must match the contract's 2xx body
 (a `json()` of another type is a type error). The build checks the contract's method and path are the route's.
 As a page `action`, invalid input renders the page again with typed `form.values` and `form.errors` (a 400), and
-the handler may return data for the page.
+the handler may return data for the page. `(ctx: RequestContext<'/teams/[id]'>, input)` types `ctx.locals`.
 
 ```ts
-function implement<M extends HttpMethod, Path extends string, P extends SchemaSource | undefined, Q extends SchemaSource | undefined, B extends SchemaSource | undefined, Rs extends Responses>(c: Contract<M, Path, P, Q, B, Rs>, handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Answer<Rs> | Promise<Answer<Rs>>): TypedRouteHandler<P, Q, B, OkBody<Rs>, ResponseTypes<Rs>> & {
+function implement<M extends HttpMethod, Path extends string, P extends SchemaSource | undefined, Q extends SchemaSource | undefined, B extends SchemaSource | undefined, Rs extends Responses, C extends RequestContext = RequestContext>(c: Contract<M, Path, P, Q, B, Rs>, handler: (ctx: C, input: RouteInput<P, Q, B>) => Answer<Rs> | Promise<Answer<Rs>>): TypedRouteHandler<P, Q, B, OkBody<Rs>, ResponseTypes<Rs>> & {
     readonly contract: Contract<M, Path, P, Q, B, Rs>;
 }
 ```
@@ -4923,7 +4981,7 @@ const Problem: import("./schema.ts").ObjectSchema<{
 An RFC 9457 problem response.
 
 ```ts
-function problem(status: number, details?: ProblemDetails): Response
+function problem(status: number, details?: ProblemDetails): ProblemResponse
 ```
 
 #### `RawSchema`
@@ -4982,9 +5040,10 @@ function resolveSchema(source: SchemaSource | object): Resolved
 
 An endpoint with typed, validated input:
 `export const GET = route({ params: s.object({ id: s.string() }) }, async (ctx, { params }) => json(…))`
+`(ctx: RequestContext<'/teams/[id]'>, { body })` types what the layouts' and the file's hooks add to `ctx.locals`.
 
 ```ts
-function route<P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Returned = Response, H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[]>(spec: RouteSpec<P, Q, B, Rs, H>, handler: (ctx: HookRequestContext & {
+function route<P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Returned = Response, H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[], C extends RequestContext = HookRequestContext>(spec: RouteSpec<P, Q, B, Rs, H>, handler: (ctx: C & {
     locals: HookLocals<H[number]>;
 }, input: RouteInput<P, Q, B>) => Promise<Res> | (Res & Response)): TypedRouteHandler<P, Q, B, [
     OkBody<Rs>
@@ -5282,7 +5341,7 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `ResponseTypes` | Each declared response's body, by status (`{ 200. |
 | `RouteHandler` | What an endpoint built with `route()` carries for the document generator. |
 | `RouteInput` |  |
-| `RoutePaths` | The app's endpoints by route id, typed from their modules; when the OpenAPI document describes the same path, its schema-derived types win. |
+| `RoutePaths` | The app's endpoints by route id, typed from their modules. |
 | `RouteSpec` |  |
 | `RouteTypes` | What the typed client reads from a `route()` endpoint. |
 | `SchemaSource` | What a schema can be given as, wherever one goes. |
@@ -5409,7 +5468,7 @@ The text a form sent, by field: what goes back in its inputs.
 
 ```ts
 type FormValues<T> = {
-    readonly [K in FieldName<T>]?: string;
+    readonly [K in FieldName<T>]?: K extends keyof NonNullable<T> ? Sent<NonNullable<NonNullable<T>[K]>> : string;
 }
 ```
 
@@ -5558,13 +5617,13 @@ type Query<E, M extends HttpMethod = 'GET'> = Field<Op<E, M>, 'query', Record<st
 
 #### `RequestOf`
 
-Everything a call sends.
+Everything a call sends: a field with a default may be left out, and a transform is still to come.
 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `params` | `Params<E, M>` |  |
-| `query` | `Query<E, M>` |  |
-| `body` | `Body<E, M>` |  |
+| `query` | `Field<Sent<Found<E, M>>, 'query', Record<string, never>>` |  |
+| `body` | `Field<Sent<Found<E, M>>, 'body', undefined>` |  |
 | `headers` | `Headers` |  |
 
 #### `ResponseData`
@@ -5616,12 +5675,12 @@ What an endpoint built with `route()` carries for the document generator.
 
 #### `RoutePaths`
 
-The app's endpoints by route id, typed from their modules; when the OpenAPI document
-describes the same path, its schema-derived types win.
+The app's endpoints by route id, typed from their modules: the same on every machine, whether or not a build has
+written the OpenAPI document's types (`ApiPaths`, by `/api/users/{id}`) there.
 
 ```ts
 type RoutePaths = {
-    [R in EndpointId]: OpenApiPath<R> extends keyof ApiPaths ? ApiPaths[OpenApiPath<R>] : EndpointOps<R>;
+    [R in EndpointId]: EndpointOps<R>;
 }
 ```
 
@@ -5656,6 +5715,7 @@ What the typed client reads from a `route()` endpoint. Types only.
 | `params` | `In<P>` |  |
 | `query` | `In<Q>` |  |
 | `body` | `Body<B>` |  |
+| `input` | `{ params: [P] extends [undefined] ? Record<string, never> : InferInput<P>; query: [Q] extends [undefined] ? Record<string, never> : InferInput<Q>; body: [B] extends [undefined] ? undefined : InferInput<B>; }` | What a call sends for the three: a field with a default may be missing, and a transform is still to come. |
 | `response` | `R` | The 2xx schema of `responses`, else what the handler's `json()` returns. |
 | `responses` | `Rs` | Every declared response's body, by status. |
 
@@ -5826,6 +5886,7 @@ function webTransport(options?: Options): {
 | --- | --- |
 | `AsyncApiDocument` | An AsyncAPI 3 description of the application messages on selected channels, from the server's perspective. |
 | `ChannelContract` |  |
+| `ChannelFunctions` | What the channel module `M` exports for its `contract`. |
 | `ChannelId` | Names of the app's channels. |
 | `Channels` | The app's channels by name (`src/channels/<name>.ts`), filled in by `fyrqo sync`. |
 | `Conn` | What a channel handler receives. |
@@ -5855,6 +5916,18 @@ An AsyncAPI 3 description of the application messages on selected channels, from
 | --- | --- | --- |
 | `__channel` | `true` |  |
 
+#### `ChannelFunctions`
+
+What the channel module `M` exports for its `contract`: a function for each event of `client` and each call of
+`rpc`, which takes their data and gives the call's `output`. `fyrqo sync` writes the comparison down for every
+channel of the app (`.fyrqo/types/channels.ts`).
+
+```ts
+type ChannelFunctions<M> = Pick<ChannelModule, 'before' | 'join' | 'leave'> & (M extends {
+    contract: infer T;
+} ? Handlers<T> : unknown)
+```
+
 #### `ChannelId`
 
 Names of the app's channels.
@@ -5874,7 +5947,8 @@ interface Channels {
 
 #### `Conn`
 
-What a channel handler receives: this connection, its rooms, and the request it came from.
+What a channel handler receives: this connection, its rooms, and the request it came from. `Conn<typeof contract>`
+sends the contract's `server` events only, with their data.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -5883,11 +5957,11 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | `url` | `URL` | Route-like params: `{ name }` of the channel. |
 | `platform` | `Platform` | The host's bindings for the request that opened this connection (`ctx.platform`). |
 | `data` | `unknown` | This connection's presence data (`set()` it; others see it in `presence()`). |
-| `emit` | `(event: string, data?: unknown): void` | Sends an event to this connection. |
+| `emit` | `<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<Given<ServerEvents<T>[K]>>): void` | Sends an event to this connection. |
 | `join` | `(room: string): void` |  |
 | `leave` | `(room: string): void` |  |
-| `to` | `(room: string): { emit(event: string, data?: unknown): void; }` | Sends to everyone in a room (this connection too, if it is in it). |
-| `broadcast` | `(event: string, data?: unknown): void` | Sends to every connection of this channel. |
+| `to` | `(room: string): Pick<Conn<T>, 'emit'>` | Sends to everyone in a room (this connection too, if it is in it). |
+| `broadcast` | `<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<Given<ServerEvents<T>[K]>>): void` | Sends to every connection of this channel. |
 | `presence` | `(room: string): unknown[]` | Presence data of a room's members, in join order. |
 | `set` | `(data: unknown): void` |  |
 
@@ -5899,9 +5973,9 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | `transport` | `Transport \| null` |  |
 | `id` | `string \| null` | This connection's id (from the server's hello). |
 | `on` | `<K extends keyof ServerEvents<T> & string>(event: K, fn: (data: ServerEvents<T>[K]) => void): () => void` |  |
-| `onError` | `(fn: (problem: Problem) => void): () => void` | Errors the server sent for events (RPC errors reject the call instead). |
+| `onError` | `(fn: (problem: Problem) => void): () => void` | Errors the server sent for events (RPC errors reject the call instead), and why it refused the connection (401, 403): then the state is `closed`, and the next try comes after the next client navigation. |
 | `onState` | `(fn: (state: State) => void): () => void` |  |
-| `emit` | `<K extends keyof ClientEvents<T> & string>(event: K, data: ClientEvents<T>[K]): void` |  |
+| `emit` | `<K extends keyof ClientEvents<T> & string>(event: K, ...data: Sent<ClientEvents<T>[K]>): void` |  |
 | `rpc` | `RpcCalls<T>` |  |
 | `call` | `(method: string, input?: unknown): Promise<unknown>` |  |
 | `close` | `(): void` | Ends the connection. What was sent still arrives; calls without an answer fail. |
@@ -5914,7 +5988,7 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | `transport?` | `Exclude<Transport, 'webtransport'> \| 'auto' \| StreamTransport` | `auto` (default): the IPC transport when one is set, else WebSocket, then SSE. |
 | `ipc?` | `IpcTransport` | An in-process transport for this connection (default: the one `setIpcTransport` set). |
 | `reconnect?` | `{ min?: number; max?: number; } \| false` | Reconnect delays in ms: from `min`, doubling up to `max`. `false` turns reconnecting off. |
-| `heartbeat?` | `number` | Milliseconds between pings (WebSocket). |
+| `heartbeat?` | `number` | Milliseconds between pings (WebSocket). A connection that has answered none by the next one is opened again, and the new one has twice the time: a long message on a slow network looks the same. |
 | `timeout?` | `number` | Milliseconds an RPC may take. A call that times out (or meets `close()`) before it was sent is never sent. One that was sent may still run on the server: retry a mutation with an id of your own that the server checks. |
 | `room?` | `string` | A room to request. The channel must authorize and join it. On Cloudflare each room is its own Durable Object, and a connection lives in the one of the room it connected with. |
 
@@ -5934,7 +6008,7 @@ Where `peer` connects to, and how.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `to` | `string` | The other connection's id (`connection.id` on its side). |
-| `initiator` | `boolean` | This side starts the offer. |
+| `initiator` | `boolean` | Either side may offer. When both do at once, the offer of this one counts. The other side also leaves it the first one, for a second. `true` on one side only. |
 | `rtc?` | `RTCConfiguration` |  |
 | `event?` | `string` | Event name used for signalling. Default `signal`. |
 | `signal?` | `AbortSignal` | Abort to detach signalling and close the peer, also when leaving a page or shutting down a host. |
@@ -6123,7 +6197,7 @@ What a job's `run` receives.
 | `kvs` | `AppKvs` |  |
 | `dbs` | `AppDbs` |  |
 | `jobs` | `Jobs` |  |
-| `signal` | `AbortSignal` | Aborted when the run's `timeout` passes. |
+| `signal` | `AbortSignal` | Aborted when the run's `timeout` passes, or when a server that stops gives the job back to the queue. |
 
 #### `JobInfo`
 
@@ -6155,6 +6229,7 @@ A job's options.
 | `concurrency?` | `number` | Runs of this job at once, per process. Default 1. |
 | `schedule?` | `string` | A cron expression (`'0 2 * * *'`, `'@daily'`): the job runs on it, once across instances. |
 | `timezone?` | `string` | The schedule's IANA time zone (`'Europe/London'`). Default UTC. |
+| `overlap?` | `boolean` | Whether the schedule starts another run while the last one waits or runs. Default false: that run is left out. |
 
 #### `JobPayload`
 
@@ -6176,12 +6251,13 @@ claimed again once that has passed. `claim` counts the attempt, so a job that ki
 | `push` | `(job: JobRecord): Promise<string>` | Adds a job. With a `key`, the id of the waiting or running job with that key when there is one. |
 | `claim` | `(name: string, limit: number, now: number, until: number): Promise<JobRecord[]>` | Takes up to `limit` jobs of `name` due at `now`, holding them until `until`; their `attempts` counts this run. |
 | `complete` | `(id: string): Promise<void>` | A run that succeeded: the job is gone. |
-| `fail` | `(job: JobRecord, error: string, runAt: number \| null, now: number): Promise<void>` | A run that failed at `now`: back in the queue at `runAt`, or (`null`) a dead letter. |
+| `fail` | `(job: JobRecord, error: string, runAt: number \| null, now: number): Promise<void>` | A run that failed at `now`: back in the queue at `runAt`, or (`null`) a dead letter. Nothing changes when a later run holds the job by now, one with more `attempts`: a call that was not answered in time comes again. |
 | `release` | `(jobs: readonly JobRecord[]): Promise<void>` | Claimed jobs this worker gives back unrun (a stop past its grace period): due now, the attempt not counted. |
 | `failed` | `(limit: number): Promise<JobRecord[]>` | The dead letters, newest first. |
 | `retry` | `(id: string, now: number): Promise<boolean>` | A dead letter queued again, due now, its attempts from zero. False when there is none with that id. |
 | `lock` | `(key: string, now: number, until: number): Promise<boolean>` | Takes `key` until `until` (ms): true for the first caller only. One run per schedule tick across instances. |
 | `unlock?` | `(key: string, until: number): Promise<void>` | Undo a schedule reservation when storing its job failed. |
+| `names?` | `(now: number): Promise<{ name: string; jobs: number; }[]>` | How many jobs of each name are due at `now` and not held: the log tells of those that no build knows any more. |
 
 #### `JobRecord`
 
@@ -6372,14 +6448,15 @@ function navigateLocale(code: string): Promise<void>
 
 #### `plural`
 
-The form for `n`, with `#` replaced by it: `plural(count, { one: '# item', other: '# items' })`.
-Extracted as one message; the compiler adds its `id` (and `lang`, for code in another language).
+The form for `n`, with `#` replaced by it: `plural(count, { one: '# item', other: '# items' })`. Extracted as one
+message. The compiler writes the forms as message texts and adds the `id`, `lang` for code in another language and
+`slots` for the other values in them. Forms without an `id` are plain text.
 
 ```ts
 function plural(n: number, forms: {
     [category: string]: string | undefined;
     other: string;
-}, id?: number, lang?: string): string
+}, id?: number, lang?: string, slots?: Record<string, unknown>): string
 ```
 
 #### `rememberLocale`
@@ -6468,7 +6545,7 @@ function translationStore(options: {
 | `I18nState` | The request's locale, in the render scope (set by the server for each request). |
 | `LocaleInfo` | A locale and its own name (`Español`), for language pickers. |
 | `MessageCatalog` | A per-locale dictionary from `fyrqo i18n export --locale <code>` for offline indexing. |
-| `SwapHooks` | What the client router (or the swap) calls around a page swap. |
+| `SwapHooks` | What is called around a page swap. |
 | `Tag` | A message's tag. |
 | `TranslationBatch` | A batch for one locale, translated from `from` (the source, or the locale's `from`). |
 | `TranslationProvider` | Function provider for a translation job. |
@@ -6507,10 +6584,10 @@ What the build defines in server and client bundles: the `i18n` options the runt
 | `routing` | `I18nRouting` |  |
 | `domains` | `Record<string, string>` |  |
 | `queryParam` | `string` |  |
-| `detect?` | `('url' \| 'cookie' \| 'header' \| 'country')[]` | Only where a page has one address for all its languages. |
 | `cookie` | `I18nCookie \| false` |  |
 | `switch` | `'swap' \| 'reload'` |  |
 | `unlocalized` | `string[]` | Path prefixes links never localize (the app's API folders). |
+| `neutral?` | `string` | The pages that open in the reader's language (`LinkOptions.neutral`). |
 
 #### `I18nState`
 
@@ -6547,7 +6624,8 @@ A per-locale dictionary from `fyrqo i18n export --locale <code>` for offline ind
 
 #### `SwapHooks`
 
-What the client router (or the swap) calls around a page swap: catalogs first, then the locale.
+What is called around a page swap: `prepare` loads the catalogs of the next page, `apply` sets its locale. The client
+router loads catalogs by itself, as it can change pages before an island has loaded this module.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -6744,7 +6822,7 @@ A key without an origin matches any origin. Keys of the app's own operations are
 request no key matches fails with a 501 that names it, so a missing mock is never a silent network call.
 
 ```ts
-function mockFetch<P = ApiPaths & RoutePaths>(routes: MockRoutes<P>): MockedFetch
+function mockFetch<P = AppPaths>(routes: MockRoutes<P>): MockedFetch
 ```
 
 #### `pluginConformance`
@@ -6783,7 +6861,7 @@ Calls the app in-process, through real routing, hooks, validation and rules, wit
 `createClient`: `await testClient(app).get('/api/posts/{id}', { params: { id: 1 } })`.
 
 ```ts
-function testClient<P = ApiPaths & RoutePaths>(app: App, options?: TestClientOptions): TestClient<P>
+function testClient<P = AppPaths>(app: App, options?: TestClientOptions): TestClient<P>
 ```
 
 #### `testStore`
@@ -6884,7 +6962,7 @@ type ContextJobs = Jobs | Record<string, Job>
 | `route?` | `NonNullable<RouteInfo['id']>` | `ctx.route.id`: the route's id (`'/blog/[slug]'`). Default: the URL's path. |
 | `search?` | `Record<string, unknown>` |  |
 | `locals?` | `Record<string, unknown>` |  |
-| `platform?` | `Platform` |  |
+| `platform?` | `Platform \| Record<string, unknown>` | What the host would pass, as far as the test needs it. |
 | `kv?` | `AppKv` | Default: in memory, fresh for each context. |
 | `db?` | `AppDatabase` | Default: a temporary SQLite database, fresh for each context. Give your own driver to test with it. |
 | `files?` | `AppFiles` | Default: in memory, fresh for each context. |
@@ -6960,7 +7038,7 @@ must answer with its response type; any other key (another service, a path the a
 answer.
 
 ```ts
-type MockRoutes<P = ApiPaths & RoutePaths> = {
+type MockRoutes<P = AppPaths> = {
     [Key in OperationKey<P>]?: MockAnswer<ResponseOf<P, Key>>;
 } & Record<string, MockAnswer>
 ```
@@ -8145,9 +8223,7 @@ What hooks get: a request past routing, so `ctx.route.id` is always set: a route
 (`'/_fyrqo/ch/chat'`) when the request opens a channel connection.
 
 ```ts
-type HookRequestContext = RequestContext & {
-    route: RouteInfo<AnyRouteId | ChannelPath>;
-}
+type HookRequestContext = PluginContext & PluginValues
 ```
 
 #### `HooksFile`
@@ -8314,12 +8390,12 @@ type PageProps<R = unknown, P extends Params = Params> = IsId<R> extends true ? 
 
 #### `Platform`
 
-What the host passes with each request: Cloudflare's `env`, `ctx` and `cf`, and so on. Empty
-here; `fyrqo sync` fills it in for the configured adapter (`.fyrqo/types/cloudflare.d.ts`), so
-`ctx.platform.env.DB` is typed without a cast.
+What the host passes with each request. `fyrqo sync` adds Cloudflare's `env`, `ctx` and `cf`
+(`.fyrqo/types/cloudflare.d.ts`), so `ctx.platform.env.DB` is typed without a cast. For another host, the app names
+the `env` it reads in a declaration of its own.
 
 ```ts
-interface Platform {
+interface Platform extends ServerPlatform {
 }
 ```
 
@@ -8328,11 +8404,9 @@ interface Platform {
 What a plugin's hooks get (`definePlugin`): a routed request's context without what other plugins add, so a
 plugin's types never depend on the app's list. Its own `derive` result is added to it.
 
-```ts
-type PluginContext = OwnContext<Params> & {
-    route: RouteInfo<AnyRouteId | ChannelPath>;
-}
-```
+| Member | Type | What it is |
+| --- | --- | --- |
+| `route` | `RouteInfo<AnyRouteId \| ChannelPath>` | The route the request matched, or the channel it opens: `ctx.route.id` is always set. |
 
 #### `PluginRegistry`
 
@@ -8907,7 +8981,7 @@ function staticAdapter(options?: StaticAdapterOptions): {
 | Member | Type | What it is |
 | --- | --- | --- |
 | `dir?` | `string` | Output directory, relative to `outDir`. Default `static`. |
-| `origin?` | `string` | Origin used for prerender requests. Default `http://localhost`. |
+| `origin?` | `string` | Origin of the pages while they are rendered, which they read as their `url`. Default `i18n.site` or `og.site`, else `http://localhost`. |
 | `paths?` | `string[]` | Extra paths to render, e.g. pages only reachable by params without `prerender = { entries }`. |
 | `localeWorker?` | `boolean` | Bundle the locale Worker and concrete page rules for Cloudflare Pages. Off by default. |
 
@@ -8937,6 +9011,7 @@ Bindings reach loaders as `ctx.platform.env`, typed by `fyrqo sync`.
 ```ts
 function cloudflareAdapter(options?: CloudflareAdapterOptions): {
     name: string;
+    target: 'workers' | 'pages';
     serverTarget: 'browser';
     runtimes: ['ts', 'rust'];
     serverOnly: string[];
@@ -8964,7 +9039,7 @@ function cloudflareAdapter(options?: CloudflareAdapterOptions): {
 | `config?` | `string` | The app's Wrangler config, relative to the root. Default: `wrangler.json`, `wrangler.jsonc` or `wrangler.toml`. |
 | `env?` | `string` | Wrangler environment (`env.<name>`) to build for. Default: `$CLOUDFLARE_ENV` (`fyrqo build --cf-env <name>`), else the top level. |
 | `runWorkerFirst?` | `boolean \| 'routes' \| string[]` | Workers: which requests run the Worker before static files are looked up. `false` (default): files first, as on every other Fyrqo host. `'routes'`: every route pattern (and channels), so a route always wins over a same-named file and hooks see every route request. `true`: all. A list: Cloudflare's own patterns. The app's `assets.run_worker_first` wins over this. |
-| `realtime?` | `'durable-object' \| 'isolate'` | Channels (`src/channels/*`) on Workers. `'durable-object'` (default): one Durable Object per room, `FyrqoChannels` on the `FYRQO_CHANNELS` binding, with WebSocket hibernation. `'isolate'`: in the isolate that took the request, as on Pages (rooms then span only that isolate). |
+| `realtime?` | `'durable-object' \| 'isolate'` | Channels (`src/channels/*`) on Workers. `'durable-object'` (default): one Durable Object per room, `FyrqoChannels` on the `FYRQO_CHANNELS` binding, with WebSocket hibernation. `'isolate'`: in the isolate that took the request, as on Pages (rooms then span only that isolate, and clients connect over SSE). |
 | `worker?` | `string` | The Worker's own module, relative to `srcDir`: queue, cron, email and tail handlers and Durable Object classes. Default `worker.ts`. Browser code can't import it. |
 | `maxGzip?` | `number` | Rust Workers: the gzip size in bytes over which the build warns. Default 3 MiB, the free plan's limit for a Worker; paid plans allow 10 MiB (`10 * 1024 * 1024`). |
 | `dev?` | `{ /** Keep local KV, D1, R2… data in `.wrangler/state` (shared with `wrangler dev`), or in this folder. `false`: in memory. Default `true`. */ persist?: boolean \| string; }` | `fyrqo dev`: local bindings through Wrangler's `getPlatformProxy()`. |
@@ -9091,7 +9166,7 @@ See [Deployment](/docs/deployment).
 Builds `dist/lambda/index.mjs` (handler: `index.handler`, or `index.stream` for a function URL that streams its
 answers) and `dist/lambda/client` for S3/CloudFront.
 Route the build's files (`/_fyrqo/*`, or your `assetsPrefix`) and public files to S3, everything else to the
-function URL.
+function: behind a function URL, API Gateway or a load balancer.
 
 ```ts
 function awsLambdaAdapter(): {
@@ -9178,8 +9253,8 @@ Building blocks for an adapter of your own. See [Deployment](/docs/deployment).
 | `checkOutputFiles` | Fails when two inputs would write the same file (`/` and `/index` both write `index.html`), or one would overwrite a file already in `dir` (from `public/`), naming every clash in one message before anything is written. |
 | `headerRoutes` | The same rules as Vercel routes (Build Output API). |
 | `headersFile` | The `_headers` file Cloudflare (Pages, Workers assets) and Netlify read. |
-| `remotePattern` | A remote image pattern (`https://cms.example.com/uploads/**`) split into its parts. |
-| `remoteRegex` | A remote image pattern as a regular expression (`*`. |
+| `remotePattern` | A remote image pattern as Vercel reads it. |
+| `remoteRegex` | A remote image pattern as Netlify reads it. |
 | `renderNative` | Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin). |
 | `staticPathRules` | Path rules for static files in `dir`, e.g. |
 | `writeHeaders` | Writes `_headers` to `out`, keeping the rules of an app's own `_headers` (copied there from its public dir). |
@@ -9192,7 +9267,12 @@ packages the build copied next to the server, because a bundle cannot hold them,
 ```ts
 function bundle(ctx: AdapterContext, code: string, outdir: string, naming: string, target: 'node' | 'browser' | 'bun', 
 /** More imports to leave to the platform (`cloudflare:*` on Workers). */
-external?: string[]): Promise<void>
+external?: string[], 
+/**
+ * With `sourcemap` in the config, the source map stays next to the file, linked: for a server that is started from
+ * its folder. Default: it goes to `dist/sourcemaps/server/`, since a host gets the whole folder of a function.
+ */
+mapBeside?: boolean): Promise<void>
 ```
 
 #### `checkOutputFiles`
@@ -9232,19 +9312,21 @@ function headersFile(ctx?: HeadersContext): string
 
 #### `remotePattern`
 
-A remote image pattern (`https://cms.example.com/uploads/**`) split into its parts.
+A remote image pattern as Vercel reads it: an anchored expression for the host, and one for the path. The port is
+always there: Vercel takes every port of a pattern without one.
 
 ```ts
 function remotePattern(pattern: string): {
     protocol: string;
     hostname: string;
+    port: string;
     pathname: string;
 }
 ```
 
 #### `remoteRegex`
 
-A remote image pattern as a regular expression (`*`: within a segment, `**`: anything).
+A remote image pattern as Netlify reads it: one anchored expression for the address, with any query.
 
 ```ts
 function remoteRegex(pattern: string): string
@@ -9252,10 +9334,11 @@ function remoteRegex(pattern: string): string
 
 #### `renderNative`
 
-Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin).
+Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin). `answers`: a file for the
+headers of the endpoints' answers, as JSON by the job's file.
 
 ```ts
-function renderNative(binary: string, outDir: string, out: string, jobs: readonly NativeRenderJob[]): Promise<void>
+function renderNative(binary: string, outDir: string, out: string, jobs: readonly NativeRenderJob[], answers?: string): Promise<void>
 ```
 
 #### `staticPathRules`
@@ -9292,6 +9375,7 @@ function writeHeaders(out: string, ctx?: HeadersContext): void
 | --- | --- | --- |
 | `root` | `string` |  |
 | `outDir` | `string` |  |
+| `finalPath?` | `(path: string) => string` | Where a file of `outDir` is after the build: for a path that is written down. |
 | `clientDir` | `string` |  |
 | `serverEntry` | `string` |  |
 | `pagePaths?` | `readonly string[]` | Fixed pages without actions or endpoints, before static output is removed from consideration. |

@@ -28,10 +28,14 @@ const ISLAND_ATTRS = ['data-c', 'data-e', 'data-p', 'data-s']
 /**
  * An element with the markup the server sent for it, as it came. A custom element that is defined changes its own
  * attributes and children, so the page no longer says what it was sent. (On the element, as the island loader notes it
- * too: the code of an island can define an element before this module runs.) For an island the loader says whether it
- * has started.
+ * too: the code of an island can define an element before this module runs.) `$$root`: the same of the shadow root that
+ * the server wrote for it. For an island the loader says whether it has started.
  */
-export type Noted = Element & { $$html?: string; $$live?: { loading?: unknown } }
+export type Noted = Element & {
+  $$html?: string
+  $$root?: string | undefined
+  $$live?: { loading?: unknown }
+}
 
 const isElement = (n: Node): n is Noted => n.nodeType === 1
 
@@ -97,14 +101,63 @@ const said = (el: Element): string =>
       : ''
 
 /**
+ * What is noted on the nodes of the document (there, as the dev server's client has a copy of this module). `$$page`:
+ * the element in which a page brought it. `$$tag`, on `<body>`: its tag as the server sent it last.
+ */
+export type Marked = Node & { $$page?: (Element & Marked) | null | undefined; $$tag?: Element }
+const page = (): Marked => document.body
+
+/**
+ * The island or the custom element in which a page brought `n`: what one of them takes out of itself is its own. (The
+ * page is no part of an element around its outlet.)
+ */
+function home(n: Marked): Element | null | undefined {
+  let up = n.$$page
+  while (up && !dashed(up)) up = up.$$page
+  return up?.localName === 'fyrqo-outlet' ? null : up
+}
+
+/**
+ * Whether another script put `n` into `<head>` or `<body>`: a chat, a consent banner, the styles of a library, or what
+ * an island took out of itself. It stays when the page changes. Before `begin` nobody knows, and all of it is the
+ * page's.
+ */
+const foreign = (n: Marked): boolean =>
+  (n.parentNode === document.head || n.parentNode === document.body) &&
+  !!page().$$tag &&
+  (!n.$$page || !!home(n))
+
+/**
+ * The page as the browser loaded it: what is in it now came with it. The loader of the islands has noted what was there
+ * before one of them started. What came after that at the end of `<head>` or `<body>` is of an island or a script that
+ * was faster than the router, or it is how a stream brings its parts.
+ * @internal
+ */
+export function begin(): void {
+  if (page().$$tag)
+    for (const { lastChild } of [document.head, document.body])
+      for (let n: Marked | null = lastChild; n && n.$$page !== n.parentNode; n = n.previousSibling)
+        if (n.nodeName !== 'SCRIPT') n.$$page ??= null
+  const all: Marked[] = [...document.querySelectorAll('*'), ...nodesOf(document.body)]
+  for (const n of all) if (n.$$page === undefined) n.$$page = n.parentElement
+  page().$$tag ??= document.importNode(document.body)
+  remember()
+}
+
+/** Notes what the server sent for a custom element that has not started. */
+const note = (el: Noted): void => {
+  el.$$html ??= el.outerHTML
+  el.$$root ??= el.shadowRoot?.innerHTML
+}
+
+/**
  * Notes what the server sent for the elements new to the page, while they still are as it sent them.
  * @internal
  */
 export function remember(): void {
   for (const el of document.querySelectorAll(TRACKED)) if (!served.has(el)) served.set(el, said(el))
   // One that is defined by now can have changed itself: what it was sent is not known.
-  for (const el of document.querySelectorAll<Noted>(':not(:defined)'))
-    if (own(el)) el.$$html ??= el.outerHTML
+  for (const el of document.querySelectorAll<Noted>(':not(:defined)')) if (own(el)) note(el)
 }
 
 /**
@@ -132,7 +185,7 @@ let tied: [Element, Element, Element | null][] = []
 
 /** Whether `a` can be updated into `b` (instead of being replaced). */
 function compatible(a: Node | undefined, b: Node): boolean {
-  if (a?.nodeType !== b.nodeType) return false
+  if (a?.nodeType !== b.nodeType || foreign(a)) return false
   if (!isElement(a)) return true
   const e = b as Element
   if (a.tagName !== e.tagName || idOf(a) !== idOf(e)) return false
@@ -171,6 +224,39 @@ const runnable = (script: Element): Element | null =>
   document.createRange().createContextualFragment(trustedHTML(script.outerHTML)).firstElementChild
 
 /**
+ * The shadow roots that the server wrote into a fetched page (`<template shadowrootmode>`), by the element each is for:
+ * only the parser of a page that loads makes them.
+ */
+const roots = new WeakMap<Element, HTMLTemplateElement>()
+
+/** Takes the shadow roots out of the markup in `tree`, and gives each with its element to `take`. */
+function shadows(
+  tree: ParentNode,
+  take: (host: Element, root: HTMLTemplateElement) => unknown,
+): void {
+  for (const t of tree.querySelectorAll<HTMLTemplateElement>('template[shadowrootmode]')) {
+    const host = t.parentElement
+    t.remove()
+    if (host) take(host, t)
+  }
+}
+
+/** Makes the shadow root of `host` from what the server wrote. */
+function attach(host: Noted, t: HTMLTemplateElement): void {
+  host.$$root = t.innerHTML
+  try {
+    const root = host.attachShadow({
+      mode: attr(t, 'shadowrootmode') === 'open' ? 'open' : 'closed',
+      delegatesFocus: t.hasAttribute('shadowrootdelegatesfocus'),
+    })
+    root.append(document.importNode(t.content, true))
+    shadows(root, attach)
+  } catch {
+    // It has made one of its own by now.
+  }
+}
+
+/**
  * Makes a fetched page ready to be put in, or leaves it to the browser: `false`. A streamed one is whole here: each
  * region goes in place of its fallback. The scripts that its own policy authorizes, and no others, get the nonce of the
  * page that is open. Without one there, a script that the page itself has a nonce for may need it. And under
@@ -183,8 +269,12 @@ export function ready(next: Document, headers: Headers): boolean {
     t.nextElementSibling?.remove() // its `<fyrqo-swap>`
     t.remove()
   }
+  shadows(next, (host, root) => roots.set(host, root))
   const nonce = document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce
-  const rules = (headers.get('content-security-policy') ?? '').split(/;\s*/)
+  // (Several policies come as one text, with a comma between them.)
+  const rules = (headers.get('content-security-policy') ?? '').split(/[;,]\s*/)
+  // The page is not to run as one of the app: only the browser can keep it apart.
+  if (rules.some((rule) => /^sandbox\b/i.test(rule))) return false
   const allowed = ['script-src-elem', 'script-src', 'default-src']
     .map((k) => rules.find((rule) => rule.split(/\s/)[0] === k))
     .find(Boolean)
@@ -208,19 +298,25 @@ export function ready(next: Document, headers: Headers): boolean {
  */
 function adopt(node: Node): Node {
   const copy = document.importNode(node, true)
-  if (!isElement(node) || !isElement(copy)) return copy
-  let whole: Node = copy
-  const sent = [node, ...node.querySelectorAll('*')]
-  // (The copy is the same tree. All of it is read before a script in it is made again.)
-  for (const [i, el] of [copy, ...copy.querySelectorAll<Noted>('*')].entries()) {
-    const from = sent[i]
-    if (from && own(el)) el.$$html = from.outerHTML
-    const fresh = el.localName === 'script' && !ranBefore(el) && runnable(el)
-    if (fresh) {
-      if (el === copy) whole = fresh
-      else el.replaceWith(fresh)
+  let whole: Marked = copy
+  if (isElement(node) && isElement(copy)) {
+    const sent = [node, ...node.querySelectorAll('*')]
+    // (The copy is the same tree. All of it is read before a script in it is made again.)
+    const all: (Noted & Marked)[] = [copy, ...copy.querySelectorAll('*')]
+    for (const [i, el] of all.entries()) {
+      el.$$page = el.parentElement
+      const from = sent[i]
+      if (from && own(el)) el.$$html = from.outerHTML
+      const root = from && roots.get(from)
+      if (root) attach(el, root)
+      const fresh = el.localName === 'script' && !ranBefore(el) && runnable(el)
+      if (fresh) {
+        if (el === copy) whole = fresh
+        else el.replaceWith(fresh)
+      }
     }
   }
+  whole.$$page = document.body
   return whole
 }
 
@@ -234,11 +330,13 @@ function syncAttributes(a: Element, b: Element, skip = '', was = a): void {
 }
 
 /**
- * Snapshot scrollers in one read phase. Never force a fresh layout after each custom element replacement.
+ * Snapshot scrollers in one read phase. Never force a fresh layout after each custom element replacement. They are put
+ * back more than once, as new elements are drawn later. One that is no longer where that left it was moved since, to a
+ * place in the page, a field or where the app wants it: it stays there.
  * @internal
  */
 export function scrolls(parent: Element): () => void {
-  const kept = new Map<Element, [left: number, top: number]>()
+  const kept = new Map<Element, [left: number, top: number, x?: number, y?: number]>()
   for (const el of parent.querySelectorAll('*')) {
     if (!own(el)) continue
     for (
@@ -249,8 +347,14 @@ export function scrolls(parent: Element): () => void {
       kept.set(box, [box.scrollLeft, box.scrollTop])
   }
   return () => {
-    for (const [box, [left, top]] of kept)
-      if ((left || top) && box.isConnected) box.scrollTo({ left, top, behavior: 'instant' })
+    for (const [box, [left, top, x, y]] of kept) {
+      if (!left && !top) continue
+      if (x !== undefined && (x !== box.scrollLeft || y !== box.scrollTop)) kept.delete(box)
+      else {
+        box.scrollTo({ left, top, behavior: 'instant' })
+        kept.set(box, [left, top, box.scrollLeft, box.scrollTop])
+      }
+    }
   }
 }
 
@@ -326,14 +430,17 @@ function intact(a?: Node, b?: Node, was?: Node): boolean {
   )
 }
 
+/** Whether it is the page that is open, answered again. */
+let again: boolean | undefined
+
 /**
- * Whether the custom element `a` can stay and take what the server changed: it is in a layout, it hears about its own
- * attributes, it is not another field, and it left the rest as it came.
+ * Whether the custom element `a` can stay and take what the server changed: it is in a layout or its page is still open
+ * (a field gets its error), it hears about its own attributes, it is not another field, and it left the rest as it came.
  */
 function follows(a: Element, b: Element, was: Element): boolean {
   const heard = String(says(a, 'observedAttributes')).split(',')
   return (
-    b.ownerDocument.querySelector('fyrqo-outlet')?.contains(b) === false &&
+    (again || b.ownerDocument.querySelector('fyrqo-outlet')?.contains(b) === false) &&
     // (A field with another name or value is another one, and keeps what was typed where the morph cannot reach it.)
     !(custom(a) && field(was) !== field(b)) &&
     [...was.attributes, ...b.attributes].every(
@@ -353,6 +460,9 @@ function update(a: Node, b: Node, old: Node = a): Node {
     return a
   }
   if (a.hasAttribute('data-persist')) return a
+  // A shadow root is not among the children. Another one from the server is another element.
+  const root = roots.get(b)
+  if (root?.innerHTML !== (a.$$root ?? (root && a.shadowRoot?.innerHTML))) return replace(a, b)
   if (a.tagName === ISLAND) {
     // One that has not started shows the language it came in.
     if (!a.$$live?.loading && a.getAttribute('data-l') !== b.getAttribute('data-l'))
@@ -455,6 +565,22 @@ function pairs(old: Node[], nodes: Node[]): number[] {
 }
 
 /**
+ * Puts `n` before `ref`. One that only changes its place keeps its state where the browser can move it: a frame goes on,
+ * and so do a video, an animation and the focus.
+ */
+const put = (parent: Node, n: Node, ref: Node | null): void =>
+  Reflect.apply(
+    (n.parentNode === parent && Reflect.get(parent, 'moveBefore')) || parent.insertBefore,
+    parent,
+    [n, ref],
+  )
+
+/** Takes `n` out, unless it has the mark of what stays (announcers, overlays). */
+function take(n: Node): void {
+  if (!(isElement(n) && n.hasAttribute('data-fyrqo-keep'))) n.parentNode?.removeChild(n)
+}
+
+/**
  * Morphs `old`, neighbours in `parent`, into `nodes`. `was`: what the server sent for each of `old`, where that is not
  * what is on screen.
  */
@@ -468,9 +594,8 @@ function merge(
   const used = new Set(found)
   const gone = new Set(old.filter((_, i) => !used.has(i)))
   // What goes makes room first: a node that is moved for it instead starts again (a frame, a video, the focus).
-  // Nodes added by scripts (announcers, overlays) opt out of removal.
-  for (const n of gone)
-    if (!(isElement(n) && n.hasAttribute('data-fyrqo-keep'))) n.parentNode?.removeChild(n)
+  // Nodes that scripts added stay beside the page's.
+  for (const n of gone) if (!foreign(n)) take(n)
   let ref = old.find((n) => n.parentNode === parent) ?? null
   for (const [i, b] of nodes.entries()) {
     const at = found[i] ?? -1
@@ -478,7 +603,7 @@ function merge(
     let node: Node
     if (match) {
       while (ref && gone.has(ref)) ref = ref.nextSibling
-      if (match !== ref) parent?.insertBefore(match, ref)
+      if (parent && match !== ref) put(parent, match, ref)
       node = update(match, b, was[at])
     } else {
       node = adopt(b)
@@ -488,12 +613,33 @@ function merge(
   }
 }
 
-/** Morphs `current` (an element in the page) into `next` (from a fetched document). */
-export function morph(current: Element, next: Element, restore = scrolls(current)): void {
+/**
+ * Morphs `current` (an element in the page) into `next` (from a fetched document). `same`: it is the page that is open,
+ * answered again.
+ */
+export function morph(
+  current: Element,
+  next: Element,
+  restore = scrolls(current),
+  same?: boolean,
+): void {
   changed = new WeakSet()
   tied = []
-  syncAttributes(current, next)
+  again = same
+  // What other scripts set on `<body>` stays too: the server's word is compared with what it said before.
+  const was = current === document.body ? page().$$tag : undefined
+  syncAttributes(current, next, was && 'class', was)
+  if (was) {
+    page().$$tag = document.importNode(next)
+    if (was.className !== next.className) {
+      current.classList.remove(...was.classList)
+      current.classList.add(...next.classList)
+    }
+  }
   merge(nodesOf(current), nodesOf(next), current)
+  // What an island or a custom element took out of itself goes with it.
+  for (const el of [...document.head.children, ...current.children])
+    if (home(el)?.isConnected === false) take(el)
   // A field tied to a form that is another one now, or holds another record: it is that record's.
   for (const [a, b, before] of tied) {
     const now = owner(a)
@@ -526,19 +672,22 @@ export function mergeHead(next: Document): void {
   for (const el of [...head.children]) {
     const key = identity(el)
     if (kept.get(key) === null) kept.set(key, el)
-    else if (!el.hasAttribute('data-fyrqo-keep')) el.remove()
+    else if (!foreign(el)) take(el)
   }
   let prev: Element | null = null
   for (const want of next.head.children) {
     const key = identity(want)
-    let el = kept.get(key)
+    let el: (Element & Marked) | null | undefined = kept.get(key)
     kept.delete(key)
     el ||=
       (want.tagName === 'SCRIPT' && !ranBefore(want) && runnable(want)) ||
       document.importNode(want, true)
     // Only what is out of place moves (rarely: two pages sharing styles in a different order).
-    const ref: Element | null = prev ? prev.nextElementSibling : head.firstElementChild
-    if (el !== ref) head.insertBefore(el, ref)
+    // What other scripts put between them stays where it is.
+    let ref: Element | null = prev ? prev.nextElementSibling : head.firstElementChild
+    while (ref && foreign(ref)) ref = ref.nextElementSibling
+    if (el !== ref) put(head, el, ref)
+    el.$$page = head
     prev = el
   }
   if (document.title !== next.title) document.title = next.title

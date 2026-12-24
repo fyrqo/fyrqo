@@ -1,6 +1,7 @@
 import { cpSync } from 'node:fs'
 import { join } from 'node:path'
 import { type AdapterContext, bundle } from '#adapters/utils'
+import { startOptions } from '#adapters/utils/endpoints'
 
 export interface NodeAdapterOptions {
   /** Output directory relative to `outDir`. Default `node`. */
@@ -12,7 +13,7 @@ import { serveNode } from __SERVE_NODE__
 import { handler, serveOptions } from __SERVER_ENTRY__
 
 const dir = fileURLToPath(new URL('./client', import.meta.url))
-const server = await serveNode(handler, { ...serveOptions, static: { ...serveOptions.static, dir } }, process.argv.slice(2))
+const server = await serveNode(handler, __OPTIONS__, process.argv.slice(2))
 console.log(server.port ? 'fyrqo listening on ' + server.url : 'fyrqo: running jobs, no HTTP (--jobs only)')
 `
 
@@ -32,10 +33,12 @@ export function nodeAdapter(options: NodeAdapterOptions = {}): {
         SERVER.replace(
           '__SERVE_NODE__',
           JSON.stringify(Bun.resolveSync('#serve/node', import.meta.dir)),
-        ),
+        ).replace('__OPTIONS__', () => startOptions(ctx.serverEntry, 'dir')),
         out,
         'index.js',
         'node',
+        [],
+        true,
       )
       cpSync(ctx.clientDir, join(out, 'client'), { recursive: true })
       ctx.log(`node server: ${join(out, 'index.js')}  (run: node ${join(out, 'index.js')})`)

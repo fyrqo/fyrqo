@@ -44,9 +44,10 @@ export default function ErrorPage({ status, message, stack, requestId }: ErrorPr
 ## Reporting errors
 
 `handleError` in `src/hooks.ts` hears of every unexpected error on the server: loaders, actions, endpoints, an `Err`
-of a [Rust function](/docs/rust-backend#errors-of-a-rust-function), rendering, streamed regions, [deferred data](/docs/streaming#errors) that no page showed, background regeneration, error
-pages that fail themselves, and [jobs](/docs/jobs#retries-and-dead-letters) that fail their last attempt
-(`where: 'job'`). Send them to Sentry or your own system:
+of a [Rust function](/docs/rust-backend#errors-of-a-rust-function), an endpoint's own stream that breaks half-way (`where: 'stream'`, once its status has gone out), rendering, streamed regions, [deferred data](/docs/streaming#errors) that no page showed, background regeneration, error
+pages that fail themselves, the functions of a [channel](/docs/realtime) (`where: 'channel'`, with the `ctx` of the
+request that opened the connection; on Cloudflare they run in a Durable Object, whose errors go to the log), and
+[jobs](/docs/jobs#retries-and-dead-letters) that fail their last attempt (`where: 'job'`). Send them to Sentry or your own system:
 
 ```ts
 // src/hooks.ts
@@ -72,8 +73,14 @@ export const handleError: HandleError = async ({ error, ctx, status, where }) =>
 - Not expected errors: an `error(404)` or a `redirect()` is an answer, not a failure.
 - Not a client that went away. When a visitor disconnects mid-request, `ctx.request.signal` aborts, and the abort, or the `AbortError` of work made with that signal (an outbound `fetch`), is neither reported nor logged as an error, as Node's `http`, Fastify and Hono treat it. The answer, which nobody reads, is a 499. `fyrqo dev` prints one line: `[fyrqo] GET /path: the client disconnected`. Any other error the handler throws, even after its client left, is reported as usual. The same holds when the client leaves while a route's `timeout` races the handler (a 499, not the 504), and when it leaves while the first request waits for `onStart` on a host that starts on first request: the app then runs nothing for it.
 - Not a request whose body never arrives whole, on the Rust server. When its visitor leaves while sending it, reading the body fails with an `AbortError`, a 499. When it takes longer than `server.limits.requestTimeout`, the answer is a `408`. A handler with a typed body does not run in either case.
-- It can't change the answer. What it returns is ignored, and an error it throws is logged.
+- A promise that nobody awaits, as `void audit()`, or the second of two started calls when the first one fails too (`where: 'background'`). The server logs it and goes on. It names the request where the runtime still knows it: not on Bun below 1.5, and not for work that no request began (a timer of your own, a job). Such an error is in the log only. Give work that should outlive its answer to [`ctx.defer`](/docs/middleware#work-after-the-response): a server that stops waits for it too.
+- An error that a timer throws, or an `error` event without a listener. Nobody can say what it left half done, so the server logs it, tells `handleError` where it knows the request (Bun and Node), finishes the requests it has and ends with exit code 1. With several workers the main process starts another one. A server of one process needs somebody to start it again: a service manager, or the restart policy of its container.
+- It can't change the answer. What it returns is ignored, and an error it throws is logged. So is one of its own work that nobody awaits, or that it defers.
 - It runs in the background (`waitUntil`), so a slow reporter doesn't slow the page.
+
+Of errors that nobody awaited or caught, a server tells a hundred in ten seconds at most. A line in the log says how many more there were.
+
+**Listeners of your own.** When your app listens to `unhandledRejection` or `uncaughtException` of the process, as some error trackers do, its listener alone gets these errors. It decides whether the process goes on, and `handleError` does not hear of them. With `server.shutdown.signals: false` the process is your program's as well: without a listener such an error ends it, as the runtime does.
 
 **When a visitor leaves.** On Bun, Node, Deno and the Rust server, a request that may change something runs to its end: a closed tab or a second click never stops it between two writes, and a retry with the same [`Idempotency-Key`](/docs/sessions#idempotency-keys) gets its answer. Pass `ctx.request.signal` to a `fetch` that should end when the visitor leaves. On the Rust server a request that only reads (`GET`, `HEAD` or `OPTIONS`, without an `Idempotency-Key`) stops with its connection, and so does one that still waits in [`server.queue`](/docs/config). To limit how long a handler runs, give its route a [`timeout`](/docs/routing#route-rules).
 
@@ -83,8 +90,17 @@ error pages carry it.
 
 **Readable stacks without publishing your source.** `sourcemap: 'hidden'` in `fyrqo.config.ts` writes the browser
 build's source maps to `dist/sourcemaps/`, out of what is served, and links none of them. Upload them to your error
-reporter at deploy time. The server bundle's maps stay next to it. `sourcemap: true` puts them next to the files
-instead, where anyone can read them.
+reporter at deploy time. `sourcemap: true` puts them next to the files instead, where anyone can read them.
+
+Both settings also write the map of the server file that runs. It leads to your own files and lines.
+
+| Host | The map | A stack in the log |
+| --- | --- | --- |
+| Bun, Deno, Cloudflare Workers | next to the file: `dist/index.js.map`, `dist/deno/server.js.map`, `dist/cloudflare/worker/index.js.map` | Bun and Deno show your files and lines. For Workers, set `upload_source_maps` in your Wrangler config |
+| Node | next to the file: `dist/node/index.js.map` | with `node --enable-source-maps dist/node/index.js` |
+| Cloudflare Pages, Vercel, Netlify, AWS Lambda | `dist/sourcemaps/server/`, since these hosts get the whole folder of a function | upload the map to your error reporter |
+
+A server of your own that imports `dist/server/app.js` has the map next to that file.
 
 Production defaults to `sourcemap: false`. Lighthouse can report missing maps for large first-party
 scripts with either `false` or `'hidden'`. This diagnostic is unscored. To let browser tools read
@@ -136,7 +152,15 @@ For a URL that matches nothing, Fyrqo uses the deepest folder the URL falls unde
 
 Unexpected errors are logged on the server with the route id. Headers you set before the error (cookies, for example) are kept on the error response, and error pages are sent with `cache-control: no-store`.
 
-Requests that don't accept HTML (`fetch` calls, API clients) get JSON instead: `{ "status": 404, "message": "Not found" }`.
+What the server itself refuses is such an error too: a wrong method (405), a form from another site (403), a body over `bodyLimit` (413), a request past a rate limit (429).
+
+Requests that don't accept HTML (`fetch` calls, API clients) get JSON instead, an RFC 9457 problem (`application/problem+json`). `error(404, 'No such order')` is:
+
+```json
+{ "type": "about:blank", "title": "Not Found", "status": 404, "detail": "No such order", "message": "No such order" }
+```
+
+`message` repeats `detail`. The [typed client](/docs/openapi#typed-errors) has the text as its error's `message`. In an app with pages this JSON carries `Vary: Accept`, so a cache that keeps a 404 gives it to no browser.
 
 ### What a refused visitor sees
 

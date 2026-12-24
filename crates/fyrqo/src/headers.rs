@@ -10,6 +10,40 @@ use http::{HeaderMap, HeaderName};
 #[derive(Clone, Debug, Default)]
 pub struct Defaulted(pub Vec<&'static str>);
 
+/// Nobody but the visitor keeps the answer: a CDN would follow the fields of its own (RFC 9213) before `Cache-Control`.
+pub(crate) fn kept_by_nobody(headers: &mut HeaderMap) {
+    headers.insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static("private, no-store"));
+    let own = |name: &HeaderName| name.as_str().ends_with("cdn-cache-control") || name == "surrogate-control";
+    for name in headers.keys().filter(|name| own(name)).cloned().collect::<Vec<_>>() {
+        headers.remove(name);
+    }
+}
+
+/// `response` as `private` when it is the visitor's `own`: made from the session they came with or from a cookie they
+/// sent, one behind a guard that may know them, or one that gives them a cookie. What the app says of caches stays; no
+/// `Cache-Control`, or the bare `no-cache` that pages have, does not say who may keep the answer (`ownAnswer` in the TS
+/// runtime).
+pub(crate) fn own_answer(method: &http::Method, response: &mut crate::Response, own: bool) {
+    let headers = response.headers();
+    if !(own || headers.contains_key(http::header::SET_COOKIE))
+        || !matches!(*method, http::Method::GET | http::Method::HEAD)
+    {
+        return;
+    }
+    let value = match headers.get(http::header::CACHE_CONTROL) {
+        Some(said) if said == crate::defaults::CACHE_PAGE => crate::defaults::CACHE_GUARDED,
+        None if !headers.contains_key(http::header::LOCATION)
+            && response.status() != http::StatusCode::SWITCHING_PROTOCOLS =>
+        {
+            // A `headers` rule of the config may replace it, as it may set the header where there is none.
+            response.extensions_mut().get_or_insert_default::<Defaulted>().0.push("cache-control");
+            "private"
+        }
+        _ => return,
+    };
+    response.headers_mut().insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static(value));
+}
+
 /// True if a rule's path covers `path`: the path and what is under it (`crate::paths`).
 pub fn path_matches(pattern: &str, path: &str) -> bool {
     crate::paths::path_matches(pattern, path, false)

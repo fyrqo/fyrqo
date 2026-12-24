@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeIfChanged } from '#config/fs'
-import { importPath, routesRs, routeTypes, scanRoutes } from '#router/scan'
+import { channelChecks, importPath, routesRs, routeTypes, scanRoutes } from '#router/scan'
 import type { DataConfig } from './native-data.ts'
 
 export { writeIfChanged }
@@ -93,13 +93,15 @@ ${keys.join('')}  }
 
 /**
  * Writes the app's generated declarations that do not depend on Rust or OpenAPI. `schemes`: the names of
- * `api.security`.
+ * `api.security`. Without a `document`, the types an earlier build made from one go: nothing would renew them.
  */
 export function writeAppTypes(
   workDir: string,
   data?: DataTypesInput,
   schemes: readonly string[] = [],
+  document = true,
 ): void {
+  if (!document) rmSync(join(workDir, 'types', 'api.d.ts'), { force: true })
   writeIfChanged(join(workDir, 'types', 'assets.d.ts'), ASSETS_DTS)
   writeIfChanged(join(workDir, 'types', 'security.d.ts'), securityTypes(schemes))
   if (data) {
@@ -111,6 +113,17 @@ export function writeAppTypes(
 /** The hooks module of the app (`src/hooks.ts`, `.js`, or what `hooksFile` names), with its extension. */
 export const hooksModule = (hooksFile: string): string | undefined =>
   ['.ts', '.js'].map((ext) => hooksFile + ext).find((f) => existsSync(f))
+
+/** `types/channels.ts`: each channel's module compared with its contract. It goes with the last channel. */
+export function writeChannelChecks(
+  outDir: string,
+  channels: readonly { name: string; file: string }[],
+): void {
+  const file = join(outDir, 'channels.ts')
+  const text = channelChecks(outDir, [...new Set(channels.map((c) => c.file))])
+  if (text) writeIfChanged(file, text)
+  else rmSync(file, { force: true })
+}
 
 /**
  * `types/routes.d.ts` in the work folder: route ids, params, and the modules `PageProps<'/x'>` reads its
@@ -135,5 +148,6 @@ export async function writeRouteTypes(
     ...(hooks ? { hooks } : {}),
   })
   if (sources.rust) writeIfChanged(join(workDir, 'rust', 'routes.rs'), routesRs(scan))
+  writeChannelChecks(outDir, sources.channels ?? [])
   return { routes: scan.routes.length, written: writeIfChanged(join(outDir, 'routes.d.ts'), text) }
 }

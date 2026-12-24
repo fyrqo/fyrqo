@@ -168,7 +168,7 @@ pub struct ServeOptions {
     /// Milliseconds before a TypeScript worker process (or Deno thread) that died is started again, and before an `init` that failed is tried again; each further pause is twice as long, up to 30 seconds. Default 1000.
     #[serde(rename = "restartDelay", default, skip_serializing_if = "Option::is_none")]
     pub restart_delay: Option<u64>,
-    /// Written by the build: what the app keeps in one process's memory, such as `cache`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker.
+    /// Written by the build: what the app keeps in one process's memory, such as `kv`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker.
     #[serde(rename = "perProcess", default, skip_serializing_if = "Option::is_none")]
     pub per_process: Option<Vec<String>>,
     /// Static files, served before the app.
@@ -185,7 +185,10 @@ pub struct ServeOptions {
     /// Header family written by the trusted proxy.
     #[serde(rename = "forwardedHeaders", default, skip_serializing_if = "Option::is_none")]
     pub forwarded_headers: Option<ForwardedHeaders>,
-    /// Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default.
+    /// Take the site's host from `X-Forwarded-Host`, not from `Host`: for a proxy that changes `Host` and writes this header itself. A visitor can send it through any other. Off by default.
+    #[serde(rename = "forwardedHost", default, skip_serializing_if = "Option::is_none")]
+    pub forwarded_host: Option<bool>,
+    /// Trust the `X-Forwarded-*` (or `Forwarded`) headers of the proxies in front: their number. The visitor's address is the entry that the first of them wrote. `true` takes the first entry of all, which a visitor can write unless the proxy replaces the header. Off by default.
     #[serde(rename = "trustProxy", default, skip_serializing_if = "Option::is_none")]
     pub trust_proxy: Option<serde_json::Value>,
     /// Give every request an id (reused from a trusted proxy) and echo it in a response header. Off by default.
@@ -220,7 +223,7 @@ pub struct ServeOptions {
     /// Every connection starts with a PROXY protocol header (v1 or v2, from a layer-4 load balancer), whose source address is the client address; one without it is refused. Off by default.
     #[serde(rename = "proxyProtocol", default, skip_serializing_if = "Option::is_none")]
     pub proxy_protocol: Option<bool>,
-    /// Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`.
+    /// Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_ROUTES_INCLUDE: '/api' }`.
     #[serde(default)]
     pub env: HashMap<String, String>,
     /// Where jobs run in this server: `on` (default: next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it.
@@ -237,7 +240,7 @@ pub struct ShutdownOptions {
     /// Signals that stop the server. Default `['SIGTERM', 'SIGINT']`; `false` for none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signals: Option<fyrqo::spec::Toggle<Vec<String>>>,
-    /// Milliseconds in-flight requests get to finish. Default 10 000.
+    /// Milliseconds a stop takes at most. Requests and jobs have all but the last second of it. Default 10 000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<u64>,
 }
@@ -283,6 +286,9 @@ pub struct StaticOptions {
     /// Written by the build from `app.trailingSlash`: prerendered pages follow the app's rule. Default `never`.
     #[serde(rename = "trailingSlash", default, skip_serializing_if = "Option::is_none")]
     pub trailing_slash: Option<fyrqo::spec::TrailingSlash>,
+    /// Written by the build: the prerendered endpoints by the path of their file (`/api/plans`), with the headers their answer had. The file is sent with them, and the route lists count for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoints: Option<HashMap<String, HashMap<String, String>>>,
 }
 
 /// HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time.

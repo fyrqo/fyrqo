@@ -1,5 +1,5 @@
 import { CORS_MAX_AGE, CORS_METHODS, CORS_PROBE_HEADER } from '#config/defaults'
-
+import { varyWith } from '#config/http'
 import type { CorsOptions } from '#spec'
 import { isUpgrade } from './upgrade.ts'
 
@@ -52,16 +52,14 @@ export function preflight(request: Request, cors: CorsOptions): Response {
   return new Response(null, { status: 204, headers })
 }
 
-/** Adds CORS headers to an actual (non-preflight) response from an allowed origin. */
+/** Adds CORS headers to an actual (non-preflight) response from an allowed origin. A WebSocket takes none. */
 export function withCors(request: Request, response: Response, cors: CorsOptions): Response {
+  // On Deno nobody can read the headers of its request any more.
+  if (isUpgrade(response)) return response
   const origin = allowedOrigin(request, cors)
-  const vary = response.headers.get('vary')
-  const varies = vary
-    ?.toLowerCase()
-    .split(/\s*,\s*/)
-    .includes('origin')
+  const vary = varyWith(response.headers.get('vary'), 'origin')
   if (!origin) {
-    if (!varies) setHeader(response, 'vary', vary ? `${vary}, origin` : 'origin')
+    if (vary !== null) setHeader(response, 'vary', vary)
     return response
   }
   const out = mutable(response)
@@ -69,18 +67,18 @@ export function withCors(request: Request, response: Response, cors: CorsOptions
   if (cors.credentials) setHeader(out, 'access-control-allow-credentials', 'true')
   if (cors.exposeHeaders?.length)
     setHeader(out, 'access-control-expose-headers', cors.exposeHeaders.join(', '))
-  if (!varies) setHeader(out, 'vary', vary ? `${vary}, origin` : 'origin')
+  if (vary !== null) setHeader(out, 'vary', vary)
   return out
 }
 
-/** Responses from `fetch` or `Response.redirect` have immutable headers: a copy (never of an upgrade). */
+/** Responses from `fetch` or `Response.redirect` have immutable headers: a copy. */
 function mutable(response: Response): Response {
   try {
     response.headers.set(CORS_PROBE_HEADER, '1')
     response.headers.delete(CORS_PROBE_HEADER)
     return response
   } catch {
-    return isUpgrade(response) ? response : new Response(response.body, response)
+    return new Response(response.body, response)
   }
 }
 

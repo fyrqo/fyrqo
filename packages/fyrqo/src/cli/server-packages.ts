@@ -18,6 +18,8 @@ import { resolvePackage } from './sbom.ts'
 export interface ServerPackages {
   /** The ones copied, by name, without those that only they need. */
   copied: string[]
+  /** The folders that all of them came from, with those that only they need. */
+  folders: string[]
   bytes: number
   /** One of the copies was made for this kind of machine. */
   native: boolean
@@ -317,6 +319,13 @@ function copy(placed: Installed, into: string): Pick<ServerPackages, 'bytes' | '
 /** Adapters whose output is files made here, without a server. */
 const NO_SERVER = ['fyrqo/adapters/static', 'fyrqo/tauri']
 
+/** Whether the server that the build bundles is the one that runs later. */
+export const servesBundle = ({
+  adapter,
+  backend,
+}: Pick<ResolvedConfig, 'adapter' | 'backend'>): boolean =>
+  backend.runtime !== 'rust' && !NO_SERVER.includes(adapter?.name ?? '')
+
 /** Bundles the server, without the packages that do not work in a bundle. */
 export async function bundleServerPackages(
   build: BuildConfig,
@@ -366,6 +375,7 @@ export async function bundleServerPackages(
     server: { ...result, metafile },
     packages: {
       copied: roots.filter((dir) => !left.has(dir)).map(nameOf),
+      folders: [...placed.values()],
       left: [...left].map(nameOf).sort(),
       ...copy(placed, join(options.outDir, 'node_modules')),
     },
@@ -373,7 +383,7 @@ export async function bundleServerPackages(
 }
 
 /** The lines about them at the end of a build. */
-export function packageNotes(packages: ServerPackages | undefined): string[] {
+export function packageNotes(packages: Omit<ServerPackages, 'folders'> | undefined): string[] {
   if (!packages) return []
   const { copied, bytes, native, left } = packages
   const kb = bytes / 1024

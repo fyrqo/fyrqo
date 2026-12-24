@@ -328,6 +328,9 @@ impl Run<'_> {
                     }
                 }
                 Some(x) => {
+                    // One branch of a union may want a list where another wants a single value.
+                    let one = self.strings && matches!(x, Value::String(_)) && fields::holds_list(p, self.root);
+                    let x = if one { &Value::array(vec![x.clone()]) } else { x };
                     out.insert(k.clone(), self.check(p, x, at.inside(&path), issues));
                 }
             }

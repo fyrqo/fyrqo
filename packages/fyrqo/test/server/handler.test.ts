@@ -53,8 +53,18 @@ describe('ssr runtime', () => {
     expect(ssrAttr('aria-pressed', false)).toBe(' aria-pressed="false"')
     expect(ssrAttr('aria-expanded', true)).toBe(' aria-expanded="true"')
     expect(ssrAttr('aria-current', undefined)).toBe('')
-    // A custom element's object property is set in the browser, not written as an attribute.
     expect(ssrAttr('controller', { state: {} })).toBe('')
+    // A custom element outside an island gets its data from the HTML: the browser sets no property there.
+    expect(ssrAttr('labels', ['"a"', 1], true)).toBe(' labels="[&quot;\\&quot;a\\&quot;&quot;,1]"')
+    expect(ssrSpread({ first: new Date(0), row: { id: 1 }, class: { on: true } }, 'x-row')).toBe(
+      ' row="{&quot;id&quot;:1}" class="on"',
+    )
+    const row = Object.assign(Object.create(null), { at: new Date(0), tags: new Map(), run() {} })
+    expect(ssrAttr('row', row, true).split('&quot;').join("'")).toBe(
+      ` row="{'at':'1970-01-01T00:00:00.000Z','tags':{}}"`,
+    )
+    for (const none of [{ cents: 1n }, { toJSON() {} }, new Map([[1, 2]]), new URL('a:b')])
+      expect(ssrAttr('total', none, true)).toBe('')
     expect(ssrAttr('hidden', false)).toBe('')
     expect(ssrSpread({ id: 'x', onClick: () => {}, children: 'c', className: 'k' })).toBe(
       ' id="x" class="k"',
@@ -542,16 +552,19 @@ test('Cloudflare: with the FYRQO_CHANNELS binding, a channel request goes to its
       locals: '{"user":"ann"}',
     },
   ])
-  // Cross-site connections are refused before forwarding.
-  const cross = await handler(
-    new Request('http://localhost/_fyrqo/ch/chat', { headers: { 'sec-fetch-site': 'cross-site' } }),
-    { env: { FYRQO_CHANNELS } },
-  )
-  expect(cross.status).toBe(403)
+  // Cross-site connections are refused before forwarding. One of the site's own is not, also behind a proxy that hides
+  // the address in the browser.
+  const from = (headers: Record<string, string>) =>
+    handler(new Request('http://localhost/_fyrqo/ch/chat', { headers }), {
+      env: { FYRQO_CHANNELS },
+    })
+  expect((await from({ 'sec-fetch-site': 'cross-site' })).status).toBe(403)
   expect(forwarded).toHaveLength(1)
+  const own = await from({ origin: 'https://app.example', 'sec-fetch-site': 'same-origin' })
+  expect(await own.text()).toBe('from the object')
 })
 
-test('a WebSocket upgrade (101) passes through untouched: header rules, CORS, hook headers', async () => {
+test('a WebSocket upgrade (101) is never copied: header rules and hook headers are set on it, CORS adds none', async () => {
   // workerd's 101 carries the client socket, and a copy of it would lose it (or throw).
   const upgrade = (): Response =>
     Object.assign(new Response(null, { status: 101 }), { webSocket: {} })
@@ -587,8 +600,9 @@ test('a WebSocket upgrade (101) passes through untouched: header rules, CORS, ho
   const res = await handler(request())
   expect(res).toBe(mutable)
   expect(res.headers.get('x-hook')).toBe('1')
-  expect(res.headers.get('access-control-allow-origin')).toBe('https://app.example')
   expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+  // Browsers look at CORS on no WebSocket.
+  expect(res.headers.has('access-control-allow-origin') || res.headers.has('vary')).toBe(false)
   next = frozenUpgrade()
   const frozenRes = await handler(request())
   expect(frozenRes).toBe(next)

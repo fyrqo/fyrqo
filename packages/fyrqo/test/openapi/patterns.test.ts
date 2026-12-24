@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { SCHEMA_FORMAT_URI } from '#config/defaults'
+import { SCHEMA_FORMAT_URI } from '#config/defaults-schema'
 import { nonPortablePatterns, patternIssue, portableError } from '../../src/openapi/portable.ts'
 import { validate } from '../../src/openapi/validate.ts'
 

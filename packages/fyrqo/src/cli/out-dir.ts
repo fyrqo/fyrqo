@@ -1,7 +1,8 @@
-import { existsSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { existsSync, statSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
 import { type Kept, physicalPath, within } from '#adapters/utils/paths'
 import { SQLITE_PATH } from '#config/defaults'
+import { META } from '#data/fs-files'
 import { crateDirs } from './app-crates.ts'
 import type { ResolvedConfig } from './config.ts'
 
@@ -24,6 +25,20 @@ export type InputDirs = Pick<
 /** The config file's name in the project root. */
 export const CONFIG_FILE = 'fyrqo.config.ts'
 
+/** Configs under another extension, such as `fyrqo.config.js`: nothing reads them. */
+export const otherConfigs = (root: string): string[] =>
+  [...new Bun.Glob('fyrqo.config.{js,mjs,cjs,mts,cts,tsx,jsx}').scanSync({ cwd: root })].sort()
+
+/** Where a server that is started in `dir` keeps the app's data. */
+function dataOf({ app: { data } }: InputDirs, dir: string): string[] {
+  const stores = [data?.kv, data?.db, data?.files, ...Object.values({ ...data?.kvs, ...data?.dbs })]
+  return stores.flatMap((store) =>
+    store && 'path' in store && typeof store.path === 'string' && store.path !== SQLITE_PATH
+      ? [resolve(dir, store.path)]
+      : [],
+  )
+}
+
 /**
  * What the build reads besides `srcDir`, `publicDir` and `workDir`, and the data the app keeps: an output folder
  * that held one of these would delete it. Most sit in the sources by default; each is named on its own because a
@@ -33,12 +48,6 @@ function inputs(config: InputDirs): Kept[] {
   const { root } = config
   const at = (path: string): string => relative(root, path)
   const named = (name: string, path: string): Kept => ({ name: `${name} "${at(path)}"`, path })
-  const data = config.app.data
-  const stores = [data?.kv, data?.db, data?.files].flatMap((store) =>
-    store && 'path' in store && typeof store.path === 'string' && store.path !== SQLITE_PATH
-      ? [named('the data in', store.path)]
-      : [],
-  )
   return [
     named('routesDir', config.routesDir),
     named('channelsDir', config.channelsDir),
@@ -46,14 +55,14 @@ function inputs(config: InputDirs): Kept[] {
     ...config.serverOnly.dirs.map((dir) => named('serverOnly.dirs', dir)),
     ...crateDirs(root, config.backend.crate).map((dir) => named('the Rust crate', dir)),
     ...(config.i18n ? [named('the translations in', config.i18n.dir)] : []),
-    ...stores,
+    ...dataOf(config, root).map((path) => named('the data in', path)),
     { name: `the config file ${CONFIG_FILE}`, path: join(root, CONFIG_FILE) },
     { name: 'node_modules', path: join(root, 'node_modules') },
   ]
 }
 
 /**
- * The build empties `outDir` before writing it: refuses one that would take the project with it (the root, a
+ * The build replaces everything in `outDir`: refuses one that would take the project with it (the root, a
  * folder above it), the app's sources, public files or anything else the build reads. Every path is compared by
  * where it really is, so a symlink on the way (a linked parent folder, linked sources) changes nothing.
  * `given` is for the build itself, whose folder may be a caller's or a dev session's rather than the config
@@ -67,7 +76,7 @@ export function checkOutDir(config: InputDirs, outDir: string, given = false): v
   const fail = (why: string): never => {
     const really = real === outDir ? '' : ` (it is really ${real})`
     throw new Error(
-      `[fyrqo] outDir "${shown}" ${why}: the build deletes it first${really}. Use a folder of its own, like "dist".`,
+      `[fyrqo] outDir "${shown}" ${why}: the build replaces all of it${really}. Use a folder of its own, like "dist".`,
     )
   }
   if (within(real, physicalPath(root))) fail('is the project folder or contains it')
@@ -83,4 +92,18 @@ export function checkOutDir(config: InputDirs, outDir: string, given = false): v
   for (const kept of inputs(config))
     if (existsSync(kept.path) && within(real, physicalPath(kept.path)))
       fail(`contains ${kept.name}`)
+}
+
+/** Refuses to replace the data of a server that was started in `outDir`. */
+export function checkNoData(config: InputDirs, outDir: string): void {
+  const { root } = config
+  const real = physicalPath(outDir)
+  // A database is a file. The folder of `data.files` can have the name of one that the build writes.
+  const isData = (path: string): boolean =>
+    existsSync(path) && (statSync(path).isFile() || existsSync(join(path, META)))
+  for (const path of dataOf(config, outDir))
+    if (isData(path) && within(real, physicalPath(path)))
+      throw new Error(
+        `[fyrqo] ${relative(root, path)} is the data of a server that was started in ${relative(root, outDir)}, and a build replaces all of that folder. Move it out, then start the server in the app's folder, or write an absolute path in \`data\`.`,
+      )
 }

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import {
   checkRenderOptions,
+  outerCacheNotes,
   serverCachedNotes,
   storeObjectNote,
 } from '../../src/cli/render-options.ts'
@@ -98,4 +99,75 @@ test('the build names the routes only the server caches, and what to write when 
   // A path rule of the config may say it for them all.
   const paths = pathRules({ '/**': { cache: 'public, max-age=5' } })
   expect(serverCachedNotes(routes, { before }, paths)).toEqual([])
+})
+
+test('the build warns when a cache in front of the app would give guarded answers to everybody', () => {
+  const view = { default: () => null as never }
+  const GET = () => new Response()
+  const guard = () => true
+  const cache = 'public, max-age=60'
+  const admin = { ...view, guard }
+  const routes = [
+    route('/open', { page: view }),
+    route('/own', { page: { ...view, guard } }),
+    route('/data', { endpoint: { GET, guard } }),
+    route('/under', {
+      page: view,
+      layouts: [view, admin],
+      layoutIds: ['+layout', 'admin/+layout'],
+    }),
+    // Said beside the guard or below it: for these routes.
+    route('/meant', { page: { ...view, guard, cache } }),
+    route('/below', { page: { ...view, cache }, layouts: [admin] }),
+    route('/private', {
+      page: view,
+      layouts: [{ ...admin, rules: { cache: 'private, no-cache' } }],
+    }),
+  ]
+  expect(outerCacheNotes(routes)).toEqual([])
+  const notes = outerCacheNotes(routes, pathRules({ '/**': { cache } }))
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toStartWith('[fyrqo] warning: /own, GET /data, /under: ')
+  expect(notes[0]).toContain(
+    "`Cache-Control: public, max-age=60` from `rules['/**']` in the config",
+  )
+  for (const asks of ['no-cache', 'public, max-age=0, must-revalidate', 'private, max-age=60'])
+    expect(outerCacheNotes(routes, pathRules({ '/**': { cache: asks } }))).toEqual([])
+  expect(outerCacheNotes(routes, pathRules({ '/**': { cache: 'public' } }))).toHaveLength(1)
+  // A layout further out than the guard is outside of it, one in between two guards of the inner one.
+  const outer = { ...view, rules: { cache } }
+  const layouts = [admin, outer, admin]
+  const ids = ['+layout', 'shop/+layout', 'shop/orders/+layout']
+  const inner = route('/shop/orders', { page: view, layouts, layoutIds: ids })
+  const shop = route('/shop', { page: view, layouts: layouts.slice(0, 2), layoutIds: ids })
+  expect(outerCacheNotes([inner, shop])).toEqual([
+    expect.stringMatching(/warning: \/shop\/orders: .* from `shop\/\+layout` a cache/),
+  ])
+})
+
+test('the same warning for a `Cache-Control` in the `headers` of the config', () => {
+  const guard = () => true
+  const view = { default: () => null as never, guard }
+  const own = 'private, no-cache'
+  const routes = [
+    route('/open', { page: { default: view.default } }),
+    // They replace the `cache` of a page, and that of an endpoint only where it has none.
+    route('/own', { page: { ...view, cache: own } }),
+    route('/users/[id]', { endpoint: { GET: () => new Response(), guard } }),
+    route('/kept', { endpoint: { GET: () => new Response(), guard, cache: own } }),
+    route('/said', { page: { ...view, rules: { headers: { 'Cache-Control': own } } } }),
+  ]
+  const says = (rules: Record<string, string>): string[] =>
+    outerCacheNotes(routes, undefined, [
+      { path: '/*', set: { 'x-frame-options': 'DENY' } },
+      ...Object.entries(rules).map(([path, value]) => ({ path, set: { 'Cache-Control': value } })),
+    ])
+  expect(says({})).toEqual([])
+  const [note, ...more] = says({ '/*': 'public, max-age=60' })
+  expect(more).toEqual([])
+  expect(note).toStartWith('[fyrqo] warning: /own, GET /users/[id]: ')
+  expect(note).toContain('from the `headers` for `/*` in the config a cache in front')
+  // One for the paths themselves is meant for them, and a later one wins.
+  expect(says({ '/own': 'public, max-age=60', '/users/*': 'max-age=60' })).toEqual([])
+  expect(says({ '/*': 'public, max-age=60', '/own': own, '/users': 'no-store' })).toEqual([])
 })

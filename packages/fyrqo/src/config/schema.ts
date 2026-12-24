@@ -51,33 +51,53 @@ export function describe(spec: Spec): string {
   }
 }
 
+/** In how many steps `a` becomes `b`: a letter more, less or another, or two neighbours swapped. */
 function distance(a: string, b: string): number {
-  const row = Array.from({ length: b.length + 1 }, (_, i) => i)
+  let older: number[] = []
+  let last = Array.from({ length: b.length + 1 }, (_, i) => i)
+  const at = (row: readonly number[], i: number): number => row[i] ?? Number.POSITIVE_INFINITY
   for (let i = 1; i <= a.length; i++) {
-    let prev = row[0] as number
-    row[0] = i
+    const row = [i]
     for (let j = 1; j <= b.length; j++) {
-      const cur = row[j] as number
-      row[j] = Math.min(cur + 1, (row[j - 1] as number) + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1))
-      prev = cur
+      const swapped = a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]
+      row.push(
+        Math.min(
+          at(last, j) + 1,
+          at(row, j - 1) + 1,
+          at(last, j - 1) + (a[i - 1] === b[j - 1] ? 0 : 1),
+          swapped ? at(older, j - 2) + 1 : Number.POSITIVE_INFINITY,
+        ),
+      )
     }
+    older = last
+    last = row
   }
-  return row[b.length] as number
+  return at(last, b.length)
+}
+
+/** The one of `names` that `name` is meant to be: the nearest within `steps` letters, capitals aside. */
+export function nearestName(name: string, names: readonly string[], steps = 2): string | undefined {
+  const near = names
+    .map((n) => [n, distance(n.toLowerCase(), name.toLowerCase())] as const)
+    .filter(([, far]) => far <= steps)
+    .sort((a, b) => a[1] - b[1])
+  return near[0]?.[0]
 }
 
 function check(value: unknown, spec: Spec, path: string, out: Issue[]): void {
   if (value === undefined) return
   const fail = (): void => {
-    out.push({
-      path,
-      message: `expected ${describe(spec)}, got ${JSON.stringify(value) ?? typeof value}`,
-    })
+    const got = typeof value === 'number' ? value : (JSON.stringify(value) ?? typeof value)
+    out.push({ path, message: `expected ${describe(spec)}, got ${got}` })
   }
   switch (spec.type) {
     case 'any':
       return
     case 'number':
-      if (typeof value !== 'number' || Number.isNaN(value)) fail()
+      if (typeof value !== 'number') fail()
+      // The built server reads its options as JSON: it would get `null`, and take the default.
+      else if (!Number.isFinite(value))
+        out.push({ path, message: `expected a number that JSON can hold, got ${value}` })
       else if ((spec.integer && !Number.isInteger(value)) || value < (spec.min ?? -Infinity))
         out.push({
           path,
@@ -145,13 +165,10 @@ function check(value: unknown, spec: Spec, path: string, out: Issue[]): void {
         const at = path ? `${path}.${k}` : k
         if (child) check(v, child, at, out)
         else if (!spec.open) {
-          const near = Object.keys(spec.keys)
-            .map((key) => [key, distance(key.toLowerCase(), k.toLowerCase())] as const)
-            .filter(([, d]) => d <= 2)
-            .sort((a, b) => a[1] - b[1])[0]
+          const near = nearestName(k, Object.keys(spec.keys))
           out.push({
             path: at,
-            message: `unknown option${near ? ` (did you mean "${near[0]}"?)` : ''}`,
+            message: `unknown option${near ? ` (did you mean "${near}"?)` : ''}`,
           })
         }
       }

@@ -1,7 +1,8 @@
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { renderApiDocs, renderApiDocsSet } from '../../src/api-docs/index.ts'
-import { rules } from '../../src/api-docs/schema.ts'
+import { rules, sample } from '../../src/api-docs/schema.ts'
 import { PAGE_SCRIPT } from '../../src/api-docs/script.ts'
+import { scan } from '../../src/openapi/validate.ts'
 
 const doc = {
   openapi: '3.2.1',
@@ -89,6 +90,53 @@ test('renders operations, schemas, samples and the try-it panel', () => {
   expect(html).toContain('data-method="POST" data-path="/api/users"')
   expect(renderApiDocs(doc, { tryIt: false })).not.toContain('class="fq-try"')
   expect(renderApiDocs(doc, { tryIt: false })).not.toContain('<dialog')
+})
+
+describe('an example made from a schema', () => {
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+  const object = (properties: Record<string, unknown>, required = Object.keys(properties)) => ({
+    type: 'object',
+    properties,
+    required,
+  })
+  const text = { type: 'string' }
+  const layer = (i: number) =>
+    i < 30 ? object({ a: ref(`L${i + 1}`), b: ref(`L${i + 1}`) }) : text
+  const schemas: Record<string, unknown> = {
+    User: object({ id: text, email: { type: 'string', format: 'email' } }),
+    Admin: { allOf: [ref('User'), object({ rights: { type: 'array', items: text } })] },
+    Page: object({ items: { type: 'array', items: ref('User') }, total: { type: 'integer' } }),
+    Team: object({ lead: ref('Admin'), page: ref('Page') }),
+    Node: object(
+      {
+        name: text,
+        children: { type: 'array', items: ref('Node') },
+        parent: ref('Node'),
+        up: { anyOf: [ref('Node'), { type: 'null' }] },
+      },
+      ['name', 'children', 'up'],
+    ),
+    ...Object.fromEntries(Array.from({ length: 31 }, (_, i) => [`L${i}`, layer(i)])),
+  }
+  const doc = { openapi: '3.2.0', paths: {}, components: { schemas } }
+
+  test('goes through named schemas and fits its own', () => {
+    const user = { id: 'string', email: 'user@example.com' }
+    expect(sample(doc, ref('Page'))).toEqual({ items: [user], total: 0 })
+    expect(sample(doc, { type: 'array', items: ref('Team') })).toEqual([
+      { lead: { ...user, rights: ['string'] }, page: { items: [user], total: 0 } },
+    ])
+    // A schema inside itself: an empty list, no optional field, and the other branch of a union.
+    expect(sample(doc, ref('Node'))).toEqual({ name: 'string', children: [], up: null })
+    for (const name of ['Page', 'Admin', 'Team', 'Node']) {
+      const { issues } = scan(doc, ref(name), sample(doc, ref(name)), '', false)
+      expect([name, issues]).toEqual([name, []])
+    }
+  })
+
+  test('ends, also where thirty layers name the next one twice', () => {
+    expect(JSON.stringify(sample(doc, ref('L0'))).length).toBeLessThan(5000)
+  })
 })
 
 test('rate limits, cache, security, webhooks, schemas with anchors, and permalinks', () => {

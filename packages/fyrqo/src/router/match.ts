@@ -158,9 +158,21 @@ export function buildPath(pattern: string, params: Params): string {
 const insideFolder = (regex: RegExp): RegExp =>
   new RegExp(regex.source.replace(/\\\/\?\$$/, '(?:/|$)'))
 
+/** The regex of the pathnames inside the folder with this pattern. */
+export const folderRegex = (pattern: string): RegExp => insideFolder(compilePattern(pattern).regex)
+
+/** A `+loading` page as the build writes it for the client router. */
+export interface LoadingPage {
+  /** The source of the regex of the paths it is for. */
+  test: string
+  html: string
+  /** What it says in the languages where that is something else. */
+  in?: Record<string, string>
+}
+
 /** Builds a test for "this pathname is inside the folder with this pattern". */
 export function createPrefixMatcher(pattern: string): (pathname: string) => boolean {
-  const prefix = insideFolder(compilePattern(pattern).regex)
+  const prefix = folderRegex(pattern)
   return (pathname) => prefix.test(pathname)
 }
 

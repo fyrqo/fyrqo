@@ -1,7 +1,7 @@
 /**
  * `ctx.kv`, `ctx.db` and `ctx.files`: storage that portable server code uses, with the same
  * behaviour on the TS and Rust runtimes. Drivers: `memory` (KV), `sqlite` (KV and database) and
- * `fs` (files) on Bun, Node (22.5+) and Deno (2.2+), via `bun:sqlite` or `node:sqlite`; on
+ * `fs` (files) on Bun, Node (22.13+) and Deno (2.2+), via `bun:sqlite` or `node:sqlite`; on
  * Cloudflare Workers, `cloudflare-kv` (Workers KV), `d1` (D1) and `r2` (R2), through a binding.
  * `kvCache` keeps the response cache in Workers KV.
  */
@@ -10,12 +10,13 @@ import type { DataOptions, DriverOptions } from '#spec'
 import { tooSoon } from './pace.ts'
 import { bind } from './sqlite.ts'
 import type { Database, FileStore, KvStore, RunResult } from './types.ts'
-import { Expiring, encode, readers } from './values.ts'
+import { type ClientKeys, Expiring, encode, readers } from './values.ts'
 
 export {
   checksOnAccess,
   createData,
   createPubSub,
+  createQueue,
   type Data,
   type DriverInput,
   type DriverSource,
@@ -28,7 +29,7 @@ export { paced, tooSoon } from './pace.ts'
 export { memoryPubSub, type PubSub } from './pubsub.ts'
 export { sqlite, sqliteKv } from './sqlite.ts'
 export type { Database, FileStore, KvStore, RunResult, SqlStatement, StoredFile } from './types.ts'
-export { Expiring } from './values.ts'
+export { type ClientKeys, Expiring } from './values.ts'
 
 export type { DataOptions, DriverOptions }
 
@@ -94,7 +95,7 @@ export function cloudflareKv(bindings: Bindings, name?: string): KvStore {
       return text === null ? null : JSON.parse(text)
     },
     async set(key, value, options) {
-      await kv().put(key, encode(value), kvTtl(options?.ttl))
+      await kv().put(key, encode(key, value), kvTtl(options?.ttl))
     },
     async delete(key) {
       await kv().delete(key)
@@ -234,24 +235,26 @@ export function kvCache<T = CachedPage>(
 }
 
 /** KV in memory, per process. */
-export function memoryKv(): KvStore {
-  const kept = new Expiring<string>()
+export function memoryKv(clients?: ClientKeys): KvStore {
+  const values = new Expiring<string>()
+  const theirs = clients && new Expiring<string>(clients)
+  const of = (key: string) => (theirs && key.startsWith(clients.prefix) ? theirs : values)
   return {
     async get(key) {
-      const text = kept.get(key)
+      const text = of(key).get(key)
       return text === undefined ? null : JSON.parse(text)
     },
     async set(key, value, options) {
-      kept.set(key, encode(value), options?.ttl)
+      of(key).set(key, encode(key, value), options?.ttl)
     },
     async increment(key, { ttl }) {
-      const count = Number(kept.get(key) ?? 0) + 1
+      const count = Number(of(key).get(key) ?? 0) + 1
       if (!Number.isSafeInteger(count)) throw new TypeError('Expected an integer counter')
-      kept.set(key, String(count), ttl)
+      of(key).set(key, String(count), ttl)
       return count
     },
     async delete(key) {
-      kept.delete(key)
+      of(key).delete(key)
     },
   }
 }

@@ -6,6 +6,7 @@ import {
   compileRustApp,
   emitModule,
   PortableError,
+  rustStr,
   scanModule,
 } from '../../src/compiler/rust/index.ts'
 
@@ -29,6 +30,14 @@ test('a component becomes an async render function', () => {
   const code = emit('export default function Home() { return <h1 class="t">Hi &amp; bye</h1> }')
   expect(code).toContain('pub async fn c_Home(r: fyrqo::Render, props: fyrqo::Value)')
   expect(code).toContain('__h.push_str("<h1 class=\\"t\\">Hi &amp; bye</h1>");')
+})
+
+test('a custom element gets its data from the HTML', () => {
+  const code = emit(
+    'export default function P(props: { rows: number[]; t: string }) { return <x-table rows={props.rows}><b title={props.t} /></x-table> }',
+  )
+  expect(code).toContain('r.attr("rows", &')
+  expect(code).toContain('fyrqo::html::attr("title", &')
 })
 
 test('expressions use JS semantics', () => {
@@ -261,6 +270,10 @@ test('drivers in src/hooks.ts are a build error for the Rust runtime that says w
   ).toThrow(
     '`drivers` in src/hooks.ts are TS-runtime drivers. On the Rust runtime a driver is a Rust type',
   )
+  // A queue for jobs is no option of `data`.
+  expect(() =>
+    scanModule('/app/src/hooks.ts', 'src/hooks.ts', 'export const drivers = { queue: {} }'),
+  ).toThrow("set `jobs.driver` to 'database'")
   // Elsewhere the name means nothing special.
   expect(() =>
     scanModule('/app/src/lib/x.ts', 'src/lib/x.ts', 'export const drivers = []'),
@@ -387,6 +400,10 @@ test('compiles realtime channels: handlers get `conn`, the contract is skipped',
   expect(app.code).toContain('conn: fyrqo::realtime::Conn, data: fyrqo::Value')
   expect(app.code).toContain('conn.to(&')
   expect(app.code).toContain('conn.query(&')
+  // A channel that the route lists leave out is not compiled.
+  const routes = { exclude: ['/_fyrqo/ch/chat'] }
+  const without = await compileRustApp({ root, srcDir: join(root, 'src'), routes })
+  expect(without.code).not.toContain('fyrqo::realtime::Channel')
 })
 
 test('module kinds are the same for Windows paths', async () => {
@@ -624,23 +641,23 @@ export default function P() { return <main><Image src={hero} alt="Hero" sizes="5
   const seen: string[] = []
   const code = emitModule(scan, {
     resolve: () => undefined,
-    image: (_scan, spec) => {
+    file: (_scan, spec) => {
       seen.push(spec)
       return image
     },
   })
   expect(seen).toEqual(['./hero.jpg'])
   expect(code).toContain(
-    `pub fn img_hero() -> fyrqo::Result<&'static fyrqo::Value> { Ok(IMG_hero.data(|| fyrqo::image::source(${JSON.stringify(JSON.stringify(image))}))) }`,
+    `pub fn file_hero() -> fyrqo::Result<&'static fyrqo::Value> { Ok(FILE_hero.data(|| fyrqo::js::from_json(${JSON.stringify(JSON.stringify(image))}))) }`,
   )
   expect(code).toContain(
     'fyrqo::image::render(&r, &fyrqo::Value::object(vec![("src".to_string(), super::m_',
   )
-  expect(code).toContain('::img_hero()?.clone())')
+  expect(code).toContain('::file_hero()?.clone())')
   expect(code).toContain('("sizes".to_string(), fyrqo::Value::str("50vw"))')
   // Without the build (portability checks), an image import is `undefined`.
   expect(emit(source)).toContain(
-    "pub fn img_hero() -> fyrqo::Result<&'static fyrqo::Value> { Ok(IMG_hero.data(|| fyrqo::Value::Undefined)) }",
+    "pub fn file_hero() -> fyrqo::Result<&'static fyrqo::Value> { Ok(FILE_hero.data(|| fyrqo::Value::Undefined)) }",
   )
 })
 
@@ -703,7 +720,7 @@ export default function P(props: { n: number; g: string }) {
   expect(code).toContain('fyrqo::i18n::Token::Tag(')
   expect(code).toContain('fyrqo::i18n::l(r.i18n(), &fyrqo::Value::str("/about")')
   expect(code).toContain('fyrqo::i18n::plural(r.i18n(), &')
-  expect(code).toContain(', Some(2u32), None)')
+  expect(code).toContain(', Some(2u32), None, &fyrqo::Value::Undefined)')
   expect(code).toContain('fyrqo::i18n::select(&')
   expect(code).toContain('fyrqo::i18n::locale(r.i18n())')
   expect(code).toContain('fyrqo::i18n::locales(r.i18n())')
@@ -1336,6 +1353,32 @@ test('portable server rendering keeps values from untrack and data props beginni
   expect(code).toContain('onSale')
   expect(code).not.toContain('onClick')
   expect(code).toContain('Number(5')
+})
+test('a handler that is chosen, or made of another function, is left out like any other', () => {
+  const page = (attrs: string): string =>
+    emit(`import debounce from 'lodash/debounce'
+ function Badge(p) { return <i>{p.onSale}</i> }
+ const price = (item) => item * 2
+ export default function Page(p) { const go = (n) => n; return <Badge onSale={price(4)} ${attrs}/> }`)
+  const plain = page('')
+  expect(plain).toMatch(/"onSale"\.to_string\(\), [\w:]*f_price\(/)
+  for (const handler of [
+    'p.readonly ? undefined : () => go(1)',
+    'p.can && (() => go(1))',
+    'debounce(() => go(1), 200)',
+    'debounce(go, 200)',
+    'go.bind(null, 1)',
+    'p.onClick ?? (() => {})',
+  ])
+    expect(page(`onClick={${handler}}`)).toBe(plain)
+})
+test('a mark that turns the direction of text is written as its number', () => {
+  const turns = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]
+  for (const code of turns) {
+    const mark = String.fromCodePoint(code)
+    expect(rustStr(`a${mark}b`)).toBe(`"a\\u{${code.toString(16)}}b"`)
+    expect(emit(`export default () => <p title="${mark}Dana">${mark}</p>`)).not.toContain(mark)
+  }
 })
 test('module counters use a single update', () => {
   const code = emit('let n=0; export function loader() { n=n+1; n+=2; return n }')

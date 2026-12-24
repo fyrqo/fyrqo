@@ -73,6 +73,8 @@ const DAY = 86_400_000
 /** How long an answer may take, and how long a live stream may take to send something. */
 const TIMEOUT = 20_000
 const FIRST_EVENT = 1_000
+/** The time a server gets to notice that a visitor has left (ms): the next one is not to meet them. */
+const LEAVING = 50
 /** After an answer that lasted longer than this, the other reads of its address go out at once. */
 const LONG = 500
 /** Addresses asked for at the same time. */
@@ -293,7 +295,9 @@ function ask(port: number, path: string, what: Ask, from: string): Promise<Answe
       const done = (): void => resolve(soFar())
       const live = res.headers['content-type']?.startsWith('text/event-stream') ?? false
       const enough = (): void => {
-        done()
+        const read = soFar()
+        // Before the end of the request: that fails the answer, and would be taken for it.
+        resolve(new Promise((later) => setTimeout(() => later(read), LEAVING)))
         req.destroy()
       }
       if (live) setTimeout(enough, FIRST_EVENT)

@@ -16,6 +16,7 @@ import { scriptHash } from '../../src/config/headers.ts'
 import type { ClientManifest } from '../../src/server/index.ts'
 import type { Css } from '../../src/spec/types.ts'
 import { buildApp, projects } from './fixtures/app.ts'
+import { devServer } from './fixtures/dev.ts'
 
 const { create, remove } = projects()
 afterAll(remove)
@@ -308,6 +309,101 @@ export function Panel() {
       '.x{color:green}.x{color:blue}',
     )
   })
+})
+
+describe('a stylesheet that only browser code imports', () => {
+  /** A dialog that a click loads, and an element: the server runs neither. */
+  const LATE = (css: string): Record<string, string> => ({
+    'fyrqo.config.ts': `export default { inlineCssLimit: 0, css: ${css}, elements: { 'x-price': './src/price.ts' } }\n`,
+    'src/routes/+page.tsx': `import { Open } from '../Open.tsx'
+import './home.css'
+export default function Home() {
+  return <main><Open /><x-price /></main>
+}
+`,
+    'src/routes/home.css': '.home { order: 1; }\n',
+    'src/routes/about/+page.tsx': page('About', './about.css'),
+    'src/routes/about/about.css': '.about { order: 2; }\n',
+    'src/Open.tsx': `import './open.css'
+export function Open() {
+  return <button onClick={async () => (await import('./dialog.ts')).open()}>Open</button>
+}
+`,
+    'src/open.css': '.open { order: 3; }\n',
+    'src/dialog.ts': `import './reset.css'\nimport './dialog.css'\nexport const open = () => {}\n`,
+    'src/reset.css': '.dialog { order: 4; }\n',
+    'src/dialog.css': '.dialog { order: 5; }\n',
+    'src/price.ts': `import './price.css'\ncustomElements.define('x-price', class extends HTMLElement {})\n`,
+    'src/price.css': '.price { order: 6; }\n',
+  })
+  const LAST = '.dialog{order:4}.dialog{order:5}.price{order:6}'
+
+  test('is in the page, after the others and in the order of its imports', async () => {
+    const { clientDir } = await buildApp(create(LATE('{}')))
+    const { css } = manifestOf(clientDir)
+    expect(textOf(clientDir, css)).toBe(`.open{order:3}.home{order:1}.about{order:2}${LAST}`)
+    // No sheet is left in the output that no page links, and no script that holds nothing.
+    const files = [...new Bun.Glob('**/*.{css,js}').scanSync({ cwd: clientDir })]
+    expect(files.filter((file) => file.endsWith('.css'))).toHaveLength(1)
+    for (const file of files) expect(readFileSync(join(clientDir, file), 'utf8')).not.toBe('')
+  })
+
+  test('with css.split, in the sheets of the pages that load it', async () => {
+    const { clientDir } = await buildApp(create(LATE('{ split: true, shared: 1 }')))
+    const { css, routeCss } = manifestOf(clientDir)
+    expect(css).toBeUndefined()
+    expect(textOf(clientDir, routeCss?.['/']?.css)).toBe(`.open{order:3}.home{order:1}${LAST}`)
+    expect(textOf(clientDir, routeCss?.['/about']?.css)).toBe('.about{order:2}')
+  })
+
+  test('in dev too, also after an edit that leaves the browser code as it was', async () => {
+    const root = create(LATE('{}'))
+    const dev = await devServer(root)
+    const order = async (): Promise<string[]> => {
+      const get = async (path: string): Promise<string> => (await dev.get(path)).text()
+      const [, href = ''] = /<link[^>]+href="([^"]+\.css)"/.exec(await get('/')) ?? []
+      return (await get(href)).match(/\.[a-z]+(?= \{)/g) ?? []
+    }
+    try {
+      const all = ['.open', '.home', '.about', '.dialog', '.dialog', '.price']
+      expect(await order()).toEqual(all)
+      await dev.edit('src/routes/about/+page.tsx', page('More', './about.css'))
+      expect(await order()).toEqual(all)
+    } finally {
+      await dev.stop()
+    }
+  }, 15_000)
+})
+
+test('a stylesheet imported as text is that text in the module, and in no page', async () => {
+  const root = create({
+    'fyrqo.config.ts': `export default { elements: { 'x-card': './src/card.ts' } }\n`,
+    'src/routes/+page.tsx': `import { Frame } from '../Frame.tsx'
+export default function Home() {
+  return <main><Frame /><x-card /></main>
+}
+`,
+    // An island: the server renders it too. It shows the sheet of the element on the page itself.
+    'src/Frame.tsx': `import css from './frame.css' with { type: 'text' }
+import './card.css'
+export function Frame() {
+  return <iframe srcdoc={css} onLoad={() => {}} />
+}
+`,
+    'src/frame.css': 'body { order: 1; }',
+    'src/card.ts': `import css from './card.css' with { type: 'text' }
+customElements.define('x-card', class extends HTMLElement { css = css })
+`,
+    'src/card.css': '.card { order: 2; }',
+  })
+  const { clientDir, serverEntry } = await buildApp(root)
+  expect(textOf(clientDir, manifestOf(clientDir).css)).toBe('.card{order:2}')
+  const app: { handler: (r: Request) => Promise<Response> } = await import(serverEntry)
+  const response = await app.handler(new Request('http://localhost/'))
+  expect(await response.text()).toContain('<iframe srcdoc="body { order: 1; }"')
+  const scripts = [...new Bun.Glob('**/*.js').scanSync({ cwd: clientDir, absolute: true })]
+  const code = scripts.map((file) => readFileSync(file, 'utf8')).join('\n')
+  for (const text of ['body { order: 1; }', '.card { order: 2; }']) expect(code).toContain(text)
 })
 
 describe('the client router', () => {

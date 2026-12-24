@@ -1,5 +1,6 @@
 /** Run page actions and layout loaders, render the document and recover through the nearest boundary. */
-import { CACHE_PAGE, LANG, PRERENDER_HEADER, RENDER_TIMEOUT } from '#config/defaults'
+import { LANG, PRERENDER_HEADER, RENDER_TIMEOUT } from '#config/defaults'
+import { errorJson } from '#config/http'
 import { I18N_KEY, PREFS_KEY, PROMISES_KEY, STATE_KEY, URL_KEY } from '#config/keys'
 import type { TrailingSlash } from '#config/paths'
 import { currentScope, isThenable, type JSX, Suspense } from '#core'
@@ -37,11 +38,22 @@ import {
   seoTags,
   translateHead,
 } from './i18n.ts'
+import { ANY_ROUTE } from './inventory.ts'
+import { isAsync, Late } from './late.ts'
 import { timed } from './observe.ts'
 import { PagePromises } from './promises.ts'
 import { crossSite, type requestObservers, wantsHtml } from './request-context.ts'
-import { defaulted, HttpError, htmlResponse, json, plainError, withHeaders } from './responses.ts'
 import {
+  defaulted,
+  HttpError,
+  htmlResponse,
+  plainError,
+  refusal,
+  varyOn,
+  withHeaders,
+} from './responses.ts'
+import {
+  c,
   collectState,
   escapeHtml,
   island,
@@ -51,6 +63,7 @@ import {
   renderToStringAsync,
   SSRNode,
 } from './runtime.ts'
+import { pageCache } from './visitor.ts'
 
 export interface PageContext {
   resolvedPaths?: WeakMap<Request, string>
@@ -113,6 +126,7 @@ function pageScope(
             search: ctx.url.search,
             origin: prerender ? null : ctx.url.origin,
             protocol: ctx.url.protocol,
+            slashes: pages.slashes,
           },
           (head.links ?? []).some((l) => l.rel === 'canonical'),
         )
@@ -240,20 +254,21 @@ async function renderDocument(
   renderCtx.scope?.data.set(PROMISES_KEY, promises)
   const base = { params: ctx.params, url: ctx.url }
   const outlet = clientNavigation(app.options ?? {}) !== null
+  const shown: unknown[] = []
   const render = (): unknown => {
     let node: unknown = view(leafData)
     // Client navigation shows `+loading` here while the next page loads.
     if (outlet) node = [new SSRNode('<fyrqo-outlet>'), node, new SSRNode('</fyrqo-outlet>')]
     for (let i = layouts.length - 1; i >= 0; i--) {
       const layout = layouts[i] as LayoutModule
-      const children = node as JSX.Element
-      node = dataOf(layout.default({ ...base, data: results[i] as never, children }))
+      shown[i] = node
+      // An `async` layout is called once, and the page in it drawn in each pass.
+      const children = (isAsync(layout.default) ? new Late(() => shown[i]) : node) as JSX.Element
+      node = c(layout.default, { ...base, data: results[i] as never, children })
     }
-    if (ctx.route.id !== null) {
-      const id = `:elements:${ctx.route.id}`
-      if (app.manifest.islands[id])
-        node = [node, island(id, 'Elements', () => null)({ 'client:load': true })]
-    }
+    const id = `:elements:${ctx.route.id ?? ANY_ROUTE}`
+    if (app.manifest.islands[id])
+      node = [node, island(id, 'Elements', () => null)({ 'client:load': true })]
     return node
   }
   const timeout = { timeout: app.options?.renderTimeout ?? RENDER_TIMEOUT }
@@ -263,8 +278,9 @@ async function renderDocument(
   if (prerender) {
     const body = await renderToStringAsync(render, renderCtx, timeout)
     const state = renderCtx.scope ? collectState(renderCtx.scope) : null
+    const { islands } = renderCtx
     return htmlResponse(
-      document(app, head, body, renderCtx.islands, state, extras, ctx.url.pathname, ctx.nonce, own),
+      document(app, head, body, islands, state, extras, ctx.url.pathname, ctx.nonce, own, true),
       status,
       headers,
     )
@@ -337,11 +353,10 @@ async function answerPage(
   let status = 200
   const method = ctx.request.method
   if (method !== 'GET' && method !== 'HEAD') {
-    if (!page.action)
-      return new Response('Method Not Allowed', { status: 405, headers: { allow: 'GET, HEAD' } })
+    if (!page.action) throw refusal(headers, 405, 'Method Not Allowed', { allow: 'GET, HEAD' })
     if (csrf && crossSite(ctx, trusted)) {
       ctx.audit('csrf.refused', { path: ctx.url.pathname })
-      return new Response('Cross-site form submission', { status: 403 })
+      throw refusal(headers, 403, 'Cross-site form submission')
     }
     // An action made with `implement()` or `route()` validates the post: invalid input renders the page again,
     // with the values and field errors as `form`, and a 400 (RFC 0019).
@@ -377,7 +392,7 @@ async function answerPage(
           'client:only': loading ? () => loading.default() : true,
         } as never)
       // A page that is an island is the page itself, on screen from the start: it comes to life at load.
-      const view = (): unknown => dataOf(page.default({ ...props, 'client:load': true } as never))
+      const view = (): unknown => c(page.default, { ...props, 'client:load': true } as never)
       // With a `+loading` page, a page that waits for data streams: layouts and the
       // loading page first, the page when its data arrives.
       return loading
@@ -395,7 +410,7 @@ async function answerPage(
     promises,
   )
   if (!response.headers.has('cache-control')) {
-    response.headers.set('cache-control', cache ?? CACHE_PAGE)
+    response.headers.set('cache-control', cache ?? pageCache(response))
     // Only the framework's default: a `headers` rule in the config may replace it (`page.cache` too).
     defaulted.set(response, new Set(['cache-control']))
   }
@@ -513,8 +528,7 @@ async function renderError(
     requestId: ctx.requestId,
   }
   if (stack) props.stack = stack
-  const view = (): unknown =>
-    dataOf(boundary.page.default({ ...props, 'client:load': true } as never))
+  const view = (): unknown => c(boundary.page.default, { ...props, 'client:load': true } as never)
   for (const layouts of [boundary.layouts, []]) {
     try {
       return await withPromises(pages, at, status, (promises) =>
@@ -554,16 +568,17 @@ export async function fromThrown(
   const { dev, report, pagesServed } = pages
   if (thrown instanceof Response) return withHeaders(thrown, headers)
   if (clientGone(thrown, ctx.request)) return goneResponse(ctx.request, dev)
-  const e =
-    thrown instanceof RenderTimeoutError
-      ? new HttpError(504, 'The page took too long to load')
-      : thrown
+  const e = thrown instanceof RenderTimeoutError ? new HttpError(504, thrown.message) : thrown
   const known = e instanceof HttpError
   const status = known ? e.status : 500
   if (!known) report(e, ctx, 'request', 500, route ? `route ${route.id}` : ctx.url.pathname)
   const message = known ? e.message : dev && e instanceof Error ? e.message : 'Something went wrong'
-  if (!wantsHtml(ctx.request) || (!route?.page && !pagesServed(ctx.platform)))
-    return withHeaders(json({ status, message }, { status }), headers)
+  const paged = Boolean(route?.page) || pagesServed(ctx.platform)
+  if (!paged || !wantsHtml(ctx.request)) {
+    const answer = withHeaders(errorJson(status, message), headers)
+    // A browser gets the error page: a cache that keeps a 404 must not give it this JSON.
+    return paged ? varyOn(answer, 'Accept') : answer
+  }
   const stack = !known && dev && e instanceof Error ? e.stack : undefined
   const page = await renderError(pages, status, message, ctx, headers, route, access, stack)
   // Whatever the hooks and the loaders around the page set: nobody keeps an error page.

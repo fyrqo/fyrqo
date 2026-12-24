@@ -31,6 +31,9 @@ const PUBSUB_TOPICS =
 const SCHEMA_RULE =
   'A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`.'
 
+const LARGE_BODY =
+  "How a long body for a library's schema is checked, so that a million wrong values cost no memory. The answer is the same."
+
 const OWN_PARTS =
   "A header between Fyrqo's own parts (the build, the server, the client router), which ship together."
 
@@ -94,10 +97,15 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Bound the lifetime of a telemetry export when the collector stops responding.',
   ),
   OTLP_RETRY_STATUSES: fixed('The OTLP/HTTP specification lists them.'),
+  OTLP_TEXT: fixed(
+    'What a visitor writes must not make a request that the collector refuses. The longest user agents of real browsers fit.',
+  ),
   OTLP_RETRY_DELAY: fixed('The OTLP/HTTP specification asks for a growing pause after a failure.'),
   OTLP_RETRY_MAX_DELAY: fixed('Bound that pause, so a collector that is back is found soon.'),
   LOG_BUFFER_BYTES: fixed('Bound the memory of log lines nobody reads.'),
+  LOG_ERRORS: fixed('Bound one entry of the log when errors name each other as their cause.'),
   ACCEPT_RETRY_MS: fixed('Back off after a socket accept error to avoid a busy loop.'),
+  ACCEPT_LOG_MS: fixed('Such errors come many times a second. One line a minute says all of it.'),
   CONNECTION_RUNS: fixed(
     'A form or a write runs to its end on the Rust server when its visitor leaves. This bounds how many one connection leaves behind.',
   ),
@@ -110,14 +118,23 @@ export const CLASSES: Record<string, DefaultClass> = {
   HTTP3_RECEIVE_BYTES: fixed(
     'Bounds what one connection holds in memory on the Rust server. It limits no upload that the app reads.',
   ),
+  HTTP3_SILENCE: fixed(
+    'QUIC does not tell a server that a client has all of an answer. Longer than any network is silent while data arrives.',
+  ),
   COMPRESS_CACHE_ENTRY_BYTES: option(
     '`server.compression.cacheEntries`: more copies may take more memory',
   ),
   COMPRESS_COPY_BYTES: fixed(
-    'Bounds the memory one file takes on the Rust server. A larger one is compressed for each visitor as it is sent.',
+    'Bounds the memory one file takes. A larger one is compressed for each visitor as it is sent.',
   ),
   COMPRESS_COPY_WAIT: fixed(
-    'How long a visitor waits on the Rust server for the best copy of a file, once after a start. Then the file comes at the dynamic quality.',
+    'How long a visitor waits for the best copy of a file, once after a start. Then the file comes at the dynamic quality.',
+  ),
+  COMPRESS_COPY_RUNS: fixed(
+    'Leaves half of the threads Node has for zlib, file reads and DNS to other requests while the best copies are made after a start.',
+  ),
+  COMPRESS_COPY_PIECE: fixed(
+    'How long a stop waits for a copy that is being made: a piece takes less than half a second at the best quality.',
   ),
   COMPRESS_INLINE_BYTES: fixed(
     'A page or answer up to this size compresses in a fraction of a millisecond, which holds up no other request.',
@@ -128,14 +145,54 @@ export const CLASSES: Record<string, DefaultClass> = {
   INIT_RETRY_MAX: fixed(
     'Bounds how long an instance stays out of service after what its `init` needs is back. `server.restartDelay` sets the first pause.',
   ),
+  WORKER_TELL_TIMEOUT: fixed(
+    'Bounds how long `revalidatePath()` waits for a worker that hangs. Workers of one machine answer in milliseconds.',
+  ),
+  WORKER_STORE_INTERVAL: fixed(
+    'Keeps an `app` store that changes at every request from filling the line between the workers. The first change goes at once.',
+  ),
+  WORKER_CHANGES_INTERVAL: fixed(
+    'Keeps stores with a key, of which every request may change another one, from filling that line. What one request changes goes at once.',
+  ),
+  WORKER_STORE_SIZE: fixed(
+    'Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size.',
+  ),
+  WORKER_STORES: fixed(
+    'Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first.',
+  ),
+  CAPACITY_LATE: fixed(
+    'A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second.',
+  ),
+  LOOP_TURN: fixed(
+    'How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn.',
+  ),
   START_RETRY_AFTER: fixed(
     'Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it.',
+  ),
+  SHUTDOWN_RESERVE: fixed(
+    'What a stop keeps of `server.shutdown.timeout` for its last steps, or a request or a job that takes all of it leaves them none.',
+  ),
+  SHUTDOWN_LOOK: fixed(
+    'How soon a stop notices that the last answer is out. Bun has a count to look at, and no event.',
   ),
   SHUTDOWN_AGAIN: fixed(
     'Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it.',
   ),
+  UNCAUGHT_TOLD: fixed(
+    'Keeps a loop that fails each time from filling the disk with its lines. A line says how many errors were left out.',
+  ),
+  UNCAUGHT_WINDOW: fixed('As `UNCAUGHT_TOLD`: the time that this number is for.'),
   PORTABLE_STRING_LIMIT: fixed('Bound memory for a single string expansion in portable code.'),
   WEBSOCKET_FRAGMENTS: fixed('WebSocket message fragment safety limit'),
+  WEBSOCKET_IDLE_TIMEOUT: fixed(
+    'How long a connection is kept whose client is out of reach. One that is there answers a ping, whatever the app does.',
+  ),
+  PROXY_KEEP_ALIVE: fixed(
+    'When the system asks a silent client of the built-in proxy whether it is still there. One that is notices nothing.',
+  ),
+  DENO_DRAIN_INTERVAL: fixed(
+    'Deno says how much waits for a client, and has no event for what the client has taken. Nothing is asked while no message waits for that.',
+  ),
   REALTIME_MESSAGE_COST: fixed(
     'About what a waiting message costs in memory, however short it is.',
   ),
@@ -149,6 +206,13 @@ export const CLASSES: Record<string, DefaultClass> = {
   IDEMPOTENCY_RETRY_AFTER: fixed(
     '`Retry-After` in seconds while the first request with the key runs',
   ),
+  IDEMPOTENCY_KV_PREFIX: fixed(
+    'A key in `ctx.kv` that servers of both runtimes share. Give the app a `ctx.kv` of its own to keep it apart.',
+  ),
+  IDEMPOTENCY_MAX_ENTRIES: fixed(
+    'Guards the memory of a server whose `ctx.kv` is in memory. A stored driver (`data.kv`) has no such limit.',
+  ),
+  IDEMPOTENCY_MAX_BYTES: fixed('As `IDEMPOTENCY_MAX_ENTRIES`, for large answers.'),
   IDEMPOTENCY_TTL: option('`export const idempotent = { ttl }` in the route'),
   WEBHOOK_TOLERANCE: option('`verifyWebhook(request, secret, { tolerance })`'),
   WEBHOOK_REPLAY_MAX_ENTRIES: option(
@@ -157,6 +221,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   WEBHOOK_ID_PREFIX: option('`sign(payload, secret, { id })`'),
   LOG_REDACT: option('`server.logs.redact` adds names to these'),
   STRICT_CSP_DIRECTIVES: option("`security.csp` directives change them under `preset: 'strict'`"),
+  ISLAND_SUBMIT_TIMEOUT: fixed(
+    'How long a press waits for the code of its island before the browser sends the form itself. Few visitors wait longer without an answer.',
+  ),
   STORE_VERSION: option('`persist.version` in `defineStore`'),
   STORE_DEBOUNCE: option('`persist.debounce` in `defineStore`'),
   RESOURCE_STALE_TIME: option('`staleTime` in `resource`'),
@@ -175,6 +242,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   STORE_GUARD_MESSAGE: option('`guard: { message }` in `defineStore`'),
   STORE_HISTORY_LIMIT: option('`limit` in `history()`'),
   STORE_HISTORY_GROUP_MS: option('`groupMs` in `history()`'),
+  IMAGE_WORKER_BYTES: fixed(
+    'Measured: what an encoder takes. With the free memory it says how many pictures are converted at once.',
+  ),
+  IMAGE_WORKER_PIXEL_BYTES: fixed(
+    'Measured: what each pixel of a picture takes in an encoder, for the same count.',
+  ),
   IMAGE_PREFIX: option('`assetsPrefix` (encoded images are in its `img/` folder)'),
   FETCH_USER_AGENT: option("a call's own `User-Agent` header (`fetch(url, { headers })`)"),
   FETCH_ACCEPT_ENCODING: option(
@@ -187,6 +260,12 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable.',
   ),
   LOG_REDACTED: fixed('What log readers search for; the same from both servers.'),
+  COOKIE_MAX_BYTES: fixed(
+    "What browsers take in one cookie (RFC 6265bis). `sessions({ store: 'kv' })` keeps larger sessions on the server.",
+  ),
+  SESSION_COOKIE_FULL: fixed(
+    'When `fyrqo dev` warns, before a session is too large for its cookie.',
+  ),
   SESSION_KV_PREFIX: fixed(
     'Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys.',
   ),
@@ -204,6 +283,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   ENV_RUNTIME: fixed(ENV_NAME),
   ENV_STAGE: fixed(ENV_NAME),
   ENV_WORKERS: fixed(ENV_NAME),
+  ENV_SUPERVISOR: fixed('Goes from a server to the workers it starts, and is read by them alone.'),
   PROFILE_CPU_SECONDS: option('the request: `?cpu=<seconds>` (this is `?cpu` alone)'),
   PROFILE_CPU_SAMPLE_US: fixed(
     "V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes.",
@@ -245,6 +325,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   CLOUDFLARE_CHANNELS_BINDING: fixed('The binding of the Durable Object class above.'),
   CHANNEL_PREFIX: fixed(CHANNEL_PROTOCOL),
   CHANNEL_TOKEN_HEADER: fixed(CHANNEL_PROTOCOL),
+  REALTIME_HANDSHAKE_TIMEOUT: fixed(
+    'Only when a client goes on with SSE. `transport` picks one transport, and then nothing is timed.',
+  ),
+  PEER_FIRST_OFFER: fixed(
+    'How long `peer()` with `initiator: false` waits for the first offer of the other side before it sends its own. With `initiator: true` it waits for nothing.',
+  ),
   REALTIME_CLOSE_TIMEOUT: fixed(
     '`close()` returns at once. This only ends a connection whose other side takes nothing.',
   ),
@@ -252,6 +338,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   PUBSUB_CHANNEL_TOPIC: fixed(PUBSUB_TOPICS),
   CHANNEL_LOCALS_HEADER: fixed(CHANNEL_PROTOCOL),
   PRERENDER_HEADER: fixed(OWN_PARTS),
+  PRERENDER_ORIGIN: option('`i18n.site`, `og.site`, `staticAdapter({ origin })`'),
   CACHE_STATE_HEADER: fixed(OWN_PARTS),
   ISR_STATES: fixed(OWN_PARTS),
   ROUTE_HEADER: fixed(OWN_PARTS),
@@ -267,6 +354,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   CACHE_WRITE_INTERVAL: fixed(
     'Workers KV takes one write per second to a key. The copies in every cache store get that pace, and the server answers from the newest one meanwhile. A session that KV refuses as too soon is written again after this many milliseconds.',
+  ),
+  CACHE_UNSHARED_TIME: fixed(
+    'After an answer that nobody may share, each visitor of that page gets a render of their own. After this many milliseconds, or after the first answer that could be shared, the server tries for a copy again.',
   ),
   KV_WRITE_TRIES: fixed(
     'How often a changed session, or the note of an `Idempotency-Key`, is written when Workers KV refuses it as too soon. Then the request fails.',
@@ -302,6 +392,8 @@ export const CLASSES: Record<string, DefaultClass> = {
     'From this age on, a temporary file of `ctx.files` was left by a crash and is removed.',
   ),
   SCHEMA_MAX_ISSUES: fixed('Bounded error response on both runtimes.'),
+  SCHEMA_LARGE_BODY: fixed(LARGE_BODY),
+  SCHEMA_SAMPLE: fixed(LARGE_BODY),
   SCHEMA_MAX_DEPTH: fixed(
     'How many lists and objects inside each other a check goes through, on both runtimes.',
   ),
@@ -385,10 +477,29 @@ export const CLASSES: Record<string, DefaultClass> = {
   JOB_MAX_DELAY: option('`job({ retry: { maxDelay } })`'),
   JOB_TIMEOUT: option('`job({ timeout })`'),
   JOB_CONCURRENCY: option('`job({ concurrency })`'),
+  JOB_OVERLAP: option('`job({ overlap })`'),
   JOBS_FAILED_LIST: option('`ctx.jobs.failed(limit)`'),
   ENV_JOBS: fixed(ENV_NAME),
   JOBS_LEASE_MARGIN: fixed(
     "Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job.",
+  ),
+  JOBS_QUEUE_TIMEOUT: fixed(
+    "How long one statement of the queue may take: under the margin of a job's lease, so a claimed job starts while its lease covers its `timeout`. A driver with a limit of its own fails sooner.",
+  ),
+  JOBS_QUEUE_PATIENCE: fixed(
+    'When the runner asks the queue its next question beside one that takes its time: long for a statement on an index, short for the jobs behind it.',
+  ),
+  JOBS_NOTE_PAUSE: fixed(
+    'The first pause before the queue is asked again to note what a run did. A job that has ended must not run again because its database was away for a moment.',
+  ),
+  JOBS_UNKNOWN_EVERY: fixed(
+    'How often the queue is looked through for names that the build does not have: it reads every queued row once.',
+  ),
+  JOBS_UNKNOWN_KEPT: fixed(
+    'How long such a job waits for a build that has it. It is a dead letter afterwards, which `ctx.jobs.retry()` queues again.',
+  ),
+  JOBS_SCHEDULE_KEY: fixed(
+    "Fyrqo's own `key`, beside those the app sends with: every instance and both runtimes must use the same one.",
   ),
   JOBS_TABLE: fixed(
     "The `database` driver's table: every instance and both runtimes must find the same one. An app that wants another layout writes its own `JobQueue`.",
@@ -397,7 +508,10 @@ export const CLASSES: Record<string, DefaultClass> = {
     "The `database` driver's lock table, for the same reason as its jobs table.",
   ),
   JOBS_LOCK_TTL: fixed(
-    'How long a schedule tick stays claimed: longer than any instance takes to see a tick, so it runs once, and short enough that the table does not grow.',
+    'How long a schedule tick stays claimed after the next one: longer than any instance takes to see a tick, so it runs once, and short enough that the table does not grow.',
+  ),
+  JOBS_SCHEDULE_TTL: fixed(
+    'How long a schedule counts as known: longer than any pause of an app. It is one row for each schedule.',
   ),
   JOBS_KEY_PREFIX: fixed(
     "The `ctx.kv` keys the `cloudflare-queues` driver keeps a job's `key` under: Fyrqo's own, apart from the app's.",
@@ -408,6 +522,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   JOBS_CRON_SECRET_ENV: fixed('The variable Vercel sends as the bearer token of its cron calls.'),
   JOBS_ZONE_YEARS: fixed(
     "How far ahead the build writes a time zone's offsets for the Rust runtime; the next build writes them again.",
+  ),
+  NAV_FOCUS_MAX_ENTRIES: fixed(
+    "How many pages back the client router remembers what had the focus. A browser keeps about as many entries of a tab's history, so more would never be asked for.",
   ),
   NAV_STEP_TIMEOUT: fixed(
     'How long the client router waits for a history step of its own that the browser never delivered. It only ends a wait that would otherwise never end; a browser delivers the step within a few milliseconds.',

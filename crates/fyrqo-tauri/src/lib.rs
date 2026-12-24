@@ -1,7 +1,8 @@
 //! Serves a [Fyrqo](https://www.fyrqo.com) app inside a Tauri 2 app, in-process and offline:
 //!
 //! - [`Handler`]: answers a custom URI scheme (`fyrqo://localhost/...`) with the same stack as
-//!   `fyrqo-server`: static files from the bundled `client/` dir, pages, API routes, the response cache.
+//!   `fyrqo-server`: static files from the bundled `client/` dir, pages, API routes, the response cache. It runs the
+//!   app's jobs and schedules, too.
 //! - [`Bridge`]: realtime channels over Tauri IPC (commands in, a Tauri `Channel` out), since a
 //!   custom protocol cannot stream.
 //!
@@ -10,10 +11,13 @@
 
 use futures_util::StreamExt;
 use fyrqo::{App, AppBuilder, Value};
+use fyrqo_server::jobs::Jobs;
+use fyrqo_server::spec::JobsMode;
 use fyrqo_server::{ServeOptions, Server};
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The scheme the app is served on (`fyrqo://localhost`; `http://fyrqo.localhost` on Windows
@@ -25,34 +29,82 @@ pub fn start_url() -> &'static str {
     if cfg!(any(windows, target_os = "android")) { "http://fyrqo.localhost/" } else { "fyrqo://localhost/" }
 }
 
-/// Answers custom-protocol requests for one app.
+/// Answers custom-protocol requests for one app, and runs its jobs and schedules from the first one on.
 pub struct Handler {
     app: Arc<App>,
-    server: Server,
+    server: Arc<Server>,
+    jobs: Arc<Jobs>,
+    jobs_mode: JobsMode,
+    started: AtomicBool,
 }
 
 impl Handler {
     /// Loads the app from a bundled `dist` copy (`server/*.json` + `client/`), as resources.
     pub fn load(builder: AppBuilder, dist: &Path) -> std::io::Result<Handler> {
+        Handler::loaded(builder, dist, HashMap::new())
+    }
+
+    /// [`Handler::load`] for an app that keeps data. `data` is a folder of this user's (Tauri's `app_data_dir()`), made
+    /// when it is missing. It becomes the working directory: there the relative paths of the app's stores and files
+    /// start, as they do on a server. The key of the app's sessions is made there once, unless the environment has it.
+    pub fn load_in(builder: AppBuilder, dist: &Path, data: &Path) -> std::io::Result<Handler> {
+        // Relative ones start where the app does, not in the new working directory.
+        let (dist, data) = (std::path::absolute(dist)?, std::path::absolute(data)?);
+        std::fs::create_dir_all(&data)?;
+        std::env::set_current_dir(&data)?;
+        let mut env = HashMap::new();
+        if let Some(name) = session_variable(&dist)?
+            && std::env::var_os(&name).is_none_or(|key| key.is_empty())
+        {
+            env.insert(name, session_key(&data.join(SESSION_KEY))?);
+        }
+        Handler::loaded(builder, &dist, env)
+    }
+
+    fn loaded(builder: AppBuilder, dist: &Path, env: HashMap<String, String>) -> std::io::Result<Handler> {
         let app = Arc::new(fyrqo_server::start::load(builder, dist)?);
         let mut options = fyrqo_server::start::serve_options(dist)?;
         // In-process: nothing to compress, no proxies, no request ids.
         options.compression = Some(serde_json::Value::Bool(false));
+        options.env.extend(env);
         Ok(Handler::new(app, options))
     }
 
     pub fn new(app: Arc<App>, options: ServeOptions) -> Handler {
-        let server = Server::new(app.clone(), options);
-        Handler { app, server }
+        let jobs_mode = options.jobs.unwrap_or(JobsMode::On);
+        let server = Arc::new(Server::new(app.clone(), options));
+        Handler { app, server, jobs: Arc::default(), jobs_mode, started: AtomicBool::new(false) }
     }
 
     pub fn app(&self) -> &Arc<App> {
         &self.app
     }
 
+    /// Runs `onStart`, then `init`, then the jobs and schedules, as a server does. Requests wait for `onStart`. When it
+    /// fails, the request at hand tries again and logs why, and so does the next one.
+    async fn start(&self) {
+        if self.started.load(Ordering::SeqCst) {
+            return;
+        }
+        // In a task of its own it goes on when the window waits no longer.
+        let server = self.server.clone();
+        let ran = tokio::spawn(async move { server.on_start().await }).await;
+        if matches!(ran, Ok(Ok(()))) && !self.started.swap(true, Ordering::SeqCst) {
+            fyrqo_server::host::start_init(&self.server, self.jobs.clone(), self.jobs_mode);
+        }
+    }
+
+    /// The app closes: running jobs and what goes on after an answer may end (`server.shutdown.timeout`), then `onStop`
+    /// runs.
+    pub async fn stop(&self) {
+        fyrqo_server::host::stop_work(&self.server, &self.jobs).await;
+    }
+
     /// One request from the WebView; the body is buffered (custom protocols don't stream). On Android a request that
     /// sends data answers 501: its body never gets here.
     pub async fn respond(&self, request: http::Request<Vec<u8>>) -> http::Response<Vec<u8>> {
+        // The first request comes with the window, on the runtime that the jobs need.
+        self.start().await;
         if cfg!(target_os = "android") && lost_body(&request) {
             return refuse_body();
         }
@@ -70,6 +122,33 @@ impl Handler {
         let bytes = body.bytes(None).await.map(|b| b.to_vec()).unwrap_or_default();
         http::Response::from_parts(parts, bytes)
     }
+}
+
+/// The file of a user's session key, in the app's data folder.
+const SESSION_KEY: &str = "session.key";
+
+/// The variable that holds the app's session keys. None for an app without sessions.
+fn session_variable(dist: &Path) -> std::io::Result<Option<String>> {
+    let options = std::fs::read_to_string(dist.join("server").join("options.json"))?;
+    let options = fyrqo::AppOptions::from_json(&options).map_err(std::io::Error::other)?;
+    Ok(options.session.map(|s| s.secret_env.unwrap_or_else(|| fyrqo::defaults::SESSION_SECRET_ENV.to_string())))
+}
+
+/// The key in `file`. The app's first start on this computer makes it, readable for its user alone.
+fn session_key(file: &Path) -> std::io::Result<String> {
+    const BYTES: usize = 32;
+    if let Ok(key) = std::fs::read_to_string(file)
+        && key.len() == 2 * BYTES
+    {
+        return Ok(key);
+    }
+    let key = fyrqo::random::hex(BYTES).ok_or_else(|| std::io::Error::other("this system gives no random numbers"))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(file)?.write_all(key.as_bytes())?;
+    Ok(key)
 }
 
 /// Whether a request announces a body that is not there: Android's WebView hands requests over without their bodies.
@@ -165,11 +244,11 @@ impl Bridge {
         }
     }
 
-    /// Ends a session (runs the channel's `leave`).
+    /// Ends a session: what its page sent is handled, then the channel's `leave` runs.
     pub async fn close(&self, id: u64) {
         let session = self.sessions.lock().ok().and_then(|mut s| s.remove(&id));
         if let Some(s) = session {
-            s.close().await;
+            s.left().await;
         }
     }
 }

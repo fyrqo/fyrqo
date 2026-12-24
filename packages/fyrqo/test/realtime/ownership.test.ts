@@ -59,7 +59,7 @@ test('failed and overflowing WebSocket handoffs cannot retain sessions', async (
     ...args,
     mod: {
       join(conn: Conn) {
-        conn.emit('hello', 'x'.repeat(1000))
+        for (let i = 0; i < 2; i++) conn.emit('hello', 'x'.repeat(1000))
       },
     },
     options: { maxQueuedBytes: 256 },
@@ -71,7 +71,7 @@ test('failed and overflowing WebSocket handoffs cannot retain sessions', async (
   expect(hub.sessions.size).toBe(0)
   let code: number | undefined
   const socket: UpgradedSocket = {
-    bufferedAmount: 255,
+    bufferedAmount: 257,
     addEventListener() {},
     send() {
       throw new Error('buffered')

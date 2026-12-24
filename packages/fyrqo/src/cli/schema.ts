@@ -31,7 +31,7 @@ const kvStore: Spec = {
       doc: 'Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare).',
       default: d.KV_DRIVER,
     },
-    path: str('SQLite file.', d.SQLITE_PATH),
+    path: str('SQLite file, from the folder the server is started in.', d.SQLITE_PATH),
     binding: str('Workers KV binding name (`cloudflare-kv`).'),
   },
 }
@@ -46,7 +46,7 @@ const database: Spec = {
       of: [{ type: 'enum', values: ['sqlite', 'd1'] }, rustFactory],
       doc: 'The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare).',
     },
-    path: str('SQLite file.', d.SQLITE_PATH),
+    path: str('SQLite file, from the folder the server is started in.', d.SQLITE_PATH),
     binding: str('D1 binding name (`d1`).'),
   },
 }
@@ -322,7 +322,7 @@ export const configSpec: Spec = {
         heartbeat: num('Milliseconds between SSE keep-alive comments.', d.REALTIME_HEARTBEAT),
         maxMessageBytes: num('Largest accepted message, in bytes.', d.REALTIME_MAX_MESSAGE_BYTES),
         maxQueuedBytes: num(
-          'Bytes one connection may have waiting, each way: frames its client has not read (a phone in a tunnel, a stalled tab), and messages a TypeScript handler has not got to. Above it the connection is closed and the client reconnects: nothing is buffered without end.',
+          'Bytes one connection may have waiting, each way: frames its client has not read (a phone in a tunnel, a stalled tab), and messages its handlers have not got to. Above it the connection is closed and the client reconnects (the Rust server reads the next message later instead): nothing is buffered without end.',
           d.REALTIME_MAX_QUEUED_BYTES,
         ),
         transports: {
@@ -348,7 +348,10 @@ export const configSpec: Spec = {
               of: [{ type: 'enum', values: ['r2', 'fs'] }, rustFactory],
               doc: 'Where files live (`r2`: Cloudflare R2 on Workers; `fs`: a folder on servers).',
             },
-            path: str('Folder of the `fs` store, relative to the root.', d.DATA_FILES_DIR),
+            path: str(
+              'Folder of the `fs` store, from the folder the server is started in.',
+              d.DATA_FILES_DIR,
+            ),
             binding: str('R2 binding name (`r2`).'),
           },
         },
@@ -595,7 +598,7 @@ export const configSpec: Spec = {
       d.WORK_DIR,
     ),
     outDir: str(
-      'Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir, publicDir, the Rust crate or anything else the build reads. Symlinks are followed before it is judged.',
+      'Build output directory. Each build that succeeds replaces everything in it: a folder of its own, not the project or a folder holding srcDir, publicDir, the Rust crate or anything else the build reads. Symlinks are followed before it is judged.',
       d.OUT_DIR,
     ),
     publicDir: str('Files copied to the output as-is.', d.PUBLIC_DIR),
@@ -724,10 +727,15 @@ export const configSpec: Spec = {
     },
     dev: {
       type: 'object',
-      doc: '`fyrqo dev` with `services`.',
+      doc: '`fyrqo dev`.',
       keys: {
+        hosts: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: "Host names that the dev server answers for, such as `['app.test']` behind a proxy, or `['.example.com']` for a name and its subdomains. Always allowed: `localhost`, `*.localhost`, IP addresses, the name of this machine (also as `<name>.local`), the `hosts` of a service, the domains of `i18n` and its `site`.",
+        },
         servicePorts: bool(
-          'Each service on a port of its own (its `port`, else the next free one after the dev port), instead of all on the dev port, each under `/<name>` (or by its `hosts`).',
+          'With `services`: each service on a port of its own (its `port`, else the next free one after the dev port), instead of all on the dev port, each under `/<name>` (or by its `hosts`).',
           d.DEV_SERVICE_PORTS,
         ),
       },

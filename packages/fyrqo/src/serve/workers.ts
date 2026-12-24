@@ -63,7 +63,6 @@ const PUBSUB = '`drivers.pubsub` in src/hooks.ts'
 
 /** What each `perProcess` entry is, and what shares it. */
 const STATE: Record<string, { what: string; share?: string[] }> = {
-  cache: { what: 'the response cache (`revalidate`)', share: ['a shared `app.cache.store`'] },
   kv: { what: "`ctx.kv`'s memory store", share: [SHARED_KV] },
   db: { what: "`ctx.db`'s SQLite database in memory", share: ['a file as `path` in `data.db`'] },
   rateLimit: { what: 'rate limit counts (each worker counts its own)', share: [SHARED_KV] },
@@ -76,7 +75,6 @@ const STATE: Record<string, { what: string; share?: string[] }> = {
     what: 'webhook deliveries it has seen (a copy passes at another worker)',
     share: ['`store: ctx.kv` in `verifyWebhook()`', SHARED_KV],
   },
-  stores: { what: "stores with `scope: 'app'`", share: ['`sync: true` on those stores', PUBSUB] },
   channels: {
     what: 'realtime channels (a message reaches the clients of its own worker only)',
     share: [PUBSUB],

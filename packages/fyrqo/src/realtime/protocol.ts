@@ -2,8 +2,9 @@
  * The realtime wire protocol: JSON frames, the same over every transport and on both runtimes.
  *
  * client → server: `{ t: 'emit', e, d }`, `{ t: 'rpc', id, m, d }`, `{ t: 'ping' }`
- * server → client: `{ t: 'hello', id, token? }` (`token`: SSE only, for its POSTs), `{ t: 'emit', e, d }`, `{ t: 'rpc', id, d }`,
- *                  `{ t: 'error', id?, problem }` (RFC 9457 body), `{ t: 'pong' }`
+ * server → client: `{ t: 'hello', id, token?, heartbeat? }` (SSE only: `token` for its POSTs, and how often the stream
+ *                  says something), `{ t: 'emit', e, d }`, `{ t: 'rpc', id, d }`, `{ t: 'error', id?, problem }`
+ *                  (RFC 9457 body), `{ t: 'pong' }`
  */
 import { statusTitle } from '#config/http'
 import type { ClientFrame, Issue, Problem } from '#spec'
@@ -12,6 +13,10 @@ export const webTransportHost = Symbol('fyrqo.webtransport')
 export { CHANNEL_PREFIX, CHANNEL_TOKEN_HEADER } from '#config/defaults'
 
 export type { ClientFrame, Problem, ServerFrame } from '#spec'
+
+/** A ping as `connect()` sends it. A server answers it at once, also while a handler works. */
+export const PING = '{"t":"ping"}'
+export const PONG = '{"t":"pong"}'
 
 export function problemOf(status: number, detail?: string, errors?: Issue[]): Problem {
   return {

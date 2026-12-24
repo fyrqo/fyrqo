@@ -1,14 +1,16 @@
 //! The socket side: hyper (HTTP/1.1 and HTTP/2) on tokio, timeouts and graceful shutdown.
 
 use crate::args::{parse_args, with_deploy_args};
+use crate::http2::{Sent, Streams};
+use crate::idle::OpenStreams;
 use crate::options::ServeOptions;
 use crate::server::{Conn, Fetch, Server};
-use futures_util::StreamExt;
-use fyrqo::Body;
+use futures_util::{FutureExt, StreamExt};
 use fyrqo::defaults as d;
+use fyrqo::{Body, BoxFuture};
 use hyper::body::Incoming;
 use hyper::rt::Timer;
-use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -16,6 +18,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+
+/// The end of what serves, for all who wait for it.
+type Done = futures_util::future::Shared<BoxFuture<'static, ()>>;
+
+/// Runs `serving` beside its caller.
+fn beside(serving: impl Future<Output = ()> + Send + 'static) -> Done {
+    let task = tokio::spawn(serving);
+    let done: BoxFuture<'static, ()> = Box::pin(async move { drop(task.await) });
+    done.shared()
+}
 
 /// A running server.
 pub struct Running {
@@ -27,7 +41,7 @@ pub struct Running {
     pub admin: Option<SocketAddr>,
     pub server: Arc<Server>,
     stop: tokio::sync::watch::Sender<bool>,
-    done: tokio::task::JoinHandle<()>,
+    done: Done,
 }
 
 impl Running {
@@ -64,11 +78,34 @@ impl Running {
     /// (up to the shutdown timeout), then the rest are dropped.
     pub async fn stop(self) {
         let _ = self.stop.send(true);
-        let _ = self.done.await;
+        self.done.await;
     }
     /// Waits until the server stops (on a signal).
     pub async fn wait(self) {
-        let _ = self.done.await;
+        self.done.await;
+    }
+    /// As a program of its own: says where it listens, and waits until it stops.
+    pub(crate) async fn run(self) {
+        // A signal may have stopped it while `onStart` worked.
+        if self.done.peek().is_none() {
+            println!("{}", self.banner());
+        }
+        self.wait().await;
+    }
+    /// Waits for `onStart`: whether the server goes on. A failed one ends it. When a signal ends it first, nobody
+    /// waits for `onStart` any more.
+    async fn started(&self, starting: impl Future<Output = Result<(), String>>) -> std::io::Result<bool> {
+        let started = tokio::select! {
+            started = starting => started,
+            () = self.done.clone() => return Ok(false),
+        };
+        if let Err(e) = started {
+            // A failed start closes the listeners again: nothing stays running.
+            let _ = self.stop.send(true);
+            self.done.clone().await;
+            return Err(std::io::Error::other(e));
+        }
+        Ok(true)
     }
 }
 
@@ -93,7 +130,9 @@ fn incoming_body(body: Incoming, request_timeout: Duration) -> Body {
 /// Starts `app` with `options`, applying flags from `argv`.
 pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>) -> std::io::Result<Running> {
     let args = parse_args(argv).map_err(std::io::Error::other)?;
-    let (deploy_port, deploy_host) = crate::args::deploy_address(&args);
+    let env_port = std::env::var(d::ENV_PORT).ok();
+    let deploy_port = crate::args::deploy_port(&args, env_port.as_deref()).map_err(std::io::Error::other)?;
+    let (_, deploy_host) = crate::args::deploy_address(&args);
     let (options, _, _) = with_deploy_args(options, &args);
     // Before anything listens: a server that lacks a variable it needs must not take requests.
     let missing = options.missing_env();
@@ -147,12 +186,15 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     }
     if jobs_mode == crate::spec::JobsMode::Only {
         // `onStart` (RFC 0031 §5) before `init` and the jobs; an `Err` stops the start.
-        server.on_start().await.map_err(std::io::Error::other)?;
         let jobs = Arc::new(crate::jobs::Jobs::default());
-        start_init(&server, jobs.clone(), jobs_mode);
-        return Ok(jobs_only(server, jobs, signals, limits.shutdown_timeout));
+        let running = jobs_only(server.clone(), jobs.clone(), signals);
+        if running.started(server.on_start()).await? {
+            start_init(&server, jobs, jobs_mode);
+        }
+        return Ok(running);
     }
-    for note in notes.iter().chain(tls_note.iter()) {
+    let mode = crate::args::mode_gone(std::env::var("FYRQO_MODE").ok().as_deref());
+    for note in notes.iter().chain(tls_note.iter()).chain(mode.iter()) {
         eprintln!("{note}");
     }
     // Every address opens before `init` starts, so one that can't stops the start with nothing running.
@@ -194,21 +236,18 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     let starting = server.on_start();
     let shared = Arc::new(Shared { srv: server.clone(), limits, proxied });
     let listeners = bound.into_iter().zip(endpoints).collect();
-    let done = tokio::spawn(accept_loop(listeners, shared, signals, stop_rx, (quit_tx, quit_rx), jobs.clone(), quic));
-    if let Err(e) = starting.await {
-        // A failed start closes the listeners again: nothing stays running.
-        let _ = stop_tx.send(true);
-        let _ = done.await;
-        return Err(std::io::Error::other(e));
-    }
+    let done = beside(accept_loop(listeners, shared, signals, stop_rx, (quit_tx, quit_rx), jobs.clone(), quic));
+    let running = Running { addr, addresses, admin: admin_addr, server: server.clone(), stop: stop_tx, done };
     // `init` starts now that the ports are open and `onStart` has run: readiness is 503 until it has. The jobs start
     // after it.
-    start_init(&server, jobs, jobs_mode);
-    Ok(Running { addr, addresses, admin: admin_addr, server, stop: stop_tx, done })
+    if running.started(starting).await? {
+        start_init(&server, jobs, jobs_mode);
+    }
+    Ok(running)
 }
 
 /// Runs `init` until it works, then the jobs and schedules (as `jobs_mode` says).
-fn start_init(server: &Arc<Server>, jobs: Arc<crate::jobs::Jobs>, jobs_mode: crate::spec::JobsMode) {
+pub fn start_init(server: &Arc<Server>, jobs: Arc<crate::jobs::Jobs>, jobs_mode: crate::spec::JobsMode) {
     let starting = server.clone();
     tokio::spawn(async move {
         if starting.start_until_ready().await {
@@ -218,23 +257,42 @@ fn start_init(server: &Arc<Server>, jobs: Arc<crate::jobs::Jobs>, jobs_mode: cra
 }
 
 /// `--jobs only`: no listener; `init`, then the jobs and schedules, until a stop or a signal.
-fn jobs_only(
-    server: Arc<Server>,
-    jobs: Arc<crate::jobs::Jobs>,
-    signals: Vec<String>,
-    shutdown_timeout: Duration,
-) -> Running {
+fn jobs_only(server: Arc<Server>, jobs: Arc<crate::jobs::Jobs>, signals: Vec<String>) -> Running {
     let (stop, mut stop_rx) = tokio::sync::watch::channel(false);
     let srv = server.clone();
-    let done = tokio::spawn(async move {
+    let done = beside(async move {
         let _interrupts = stop_or_signal(&mut stop_rx, &signals).await;
-        let deadline = tokio::time::Instant::now() + shutdown_timeout;
-        srv.drain();
-        jobs.stop(shutdown_timeout).await;
-        let _ = tokio::time::timeout_at(deadline, srv.idle()).await;
-        stop_app(&srv, deadline).await;
+        stop_work(&srv, &jobs).await;
     });
     Running { addr: SocketAddr::from(([0, 0, 0, 0], 0)), addresses: Vec::new(), admin: None, server, stop, done }
+}
+
+/// Ends the work of a server without a listener: `--jobs only`, and an app in a window of its own (`fyrqo-tauri`).
+pub async fn stop_work(srv: &Server, jobs: &crate::jobs::Jobs) {
+    let timeout = Limits::of(&srv.options).shutdown_timeout;
+    let deadline = tokio::time::Instant::now() + timeout;
+    srv.drain();
+    wind_down(srv, jobs, timeout, deadline).await;
+}
+
+/// Ends the channels, waits for in-flight requests, `waitUntil` tasks and jobs, then runs `onStop` (RFC 0031 §5). What works for too long
+/// leaves the last steps `SHUTDOWN_RESERVE` of `timeout`.
+async fn wind_down(srv: &Server, jobs: &crate::jobs::Jobs, timeout: Duration, deadline: tokio::time::Instant) {
+    let grace = timeout - Duration::from_millis(d::SHUTDOWN_RESERVE).min(timeout / 2);
+    let jobs = jobs.stop(grace).shared();
+    let _ = tokio::time::timeout(grace, async {
+        tokio::join!(jobs.clone(), srv.close_channels(), srv.idle());
+        // Once more, for a connection whose request was at work when the stop began.
+        srv.close_channels().await;
+        // `leave`, and a job that failed for good (`handleError`), may have handed over work of their own.
+        srv.idle().await;
+    })
+    .await;
+    // Jobs that were cut off go back to the queue before `onStop`, which may close their database. A queue that is away
+    // leaves it half of the time.
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let _ = tokio::time::timeout(left / 2, jobs).await;
+    stop_app(srv, deadline).await;
 }
 
 /// The app's `onStop` (RFC 0031 §5), then the last of the telemetry, both by `deadline`: a collector that is away never
@@ -257,10 +315,13 @@ pub(crate) struct Limits {
 
 impl Limits {
     fn of(options: &ServeOptions) -> Limits {
+        let set = &options.limits;
+        // 0 is no limit, as on Node and Bun: a time that never comes (136 years).
+        let limit = |time: Duration| if time.is_zero() { Duration::from_secs(1 << 32) } else { time };
         Limits {
-            headers_timeout: Duration::from_millis(options.limits.headers_timeout.unwrap_or(d::HEADERS_TIMEOUT)),
-            request_timeout: Duration::from_millis(options.limits.request_timeout.unwrap_or(d::REQUEST_TIMEOUT)),
-            keep_alive: Duration::from_secs(options.limits.keep_alive_timeout.unwrap_or(d::KEEP_ALIVE_TIMEOUT)),
+            headers_timeout: limit(Duration::from_millis(set.headers_timeout.unwrap_or(d::HEADERS_TIMEOUT))),
+            request_timeout: limit(Duration::from_millis(set.request_timeout.unwrap_or(d::REQUEST_TIMEOUT))),
+            keep_alive: limit(Duration::from_secs(set.keep_alive_timeout.unwrap_or(d::KEEP_ALIVE_TIMEOUT))),
             shutdown_timeout: Duration::from_millis(options.shutdown.timeout.unwrap_or(d::SHUTDOWN_TIMEOUT)),
         }
     }
@@ -296,9 +357,9 @@ impl Timer for HeaderTimer {
         TokioTimer::new().sleep(duration)
     }
     fn sleep_until(&self, deadline: std::time::Instant) -> std::pin::Pin<Box<dyn hyper::rt::Sleep>> {
+        // A silent client and half of a request take the same place: both have the time between two requests.
         let until = if self.reused.swap(true, Ordering::Relaxed) {
-            let now = std::time::Instant::now();
-            now + self.keep_alive.min(deadline.saturating_duration_since(now))
+            std::time::Instant::now() + self.keep_alive
         } else {
             deadline
         };
@@ -306,17 +367,13 @@ impl Timer for HeaderTimer {
     }
 }
 
-fn builder(limits: Limits) -> Builder<TokioExecutor> {
-    let mut builder = Builder::new(TokioExecutor::new());
+fn builder(limits: Limits) -> Builder<Streams> {
+    let mut builder = Builder::new(Streams(limits.request_timeout));
     builder
         .http1()
         .timer(HeaderTimer { reused: AtomicBool::new(false), keep_alive: limits.keep_alive })
-        .header_read_timeout(limits.headers_timeout)
-        .keep_alive(!limits.keep_alive.is_zero());
-    builder
-        .http2()
-        .timer(TokioTimer::new())
-        .keep_alive_interval((!limits.keep_alive.is_zero()).then_some(limits.keep_alive));
+        .header_read_timeout(limits.headers_timeout);
+    builder.http2().timer(TokioTimer::new()).keep_alive_interval(limits.keep_alive);
     builder
 }
 
@@ -431,11 +488,11 @@ async fn accept_loop(
     jobs: Arc<crate::jobs::Jobs>,
     mut quic: JoinSet<()>,
 ) {
-    let graceful = Arc::new(hyper_util::server::graceful::GracefulShutdown::new());
+    let open = Connections::default();
     let accepting: Vec<_> = listeners
         .into_iter()
         .map(|(bound, endpoint)| {
-            tokio::spawn(accept_on(bound, Arc::new(endpoint), shared.clone(), graceful.clone(), quit_rx.clone()))
+            tokio::spawn(accept_on(bound, Arc::new(endpoint), shared.clone(), open.clone(), quit_rx.clone()))
         })
         .collect();
     let _interrupts = stop_or_signal(&mut stop_rx, &signals).await;
@@ -447,29 +504,46 @@ async fn accept_loop(
     let limits = shared.limits;
     let deadline = tokio::time::Instant::now() + limits.shutdown_timeout;
     srv.drain();
-    // In-flight requests, `waitUntil` tasks and jobs first; then `onStop` (RFC 0031 §5), before the connections still
-    // open (keep-alive, WebSocket, a stream) close; all within the shutdown timeout.
-    let idle = tokio::time::timeout_at(deadline, async {
-        tokio::join!(jobs.stop(limits.shutdown_timeout), srv.idle());
-        // A job that failed for good may have handed over work of its own (`handleError`).
-        srv.idle().await;
-    })
-    .await;
-    stop_app(srv, deadline).await;
+    // Before the connections still open (keep-alive, WebSocket, a stream) close; all within the shutdown timeout.
+    wind_down(srv, &jobs, limits.shutdown_timeout, deadline).await;
     let tcp = async {
-        if let Ok(g) = Arc::try_unwrap(graceful) {
-            g.shutdown().await;
-        }
+        open.end.cancel();
+        open.tasks.close();
+        open.tasks.wait().await;
     };
     // A response can still have a streaming body after the handler has returned. Keep both
     // transports alive until they drain. Dropping the QUIC task set cancels any stragglers.
     let finished = tokio::time::timeout_at(deadline, async {
-        tokio::join!(tcp, async { while quic.join_next().await.is_some() {} });
+        srv.sockets.close();
+        tokio::join!(tcp, srv.sockets.wait(), async { while quic.join_next().await.is_some() {} });
     })
     .await;
-    if idle.is_err() || finished.is_err() {
+    if finished.is_err() {
         eprintln!("[fyrqo] shutdown timeout: dropping open connections");
+        // The system tells the clients over TCP. Those over QUIC hear it from here, or wait for their own timeout.
+        let _ = quit_tx.send(true);
+        let told = async { while quic.join_next().await.is_some() {} };
+        let _ = tokio::time::timeout(Duration::from_millis(250), told).await;
     }
+}
+
+/// The connections of every TCP and Unix listener, and what tells them to end once their answers are out.
+#[derive(Clone, Default)]
+struct Connections {
+    tasks: TaskTracker,
+    end: CancellationToken,
+}
+
+/// The line in the log on a connection that could not be accepted.
+fn not_accepted(address: &str, e: &std::io::Error) -> String {
+    // `EMFILE` and `ENFILE`.
+    let no_file_left = cfg!(unix) && matches!(e.raw_os_error(), Some(23 | 24));
+    let help = if no_file_left {
+        ". New visitors wait until others leave: let the process open more files (`LimitNOFILE` in a systemd unit, `ulimit -n` in a shell)"
+    } else {
+        ""
+    };
+    format!("[fyrqo] can't accept connections on {address}: {e}{help}")
 }
 
 /// Accepts on one listener until `quit`, then closes it (a Unix socket's file goes too).
@@ -477,20 +551,32 @@ async fn accept_on(
     bound: crate::listeners::Bound,
     endpoint: Arc<Endpoint>,
     shared: Arc<Shared>,
-    graceful: Arc<hyper_util::server::graceful::GracefulShutdown>,
+    open: Connections,
     mut quit: tokio::sync::watch::Receiver<bool>,
 ) {
+    use std::io::ErrorKind::{ConnectionAborted, ConnectionReset, Interrupted};
+    let mut told: Option<tokio::time::Instant> = None;
     loop {
         tokio::select! {
             accepted = bound.accept() => {
-                let Ok((stream, peer)) = accepted else {
-                    tokio::select! {
-                        () = tokio::time::sleep(Duration::from_millis(d::ACCEPT_RETRY_MS)) => continue,
-                        _ = quit.changed() => break,
+                let (stream, peer) = match accepted {
+                    Ok(accepted) => accepted,
+                    // A client that left before its turn.
+                    Err(e) if matches!(e.kind(), ConnectionAborted | ConnectionReset | Interrupted) => continue,
+                    Err(e) => {
+                        if told.is_none_or(|at| at.elapsed() >= Duration::from_millis(d::ACCEPT_LOG_MS)) {
+                            told = Some(tokio::time::Instant::now());
+                            eprintln!("{}", not_accepted(&bound.text(), &e));
+                        }
+                        tokio::select! {
+                            () = tokio::time::sleep(Duration::from_millis(d::ACCEPT_RETRY_MS)) => continue,
+                            _ = quit.changed() => break,
+                        }
                     }
                 };
-                let watcher = graceful.watcher();
-                tokio::spawn(connection(stream, peer, endpoint.clone(), shared.clone(), watcher));
+                // A token of its own: asking a shared one takes a lock that all connections share.
+                let end = open.end.child_token();
+                open.tasks.spawn(connection(stream, peer, endpoint.clone(), shared.clone(), end));
             }
             _ = quit.changed() => break,
         }
@@ -501,12 +587,13 @@ async fn accept_on(
 /// One connection: its PROXY header (with `proxyProtocol`), the TLS handshake (bounded by the headers timeout),
 /// then HTTP/1.1 or HTTP/2 until it closes.
 async fn connection(
-    mut stream: Box<dyn crate::listeners::Io>,
+    stream: Box<dyn crate::listeners::Io>,
     peer: Option<SocketAddr>,
     endpoint: Arc<Endpoint>,
     shared: Arc<Shared>,
-    watcher: hyper_util::server::graceful::Watcher,
+    end: CancellationToken,
 ) {
+    let mut stream = crate::listeners::Taken::new(stream, shared.limits.request_timeout);
     let mut conn = Conn { remote: peer.map(|p| p.ip().to_string()), peer: None, admin: endpoint.admin };
     // The admin listener is for the cluster's own probes and scrapers, not behind the load balancer.
     if shared.proxied && !endpoint.admin {
@@ -517,9 +604,6 @@ async fn connection(
             Err(_) => return,
         }
     }
-    let srv = shared.srv.clone();
-    let request_timeout = shared.limits.request_timeout;
-    let builder = builder(shared.limits);
     match &endpoint.secure {
         #[cfg(feature = "tls")]
         Some(t) => {
@@ -530,18 +614,38 @@ async fn connection(
             if let Some(verifier) = &t.client {
                 conn.peer = crate::tls::peer(stream.get_ref().1, verifier).map(Arc::new);
             }
-            let service = service(srv, conn, request_timeout, Some(endpoint.alt_svc.clone()));
-            let served = builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
-            let _ = watcher.watch(served.into_owned()).await;
+            let h2 = stream.get_ref().1.alpn_protocol() == Some(b"h2");
+            requests(stream, conn, &shared, Some(endpoint.alt_svc.clone()), h2, end).await;
         }
         #[cfg(not(feature = "tls"))]
         Some(t) => match **t {},
-        None => {
-            let service = service(srv, conn, request_timeout, None);
-            let served = builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
-            let _ = watcher.watch(served.into_owned()).await;
-        }
+        None => requests(stream, conn, &shared, None, false, end).await,
     }
+}
+
+/// Answers the requests of a connection until it closes. It ends once its answers are out when the server stops, and when
+/// it has been idle over HTTP/2 for too long. `h2`: the handshake chose HTTP/2. `secure`: as for [`service`].
+async fn requests(
+    stream: impl crate::listeners::Io,
+    conn: Conn,
+    shared: &Shared,
+    secure: Option<Option<http::HeaderValue>>,
+    h2: bool,
+    end: CancellationToken,
+) {
+    let limits = shared.limits;
+    let streams = OpenStreams::new(h2, limits.headers_timeout, limits.keep_alive);
+    let service = service(shared.srv.clone(), conn, limits.request_timeout, secure, streams.clone());
+    let builder = builder(limits);
+    let mut served = std::pin::pin!(builder.serve_connection_with_upgrades(TokioIo::new(stream), service));
+    tokio::select! {
+        biased;
+        _ = served.as_mut() => return,
+        () = end.cancelled() => {}
+        () = streams.idle() => {}
+    }
+    served.as_mut().graceful_shutdown();
+    let _ = served.await;
 }
 
 /// One connection's service. Over TLS, an HTTP/1.1 request's URL is `https` (its request line has no scheme), and
@@ -551,11 +655,12 @@ fn service(
     conn: Conn,
     request_timeout: Duration,
     secure: Option<Option<http::HeaderValue>>,
+    streams: OpenStreams,
 ) -> impl hyper::service::Service<
     hyper::Request<Incoming>,
-    Response = http::Response<Body>,
+    Response = http::Response<Sent>,
     Error = Infallible,
-    Future = impl std::future::Future<Output = Result<http::Response<Body>, Infallible>> + Send,
+    Future = impl std::future::Future<Output = Result<http::Response<Sent>, Infallible>> + Send,
 > + Clone {
     let runs = crate::visitor::runs();
     hyper::service::service_fn(move |mut req: hyper::Request<Incoming>| {
@@ -563,6 +668,7 @@ fn service(
         let secure = secure.clone();
         let conn = conn.clone();
         let runs = runs.clone();
+        let stream = streams.open(req.version());
         async move {
             let on_upgrade = hyper::upgrade::on(&mut req);
             let key = req.headers().get("sec-websocket-key").cloned();
@@ -570,12 +676,14 @@ fn service(
             if secure.is_some() && parts.uri.scheme().is_none() {
                 parts.uri = https_uri(&parts);
             }
+            let version = parts.version;
             let request = http::Request::from_parts(parts, incoming_body(body, request_timeout));
             let mut response = srv.answer(request, conn, &runs).await;
             if let Some(Some(alt)) = &secure {
                 response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
             }
-            Ok::<_, Infallible>(crate::ws::finish_upgrade(response, key, on_upgrade))
+            let response = crate::ws::finish_upgrade(response, key, on_upgrade, &srv.sockets);
+            Ok::<_, Infallible>(response.map(|body| Sent::new(body, version, stream)))
         }
     })
 }

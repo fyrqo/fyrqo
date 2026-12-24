@@ -3,7 +3,7 @@
  * de-facto `X-Forwarded-*` headers. Only used when `trustProxy` is set: anyone can send them.
  * `crates/fyrqo/tests/fixtures/forwarded.json` holds the cases both runtimes answer alike.
  */
-import { ipBytes } from './x509.ts'
+import { ipBytes } from '#config/ip'
 
 export interface Forwarded {
   /** One entry per element of the header, so that proxies can be counted: `''` where it names nothing. */

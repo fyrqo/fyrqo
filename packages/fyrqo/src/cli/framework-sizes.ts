@@ -25,6 +25,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliCompressSync, gzipSync } from 'node:zlib'
 import { BROWSER_DEFINE, builtInEnv, fyrqoPlugin } from '#compiler'
+import { resolveI18n } from './config.ts'
+import { runtimeConfig } from './i18n/index.ts'
 
 /** Brotli bytes each bundle may weigh. */
 export const BUDGETS = {
@@ -53,19 +55,33 @@ export const BUDGETS = {
   // fields (320 B), children (210 B). Every island has about 100 B more.
   // 5.8 KB until an island took all of its children away with it, also those that came after it started, and handed
   // them to a page change: +50 B, 5,938 → 5,988 B, of which about 30 load only with an island that has children.
-  // 5.85 KB until an island that starts parsed only the templates it shows, and no icon that is there already:
-  // +57 B, 5,985 → 6,042 B.
-  runtime: 5.91 * 1024,
+  // 5.85 KB until a list moved the fewest rows, with `moveBefore()` where the browser has it, and a spread followed the
+  // signals that it reads, with their names: +530 B, 5,985 → 6,515 B. An island without either loads 25 B more, one
+  // with a `<For>` 210 B, one with a spread 120 B, and one whose spread reads a signal 415 B. Asking a computed's
+  // sources again when one of them wrote a signal, and telling two drawings with one title apart: +17 B, 6,532 B.
+  // 6.38 KB until the data of a custom element had one place: +8 B, 6,532 → 6,540 B.
+  // 6.39 KB until a choice in a `<select>` could be taken back (72 B), a row that moves in Safari kept the focus (36 B),
+  // two computeds that never agree ended with an error (12 B), the rows that stay were found at once in a long list
+  // (10 B) and a new text beside a drawing was seen as an island starts (14 B): +133 B, 6,540 → 6,673 B.
+  // 6.52 KB until an island that starts parsed only the templates it shows, and no icon that is there already:
+  // +46 B, 6,673 → 6,719 B.
+  runtime: 6.57 * 1024,
   // Preserve native editing, links and keyboard focus while an island loads.
   // 1.03 KB until an early click reached only the element that was pressed, whatever mounting put in its place, and
   // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.
   // 1.47 KB until it kept what it knows of an island on the element, not in a map: -10 B, 1,505 → 1,495 B.
-  // 1.46 KB until the start of each island was a task of its own, apart from its code: +22 B, 1,495 → 1,517 B.
-  loader: 1.49 * 1024,
-  // It notes the markup of the custom elements before an island defines them, for the router: +33 B.
-  'loader-router': 1.52 * 1024,
+  // 1.46 KB until a press that waits for its code showed it (`aria-busy`), and one whose code does not come was given
+  // to the browser, which sends the form (the busy mark 15 B, the time limit 11 B, which forms the browser can send
+  // 20 B, the replay without an island 50 B): +97 B, 1,492 → 1,589 B. A form that nobody sends is a lost visitor.
+  // 1.56 KB until such a form was sent once, with the button that was pressed, and never by the browser when only a
+  // script is to send it: +38 B, 1,591 → 1,629 B.
+  // 1.6 KB until the start of each island was a task of its own, apart from its code: +27 B, 1,629 → 1,656 B.
+  loader: 1.62 * 1024,
+  // It notes the markup and the shadow root of the custom elements before an island defines them, for the router
+  // (50 B), and what is the page's before an island adds to it (40 B): +90 B.
+  'loader-router': 1.71 * 1024,
   // RFC 0032. Only sites that opt in ship state reporting.
-  'loader-lifecycle': 1.55 * 1024,
+  'loader-lifecycle': 1.68 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
   // driver's failures were reported (finding 72, +10 B).
@@ -100,7 +116,10 @@ export const BUDGETS = {
   // Order writes and recover interrupted storage without crossing request boundaries.
   // 5.57 KB until what arrives from outside was told apart from an edit, a page kept for Back read its copy again, a
   // slow storage got the newest state only, and `$commit` took what was saved: +152 B, 5,683 → 5,835 B.
-  store: 5.7 * 1024,
+  // 5.7 KB until a store in use took what the server changed when the next page came, in the fields that the visitor
+  // had not changed and as `persist.source` says, and a page that is made for every visitor emptied no store (about
+  // 50 B): +241 B, 5,789 → 6,030 B.
+  store: 5.89 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
@@ -140,7 +159,17 @@ export const BUDGETS = {
   // apps that import `reactive` load it: +2,115 B, 11,758 → 13,873 B.
   // 13.55 KB until saved state survived Back, other tabs and slow storage (see `store`), an undo step held only the
   // fields it changed, and a `cacheKey` had an entry for each value of the source: +313 B, 13,837 → 14,150 B.
-  'store-full': 13.82 * 1024,
+  // 13.82 KB until a page change brought new data (see `store`), also the `initial` of a resource in use: +316 B,
+  // 14,155 → 14,471 B.
+  // 14.14 KB until a write that worked was never applied again over the server's answer, and one that was refused
+  // fetched again what it could not take back: +190 B, 14,454 → 14,644 B, for apps that import `mutation`.
+  // 14.31 KB until `draft` took the maps and sets that a recipe makes or moves: +54 B, 14,644 → 14,698 B, for apps
+  // that import it.
+  // 14.36 KB until the copies of a `cacheKey` were for the build that saved them, and had a bound in the storage:
+  // +122 B, 14,698 → 14,820 B, for apps that import `resource`. 14.48 KB until the effects of a request's stores ended
+  // with it: the same code (41,574 B) with other names, +13 B. 14.49 KB until `searchParam` read the address after the
+  // step out of a menu's history entry, not in the middle of it: 14,844 B.
+  'store-full': 14.5 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
@@ -209,7 +238,18 @@ export const BUDGETS = {
   // 7.76 KB until what is open over the page in a shadow root closed with it (about 95 B), and what stays was right in
   // more cases: children that an element sorted, a choice among other options, a field with another name, a text in a
   // slot, an island that waits in another language, nothing moved for what goes: +239 B, 7,944 → 8,183 B.
-  router: 8 * 1024,
+  // 8 KB until a page change left alone what is not the page's, and left to the browser what is the browser's: the focus
+  // after Back and at a section (about 150 B), shadow roots that the server writes (150 B), what other scripts put on
+  // the page and frames that only change their place (250 B), fields and dialogs of component libraries (90 B), files,
+  // which the browser loads under the name the server gives (150 B), the end of a session and the answer of a newer
+  // version to a form (270 B), an address that the app changed, a policy with `sandbox`: +1,253 B, 8,183 → 9,436 B.
+  // 9.22 KB until closing a menu or a dialog took back neither a frame of the page nor the address that the page was given
+  // while it was open, and Back went past the entry that stays for a frame: +196 B, 9,436 → 9,632 B.
+  // 9.41 KB until the build wrote the regex of the paths each `+loading` page is for, and a few tests of links and
+  // timers were said in fewer words: -145 B, 9,632 → 9,487 B.
+  // 9.28 KB until a page kept its one address however an overlay closes, and a menu that closes stopped no link to
+  // another site and no download chosen in it: +107 B, 9,487 → 9,594 B.
+  router: 9.38 * 1024,
   // With `css.split`: the next page's new stylesheets are added before the swap, off (`media="not all"`) until it,
   // waited for up to `navigation.cssTimeout`, and a prefetched page's are fetched ahead: +327 B (6,588 → 6,915 B).
   // Load missing route sheets only on navigation, respecting integrity and media.
@@ -221,7 +261,11 @@ export const BUDGETS = {
   // 7.95 KB until the progress showed on (see `router`): +41 B, 8,136 → 8,177 B.
   // 7.99 KB until Chrome's developer tools showed a form's fields (see `router`): +8 B, 8,177 → 8,185 B.
   // 8 KB until more stayed right over a page change (see `router`): +243 B, 8,185 → 8,428 B.
-  'router-split': 8.24 * 1024,
+  // 8.24 KB until a page change left alone what is not the page's (see `router`): +1,231 B, 8,428 → 9,659 B.
+  // 9.44 KB until closing a menu took back neither a frame nor an address (see `router`): +204 B, 9,659 → 9,863 B.
+  // 9.64 KB until the build wrote the regexes of `+loading` pages (see `router`): -140 B, 9,863 → 9,723 B.
+  // 9.51 KB until a page kept its one address however an overlay closes (see `router`): +93 B, 9,723 → 9,816 B.
+  'router-split': 9.6 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,
@@ -265,24 +309,14 @@ export interface Size {
 
 const at = (specifier: string): string => Bun.resolveSync(specifier, import.meta.dir)
 
-/** What the build defines in a translated app (two locales). */
+/** What the build defines in a translated app (two locales, every other option at its default). */
 const I18N_DEFINE = {
   __FYRQO_I18N_PATHS__: 'false',
   __FYRQO_I18N_PAGES__: 'false',
   __FYRQO_I18N_ONE_ADDRESS__: 'false',
-  __FYRQO_I18N__: JSON.stringify({
-    source: 'en',
-    locales: [
-      { code: 'en', name: 'English', dir: 'ltr' },
-      { code: 'es', name: 'Español', dir: 'ltr' },
-    ],
-    routing: 'prefix-except-source',
-    domains: {},
-    queryParam: 'lang',
-    detect: ['url', 'cookie', 'header'],
-    cookie: { name: 'fyrqo-locale', maxAge: 31536000 },
-    switch: 'swap',
-  }),
+  __FYRQO_I18N__: JSON.stringify(
+    runtimeConfig(resolveI18n('.', { source: 'en', locales: ['en', 'es'] })),
+  ),
 }
 
 function size(name: keyof typeof BUDGETS, bytes: Uint8Array): Size {
@@ -348,9 +382,15 @@ export async function measureSizes(): Promise<Size[]> {
       await measure('store', `export { defineStore, useStore } from ${q('#store')}`, ['#core']),
       await measure('store-full', `export * from ${q('#store')}`, ['#core']),
       // As an app's build defines it: without `css.split`, then with it (the code for pages' own stylesheets).
-      await measure('router', '', ['#core'], at('#dom/router'), { __FYRQO_CSS_SPLIT__: 'false' }),
+      await measure('router', '', ['#core'], at('#dom/router'), {
+        __FYRQO_CSS_SPLIT__: 'false',
+        __FYRQO_I18N_ON__: 'false',
+        __FYRQO_I18N_ONE_ADDRESS__: 'false',
+      }),
       await measure('router-split', '', ['#core'], at('#dom/router'), {
         __FYRQO_CSS_SPLIT__: 'true',
+        __FYRQO_I18N_ON__: 'false',
+        __FYRQO_I18N_ONE_ADDRESS__: 'false',
       }),
       size('stream-swap', new TextEncoder().encode(SWAP_SCRIPT)),
       // The compiled `<Image>` imports the DOM runtime as `@fyrqo/dom`, the specifier the compiler emits.

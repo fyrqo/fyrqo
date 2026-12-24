@@ -53,6 +53,9 @@ export const IMAGE_LOADER = 'none'
 export const IMAGE_CACHE_MAX_AGE_DAYS = 30
 /** Largest source accepted, in pixels (decompression bombs, and memory on small machines). */
 export const IMAGE_MAX_PIXELS = 40_000_000
+/** Memory of an encoder worker, by measurement: its codecs, and what each pixel of the picture in it takes. */
+export const IMAGE_WORKER_BYTES = 100_000_000
+export const IMAGE_WORKER_PIXEL_BYTES = 45
 
 // Progressive web app (`pwa` in the config)
 export const PWA_MANIFEST_PATH = '/manifest.webmanifest'
@@ -61,6 +64,12 @@ export const PWA_START_URL = '/'
 export const PWA_SCOPE = '/'
 /** Cache pages and build files in a service worker, so the app opens offline. */
 export const PWA_OFFLINE = true
+/** Keep a visitor's own pages for offline too: off, as whoever has the device could read them without signing in. */
+export const PWA_KEEP_PERSONAL_PAGES = false
+/** Visited pages a service worker keeps at most, and as many of the files they show. */
+export const PWA_MAX_ENTRIES = 100
+/** Bytes those pages may take, and as many those files: 25 MB. */
+export const PWA_MAX_BYTES = 25_000_000
 export const SERVICE_WORKER_PATH = '/sw.js'
 /** Name prefix of the service worker's caches: older ones with it are deleted when a new build activates. */
 export const SERVICE_WORKER_CACHE = 'fyrqo-'

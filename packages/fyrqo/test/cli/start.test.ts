@@ -164,6 +164,63 @@ describe('several apps, each on an address of its own', () => {
   }, 30_000)
 })
 
+describe("what follows `--` is the app's own", () => {
+  test('one app, and several', async () => {
+    const own = "process.argv.slice(process.argv.indexOf('--') + 1).join(' ')"
+    const endpoint = `export const GET = () => new Response(${own})\n`
+    const root = create({
+      'fyrqo.config.ts': `export default { server: { host: '127.0.0.1' }, services: {
+  web: { entry: 'web/server.ts' },
+  api: { entry: 'api/server.ts' },
+} }
+`,
+      'web/server.ts': 'export default {}\n',
+      'web/routes/hello/+server.ts': endpoint,
+      'api/server.ts': 'export default {}\n',
+      'api/routes/hello/+server.ts': endpoint,
+    })
+    await buildAll(root)
+    for (const names of [['web'], []]) {
+      const count = names.length || 2
+      const first = freePorts(count)
+      const options = ['--root', root, '--port', String(first), '--workers', '1']
+      const command = runCommand([
+        ...[process.execPath, cli, 'start', ...names, ...options],
+        ...['--', '--name', 'value', 'web'],
+      ])
+      const urls = Array.from({ length: count }, (_, i) => `http://127.0.0.1:${first + i}/hello`)
+      const answers = () => Promise.all(urls.map(text))
+      expect(await until(async () => (await answers()).every(Boolean))).toBe(true)
+      expect(await answers()).toEqual(urls.map(() => '--name value web'))
+      command.signalAll('SIGTERM')
+      expect(await command.exited).toBe(0)
+    }
+    const late = startApps(root, ['--', '--exclude', '/hello'])
+    expect(await late.exited).toBe(1)
+    expect(late.log()).toContain('--exclude stands after `--`')
+  }, 60_000)
+
+  test.if(process.platform !== 'win32')(
+    'a Rust server gets it after its options',
+    async () => {
+      const root = create({
+        'fyrqo.config.ts':
+          "export default { backend: { runtime: 'rust' }, resources: { workers: 1 } }\n",
+        'dist/server/app': `#!${process.execPath}\nconsole.log('got ' + process.argv.slice(2).join(' '))\n`,
+        'dist/server/serve.json': '{}',
+      })
+      chmodSync(join(root, 'dist', 'server', 'app'), 0o755)
+      const command = runCommand([
+        ...[process.execPath, cli, 'start', '--root', root, '--port', '3000'],
+        ...['--', '--name', 'value'],
+      ])
+      expect(await command.exited).toBe(0)
+      expect(command.log()).toContain('got --port 3000 --workers=1 -- --name value')
+    },
+    20_000,
+  )
+})
+
 /** What stands in for a Rust server's binary: it says each signal, and ends by itself 700 ms after the first. */
 const BINARY = (code: number): string => `#!${process.execPath}
 let stopping = false

@@ -23,13 +23,19 @@ const fixture = join(root, 'examples', 'cloudflare')
 const tools = join(root, '.fyrqo', 'runtimes')
 const here = import.meta.dir
 
-/** Cloudflare targets use Workers KV and D1 (local bindings from `wrangler dev`, declared in wrangler.jsonc here). */
-const WORKERS_DATA = {
-  kv: { driver: 'cloudflare-kv', binding: 'KV' },
-  db: { driver: 'd1', binding: 'DB' },
+/**
+ * Cloudflare targets use Workers KV and D1 (local bindings from `wrangler dev`, declared in wrangler.jsonc here), and
+ * channels with a heartbeat that `checkStream` can wait for.
+ */
+const WORKERS_OPTIONS = {
+  data: {
+    kv: { driver: 'cloudflare-kv', binding: 'KV' },
+    db: { driver: 'd1', binding: 'DB' },
+  },
+  realtime: { heartbeat: 500 },
 } as const
-const workersData = <T extends { app: object }>(config: T, name: string): T =>
-  name === 'cloudflare' ? { ...config, app: { ...config.app, data: WORKERS_DATA } } : config
+const workersOptions = <T extends { app: object }>(config: T, name: string): T =>
+  name === 'cloudflare' ? { ...config, app: { ...config.app, ...WORKERS_OPTIONS } } : config
 /** The Rust Worker's own crate and wrangler.jsonc: what `checkVisitors` calls. */
 const workerCrate = join(here, 'worker')
 
@@ -68,7 +74,7 @@ async function buildWith(name: string): Promise<string> {
   ) as (options?: Record<string, unknown>) => { build: (ctx: unknown) => Promise<void> }
   const adapter = factory(adapterOptions(name))
   const outDir = join(example, '.fyrqo', `runtime-${name}`)
-  const config = workersData(
+  const config = workersOptions(
     { ...(await loadConfig(example)), adapter: adapter as never, outDir },
     name,
   )
@@ -104,7 +110,7 @@ async function buildRustWith(name: string): Promise<string> {
     })
     loaded.app.rules = [...(loaded.app.rules ?? []), ...rules]
   }
-  const config = workersData({ ...loaded, adapter: adapter as never, outDir }, name)
+  const config = workersOptions({ ...loaded, adapter: adapter as never, outDir }, name)
   const result = await build(config)
   const log = (m: string): void => console.log(`  ${m}`)
   const native = await buildRust(config, log)
@@ -334,7 +340,7 @@ function nextFrame(ws: WebSocket, test: (f: { t: string; e?: string; d?: unknown
 
 /**
  * Channels on the channels Durable Object (Cloudflare): two connections in one room's object
- * see each other's messages over WebSocket (hibernation API).
+ * see each other's messages over WebSocket (hibernation API). Who closes without a code is answered.
  */
 async function checkChannels(origin: string): Promise<boolean> {
   const url = `${origin.replace('http', 'ws')}/_fyrqo/ch/chat?room=lobby`
@@ -351,12 +357,43 @@ async function checkChannels(origin: string): Promise<boolean> {
     a.ws.send(JSON.stringify({ t: 'emit', e: 'send', d: { room: 'lobby', text: 'via the DO' } }))
     const message = (await got).d as { from: string; text: string }
     ok = message.from === a.id && message.text === 'via the DO'
+    const end = new Promise<number>((resolve) => {
+      b.ws.addEventListener('close', (e) => resolve(e.code))
+    })
     a.ws.close()
     b.ws.close()
+    const code = await Promise.race([end, Bun.sleep(5_000)])
+    if (code !== 1005) console.log(`  who leaves gets ${code ?? 'no answer in 5 s'}`)
+    ok &&= code === 1005
   } catch (e) {
     console.error(e)
   }
   console.log(`${ok ? '✓' : '✗'} channels on the FyrqoChannels Durable Object (WebSocket)`)
+  return ok
+}
+
+/**
+ * The same channel over SSE. Who opens it gets two frames at once (`hello`, and who is there) and then nothing but
+ * heartbeats: they go on, however many reads of the stream came before.
+ */
+async function checkStream(origin: string): Promise<boolean> {
+  let got = ''
+  try {
+    const r = await fetch(`${origin}/_fyrqo/ch/chat`, {
+      headers: { accept: 'text/event-stream' },
+      signal: AbortSignal.timeout(5_000),
+    })
+    const text = new TextDecoder()
+    for await (const piece of r.body ?? []) {
+      got += text.decode(piece, { stream: true })
+      if (got.split(': ping').length > 3) break
+    }
+  } catch (e) {
+    console.error(e)
+  }
+  const ok = /"t":"hello".*\n\ndata: .*"presence".*(\n\n: ping){3}/.test(got)
+  console.log(`${ok ? '✓' : '✗'} an SSE channel goes on with its heartbeats after a message`)
+  if (!ok) console.log(got)
   return ok
 }
 
@@ -633,7 +670,8 @@ for (const name of wanted) {
     if (
       smoke.exitCode !== 0 ||
       (target.data && !(await checkData(origin))) ||
-      (target.channels && !(await checkChannels(origin))) ||
+      (target.channels &&
+        [await checkChannels(origin), await checkStream(origin)].includes(false)) ||
       (target.visitors && !((await checkVisitors(origin)) && (await checkShared(origin))))
     )
       failed.push(name)

@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test'
-import { jobsHost } from '#jobs'
+import { expect, spyOn, test } from 'bun:test'
+import { type JobQueue, jobsHost, memoryQueue } from '#jobs'
 import { json } from '#server'
 import { job } from '../../src/jobs/job.ts'
 import { createHandler } from '../../src/server/handler.ts'
@@ -86,6 +86,87 @@ test('ctx.jobs.send queues a job that runs after the response; a failed run reac
   })
 })
 
+test("`drivers.queue`: the app's own queue holds its jobs, made once the host's bindings are known", async () => {
+  const pushed: string[] = []
+  const made: unknown[] = []
+  const app = (queue: (input: { env: Record<string, unknown> }) => JobQueue, driver?: 'database') =>
+    createHandler({
+      manifest,
+      routes: [
+        {
+          id: '/api',
+          pattern: '/api',
+          layouts: [],
+          endpoint: { POST: async (ctx) => json({ id: await ctx.jobs.send('email') }) },
+        },
+      ],
+      hooks: { drivers: { queue } },
+      jobs: { modules: { email: job({ run() {} }) }, host: jobsHost },
+      ...(driver ? { options: { jobs: { driver } } } : {}),
+    })
+  const own = ({ env }: { env: Record<string, unknown> }): JobQueue => {
+    made.push(env.BROKER)
+    const queue = memoryQueue()
+    return {
+      ...queue,
+      push: (job) => {
+        pushed.push(job.name)
+        return queue.push(job)
+      },
+    }
+  }
+  const said = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const handler = app(own)
+    expect([handler.jobs?.driver, made, said.mock.calls]).toEqual(['custom', [], []])
+    const p = platform({ BROKER: 'nats://one' })
+    for (let n = 0; n < 2; n++)
+      await handler(new Request('http://localhost/api', { method: 'POST' }), p)
+    await p.settled()
+    expect([made, pushed]).toEqual([['nats://one'], ['email', 'email']])
+    // The option that names a queue too is replaced, and said so.
+    app(own, 'database')
+    expect(said.mock.calls).toEqual([
+      ['[fyrqo] `jobs.driver` in fyrqo.config.ts is replaced by `drivers.queue` in src/hooks.ts'],
+    ])
+  } finally {
+    said.mockRestore()
+  }
+})
+
+test('a queue that fails behind a request is told, also on a host that waits for nothing', async () => {
+  const queue: JobQueue = {
+    ...memoryQueue(),
+    claim: async () => {
+      throw new Error('the broker is away')
+    },
+  }
+  const handler = createHandler({
+    manifest,
+    routes: [
+      {
+        id: '/api',
+        pattern: '/api',
+        layouts: [],
+        endpoint: { POST: async (ctx) => json({ id: await ctx.jobs.send('email') }) },
+      },
+    ],
+    hooks: { drivers: { queue } },
+    jobs: { modules: { email: job({ run() {} }) }, host: jobsHost },
+  })
+  const said = spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const answer = await handler(new Request('http://localhost/api', { method: 'POST' }), {})
+    expect(answer.status).toBe(200)
+    for (let i = 0; i < 100 && said.mock.calls.length === 0; i++) await Bun.sleep(5)
+    expect(said.mock.calls.map((line) => line.join(' '))).toEqual([
+      '[fyrqo] jobs: the queue failed: Error: the broker is away',
+    ])
+  } finally {
+    said.mockRestore()
+  }
+})
+
 test('an app without jobs: ctx.jobs.send rejects and says why', async () => {
   const handler = createHandler({
     manifest,
@@ -135,6 +216,27 @@ test('the cron path ticks the schedules with the bearer secret, and is not there
   expect(ok.status).toBeLessThan(300)
   await p.settled()
   expect(runs).toBe(1)
+})
+
+test('an app’s own queue that other apps use too: its jobs have their names there, and it hears of nobody else’s', async () => {
+  const queue = memoryQueue()
+  const names = async () => ['web/mail', 'billing/mail', 'gone'].map((name) => ({ name, jobs: 1 }))
+  const handler = createHandler({
+    manifest,
+    routes: [],
+    hooks: { drivers: { queue: () => ({ ...queue, names }) } },
+    jobs: {
+      modules: { mail: job({ run() {} }) },
+      host: jobsHost,
+      names: { mail: 'web/mail' },
+      others: ['billing/mail'],
+    },
+  })
+  handler.jobs?.queueOnly()
+  await handler.jobs?.client(platform()).send('mail')
+  expect(await queue.claim('web/mail', 5, Date.now(), Date.now() + 1000)).toHaveLength(1)
+  const known = await handler.jobs?.runtime.queue.names?.(Date.now())
+  expect(known?.map(({ name }) => name)).toEqual(['mail', 'gone'])
 })
 
 test('a job that runs behind a request gets the host, nothing of the visitor who sent it or something else', async () => {

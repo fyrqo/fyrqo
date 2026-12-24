@@ -351,7 +351,7 @@ pub struct ClientManifest {
     /// What the keys of the response cache start with. Changes whenever anything of the build does, so no build answers with another's copies.
     #[serde(rename = "cacheId", default, skip_serializing_if = "Option::is_none")]
     pub cache_id: Option<String>,
-    /// Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON).
+    /// Prerendered `+loading` pages for the router: `[{ test, html }]`, deepest first (JSON); `test` is the regex of the paths a page is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loading: Option<String>,
     /// Island module id → locale → the island's catalog chunk (only islands with text, only locales that translate it).
@@ -377,6 +377,15 @@ pub struct ContractSchemas {
     /// RPC name → schema of its input.
     #[serde(default)]
     pub rpc: IndexMap<String, serde_json::Value>,
+    /// The events whose data may be left out.
+    #[serde(rename = "clientOptional", default, skip_serializing_if = "Option::is_none")]
+    pub client_optional: Option<Vec<String>>,
+    /// The RPCs whose input may be left out.
+    #[serde(rename = "rpcOptional", default, skip_serializing_if = "Option::is_none")]
+    pub rpc_optional: Option<Vec<String>>,
+    /// Replies and events are compared with these (`api.validateResponses`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<SentSchemas>,
 }
 
 /// Cross-origin access (CORS) for browsers on other origins. Off unless configured.
@@ -884,6 +893,12 @@ pub struct JobsManifest {
     /// The schedules' time zones: `[[from, offset], …]`, the UTC offset in minutes from each instant (ms), for the Rust runtime, which has no time zone database.
     #[serde(default)]
     pub zones: IndexMap<String, Vec<Vec<f64>>>,
+    /// What jobs are called in the queue, by their names here: where another app with the same queue has a job of that name.
+    #[serde(default)]
+    pub names: IndexMap<String, String>,
+    /// The jobs of the other apps with the same queue, by their names there.
+    #[serde(default)]
+    pub others: Vec<String>,
 }
 
 /// Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds.
@@ -937,6 +952,9 @@ pub struct JobSpec {
     /// The schedule's IANA time zone. Default UTC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
+    /// Whether a tick queues a run while the last one waits or runs. Default false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlap: Option<bool>,
 }
 
 /// A route rule's rate limit, with the name its count is kept under.
@@ -1069,6 +1087,9 @@ pub struct RateLimitRule {
     /// Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<RateLimitKey>,
+    /// How many bits of an IPv6 address are one client. Default 64.
+    #[serde(rename = "ipv6Prefix", default, skip_serializing_if = "Option::is_none")]
+    pub ipv6_prefix: Option<u16>,
 }
 
 /// Realtime channels: heartbeat, message size limit, transports.
@@ -1080,7 +1101,7 @@ pub struct RealtimeOptions {
     /// Largest accepted message, in bytes.
     #[serde(rename = "maxMessageBytes", default, skip_serializing_if = "Option::is_none")]
     pub max_message_bytes: Option<u64>,
-    /// Bytes one connection may have waiting, each way: frames its client has not read, and messages a TypeScript handler has not got to. Above it the connection is closed (the client reconnects).
+    /// Bytes one connection may have waiting, each way: frames its client has not read, and messages its handlers have not got to. Above it the connection is closed (the client reconnects); the Rust server reads the next message later instead.
     #[serde(rename = "maxQueuedBytes", default, skip_serializing_if = "Option::is_none")]
     pub max_queued_bytes: Option<u64>,
     /// Transports offered: `websocket`, `sse`, `webtransport` (explicit host stream).
@@ -1399,6 +1420,23 @@ pub struct SecurityReportOptions {
     #[serde(rename = "maxEntries", default, skip_serializing_if = "Option::is_none")]
     pub max_entries: Option<u64>,
     pub inventory: ScriptInventory,
+}
+
+/// What a channel sends (`ContractSchemas`), for a build that checks it.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct SentSchemas {
+    /// Event name → schema of what the server sends.
+    #[serde(default)]
+    pub events: IndexMap<String, serde_json::Value>,
+    /// RPC name → schema of its output.
+    #[serde(default)]
+    pub replies: IndexMap<String, serde_json::Value>,
+    /// The events that may be sent without data.
+    #[serde(rename = "eventsOptional", default, skip_serializing_if = "Option::is_none")]
+    pub events_optional: Option<Vec<String>>,
+    /// The RPCs that may answer with nothing.
+    #[serde(rename = "repliesOptional", default, skip_serializing_if = "Option::is_none")]
+    pub replies_optional: Option<Vec<String>>,
 }
 
 /// `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM).

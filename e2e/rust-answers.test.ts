@@ -23,6 +23,27 @@ const step = (name: string): string => `
   if (${name} === 'redirect') throw redirect('/')`
 const STEPS = ['first', 'hook', 'route', 'after', 'late']
 
+/** A table as an app keeps one in its code. `unit` is a constant there. */
+const STOCK = Array.from({ length: 5000 }, (_, id) => ({
+  id,
+  sku: `A-${id}`,
+  name: `Shelf "${id}" é`,
+  price: id / 4,
+  tags: ['new', null],
+  unit: 'kg',
+}))
+const TOWNS = { towns: [{ name: 'Zürich', 'post code': 8001 }], updated: '2026-12-24' }
+/** An export writes each row of the table for each of these. */
+const PARTS = 'abcdefghijklmnopqrst'
+/** The ways to give a button a handler that is not written out as a function. */
+const HANDLERS = {
+  chosen: 'props.readonly ? undefined : () => count.value++',
+  allowed: '!props.readonly && (() => count.value++)',
+  made: 'later(() => count.value++, 200)',
+  bound: 'go.bind(null, 1)',
+  given: 'props.onClick ?? (() => {})',
+}
+
 const APP = {
   'package.json': '{"name":"answers","private":true}',
   'fyrqo.config.ts': `export default {
@@ -85,6 +106,35 @@ pub async fn two_cookies(ctx: Arc<Ctx>) -> Result<Before> {
 #[fyrqo::after]
 pub async fn passed(_ctx: Arc<Ctx>, response: Response) -> Result<Response> { Ok(response) }
 
+/// Ends the request in each way a hook can, when the address says so: \`?guard=redirect\`.
+fn ended(ctx: &Ctx, step: &str) -> Result<()> {
+    Err(match ctx.query(step).as_deref() {
+        Some("refuse") => fyrqo::error(401, "Sign in"),
+        Some("missing") => fyrqo::not_found(),
+        Some("redirect") => fyrqo::redirect("/login", 303),
+        Some("answer") => fyrqo::Error::Response(fyrqo::text("closed today", 403)),
+        Some("late") => fyrqo::Error::Timeout,
+        Some("fail") => fyrqo::other("the sign-in service is away"),
+        _ => return Ok(()),
+    })
+}
+
+#[fyrqo::before]
+pub async fn guard(ctx: Arc<Ctx>) -> Result<Before> {
+    ctx.set_header("x-guard", "1");
+    ended(&ctx, "guard")?;
+    Ok(Before::Next(fyrqo::Value::Undefined))
+}
+
+#[fyrqo::after]
+pub async fn seal(ctx: Arc<Ctx>, response: Response) -> Result<Response> {
+    ended(&ctx, "seal")?;
+    Ok(response)
+}
+
+#[fyrqo::api(GET, "/api/panics")]
+pub fn panics() -> String { panic!("no shelf 7") }
+
 #[fyrqo::export]
 pub fn row(id: u32) -> Result<String, String> {
     if id == 1 { Ok("one".into()) } else { Err(format!("db.internal has no row {id}")) }
@@ -92,6 +142,13 @@ pub fn row(id: u32) -> Result<String, String> {
 
 #[fyrqo::api(GET, "/api/rows/[id]")]
 pub fn rows(id: u32) -> Result<String, String> { row(id) }
+
+/// Keeps its thread for so long, as a computation or a file does.
+#[fyrqo::export]
+pub fn hold(ms: u32) -> u32 {
+    std::thread::sleep(std::time::Duration::from_millis(ms.into()));
+    ms
+}
 
 /// Rests, and gives how long that was.
 #[fyrqo::export]
@@ -130,6 +187,7 @@ async function hooked(ctx: RequestContext) {
 }
 export const before = [hooked]
 const last: After = async ({ ctx, response }) => {
+  if (ctx.url.pathname === '/api/panics') response.headers.set('x-last', '1')
   if (!ctx.url.pathname.startsWith('/ends')) return response${step('after')}
   return response
 }
@@ -168,6 +226,10 @@ export const GET = async () => {
   return json(ms > 25 && ms < 5000)
 }
 `,
+  'src/routes/api/held/[ms]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+import { hold } from 'rust:app-server'
+export const GET = async (ctx: RequestContext) => json(await hold(Number(ctx.params.ms)))
+`,
   'src/routes/api/later/[file]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
 import { write_later } from 'rust:app-server'
 export const GET = async (ctx: RequestContext) =>
@@ -188,6 +250,12 @@ export const POST = async (ctx: RequestContext) => {
   else ctx.setHeader(name, value)
   return json('ok')
 }
+`,
+  'src/routes/api/guarded/+server.ts': `import { json } from 'fyrqo/server'
+import { guard, seal } from 'rust:app-server'
+export const before = [guard]
+export const after = [seal]
+export const GET = () => json('inside')
 `,
   'src/routes/api/cookies/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
 import { two_cookies } from 'rust:app-server'
@@ -225,6 +293,130 @@ export async function GET(ctx: RequestContext) {${step('route')}
   return json('ok')
 }
 `,
+  'src/stock.ts': `const KG = 'kg'
+export const STOCK = ${JSON.stringify(STOCK).replaceAll('"unit":"kg"', '"unit":KG')}
+`,
+  'src/towns.json': JSON.stringify(TOWNS),
+  'src/routes/api/stock/+server.ts': `import { json } from 'fyrqo/server'
+import { STOCK } from '../../../stock.ts'
+import places, { towns } from '../../../towns.json'
+export const GET = () => json({ stock: STOCK, value: STOCK.reduce((sum, row) => sum + row.price, 0), places, towns })
+`,
+  'src/routes/api/export/+server.ts': `import { STOCK } from '../../../stock.ts'
+export const GET = () => {
+  let csv = 'id;part;name\\n'
+  for (const row of STOCK) for (const part of '${PARTS}') csv += row.id + ';' + part + ';' + row.name + '\\n'
+  return new Response(csv, { headers: { 'content-type': 'text/csv' } })
+}
+`,
+  'src/routes/api/grown/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+async function size(text: string) { return text.length }
+export async function GET(ctx: RequestContext) {
+  let text = 'a'
+  try {
+    for (const row of [1, 2, 3]) {
+      text += await size(text)
+      text += text
+      ctx.defer(size(text))
+      if (row === 2) throw new Error('enough')
+    }
+  } catch { text += '!' }
+  return json([text, await Promise.all([size(text), size(text)])])
+}
+`,
+  'src/routes/api/address/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+export const GET = (ctx: RequestContext) => json([ctx.url.href.slice(ctx.url.origin.length), ctx.url.search])
+`,
+  'src/components/Buttons.tsx': `import { signal } from 'fyrqo'
+const later = (fn: () => void, _ms: number) => fn
+const go = (n: number) => n
+function Button(props) { return <button type="button" onClick={props.onClick}>{props.label}</button> }
+export default function Buttons(props) {
+  const count = signal(props.start)
+  return <div><p>Count {count.value}</p>${Object.entries(HANDLERS)
+    .map(([label, handler]) => `<Button label="${label}" onClick={${handler}} />`)
+    .join('')}</div>
+}
+`,
+  'src/routes/logged/+page.tsx': `import type { RequestContext } from 'fyrqo/server'
+import Buttons from '../../components/Buttons.tsx'
+export async function loader(ctx: RequestContext) {
+  const name = ctx.url.searchParams.get('name')
+  console.log('logged:', name, 1.5, true, null)
+  console.info('logged: %s has %d', name, 3, 'more')
+  console.debug('logged:', JSON.stringify({ name, list: [1, 'a'] }))
+  console.warn('logged: warn', name)
+  console.error('logged: error', name)
+  return { name }
+}
+export default ({ data }) => <main title={'\\u2068' + data.name + '\\u2069'}><Buttons start={3} /></main>
+`,
+  // Promises that a page shows, alone and in lists. The later ones are ready first.
+  'src/load.ts': `import { sleep } from 'fyrqo/server'
+export async function load(id: number) { await sleep(30 - 5 * id); return 'n' + id }
+`,
+  'src/routes/listed/late/+page.tsx': `import { Await } from 'fyrqo'
+import { load } from '../../../load.ts'
+export default () => <p><Await value={load(2)} fallback={<i>{load(6)}</i>}>{(v) => [v, load(3)]}</Await></p>
+`,
+  'src/routes/listed/+page.tsx': `import { For, Show } from 'fyrqo'
+import { load } from '../../load.ts'
+const Rows = (props) => props.ids.map((id) => load(id))
+export const loader = () => ({ ids: [1, 2, 3], lists: [[1], [2, 3]], user: 4, nobody: null })
+export default ({ data }) => <main>
+  <p>{load(1)}</p>
+  <ul>{data.ids.map((id) => load(id))}</ul>
+  <ul>{data.ids.filter((id) => id > 1).map((id) => { const n = id * 2; return n > 4 ? load(n) : null })}</ul>
+  <ul>{data.user && data.ids?.map((id) => data.user && load(id))}</ul>
+  <ul>{data.lists.map((ids) => ids.map((id) => [id, load(id)]))}</ul>
+  <ul>{[load(1), ...data.ids.flatMap((id) => [load(id)])]}</ul>
+  <For each={data.ids}>{(id) => load(id)}</For>
+  <Show when={data.user}>{(user) => load(user)}</Show>
+  <Show when={data.nobody} fallback={load(5)}>{(user) => load(user)}</Show>
+  <Rows ids={data.ids} />
+</main>
+`,
+  // Parts that show rows, or fail, once they have what they wait for, each with another part after it.
+  'src/routes/listed/rows/+page.tsx': `import { Await, ErrorBoundary, For } from 'fyrqo'
+import { load } from '../../../load.ts'
+const Row = (props) => <li>{props.text}</li>
+async function Own(props) { const text = await load(props.id); return <li>own {text}</li> }
+async function Side() { const text = await load(5); return <b>{text}</b> }
+async function Fails() { const text = await load(4); throw new Error(text) }
+const both = async () => [await load(1), await load(2)]
+export default () => <main>
+  <ul><Await value={both()}>{(all) => <For each={all}>{(text) => <Row text={text} />}</For>}</Await></ul>
+  <Side />
+  <ul><Await value={both()}>{(all) => all.map((text, i) => <Own id={i} />)}</Await></ul>
+  <Side />
+  <ErrorBoundary fallback={<i>gone</i>}><Fails /></ErrorBoundary>
+  <ErrorBoundary fallback={(e) => <i>{e.message}</i>}><p>shown</p><Fails /></ErrorBoundary>
+  <Side />
+</main>
+`,
+  // An async component that shows what waits itself, in an async layout.
+  'src/routes/listed/nested/+layout.tsx': `import { load } from '../../../load.ts'
+export default async function Around(props) { const by = await load(1); return <main title={by}>{props.children}</main> }
+`,
+  'src/routes/listed/nested/+page.tsx': `import { Await, ErrorBoundary, For, Suspense } from 'fyrqo'
+import { load } from '../../../load.ts'
+async function Own(props) { const text = await load(props.id); return <li>{text}</li> }
+async function Deep(props) { const text = await load(props.id); return <ul title={text}><Own id={props.id + 1} /></ul> }
+async function Fails() { const text = await load(4); throw new Error(text) }
+export default async function Nested() {
+  const head = <Own id={5} />
+  const title = await load(1)
+  return <article>
+    <h1>{title}</h1>{head}<p>{load(2)}</p>
+    <Await value={load(3)}>{(text) => <b>{text}</b>}</Await>
+    <For each={[1, 2]}>{(id) => <Own id={id} />}</For>
+    <Deep id={3} />
+    <ErrorBoundary fallback={(e) => <i>{e.message}</i>}><Fails /></ErrorBoundary>
+    <Suspense fallback={<i>wait</i>}><Own id={-9} /></Suspense>
+    <select value="n2"><option>{load(1)}</option><option>{load(2)}</option></select>
+  </article>
+}
+`,
   // Files whose paths differ only in characters that no Rust name has.
   'src/routes/+page.tsx': 'export default () => <h1>root</h1>\n',
   'src/routes/日本/+page.tsx': 'export default () => <h1>日本</h1>\n',
@@ -240,8 +432,9 @@ export default ({ data }: PageProps<'/rows/[id]'>) => <h1>{data.row}</h1>
 interface Server extends LocalServer<Subprocess<'ignore', 'pipe', 'pipe'>> {
   /** The app's folder, which its functions write to. */
   cwd: string
-  /** What it printed so far. */
+  /** What it printed so far, and where. */
   printed: string
+  wrote: { stdout: string; stderr: string }
 }
 /** The TypeScript server, then the Rust server. */
 let servers: Server[] = []
@@ -253,24 +446,37 @@ async function serve(build: string[], ...command: string[]): Promise<Server> {
   const built = Bun.spawn(cli, { cwd, stdout: 'pipe', stderr: 'pipe' })
   const said = await Promise.all([built.stdout, built.stderr].map((s) => new Response(s).text()))
   expect(await built.exited, said.join('')).toBe(0)
-  let printed = ''
-  const keep = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
+  const wrote = { stdout: '', stderr: '' }
+  const keep = async (
+    to: keyof typeof wrote,
+    stream: ReadableStream<Uint8Array>,
+  ): Promise<void> => {
     const text = new TextDecoder()
-    for await (const chunk of stream) printed += text.decode(chunk, { stream: true })
+    for await (const chunk of stream) wrote[to] += text.decode(chunk, { stream: true })
   }
   const started = await startLocal(
     command.join(' '),
     (port) => {
-      const own = { NODE_ENV: undefined, FYRQO_WORKERS: '1', NOTES: cwd, PORT: String(port) }
+      // One thread for the crate's functions, as on a machine with one processor: the server's own on Rust, and one of
+      // the addon beside JavaScript's.
+      const threads = { FYRQO_WORKERS: '1', TOKIO_WORKER_THREADS: '1' }
+      const own = { NODE_ENV: undefined, ...threads, NOTES: cwd, PORT: String(port) }
       const env = { ...process.env, ...own }
       const proc = Bun.spawn(command, { cwd, env, stdout: 'pipe', stderr: 'pipe' })
-      void keep(proc.stdout)
-      void keep(proc.stderr)
+      void keep('stdout', proc.stdout)
+      void keep('stderr', proc.stderr)
       return proc
     },
     '/api/heard',
   )
-  return Object.defineProperty({ ...started, cwd, printed }, 'printed', { get: () => printed })
+  return {
+    ...started,
+    cwd,
+    wrote,
+    get printed() {
+      return wrote.stdout + wrote.stderr
+    },
+  }
 }
 
 beforeAll(async () => {
@@ -317,7 +523,8 @@ const sent = (way: string, name: string, value: string, note?: string) =>
   })
 
 test.skipIf(!cargo)('the text of an `Err` goes to the log and to handleError', async () => {
-  const generic = '{"status":500,"message":"Something went wrong"}'
+  const generic =
+    '{"type":"about:blank","title":"Internal Server Error","status":500,"detail":"Something went wrong","message":"Something went wrong"}'
   expect(await ask('/api/rows/1')).toEqual([200, '"one"'])
   expect(await ask('/api/rows/2')).toEqual([500, generic])
   expect(await ask('/api/called/3')).toEqual([500, generic])
@@ -337,7 +544,9 @@ test.skipIf(!cargo)('the text of an `Err` goes to the log and to handleError', a
       'request 500 /rows/4 Error: db.internal has no row 4',
     ])
     const logged = printed.split('\n').filter((line) => line.startsWith('[fyrqo] route '))
-    expect(logged.map((line) => line.replace(/ \(request .*\)/, ''))).toEqual([
+    // `GenericFailure`: the `code` Node-API gives an error that has none.
+    const said = logged.map((line) => line.replace(/ \((?:request [\w-]+|GenericFailure)\)/g, ''))
+    expect(said).toEqual([
       expect.stringMatching(/ api\/rows\/\[id\]: .*db\.internal has no row 2$/),
       expect.stringMatching(/ api\/called\/\[id\]: .*db\.internal has no row 3$/),
       expect.stringMatching(/ rows\/\[id\]: .*db\.internal has no row 4$/),
@@ -431,6 +640,130 @@ test.skipIf(!cargo)('a request that a step of it ends gets the same answer', asy
     expect([status, own], path).toEqual([303, ['location: /', ...steps].sort()])
     expect((await whole(`${path}?late=locals`, 'text/html')).text, path).toBe('ada')
   }
+})
+
+test.skipIf(!cargo)('a hook of the crate ends a request as one of the app does', async () => {
+  const answers = { refuse: 401, missing: 404, redirect: 303, answer: 403, late: 504, fail: 500 }
+  for (const step of ['guard', 'seal'])
+    for (const [how, status] of Object.entries(answers))
+      for (const accept of ['text/html', 'application/json']) {
+        const { headers, text, ...answer } = await whole(`/api/guarded?${step}=${how}`, accept)
+        expect([step, how, answer.status]).toEqual([step, how, status])
+        expect(headers).toContain('x-guard: 1')
+        expect(text).not.toContain('inside')
+        expect(text).not.toContain('is away')
+        if (how === 'redirect') expect(headers).toContain('location: /login')
+        if (how === 'refuse') expect(text).toContain('Sign in')
+      }
+  expect((await whole('/api/guarded', 'application/json')).text).toBe('"inside"')
+})
+
+test.skipIf(!cargo)('a function that panics fails as one that gives an error', async () => {
+  for (const accept of ['text/html', 'application/json']) {
+    const { status, headers, text } = await whole('/api/panics', accept)
+    expect([status, text.includes('Something went wrong')]).toEqual([500, true])
+    expect(headers).toContain('x-last: 1')
+    expect(text).not.toContain('no shelf 7')
+  }
+  for (const { origin, printed } of servers) {
+    let heard: string[] = []
+    for (let i = 0; i < 50 && heard.length < 2; i++) {
+      const all: string[] = await (await fetch(`${origin}/api/heard`)).json()
+      heard = all.filter((line) => line.startsWith('request 500 /api/panics '))
+      await Bun.sleep(20)
+    }
+    expect(heard).toEqual(Array(2).fill(expect.stringContaining('no shelf 7')))
+    expect(printed).toMatch(/\[fyrqo\] route \S*api\/panics \(request [\w-]+\).*no shelf 7/)
+  }
+})
+
+test.skipIf(!cargo)(
+  'what the app writes with `console` is in the log of either server',
+  async () => {
+    const [status, page] = await ask('/logged?name=Dana', 'text/html')
+    expect([status, page.includes('title="\u2068Dana\u2069"')]).toEqual([200, true])
+    // The island is there before the browser has started it, whatever its handlers are made of.
+    for (const text of ['3', ...Object.keys(HANDLERS)])
+      expect(page).toContain(`<!--[-->${text}<!--]-->`)
+    for (const { wrote } of servers) {
+      for (let i = 0; i < 50 && !wrote.stderr.includes('logged: error'); i++) await Bun.sleep(20)
+      const lines = (text: string): string[] =>
+        text.split('\n').filter((line) => line.startsWith('logged:'))
+      expect(lines(wrote.stdout)).toEqual([
+        'logged: Dana 1.5 true null',
+        'logged: Dana has 3 more',
+        'logged: {"name":"Dana","list":[1,"a"]}',
+      ])
+      expect(lines(wrote.stderr)).toEqual(['logged: warn Dana', 'logged: error Dana'])
+    }
+  },
+)
+
+test.skipIf(!cargo)(
+  'a table of the code, a `.json` file and a long export are the same',
+  async () => {
+    const [, stock] = await ask('/api/stock')
+    const value = STOCK.reduce((sum, row) => sum + row.price, 0)
+    expect(JSON.parse(stock)).toEqual({ stock: STOCK, value, places: TOWNS, towns: TOWNS.towns })
+    // 100,000 lines: too many for a text that is copied for each one.
+    const [status, csv] = await ask('/api/export', 'text/csv')
+    expect([status, csv.split('\n').length]).toEqual([200, STOCK.length * PARTS.length + 2])
+    expect(csv).toEndWith('4999;t;Shelf "4999" é\n')
+    // In a `try`, added to itself, and given to work after the answer.
+    expect(await ask('/api/grown')).toEqual([200, '["a1a14a1a14!",[11,11]]'])
+  },
+  30_000,
+)
+
+test.skipIf(!cargo)('a page waits for each promise that it shows', async () => {
+  const [status, page] = await ask('/listed', 'text/html')
+  const lists = [...page.matchAll(/<ul>(.*?)<\/ul>/g)].map(([, list = '']) => list.match(/n?\d/g))
+  expect([status, lists]).toEqual([
+    200,
+    [
+      ['n1', 'n2', 'n3'],
+      ['n6'],
+      ['n1', 'n2', 'n3'],
+      ['1', 'n1', '2', 'n2', '3', 'n3'],
+      ['n1', 'n1', 'n2', 'n3'],
+    ],
+  ])
+  expect(page).toContain('<p>n1</p>')
+  expect(page).toContain('</ul>n1n2n3n4n5n1n2n3</main>')
+  const [, late] = await ask('/listed/late', 'text/html')
+  // The fallback waits too. What it waits for is not what the content waits for in the same place.
+  expect(late).toContain('<i>n6</i>')
+  expect(late).toContain('<template data-fq="1">n2n3</template>')
+  const [, rows] = await ask('/listed/rows', 'text/html')
+  const [first, second] = ['<li>n1</li><li>n2</li>', '<li>own n0</li><li>own n1</li>']
+  expect(rows).toContain(
+    `<main><ul>${first}</ul><b>n5</b><ul>${second}</ul><b>n5</b><i>gone</i><i>n4</i><b>n5</b></main>`,
+  )
+  const [, nested] = await ask('/listed/nested', 'text/html')
+  expect(nested).toContain(
+    '<main title="n1"><article><h1>n1</h1><li>n5</li><p>n2</p><b>n3</b><li>n1</li><li>n2</li>',
+  )
+  expect(nested).toContain('<ul title="n3"><li>n4</li></ul><i>n4</i>')
+  expect(nested).toContain('<li>n-9</li>')
+  expect(nested).toContain('<option>n1</option><option selected>n2</option>')
+})
+
+test.skipIf(!cargo)('a function that keeps its thread holds up no other request', async () => {
+  for (const { origin } of servers) {
+    const get = async (path: string): Promise<string> => (await fetch(`${origin}${path}`)).text()
+    const done: string[] = []
+    const held = get('/api/held/1500').then((answer) => done.push(answer))
+    await Bun.sleep(200)
+    done.push(await get('/api/called/1'))
+    await held
+    expect(done).toEqual(['{"row":"one"}', '1500'])
+  }
+})
+
+test.skipIf(!cargo)('an address keeps its question mark', async () => {
+  expect(await ask('/api/address?')).toEqual([200, '["/api/address?",""]'])
+  expect(await ask('/api/address?a=1')).toEqual([200, '["/api/address?a=1","?a=1"]'])
+  expect(await ask('/api/address')).toEqual([200, '["/api/address",""]'])
 })
 
 test.skipIf(!cargo)('files whose names are none in Rust are pages of their own', async () => {

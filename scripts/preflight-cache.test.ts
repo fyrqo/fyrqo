@@ -45,6 +45,8 @@ const ENV = {
   chrome: 'Chrome 1',
   fonts: 'fonts-1',
   wrangler: 'wrangler 4',
+  deno: 'deno 2',
+  hosts: 'wrangler 4, edge-runtime 4',
   release: 'release-1',
   base: 'base-1',
   codeql: 'codeql-1',
@@ -171,6 +173,15 @@ describe('hashes', () => {
     expect(units.filter((u) => from.get(u) !== base.get(u))).toEqual(['feature-docs'])
     const release = hashes(blobs, { ...ENV, release: 'release-2' })
     expect(units.filter((u) => release.get(u) !== base.get(u))).toEqual(['last-release'])
+  })
+
+  test('each host an adapter is checked on has a unit: it runs again for the source of any adapter, and for its own runtime', () => {
+    const hosts = units.filter((u) => u.startsWith('host:'))
+    expect(hosts).toContain('host:node')
+    const moved = changedBy(['packages/fyrqo/src/adapters/vercel/index.ts'])
+    expect(hosts.filter((u) => !moved.has(u))).toEqual([])
+    const deno = hashes(blobs, { ...ENV, deno: 'deno 3' })
+    expect(units.filter((u) => deno.get(u) !== base.get(u))).toEqual(['host:deno'])
   })
 })
 

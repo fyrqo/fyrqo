@@ -4,8 +4,7 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { JOBS_DRIVER, JOBS_FAILED_LIST } from '#config/defaults'
-import { isRecord } from '#config/guards'
+import { JOBS_FAILED_LIST } from '#config/defaults'
 import type { JobsHost } from '#jobs'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { runCloudflareModules } from './host-modules.ts'
@@ -38,14 +37,15 @@ function unreachable(driver: string): string | undefined {
   return undefined
 }
 
-/** The words of a command line, and its `--name value` flags. */
+/** The words of a command line, and its `--name value` and `--name=value` flags. */
 function words(args: string[]): { words: string[]; flags: Map<string, string> } {
   const out: string[] = []
   const flags = new Map<string, string>()
   for (let i = 0; i < args.length; i++) {
     const a = args[i] ?? ''
-    if (a.startsWith('--')) flags.set(a, args[++i] ?? '')
-    else out.push(a)
+    const [, name, inline] = /^(--[a-z][\w-]*)(?:=(.*))?$/is.exec(a) ?? []
+    if (name) flags.set(name, inline ?? args[++i] ?? '')
+    else if (a !== '--') out.push(a)
   }
   return { words: out, flags }
 }
@@ -79,7 +79,7 @@ export async function jobsCommand(config: ResolvedConfig, args: string[]): Promi
   const entry = join(config.outDir, 'server', 'entry.js')
   if (!existsSync(entry)) throw new Error('No build found. Run `fyrqo build` first.')
   runCloudflareModules(config)
-  const mod: { handler?: { jobs?: JobsHost }; options?: { jobs?: unknown } } = await import(entry)
+  const mod: { handler?: { jobs?: JobsHost } } = await import(entry)
   const host = mod.handler?.jobs
   const {
     words: [sub = 'list', ...rest],
@@ -90,13 +90,15 @@ export async function jobsCommand(config: ResolvedConfig, args: string[]): Promi
     return
   }
   if (!host) throw new Error('This app has no jobs (src/jobs/<name>.ts).')
-  const options = isRecord(mod.options?.jobs) ? mod.options.jobs : {}
-  const driver = typeof options.driver === 'string' ? options.driver : JOBS_DRIVER
-  const cannot = unreachable(driver)
+  const cannot = unreachable(host.driver)
   if (cannot && sub !== 'help') throw new Error(`fyrqo jobs ${sub}: ${cannot}`)
+  // A server runs what is queued here: this terminal may have neither the secrets nor the time for it.
+  host.queueOnly()
   const jobs = host.client({ env: {} })
   if (sub === 'failed') {
     const limit = Number(flags.get('--limit') ?? JOBS_FAILED_LIST)
+    if (!Number.isSafeInteger(limit) || limit < 1)
+      throw new Error('--limit needs a whole number from 1')
     const failed = await jobs.failed(limit)
     if (failed.length === 0) console.log('  no dead letters')
     for (const f of failed)

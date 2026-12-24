@@ -34,14 +34,12 @@ const ALLOWED: Record<string, string> = {
   'packages/fyrqo/src/server/cdn.ts':
     "`revalidateTag()` purges the host's CDN (`app.cdn`: on with the Cloudflare, Vercel and Netlify adapters), through the outbound `fetch`",
   // The browser, to the app's own server
-  'packages/fyrqo/src/cli/dev.ts':
-    'Bun serves the development app on loopback or the configured host',
+  'packages/fyrqo/src/cli/dev-hosts.ts':
+    'no connection: `isIP` of `node:net` tells an address from a name in what a request asks the development server for',
   'packages/fyrqo/src/cli/dev-stack.ts':
     'the development error overlay maps same-origin asset positions through the local dev server',
   'packages/fyrqo/src/dom/router.ts': 'client navigation and prefetching',
   'packages/fyrqo/src/i18n/swap.ts': 'the same page in another locale',
-  'packages/fyrqo/src/i18n/files.ts':
-    "the prerendered file of the same page in the reader's language, on the page's own origin",
   'packages/fyrqo/src/realtime/webtransport.ts':
     'explicit WebTransport sessions to the configured channel origin',
   'packages/fyrqo/src/realtime/client.ts': 'realtime channels (WebSocket, then SSE)',
@@ -150,8 +148,9 @@ test('every place that can open a connection is reviewed', () => {
   ].filter((f) => connects(f, readFileSync(join(ROOT, f), 'utf8')))
   const rust = files(join(ROOT, 'crates'), /\/src\/.*\.rs$/).filter((f) =>
     RUST_CONNECTS.test(
-      // Code, not its comments (`//!` docs name the clients they talk about).
+      // Code, not its comments (`//!` docs name the clients they talk about) nor the tests at its end.
       readFileSync(join(ROOT, f), 'utf8')
+        .replace(/^#\[cfg\(test\)\]\nmod \w+ \{[\s\S]*/m, '')
         .split('\n')
         .filter((l) => !l.trimStart().startsWith('//'))
         .join('\n'),

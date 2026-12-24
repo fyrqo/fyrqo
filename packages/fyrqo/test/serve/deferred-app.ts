@@ -30,7 +30,10 @@ const region = (value: () => unknown, error?: (e: unknown) => never): unknown =>
   } as never)
 
 /** The other visitors are answered after the last page. */
-const { promise: ended, resolve: end } = Promise.withResolvers<void>()
+let end = (): void => {}
+const ended = new Promise<void>((resolve) => {
+  end = resolve
+})
 const endpoint = (id: string, GET: () => Response | Promise<Response>): RouteDef => ({
   id,
   pattern: id,

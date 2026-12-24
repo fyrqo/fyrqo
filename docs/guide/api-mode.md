@@ -25,10 +25,12 @@ export default defineConfig({
 ```
 
 - **A path is a base.** `/api` is `/api` and every route under it (`/api/users`, `/api/users/1`), by whole segments, so never `/apiary`. `*` is one segment (`/users/*/posts`), and inside a segment any run of characters (`/feeds/*.xml`). `{ path, exact: true }` is that path alone. Every option that takes paths (`headers`, `rateLimit`) reads them the same way, on both runtimes.
+- **Write a path as it reads:** `/café`, `/users/@me`. A rule holds however a request escapes its address (`/caf%C3%A9`, `/users/%40me`). A param can hold an encoded slash, a second one or a `..` (`/api/internal%2Fx`, `/api//internal/x`): `exclude`, `headers`, `rateLimit` and `rules` take that for a path under `/api/internal`, as a route reads it that opens a file by its param.
 - **`include` first, then `exclude`.** Use either or both; with neither, every route is served.
 - **A route left out is not built.** It isn't bundled or prerendered, and its URL answers 404 like any unknown URL. The build lists how many routes it left out, and warns about a pattern that matches no route (most likely a typo).
+- **Realtime channels count as well**, at `/_fyrqo/ch/<name>`: `src/channels/chat.ts` is `/_fyrqo/ch/chat`, and `/_fyrqo/ch` is all of them. So an `include` list has to name the channels that its pages use. The build says which ones it left out.
 - **Files in `public/` are served, too.** The lists are about routes. One case is left: an `.html` file, or one without an ending, whose address a dynamic page of the build has as well (`[...path]`). It counts as that page.
-- **No page served, JSON errors.** When the lists leave no page, every error is JSON, browsers included.
+- **No page served, JSON errors.** When the lists leave no page, every error is [JSON](/docs/error-handling), browsers included.
 
 ## Endpoint-only builds
 
@@ -48,7 +50,7 @@ to remove the page code. See [unary gRPC and Connect](/docs/grpc) for typed serv
 
 ## Check the routes before deployment
 
-Run `fyrqo routes` to see the pages and endpoints each [service](/docs/services) will serve.
+Run `fyrqo routes` to see the pages, endpoints and channels each [service](/docs/services) will serve.
 Put the lists in `backend.routes` for one app or `services.<name>.routes` for a specific service.
 The build and `fyrqo sync` use the same selection for the route modules and their generated types.
 
@@ -70,6 +72,8 @@ error pages. If only endpoints remain, errors use JSON.
 
 ## Narrow a deployment
 
+To make a build for some of the routes without changing the config, give the lists to the build: `fyrqo build --include /api` holds the API alone, and `fyrqo build --exclude /api` everything else.
+
 At deploy time, `--include` and `--exclude` (or `FYRQO_ROUTES_INCLUDE` and `FYRQO_ROUTES_EXCLUDE`, comma-separated, a platform variable on Cloudflare) narrow what the build serves. They never widen it, since a route the build left out isn't in it:
 
 ```bash
@@ -77,7 +81,7 @@ At deploy time, `--include` and `--exclude` (or `FYRQO_ROUTES_INCLUDE` and `FYRQ
 NODE_ENV=production FYRQO_ROUTES_INCLUDE=/api bun dist/index.js        # TS
 ```
 
-The static file server follows the lists too: a prerendered page they leave out is not served, in any [language](/docs/i18n#rules-and-route-lists).
+The static file server follows the lists too: a prerendered page or endpoint they leave out is not served, in any [language](/docs/i18n#rules-and-route-lists).
 
 CORS is off unless the [`cors()` plugin](/docs/plugins#built-in-plugins) is listed (`backend.cors` before). Origins listed there may also post forms (the cross-site form check allows them). For a typed client in the separate frontend, see [OpenAPI](/docs/openapi#typed-client).
 

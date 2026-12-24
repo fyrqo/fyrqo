@@ -50,16 +50,23 @@ export const BOUNDS: Record<string, Bound> = {
   'dom/morph.ts:modules': keys(
     "The texts of the inline module scripts of the app's pages (the island loader, and any a page has).",
   ),
-  'dom/navigation.ts:g[KEY].layers': emptied(
+  'dom/navigation.ts:g[NAVIGATION_KEY].layers': emptied(
     'The overlays open on the page (a dialog, a drawer), each with its history entry; one leaves as it closes.',
   ),
-  'dom/navigation.ts:g[KEY].held': emptied(
+  'dom/navigation.ts:g[NAVIGATION_KEY].held': emptied(
     "History entries an overlay waits to add while a step back is still on its way; they're added when it lands.",
+  ),
+  'serve/failures.ts:hearers': emptied(
+    'The servers that run in this process, each of which leaves when it has stopped.',
   ),
   'dom/router.ts:loadingSheets': emptied(
     "The next page's new stylesheets (`css.split`), added before its swap and dropped at the swap.",
   ),
   'dom/router.ts:prefetched': limit('NAV_PREFETCH_MAX_ENTRIES', 'NAV_PREFETCH_MAX_BYTES'),
+  'dom/router.ts:files': emptied(
+    'The addresses of the links on a page that turned out to be files, dropped when another page opens.',
+  ),
+  'dom/router.ts:focused': limit('NAV_FOCUS_MAX_ENTRIES'),
   'dom/runtime.ts:made': keys(
     'The HTML of each template in the modules a page has loaded, taken over by `alike` when an island compares them.',
   ),

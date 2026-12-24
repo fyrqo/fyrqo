@@ -5,6 +5,7 @@
  */
 import { LOADER_PROMISE_VALUES } from '#config/defaults'
 import { PROMISES_KEY } from '#config/keys'
+import { logError } from '#config/log'
 import { currentScope, type Scope } from '#core'
 
 /** A class instance may do work when it is read (a database row, a response), so only plain objects are searched. */
@@ -44,6 +45,7 @@ export class PagePromises {
   #errors: Map<unknown, boolean> | undefined
   #complete = false
   #streams = false
+  #then: (() => void) | undefined
 
   /** `report` gets each failure that the page did not show, once the page is complete. */
   constructor(report: (error: unknown) => void) {
@@ -74,6 +76,13 @@ export class PagePromises {
   #end(): void {
     this.#complete = true
     if (this.#errors) for (const [error, told] of this.#errors) if (!told) this.failed(error)
+    this.#then?.()
+  }
+
+  /** Calls `then` once the page is complete: now, or at the end of its stream. */
+  whenComplete(then: () => void): void {
+    if (this.#complete) then()
+    else this.#then = then
   }
 
   /** The page's answer. The page is complete with it, unless it streams. */
@@ -114,6 +123,6 @@ export function listen(promise: Promise<unknown>): void {
   promise.catch((error) => {
     const page = promisesOf(scope)
     if (page) page.failed(error)
-    else console.error('[fyrqo] a deferred promise failed outside a page:', error)
+    else logError(null, 'a deferred promise failed outside a page', error)
   })
 }

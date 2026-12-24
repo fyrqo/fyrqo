@@ -10,7 +10,7 @@ import type { FileStore } from './types.ts'
 import { readers } from './values.ts'
 
 /** Where the store keeps content types (`<key>.json`) and the files that are being written (`tmp/<id>`). */
-const META = '.fyrqo-meta'
+export const META = '.fyrqo-meta'
 
 /** The name of a temporary file (a UUID), and of one beside its place on another disk. */
 const TEMP = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/
@@ -43,9 +43,30 @@ function safeKey(key: string): string {
 
 const parent = (path: string): string => path.slice(0, path.lastIndexOf('/'))
 
+/** Built at run time, like the SQLite modules: edge bundles never load it. */
+const nodeFs = (): Promise<Fs> => import(['node', 'fs/promises'].join(':')) as Promise<Fs>
+
+/** Makes the folder of `path` where it is missing: a fresh checkout has no `data/`. */
+export const makeFolder = async (path: string): Promise<void> => {
+  const folder = /^(.+)[\\/]/.exec(path)?.[1]
+  if (folder) await (await nodeFs()).mkdir(folder, { recursive: true })
+}
+
 /** Whether the system refused with `code` (`ENOENT`, `EXDEV`). */
 const failedWith = (e: unknown, code: string): boolean =>
   e instanceof Error && 'code' in e && e.code === code
+
+/** Says that a store begins empty, which it also does on a server started in another folder than before. */
+async function sayNew(f: Fs, root: string): Promise<void> {
+  try {
+    await f.stat(root)
+  } catch (e) {
+    if (!failedWith(e, 'ENOENT')) return
+    const path: { resolve(path: string): string } = await import(['node', 'path'].join(':'))
+    // The folder is made with the first file.
+    console.warn(`[fyrqo] new, empty folder for ctx.files: ${path.resolve(root)}`)
+  }
+}
 
 /** Runs `make`, which puts a file at `path`; makes its folder when that is missing. */
 async function into(f: Fs, path: string, make: () => Promise<void>): Promise<void> {
@@ -104,9 +125,11 @@ export function fsFiles(dir: string = DATA_FILES_DIR): FileStore {
 
   let fs: Promise<Fs> | undefined
   let cleaned = 0
-  // Built at run time, like the SQLite modules: edge bundles never load it.
   const load = (): Promise<Fs> => {
-    fs ??= import(['node', 'fs/promises'].join(':')) as Promise<Fs>
+    fs ??= nodeFs().then(async (f) => {
+      await sayNew(f, root)
+      return f
+    })
     if (Date.now() - cleaned > DATA_FILES_TEMP_AGE) {
       cleaned = Date.now()
       fs.then((f) => removeOld(f, temps)).catch(() => {})

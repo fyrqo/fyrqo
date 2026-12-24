@@ -59,13 +59,10 @@ pub fn text(body: impl Into<String>, status: u16) -> Response {
     r
 }
 
-/// The 413 of a body over the route's `bodyLimit`, whether its `Content-Length` says so or its bytes do once read:
-/// plain text, and the connection closed (the rest of the body is not read).
+/// The 413 of a body over the route's `bodyLimit`, and the connection closed (the rest of the body is not read).
 pub fn payload_too_large() -> Response {
-    let mut r = text("Payload Too Large", 413);
-    let h = r.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
-    h.insert(header::CONNECTION, HeaderValue::from_static("close"));
+    let mut r = crate::schema::error_json(413, "Payload Too Large");
+    r.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
     r
 }
 
@@ -157,7 +154,7 @@ pub fn paginate(ctx: &crate::Ctx, options: &crate::Value) -> Result<Response> {
     let mut response = json(&Value::object([("items", items), ("next", cursor.clone())]));
     response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
     if let Some(next) = cursor.as_str() {
-        let mut fields = url::query_pairs(ctx.url.search.trim_start_matches('?'));
+        let mut fields = ctx.url.pairs();
         url::set_param(&mut fields, "cursor", next);
         url::set_param(&mut fields, "limit", &options.get("limit").to_js_string());
         let path = ctx.url.pathname.trim_start_matches('/');
@@ -200,51 +197,113 @@ pub(crate) fn clear_pages_ahead(method: &http::Method, response: &mut Response) 
     }
 }
 
+/// Whether the client router sent a form with this request, or a form's answer led here: a redirect after a post is
+/// asked for with `GET`, and with the key that only forms have.
+fn of_form(method: &http::Method, headers: &http::HeaderMap) -> bool {
+    method == http::Method::POST || headers.contains_key("idempotency-key")
+}
+
+/// What the client router has to be told, as its `fetch` follows a redirect without a word: a form that leads to another
+/// origin, which only a document can follow without CORS, and (`session`) that the visitor's session ended or another
+/// one began. The router then lets the document go to where the answer leads. (Not after a `307` or `308` to a form:
+/// that one is sent again there.) `origin`: the request's. Gives whether the answer is for the router alone now.
 pub(crate) fn navigation_redirect(
     method: &http::Method,
     headers: &http::HeaderMap,
     origin: &str,
+    session: bool,
     response: &mut Response,
-) {
+) -> bool {
     let name = crate::defaults::NAV_HEADER;
-    if method != http::Method::POST
-        || !matches!(response.status().as_u16(), 301..=303)
-        || !headers.get(name).is_some_and(|v| v == "1")
-    {
-        return;
+    // The service worker of `pwa` listens for it as well, whoever asks.
+    if session {
+        response.headers_mut().insert(name, HeaderValue::from_static("session"));
     }
-    let Some(raw) = response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()) else { return };
+    if !headers.get(name).is_some_and(|v| v == "1") {
+        return false;
+    }
+    let status = response.status().as_u16();
+    if !(matches!(status, 301..=303) || matches!(status, 307 | 308) && !changes(method)) {
+        return false;
+    }
+    let Some(raw) = response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()) else { return false };
     let target = if raw.starts_with("//") {
         format!("{}:{raw}", origin.split(':').next().unwrap_or("https"))
     } else {
         raw.to_string()
     };
-    let Some(to) = crate::Url::parse(&target) else { return };
-    if !matches!(to.protocol.as_str(), "http:" | "https:") || to.origin() == origin {
-        return;
-    }
-    let Ok(location) = HeaderValue::from_str(&target) else { return };
+    let leaves = match crate::Url::parse(&target) {
+        Some(to) => {
+            matches!(to.protocol.as_str(), "http:" | "https:")
+                && (session || (of_form(method, headers) && to.origin() != origin))
+        }
+        // A path of the app.
+        None => session,
+    };
+    let Some(location) = HeaderValue::from_str(&target).ok().filter(|_| leaves) else { return false };
     *response.status_mut() = StatusCode::NO_CONTENT;
     *response.body_mut() = Body::Empty;
     let h = response.headers_mut();
     h.remove(header::CONTENT_LENGTH);
     h.insert(header::LOCATION, location);
-    h.insert(name, HeaderValue::from_static("redirect"));
+    if !session {
+        h.insert(name, HeaderValue::from_static("redirect"));
+    }
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    true
 }
 
 #[cfg(test)]
 mod navigation {
     use super::*;
-    #[test]
-    fn only_external_navigation_posts_are_handed_to_the_document() {
+    fn router() -> http::HeaderMap {
         let mut h = http::HeaderMap::new();
         h.insert(crate::defaults::NAV_HEADER, HeaderValue::from_static("1"));
+        h
+    }
+    #[test]
+    fn only_external_navigation_posts_are_handed_to_the_document() {
         for (url, code) in [("/ok", 303), ("https://one.test/done", 303), ("https://two.test/checkout", 204)] {
             let mut response = redirect(url, 303);
-            navigation_redirect(&http::Method::POST, &h, "https://one.test", &mut response);
+            navigation_redirect(&http::Method::POST, &router(), "https://one.test", false, &mut response);
             assert_eq!(response.status().as_u16(), code);
             assert_eq!(response.headers()["location"], url);
         }
+        // A form's answer that led to a `GET` of the app, which leaves it: with the form's key. A link has none.
+        let mut h = router();
+        for (key, code) in [(None, 303), (Some("\"one\""), 204)] {
+            if let Some(key) = key {
+                h.insert("idempotency-key", HeaderValue::from_static(key));
+            }
+            let mut response = redirect("https://two.test/checkout", 303);
+            navigation_redirect(&http::Method::GET, &h, "https://one.test", false, &mut response);
+            assert_eq!(response.status().as_u16(), code);
+        }
+        // One that repeats the request: a `GET` can go on as a visit, a post would lose its fields.
+        for (method, code) in [(http::Method::GET, 204), (http::Method::POST, 307)] {
+            let mut response = redirect("https://two.test/checkout", 307);
+            navigation_redirect(&method, &h, "https://one.test", false, &mut response);
+            assert_eq!(response.status().as_u16(), code, "{method}");
+        }
+    }
+    #[test]
+    fn a_session_that_ended_or_began_is_told_and_its_redirect_is_the_documents() {
+        let told = |headers: &http::HeaderMap, mut response: Response| {
+            navigation_redirect(&http::Method::GET, headers, "https://one.test", true, &mut response);
+            let h = response.headers();
+            let word = h.get(crate::defaults::NAV_HEADER).map(|v| v.to_str().unwrap().to_owned());
+            (response.status().as_u16(), word)
+        };
+        for url in ["/", "https://one.test/done", "https://two.test/checkout"] {
+            assert_eq!(told(&router(), redirect(url, 303)), (204, Some("session".into())));
+        }
+        assert_eq!(told(&router(), Response::default()), (200, Some("session".into())));
+        // One that keeps the method: a form is sent again to where it leads, by the router.
+        assert_eq!(told(&router(), redirect("/", 307)), (204, Some("session".into())));
+        let mut again = redirect("/", 308);
+        navigation_redirect(&http::Method::POST, &router(), "https://one.test", true, &mut again);
+        assert_eq!(again.status().as_u16(), 308);
+        // Without the router the browser follows the redirect itself.
+        assert_eq!(told(&http::HeaderMap::new(), redirect("/", 303)), (303, Some("session".into())));
     }
 }

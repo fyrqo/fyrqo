@@ -33,8 +33,9 @@ async fn read_frame(reader: &mut (impl AsyncRead + Unpin), max: usize) -> io::Re
     String::from_utf8(payload).map_err(|_| bad_frame())
 }
 
-async fn write_frame(writer: &mut (impl AsyncWrite + Unpin), frame: &str, max: usize) -> io::Result<()> {
-    if frame.is_empty() || frame.len() > max {
+/// Of any size: a server limits what waits and not one frame, as on every transport.
+async fn write_frame(writer: &mut (impl AsyncWrite + Unpin), frame: &str) -> io::Result<()> {
+    if frame.is_empty() {
         return Err(bad_frame());
     }
     writer.write_u32(u32::try_from(frame.len()).map_err(|_| bad_frame())?).await?;
@@ -42,17 +43,25 @@ async fn write_frame(writer: &mut (impl AsyncWrite + Unpin), frame: &str, max: u
     writer.flush().await
 }
 
-/// Hands the client's messages to the channel, until the client ends its stream or `stop`.
+/// Hands the client's messages to the channel, until the client has ended its stream and all are handled, or `stop`.
+/// While more wait than may, the client waits too.
 async fn inbound(stream: &WsSession, mut reader: impl AsyncRead + Unpin, stop: &Notify) -> io::Result<()> {
+    let session = &stream.session;
     loop {
-        // Only the wait for a message is given up, never a handler that runs.
+        let next = async {
+            session.room().await;
+            read_frame(&mut reader, stream.max_bytes).await
+        };
         let frame = tokio::select! {
-            frame = read_frame(&mut reader, stream.max_bytes) => frame,
+            frame = next => frame,
             () = stop.notified() => return Ok(()),
         };
         match frame {
-            Ok(text) => stream.session.receive(&text, stream.max_bytes).await,
-            Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(()),
+            Ok(text) => session.accept(&text, stream.max_bytes),
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => {
+                session.settled().await;
+                return Ok(());
+            }
             Err(error) => return Err(error),
         }
     }
@@ -72,7 +81,7 @@ async fn outbound(
             () = stop.notified() => None,
         };
         let Some(text) = frame else { return writer.shutdown().await };
-        write_frame(&mut writer, &text, stream.max_bytes).await?;
+        write_frame(&mut writer, &text).await?;
         stream.session.delivered(text.len());
     }
 }
@@ -107,6 +116,8 @@ async fn pump(
             result
         }
         result = &mut writing => {
+            // The client takes nothing any more, so none of its messages waits for that.
+            stream.session.attach_fn(Box::new(drop));
             // A client that is gone: the reader hears that itself, after the messages that have arrived.
             if result.err().is_none_or(|error| error.kind() == ErrorKind::InvalidData) {
                 stop_reading.notify_one();
@@ -155,7 +166,7 @@ async fn serve_until(
         result = pump(&upgrade.stream, reader, writer, timeout) => result,
         () = late => Err(ErrorKind::TimedOut.into()),
     };
-    upgrade.stream.session.close().await;
+    upgrade.stream.session.left().await;
     result
 }
 
@@ -206,7 +217,7 @@ mod tests {
             let mut times = Vec::new();
             for i in 0..count {
                 let started = std::time::Instant::now();
-                write_frame(&mut client, r#"{"t":"ping"}"#, 1024).await?;
+                write_frame(&mut client, r#"{"t":"ping"}"#).await?;
                 assert_eq!(read_frame(&mut client, 1024).await?, r#"{"t":"pong"}"#);
                 if i > 0 {
                     times.push(started.elapsed().as_nanos());
@@ -227,7 +238,7 @@ mod tests {
             if !finish {
                 return client.write_u32(0).await;
             }
-            write_frame(&mut client, r#"{"t":"ping"}"#, 1024).await?;
+            write_frame(&mut client, r#"{"t":"ping"}"#).await?;
             client.shutdown().await?;
             assert_eq!(read_frame(&mut client, 1024).await?, r#"{"t":"pong"}"#);
             assert_eq!(client.read(&mut [0]).await?, 0);
@@ -241,12 +252,52 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn the_calls_of_a_client_that_is_gone_wait_for_nothing() {
+        use fyrqo::realtime::{Channel, WebTransport, handler_fn};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+        let (handled, count) = (Arc::new(AtomicUsize::new(0)), 40);
+        let calls = handled.clone();
+        let file = handler_fn(move |_, _| {
+            calls.fetch_add(1, SeqCst);
+            async { Ok(fyrqo::Value::str("x".repeat(2000))) }
+        });
+        let options = r#"{"realtime":{"maxQueuedBytes":10000,"transports":["webtransport"]}}"#;
+        let app = fyrqo::App::builder()
+            .options(fyrqo::AppOptions::from_json(options).unwrap())
+            .channel(Channel::new("chat").handler("file", file))
+            .build()
+            .unwrap();
+        let mut request = http::Request::get("https://site.test/_fyrqo/ch/chat").body(fyrqo::Body::Empty).unwrap();
+        request.extensions_mut().insert(WebTransport);
+        let mut response = app.fetch(request, Arc::new(fyrqo::TestPlatform::default())).await;
+        let (mut client, server) = tokio::io::duplex(8000);
+        let (rx, tx) = tokio::io::split(server);
+        let timeout = Duration::from_secs(3);
+        let asks = async {
+            client.write_u32(0).await.unwrap();
+            for id in 0..count {
+                write_frame(&mut client, &format!(r#"{{"t":"rpc","id":{id},"m":"file"}}"#)).await.unwrap();
+            }
+            tokio::time::sleep(timeout).await;
+            let waited = handled.load(SeqCst);
+            drop(client);
+            (waited, tokio::time::Instant::now())
+        };
+        let (_, (waited, left)) = tokio::join!(serve(&mut response, rx, tx, timeout), asks);
+        assert!(waited < count / 2, "{waited} calls were handled while the client took nothing");
+        assert_eq!(handled.load(SeqCst), count);
+        assert!(left.elapsed() < timeout, "{:?}", left.elapsed());
+    }
+
     #[tokio::test]
     async fn frames_use_the_same_big_endian_utf8_wire_format_as_the_client() -> io::Result<()> {
         let mut bytes = Vec::new();
-        write_frame(&mut bytes, "é", 2).await?;
+        write_frame(&mut bytes, "é").await?;
         assert_eq!(bytes, [0, 0, 0, 2, 195, 169]);
-        write_frame(&mut bytes, "{}", 2).await?;
+        write_frame(&mut bytes, "{}").await?;
         for i in 0..6 {
             let mut partial = &bytes[..i];
             assert!(read_frame(&mut partial, 2).await.is_err());

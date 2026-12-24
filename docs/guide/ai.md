@@ -64,6 +64,8 @@ so reading it works offline. Its [bundle sizes and budgets](/docs/budgets) are m
 - Use **docs_search** with a query, then **docs_read** with the page name and optional heading.
 - Use **routes** to see the page, layouts and endpoint for a route. Supply a path to filter results.
 - Use **config** to check a key and its default. **check** has the same diagnostics as the CLI.
+  Its `files` takes source files by their path from the project root (`src/components/Card.tsx`) and names those it did
+  not find.
 - **size** reads the last production build's [compressed JS sizes](/docs/budgets#what-one-route-can-load).
   A route's total includes reachable lazy imports. Check the application budget and any
   [per-page limits](/docs/budgets#per-page-limits) in the project's configuration.

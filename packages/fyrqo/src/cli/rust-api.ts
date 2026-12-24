@@ -1,4 +1,5 @@
 /** Rust-first endpoints use the same route contract, compiler and dispatch as +server.ts. */
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { within, writeIfChanged } from '#config/fs'
 import type { ResolvedConfig } from './config.ts'
@@ -47,14 +48,20 @@ function schema(crate: CrateInfo, rust: string, source: Source, stack: string[] 
   if (list) return `s.array(${schema(crate, list, source, stack)})`
   const structs = crate.structs.filter((s) => s.name === type)
   const struct = structs[0]
-  if (!struct || struct.customSerde || structs.length !== 1 || stack.includes(type))
+  const custom = struct?.custom ?? (source === 'body' ? struct?.customBody : undefined)
+  if (!struct || custom || structs.length !== 1 || stack.includes(type))
     throw new Error(
-      `unsupported ${source} type ${rust}. Use a named JSON struct with plain serde fields or write +server.ts`,
+      `unsupported ${source} type ${rust}${custom ? ` (${custom})` : ''}. Use a named JSON struct with plain serde fields or write +server.ts`,
     )
-  const fields = struct.fields.map(({ name, rust, optional }) =>
-    field(name, schema(crate, rust, source, [...stack, type]) + (optional ? '.optional()' : '')),
-  )
-  return object(fields)
+  // What serde reads and what it writes differ: a `default` can be missing from a body, and is in every answer.
+  const fields = struct.fields.map(({ name, rust, missing, skipIf }) => {
+    const optional = source === 'body' ? missing : skipIf
+    return field(
+      name,
+      schema(crate, rust, source, [...stack, type]) + (optional ? '.optional()' : ''),
+    )
+  })
+  return object(fields) + (struct.strict && source === 'body' ? '.strict()' : '')
 }
 
 const object = (fields: string[]) => `s.object({ ${fields.join(', ')} })`
@@ -152,19 +159,20 @@ export function rustApiFiles(
   }
   if (warn) for (const message of warnings()) warn(message)
   const modules = new Map<string, string>()
+  const generated = join(config.workDir, 'rust-api')
+  const old = new Set(existsSync(generated) ? readdirSync(generated) : [])
   for (const [folder, handlers] of groups) {
     const code = `import { route, s } from 'fyrqo/openapi'
 import { json } from 'fyrqo/server'
 ${[...handlers.values()].join('\n')}
 `
-    const file = join(
-      config.workDir,
-      'rust-api',
-      Bun.hash(`${config.backend.crate}:${folder}`).toString(36),
-      '+server.ts',
-    )
+    const name = Bun.hash(`${config.backend.crate}:${folder}`).toString(36)
+    const file = join(generated, name, '+server.ts')
     writeIfChanged(file, code)
     modules.set(folder, file)
+    old.delete(name)
   }
+  // Those of paths that the crate has no longer.
+  for (const name of old) rmSync(join(generated, name), { recursive: true, force: true })
   return modules
 }

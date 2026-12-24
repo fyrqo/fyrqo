@@ -322,12 +322,7 @@ fn content_key(enc: Encoding, level: u32, raw: &[u8]) -> String {
 }
 
 fn add_vary(h: &mut HeaderMap) {
-    let vary = h.get(header::VARY).and_then(|v| v.to_str().ok());
-    if let Some(v) = fyrqo::http_rules::vary_with(vary, "accept-encoding")
-        && let Ok(v) = HeaderValue::from_str(&v)
-    {
-        h.insert(header::VARY, v);
-    }
+    fyrqo::http_rules::add_vary(h, "accept-encoding");
 }
 
 fn with_vary(mut r: Response) -> Response {
@@ -366,7 +361,7 @@ pub fn compress_all(raw: &[u8], enc: Encoding, level: u32) -> Vec<u8> {
 /// Compresses `raw` as long as `wanted` says so: at the best quality a large file takes many seconds.
 fn compress_while(raw: &[u8], enc: Encoding, level: u32, wanted: impl Fn() -> bool) -> Option<Vec<u8>> {
     let mut encoder = Encoder::new(enc, level, window(raw.len()));
-    for part in raw.chunks(256 * 1024) {
+    for part in raw.chunks(usize::try_from(d::COMPRESS_COPY_PIECE).unwrap_or(usize::MAX)) {
         if !wanted() {
             return None;
         }

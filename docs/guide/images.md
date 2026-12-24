@@ -143,6 +143,12 @@ runtime loader, it gets a srcset from an image CDN, which also picks the format:
 
 The widths a loader asks for are `images.widths`, and the quality `images.quality.loader`.
 
+Vercel and Netlify convert pictures from other sites only when you name them, so that nobody else uses your account:
+`images: { remote: ['https://cms.example.com/uploads/**'] }`. In the path, `*` stands for a part of one folder or file
+name and `**` for any number of them. In the host, `*.example.com` stands for every subdomain. A port other than the
+usual one has to be in the pattern (`https://cms.example.com:8443/**`). The adapter writes these as the regular
+expressions that its host reads, also when only a single image has a `loader`.
+
 ## Dev and the cache
 
 `fyrqo dev` renders the same markup as the build, but encodes each file the first time the browser
@@ -150,9 +156,14 @@ asks for it. Encoded files are cached in `.fyrqo/cache/images` by content (sourc
 width, quality, codec version), so rebuilds only encode what changed, and files no build has used
 for `images.cache.maxAgeDays` (30) are deleted. In CI, keep `.fyrqo/cache/images` between runs.
 
-`images.jobs` encoder workers run in parallel (default: half the CPU cores). Each holds its codecs
-in memory, so lower it on small machines. A source over `images.maxPixels` (40 000 000: width × height) fails the
-build, which guards against decompression bombs and running out of memory. Raise it for larger originals.
+`images.jobs` encoder workers run in parallel, each with one picture. The default is half the CPU cores, and no more
+pictures at once than the free memory holds: one of 2 megapixels takes about 0.4 GB, and a photo of 24 megapixels
+(6000 × 4000) 1.6 GB. Smaller pictures go on beside a large one. The build says so when the memory is what holds it
+back. A number of your own is used as it is, whatever is free. An original twice as wide as your largest
+`images.widths` is enough: a larger one only takes more time and memory.
+
+A source over `images.maxPixels` (40 000 000: width × height) fails the build, which guards against decompression
+bombs and running out of memory. Raise it for larger originals.
 
 ## Config
 

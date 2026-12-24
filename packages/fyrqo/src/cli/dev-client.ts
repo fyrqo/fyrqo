@@ -5,7 +5,7 @@
  * A change updates open pages in place, with the client router's morph: what did not change stays as it is
  * (scroll, focus, what was typed, open details), islands whose code and props are the same keep their state,
  * and stores keep their values. A CSS-only change swaps the stylesheets and touches nothing else. A config
- * change, a lost connection or a failed update reloads the page.
+ * change, a store's new code, a lost connection or a failed update reloads the page.
  */
 
 import { DEV_SIGNALS } from '#compiler'
@@ -14,6 +14,8 @@ import { scriptJson } from '#config/text'
 import { liveSignals } from './dev-signals.ts'
 import { mapStack, STACK_PATH } from './dev-stack.ts'
 export const RELOAD_PATH = '/__fyrqo/reload'
+/** Whose updates a page wants, where several services share the dev port. */
+export const SERVICE_PARAM = 'service'
 /** The page morph, served by the dev server for in-place updates. */
 export const MORPH_PATH = '/__fyrqo/morph.js'
 
@@ -75,7 +77,7 @@ const client = (
   initial: string | null,
   storesKey: string,
   matches: typeof updatesPage,
-  refresh: ReturnType<typeof liveSignals>,
+  signalsKey: string,
   original: typeof mapStack,
   stackPath: string,
 ): void => {
@@ -169,6 +171,10 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
     m.remember()
     return m
   })
+  const registry = (): { stores?: Map<string, unknown>; serverState?: unknown } | undefined =>
+    Reflect.get(globalThis, Symbol.for(storesKey))
+  // A sheet of the page, as the client router tells it from one that another script added (`dom/morph.ts`).
+  const own = (sheet: Element): boolean => Reflect.set(sheet, '$$page', document.head)
   let queue = Promise.resolve()
   const update = async (kind: 'css' | 'update', swap?: SheetSwap): Promise<void> => {
     const updated = () => dispatchEvent(new CustomEvent('fyrqo:dev-update', { detail: { kind } }))
@@ -195,6 +201,7 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
         )
           return
         next.href = target.href
+        own(next)
         const ready = new Promise<boolean>((resolve) => {
           next.onload = () => resolve(true)
           next.onerror = () => resolve(false)
@@ -237,6 +244,7 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
         let el = byKey.get(w.outerHTML)
         if (!el) {
           el = document.importNode(w, true)
+          own(el)
           if (prev) prev.after(el)
           else if (now[0]) now[0].before(el)
           else document.head.append(el)
@@ -254,10 +262,11 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
       t.remove()
     }
     m.mergeHead(next)
-    refresh(document.body, () => m.morph(document.body, next.body))
+    const state: ReturnType<typeof liveSignals> = Reflect.get(globalThis, Symbol.for(signalsKey))
+    state.refresh(document.body, () => m.morph(document.body, next.body))
     // Stores created from now on read the new server state; live ones keep their values.
-    const reg: unknown = Reflect.get(globalThis, Symbol.for(storesKey))
-    if (reg && typeof reg === 'object') Reflect.set(reg, 'serverState', undefined)
+    const stores = registry()
+    if (stores) stores.serverState = undefined
     updated()
   }
   const ws = new WebSocket(
@@ -269,7 +278,10 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
       message?: string
       swap?: SheetSwap
       patterns?: string[]
+      stores?: boolean
     }
+    // The page's stores are the old code's, here and on the pages it goes to: an island may use what only the new one has.
+    if (m.stores && registry()?.stores?.size) return reload()
     if (m.type === 'css' || m.type === 'update') {
       if (
         m.patterns &&
@@ -288,14 +300,27 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
     } else if (m.type === 'reload') reload()
     else if (m.type === 'error') show('Build error', m.message ?? '')
   }
-  ws.onclose = () => setTimeout(reload, 1000)
+  let opened = false
+  ws.onopen = () => {
+    opened = true
+  }
+  // The dev server restarts, or it refused this address: then a reload changes nothing.
+  ws.onclose = () => {
+    if (opened) setTimeout(reload, 1000)
+    else
+      console.warn(
+        `[fyrqo] This page gets no live updates: its connection to the dev server was refused. If you opened it through a proxy or a tunnel, add ${location.hostname} to dev.hosts in fyrqo.config.ts, and let the proxy pass WebSockets on.`,
+      )
+  }
 }
 
-/** The `<script>` to add to every dev page; `buildError` opens the overlay right away. */
-export function devClient(buildError: string | null = null): string {
-  const args = [RELOAD_PATH, MORPH_PATH, buildError, STORES_KEY.description ?? '']
+/** The scripts of every page of an app (or of its `service`) in dev; `buildError` opens the overlay right away. */
+export function devClient(buildError: string | null = null, service?: string): string {
+  const own = service ? `?${SERVICE_PARAM}=${encodeURIComponent(service)}` : ''
+  const args = [RELOAD_PATH + own, MORPH_PATH, buildError, STORES_KEY.description ?? '']
     .map(scriptJson)
     .join(',')
-  const signals = `(${liveSignals.toString()})(${scriptJson(DEV_SIGNALS)})`
-  return `<script type="module">(${client.toString()})(${args},${updatesPage.toString()},${signals},${mapStack.toString()},${scriptJson(STACK_PATH)})</script>`
+  const key = scriptJson(DEV_SIGNALS)
+  // At once: the islands of a page that is still being sent start before any module script of its head.
+  return `<script>(${liveSignals.toString()})(${key})</script><script type="module">(${client.toString()})(${args},${updatesPage.toString()},${key},${mapStack.toString()},${scriptJson(STACK_PATH + own)})</script>`
 }

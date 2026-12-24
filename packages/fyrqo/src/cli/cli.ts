@@ -1,20 +1,29 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve, sep } from 'node:path'
-import { DEV_PORT, ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE, WORKSPACE_TYPES } from '#config/defaults'
+import {
+  BODY_LIMIT,
+  DEV_PORT,
+  ENV_ROUTES_EXCLUDE,
+  ENV_ROUTES_INCLUDE,
+  WORKSPACE_TYPES,
+} from '#config/defaults'
 import { SERVICE_PARALLEL } from '#config/defaults-services'
 import { FEATURE_PACKAGES } from '#config/packages'
+import { deployLists } from '#config/paths'
 import { add } from './add.ts'
 import { apiCommand } from './api-command.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { channelFiles } from './build.ts'
 import { buildApp, buildServices } from './build-command.ts'
 import { reportMode } from './build-report.ts'
+import { oldBun } from './bun-version.ts'
 import { syncClients } from './clients.ts'
+import { colour } from './colour.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 import { EXTRAS } from './create-options.ts'
 import { dev } from './dev.ts'
-import { doctor, info, oldBun, projectInfo } from './doctor.ts'
+import { doctor, info, projectInfo } from './doctor.ts'
 import { writeElementTypes } from './element-types.ts'
 import { appEnv, type CommandEnv, envNote, ownEnv, startEnv, writeEnvTypes } from './env.ts'
 import { HELP } from './help.ts'
@@ -26,10 +35,12 @@ import { jobsCommand } from './jobs-command.ts'
 import { migrateTypedRoutes } from './migrate.ts'
 import { dataForTypes } from './native-data.ts'
 import { migrateOnePackage } from './one-package.ts'
+import { checkOptions, pathsOption, VALUE_FLAGS } from './options.ts'
 import { writePluginTypes } from './plugins.ts'
 import { preview } from './preview.ts'
+import { findingText } from './project-needs.ts'
 import { configGates } from './render-options.ts'
-import { resourceArgs, resourceFlags } from './resource-options.ts'
+import { resourceArgs } from './resource-options.ts'
 import { formatRouteReport, routeReport } from './routes.ts'
 import { cargoBin, fyrqoDep, localCrates, writeRustTypes } from './rust.ts'
 import { rustApiFiles } from './rust-api.ts'
@@ -38,6 +49,7 @@ import { chooseApps } from './services.ts'
 import { startCommand } from './start.ts'
 import { typeGenerators } from './type-generators.ts'
 import { warnOnce } from './warn-once.ts'
+import { serverlessHost } from './workers.ts'
 
 const PKG: unknown = await Bun.file(join(import.meta.dir, '..', '..', 'package.json')).json()
 const VERSION: string = field(PKG, 'version') ?? '0.0.0'
@@ -48,24 +60,6 @@ function field(value: unknown, key: string): string | undefined {
   const v: unknown = Reflect.get(value, key)
   return typeof v === 'string' ? v : undefined
 }
-
-/** The flags that take a value: the word after one is never a positional argument. */
-const VALUE_FLAGS = new Set([
-  ...resourceFlags,
-  '--release',
-  '--report',
-  '--service',
-  '--root',
-  '--port',
-  '--host',
-  '--runtime',
-  '--include',
-  '--exclude',
-  '--cf-env',
-  '--identifier',
-  '--workers',
-  '--jobs',
-])
 
 /** The arguments that are neither flags nor their values: `fyrqo build billing search` names two services. */
 export function positionals(args: readonly string[]): string[] {
@@ -89,13 +83,19 @@ function flag(args: string[], name: string): string | undefined {
   return i >= 0 ? args[i + 1] : args.find((s) => s.startsWith(`${name}=`))?.slice(name.length + 1)
 }
 
-export async function run(args: string[]): Promise<void> {
-  const [command] = args
+/**
+ * Runs a command. `enter`: what brings the process into the app's folder before the app's code runs, as a server does.
+ * There `data/app.db` is the same file, wherever the command was started.
+ */
+export async function run(argv: string[], enter: (root: string) => void = () => {}): Promise<void> {
+  const [command] = argv
+  const end = argv.indexOf('--')
+  // `fyrqo start` hands what follows `--` on to the server.
+  const args = command === 'start' && end >= 0 ? argv.slice(0, end) : argv
   // Help must precede scaffolding, environment overrides, config evaluation and port selection.
-  const end = args.indexOf('--')
   if (
     !command ||
-    args.some((arg, i) => (end < 0 || i < end) && (arg === '--help' || arg === '-h'))
+    argv.some((arg, i) => (end < 0 || i < end) && (arg === '--help' || arg === '-h'))
   ) {
     console.log(`fyrqo ${VERSION}\n\n${HELP}`)
     return
@@ -104,9 +104,10 @@ export async function run(args: string[]): Promise<void> {
     console.log(VERSION)
     return
   }
+  checkOptions(argv)
   // `doctor` and `check` list it with what else they find.
   const old = command === 'doctor' || command === 'check' ? undefined : oldBun(Bun.version)
-  if (old) console.warn(`  \x1b[33m${old.message}: run \`${old.fix}\`\x1b[0m`)
+  if (old) console.warn(`  ${colour('yellow', `${old.message}: run \`${old.fix}\``)}`)
   const root = resolve(flag(args, '--root') ?? process.cwd())
   const requested = positionals(args.slice(1))
   const scaffold =
@@ -134,19 +135,21 @@ export async function run(args: string[]): Promise<void> {
   const portArg = flag(args, '--port')
   const port = portArg ? Number(portArg) : undefined
   const strict = args.includes('--strict-port')
+  const include = pathsOption(args, '--include')
+  const exclude = pathsOption(args, '--exclude')
   const overrides = {
+    // A build holds what the lists serve. Everywhere else they narrow what is served, as on a built server.
+    ...(command === 'build' ? { routes: deployLists(include, exclude) } : {}),
     runtime: flag(args, '--runtime'),
+    hosts: flag(args, '--allow-host')?.split(','),
     ...(['dev', 'build', 'preview', 'start', 'resources', 'deploy', 'config'].includes(
       command ?? '',
     )
       ? { resources: resourceArgs(args.slice(1)) }
       : {}),
   }
-  // Deploy-time route lists, as a built server takes them: they narrow what `backend.routes` serves.
-  const include = flag(args, '--include')
-  const exclude = flag(args, '--exclude')
-  if (include) process.env[ENV_ROUTES_INCLUDE] = include
-  if (exclude) process.env[ENV_ROUTES_EXCLUDE] = exclude
+  if (include && !overrides.routes) process.env[ENV_ROUTES_INCLUDE] = include
+  if (exclude && !overrides.routes) process.env[ENV_ROUTES_EXCLUDE] = exclude
   // Read by the Cloudflare adapter, under the name Cloudflare's own tools use.
   const cfEnv = flag(args, '--cf-env')
   if (cfEnv) process.env.CLOUDFLARE_ENV = cfEnv
@@ -171,7 +174,10 @@ export async function run(args: string[]): Promise<void> {
   if (command === 'dev' || command === 'preview' || command === 'build' || command === 'start') {
     const selection = appArguments(args.slice(1))
     const { names: given, parallel, all } = selection
-    if (command === 'start') return startCommand(root, given, selection.flags)
+    if (command === 'start') {
+      enter(root)
+      return startCommand(root, given, selection.flags, argv.slice(args.length))
+    }
     // Under resource limits the build runs again in a process of its own, which gets these values as its environment.
     if (command === 'build' && !process.env.FYRQO_TRANSIENT_SCOPE) console.log(`  ${envNote(env)}`)
     if (overrides.resources && Object.keys(overrides.resources).length) {
@@ -187,6 +193,7 @@ export async function run(args: string[]): Promise<void> {
       overrides,
       command === 'build' ? undefined : single,
     )
+    if (command !== 'dev') enter(root)
     const names = given.length || all ? given : chooseApps(config.services, config.defaultService)
     if (!names) return
     for (const name of names)
@@ -250,8 +257,7 @@ export async function run(args: string[]): Promise<void> {
       if (found.some((f) => f.level === 'error')) process.exitCode = 1
       return
     }
-    for (const f of found)
-      console.log(`${f.level === 'error' ? '✗' : '!'} ${f.message}\n    fix: ${f.fix}`)
+    for (const f of found) console.log(findingText(f))
     if (found.length === 0) console.log('✓ nothing to fix')
     if (found.some((f) => f.level === 'error')) process.exitCode = 1
     return
@@ -295,6 +301,7 @@ export async function run(args: string[]): Promise<void> {
           data: dataForTypes(config),
         },
         Object.keys(config.app.api?.security ?? {}),
+        config.api.document !== undefined,
       )
       writePluginTypes(config.workDir, root, config.plugins)
       if (config.plugins.length > 0)
@@ -338,7 +345,9 @@ export async function run(args: string[]): Promise<void> {
     for (const c of await syncClients(config, { offline: false })) {
       if (c.warning) console.warn(`  clients.${c.name}: ${c.warning}`)
       if (c.operations > 0 || !c.warning)
-        console.log(`  ${shown('types', 'clients', `${c.name}.d.ts`)}: ${c.operations} operations`)
+        console.log(
+          `  ${shown('types', 'clients', `${c.name}.d.ts`)}: ${c.operations} operations${c.unsent}`,
+        )
     }
     await config.adapter?.types?.({
       root,
@@ -464,7 +473,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
   }
   if (command === 'routes') {
     const app = await loadConfig(root, 'production', overrides)
-    const named = positionals(args.slice(1))
+    const { names: named } = appArguments(args.slice(1))
     const names = named.length > 0 ? named : Object.keys(app.services)
     // Without services, the app's routes; with them, each service's, under its name.
     for (const name of names.length > 0 ? names : [undefined]) {
@@ -479,9 +488,14 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
             config.api.base,
             config.app.rules,
             rustApiFiles(config, undefined, (message) => warnOnce(root, message)),
-            { ...configGates(config), hooks: hooksModule(config.hooksFile) },
+            {
+              ...configGates(config),
+              hooks: hooksModule(config.hooksFile),
+              channels: channelFiles(config.channelsDir).map((c) => c.name),
+            },
           ),
           lists,
+          serverlessHost(config) ? undefined : (config.server.limits?.bodyBytes ?? BODY_LIMIT),
         ),
       )
     }
@@ -491,6 +505,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
     // It reads and changes the queue of this environment: say which one that is.
     console.log(`  ${envNote(env)}`)
     const config = await loadConfig(root, 'production', overrides)
+    enter(root)
     return jobsCommand(config, args.slice(1))
   }
   console.error(`Unknown command "${command}".\n`)

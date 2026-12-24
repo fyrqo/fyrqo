@@ -86,7 +86,8 @@ fn the_text_of_an_err_is_for_the_error_hook_and_a_catch_not_for_the_visitor() {
             let body = block_on(response.into_body().bytes(None)).unwrap();
             (status, serde_json::from_slice::<serde_json::Value>(&body).unwrap())
         };
-        assert_eq!(ask("/price"), (500, json!({ "status": 500, "message": shown })));
+        let (status, body) = ask("/price");
+        assert_eq!((status, &body["detail"]), (500, &json!(shown)));
         assert_eq!(ask("/caught"), (200, json!(["Error", "negative rate", null])));
         assert_eq!(*heard.lock().unwrap(), ["negative rate"], "dev: {dev}");
     }

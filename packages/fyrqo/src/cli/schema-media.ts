@@ -1,6 +1,6 @@
 import type { Spec } from '#config'
 import * as d from '#config/all-defaults'
-import { bool, num, str } from './schema-fields.ts'
+import { bool, num, str, whole } from './schema-fields.ts'
 
 export const mediaOptions: Record<string, Spec> = {
   publicAssets: {
@@ -72,7 +72,7 @@ export const mediaOptions: Record<string, Spec> = {
             d.OG_TEMPLATE,
           ),
           site: str(
-            "Origin the image URLs are made absolute with (`https://acme.dev`). Default: each page's canonical link.",
+            "Origin of the site (`https://acme.dev`): the image URLs are made absolute with it, and a prerendered page has it in its `url` (`i18n.site` comes first there). Default: each page's canonical link.",
           ),
           name: str(
             'Site name on the built-in card; also cut from the end of page titles. Default: what follows the last `|`, `–` or `—` of the title.',
@@ -92,7 +92,7 @@ export const mediaOptions: Record<string, Spec> = {
                 style: { type: 'enum', values: ['normal', 'italic'], doc: 'Style.' },
               },
             },
-            doc: 'Fonts the card uses. Default: Inter 400 and 700.',
+            doc: 'Fonts the card uses. Default: Inter 400 and 700, with its Latin, Greek and Cyrillic letters.',
           },
           width: { type: 'number', doc: 'Image width.', default: d.OG_WIDTH },
           height: { type: 'number', doc: 'Image height.', default: d.OG_HEIGHT },
@@ -149,6 +149,20 @@ export const mediaOptions: Record<string, Spec> = {
                   cachePrefix: str(
                     "Name prefix of the service worker's caches. A new build deletes older caches with it, so two apps on one origin need a prefix each.",
                     d.SERVICE_WORKER_CACHE,
+                  ),
+                  keepPersonalPages: bool(
+                    "Also keep a visitor's own pages (`Cache-Control: private`) for offline. The risk: whoever has the device can read them without signing in, until a sign-out clears them.",
+                    d.PWA_KEEP_PERSONAL_PAGES,
+                  ),
+                  maxEntries: whole(
+                    'Visited pages kept at most, and as many of the files they show. The oldest go first.',
+                    d.PWA_MAX_ENTRIES,
+                    0,
+                  ),
+                  maxBytes: whole(
+                    'Bytes the visited pages take at most, and as many the files they show.',
+                    d.PWA_MAX_BYTES,
+                    0,
                   ),
                 },
               },
@@ -234,7 +248,9 @@ export const mediaOptions: Record<string, Spec> = {
         of: { type: 'string' },
         doc: 'Globs under `public/` encoded at build, for `<Image src="/photos/a.jpg">`.',
       },
-      jobs: num('Encoder workers (each holds its codecs in memory). Default: half the CPU cores.'),
+      jobs: num(
+        'Encoder workers, each with one picture at a time. Default: half the CPU cores, and no more than the free memory holds.',
+      ),
       maxPixels: num(
         'Largest source image accepted, in pixels (width × height). A larger one fails the build: it guards against decompression bombs and running out of memory.',
         d.IMAGE_MAX_PIXELS,

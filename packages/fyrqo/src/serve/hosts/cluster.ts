@@ -1,35 +1,17 @@
 import cluster, { type Worker } from 'node:cluster'
 import { availableParallelism } from 'node:os'
-import { cpuUsage } from 'node:process'
-import { ENV_WORKERS, SERVER_RESERVE } from '#config/defaults'
-import type { CpuClock } from '../capacity.ts'
+import { ENV_WORKERS } from '#config/defaults'
+import { ENV_SUPERVISOR } from '#config/defaults-hosts'
 import { assertEnv } from '../env.ts'
 import type { Address } from '../listen.ts'
+import { type ServerLine, workerLine, workerRelay } from '../relay.ts'
 import { onSignals, type Running, STOP_WORKER, shutdownTimeout } from '../shutdown.ts'
-import type { ServeOptions } from '../types.ts'
+import type { AppLike, ServeOptions } from '../types.ts'
 import { perProcessWarning, restartDelay, type Workers, workerCount } from '../workers.ts'
 import { availableCpu } from './allowance.ts'
 
 /** What a worker sends the supervisor once it listens. */
 const LISTENING = 'fyrqo:listening'
-
-/** The CPU time this process has used (all its threads), in microseconds. */
-const processCpu: CpuClock = () => {
-  const u = cpuUsage()
-  return u.user + u.system
-}
-
-/** What `server.reserve` measures with: `undefined`, said once, where the CPU time can't be read. */
-function cpuClock(reserve: number): CpuClock | undefined {
-  if (reserve <= 0) return undefined
-  try {
-    processCpu()
-    return processCpu
-  } catch {
-    console.warn("[fyrqo] this host can't read the process's CPU time: server.reserve is off")
-    return undefined
-  }
-}
 
 /** How this process takes part (RFC 0026): alone, as the supervisor of `count` workers, or as one of them. */
 export interface Plan {
@@ -37,7 +19,6 @@ export interface Plan {
   count: number
   /** The cores this process may use: the machine's over the number of workers. */
   cores: number
-  cpu: CpuClock | undefined
 }
 
 /**
@@ -49,11 +30,10 @@ export function plan(
   noSharedPort: string | null,
 ): Plan {
   const machine = availableCpu(Math.max(1, availableParallelism()))
-  const cpu = cpuClock(opts.reserve ?? SERVER_RESERVE)
   if (cluster.isWorker) {
     // The supervisor passes the count in `FYRQO_WORKERS`.
     const count = typeof opts.workers === 'number' ? opts.workers : 1
-    return { role: 'worker', count, cores: machine / count, cpu }
+    return { role: 'worker', count, cores: machine / count }
   }
   // An address on port 0 gets a different free port in each process: one process then.
   const anyPort = opts.addresses?.some((a) => a.kind === 'tcp' && a.port === 0) ?? opts.port === 0
@@ -68,12 +48,25 @@ export function plan(
     opts.perProcess,
   )
   if (note) console.warn(note)
-  if (count <= 1) return { role: 'alone', count: 1, cores: machine, cpu }
+  if (count <= 1) return { role: 'alone', count: 1, cores: machine }
   const warning = perProcessWarning(count, opts.perProcess)
   if (warning) console.warn(warning)
   // A variable the app needs is missing: say so now, not once per worker in a restart loop.
   assertEnv(opts)
-  return { role: 'primary', count, cores: machine / count, cpu }
+  return { role: 'primary', count, cores: machine / count }
+}
+
+/**
+ * In a worker of this server: gives the app its line to the other workers, before anybody can ask it something, and
+ * returns the server's own.
+ */
+export async function joinOthers(app: AppLike): Promise<(ServerLine & { id: number }) | undefined> {
+  if (!cluster.isWorker || process.env[ENV_SUPERVISOR] !== String(process.ppid)) return
+  // A supervisor that is gone ends its workers: what can't be sent then is lost with them.
+  const line = workerLine((m) => process.send?.(m, undefined, undefined, () => {}))
+  process.on('message', line.receive)
+  await app.workers?.(line)
+  return { ...line, id: cluster.worker?.id ?? process.pid }
 }
 
 /** A worker tells its supervisor it listens. */
@@ -106,16 +99,21 @@ export function supervise(
     for (const w of alive()) w.process.kill('SIGKILL')
   }
   let allGone = (): void => {}
+  const relay = workerRelay<Worker>((worker, m) => worker.send(m, () => {}))
   const fork = (): void => {
-    const worker = cluster.fork({ [ENV_WORKERS]: String(count) })
+    const worker = cluster.fork({
+      [ENV_WORKERS]: String(count),
+      [ENV_SUPERVISOR]: String(process.pid),
+    })
     worker.on('message', (m: unknown) => {
-      if (m !== LISTENING) return
+      if (m !== LISTENING) return relay.receive(worker, m)
       served = true
       if (up.add(worker).size === count) ready()
     })
   }
   cluster.on('exit', (worker, code, signal) => {
     up.delete(worker)
+    relay.gone(worker)
     if (stopped) {
       if (alive().length === 0) allGone()
       return
@@ -163,6 +161,6 @@ export function supervise(
     port: opts.port,
     stop,
   }
-  onSignals(opts, stop, end)
+  onSignals(opts, stop, { end })
   return { running, ready: started }
 }

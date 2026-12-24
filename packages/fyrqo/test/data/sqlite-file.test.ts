@@ -5,7 +5,16 @@
 
 import { Database as Connection } from 'bun:sqlite'
 import { afterEach, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type Database, sqlite, sqliteKv } from '../../src/data/index.ts'
@@ -19,6 +28,13 @@ const newFile = (): string => {
   const dir = mkdtempSync(join(tmpdir(), 'fyrqo-sqlite-'))
   folders.push(dir)
   return join(dir, 'app.db')
+}
+
+/** A copy of the file alone, without the ones SQLite keeps beside it. */
+const copyOf = (file: string): string => {
+  const copy = newFile()
+  copyFileSync(file, copy)
+  return copy
 }
 
 const transaction = <T>(db: Database, fn: (tx: Database) => Promise<T>): Promise<T> => {
@@ -129,9 +145,8 @@ test('while another program writes to the file, writes wait in their order, and 
   expect(pause).toBeLessThan(1000)
 })
 
-test('a store opens a new file while another program writes to it', async () => {
+test('a file that exists keeps its journal mode, and is opened while another program writes to it', async () => {
   const file = newFile()
-  // Not in WAL mode yet: changing it needs the file for itself.
   const first = new Connection(file)
   first.run('CREATE TABLE posts (title TEXT)')
   first.close()
@@ -140,7 +155,67 @@ test('a store opens a new file while another program writes to it', async () => 
   await Bun.sleep(40)
   release()
   expect(await rows).toEqual([[], null])
-  expect(await sqlite(file).query('PRAGMA journal_mode')).toEqual([{ journal_mode: 'wal' }])
+  const db = sqlite(file)
+  await db.run("INSERT INTO posts VALUES ('hello')")
+  // So a plain copy of the file has everything, as it always had.
+  expect(await db.query('PRAGMA journal_mode')).toEqual([{ journal_mode: 'delete' }])
+  expect(await sqlite(copyOf(file)).query('SELECT * FROM posts')).toEqual([{ title: 'hello' }])
+})
+
+test('a database that can only be read is read', async () => {
+  const file = newFile()
+  const first = new Connection(file)
+  first.run("CREATE TABLE posts AS SELECT 'hello' AS title")
+  first.close()
+  chmodSync(file, 0o444)
+  expect(await sqlite(file).query('SELECT * FROM posts')).toEqual([{ title: 'hello' }])
+})
+
+test('a new file is in WAL mode, and SQLite writes a whole copy of it while it is in use', async () => {
+  const file = newFile()
+  const db = sqlite(file)
+  await db.run('CREATE TABLE posts (title TEXT)')
+  await db.run("INSERT INTO posts VALUES ('hello')")
+  expect(await db.query('PRAGMA journal_mode')).toEqual([{ journal_mode: 'wal' }])
+  const backup = join(file, '..', 'backup.db')
+  await db.run(`VACUUM INTO '${backup}'`)
+  expect(await sqlite(copyOf(backup)).query('SELECT * FROM posts')).toEqual([{ title: 'hello' }])
+})
+
+test('a new file gets its folder, which a fresh checkout lacks', async () => {
+  const folder = join(newFile(), '..', 'data', 'shop')
+  const kv = sqliteKv(join(folder, 'app.db'))
+  await kv.set('session', 'new')
+  expect(await sqliteKv(join(folder, 'app.db')).get('session')).toBe('new')
+  // What keeps the folder from being made is named, with its path.
+  writeFileSync(join(folder, 'notes'), '')
+  await expect(sqlite(join(folder, 'notes', 'app.db')).run('SELECT 1')).rejects.toThrow('notes')
+})
+
+test('a new database is said once, with its whole path', async () => {
+  const folder = join(newFile(), '..')
+  const code = `import { sqlite, sqliteKv } from ${JSON.stringify(import.meta.resolve('../../src/data/index.ts'))}
+    await sqliteKv('data/app.db').get('a')
+    await sqlite('data/app.db').run('CREATE TABLE IF NOT EXISTS a (b)')
+    await sqlite().query('SELECT 1')`
+  const said = (): string => {
+    const run = Bun.spawnSync([process.execPath, '-e', code], { cwd: folder })
+    expect(run.exitCode).toBe(0)
+    return run.stderr.toString()
+  }
+  const file = join(realpathSync(folder), 'data', 'app.db')
+  expect(said()).toBe(`[fyrqo] new, empty database: ${file}\n`)
+  expect(said()).toBe('')
+})
+
+test('a file that cannot be opened leaves no folder behind when its path names none', () => {
+  const folder = join(newFile(), '..')
+  mkdirSync(join(folder, 'taken.db'))
+  const code = `import { sqlite } from ${JSON.stringify(import.meta.resolve('../../src/data/index.ts'))}
+    await sqlite('taken.db').run('SELECT 1').catch(() => console.log('refused'))`
+  const run = Bun.spawnSync([process.execPath, '-e', code], { cwd: folder })
+  expect(run.stdout.toString().trim()).toBe('refused')
+  expect(readdirSync(folder)).toEqual(['taken.db'])
 })
 
 test('two named stores on one file: a read inside the transaction of the other does not wait for it', async () => {

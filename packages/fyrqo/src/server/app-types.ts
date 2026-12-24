@@ -14,6 +14,7 @@ import type {
   RouteInfo,
 } from '#router'
 import type { Codec } from '#router/codecs'
+import type { WorkerLine } from '#serve/types'
 import type * as Spec from '#spec'
 import type { ClientManifest } from '#spec'
 import type { BuiltinCode } from './builtins.ts'
@@ -24,6 +25,7 @@ import type { SecurityReporter } from './inventory.ts'
 import type { AppJobs } from './jobs.ts'
 import type { PluginHost, RunningApp, serverLifecycle } from './plugins.ts'
 import type { SessionSettings } from './session.ts'
+import type { joinWorkers } from './workers.ts'
 
 export interface AppOptions extends Omit<Spec.AppOptions, 'cache' | 'jobs' | 'session'> {
   /**
@@ -84,8 +86,8 @@ export type SearchParser = (
  */
 /**
  * `handleError` in `src/hooks.ts`: told of every unexpected error on the server (loaders, actions, endpoints,
- * rendering, streaming, regeneration, error pages), to report it (Sentry, your own system). What it returns is not
- * used, and an error it throws is logged, never shown.
+ * rendering, streaming, regeneration, error pages, channels), to report it (Sentry, your own system). What it returns
+ * is not used, and an error it throws is logged, never shown.
  */
 export type HandleError = (
   input:
@@ -95,7 +97,7 @@ export type HandleError = (
         /** The status the visitor gets (500 for most; 200 when a streamed region or a regeneration failed). */
         status: number
         /** Where it happened. */
-        where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background'
+        where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background' | 'channel'
       }
     | {
         error: unknown
@@ -188,6 +190,11 @@ export interface App {
    */
   lifecycle?: typeof serverLifecycle | undefined
   /**
+   * `joinWorkers`, for a server that can start several workers: what one revalidates or changes in an `app` store
+   * reaches the others. Passed in, so an app for other hosts bundles none of it.
+   */
+  workers?: typeof joinWorkers | undefined
+  /**
    * The built-in plugins' code (RFC 0031 §1) for `createAppHandler`: each part only when the app uses it, so an app
    * without them bundles none of it. `createHandler` passes every part.
    */
@@ -216,4 +223,13 @@ export type Handler = ((request: Request, platform?: unknown) => Promise<Respons
   page(request: Request, address: string, platform?: unknown): PageFile | null
   /** The app's jobs (`src/jobs`): servers start their runner, Workers hand them queue batches and cron ticks. */
   jobs?: JobsHost
+  /** Ends the connections to the app's channels, each with its `leave`. Servers call it when they stop. */
+  closeChannels?(): Promise<void>
+  /** With several workers on one machine: the server gives the app its line to the others, before it listens. */
+  workers?(line: WorkerLine): Promise<void>
+  /**
+   * Tells the app (`handleError`, the log) of an error that reached the server in its place. `false`: the runtime does
+   * not know which request it came from.
+   */
+  failed?(error: unknown, where: 'stream' | 'background', what: string): boolean
 }

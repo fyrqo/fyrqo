@@ -37,6 +37,33 @@ test('element modules are reachable only through matching pages and never evalua
   expect(script).not.toContain('x-list')
 })
 
+test('a page drawn without a route has the elements of its layouts and its own', async () => {
+  const root = create({
+    'fyrqo.config.ts': `export default {elements:{'x-menu':'./menu.ts','x-one':'./one.ts','x-far':'./far.ts'}}`,
+    'menu.ts': "customElements.define('x-menu',class extends HTMLElement{})",
+    'one.ts': "customElements.define('x-one',class extends HTMLElement{})",
+    'far.ts': "customElements.define('x-far',class extends HTMLElement{})",
+    'src/routes/+layout.tsx': 'export default (props) => <><x-menu/>{props.children}</>',
+    'src/routes/+404.tsx': 'export default () => <x-one>Not here</x-one>',
+    'src/routes/+page.tsx': 'export default () => <p>Home</p>',
+    'src/routes/far/+page.tsx': 'export default () => <x-far/>',
+  })
+  const { serverEntry } = await buildApp(root)
+  const app: { handler: (r: Request) => Promise<Response> } = await import(serverEntry)
+  const page = await app.handler(
+    new Request('https://example.org/nowhere', { headers: { accept: 'text/html' } }),
+  )
+  const html = await page.text()
+  expect([page.status, html.includes('<x-one>Not here</x-one>')]).toEqual([404, true])
+  const src = /<fyrqo-island data-c="([^"]+)" data-e="Elements"/.exec(html)?.[1] ?? 'no loader'
+  const script = readFileSync(join(root, 'dist/client', src), 'utf8')
+  expect(['x-menu', 'x-one', 'x-far'].map((tag) => script.includes(tag))).toEqual([
+    true,
+    true,
+    false,
+  ])
+})
+
 test('element config rejects invalid tags and computed loaders before bundling', () => {
   expect(() => elementDefinitions({ button: 'ui' })).toThrow('custom element name')
   expect(() => elementDefinitions({ 'x-card': async () => undefined })).toThrow('package')

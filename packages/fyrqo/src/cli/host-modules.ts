@@ -1,7 +1,9 @@
 /** Modules that only the host of an app has: what the build does with them, which runs the app's bundle in Bun. */
-import type { BuildMetafile, BunPlugin } from 'bun'
+import { readFileSync } from 'node:fs'
+import type { BuildMetafile, BuildOutput, BunPlugin } from 'bun'
 import { EDGE_CONDITIONS, edgeHost, edgeLacks, hostModules, leftToHost } from '#adapters/utils/host'
 import { importReaches, importsOf } from './boundary.ts'
+import { bunModules, checkBunCode, hostWithoutBun } from './bun-code.ts'
 import type { ResolvedConfig } from './config.ts'
 
 const CLOUDFLARE = 'cloudflare-module'
@@ -64,7 +66,7 @@ function missing(metafile: BuildMetafile, entry: string, root: string, certain: 
   const found = importReaches({ ...metafile, inputs }, importsOf(metafile, entry), {
     root,
     why: () => undefined,
-    builtIn: () => '',
+    builtIn: (name) => (name.startsWith('node:') ? '' : undefined),
   })
   if (found.length === 0) return undefined
   return {
@@ -101,7 +103,7 @@ export interface ServerHost {
   conditions?: string[]
   plugins: BunPlugin[]
   /** What stops the build, from the finished bundle. */
-  check(metafile: BuildMetafile | undefined, entry: string): string | undefined
+  check(server: BuildOutput, entry: string): string | undefined
 }
 
 /** A build is for the adapter's host. `local`: the dev server and the test kit run the app themselves, in Bun. */
@@ -111,18 +113,29 @@ export function serverHost(
 ): ServerHost {
   const edge = edgeHost(config.adapter)
   runCloudflareModules(config)
-  const plugins = edge === 'cloudflare' ? [cloudflareModules] : []
+  const other = local ? undefined : hostWithoutBun(config.adapter)
+  const plugins = [
+    ...(edge === 'cloudflare' ? [cloudflareModules] : []),
+    ...(other ? [bunModules] : []),
+  ]
+  const check: ServerHost['check'] = ({ metafile, outputs }, entry) => {
+    const file = outputs.find((o) => o.kind === 'entry-point')?.path
+    if (!other || !metafile || !file) return undefined
+    return (
+      checkBunCode({ metafile, code: readFileSync(file, 'utf8') }, entry, config.root, other) ??
+      (edge === 'vercel' ? checkEdgeModules(metafile, entry, config.root) : undefined)
+    )
+  }
   if (!edge || local)
     return {
       target: (edge ? undefined : config.adapter?.serverTarget) ?? 'node',
       plugins,
-      check: () => undefined,
+      check,
     }
   return {
     target: 'browser',
     conditions: EDGE_CONDITIONS[edge],
     plugins: [...plugins, hostModules(edge)],
-    check: (metafile, entry) =>
-      edge === 'vercel' && metafile ? checkEdgeModules(metafile, entry, config.root) : undefined,
+    check,
   }
 }

@@ -317,6 +317,10 @@
       "types": "./dist/config/defaults/i18n.d.ts",
       "default": "./src/config/defaults/i18n.ts"
     },
+    "#config/defaults-jobs": {
+      "types": "./dist/config/defaults/jobs.d.ts",
+      "default": "./src/config/defaults/jobs.ts"
+    },
     "#config/defaults-media": {
       "types": "./dist/config/defaults/media.d.ts",
       "default": "./src/config/defaults/media.ts"
@@ -324,6 +328,10 @@
     "#config/defaults-navigation": {
       "types": "./dist/config/defaults/navigation.d.ts",
       "default": "./src/config/defaults/navigation.ts"
+    },
+    "#config/defaults-schema": {
+      "types": "./dist/config/defaults/schema.d.ts",
+      "default": "./src/config/defaults/schema.ts"
     },
     "#config/defaults-services": {
       "types": "./dist/config/defaults/services.d.ts",

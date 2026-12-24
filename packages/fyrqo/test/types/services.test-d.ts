@@ -115,6 +115,58 @@ client.post('/invoices/[id]', { body: { cents: 5 } })
 client.get('/of/[[year]]')
 client.get('/of/[[year]]', { params: { year: '2026' }, timeout: 100 })
 client.post('/of/[[year]]')
+
+// What `json()` sends arrives as JSON: the types of the client say so, with and without `route()`.
+type Json = string | number | boolean | null | Json[] | { [key: string]: Json }
+interface List extends Array<Json> {}
+interface Note {
+  id: number & { readonly brand: 'note' }
+  at: Date
+  edits?: { at: Date | null; by: string }[]
+  place: [x: number, on: Date]
+  tags: Set<string>
+  total: bigint | null
+  price: { toJSON(): { cents: number; at: Date } }
+  open: () => void
+  meta: Json
+  list: List
+  within: Note[]
+  found: (Note | undefined)[]
+  first: [on: Date | undefined, how: () => void]
+  anything: unknown
+}
+const note = async () => json({} as Note)
+const wire =
+  createClient<
+    ServiceApi<{
+      '/plain': { params: Record<string, never>; endpoint: { GET: typeof note } }
+      '/typed': { params: Record<string, never>; endpoint: { GET: ReturnType<typeof typed> } }
+    }>
+  >()
+const typed = () => route({}, note)
+interface Arrived {
+  id: number & { readonly brand: 'note' }
+  at: string
+  edits?: { at: string | null; by: string }[]
+  place: [x: number, on: string]
+  tags: Record<never, never>
+  total: null
+  price: { cents: number; at: string }
+  open: undefined
+  meta: Json
+  list: Json[]
+  within: Arrived[]
+  found: (Arrived | null)[]
+  first: [on: string | null, how: null]
+  anything: unknown
+}
+expectTypeOf(wire.get('/plain')).resolves.toExtend<Arrived>()
+expectTypeOf(wire.get('/typed')).resolves.toExtend<Arrived>()
+const arrived = await wire.get('/plain')
+// @ts-expect-error a string, not a Date
+arrived.at.getTime()
+// @ts-expect-error a Set arrives as {}
+void arrived.tags.size
 // @ts-expect-error but it is a string
 client.get('/of/[[year]]', { params: { year: 2026 } })
 // @ts-expect-error a page is no endpoint

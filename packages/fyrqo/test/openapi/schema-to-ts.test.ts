@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test'
-import { openapiVersion } from '#openapi/client-types'
+import { openapiVersion, operationsOf } from '#openapi/client-types'
 import { schemaToTs, type TsContext, toTs } from '#openapi/types'
 
-const ctx = (doc: Record<string, unknown> = {}, defaults = false): TsContext => ({
+const ctx = (doc: Record<string, unknown> = {}, defaults = false, sent = false): TsContext => ({
   doc,
   named: (n) => `S[${JSON.stringify(n)}]`,
   defaults,
+  sent,
   open: new Set(),
 })
 const ts = (s: unknown, doc?: Record<string, unknown>) => toTs(s, '', ctx(doc))
@@ -93,6 +94,40 @@ test("the app's own declarations keep a field with a default present; a client's
   expect(schemaToTs(s)).toBe('{\n  page: number\n}')
   expect(toTs(s, '', ctx({}, false))).toBe('{\n  page?: number\n}')
   expect(schemaToTs({ $ref: '#/components/schemas/User' })).toBe('ApiSchemas["User"]')
+})
+
+test('a required field that is read-only or write-only is required in one direction', () => {
+  const s = {
+    type: 'object',
+    properties: {
+      id: { type: 'string', readOnly: true },
+      password: { $ref: '#/$defs/secret' },
+      page: { type: 'integer', default: 1 },
+    },
+    required: ['id', 'password'],
+  }
+  const doc = { $defs: { secret: { type: 'string', writeOnly: true } } }
+  expect(toTs(s, '', ctx(doc))).toBe('{\n  id: string\n  password?: string\n  page?: number\n}')
+  expect(toTs(s, '', ctx(doc, false, true))).toBe(
+    '{\n  id?: string\n  password: string\n  page?: number\n}',
+  )
+  // What the app's own handler gets has each default, and what a call sends may leave it out.
+  expect(toTs(s, '', ctx(doc, true))).toContain('page: number')
+  expect(toTs(s, '', ctx(doc, true, true))).toContain('page?: number')
+})
+
+test('the operations of a document, and those with a body that the client does not send', () => {
+  const body = (type: string) => ({ requestBody: { content: { [type]: {} } } })
+  const paths = {
+    '/a': { $ref: '#/components/pathItems/A' },
+    '/b': { get: body('text/csv'), put: body('application/merge-patch+json') },
+  }
+  const pathItems = { A: { get: {}, post: body('text/csv'), patch: body('application/xml') } }
+  expect(operationsOf({ paths, components: { pathItems } })).toEqual({
+    operations: 5,
+    unsent: ', 2 with a body the client does not send (text/csv, application/xml)',
+  })
+  expect(operationsOf({})).toEqual({ operations: 0, unsent: '' })
 })
 
 test('OpenAPI 3.0, 3.1 and 3.2 are read; Swagger 2 and others are not', () => {

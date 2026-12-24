@@ -8,6 +8,7 @@ import { bunFiles } from '#serve/bun'
 import { sessionConfig } from '#server/session'
 import { build } from '../build.ts'
 import { loadConfig, type ResolvedConfig } from '../config.ts'
+import { dataIn } from '../native-data.ts'
 import { buildRust } from '../rust.ts'
 import { isJobsHost, registerJobs, type SentJobs, testRuntime } from './jobs.ts'
 import { rustHooks } from './rust-hooks.ts'
@@ -101,7 +102,13 @@ export async function loadApp(
     options.service,
   )
   const outDir = mkdtempSync(join(tmpdir(), 'fyrqo-test-'))
-  const config: ResolvedConfig = { ...loaded, outDir }
+  const { data } = loaded.app
+  const config: ResolvedConfig = {
+    ...loaded,
+    outDir,
+    // In the app's folder, wherever the tests are started.
+    ...(data ? { app: { ...loaded.app, data: dataIn(loaded.root, data) } } : {}),
+  }
   const session = testSession(config, dev)
   const meta = session ? { session } : {}
   try {

@@ -15,21 +15,32 @@ export const jobFiles = (
   config: Pick<ResolvedConfig, 'jobsDir'>,
 ): { name: string; file: string }[] => moduleFiles(config.jobsDir)
 
-/** The server entry's part for the jobs: imports, the `jobs` export, and what `createHandler` gets. */
+/** What an app's jobs are called in a queue that other apps use too, and the names that theirs have there. */
+export type QueueShare = Pick<JobsManifest, 'names' | 'others'>
+
+/**
+ * The server entry's part for the jobs: imports, the `jobs` export, and what `createHandler` gets. `scheduled` is false
+ * when another app runs the schedules of the folder.
+ */
 export function jobsEntry(
   files: { name: string; file: string }[],
   importPath: (file: string) => string,
+  scheduled = true,
+  queue: QueueShare = {},
 ): { imports: string[]; exports: string; arg: string } {
   if (files.length === 0) return { imports: [], exports: '', arg: '' }
   const imports = [
-    "import { jobsHost } from '@fyrqo/jobs'",
+    `import { jobsHost${scheduled ? '' : ', unscheduled'} } from '@fyrqo/jobs'`,
     ...files.map((j, i) => `import * as job${i} from ${JSON.stringify(importPath(j.file))}`),
   ]
   const map = files.map((j, i) => `${JSON.stringify(j.name)}: job${i}.default`).join(', ')
+  const shared = Object.entries(queue)
+    .filter(([, value]) => Object.keys(value).length > 0)
+    .map(([part, value]) => `, ${part}: ${JSON.stringify(value)}`)
   return {
     imports,
-    exports: `/** \`src/jobs/*\` modules: what each default-exports (\`job()\`). */\nexport const jobs = { ${map} }\n`,
-    arg: ', jobs: { modules: jobs, host: jobsHost }',
+    exports: `/** \`src/jobs/*\` modules: what each default-exports (\`job()\`). */\nexport const jobs = ${scheduled ? `{ ${map} }` : `unscheduled({ ${map} })`}\n`,
+    arg: `, jobs: { modules: jobs, host: jobsHost${shared.join('')} }`,
   }
 }
 
@@ -41,10 +52,11 @@ export async function writeJobsManifest(
   serverDir: string,
   serverEntry: string,
   portable: boolean,
+  queue: QueueShare,
 ): Promise<JobsManifest | undefined> {
   const jobs = await builtJobs(serverEntry)
   if (Object.keys(jobs).length === 0) return undefined
-  const manifest = jobsManifest(jobs, Date.now(), (m) => console.warn(`  ${m}`))
+  const manifest = { ...jobsManifest(jobs, Date.now(), (m) => console.warn(`  ${m}`)), ...queue }
   const payloads = Object.entries(manifest.jobs ?? {}).map(([name, spec]) => [`job ${name}`, spec])
   const problem = portable && portableError(Object.fromEntries(payloads))
   if (problem) throw new Error(problem)

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { onlyAddresses } from '../../src/cli/path-checks.ts'
 import { pathChecks } from '../../src/compiler/path-checks.ts'
 
 /** The lines of the hook's body that compare the request's path, in an app with no page at `noPages`. */
@@ -10,7 +11,7 @@ const lines = (body: string, noPages?: string[]): number[] =>
         source: `export const handle = async ({ ctx, resolve }) => {${body}\nreturn resolve(ctx)\n}`,
       },
     ],
-    noPages,
+    noPages && onlyAddresses(noPages),
   ).map((check) => check.line)
 
 describe('what compares the path', () => {
@@ -40,6 +41,11 @@ describe('what compares the path', () => {
     "const [, section] = ctx.url.pathname.split('/'); if (section === 'admin') refuse()",
     "const url = new URL(ctx.request.url); if (url.pathname === '/admin') refuse()",
     "let path = ''; if (ctx.locals.user) { path = ctx.url.pathname } if (path === '/admin') refuse()",
+    "const RULES = { '/admin': 'staff' }; if (RULES[ctx.url.pathname]) refuse()",
+    "const RULES = new Map([['/admin', 'staff']]); if (RULES.get(ctx.url.pathname)) refuse()",
+    "const ADMIN = new URLPattern({ pathname: '/admin/*' }); if (ADMIN.test(ctx.url)) refuse()",
+    "if (new URLPattern('/admin/*').exec({ pathname: ctx.url.pathname })) refuse()",
+    "if (ctx.url.href.includes('/admin')) refuse()",
   ])
     test(check, () => {
       expect(lines(`\n${check}`)).toEqual([2])
@@ -52,6 +58,11 @@ describe('what does not', () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: source code
     'log(`${ctx.request.method} ${ctx.url.pathname}`)',
     'metrics.count(ctx.url.pathname)',
+    'const seen = {}; seen[ctx.url.pathname] = 1',
+    'const cache = new Map(); const hit = cache.get(ctx.url.pathname)',
+    "const TITLES = new Map([['home', 1]]); log(TITLES.get(ctx.url.pathname.length))",
+    "if (ctx.url.href.includes('utm_source')) refuse()",
+    'if (/^https:/.test(ctx.url.href)) refuse()',
     'if (ctx.url.pathname.length > 2048) refuse()',
     "if (ctx.url.pathname.endsWith('/')) refuse()",
     "if (ctx.url.pathname.endsWith('.png')) refuse()",
@@ -121,7 +132,9 @@ describe('a page beside such an address', () => {
       const source = `export const CLOSED = ${list}
         export const handle = ({ ctx, resolve }) =>
           CLOSED.includes(ctx.url.pathname) ? refuse() : resolve(ctx)`
-      return pathChecks([{ file: 'src/hooks.ts', source }], noPages).map((check) => check.line)
+      return pathChecks([{ file: 'src/hooks.ts', source }], onlyAddresses(noPages)).map(
+        (check) => check.line,
+      )
     }
     expect(found("['/openapi.json', '/docs/api']")).toEqual([])
     expect(found("['/openapi.json', '/admin']")).toEqual([3])

@@ -3,28 +3,32 @@
  * builds one), each deployable alone with its adapter.
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
+import { builtEndpoints, endpointRules } from '#adapters/utils/endpoints'
 import { BUILD_REPORT, CACHE_IMMUTABLE, SBOM_FILE } from '#config/defaults'
 import { SERVICE_DOCUMENT_FILE, SERVICE_FILE } from '#config/defaults-services'
 import { localizedRules } from '#i18n/static'
 import type { RouteDef } from '#router'
 import type { I18nOptions } from '#spec'
 import { sharedInConfig } from './addresses.ts'
-import { build, checkBudgets } from './build.ts'
+import { type BuildResult, build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { tauriIcons } from './icons.ts'
+import { saidSchedules } from './job-apps.ts'
 import { LoadingReport } from './loading-report.ts'
 import { generatePreviews } from './og.ts'
+import { type Output, removeSingleBuild, stageOutput } from './output.ts'
 import { checkPageBudgets } from './page-budgets.ts'
 import { prerenderPages } from './prerender.ts'
 import { hookNote } from './reactive-modules.ts'
 import { buildNotes, checkRenderOptions, storeObjectNote } from './render-options.ts'
 import { buildRust, buildWorker, cargoBin, checkPortable, type RustWorkerOptions } from './rust.ts'
 import { readCargo, writeAppSbom } from './sbom.ts'
-import { packageNotes } from './server-packages.ts'
+import { packageNotes, servesBundle } from './server-packages.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { runApps, serviceContext } from './services.ts'
+import { type SharedSchedules, schedulesNote } from './shared-schedules.ts'
 import { refusedPolicies } from './trusted-types.ts'
 import { serverlessHost } from './workers.ts'
 
@@ -44,14 +48,17 @@ export interface BuiltService {
   runtime: ResolvedConfig['backend']['runtime']
   /** The Rust server binary's name in `server/`. */
   binary: string
+  /** Who runs the schedules of the jobs folder it shares with other apps. */
+  schedules?: SharedSchedules
 }
 
-function writeService(config: ResolvedConfig): void {
+function writeService(config: ResolvedConfig, schedules: SharedSchedules | undefined): void {
   if (config.service) {
     const built: BuiltService = {
       name: config.service.name,
       runtime: config.backend.runtime,
       binary: config.rust.binary,
+      ...(schedules ? { schedules } : {}),
     }
     writeFileSync(join(config.outDir, SERVICE_FILE), `${JSON.stringify(built, null, 2)}\n`)
   }
@@ -61,16 +68,18 @@ async function compile(
   config: ResolvedConfig,
   mode: ReportMode,
   progress: (phase: string) => void,
+  log: (message: string) => void,
 ) {
   // A previous report must not describe a later summary, route-only or failed build.
   rmSync(join(config.workDir, 'loading.json'), { force: true })
   progress('checking routes and runtime compatibility')
   // \`portable: true\` or a Rust build: the app must stay translatable to the Rust runtime.
-  const problem = config.backend.runtime === 'ts' ? await checkPortable(config) : null
+  const problem =
+    config.backend.runtime === 'ts' ? await checkPortable(config, process.env, false, log) : null
   if (problem) throw new Error(problem)
   const loading =
     mode === 'files' || config.budgets.routes ? new LoadingReport(mode === 'files') : undefined
-  const result = await build(config, { progress, ...(loading ? { loading } : {}) })
+  const result = await build(config, { progress, staged: true, ...(loading ? { loading } : {}) })
   return { result, loading }
 }
 
@@ -86,9 +95,19 @@ function publicPages(routes: RouteDef[]): string[] {
     .map((r) => r.pattern)
 }
 
+/** Header rules for a host that sends the files itself: the app's, and what prerendered endpoints said of theirs. */
+function fileRules(
+  result: BuildResult,
+  i18n: I18nOptions | undefined,
+  prerendered: readonly string[],
+) {
+  const rules = localizedRules(result.fileHeaders, i18n, prerendered)
+  return [...rules, ...endpointRules(builtEndpoints(dirname(result.serverEntry)), rules)]
+}
+
 /**
  * Builds one app (or one service's config) with its adapter: `fyrqo build` without `services`. `taken`: what the
- * services of this run have on their hosts.
+ * services of this run have on their hosts. The output folder changes when all of it has succeeded.
  */
 export async function buildApp(
   config: ResolvedConfig,
@@ -96,17 +115,37 @@ export async function buildApp(
   taken = new Map<string, string>(),
 ): Promise<void> {
   const started = performance.now()
-  const { root } = config
-  const log = (m: string): void => console.log(`  ${m}`)
-  const warn = (m: string): void => console.warn(`  ${m}`)
   const name = config.service ? ` ${config.service.name}` : ''
   console.log(
-    `\n  fyrqo build${name} · ${config.backend.runtime} → ${relative(root, config.outDir)}`,
+    `\n  fyrqo build${name} · ${config.backend.runtime} → ${relative(config.root, config.outDir)}`,
   )
+  const output = stageOutput(config)
+  try {
+    const { packages } = await buildInto(output, config, options, taken, started)
+    output.finish()
+    for (const note of packageNotes(packages)) console.log(`  ${note}`)
+  } catch (error) {
+    throw output.discard(error)
+  }
+  console.log(`  done in ${Math.round(performance.now() - started)} ms\n`)
+}
+
+/** Every step of a build, with `output` as the output folder. */
+async function buildInto(
+  output: Output,
+  app: ResolvedConfig,
+  options: BuildCommandOptions,
+  taken: Map<string, string>,
+  started: number,
+): Promise<BuildResult> {
+  const config = { ...app, outDir: output.dir }
+  const { root } = config
+  const log = (m: string): void => console.log(`  ${output.final(m)}`)
+  const warn = (m: string): void => console.warn(`  ${output.final(m)}`)
   const mode = options.report ?? BUILD_REPORT
   const progress = (phase: string) =>
     log(`[${Math.round(performance.now() - started)} ms] ${phase}…`)
-  const { result, loading } = await compile(config, mode, progress)
+  const { result, loading } = await compile(config, mode, progress, log)
   const report = buildReport(mode, log, result.routeSizes, loading)
   for (const use of result.hookIslands) log(hookNote(use))
   checkBudgets(config, result, log, mode === 'files')
@@ -117,22 +156,25 @@ export async function buildApp(
       ? (await import('#adapters/rust')).rustAdapter()
       : (await import('#adapters/bun')).bunAdapter())
   const isStatic = adapter.name === 'fyrqo/adapters/static'
-  const { routes, options: app } = await builtApp(result.serverEntry)
+  const { serverEntry, clientDir } = result
+  const schedules = await saidSchedules(config)
+  if (schedules) log(schedulesNote(schedules))
+  const { routes, options: built } = await builtApp(serverEntry)
   const serverless = serverlessHost(config)
   const host = { ...(serverless ? { serverless } : {}), static: isStatic }
   checkRenderOptions(routes, host, warn, config.app.rules)
-  if (!isStatic) for (const m of await buildNotes(config, routes, result.serverEntry)) log(m)
+  if (!isStatic) for (const m of await buildNotes(config, routes, serverEntry)) log(m)
   report.routes(routes, config.app.rules, isStatic)
   for (const note of [storeObjectNote(config.app.cache), refusedPolicies(root, result)])
     if (note) warn(note)
+  const { og } = config
   // The Rust binary prerenders its own pages; adapter-static prerenders every page itself.
   const native = rust ? await buildRust(config, log, [], report) : undefined
   const prerendered = native
     ? native.prerendered
     : isStatic
       ? []
-      : await prerenderPages(result.serverEntry, result.clientDir, log, undefined, report)
-  const og = config.og
+      : await prerenderPages(serverEntry, clientDir, log, undefined, report, og?.site)
   const previews = og
     ? async (dir: string, paths: string[]) => {
         progress('generating link previews')
@@ -146,11 +188,17 @@ export async function buildApp(
         })
       }
     : undefined
-  if (previews && prerendered.length > 0) await previews(result.clientDir, prerendered)
+  if (previews && prerendered.length > 0) await previews(clientDir, prerendered)
+  const checkPages = (): void => {
+    report.finish()
+    checkPageBudgets(config.budgets, result.routeSizes, loading)
+  }
+  // Before the adapter, which can write outside the output folder (`.vercel/output`). A static site gets its pages there.
+  if (!isStatic) checkPages()
   const icon = config.icon
   progress(`packaging with ${adapter.name}`)
   await adapter.build({
-    ...(isStatic ? { report } : {}),
+    ...(isStatic ? { report, ...(og?.site ? { ogSite: og.site } : {}) } : {}),
     ...serviceContext(config.service, taken),
     ...(native
       ? {
@@ -164,15 +212,16 @@ export async function buildApp(
       : {}),
     root,
     outDir: config.outDir,
+    finalPath: output.final,
     workDir: config.workDir,
-    clientDir: result.clientDir,
+    clientDir,
     srcDir: config.srcDir,
     assetsPrefix: config.assetsPrefix,
     ...(config.app.trailingSlash ? { trailingSlash: config.app.trailingSlash } : {}),
-    serverEntry: result.serverEntry,
+    serverEntry,
     pagePaths: publicPages(routes),
     prerendered,
-    headers: localizedRules(result.fileHeaders, app?.i18n, prerendered),
+    headers: fileRules(result, built?.i18n, prerendered),
     immutable: {
       prefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
       cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
@@ -188,25 +237,35 @@ export async function buildApp(
     },
     log,
   })
-  report.finish()
-  checkPageBudgets(config.budgets, result.routeSizes, loading)
+  if (isStatic) checkPages()
   if (mode === 'files') writeReport(config, loading, log)
-  if (config.sbom || options.sbom) {
-    const file = join(config.outDir, SBOM_FILE)
-    const client = writeAppSbom({
-      root,
-      file,
-      clientInputs: result.clientInputs,
-      ...(native
-        ? { rust: { binary: native.binary, ...readCargo(cargoBin(), native.manifest) } }
-        : {}),
-      fyrqoVersion: options.version,
-    })
-    log(`sbom → ${relative(root, file)} (browser build: ${client.join(', ') || 'no packages'})`)
-  }
-  writeService(config)
-  packageNotes(result.packages).forEach(log)
-  console.log(`  done in ${Math.round(performance.now() - started)} ms\n`)
+  if (config.sbom || options.sbom) writeSbom(config, options.version, result, native, log)
+  writeService(config, schedules)
+  return result
+}
+
+/** Writes the bill of materials. */
+function writeSbom(
+  config: ResolvedConfig,
+  fyrqoVersion: string,
+  { clientInputs, serverInputs }: BuildResult,
+  native: Awaited<ReturnType<typeof buildRust>> | undefined,
+  log: (m: string) => void,
+): void {
+  const file = join(config.outDir, SBOM_FILE)
+  const client = writeAppSbom({
+    root: config.root,
+    file,
+    clientInputs,
+    // The bundle of a static site or a Rust server only makes pages during the build.
+    serverInputs: servesBundle(config) ? serverInputs : [],
+    ...(native
+      ? { rust: { binary: native.binary, ...readCargo(cargoBin(), native.manifest) } }
+      : {}),
+    fyrqoVersion,
+  })
+  const packages = client.join(', ') || 'no packages'
+  log(`sbom → ${relative(config.root, file)} (browser build: ${packages})`)
 }
 
 /** The documents a service's reference page reads of the others: what changes them calls for its rebuild. */
@@ -248,6 +307,7 @@ export async function buildServices(
       )
       await buildApp(config, options, taken)
     }
+  removeSingleBuild(app)
 }
 
 function writeReport(

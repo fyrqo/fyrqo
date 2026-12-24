@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { compileRustApp } from '#compiler/rust'
 import { openapiDocument } from '#openapi'
 import { scanRoutes } from '#router/scan'
@@ -75,6 +75,16 @@ test('Rust-first endpoints join route discovery, client types, route reports and
   expect(native.code).not.toContain('test_server::__fyrqo_export_local')
 })
 
+test('a path that the crate has no longer leaves no generated module', async () => {
+  const { config, root } = await fixture()
+  const [item, ping] = [...rustApiFiles(config).values()] as [string, string]
+  writeFileSync(join(root, 'server/src/lib.rs'), source.replaceAll('/items/[id]', '/things/[id]'))
+  const [thing, same] = [...rustApiFiles(config).values()] as [string, string]
+  expect([thing, ping].map(existsSync)).toEqual([true, true])
+  expect(same).toBe(ping)
+  expect(existsSync(dirname(item))).toBe(false)
+})
+
 test('the generated handlers validate HTTP input before dispatch and describe JSON output', async () => {
   const { config, root } = await fixture()
   const file = rustApiFiles(config).get('items/[id]')
@@ -122,6 +132,86 @@ test('the generated handlers validate HTTP input before dispatch and describe JS
   )
   expect(JSON.stringify(doc)).toContain('/items/{id}')
   expect(JSON.stringify(doc)).toContain('"display"')
+})
+
+test('a body may leave out what serde fills in, and an answer has all that serde writes', async () => {
+  const derive = '#[derive(serde::Deserialize, serde::Serialize)]'
+  const { config, root } = await fixture(`
+${derive}
+#[serde(deny_unknown_fields)]
+pub struct Strict { pub a: u8 }
+${derive}
+pub struct Post {
+  pub title: String,
+  #[serde(skip_serializing_if = "Vec::is_empty")] pub tags: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")] pub notes: Vec<String>,
+  #[serde(default = "one")] pub stars: u8,
+  #[serde(rename = "from")] pub sender: Option<String>,
+  #[cfg_attr(not(feature = "old"), serde(rename = "with"))] pub kind: bool,
+  #[cfg(feature = "old")] pub gone: u8,
+  pub größe: u8,
+}
+#[fyrqo::api(POST, "/strict")] pub fn strict(body: Strict) -> Strict { body }
+#[fyrqo::api(POST, "/post")] pub fn post(body: Post) -> Post { body }
+`)
+  mkdirSync(join(root, 'node_modules'))
+  symlinkSync(resolve(import.meta.dir, '../..'), join(root, 'node_modules/fyrqo'), 'junction')
+  writeFileSync(
+    join(root, 'mock.ts'),
+    'export const strict = (body: unknown) => body, post = strict',
+  )
+  const endpoint = async (path: string) => {
+    const code = readFileSync(rustApiFiles(config).get(path) ?? '', 'utf8')
+    writeFileSync(join(root, `${path}.ts`), code.replaceAll('rust:test_server', './mock.ts'))
+    const { POST } = await import(join(root, `${path}.ts`))
+    return {
+      schema: POST['~openapi'],
+      async status(body: unknown) {
+        const url = new URL(`http://example.test/${path}`)
+        const headers = { 'content-type': 'application/json' }
+        const request = new Request(url, { method: 'POST', body: JSON.stringify(body), headers })
+        return (await POST({ request, url, params: {}, locals: {}, route: { id: path } })).status
+      },
+    }
+  }
+  const strict = await endpoint('strict')
+  expect([await strict.status({ a: 1 }), await strict.status({ a: 1, b: 2 })]).toEqual([200, 400])
+  const post = await endpoint('post')
+  const least = { title: 'x', tags: [], with: true, größe: 1 }
+  expect(await post.status(least)).toBe(200)
+  expect(await post.status({ ...least, from: null, stars: 2, notes: ['a'] })).toBe(200)
+  for (const name of Object.keys(least))
+    expect([name, await post.status({ ...least, [name]: undefined })]).toEqual([name, 400])
+})
+
+test('a contract that serde would not keep stops the build, with the attribute', async () => {
+  const api = (method: string, signature: string) =>
+    `#[fyrqo::api(${method}, "/")] pub fn go${signature} { todo!() }`
+  const struct = (field: string, outer = '') =>
+    `#[derive(serde::Deserialize, serde::Serialize)]\n${outer}\npub struct Old { ${field} }`
+  const alias = struct('#[serde(alias = "b")] pub a: u8')
+  for (const [code, message] of [
+    [alias + api('POST', '(body: Old)'), 'body type Old (#[serde(alias)])'],
+    [struct('#[serde(flatten)] pub a: Inner') + api('GET', '() -> Old'), '(#[serde(flatten)])'],
+    [struct('pub a: u8', '#[serde(from = "u8")]') + api('GET', '() -> Old'), '(#[serde(from)])'],
+    [
+      struct('#[serde(rename(serialize = "b"))] pub a: u8') + api('GET', '() -> Old'),
+      '(#[serde(rename(…))])',
+    ],
+    [struct('a: u8') + api('GET', '() -> Old'), 'a private field'],
+    [
+      `pub struct Old { pub a: u8 } impl serde::Serialize for Old {} ${api('GET', '() -> Old')}`,
+      'a Serialize or Deserialize of its own',
+    ],
+  ] as const)
+    await expect(fixture(code).then(({ config }) => rustApiFiles(config))).rejects.toThrow(message)
+  for (const code of [
+    // An answer has one name for each field.
+    alias,
+    // The trait is `From`: that what it takes can be written says nothing about the struct.
+    `${struct('pub a: u8')} impl<T: serde::Serialize> From<Vec<T>> for Old { }`,
+  ])
+    expect(rustApiFiles((await fixture(code + api('GET', '() -> Old'))).config).size).toBe(1)
 })
 
 test('a Rust-only backend builds without a src folder and passes named arguments across the addon boundary', async () => {

@@ -1,13 +1,19 @@
 /** Explicit document and Custom Elements Manifest inputs. Neither is ever evaluated as application code. */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { parseSync } from 'oxc-parser'
-import { type ExtractedMessage, messageKey } from '#compiler'
+import {
+  type ComponentAttributes,
+  type ExtractedMessage,
+  LINK_ATTRIBUTES,
+  messageKey,
+} from '#compiler'
 import { isRecord } from '#config/guards'
 import { escapeMessage } from '#config/text'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import { child, children, isNode, type Node } from '../config-ast.ts'
 import { within } from '../services.ts'
+import { readText } from './catalog.ts'
 
 type Rule = ResolvedI18n['content'][number]
 type Field = ReturnType<NonNullable<Rule['extract']>>[number]
@@ -33,27 +39,29 @@ const records = (values: unknown) => (Array.isArray(values) ? values.filter(isRe
 const protectedAttribute =
   /^(?:on.*|data-.*|id|class|style|slot|part|role|type|lang|dir|name|for|value|src|srcset|href|url|action|form|key|path|pattern|autocomplete|aria-(?:controls|owns|describedby|labelledby))$/i
 
-/** Each library declares labels for its own tags. A manifest cannot turn IDs and URLs into labels. */
-export function componentAttributes(root: string, manifests: string[]): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>()
+/**
+ * Each library declares labels and links for its own tags. A manifest cannot turn IDs and URLs into labels. An
+ * attribute that is called what HTML calls a link's is one, unless it says `link: false`.
+ */
+export function componentAttributes(root: string, manifests: string[]): ComponentAttributes {
+  const out = new Map<string, Map<string, 'text' | 'link'>>()
   for (const path of manifests) {
     const file = existsSync(resolve(root, path)) ? resolve(root, path) : Bun.resolveSync(path, root)
-    const cem: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    const cem: unknown = JSON.parse(readText(file))
     if (!isRecord(cem) || !Array.isArray(cem.modules))
       throw new Error(`[fyrqo] ${path}: expected a Custom Elements Manifest with modules`)
     for (const module of records(cem.modules))
       for (const decl of records(module.declarations)) {
         const tag = decl.tagName
         if (typeof tag !== 'string' || !tag.includes('-')) continue
-        const names = out.get(tag) ?? new Set<string>()
+        const names = out.get(tag) ?? new Map<string, 'text' | 'link'>()
         for (const attr of records(decl.attributes)) {
           const name = attr.name
-          if (
-            attr.translatable === true &&
-            typeof name === 'string' &&
-            !protectedAttribute.test(name)
-          )
-            names.add(name)
+          if (typeof name !== 'string') continue
+          if (attr.link === true || (attr.link !== false && LINK_ATTRIBUTES.has(name)))
+            names.set(name, 'link')
+          else if (attr.translatable === true && !protectedAttribute.test(name))
+            names.set(name, 'text')
         }
         if (names.size) out.set(tag, names)
       }
@@ -182,7 +190,7 @@ export function* contentMessages(
       )
         continue
       try {
-        const source = readFileSync(absolute, 'utf8')
+        const source = readText(absolute)
         const lang = folder ?? language(file)
         let seen = false
         for (const f of document(file, rule, source)) {

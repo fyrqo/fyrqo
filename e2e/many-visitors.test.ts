@@ -100,8 +100,7 @@ async function open(port: number, workers: number): Promise<Open> {
   // One after the other, each on a connection of its own: of several processes, any may be the one that answers.
   for (let i = 0; i < (workers > 1 ? 30 : 1); i++) {
     const metrics = await ask(door, METRICS_PATH)
-    // The question itself is a request, too.
-    const requests = Number(/^fyrqo_requests_in_flight (\d+)$/m.exec(metrics.text)?.[1]) - 1
+    const requests = Number(/^fyrqo_requests_in_flight (\d+)$/m.exec(metrics.text)?.[1])
     const streams = Number(/\d+/.exec((await ask(door, '/api/open')).text)?.[0])
     now.requests = Math.max(now.requests, requests)
     now.streams = Math.max(now.streams, streams)

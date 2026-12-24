@@ -45,8 +45,8 @@ msgid "Home"
 msgstr "الرئيسية"
 
 #: src/routes/+layout.tsx:11
-#: src/routes/about/+page.tsx:8
-#: src/routes/about/+page.tsx:13
+#: src/routes/about/+page.tsx:9
+#: src/routes/about/+page.tsx:14
 msgid "About us"
 msgstr "من نحن"
 
@@ -75,15 +75,25 @@ msgstr "اقرأ <0>المزيد عنا</0>، أو شغّل <1/> للبدء."
 msgid "Available now"
 msgstr "متاح الآن"
 
-#: src/routes/about/+page.tsx:20
+#: src/routes/about/+page.tsx:21
 msgid "We build <0/> in the open."
 msgstr "نطوّر <0/> بشكل علني."
 
-#: src/routes/about/+page.tsx:24
+#: src/routes/about/+page.tsx:25
+msgid "# office near {harbour} (\\<5 km)"
+msgid_plural "# offices near {harbour} (\\<5 km)"
+msgstr[0] "لا مكاتب قرب {harbour} (\\<5 كم)"
+msgstr[1] "مكتب واحد قرب {harbour} (\\<5 كم)"
+msgstr[2] "مكتبان قرب {harbour} (\\<5 كم)"
+msgstr[3] "# مكاتب قرب {harbour} (\\<5 كم)"
+msgstr[4] "# مكتبًا قرب {harbour} (\\<5 كم)"
+msgstr[5] "# مكتب قرب {harbour} (\\<5 كم)"
+
+#: src/routes/about/+page.tsx:31
 msgctxt "navigation"
 msgid "Home"
 msgstr "العودة إلى الرئيسية"
 
-#: src/routes/about/+page.tsx:26
+#: src/routes/about/+page.tsx:33
 msgid "Send"
 msgstr "إرسال"

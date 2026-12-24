@@ -98,7 +98,7 @@ const RealtimeOptions = s
     maxQueuedBytes: u64()
       .optional()
       .describe(
-        'Bytes one connection may have waiting, each way: frames its client has not read, and messages a TypeScript handler has not got to. Above it the connection is closed (the client reconnects).',
+        'Bytes one connection may have waiting, each way: frames its client has not read, and messages its handlers have not got to. Above it the connection is closed (the client reconnects); the Rust server reads the next message later instead.',
       ),
     transports: s
       .array(Transport)
@@ -117,6 +117,10 @@ const RateLimitRule = s
     key: RateLimitKey.optional().describe(
       "Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together).",
     ),
+    ipv6Prefix: u64()
+      .max(128)
+      .optional()
+      .describe('How many bits of an IPv6 address are one client. Default 64.'),
   })
   .named('RateLimitRule')
   .describe(
@@ -1130,7 +1134,7 @@ const ClientManifest = s
       .string()
       .optional()
       .describe(
-        'Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON).',
+        'Prerendered `+loading` pages for the router: `[{ test, html }]`, deepest first (JSON); `test` is the regex of the paths a page is for.',
       ),
     i18n: s
       .record(s.record(s.string()))
@@ -1230,6 +1234,12 @@ const StaticOptions = s
     trailingSlash: TrailingSlash.optional().describe(
       "Written by the build from `app.trailingSlash`: prerendered pages follow the app's rule. Default `never`.",
     ),
+    endpoints: s
+      .record(s.record(s.string()))
+      .optional()
+      .describe(
+        'Written by the build: the prerendered endpoints by the path of their file (`/api/plans`), with the headers their answer had. The file is sent with them, and the route lists count for it.',
+      ),
   })
   .named('StaticOptions')
 
@@ -1292,7 +1302,9 @@ const ShutdownOptions = s
       .describe("Signals that stop the server. Default `['SIGTERM', 'SIGINT']`; `false` for none."),
     timeout: u64()
       .optional()
-      .describe('Milliseconds in-flight requests get to finish. Default 10 000.'),
+      .describe(
+        'Milliseconds a stop takes at most. Requests and jobs have all but the last second of it. Default 10 000.',
+      ),
   })
   .named('ShutdownOptions')
   .describe('Graceful shutdown on signals: stop accepting, finish in-flight requests, exit.')
@@ -1430,7 +1442,7 @@ const ServeOptions = s
       .array(s.string())
       .optional()
       .describe(
-        "Written by the build: what the app keeps in one process's memory, such as `cache`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker.",
+        "Written by the build: what the app keeps in one process's memory, such as `kv`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker.",
       ),
     static: StaticOptions.optional().describe('Static files, served before the app.'),
     compression: s
@@ -1444,11 +1456,17 @@ const ServeOptions = s
     forwardedHeaders: ForwardedHeaders.optional().describe(
       'Header family written by the trusted proxy.',
     ),
+    forwardedHost: s
+      .boolean()
+      .optional()
+      .describe(
+        "Take the site's host from `X-Forwarded-Host`, not from `Host`: for a proxy that changes `Host` and writes this header itself. A visitor can send it through any other. Off by default.",
+      ),
     trustProxy: s
       .union([s.boolean(), nonNeg()])
       .optional()
       .describe(
-        'Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default.',
+        "Trust the `X-Forwarded-*` (or `Forwarded`) headers of the proxies in front: their number. The visitor's address is the entry that the first of them wrote. `true` takes the first entry of all, which a visitor can write unless the proxy replaces the header. Off by default.",
       ),
     requestId: s
       .union([s.boolean(), s.object({ header: s.string().optional() })])
@@ -1555,7 +1573,9 @@ const ServeOptions = s
     env: s
       .record(s.string())
       .default({})
-      .describe("Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`."),
+      .describe(
+        "Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_ROUTES_INCLUDE: '/api' }`.",
+      ),
     jobs: JobsMode.optional().describe(
       'Where jobs run in this server: `on` (default: next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it.',
     ),
@@ -1611,10 +1631,34 @@ const Operation = s
     'The schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation).',
   )
 
+const SentSchemas = s
+  .object({
+    events: s.record(JsonSchema).describe('Event name → schema of what the server sends.'),
+    replies: s.record(JsonSchema).describe('RPC name → schema of its output.'),
+    eventsOptional: s
+      .array(s.string())
+      .optional()
+      .describe('The events that may be sent without data.'),
+    repliesOptional: s
+      .array(s.string())
+      .optional()
+      .describe('The RPCs that may answer with nothing.'),
+  })
+  .named('SentSchemas')
+  .describe('What a channel sends (`ContractSchemas`), for a build that checks it.')
+
 const ContractSchemas = s
   .object({
     client: s.record(JsonSchema).describe('Event name → schema of what clients send.'),
     rpc: s.record(JsonSchema).describe('RPC name → schema of its input.'),
+    clientOptional: s
+      .array(s.string())
+      .optional()
+      .describe('The events whose data may be left out.'),
+    rpcOptional: s.array(s.string()).optional().describe('The RPCs whose input may be left out.'),
+    sent: SentSchemas.optional().describe(
+      'Replies and events are compared with these (`api.validateResponses`).',
+    ),
   })
   .named('ContractSchemas')
   .describe(
@@ -1655,8 +1699,10 @@ const ServerFrame = s
     s.object({
       t: s.literal('hello'),
       id: s.string(),
-      // SSE sessions only: the secret its POSTs carry (`x-fyrqo-channel-token`).
+      // SSE sessions only: the secret its POSTs carry (`x-fyrqo-channel-token`), and the milliseconds between two
+      // signs of life of the stream.
       token: s.string().optional(),
+      heartbeat: u64().optional(),
     }),
     s.object({ t: s.literal('emit'), e: s.string(), d: s.unknown() }),
     s.object({ t: s.literal('rpc'), id: nonNeg(), d: s.unknown() }),
@@ -1685,6 +1731,10 @@ const JobSpec = s
     concurrency: s.integer().min(1).max(1_000_000).describe('Runs at once, per process.'),
     schedule: s.string().optional().describe('A cron expression (five fields, or `@daily`…).'),
     timezone: s.string().optional().describe("The schedule's IANA time zone. Default UTC."),
+    overlap: s
+      .boolean()
+      .optional()
+      .describe('Whether a tick queues a run while the last one waits or runs. Default false.'),
   })
   .named('JobSpec')
   .describe('One job of `src/jobs`, its options resolved.')
@@ -1698,6 +1748,16 @@ const JobsManifest = s
       .describe(
         "The schedules' time zones: `[[from, offset], …]`, the UTC offset in minutes from each instant (ms), for the Rust runtime, which has no time zone database.",
       ),
+    names: s
+      .record(s.string())
+      .default({})
+      .describe(
+        'What jobs are called in the queue, by their names here: where another app with the same queue has a job of that name.',
+      ),
+    others: s
+      .array(s.string())
+      .default([])
+      .describe('The jobs of the other apps with the same queue, by their names there.'),
   })
   .named('JobsManifest')
   .describe('`jobs.json`: the jobs the Rust runtime runs, as the TS build read them.')
@@ -1763,6 +1823,7 @@ export const NAMED = [
   TrailingSlash,
   CacheStoreOptions,
   RevalidateDefaults,
+  SentSchemas,
   ContractSchemas,
   CorsOptions,
   Css,

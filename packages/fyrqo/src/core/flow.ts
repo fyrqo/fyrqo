@@ -1,5 +1,18 @@
+declare const __FYRQO_BROWSER__: true | undefined
+// Before the imports, as in `reactive.ts`: the browser build leaves out what only a server needs.
+const server = typeof __FYRQO_BROWSER__ === 'undefined'
+
 import type { JSX } from './jsx.ts'
-import { batch, Computation, createRoot, ERROR, onCleanup, Signal, untrack } from './reactive.ts'
+import {
+  batch,
+  Computation,
+  createRoot,
+  ERROR,
+  type Owner,
+  onCleanup,
+  Signal,
+  untrack,
+} from './reactive.ts'
 
 type Accessor<T> = () => T
 
@@ -157,13 +170,19 @@ export interface ErrorBoundaryProps {
 
 /** Calls zero-argument functions (lazy children) until a value comes out. */
 const resolveLazy = (out: unknown): unknown => {
-  while (typeof out === 'function' && !(out as () => unknown).length) out = (out as () => unknown)()
+  while (typeof out === 'function' && !out.length) out = out()
   return out
 }
 
 /**
- * Renders `fallback` instead of `children` when they throw: while rendering on the server,
- * or while rendering or updating in the browser. `reset()` renders `children` again.
+ * Server only: the context key of what an `ErrorBoundary` shows for an error. The server asks for it when a region
+ * inside fails that went out as its fallback before.
+ */
+export const CAUGHT: unique symbol = Symbol('fyrqo.caught')
+
+/**
+ * Renders `fallback` instead of `children` when they throw: while rendering on the server, also in a `Suspense`
+ * region that streams later, or while rendering or updating in the browser. `reset()` renders `children` again.
  */
 export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
   // `[error]` after an update failed, `[]` otherwise. `reset()` writes a new `[]`, which always differs, so it
@@ -182,6 +201,8 @@ export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
     const f = failure.value
     failed = false
     if (f.length) return fallback(f[0])
+    if (server && SSR_HOOKS.attempt)
+      return SSR_HOOKS.attempt(() => props.children, fallback) as JSX.Element
     try {
       // Resolve lazy children here, so their errors are caught by this boundary.
       return resolveLazy(props.children) as JSX.Element
@@ -189,7 +210,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
       return fallback(err)
     }
   }, false)
-  view.context = new Map([
+  view.context = new Map<symbol, unknown>([
     [
       ERROR,
       (e: unknown) => {
@@ -197,6 +218,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
       },
     ],
   ])
+  if (server) view.context.set(CAUGHT, fallback)
   return () => view.value
 }
 /* ---------------------------------------------------------------- async */
@@ -231,17 +253,21 @@ export function settled<T>(promise: PromiseLike<T>, onSettle?: () => void): Sett
 
 /**
  * Hooks the server renderer installs while it renders (unset in the browser). `suspend` makes
- * the current region wait for a promise; `boundary` renders a Suspense region; `image` is the
- * state of the automatic image priority; `rendering` is there on every server.
+ * the current region wait for a promise; `boundary` renders a Suspense region; `attempt` renders the
+ * children of an ErrorBoundary; `image` is the state of the automatic image priority; `rendering` is
+ * there on every server.
  */
 export const SSR_HOOKS: {
   /** Returns the promise to use for this place in the tree, waiting for it if pending. */
   suspend?: (<T>(value: T) => T) | undefined
   boundary?: ((render: () => unknown, fallback: () => unknown) => unknown) | undefined
+  attempt?: ((children: () => unknown, instead: (error: unknown) => unknown) => unknown) | undefined
   /** `fyrqo/image`: the document's automatic priority choice (unset in islands and Suspense regions). */
   image?: { auto: boolean } | undefined
   /** Whether the code that asks belongs to a page's render, also after an `await`. */
   rendering?: () => boolean
+  /** The owner of the code that runs, also after an `await` in an async component. */
+  around?: () => Owner | null
 } = {}
 
 export interface SuspenseProps {
@@ -258,7 +284,8 @@ export interface SuspenseProps {
  */
 export function Suspense(props: SuspenseProps): JSX.Element {
   const children = (): unknown => resolveLazy(props.children)
-  return (SSR_HOOKS.boundary?.(children, () => props.fallback) ?? children) as JSX.Element
+  return ((server && SSR_HOOKS.boundary?.(children, () => props.fallback)) ||
+    children) as JSX.Element
 }
 
 export interface AwaitProps<T> {
@@ -273,7 +300,6 @@ export interface AwaitProps<T> {
 
 /** Renders `children(value)` once `value` resolves; `fallback` until then. */
 export function Await<T>(props: AwaitProps<T>): JSX.Element {
-  const { suspend, boundary } = SSR_HOOKS
   // The value last rendered, and the promise that settled last: only the current value's outcome renders the
   // region again. A late answer to an older request must not replace what the newer one rendered (and what was
   // typed into it), and the region renders again only when its value or that outcome changes.
@@ -296,10 +322,12 @@ export function Await<T>(props: AwaitProps<T>): JSX.Element {
       if (props.error) return untrack(() => (props.error as (e: unknown) => JSX.Element)(s.error))
       throw s.error
     }
-    return props.fallback
+    // The server renders the fallback of a region by itself.
+    return server && SSR_HOOKS.boundary ? undefined : props.fallback
   }
   // On the server: with its own fallback it is its own Suspense region.
-  if (suspend) {
+  if (server && SSR_HOOKS.suspend) {
+    const { suspend, boundary } = SSR_HOOKS
     const render = (): JSX.Element => view(suspend(props.value))
     return (
       props.fallback !== undefined && boundary ? boundary(render, () => props.fallback) : render()

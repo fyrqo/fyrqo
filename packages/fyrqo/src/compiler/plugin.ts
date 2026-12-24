@@ -1,5 +1,6 @@
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, relative, sep } from 'node:path'
-import type { BunPlugin } from 'bun'
+import type { BunPlugin, OnResolveArgs } from 'bun'
 import { parseSync } from 'oxc-parser'
 import { realPath } from '#config/fs'
 import { CodeFiles } from './code-files.ts'
@@ -19,6 +20,8 @@ export interface FyrqoPluginOptions {
   root: string
   /** Changes a module's source before it is compiled. */
   source?: (file: string, source: string) => string
+  /** Changes a module's code after it was compiled. */
+  output?: (file: string, code: string) => string
   /** Called with every module that contains islands, for building the client manifest. */
   onIslands?: (file: string, id: string, names: string[]) => void
   /** Says whether an imported hook uses reactive state: one for the server and the browser build of an app. */
@@ -27,7 +30,7 @@ export interface FyrqoPluginOptions {
   onHooks?: (id: string, calls: HookCall[]) => void
   /** Called with the route files whose default export can be a component of another file. */
   onPassesOn?: (file: string) => void
-  /** Called for every `.css` file imported in ssr mode; the import itself becomes empty. */
+  /** Called for every imported `.css` file; the import itself becomes empty. */
   onCss?: (file: string) => void
   /**
    * `src/routes`, and what to do when a route file's `PageProps<'/x'>` (or `LayoutProps`,
@@ -115,11 +118,29 @@ const APP_SCRIPT = /^(?!.*[\\/]node_modules[\\/]).*\.[cm]?[jt]s$/
 const ROUTE_SCRIPT = /[\\/]\+(server|page|layout)\.[jt]s$/
 /** Those that answer with HTML, so may be imported by an island. */
 const PAGE_SCRIPT = /[\\/]\+(?!server\.)[\w-]+\.[jt]s$/
-/** What a module imports: `from '…'`, `import '…'`, `import('…')`. One in a comment does no harm. */
-const IMPORT = /\b(?:from|import)\s*\(?\s*(['"])([^'"\n]+)\1/g
+/** What a module imports: `from '…'`, `import '…'`, `import('…')`, `require('…')`. One in a comment does no harm. */
+const IMPORT = /\b(?:from|import|require)\s*\(?\s*(['"`])([^'"`\n]+)\1/g
 /** An import that may lead to a route file: `../routes/+layout.tsx`, `./+page`, a name of the app's own (`#layout`). */
 const ROUTE_IMPORT = /(^|[\\/])\+[\w-]+(\.[jt]sx?)?(\?.*)?$|^(?!fyrqo(\/|$))[^./\\]/
 const ROUTE_FILE = /[\\/]\+[^\\/]+$/
+
+/**
+ * The namespace of a stylesheet that a module wants as text, for the shadow root of an element:
+ * `import css from './card.css' with { type: 'text' }`. No page shows its rules.
+ */
+const CSS_TEXT = 'css-text'
+/** The file that an input of a build is. */
+export const inputFile = (input: string): string => input.replace(/^css-text:(.+)\?text$/, '$1')
+/** An import of a stylesheet and its `type`, also in an `import('…', { with: … })`. */
+const CSS_TYPE =
+  /(['"`])([^'"`\n]+\.css)\1[\s,{]*with[\s:]*\{\s*['"]?type['"]?\s*:\s*['"](\w+)['"]/g
+
+/** Whether a module imports a stylesheet as text. Bun 1.4 does not tell a plugin, so the module is read there. */
+function wantsText({ with: attributes, path, importer }: OnResolveArgs): boolean {
+  if (attributes) return attributes.type === 'text'
+  const code = existsSync(importer) ? readFileSync(importer, 'utf8') : ''
+  return [...code.matchAll(CSS_TYPE)].some(([, , css, type]) => css === path && type === 'text')
+}
 
 /** Bun bundler plugin that compiles `.tsx`/`.jsx` with the Fyrqo compiler. */
 export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
@@ -135,7 +156,8 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
   const ssr = options.mode === 'ssr'
   const outbound = (file: string, source: string): string =>
     ssr && ownModule(file) && readsGlobalFetch(file, source) ? OUTBOUND_IMPORT : ''
-  const change = options.source ?? ((_file: string, source: string) => source)
+  const unchanged = (_file: string, source: string): string => source
+  const { source: change = unchanged, output = unchanged } = options
   // A server can be bundled more than once.
   const told = new Set<string>()
   return {
@@ -165,7 +187,7 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
         report(result.routeIdIssues, check?.checkIds ?? false, told)
         if (result.islands.length > 0) options.onIslands?.(args.path, id, result.islands)
         return {
-          contents: result.code + outbound(args.path, source),
+          contents: output(args.path, result.code) + outbound(args.path, source),
           loader: args.path.endsWith('.jsx') ? 'js' : 'ts',
         }
       })
@@ -190,9 +212,6 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
             ? browserPart(changed, parseSync(args.path, changed, { lang: 'ts' }).program, args.path)
             : changed
           const reads = env !== undefined && mayReadEnv(source)
-          const fetchImport = outbound(args.path, source)
-          // Nothing to do: Bun loads the file itself.
-          if (source === text && !i18n && !routeFile && !reads && !fetchImport) return undefined
           let code = source
           if (routeFile || reads) {
             const program = parseSync(args.path, source, { lang: 'ts' }).program
@@ -210,13 +229,23 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
             options.onMessages?.(args.path, localized.messages)
             code = localized.code
           }
-          return {
-            contents: code + fetchImport,
-            loader: /\.[cm]?js$/.test(args.path) ? 'js' : 'ts',
-          }
+          const contents = output(args.path, code) + outbound(args.path, source)
+          // Nothing to do: Bun loads the file itself.
+          if (contents === text) return undefined
+          return { contents, loader: /\.[cm]?js$/.test(args.path) ? 'js' : 'ts' }
         })
-      if (options.mode === 'ssr' && options.onCss) {
-        const onCss = options.onCss
+      const { onCss } = options
+      if (onCss) {
+        build.onResolve({ filter: /\.css$/ }, (args) =>
+          wantsText(args)
+            ? // A path of its own: Bun 1.4 has one module for a path, and the file can be a page's stylesheet too.
+              { path: `${Bun.resolveSync(args.path, args.resolveDir)}?text`, namespace: CSS_TEXT }
+            : undefined,
+        )
+        build.onLoad({ filter: /\?text$/, namespace: CSS_TEXT }, async ({ path }) => ({
+          contents: await Bun.file(path.slice(0, -'?text'.length)).text(),
+          loader: 'text',
+        }))
         build.onLoad({ filter: /\.css$/ }, (args) => {
           onCss(args.path)
           return { contents: '', loader: 'js' }

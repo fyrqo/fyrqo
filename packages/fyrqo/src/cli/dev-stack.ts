@@ -97,9 +97,8 @@ export async function mapStack(
     if (signal.aborted) break
     const query = new URLSearchParams({ file })
     for (const at of positions.values()) query.append('at', at)
-    const result = await fetch(`${endpoint}?${query}`, { signal, redirect: 'error' }).catch(
-      () => null,
-    )
+    const url = `${endpoint}${endpoint.includes('?') ? '&' : '?'}${query}`
+    const result = await fetch(url, { signal, redirect: 'error' }).catch(() => null)
     if (!result?.ok) continue
     const points: unknown = await result.json().catch(() => null)
     if (!Array.isArray(points)) continue

@@ -5,6 +5,7 @@
  */
 
 import { lifecycleHeaders } from '#config/api'
+import { SCHEMA_LARGE_BODY } from '#config/defaults-schema'
 import { problemJson, statusTitle } from '#config/http'
 import {
   type After,
@@ -20,7 +21,7 @@ import {
 } from '#router'
 import { type HttpError, unlessError } from '#router/answers'
 import { answerFor, codecsOf } from '#router/codecs'
-import { checkQuery, fields, formField, queryValues } from './fields.ts'
+import { checkQuery, fields, formField, queryValues, repeated } from './fields.ts'
 import { type FormInvalid, type FormOutcome, formState } from './form.ts'
 import { multipart } from './multipart.ts'
 import { s } from './schema.ts'
@@ -156,6 +157,12 @@ export interface RouteTypes<P, Q, B, R, Rs = Record<never, never>> {
   params: In<P>
   query: In<Q>
   body: Body<B>
+  /** What a call sends for the three: a field with a default may be missing, and a transform is still to come. */
+  input: {
+    params: [P] extends [undefined] ? Record<string, never> : InferInput<P>
+    query: [Q] extends [undefined] ? Record<string, never> : InferInput<Q>
+    body: [B] extends [undefined] ? undefined : InferInput<B>
+  }
   /** The 2xx schema of `responses`, else what the handler's `json()` returns. */
   response: R
   /** Every declared response's body, by status. */
@@ -169,8 +176,10 @@ export interface TypedRouteHandler<P, Q, B, R, Rs = Record<never, never>> extend
   readonly '~form'?: FormOutcome<FormInvalid<InferInput<B>>, Response>
 }
 
+/** `T` without `problem()`'s answers: the caller gets those as an `ApiError`. */
+export type WithoutProblem<T> = T extends unknown ? ('~problem' extends keyof T ? never : T) : never
 /** What a handler answers with when it succeeds: an `error()` it may return instead is no data of the client's. */
-type Answered<T> = Exclude<Awaited<T>, HttpError>
+type Answered<T> = WithoutProblem<Exclude<Awaited<T>, HttpError>>
 
 /**
  * The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`, and the data itself when
@@ -191,7 +200,7 @@ type In<S> = S extends { readonly '~output': infer O }
     : InferSource<S>
 
 /** The body a schema parses to, `undefined` without one. */
-type Body<B> = [B] extends [undefined] ? undefined : InferSource<B>
+type Body<B> = [B] extends [undefined] ? undefined : In<B>
 
 export interface RouteInput<P, Q, B> {
   params: In<P>
@@ -225,8 +234,13 @@ export interface ProblemDetails {
   [extension: string]: unknown
 }
 
+/** A `problem()` answer. The mark is for types only: beside a `json()` answer, the data's type still counts. */
+export interface ProblemResponse extends Response {
+  readonly '~problem'?: true
+}
+
 /** An RFC 9457 problem response. */
-export function problem(status: number, details: ProblemDetails = {}): Response {
+export function problem(status: number, details: ProblemDetails = {}): ProblemResponse {
   const body = {
     type: details.type ?? 'about:blank',
     title: details.title ?? statusTitle(status),
@@ -256,11 +270,17 @@ export function invalid(issues: Issue[]): Response {
 interface ReadBody {
   value: unknown
   strings: boolean
+  /** Whether it is long enough to hold very many values. */
+  large?: boolean
   error?: Issue
   issue?: string
   /** No codec reads its type (with `codecs` in `src/hooks.ts`): the 415 to answer. */
   unsupported?: Response
 }
+
+/** By its characters or bytes; also when nobody says how many there are. */
+const isLarge = (length: number | string | null): boolean =>
+  !(length !== null && Number(length) <= SCHEMA_LARGE_BODY)
 
 async function readBody(ctx: RequestContext, schema: Resolved): Promise<ReadBody> {
   const request = ctx.request
@@ -268,7 +288,11 @@ async function readBody(ctx: RequestContext, schema: Resolved): Promise<ReadBody
   const coded = await codecsOf(ctx)?.read(request)
   if (coded)
     return 'value' in coded
-      ? { value: coded.value, strings: false }
+      ? {
+          value: coded.value,
+          strings: false,
+          large: isLarge(request.headers.get('content-length')),
+        }
       : 'issue' in coded
         ? { value: undefined, strings: false, issue: coded.issue }
         : { value: undefined, strings: false, unsupported: coded.unsupported }
@@ -279,20 +303,16 @@ async function readBody(ctx: RequestContext, schema: Resolved): Promise<ReadBody
     const form = await request.formData()
     const out: Record<string, unknown> = {}
     const plan = fields(schema.json)
-    for (const [k, v] of form) {
-      if (typeof v === 'string' && !formField(out, plan, k, v))
-        return {
-          value: undefined,
-          strings: true,
-          error: { path: `/body/${k}`, message: 'Expected one value' },
-        }
-    }
-    return { value: out, strings: true }
+    let error: Issue | undefined
+    for (const [k, v] of form)
+      if (typeof v === 'string' && !formField(out, plan, k, v)) error ??= repeated(k)
+    // What was read goes back into the form.
+    return { value: out, strings: true, ...(error && { error }) }
   }
   const text = await request.text()
   if (text === '') return { value: undefined, strings: false }
   try {
-    return { value: JSON.parse(text), strings: false }
+    return { value: JSON.parse(text), strings: false, large: isLarge(text.length) }
   } catch {
     return { value: undefined, strings: false, issue: 'Invalid JSON' }
   }
@@ -381,7 +401,7 @@ function readSources(ctx: RequestContext, sources: Sources): Read | Promise<Read
       else if (b.issue) issues.push({ path: '/body', message: b.issue })
       else if (b.value === undefined) {
         if (!body.optional()) issues.push({ path: '/body', message: 'Required' })
-      } else return then(body.check(b.value, '/body', b.strings), into('body'))
+      } else return then(body.check(b.value, '/body', b.strings, b.large), into('body'))
     })
   return then(
     params && then(params.check({ ...ctx.params }, '/params', true), into('params')),
@@ -469,6 +489,7 @@ type Returned = NonNullable<unknown> | null
 /**
  * An endpoint with typed, validated input:
  * `export const GET = route({ params: s.object({ id: s.string() }) }, async (ctx, { params }) => json(…))`
+ * `(ctx: RequestContext<'/teams/[id]'>, { body })` types what the layouts' and the file's hooks add to `ctx.locals`.
  */
 export function route<
   P extends SchemaSource | undefined = undefined,
@@ -477,10 +498,11 @@ export function route<
   Rs extends Responses = Record<never, never>,
   Res extends Returned = Response,
   H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[],
+  C extends RequestContext = HookRequestContext,
 >(
   spec: RouteSpec<P, Q, B, Rs, H>,
   handler: (
-    ctx: HookRequestContext & { locals: HookLocals<H[number]> },
+    ctx: C & { locals: HookLocals<H[number]> },
     input: RouteInput<P, Q, B>,
   ) => Promise<Res> | (Res & Response),
 ): TypedRouteHandler<

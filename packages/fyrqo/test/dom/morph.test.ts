@@ -1,6 +1,6 @@
 import './setup.ts'
-import { describe, expect, spyOn, test } from 'bun:test'
-import { mergeHead, morph, ready, remember } from '../../src/dom/morph.ts'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { begin, mergeHead, morph, ready, remember } from '../../src/dom/morph.ts'
 
 const parse = (html: string): HTMLElement => {
   const doc = new DOMParser().parseFromString(`<!doctype html><body>${html}</body>`, 'text/html')
@@ -572,6 +572,18 @@ describe('a fetched page before it is put in', () => {
       expect(ready(page(`<fyrqo-outlet>${script}</fyrqo-outlet>`), policy)).toBe(true),
     )
   })
+
+  test("a page whose policy keeps it apart (`sandbox`) is the browser's, also with a second policy", () => {
+    const under = (policy: string) =>
+      ready(page('<p>one</p>'), new Headers({ 'content-security-policy': policy }))
+    for (const policy of [
+      'sandbox',
+      "default-src 'none'; Sandbox allow-forms",
+      "img-src 'self', sandbox allow-scripts",
+    ])
+      expect(under(policy)).toBe(false)
+    expect(under("default-src 'self'; img-src https://sandbox.example")).toBe(true)
+  })
 })
 
 test('measures a shared custom-element scroller once per navigation', () => {
@@ -589,4 +601,63 @@ test('measures a shared custom-element scroller once per navigation', () => {
     })
   morph(body, next)
   expect(reads).toBe(1)
+})
+
+describe('what is in `<body>` of a page that the router works on', () => {
+  const { body, head } = document
+  const open = (html: string): void => {
+    mergeHead(document.implementation.createHTMLDocument(''))
+    morph(body, parse(html))
+  }
+  // (The other tests have a page that no router works on.)
+  const forget = (): void => {
+    for (const note of ['$$page', '$$tag']) Reflect.deleteProperty(body, note)
+    body.innerHTML = ''
+  }
+  afterEach(forget)
+
+  test('what a page brought goes with it, also a text and a part that a script moved there', () => {
+    // (In an app shell, that is: the page is not a part of that element.)
+    const shell = (html: string): string =>
+      `<x-frame><fyrqo-outlet><main>${html}</main></fyrqo-outlet></x-frame>`
+    const page = `a text ${shell('<section><p class="menu">menu</p></section>')}`
+    body.innerHTML = page
+    begin()
+    // One of another script stays.
+    const chat = document.createElement('x-chat')
+    body.append(chat)
+    for (let i = 0; i < 2; i++) {
+      body.append(body.querySelector('.menu') ?? '')
+      open(shell('one'))
+      expect(body.innerHTML).toBe(`${shell('one')}<x-chat></x-chat>`)
+      open(page)
+      expect(body.textContent).toBe('a text menu')
+    }
+  })
+
+  test('what an island or an element of a layout took out of itself stays with it, and goes with it', () => {
+    customElements.define('x-shell', class extends HTMLElement {})
+    for (const [name, keep] of [
+      ['fyrqo-island', ''],
+      ['x-shell', ''],
+      // The mark holds here too.
+      ['x-shell', 'data-fyrqo-keep'],
+    ]) {
+      const parts = `<style class="panel" ${keep}></style><b class="panel" ${keep}>${name}</b>`
+      const layout = `<${name} data-c="1"><p>${parts}</p></${name}>`
+      body.innerHTML = `${layout}<main>one</main>`
+      begin()
+      head.append(body.querySelector('style') ?? '')
+      body.append(body.querySelector('.panel') ?? '')
+      const seen = () => [head.querySelectorAll('.panel').length, body.textContent]
+      for (const text of ['two', 'three']) {
+        open(`${layout}<main>${text}</main>`)
+        expect(seen()).toEqual([1, `${text}${name}`])
+      }
+      open('<main>four</main>')
+      expect(seen()).toEqual(keep ? [1, `four${name}`] : [0, 'four'])
+      head.querySelector('.panel')?.remove()
+      forget()
+    }
+  })
 })

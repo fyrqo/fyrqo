@@ -72,3 +72,16 @@ describe('listen', () => {
     expect(DEV_PORT).toBe(3977)
   })
 })
+
+test('the terminal gets no colours when NO_COLOR is set', () => {
+  const before = process.env.NO_COLOR
+  try {
+    process.env.NO_COLOR = ''
+    expect(movedNote(3977, 3978)).toBe('  \x1b[33mport 3977 is in use, using 3978\x1b[0m')
+    process.env.NO_COLOR = '1'
+    expect(movedNote(3977, 3978)).toBe('  port 3977 is in use, using 3978')
+  } finally {
+    if (before === undefined) delete process.env.NO_COLOR
+    else process.env.NO_COLOR = before
+  }
+})

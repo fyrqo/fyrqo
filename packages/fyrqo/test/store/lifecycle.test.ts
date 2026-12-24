@@ -1,9 +1,9 @@
 import '../dom/setup.ts'
 
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { stringify } from '#config/serial'
 import type { StandardSchemaV1 } from '#config/standard-schema'
-import { createRoot, effect, signal } from '#core'
+import { computed, createRoot, effect, signal } from '#core'
 import { s } from '../../src/openapi/index.ts'
 import type { StorageDriver, StoreOptions } from '../../src/store/index.ts'
 import {
@@ -70,6 +70,33 @@ function withSnapshot(state: Record<string, unknown>, fn: () => void): void {
     delete (globalThis as Record<symbol, unknown>)[Symbol.for('fyrqo.stores')]
   }
 }
+
+test('development names what $patch can set nothing for', async () => {
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const setup = () => {
+      const items = signal(['a'])
+      const count = computed(() => items.value.length)
+      return { items, count, clear: () => (items.value = []) }
+    }
+    const id = uid('patch')
+    await inDev(() => {
+      const store = useStore(defineStore(id, setup))
+      store.$patch({ items: ['a', 'b'] })
+      expect(warn).not.toHaveBeenCalled()
+      // What an answer holds is not always typed.
+      const answer: object = { items: [], itmes: ['c'], count: 5 }
+      store.$patch(answer)
+      expect(store.$snapshot()).toEqual({ items: [] })
+    })
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0]?.[0])).toContain(
+      `store '${id}': $patch set nothing for itmes, count.`,
+    )
+  } finally {
+    warn.mockRestore()
+  }
+})
 
 describe('defaults and the baseline', () => {
   test('$reset goes back to the defaults, $revert to the baseline; both take fields', () => {

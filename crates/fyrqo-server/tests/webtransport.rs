@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{Notify, Semaphore, oneshot};
+use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use wtransport::endpoint::{ConnectOptions, endpoint_side};
@@ -196,13 +196,17 @@ impl Visitor {
 
 #[tokio::test]
 async fn a_visitor_is_let_in_by_origin_and_path_and_talks_to_the_channel() {
-    let host = host(Channel::new("room"), 8, Duration::from_secs(4)).await;
+    let history = handler_fn(|_, _| async { Ok(Value::str("x".repeat(100_000))) });
+    let host = host(Channel::new("room").handler("history", history), 8, Duration::from_secs(4)).await;
     let path = format!("{CHANNEL_PREFIX}room");
     for (path, origin) in [(path.as_str(), "https://other.test"), ("/admin", ORIGIN)] {
         assert!(matches!(host.connect(path, origin).await, Err(ConnectingError::SessionRejected)));
     }
     let mut visitor = host.visit().await;
     assert_eq!(visitor.ask(PING).await, PONG);
+    // An answer larger than what a client may send.
+    let answer = visitor.ask(r#"{"t":"rpc","id":1,"m":"history","d":null}"#).await;
+    assert_eq!(answer, format!(r#"{{"t":"rpc","id":1,"d":"{}"}}"#, "x".repeat(100_000)));
     host.stop().await;
     within(visitor.connection.closed()).await;
 }
@@ -384,8 +388,7 @@ async fn a_second_stream_or_a_datagram_ends_only_the_session_it_belongs_to() {
     host.stop().await;
 }
 
-/// More bytes both ways than any window holds. Of the calls so many are under way at once that their answers stay below
-/// what may wait for a client: one that has more to take is closed.
+/// More bytes both ways than any window holds, and more answers than may wait for a client. The calls wait for that.
 #[tokio::test]
 async fn a_long_burst_of_large_messages_arrives_whole_and_in_order() {
     const MESSAGES: usize = 60;
@@ -393,10 +396,8 @@ async fn a_long_burst_of_large_messages_arrives_whole_and_in_order() {
     let host = host(room, 8, Duration::from_secs(4)).await;
     let Visitor { connection: _connection, mut tx, mut rx } = host.visit().await;
     let filler = "x".repeat(60_000);
-    let under_way = Semaphore::new(12);
     let sending = async {
         for id in 1..=MESSAGES {
-            under_way.acquire().await.unwrap().forget();
             let call = format!(r#"{{"t":"rpc","id":{id},"m":"echo","d":"{id} {filler}"}}"#);
             tx.write_all(&frame(&call)).await.unwrap();
         }
@@ -404,7 +405,6 @@ async fn a_long_burst_of_large_messages_arrives_whole_and_in_order() {
     let reading = async {
         for id in 1..=MESSAGES {
             assert_eq!(read(&mut rx).await, format!(r#"{{"t":"rpc","id":{id},"d":"{id} {filler}"}}"#));
-            under_way.add_permits(1);
         }
     };
     within(async { tokio::join!(sending, reading) }).await;

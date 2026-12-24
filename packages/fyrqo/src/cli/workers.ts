@@ -1,4 +1,5 @@
-import { JOBS_CRON_SECRET_ENV, JOBS_DRIVER } from '#config/defaults'
+import { JOBS_DRIVER } from '#config/defaults'
+import { JOBS_CRON_SECRET_ENV } from '#config/defaults-jobs'
 import type { ResolvedConfig } from './config.ts'
 
 /** Hosts that scale by starting more instances, where `workers`, `reserve` and `queue` don't apply. */
@@ -21,6 +22,19 @@ export function serverlessNote(config: ResolvedConfig): string | undefined {
   return `[fyrqo] server.${set.join(', server.')}: ${host} runs more instances under load by itself, so ${set.length > 1 ? 'these do' : 'this does'} nothing there.`
 }
 
+/** Serverless hosts without a place that keeps a channel's connections. Cloudflare has Durable Objects. */
+const NO_CHANNELS = ['vercel', 'netlify', 'aws-lambda']
+
+/** The note for an app with realtime channels on a host that has none, said at build time (the build goes on). */
+export function serverlessChannelsNote(
+  config: Pick<ResolvedConfig, 'adapter'>,
+  channels: readonly string[],
+): string | undefined {
+  const host = serverlessHost(config)
+  if (!host || !NO_CHANNELS.includes(host) || channels.length === 0) return undefined
+  return `[fyrqo] channels: ${channels.join(', ')} will not work on ${host}. A function there ends with its answer, and the next message reaches another one. Hosts that have channels: https://www.fyrqo.com/docs/realtime#where-channels-run`
+}
+
 /**
  * What a serverless host does with the app's jobs, said at build time (the build goes on): where nothing runs
  * between requests, a sent job runs after its request, and schedules need the host's scheduler.
@@ -28,12 +42,14 @@ export function serverlessNote(config: ResolvedConfig): string | undefined {
 export function serverlessJobsNotes(
   config: Pick<ResolvedConfig, 'adapter' | 'app'>,
   jobs: number,
+  /** The app has a queue of its own (`drivers.queue`). */
+  own = false,
 ): string[] {
   const host = serverlessHost(config)
   if (!host || jobs === 0) return []
   const driver = config.app.jobs?.driver ?? JOBS_DRIVER
   const notes: string[] = []
-  if (driver === 'memory')
+  if (driver === 'memory' && !own)
     notes.push(
       `[fyrqo] jobs: the memory driver on ${host} keeps a queued job in one instance's memory: a retry or a delayed job is lost when the instance stops${host === 'cloudflare' ? '' : ', and a scheduled run whose call comes late is left out'}. jobs.driver 'database' keeps them${host === 'cloudflare' ? ", and 'cloudflare-queues' uses the Worker's queue" : ''}.`,
     )

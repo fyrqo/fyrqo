@@ -134,8 +134,11 @@ export const POST = route({ body: Note }, async (ctx, { body }) => {
 
 ### Portable validation
 
-Object queries support records, strict properties and union branches.
-Arrays read repeated fields. Repeating a scalar form control returns a 400. An HTML checkbox’s
+Object queries support records, strict properties and union branches. The document lists a field of
+two branches once, with what each branch takes.
+Arrays read repeated fields. A field that takes one value or a list,
+`s.union([s.string(), s.array(s.string())])`, is a list when it is sent more than once, and a field
+without a schema keeps all its values. Repeating a scalar form control returns a 400. An HTML checkbox’s
 `on` becomes `true`. Use strings for identifiers outside the safe integer range. `.nullable()`
 preserves optional and defaulted fields in either order. See [Empty fields](#empty-fields) for
 form controls without a value.
@@ -143,7 +146,8 @@ form controls without a value.
 The portable interpreter accepts local JSON Pointer references, boolean subschemas,
 `anyOf`, `oneOf`, `allOf`, `not` and constraints alongside them. Recursive references must
 descend into an object or array. Fyrqo stops after 100 diagnostics per validation and skips item
-checks when `maxItems` fails.
+checks when `maxItems` fails. A library checks every item of a list by its own code, so give the lists of
+a body a maximum there too: `z.array(Row).max(1000)`.
 
 Some rules are not implemented, such as `multipleOf`, `uniqueItems`, `prefixItems`,
 `patternProperties` and a `propertyNames` that limits the names. None is skipped silently:
@@ -216,7 +220,7 @@ a clean checkout.
 
 ## Portable patterns
 
-`.email()`, `.uuid()`, `.url()` and the date formats are one rule each, shared by both runtimes: a value one accepts, the other accepts, whitespace included (JavaScript's `\s`, on both). Compiled patterns are kept, so a schema's `pattern` is compiled once, not per request.
+`.email()`, `.uuid()`, `.url()` and the date formats are one rule each, shared by both runtimes: a value one accepts, the other accepts, whitespace included (JavaScript's `\s`, on both). `.date()` and `.datetime()` take a day and a time that exist, as RFC 3339 writes them: `2026-02-30` is refused, and so is a time without an offset. Compiled patterns are kept, so a schema's `pattern` is compiled once, not per request.
 
 `.pattern()` is matched by JavaScript's engine on the TS runtime and by Rust's `regex-lite` on the native one. The syntax both compile with the same meaning:
 
@@ -620,7 +624,11 @@ Inside the app, the client also takes **route ids**, typed from `.fyrqo/types/ro
 const user = await api.get('/api/users/[id]', { params: { id } })
 ```
 
-A `route()` handler is typed from its schemas; a plain `GET = () => json(data)` endpoint from what it passes to `json()`. Arguments are required when the route has params or a body. Where both name the same URL, the OpenAPI path (`{id}`) and the route id (`[id]`) give the same types.
+A `route()` handler and a contract's endpoint are typed from their schemas; a plain `GET = () => json(data)` endpoint from what it passes to `json()`. A `problem()` beside that changes nothing in the type, since the call throws it.
+
+The client asks for what the schemas take, before validation. Params, a body and a required query field must be given. A field with a default may be left out, and one that a schema transforms has its type from before that: a text for `z.string().transform(…)`.
+
+A route id is always typed from the endpoint's own module. A path with `{id}` has the types of the document that the last `fyrqo build` or `fyrqo dev` wrote. After a change in a schema, build again or use the route id.
 
 `call` needs the method and path at runtime. Pass the imported contract directly, or use its type
 with a checked method and path to keep the schema library out of the island:
@@ -650,7 +658,7 @@ type All = RequestOf<typeof getUser>            // { params; query; body; header
 
 Pages have the same by route id: `LoaderData<'/blog/[slug]'>` and `ActionData<'/cart'>`, as well as `LoaderData<typeof import('./+page.tsx')>`.
 
-The client preserves a caller’s `Accept` header. It decodes `application/json` and
+The client keeps a caller’s `Accept` and `Content-Type` headers. It decodes `application/json` and
 `+json` media as JSON, text and NDJSON as strings, and binary media as `Blob`.
 Missing required path parameters and dot segments fail before fetching. A malformed
 JSON error body still produces an `ApiError` with the HTTP status.
@@ -706,7 +714,7 @@ await api.post('/api/orders', { body: { sku: 'tee' }, retry: false })
 - **`timeout`** (ms) bounds each try: it fails with a `TimeoutError` `DOMException`, as `AbortSignal.timeout()` does. It is combined with the call's own `signal` (`AbortSignal.any`), so either one stops the try. Bound a whole call, retries included, with `signal: AbortSignal.timeout(ms)`.
 - **`retry`** is a policy: `(failure) => milliseconds to wait, or undefined to stop`. `backoff()` is the one Fyrqo ships, and only apps that import it carry it:
   - it retries `GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE` (idempotent, RFC 9110 §9.2.2), and any method sent with an `Idempotency-Key` header;
-  - after a network failure, a timeout, or a `408`, `425`, `429`, `500`, `502`, `503` or `504`;
+  - after a network failure or a timeout, also in the middle of an answer, or a `408`, `425`, `429`, `500`, `502`, `503` or `504`;
   - up to `limit` times (2), waiting a random time below a ceiling that starts at `delay` (300 ms) and doubles up to `maxDelay` (10 s), so clients that failed together don't retry together;
   - a `Retry-After` header (seconds or an HTTP-date, RFC 9110 §10.2.3) replaces the wait. One longer than `maxRetryAfter` (60 s) is not waited for: the call fails with that answer.
 
@@ -749,7 +757,10 @@ type Invoice = ClientSchemas['billing']['Invoice'] // a named schema of its docu
 - **Builds stay offline.** Only `fyrqo sync` fetches a URL. It keeps a copy in `clients/<name>.json` (`cache` moves it); commit it. `fyrqo build` and `fyrqo dev` type the client from that copy and never fetch, so a build is reproducible. When the service can't be reached, `fyrqo sync` says so and keeps the last copy.
 - **The base URL** is the client's `baseUrl` option, usually from the environment, since each deployment calls its own. The document's first `servers` URL, with its variables set to their defaults, is shown in the generated file.
 - **What is read:** `$ref`s inside the document (schemas, parameters, request bodies, responses, and pointers into a schema), `oneOf`/`anyOf` (a union), `allOf` (an intersection), `nullable` (3.0) and `type: [..., 'null']` (3.1), `enum` and `const`, `additionalProperties`, tuples (`prefixItems`), and schemas that contain themselves. A schema with no TypeScript form (`not`, `if`, a `pattern`) is left wider, never wrong.
-- **What a caller sends:** a field with a `default` is optional. Bodies are sent as JSON, so an operation's JSON media type is the one typed. A `$ref` to another file is `unknown`: bundle the document first.
+- **What a caller sends:** a field with a `default` is optional, and so is a `readOnly` one (in an answer, a `writeOnly` one). A body may be left out unless the document says `required`. A `$ref` to another file is `unknown`: bundle the document first.
+- **Bodies are sent as JSON.** For another JSON type, such as `application/merge-patch+json`, give it as the `content-type` header of the call. A multipart form with a file is an object with a `Blob`, any other one a `FormData`, and [`createDataClient`](#uploads-downloads-and-streams) sends both. An operation that takes none of these, such as `application/x-www-form-urlencoded`, has `body: never`: use `fetch` for it. `fyrqo sync` says how many of them a client has.
+- **A query has the names of the URL.** An object is a name for each field: `'created[gte]'` where the document says `deepObject`. A list that goes into one value (`explode: false`) is a text, `fields: 'id,name'`, and so is a parameter with a media type of its own.
+- **An answer** has the type of every 2xx status that the document declares.
 - **Not typed:** header and cookie parameters (pass them as `headers`), range statuses (`4XX`) and `default` (they get the plain problem), and the methods the client has no call for (`HEAD`, `OPTIONS`, `TRACE`, `QUERY`).
 
 ### Contracts across repositories
@@ -832,7 +843,7 @@ takes values of the old branches as well, because `oneOf` refuses a value that f
 - A `$ref` to another file is compared by its name. Bundle the documents to compare what it holds.
 
 Changes to required credential schemes, locations or scopes are treated as breaking.
-An operation, a status (`200` → `201` is a status removed), a response body, a response header or a media type taken away is breaking; one added is not. A path whose parameters were only renamed (`{id}` → `{invoiceId}`) is the same operation.
+An operation, a status (`200` → `201` is a status removed), a response body, a response header or a media type taken away is breaking; one added is not. So is another way to write a parameter (`style`, `explode` or `content`: `tags=a&tags=b` → `tags=a,b`). Webhooks and callbacks are compared the other way round, since the client receives them: a field that is gone from the event is breaking. A path whose parameters were only renamed (`{id}` → `{invoiceId}`) is the same operation.
 
 - `--fail-on breaking` exits with 1 when a change is breaking: a CI gate.
 - `--json` prints `{ breaking, nonBreaking, changes: [{ breaking, at, change }] }`.
@@ -1013,6 +1024,10 @@ export default job({
 ```
 
 `sign(payload, secret, { id, timestamp })` returns the three headers for `payload`, which must be the exact body you send (a string or bytes). `id` defaults to `msg_` and 128 random bits, and `timestamp` to now. When you retry a delivery, keep its `id` and sign it again: the receiver uses the id to tell a retry from a new message.
+
+`fetch` follows redirects, and behind a 301 or 302 a `POST` becomes a `GET` without the event. So ask receivers for their final address. On the TypeScript runtime, `redirect: 'manual'` in the call makes a redirect a failure.
+
+**Addresses that customers enter** can name a service inside your own network. Fyrqo doesn't refuse private addresses, and [`server.fetch.allow`](/docs/config) only helps with hosts you know ahead. So take only `https:` addresses, and send from a place that can't reach your internal services, or through a proxy that refuses private addresses. The specification has [a section on this](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md#server-side-request-forgery-ssrf).
 
 List the events you send in `api.webhooks`, and the OpenAPI document gets a `webhooks` section with each payload's schema and the three headers:
 

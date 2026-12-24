@@ -13,7 +13,7 @@ import type { RouteRules } from '#spec'
 import { componentSchemas, names } from './components.ts'
 import type { Contract } from './contract.ts'
 import { DocsCollector, type DocumentRoute } from './docs-meta.ts'
-import { fields } from './fields.ts'
+import { described, fields } from './fields.ts'
 import { openapiPath, PARAM } from './path.ts'
 import { Problem, type RouteHandler, responseSpec, routeSchemas, searchSchema } from './route.ts'
 import type { JsonSchema, Schema } from './schema.ts'
@@ -200,27 +200,27 @@ function parametersOf(
   search: JsonSchema | undefined,
 ): Record<string, unknown>[] {
   const parameters: Record<string, unknown>[] = []
-  const paramProps = fields(spec.params ? of(spec.params) : undefined, document).props
+  const params = fields(spec.params ? of(spec.params) : undefined, document)
   for (const name of pathParams(pattern))
     parameters.push({
       name,
       in: 'path',
       required: true,
-      schema: paramProps.get(name) ?? { type: 'string' },
+      schema: params.props.has(name) ? described(params, name) : { type: 'string' },
     })
   const seen = new Set<string>()
   for (const q of [spec.query ? of(spec.query) : undefined, search]) {
     if (!q) continue
-    const { props, required } = fields(q, document)
-    for (const [name, schema] of props) {
+    const plan = fields(q, document)
+    for (const name of plan.props.keys()) {
       if (seen.has(name)) continue
       seen.add(name)
-      const { description, ...rest } = schema
+      const { description, ...rest } = described(plan, name)
       parameters.push({
         name,
         in: 'query',
         ...(description ? { description } : {}),
-        required: required.has(name),
+        required: plan.required.has(name),
         schema: rest,
         ...(rest.type === 'array' ? { explode: true } : {}),
       })

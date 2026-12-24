@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { parseTraceparent, traceFor } from '../../src/config/trace.ts'
+import { workerLine } from '../../src/serve/relay.ts'
 import { createServer } from '../../src/serve/server.ts'
 import type { LogEntry } from '../../src/serve/types.ts'
 import { createHandler } from '../../src/server/handler.ts'
@@ -114,6 +115,49 @@ describe('telemetry', () => {
     expect(c.sent.map((x) => x.url)).toEqual(['http://env:4318/v1/metrics'])
     expect(c.sent[0]?.headers.get('api-key')).toBe('a b')
     expect(JSON.stringify(c.sent[0]?.body)).toContain('"stringValue":"from-env"')
+  })
+
+  test('every process has a name of its own, and the given attributes', async () => {
+    /** What names the process in everything that a server with these variables sends (`name=value` each). */
+    const named = async (env: Record<string, string>, id?: number): Promise<string[]> => {
+      const c = collector()
+      const s = createServer(
+        async () => new Response('x'),
+        { telemetry: { endpoint: 'http://collector:4318', serviceName: 'shop' }, env },
+        { fetch: c.fetch, worker: id === undefined ? undefined : { ...workerLine(() => {}), id } },
+      )
+      await s.fetch(new Request('http://x/'))
+      s.drain()
+      await s.idle()
+      await s.stop(1000)
+      const all = c.sent.map((x) => {
+        const resource = JSON.stringify(x.body).split('"scope')[0] ?? ''
+        const pairs = resource.matchAll(/"key":"([^"]+)","value":\{"stringValue":"([^"]+)"\}/g)
+        return Array.from(pairs, ([, key, value]) => `${key}=${value}`)
+      })
+      expect(all).toHaveLength(2)
+      expect(all[0]).toEqual(all[1] ?? [])
+      return all[0] ?? []
+    }
+    const own = [await named({}), await named({})]
+    for (const of of own)
+      expect(of).toEqual([
+        'service.name=shop',
+        expect.stringMatching(/^service\.instance\.id=[\da-f-]{36}$/),
+        'telemetry.sdk.name=fyrqo',
+        'telemetry.sdk.language=webjs',
+      ])
+    expect(own[0]?.[1]).not.toBe(own[1]?.[1])
+    const OTEL_RESOURCE_ATTRIBUTES =
+      'deployment.environment.name=prod, service.instance.id=web-1,service.name=till,team=a%2Cb'
+    expect((await named({ OTEL_RESOURCE_ATTRIBUTES })).slice(0, 4)).toEqual([
+      'service.name=till',
+      'service.instance.id=web-1',
+      'deployment.environment.name=prod',
+      'team=a,b',
+    ])
+    const third = await named({ OTEL_RESOURCE_ATTRIBUTES, OTEL_SERVICE_NAME: 'from-env' }, 3)
+    expect(third.slice(0, 2)).toEqual(['service.name=from-env', 'service.instance.id=web-1-3'])
   })
 
   test('audit events carry the trace id', async () => {

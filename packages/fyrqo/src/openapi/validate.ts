@@ -17,9 +17,10 @@ import {
   SCHEMA_MAX_ISSUES,
   SCHEMA_NUMERIC,
   SCHEMA_PATTERN_CACHE,
-} from '#config/defaults'
+} from '#config/defaults-schema'
 
 import { isRecord, record } from '#config/guards'
+import { listed } from './fields.ts'
 import { checkRules, referenced, schemaRules } from './rules.ts'
 import { checkFile } from './upload.ts'
 
@@ -388,7 +389,8 @@ function object(
       } else if (required.has(k)) issues.push({ path: at, message: 'Required' })
       continue
     }
-    put(out, k, check(p, obj[k], at, issues, run, depth))
+    const x = run.strings ? listed(p, obj[k], run.root) : obj[k]
+    put(out, k, check(p, x, at, issues, run, depth))
   }
   for (const k of required) {
     if (full(issues)) break
@@ -471,13 +473,19 @@ export function validate(schema: Schema, value: unknown, path = '', strings = fa
 }
 
 /**
- * Reads text by a schema of `root` that belongs to a library. Its rules only help to tell what the text means: those
- * Fyrqo does not know are skipped, and defaults are the library's to fill in.
+ * Reads a value, text unless `strings` is `false`, by a schema of `root` that belongs to a library. Its rules only help
+ * to tell what the value means: those Fyrqo does not know are skipped, and defaults are the library's to fill in.
  */
-export function scan(root: Schema, schema: unknown, value: unknown, path: string): Result {
+export function scan(
+  root: Schema,
+  schema: unknown,
+  value: unknown,
+  path: string,
+  strings = true,
+): Result {
   const known = memory(schemaRules(root).remember)
   const issues: Issue[] = []
-  const run = { root, strings: true, fill: false, changes: 0, known }
+  const run = { root, strings, fill: false, changes: 0, known }
   try {
     return { value: check(schema, value, path, issues, run, 0), issues }
   } catch (e) {

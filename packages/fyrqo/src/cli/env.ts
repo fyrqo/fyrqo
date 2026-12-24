@@ -330,21 +330,50 @@ export interface Secret {
   value: string
 }
 
+/** One spelling of line breaks. An `.env` file or a host may write those of a key as `\n`, code as what they are. */
+const breaks = (text: string): string => text.replace(/\\r\\n|\\[nr]|\r\n?/g, '\n')
+
+/** Whether honest code has a text too: an address, or nothing but words (`same-origin`, `accessToken`, `/oauth2/token`). */
+function isPlain(text: string): boolean {
+  if (/^https?:\/\/[^@]*$/.test(text)) return true
+  const path = text.startsWith('/') ? text.replace(/\d{1,2}(?=\/|$)/g, '') : text
+  return path.split(/[\s_./:-]/).every((s) => /^(?:[A-Z]*|[A-Z]?[a-z]+(?:[A-Z][a-z]+)*)$/.test(s))
+}
+
+/** What is secret in a JSON value by its name (`private_key`, `clientSecret`): code may hold that part alone. */
+function secretMembers(value: string): string[] {
+  const found: string[] = []
+  if (!/^\s*[[{]/.test(value)) return found
+  try {
+    JSON.parse(value, (name: string, member: unknown) => {
+      const secret = /private|secret|passw|token|credential/i.test(name)
+      if (secret && typeof member === 'string' && !isPlain(member)) found.push(member)
+      return member
+    })
+  } catch {
+    // Not JSON: searched for as a whole.
+  }
+  return found
+}
+
 /**
  * The server variables whose values the browser build is searched for: those the app owns (declared in
  * `env.server`, or defined in its `.env` files), set at build time and long enough not to be found by chance.
  * A value a public variable holds too (or contains) is public by declaration: it is not searched for.
  */
 export function secrets(config: ResolvedEnv, root: string, env: BuildEnv): Secret[] {
-  const publicValues = Object.values(publicEnv(config, env).values)
+  const publicValues = Object.values(publicEnv(config, env).values).map(breaks)
   const bindings = bindingsFor(config, env)
   const out: Secret[] = []
   for (const name of new Set([...Object.keys(config.server), ...dotenvNames(root)])) {
     const value = Object.hasOwn(bindings, name) ? bindings[name] : env[name]
-    if (value === undefined || value.length < config.scanMinLength) continue
-    if (name.startsWith(config.publicPrefix) || NOT_SECRET.has(name)) continue
-    if (publicValues.some((v) => v.includes(value))) continue
-    out.push({ name, value })
+    if (value === undefined || name.startsWith(config.publicPrefix) || NOT_SECRET.has(name))
+      continue
+    for (const part of [value, ...secretMembers(value)]) {
+      const text = breaks(part).trim()
+      if (text.length < config.scanMinLength || publicValues.some((v) => v.includes(text))) continue
+      out.push({ name, value: text })
+    }
   }
   return out
 }
@@ -379,18 +408,22 @@ function stringEscapes(text: string) {
   )
 }
 
-/** The secrets found in the files of a browser build: as written, or as a JavaScript string literal escapes them. */
+/**
+ * The secrets found in the files of a browser build: as written, or as a JavaScript string literal escapes them, with
+ * line breaks in any spelling.
+ */
 export function findSecrets(
   files: readonly { file: string; text: string }[],
   list: readonly Secret[],
 ): { name: string; file: string }[] {
   const found: { name: string; file: string }[] = []
   if (!list.length) return found
+  const values = list.map(({ name, value }) => ({ name, value: breaks(value).trim() }))
   for (const { file, text } of files) {
-    const decoded = text.includes('\\') ? stringEscapes(text) : text
-    for (const { name, value } of list)
-      if (text.includes(value) || (text !== decoded && decoded.includes(value)))
-        found.push({ name, file })
+    const spellings = [breaks(text)]
+    if (text.includes('\\')) spellings.push(breaks(stringEscapes(text)))
+    const names = values.filter(({ value }) => spellings.some((s) => s.includes(value)))
+    for (const name of new Set(names.map((secret) => secret.name))) found.push({ name, file })
   }
   return found
 }

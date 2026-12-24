@@ -3,8 +3,9 @@ import { lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { isRecord } from '#config/guards'
-import { type Action, type Change, type Control, type Plan, remainingDrain } from './engine.ts'
-import { checkRoute, proxyRequest, waitForDrain } from './proxy.ts'
+import type { Action, Change, Control, Plan } from './engine.ts'
+import { checkRoute, connectionsEnd, proxyRequest, waitForDrain } from './proxy.ts'
+import { type SwitchUnit, stopLimit } from './runtime.ts'
 
 const execute = promisify(execFile)
 
@@ -13,12 +14,12 @@ export async function requestHost(
   dir: string,
   phase: Action,
   request: Change | Plan,
+  timeout = phase === 'drain' ? request.drainTimeout : request.timeout,
 ): Promise<Record<string, unknown>> {
   const path = join(dir, 'control')
   const props = lstatSync(path)
   if (!props.isFile() || (props.mode & 0o022) !== 0)
     throw new Error('Unsafe deployment control executable')
-  const timeout = phase === 'drain' ? request.drainTimeout : request.timeout
   let stdout: string
   try {
     const result = await execute(path, [phase, JSON.stringify(request)], {
@@ -71,8 +72,11 @@ export function deploymentDir(root: string, home: string | undefined, plan: Plan
   return path
 }
 
-/** Proxy operations replace just the traffic phases. The app and operator own state and fencing. */
-export function hostDriver(dir: string, plan: Plan): Control {
+/**
+ * Proxy operations replace just the traffic phases. The app and operator own state and fencing. `switchUnit`: the units
+ * Fyrqo runs itself, if it does.
+ */
+export function hostDriver(dir: string, plan: Plan, switchUnit?: SwitchUnit): Control {
   return async (phase, change) => {
     if (plan.proxy) {
       if (phase === 'route' || phase === 'promote' || phase === 'activate' || phase === 'abort') {
@@ -83,9 +87,20 @@ export function hostDriver(dir: string, plan: Plan): Control {
         if (phase === 'promote') return route
       }
       if (phase === 'drain') {
-        const started = performance.now()
-        await waitForDrain(dir, change)
-        return requestHost(dir, phase, remainingDrain(change, started))
+        // A server that is told to stop finishes its requests and sends the clients of channels away, who come back
+        // over the new release. After its own `stopTimeout` it ends what is left: it is told when no more than that
+        // remains here, so that a long download has all of `drainTimeout`.
+        const deadline = performance.now() + change.drainTimeout
+        await connectionsEnd(dir, change, change.drainTimeout - change.stopTimeout)
+        const drainTimeout = Math.max(0, deadline - performance.now())
+        const stopped = switchUnit?.(change.from, false, stopLimit(change))
+        const [closed] = await Promise.all([
+          waitForDrain(dir, { ...change, drainTimeout }),
+          stopped,
+        ])
+        // The waiting is over: the operator's answer has the time of any phase.
+        const reply = await requestHost(dir, phase, change, change.timeout)
+        return { ...reply, closed }
       }
     }
     return requestHost(dir, phase, change)

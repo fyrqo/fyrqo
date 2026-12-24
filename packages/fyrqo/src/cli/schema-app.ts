@@ -90,6 +90,11 @@ export const routeRules: Spec = {
           limit: num('Requests allowed per window.'),
           window: num('The window, in seconds.'),
           key: { type: 'enum', values: ['ip', 'session', 'global'], default: d.RATE_LIMIT_KEY },
+          ipv6Prefix: whole(
+            'How many bits of an IPv6 address are one client.',
+            d.RATE_LIMIT_IPV6_PREFIX,
+            0,
+          ),
         },
       },
       'One limit for the paths (the most specific level wins): past it, a 429 with the `RateLimit` headers. A build error on the static adapter.',
@@ -306,6 +311,11 @@ export const appSpec: Spec = {
             doc: "Who a count is for: the client's address, `ctx.session.id`, or everyone together.",
             default: d.RATE_LIMIT_KEY,
           },
+          ipv6Prefix: whole(
+            'How many bits of an IPv6 address are one client: a home or a server usually has a whole /64. `128` counts each address on its own.',
+            d.RATE_LIMIT_IPV6_PREFIX,
+            0,
+          ),
         },
       },
       doc: "Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a path covers what is under it), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes. Now the `rateLimit()` plugin (`fyrqo/plugins`); works until 1.0.",
@@ -380,12 +390,12 @@ export const appSpec: Spec = {
               keys: {
                 get: {
                   type: 'function',
-                  doc: 'Read a cached response by key from a custom store.',
+                  doc: 'A store of your own, in `fyrqo dev` and in a handler you make: reads a copy by its key. The built server gets these options as JSON, without functions.',
                 },
-                set: { type: 'function', doc: 'Write a cached response to a custom store.' },
+                set: { type: 'function', doc: 'The same store: writes a copy.' },
                 delete: {
                   type: 'function',
-                  doc: 'Remove a cached response by key from a custom store.',
+                  doc: 'The same store: removes a copy.',
                 },
               },
             },

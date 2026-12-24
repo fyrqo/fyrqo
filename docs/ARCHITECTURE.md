@@ -110,7 +110,7 @@ The server wraps island output in `<fyrqo-island data-c=chunk data-e=export data
 
 - `fyrqo-island{display:contents}`
 - a `modulepreload` for `client:load` islands
-- the inlined loader, under 1.49 KB
+- the inlined loader, under 1.62 KB
 
 Pages without islands get none of these.
 
@@ -123,13 +123,13 @@ The loader defines the `fyrqo-island` custom element. On connect it schedules hy
 | `load` | immediately |
 | `interaction` | on first interaction |
 
-Pointer-over, focus or touch start loading early. Click, input, change, submit or keydown events that arrive before the island is live are captured. The loader remembers what was pressed (its tag, `id`, `name`, label and the text of its row), and after rendering repeats the event on that element, or on none when it is gone or two could be meant. Typing stays in its field. For an event from an open shadow root it does the same inside the custom element.
+Pointer-over, focus or touch start loading early. Click, input, change, submit or keydown events that arrive before the island is live are captured. The loader remembers what was pressed (its tag, `id`, `name`, label and the text of its row), and after rendering repeats the event on that element, or on none when it is gone or two could be meant. Typing stays in its field. For an event from an open shadow root it does the same inside the custom element. A press that waits sets `aria-busy` on the island. After 5 seconds, or when the code cannot be loaded, the browser gets the press if it sends a form with an `action` or `method="post"`.
 
 Every wait is bounded: idle callbacks also get a timer (`ISLAND_IDLE_TIMEOUT`), and a `visible` island whose content has no box (`display: none`) hydrates when idle, since it can never intersect.
 
 Hydration adopts the server markup inside the island ([RFC 0006](rfcs/0006-island-hydration.md)). While it runs, a template call returns a function that takes its nodes when they are inserted, in the owner the JSX was created in: JSX is a value that may be created before its place (a variable, an eager component argument), so taking them at creation would mix up their order. Each `insert` hands out the nodes of its region (between `<!--[-->` and `<!--]-->`, or the whole island at the root) in order: a template takes the next one if its structure matches, a value the next text, which it corrects if it differs. Of adjacent texts, one node in the HTML, the first takes the node. After a `compare()` a template also compares static texts and attributes with those of the templates that have the same tags, and writes its own where the server rendered another one (loaded only by modules that call it). Form fields that a visitor changed or a browser filled in again keep their value and tell the state (`fields()`, loaded only by modules with a field).
 
-A template that doesn't match is drawn and takes the place of that node, and nodes that nothing took are removed. The rest of the island stays as it is. Either is a mismatch, also inside an error boundary: `fyrqo:mismatch` is dispatched on the island (`fyrqo dev` logs it). Only an island whose code throws while it hydrates is rendered from scratch. Client-only pages (`data-u`) always render.
+A template that doesn't match is drawn and takes the place of that node, and nodes that nothing took are removed. The rest of the island stays as it is. Either is a mismatch, also inside an error boundary: `fyrqo:mismatch` is dispatched on the island (`fyrqo dev` logs it). Only an island whose code throws while it hydrates is rendered from scratch. Client-only pages (`data-u` without a value) always render. `data-u="1"` says that the prop `url` is a `URL`.
 
 ## Server (`#server`)
 

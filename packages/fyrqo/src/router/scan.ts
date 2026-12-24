@@ -52,7 +52,8 @@ export interface ScanResult {
   left?: RouteFile[]
 }
 
-const FILE = /(^|\/)\+(page|layout|server|404|error|loading)\.(tsx|ts|jsx|js)$/
+/** A route file: its folder and its kind. */
+export const ROUTE_FILE = /(^|\/)\+(page|layout|server|404|error|loading)\.(tsx|ts|jsx|js)$/
 
 export { isGroup, urlPattern }
 
@@ -63,7 +64,7 @@ export function treeFiles(dir: string): { folder: string; kind: string; file: st
     .map((f) => f.split('\\').join('/'))
     .sort()
     .flatMap((f) => {
-      const kind = FILE.exec(f)?.[2]
+      const kind = ROUTE_FILE.exec(f)?.[2]
       return kind
         ? [{ folder: f.slice(0, Math.max(0, f.lastIndexOf('/'))), kind, file: join(dir, f) }]
         : []
@@ -261,6 +262,7 @@ export function importPath(fromDir: string, file: string): string {
   return rel.startsWith('.') ? rel : `./${rel}`
 }
 export {
+  channelChecks,
   layoutId,
   mergedRouteTypes,
   type PatternParam,

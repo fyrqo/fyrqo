@@ -53,7 +53,7 @@ describe('workDir: the folder Fyrqo writes its generated files and caches to', (
     })
   })
 
-  test('cannot be in `outDir`, which every build empties', async () => {
+  test('cannot be in `outDir`, whose files every build replaces', async () => {
     const root = create({ 'fyrqo.config.ts': "export default { workDir: 'dist/work' }" })
     await expect(loadConfig(root)).rejects.toThrow('overlaps workDir "dist/work"')
   })

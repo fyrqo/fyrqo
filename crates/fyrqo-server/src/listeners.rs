@@ -3,18 +3,81 @@
 //! the start, named.
 
 use crate::listen::Address;
+use std::io::{Error, ErrorKind, IoSlice, Result};
 use std::net::SocketAddr;
-use tokio::io::{AsyncRead, AsyncWrite};
+use std::pin::Pin;
+use std::task::{Context, Poll, ready};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// A connection's byte stream: TCP or a Unix socket.
 pub trait Io: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Io for T {}
 
+/// A connection that ends when its client takes nothing for `limit` of what is written to it.
+pub(crate) struct Taken<S> {
+    stream: S,
+    limit: Duration,
+    /// Since the client last took something, while a write waits for it.
+    waiting: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl<S> Taken<S> {
+    pub(crate) fn new(stream: S, limit: Duration) -> Self {
+        Taken { stream, limit, waiting: None }
+    }
+
+    fn within<T>(&mut self, cx: &mut Context<'_>, written: Poll<Result<T>>) -> Poll<Result<T>> {
+        if written.is_ready() {
+            self.waiting = None;
+            return written;
+        }
+        let limit = self.limit;
+        ready!(self.waiting.get_or_insert_with(|| Box::pin(tokio::time::sleep(limit))).as_mut().poll(cx));
+        Poll::Ready(Err(Error::new(ErrorKind::TimedOut, "the client takes nothing of what is sent")))
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Taken<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Taken<S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<Result<usize>> {
+        let written = Pin::new(&mut self.stream).poll_write(cx, buf);
+        self.within(cx, written)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[IoSlice<'_>],
+    ) -> Poll<Result<usize>> {
+        let written = Pin::new(&mut self.stream).poll_write_vectored(cx, bufs);
+        self.within(cx, written)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
 /// One open listener.
 pub enum Bound {
     Tcp(tokio::net::TcpListener),
+    /// With its path, and which file it made there.
     #[cfg(unix)]
-    Unix(tokio::net::UnixListener, String),
+    Unix(tokio::net::UnixListener, String, Option<FileId>),
 }
 
 impl Bound {
@@ -27,7 +90,7 @@ impl Bound {
                 Ok((Box::new(stream), Some(peer)))
             }
             #[cfg(unix)]
-            Bound::Unix(l, _) => {
+            Bound::Unix(l, ..) => {
                 let (stream, _) = l.accept().await?;
                 Ok((Box::new(stream), None))
             }
@@ -51,26 +114,42 @@ impl Bound {
                 |a| Address::Tcp { host: crate::listen::ip_text(&a.ip()), port: a.port(), v6_only: false }.to_string(),
             ),
             #[cfg(unix)]
-            Bound::Unix(_, path) => Address::Unix(path.clone()).to_string(),
+            Bound::Unix(_, path, _) => Address::Unix(path.clone()).to_string(),
         }
     }
 
-    /// Closes it; a Unix socket's file goes with it.
+    /// Closes it. A Unix socket's file goes first, while no other server can take the path, and only if it is the one
+    /// made here.
     pub fn close(self) {
         #[cfg(unix)]
-        if let Bound::Unix(l, path) = self {
-            drop(l);
-            clear_socket_file(&path);
+        if let Bound::Unix(_, path, made @ Some(_)) = &self
+            && socket_file(path) == *made
+        {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
 
-/// Removes a Unix socket left by a server that did not stop cleanly; anything else at the path stays, and binding
-/// there then fails, naming it.
+/// A file's device and number on it.
 #[cfg(unix)]
-fn clear_socket_file(path: &str) {
-    use std::os::unix::fs::FileTypeExt;
-    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_socket()) {
+type FileId = (u64, u64);
+
+/// Which Unix socket is at `path`, if one is.
+#[cfg(unix)]
+fn socket_file(path: &str) -> Option<FileId> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let file = std::fs::symlink_metadata(path).ok()?;
+    file.file_type().is_socket().then(|| (file.dev(), file.ino()))
+}
+
+/// Removes a Unix socket left by a server that did not stop cleanly. Anything else at the path stays, also the socket
+/// of a server that still answers, and binding there then fails, naming it.
+#[cfg(unix)]
+async fn clear_socket_file(path: &str) {
+    if socket_file(path).is_some()
+        && let Err(e) = tokio::net::UnixStream::connect(path).await
+        && e.kind() == std::io::ErrorKind::ConnectionRefused
+    {
         let _ = std::fs::remove_file(path);
     }
 }
@@ -107,8 +186,9 @@ pub async fn bind(address: &Address) -> std::io::Result<Bound> {
         }
         #[cfg(unix)]
         Address::Unix(path) => {
-            clear_socket_file(path);
-            tokio::net::UnixListener::bind(path).map(|l| Bound::Unix(l, path.clone())).map_err(named)
+            clear_socket_file(path).await;
+            let listener = tokio::net::UnixListener::bind(path).map_err(named)?;
+            Ok(Bound::Unix(listener, path.clone(), socket_file(path)))
         }
         #[cfg(not(unix))]
         Address::Unix(_) => Err(named(std::io::Error::other("Unix sockets need a Unix host"))),

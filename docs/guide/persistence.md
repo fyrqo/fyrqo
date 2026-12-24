@@ -104,6 +104,9 @@ return (
 )
 ```
 
+The server can't read a visitor's copy, so for such a store `$hydrated` is `false` there and the page arrives with the
+fallback. That goes for a [driver of your own](#custom-drivers) too, which may be asynchronous.
+
 A field changed before the read arrives is kept: when the saved copy comes in, the fields edited meanwhile keep their new value, the others take the saved one, and the result is saved. Nothing is written before the read has arrived, so an early edit can't replace the saved copy with defaults.
 
 ## Cross-tab sync
@@ -157,7 +160,7 @@ export const settingsStore = defineStore('settings', () => ({ email: signal('') 
 })
 ```
 
-**A slow driver** gets one write at a time. What changes meanwhile waits, and the next write holds the store as it is then: twenty changes during a write are one more write, with the last state. When the visitor leaves the page, that write starts at once. A write that never ends holds up the next ones until then, so give a driver that uses the network a time limit: `fetch(url, { signal: AbortSignal.timeout(10_000) })`.
+**A slow driver** gets one write at a time. What changes meanwhile waits, and the next write holds the store as it is then: twenty changes during a write are one more write, with the last state. When the visitor leaves or hides the page, that write starts at once; if the page lives on, its state is written once more after the others, since any of them can arrive last. A write that never ends holds up the next ones until then, so give a driver that uses the network a time limit: `fetch(url, { signal: AbortSignal.timeout(10_000) })`.
 
 When a driver fails, by throwing or with a promise that rejects, the store keeps working in memory and reports the error to the page's `error` event (`reportError`, where an error tracker sees it), never as an unhandled rejection:
 
@@ -213,6 +216,7 @@ export function TextSize() {
 - **The server renders it.** The value is kept in one small cookie (`fyrqo-prefs`, set only when the reader changes something), which the server reads: `<html data-text-size="large">` is in the first byte of the page, on both runtimes. Only the declared values are accepted; anything else is the default.
 - **Prerendered pages** get a tiny head script that sets the attributes from `localStorage` before the first paint (see [before the first paint](#before-the-first-paint) for state of your own).
 - **Every open tab** follows a change at once.
+- **The build finds it** by loading the module that declares it, also when nothing but an event handler uses it. Declare it in a module that loads without a browser, such as `src/prefs.ts`; the build warns about one it cannot load.
 - `attribute` names the `<html>` attribute (default `data-` and the name in kebab case). `preferences.cookie` and `preferences.maxAge` in the config rename the cookie and set how long it is kept; `preferences.storageKey` renames the `localStorage` key (`fyrqo-prefs`), which two apps on one origin each need their own of.
 
 The [language](/docs/i18n) works the same way. Fyrqo defines no colour theme preference of its own: a UI library declares its settings with `preference()`.
@@ -236,10 +240,10 @@ export const prefs = defineStore('prefs', () => ({ mode: signal<'light' | 'dark'
 
 ```css
 html[data-mode='dark'] { color-scheme: dark; }
-aside { inline-size: var(--sidebar-width, 240px); }
+aside { inline-size: calc(var(--sidebar-width, 240) * 1px); }
 ```
 
-The build writes a small script that reads the saved copy and sets them, and the store keeps them in step after. `true` is an empty attribute, `false`, `null` and an omitted value remove it. Only `local` and `session` storage can be read before the paint; any other is a build error.
+The build writes a small script that reads the saved copy and sets them, and the store keeps them in step after. A property gets the value as text: a number has no unit, so the style adds it. `true` is an empty attribute, `false`, `null` and an omitted value remove it. Only `local` and `session` storage can be read before the paint; any other is a build error.
 
 **Anything else:** a before-paint module, listed in the config.
 
@@ -279,10 +283,12 @@ A persisted store applies the server's snapshot, then its saved copy, so the dev
 | `source` | The browser starts from | For |
 | --- | --- | --- |
 | `'storage'` (default) | The saved copy, else the server's snapshot | Theme, layout, dismissed banners, unsent drafts |
-| `'server'` | The server's snapshot when the page has one, which replaces the saved copy; without one (a prerendered page, offline) the saved copy | Cart, profile, anything in the database |
+| `'server'` | The server's snapshot when the page has one, which replaces the saved copy; without one (a prerendered page that puts nothing into the store, offline) the saved copy | Cart, profile, anything in the database |
 | `(server, saved) => data` | What it returns, given both (`undefined` when one is missing); what it returns is saved | Newest-wins across devices, a guest cart merged into a signed-in one |
 
 In development, when the saved copy changes fields the server rendered, the console names the store and the fields: islands showing them change after they start.
+
+With [client navigation](/docs/navigation#stores-and-data-of-the-next-page) the same holds for each page that opens while the store is in use. When the server says something new, a field that the device has otherwise stays with `'storage'`, takes it with `'server'`, and a function is asked again, with the store's state in place of the saved copy.
 
 <!-- api:start fyrqo/before-paint: beforePaint, store, SavedStore, reflect, ReflectTarget, ready, set (generated by scripts/gen-api-docs.ts) -->
 
@@ -374,7 +380,12 @@ It updates with `history.replaceState`, and follows back/forward navigation and 
 ```ts
 import { resource } from 'fyrqo/store'
 
-const releases = resource(() => fetch('/api/releases').then((r) => r.json()), {
+const getReleases = async (): Promise<string[]> => {
+  const answer = await fetch('/api/releases')
+  if (!answer.ok) throw new Error(`HTTP ${answer.status}`) // goes to `releases.error`: `fetch` itself takes a 500
+  return answer.json()
+}
+const releases = resource(getReleases, {
   cacheKey: 'releases', // show the last result instantly, then revalidate
 })
 
@@ -386,8 +397,9 @@ releases.updatedAt.value // when data last arrived (Date.now()), 0 before
 await releases.refetch()
 ```
 
-In the browser a resource fetches at once. During server rendering it shows `initial` and fetches nothing: load
-server data with a route [`loader`](/docs/data-loading), and pass it as `initial`.
+In the browser a resource fetches at once. The server fetches nothing: load server data with a route
+[`loader`](/docs/data-loading), and pass it as `initial`. The page then arrives with it. Without `initial`, a resource is
+`loading` on the server too, so the page arrives with your placeholder.
 
 ### From a source
 
@@ -424,7 +436,8 @@ resource(() => id.value, getProduct, {
 
 Keys are arrays (or a string). Objects in them match whatever the order of their fields. A stale entry is shown
 while it is fetched again (`refreshing`); a fresh one is not fetched. `initial` with a `staleTime` counts as fresh,
-so a page that has the data from its loader makes no request on start.
+so a page that has the data from its loader makes no request on start. With client navigation, the `initial` of a page
+that came later than the entry takes its place: a price that changed on the server is the new one on the next page.
 
 The cache is bounded: an entry nothing uses is freed after `gcTime` (default 5 minutes), and past `maxEntries`
 unused entries (default 100) the least recently used goes first.
@@ -467,8 +480,17 @@ resource is on its own.
 
 With a [source](#from-a-source), each of its values has a result and a saved copy of its own:
 `resource(() => id.value, getProduct, { cacheKey: 'product' })` keeps product 1 and product 2 apart.
-`invalidate(['product'])` reaches both. The saved copies stay in their storage, one for each value: in session
-storage until the tab is closed. Use `storage: 'local'` for a source with few values, not for a search text.
+`invalidate(['product'])` reaches both. The storage keeps the newest copies of a `cacheKey`, at most `maxEntries`
+(default 100). Session and local storage hold about 5 MB for all of your site, so set a lower number for large answers:
+`{ cacheKey: 'search', maxEntries: 20 }`.
+
+A copy is for the code that saved it. After a release that changes the code of your islands, the copies of the release
+before are not used, so an island never starts with data in an old shape. A release that changes only server code keeps
+them. To keep copies over every release, give them a `version` of your own, and raise it when the shape of the data
+changes: `{ cacheKey: 'news', storage: 'local', version: 2 }`.
+
+With client navigation, the router removes the copies in session and local storage when a session begins or ends. Those in
+another storage are yours to remove: see [Signing out](/docs/sessions#signing-out).
 
 ## Writes: `mutation`
 
@@ -491,14 +513,19 @@ save.error.value     // what the last write threw
 save.data.value      // the last write's result
 ```
 
-`optimistic` changes the page at once. When the write fails, its change is undone, and only its change: another
-write's optimistic change made since stays (it is applied again over the undone state), and data the server sent in
-the meantime is not replaced. When the write works, the resources under `invalidate` are fetched again. On the
+`optimistic` changes the page at once. When the write works, the resources under `invalidate` are fetched again. On the
 server a mutation only runs its write.
 
-It can change [`reactive`](/docs/signals#reactive-write-it-as-plain-javascript) state too:
+When the write fails, its change is undone, and only its change: another write's optimistic change made since stays (it
+is applied again over the undone state, but not over a newer answer of the server), and data the server sent in the
+meantime is not replaced. A signal that something else has changed since, such as a list in which the visitor ticked
+another row, does not go back to its old value: the resources under `invalidate` are fetched again, and the server's
+answer replaces it. This needs `invalidate` as a list of keys. A function gets the result of a write that worked, so it
+is not called then, and a warning in development tells that the page may show what was not saved.
+
+`optimistic` can change [`reactive`](/docs/signals#reactive-write-it-as-plain-javascript) state too:
 `optimistic: (todo) => { state.todos.push(todo) }`. That is undone key by key and item by item, so a row added or a
-field typed in the meantime stays.
+field typed in the meantime stays, and nothing is fetched for it.
 
 ## API
 
@@ -516,7 +543,9 @@ const theme = persisted('theme', 'system')
 ```
 
 ```ts
-function persisted<T>(key: string, initial: T, options?: Omit<PersistOptions<never>, 'key' | 'pick' | 'omit'>): Signal<T>
+function persisted<T>(key: string, initial: T, options?: Omit<PersistOptions<{
+    value: Signal<T>;
+}>, 'key' | 'pick' | 'omit'>): Signal<T>
 ```
 
 ### `searchParam`
@@ -531,7 +560,7 @@ function searchParam(name: string, initial?: string): Signal<string>
 ### `resource`
 
 Async data with its state. In the browser it fetches at once (or when `source` gives a value, and again when the
-value changes, aborting the old request); during server rendering it stays at `initial` and fetches nothing.
+value changes, aborting the old request). The server fetches nothing: there it shows `initial`, or it is `loading`.
 
 ```ts
 const product = resource(() => id.value, (id, { signal }) => api(`/products/${id}`, { signal }), { key: (id) => ['product', id] })
@@ -551,10 +580,11 @@ Options of `resource`.
 | `key?` | `ResourceKey \| ((source: S) => ResourceKey)` | Resources with one key share one entry: its data, its state and the request in flight. With a source, a function of the source's value. Results under one key must be of one type. |
 | `cacheKey?` | `string` | Keep the last result in storage under this key, so revisits render it at once while it is fetched again. Without `key`, resources with one `cacheKey` share their entry, one for each value of the source. |
 | `storage?` | `StorageKind \| StorageDriver` | Where the `cacheKey` copy is kept. Default `'session'`. |
+| `version?` | `number` | The version of the `cacheKey` copy: one of another version is not used. Default: the build, so a release that changes the code of an island starts without copies. With your own, they stay until you raise it. |
 | `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing. `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. |
 | `staleTime?` | `number` | How long a result is fresh (ms): no fetch on use, focus or reconnect until then. Default `0`. |
 | `gcTime?` | `number` | How long a shared entry nothing uses is kept (ms). Default 5 minutes. |
-| `maxEntries?` | `number` | The most shared entries kept that nothing uses; past it, the least recently used goes. Default 100. |
+| `maxEntries?` | `number` | The most shared entries kept that nothing uses; past it, the least recently used goes. Also the most copies that one `cacheKey` keeps in its storage. Default 100. |
 | `keepPrevious?` | `boolean` | Keep showing the last data while the next source's first fetch runs. Default `false`. |
 | `retry?` | `number \| RetryOptions` | Try a failed fetch again: a count, or a count and the wait before each. Default `0`. |
 | `refetchOn?` | `RefetchOn` | Fetch again when the page is shown, when back online, or on an interval. Default: none. |
@@ -608,7 +638,7 @@ Options of `mutation`.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `optimistic?` | `(input: I) => void` | Changes the page at once, as if the write had worked; undone on its own when it fails. |
-| `invalidate?` | `readonly KeyFilter[] \| ((result: R, input: I) => readonly KeyFilter[])` | The resource keys to mark stale and fetch again when the write worked. |
+| `invalidate?` | `readonly KeyFilter[] \| ((result: R, input: I) => readonly KeyFilter[])` | The resource keys to mark stale and fetch again when the write worked. A list of keys also counts when it failed and something else has changed a signal since that `optimistic` changed. |
 
 ### `Mutation`
 

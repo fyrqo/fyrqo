@@ -2,6 +2,7 @@
 
 use crate::{BoxFuture, Ctx};
 use indexmap::IndexMap;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -81,8 +82,17 @@ pub fn textual(content_type: Option<&str>) -> bool {
 pub struct Indexes {
     /// The tags of each cached key (`revalidate.tags`), this instance's; bounded like the store.
     pub tagged: IndexMap<String, Vec<String>>,
-    /// Only a retry deadline. A visitor-specific response never enters this map.
-    pub uncacheable: IndexMap<String, f64>,
+    /// When `revalidate_tag` was last called for a tag (ms): from then on this instance takes older copies with the tag
+    /// for missing, also those `tagged` does not know (a store may hold more copies than that, or other instances').
+    pub(crate) changes: IndexMap<String, f64>,
+    /// Copies that could not be shared. A visitor-specific response never enters this map.
+    pub uncacheable: IndexMap<String, Unshared>,
+    /// The copies of `every` routes somebody asked for since their timer last ran.
+    pub(crate) asked: IndexMap<String, ()>,
+    /// The routes a plugin's `derive` failed for without a visitor, by pattern: each is reported once, until it works.
+    pub(crate) underived: HashSet<String>,
+    /// How many entries each of these holds at most (`cache.maxEntries`).
+    pub(crate) max: usize,
     /// Copies the build rendered (`prerender` with `revalidate`), by path, until a newer one is there. They stay in
     /// memory: each instance has them all.
     pub seed: HashMap<String, CacheEntry>,
@@ -90,6 +100,17 @@ pub struct Indexes {
     pub(crate) writes: HashMap<String, Writing>,
     /// When this instance last wrote a key (ms), for a second.
     pub(crate) written: HashMap<String, f64>,
+    /// The app's languages, which can spell a page's address each in its own way (`translatePaths`).
+    pub(crate) i18n: Option<Arc<crate::i18n::I18n>>,
+}
+
+/// When a copy that could not be shared is tried for again.
+#[derive(Clone, Copy)]
+pub struct Unshared {
+    /// Until then (ms) each visitor gets a render of their own.
+    pub until: f64,
+    /// Whether a visitor's own answer has ended such a wait before.
+    pub tried: bool,
 }
 
 /// The copy this instance made last for a key, until the store is done with it.
@@ -108,6 +129,28 @@ pub(crate) struct Writing {
 
 /// An app's [`Indexes`], shared with its requests.
 pub type Index = Arc<Mutex<Indexes>>;
+
+impl Indexes {
+    /// `revalidate_tag(tag)` is called at `now`: the keys of the copies known to have the tag.
+    fn change(&mut self, tag: &str, now: f64) -> HashSet<String> {
+        self.changes.shift_remove(tag);
+        self.changes.insert(tag.to_string(), now);
+        bound(&mut self.changes, self.max);
+        self.tagged.iter().filter(|(_, tags)| tags.iter().any(|t| t == tag)).map(|(key, _)| key.clone()).collect()
+    }
+
+    /// Whether `revalidate_tag` was called for one of `tags` since `copy` was made, wherever it is kept.
+    pub(crate) fn changed_since(&self, copy: &CacheEntry, tags: &[String]) -> bool {
+        !self.changes.is_empty() && tags.iter().any(|tag| self.changes.get(tag).is_some_and(|at| copy.time < *at))
+    }
+}
+
+/// Drops the oldest entries of a map past `max`.
+pub(crate) fn bound<V>(map: &mut IndexMap<String, V>, max: usize) {
+    while map.len() > max {
+        map.shift_remove_index(0);
+    }
+}
 
 pub(crate) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -199,10 +242,17 @@ pub fn variant_key(key: String, ty: Option<&str>) -> String {
     }
 }
 
+/// A path as the keys have it: `/café/` is `/caf%C3%A9` there. A query string after it stays.
+fn as_keyed(written: &str) -> String {
+    let (page, query) = written.split_at(written.find('?').unwrap_or(written.len()));
+    crate::paths::canonical_path(&crate::router::static_path(page), "ignore") + query
+}
+
 /// Drops `path` (and its query-string variants) from a store, for every host and locale.
 pub async fn revalidate_path(store: &dyn CacheStore, path: &str) {
+    let path = as_keyed(path);
     for key in store.keys().await {
-        if cached_path(&key, path) {
+        if cached_path(&key, &path) {
             store.delete(&key).await;
         }
     }
@@ -212,20 +262,29 @@ impl Ctx {
     /// Drops a cached page (and its query variants): `revalidatePath('/news')`. A render of the page that is on
     /// its way read the data before this call, and is not cached.
     pub async fn revalidate_path(&self, path: &str) {
-        self.forget(|key| cached_path(key, path));
+        let path = as_keyed(path);
+        let i18n = self.cache_index.as_ref().and_then(|index| locked(index).i18n.clone());
+        let holds = |key: &str| holds_page(key, &path, i18n.as_ref().map(|i| &i.options));
+        self.forget(holds);
         if let Some(store) = &self.store {
-            revalidate_path(store.as_ref(), path).await;
+            for key in store.keys().await {
+                if holds(&key) {
+                    store.delete(&key).await;
+                }
+            }
         }
     }
 
     /// Drops every cached copy whose route lists `tag` in `revalidate.tags`: `revalidateTag('news')`. A render of
-    /// such a copy on its way is not cached. The tags are this instance's. With `app.cdn`, the CDN's copies are
-    /// purged too (a failure is logged).
+    /// such a copy on its way is not cached. This instance serves no older copy from then on, however many its store
+    /// holds; other instances that share the store go on with the copies this one never saw. With `app.cdn`, the CDN's
+    /// copies are purged too (a failure is logged).
     pub async fn revalidate_tag(&self, tag: &str) {
-        let keys: HashSet<String> = self.cache_index.as_ref().map_or_else(HashSet::new, |index| {
-            let has = |tags: &Vec<String>| tags.iter().any(|t| t == tag);
-            locked(index).tagged.iter().filter(|(_, tags)| has(tags)).map(|(key, _)| key.clone()).collect()
-        });
+        let now = self.platform.now_ms();
+        let mut keys = self.cache_index.as_ref().map_or_else(HashSet::new, |index| locked(index).change(tag, now));
+        if let Some(renders) = &self.regenerating {
+            keys.extend(locked(renders).iter().filter(|(_, r)| r.has_tag(tag)).map(|(key, _)| key.clone()));
+        }
         self.forget(|key| keys.contains(key));
         if let Some(store) = &self.store {
             for key in &keys {
@@ -258,12 +317,31 @@ impl Ctx {
 /// for an endpoint's copy in a codec's type) holds `path` or one of its query-string variants, in any locale:
 /// `/es/blog#es` holds `/blog`.
 pub fn cached_path(key: &str, path: &str) -> bool {
+    holds_page(key, path, None)
+}
+
+/// [`cached_path`], where `/es/noticias#es` holds `/news` too when the languages say so (`translatePaths`).
+fn holds_page(key: &str, path: &str, i18n: Option<&crate::spec::I18nOptions>) -> bool {
     let rest = key.find('/').map_or(key, |at| &key[at..]);
     // A URL's path and query never hold `#` or a space: what follows `#` is the locale, and a space the type.
     let rest = rest.split_once(' ').map_or(rest, |(own, _)| own);
     let (url, locale) = rest.split_once('#').map_or((rest, None), |(u, l)| (u, Some(l)));
-    let holds = |p: &str| url == p || url.strip_prefix(p).is_some_and(|q| q.starts_with('?'));
-    holds(path) || locale.is_some_and(|l| holds(&if path == "/" { format!("/{l}") } else { format!("/{l}{path}") }))
+    let holds = |url: &str| url.strip_prefix(path).is_some_and(|q| q.is_empty() || q.starts_with('?'));
+    let Some(locale) = locale else { return holds(url) };
+    [Cow::Borrowed(url), unprefixed(url, locale)].iter().any(|own| {
+        let (address, query) = own.split_at(own.find('?').unwrap_or(own.len()));
+        holds(own)
+            || i18n.is_some_and(|o| holds(&format!("{}{query}", crate::i18n::spelling(o, address, locale, true))))
+    })
+}
+
+/// `url` without its locale's prefix: `/es/blog?page=2` → `/blog?page=2`, `/es` → `/`.
+fn unprefixed<'a>(url: &'a str, locale: &str) -> Cow<'a, str> {
+    match url.strip_prefix('/').and_then(|u| u.strip_prefix(locale)) {
+        Some(rest) if rest.starts_with('/') => rest.into(),
+        Some(rest) if rest.is_empty() || rest.starts_with('?') => format!("/{rest}").into(),
+        _ => url.into(),
+    }
 }
 
 #[cfg(test)]
@@ -288,5 +366,25 @@ mod tests {
         assert!(cached_path("GET localhost/api/lines application/x-ndjson", "/api/lines"));
         assert!(cached_path("GET localhost/es/api/lines?a=1#es application/x-ndjson", "/api/lines"));
         assert!(!cached_path("GET localhost/api/linesx application/x-ndjson", "/api/lines"));
+    }
+
+    #[test]
+    fn a_key_with_a_translated_address_holds_the_page_it_is_of() {
+        let options: crate::spec::I18nOptions = serde_json::from_value(serde_json::json!({
+            "source": "en", "routing": "prefix-except-source",
+            "detect": ["url"], "cookie": false, "catalogs": {},
+            "pathTranslations": { "es": { "/news/[id]": "/noticias/[id]", "/news": "/noticias" } },
+        }))
+        .unwrap();
+        let holds = |key: &str, path: &str| super::holds_page(key, path, Some(&options));
+        // Under the language's prefix, on its domain, and as the app's folders spell it.
+        for key in ["localhost/es/noticias#es", "a.es/noticias?page=2#es", "localhost/es/news#es", "localhost/news#en"]
+        {
+            assert!(holds(key, "/news"), "{key}");
+        }
+        assert!(holds("localhost/es/noticias/41#es", "/news/41"));
+        assert!(!holds("localhost/es/noticias/41#es", "/news"));
+        assert!(!holds("localhost/fr/noticias#fr", "/news"));
+        assert!(!holds("localhost/noticias", "/news"));
     }
 }

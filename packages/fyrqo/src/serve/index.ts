@@ -2,6 +2,7 @@ import type { Running } from './shutdown.ts'
 import type { AppLike, ServeOptions } from './types.ts'
 
 export { deployAddress, parseArgs, withDeployArgs } from './args.ts'
+export { limitBody } from './body-limit.ts'
 export { compressor, negotiate, streamCompress } from './compress.ts'
 export { assertEnv, missingEnv, missingEnvMessage } from './env.ts'
 export { type Files, nodeFiles } from './files.ts'
@@ -31,7 +32,7 @@ export {
 
 /**
  * Runs `app` (a WinterTC `{ fetch }` object or a `(request, platform)` handler) on whatever host
- * this is: Bun, Deno or Node. Flags in `argv` (`--port`, `--host`, `--mode`) win over env and options.
+ * this is: Bun, Deno or Node. Flags in `argv` (`--port`, `--host`, `--include`) win over env and options.
  */
 export async function serve(
   app: AppLike,

@@ -1,4 +1,5 @@
 import { afterEach, expect, jest, test } from 'bun:test'
+import { getEventListeners } from 'node:events'
 import { REALTIME_CLOSE_TIMEOUT } from '#config/defaults'
 import { s } from '#openapi'
 import { createHandler } from '#server'
@@ -57,6 +58,7 @@ test('WebTransport carries ordered channel RPCs over split frames with hook loca
       await Promise.resolve()
       return data
     },
+    history: () => 'é'.repeat(50_000),
     leave() {
       calls.push('left')
     },
@@ -79,6 +81,10 @@ test('WebTransport carries ordered channel RPCs over split frames with hook loca
     expect(values).toEqual(['é🍃', 'b'])
     // A channel without a contract can dispatch only the functions its module exports.
     await expect(c.call('toString')).rejects.toMatchObject({ problem: { status: 404 } })
+    // One message of a client has a limit, and an answer has none, as over every transport.
+    expect(await c.call('history')).toBe('é'.repeat(50_000))
+    const large = c.call('echo', 'x'.repeat(70_000))
+    await expect(large).rejects.toMatchObject({ problem: { status: 413 } })
     expect(c.transport).toBe('webtransport')
     expect(c.id).toBeTruthy()
   } finally {
@@ -316,6 +322,75 @@ test('what was sent just before close() arrives, and only then the session ends'
   await until(() => log.length === 6)
   expect(log.slice(0, 4)).toEqual(['joined', 'one', 'two', 'three'])
   expect(log.slice(4).sort()).toEqual(['closed', 'left'])
+})
+
+/** A browser's page, as far as the client looks at it. The app's own functions hear of its end, too. */
+function browserPage() {
+  const { document: before, addEventListener } = globalThis
+  const [window, document] = [
+    new EventTarget(),
+    Object.assign(new EventTarget(), { hidden: false }),
+  ]
+  Object.assign(globalThis, { document, addEventListener: window.addEventListener.bind(window) })
+  const counted = [
+    [window, 'pagehide'],
+    [document, 'visibilitychange'],
+  ] as const
+  return {
+    window,
+    document,
+    /** The visitor closes it, or goes to another one: what a browser tells it then. */
+    goes() {
+      window.dispatchEvent(new Event('pagehide'))
+      if (document.hidden) return
+      document.hidden = true
+      document.dispatchEvent(new Event('visibilitychange'))
+    },
+    listeners: () => counted.map(([target, type]) => getEventListeners(target, type).length),
+    [Symbol.dispose]: () => void Object.assign(globalThis, { document: before, addEventListener }),
+  }
+}
+
+test('a session ends with its page, behind the last messages of that, and a page that comes back has a new one', async () => {
+  using page = browserPage()
+  const { log, create } = noted()
+  const c = connect<typeof notes>('chat', {
+    transport: webTransport({ create }),
+    baseUrl,
+    reconnect: { min: 1 },
+  })
+  expect(page.listeners()).toEqual([0, 0])
+  await until(() => c.state === 'open')
+  // From an island that starts later than the connection.
+  page.window.addEventListener('pagehide', () => c.emit('say', 'one'))
+  page.document.addEventListener('visibilitychange', () => c.emit('say', 'two'))
+  page.goes()
+  expect(log).toEqual(['joined'])
+  await until(() => log.length === 6 && c.state === 'open')
+  expect(log.slice(0, 3)).toEqual(['joined', 'one', 'two'])
+  // The client closes the session when the server has ended the stream, and nothing was aborted.
+  expect(log.slice(3).sort()).toEqual(['closed', 'joined', 'left'])
+  expect(page.listeners()).toEqual([2, 1])
+  c.close()
+  await until(() => log.length === 8)
+  expect(page.listeners()).toEqual([1, 1])
+})
+
+test('a page that was hidden already ends its session, too, behind the functions the app added at first', async () => {
+  using page = browserPage()
+  const { log, create } = noted()
+  const c = connect<typeof notes>('chat', {
+    transport: webTransport({ create }),
+    baseUrl,
+    reconnect: false,
+  })
+  page.window.addEventListener('pagehide', () => c.emit('say', 'last'))
+  await until(() => c.state === 'open')
+  page.document.hidden = true
+  page.goes()
+  await until(() => log.length === 4)
+  expect(log.slice(0, 2)).toEqual(['joined', 'last'])
+  expect([log.slice(2).sort(), c.state]).toEqual([['closed', 'left'], 'closed'])
 })
 
 test('a server that takes no more of the last messages is left at the deadline, with nothing aborted', async () => {

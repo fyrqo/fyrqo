@@ -29,8 +29,20 @@ export const CSS_NAME = `(?:${CSS_LETTER}|${CSS_ESCAPE})${run(CSS_LETTER, CSS_ES
 
 /** The reference in a `url()` without quotes. Spaces, quotes and parentheses in it have to be escaped. */
 export const CSS_BARE_URL = run(String.raw`[^\s"'()\\]`, CSS_ESCAPE)
+/** Up to the parenthesis that ends a `url(` without quotes, right or wrong. */
+export const CSS_UNQUOTED = String.raw`[^\\)]*(?:\\[\s\S][^\\)]*)*\)?`
 /** A whole `url()`. Its groups are the arguments of `cssText`. */
 export const CSS_URL = String.raw`url\(\s*(?:(${CSS_STRING})|(${CSS_BARE_URL}))\s*\)`
+
+/** Past whitespace and comments. */
+export function skipBlank(text: string, at: number): number {
+  for (;;) {
+    while (at < text.length && /\s/.test(text.charAt(at))) at++
+    if (!text.startsWith('/*', at)) return at
+    const end = text.indexOf('*/', at + 2)
+    at = end < 0 ? text.length : end + 2
+  }
+}
 
 const COMMENTS = new RegExp(`${CSS_STRING}|${CSS_COMMENT}`, 'g')
 

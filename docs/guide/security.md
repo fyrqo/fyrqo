@@ -33,7 +33,8 @@ export default defineConfig({
 
 - A path is a base: `/docs` matches `/docs` and everything under it, by whole segments (never `/docsx`). `/docs/*`
   matches what is under `/docs` but not `/docs` itself, `/` and `/*` every path, `*` elsewhere one segment, and `**`
-  any number of segments (`/docs/**/edit`). The same rule as [route lists](/docs/api-mode), `rateLimit` and `rules`.
+  any number of segments (`/docs/**/edit`). The same rule as [route lists](/docs/api-mode), `rateLimit` and `rules`,
+  however a request escapes its address (`/café` is `/caf%C3%A9` too).
 - `headers` is a shorthand for the `headers` of [route rules](/docs/routing#route-rules) by path: a layout, a route or
   a method can set its own headers the same way.
 - Rules apply in the order written, after `security`. For one header, the last matching rule wins.
@@ -116,10 +117,17 @@ adds a policy of yours. `hsts: false` leaves HSTS out until HTTPS is there to st
 ## Cross-site form posts
 
 A form on another site can post to yours with your visitor's cookies (CSRF). Fyrqo refuses such posts with a `403`,
-on pages with an `action` and on endpoints, on both runtimes: a `POST` (or other method) whose `Origin` is not the
-site's, or without `Origin` but with `Sec-Fetch-Site: cross-site`, when its body is a form
-(`application/x-www-form-urlencoded`, `multipart/form-data`, `text/plain`) or has no type. JSON can't be sent across
-sites without CORS, so it is not checked. Each refusal is a `csrf.refused` [audit event](/docs/sessions).
+on pages with an `action` and on endpoints, on both runtimes: a `POST` (or other method) from another site, when its
+body is a form (`application/x-www-form-urlencoded`, `multipart/form-data`, `text/plain`) or has no type. JSON can't be
+sent across sites without CORS, so it is not checked. Each refusal is a `csrf.refused` [audit event](/docs/sessions).
+
+- **The browser says where the page is from.** On HTTPS it sends `Sec-Fetch-Site`, which no page can change:
+  `same-origin` passes and `cross-site` is refused. That also holds behind a proxy that hides the address from the
+  server, and on pages with `Referrer-Policy: no-referrer`, whose forms send `Origin: null`.
+- **Else the `Origin` decides.** Older browsers (Safari before 16.4), and all of them on plain HTTP, send no
+  `Sec-Fetch-Site`. Chrome sends none with a WebSocket. Their `Origin` has to be the address that the server sees. Behind
+  a proxy that ends HTTPS that takes [`server.trustProxy`](/docs/deployment#forwarded-request-headers). When it is
+  missing, the log says so, and [channels](/docs/realtime) use their event stream.
 
 On an endpoint the check comes right after a missing credential's 401 (`api.securityCheck`) and before the body
 limit, the guards and the hooks: a post without the credential acts as no one, and one with it (a cookie scheme sends
@@ -146,7 +154,7 @@ Authorize room membership in the channel’s `join` and check each send, RPC and
 `csp: true` sends a strict policy:
 
 ```text
-default-src 'self'; script-src 'self' 'sha256-…'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
+default-src 'self'; script-src 'self' 'sha256-…'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:;
 font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';
 frame-ancestors 'self'
 ```
@@ -178,7 +186,7 @@ export default defineConfig({
   plugins: [
     securityHeaders({
         csp: {
-          'img-src': ["'self'", 'data:', 'https://images.example.com'],
+          'img-src': ["'self'", 'data:', 'blob:', 'https://images.example.com'],
           'script-src': ["'self'", 'https://plausible.io'],
           'connect-src': ["'self'", 'https://plausible.io'],
           'report-uri': ['/csp-report'],
@@ -188,6 +196,8 @@ export default defineConfig({
 })
 ```
 
+- **Pictures the page makes**, such as the preview of a file before its upload, have a `blob:` address
+  (`URL.createObjectURL`). Only the page's own scripts can make one. Keep `blob:` in a list of your own if you show any.
 - **Scripts you can't hash** (a third-party tag manager, a widget that injects scripts): turn on
   `cspNonce: true`. Every rendered page then gets a fresh nonce:
   - The policy's `script-src` carries it.
@@ -367,11 +377,14 @@ not among them. It lists:
 
 - the app itself, with the name, version and license of its `package.json`;
 - every npm package installed for it, dependencies of dependencies included, each with its package URL
-  (`pkg:npm/…`), its license and the integrity hash from `bun.lock` or `package-lock.json`. devDependencies have the
-  scope `excluded`: they build the app but are not part of it;
+  (`pkg:npm/…`), its license and the integrity hash from `bun.lock` or `package-lock.json`. A workspace package
+  without a version has `0.0.0` and no package URL. devDependencies have the scope `excluded`, unless their code is
+  in one of the builds: they build the app but are not part of it;
 - the packages the browser build bundled, Fyrqo's own runtime among them (islands, the island loader, the client
   router, before-paint scripts). They carry the property `fyrqo:bundle` = `client` and are always `required`, since
   they run in every visitor's browser;
+- the packages whose code is in the server or copied next to it, `required` with the property
+  `fyrqo:bundle` = `server`, wherever `package.json` has them. One that only another package brought in is listed too;
 - with the Rust runtime, the server binary (`dist/server/<name>`, with its SHA-256) and the crates it is built from,
   with their checksums from `Cargo.lock`. Dev-dependencies are left out.
 

@@ -4,6 +4,7 @@ use fyrqo::platform::inherit;
 use fyrqo::{BoxFuture, Platform};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -24,6 +25,8 @@ pub struct ServerPlatform {
     pub gone: Option<CancellationToken>,
     /// The process's HTTP client, behind `fetch` in compiled TS (RFC 0025): one for every request.
     pub outbound: Arc<crate::outbound::Client>,
+    /// Whether the server writes its log as JSON.
+    pub json_log: bool,
 }
 
 impl ServerPlatform {
@@ -43,11 +46,15 @@ impl ServerPlatform {
             peer: None,
             gone: None,
             outbound,
+            json_log: false,
         }
     }
 }
 
 impl Platform for ServerPlatform {
+    fn json_log(&self) -> bool {
+        self.json_log
+    }
     fn env(&self, name: &str) -> Option<String> {
         self.env.get(name).cloned().or_else(|| std::env::var(name).ok())
     }
@@ -65,6 +72,9 @@ impl Platform for ServerPlatform {
     }
     fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
         Box::pin(tokio::time::sleep(std::time::Duration::from_millis(ms)))
+    }
+    fn block(&self, quick: &AtomicU32, call: &mut dyn FnMut()) {
+        crate::lookout::block(quick, call);
     }
     fn fetch(&self, request: fyrqo::fetch::Request) -> BoxFuture<'static, Result<fyrqo::fetch::Exchange, String>> {
         self.outbound.send(request)

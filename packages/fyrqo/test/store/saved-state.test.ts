@@ -447,21 +447,52 @@ describe('writing to a slow storage', () => {
     expect(writes.map((w) => w.body)).toEqual(['P', text])
   })
 
-  test('leaving the page starts what waits at once', async () => {
-    const { driver, writes } = recorded(60)
-    const store = doc({ persist: { storage: driver, sync: false } })
-    await store.$ready
-    store.body.value = 'a'
-    await tick()
-    store.body.value = 'ab'
-    await tick()
-    store.body.value = 'abc'
-    expect(writes.map((w) => w.body)).toEqual(['a'])
-    window.dispatchEvent(new Event('pagehide'))
-    expect(writes.map((w) => w.body)).toEqual(['a', 'abc'])
-    await tick(150)
-    expect(writes.length).toBe(2)
-    store.$dispose()
+  test('leaving or hiding the page starts what waits at once', async () => {
+    const hide = (): void => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      Reflect.deleteProperty(document, 'hidden')
+    }
+    const pagehide = () => window.dispatchEvent(new Event('pagehide'))
+    const leave = [
+      hide,
+      pagehide,
+      // A tab that is closed is hidden first: nothing goes out twice.
+      () => {
+        hide()
+        pagehide()
+      },
+    ]
+    for (const go of leave) {
+      // The first write takes longer than the second: it arrives last, with the older state.
+      const times = [60, 10, 10]
+      const started: unknown[] = []
+      let copy: unknown
+      const storage: StorageDriver = {
+        get: () => undefined,
+        set: async (_key, value) => {
+          started.push(fieldsOf(value).body)
+          await Bun.sleep(times[started.length - 1] ?? 0)
+          copy = value
+        },
+        remove: () => {},
+      }
+      const store = doc({ persist: { storage, sync: false } })
+      await store.$ready
+      store.body.value = 'a'
+      await tick()
+      store.body.value = 'ab'
+      await tick()
+      store.body.value = 'abc'
+      expect(started).toEqual(['a'])
+      go()
+      expect(started).toEqual(['a', 'abc'])
+      // A page that lives on writes once more after both.
+      await tick(150)
+      expect(started).toEqual(['a', 'abc', 'abc'])
+      expect(fieldsOf(copy).body).toBe('abc')
+      store.$dispose()
+    }
   })
 
   test("a slow write that ends after another tab's holds that tab's change too", async () => {
@@ -576,6 +607,34 @@ describe('a page the browser kept and shows again', () => {
       items: [],
     })
     expect(writes.at(-1)).toEqual({ title: 'Ada Lovelace', body: 'Typed after Back', items: [] })
+    store.$dispose()
+  })
+
+  test('what a later page saved stays, also if writes were on their way as this one was left', async () => {
+    let copy: unknown
+    const storage: StorageDriver = {
+      get: () => copy,
+      // It is in the storage at once, and the page hears of it later: when it is shown again.
+      set: (_key, value) => {
+        copy = value
+        return Bun.sleep(30)
+      },
+      remove: () => {},
+    }
+    const store = doc({ persist: { storage, sync: false } })
+    await store.$ready
+    store.title.value = 'Ada'
+    await tick()
+    store.title.value = 'Ada Lovelace'
+    await tick()
+    window.dispatchEvent(new Event('pagehide'))
+    expect(fieldsOf(copy).title).toBe('Ada Lovelace')
+    copy = copyOf({ title: 'Ada Lovelace', body: 'Paris', items: [] }, Date.now() + 1)
+    document.dispatchEvent(new Event('visibilitychange'))
+    shown(true)
+    await tick(120)
+    const all = { title: 'Ada Lovelace', body: 'Paris', items: [] }
+    expect([store.$snapshot(), fieldsOf(copy)]).toEqual([all, all])
     store.$dispose()
   })
 

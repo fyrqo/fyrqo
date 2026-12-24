@@ -28,6 +28,9 @@ async function rest(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<st
 
 const decode = (bytes: ArrayBuffer | Uint8Array): string => new TextDecoder().decode(bytes)
 
+/** The size of `/large`. */
+export const LARGE = 30_000_000
+
 /** Every way to read a request's body, which is `1234`: `POST /work?read=<name>`. */
 export const WAYS: Record<string, (request: Request) => Promise<unknown>> = {
   arrayBuffer: async (request) => decode(await request.arrayBuffer()),
@@ -41,13 +44,20 @@ export const WAYS: Record<string, (request: Request) => Promise<unknown>> = {
   text: (request) => request.text(),
 }
 
+/** Handlers of `held` that are at work, by their room: `GET /go?room=…` ends one. */
+const held = new Map<string | null, () => void>()
+
 /** One channel, `box`: calls that take their time, or for ever. */
 const channels = createHandler({
   routes: [],
   manifest: { islands: {}, loader: '' },
+  // More than the default, 64 KiB.
+  options: { realtime: { maxMessageBytes: 100_000 } },
   channels: {
     box: {
       never: () => new Promise(() => {}),
+      held: (conn: Conn) =>
+        new Promise<void>((resolve) => held.set(conn.url.searchParams.get('room'), resolve)),
       slow: async (_: Conn, data: unknown) => {
         await sleep(50)
         return data
@@ -64,9 +74,11 @@ export const app: AppLike = async (request, platform) => {
   const status = Number(url.searchParams.get('status') ?? 200)
   const id = url.searchParams.get('id')
   if (url.pathname === '/log') return Response.json(log)
+  if (url.pathname === '/go') held.get(url.searchParams.get('room'))?.()
   const ms = Number(url.searchParams.get('ms'))
   // Works for a while, and reads the body before that (`read`), after it (`late`) or never.
   if (url.pathname === '/work') {
+    if (id) request.signal.addEventListener('abort', () => log.push(`${id}: the visitor left`))
     try {
       const body = await WAYS[url.searchParams.get('read') ?? '']?.(request)
       await sleep(ms)
@@ -75,6 +87,11 @@ export const app: AppLike = async (request, platform) => {
     } catch {
       return new Response(null, { status: 499 })
     }
+  }
+  // More than the buffers of a connection hold.
+  if (url.pathname === '/large') {
+    const large = new Uint8Array(LARGE)
+    return new Response(large, { headers: { 'content-length': `${LARGE}` } })
   }
   // Two pieces with a silence between them.
   if (url.pathname === '/stream') {

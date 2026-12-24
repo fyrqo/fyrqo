@@ -11,7 +11,13 @@ import {
   type Http2SecureServer,
   type Http2Session,
 } from 'node:http2'
-import { createServer as createNetServer, type Server, type Socket } from 'node:net'
+import {
+  createConnection,
+  createServer as createNetServer,
+  type Server,
+  type Socket,
+} from 'node:net'
+import { SHUTDOWN_LOOK } from '#config/defaults'
 import type { TlsPeer } from '#spec'
 import type { Deployed } from '../args.ts'
 import { concat } from '../der.ts'
@@ -110,18 +116,35 @@ function acceptProxied(http: { emit(event: 'connection', s: Socket): boolean }, 
   }
 }
 
-/** A Unix socket's file left by an earlier run: removed, or the bind would find the path taken. */
-export function clearSocketFile(path: string): void {
-  try {
-    if (lstatSync(path).isSocket()) unlinkSync(path)
-  } catch {
-    // Not there: nothing to clear.
+/** Whether no server answers any more on the Unix socket at `path`. */
+const abandoned = (path: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    const asking = createConnection(path, () => {
+      asking.destroy()
+      resolve(false)
+    })
+    asking.once('error', (e) => resolve(Reflect.get(e, 'code') === 'ECONNREFUSED'))
+  })
+
+/**
+ * Removes the files of the Unix sockets among `addresses` that a server left when it did not stop cleanly, or the bind
+ * would find the path taken. The socket of a server that still answers stays, and the bind fails as for a taken port.
+ */
+export async function clearSocketFiles(addresses: readonly Address[]): Promise<void> {
+  for (const address of addresses) {
+    if (address.kind !== 'unix') continue
+    try {
+      if (lstatSync(address.path).isSocket() && (await abandoned(address.path)))
+        unlinkSync(address.path)
+    } catch {
+      // Not there: nothing to clear.
+    }
   }
 }
 
 /** Opens `server` on `address`; an address it can't open stops the start, naming it. */
-export function listenOn(server: Server, address: Address): Promise<void> {
-  if (address.kind === 'unix') clearSocketFile(address.path)
+export async function listenOn(server: Server, address: Address): Promise<void> {
+  await clearSocketFiles([address])
   return new Promise<void>((resolve, reject) => {
     const failed = (e: Error): void =>
       reject(new Error(`[fyrqo] can't listen on ${addressText(address)}: ${e.message}`))
@@ -191,6 +214,8 @@ export function makeFront(tls: TlsMaterial | undefined, listener: Listener): Fro
       session.once('close', () => front.sessions.delete(session))
     })
     secure.on('secureConnection', (socket: Socket) => {
+      // It comes again when a request on it offers another protocol (`withoutUpgrade`).
+      if (front.sockets.has(socket)) return
       front.sockets.add(socket)
       socket.once('close', () => front.sockets.delete(socket))
     })
@@ -287,8 +312,15 @@ export async function closeFront(front: Front): Promise<void> {
   // The `node:net` servers count the connections they handed over; the HTTP server alone would not wait for them.
   const done = Promise.all([closed(front.http), ...front.nets.map(closed)])
   for (const session of front.sessions) session.close()
-  if (front.http instanceof HttpServer) front.http.closeIdleConnections()
+  const { http } = front
+  const closeIdle = (): void => {
+    if (http instanceof HttpServer) http.closeIdleConnections()
+  }
+  closeIdle()
+  // An answer that began before the stop promised to keep its connection, which is idle when that answer has ended.
+  const again = setInterval(closeIdle, SHUTDOWN_LOOK)
   await done
+  clearInterval(again)
 }
 
 /** Ends every connection of a front at once (past the shutdown timeout). */

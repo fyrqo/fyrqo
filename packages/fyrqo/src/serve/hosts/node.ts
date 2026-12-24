@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from 'node:fs'
 import { type IncomingHttpHeaders, type OutgoingHttpHeaders, STATUS_CODES } from 'node:http'
+import { constants } from 'node:http2'
 import type { Server as NetServer, Socket } from 'node:net'
 import type { Duplex, Readable, Writable } from 'node:stream'
 import { getHeapSnapshot } from 'node:v8'
@@ -9,8 +10,10 @@ import {
   REALTIME_MAX_MESSAGE_BYTES,
   REQUEST_TIMEOUT,
 } from '#config/defaults'
+import { logError } from '#config/log'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { endSocket } from '../end-socket.ts'
+import { watchBody } from '../failures.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, certificateNames } from '../listen.ts'
 import { keepLogging } from '../log.ts'
@@ -18,7 +21,9 @@ import type { Memory } from '../profile.ts'
 import { validHost } from '../proxy.ts'
 import { type Connection, type FyrqoServer, serverWith } from '../server.ts'
 import {
+  Answers,
   drainAndClose,
+  isEventStream,
   onSignals,
   type Running,
   shutdownTimeout,
@@ -27,14 +32,16 @@ import {
 import { type TlsMaterial, tlsNotes, watchCertificate } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { acceptKey, nodeWebSocket, upgradedResponse } from '../websocket.ts'
+import { cpuClocks } from './allowance.ts'
 import { loadTls } from './certs.ts'
-import { listening, plan, supervise } from './cluster.ts'
+import { joinOthers, listening, plan, supervise } from './cluster.ts'
 import { inspectorProfiler } from './inspector.ts'
 import {
   adminFront,
   adminUrl,
   boundText,
   type ConnectionRequest,
+  clearSocketFiles,
   closeAdmin,
   closeFront,
   connectionOf,
@@ -54,6 +61,7 @@ export type NodeRequest = Readable & {
   rawHeaders: string[]
   url?: string | undefined
   method?: string | undefined
+  httpVersion: string
   /** The whole request has arrived. */
   complete: boolean
   /** The client broke the request off. */
@@ -70,13 +78,34 @@ export type NodeRequest = Readable & {
     | undefined
 }
 
+/** What an answer goes out on: the connection, or an HTTP/2 stream. Its timer starts again with what goes out. */
+interface Line {
+  setTimeout(ms: number, late?: () => void): unknown
+  off(event: 'timeout', late: () => void): unknown
+}
+
 /** Its response: the methods both `node:http` and `node:http2` have. */
 export type NodeResponse = Writable & {
   readonly headersSent: boolean
+  /** HTTP/1.1: the connection, until the answer is out. */
+  readonly socket?: Line | null
+  /** HTTP/2: what the answer is written to. */
+  stream?: Line & {
+    readonly closed: boolean
+    readonly destroyed: boolean
+    close(code: number): void
+    respond(headers: OutgoingHttpHeaders, options: { endStream: boolean }): void
+  }
   addTrailers?(headers: OutgoingHttpHeaders): void
   setHeader(name: string, value: string): unknown
   writeHead(status: number, message: string | undefined, headers: OutgoingHttpHeaders): unknown
 }
+
+/**
+ * Bytes that go into an HTTP/2 stream at once. Node counts what waits there against the 10 MB of its connection, and
+ * refuses every other request of a connection that is over them.
+ */
+const HTTP2_PIECE = 64 * 1024
 
 /** Headers that only HTTP/1.1 has; on an HTTP/2 stream Node refuses them. */
 const HTTP1_ONLY = new Set([
@@ -86,6 +115,9 @@ const HTTP1_ONLY = new Set([
   'transfer-encoding',
   'upgrade',
 ])
+
+const isSecure = (req: NodeRequest): boolean =>
+  (req.socket as { encrypted?: boolean }).encrypted === true
 
 /**
  * The request's URL: the scheme and `Host`, then the path and query of the request target, set
@@ -97,8 +129,7 @@ export function requestUrl(req: NodeRequest): URL | null {
   const authority = req.headers[':authority']
   const host = req.headers.host ?? (typeof authority === 'string' ? authority : 'localhost')
   if (!validHost(host)) return null
-  const secure = (req.socket as { encrypted?: boolean }).encrypted === true
-  const url = new URL(`${secure ? 'https' : 'http'}://${host}/`)
+  const url = new URL(`${isSecure(req) ? 'https' : 'http'}://${host}/`)
   // A target has no fragment; the absolute form (RFC 9112 §3.2.2) only lends its path and query;
   // `*` (OPTIONS) is `/`.
   let target = (req.url ?? '/').split('#')[0] as string
@@ -120,8 +151,11 @@ export function toRequest(
   if (!url) return null
   const headers = headersOf(req)
   const controller = new AbortController()
+  const left = (): void => controller.abort()
+  // HTTP/2 finishes the answer of a request that the client broke off, before `close`.
+  req.once('aborted', left)
   res.once('close', () => {
-    if (!res.writableFinished) controller.abort()
+    if (!res.writableFinished) left()
   })
   const body =
     req.method !== 'GET' && req.method !== 'HEAD' ? requestBody(req, controller) : undefined
@@ -144,13 +178,43 @@ function headersOf(req: NodeRequest): Headers {
   return headers
 }
 
-/** Writes a WinterTC `Response` to Node, streaming with backpressure; stops if the client leaves. */
+/** Whether nothing goes out any more. Over HTTP/2 only the stream tells. */
+const over = (res: NodeResponse): boolean => (res.stream ?? res).destroyed
+
+/**
+ * Waits until the client has taken what was written. One that takes nothing for `limit` milliseconds (0: no limit)
+ * loses its connection, over HTTP/2 the stream. Node counts from the last byte that went out, also within one piece.
+ */
+function taken(res: NodeResponse, limit: number): Promise<void> {
+  return new Promise((resolve) => {
+    // `close` may have fired already: waiting for it then would hold the body forever.
+    if (over(res)) return resolve()
+    const line = res.stream ?? res.socket
+    const stuck = (): void => {
+      if (res.stream) res.stream.close(constants.NGHTTP2_CANCEL)
+      else res.destroy()
+    }
+    const proceed = (): void => {
+      res.off('drain', proceed)
+      res.off('close', proceed)
+      line?.off('timeout', stuck)
+      // The timer of an HTTP/2 stream is also that of its request's body. After the answer Node times the connection.
+      if (!res.stream && !res.writableFinished) line?.setTimeout(0)
+      resolve()
+    }
+    res.once('drain', proceed).once('close', proceed)
+    if (limit > 0) line?.setTimeout(limit, stuck)
+  })
+}
+
+/** Writes a WinterTC `Response` to Node, streaming with backpressure; stops if the client leaves or stops reading. */
 export async function writeResponse(
   response: Response,
   res: NodeResponse,
   head: boolean,
+  limit = REQUEST_TIMEOUT,
 ): Promise<void> {
-  const http2 = 'stream' in res
+  const { stream: http2 } = res
   const out: Record<string, string | string[]> = {}
   response.headers.forEach((v, k) => {
     if (k !== 'set-cookie' && !(http2 && HTTP1_ONLY.has(k))) out[k] = v
@@ -174,6 +238,12 @@ export async function writeResponse(
       }
     }
   }
+  if (http2 && !response.body) {
+    // The headers end the answer themselves: gRPC reads the status of a failed call from such headers only.
+    if (!http2.closed && !http2.destroyed)
+      http2.respond({ ...out, ':status': response.status }, { endStream: true })
+    return
+  }
   res.writeHead(response.status, response.statusText || undefined, out)
   if (trailers['grpc-status'] !== undefined) res.addTrailers?.(trailers)
   if (!response.body || head) {
@@ -190,23 +260,19 @@ export async function writeResponse(
   res.once('close', gone)
   try {
     for (;;) {
-      if (res.destroyed) break
+      if (over(res)) break
       const { done, value } = await reader.read()
-      if (done || res.destroyed) break
-      if (!res.write(value))
-        await new Promise<void>((resolve) => {
-          // `close` may have fired already: waiting for it then would hold the body forever.
-          if (res.destroyed) return resolve()
-          const proceed = () => {
-            res.off('drain', proceed)
-            res.off('close', proceed)
-            resolve()
-          }
-          res.once('drain', proceed).once('close', proceed)
-        })
+      if (done || over(res)) break
+      const piece = http2 ? HTTP2_PIECE : value.length
+      for (let at = 0; at < value.length && !over(res); at += piece)
+        if (!res.write(value.subarray(at, at + piece))) await taken(res, limit)
     }
-    if (res.destroyed) await reader.cancel()
-    else res.end()
+    if (over(res)) await reader.cancel()
+    else {
+      res.end()
+      // Its last bytes, too few for `write` to say so.
+      if (res.writableLength > 0) void taken(res, limit)
+    }
   } catch (e) {
     res.destroy(e as Error)
   } finally {
@@ -221,6 +287,8 @@ const plainConnection: ConnectionOf = (req) => ({ remoteAddress: req.socket.remo
 export function nodeListener(
   server: FyrqoServer,
   connection: ConnectionOf = plainConnection,
+  answers = new Answers(),
+  limit?: number,
 ): (req: NodeRequest, res: NodeResponse) => void {
   return (req, res) => {
     // The connection has ended with an earlier answer. On HTTP/2 this would be the stream, which Node itself ends for a
@@ -229,6 +297,7 @@ export function nodeListener(
     void (async () => {
       let body: RequestBody | undefined
       let status = 500
+      const sent = answers.begin()
       try {
         if (req.method === 'TRACE' || req.method === 'TRACK' || req.method === 'CONNECT') {
           res.writeHead(405, undefined, { 'content-length': '0' })
@@ -248,17 +317,42 @@ export function nodeListener(
           facts instanceof Promise ? await facts : facts,
         )
         status = response.status
+        if (isEventStream(response)) sent()
         if (body?.tooLong()) res.setHeader('connection', 'close')
-        await writeResponse(response, res, req.method === 'HEAD')
+        await writeResponse(response, res, req.method === 'HEAD', limit)
       } catch (e) {
-        console.error('[fyrqo]', e)
+        logError(null, 'a request failed', e)
         if (!res.headersSent)
           res.writeHead(500, undefined, { 'content-type': 'text/plain; charset=utf-8' })
         res.end('Internal Server Error')
       }
+      sent()
       body?.answered(status)
     })()
   }
+}
+
+/**
+ * A server may ignore an `Upgrade` (RFC 9110 §7.8), and Node does since 22.21 and 24.9 (`shouldUpgradeCallback`).
+ * Before, it stops at the headers and hands the connection over: the request goes back to the server without the
+ * header, with what came behind it.
+ */
+export function withoutUpgrade(server: Front['http'], req: NodeRequest, rest: Buffer): void {
+  const { socket } = req
+  let text = `${req.method} ${req.url} HTTP/${req.httpVersion}\r\n`
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    const name = req.rawHeaders[i] ?? ''
+    let value = req.rawHeaders[i + 1] ?? ''
+    if (/^(?:upgrade|http2-settings)$/i.test(name)) continue
+    if (/^connection$/i.test(name)) {
+      const kept = value.split(',').filter((v) => !/^(?:upgrade|http2-settings)$/i.test(v.trim()))
+      if (kept.length === 0) continue
+      value = kept.join(',')
+    }
+    text += `${name}: ${value}\r\n`
+  }
+  socket.unshift(Buffer.concat([Buffer.from(`${text}\r\n`, 'latin1'), rest]))
+  server.emit(isSecure(req) ? 'secureConnection' : 'connection', socket)
 }
 
 /** `upgrade` events: the app decides; a 101 from `upgradeWebSocket` completes the handshake. */
@@ -300,14 +394,15 @@ export function nodeUpgradeListener(
       const facts = connection(req)
       const response = await server.fetch(request, {
         ...(facts instanceof Promise ? await facts : facts),
-        upgradeWebSocket: () => {
+        upgradeWebSocket: (_request, options) => {
           if (socket.destroyed || !socket.writable)
             throw new Error('Connection closed during upgrade')
           upgraded = true
           socket.write(
             `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acceptKey(key)}\r\n\r\n`,
           )
-          return { socket: nodeWebSocket(socket, head, maxBytes), response: upgradedResponse() }
+          const max = options?.maxMessageBytes ?? maxBytes
+          return { socket: nodeWebSocket(socket, head, max), response: upgradedResponse() }
         },
       })
       if (upgraded) return
@@ -373,9 +468,10 @@ async function openAll(
   server: FyrqoServer,
   opts: Deployed,
   tls: TlsMaterial | undefined,
+  answers: Answers,
 ): Promise<{ fronts: Front[]; bound: string[]; port: number }> {
   const connection = connectionOf(tls)
-  const listener = nodeListener(server, connection)
+  const listener = nodeListener(server, connection, answers, opts.limits?.requestTimeout)
   const upgrade = nodeUpgradeListener(
     server,
     opts.limits?.bodyBytes ?? REALTIME_MAX_MESSAGE_BYTES,
@@ -383,7 +479,10 @@ async function openAll(
   )
   const front = (): Front => {
     const f = makeFront(tls, listener)
-    f.http.on('upgrade', upgrade)
+    f.http.on('upgrade', (req: NodeRequest, socket: Duplex, rest: Buffer) => {
+      if (req.headers.upgrade?.toLowerCase() === 'websocket') upgrade(req, socket, rest)
+      else withoutUpgrade(f.http, req, rest)
+    })
     applyLimits(f, opts)
     return f
   }
@@ -440,23 +539,28 @@ export async function serveNode(
     : undefined
   if (tls && first) tlsNotes(tls, 'Node', { http2: true, reload: true, clientCert: true })
   if (role.role === 'primary') {
+    // Before any worker looks: a slow one could take the socket of a faster one for the file that was left.
+    await clearSocketFiles(opts.addresses)
     const { running, ready } = supervise(role.count, opts)
     await ready
     return running
   }
+  const others = await joinOthers(app)
   const server = serverWith(app, opts, {
     host: 'node',
     memory: nodeMemory,
+    watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
-    cpu: role.cpu,
-    cores: role.cores,
+    cpu: cpuClocks(opts, role.cores),
+    worker: others,
   })
-  const { fronts, bound, port } = await openAll(server, opts, tls)
+  const answers = new Answers()
+  const { fronts, bound, port } = await openAll(server, opts, tls, answers)
   const admin = opts.admin
     ? await adminFront(server, opts.admin, opts.host, adminListener)
     : undefined
   // `onStart` (RFC 0031 §5) once every listener is open; a throw closes them and stops the start.
-  await startOrClose(server, async () => {
+  await startOrClose(server, opts, async () => {
     for (const f of fronts) destroyFront(f)
     admin?.closeAllConnections()
     await Promise.all([...fronts.map(closeFront), admin ? closeAdmin(admin) : undefined])
@@ -500,9 +604,10 @@ export async function serveNode(
           for (const f of fronts) destroyFront(f)
           admin?.closeAllConnections()
         },
+        () => answers.count,
       ),
   }
-  removeSignals = onSignals(opts, running.stop)
+  removeSignals = onSignals(opts, running.stop, { server })
   listening()
   return running
 }

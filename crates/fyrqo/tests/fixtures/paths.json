@@ -22,7 +22,6 @@
   { "pattern": "/docs/*", "path": "/docs/a/b", "matches": true },
   { "pattern": "/api/*/status", "path": "/api/v1/status", "matches": true },
   { "pattern": "/api/*/status", "path": "/api//status", "matches": false },
-  { "pattern": "/api/*/status", "path": "/api//v1/status", "matches": false },
   { "pattern": "/api//status", "path": "/api/status", "matches": false },
   { "pattern": "/api/*/status", "path": "/api/v1/sub/status", "matches": false },
   { "pattern": "/api/*/status", "path": "/api/v1/status/log", "exact": true, "matches": false },
@@ -52,5 +51,7 @@
   { "pattern": "/docs/**/edit", "path": "/docs/a/edit/x", "exact": true, "matches": false },
   { "pattern": "/**/*.xml", "path": "/feeds/news.xml", "matches": true },
   { "pattern": "/**/*.xml", "path": "/news.xml", "matches": true },
-  { "pattern": "/**/*.xml", "path": "/feeds/news.json", "matches": false }
+  { "pattern": "/**/*.xml", "path": "/feeds/news.json", "matches": false },
+  { "pattern": "/api", "path": "/api//", "matches": true },
+  { "pattern": "/api/**", "path": "/api//", "exact": true, "matches": true }
 ]

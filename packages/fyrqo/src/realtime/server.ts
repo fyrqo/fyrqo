@@ -7,6 +7,7 @@
 
 import {
   CHANNEL_TOKEN_BYTES,
+  REALTIME_CLOSE_TIMEOUT,
   REALTIME_MAX_QUEUED_BYTES,
   REALTIME_MESSAGE_COST,
 } from '#config/defaults'
@@ -15,13 +16,17 @@ import { SharedRun, shared } from '#config/shared-run'
 import { randomHex, sameSecret } from '#config/text'
 import type { PubSub } from '#data'
 import { resolveSchema } from '#openapi'
-import type { Before, Platform } from '#router'
+import type { Platform } from '#router'
 import { dataOf, unlessError } from '#router/answers'
 import type { RealtimeOptions } from '#spec'
-import type { Contract } from './channel.ts'
+import { type Contract, type Given, isReserved, type Sent, type ServerEvents } from './channel.ts'
+import { type Comparison, comparison } from './check.ts'
+import type { ChannelModule, Conn } from './module.ts'
 import {
   CHANNEL_TOKEN_HEADER,
   type ClientFrame,
+  PING,
+  PONG,
   type Problem,
   parseFrame,
   problemOf,
@@ -29,49 +34,10 @@ import {
   webTransportHost,
 } from './protocol.ts'
 import { pubsubRelay } from './relay.ts'
-
-/** What a channel handler receives: this connection, its rooms, and the request it came from. */
-export interface Conn {
-  /**
-   * Unique per connection. Every connection is also in the room `conn:<id>`. Not a secret: it may
-   * be shown to others (the SSE transport authorizes its POSTs with a separate token).
-   */
-  readonly id: string
-  /** `ctx.locals` from hooks: `src/hooks.ts`'s `before` and the channel's own run before it connects. */
-  readonly locals: Record<string, unknown>
-  /** Route-like params: `{ name }` of the channel. */
-  readonly url: URL
-  /** The host's bindings for the request that opened this connection (`ctx.platform`). */
-  readonly platform: Platform
-  /** This connection's presence data (`set()` it; others see it in `presence()`). */
-  readonly data: unknown
-  /** Sends an event to this connection. */
-  emit(event: string, data?: unknown): void
-  join(room: string): void
-  leave(room: string): void
-  /** Sends to everyone in a room (this connection too, if it is in it). */
-  to(room: string): { emit(event: string, data?: unknown): void }
-  /** Sends to every connection of this channel. */
-  broadcast(event: string, data?: unknown): void
-  /** Presence data of a room's members, in join order. */
-  presence(room: string): unknown[]
-  set(data: unknown): void
-}
-
-export interface ChannelModule {
-  contract?: Contract
-  /**
-   * Run when a connection opens, after `src/hooks.ts`'s `before` (RFC 0019 §6): one can refuse it (a `Response` or
-   * `error(…)`, thrown or returned) or add to `locals`.
-   */
-  before?: readonly Before[]
-  /** Runs once the hooks let a connection through: a `Response` or `error(…)`, thrown or returned, still refuses it. */
-  join?: (conn: Conn) => unknown
-  leave?: (conn: Conn) => unknown
-  [handler: string]: unknown
-}
+import { Room, type Way } from './way.ts'
 
 export type { RealtimeOptions } from '#spec'
+export type { ChannelModule, Conn } from './module.ts'
 
 type HttpLike = { status: number; message: string }
 const isHttp = (e: unknown): e is HttpLike =>
@@ -80,22 +46,40 @@ const isHttp = (e: unknown): e is HttpLike =>
   typeof (e as HttpLike).status === 'number' &&
   typeof (e as HttpLike).message === 'string'
 
+/** Hears of an unexpected error in the channel's function `name`. */
+export type ChannelReport = (error: unknown, name: string) => void
+
+/** What a session is opened with. */
+export interface SessionOptions {
+  /** Bytes that may wait for the client, and for the handlers. */
+  maxQueued?: number | undefined
+  report?: ChannelReport | undefined
+  comparison?: Comparison | undefined
+}
+
 /** @internal One connection. Exported for the Durable Object host (`./cloudflare.ts`). */
 export class Session {
   readonly rooms = new Set<string>()
   data: unknown = null
+  /** Its `join` runs: `leave` waits for the end of that. */
+  joining = false
+  private readonly maxQueued: number
   private buffer: string[] | null = []
   private bytes = 0
   private sink: ((text: string) => void) | null = null
+  private readonly room: Room
   /** Received messages whose turn has not come, oldest first, and how much of `maxQueued` they take. */
   private inbox: string[] = []
   private waiting = 0
+  private max = 0
   private work: SharedRun<void> | undefined
   closed = false
   /** SSE sessions: the secret their POSTs must carry, sent only to this client in `hello`. */
   token: string | null = null
   /** Runs after each frame is handled (the Durable Object host saves the connection's state). */
   afterFrame: (() => void) | null = null
+  /** Ends the connection from here, as its transport does that. */
+  hangUp: (() => void) | null = null
   readonly platform: Platform
   constructor(
     readonly id: string,
@@ -104,11 +88,13 @@ export class Session {
     readonly locals: Record<string, unknown>,
     readonly url: URL,
     platform: unknown,
-    private readonly maxQueued: number = REALTIME_MAX_QUEUED_BYTES,
+    private readonly options: SessionOptions = {},
   ) {
     // Whatever the host passed (or nothing): its shape is the app's generated `Platform`, which Fyrqo can't see.
     // The one place a channel says so, as the request handler does for `ctx.platform`.
     this.platform = platform as Platform
+    this.maxQueued = options.maxQueued ?? REALTIME_MAX_QUEUED_BYTES
+    this.room = new Room(this.maxQueued / 2)
   }
 
   send(frame: ServerFrame): void {
@@ -118,17 +104,34 @@ export class Session {
   /** Sends a frame already written as JSON text (one relayed from another instance). */
   write(text: string): void {
     if (this.closed) return
-    if (this.buffer) {
+    if (!this.buffer) this.sink?.(text)
+    // What waits is limited, not one frame: a large one may be all that a room holds.
+    else if (this.bytes > this.maxQueued) this.behind()
+    else {
       this.bytes += new TextEncoder().encode(text).byteLength
-      if (this.bytes > this.maxQueued) {
-        this.buffer = null
-        void this.hub.close(this)
-      } else this.buffer.push(text)
-    } else this.sink?.(text)
+      this.buffer.push(text)
+    }
   }
 
-  attach(sink: (text: string) => void): void {
+  /** The client doesn't keep up: disconnected, not buffered without end. It reconnects. */
+  behind(): void {
+    if (!this.hub.warned)
+      console.warn(
+        `[fyrqo] channel ${this.url.pathname}: a client was disconnected because more than ${this.maxQueued} bytes waited for it (\`realtime.maxQueuedBytes\`). This is said once.`,
+      )
+    this.hub.warned = true
+    void this.hub.close(this)
+  }
+
+  /** Logs an unexpected error in the channel's function `name`, and tells the app where the host can. */
+  report(error: unknown, name: string): void {
+    if (this.options.report) this.options.report(error, name)
+    else console.error(`[fyrqo] channel ${this.url.pathname} ${name} (${this.id}):`, error)
+  }
+
+  attach(sink: (text: string) => void, way?: Way): void {
     this.sink = sink
+    this.room.begin(way)
     for (const text of this.buffer ?? []) {
       if (this.closed) break
       sink(text)
@@ -146,16 +149,21 @@ export class Session {
       get data() {
         return s.data
       },
-      emit: (e, d) => s.send({ t: 'emit', e, d: d ?? null }),
+      emit: (e, d) => s.send(s.event(e, d)),
       join: (room) => s.hub.join(s, room),
       leave: (room) => s.hub.leave(s, room),
-      to: (room) => ({ emit: (e, d) => s.hub.toRoom(room, { t: 'emit', e, d: d ?? null }) }),
-      broadcast: (e, d) => s.hub.toAll({ t: 'emit', e, d: d ?? null }),
+      to: (room) => ({ emit: (e, d) => s.hub.toRoom(room, s.event(e, d)) }),
+      broadcast: (e, d) => s.hub.toAll(s.event(e, d)),
       presence: (room) => s.hub.presence(room),
       set: (data) => {
         s.data = data ?? null
       },
     }
+  }
+
+  private event(e: string, d: unknown): ServerFrame {
+    this.options.comparison?.event(e, d)
+    return { t: 'emit', e, d: d ?? null }
   }
 
   /**
@@ -174,29 +182,90 @@ export class Session {
    * that come meanwhile too; when the host ends it, the request of the next one goes on.
    */
   receive(text: string, max: number): Promise<void> {
+    this.max = max
     this.inbox.push(text)
     this.waiting += text.length + REALTIME_MESSAGE_COST
+    return this.handled()
+  }
+
+  /** Resolves when no message waits, and none is worked on. */
+  private handled(): Promise<void> {
     return shared(
       () => this.work,
       () => {
-        this.work = new SharedRun(() => this.handleAll(max))
+        this.work = new SharedRun(() => this.handleAll())
         return this.work
       },
     )
   }
 
-  private async handleAll(max: number): Promise<void> {
-    for (let text = this.inbox.shift(); text !== undefined; text = this.inbox.shift()) {
+  private async handleAll(): Promise<void> {
+    for (;;) {
+      while (this.inbox.length > 0 && this.room.full) await this.room.taken()
+      const text = this.inbox.shift()
+      if (text === undefined) break
       this.waiting -= text.length + REALTIME_MESSAGE_COST
       try {
-        await this.handle(text, max)
+        await this.handle(text)
         if (!this.closed) this.afterFrame?.()
       } catch (e) {
         console.error('[fyrqo] channel delivery:', e)
-        await this.hub.close(this)
+        // `Hub.close` would wait for this work.
+        if (this.hub.remove(this)) await this.leave()
       }
     }
     this.work = undefined
+  }
+
+  /** Resolves when what waits is handled, or when one handler takes too long for the others. */
+  async finish(): Promise<void> {
+    for (let waiting = -1; this.work && waiting !== this.inbox.length; ) {
+      waiting = this.inbox.length
+      let late: ReturnType<typeof setTimeout> | undefined
+      const timeout = new Promise<void>((resolve) => {
+        late = setTimeout(resolve, REALTIME_CLOSE_TIMEOUT)
+      })
+      await Promise.race([this.handled(), timeout])
+      clearTimeout(late)
+    }
+  }
+
+  /**
+   * The client has left. What it sent before that is handled first. A handler that takes too long holds nobody up, and
+   * what waits behind it is let go.
+   */
+  async left(): Promise<void> {
+    this.buffer = null
+    this.sink = null
+    this.room.end()
+    // With nothing to finish they are out of their rooms at once: who comes next does not meet them.
+    if (this.work) await this.finish()
+    if (this.inbox.length > 0)
+      console.warn(
+        `[fyrqo] channel ${this.url.pathname}: ${this.inbox.length} messages of a client that left were let go: the one before them takes more than ${REALTIME_CLOSE_TIMEOUT} ms.`,
+      )
+    if (!this.hub.remove(this)) return
+    // A connection may turn out to be dead in the middle of what is sent to a room. The others get that first, and what
+    // `leave` tells them after it.
+    await Promise.resolve()
+    await this.leave()
+  }
+
+  /**
+   * The server stops: what has come is handled, then the connection ends, and the client opens a new one to a server
+   * that goes on.
+   */
+  async dismiss(): Promise<void> {
+    await this.finish()
+    // While `join` runs, `leave` follows that.
+    const { joining } = this
+    if (!this.hub.remove(this) || joining) return
+    try {
+      this.hangUp?.()
+    } catch {
+      // The client has left at the same moment.
+    }
+    await this.leave()
   }
 
   /** The connection is over: what still waits is let go, a handler that never ends or not. */
@@ -204,6 +273,16 @@ export class Session {
     this.closed = true
     this.inbox = []
     this.waiting = 0
+    this.room.end()
+  }
+
+  /** Runs the channel's `leave`. */
+  async leave(): Promise<void> {
+    try {
+      unlessError(await this.mod.leave?.(this.conn()))
+    } catch (e) {
+      this.report(e, 'leave')
+    }
   }
 
   /** Sends an error frame. */
@@ -211,9 +290,9 @@ export class Session {
     this.send(id === undefined ? { t: 'error', problem } : { t: 'error', id, problem })
   }
 
-  private async handle(text: string, max: number): Promise<void> {
+  private async handle(text: string): Promise<void> {
     if (this.closed) return
-    if (new TextEncoder().encode(text).byteLength > max)
+    if (new TextEncoder().encode(text).byteLength > this.max)
       return this.fail(problemOf(413, 'Message too large'))
     const frame = parseFrame(text)
     if (!frame) return this.fail(problemOf(400, 'Invalid message'))
@@ -222,8 +301,7 @@ export class Session {
     const name = frame.t === 'rpc' ? frame.m : frame.e
     const contract = this.mod.contract
     const schemas = frame.t === 'rpc' ? contract?.rpc : contract?.client
-    const reserved = name === 'join' || name === 'leave' || name === 'contract'
-    const fn = !reserved && Object.hasOwn(this.mod, name) ? this.mod[name] : undefined
+    const fn = !isReserved(name) && Object.hasOwn(this.mod, name) ? this.mod[name] : undefined
     if ((contract && !(schemas && Object.hasOwn(schemas, name))) || typeof fn !== 'function')
       return this.fail(
         problemOf(404, `Unknown ${frame.t === 'rpc' ? 'call' : 'event'} "${name}"`),
@@ -234,15 +312,24 @@ export class Session {
       const schema = frame.t === 'rpc' ? contract?.rpc[name]?.input : contract?.client[name]
       if (schema) {
         // Resolved once per schema: a message no longer rebuilds its JSON Schema (RFC 0021).
-        const r = await resolveSchema(schema).check(frame.d, '', false)
-        if (r.issues.length > 0) return this.fail(problemOf(400, 'Invalid message', r.issues), id)
-        data = r.value
+        const { check, json, optional } = resolveSchema(schema)
+        if (data === undefined && optional()) data = structuredClone(json?.default)
+        else {
+          // Data that was left out is `null` for a schema that asks for some.
+          const r = await check(data ?? null, '', false)
+          if (r.issues.length > 0) return this.fail(problemOf(400, 'Invalid message', r.issues), id)
+          data = r.value
+        }
       }
       const out = unlessError(await (fn as (c: Conn, d: unknown) => unknown)(this.conn(), data))
-      if (frame.t === 'rpc') this.send({ t: 'rpc', id: frame.id, d: dataOf(out) ?? null })
+      if (frame.t !== 'rpc') return
+      const reply: unknown = dataOf(out)
+      const wrong = await this.options.comparison?.reply(name, reply)
+      if (wrong) return this.fail(problemOf(500, wrong.detail, wrong.issues), id)
+      this.send({ t: 'rpc', id: frame.id, d: reply ?? null })
     } catch (e) {
       if (isHttp(e)) return this.fail(problemOf(e.status, e.message), id)
-      console.error(`[fyrqo] channel ${this.url.pathname} ${name}:`, e)
+      this.report(e, name)
       this.fail(problemOf(500), id)
     }
   }
@@ -264,6 +351,8 @@ export interface Relay {
 /** Connections, rooms and presence of one channel (one Durable Object on Cloudflare). */
 export class Hub {
   readonly sessions = new Map<string, Session>()
+  /** Whether the log says already that clients are too slow. */
+  warned = false
   private rooms = new Map<string, Set<Session>>()
   constructor(readonly relay: Relay | null = null) {}
 
@@ -286,7 +375,7 @@ export class Hub {
   /** Sends to the room's connections here; `relayed` is false when the frame came from a relay. */
   toRoom(room: string, frame: ServerFrame, relayed = true): void {
     const here = this.rooms.get(room)
-    for (const s of here ?? []) s.send(frame)
+    if (here) this.write(here, frame)
     // A connection's own room is relayed only to find it on another instance.
     const conn = room.startsWith('conn:')
     if (relayed && (!conn || (this.relay?.conns && !here))) this.relay?.room(room, frame)
@@ -297,8 +386,13 @@ export class Hub {
     for (const s of to) s.write(text)
   }
   toAll(frame: ServerFrame, relayed = true): void {
-    for (const s of this.sessions.values()) s.send(frame)
+    this.write(this.sessions.values(), frame)
     if (relayed) this.relay?.all(frame)
+  }
+  /** One text for all of them, however many there are. */
+  private write(to: Iterable<Session>, frame: ServerFrame): void {
+    const text = JSON.stringify(frame)
+    for (const s of to) s.write(text)
   }
   presence(room: string): unknown[] {
     return [...(this.rooms.get(room) ?? [])].map((s) => s.data)
@@ -312,27 +406,31 @@ export class Hub {
     platform: unknown,
     data: unknown,
     rooms: string[],
-    maxQueued?: number,
+    options?: SessionOptions,
   ): Session {
-    const s = new Session(id, this, mod, locals, url, platform, maxQueued)
+    const s = new Session(id, this, mod, locals, url, platform, options)
     s.data = data
     this.sessions.set(id, s)
     for (const room of rooms) this.join(s, room)
     return s
   }
-  /** Ends a session; `leave` runs unless the connection was refused by `join`. */
-  async close(s: Session, runLeave = true): Promise<void> {
-    if (s.closed) return
+  /** Takes a session out of the hub, without its `leave`. `false`: it was out. */
+  remove(s: Session): boolean {
+    if (s.closed) return false
     s.end()
     this.sessions.delete(s.id)
-    // Out of every room first, so `leave` sees the presence without this connection.
     for (const room of [...s.rooms]) this.leave(s, room)
     if (!this.sessions.size) this.relay?.empty?.()
-    try {
-      if (runLeave) unlessError(await s.mod.leave?.(s.conn()))
-    } catch (e) {
-      console.error('[fyrqo] channel leave:', e)
-    }
+    return true
+  }
+  /**
+   * Ends a session at once: what waits is let go. It is out of every room when `leave` runs, so that sees the presence
+   * without it, and a handler that works has finished.
+   */
+  async close(s: Session): Promise<void> {
+    if (!this.remove(s) || s.joining) return
+    await s.finish()
+    await s.leave()
   }
 }
 
@@ -346,9 +444,18 @@ const TOO_MANY = 'Too many messages waiting'
 /** The room a connection asked for (`connect(name, { room })`), never proof of membership. */
 export const ROOM_PARAM = 'room'
 
+interface OpenOptions extends SessionOptions {
+  /** An SSE session, whose stream says something this often (ms). It gets a token for its POSTs. */
+  heartbeat?: number | undefined
+  /** The request's: aborted when the visitor leaves. */
+  signal?: AbortSignal
+}
+
+const CLOSED = 'Connection closed before upgrade'
+
 /**
  * @internal Opens a session: joins only `conn:<id>`, then runs `join`; an HTTP error or a
- * `Response` it throws or returns refuses the connection. `sse`: the session gets a token for its POSTs.
+ * `Response` it throws or returns refuses the connection.
  */
 export async function open(
   name: string,
@@ -357,32 +464,35 @@ export async function open(
   url: URL,
   platform: unknown,
   hub: Hub = hubFor(name),
-  sse = false,
-  maxQueued: number = REALTIME_MAX_QUEUED_BYTES,
-  signal?: AbortSignal,
+  options: OpenOptions = {},
 ): Promise<Session | Response> {
+  const { heartbeat, signal } = options
+  if (signal?.aborted) return problemResponse(503, CLOSED)
   const id = crypto.randomUUID()
-  const s = new Session(id, hub, mod, locals, url, platform, maxQueued)
-  if (sse) s.token = randomHex(CHANNEL_TOKEN_BYTES)
+  const s = new Session(id, hub, mod, locals, url, platform, options)
+  if (heartbeat) s.token = randomHex(CHANNEL_TOKEN_BYTES)
   hub.sessions.set(id, s)
   hub.join(s, `conn:${id}`)
-  s.send(s.token ? { t: 'hello', id, token: s.token } : { t: 'hello', id })
-  const abort = () => void hub.close(s, false)
-  if (signal?.aborted) abort()
-  else signal?.addEventListener('abort', abort, { once: true })
+  s.send(s.token && heartbeat ? { t: 'hello', id, token: s.token, heartbeat } : { t: 'hello', id })
+  s.joining = true
+  // Nobody reaches a visitor who has left. `join` goes on, for it may have told the app of them already.
+  const abort = () => void hub.close(s)
+  signal?.addEventListener('abort', abort, { once: true })
   try {
-    if (!s.closed) dataOf(unlessError(await mod.join?.(s.conn())))
-    if (s.closed) return problemResponse(503, 'Connection closed before upgrade')
+    dataOf(unlessError(await mod.join?.(s.conn())))
   } catch (e) {
-    await hub.close(s, false)
+    hub.remove(s)
     if (e instanceof Response) return e
-    if (!isHttp(e)) console.error(`[fyrqo] channel ${name} join:`, e)
+    if (!isHttp(e)) s.report(e, 'join')
     const p = isHttp(e) ? problemOf(e.status, e.message) : problemOf(500)
     return problemJson(p, p.status)
   } finally {
+    s.joining = false
     signal?.removeEventListener('abort', abort)
   }
-  return s
+  if (!s.closed) return s
+  await s.leave()
+  return problemResponse(503, CLOSED)
 }
 
 /** A WebSocket's message gets its turn, or ends the connection when too many wait already. */
@@ -393,6 +503,8 @@ export async function receiveOr(
   max: number,
 ): Promise<void> {
   const text = typeof data === 'string' ? data : ''
+  // Answered while a handler works, too: the client takes no answer for a connection that died.
+  if (text === PING) return s.write(PONG)
   if (s.takes([text])) return s.receive(text, max)
   const left = s.hub.close(s)
   close(1008, TOO_MANY)
@@ -415,8 +527,7 @@ function hubFor(name: string, pubsub?: () => PubSub | undefined): Hub {
 }
 
 /** A WebSocket-like socket a host hands over after an upgrade. */
-export interface UpgradedSocket {
-  readonly bufferedAmount?: number
+export interface UpgradedSocket extends Way {
   send(text: string): void
   close(code?: number, reason?: string): void
   addEventListener(type: 'message', fn: (e: { data: unknown }) => void): void
@@ -424,7 +535,10 @@ export interface UpgradedSocket {
 }
 
 /** Host hook: `platform.upgradeWebSocket(request)` (Bun, Deno, Node through @fyrqo/serve). */
-export type UpgradeWebSocket = (request: Request) => { socket: UpgradedSocket; response: Response }
+export type UpgradeWebSocket = (
+  request: Request,
+  options?: { maxMessageBytes?: number },
+) => { socket: UpgradedSocket; response: Response }
 
 export interface ChannelRequest {
   name: string
@@ -434,16 +548,20 @@ export interface ChannelRequest {
   locals: Record<string, unknown>
   /** `ctx.platform` of the request (whatever the host passed); handlers see it as `conn.platform`. */
   platform?: unknown
-  /** Keeps the handlers of POSTed frames alive after the answer, on a host that ends a request with it. */
+  /** Keeps the channel's functions alive when their visitor has left, on a host that ends a request with that. */
   waitUntil?: (task: Promise<unknown>) => void
+  /** Hears of the unexpected errors of the channel's functions. Default: the log. */
+  report?: ChannelReport
+  /** Compares replies and events with the contract (`api.validateResponses`). */
+  check?: boolean
   upgrade?: UpgradeWebSocket | undefined
   /** The hub to use instead of this process's one for the channel (a Durable Object's). */
   hub?: Hub
   /** The app's broker (`drivers.pubsub`): the process's hub reaches the other instances through it. */
   pubsub?: () => PubSub | undefined
   /**
-   * Takes the server end of a `WebSocketPair` instead of `accept()` and listeners: the Durable
-   * Object host accepts it for hibernation and delivers its messages itself.
+   * Takes the server end of a `WebSocketPair` in place of `upgrade`: the Durable Object host
+   * accepts it for hibernation and delivers its messages itself.
    */
   hibernate?: (socket: UpgradedSocket, session: Session) => void
   options?: RealtimeOptions
@@ -454,69 +572,85 @@ export interface ChannelRequest {
 export const problemResponse = (status: number, detail: string): Response =>
   problemJson(problemOf(status, detail), status)
 
-/** The hub a request's connection joins: the one it brings (a Durable Object's), else the process's. */
-const hubOf = (r: ChannelRequest): Hub => r.hub ?? hubFor(r.name, r.pubsub)
+/** Opens the session a request asks for, in the hub it brings (a Durable Object's), else in the process's. */
+function openFor(
+  r: ChannelRequest,
+  maxQueued: number,
+  heartbeat?: number,
+): Promise<Session | Response> {
+  const { name, mod, locals, url, platform, report } = r
+  const { signal } = r.request
+  const hub = r.hub ?? hubFor(name, r.pubsub)
+  const compared = comparison(r.check, name, mod.contract)
+  const options = { maxQueued, heartbeat, report, comparison: compared, signal }
+  const opening = open(name, mod, locals, url, platform, hub, options)
+  r.waitUntil?.(opening)
+  return opening
+}
 
-async function upgradeChannel(
+/** The client of `s` has left. */
+function gone(r: ChannelRequest, s: Session): void {
+  const left = s.left()
+  r.waitUntil?.(left)
+}
+
+/** What makes the two ends of a WebSocket on Workers. */
+const socketPair = () =>
+  (globalThis as { WebSocketPair?: new () => { 0: unknown; 1: UpgradedSocket } }).WebSocketPair
+
+/**
+ * What gives a session its WebSocket: the room's Durable Object or the host, if one of them can. The isolate of a
+ * Worker cannot: a socket belongs to the request that opened it there, and what another visitor sends fails on it.
+ */
+function socketFor(
   r: ChannelRequest,
   max: number,
   maxQueued: number,
-): Promise<Response> {
-  const pair = (
-    globalThis as {
-      WebSocketPair?: new () => Record<number, UpgradedSocket & { accept(): void }>
+): ((s: Session) => Response) | undefined {
+  const { hibernate, upgrade } = r
+  const Pair = hibernate && socketPair()
+  if (Pair)
+    return (s) => {
+      const { 0: webSocket, 1: socket } = new Pair()
+      hibernate(socket, s)
+      return new Response(null, { status: 101, webSocket } as ResponseInit)
     }
-  ).WebSocketPair
-  if (!r.upgrade && !pair)
-    return problemResponse(426, 'This host cannot upgrade to WebSocket; use SSE')
-  const opened = await open(
-    r.name,
-    r.mod,
-    r.locals,
-    r.url,
-    r.platform,
-    hubOf(r),
-    false,
-    maxQueued,
-    r.request.signal,
-  )
-  if (opened instanceof Response) return opened
-  const s = opened
-  try {
-    if (pair && r.hibernate) {
-      const p = new (pair as new () => Record<number, UpgradedSocket & { accept(): void }>)()
-      r.hibernate(p[1] as UpgradedSocket, s)
-      return new Response(null, { status: 101, webSocket: p[0] } as ResponseInit)
-    }
-    let socket: UpgradedSocket
-    let response: Response
-    if (r.upgrade) ({ socket, response } = r.upgrade(r.request))
-    else {
-      const p = new (pair as new () => Record<number, UpgradedSocket & { accept(): void }>)()
-      const server = p[1] as UpgradedSocket & { accept(): void }
-      server.accept()
-      socket = server
-      response = new Response(null, { status: 101, webSocket: p[0] } as ResponseInit)
-    }
+  if (!upgrade) return undefined
+  return (s) => {
+    const { socket, response } = upgrade(r.request, { maxMessageBytes: max })
     const close = (code: number, reason: string): void => socket.close(code, reason)
     socket.addEventListener('message', (e) => void receiveOr(close, s, e.data, max))
-    socket.addEventListener('close', () => void s.hub.close(s))
+    socket.addEventListener('close', () => gone(r, s))
+    s.hangUp = () => socket.close(1001, 'Going away')
     s.attach((text) => {
-      // A client that can't keep up (hosts that report what's still unsent): disconnected, not
-      // buffered without end. It reconnects.
-      if ((socket.bufferedAmount ?? 0) + new TextEncoder().encode(text).byteLength > maxQueued) {
-        void s.hub.close(s)
+      // Known on hosts that report what is still unsent.
+      if ((socket.bufferedAmount ?? 0) > maxQueued) {
+        s.behind()
         socket.close(1013, 'Too far behind')
         return
       }
       try {
         socket.send(text)
       } catch {
-        void s.hub.close(s)
+        gone(r, s)
         socket.close()
       }
-    })
+    }, socket)
     return response
+  }
+}
+
+async function upgradeChannel(
+  r: ChannelRequest,
+  max: number,
+  maxQueued: number,
+): Promise<Response> {
+  const take = socketFor(r, max, maxQueued)
+  if (!take) return problemResponse(426, 'This host cannot upgrade to WebSocket; use SSE')
+  const s = await openFor(r, maxQueued)
+  if (s instanceof Response) return s
+  try {
+    return take(s)
   } catch {
     await s.hub.close(s)
     return problemResponse(400, 'WebSocket upgrade failed')
@@ -551,16 +685,7 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
       return problemResponse(400, 'WebTransport is not offered')
     const attach = r.platform[webTransportHost]
     if (typeof attach !== 'function') return problemResponse(400, 'Invalid WebTransport host')
-    const opened = await open(
-      r.name,
-      r.mod,
-      r.locals,
-      r.url,
-      r.platform,
-      hubOf(r),
-      false,
-      maxQueued,
-    )
+    const opened = await openFor(r, maxQueued)
     if (opened instanceof Response) return opened
     try {
       attach(opened, max, maxQueued)
@@ -576,44 +701,51 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
     return upgradeChannel(r, max, maxQueued)
   }
   if (!transports.includes('sse')) return problemResponse(400, 'SSE is not offered')
-  const opened = await open(
-    r.name,
-    r.mod,
-    r.locals,
-    r.url,
-    r.platform,
-    hubOf(r),
-    true,
-    maxQueued,
-    r.request.signal,
-  )
+  const opened = await openFor(r, maxQueued, heartbeat)
   if (opened instanceof Response) return opened
   const s = opened
   const enc = new TextEncoder()
   let timer: ReturnType<typeof setInterval> | undefined
+  let drained: (() => void) | undefined
+  // On Workers, outside a Durable Object, each POST is a request of its own. The host may end it before the client has
+  // taken anything, so its messages don't wait for that.
+  const waits = r.hub !== undefined || !socketPair()
   const body = new ReadableStream<Uint8Array>(
     {
       start(controller) {
+        s.hangUp = () => {
+          clearInterval(timer)
+          controller.close()
+        }
         const push = (chunk: Uint8Array): void => {
+          if ((controller.desiredSize ?? 0) < 0) {
+            clearInterval(timer)
+            controller.error(new Error('realtime: client too far behind'))
+            s.behind()
+            return
+          }
           try {
             controller.enqueue(chunk)
-            // A client that can't keep up: disconnected, not buffered without end. It reconnects.
-            if ((controller.desiredSize ?? 0) < 0) {
-              clearInterval(timer)
-              controller.error(new Error('realtime: client too far behind'))
-              void s.hub.close(s)
-            }
           } catch {
             // The client went away.
             clearInterval(timer)
           }
         }
-        s.attach((text) => push(enc.encode(`data: ${text}\n\n`)))
+        const way: Way = {
+          get bufferedAmount() {
+            return maxQueued - (controller.desiredSize ?? maxQueued)
+          },
+          drained(fn) {
+            drained = fn
+          },
+        }
+        s.attach((text) => push(enc.encode(`data: ${text}\n\n`)), waits ? way : undefined)
         if (!s.closed) timer = setInterval(() => push(enc.encode(': ping\n\n')), heartbeat)
       },
+      pull: () => drained?.(),
       cancel() {
         clearInterval(timer)
-        void s.hub.close(s)
+        gone(r, s)
       },
     },
     { highWaterMark: maxQueued, size: (chunk) => chunk?.byteLength ?? 0 },
@@ -625,6 +757,15 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
       'x-accel-buffering': 'no',
     },
   })
+}
+
+/** The server stops: ends the connections to an app's channels. Resolves when `leave` has run for each of them. */
+export async function closeChannels(channels: Record<string, ChannelModule>): Promise<void> {
+  const open = Object.entries(channels).flatMap(([name, mod]) =>
+    // Another app of this process may have a channel of the same name.
+    [...(hubs.get(name)?.sessions.values() ?? [])].filter((s) => s.mod === mod),
+  )
+  await Promise.all(open.map((s) => s.dismiss()))
 }
 
 /** Test helper: drops all hubs. */

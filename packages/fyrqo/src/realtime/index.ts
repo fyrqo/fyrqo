@@ -1,6 +1,7 @@
 export { type AsyncApiDocument, asyncapiDocument } from './asyncapi.ts'
 export {
   type ChannelContract,
+  type ChannelFunctions,
   type ClientEvents,
   type Contract,
   type ContractSchemas,
@@ -8,6 +9,7 @@ export {
   contractSchemas,
   type RpcCalls,
   type ServerEvents,
+  unhandled,
 } from './channel.ts'
 export {
   ChannelError,

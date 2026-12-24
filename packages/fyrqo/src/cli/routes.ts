@@ -3,11 +3,19 @@ import { readRuleExports } from '#compiler/rust'
 import { readEnv } from '#config'
 import {
   CACHE_GUARDED,
+  CHANNEL_PREFIX,
   ENV_ROUTES_EXCLUDE,
   ENV_ROUTES_INCLUDE,
   RATE_LIMIT_KEY,
 } from '#config/defaults'
-import { deployLists, describeLists, type RouteLists, routeKept, unmatched } from '#config/paths'
+import {
+  deployLists,
+  describeLists,
+  type RouteLists,
+  routeKept,
+  servedByAll,
+  unmatched,
+} from '#config/paths'
 import { buildRules, fileRoute, type ResolvedRules, RULE_KEYS, routeTargets } from '#router/rules'
 import { scanRoutes } from '#router/scan'
 import type { RulesByPath } from '#spec'
@@ -16,7 +24,7 @@ import { type AppGates, type ServerCached, serverCached } from './render-options
 /** One route as `fyrqo routes` shows it. */
 export interface RouteLine {
   pattern: string
-  kind: 'page' | 'endpoint' | 'page + endpoint'
+  kind: 'page' | 'endpoint' | 'page + endpoint' | 'channel'
   served: boolean
   /** An endpoint's layouts, outermost first (`admin/+layout`): their guards, rules, hooks and `docs` cover it. */
   layouts?: readonly string[]
@@ -31,8 +39,8 @@ export interface RouteLine {
 
 /**
  * Every route the app has, whether `backend.routes`, narrowed by the deploy-time lists, serves it, and its rules:
- * the config's path rules that match its pattern, its layouts', its own, its methods' (RFC 0019 §7). `app`: what of
- * the app comes before every answer, with the file of its hooks.
+ * the config's path rules that match its pattern, its layouts', its own, its methods' (RFC 0019 §7). Then its realtime
+ * channels (`channels`, by name). `app`: what of the app comes before every answer, with the file of its hooks.
  */
 export async function routeReport(
   routesDir: string,
@@ -40,7 +48,11 @@ export async function routeReport(
   apiBase?: string,
   paths?: readonly RulesByPath[],
   endpoints?: ReadonlyMap<string, string>,
-  { hooks, ...app }: AppGates & { hooks?: string | undefined } = {},
+  {
+    hooks,
+    channels = [],
+    ...app
+  }: AppGates & { hooks?: string | undefined; channels?: readonly string[] } = {},
 ): Promise<{ routes: RouteLine[]; unmatched: string[] }> {
   const { routes } = await scanRoutes(routesDir, { apiBase, endpoints })
   const deployed = deployLists(readEnv(ENV_ROUTES_INCLUDE), readEnv(ENV_ROUTES_EXCLUDE))
@@ -86,11 +98,17 @@ export async function routeReport(
       }
     })
     .sort((a, b) => a.pattern.localeCompare(b.pattern))
+  const live = channels.map((name): RouteLine => {
+    const pattern = CHANNEL_PREFIX + name
+    const served = servedByAll([lists, deployed], pattern)
+    return { pattern, kind: 'channel', served, rules: [], computed: [] }
+  })
+  const all = [...lines, ...live]
   return {
-    routes: lines,
+    routes: all,
     unmatched: unmatched(
       lists,
-      routes.map((r) => r.pattern),
+      all.map((r) => r.pattern),
     ),
   }
 }
@@ -99,12 +117,13 @@ export async function routeReport(
 export function formatRouteReport(
   report: { routes: RouteLine[]; unmatched: string[] },
   lists: RouteLists | undefined,
+  bodyBytes?: number,
 ): string {
   const width = Math.max(5, ...report.routes.map((r) => r.pattern.length))
   const rows = report.routes.flatMap((r) => [
     `${r.served ? '✓' : '·'} ${r.pattern.padEnd(width)}  ${r.kind}${r.served ? '' : '  (left out)'}`,
     ...(r.layouts ? [`    layouts ${r.layouts.join(', ') || 'none'}`] : []),
-    ...r.rules.flatMap(ruleLines),
+    ...r.rules.flatMap((rule) => ruleLines(rule, bodyBytes)),
     ...r.computed.map((c) => `    ? ${c}: not a literal, known when the route runs`),
   ])
   const served = report.routes.filter((r) => r.served).length
@@ -120,12 +139,15 @@ export function formatRouteReport(
  * One line per rule of a page or method: its value, and where it came from. A plugin's key (RFC 0031) as JSON. A route
  * only the server caches says so, with the `cache` to export when its answer is for everybody.
  */
-function ruleLines({ target, rules, cached }: RouteLine['rules'][number]): string[] {
+function ruleLines(
+  { target, rules, cached }: RouteLine['rules'][number],
+  bodyBytes: number | undefined,
+): string[] {
   const line = (key: string, value: string, from = rules.from[key]) =>
     `    ${target.padEnd(7)} ${key}: ${value}  ← ${from}`
   return [
     ...RULE_KEYS.filter((key) => rules.from[key] !== undefined).map((key) =>
-      line(key, rules.off.includes(key) ? 'off' : describeRule(rules, key)),
+      line(key, rules.off.includes(key) ? 'off' : describeRule(rules, key, bodyBytes)),
     ),
     ...(cached
       ? [
@@ -143,7 +165,11 @@ function ruleLines({ target, rules, cached }: RouteLine['rules'][number]): strin
 }
 
 /** A rule's value in words. */
-function describeRule(rules: ResolvedRules, key: (typeof RULE_KEYS)[number]): string {
+function describeRule(
+  rules: ResolvedRules,
+  key: (typeof RULE_KEYS)[number],
+  bodyBytes = Number.POSITIVE_INFINITY,
+): string {
   switch (key) {
     case 'rateLimit': {
       const r = rules.rateLimit?.rule
@@ -159,7 +185,7 @@ function describeRule(rules: ResolvedRules, key: (typeof RULE_KEYS)[number]): st
       return c ? `origins ${c.origins.join(', ')}` : 'off'
     }
     case 'bodyLimit':
-      return `${rules.bodyLimit} bytes`
+      return `${rules.bodyLimit} bytes${(rules.bodyLimit ?? 0) > bodyBytes ? ` (server.limits.bodyBytes stops at ${bodyBytes})` : ''}`
     case 'timeout':
       return `${rules.timeout} ms`
     case 'revalidate': {

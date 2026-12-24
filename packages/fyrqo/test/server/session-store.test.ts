@@ -9,7 +9,8 @@ import { join } from 'node:path'
 import { SESSION_IDLE, SESSION_MAX_AGE } from '#config/defaults'
 import type { SessionValues } from '#router'
 import { memoryKv } from '../../src/data/index.ts'
-import { createHandler } from '../../src/server/handler.ts'
+import { type App, createHandler } from '../../src/server/handler.ts'
+import { SSRNode } from '../../src/server/runtime.ts'
 import {
   kvSessionStore,
   memorySessionStore,
@@ -74,8 +75,13 @@ function flaky(inner: SessionStore, failing: Set<string>): SessionStore {
 }
 
 /** `POST /login` signs in (a new id), `GET /me` needs a session, `DELETE /me` signs out. */
-function app(store: SessionStore, session: { idle?: number; maxAge?: number } = {}) {
+function app(
+  store: SessionStore,
+  session: { idle?: number; maxAge?: number } = {},
+  more: Partial<App> = {},
+) {
   return createHandler({
+    ...more,
     manifest: { islands: {}, loader: '' },
     routes: [
       {
@@ -257,6 +263,73 @@ describe('a store that throws fails the request closed', () => {
       console.error = log
     }
     expect(String(errors.flat())).toContain('session store: get failed')
+  })
+
+  test("handleError hears of it once, the log names the request, and a browser gets the app's error page", async () => {
+    const failing = new Set<string>()
+    const heard: string[] = []
+    const handle = app(
+      flaky(memorySessionStore(), failing),
+      {},
+      {
+        hooks: {
+          handleError: ({ error, ctx, status, where }) =>
+            void heard.push(`${ctx.requestId} ${where} ${status} ${error}`),
+        },
+        fallbacks: [
+          {
+            pattern: '/',
+            error: {
+              page: { default: (p) => new SSRNode(`<h1>Sorry: ${p.message}</h1>`) as never },
+              layouts: [
+                // A layout that greets the visitor: it cannot, and the page comes without it.
+                {
+                  loader: (ctx) => ctx.session.get('userId'),
+                  default: (p) => p.children as never,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    )
+    const sid = sidOf(await login(handle)) ?? ''
+    const ask = async (method: string, path: string, id: string, accept: string) => {
+      const lines: string[] = []
+      const log = console.error
+      console.error = (...args: unknown[]) => void lines.push(String(args[0]))
+      heard.length = 0
+      try {
+        const answer = await handle(
+          new Request(`http://localhost${path}`, {
+            method,
+            headers: { accept, cookie: sid, 'x-request-id': id },
+          }),
+          { env },
+        )
+        return { answer, body: await answer.text(), lines }
+      } finally {
+        console.error = log
+      }
+    }
+    failing.add('get')
+    const page = await ask('GET', '/nowhere', 'read-1', 'text/html')
+    expect(page.answer.status).toBe(500)
+    expect(page.body).toContain('<h1>Sorry: Something went wrong</h1>')
+    expect(page.answer.headers.get('cache-control')).toBe('no-store')
+    expect(heard[0]).toBe('read-1 request 500 Error: [fyrqo] session store: get failed')
+    expect(page.lines[0]).toBe('[fyrqo] /nowhere (request read-1):')
+    const data = await ask('GET', '/me', 'read-2', 'application/json')
+    expect(data.answer.status).toBe(500)
+    expect(JSON.parse(data.body)).toMatchObject({ status: 500, message: 'Something went wrong' })
+    expect(heard).toEqual(['read-2 request 500 Error: [fyrqo] session store: get failed'])
+    failing.clear()
+    failing.add('delete')
+    const out = await ask('DELETE', '/me', 'write-1', 'application/json')
+    expect(out.answer.status).toBe(500)
+    expect(JSON.parse(out.body)).toMatchObject({ status: 500, message: 'Something went wrong' })
+    expect(heard).toEqual(['write-1 request 500 Error: [fyrqo] session store: delete failed'])
+    expect(out.lines).toEqual(['[fyrqo] /me (request write-1):'])
   })
 })
 

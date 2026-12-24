@@ -2,10 +2,12 @@
 //! carries many requests at once; each request is its own task.
 
 use crate::host::Limits;
+use crate::http2::PIECE;
 use crate::server::{Conn, Server};
 use bytes::{Buf, Bytes};
 use fyrqo::Body;
 use fyrqo::defaults as d;
+use h3::error::Code;
 use http_body_util::BodyExt;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -25,8 +27,8 @@ pub fn endpoint(addr: SocketAddr, mut tls: rustls::ServerConfig) -> Result<quinn
     quinn::Endpoint::server(config, addr).map_err(|e| format!("[fyrqo] HTTP/3 on UDP {addr}: {e}"))
 }
 
-/// Stop accepting connections on shutdown. Each existing connection drains under the host's deadline.
-/// `client`: mutual TLS's verifier, for `ctx.tls.peer`.
+/// Stop accepting connections on shutdown. Each existing connection drains under the host's deadline, at which `stop`
+/// changes once more. `client`: mutual TLS's verifier, for `ctx.tls.peer`.
 pub(crate) async fn serve(
     endpoint: quinn::Endpoint,
     server: Arc<Server>,
@@ -47,9 +49,21 @@ pub(crate) async fn serve(
         }
     }
     endpoint.set_server_config(None);
-    while connections.join_next().await.is_some() {}
+    tokio::select! {
+        () = async { while connections.join_next().await.is_some() {} } => {}
+        _ = stop.changed() => {}
+    }
     endpoint.close(0u32.into(), b"shutting down");
-    endpoint.wait_idle().await;
+    // Each client hears of the end, also at the deadline: over UDP nobody else tells it. That is sent at once. Quinn
+    // would answer late packets for three timeouts of the line more, seconds on a slow one.
+    let _ = tokio::time::timeout(look(), endpoint.wait_idle()).await;
+}
+
+/// How often `arrived` looks within `HTTP3_SILENCE`.
+const LOOKS: u32 = 8;
+
+fn look() -> Duration {
+    Duration::from_millis(d::HTTP3_SILENCE) / LOOKS
 }
 
 async fn connection(
@@ -78,6 +92,7 @@ async fn connection(
     let turns = Arc::new(Semaphore::new(usize::try_from(d::HTTP3_HEADERS_AT_ONCE).unwrap_or(1)));
     let runs = crate::visitor::runs();
     let mut requests = JoinSet::new();
+    let mut asked = false;
     loop {
         let resolver = tokio::select! {
             biased;
@@ -88,6 +103,7 @@ async fn connection(
                 resolver
             }
         };
+        asked = true;
         let server = server.clone();
         let peer = peer.clone();
         let (turns, runs) = (turns.clone(), runs.clone());
@@ -104,12 +120,23 @@ async fn connection(
             let _ = respond(request, stream, &server, peer, &runs, limits.request_timeout).await;
         });
     }
-    // GOAWAY names the first unaccepted stream. Sending FIN queues bytes in Quinn, so an
-    // active peer must be able to read the tail of its response before we drop the connection.
+    // GOAWAY names the first unaccepted stream.
     let _ = h3.shutdown(1).await;
-    if !requests.is_empty() {
+    if asked {
         while requests.join_next().await.is_some() {}
-        conn.closed().await;
+        arrived(&conn).await;
+    }
+}
+
+/// Waits until the client has what it was sent, also of answers whose tasks are done: their bytes wait in Quinn, which
+/// lets them go with the connection. The client closes then, or has nothing more to acknowledge.
+async fn arrived(conn: &quinn::Connection) {
+    let heard = || conn.stats().udp_rx.datagrams;
+    let (mut last, mut silent) = (heard(), 0);
+    while silent < LOOKS && tokio::time::timeout(look(), conn.closed()).await.is_err() {
+        let now = heard();
+        silent = if now == last { silent + 1 } else { 0 };
+        last = now;
     }
 }
 
@@ -138,12 +165,30 @@ where
     });
     let (parts, ()) = request.into_parts();
     let response = server.answer(http::Request::from_parts(parts, Body::stream(chunks)), peer, runs).await;
-    let (parts, mut body) = response.into_parts();
+    let (mut parts, mut body) = response.into_parts();
+    // They say something of an HTTP/1.1 connection. A client refuses an HTTP/3 answer that has one (RFC 9114, section
+    // 4.2). hyper leaves them out over HTTP/2.
+    for name in ["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"] {
+        parts.headers.remove(name);
+    }
     send.send_response(http::Response::from_parts(parts, ())).await?;
     while let Some(frame) = body.frame().await {
-        let Ok(frame) = frame else { break };
-        if let Ok(data) = frame.into_data() {
-            send.send_data(data).await?;
+        let Ok(frame) = frame else {
+            // What the client has so far must not pass for the whole answer.
+            send.stop_stream(Code::H3_INTERNAL_ERROR);
+            return Ok(());
+        };
+        let mut data = frame.into_data().unwrap_or_default();
+        while !data.is_empty() {
+            let piece = data.split_to(data.len().min(PIECE));
+            match tokio::time::timeout(request_timeout, send.send_data(piece)).await {
+                Ok(sent) => sent?,
+                Err(_) => {
+                    // The client takes nothing of it.
+                    send.stop_stream(Code::H3_REQUEST_CANCELLED);
+                    return Ok(());
+                }
+            }
         }
     }
     send.finish().await

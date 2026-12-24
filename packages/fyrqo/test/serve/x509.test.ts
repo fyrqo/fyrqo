@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ipBytes, ipText } from '#config/ip'
 import {
   bits,
   children,
@@ -17,7 +18,7 @@ import {
   utf8,
 } from '../../src/serve/der.ts'
 import { selfSignedFiles } from '../../src/serve/hosts/certs.ts'
-import { certificateFacts, ipBytes, ipText, peerOf, selfSigned } from '../../src/serve/x509.ts'
+import { certificateFacts, peerOf, selfSigned } from '../../src/serve/x509.ts'
 
 const fixtures = join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures')
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-x509-'))
@@ -137,6 +138,10 @@ describe('a self-signed certificate', () => {
     expect(again).toEqual({ ...first, made: false })
     const renamed = await selfSignedFiles(kept, [...names, 'app.example'], 90)
     expect(renamed.made).toBe(true)
+    // The key of another certificate beside it: a new pair.
+    writeFileSync(join(kept, 'key.pem'), first.key)
+    expect((await selfSignedFiles(kept, [...names, 'app.example'], 90)).made).toBe(true)
+    expect((await selfSignedFiles(kept, [...names, 'app.example'], 90)).made).toBe(false)
     // Past its last day: a new one.
     const later = new Date(Date.now() + 91 * 86_400_000)
     const renewed = await selfSignedFiles(kept, [...names, 'app.example'], 90, later)

@@ -11,7 +11,7 @@ import {
   parseSync,
 } from 'oxc-parser'
 import { type AnyNode, anyNode, asNode, asNodes, unwrapTs } from './ast.ts'
-import { nameOf, patternNames, scopeNames, visit } from './routes.ts'
+import { clientOnly, nameOf, patternNames, scopeNames, visit } from './routes.ts'
 
 const REACTIVE_IMPORTS = new Set([
   'signal',
@@ -93,6 +93,8 @@ export interface ModuleOutline {
   exports: ReadonlyMap<string, string | ImportedName>
   /** `export * from`. */
   all: readonly string[]
+  /** `export const ssr = false`: a page that asks for the browser itself. */
+  clientOnly: boolean
 }
 
 /** How the caller finds and reads the app's modules. */
@@ -211,7 +213,7 @@ function readUses(
 const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
 
 /** What a module imports, exports and declares, before anybody asks what that uses. */
-export function moduleNames(program: Program): Omit<ModuleOutline, 'declared'> & {
+export function moduleNames(program: Program): Omit<ModuleOutline, 'declared' | 'clientOnly'> & {
   /** The value or the declaration of each name. `default`: a default export that has no name. */
   nodes: ReadonlyMap<string, AnyNode | undefined>
 } {
@@ -278,8 +280,9 @@ export function moduleOutline(file: string, source: string): ModuleOutline | und
     if (errors.some((e) => e.severity === 'Error')) return undefined
     const { imports, exports, all, nodes } = moduleNames(program)
     const declared = new Map<string, Declared>()
+    const outline = { imports, declared, exports, all, clientOnly: clientOnly(program) }
     // Nobody can ask for a name of a module that exports none, such as a CommonJS bundle.
-    if (exports.size === 0 && all.length === 0) return { imports, declared, exports, all }
+    if (exports.size === 0 && all.length === 0) return outline
     for (const [name, node] of nodes)
       declared.set(name, {
         uses: new Set(),
@@ -293,7 +296,7 @@ export function moduleOutline(file: string, source: string): ModuleOutline | und
     // A statement is nobody's value, but it can give a name one: `stores.cart = cart`.
     for (const stmt of program.body)
       if (stmt.type.endsWith('Statement')) readUses(anyNode(stmt), [], declared, imports)
-    return { imports, declared, exports, all }
+    return outline
   } catch (e) {
     if (e instanceof RangeError) return undefined
     throw e

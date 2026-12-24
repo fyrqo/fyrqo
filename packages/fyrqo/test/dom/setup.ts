@@ -13,6 +13,7 @@ if (!GlobalRegistrator.isRegistered) {
     Headers: globalThis.Headers,
     fetch: globalThis.fetch,
     ReadableStream: globalThis.ReadableStream,
+    TransformStream: globalThis.TransformStream,
     URL: globalThis.URL,
     URLSearchParams: globalThis.URLSearchParams,
     AbortController: globalThis.AbortController,

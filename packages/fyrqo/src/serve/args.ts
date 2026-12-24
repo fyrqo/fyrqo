@@ -1,4 +1,4 @@
-import { readEnv, reserveFor } from '#config'
+import { checkOwnArgs, readEnv, reserveFor } from '#config'
 import {
   ENV_HOST,
   ENV_JOBS,
@@ -13,6 +13,7 @@ import {
   SERVER_PORT,
   SERVER_WORKERS,
 } from '#config/defaults'
+import { listOf } from '#config/paths'
 import type { TlsOptions } from '#spec'
 import { type Address, addresses } from './listen.ts'
 import type { ServeOptions } from './types.ts'
@@ -35,29 +36,42 @@ export interface Args {
   jobs?: JobsMode
 }
 
+const OPTIONS = ['--port', '--host', '--include', '--exclude', '--workers', '--usage', '--jobs']
+const FLAGS = OPTIONS.join(', ').replace(/, (?=\S+$)/, ' and ')
+
+/** A port as it is written in `name`, an option or a variable: a number in digits, as the Rust server reads it. */
+function portOf(name: string, text: string): number {
+  const port = /^\d+$/.test(text.trim()) ? Number(text) : Number.NaN
+  if (port <= 65_535) return port
+  throw new Error(`[fyrqo] invalid ${name} "${text}": a port is a whole number from 0 to 65535`)
+}
+
 /**
  * Command line flags a built server understands: `--port`, `--host`, `--workers`, `--jobs on|off|only`, and
- * `--include` / `--exclude` (comma-separated paths: they narrow the build's route lists).
+ * `--include` / `--exclude` (comma-separated paths: they narrow the build's route lists; given twice, both count).
+ * Any other stops it, since `--exlude /admin` would serve what it should leave out. What follows `--` is the app's.
  */
 export function parseArgs(argv: readonly string[]): Args {
+  checkOwnArgs(argv, OPTIONS)
   const out: Args = {}
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i] as string
-    const [name, inline] =
-      arg.startsWith('--') && arg.includes('=') ? arg.split('=', 2) : [arg, undefined]
+  for (let i = 0; i < argv.length && argv[i] !== '--'; i++) {
+    const [, name, inline] = /^(--?[a-z][^=]*)(?:=(.*))?$/is.exec(argv[i] ?? '') ?? []
+    if (!name) continue
     const value = (): string => {
       const v = inline ?? argv[++i]
-      if (v === undefined) throw new Error(`[fyrqo] ${name} needs a value`)
+      if (!v || (inline === undefined && v.startsWith('--')))
+        throw new Error(`[fyrqo] ${name} needs a value`)
       return v
     }
-    if (name === '--port') {
-      const port = Number(value())
-      if (!Number.isInteger(port) || port < 0 || port > 65_535)
-        throw new Error(`[fyrqo] invalid --port`)
-      out.port = port
-    } else if (name === '--host') out.host = value()
-    else if (name === '--include') out.include = value()
-    else if (name === '--exclude') out.exclude = value()
+    const paths = (before: string | undefined): string => {
+      const list = value()
+      if (!listOf(list)) throw new Error(`[fyrqo] ${name} needs a value`)
+      return before ? `${before},${list}` : list
+    }
+    if (name === '--port') out.port = portOf(name, value())
+    else if (name === '--host') out.host = value()
+    else if (name === '--include') out.include = paths(out.include)
+    else if (name === '--exclude') out.exclude = paths(out.exclude)
     else if (name === '--mode')
       throw new Error(
         '[fyrqo] --mode is gone: --include <paths> or --exclude <paths> narrow the routes this server serves',
@@ -75,7 +89,10 @@ export function parseArgs(argv: readonly string[]): Args {
       const mode = value()
       if (!isJobsMode(mode)) throw new Error('[fyrqo] --jobs must be on, off or only')
       out.jobs = mode
-    }
+    } else
+      throw new Error(
+        `[fyrqo] unknown option ${name}: a server reads ${FLAGS}. What follows \`--\` is the app's own.`,
+      )
   }
   return out
 }
@@ -99,6 +116,9 @@ function workersOf(flag: Workers | undefined, option: Workers | undefined): Work
   return fromEnv ?? option ?? SERVER_WORKERS
 }
 
+/** Who set it to keep the pages off this server gets them served, so it must not go unsaid. */
+const MODE_GONE = `[fyrqo] FYRQO_MODE is gone and does nothing: ${ENV_ROUTES_INCLUDE} or ${ENV_ROUTES_EXCLUDE} narrow the routes this server serves`
+
 /** The options a host starts with: flags, environment variables, options and defaults applied. */
 export type Deployed = Omit<ServeOptions, 'tls'> & {
   port: number
@@ -115,12 +135,12 @@ export type Deployed = Omit<ServeOptions, 'tls'> & {
 
 /**
  * `--port` / `PORT` and `--host` / `HOST`: the address given at deploy time, when one is. An empty variable is one
- * that is not set, as on the Rust server.
+ * that is not set, and a `PORT` that is no port stops the start, as on the Rust server.
  */
 export function deployAddress(args: Args): { port: number | undefined; host: string | undefined } {
   const port = readEnv(ENV_PORT)
   return {
-    port: args.port ?? (port ? Number(port) : undefined),
+    port: args.port ?? (port?.trim() ? portOf(ENV_PORT, port) : undefined),
     host: args.host ?? (readEnv(ENV_HOST) || undefined),
   }
 }
@@ -153,6 +173,7 @@ export function withDeployArgs(options: ServeOptions, argv: readonly string[] = 
   const tls = tlsOf(options)
   const ignored = tlsIgnored(options)
   if (ignored) notes.push(ignored)
+  if (readEnv('FYRQO_MODE')) notes.push(MODE_GONE)
   return {
     ...rest,
     ...(args.reserve === undefined ? {} : { reserve: args.reserve }),

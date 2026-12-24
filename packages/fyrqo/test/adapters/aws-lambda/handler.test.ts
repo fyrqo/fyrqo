@@ -49,12 +49,15 @@ afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
 })
 
-/** The generated function around `app`. */
-async function load(app: App): Promise<Lambda> {
+/** The generated function around `app`, built with `server` in the config. */
+async function load(app: App, server: Record<string, unknown> = {}): Promise<Lambda> {
   const dir = mkdtempSync(join(tmpdir(), 'fyrqo-lambda-'))
   dirs.push(dir)
   const file = join(dir, 'app.mjs')
-  writeFileSync(file, 'export const handler = globalThis.__answer')
+  writeFileSync(
+    file,
+    `export const handler = globalThis.__answer; export const serveOptions = ${JSON.stringify(server)}`,
+  )
   ;(globalThis as { __answer?: App }).__answer = app
   writeFileSync(join(dir, 'index.mjs'), HANDLER.replace('__SERVER_ENTRY__', JSON.stringify(file)))
   return import(join(dir, 'index.mjs'))
@@ -94,6 +97,231 @@ test('a named stage is removed as a whole segment and visitor addresses follow t
       { rawPath: path, requestContext: { stage: 'test', http: { sourceIp } } },
     )
     expect(JSON.parse(reply.body)).toEqual([sourceIp, target])
+  }
+})
+
+/** What the app sees of a request; two cookies go back. */
+const seen: App = async (request, { clientAddress }) => {
+  const url = new URL(request.url)
+  const seen = {
+    asked: `${request.method} ${url.origin}${url.pathname}`,
+    to: url.searchParams.getAll('to'),
+    cookie: request.headers.get('cookie'),
+    language: request.headers.get('accept-language'),
+    body: await request.text(),
+    clientAddress,
+  }
+  const answer = new Response(JSON.stringify(seen), {
+    headers: { 'content-type': 'application/json' },
+  })
+  answer.headers.append('set-cookie', 'a=1; Path=/')
+  answer.headers.append('set-cookie', 'b=2; Path=/')
+  return answer
+}
+
+const LISTS = {
+  Host: ['x.dev'],
+  Cookie: ['a=1', 'b=2'],
+  'Accept-Language': ['de'],
+  'X-Forwarded-For': ['192.0.2.1'],
+  'X-Forwarded-Proto': ['https'],
+}
+const LAST = {
+  host: 'x.dev',
+  cookie: 'a=1; b=2',
+  'accept-language': 'de',
+  'x-forwarded-for': '192.0.2.1',
+  'x-forwarded-proto': 'https',
+}
+const COOKIES = ['a=1; Path=/', 'b=2; Path=/']
+const LOGIN = { path: '/login', httpMethod: 'POST', body: 'bmFtZT1B', isBase64Encoded: true }
+const [DECODED, RAW] = [{ to: ['/me', 'b&c'] }, { to: ['%2Fme', 'b%26c'] }]
+const identity = { sourceIp: '192.0.2.1' }
+
+/** One request, as each service of AWS sends it, and where it takes the answer's cookies from. */
+const CALLERS = {
+  'a REST API': [
+    {
+      ...LOGIN,
+      headers: { Host: 'x.dev', Cookie: 'b=2' },
+      multiValueHeaders: LISTS,
+      queryStringParameters: { to: 'b&c' },
+      multiValueQueryStringParameters: DECODED,
+      // Its stage is not in the path, even when a page has the same name.
+      requestContext: { stage: 'login', identity },
+    },
+    { multiValueHeaders: { 'content-type': ['application/json'], 'set-cookie': COOKIES } },
+  ],
+  'an HTTP API with payload 1.0': [
+    {
+      ...LOGIN,
+      version: '1.0',
+      path: '/test/login',
+      multiValueHeaders: LISTS,
+      multiValueQueryStringParameters: DECODED,
+      requestContext: { stage: 'test', identity },
+    },
+    { multiValueHeaders: { 'content-type': ['application/json'], 'set-cookie': COOKIES } },
+  ],
+  'a load balancer that sends lists': [
+    {
+      ...LOGIN,
+      multiValueHeaders: LISTS,
+      multiValueQueryStringParameters: RAW,
+      requestContext: { elb: { targetGroupArn: 'arn' } },
+    },
+    { multiValueHeaders: { 'content-type': ['application/json'], 'set-cookie': COOKIES } },
+  ],
+  'a load balancer': [
+    {
+      ...LOGIN,
+      headers: LAST,
+      queryStringParameters: { to: 'b%26c' },
+      requestContext: { elb: { targetGroupArn: 'arn' } },
+    },
+    {
+      headers: {
+        'content-type': 'application/json',
+        'set-cookie': 'a=1; Path=/',
+        'Set-cookie': 'b=2; Path=/',
+      },
+    },
+  ],
+  'a function URL': [
+    {
+      version: '2.0',
+      rawPath: '/login',
+      rawQueryString: 'to=%2Fme&to=b%26c',
+      headers: { ...LAST, cookie: undefined },
+      cookies: ['a=1', 'b=2'],
+      requestContext: { stage: '$default', http: { method: 'POST', sourceIp: '192.0.2.1' } },
+      body: LOGIN.body,
+      isBase64Encoded: true,
+    },
+    { headers: { 'content-type': 'application/json' }, cookies: COOKIES },
+  ],
+}
+
+test.each(Object.entries(CALLERS))(
+  '%s: the request arrives and is answered in its form',
+  async (caller, [event, head]) => {
+    const { body, ...answer } = await lambda(seen, event)
+    expect(JSON.parse(body)).toEqual({
+      asked: 'POST https://x.dev/login',
+      to: caller === 'a load balancer' ? ['b&c'] : ['/me', 'b&c'],
+      cookie: 'a=1; b=2',
+      language: 'de',
+      body: 'name=A',
+      clientAddress: '192.0.2.1',
+    })
+    expect(answer).toEqual({ statusCode: 200, isBase64Encoded: false, ...head })
+  },
+)
+
+/** A load balancer's event: it passes on the path and the headers as the visitor wrote them. */
+const balanced = (path: string, headers: Record<string, string> = {}) => ({
+  path,
+  httpMethod: 'GET',
+  headers: { host: 'x.dev', 'x-forwarded-for': '192.0.2.1', ...headers },
+  requestContext: { elb: {} },
+})
+
+test.each([
+  ['/ä b', '/%C3%A4%20b'],
+  ['/a%2Fb', '/a%2Fb'],
+  ['/what?', '/what%3F'],
+  ['/c#', '/c%23'],
+  ['/50%', '/50%25'],
+  ['/a\\b', '/a%5Cb'],
+  ['/a\nb ', '/a%0Ab%20'],
+])('a path that AWS decoded (%j) stays the one that was asked for', async (rawPath, path) => {
+  const { body } = await lambda((r) => Response.json(new URL(r.url).pathname), {
+    ...EVENT,
+    rawPath,
+  })
+  expect(JSON.parse(body)).toBe(path)
+})
+
+test('a `Host` that is no host is answered with a 400, like on the other servers', async () => {
+  let asked = 0
+  const { handler } = await load((request) => {
+    asked++
+    return Response.json(request.url)
+  })
+  for (const host of ['x.dev/other', 'x.dev?', 'x.dev#', 'name@x.dev', 'x dev', '']) {
+    const answer = await handler(balanced('/data', { host }), {})
+    expect(answer).toMatchObject({ statusCode: 400, body: 'Bad Request: invalid Host header' })
+  }
+  expect(asked).toBe(0)
+  for (const host of ['x.dev:8080', '192.0.2.8', '[2001:db8::1]:8080'])
+    expect(JSON.parse((await handler(balanced('/data', { host }), {})).body)).toBe(
+      `https://${host}/data`,
+    )
+})
+
+test('a header is one, in whatever capitals and letters it comes', async () => {
+  const { body } = await lambda((request) => Response.json(Object.fromEntries(request.headers)), {
+    ...balanced('/data'),
+    multiValueHeaders: {
+      Host: ['x.dev'],
+      Cookie: ['a=1'],
+      cookie: ['b=2', 'c=3'],
+      Accept: ['text/html'],
+      accept: ['image/png'],
+      'X-Empty': [''],
+      'X-Name': ['é→'],
+    },
+  })
+  expect(JSON.parse(body)).toEqual({
+    host: 'x.dev',
+    cookie: 'a=1; b=2; c=3',
+    accept: 'text/html, image/png',
+    'x-empty': '',
+    // The bytes of the letters, as Node reads them.
+    'x-name': Buffer.from('é→').toString('latin1'),
+  })
+})
+
+test('an event without a path is no request: no page answers it, and the log says why', async () => {
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const { handler } = await load(() => Response.json('home'))
+    expect(await handler({ warmer: true }, {})).toBeUndefined()
+    expect(warn.mock.calls).toEqual([[expect.stringContaining('no HTTP request')]])
+  } finally {
+    warn.mockRestore()
+  }
+})
+
+test('server.trustProxy: visitors behind one CDN have their own addresses, and nobody writes theirs', async () => {
+  const address: App = (_, { clientAddress }) => Response.json(clientAddress ?? null)
+  // What each visitor sent, what the CDN added, and what the function URL added: the CDN's own address.
+  const from = (visitor: string, sent = '') => ({
+    ...EVENT,
+    headers: { host: 'x.dev', 'x-forwarded-for': `${sent}${visitor}, 203.0.113.9` },
+    requestContext: { http: { sourceIp: '203.0.113.9' } },
+  })
+  const asked = async (server: Record<string, unknown>, event: unknown): Promise<unknown> =>
+    JSON.parse((await (await load(address, server)).handler(event, {})).body)
+  const behind = { trustProxy: 1 }
+  expect(await asked(behind, from('192.0.2.1'))).toBe('192.0.2.1')
+  expect(await asked(behind, from('192.0.2.2'))).toBe('192.0.2.2')
+  expect(await asked(behind, from('192.0.2.2', '198.51.100.7, '))).toBe('192.0.2.2')
+  // Without the setting the header is only what somebody wrote.
+  expect(await asked({}, from('192.0.2.1'))).toBe('203.0.113.9')
+  // A load balancer names nobody itself: the last entry is its own.
+  const balancer = (forwarded: string) => balanced('/data', { 'x-forwarded-for': forwarded })
+  expect(await asked({}, balancer('198.51.100.7, 192.0.2.3'))).toBe('192.0.2.3')
+  expect(await asked(behind, balancer('192.0.2.4, 203.0.113.9'))).toBe('192.0.2.4')
+})
+
+test('a realtime channel is refused at once: a function keeps no connection open', async () => {
+  const { handler } = await load(() => new Response(new ReadableStream()))
+  // Escaped too: the app reads both as one address.
+  for (const path of ['/_fyrqo/ch/chat', '/%5Ffyrqo/c%68/chat']) {
+    const answer = await Promise.race([handler(balanced(path), {}), Bun.sleep(1000)])
+    expect(answer).toMatchObject({ statusCode: 501, isBase64Encoded: false })
+    expect(JSON.parse(answer?.body ?? '')).toMatchObject({ status: 501, title: 'Not Implemented' })
   }
 })
 

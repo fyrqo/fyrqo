@@ -4,6 +4,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { builtEndpoints } from '#adapters/utils/endpoints'
 import { OUT_DIR } from '#config/defaults'
 import { SERVICE_FILE } from '#config/defaults-services'
 import { isRecord } from '#config/guards'
@@ -16,6 +17,7 @@ import {
   withDeployArgs,
 } from '#serve'
 import { type ListeningApp, sharedAddresses } from './addresses.ts'
+import type { SharedSchedules } from './shared-schedules.ts'
 import { onEachSignal } from './signals.ts'
 
 /** Where `start()` finds the service, and how it is deployed. */
@@ -44,6 +46,17 @@ function readJson(file: string): Record<string, unknown> | undefined {
   if (!existsSync(file)) return undefined
   const value: unknown = JSON.parse(readFileSync(file, 'utf8'))
   return isRecord(value) ? value : undefined
+}
+
+const isNames = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((name) => typeof name === 'string')
+
+/** Who runs the schedules of the jobs folder that the built service in `dir` shares with others, if it does. */
+export function builtSchedules(dir: string): SharedSchedules | undefined {
+  const facts = readJson(join(dir, SERVICE_FILE))?.schedules
+  if (!isRecord(facts) || typeof facts.folder !== 'string') return undefined
+  const { folder, run, left } = facts
+  return isNames(run) && isNames(left) ? { folder, run, left } : undefined
 }
 
 /** The server options the build in `dir` wrote (`{}` without a build). */
@@ -82,12 +95,13 @@ export async function startBuild(
   if (!isHandler(handler) || !isOptions(served))
     throw new Error(`[fyrqo] ${entry} is not a Fyrqo server build: run \`fyrqo build\` again.`)
   // As the Bun adapter's entry does: the build's options, its client files beside it.
+  const endpoints = builtEndpoints(join(dir, 'server'))
   return serve(
     handler,
     {
       ...served,
       env: { ...served.env, ...env },
-      static: { ...served.static, dir: join(dir, 'client') },
+      static: { ...served.static, dir: join(dir, 'client'), endpoints },
     },
     argv,
   )

@@ -106,18 +106,19 @@ The comparison sees only what the examples and the starters use, so write the pa
 
 `bun run preflight` runs CI's checks as units: the unit tests one area of `fyrqo` (or one script's test) at a time and
 then the coverage check over all of their reports, fmt, clippy and the tests one crate at a time (`--rust`), the parity
-run one example at a time, the e2e tests one file at a time and the comparison with the last release (`--e2e`). Each
-unit is hashed by the files it reaches in [scripts/registry.json](scripts/registry.json) (what it imports, the files and
-apps it reads and builds, what generated files are made from, the crates and what they depend on) and by what outside
-the repository can change its result (`bun.lock`, `Cargo.lock`, Bun, Node, the Rust toolchain and its targets, the OS,
-Chrome and the fonts for e2e, the last release on npm for the comparison with it, CodeQL and main's alerts, the base
-commit for the feature-docs check, the preflight's own scripts). A unit whose hash is that of a recorded pass prints
-`cached <unit> (passed <date>)`, and the last line counts both: `PREFLIGHT OK (3 run, 80 cached)`. Each unit keeps its
-last eight passes, so reverting a change or going back to another branch is cached too. Only a whole pass is kept: a
-failure, a skipped test or a test file with `.only` runs again next time. A unit test's coverage report is kept with its
-pass and holds only while every file it covers is unchanged, so the coverage check never counts stale numbers; it runs
-over the merged reports, and the whole `bun run test:coverage` decides when they are within half a point of the bar.
-`e2e/package.test.ts` is never cached: it installs from npm without a lockfile.
+run one example at a time, the e2e tests one file at a time, the hosts one at a time that adapters build for (`host:…`,
+they need Node and Deno) and the comparison with the last release (`--e2e`). Each unit is hashed by the files it reaches
+in [scripts/registry.json](scripts/registry.json) (what it imports, the files and apps it reads and builds, what
+generated files are made from, the crates and what they depend on) and by what outside the repository can change its
+result (`bun.lock`, `Cargo.lock`, Bun, Node, the Rust toolchain and its targets, the OS, Chrome and the fonts for e2e,
+Deno and Wrangler for their hosts, the last release on npm for the comparison with it, CodeQL and main's alerts, the
+base commit for the feature-docs check, the preflight's own scripts). A unit whose hash is that of a recorded pass
+prints `cached <unit> (passed <date>)`, and the last line counts both: `PREFLIGHT OK (3 run, 80 cached)`. Each unit
+keeps its last eight passes, so reverting a change or going back to another branch is cached too. Only a whole pass is
+kept: a failure, a skipped test or a test file with `.only` runs again next time. A unit test's coverage report is kept
+with its pass and holds only while every file it covers is unchanged, so the coverage check never counts stale numbers;
+it runs over the merged reports, and the whole `bun run test:coverage` decides when they are within half a point of the
+bar. `e2e/package.test.ts` is never cached: it installs from npm without a lockfile.
 
 | Flag | Does |
 | --- | --- |

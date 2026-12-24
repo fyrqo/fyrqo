@@ -27,17 +27,17 @@ loading project configuration. Arguments after `--` do not request help.
 | `fyrqo deploy proxy <name>` | Serve the [built-in TCP proxy](/docs/blue-green#built-in-tcp-proxy) independently of the two application slots |
 | `fyrqo deploy plan [name]` | Resolve [deployment plans](/docs/blue-green). Use `fyrqo deploy apply name --release <revision>` with a prepared target |
 | `fyrqo start` | Runs the build as production does: the TS server, or the Rust binary it was built for. `fyrqo start billing` runs that [service](/docs/services#fyrqo-build-and-fyrqo-start); without a name, every service, each with a process and [a port of its own](/docs/services#fyrqo-build-and-fyrqo-start) |
-| `fyrqo routes [service]` | Lists every route (page, endpoint or both), whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it, the layouts that cover each endpoint, and its effective [route rules](/docs/routing#route-rules) for its page and each method, with where each value came from. It says why [only the server caches](/docs/rendering#behind-a-guard-or-a-hook) a route with `revalidate`, and warns about a path that matches no route |
+| `fyrqo routes [service]` | Lists every route (page, endpoint or both) and realtime channel, whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it, the layouts that cover each endpoint, and its effective [route rules](/docs/routing#route-rules) for its page and each method, with where each value came from. It says why [only the server caches](/docs/rendering#behind-a-guard-or-a-hook) a route with `revalidate`, and warns about a path that matches no route |
 | `fyrqo jobs [list] [--service name]` | Lists the [jobs](/docs/jobs) of the last build: their options, schedule and next run |
 | `fyrqo jobs failed` | The dead letters (`--limit <n>`, default 100), with the `database` driver: what every instance shares |
 | `fyrqo jobs retry <id>` | Queues a dead letter again, its attempts counted from zero |
 | `fyrqo jobs send <name> [json]` | Queues a run of a job, with a JSON payload, for a server's runner to pick up |
-| `fyrqo check` | Check project setup, routes and island modules without bundling. Use `fyrqo check --json` for diagnostics and the island list. Errors exit 1 |
+| `fyrqo check` | Check project setup, routes and island modules without bundling, and name [files and exports that are a letter off](/docs/routing#names-that-are-a-letter-off). Use `fyrqo check --json` for diagnostics and the island list. Errors exit 1 |
 | `fyrqo mcp` | Run the [local assistant tools](/docs/ai) over stdio |
 | `fyrqo doctor` | Checks the project and says how to fix what it finds: a Bun too old, old `@fyrqo/*` packages, a different installed `fyrqo`, config options that don't exist, a Rust crate on another release of the `fyrqo` crate, two services with the same address, generated types missing or older than the routes, `tsconfig.json` without them, `.env` files git would commit. Exits with 1 when something must be fixed |
 | `fyrqo info` | Prints the versions (Fyrqo, Bun, and the Node version Bun stands for), the OS, the adapter, the backend and the features in use, to paste into a bug report. No secrets and no environment values |
 | `fyrqo sync --workspace` | [Generate declarations for the workspace](#workspace-types), contracts first. |
-| `fyrqo sync` | Writes generated types (`.fyrqo/types`: route ids and channels (`routes.d.ts`), CSS imports, `rust:` imports, the public environment variables the config declares (`env.d.ts`), the API client, each of `clients` from its OpenAPI document (`clients/<name>.d.ts`; it fetches a URL's and keeps a copy in `clients/<name>.json`, which builds read: see [Other services' APIs](/docs/openapi#other-services-apis)), and the adapter's `platform`, such as Cloudflare bindings from `wrangler.jsonc`; with a crate, `.fyrqo/rust/routes.rs`). `fyrqo dev` writes them too, and `fyrqo build` all but the adapter's |
+| `fyrqo sync` | Writes generated types (`.fyrqo/types`: route ids and channels (`routes.d.ts`), the comparison of [each channel with its contract](/docs/realtime) (`channels.ts`), CSS imports, `rust:` imports, the public environment variables the config declares (`env.d.ts`), the API client, each of `clients` from its OpenAPI document (`clients/<name>.d.ts`; it fetches a URL's and keeps a copy in `clients/<name>.json`, which builds read: see [Other services' APIs](/docs/openapi#other-services-apis)), and the adapter's `platform`, such as Cloudflare bindings from `wrangler.jsonc`; with a crate, `.fyrqo/rust/routes.rs`). `fyrqo dev` writes them too, and `fyrqo build` all but the adapter's |
 | `fyrqo api verify <url> --contracts <package-or-file>` | Check a deployed API against [local OpenAPI contracts](/docs/openapi#contracts-across-repositories) |
 | `fyrqo api diff <old> <new>` | Compares two OpenAPI documents (files, URLs or packages) and lists each change as breaking or not for a client of the old one. `--fail-on breaking` exits with 1 on a breaking change (a CI gate), `--json` prints the changes as JSON; 2 when a document can't be read. See [Breaking changes](/docs/openapi#breaking-changes) |
 | `fyrqo migrate typed-routes` | Rewrites `PageProps<T>`, `LayoutProps` and `RequestContext` in route files to their route ids (`PageProps<'/blog/[slug]'>`). Review the diff; the generic forms keep working |
@@ -59,8 +59,8 @@ loading project configuration. Arguments after `--` do not request help.
 | Option | What it does |
 | --- | --- |
 | `--runtime <ts\|rust>` | Build for this runtime (env `FYRQO_RUNTIME`; default `backend.runtime`) |
-| `--include <paths>` | Serve only the routes under these comma-separated paths (env `FYRQO_ROUTES_INCLUDE`) |
-| `--exclude <paths>` | Leave out the routes under these paths (env `FYRQO_ROUTES_EXCLUDE`) |
+| `--include <paths>` | Serve only the routes under these comma-separated paths. `fyrqo build` leaves the others out of the build; `dev`, `preview`, `start`, `routes` and the built server [narrow what is served](/docs/api-mode#narrow-a-deployment) (env `FYRQO_ROUTES_INCLUDE`) |
+| `--exclude <paths>` | Leave out the routes under these paths, in the same places (env `FYRQO_ROUTES_EXCLUDE`) |
 | `--service <name>`, `--all` | Select named apps for `dev`, `build` and `preview`. Use `--service` for a single app in translation commands |
 | `--parallel[=N]` | Run selected apps concurrently, or all apps when no names are given. Defaults to two at a time when present |
 | `--host <address>` | Bind dev or preview to an interface. Defaults to `127.0.0.1`. Use a LAN IP only on a network you trust. |
@@ -74,12 +74,30 @@ loading project configuration. Arguments after `--` do not request help.
 | `-v`, `--version` | Prints the version |
 | `-h`, `--help` | Prints usage |
 
+A command stops at an option it does not read, such as a misspelt `--exlude`, and at one without a value, such as
+`--exclude "$NOT_SET"`. The built server does the same. Options of your own go after `--`:
+`bun dist/index.js --port 8080 -- --my-option`, or `fyrqo start -- --my-option`. An option of the server stops it there,
+since the server would not read it. A package manager can hand on a `--` that you write for it, so leave that out:
+`pnpm start --port 8080`.
+
 ## Resource controls
 
 Use `--usage` with `inherit`, `full` or a percentage such as `95%`. Use `--cpu`, `--memory`, `--workers` and
 `--build-jobs` for explicit allocations and pool sizes. See [resource controls](/docs/blue-green#resource-controls)
 for scope, units, platform enforcement and storage limits. Inspection commands accept `--json`.
 
+## What a build leaves in dist
+
+`fyrqo build` makes the whole output in a folder beside `dist` (or `outDir`), and puts it in its place when everything
+has succeeded: the checks, the budgets, the Rust compile, prerendering and the adapter. A build that fails or that you
+stop leaves the last good one as it was, so a server that runs from it goes on, and can be started again.
+
+- A successful build replaces everything in the folder. Keep no files of your own there.
+- Where the folder itself can't be replaced, such as a Docker volume mounted at `dist`, the build writes its new files
+  into it first and removes the old ones last.
+- When `dist` is a link to another folder, that folder gets the build and the link stays.
+- The build needs room for both versions while it runs. What a killed build leaves (`.dist.fyrqo-…`) is removed by the
+  next one.
 
 ## Build reports
 
@@ -224,7 +242,7 @@ at the project root.
 | --- | --- |
 | `api` | A sample GET endpoint at `/api/hello`, using the configured API directory and type choices when present |
 | `contracts` | Enable shared contract generation, with a status contract, handler and test. Existing endpoints stay unchanged |
-| `service <name>` | A new entry and status endpoint under `services/<name>`. On first use, keep the current app as the first service, normally `main` |
+| `service <name>` | A new entry and status endpoint under `services/<name>`. On first use, keep the current app as the first service, normally `main`. From then on it [builds into `dist/main/`](/docs/services#fyrqo-build-and-fyrqo-start), so change the command that starts it |
 | `i18n` | English source messages and a Spanish example catalog |
 | `pwa` | Enable the PWA build, with `public/favicon.svg` as its icon when the app has that file and no `icon` yet |
 | `api-docs` | Enable the OpenAPI document and API reference. Check who should have access before deployment |
@@ -297,16 +315,17 @@ that uses `<Image>`, app icons from an SVG, link preview images, Cloudflare or T
   props did not change keeps its state, and stores keep their values. A changed island binds the
   new code with compatible local signal values.
 - **Only CSS:** the stylesheets are swapped; nothing else in the page is touched.
+- **The code of a store**, in a module with `defineStore` or one that such a module imports, reloads the open pages that hold a store: they would go on with its old functions and fields.
 - **Configuration changes** reload the page. Dev follows `fyrqo.config.ts`, the selected service’s start file and their statically resolved local imports, including nested settings and JSON files. It switches to new source and public folders and releases the old watchers. A broken config leaves the last good build running. Restart after changing installed packages or computed dynamic imports.
 - **A build error:** an overlay shows it; the fix updates the page and closes the overlay.
 
 For example, editing the button label or click handler in a component with
 `const count = signal(0)` keeps the current count. Changing the initializer to `signal(5)`
 or renaming the binding starts a new signal. This applies to direct declarations inside
-the island function, including an imported alias for `signal`. Values are copied into fresh
-signals before the replacement binds its effects. Keep that state to primitives, arrays and
-plain, cloneable data. Functions, DOM handles, class instances and signals created inside
-loops or callbacks start fresh. A different component, changed props, a different number
+the island function, including an imported alias for `signal`. The fresh signals get the same
+values, not copies, before the replacement binds its effects: an object that two signals share is still one object.
+Keep that state to primitives, arrays and plain data. A value that is a class instance itself starts fresh, and so do
+functions, DOM handles, whatever holds one of them, and signals created inside loops or callbacks. A different component, changed props, a different number
 of otherwise identical instances or a full reload resets local state. Identical repeated
 instances match by document order. CSS edits never perform a state transfer.
 
@@ -364,7 +383,26 @@ Use `--port 0` to let the OS assign a port, or `--port 4100 --strict-port` to re
 Local preview binds `127.0.0.1`. Use the URL printed after binding. A deployment's `PORT` or `HOST` does not override the local preview.
 Rebuild older Rust binaries to get preview retries. [Named services](/docs/services) can each have a port.
 
-Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000. [Services started together](/docs/services#fyrqo-build-and-fyrqo-start) without a port of their own count up from there.
+Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000. They do not start when `$PORT` is no port, and neither does a Rust server. [Services started together](/docs/services#fyrqo-build-and-fyrqo-start) without a port of their own count up from there.
+
+## Other host names in dev
+
+The dev server answers requests for `localhost`, names below it (`shop.localhost`), IP addresses, the name of your
+machine (`my-laptop.local`, for a phone in your network when you start with `--host`) and the names your config already
+has: the `hosts` of a [service](/docs/services), the domains of [`i18n`](/docs/i18n) and the site's own.
+It refuses every other name with a `403` that names it. This keeps other websites away from the server on your machine,
+which knows your sources. Live updates and the error overlay are only for pages of these names, too.
+
+Behind a tunnel or a proxy, for a name in your hosts file, or for another container that asks for `http://app:3000`,
+add the name. A dot in front takes every name below it:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  dev: { hosts: ['shop.test', '.ngrok-free.app'] },
+})
+```
+
+For one run, use `bunx fyrqo dev --allow-host shop.test`. Several names are separated by commas.
 
 ## create-fyrqo
 

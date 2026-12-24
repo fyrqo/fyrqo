@@ -51,6 +51,7 @@ export type Checks = [
   Expect<Equal<RequestContext<'/api/users/[id]'>['params'], { id: string }>>,
   Expect<Equal<RequestContext<'/blog/[slug]'>['search'], { page: number; q?: string | undefined }>>,
   Expect<Equal<RequestContext<'/about'>['search'], Record<string, never>>>,
+  Expect<Equal<RequestContext<'/files/[name].txt'>['search'], { line?: number | undefined }>>,
   // Loader and action data by route id, as by module.
   Expect<Equal<LoaderData<'/blog/[slug]'>, { post: Post; page: number }>>,
   Expect<Equal<ActionData<'/blog/[slug]'>, { saved: true }>>,
@@ -78,6 +79,8 @@ export type Checks = [
   // A layout's, for the routes below it.
   Expect<Equal<RequestContext<'/about'>['locals']['campaign'], string>>,
   Expect<Equal<RequestContext<'/(marketing)'>['locals']['campaign'], string>>,
+  // An endpoint has those of the layouts above it too, though it draws none of them.
+  Expect<Equal<RequestContext<'/api/users/[id]'>['locals']['trace'], string>>,
   // A route's own, endpoint included; a hook that returns one of two shapes adds either.
   Expect<Equal<RequestContext<'/api/users/[id]'>['locals']['owner'], string>>,
   Expect<Equal<HookLocals<(() => { locals: { a: 1 } } | { locals: { b: 2 } }) | (() => undefined)>, { a: 1 } | { b: 2 }>>,
@@ -94,6 +97,15 @@ export function locals(blog: RequestContext<'/blog/[slug]'>, about: RequestConte
   blog.locals.usr.name
   // @ts-expect-error: a route's own hook adds to that route only
   blog.locals.owner.toUpperCase()
+}
+
+/** A helper for any route takes the context of each, and one for some params that of each route with them. */
+export function helped(blog: RequestContext<'/blog/[slug]'>, user: RequestContext<'/api/users/[id]'>): string[] {
+  const host = (ctx: RequestContext) => ctx.url.hostname + ctx.locals.user.name
+  const slug = (ctx: RequestContext<{ slug: string }>) => ctx.params.slug
+  // @ts-expect-error: this route has no `slug`
+  slug(user)
+  return [host(blog), host(user), slug(blog)]
 }
 
 /** A guard has what the hooks of src/hooks.ts add, and nothing of those that run after it. */
@@ -153,6 +165,10 @@ export const links: string[] = [
   href('/[[lang]]/pricing', { lang: 'fr' }),
   href('/api/users/[id]', { id: '1' }),
   href('/files/[name].txt'),
+  // An endpoint's `search`; a page or an endpoint without one takes any query.
+  href('/files/[name].txt', {}, { search: { line: 3 } }),
+  href('/about', {}, { search: { from: 'news', tag: ['a', 'b'] } }),
+  href('/api/users/[id]', { id: '1' }, { search: { fields: 'name' } }),
   // @ts-expect-error: not a route
   href('/blgo'),
   // @ts-expect-error: missing param
@@ -163,14 +179,20 @@ export const links: string[] = [
   href('/blog/[slug]', { id: 'x' }),
   // @ts-expect-error: search that does not match the page's schema
   href('/blog/[slug]', { slug: 'x' }, { search: { page: 'two' } }),
+  // @ts-expect-error: nor the endpoint's
+  href('/files/[name].txt', {}, { search: { line: 'three' } }),
 ]
 
 const api = createClient()
 
 export async function client(): Promise<void> {
-  const user = await api.get('/api/users/[id]', { params: { id: '1' } })
+  const user = await api.get('/api/users/[id]', { params: { id: '1' }, query: { fields: 'name' } })
   const item = await api.post('/api/items', { body: { name: 'x' } })
   const list = await api.get('/api/items', { query: { limit: 5 } })
+  // `limit` has a default.
+  await api.get('/api/items')
+  // A contract's endpoint, which can also answer `problem()`; `days` has a default.
+  const invited = await api.post('/api/users/[id]', { params: { id: '1' }, body: { email: 'a@b.c' } })
   // Its `route()` has no `params` schema.
   const renamed = await api.patch('/api/users/[id]', { params: { id: '1' }, body: { name: 'x' } })
   const types: [
@@ -178,7 +200,8 @@ export async function client(): Promise<void> {
     Expect<Equal<typeof item, { id: number; name: string }>>,
     Expect<Equal<typeof list, { limit: number }>>,
     Expect<Equal<typeof renamed, { renamed: string }>>,
-  ] = [true, true, true, true]
+    Expect<Equal<typeof invited, { until: number }>>,
+  ] = [true, true, true, true, true]
   void types
   // @ts-expect-error: not an endpoint
   await api.get('/api/nope')

@@ -21,6 +21,19 @@ export function visit(node: AnyNode, fn: (child: AnyNode) => boolean | undefined
 /** `+page.tsx`, `+layout.tsx`, `+error.tsx`...: route modules, which may hold server code. */
 export const isRouteModule = (file: string): boolean => /(^|[\\/])\+[\w-]+\.[jt]sx$/.test(file)
 
+/** `export const ssr = false`: a page that only the browser renders. */
+export function clientOnly(program: Program): boolean {
+  for (const stmt of program.body) {
+    if (stmt.type !== 'ExportNamedDeclaration' || stmt.declaration?.type !== 'VariableDeclaration')
+      continue
+    for (const d of stmt.declaration.declarations) {
+      if (d.id.type === 'Identifier' && d.id.name === 'ssr')
+        return d.init?.type === 'Literal' && d.init.value === false
+    }
+  }
+  return false
+}
+
 /** A route file and the id its types must name. */
 export interface RouteFileId {
   kind: 'page' | 'layout' | 'server'

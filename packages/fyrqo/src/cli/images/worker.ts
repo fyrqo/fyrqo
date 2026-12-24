@@ -13,12 +13,15 @@ async function run(task: EncodeTask): Promise<void> {
   const codec = jsquash(task.root)
   const bytes = await Bun.file(task.file).bytes()
   const decoded = orient(await codec.decode(task.decode, bytes), task.orientation)
-  const sized = new Map<number, Pixels>()
-  for (const out of task.outputs) {
+  const sized = new Map<number, Pixels>([[decoded.width, decoded]])
+  for (const out of [...task.outputs].sort((a, b) => b.width - a.width)) {
     let image = sized.get(out.width)
     if (!image) {
-      image =
-        out.width === decoded.width ? decoded : await codec.resize(decoded, out.width, out.height)
+      // From a picture that is made already when it is twice as wide: it has all that this one can show, and
+      // resizing the original again takes the most time and memory of all.
+      const wide = [...sized.values()].filter((made) => made.width >= 2 * out.width)
+      const from = wide.reduce((a, b) => (b.width < a.width ? b : a), decoded)
+      image = await codec.resize(from, out.width, out.height)
       sized.set(out.width, image)
     }
     const encoded = await codec.encode(out.format, image, task.settings)
@@ -31,7 +34,9 @@ async function run(task: EncodeTask): Promise<void> {
 }
 
 self.onmessage = (event: MessageEvent<EncodeTask>) => {
-  run(event.data).then(
+  // The pixels of a photo are hundreds of megabytes: they go before the next one comes.
+  const done = run(event.data).finally(() => Bun.gc(true))
+  done.then(
     () => self.postMessage({ ok: true }),
     (e: unknown) =>
       self.postMessage({ ok: false, error: e instanceof Error ? e.message : String(e) }),

@@ -21,7 +21,7 @@ interface Route {
 
 interface Config {
   routes: Route[]
-  overrides: Record<string, { path: string; contentType: string }>
+  overrides: Record<string, { path?: string; contentType: string }>
 }
 
 /** Builds the Vercel output of an app with these static `files`, prerendered pages and header rules. */
@@ -185,6 +185,21 @@ test('a prerendered page: its file, and the address the CDN finds it by, decoded
     'items/a%2Fb.html': 'items/a%2Fb',
     '%E9.html': '%E9',
   })
+})
+
+test('a prerendered endpoint without an ending: the CDN is told its type', async () => {
+  const rule = {
+    path: '/api/plans',
+    exact: true,
+    set: { 'content-type': 'application/json', 'x-own': '1' },
+  }
+  const { overrides, routes } = await output(['api/plans', 'about.html'], ['/about'], [rule])
+  expect(overrides).toEqual({
+    'about.html': { path: 'about', contentType: 'text/html; charset=utf-8' },
+    'api/plans': { contentType: 'application/json' },
+  })
+  expect(fromCdn(routes, '/api/plans')).toEqual(rule.set)
+  expect(fromCdn(routes, '/api/plans/pro')).toEqual({})
 })
 
 describe('app.trailingSlash on the CDN', () => {

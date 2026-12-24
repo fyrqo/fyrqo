@@ -52,7 +52,9 @@ See [project layouts](/docs/project-structure#starter-layouts) and [presets and 
 The starter determines which files exist. [Route lists](/docs/api-mode) choose what each deployment serves.
 
 In an existing directory, preview the files first. The second command adds missing files and keeps
-existing files, including your package manifest. Check its scripts and dependencies before installing.
+existing files, including your package manifest. It ends with what your own `package.json`, `tsconfig.json` and
+`.gitignore` still need: the scripts, the compiler options and the folder of generated files.
+`bunx fyrqo doctor` finds the same.
 
 ```bash
 bunx fyrqo init --kind app-api --dry-run

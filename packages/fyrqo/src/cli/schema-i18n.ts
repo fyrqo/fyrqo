@@ -190,7 +190,11 @@ export const i18nOptions: Record<string, Spec> = {
             },
           },
           timeoutMs: whole('Provider timeout per attempt.', d.I18N_TIMEOUT_MS, 1),
-          retries: whole('Retries after a provider error.', d.I18N_RETRIES, 0),
+          retries: whole(
+            'Retries after a provider error, and for messages whose answer was refused.',
+            d.I18N_RETRIES,
+            0,
+          ),
           costPerMillion: {
             type: 'number',
             min: 0,
@@ -199,7 +203,7 @@ export const i18nOptions: Record<string, Spec> = {
           glossary: {
             type: 'record',
             of: { type: 'union', of: [{ type: 'string' }, { type: 'enum', values: [false] }] },
-            doc: 'Terms to keep unchanged (false) or translate exactly.',
+            doc: 'Whole words: `false` keeps one as it is (a draft without it is refused), a text is its translation, which `fyrqo i18n review` names where a draft has another word.',
           },
           instructions: str('Style notes sent with each batch.'),
         },
@@ -261,7 +265,7 @@ export const i18nOptions: Record<string, Spec> = {
       manifests: {
         type: 'array',
         of: { type: 'string' },
-        doc: 'Custom Elements Manifest paths. Only translatable string attributes of the named tag are added.',
+        doc: 'Custom Elements Manifest paths. They say of each tag which attributes are text (`translatable: true`) and which are links (`href`, `action` and `formaction`, or `link: true`).',
       },
       protect: {
         type: 'function',
@@ -300,7 +304,7 @@ export const i18nOptions: Record<string, Spec> = {
         default: d.I18N_SWITCH,
       },
       site: str(
-        "Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`). Default: the request's; prerendered pages without it get root-relative links.",
+        "Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`), and in the `url` of a prerendered page. Default: the request's; prerendered pages without it get root-relative links.",
       ),
       crawlers: {
         type: 'array',

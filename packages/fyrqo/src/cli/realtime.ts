@@ -1,6 +1,7 @@
 export type {
   AsyncApiDocument,
   ChannelContract,
+  ChannelFunctions,
   ChannelId,
   Channels,
   Conn,

@@ -15,10 +15,11 @@ import { staticAdapter } from '../../../src/adapters/static/index.ts'
 const root = mkdtempSync(join(tmpdir(), 'fyrqo-static-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
-/** A built app: a client dir and a server entry with these routes. `body`: what its handler answers `req` with. */
+/** A built app: a client dir and a server entry with these routes. Its handler answers `req` with `body`. */
 function app(
   routes: string,
   body = 'new URL(req.url).pathname',
+  headers: Record<string, string> = { 'content-type': 'text/html' },
 ): { outDir: string; clientDir: string; serverEntry: string } {
   const outDir = mkdtempSync(join(root, 'app-'))
   const clientDir = join(outDir, 'client')
@@ -28,7 +29,7 @@ function app(
     serverEntry,
     `export const routes = ${routes}
 export async function handler(req) {
-  return new Response(${body}, { headers: { 'content-type': 'text/html' } })
+  return new Response(${body}, { headers: ${JSON.stringify(headers)} })
 }
 `,
   )
@@ -59,8 +60,15 @@ test('distinct routes build', async () => {
   mkdirSync(join(ctx.clientDir, '.well-known'))
   writeFileSync(join(ctx.clientDir, '.well-known', 'info.txt'), 'public')
   await staticAdapter().build({ ...ctx, log: (line) => log.push(line) })
-  expect(log.join('\n')).toContain('5 deployable files')
-  for (const f of ['index.html', 'about.html', '404.html', '_headers', '.well-known/info.txt'])
+  expect(log.join('\n')).toContain('6 deployable files')
+  for (const f of [
+    'index.html',
+    'about.html',
+    '404.html',
+    '_headers',
+    '.nojekyll',
+    '.well-known/info.txt',
+  ])
     expect(existsSync(join(ctx.outDir, 'static', f))).toBe(true)
 })
 
@@ -83,6 +91,45 @@ test('the static report counts the written body once per file, including the fal
     },
   })
   expect(lines).toEqual(['html / 1', 'api /feed.json 10', 'html 404.html 14'])
+})
+
+test('an endpoint keeps the headers of its answer: in _headers, and said where its name tells no type', async () => {
+  const ctx = app(
+    `[
+    { id: '/api/plans', pattern: '/api/plans', layouts: [], endpoint: { GET() {} } },
+    { id: '/feed.json', pattern: '/feed.json', layouts: [], endpoint: { GET() {} } },
+  ]`,
+    "'{}'",
+    { 'content-type': 'application/json', 'x-own': '1' },
+  )
+  const log: string[] = []
+  await staticAdapter().build({ ...ctx, log: (line) => log.push(line) })
+  expect(readFileSync(join(ctx.outDir, 'static', '_headers'), 'utf8')).toEndWith(
+    '/api/plans\n  content-type: application/json\n  x-own: 1\n/feed.json\n  x-own: 1\n',
+  )
+  const said = log.filter((line) => line.includes('/api/plans'))
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain('/api/plans (application/json)')
+  expect(said[0]).not.toContain('/feed.json')
+})
+
+test('pages are rendered at the address of the site: `origin`, else what the config names', async () => {
+  const page = `[{ id: '/share', pattern: '/share', layouts: [], page: {} }]`
+  const body = `'<link rel="canonical" href="' + req.url + '">'`
+  for (const [options, ogSite, href] of [
+    [{ origin: 'https://acme.example' }, 'https://acme.dev', 'https://acme.example/share'],
+    [{}, 'https://acme.dev', 'https://acme.dev/share'],
+    [{}, undefined, 'http://localhost/share'],
+  ] as const) {
+    const ctx = app(page, body)
+    const log: string[] = []
+    const site = ogSite ? { ogSite } : {}
+    await staticAdapter(options).build({ ...ctx, ...site, log: (line) => log.push(line) })
+    const html = readFileSync(join(ctx.outDir, 'static', 'share.html'), 'utf8')
+    expect(html).toBe(`<link rel="canonical" href="${href}">`)
+    const warned = log.filter((line) => line.startsWith('warning'))
+    expect(warned.map((line) => line.split(': ').at(-1))).toEqual(ogSite ? [] : ['/share'])
+  }
 })
 
 test('domain-based locales: every host’s pages, and a sitemap of them', async () => {
@@ -381,9 +428,71 @@ test('always requests canonical URLs for static pages, endpoints and the 404 pag
   ]`)
   await staticAdapter().build({ ...ctx, trailingSlash: 'always', log: () => {} })
   const read = (file: string) => readFileSync(join(ctx.outDir, 'static', file), 'utf8')
-  expect(read('about.html')).toBe('/about/')
+  expect(read('about/index.html')).toBe('/about/')
   expect(read('feed.xml')).toBe('/feed.xml')
   expect(read('404.html')).toBe('/__fyrqo_404__/')
+})
+
+describe("trailingSlash 'always': every page from a host that looks for a folder's index alone", () => {
+  /** S3's website hosting: the file with exactly this name, for a folder its index. */
+  const ask = (dir: string, address: string): string | undefined => {
+    const path = decodeURIComponent(new URL(address, 'http://localhost').pathname)
+    const file = join(dir, path.endsWith('/') ? join(path, 'index.html') : path)
+    return existsSync(file) ? readFileSync(file, 'utf8') : undefined
+  }
+  const routes = `[
+    { id: '/', pattern: '/', layouts: [], page: {} },
+    { id: '/about', pattern: '/about', layouts: [], page: {} },
+    { id: '/docs', pattern: '/docs', layouts: [], page: {} },
+    { id: '/docs/index', pattern: '/docs/index', layouts: [], page: {} },
+    { id: '/docs/caf%C3%A9', pattern: '/docs/caf%C3%A9', layouts: [], page: {} },
+  ]`
+  const paths = ['/', '/about/', '/docs/', '/docs/index/', '/docs/caf%C3%A9/']
+  const always = { trailingSlash: 'always' as const, log: () => {} }
+
+  test('in one language', async () => {
+    const ctx = app(routes)
+    await staticAdapter().build({ ...ctx, ...always })
+    const out = join(ctx.outDir, 'static')
+    expect(paths.map((path) => ask(out, path))).toEqual(paths)
+    expect(existsSync(join(out, 'about.html'))).toBe(false)
+  })
+
+  for (const routing of ['prefix-except-source', 'domain', 'none'])
+    test(`in two languages, with ${routing} routing`, async () => {
+      const ctx = app(routes)
+      const i18n = {
+        source: 'en',
+        locales: ['en', 'es'].map((code) => ({ code, name: code, dir: 'ltr' })),
+        routing,
+        domains: { 'acme.dev': 'en', 'acme.es': 'es' },
+        queryParam: 'lang',
+        detect: ['url', 'header'],
+        cookie: false,
+        catalogs: {},
+      }
+      writeFileSync(
+        ctx.serverEntry,
+        `${readFileSync(ctx.serverEntry, 'utf8')}\nexport const options = { i18n: ${JSON.stringify(i18n)} }\n`,
+      )
+      await staticAdapter().build({ ...ctx, ...always })
+      const out = join(ctx.outDir, 'static')
+      const folder = { domain: 'acme.es', none: '' }[routing] ?? 'es'
+      // Without an address of its own, a language has its files beside the page's: a script opens them by name.
+      const own = routing === 'none' ? ['/about.es.html', '/index.es.html'] : paths
+      expect(own.map((path) => ask(join(out, folder), path))).not.toContain(undefined)
+      const source = routing === 'domain' ? join(out, 'acme.dev') : out
+      expect(paths.map((path) => ask(source, path))).toEqual(paths)
+    })
+
+  test("a file of the app's own in that place stops the build", async () => {
+    const ctx = app(routes)
+    mkdirSync(join(ctx.clientDir, 'about'))
+    writeFileSync(join(ctx.clientDir, 'about', 'index.html'), 'mine')
+    await expect(staticAdapter().build({ ...ctx, ...always })).rejects.toThrow(
+      'about/index.html: public/about/index.html, /about',
+    )
+  })
 })
 
 test('optional Pages locale Worker serves only eligible, published document paths', async () => {

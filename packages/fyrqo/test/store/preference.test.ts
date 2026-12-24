@@ -22,6 +22,8 @@ describe('preference', () => {
       attribute: 'data-d',
     })
     expect(density.value).toBe('compact')
+    // The page came without it: what CSS shows and what the signal says are the same from here on.
+    expect(root.getAttribute('data-d')).toBe('compact')
     expect(declaredPreferences().map((p) => [p.name, p.attribute, p.default])).toEqual([
       ['textSize', 'data-text-size', 'normal'],
       ['density', 'data-d', 'comfy'],

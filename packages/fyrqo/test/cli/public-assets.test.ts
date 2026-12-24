@@ -1,11 +1,16 @@
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, spyOn, test } from 'bun:test'
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildServices } from '../../src/cli/build-command.ts'
 import { loadConfig } from '../../src/cli/config.ts'
 import { configView } from '../../src/cli/config-view.ts'
 import { LoadingReport } from '../../src/cli/loading-report.ts'
-import { copyPublic, publicAssets, publicFiles } from '../../src/cli/public-assets.ts'
+import {
+  copyPublic,
+  type PublicAssetsConfig,
+  publicAssets,
+  publicFiles,
+} from '../../src/cli/public-assets.ts'
 import { encodePng } from '../../src/config/raster.ts'
 import { nodeFiles, serveStatic } from '../../src/serve/index.ts'
 import { projects } from './fixtures/app.ts'
@@ -101,7 +106,53 @@ test('omitted and empty public lists differ, exclusions win, invalid patterns fa
   copyPublic(dir, join(root, 'empty'), publicAssets({ include: [] }))
   expect(existsSync(join(root, 'empty/item.txt'))).toBe(false)
   expect(publicAssets({ include: ['**'], exclude: ['**/*.txt'] }).matches('item.txt')).toBe(false)
-  for (const path of ['../other', '/', '!private', 'a\\b'])
+  for (const path of ['../other', '/', './', '.', 'a/./b', '!private', 'a\\b'])
     expect(() => publicAssets({ exclude: [path] })).toThrow(/publicAssets/)
   expect(new LoadingReport(false).publicAssets).toBeUndefined()
+})
+
+test('a pattern that ends in a name means the whole folder, and one that selects nothing is told', () => {
+  const root = create({
+    'public/logo.svg': '',
+    'public/internal/plan.txt': '',
+    'public/internal/.env': '',
+    'public/shop/drafts/deep/new.txt': '',
+    'public/shop/list.txt': '',
+  })
+  const dir = join(root, 'public')
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  let builds = 0
+  const copied = (config: PublicAssetsConfig): string[] => {
+    const target = join(root, `out${builds++}`)
+    copyPublic(dir, target, publicAssets(config))
+    return existsSync(target)
+      ? [...new Bun.Glob('**/*').scanSync({ cwd: target, dot: true })].sort()
+      : []
+  }
+  try {
+    for (const folder of ['internal', 'internal/', './internal', '/internal/', './internal/**'])
+      expect([folder, copied({ exclude: [folder] })]).toEqual([
+        folder,
+        ['logo.svg', 'shop/drafts/deep/new.txt', 'shop/list.txt'],
+      ])
+    expect(copied({ exclude: ['**/drafts', '{internal,logo.svg}'] })).toEqual(['shop/list.txt'])
+    expect(copied({ include: ['shop', 'logo.svg'] })).toEqual([
+      'logo.svg',
+      'shop/drafts/deep/new.txt',
+      'shop/list.txt',
+    ])
+    // A last part with a wildcard names files alone, as before.
+    expect(copied({ include: ['shop/*'] })).toEqual(['shop/list.txt'])
+    expect(copied({ include: ['shop/**'], exclude: ['shop/*'] })).toEqual([
+      'shop/drafts/deep/new.txt',
+    ])
+    expect(warn).not.toHaveBeenCalled()
+    copied({ include: ['shop/*.svg', 'logo.svg'], exclude: ['interal', '**/*.psd'] })
+    expect(warn.mock.calls.map(([text]) => text)).toEqual([
+      '[fyrqo] publicAssets.include: "shop/*.svg" matches no file in public/.',
+      '[fyrqo] publicAssets.exclude: "interal" is no file and no folder in public/, so it leaves nothing out.',
+    ])
+  } finally {
+    warn.mockRestore()
+  }
 })

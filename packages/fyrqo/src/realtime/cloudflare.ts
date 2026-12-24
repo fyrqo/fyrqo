@@ -11,7 +11,8 @@
 
 import { CHANNEL_LOCALS_HEADER } from '#config/defaults'
 import type { RealtimeOptions } from '#spec'
-import { CHANNEL_PREFIX, problemOf, type ServerFrame } from './protocol.ts'
+import { comparison } from './check.ts'
+import { CHANNEL_PREFIX, PING, PONG, problemOf, type ServerFrame } from './protocol.ts'
 import {
   type ChannelModule,
   Hub,
@@ -50,11 +51,15 @@ export interface ChannelsState {
   acceptWebSocket(socket: unknown, tags?: string[]): void
   getWebSockets(tag?: string): HibernatingSocket[]
   waitUntil(promise: Promise<unknown>): void
+  setWebSocketAutoResponse?(pair: unknown): void
   storage: {
     get<T>(key: string): Promise<T | undefined>
     put(key: string, value: unknown): Promise<void>
   }
 }
+
+/** `WebSocketRequestResponsePair`: a message that the host answers by itself. */
+type AutoResponse = new (request: string, response: string) => unknown
 
 /** What each socket keeps across hibernation. */
 interface Attachment {
@@ -148,6 +153,8 @@ export interface ChannelsObjectOptions {
   /** The binding name of the namespace (for `to()` and `broadcast` across rooms). */
   binding: string
   realtime?: RealtimeOptions | undefined
+  /** Compares replies and events with the contract (`api.validateResponses`). */
+  check?: boolean
   defaults: { heartbeat: number; maxMessageBytes: number; transports: readonly string[] }
 }
 
@@ -175,6 +182,9 @@ export function channelsObject(
     ) {
       // Woken from hibernation: the hub comes back from the sockets' attachments.
       for (const ws of state.getWebSockets()) this.restore(ws)
+      // The clients ping all the time. The host answers them, and the object sleeps on.
+      const Pair: AutoResponse | undefined = Reflect.get(globalThis, 'WebSocketRequestResponsePair')
+      if (Pair) state.setWebSocketAutoResponse?.(new Pair(PING, PONG))
     }
 
     /** What the Worker passes as `ctx.platform`: its bindings, `waitUntil`, and the request's `cf`. */
@@ -269,16 +279,10 @@ export function channelsObject(
       const hub = this.hubFor(a.channel, a.room)
       const existing = hub.sessions.get(a.id)
       if (existing) return existing
-      const s = hub.restore(
-        a.id,
-        mod,
-        a.locals,
-        new URL(a.url),
-        this.platform(),
-        a.data,
-        a.rooms,
-        options.realtime?.maxQueuedBytes,
-      )
+      const s = hub.restore(a.id, mod, a.locals, new URL(a.url), this.platform(), a.data, a.rooms, {
+        maxQueued: options.realtime?.maxQueuedBytes,
+        comparison: comparison(options.check, a.channel, mod.contract),
+      })
       s.attach((text) => ws.send(text))
       s.afterFrame = () => this.save(s, ws)
       return s
@@ -317,6 +321,7 @@ export function channelsObject(
           this.save(s, ws)
         },
         ...(options.realtime ? { options: options.realtime } : {}),
+        check: options.check ?? false,
         defaults: options.defaults,
       })
       if (room !== '' && (response.status === 101 || response.status === 200))
@@ -363,9 +368,11 @@ export function channelsObject(
 
     async webSocketClose(ws: HibernatingSocket, code: number, reason: string): Promise<void> {
       const s = this.session(ws)
-      if (s) await s.hub.close(s)
+      if (s) await s.left()
       try {
-        ws.close(code, reason)
+        // 1005 says that the client gave no code. No answer may have it.
+        if (code === 1005) ws.close()
+        else ws.close(code, reason)
       } catch {
         // Already closed.
       }

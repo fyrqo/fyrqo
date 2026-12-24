@@ -4,7 +4,9 @@ use crate::js::{Object, Value};
 use crate::router::Params;
 use crate::{Body, Error, Platform, Result, Url};
 use bytes::Bytes;
+use futures_util::future::{FutureExt, Shared};
 use http::{HeaderMap, Method};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
 /// One request. Shared (`Arc<Ctx>`) between the layout loaders and the page loader, which run
@@ -37,6 +39,9 @@ pub struct Ctx {
     /// What the app sets for the answer, whatever that will be (`ctx.setHeader`, `ctx.cookies`). Shared by the copies
     /// made past routing: when `handle` fails after `resolve`, its error page has what the route set too.
     pub(crate) out_headers: Arc<Mutex<HeaderMap>>,
+    /// The answer is the visitor's own: the app read a cookie they sent (`ctx.cookies.get`), or a guard that may know
+    /// them decides. Shared by the copies made past routing.
+    pub(crate) own: Arc<std::sync::atomic::AtomicBool>,
     /// The page cache, for `revalidatePath()` in endpoints and actions.
     pub store: Option<Arc<dyn crate::cache::CacheStore>>,
     /// The app's renders on their way into `store`: `revalidate_path` takes the page's out.
@@ -112,6 +117,7 @@ impl Ctx {
             access: crate::app::Access::default(),
             extensions: Mutex::new(parts.extensions),
             out_headers: Arc::default(),
+            own: Arc::default(),
             store: None,
             regenerating: None,
             cache_index: None,
@@ -210,6 +216,21 @@ impl Ctx {
     }
     /// A cookie from the request.
     pub fn cookie(&self, name: &str) -> Option<String> {
+        let value = self.sent_cookie(name);
+        if value.is_some() {
+            self.own.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        value
+    }
+    /// A guard decides about the request. It often goes by what nobody sees it read (a library for sign-ins is given the
+    /// headers), so the cookies or the credentials a request has are enough: what they open is not for everybody.
+    pub(crate) fn guarded(&self) {
+        if self.headers.contains_key(http::header::COOKIE) || self.headers.contains_key(http::header::AUTHORIZATION) {
+            self.own.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    /// [`Ctx::cookie`] for the framework's own use, which makes the answer nobody's.
+    pub(crate) fn sent_cookie(&self, name: &str) -> Option<String> {
         // The latest pending change shadows the request, including a deletion.
         if let Ok(headers) = self.out_headers.lock() {
             let mut pending = None;
@@ -252,6 +273,19 @@ impl Ctx {
         }
         Ok(())
     }
+    /// What the server refuses a request with: an error like the app's, so an API gets JSON and a browser the error
+    /// page. `fields` go on the answer, and no cache keeps it.
+    pub(crate) fn refusal(&self, status: u16, message: &str, fields: &[(&str, &str)]) -> crate::Error {
+        for (name, value) in [("cache-control", "no-store")].iter().chain(fields) {
+            self.set_header(name, value);
+        }
+        crate::error(status, message)
+    }
+    /// The 413 of a body over the route's `bodyLimit`, whether its `Content-Length` says so or its bytes do once read.
+    /// The connection is closed: the rest of the body is not read.
+    pub(crate) fn too_large(&self) -> crate::Error {
+        self.refusal(413, "Payload Too Large", &[("connection", "close")])
+    }
     /// `ctx.cookies.set(name, value, options)`: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless `options`
     /// (`maxAge`, `expires` as ms, `path`, `domain`, `secure`, `httpOnly`, `sameSite`, `partitioned`, `priority`) says otherwise.
     pub fn set_cookie(&self, name: &str, value: &str, options: &Value) {
@@ -291,6 +325,7 @@ impl Ctx {
             ));
         };
         let mut guard = s.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.used = true;
         Ok(f(&mut guard))
     }
     fn now_s(&self) -> i64 {
@@ -386,8 +421,14 @@ impl Ctx {
     /// Past `app.deferMaxTasks` at once, it is awaited here instead: back-pressure, not an unbounded queue.
     pub async fn defer(self: &Arc<Self>, task: crate::BoxFuture<'static, Result<Value>>) {
         let ctx = self.clone();
-        let run = async move {
-            if let Err(e) = task.await.and_then(crate::answers::unless_error) {
+        let full = DEFERRED.fetch_add(1, Relaxed) >= self.defer_max;
+        let place = Place;
+        let run: crate::BoxFuture<'static, ()> = Box::pin(async move {
+            let _place = place;
+            let done = crate::error::unless_panic("the task", task).await;
+            if let Err(e) = done.and_then(crate::answers::unless_error)
+                && !ctx.ended_with_visitor(&e)
+            {
                 crate::app::report_error(
                     ctx.on_error.as_ref(),
                     &e.to_string(),
@@ -397,13 +438,21 @@ impl Ctx {
                     "deferred work failed",
                 );
             }
-            DEFERRED.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-        };
-        if DEFERRED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= self.defer_max {
-            run.await;
-        } else {
-            crate::platform::background(&self.platform, Box::pin(run));
+        });
+        if !full {
+            return crate::platform::background(&self.platform, run);
         }
+        let mut awaited = Awaited(&self.platform, Some(run.shared()));
+        if let Some(run) = &awaited.1 {
+            run.clone().await;
+        }
+        awaited.1 = None;
+    }
+
+    /// Whether `e` says that the visitor has left, and work made with `ctx.request.signal` ended with that: not an error
+    /// of the app's.
+    pub(crate) fn ended_with_visitor(&self, e: &Error) -> bool {
+        matches!(e, Error::Thrown { name: "AbortError", .. }) && self.platform.gone().now_or_never().is_some()
     }
 
     /// `ctx.requestId`.
@@ -498,7 +547,7 @@ impl Ctx {
             Value::Number(n) if *n >= 0.0 => *n as usize,
             _ => usize::try_from(crate::defaults::JOBS_FAILED_LIST).unwrap_or(100),
         };
-        self.jobs_of()?.failed(limit).await
+        crate::jobs::in_time(&self.platform, Box::pin(self.jobs_of()?.failed(limit))).await
     }
     /// `await ctx.jobs.retry(id)`: whether a dead letter with that id was queued again.
     pub async fn jobs_retry(&self, id: &Value) -> Result<Value> {
@@ -582,22 +631,29 @@ impl Ctx {
         let body = self.body.lock().ok().and_then(|mut b| b.take()).unwrap_or_default();
         let limit = self.body_limit();
         let read = body.bytes_while(limit, inspect).await;
-        read.map_err(|e| crate::body::unread(&e, limit.is_some(), &*self.platform))
+        read.map_err(|e| match crate::body::unread(&e, limit.is_some(), &*self.platform) {
+            crate::Error::Http { status: 413, .. } => self.too_large(),
+            e => e,
+        })
     }
     /// The body as text, decoded as `request.text()` decodes it (a leading byte-order mark is dropped).
     pub async fn text(&self) -> Result<String> {
         Ok(crate::body::utf8(&self.bytes().await?))
     }
-    /// The body as JSON; a parse error is a 400.
-    pub async fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
+    async fn parsed<T: serde::de::DeserializeOwned>(&self) -> Result<serde_json::Result<T>> {
         let bytes = self.bytes().await?;
         // `request.json()` decodes the text first, so a file saved with a byte-order mark parses.
-        serde_json::from_slice(crate::body::without_bom(&bytes))
-            .map_err(|e| crate::error(400, format!("Invalid JSON: {e}")))
+        Ok(serde_json::from_slice(crate::body::without_bom(&bytes)))
     }
-    /// The body as JSON, as a JS value (`await ctx.request.json()` in compiled TS).
+    /// The body as JSON; a parse error is a 400.
+    pub async fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
+        self.parsed().await?.map_err(|e| crate::error(400, format!("Invalid JSON: {e}")))
+    }
+    /// The body as JSON, as a JS value (`await ctx.request.json()` in compiled TS). A parse error is a 400 in the words
+    /// of the TypeScript server, which leaves out what its parser says: each JavaScript engine says it another way.
     pub async fn json_value(&self) -> Result<Value> {
-        Ok(Value::from(self.json::<serde_json::Value>().await?))
+        let value: serde_json::Value = self.parsed().await?.map_err(|_| crate::error(400, "Invalid JSON"))?;
+        Ok(Value::from(value))
     }
     /// A form body as name/value pairs: urlencoded, or the text fields of `multipart/form-data`
     /// (file parts skipped, as `route()` bodies do in TS). A broken multipart body is a 400.
@@ -669,6 +725,26 @@ impl Ctx {
 
 /// Deferred work (`ctx.defer`) running at once, in this process.
 static DEFERRED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One of [`DEFERRED`], given back however its task ends.
+struct Place;
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        DEFERRED.fetch_sub(1, Relaxed);
+    }
+}
+
+/// Deferred work that its request waits for. When that ends first, because the visitor left, the host does the rest.
+struct Awaited<'a>(&'a Arc<dyn Platform>, Option<Shared<crate::BoxFuture<'static, ()>>>);
+
+impl Drop for Awaited<'_> {
+    fn drop(&mut self) {
+        if let Some(rest) = self.1.take() {
+            crate::platform::background(self.0, Box::pin(rest));
+        }
+    }
+}
 
 #[cfg(test)]
 mod response_changes {

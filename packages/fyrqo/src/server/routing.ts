@@ -28,12 +28,15 @@ export function routeFinder(app: App, isServed: (path: string, platform: unknown
   const rule = app.options?.api?.version
   const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
 
-  /** The realtime channel at `path`. A malformed escape names none (as in Rust): `find` throws for it. */
-  const channel = (path: string) => {
+  /**
+   * The realtime channel at `path`, when this deployment serves it. A malformed escape names none (as in Rust): `find`
+   * throws for it.
+   */
+  const channel = (path: string, platform: unknown) => {
     if (!app.channels || !path.startsWith(CHANNEL_PREFIX)) return undefined
     const name = decodedOr(path.slice(CHANNEL_PREFIX.length))
     const mod = Object.hasOwn(app.channels, name) ? app.channels[name] : undefined
-    return mod && { name, mod }
+    return mod && isServed(CHANNEL_PREFIX + name, platform) ? { name, mod } : undefined
   }
   /** The built-in page a GET at `path` gets. */
   const builtin = (request: Request, path: string) => {
@@ -49,12 +52,13 @@ export function routeFinder(app: App, isServed: (path: string, platform: unknown
   /** The route of a request for `path`, served or not. A malformed escape in a param throws a `URIError`. */
   const at = (request: Request, path: string, platform: unknown): Found | null =>
     versionOf(request, path, platform) ?? match(path)
-  /** Whether a route has `path`, served or not. */
-  const has = (path: string): boolean => {
+  /** What is at `path`, served or not: a page, or an endpoint alone. `undefined`: no route has it. */
+  const kind = (path: string): 'page' | 'endpoint' | undefined => {
     try {
-      return match(path) !== null
+      const found = match(path)
+      return found ? (found.route.page ? 'page' : 'endpoint') : undefined
     } catch {
-      return true
+      return 'page'
     }
   }
   /** The route that answers a request; `null` for none, a 404. Throws as `at` does. */
@@ -73,8 +77,8 @@ export function routeFinder(app: App, isServed: (path: string, platform: unknown
     return elsewhere ? null : found
   }
   const infoOf = (ctx: HookContext, loc: Resolution | undefined): RouteInfo => {
-    const { request, url } = ctx
-    const live = channel(url.pathname)
+    const { request, url, platform } = ctx
+    const live = channel(url.pathname, platform)
     if (live) return channelInfo(live.name)
     if (builtin(request, url.pathname)) return NO_ROUTE
     try {
@@ -107,5 +111,5 @@ export function routeFinder(app: App, isServed: (path: string, platform: unknown
       },
     })
   }
-  return { channel, builtin, at, has, find, ahead }
+  return { channel, builtin, at, kind, find, ahead }
 }

@@ -118,9 +118,19 @@ export function allowedHost(url: URL, allow: readonly string[] | undefined): boo
   )
 }
 
+/** An address without a user name or a password, as Fetch wants it: Bun would send them, and Node's error names them. */
+function addressOf(href: string): URL {
+  const url = new URL(href)
+  if (url.username || url.password)
+    throw new TypeError(
+      'fetch: an address cannot have a user name or a password in it: send an `authorization` header',
+    )
+  return url
+}
+
 /** The target of one exchange: http or https, and a host `allow` lets through. */
 function target(href: string, at: Limits): URL {
-  const url = new URL(href)
+  const url = addressOf(href)
   if (url.protocol !== 'http:' && url.protocol !== 'https:')
     throw new TypeError(`fetch: ${url.protocol} URLs are not supported in server code`)
   if (!allowedHost(url, at.allow))
@@ -393,6 +403,7 @@ export async function fetch(input: RequestInfo | URL, init?: RequestInit): Promi
   const href = input instanceof Request ? input.url : String(input)
   // The message the Rust runtime gives, not the platform's own (Bun's names no URL).
   if (!URL.canParse(href)) throw new TypeError(`fetch: ${href} is not a valid URL`)
+  addressOf(href)
   // The platform checks the options here. This request itself goes out when its body is read once, and for a `Request`,
   // which may hold what cannot be read from it (Node's `dispatcher`).
   const first = new Request(input, init)

@@ -203,6 +203,18 @@ describe('in an app', () => {
       }),
     )
     expect(builtinUse(paths)).toMatchObject({ cors: true, rateLimit: false })
+    // A channel answers the pages of the origins it trusts.
+    const trusting = `export default { app: { trustedOrigins: ['https://app.example'] } }`
+    for (const channels of [true, false]) {
+      const config = await loadConfig(
+        create({
+          'fyrqo.config.ts': trusting,
+          'src/routes/api/x/+server.ts': ROUTE,
+          ...(channels ? { 'src/channels/chat.ts': 'export const join = () => {}\n' } : {}),
+        }),
+      )
+      expect(builtinUse(config).cors).toBe(channels)
+    }
   })
 
   test("the server entry and the Cargo manifests carry exactly the used built-ins' code", () => {

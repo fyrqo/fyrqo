@@ -8,11 +8,11 @@ import {
   TRAILING_SLASH,
 } from '#config/defaults'
 import { wantsNonce } from '#config/headers'
-import { END_KEY, SESSION_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
+import { BROKEN_ANSWER, logError } from '#config/log'
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
-import { createData, createPubSub, deferredKv } from '#data'
+import { createData, createPubSub, createQueue, deferredKv } from '#data'
+import { closeChannels } from '#realtime/server'
 import {
-  type After,
   type Cookies,
   contextStores,
   type HookRequestContext,
@@ -24,9 +24,9 @@ import {
   withPluginValues,
 } from '#router'
 import { unlessError } from '#router/answers'
-import { bindCodecs, bindErrors, buffered } from '#router/codecs'
+import { bindCodecs, bindErrors, bodies, buffered } from '#router/codecs'
 import { folderParams } from '#router/match'
-import { verifyHookLists } from '#router/rules'
+import { verifyModules } from '#router/rules'
 import type * as Spec from '#spec'
 import { installStoreSync } from '#store/sync'
 import { type Access, admitted, ask, checksOf } from './access.ts'
@@ -42,13 +42,14 @@ import { clientGone, goneResponse } from './disconnect.ts'
 import { pagesAhead } from './document.ts'
 import { answerElsewhere } from './elsewhere.ts'
 import { etagCode } from './etag.ts'
-import { type I18nRuntime, pageFile, requestLocale } from './i18n.ts'
+import { type I18nRuntime, pageFile, redirectTo, requestLocale } from './i18n.ts'
 import { idempotencyCode } from './idempotency.ts'
+import { askedOf, inRequest } from './in-request.ts'
 import { appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
 import { fromThrown, renderPage } from './pages.ts'
-import { field, platformEnv, platformTls } from './platform.ts'
+import { field, platformEnv, platformTls, watchBody } from './platform.ts'
 import { rateLimitCode } from './rate-limit.ts'
 import {
   clientAddress,
@@ -72,8 +73,8 @@ import {
   notFound,
   plainError,
   redirect,
+  refusal,
   varyOn,
-  withCookie,
   withHeaderRules,
   withHeaders,
 } from './responses.ts'
@@ -93,11 +94,12 @@ import {
 } from './route-handler.ts'
 import { type Found, routeFinder } from './routing.ts'
 import { jsonInput, limitBody, routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
-import { runInRequest } from './runtime.ts'
 import { securityCode } from './security.ts'
-import { type LoadedSession, noSession, sessionsCode } from './session.ts'
+import { noSession, sessionsCode } from './session.ts'
 import { Starting } from './starting.ts'
 import { isUpgrade } from './upgrade.ts'
+import { guarded, ownAnswer } from './visitor.ts'
+import { joinWorkers } from './workers.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
 // the Rust types). Only what can't be JSON (an app's own cache store) is added here.
@@ -113,6 +115,7 @@ type Resolution = ReturnType<I18nRuntime['resolveLocale']>
  */
 export function createHandler(app: App): Handler {
   return createAppHandler({
+    workers: joinWorkers,
     ...app,
     builtins: {
       cors: corsCode,
@@ -132,7 +135,7 @@ export function createHandler(app: App): Handler {
  * writes passes the parts the app uses, so an app without them bundles none of their code.
  */
 export function createAppHandler(app: App): Handler {
-  verifyHookLists(app.routes, app.hooks, app.channels)
+  verifyModules(app.routes, app.hooks, app.channels)
   // `server.fetch`: the limits of the app's own `fetch` calls (`./outbound.ts`).
   configureFetch(app.options?.fetch)
   const dev = app.options?.dev ?? false
@@ -165,7 +168,13 @@ export function createAppHandler(app: App): Handler {
   /** The latest platform `env` (Workers bindings are the same object for every request). */
   let bindings: Record<string, unknown> | undefined
   // The app's own drivers (`drivers` in src/hooks.ts) are made on first use, once the host's bindings are known.
-  const data = createData(app.options?.data, () => bindings, app.hooks?.drivers)
+  const data = createData(
+    app.options?.data,
+    () => bindings,
+    app.hooks?.drivers,
+    undefined,
+    code.idempotency?.keys,
+  )
   // The broker between instances (`drivers.pubsub`), if the app has one: `sync` stores and channel rooms use it.
   const pubsub = createPubSub(app.hooks?.drivers, () => bindings)
   installStoreSync(pubsub)
@@ -189,6 +198,7 @@ export function createAppHandler(app: App): Handler {
     options: app.options?.jobs,
     data,
     hasDb: app.options?.data?.db !== undefined || app.hooks?.drivers?.db !== undefined,
+    queue: createQueue(app.hooks?.drivers, () => bindings),
     bindings: () => bindings,
     bind: (platform) => {
       bindings = platformEnv(platform) ?? bindings
@@ -208,7 +218,7 @@ export function createAppHandler(app: App): Handler {
     : undefined
   /** `api`: the security schemes and versions requests are checked and routed by (RFC 0019). */
   const apiOptions = app.options?.api
-  const retry = code.idempotency?.(apiOptions, code.idempotencyTtl)
+  const retry = code.idempotency?.replays(apiOptions, code.idempotencyTtl)
   /** `app.trailingSlash`: where `/about/` and `/about` lead. */
   const slashes = app.options?.trailingSlash ?? TRAILING_SLASH
   /** `app.csrf`: refuse form posts from other sites (on unless `false`). */
@@ -218,6 +228,10 @@ export function createAppHandler(app: App): Handler {
     ...(app.options?.trustedOrigins ?? []),
     ...(cors?.origins.filter((o) => o !== '*') ?? []),
   ]
+  /** A channel's address answers the pages of every origin whose connections it takes, whatever its path's CORS says. */
+  const channelRules: Spec.RouteRules = {
+    cors: trusted.length > 0 && { origins: trusted, credentials: true },
+  }
   const i18n = app.options?.i18n && app.i18n ? { o: app.options.i18n, rt: app.i18n } : null
   // Only page responses participate. Apply preferences after hooks, the cache, conditional requests and header rules.
   const localePages =
@@ -258,6 +272,8 @@ export function createAppHandler(app: App): Handler {
     () => bindings,
   )
   const hook = app.hooks?.handle
+  /** The requests that ended the visitor's session or gave it a new id. */
+  const otherSession = new WeakSet<Request>()
   async function handle(
     request: Request,
     platform: unknown,
@@ -279,6 +295,8 @@ export function createAppHandler(app: App): Handler {
     if (loc || slash || headerRules.length) resolvedPaths.set(request, loc?.path ?? url.pathname)
     // The jar is made when `ctx.cookies` is read; the session needs only its own cookie, found without it.
     let jar: Cookies | undefined
+    /** The answer is made from a cookie that the visitor sent. */
+    let fromCookie = false
     const cookieHeader = sessions ? request.headers.get('cookie') : null
     // Drawn when read (a log, an audit event, an error page): most requests are none of those.
     let requestId: string | undefined
@@ -291,6 +309,7 @@ export function createAppHandler(app: App): Handler {
       writeAudit(event, details, idOf(), clientAddress(request, platform) ?? null, locals, platform)
     // Read before hooks, so they and every loader see it; written to the response once it is ready.
     const waitFor: Promise<unknown>[] = []
+    const deferred: Promise<unknown>[] = []
     const defer = (task: PromiseLike<unknown> | (() => unknown)): void => {
       const run = Promise.resolve()
         .then(async () => unlessError(await (typeof task === 'function' ? task() : task)))
@@ -298,6 +317,7 @@ export function createAppHandler(app: App): Handler {
         .finally(() => {
           pending--
         })
+      deferred.push(run)
       if (++pending > deferMax) waitFor.push(run)
       waitUntil(platform, run)
     }
@@ -307,7 +327,10 @@ export function createAppHandler(app: App): Handler {
           sessions,
           platform,
           dev,
-          audit,
+          (event) => {
+            otherSession.add(request)
+            audit(event)
+          },
           sessionStore,
         )
       : undefined
@@ -327,7 +350,9 @@ export function createAppHandler(app: App): Handler {
       // A configured locale (resolution only returns those), or the app's `lang`.
       locale: (loc?.locale ?? app.options?.lang ?? LANG) as Locale,
       get cookies() {
-        jar ??= createCookies(request, headers)
+        jar ??= createCookies(request, headers, () => {
+          fromCookie = true
+        })
         return jar
       },
       // Read when used: a request that never touches its session makes none.
@@ -344,77 +369,60 @@ export function createAppHandler(app: App): Handler {
     // Set, not spread in: no object made per request for a CSP that is off.
     if (nonce) base.nonce = nonce
     if (hook) routes.ahead(base, loc)
+    /** Where the route's answer leads: that is in the request's locale already. */
+    let sent: string | null = null
     // Not async where they only hand a promise on: each async layer costs every request more microtasks.
     const run = loc
-      ? async (ctx: HookContext): Promise<Response> =>
-          localized(await dispatch(ctx, headers, loc), ctx, loc)
-      : (ctx: HookContext): Promise<Response> => dispatch(ctx, headers, loc)
-    const answer = hook
-      ? async (): Promise<Response> => {
-          try {
-            return unlessError(await hook({ ctx: base, resolve: run }))
-          } catch (e) {
-            return fromThrown(pages, e, unrouted(base), headers, null)
-          }
+      ? async (ctx: HookContext): Promise<Response> => {
+          const routed = localized(await dispatch(ctx, headers, loc), ctx, loc)
+          sent = routed.headers.get('location')
+          return routed
         }
-      : (): Promise<Response> => run(base)
-    return inRequest(url, platform, loaded, waitFor, answer)
+      : (ctx: HookContext): Promise<Response> => dispatch(ctx, headers, loc)
+    const failed = (e: unknown, sent = headers): Promise<Response> =>
+      fromThrown(pages, e, unrouted(base), sent, null)
+    const answer =
+      loaded && 'failure' in loaded
+        ? (): Promise<Response> => failed(loaded.failure)
+        : hook
+          ? async (): Promise<Response> => {
+              let own: Response
+              try {
+                own = unlessError(await hook({ ctx: base, resolve: run }))
+              } catch (e) {
+                own = await failed(e)
+              }
+              return loc && own.headers.get('location') !== sent ? localized(own, base) : own
+            }
+          : (): Promise<Response> => run(base)
+    const at = { app, ctx: base, status: 200 }
+    const response = ownAnswer(
+      request,
+      await inRequest(at, platform, loaded, waitFor, answer, failed, deferred),
+      loaded,
+      fromCookie,
+    )
+    at.status = response.status
+    // One that is whole already can't break, and a page tells of its own regions.
+    if (!bodies.has(response))
+      watchBody(platform, response, (e) => report(e, base, 'stream', at.status, BROKEN_ANSWER))
+    return response
   }
 
-  /**
-   * Runs a request's answer in its scope: one instance of each store for its hooks, guards, loaders, actions,
-   * endpoints and renders (made here, so a render's copy of the scope shares it), the session's part only when there
-   * is one. Waits for the deferred work past `app.deferMaxTasks`, then writes the session.
-   */
-  async function inRequest(
-    url: URL,
-    platform: unknown,
-    loaded: LoadedSession | undefined,
-    waitFor: readonly Promise<unknown>[],
-    answer: () => Promise<Response>,
-  ): Promise<Response> {
-    const data = new Map<unknown, unknown>()
-    data.set(URL_KEY, url)
-    data.set(STORES_KEY, new Map())
-    data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(platform, task))
-    const ends = loaded ? new Set<() => void>() : undefined
-    if (loaded) {
-      // The loaded session, not the session: a `session` store reads it, so that a request without one makes none.
-      data.set(SESSION_KEY, loaded)
-      data.set(END_KEY, ends)
-    }
-    const response = await runInRequest({ data }, answer)
-    if (waitFor.length > 0) await Promise.allSettled(waitFor)
-    if (!loaded || !ends) return response
-    // Before the session is written: `session`-scoped stores save into it.
-    for (const end of ends) end()
-    const committing = loaded.commit()
-    const cookie = committing instanceof Promise ? await committing : committing
-    return cookie ? withCookie(response, cookie) : response
-  }
-
-  /** Redirects to the page in this locale, and `Vary` for pages whose locale was detected. */
-  function localized(response: Response, ctx: HookContext, loc: Resolution): Response {
-    const { o, rt } = i18n as NonNullable<typeof i18n>
+  /** Redirects to the page in this locale, and `Vary` for a route's pages whose locale was detected (`loc`). */
+  function localized(response: Response, ctx: HookContext, loc?: Resolution): Response {
+    const rules = i18n as NonNullable<typeof i18n>
     const location = response.headers.get('location')
-    const vary = loc.vary && (response.headers.get('content-type') ?? '').startsWith('text/html')
+    const page = (response.headers.get('content-type') ?? '').startsWith('text/html')
+    const vary = page ? loc?.vary : undefined
     if (!(location?.startsWith('/') && response.status >= 300 && response.status < 400) && !vary)
       return response
     const out = isUpgrade(response)
       ? response
       : inPlaceOf(response, new Response(response.body, response))
     if (location?.startsWith('/') && response.status >= 300 && response.status < 400)
-      out.headers.set(
-        'location',
-        rt.localizeHref(
-          rt.linkOptions(o) as never,
-          location,
-          ctx.locale,
-          ctx.locale,
-          ctx.url.protocol,
-        ),
-      )
-    if (vary) for (const v of loc.vary ?? []) out.headers.append('vary', v)
+      out.headers.set('location', redirectTo(rules, location, ctx, !loc, slashes))
+    if (vary) for (const v of vary) out.headers.append('vary', v)
     if (vary && localePages?.has(ctx.request)) out.headers.set('cache-control', 'private, no-store')
     return out
   }
@@ -426,8 +434,11 @@ export function createAppHandler(app: App): Handler {
   ): Promise<Response> {
     const { request, url } = base
     // Realtime channels: after hooks (auth, `ctx.locals`), before routes.
-    const channel = routes.channel(url.pathname)
-    if (channel) return channelResponse(pages, base, headers, pubsub, channel.name, channel.mod)
+    const channel = routes.channel(url.pathname, base.platform)
+    if (channel) {
+      answeredBy.set(request, channelRules)
+      return channelResponse(pages, base, headers, pubsub, channel.name, channel.mod)
+    }
     const builtin = routes.builtin(request, url.pathname)
     if (builtin) {
       const response = new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
@@ -459,14 +470,14 @@ export function createAppHandler(app: App): Handler {
     if (reports) routeOfRequest.set(request, route.pattern)
     const record = observed(request)
     if (record) record.route = route.pattern
-    let leafAfter: readonly After[] | undefined
     // How far the request comes through the route's checks: an error page shows no more than they allow.
     let access: Access | undefined
     let came = (): Access | undefined => access
     const read = request.method === 'GET' || request.method === 'HEAD'
+    // Beside an endpoint that answers no GET, the page is the one answer there is, whatever `Accept` says.
     const wantsPage =
       route.page !== undefined &&
-      ((read && wantsHtml(request)) ||
+      ((read && (wantsHtml(request) || (route.endpoint !== undefined && !route.endpoint.GET))) ||
         (request.method === 'POST' && !!route.page.action && !route.endpoint?.POST))
     if (wantsPage && loc?.vary) localePages?.set(request, loc)
     // The route's rules (RFC 0019 §7): the config's path rules, its layouts', its own, its method's. An endpoint
@@ -479,110 +490,111 @@ export function createAppHandler(app: App): Handler {
      */
     const operation: Operation | undefined | null =
       route.endpoint && !wantsPage ? operationOf(route.endpoint, request.method) : null
+    // The page or the endpoint. Its `after` hooks see every answer, also those before its guards and `before` hooks.
+    const leaf = route.endpoint && !wantsPage ? route.endpoint : route.page
+    // A page and an endpoint at one URL: `Accept` picks the answer, an error too, so caches must key on it.
+    const negotiated = read && route.page !== undefined && route.endpoint?.GET !== undefined
+    const keyed = (response: Response): Response =>
+      negotiated ? varyOn(response, 'Accept') : response
+    const failed = async (e: unknown, letIn: Access | undefined): Promise<Response> =>
+      keyed(await fromThrown(pages, e, ctx, headers, route, letIn))
+    const answered = async (): Promise<Response> => {
+      // The route's `search` schema (the page's, else the endpoint's), as on the Rust runtime.
+      const schema = leaf?.search
+      if (schema !== undefined) {
+        if (!app.parseSearch)
+          throw new Error(`route ${route.id} exports \`search\`, but no parser was passed`)
+        const strict = (app.options?.invalidSearch ?? INVALID_SEARCH) === '400'
+        const parsed = await app.parseSearch(schema, url.searchParams, strict)
+        if ('response' in parsed) return withHeaders(parsed.response, headers)
+        ctx.search = parsed.value
+      }
+      // A page at a URL without its locale: to the reader's locale's URL.
+      if (
+        wantsPage &&
+        loc?.notFound &&
+        i18n?.o.pages &&
+        (loc.path !== url.pathname || !i18n.o.routing.startsWith('prefix'))
+      )
+        return await elsewhere(notFound(), base, headers, routePath)
+      if (wantsPage && loc?.redirect) {
+        const to = new Response(null, {
+          status: loc.status ?? 302,
+          headers: { location: loc.redirect, 'cache-control': 'no-store' },
+        })
+        if (loc.vary) for (const v of loc.vary) to.headers.append('vary', v)
+        return to
+      }
+      if (!read && !route.endpoint && (request.method !== 'POST' || !route.page?.action))
+        throw refusal(headers, 405, 'Method Not Allowed', {
+          allow: route.page?.action ? 'GET, HEAD, POST' : 'GET, HEAD',
+        })
+      const limits = limitsOf(app, code, own, routePath, versioned)
+      if (limits.length > 0) {
+        const refused = await applyLimits(code, limits, ctx, route.id, headers)
+        if (refused) throw refused
+      }
+      // A missing credential is a 401 before the guards and hooks that would verify it, and before `bodyLimit`:
+      // the check reads headers only, a body without `Content-Length` is not read for a client that may not call
+      // the operation, and that client learns nothing of its limits (as Fastify, whose auth runs in `onRequest`,
+      // before the body is parsed and its limit checked).
+      const denied = operation && unauthorized(apiOptions, operation, ctx)
+      if (denied) return withHeaders(denied, headers)
+      // A form posted to an endpoint from another site (CSRF; JSON can't be sent cross-site without CORS) next: it
+      // carries the visitor's cookies, so it passes the 401 when the scheme is a cookie. Like the 401 it reads
+      // headers only, so it is refused before its body is read and before any guard or hook of the app runs.
+      if (csrf && route.endpoint && !wantsPage && isForm(request) && crossSite(ctx, trusted)) {
+        ctx.audit('csrf.refused', { path: ctx.url.pathname })
+        throw refusal(headers, 403, 'Cross-site form submission')
+      }
+      // `bodyLimit`: a body over it is refused before anything of the app reads it.
+      if (own.bodyLimit !== undefined) {
+        const limited = await limitBody(ctx.request, own.bodyLimit)
+        if (!limited) throw refusal(headers, 413, 'Payload Too Large', { connection: 'close' })
+        ctx.request = limited
+      }
+      jsonInput(ctx.request)
+      // The plugins (RFC 0031) enter here, after what refuses a request on its headers alone (429, 401, the CSRF
+      // 403, 413): a refused request runs nothing of theirs. Their rules are the route rules' own levels.
+      const entering = app.plugins?.enter(ctx, own)
+      const entered = entering && (await entering)
+      if (entered) return withHeaders(entered, headers)
+      const checks = checksOf(app, route.ruleLayouts ?? route.layouts, leaf)
+      if (checks.some((check) => 'guard' in check)) guarded.add(request)
+      access = { checks, asked: 0, passed: 0 }
+      const asking = ask(route, ctx, access, dev)
+      const early = asking && (await asking)
+      if (early) return withHeaders(early, headers)
+      // Somebody may be refused here: what lets this request in is not asked by a cache in front of the app.
+      const gated = asking !== undefined
+      const once = (run: () => Promise<Response>) =>
+        runOnce(retry, ctx, route.id, leaf?.idempotent, run)
+      if (route.endpoint && !wantsPage) {
+        // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
+        const endpoint = route.endpoint
+        withCodecs(ctx)
+        // An endpoint `api.version` picked is answered for this request alone: the cache keys on the URL.
+        const fromCache =
+          versioned === undefined
+            ? cachedRoute(route, ctx, headers, endpoint, own, gated)
+            : undefined
+        if (fromCache) return await cached.serve(fromCache, ctx, headers)
+        const res = await once(() => checkedAnswer(app, route, endpoint, ctx, headers, own.cache))
+        return withHeaders(res, headers)
+      }
+      const fromCache = cachedRoute(route, ctx, headers, undefined, own, gated)
+      if (fromCache) return await cached.serve(fromCache, ctx, headers)
+      const page = route.page
+      if (!page) throw refusal(headers, 405, 'Method Not Allowed')
+      return once(() =>
+        renderPage(pages, page, route.layouts, ctx, headers, route.loading, own.cache),
+      )
+    }
     const routed = async (): Promise<Response> => {
       try {
-        // The route's `search` schema (the page's, else the endpoint's), as on the Rust runtime.
-        const schema = (route.endpoint && !wantsPage ? route.endpoint : route.page)?.search
-        if (schema !== undefined) {
-          if (!app.parseSearch)
-            throw new Error(`route ${route.id} exports \`search\`, but no parser was passed`)
-          const strict = (app.options?.invalidSearch ?? INVALID_SEARCH) === '400'
-          const parsed = await app.parseSearch(schema, url.searchParams, strict)
-          if ('response' in parsed) return withHeaders(parsed.response, headers)
-          ctx.search = parsed.value
-        }
-        // A page and an endpoint at one URL: `Accept` picks the answer, so caches must key on it.
-        const negotiated = read && route.page !== undefined && route.endpoint !== undefined
-        const answer = (response: Response): Response =>
-          negotiated ? varyOn(response, 'Accept') : response
-        // A page at a URL without its locale: to the reader's locale's URL.
-        if (
-          wantsPage &&
-          loc?.notFound &&
-          i18n?.o.pages &&
-          (loc.path !== url.pathname || !i18n.o.routing.startsWith('prefix'))
-        )
-          return answer(await elsewhere(notFound(), base, headers, routePath))
-        if (wantsPage && loc?.redirect) {
-          const to = new Response(null, {
-            status: loc.status ?? 302,
-            headers: { location: loc.redirect, 'cache-control': 'no-store' },
-          })
-          if (loc.vary) for (const v of loc.vary) to.headers.append('vary', v)
-          return answer(to)
-        }
-        if (!read && !route.endpoint && (request.method !== 'POST' || !route.page?.action))
-          return new Response('Method Not Allowed', {
-            status: 405,
-            headers: { allow: route.page?.action ? 'GET, HEAD, POST' : 'GET, HEAD' },
-          })
-        const leaf = route.endpoint && !wantsPage ? route.endpoint : route.page
-        // Refusals skip guards and before hooks. The matched route's after hooks still see the answer.
-        leafAfter = leaf?.after
-        const limits = limitsOf(app, code, own, routePath, versioned)
-        if (limits.length > 0) {
-          const refused = await applyLimits(code, limits, ctx, route.id, headers)
-          if (refused) return answer(refused)
-        }
-        // A missing credential is a 401 before the guards and hooks that would verify it, and before `bodyLimit`:
-        // the check reads headers only, a body without `Content-Length` is not read for a client that may not call
-        // the operation, and that client learns nothing of its limits (as Fastify, whose auth runs in `onRequest`,
-        // before the body is parsed and its limit checked).
-        const denied = operation && unauthorized(apiOptions, operation, ctx)
-        if (denied) return answer(withHeaders(denied, headers))
-        // A form posted to an endpoint from another site (CSRF; JSON can't be sent cross-site without CORS) next: it
-        // carries the visitor's cookies, so it passes the 401 when the scheme is a cookie. Like the 401 it reads
-        // headers only, so it is refused before its body is read and before any guard or hook of the app runs.
-        if (csrf && route.endpoint && !wantsPage && isForm(request) && crossSite(ctx, trusted)) {
-          ctx.audit('csrf.refused', { path: ctx.url.pathname })
-          return new Response('Cross-site form submission', { status: 403 })
-        }
-        // `bodyLimit`: a body over it is refused before anything of the app reads it.
-        if (own.bodyLimit !== undefined) {
-          const limited = await limitBody(ctx.request, own.bodyLimit)
-          if (limited instanceof Response) return answer(limited)
-          ctx.request = limited
-        }
-        jsonInput(ctx.request)
-        // The plugins (RFC 0031) enter here, after what refuses a request on its headers alone (429, 401, the CSRF
-        // 403, 413): a refused request runs nothing of theirs. Their rules are the route rules' own levels.
-        const entering = app.plugins?.enter(ctx, own)
-        const entered = entering && (await entering)
-        if (entered) return answer(withHeaders(entered, headers))
-        const checks = checksOf(app, route.ruleLayouts ?? route.layouts, leaf)
-        access = { checks, asked: 0, passed: 0 }
-        const asking = ask(route, ctx, access, dev)
-        const early = asking && (await asking)
-        if (early) return answer(withHeaders(early, headers))
-        // Somebody may be refused here: what lets this request in is not asked by a cache in front of the app.
-        const gated = asking !== undefined
-        const once = (run: () => Promise<Response>) =>
-          runOnce(retry, ctx, route.id, leaf?.idempotent, run)
-        if (route.endpoint && !wantsPage) {
-          // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
-          const endpoint = route.endpoint
-          withCodecs(ctx)
-          // An endpoint `api.version` picked is answered for this request alone: the cache keys on the URL.
-          const fromCache =
-            versioned === undefined
-              ? cachedRoute(route, ctx, headers, endpoint, own, gated)
-              : undefined
-          if (fromCache) return answer(await cached.serve(fromCache, ctx, headers))
-          const res = await once(() => checkedAnswer(app, route, endpoint, ctx, headers, own.cache))
-          return answer(withHeaders(res, headers))
-        }
-        const fromCache = cachedRoute(route, ctx, headers, undefined, own, gated)
-        if (fromCache) return answer(await cached.serve(fromCache, ctx, headers))
-        const page = route.page
-        if (page)
-          return answer(
-            await once(() =>
-              renderPage(pages, page, route.layouts, ctx, headers, route.loading, own.cache),
-            ),
-          )
-        return new Response('Method Not Allowed', { status: 405 })
+        return keyed(await answered())
       } catch (e) {
-        return fromThrown(pages, e, ctx, headers, route, access)
+        return failed(e, access)
       }
     }
     // `timeout`: past it, the 504 error page; the route's work goes on, its answer unused. Either is the
@@ -594,7 +606,7 @@ export function createAppHandler(app: App): Handler {
         : await within(routed(), own.timeout, () => {
             const letIn = access && admitted(access) ? access : undefined
             came = () => letIn
-            return fromThrown(pages, error(504, 'Gateway Timeout'), ctx, headers, route, letIn)
+            return failed(error(504, 'Gateway Timeout'), letIn)
           }),
       operation,
       apiOptions?.version?.header,
@@ -603,19 +615,17 @@ export function createAppHandler(app: App): Handler {
       app.hooks?.after,
       route.ruleLayouts ?? route.layouts,
       layoutAfter,
-      leafAfter,
+      leaf?.after,
     )
     let out = response
     if (after.length > 0)
       try {
         out = await timed(request, 'hooks', () => runAfter(after, ctx, response))
       } catch (e) {
-        out = await fromThrown(pages, e, ctx, headers, route, came())
+        out = await failed(e, came())
       }
     // The plugins' `after` hooks (RFC 0031), outside the app's: those that entered, last first.
-    return app.plugins
-      ? app.plugins.leave(ctx, out, (e) => fromThrown(pages, e, ctx, headers, route, came()))
-      : out
+    return app.plugins ? app.plugins.leave(ctx, out, (e) => failed(e, came())) : out
   }
 
   const onInit = app.hooks?.init
@@ -633,6 +643,7 @@ export function createAppHandler(app: App): Handler {
   const preflightCors = (request: Request, platform: unknown): Spec.CorsOptions | undefined => {
     const url = new URL(request.url)
     url.pathname = canonicalPath(url.pathname, slashes)
+    if (routes.channel(url.pathname, platform)) return channelRules.cors || undefined
     const path = i18n?.rt.resolveLocale(i18n.o, { url: url.href }).path ?? url.pathname
     let found: Found | null
     try {
@@ -661,10 +672,8 @@ export function createAppHandler(app: App): Handler {
   const answer = async (request: Request, platform: unknown): Promise<Response> => {
     try {
       const nonce = nonces?.nonce()
-      let response = navigationRedirect(
-        request,
-        finish(request, await handle(request, platform, nonce), tag),
-      )
+      let response = finish(request, await handle(request, platform, nonce), tag)
+      response = navigationRedirect(request, response, otherSession.has(request))
       const own = answeredBy.get(request)
       const tags = own?.revalidate?.tags
       if (
@@ -709,7 +718,8 @@ export function createAppHandler(app: App): Handler {
     } catch (e) {
       if (e instanceof Response) return e
       if (clientGone(e, request)) return goneResponse(request, dev)
-      console.error('[fyrqo]', !dev && e instanceof Error ? (e.stack ?? e.message) : e)
+      if (dev) console.error('[fyrqo]', e)
+      else logError(platform, 'a request failed', e)
       // Still with the security headers: an error page is a page.
       const failed = plainError(500, dev && e instanceof Error ? e.message : 'Something went wrong')
       return headerRules.length > 0
@@ -727,13 +737,22 @@ export function createAppHandler(app: App): Handler {
   respond.served = isServed
   respond.page = (request, address, platform) => {
     const path = i18n ? i18n.rt.pageAt(i18n.o, address).path : address
-    // No route has it: a file of the app's own (`public/`). The route lists and the languages are about pages.
-    if (!routes.has(path)) return { path: address }
+    const kind = routes.kind(path)
+    // No route has it: a file of the app's own (`public/`). The route lists are about routes, the languages about pages.
+    if (!kind) return { path: address }
     if (!isServed(path, platform)) return null
-    return i18n ? pageFile(i18n, request, address, platform) : { path }
+    return i18n && kind === 'page' ? pageFile(i18n, request, address, platform) : { path }
   }
   if (jobs) respond.jobs = jobs
+  const { channels } = app
+  if (channels) respond.closeChannels = () => closeChannels(channels)
   if (init) respond.init = (env) => init.run(env)
+  if (app.workers) respond.workers = app.workers
+  respond.failed = (error, where, what) => {
+    const at = askedOf(app)
+    if (at) report(error, at.ctx, where, at.status, what)
+    return at !== undefined
+  }
   // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
   const life = app.lifecycle?.(respond, app, (env) => {
     // The app starts before the first request is handled: its stores may be bindings of this `env`.

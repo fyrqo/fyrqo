@@ -10,8 +10,8 @@ import { type BunServer, endReads, timeReads } from './bun-reads.ts'
 export interface IdleLimit {
   /** A request came in: the handler may take its time, the request's body may not. */
   begin(request: Request, srv: BunServer): void
-  /** The answer is about to go out: after it, the client may not be silent for long. */
-  end(request: Request, srv: BunServer): void
+  /** The answer is about to go out, a `file` or another: after it, the client may not be silent for long. */
+  end(request: Request, srv: BunServer, file?: boolean): void
 }
 
 /** The longest limit Bun takes, in seconds. */
@@ -44,42 +44,59 @@ function bodySize(request: Request): number {
  */
 export function idleLimit(limits: Deployed['limits'], idle: number, secure: boolean): IdleLimit {
   const forBody = Math.min(Math.ceil((limits?.requestTimeout ?? REQUEST_TIMEOUT) / 1000), LONGEST)
+  /**
+   * How often the limit of a file is renewed: until it has gone out for `requestTimeout`. Then it gets that time, which
+   * Bun counts from the last bytes the client took. A stream may have nothing to send for longer, and Bun 1.4 counts on
+   * while a slow client reads a file: their limit is always renewed.
+   */
+  const renewals =
+    forBody > 0 && Bun.semver.satisfies(Bun.version, '>=1.5.0')
+      ? Math.ceil((forBody * 1000) / CHECK)
+      : Number.POSITIVE_INFINITY
   /** Requests answered since the last look. Nearly all of their answers are out by the next one. */
   let answered: Request[] = []
-  /** Those whose answer still goes out: streams, and what a slow client reads. Their limit is renewed. */
-  const open = new Set<Request>()
+  let files: Request[] = []
+  /** Those whose answer still goes out (streams, and what a slow client reads), and how often their limit is renewed. */
+  const open = new Map<Request, number>()
   let checks: ReturnType<typeof setInterval> | undefined
 
   const look = (srv: BunServer): void => {
-    for (const request of answered) if (srv.requestIP(request)) open.add(request)
+    for (const request of answered)
+      if (srv.requestIP(request)) open.set(request, Number.POSITIVE_INFINITY)
+    for (const request of files) if (srv.requestIP(request)) open.set(request, renewals)
     answered = []
+    files = []
   }
   const check = (srv: BunServer): void => {
     look(srv)
-    for (const request of open)
-      if (srv.requestIP(request)) srv.timeout(request, Math.max(idle, RENEWED))
-      else open.delete(request)
+    for (const [request, left] of open) {
+      const out = !srv.requestIP(request)
+      if (!out) srv.timeout(request, Math.max(idle, left > 0 ? RENEWED : forBody))
+      if (out || left === 0) open.delete(request)
+      else open.set(request, left - 1)
+    }
     if (open.size > 0) return
     clearInterval(checks)
     checks = undefined
   }
   return {
     begin(request, srv) {
-      if (answered.length > 0) look(srv)
+      if (answered.length + files.length > 0) look(srv)
       const size = bodySize(request)
       const small = !secure && size <= SMALL
       // On plain HTTP Bun lifts the limit itself, when it has the whole body.
       srv.timeout(request, small && size > 0 ? forBody : 0)
       if (!small) timeReads(request, srv, forBody)
     },
-    end(request, srv) {
+    end(request, srv, file = false) {
       const size = bodySize(request)
       if (secure || size > SMALL) endReads(request)
       // The client may still send a body that nobody reads: it gets the time that takes.
       const rest = Math.min(Math.ceil(size / SLOWEST), forBody || LONGEST)
       srv.timeout(request, idle && Math.max(idle, rest))
       if (idle === 0) return
-      answered.push(request)
+      if (file) files.push(request)
+      else answered.push(request)
       if (checks) return
       checks = setInterval(check, CHECK, srv)
       checks.unref()

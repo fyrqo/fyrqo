@@ -4,12 +4,16 @@
  * flat whatever the traffic. `fyrqo-server` writes the same text.
  */
 import { ISR_STATES, METRICS_BUCKETS } from '#config/defaults'
+import { type Counts, IN_FLIGHT } from './counts.ts'
 import { linesLost } from './log.ts'
 
 const STATES: ReadonlySet<string> = new Set(ISR_STATES)
 const isrState = (s: string): s is (typeof ISR_STATES)[number] => STATES.has(s)
 
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
+
+/** Before the `method status route` of a count of requests. */
+const ANSWERED = 'answered '
 
 /** What the server has counted so far. */
 export interface MetricsSnapshot {
@@ -26,7 +30,7 @@ export interface MetricsSnapshot {
 /** What the server counts, and the text a scraper reads. */
 export class Metrics {
   /** `method status route` → requests (the route last: a pattern may hold a space). */
-  private readonly counts = new Map<string, number>()
+  private readonly requests = new Map<string, number>()
   /** Requests at or under each bucket's seconds (cumulative), then all of them. */
   private readonly hist: number[]
   private sum = 0
@@ -48,7 +52,7 @@ export class Metrics {
   ): void {
     if (cache && isrState(cache)) this.isr.set(cache, (this.isr.get(cache) ?? 0) + 1)
     const key = `${METHODS.has(method) ? method : 'OTHER'} ${status} ${route}`
-    this.counts.set(key, (this.counts.get(key) ?? 0) + 1)
+    this.requests.set(key, (this.requests.get(key) ?? 0) + 1)
     for (const [i, le] of this.buckets.entries())
       if (seconds <= le) this.hist[i] = (this.hist[i] ?? 0) + 1
     this.sum += seconds
@@ -62,7 +66,7 @@ export class Metrics {
       cumulative: [...this.hist],
       sum: this.sum,
       total: this.total,
-      requests: [...this.counts].map(([key, n]) => {
+      requests: [...this.requests].map(([key, n]) => {
         const { method, status, route } = parts(key)
         return { method, route, status: Number(status), n }
       }),
@@ -70,14 +74,31 @@ export class Metrics {
     }
   }
 
-  /** The Prometheus text exposition (version 0.0.4). `spansDropped` is for a server with telemetry. */
-  text(inflight: number, spansDropped?: number): string {
+  /** All of it by name, as the workers of one machine add it up. `spansDropped` is for a server with telemetry. */
+  counts(inflight: number, spansDropped?: number): Counts {
+    const all: Counts = {
+      [IN_FLIGHT]: inflight,
+      seconds: this.sum,
+      total: this.total,
+      'lines lost': linesLost(),
+    }
+    if (spansDropped !== undefined) all['spans dropped'] = spansDropped
+    for (const [key, n] of this.requests) all[`${ANSWERED}${key}`] = n
+    for (const [i, n] of this.hist.entries()) all[`bucket ${i}`] = n
+    for (const [state, n] of this.isr) all[`isr ${state}`] = n
+    return all
+  }
+
+  /** The Prometheus text exposition (version 0.0.4) of `all`: the counts of this worker, or the sum of several. */
+  text(all: Counts): string {
+    const of = (name: string): number => all[name] ?? 0
     const lines = [
       '# HELP fyrqo_requests_total Requests answered, by method, route and status.',
       '# TYPE fyrqo_requests_total counter',
     ]
-    for (const [key, n] of [...this.counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-      const { method, status, route } = parts(key)
+    const answered = Object.entries(all).filter(([name]) => name.startsWith(ANSWERED))
+    for (const [name, n] of answered.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      const { method, status, route } = parts(name.slice(ANSWERED.length))
       lines.push(
         `fyrqo_requests_total{method="${method}",route="${label(route)}",status="${status}"} ${n}`,
       )
@@ -87,29 +108,29 @@ export class Metrics {
       '# TYPE fyrqo_request_duration_seconds histogram',
     )
     for (const [i, le] of this.buckets.entries())
-      lines.push(`fyrqo_request_duration_seconds_bucket{le="${le}"} ${this.hist[i] ?? 0}`)
+      lines.push(`fyrqo_request_duration_seconds_bucket{le="${le}"} ${of(`bucket ${i}`)}`)
     lines.push(
-      `fyrqo_request_duration_seconds_bucket{le="+Inf"} ${this.total}`,
-      `fyrqo_request_duration_seconds_sum ${Number(this.sum.toFixed(6))}`,
-      `fyrqo_request_duration_seconds_count ${this.total}`,
+      `fyrqo_request_duration_seconds_bucket{le="+Inf"} ${of('total')}`,
+      `fyrqo_request_duration_seconds_sum ${Number(of('seconds').toFixed(6))}`,
+      `fyrqo_request_duration_seconds_count ${of('total')}`,
       '# HELP fyrqo_requests_in_flight Requests being answered now.',
       '# TYPE fyrqo_requests_in_flight gauge',
-      `fyrqo_requests_in_flight ${inflight}`,
+      `fyrqo_requests_in_flight ${of(IN_FLIGHT)}`,
       '# HELP fyrqo_isr_total Pages with `revalidate` answered, by cache state.',
       '# TYPE fyrqo_isr_total counter',
     )
     for (const state of ISR_STATES)
-      lines.push(`fyrqo_isr_total{state="${state}"} ${this.isr.get(state) ?? 0}`)
+      lines.push(`fyrqo_isr_total{state="${state}"} ${of(`isr ${state}`)}`)
     lines.push(
       '# HELP fyrqo_log_lines_lost_total Log lines the process could not write.',
       '# TYPE fyrqo_log_lines_lost_total counter',
-      `fyrqo_log_lines_lost_total ${linesLost()}`,
+      `fyrqo_log_lines_lost_total ${of('lines lost')}`,
     )
-    if (spansDropped !== undefined)
+    if (all['spans dropped'] !== undefined)
       lines.push(
         '# HELP fyrqo_telemetry_spans_dropped_total Spans that never reached the collector.',
         '# TYPE fyrqo_telemetry_spans_dropped_total counter',
-        `fyrqo_telemetry_spans_dropped_total ${spansDropped}`,
+        `fyrqo_telemetry_spans_dropped_total ${of('spans dropped')}`,
       )
     return `${lines.join('\n')}\n`
   }

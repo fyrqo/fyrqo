@@ -23,10 +23,21 @@ export class PortableError extends Error {
   }
 }
 
+/** The drivers of `src/hooks.ts` that no option gives the generated Rust server, and what there is instead. */
+export const TS_ONLY_DRIVERS: ReadonlyMap<string, string> = new Map([
+  [
+    'queue',
+    "For jobs in the app's database set `jobs.driver` to 'database'; that database can be a Rust driver.",
+  ],
+  [
+    'pubsub',
+    'A Rust server that you write yourself takes a broker with `App::builder().pubsub(…)`.',
+  ],
+])
+
 /** Why something isn't portable, and what to do instead. */
 export const HINT = {
-  drivers:
-    '`drivers` in src/hooks.ts are TS-runtime drivers. On the Rust runtime a driver is a Rust type implementing `fyrqo::data::KvStore`, `Database` or `FileStore` (see the Storage guide). Set `data.<slot>.driver.rust` to its factory path, such as `my_store::driver`. For an app that stays on the TS runtime set `portable: false`, or use the built-in drivers of the `data` options.',
+  drivers: `\`drivers\` in src/hooks.ts are TS-runtime drivers. On the Rust runtime a driver is a Rust type implementing \`fyrqo::data::KvStore\`, \`Database\` or \`FileStore\` (see the Storage guide). Set \`data.<slot>.driver.rust\` to its factory path, such as \`my_store::driver\`. For an app that stays on the TS runtime set \`portable: false\`, or use the built-in drivers of the \`data\` options. The generated server has no such option for \`drivers.queue\` and \`drivers.pubsub\`. ${[...TS_ONLY_DRIVERS.values()].join(' ')}`,
   npm: 'Server code that runs in Rust can only use Fyrqo built-ins and `rust:` imports. Move this into a Rust crate (`#[fyrqo::export]`) and import it with `import { f } from "rust:crate"`, or set `portable: false` (TS runtime only).',
   date: 'Date arithmetic is not portable: use `fyrqo/fmt` helpers, or compute it in a `rust:` function. `Date.now()` and `new Date(value).toISOString()` are portable, and so are pieces of that text: `.slice(0, 4)` is the year in UTC.',
   closure:

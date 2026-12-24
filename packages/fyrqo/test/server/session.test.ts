@@ -1,8 +1,8 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { compile } from '#compiler'
-import type { PageModule } from '#router'
+import type { PageModule, RouteDef, Session } from '#router'
 import { SERVER_EXPORTS } from '../../src/compiler/server-exports.ts'
 import { securityRule } from '../../src/config/headers.ts'
 import {
@@ -12,6 +12,7 @@ import {
   serializeCookie,
 } from '../../src/server/cookies.ts'
 import { createHandler, redirect } from '../../src/server/handler.ts'
+import { SSRNode } from '../../src/server/runtime.ts'
 import {
   loadSession,
   memorySessionStore,
@@ -375,6 +376,240 @@ describe('the handler', () => {
       )
       expect(await me.json()).toEqual({ user: 'u1', theme: 'dark' })
       expect(me.headers.getSetCookie()).toContain('seen=1; Path=/; Secure; HttpOnly; SameSite=Lax')
+    } finally {
+      delete process.env.FYRQO_TEST_SESSION
+    }
+  })
+
+  test('the client router is told that the session is another one, and leaves the redirect to the browser', async () => {
+    const act =
+      (change: (session: Session) => unknown, to?: string, status = 303) =>
+      async (ctx: { session: Session }): Promise<Response> => {
+        await change(ctx.session)
+        return to ? new Response(null, { status, headers: { location: to } }) : new Response('here')
+      }
+    const paths = {
+      '/in': act((s) => s.regenerate(), '/me'),
+      '/out': act((s) => s.destroy(), 'https://other.example/'),
+      '/stay': act((s) => s.destroy()),
+      '/keep': act((s) => s.set('a', 1), '/me'),
+      '/again': act((s) => s.destroy(), '/me', 307),
+    }
+    const handle = createHandler({
+      manifest,
+      routes: Object.entries(paths).map(([path, GET]) => ({
+        id: path,
+        pattern: path,
+        layouts: [],
+        endpoint: { GET, POST: GET },
+      })),
+      options: {
+        session: { cookie: 'sid', secretEnv: 'FYRQO_TEST_SESSION' },
+        builtins: [],
+        trustedOrigins: [],
+        dev: false,
+      },
+    })
+    const answers = async (nav?: string) => {
+      const out: unknown[] = []
+      for (const method of ['GET', 'POST'])
+        for (const path of Object.keys(paths)) {
+          const { status, headers } = await handle(
+            new Request(`http://localhost${path}`, {
+              method,
+              headers: { origin: 'http://localhost', ...(nav ? { 'x-fyrqo-nav': nav } : {}) },
+            }),
+            { env: { FYRQO_TEST_SESSION: KEY } },
+          )
+          out.push([path, status, headers.get('location'), headers.get('x-fyrqo-nav')])
+        }
+      return out
+    }
+    const told = [
+      ['/in', 204, '/me', 'session'],
+      ['/out', 204, 'https://other.example/', 'session'],
+      ['/stay', 200, null, 'session'],
+      ['/keep', 303, '/me', null],
+    ]
+    // A `307` keeps the method: the router sends the form again to where it leads.
+    expect(await answers('1')).toEqual([
+      ...told,
+      ['/again', 204, '/me', 'session'],
+      ...told,
+      ['/again', 307, '/me', 'session'],
+    ])
+    // Without the router the browser follows the redirects itself. A service worker reads the word.
+    const plain = [
+      ['/in', 303, '/me', 'session'],
+      ['/out', 303, 'https://other.example/', 'session'],
+      ['/stay', 200, null, 'session'],
+      ['/keep', 303, '/me', null],
+      ['/again', 307, '/me', 'session'],
+    ]
+    expect(await answers()).toEqual([...plain, ...plain])
+  })
+
+  test('a session that no cookie can hold fails the request, and the log says what is in it', async () => {
+    process.env.FYRQO_TEST_SESSION = KEY
+    const error = spyOn(console, 'error').mockImplementation(() => {})
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    const save = async (length: number, options: { store?: 'kv'; dev?: boolean } = {}) => {
+      const handle = createHandler({
+        manifest,
+        routes: [
+          {
+            id: '/save',
+            pattern: '/save',
+            layouts: [],
+            endpoint: {
+              POST: (ctx) => {
+                ctx.session.set('userId', 'u1')
+                ctx.session.set('about', 'x'.repeat(length))
+                return new Response('saved')
+              },
+            },
+          },
+        ],
+        options: {
+          session: {
+            cookie: 'sid',
+            secretEnv: 'FYRQO_TEST_SESSION',
+            store: options.store ?? 'cookie',
+          },
+          dev: options.dev ?? false,
+        },
+      })
+      const res = await handle(new Request('http://localhost/save', { method: 'POST' }))
+      return [res.status, res.headers.has('set-cookie')]
+    }
+    try {
+      // Browsers take 4,096 bytes of name and value: `sid`, `v1.` and 12 + 16 bytes more than the JSON, as base64.
+      const room = Math.floor(((4096 - 'sid'.length - 'v1.'.length) * 3) / 4) - 12 - 16
+      const rest = JSON.stringify({
+        i: 'x'.repeat(22),
+        d: { userId: 'u1', about: '' },
+        c: 1e9,
+        a: 1e9,
+      }).length
+      expect(await save(room - rest)).toEqual([200, true])
+      expect(await save(room - rest + 1)).toEqual([500, false])
+      expect(String(error.mock.calls)).toContain(
+        `a cookie of 4097 bytes, and browsers take 4096 at most. Its largest values: \`about\` (${room - rest + 3} bytes), \`userId\` (4 bytes)`,
+      )
+      expect(await save(50_000, { store: 'kv' })).toEqual([200, true])
+      expect(warn).not.toHaveBeenCalled()
+      // In development it says so before that, once.
+      for (const length of [1000, 2500, 2600]) await save(length, { dev: true })
+      expect(warn.mock.calls.flat().filter((m) => String(m).includes('a cookie of'))).toHaveLength(
+        1,
+      )
+    } finally {
+      delete process.env.FYRQO_TEST_SESSION
+      error.mockRestore()
+      warn.mockRestore()
+    }
+  })
+
+  test('an answer that a failed session takes the place of is given up: its stream ends', async () => {
+    const ended: unknown[] = []
+    const stream = () =>
+      new ReadableStream({
+        pull: (to) => to.enqueue(new TextEncoder().encode('a row\n')),
+        cancel: (why) => void ended.push(why),
+      })
+    const handle = createHandler({
+      manifest,
+      routes: [
+        {
+          id: '/export',
+          pattern: '/export',
+          layouts: [],
+          endpoint: {
+            GET(ctx) {
+              ctx.session.set('filter', 'x'.repeat(5000))
+              return new Response(stream(), { headers: { 'X-Rows': 'many' } })
+            },
+          },
+        },
+      ],
+      options: { session: { cookie: 'sid', secretEnv: 'FYRQO_TEST_SESSION' } },
+    })
+    const error = spyOn(console, 'error').mockImplementation(() => {})
+    process.env.FYRQO_TEST_SESSION = KEY
+    try {
+      const res = await handle(new Request('http://localhost/export'))
+      expect([res.status, res.headers.get('x-rows'), ended.length]).toEqual([500, null, 1])
+    } finally {
+      delete process.env.FYRQO_TEST_SESSION
+      error.mockRestore()
+    }
+  })
+
+  test('an answer with its cookie is for one visitor, whatever else says that caches may keep it', async () => {
+    process.env.FYRQO_TEST_SESSION = KEY
+    const cache = 'public, max-age=300, s-maxage=3600'
+    const cdn = ['CDN-Cache-Control', 'Cloudflare-CDN-Cache-Control', 'Surrogate-Control']
+    const page = (over: Partial<PageModule>): PageModule => ({
+      default: () => new SSRNode('<p>news</p>') as never,
+      ...over,
+    })
+    const leaves: Record<string, Partial<RouteDef>> = {
+      '/config': { page: page({}) },
+      '/own': { page: page({ cache }) },
+      '/copy': { page: page({ revalidate: 60 }) },
+      '/loader': {
+        page: page({
+          loader: (ctx) => {
+            for (const name of ['Cache-Control', ...cdn]) ctx.setHeader(name, cache)
+          },
+        }),
+      },
+      '/api': {
+        endpoint: { GET: () => new Response('news', { headers: { [cdn[0] ?? '']: cache } }) },
+      },
+    }
+    const handle = createHandler({
+      manifest,
+      routes: Object.entries(leaves).map(([id, leaf]) => ({
+        id,
+        pattern: id,
+        layouts: [],
+        ...leaf,
+      })),
+      hooks: {
+        handle: ({ ctx, resolve }) => {
+          if (ctx.url.search) ctx.session.set('userId', 'u1')
+          return resolve(ctx)
+        },
+      },
+      options: {
+        session: { cookie: 'sid', secretEnv: 'FYRQO_TEST_SESSION' },
+        headers: [
+          { path: '/', set: Object.fromEntries(cdn.map((name) => [name, cache])) },
+          { path: '/config', set: { 'Cache-Control': cache } },
+        ],
+      },
+    })
+    try {
+      for (const path of Object.keys(leaves)) {
+        const said = async (search: string) => {
+          const accept = path === '/api' ? '*/*' : 'text/html'
+          const res = await handle(
+            new Request(`http://localhost${path}${search}`, { headers: { accept } }),
+          )
+          return {
+            cookie: res.headers.has('set-cookie'),
+            cache: res.headers.get('cache-control')?.split(',')[0] ?? null,
+            cdn: cdn.filter((name) => res.headers.has(name)),
+          }
+        }
+        const everybody = { cookie: false, cache: path === '/api' ? null : 'public', cdn }
+        expect([path, await said('')]).toEqual([path, everybody])
+        expect([path, await said('?sign-in')]).toEqual([
+          path,
+          { cookie: true, cache: 'private', cdn: [] },
+        ])
+      }
     } finally {
       delete process.env.FYRQO_TEST_SESSION
     }

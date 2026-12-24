@@ -2,6 +2,7 @@ import cluster from 'node:cluster'
 import { existsSync } from 'node:fs'
 import { ALT_SVC_MAX_AGE } from '#config/defaults'
 import { type Deployed, withDeployArgs } from '../args.ts'
+import { watchBody } from '../failures.ts'
 import type { Files } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
@@ -9,19 +10,23 @@ import type { Memory } from '../profile.ts'
 import { type FyrqoServer, serverWith } from '../server.ts'
 import {
   drainAndClose,
+  isEventStream,
   onSignals,
   type Running,
   shutdownTimeout,
   startOrClose,
 } from '../shutdown.ts'
+import { fileAnswers } from '../static.ts'
 import { type TlsMaterial, tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { isUpgraded, SocketShim, type UpgradeWebSocket, upgradedResponse } from '../websocket.ts'
+import { cpuClocks } from './allowance.ts'
 import { idleLimit, keepAliveSeconds } from './bun-idle.ts'
+import type { BunServer } from './bun-reads.ts'
 import { loadTls } from './certs.ts'
-import { listening, plan, supervise } from './cluster.ts'
+import { joinOthers, listening, plan, supervise } from './cluster.ts'
 import { inspectorProfiler } from './inspector.ts'
-import { clearSocketFile } from './listeners.ts'
+import { clearSocketFiles } from './listeners.ts'
 import { processReading } from './memory.ts'
 import { serveNode } from './node.ts'
 
@@ -30,6 +35,14 @@ const noSharedPort =
   process.platform === 'linux'
     ? null
     : `Bun on ${process.platform} gives every connection to one of the processes sharing a port`
+
+const cannotListen = (address: Address, e: unknown, option = ''): Error =>
+  new Error(
+    `[fyrqo] can't listen on ${addressText(address)}${option}: ${e instanceof Error ? e.message : e}`,
+  )
+
+/** The largest body that Bun takes unless it is told otherwise. */
+const BUN_BODY_BYTES = 128 * 1024 * 1024
 
 /** `Bun.file` streams with sendfile where it can. */
 export const bunFiles: Files = {
@@ -89,6 +102,9 @@ export const bunWebSocket = {
   message(ws: BunWs, message: string | Uint8Array) {
     shimOf(ws)?.message(typeof message === 'string' ? message : new TextDecoder().decode(message))
   },
+  drain(ws: BunWs) {
+    shimOf(ws)?.drain()
+  },
   close(ws: BunWs) {
     shimOf(ws)?.ended()
   },
@@ -110,12 +126,31 @@ function needsNodeApis(opts: Deployed): string | undefined {
   return undefined
 }
 
+/**
+ * The event streams that are open. Bun counts the answers that still go out, these among them, and one of these may
+ * never end. On a Unix socket Bun does not tell which are over, so none is known there.
+ */
+class EventStreams {
+  private open = new Map<Request, BunServer>()
+  /** How many there are at the next look for those that are over. */
+  private next = 100
+  add(request: Request, srv: BunServer): void {
+    this.open.set(request, srv)
+    if (this.open.size >= this.next) this.next = 2 * this.count() + 100
+  }
+  count(): number {
+    for (const [request, srv] of this.open) if (!srv.requestIP(request)) this.open.delete(request)
+    return this.open.size
+  }
+}
+
 /** One `Bun.serve` per address, all answering with `server`; an address Bun can't open stops the start, named. */
 function openAll(
   server: FyrqoServer,
   opts: Deployed,
   tls: TlsMaterial | undefined,
   worker: boolean,
+  streams: EventStreams,
 ): ReturnType<typeof Bun.serve>[] {
   const opened: ReturnType<typeof Bun.serve>[] = []
   const idle = keepAliveSeconds(opts.limits)
@@ -124,7 +159,6 @@ function openAll(
       '[fyrqo] Bun has no headersTimeout: keepAliveTimeout holds for the headers too. Set headersTimeout on a Node listener or at your reverse proxy.',
     )
   const open = (address: Address): ReturnType<typeof Bun.serve> => {
-    if (address.kind === 'unix') clearSocketFile(address.path)
     const limit = idleLimit(opts.limits, address.kind === 'unix' ? 0 : idle, tls !== undefined)
     // Bun takes an idle timeout for TCP only; a Unix socket's peer is a local proxy that closes its own.
     const where =
@@ -143,12 +177,11 @@ function openAll(
     return Bun.serve({
       ...where,
       ...(tls ? { tls: { cert: tls.cert, key: tls.key } } : {}),
-      // One more byte than the limit, so our own check answers with a clear 413.
-      ...(opts.limits?.bodyBytes !== undefined
-        ? { maxRequestBodySize: opts.limits.bodyBytes + 1 }
-        : {}),
+      // Not our own limit: Bun would answer with an empty 413 before our check, whose 413 says what the limit is.
+      maxRequestBodySize: Math.max(BUN_BODY_BYTES, (opts.limits?.bodyBytes ?? 0) + 1),
       async fetch(request, srv) {
         let upgraded = false
+        let file = false
         limit.begin(request, srv)
         try {
           const response = await server.fetch(request, {
@@ -156,10 +189,12 @@ function openAll(
             upgradeWebSocket: bunUpgrader(srv, request),
           })
           upgraded = isUpgraded(response)
+          file = fileAnswers.has(response)
+          if (isEventStream(response)) streams.add(request, srv)
           // Upgraded: Bun has answered the handshake.
           return upgraded ? undefined : response
         } finally {
-          if (!upgraded) limit.end(request, srv)
+          if (!upgraded) limit.end(request, srv, file)
         }
       },
       websocket: bunWebSocket,
@@ -170,9 +205,7 @@ function openAll(
       opened.push(open(address))
     } catch (e) {
       for (const s of opened) void s.stop(true)
-      throw new Error(
-        `[fyrqo] can't listen on ${addressText(address)}: ${e instanceof Error ? e.message : e}`,
-      )
+      throw cannotListen(address, e)
     }
   }
   return opened
@@ -205,10 +238,26 @@ function openAdmin(
       },
     })
   } catch (e) {
-    throw new Error(
-      `[fyrqo] can't listen on ${addressText(address)} (server.admin): ${e instanceof Error ? e.message : e}`,
-    )
+    throw cannotListen(address, e, ' (server.admin)')
   }
+}
+
+/**
+ * Workers share their ports, and the system lets them share one with the workers of another server too: each would get
+ * half of the visitors. So the supervisor asks for each port alone first. One that is taken stops the start.
+ */
+function refuseTaken({ addresses, admin, host }: Deployed): void {
+  const ask = (address: Address, option?: string): void => {
+    if (address.kind === 'unix') return
+    try {
+      const { port, host: hostname, v6Only: ipv6Only = false } = address
+      void Bun.serve({ port, hostname, ipv6Only, fetch: () => Response.error() }).stop(true)
+    } catch (e) {
+      throw cannotListen(address, e, option)
+    }
+  }
+  for (const address of addresses) ask(address)
+  if (admin) ask({ kind: 'tcp', host: admin.host ?? host, port: admin.port }, ' (server.admin)')
 }
 
 /** Bun picks the `.env` files by `NODE_ENV`. Without one a server would run on development's values, and say nothing. */
@@ -270,25 +319,30 @@ export async function serveBun(
     if (quic && age !== undefined && age !== ALT_SVC_MAX_AGE)
       console.warn(`[fyrqo] Bun controls Alt-Svc and ignores server.tls.altSvcMaxAge (${age})`)
   }
+  await clearSocketFiles(opts.addresses)
   if (role.role === 'primary') {
+    refuseTaken(opts)
     const { running, ready } = supervise(role.count, opts)
     // A worker that can't start is said, and stops the supervisor.
     ready.catch(() => {})
     return running
   }
+  const others = await joinOthers(app)
   const server = serverWith(app, opts, {
     files: bunFiles,
     host: 'bun',
     memory: bunMemory,
+    watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? bunProfiler : undefined,
-    cpu: role.cpu,
-    cores: role.cores,
+    cpu: cpuClocks(opts, role.cores),
+    worker: others,
   })
-  const servers = openAll(server, opts, tls, worker)
+  const streams = new EventStreams()
+  const servers = openAll(server, opts, tls, worker, streams)
   const admin = opts.admin ? openAdmin(server, opts.admin, opts, worker) : undefined
   const listeners = [...servers, ...(admin ? [admin] : [])]
   // `onStart` (RFC 0031 §5) once every listener is open; a throw closes them and stops the start.
-  await startOrClose(server, () => {
+  await startOrClose(server, opts, () => {
     for (const s of listeners) void s.stop(true)
   })
   const tcp = servers.find((s) => s.port !== undefined)
@@ -313,9 +367,10 @@ export async function serveBun(
         () => {
           for (const s of listeners) void s.stop(true)
         },
+        () => listeners.reduce((sum, s) => sum + s.pendingRequests, -streams.count()),
       ),
   }
-  removeSignals = onSignals(opts, running.stop)
+  removeSignals = onSignals(opts, running.stop, { server })
   listening()
   return running
 }

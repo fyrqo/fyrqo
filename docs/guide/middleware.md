@@ -90,6 +90,10 @@ In an app with locale prefixes or translated addresses, `fyrqo dev` and `fyrqo b
 file it imports, compares `url.pathname`. Comparing it with the address of the document or of a reference page gives no
 warning.
 
+With [`api.version`](/docs/openapi#versions) an endpoint in a version's folder has a second address: `/v1/admin/users`
+also answers at `/admin/users` to a request that names version 1 in the header. They warn there too when a comparison
+holds for only one of the two.
+
 ## What `handle` can do
 
 | To | Do this |
@@ -163,7 +167,12 @@ They run from the outside in:
 5. for a `route()` method: validation, then the method's `before` (it gets the validated input too);
 6. the handler;
 7. the `after` hooks in the opposite order: the method's, the route's, the layouts' from the innermost out, the
-   global ones. They run on every answer, error pages included.
+   global ones. They run on every answer, error pages included, except the method's own: those see what its handler or
+   its `before` returned, not a 400 for invalid input and not an error that was thrown. What has to see those too goes
+   into the route's `export const after`.
+
+To do something only once a request has succeeded, such as sending a confirmation, call
+[`ctx.defer()`](#work-after-the-response) in the handler after the work is done, or test `response.ok` in the hook.
 
 So a guard sees the `locals` that the hooks outside its folder return, such as the `user` of `session` above. A hook in
 the same file runs after the guard, only for those it lets in. Where a guard refuses, the hooks outside it have run.
@@ -219,7 +228,9 @@ export default ({ data }: PageProps<'/account'>) => <h1>Hello {data.name}</h1>
 - **A layout's** are typed on `RequestContext<'/route'>` of every route below it, and on the layout's own
   (`RequestContext<'/(app)'>`).
 - **A page's or endpoint's** are typed on that route's `RequestContext<'/route'>`.
-- **A method's** (`route({ before })`) are typed on its handler's `ctx`.
+- **A method's** (`route({ before })`) are typed on its handler's `ctx`. For the others name the route there too, as in a
+  plain handler: `route({ body }, async (ctx: RequestContext<'/teams/[id]'>, { body }) => …)`. `implement()` takes the
+  same. Such a `ctx` has the method's own when you add `& { locals: HookLocals<typeof hook> }`.
 
 A local no hook adds is `unknown` (`ctx.locals.usr.name` fails to type-check). `Locals` still types what `handle` or
 your own code sets ([an example](/docs/sessions#guards)), and `HookLocals<typeof hook>` names
@@ -306,6 +317,10 @@ params, `locals`, `ctx.route.id`, the locale and the request id. So `locals` mus
 gets the response's status and headers: a response it returns with no body keeps the original's. Write the attribute
 as `#[fyrqo::before]` / `#[fyrqo::after]` (the build finds the hooks by it). What a Rust hook adds to `locals` is not
 typed on the TS side.
+
+A hook that refuses a request returns the error: `Err(fyrqo::error(401, "Sign in"))`, `Err(fyrqo::not_found())` or
+`Err(fyrqo::redirect("/login", 303))`. The visitor gets the same answer on both runtimes. Any other `Err` is a 500, and
+its text is [for the log](/docs/rust-backend#errors-of-a-rust-function).
 
 ## Before the first request: `init`
 

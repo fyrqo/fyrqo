@@ -1,7 +1,10 @@
 //! Shared wire vectors also exercised by the TypeScript tests.
 #![forbid(unsafe_code)]
 use futures_executor::block_on;
-use fyrqo::{Body, Ctx, TestPlatform, Url, rpc::UnaryRpc};
+use fyrqo::{
+    Body, Ctx, TestPlatform, Url,
+    rpc::{Fault, UnaryRpc},
+};
 use http_body::Body as _;
 use serde::{Deserialize, Serialize};
 use std::{future::poll_fn, pin::Pin, sync::Arc};
@@ -13,6 +16,18 @@ struct Example {
     unpacked: Vec<u8>,
     value: Message,
     malformed: Vec<Vec<u8>>,
+    refusals: Vec<Refusal>,
+}
+
+/// A handler's own answer, and what the caller gets for it.
+#[derive(Deserialize)]
+struct Refusal {
+    status: u16,
+    message: String,
+    http: u16,
+    wire: String,
+    header: String,
+    body: String,
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Debug)]
@@ -128,6 +143,23 @@ fn rejection_is_bounded_and_never_reaches_the_service() {
 }
 
 #[test]
+fn a_refusal_of_the_handler_answers_with_a_code_and_its_message() {
+    block_on(async {
+        let Example { descriptor, packed, refusals, .. } = example();
+        for r in refusals {
+            let refuse = |_: Message| async { Err::<Message, _>(Fault::Refused(r.status, r.message.clone())) };
+            let connect = descriptor.handle(&request(packed.clone(), "application/proto"), refuse).await;
+            assert_eq!(connect.status(), r.http);
+            assert_eq!(connect.into_body().bytes(None).await.unwrap(), r.body);
+            let grpc = descriptor.handle(&request(frame(&packed), "application/grpc"), refuse).await;
+            assert_eq!(grpc.headers()["grpc-status"], r.wire.as_str());
+            assert_eq!(grpc.headers()["grpc-message"], r.header.as_str());
+            assert!(grpc.body().is_empty());
+        }
+    });
+}
+
+#[test]
 fn route_dispatch_serves_the_same_payload_without_html() {
     let Example { descriptor, packed, unpacked, .. } = example();
     let path = descriptor.path.clone();
@@ -156,7 +188,7 @@ fn route_dispatch_serves_the_same_payload_without_html() {
             http::Request::builder().uri("/not-found").header("accept", "text/html").body(Body::Empty).unwrap();
         let response = block_on(app.fetch(missing, platform));
         assert_eq!(response.status(), 404);
-        assert!(response.headers()["content-type"].to_str().unwrap().starts_with("application/json"));
+        assert_eq!(response.headers()["content-type"], "application/problem+json");
     }
 }
 

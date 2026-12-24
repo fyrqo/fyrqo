@@ -5,8 +5,8 @@ import '../dom/setup.ts'
 import { describe, expect, test } from 'bun:test'
 import { isRecord } from '#config/guards'
 import { deserialize, stringify } from '#config/serial'
-import { computed, createRoot, runInScope, signal } from '#core'
-import type { StorageDriver, StoreOptions } from '../../src/store/index.ts'
+import { computed, createRoot, effect, runInScope, signal } from '#core'
+import type { PersistOptions, StorageDriver, StoreOptions } from '../../src/store/index.ts'
 import {
   defineStore,
   indexedDBStorage,
@@ -52,6 +52,7 @@ describe('global stores', () => {
     expect(b.count.value).toBe(1)
     expect(b.double.value).toBe(2)
     expect(a.$snapshot()).toEqual({ count: 1, label: 'x' })
+    // @ts-expect-error a field that the store does not have
     a.$patch({ count: 5, label: 'y', nope: 1 })
     expect(b.count.value).toBe(5)
     a.$reset()
@@ -111,6 +112,115 @@ describe('global stores', () => {
     expect(store.seen.value.get('a')).toBe(1)
     expect(store.note.value).toBeUndefined()
     el.remove()
+  })
+
+  describe('the next page of client navigation', () => {
+    /** What the page says of the stores, and with `opens` what the next one says. `everybody`: it is no one's page. */
+    const pages = (first: object, everybody = false) => {
+      const el = document.createElement('script')
+      el.id = 'fyrqo-state'
+      el.type = 'application/json'
+      const say = (state: object, everybody: boolean): void => {
+        el.textContent = JSON.stringify(state)
+        el.toggleAttribute('data-everybody', everybody)
+      }
+      say(first, everybody)
+      document.body.append(el)
+      Reflect.deleteProperty(globalThis, STORES_KEY)
+      return {
+        opens: (state: object, everybody = false) => {
+          say(state, everybody)
+          Reflect.set(Reflect.get(globalThis, STORES_KEY), 'serverState', undefined)
+          document.dispatchEvent(new CustomEvent('fyrqo:state'))
+        },
+        end: () => el.remove(),
+      }
+    }
+
+    test('a store in use takes what the server changed, but not where the visitor changed it', () => {
+      const id = uid('next')
+      const { opens, end } = pages({ [id]: { count: 1, label: 'a' } })
+      const store = useStore(counter(id))
+      const seen: unknown[] = []
+      createRoot(() => effect(() => seen.push([store.count.value, store.$dirty.value])))
+      opens({ [id]: { count: 2, label: 'a' } })
+      // At once, and nothing of it is a change made here.
+      expect(seen).toEqual([
+        [1, false],
+        [2, false],
+      ])
+      store.label.value = 'mine'
+      opens({ [id]: { count: 3, label: 'b' } })
+      expect([store.count.value, store.label.value]).toEqual([3, 'mine'])
+      expect(store.$changes()).toEqual({ label: { from: 'a', to: 'mine' } })
+      // Pages that say nothing new, or do not have the store.
+      opens({ [id]: { count: 3, label: 'b' } })
+      opens({})
+      expect([store.count.value, store.label.value]).toEqual([3, 'mine'])
+      // Given up, the field is the server's again.
+      store.$revert()
+      opens({ [id]: { count: 3, label: 'b' } })
+      expect([store.label.value, store.$dirty.value]).toEqual(['b', false])
+      end()
+    })
+
+    test('a page made for every visitor says nothing of a field that nobody filled', async () => {
+      const id = uid('everybody')
+      const { opens, end } = pages({ [id]: { count: 4, label: 'ann' } })
+      const store = useStore(counter(id))
+      const seen = (): unknown[] => [store.count.value, store.label.value]
+      opens({ [id]: { count: 0, label: 'news' } }, true)
+      expect(seen()).toEqual([4, 'news'])
+      opens({ [id]: { count: 0, label: 'x' } }, true)
+      expect(seen()).toEqual([4, 'news'])
+      // A page of this visitor: the bag is empty now.
+      opens({ [id]: { count: 0, label: 'ann' } })
+      expect(seen()).toEqual([0, 'ann'])
+      end()
+      // The browser loads one: the copy from the last visit is all that is known, also when the state is the server's.
+      const saved = uid('everybody-saved')
+      const first = pages({ [saved]: { count: 0, label: 'x' } }, true)
+      localStorage.setItem(`fyrqo:${saved}`, JSON.stringify({ v: 1, d: { count: 7 } }))
+      expect(useStore(counter(saved, { persist: { source: 'server' } })).count.value).toBe(7)
+      first.end()
+    })
+
+    test('a saved store takes it as `persist.source` says: from the device, from the server, or from both', async () => {
+      const larger: PersistOptions<object>['source'] = (server, saved) => ({
+        count: Math.max(Number(server?.count), Number(saved?.count)),
+      })
+      for (const [source, start, next, last] of [
+        // What the device saved stays. A field where it had nothing else is the server's.
+        ['storage', [5, 'light'], [5, 'light'], [5, 'light', 9]],
+        ['server', [1, 'dark'], [2, 'blue'], [7, 'blue', 9]],
+        // What it leaves out is the server's.
+        [larger, [5, 'dark'], [5, 'blue'], [7, 'blue', 9]],
+      ] as const) {
+        const id = uid('next-saved')
+        const copy = (): unknown => open(JSON.parse(localStorage.getItem(`fyrqo:${id}`) ?? ''))?.d
+        localStorage.setItem(
+          `fyrqo:${id}`,
+          JSON.stringify({ v: 1, d: { count: 5, label: 'light' } }),
+        )
+        const { opens, end } = pages({ [id]: { count: 1, label: 'dark', stock: 4 } })
+        const store = useStore(
+          defineStore(id, () => ({ count: signal(0), label: signal(''), stock: signal(0) }), {
+            persist: { debounce: 0, source },
+          }),
+        )
+        await store.$ready
+        const seen = (): unknown[] => [store.count.value, store.label.value]
+        expect(seen()).toEqual([...start])
+        opens({ [id]: { count: 2, label: 'blue', stock: 4 } })
+        expect([seen(), store.$dirty.value]).toEqual([[...next], false])
+        opens({ [id]: { count: 7, label: 'blue', stock: 9 } })
+        expect([...seen(), store.stock.value]).toEqual([...last])
+        await tick(10)
+        expect(copy()).toEqual({ count: last[0], label: last[1], stock: last[2] })
+        store.$dispose()
+        end()
+      }
+    })
   })
 })
 

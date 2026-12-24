@@ -15,30 +15,54 @@ const PROTO: &str = "application/proto";
 const JSON: &str = "application/json";
 
 /// A public wire status. Application exceptions and validation details stay server-side.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum Fault {
     InvalidArgument,
     ResourceExhausted,
     Unimplemented,
     Internal,
+    /// The handler's own answer to the caller: an HTTP status below 500, which gives the code (404 is `not_found`), and
+    /// the message. As `throw error(404, 'No such order')` in TypeScript.
+    Refused(u16, String),
 }
 
 impl Fault {
-    fn response(self, grpc: bool) -> Response {
+    fn response(&self, grpc: bool) -> Response {
         let (status, http, code) = match self {
             Self::InvalidArgument => ("3", 400, "invalid_argument"),
-            Self::ResourceExhausted => ("8", 429, "resource_exhausted"),
+            Self::ResourceExhausted | Self::Refused(429, _) => ("8", 429, "resource_exhausted"),
             Self::Unimplemented => ("12", 501, "unimplemented"),
             Self::Internal => ("13", 500, "internal"),
+            Self::Refused(401, _) => ("16", 401, "unauthenticated"),
+            Self::Refused(403, _) => ("7", 403, "permission_denied"),
+            Self::Refused(404, _) => ("5", 404, "not_found"),
+            Self::Refused(409, _) => ("10", 409, "aborted"),
+            Self::Refused(..) => ("3", 400, "invalid_argument"),
         };
+        let message = if let Self::Refused(_, message) = self { message } else { code };
         if grpc {
             let mut response = answer(Body::Empty, GRPC);
             response.headers_mut().insert("grpc-status", HeaderValue::from_static(status));
-            response.headers_mut().insert("grpc-message", HeaderValue::from_static(code));
+            if let Ok(text) = HeaderValue::from_str(&header_text(message)) {
+                response.headers_mut().insert("grpc-message", text);
+            }
             return response;
         }
-        crate::json_status(&serde_json::json!({"code":code,"message":code}), http)
+        crate::json_status(&serde_json::json!({"code":code,"message":message}), http)
     }
+}
+
+/// Text as `grpc-message` carries it: printable ASCII but `%` as it is, else each byte of its UTF-8 as `%XX`.
+fn header_text(text: &str) -> String {
+    use std::fmt::Write;
+    text.bytes().fold(String::with_capacity(text.len()), |mut out, byte| {
+        if matches!(byte, b' '..=b'~') && byte != b'%' {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+        out
+    })
 }
 
 fn answer(body: Body, media: &'static str) -> Response {
@@ -99,6 +123,7 @@ impl UnaryRpc {
         }
         .await;
         result.unwrap_or_else(|fault: Fault| {
+            let fault = if matches!(fault, Fault::Refused(500.., _)) { Fault::Internal } else { fault };
             if matches!(fault, Fault::Internal) {
                 crate::app::report_error(
                     ctx.on_error.as_ref(),

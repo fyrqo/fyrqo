@@ -109,10 +109,12 @@ Vite config. The compiler and its parser stay out of the app's runtime bundles.
   and activation.
 - Keep secrets in server modules. Browser imports of `*.server.ts`, `src/server/`,
   `fyrqo/server-only` and server entry points fail. Use `serverOnly: ['backend']` to
-  add folders. The compiler removes server exports such as `loader` and their exclusive
+  add folders. The same holds for what a Web Worker imports. The compiler removes server exports such as `loader` and their exclusive
   imports from client `+page.tsx` files. Vite supplies no route dispatcher.
 - Vite controls [which variables are public](https://vite.dev/config/shared-options.html#envprefix).
   To use Fyrqo's prefix, set `envPrefix: 'FYRQO_PUBLIC_'` in the Vite config.
+  A browser module that reads another one stops the build, unless the Vite config gives it a value with
+  `define`, `include` leaves the file to another plugin, or Vitest runs it.
   Browser checks cover direct named environment reads. Keep secrets out of Vite
   `define`, asset imports, public folders and HTML. The CLI's final bundle scan and
   request policies belong to the full [Fyrqo build](/docs/cli).

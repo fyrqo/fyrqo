@@ -3,15 +3,22 @@
  * `Idempotency-Key` gets the first answer again instead of running twice. Stored in `ctx.kv`; the Rust runtime
  * stores and answers the same (crates/fyrqo/src/idempotency.rs).
  */
-import { IDEMPOTENCY_PENDING_TTL, IDEMPOTENCY_RETRY_AFTER, IDEMPOTENCY_TTL } from '#config/defaults'
+import {
+  IDEMPOTENCY_KV_PREFIX,
+  IDEMPOTENCY_MAX_BYTES,
+  IDEMPOTENCY_MAX_ENTRIES,
+  IDEMPOTENCY_PENDING_TTL,
+  IDEMPOTENCY_RETRY_AFTER,
+  IDEMPOTENCY_TTL,
+} from '#config/defaults'
 import { SharedRun } from '#config/shared-run'
 import { base64url, toHex, unbase64url } from '#config/text'
-import { paced } from '#data'
+import { type ClientKeys, paced } from '#data'
 import type { EndpointModule, RequestContext } from '#router'
 import type { ApiOptions } from '#spec'
 import { waitUntil } from './cache.ts'
 import { cookieNamed } from './cookies.ts'
-import { HttpError, UNSAFE } from './responses.ts'
+import { type HttpError, refusal, UNSAFE } from './responses.ts'
 
 type Idempotent = NonNullable<EndpointModule['idempotent']>
 type Replay = (
@@ -25,14 +32,25 @@ type Replay = (
  * What `ctx.kv` holds for a key: the answer, under `ANSWERS`. While the request runs, a note with its fingerprint only,
  * under `NOTES`: Workers KV takes one write per second to a key, and most requests are done sooner.
  */
-const ANSWERS = 'fyrqo:idem:'
-const NOTES = 'fyrqo:idem-run:'
+const ANSWERS = `${IDEMPOTENCY_KV_PREFIX}:`
+const NOTES = `${IDEMPOTENCY_KV_PREFIX}-run:`
+
+/** What `ctx.kv` in memory has room for. */
+const keys: ClientKeys = {
+  prefix: IDEMPOTENCY_KV_PREFIX,
+  entries: IDEMPOTENCY_MAX_ENTRIES,
+  bytes: IDEMPOTENCY_MAX_BYTES,
+  bytesOf: (text) => text.length,
+  full: () =>
+    console.warn(
+      '[fyrqo] ctx.kv in memory has no room for more Idempotency-Keys, so the oldest are dropped before their `ttl` and a repeat of one runs again. Keep them in a stored driver (`data.kv`), and limit such routes with `rateLimit`.',
+    ),
+}
 
 interface Stored {
   f: string
   s?: number
   stream?: boolean
-  error?: string
   h?: [string, string][]
   b?: string
 }
@@ -43,20 +61,20 @@ export function idempotencyKey(header: string): string | null {
   return key.length > 0 && key.length <= 255 && /^[\x21\x23-\x5b\x5d-\x7e]+$/.test(key) ? key : null
 }
 
-const plain = (status: number, text: string): Response =>
-  new Response(text, {
-    status,
-    headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
-  })
+const refused = (ctx: RequestContext, ...why: [number, string, Record<string, string>?]) =>
+  refusal({ set: ctx.setHeader }, ...why)
 
-const conflict = (changed: boolean) => {
-  if (changed) return plain(422, 'Idempotency-Key reused for a different request')
-  const running = plain(409, 'A request with this Idempotency-Key is in progress')
-  running.headers.set('retry-after', String(IDEMPOTENCY_RETRY_AFTER))
-  return running
-}
+const conflict = (ctx: RequestContext, changed: boolean): HttpError =>
+  changed
+    ? refused(ctx, 422, 'Idempotency-Key reused for a different request')
+    : refused(ctx, 409, 'A request with this Idempotency-Key is in progress', {
+        'retry-after': String(IDEMPOTENCY_RETRY_AFTER),
+      })
 
 const empty = (status: number) => status === 204 || status === 205 || status === 304
+
+/** Whether an answer says that the write was not made. It takes no key, so the client can correct it, or try again. */
+const failed = (status: number) => status >= 400
 
 /**
  * What a request sent: its type, and its body in one part. A form with files has a boundary in both, which a client
@@ -139,7 +157,7 @@ function sweep(claims: Map<string, Claim>): void {
 }
 
 /** Reserve a key on this handler before the first asynchronous KV lookup, even for an external driver. */
-export function idempotencyCode(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL): Replay {
+function replays(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL): Replay {
   const claims = new Map<string, Claim>()
   const identify = identity(api)
   return async (ctx, scope, options, run) => {
@@ -147,7 +165,7 @@ export function idempotencyCode(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL):
     const header = request.headers.get('idempotency-key')
     if (header === null || !UNSAFE.has(request.method)) return run()
     const key = idempotencyKey(header)
-    if (key === null) return plain(400, 'Malformed Idempotency-Key')
+    if (key === null) throw refused(ctx, 400, 'Malformed Idempotency-Key')
     const ttl = options.ttl ?? defaultTtl
     if (!Number.isSafeInteger(ttl) || ttl <= 0)
       throw new Error('[fyrqo] idempotent.ttl must be a positive integer in seconds')
@@ -155,7 +173,7 @@ export function idempotencyCode(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL):
     const f = toHex(await crypto.subtle.digest('SHA-256', identify(ctx, scope, body)))
     const name = `${scope}:${key}`
     for (let held = claims.get(name); held; held = claims.get(name)) {
-      if (await held.run.goesOn()) return conflict(held.f !== f)
+      if (await held.run.goesOn()) throw conflict(ctx, held.f !== f)
       // The host ended its request on the way. The note in the store still says how long to wait.
       if (claims.get(name) === held) claims.delete(name)
     }
@@ -178,20 +196,21 @@ export function idempotencyCode(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL):
 }
 
 async function replay(
-  { kv, platform }: RequestContext,
+  ctx: RequestContext,
   name: string,
   f: string,
   ttl: number,
   run: () => Promise<Response>,
 ): Promise<Response> {
+  const { kv, platform } = ctx
   const id = ANSWERS + name
   const note = NOTES + name
   const [answered, begun] = await Promise.all([kv.get<Stored>(id), kv.get<Stored>(note)])
-  const seen = answered ?? begun
+  // (Up to 0.23 a store got refusals too.)
+  const seen = answered && !failed(answered.s ?? 0) ? answered : begun
   if (seen) {
-    if (seen.f !== f || seen.s === undefined) return conflict(seen.f !== f)
-    if (seen.error !== undefined) throw new HttpError(seen.s, seen.error)
-    if (seen.stream) return plain(409, 'Event streams cannot be replayed')
+    if (seen.f !== f || seen.s === undefined) throw conflict(ctx, seen.f !== f)
+    if (seen.stream) throw refused(ctx, 409, 'Event streams cannot be replayed')
     const headers = new Headers(seen.h ?? [])
     headers.set('idempotency-replayed', 'true')
     return new Response(empty(seen.s) ? null : unbase64url(seen.b ?? ''), {
@@ -209,7 +228,7 @@ async function replay(
         e,
       )
     })
-  // A server error may pass: the client can try again with the same key. Workers KV may take that a second later only.
+  // The client can try again with the same key. Workers KV may take that a second later only.
   const release = (): Promise<void> =>
     kv.delete(note).catch(() => {
       const later = paced(() => kv.delete(note)).catch((e) => {
@@ -221,16 +240,14 @@ async function replay(
   try {
     response = await run()
   } catch (e) {
-    // Redirects and deliberate client errors are completed operations, even when thrown.
-    if (e instanceof Response) response = e
-    else {
-      if (e instanceof HttpError && e.status >= 400 && e.status < 500)
-        await keep({ s: e.status, error: e.message })
-      else await release()
+    if (!(e instanceof Response)) {
+      await release()
       throw e
     }
+    // A redirect ends a completed write, also when it is thrown.
+    response = e
   }
-  if (response.status >= 500) {
+  if (failed(response.status)) {
     await release()
     return response
   }
@@ -249,3 +266,6 @@ async function replay(
   await keep({ s: response.status, h, b: base64url(bytes) })
   return response
 }
+
+/** The `idempotency()` plugin's code on the server (RFC 0031 §1): a handler gets it only when the app uses it. */
+export const idempotencyCode = { keys, replays }

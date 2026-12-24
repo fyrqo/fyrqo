@@ -2,9 +2,11 @@
  * The docs keep up with the code: every import path `fyrqo` publishes and every command and option of its CLI is in
  * docs/guide (the docs www.fyrqo.com serves). A new export or command without docs fails here, in the same PR.
  */
+
 import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { Glob } from 'bun'
 import { parseSync } from 'oxc-parser'
 import { BUDGETS } from '../packages/fyrqo/src/cli/framework-sizes.ts'
 import { HELP } from '../packages/fyrqo/src/cli/help.ts'
@@ -60,6 +62,27 @@ test('every command and option of `fyrqo --help` is in docs/guide/cli.md', () =>
   expect(missing).toEqual([])
 })
 
+test('every FYRQO_… variable of the guide is one that the code reads', () => {
+  const code = ['packages/fyrqo/src', 'packages/create-fyrqo/src', 'crates']
+    .flatMap((dir) =>
+      [...new Glob('**/*.{ts,tsx,rs}').scanSync(join(root, dir))].map((f) => join(root, dir, f)),
+    )
+    .map((file) => readFileSync(file, 'utf8'))
+    .join('\n')
+  // Read by its name (`'FYRQO_JOBS'`, `env.FYRQO_JOBS`) or by how it starts (`FYRQO_SERVICE_${name}`). A name in a
+  // comment or in the text of an option is no reading.
+  const read = [...code.matchAll(/['".`](FYRQO_[A-Z_]+)(?=['"]|\$\{|[^\w`])/g)].map(
+    (m) => m[1] ?? '',
+  )
+  // A server reads this one only to say that it is gone.
+  const gone = 'FYRQO_MODE'
+  const isRead = (name: string): boolean =>
+    name !== gone && read.some((r) => r === name || (r.endsWith('_') && name.startsWith(r)))
+  expect(isRead('FYRQO_JOBS')).toBeTrue()
+  const named = new Set([...docs.matchAll(/\bFYRQO_[A-Z_]+[A-Z]\b/g)].map((m) => m[0]))
+  expect([...named].filter((name) => !isRead(name))).toEqual([])
+})
+
 test('the sizes the README and the guide quote are the budgets the size check enforces', () => {
   const kb = (bytes: number): number => Number((bytes / 1024).toFixed(2))
   const router = Math.round(kb(BUDGETS.router))
@@ -79,6 +102,7 @@ test('the sizes the README and the guide quote are the budgets the size check en
     ['docs/guide/navigation.md', `(about ${router} KB, compressed)`],
     ['README.md', `cookie consent if you need to. About ${about(BUDGETS.store)} KB.`],
     ['docs/guide/i18n.md', `the runtime is about ${about(BUDGETS.i18n)} KB`],
+    ['docs/guide/streaming.md', `script, under ${kb(BUDGETS['stream-swap'])} KB compressed`],
     ['docs/ARCHITECTURE.md', `the inlined loader, under ${kb(BUDGETS.loader)} KB`],
   ]
   const missing = quoted.filter(

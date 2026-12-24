@@ -46,6 +46,16 @@ test('a single-segment wildcard includes literal endpoints before exclusions', a
   expect(report.unmatched).toEqual([])
 })
 
+test('realtime channels are in the report, at the addresses that the lists name', async () => {
+  const lists = { include: ['/api', '/_fyrqo/ch/chat', '/_fyrqo/ch/chatt'] }
+  const channels = ['chat', 'ops']
+  const report = await routeReport(app(), lists, undefined, undefined, undefined, { channels })
+  expect(report.unmatched).toEqual(['/_fyrqo/ch/chatt'])
+  const text = formatRouteReport(report, lists)
+  expect(text).toContain('✓ /_fyrqo/ch/chat  channel\n· /_fyrqo/ch/ops   channel  (left out)')
+  expect(text).toContain('3 of 6 routes served')
+})
+
 test('the deploy-time lists narrow the report as they narrow the server', async () => {
   process.env.FYRQO_ROUTES_EXCLUDE = '/about'
   const report = await routeReport(app(), undefined)
@@ -88,6 +98,11 @@ test("fyrqo routes: each route's effective rules, and where each value came from
   expect(text).toContain('    GET     cache: private  ← admin/+layout')
   expect(text).toContain('    GET     rateLimit: 5 per 60s by ip  ← admin/api')
   expect(text).toContain('    POST    bodyLimit: 1024 bytes  ← admin/api POST')
+  // The server's own limit comes first: a larger one of a route never counts.
+  expect(formatRouteReport(report, undefined, 1000)).toContain(
+    '    POST    bodyLimit: 1024 bytes (server.limits.bodyBytes stops at 1000)  ← admin/api POST',
+  )
+  expect(formatRouteReport(report, undefined, 1024)).toContain('bodyLimit: 1024 bytes  ←')
   expect(text).toContain('    POST    timeout: off  ← admin/api POST')
   // A plugin's key (RFC 0031) with the built-in ones; a page's action is a target of its own.
   expect(text).toContain('    page    tenant: {"required":true}  ← admin/form')

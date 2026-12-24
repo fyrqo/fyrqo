@@ -27,7 +27,12 @@ struct Answer {
 }
 
 /// `options`: the app's, `i18n` in them added to the site's own.
-fn site(name: &str, routing: &str, headers: &Json, mut options: Json) -> Site {
+fn site(name: &str, routing: &str, headers: &Json, options: Json) -> Site {
+    site_with(name, routing, headers, options, &[])
+}
+
+/// [`site`], where the app has `own` files in `public/`.
+fn site_with(name: &str, routing: &str, headers: &Json, mut options: Json, own: &[&str]) -> Site {
     let locale = |code: &str| {
         json!({ "code": code, "name": code, "dir": "ltr", "og": code,
             "plural": { "categories": ["one", "other"], "expr": "n == 1 ? 0 : 1" } })
@@ -56,7 +61,8 @@ fn site(name: &str, routing: &str, headers: &Json, mut options: Json) -> Site {
     }
     let app = app.options(serde_json::from_value(options).unwrap()).build().unwrap();
     let dir = std::env::temp_dir().join(format!("fyrqo-pages-{name}-{routing}-{}", std::process::id()));
-    for file in PAGES.iter().flat_map(|path| app.static_pages(path)).map(|page| page.file) {
+    let pages = PAGES.iter().flat_map(|path| app.static_pages(path)).map(|page| page.file);
+    for file in pages.chain(own.iter().map(|path| path[1..].to_string())) {
         let at = dir.join(&file);
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
         std::fs::write(&at, file).unwrap();
@@ -170,11 +176,9 @@ async fn a_file_of_the_apps_own_is_no_route_so_neither_the_lists_nor_the_languag
         for (name, options) in
             [("own", json!({})), ("own-lists", json!({ "routes": { "include": [{ "path": "/internal" }] } }))]
         {
-            let site = site(name, routing, &json!([]), options);
-            for path in ["/site-association", "/proof-1a2b.html", "/legal/terms.html"] {
-                let file = site.dir.join(&path[1..]);
-                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                std::fs::write(&file, &path[1..]).unwrap();
+            let own = ["/site-association", "/proof-1a2b.html", "/legal/terms.html"];
+            let site = site_with(name, routing, &json!([]), options, &own);
+            for path in own {
                 for headers in [&[][..], SPANISH] {
                     let answer = ask_as(&site, path, headers).await;
                     assert_eq!((routing, path, answer.status, answer.text.as_str()), (routing, path, 200, &path[1..]));
@@ -190,6 +194,55 @@ const SAVED: &[(&str, &str)] = &[("accept-language", "es"), ("cookie", "fyrqo-lo
 
 fn varies(answer: &Answer) -> Vec<&str> {
     answer.headers.get_all("vary").iter().flat_map(|v| v.to_str().unwrap().split(", ")).collect()
+}
+
+/// An answer's status, its file or where it leads to, and its `Vary`.
+fn said(answer: &Answer) -> (u16, &str, String) {
+    let to = || answer.headers.get("location").map_or("", |v| v.to_str().unwrap());
+    (answer.status, answer.file.as_deref().unwrap_or_else(to), varies(answer).join(", "))
+}
+
+#[tokio::test]
+async fn a_home_page_without_a_prefix_is_for_readers_of_the_source_and_leads_others_to_theirs() {
+    let site = site("neutral", "prefix-except-source", &json!([]), json!({}));
+    let english = &[("accept-language", "es-MX,en;q=0.5"), ("cookie", "fyrqo-locale=en")][..];
+    for (path, headers, (status, to, vary)) in [
+        ("/", &[][..], (200, "index.html", "Cookie, Accept-Language")),
+        ("/?from=mail", SPANISH, (302, "/es?from=mail", "Cookie, Accept-Language")),
+        ("/", SAVED, (302, "/de", "Cookie")),
+        ("/", english, (200, "index.html", "Cookie")),
+        // These name a language: the source's own, and Spanish.
+        ("/about", SAVED, (200, "about.html", "")),
+        ("/es", SAVED, (200, "es.html", "")),
+    ] {
+        assert_eq!((path, said(&ask_as(&site, path, headers).await)), (path, (status, to, vary.to_string())));
+    }
+}
+
+#[tokio::test]
+async fn with_a_prefix_for_every_language_the_page_the_build_has_at_the_root_is_for_static_hosts() {
+    let site = site("root", "prefix", &json!([]), json!({}));
+    std::fs::write(site.dir.join("index.html"), "index.html").unwrap();
+    for (headers, to) in [(&[][..], "/en?from=mail"), (SPANISH, "/es?from=mail"), (SAVED, "/de?from=mail")] {
+        let answer = ask_as(&site, "/?from=mail", headers).await;
+        assert_eq!((said(&answer).0, said(&answer).1), (302, to));
+    }
+}
+
+#[tokio::test]
+async fn neutral_paths_count_for_files_whose_answer_is_then_one_readers() {
+    let site = site("listed", "prefix-except-source", &json!([]), json!({ "i18n": { "neutralPaths": ["/about"] } }));
+    let other = ask_as(&site, "/about", SAVED).await;
+    assert_eq!((said(&other).0, said(&other).1), (302, "/de/%C3%BCber"));
+    let own = ask(&site, "/about").await;
+    assert_eq!(said(&own), (200, "about.html", "Cookie, Accept-Language".to_string()));
+    assert_eq!(own.headers["cache-control"], "private, no-store");
+    // Left out of the list, and a file by its own name: the language they are written in.
+    for path in ["/", "/docs/intro", "/about.html"] {
+        let answer = ask_as(&site, path, SAVED).await;
+        assert_eq!((path, answer.status, varies(&answer).len()), (path, 200, 0));
+        assert_eq!(answer.headers["cache-control"], "public, max-age=0, must-revalidate");
+    }
 }
 
 #[tokio::test]

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkAdapter, defineConfig, loadConfig, resolveBackend } from '../../src/cli/config.ts'
+import { buildApp, linkFyrqo, projects } from './fixtures/app.ts'
 
 afterEach(() => {
   delete process.env.FYRQO_RUNTIME
@@ -190,11 +191,15 @@ describe('loadConfig', () => {
     await expect(
       loadConfig(project(`export default { data: { kv: () => ({}) } }`)),
     ).rejects.toThrow('`data.kv` is a driver object.')
+    const queue = project(`export default { jobs: { driver: { push() {}, claim() {} } } }`)
+    await expect(loadConfig(queue)).rejects.toThrow(
+      '`jobs.driver` is a driver object. The options reach the built server as JSON, where it would lose its methods: export it from src/hooks.ts instead, `export const drivers = { queue: … } satisfies Drivers`',
+    )
     const ok = project(
       `export default { data: { kvs: { cache: { driver: 'sqlite', path: 'cache.db' } }, dbs: { a: { driver: 'sqlite', path: ':memory:' } } } }`,
     )
     const data = (await loadConfig(ok)).app.data
-    expect(data?.kvs?.cache).toEqual({ driver: 'sqlite', path: join(ok, 'cache.db') })
+    expect(data?.kvs?.cache).toEqual({ driver: 'sqlite', path: 'cache.db' })
     expect(data?.dbs?.a).toEqual({ driver: 'sqlite', path: ':memory:' })
   })
   test('an outDir the build would empty with the project in it is refused', async () => {
@@ -264,6 +269,25 @@ describe('loadConfig', () => {
       'security.reportMaxEntries: expected a whole number of at least 1, got 0',
     ])
       expect(error).toContain(line)
+  })
+  test('a number that the built server would not get is refused: its options are JSON', async () => {
+    const error = await loadConfig(
+      project(`export default {
+        server: { limits: { bodyBytes: Infinity, requestTimeout: Number('30s') }, workers: Infinity },
+        realtime: { maxMessageBytes: 1024 * 1024 },
+      }`),
+    ).then(
+      () => '',
+      (e: unknown) => String(e),
+    )
+    expect(error).toContain(
+      'server.limits.bodyBytes: expected a number that JSON can hold, got Infinity',
+    )
+    expect(error).toContain(
+      'server.limits.requestTimeout: expected a number that JSON can hold, got NaN',
+    )
+    expect(error).toMatch(/server\.workers: expected .*, got Infinity/)
+    expect(error).not.toContain('maxMessageBytes')
   })
   test('routes: types and id checks for the CLI, invalidSearch for both runtimes', async () => {
     const plain = await loadConfig(project('export default {}'))
@@ -362,4 +386,51 @@ test('loading settings fail at build time, including invalid observer margins', 
       rmSync(root, { recursive: true, force: true })
     }
   }
+})
+
+describe('a path with letters outside ASCII is the address of the route with that name', () => {
+  const { create, remove } = projects()
+  afterEach(remove)
+  const page = 'export default function Page() { return <h1>Page</h1> }\n'
+
+  test('in every option by path, in either spelling', async () => {
+    const root = create({
+      'fyrqo.config.ts': `import { rateLimit } from 'fyrqo/plugins'
+export default {
+  headers: { '/über-uns': { 'X-About': '1' } },
+  rules: { '/%c3%bcber-uns': { cache: 'public, max-age=7' } },
+  plugins: [rateLimit({ '/über-uns/größe': { limit: 1, window: 60 } })],
+  backend: { routes: { exclude: ['/privé', { path: '/a b', exact: true }] } },
+}
+`,
+      'src/routes/über-uns/+page.tsx': page,
+      'src/routes/über-uns/größe/+page.tsx': page,
+      'src/routes/privé/+page.tsx': page,
+      'src/routes/a b/+page.tsx': page,
+    })
+    const { serverEntry } = await buildApp(linkFyrqo(root))
+    const { handler } = await import(serverEntry)
+    const ask = (path: string): Promise<Response> =>
+      handler(new Request(`http://localhost${path}`), { clientAddress: '192.0.2.1' })
+    const about = await ask('/über-uns')
+    expect(about.headers.get('x-about')).toBe('1')
+    expect(about.headers.get('cache-control')).toBe('public, max-age=7')
+    const size = [await ask('/über-uns/größe'), await ask('/%c3%bcber-uns/gr%C3%B6%C3%9Fe')]
+    expect(size.map((r) => r.status)).toEqual([200, 429])
+    expect((await ask('/privé')).status).toBe(404)
+    expect((await ask('/a%20b')).status).toBe(404)
+  })
+
+  test('the languages of a page, and a path in two spellings', async () => {
+    const config = (text: string) =>
+      loadConfig(create({ 'fyrqo.config.ts': `export default ${text}` }))
+    const { i18n } = await config(
+      `{ i18n: { source: 'de', locales: ['de', 'en'], pages: { '/über-uns': { locales: ['de'] } }, unlocalized: ['/größe'] } }`,
+    )
+    expect(Object.keys(i18n?.pages ?? {})).toEqual(['/%C3%BCber-uns'])
+    expect(i18n?.unlocalized).toEqual(['/gr%C3%B6%C3%9Fe'])
+    await expect(config(`{ headers: { '/ü': {}, '/%C3%BC': {} } }`)).rejects.toThrow(
+      '[fyrqo] headers: `/%C3%BC` is there in two spellings.',
+    )
+  })
 })

@@ -1,6 +1,7 @@
 // Type tests of the data drivers (RFC 0023, RFC 0020): `fyrqo/server`'s driver types, `ctx.kv`/`db`/`files`/`kvs`/
 // `dbs` from `fyrqo/router`, and `fyrqo/test/drivers`. Type-checked by `bun run typecheck`, never run.
 import { expectTypeOf } from 'bun:test'
+import type { JobQueue } from 'fyrqo/jobs'
 import {
   type AppDatabase,
   type AppDbs,
@@ -87,6 +88,7 @@ expectTypeOf<Drivers>().toEqualTypeOf<{
   kvs?: Record<string, DriverSource<KvStore>>
   dbs?: Record<string, DriverSource<Database>>
   pubsub?: DriverSource<PubSub>
+  queue?: DriverSource<JobQueue>
 }>()
 export const drivers: Drivers = { db: ({ env }) => (env.DB_URL ? db : db), kvs: { cache: kv } }
 // @ts-expect-error a db driver has query and run

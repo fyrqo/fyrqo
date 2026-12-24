@@ -67,6 +67,9 @@ async function load<T>(file: string): Promise<T> {
   return mod.default
 }
 
+/** Which steps lead to a picture (`worker.ts`). Other steps give other pixels, so the names of the files change too. */
+const STEPS = 2
+
 const codecs = new Map<string, Codec>()
 
 /**
@@ -91,7 +94,7 @@ export function jsquash(root: string, packages: readonly string[] = VERSIONED): 
     return join(dirname(manifest), path)
   }
   const codec: Codec = {
-    version: [...found].map(([name, manifest]) => `${name}@${versionOf(manifest)}`).join(','),
+    version: [STEPS, ...[...found].map(([name, file]) => `${name}@${versionOf(file)}`)].join(','),
     async decode(format, bytes) {
       const buffer = bytes.slice().buffer
       const decode = await load<Fn<[ArrayBuffer], Pixels>>(file(`@jsquash/${format}`, 'decode.js'))

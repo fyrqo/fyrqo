@@ -5,6 +5,7 @@ import { ENDPOINT_METHODS } from '#router/rules'
 import { endpointPattern, importPath } from '#router/scan'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { type ProjectFile, writePlan } from './project-files.ts'
+import { findingText, projectNeeds } from './project-needs.ts'
 import { starterDir, starterParts } from './starter.ts'
 import { contractMember } from './workspace.ts'
 
@@ -34,6 +35,10 @@ export async function projectCommand(command: string, args: string[], root: stri
       stdio: ['inherit', 'inherit', 'inherit'],
     })
     process.exitCode = await proc.exited
+    // It keeps the files that are there, and those can be another tool's.
+    const needs = process.exitCode ? [] : projectNeeds(root)
+    if (needs.length)
+      console.log(`\nYour own files still need this:\n${needs.map(findingText).join('\n')}`)
     return
   }
   if (command === 'add') {

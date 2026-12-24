@@ -19,8 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::task::{Context, Poll};
 
-/// The route id of pages no route matched, and of routes the inventory doesn't list.
-pub const ANY_ROUTE: &str = "*";
+pub use crate::app::ANY_ROUTE;
 
 /// The route a response answered (a response extension), for the report.
 #[derive(Clone, Debug)]
@@ -55,20 +54,13 @@ static RUNS: LazyLock<Regex> = LazyLock::new(|| {
 });
 static NONCES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"'nonce-[^']*'").unwrap_or_else(|_| unreachable!()));
 
-fn unescape(v: &str) -> String {
-    if !v.contains('&') {
-        return v.to_string();
-    }
-    v.replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-}
-
 /// A tag's attributes by lower-case name; the first of a name wins, as in the HTML parser.
 fn attributes(text: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for c in ATTRS.captures_iter(text) {
         let name = c.get(1).map_or("", |m| m.as_str()).to_ascii_lowercase();
         let value = c.get(2).or_else(|| c.get(3)).or_else(|| c.get(4)).map_or("", |m| m.as_str());
-        out.entry(name).or_insert_with(|| unescape(value));
+        out.entry(name).or_insert_with(|| crate::html::unescape(value));
     }
     out
 }

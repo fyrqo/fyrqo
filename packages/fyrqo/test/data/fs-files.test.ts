@@ -1,5 +1,5 @@
 /** `ctx.files` in a folder: a file is whole at any moment, also when a write fails or the server stopped in one. */
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, spyOn, test } from 'bun:test'
 import {
   existsSync,
   mkdirSync,
@@ -34,6 +34,22 @@ const onDisk = (dir: string): string[] =>
   readdirSync(dir, { recursive: true, encoding: 'utf8' })
     .filter((name) => statSync(join(dir, name)).isFile())
     .sort()
+
+test('a folder that is not there yet is said once, with its whole path', async () => {
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const files = fsFiles(`${folder()}/data/../files/`)
+    expect(await files.list()).toEqual([])
+    await files.put('a.txt', 'a')
+    expect(warn.mock.calls).toEqual([
+      [`[fyrqo] new, empty folder for ctx.files: ${join(folders.at(-1) ?? '', 'files')}`],
+    ])
+    await fsFiles(folders.at(-1)).list()
+    expect(warn).toHaveBeenCalledTimes(1)
+  } finally {
+    warn.mockRestore()
+  }
+})
 
 test('a body that breaks off changes nothing', async () => {
   const dir = folder()

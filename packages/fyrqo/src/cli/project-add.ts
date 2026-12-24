@@ -61,7 +61,12 @@ function addService(config: ResolvedConfig, name: string, edit: ConfigEdit, part
         ? []
         : [key + ': ' + (key === 'jobs' ? '{ dir: ' + value + ' }' : value)]
     })
-    service(name === 'main' ? 'app' : 'main', srcDir, options)
+    const first = name === 'main' ? 'app' : 'main'
+    service(first, srcDir, options)
+    const out = slash(root, config.outDir)
+    edit.notes.push(
+      `The app you had is the service "${first}" now. It builds into ${out}/${first} instead of ${out}: start it from there, or with fyrqo start ${first}`,
+    )
   }
   const dir = join(root, 'services', name)
   service(name, dir, [])
@@ -130,6 +135,10 @@ function layoutTheme(config: ResolvedConfig) {
   })
 }
 
+/** The rules of a starter's stylesheet. Older starters have them outside a layer. */
+const starterRules = (css: string): string =>
+  css.replace(/^\/\*.*\*\/$|@layer base(?:;| \{)|[\s}]/gm, '')
+
 function theme(config: ResolvedConfig, parts: Parts, changes: string[]) {
   const file = join(config.srcDir, 'app.css')
   const before = current(config.root, file)
@@ -140,13 +149,16 @@ function theme(config: ResolvedConfig, parts: Parts, changes: string[]) {
     changes,
   )
   const sheet = parts.render('extras/prismora.css')
-  const line = sheet.slice(0, sheet.indexOf('\n'))
+  const line = /^@import .*;$/m.exec(sheet)?.[0] ?? ''
   const provided = layoutTheme(config)
   const starter = parts.appStyles(true)
+  const untouched = (own: string): boolean =>
+    before !== undefined && starterRules(before) === starterRules(own)
   // Only untouched starter CSS can be migrated automatically. Preserve every authored rule.
-  if (before === parts.appStyles(false) || before === starter || before === sheet) {
-    const tokens = before === sheet ? sheet : starter
-    const source = provided ? tokens.slice(line.length).trimStart() : tokens
+  if (before !== undefined && [parts.appStyles(false), starter, sheet].some(untouched)) {
+    const tokens = untouched(sheet) ? sheet : starter
+    // What goes before the import, the order of the layers, is only for it.
+    const source = provided ? tokens.slice(tokens.indexOf(line) + line.length).trimStart() : tokens
     if (before !== source) {
       changes.push('Use theme tokens in the starter stylesheet')
       files.push({ file, before, source })
@@ -335,7 +347,11 @@ export async function addProject(
     files.push({ file, source: edit.text, ...(before !== undefined ? { before } : {}) })
   const output = writePlan(root, files, dry)
   console.log(
-    [output || 'Already configured', ...edit.changes.map((line) => '+ ' + line)].join('\n'),
+    [
+      output || 'Already configured',
+      ...edit.changes.map((line) => '+ ' + line),
+      ...edit.notes,
+    ].join('\n'),
   )
   if (!dry && files.some((entry) => entry.file === join(root, 'package.json'))) {
     if (!install) {

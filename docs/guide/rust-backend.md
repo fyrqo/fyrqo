@@ -39,7 +39,7 @@ constants. Give a constant its whole value where it is declared (`const PLANS = 
 - a branch only browsers take (`if (typeof window !== 'undefined') { … }`, `typeof window !== 'undefined' && setup()`),
   or only `fyrqo dev` (`if (import.meta.env.DEV) …`, `if (process.env.NODE_ENV !== 'production') …`,
   `if (import.meta.hot) …`)
-- a line for the log that calls no function of yours (`console.log('loaded', PLANS.length)`)
+- a line for the log that calls no function of yours (`console.log('loaded', PLANS.length)`): the Rust server leaves it out
 - in a file with an island, and in a file that only such files import, what concerns packages alone
   (`import 'chart.js/auto'`, `Chart.register(BarController)`)
 
@@ -53,6 +53,7 @@ For portable JSON input use finite numbers, well-formed Unicode strings and fewe
 The compiler translates the TypeScript you'd write in loaders, endpoints and components anyway:
 
 - `const`/`let`, `if`, `for…of`, `switch` (with fall-through and `break`), `try`/`catch`/`finally`, `throw error(…)`, `async`/`await`
+- a call of an `async` function where something waits for it: `await load()`, `return load()`, `await Promise.all([load(), count()])`, `defer(load())`, `<Await value={load()}>`, a page that shows what it gives (`<p>{load()}</p>`, `{ids.map((id) => row(id))}`), or `ctx.defer(notify())` for work that goes on after the answer. A call that nothing waits for stops the build: `notify()` on a line of its own, `const user = load()`, `if (isBanned())`, or `return load()` in a `try`, whose `catch` would not hear of its error. JavaScript goes on without such a call, and the Rust server can't
 - `error()`, `notFound()` and `redirect()`: thrown, returned (also as one side of `a ? b : c`), or in a variable that the function returns or throws. One written anywhere else (a constant of the module, a field, an argument, what a store's action returns) stops the build, because it would answer nothing. When a function of yours returns one, the function that called it ends with that answer too, whether it looks at the result or not, and no `catch` on the way gets it. On the TypeScript runtime the caller has to return or throw it. `throw error(403)` works the same on both, from any depth
 - objects, arrays, destructuring, spread, template literals, `??`, and optional chaining: a `?.` that finds `null` or `undefined` ends the whole chain with `undefined`, so in `city?.trim().toLowerCase() ?? 'all'` nothing after it runs, its arguments included. `?.()` stops the build: every function portable code can call exists
 - a value that is not there: a member of `null` or `undefined` (`user.name`, `user.tags.map(…)`, `const { name } = user`) throws a `TypeError`, and so does a method the value does not have. The request ends with a 500, or your `catch` gets the error. Write `user?.name` where `user` may be missing
@@ -73,7 +74,8 @@ The compiler translates the TypeScript you'd write in loaders, endpoints and com
 - `head({ data, params, search, url, route, locals, locale })`. What depends on a cookie, the session or a header comes from the loader, through `data`
 - a posted form, in a variable or as an argument of your function, whose type has to say so: `(form: FormData)`, `({ form }: { form: FormData })`. `form.get(name)` is the first value of that name, a string, or a file for a file field of a `multipart/form-data` form. Fields are read by name only: `form.email`, `{ ...form }`, `form.entries()` and `form.getAll(name)` stop the build. Name them in an answer too, `json({ email: form.get('email') })`: the JSON of a whole form is `{}` on Node and has the fields on Bun. A file has `name`, `type`, `size` and `lastModified`, and its contents are read as text with `await file.text()`. Its bytes stay in the request body, which [`server.limits.bodyBytes`](/docs/config) bounds; `arrayBuffer()`, `bytes()`, `stream()` and `instanceof File` stop the build
 - stores (`defineStore`, `useStore`) with their signals, computeds, getters and synchronous actions, in every scope: see [stores on the Rust runtime](/docs/state-management#stores-on-the-rust-runtime)
-- `console.log(…)` and the like, which print nothing on the Rust server. What their arguments call runs all the same. An argument that calls no function of yours may use what portable code lacks, such as `new Date()`
+- `console.log`, `info` and `debug`, which write a line to the standard output of the server, and `console.warn` and `error`, which write one to its standard error. A text is written as it is, with what `%s`, `%d`, `%i`, `%f`, `%j` and `%o` in the first one stand for, an object or a list as JSON, and an error as its name and message, in an object too. An argument that calls no function of yours may use what portable code lacks, such as `new Date()`: the line has the code of that argument in place of its value, and the build says so. The other methods of `console` print nothing
+- constants of any size, and the import of a `.json` file (`import stock from './stock.json'`, `import { rows } from './stock.json'`): the values go into the program as data, which the server reads when it first needs them
 - `fyrqo/fmt` (`date`, `number`, `plural`, `bytes`) and `route()` from `fyrqo/openapi`. `date` and `toTime` read a number, or text (trimmed) in one grammar on both runtimes: `YYYY-MM-DD`, optionally `T` or a space and `HH:mm`, `:ss` and a fraction, optionally `Z`, `±HH:mm` or `±HHmm`, in UTC unless an offset is given. Anything else is `Invalid Date`
 
 Anything else is a compile error with a code frame and a way out. That includes a member that only the TypeScript runtime has, on a value Fyrqo gives you (`ctx`, `conn`, a URL, a hook's argument, an error, a D1 result): the build stops, so your code never reads `undefined` there. A function of your own that takes a URL can use the same members. The compiler can't check them there, and `searchParams` without `.get(name)` throws when it runs.
@@ -84,7 +86,35 @@ src/routes/+page.tsx:4:10: `Object.assign()` is not portable: write `{ ...a, ...
        |          ^
 ```
 
-Islands (browser code) are never restricted.
+### Islands
+
+An island may use everything a browser has: its handlers, its effects and what it does in `onMount` stay JavaScript. The
+server renders it too, for the first HTML, and there the rules above hold. When the code that makes its HTML breaks one of
+them, the build goes on, and the Rust server sends the island without its HTML: the browser renders it when it starts, so
+until then, and for a visitor or a crawler without JavaScript, its place is empty. The build names each such island, with
+the line and what to write instead:
+
+```text
+rust: island rendered in the browser only: src/components/Table.tsx#Table: src/components/Table.tsx:4:32: `.sort()` is not portable: sort in the query that reads the data, or in a `rust:` function.
+```
+
+`fyrqo build` of an app on the TypeScript runtime prints the same lines with `portable: true`. What is met most often:
+
+| In the island's HTML | Write |
+| --- | --- |
+| `rows.sort(…)`, `rows.toSorted(…)` | Sort in the loader's query, and pass the sorted list |
+| `n.toLocaleString()`, `new Intl.NumberFormat(…)`, `new Date()` | `number()` and `date()` of `fyrqo/fmt`, and a time from the loader |
+| `new Set(tags)`, `Array.from({ length: n })` | `tags.includes(tag)`, `[...'.'.repeat(n)].map((_, i) => …)` |
+| `text.replace(a, b)` | `text.replaceAll(a, b)`, or `split` and `slice` for the first match only |
+| `Math.max(...sizes)` | `sizes.reduce((a, b) => Math.max(a, b), 0)` |
+| `list.filter(Boolean)` | `list.filter((x) => x)` |
+| `crypto.randomUUID()` | An id from the loader, or one made in `onMount` |
+| `{label(row)}`, where `label` is made in the component | `label` at the top level of the file, or a `computed` |
+| `const save = debounce(send, 200)` | The call in the attribute: `onInput={debounce(send, 200)}` |
+
+A function that an island uses from the top level of a file, its own or another of your app, follows the rules above in any
+case. When Rust can't compile it, such as a `debounce` that you wrote, the build stops there: declare it inside the
+component, or take it from a package.
 
 ## Outbound HTTP
 
@@ -108,6 +138,8 @@ export default ({ data }: PageProps<'/blog/[slug]'>) => <h1>{data.post.title}</h
 ```
 
 A route parameter is decoded, so it can hold `/`, `..` or `?`. `encodeURIComponent` keeps it one part of the address.
+An address with a user name or a password in it (`https://user:secret@host`) is a `TypeError`, as the standard says: send
+them in an `authorization` header.
 
 `ctx.platform.env` holds the server's environment on both runtimes.
 [Name the variables you read](/docs/server-and-browser-code#environment-variables) once, so that they are typed.
@@ -181,9 +213,9 @@ or boolean returns 400 before the function runs. Run `fyrqo build --runtime rust
 | --- | --- |
 | `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `OPTIONS` | A literal absolute path with static segments and required `[name]` parameters. It can name a [route group](#the-layouts-of-an-endpoint). Give each method and path one owner. |
 | Parameter matching `[name]` | Required path value. Use `String`, `&str`, `bool`, `f32`, `f64`, or a signed or unsigned 8, 16, 32 or 64-bit integer. Use strings for IDs beyond JavaScript's safe integer range. `usize` and `isize` inputs use portable 32-bit bounds. |
-| `body` on POST, PUT or PATCH | JSON payload. Supports the scalar types above, `Vec<T>`, `Option<T>` and public named structs in the same crate. Use public fields or derive `fyrqo::Data`. Simple serde `rename`, `rename_all`, `default` and `skip` are supported. |
+| `body` on POST, PUT or PATCH | JSON payload. Supports the scalar types above, `Vec<T>`, `Option<T>` and public named structs in the same crate. Use public fields or derive `fyrqo::Data`. Of serde, `rename`, `rename_all`, `default`, `skip`, `skip_serializing_if` and `deny_unknown_fields` are supported; the build stops at others, such as `alias`, `flatten` or an `impl Deserialize`. A body can leave out an `Option<T>` and a field with `default`. |
 | Other parameters | Scalar query values. `Option<T>` makes one optional. A leading `&fyrqo::Ctx` has the same detached platform context as a Rust export. |
-| Return type | JSON with status 200, using the body types above. A unit result maps to `null`. An `Err` is a 500, and its text is [for the log](#errors-of-a-rust-function). |
+| Return type | JSON with status 200, using the body types above. A unit result maps to `null`. The client gets every field, unless it has `skip_serializing_if`. An `Err` is a 500, and its text is [for the log](#errors-of-a-rust-function). |
 
 Use the attribute on a public, non-generic function in `backend.crate` or a
 workspace member under it. One in any other crate is not served, and the build says so.
@@ -336,11 +368,13 @@ Wherever a function runs, `ctx.platform` has `env(name)` for the environment, `n
 
 On the Rust runtime `ctx.platform` also tells what the host knows of the visitor: `client_address()`, `country()`, `tls_peer()`, `request_id()` and `trace_id()`. They are those of the request the function was called for (in a channel's handlers, the one that opened the connection), also after an `.await` and in work you hand to `ctx.platform.wait_until`. All five are `None` where there is no visitor: in a job, in `init` and `onStart`, in your own cron and queue handlers on Cloudflare, in a copy cached for everyone (`revalidate`), in the Durable Object of a channel on Cloudflare, and in a task or thread you start yourself (`tokio::spawn`). The host's environment and bindings are there all the same. On Cloudflare, `init`, `onStart` and these handlers can also leave work to `ctx.platform.wait_until`: it finishes after they return. Read what your own task needs of the visitor before you start it.
 
+**Slow functions.** Write a function that computes for long, or that waits for a file, without `async`: other requests go on meanwhile, on both runtimes. In an `async` function give that part to `tokio::task::spawn_blocking`, or it holds up the requests of its thread.
+
 `fyrqo add crate:argon2` adds a crate (creating `server/` if needed). For an npm package on the server of a portable app, `fyrqo add` suggests a Rust equivalent, and `runtime({ ts, rust })` pairs the two per function.
 
 ### Errors of a Rust function
 
-An `Err` is a thrown `Error` with that text, on both runtimes. A `catch` in TypeScript sees it in `e.message`. When nothing catches it, the visitor gets a 500 that says "Something went wrong", and the text goes to the log and to [`handleError`](/docs/error-handling#reporting-errors): it may name a host, a query or a file. `fyrqo dev` shows it on the page. So `.map_err(|e| e.to_string())?` is safe for everything that should not happen.
+An `Err` is a thrown `Error` with that text, on both runtimes. A `catch` in TypeScript sees it in `e.message`. When nothing catches it, the visitor gets a 500 that says "Something went wrong", and the text goes to the log and to [`handleError`](/docs/error-handling#reporting-errors): it may name a host, a query or a file. `fyrqo dev` shows it on the page. So `.map_err(|e| e.to_string())?` is safe for everything that should not happen. A panic (an `unwrap()` that finds nothing) is treated as such an `Err`.
 
 What the visitor should hear is not an `Err`. Return it as a value, and answer with `error()`:
 

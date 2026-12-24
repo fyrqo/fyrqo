@@ -78,6 +78,65 @@ export default function Home() {
 }
 `,
 )
+/** Writes a file of the app, with its folder. */
+function add(path: string, source: string): string {
+  const file = join(app, path)
+  mkdirSync(join(file, '..'), { recursive: true })
+  writeFileSync(file, source)
+  return file
+}
+const tapFile = add(
+  'src/components/Tap.tsx',
+  `import { signal } from 'fyrqo'
+export function Tap() {
+  const count = signal(0)
+  return <button id="tap" onClick={() => count.value++}>Tap {count.value}</button>
+}
+`,
+)
+// The page is sent in two parts: its island works before the second one is there.
+add(
+  'src/routes/stream/+page.tsx',
+  `import { Await, Suspense } from 'fyrqo'
+import { defer } from 'fyrqo/server'
+import { Tap } from '../../components/Tap.tsx'
+export const loader = () => ({ late: defer(new Promise((done) => setTimeout(done, 2000, 'late'))) })
+export default ({ data }) => (
+  <>
+    <Tap />
+    <Suspense fallback={<p>Wait</p>}>
+      <Await value={data.late}>{(text) => <p id="late">{text}</p>}</Await>
+    </Suspense>
+  </>
+)
+`,
+)
+const storeFile = add(
+  'src/stores/cart.ts',
+  `import { signal } from 'fyrqo'
+import { defineStore } from 'fyrqo/store'
+export const cart = defineStore('cart', () => {
+  const count = signal(0)
+  return { count, add: () => { count.value++ } }
+})
+`,
+)
+const cartFile = add(
+  'src/components/Cart.tsx',
+  `import { useStore } from 'fyrqo/store'
+import { cart } from '../stores/cart.ts'
+export function Cart() {
+  const c = useStore(cart)
+  return <button id="cart" onClick={c.add}>Items {c.count.value}</button>
+}
+`,
+)
+add(
+  'src/routes/cart/+page.tsx',
+  `import { Cart } from '../../components/Cart.tsx'
+export default () => <Cart />
+`,
+)
 
 const port = 4993
 const origin = `http://localhost:${port}`
@@ -268,13 +327,14 @@ test('a handler passed with a spread runs once after live updates', async () => 
   const original = await Bun.file(counterFile).text()
   const count = async () => Number.parseInt((await text('button')).replace(/\D+/, ''), 10)
   for (const word of ['Spread', 'Again']) {
+    const before = await count()
     await change(
       counterFile,
       () =>
         original.replace(/onClick=\{(.+?)\}\s*>/, '{...{ onClick: $1 }}>').replace('Pressed', word),
-      async () => (await text('button')).startsWith(word),
+      // The new HTML has the first value until the island has started again.
+      async () => (await text('button')).startsWith(word) && (await count()) === before,
     )
-    const before = await count()
     await page.locator('button').click()
     expect(await count()).toBe(before + 2)
   }
@@ -353,4 +413,119 @@ test('live CSS accepts only generated siblings of the active stylesheet', async 
   } finally {
     await tab.close()
   }
+})
+
+test('an island of a streamed page keeps its state, and one click counts once', async () => {
+  const stream = await browser.newPage()
+  const tap = stream.locator('#tap')
+  await stream.goto(`${origin}/stream`, { waitUntil: 'commit' })
+  await until(async () => {
+    await tap.click()
+    return (await tap.textContent()) !== 'Tap 0'
+  })
+  expect(await stream.locator('#late').count()).toBe(0)
+  await stream.locator('#late').waitFor()
+  const count = Number((await tap.textContent())?.replace(/\D+/, ''))
+  for (const word of ['Press', 'Push']) {
+    writeFileSync(tapFile, (await Bun.file(tapFile).text()).replace(/>\w+ \{/, `>${word} {`))
+    // The server's HTML, which counts from 0, is there first.
+    await until(async () => (await tap.textContent()) === `${word} ${count}`)
+  }
+  await tap.click()
+  expect(await tap.textContent()).toBe(`Push ${count + 1}`)
+  await stream.close()
+})
+
+test('an edited store has its new fields and functions in the open page', async () => {
+  const shop = await browser.newPage()
+  const cart = shop.locator('#cart')
+  await shop.goto(`${origin}/cart`)
+  await until(async () => {
+    await cart.click()
+    return (await cart.textContent()) !== 'Items 0'
+  })
+  const store = await Bun.file(storeFile).text()
+  writeFileSync(
+    storeFile,
+    store
+      .replace('return {', "return { label: signal('Basket'),")
+      .replace('count.value++', 'count.value += 10'),
+  )
+  await until(async () => (await cart.textContent()) === 'Items 0')
+  writeFileSync(cartFile, (await Bun.file(cartFile).text()).replace('Items', '{c.label.value}'))
+  await until(async () => (await cart.textContent()) === 'Basket 0')
+  await cart.click()
+  expect(await cart.textContent()).toBe('Basket 10')
+  await shop.close()
+})
+
+test('with the client router, links open their page in place after an edit to the CSS', async () => {
+  const own = join(temp, 'router')
+  cpSync(join(root, 'packages', 'create-fyrqo', 'template'), own, { recursive: true })
+  writeFileSync(join(own, 'package.json'), '{"type":"module","private":true}')
+  symlinkSync(join(root, 'examples', 'basic', 'node_modules'), join(own, 'node_modules'), 'dir')
+  const settings = "{ inlineCssLimit: 0, app: { navigation: 'client' } }"
+  writeFileSync(join(own, 'fyrqo.config.ts'), `export default ${settings}`)
+  const route = (name: string, to: string, html: string): void => {
+    mkdirSync(join(own, 'src/routes', name), { recursive: true })
+    writeFileSync(
+      join(own, 'src/routes', name, '+page.tsx'),
+      `export default () => <><h1>${html}</h1><a href="${to}">Go</a></>`,
+    )
+  }
+  route('one', '/two', 'One')
+  route('two', '/one', 'Two')
+  const dev = Bun.spawn(
+    ['bun', join(root, 'packages', 'fyrqo', 'bin', 'fyrqo.ts'), 'dev', '--port', String(port + 1)],
+    { cwd: own, stdout: 'ignore', stderr: 'ignore' },
+  )
+  const tab = await browser.newPage()
+  try {
+    const at = `http://localhost:${port + 1}/one`
+    await until(async () => (await fetch(at, { headers: { accept: 'text/html' } })).ok)
+    let loads = 0
+    tab.on('load', () => loads++)
+    await tab.goto(at)
+    await tab.waitForFunction(() => history.state?.fyrqo === 1)
+    const spaced = (): Promise<string> => tab.$eval('h1', (h) => getComputedStyle(h).letterSpacing)
+    for (const [i, title] of ['Two', 'One'].entries()) {
+      const spacing = `${i + 3}px`
+      await change(
+        join(own, 'src', 'app.css'),
+        (rules) => `${rules}\nh1 { letter-spacing: ${spacing}; }\n`,
+        async () => (await spaced()) === spacing,
+      )
+      await tab.click('a')
+      await until(async () => (await tab.textContent('h1')) === title)
+      expect(await spaced()).toBe(spacing)
+    }
+    expect(loads).toBe(1)
+  } finally {
+    await tab.close()
+    dev.kill()
+  }
+})
+
+test('a page whose connection for live updates is refused stays as it is', async () => {
+  // Like a proxy that passes on pages, and no WebSocket.
+  const proxy = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: (request) => {
+      const { pathname } = new URL(request.url)
+      if (request.headers.has('upgrade')) return new Response('Forbidden', { status: 403 })
+      return fetch(origin + pathname, { headers: { accept: request.headers.get('accept') ?? '' } })
+    },
+  })
+  const behind = await browser.newPage()
+  let loads = 0
+  const said: string[] = []
+  behind.on('load', () => loads++)
+  behind.on('console', (message) => said.push(message.text()))
+  await behind.goto(proxy.url.href)
+  await until(async () => said.some((text) => text.includes('dev.hosts')))
+  await Bun.sleep(1500)
+  expect(loads).toBe(1)
+  await behind.close()
+  await proxy.stop(true)
 })

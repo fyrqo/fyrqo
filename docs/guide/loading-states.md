@@ -28,6 +28,7 @@ export default function DocsLoading() {
 
 - It's **prerendered at build time** (it takes no props), and the router downloads all of them when the browser is idle, so it shows instantly.
 - It replaces only the **page content**, and only when the user is already in that folder (from one docs page to another, say), so it always sits inside the layout it was designed for. Layouts stay on screen. Navigating in from elsewhere keeps the current page visible, with the progress indicator, until the new page arrives.
+- In an app with [several languages](/docs/i18n) it shows at the addresses of all of them, with its text in the language of the page the reader is on. Translate that text like any other.
 - It appears only if the navigation takes longer than `showAfter` (120 ms by default). Fast navigations go straight to the new page.
 - It appears only once every [`beforeNavigate` guard](/docs/navigation#guards-and-hooks) has agreed. While a guard is asked (an editor's "Discard your changes?"), the page stays as it is and only the progress indicator shows, so a visitor who stays finds the draft untouched.
 - The page content it covers is not taken out: it stays in place, only hidden (the outlet shows the placeholder through a slot of its shadow root; the placeholder sits in a `<div slot="fyrqo-loading">` with `display: contents`), so its islands, what was typed into them and their state are kept. If the navigation fails (an error your `fyrqo:navigate-error` handler keeps the visitor on the page for), that content is shown again exactly as it was. When the new page arrives, the content is morphed into it as if no placeholder had been there: an island both pages have lives on, and one the new page does not have is disposed once.
@@ -41,25 +42,37 @@ For a global indicator (a top bar, a spinner, dimming the page), style `<html da
 
 ## Inside islands
 
-Async data in an island has its own state. `resource()` gives you `loading`, `error` and `data` signals, and can keep a cached copy so revisits render instantly:
+Async data in an island has its own state. `resource()` gives you `data`, `error` and `loading` signals, and can keep a cached copy so revisits render instantly:
 
 ```tsx
 import { Show } from 'fyrqo'
 import { resource } from 'fyrqo/store'
 
+async function getForecast(): Promise<{ summary: string }> {
+  const answer = await fetch('/api/weather')
+  // `fetch` does not fail for a 500. Without this line its error text would count as the weather, and be kept.
+  if (!answer.ok) throw new Error(`HTTP ${answer.status}`)
+  return answer.json()
+}
+
 export function Weather() {
-  const forecast = resource(() => fetch('/api/weather').then((r) => r.json()), {
-    cacheKey: 'weather',
-  })
+  const forecast = resource(getForecast, { cacheKey: 'weather' })
   return (
-    <Show when={!forecast.loading.value} fallback={<p class="sk" />}>
-      <p>{forecast.data.value?.summary}</p>
-    </Show>
+    <>
+      <Show when={forecast.data.value} fallback={<p class="sk" />}>
+        {(now) => <p>{now.summary}</p>}
+      </Show>
+      <Show when={forecast.error.value}>
+        <p>The weather could not be loaded.</p>
+      </Show>
+    </>
   )
 }
 ```
 
-Stores saved to IndexedDB load asynchronously too: `store.$hydrated` is a signal that turns `true` once saved data is back. See [Persistence & sync](/docs/persistence).
+Ask for the data, not for `loading`: that is `true` during a refresh too, while the cached copy could be shown. The placeholder is in the page's HTML already: on the server, a resource without `initial` is `loading`.
+
+Stores saved to IndexedDB load asynchronously too: `store.$hydrated` is a signal that turns `true` once saved data is back, and stays `false` in the server's HTML. See [Persistence & sync](/docs/persistence).
 
 ## Forms
 

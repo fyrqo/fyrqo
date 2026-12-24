@@ -2,11 +2,19 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } f
 import type { PageModule, RouteDef } from '#router'
 import {
   CACHE_READ_TIMEOUT,
+  CACHE_UNSHARED_TIME,
   CACHE_WRITE_INTERVAL,
   CACHE_WRITE_TIMEOUT,
 } from '../../src/config/defaults.ts'
 import type { CacheEntry, CacheStore } from '../../src/server/cache.ts'
-import { createHandler, revalidatePath } from '../../src/server/index.ts'
+import {
+  createHandler,
+  error,
+  memoryCache,
+  notFound,
+  redirect,
+  revalidatePath,
+} from '../../src/server/index.ts'
 import { SSRNode } from '../../src/server/runtime.ts'
 
 /** A cache is a help, never a condition: whatever its store does, the visitor gets the page. */
@@ -71,8 +79,11 @@ function news(
     errors,
     tasks,
     renders: () => renders,
-    get: (path = '/news', host: unknown = platform) =>
-      handler(new Request(`http://localhost${path}`, { headers: { accept: 'text/html' } }), host),
+    get: (path = '/news', host: unknown = platform, headers: Record<string, string> = {}) =>
+      handler(
+        new Request(`http://localhost${path}`, { headers: { accept: 'text/html', ...headers } }),
+        host,
+      ),
     /** What the host kept alive after the answers. */
     settled: async () => {
       for (let n = 0; n < tasks.length; n++) await tasks[n]
@@ -351,6 +362,118 @@ test('a refresh behind the old copy that fails is reported once, and the copy st
       Array.from({ length: n }, () => ['regenerate', 200]),
     )
   }
+})
+
+test('the log names the page whose refresh failed, without the query', async () => {
+  const { store, kept } = remote()
+  const headers: [string, string][] = [['content-type', 'text/html']]
+  const old = { body: '<p>old</p>', status: 200, headers, time: Date.now() - 120_000 }
+  kept.set('localhost/news?key=s3cret', old)
+  const app = news(store, {
+    loader: () => {
+      throw new Error('no database')
+    },
+  })
+  expect(await text(await app.get('/news?key=s3cret'))).toBe('old')
+  await app.settled()
+  const said = logged.mock.calls.flat().join(' ')
+  expect(said).toContain('regenerating localhost/news failed')
+  expect(said).not.toContain('s3cret')
+})
+
+describe('a refresh behind the old copy that finds the page gone', () => {
+  const old = (): CacheEntry => ({
+    body: '<p>old</p>',
+    status: 200,
+    headers: [['content-type', 'text/html']],
+    time: Date.now() - 120_000,
+  })
+  const gone: [string, () => unknown, number][] = [
+    ['not found', () => Promise.reject(notFound()), 404],
+    ['gone, returned', () => error(410), 410],
+    ['moved', () => redirect('/archive'), 303],
+  ]
+  for (const [how, loader, status] of gone)
+    for (const where of ['memory', 'a store', 'the build'])
+      test(`${how}: the copy in ${where} ends, and nothing is reported`, async () => {
+        const { store, kept } = remote()
+        const own = where === 'a store' ? store : where === 'memory' ? memoryCache() : undefined
+        await own?.set('localhost/news', old())
+        const app = news(own, { loader }, where === 'the build' ? { '/news': old() } : undefined)
+        const stale = await app.get()
+        expect([state(stale), await text(stale)]).toEqual(['STALE', 'old'])
+        await app.settled()
+        expect((await app.get()).status).toBe(status)
+        expect(kept.size).toBe(0)
+        expect(app.errors).toEqual([])
+      })
+
+  test('a server error is a failure: the copy stays', async () => {
+    const app = news(undefined, { loader: () => error(503) }, { '/news': old() })
+    for (const _ of [1, 2]) {
+      expect(await text(await app.get())).toBe('old')
+      await app.settled()
+    }
+    expect(app.errors.length).toBe(2)
+  })
+
+  test('a page that never had a copy costs the store no delete', async () => {
+    let deletes = 0
+    const { store } = remote({ delete: async () => void deletes++ })
+    const app = news(store, { loader: () => notFound() })
+    expect((await app.get()).status).toBe(404)
+    await app.settled()
+    expect(deletes).toBe(0)
+  })
+})
+
+describe('an answer that could not be shared', () => {
+  /** `/news`, whose loader finds no data the first `times` times, and says that nobody keeps such an answer. */
+  const without = (times: number, revalidate: PageModule['revalidate']) => {
+    let runs = 0
+    return news(undefined, {
+      revalidate: revalidate as never,
+      loader: (ctx) => {
+        if (++runs > times) return runs
+        ctx.setHeader('cache-control', 'no-store')
+        return 0
+      },
+    })
+  }
+  const TAGGED = { tags: ['news'] }
+
+  test('the first good answer brings the cache back', async () => {
+    for (const revalidate of [3600, TAGGED]) {
+      // The shared render and the first visitor's own find nothing.
+      const app = without(2, revalidate)
+      const states: unknown[] = []
+      for (let n = 0; n < 5; n++) states.push(state(await app.get()))
+      expect(states).toEqual([null, null, 'MISS', 'HIT', 'HIT'])
+    }
+  })
+
+  test('is tried again after a few seconds, however long a copy is fresh', async () => {
+    const app = without(4, TAGGED)
+    const states: unknown[] = [state(await app.get()), state(await app.get())]
+    setSystemTime(Date.now() + CACHE_UNSHARED_TIME)
+    for (let n = 0; n < 3; n++) states.push(state(await app.get()))
+    // The fourth run is the second try, and its visitor's own render already finds something.
+    expect(states).toEqual([null, null, null, 'MISS', 'HIT'])
+  })
+})
+
+test('a page that greets a new visitor with a cookie is not rendered twice for every other one', async () => {
+  let runs = 0
+  const app = news(undefined, {
+    revalidate: 3600,
+    loader: (ctx) => {
+      runs++
+      if (!ctx.request.headers.has('cookie')) ctx.setHeader('set-cookie', 'known=1')
+    },
+  })
+  for (let n = 0; n < 10; n++) await app.get('/news', undefined, { cookie: 'known=1' })
+  // The render for everybody was tried twice.
+  expect(runs).toBe(12)
 })
 
 describe('at most one write per key and second', () => {

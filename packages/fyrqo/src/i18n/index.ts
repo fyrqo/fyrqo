@@ -32,12 +32,12 @@ export interface I18nConfig {
   routing: I18nRouting
   domains: Record<string, string>
   queryParam: string
-  /** Only where a page has one address for all its languages. */
-  detect?: ('url' | 'cookie' | 'header' | 'country')[]
   cookie: I18nCookie | false
   switch: 'swap' | 'reload'
   /** Path prefixes links never localize (the app's API folders). */
   unlocalized: string[]
+  /** The pages that open in the reader's language (`LinkOptions.neutral`). */
+  neutral?: string
 }
 
 /** A translation: a message, or a plural's forms. */
@@ -59,8 +59,6 @@ export { I18N_KEY }
 
 declare const __FYRQO_I18N_PATHS__: boolean
 declare const __FYRQO_I18N_PAGES__: boolean
-/** A page has one address for all its languages (`query` and `none` routing). */
-declare const __FYRQO_I18N_ONE_ADDRESS__: boolean
 declare const __FYRQO_I18N__: I18nConfig | undefined
 // Read once (a `typeof` check would repeat the defined object): undefined outside a translated build.
 const config: I18nConfig | undefined = (() => {
@@ -70,12 +68,12 @@ const config: I18nConfig | undefined = (() => {
     return undefined
   }
 })()
-const codes = config?.locales.map((l) => l.code) ?? []
-const source = config?.source ?? ''
-const links = config && { ...config, codes }
 
 /** Every locale with its own name, in config order. */
 export const locales: readonly LocaleInfo[] = config?.locales ?? []
+const codes = locales.map((l) => l.code)
+const source = config?.source ?? ''
+const links = config && { ...config, codes }
 
 const server = (): I18nState | undefined =>
   currentScope()?.data.get(I18N_KEY) as I18nState | undefined
@@ -86,10 +84,9 @@ const loaded = globalThis as { __fyrqo_i18n?: Record<string, Record<number, Entr
 
 let active: Signal<string> | undefined
 const current = (): Signal<string> => {
-  if (!active) {
-    const lang = document.documentElement.lang
-    active = new Signal(codes.includes(lang) ? lang : source)
-  }
+  active ??= new Signal(
+    codes.includes(document.documentElement.lang) ? document.documentElement.lang : source,
+  )
   return active
 }
 
@@ -101,7 +98,6 @@ export function locale(): string {
 function entry(id: number): Entry | null | undefined {
   const s = server()
   if (s) return s.catalog?.[id]
-  if (!browser) return undefined
   // Read first: the text depends on the locale even before any catalog has loaded.
   const l = locale()
   return loaded.__fyrqo_i18n?.[l]?.[id]
@@ -151,23 +147,27 @@ export function t(id: number, src: string, slots?: Record<string, unknown>): str
 }
 
 /**
- * The form for `n`, with `#` replaced by it: `plural(count, { one: '# item', other: '# items' })`.
- * Extracted as one message; the compiler adds its `id` (and `lang`, for code in another language).
+ * The form for `n`, with `#` replaced by it: `plural(count, { one: '# item', other: '# items' })`. Extracted as one
+ * message. The compiler writes the forms as message texts and adds the `id`, `lang` for code in another language and
+ * `slots` for the other values in them. Forms without an `id` are plain text.
  */
 export function plural(
   n: number,
   forms: { [category: string]: string | undefined; other: string },
   id?: number,
   lang?: string,
+  slots?: Record<string, unknown>,
 ): string {
-  const e = id === undefined ? undefined : entry(id)
+  const e = entry(id ?? -1)
   const code = Array.isArray(e) ? locale() : lang || source || 'en'
   const own = locales.find((l) => l.code === code)?.pluralLocale ?? code
   const cat = pluralCategory(own, n)
   const msg = Array.isArray(e)
     ? (e[pluralCategories(own).indexOf(cat)] ?? (e[e.length - 1] as string))
     : (forms[cat] ?? forms.other)
-  return plain(parts(msg, undefined, undefined, String(n)))
+  return id === undefined
+    ? msg.split('#').join(`${n}`)
+    : plain(parts(msg, slots, undefined, `${n}`))
 }
 
 /** A choice by value (`select(gender, { female: 'She replied', other: 'They replied' })`); each text is a message. */
@@ -185,57 +185,22 @@ export function l(href: unknown, target?: unknown): unknown {
   const o = s?.links ?? links
   if (typeof href !== 'string' || !o) return href
   const cur = locale()
-  const to = typeof target === 'string' && o.codes.includes(target) ? target : cur
+  const named = o.codes.find((code) => code === target)
   const protocol = s?.protocol ?? (browser ? location.protocol : 'https:')
-  return localizeHref(o, href, to, cur, protocol)
+  return localizeHref(o, href, named ?? cur, cur, protocol, !!named)
 }
 
-/** What the client router (or the swap) calls around a page swap: catalogs first, then the locale. */
+/**
+ * What is called around a page swap: `prepare` loads the catalogs of the next page, `apply` sets its locale. The client
+ * router loads catalogs by itself, as it can change pages before an island has loaded this module.
+ */
 export interface SwapHooks {
   prepare: (next: Document, url: URL) => Promise<unknown> | undefined
   apply: (next: Document) => void
 }
 
-/**
- * The file of a prerendered page in the reader's language, if `next` is in another: where all languages share one
- * address, a host without a server answers with the file named after the page, and a page fetched ahead can be from
- * before a switch. As the head script chooses: the language `url` names, the saved one, then the one on screen.
- */
-function readersFile(
-  o: I18nConfig,
-  next: Document,
-  url: URL,
-): [address: string, code: string] | undefined {
-  const { lang, dataset } = next.documentElement
-  const page = dataset.fyrqoPage
-  if (!page) return
-  const published = localesFor(page).map((l) => l.code)
-  const saved =
-    o.cookie && o.detect?.find((d) => d === 'cookie' || d === 'header') === 'cookie'
-      ? `${o.cookie.name}=`
-      : undefined
-  const code = [
-    o.routing === 'query' && url.searchParams.get(o.queryParam),
-    saved &&
-      document.cookie
-        .split('; ')
-        .find((c) => c.startsWith(saved))
-        ?.slice(saved.length),
-    locale(),
-  ].find((c) => c && published.includes(c))
-  if (!code || code === lang) return
-  return [code === o.source ? page : `${page.replace(/\/$/, '') || '/index'}.${code}.html`, code]
-}
-
-if (browser && config) {
-  const hooks: SwapHooks & { path: (pathname: string) => string } = {
-    path: (path) => {
-      if (!links?.routing.startsWith('prefix')) return path
-      const [code, bare] = splitPrefix(links, path)
-      return (typeof __FYRQO_I18N_PATHS__ === 'undefined' || __FYRQO_I18N_PATHS__) && code
-        ? routeSpelling(links, bare, code, true)
-        : bare
-    },
+if (browser && links) {
+  const hooks: SwapHooks = {
     // The islands' catalog chunks of the next page load before anything changes on screen.
     prepare: (next) =>
       next.documentElement.lang === locale()
@@ -250,15 +215,6 @@ if (browser && config) {
       const lang = next.documentElement.lang
       if (codes.includes(lang)) current().value = lang
     },
-  }
-  if (typeof __FYRQO_I18N_ONE_ADDRESS__ === 'undefined' || __FYRQO_I18N_ONE_ADDRESS__) {
-    const { prepare } = hooks
-    hooks.prepare = (next, url) => {
-      const file = readersFile(config, next, url)
-      return file
-        ? import('./files.ts').then((f) => f.openFile(next, ...file)).then(() => prepare(next, url))
-        : prepare(next, url)
-    }
   }
   ;(globalThis as Record<symbol, unknown>)[SWAP_KEY] = hooks
 }
@@ -283,7 +239,7 @@ export function clearLocale(): void {
 }
 
 function writePreference(code: string) {
-  const c = config?.cookie
+  const c = links?.cookie
   if (browser && c)
     // biome-ignore lint/suspicious/noDocumentCookie: functional preference read on the next request
     document.cookie = `${c.name}=${code};path=/;max-age=${code ? c.maxAge : -1};samesite=lax`
@@ -295,13 +251,15 @@ export function navigateLocale(code: string): Promise<void> {
 }
 
 async function changeLocale(code: string, remember: boolean) {
-  if (!browser || !config || !links || !codes.includes(code)) return
+  if (!browser || !links || !codes.includes(code)) return
   if (typeof __FYRQO_I18N_PAGES__ === 'undefined' || __FYRQO_I18N_PAGES__) {
-    if (config.pages && !localesFor(location.pathname).some((l) => l.code === code)) return
+    if (links.pages && !localesFor(location.pathname).some((l) => l.code === code)) return
   }
   if (remember) writePreference(code)
   if (code === locale()) return
-  return (await import('./swap.ts')).switchLocale(config, links, code, locale())
+  // Without a saved choice, only the address can say the language.
+  const named = !remember || !links.cookie
+  return (await import('./swap.ts')).switchLocale(links, code, locale(), named)
 }
 
 /** The locale-neutral pathname (id) and the same path with search and fragment for a link. */

@@ -1,10 +1,11 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { changeKind, devApp, inputWatches } from '../../src/cli/dev.ts'
 import { DevConfig } from '../../src/cli/dev-watch.ts'
-import { projects } from './fixtures/app.ts'
+import { linkFyrqo, projects } from './fixtures/app.ts'
+import { devServer } from './fixtures/dev.ts'
 
 const temp = mkdtempSync(join(tmpdir(), 'fyrqo-dev-inputs-'))
 afterAll(() => rmSync(temp, { recursive: true, force: true }))
@@ -94,6 +95,44 @@ test('a running app follows changed source and public folders and releases its e
     remove()
   }
   expect(process.listenerCount('exit')).toBe(hooks)
+}, 15000)
+
+test('dev refuses a body over the limit of the built server, and names the option', async () => {
+  const { create, remove } = projects()
+  const root = create({
+    'fyrqo.config.ts': 'export default { server: { limits: { bodyBytes: 100 } } }',
+    'src/routes/upload/+server.ts':
+      'export const POST = async ({ request }) => Response.json({ got: (await request.arrayBuffer()).byteLength })',
+  })
+  const app = await devApp({ root, overrides: {} })
+  const said = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const upload = async (bytes: number, declared: boolean) => {
+      const body = new Uint8Array(bytes)
+      const request = new Request('http://localhost/upload', {
+        method: 'POST',
+        body: declared ? body : new Blob([body]).stream(),
+        ...(declared ? { headers: { 'content-length': String(bytes) } } : {}),
+      })
+      const answer = await app.fetch(request, { upgrade: () => false, timeout: () => {} })
+      return [answer?.status, await answer?.json()]
+    }
+    for (const declared of [true, false]) {
+      expect(await upload(100, declared)).toEqual([200, { got: 100 }])
+      expect(await upload(101, declared)).toMatchObject([
+        413,
+        { status: 413, detail: 'Request body is larger than 100 bytes' },
+      ])
+    }
+    expect(said.mock.calls.map(([line]) => String(line).trim())).toEqual([
+      'POST /upload: 413, its body is larger than server.limits.bodyBytes (100)',
+      'POST /upload: 413, its body is larger than server.limits.bodyBytes (100)',
+    ])
+  } finally {
+    said.mockRestore()
+    await app.stop()
+    remove()
+  }
 }, 15000)
 
 test('source writes during generation are covered by the build that follows', async () => {
@@ -283,3 +322,51 @@ export default (p) => <p>{p.data}</p>
     ['/kept', null],
   ])
 }, 15000)
+
+test('pages are told when an edit changes a store, not when it changes who uses one', async () => {
+  const { create, remove } = projects()
+  const step = 'export const step = 1'
+  const store = `import { signal } from 'fyrqo'
+import { defineStore } from 'fyrqo/store'
+import { step } from '../step.ts'
+export const cart = defineStore('cart', () => {
+  const count = signal(0)
+  return { count, add: () => { count.value += step } }
+})`
+  const button = `import { useStore } from 'fyrqo/store'
+import { cart } from '../stores/cart.ts'
+export function Add() {
+  const { count, add } = useStore(cart)
+  return <button onClick={add}>{count.value}</button>
+}`
+  const root = linkFyrqo(
+    create({
+      'src/step.ts': step,
+      'src/stores/cart.ts': store,
+      'src/components/Add.tsx': button,
+      'src/routes/+page.tsx': `import { Add } from '../components/Add.tsx'
+export default () => <Add />`,
+    }),
+  )
+  const dev = await devServer(root)
+  const told = async (file: string, source: string): Promise<unknown> => {
+    const { type, stores } = JSON.parse(await dev.edit(file, source))
+    return { type, stores }
+  }
+  try {
+    const update = (stores: boolean) => ({ type: 'update', stores })
+    expect(await told('src/components/Add.tsx', button.replace('{count', 'Add {count'))).toEqual(
+      update(false),
+    )
+    expect(
+      await told(
+        'src/stores/cart.ts',
+        store.replace('return { count', "return { label: signal('Cart'), count"),
+      ),
+    ).toEqual(update(true))
+    expect(await told('src/step.ts', 'export const step = 10')).toEqual(update(true))
+  } finally {
+    await dev.stop()
+    remove()
+  }
+}, 15_000)

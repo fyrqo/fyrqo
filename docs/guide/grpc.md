@@ -7,7 +7,7 @@ order: 23
 
 # Unary gRPC and Connect
 
-Use `unaryRpc` from `fyrqo/openapi` for one request and one response. Browser clients can use Connect over ordinary HTTP. Native gRPC clients need HTTP/2 all the way to a host that sends trailers. Fyrqo's Node HTTPS server and native Rust HTTP/2 host support that path. Use Connect on hosts that expose only a Fetch response, including browser-facing edge handlers.
+Use `unaryRpc` from `fyrqo/openapi` for one request and one response. [Browsers](#call-it-from-the-browser) can use Connect over ordinary HTTP. Native gRPC clients need HTTP/2 all the way to a host that sends trailers. Fyrqo's Node HTTPS server and native Rust HTTP/2 host support that path. Use Connect on hosts that expose only a Fetch response, including browser-facing edge handlers.
 
 Connect JSON clients can omit empty repeated fields, including inside a nested message.
 The binary decoder merges fragments of a singular nested message and skips unknown groups
@@ -23,39 +23,87 @@ import { contract, s, unaryRpc } from 'fyrqo/openapi'
 
 const message = s.object({ text: s.string().min(1) })
 
-export const send = unaryRpc(
-  contract({
-    method: 'POST',
-    path: '/demo.Echo/Send',
-    body: message,
-    responses: { 200: message },
-  }),
-  {
-    requestTags: { text: 1 },
-    responseTags: { text: 1 },
-    maxBytes: 64 * 1024,
-    maxValues: 256,
-  },
-)
+export const sendContract = contract({
+  method: 'POST',
+  path: '/demo.Echo/Send',
+  body: message,
+  responses: { 200: message },
+})
+
+export const send = unaryRpc(sendContract, {
+  requestTags: { text: 1 },
+  responseTags: { text: 1 },
+  maxBytes: 64 * 1024,
+  maxValues: 256,
+})
 ```
 
 On the TypeScript runtime, export the implementation on the matching endpoint. [In Rust](#export-the-wire-contract) you register a handler instead. The handler gets the normal request context and validated input. It returns data matching the 200 schema. The route retains contract metadata for documentation and route rules. Keep authentication, CORS and rate limits on the route or in its enclosing hooks.
 
 <!-- TypeScript runtime only: a Rust app registers a handler written in Rust -->
 ```ts title="src/routes/demo.Echo/Send/+server.ts"
+import { error } from 'fyrqo/server'
 import { send } from '../../../echo.ts'
 
-export const POST = send.implement((_ctx, input) => ({ text: input.text }))
+export const POST = send.implement((_ctx, input) => {
+  if (input.text === 'nobody') throw error(404, 'No such person')
+  return { text: input.text }
+})
 ```
 
-The typed caller sends binary Connect. Supply the server origin, input and optional request headers, abort signal or custom `fetch` function. In server code, use the fetch implementation supplied by your application when it enforces an outbound policy. Redirects are disallowed.
+The typed caller is for servers, scripts and tests: `fyrqo/openapi` is not part of a browser build. It sends binary Connect. Supply the server origin, input and optional request headers, abort signal or custom `fetch` function. In server code, use the fetch implementation supplied by your application when it enforces an outbound policy. A redirect fails the call.
 
-```ts
-const reply = await send.call(location.origin, { text: 'Hello' })
+```ts title="scripts/say-hello.ts"
+import { send } from '../src/echo.ts'
+
+const reply = await send.call('https://echo.example.com', { text: 'Hello' })
 console.log(reply.text)
 ```
 
 For a custom Fetch integration, `send.handle(request, input => input)` accepts a request that the caller has already routed and authorized. Mount it only at the contract path. It does not run the framework's routing hooks itself.
+
+## Refuse a call
+
+A handler refuses with `throw error(status, message)`, as every other endpoint does and as the one above does for `nobody`. The caller gets a code and the message, and nothing is reported.
+
+| `error()` | `grpc-status` | Connect |
+| --- | --- | --- |
+| `401` | 16 | `unauthenticated`, HTTP 401 |
+| `403` | 7 | `permission_denied`, HTTP 403 |
+| `404` | 5 | `not_found`, HTTP 404 |
+| `409` | 10 | `aborted`, HTTP 409 |
+| `429` | 8 | `resource_exhausted`, HTTP 429 |
+| Another status below 500 | 3 | `invalid_argument`, HTTP 400 |
+| 500 and above | 13 | `internal`, HTTP 500. It is reported as a failure, and the message stays on the server |
+
+A Rust handler returns `Err(Fault::Refused(404, "No such person".into()))`. The typed caller throws an `ApiError` with the `status`, the `message` and the answer as `problem`: `{ code: 'not_found', message: 'No such person' }`.
+
+## Call it from the browser
+
+The endpoint takes Connect's JSON form, too, so an island calls it with the [typed client](/docs/openapi#typed-client), as any other
+endpoint. The header names the protocol: without it the answer is `400`.
+
+```tsx title="src/components/Echo.tsx"
+'use island'
+import { signal } from 'fyrqo'
+import { createClient } from 'fyrqo/client'
+import type { sendContract } from '../echo.ts'
+
+// Only the type: the schemas stay out of the browser's files.
+const operation: typeof sendContract = { method: 'POST', path: '/demo.Echo/Send' }
+
+export function Echo() {
+  const text = signal('')
+  const send = async () => {
+    const reply = await createClient().call(operation, {
+      body: { text: 'Hello' },
+      headers: { 'connect-protocol-version': '1' },
+    })
+    text.value = reply.text
+  }
+  return <button type="button" onClick={send}>Say hello {text.value}</button>
+}
+```
 
 ## Export the wire contract
 
@@ -103,6 +151,6 @@ By default field numbers start at one in declaration order within each message. 
 
 `maxBytes` defaults to 10 MiB per message. `maxValues` defaults to 65,536 and counts fields, repeated containers, their elements and unknown fields. Configure both per operation. The host and route body limits also apply to the entire request, including gRPC's five framing bytes. Keep those limits high enough for the largest permitted frame.
 
-Connect clients send `Connect-Protocol-Version: 1` with `application/proto` or `application/json`. JSON uses the contract's field names. Extra object fields are rejected to keep undeclared server data out of responses. Native gRPC uses `application/grpc` or `application/grpc+proto`, with one uncompressed message. Success ends with `grpc-status: 0` in HTTP/2 trailers. Malformed input, oversized messages, unsupported compression and handler failures map to status 3, 8, 12 and 13 respectively. Connect reports those failures as JSON errors with HTTP 400, 429, 501 and 500. The typed caller rejects unsuccessful responses.
+Connect clients send `Connect-Protocol-Version: 1` with `application/proto` or `application/json`. JSON uses the contract's field names. Extra object fields are rejected to keep undeclared server data out of responses. Native gRPC uses `application/grpc` or `application/grpc+proto`, with one uncompressed message. Success ends with `grpc-status: 0` in HTTP/2 trailers. Malformed input, oversized messages, unsupported compression and failures of the handler map to status 3, 8, 12 and 13 respectively. Connect reports those failures as JSON errors with HTTP 400, 429, 501 and 500.
 
 This API covers unary calls with identity message encoding. Streaming RPC, gRPC-Web and automatic deadline propagation are outside its scope. For event streams or persistent channels see [Realtime](/docs/realtime).

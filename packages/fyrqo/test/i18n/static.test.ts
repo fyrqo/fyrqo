@@ -54,6 +54,30 @@ describe('static output', () => {
     expect(warnings.join('')).not.toContain('private')
   })
 
+  test('no warning for the second address of the source’s home page, or for a page on its own domain', () => {
+    const warnings: string[] = []
+    const home = '<link rel="canonical" href="https://example.org/"></head>'
+    const negotiated = options('prefix-except-source', 'https://example.org')
+    const { report } = indexingReport(
+      { ...negotiated, detect: ['url', 'header'] },
+      undefined,
+      (m) => warnings.push(m),
+    )
+    for (const address of staticPages({ ...negotiated, detect: ['url', 'header'] }, '/'))
+      if (address.url !== '/es') report?.rendered(address.url, true, home)
+    const domains = indexingReport(options('domain', 'https://acme.dev'), undefined, (m) =>
+      warnings.push(m),
+    )
+    domains.report?.rendered(
+      'http://acme.es/page',
+      true,
+      '<link rel="canonical" href="https://acme.es/page"></head>',
+    )
+    expect(warnings).toEqual([])
+    report?.rendered('/en', true, home.replace('org/', 'org/es'))
+    expect(warnings).toHaveLength(1)
+  })
+
   test('prefix routing: a root page that opens the source’s', () => {
     expect(prefixRoot(options('prefix'), ['/en', '/es'])?.html).toContain(
       '<meta http-equiv="refresh" content="0;url=/en">',
@@ -82,6 +106,43 @@ describe('static output', () => {
     expect(sitemap(options('prefix'), ['/en'])).toBeUndefined()
     expect(sitemap(options('none', 'https://acme.dev'), ['/'])).toBeUndefined()
     expect(sitemap(options('prefix', 'https://acme.dev'), [])).toBeUndefined()
+  })
+
+  test("with trailingSlash 'always', the root page and the sitemap name addresses that answer", () => {
+    const root = prefixRoot(options('prefix'), ['/en', '/es'], 'always')?.html
+    expect(root).toContain('content="0;url=/en/"><link rel="canonical" href="/en/">')
+    expect(root).not.toMatch(/\/en["<]/)
+    const site = 'https://acme.dev'
+    const named = (routing: I18nOptions['routing'], mode: 'always' | 'never') =>
+      [
+        ...(sitemap(options(routing, site), ['/', '/about'], undefined, mode) ?? '').matchAll(
+          /<loc>([^<]*)/g,
+        ),
+      ].map((m) => m[1])
+    expect(named('prefix', 'always')).toEqual([
+      `${site}/en/`,
+      `${site}/es/`,
+      `${site}/en/about/`,
+      `${site}/es/about/`,
+    ])
+    expect(named('prefix', 'never')).toEqual([
+      `${site}/en`,
+      `${site}/es`,
+      `${site}/en/about`,
+      `${site}/es/about`,
+    ])
+    expect(named('domain', 'always')).toEqual([
+      `${site}/`,
+      'https://acme.es/',
+      `${site}/about/`,
+      'https://acme.es/about/',
+    ])
+    expect(named('query', 'always')).toEqual([
+      `${site}/?lang=en`,
+      `${site}/?lang=es`,
+      `${site}/about/?lang=en`,
+      `${site}/about/?lang=es`,
+    ])
   })
 
   test('staticPages is the shared rule', () => {
@@ -134,7 +195,8 @@ describe('path rules for a host that serves the files itself', () => {
     const at = (routing: I18nOptions['routing'], path: string) =>
       pageAddresses(translated(routing), path)
     expect(at('prefix', '/pricing')).toEqual(['/en/pricing', '/es/precios'])
-    expect(at('prefix-except-source', '/')).toEqual(['/', '/es'])
+    // `/` opens in the reader's language, so the source's page has an address of its own.
+    expect(at('prefix-except-source', '/')).toEqual(['/', '/en', '/es'])
     expect(at('domain', '/pricing')).toEqual(['/pricing', '/precios'])
     for (const routing of ['query', 'none'] as const) {
       expect(at(routing, '/a/b')).toEqual(['/a/b', '/a/b.es.html', '/a/b.es'])

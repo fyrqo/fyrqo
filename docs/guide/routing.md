@@ -98,6 +98,21 @@ export default function Layout(props: LayoutProps<'/'>) {
 
 Layouts nest from the routes root down. They can also export `loader` and `head`. A page's `head` overrides its layouts' values. A layout's id is its folder, route groups kept: `LayoutProps<'/(app)'>`. A layout that is there for its `rules` or its `guard` alone returns its children: `export default ({ children }: LayoutProps) => children`.
 
+## Names that are a letter off
+
+Fyrqo finds files and exports by their names. One that is a step off would be left out without a word, so
+`fyrqo build`, `fyrqo dev` and `fyrqo check` say where it is and what the name is:
+
+- **Files:** `+Layout.tsx`, an `about.tsx` or `about/page.tsx` that nothing imports, a folder `:id`, `src/hooks.tsx`,
+  `src/middleware.ts`, `fyrqo.config.js`, and a job or channel in a folder of its own.
+- **Exports:** `gaurd`, `laoder` or `ratelimit`, and `rateLimit` in a layout, which goes in the layout's `rules`.
+- **What an export is:** a `rateLimit` without its `window`, a `+server.ts` without a method, a handler that returns
+  `{ … }` instead of `json({ … })`, and `window` or `document` in code that a server runs.
+
+The build stops where an access check would not run (`guard`, `before`, `handle`), where a rule has the wrong shape and
+where an endpoint has no answer. It warns of the rest. `fyrqo dev` only warns, except for a rule or a `guard` of the wrong
+shape: the app answers with that message until it is right.
+
 ## Route rules
 
 How a route is served (its cache, rate limit, headers, CORS, body limit, timeout, response cache and prerendering) is
@@ -135,6 +150,10 @@ export const POST = route(
 )
 ```
 
+The server's own limit comes before a route's, and is 10 MB. Files of 20 MB need both, so the config gets
+`server: { limits: { bodyBytes: 20_100_000 } }`. `fyrqo dev` holds that limit as the built server does, and
+`fyrqo routes` says which `bodyLimit` is above it. A serverless host has a limit of its own.
+
 | Key | What | Default |
 | --- | --- | --- |
 | `cache` | `Cache-Control` when the handler sets none: a string, the directives as an object, `false` for `no-store` | pages `no-cache` |
@@ -142,7 +161,7 @@ export const POST = route(
 | `headers` | Response headers by name; `null` removes one | none |
 | `cors` | Cross-origin access in place of `cors()`'s; `false` turns it off | the [`cors()` plugin](/docs/plugins#built-in-plugins) |
 | `bodyLimit` | Largest request body in bytes: a 413 above it (within `server.limits.bodyBytes`, which the server checks first) | none |
-| `timeout` | Milliseconds (or `'30s'`) the route may take to answer: the 504 error page past it. With `revalidate`, the render goes on and the next visitors get its copy | none |
+| `timeout` | Milliseconds (or `'30s'`) the route may take to answer: the 504 error page past it. Only the answer ends: a handler in TypeScript goes on to its end, the Rust server drops it at its next `await`. With `revalidate`, the render goes on and the next visitors get its copy | none |
 | `revalidate` | The [response cache](/docs/caching#cached-routes-revalidate): `60`, or `{ after, every, stale, tags }` | none |
 | `prerender` | Rendered at build time | `false` |
 
@@ -159,7 +178,7 @@ export const POST = route(
 - **Shorthands.** `export const cache`, `rateLimit`, `revalidate` and `prerender` are the same as those keys of
   `rules` in the module (`rules` wins when both set one), and the `headers` option is a path rule's `headers`.
 - **Paths** are written as in `headers`: a base path covers what is under it, `*` is one segment, and `**` is any
-  number of segments (`'/**'`, `'/api/**'`, `'/docs/**/edit'`).
+  number of segments (`'/**'`, `'/api/**'`, `'/docs/**/edit'`). Write other letters as they are: `'/über-uns'`.
 - A rate limit counts per place it was written: the config path (`/api/**`), the layout (`admin/+layout`), the route.
   The config's `rateLimit` option still adds its own limits on top.
 - At an address that does not exist, `rateLimit`, `bodyLimit` and `timeout` hold for the guards and hooks of
@@ -272,6 +291,6 @@ export default defineConfig({ app: { trailingSlash: 'always' } })
 
 Routes are matched without the slash in every mode, so `src/routes/about/+page.tsx` serves both forms and `ctx.url.pathname` is `/about`. With `'always'`, paths whose last segment has a dot (`/feed.xml`) and realtime channels keep no slash. With `'ignore'`, each page gets a `<link rel="canonical">` to the URL without the slash, unless it sets its own (with [`i18n`](/docs/i18n), its own canonical link already has no slash), so search engines index one URL.
 
-With `'always'`, the static adapter requests `/about/` at build time and keeps the file at `about.html`. The local preview follows the configured rule. Configure the static host to serve the same clean URLs.
+With `'always'`, the static adapter writes the page to `about/index.html`, which every static host sends for `/about/`. `fyrqo preview` follows the rule too. The links that Fyrqo writes have the slash as well: the canonical and language links and the sitemap of [`i18n`](/docs/i18n), and the start page and offline pages of [`pwa`](/docs/pwa). Your own links stay as you write them. One without the slash works, with a redirect.
 
 Prerendered pages follow the same rule on Fyrqo's servers (`fyrqo/serve` and the Rust server). On Cloudflare, `'always'` sets `assets.html_handling` to `force-trailing-slash`; Cloudflare can't serve both forms, so `'ignore'` keeps `drop-trailing-slash` for the static files. On Vercel, `'always'` adds a CDN route that sends prerendered pages to the URL with the slash, and the function applies the rule to everything else. Netlify and other static hosts decide for themselves.

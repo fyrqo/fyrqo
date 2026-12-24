@@ -28,6 +28,11 @@ pub struct FsFiles {
 impl FsFiles {
     pub fn new(root: impl Into<PathBuf>) -> FsFiles {
         let root = root.into();
+        if !root.exists() {
+            // Made with the first file. A server started in another folder than before begins with a new one.
+            let whole = std::path::absolute(&root).unwrap_or_else(|_| root.clone());
+            eprintln!("[fyrqo] new, empty folder for ctx.files: {}", whole.display());
+        }
         let temps = root.join(FILES_META_DIR).join("tmp");
         remove_old(&temps);
         FsFiles { root, temps, cleaned: Mutex::new(Instant::now()) }

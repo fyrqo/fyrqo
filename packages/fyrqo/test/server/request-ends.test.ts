@@ -93,10 +93,11 @@ describe('an answer in place of the route’s', () => {
       const refused = await ask(`${path}?late=error`)
       expect([refused.status, refused.headers.get('content-type')], path).toEqual([
         403,
-        'application/json; charset=utf-8',
+        'application/problem+json',
       ])
       expect(refused.headers.get('x-route'), path).toBe('1')
-      expect(refused.headers.has('cache-control'), path).toBe(false)
+      // Not the page's: it says that the cookie is for this visitor.
+      expect(refused.headers.get('cache-control'), path).toBe('private')
     }
   })
 
@@ -114,7 +115,7 @@ describe('an answer in place of the route’s', () => {
     expect((await ask('/endpoint')).headers.get('cache-control')).toBe('public, max-age=5')
     const refused = await ask('/endpoint', { method: 'PUT', headers: { origin: 'http://x' } })
     expect([refused.status, refused.headers.get('allow')]).toEqual([405, 'GET'])
-    expect(refused.headers.has('cache-control')).toBe(false)
+    expect(refused.headers.get('cache-control')).toBe('no-store')
   })
 })
 

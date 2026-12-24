@@ -87,7 +87,8 @@ export interface CloudflareAdapterOptions {
   /**
    * Channels (`src/channels/*`) on Workers. `'durable-object'` (default): one Durable Object per
    * room, `FyrqoChannels` on the `FYRQO_CHANNELS` binding, with WebSocket hibernation. `'isolate'`:
-   * in the isolate that took the request, as on Pages (rooms then span only that isolate).
+   * in the isolate that took the request, as on Pages (rooms then span only that isolate, and
+   * clients connect over SSE).
    */
   realtime?: 'durable-object' | 'isolate'
   /**
@@ -169,10 +170,10 @@ function channelsClass(): string {
   }
   const from = JSON.stringify(Bun.resolveSync('#realtime/cloudflare', import.meta.dir))
   return [
-    'import { channels } from __SERVER_ENTRY__',
+    'import { channels, checksChannels } from __SERVER_ENTRY__',
     `import { channelsObject } from ${from}`,
     `/** Channels: one Durable Object per room (RFC 0003 §6). */`,
-    `export class ${CLOUDFLARE_CHANNELS_CLASS} extends channelsObject(channels, { ...${JSON.stringify(options)}, realtime: options.realtime }) {}`,
+    `export class ${CLOUDFLARE_CHANNELS_CLASS} extends channelsObject(channels, { ...${JSON.stringify(options)}, check: checksChannels, realtime: options.realtime }) {}`,
   ].join('\n')
 }
 
@@ -274,6 +275,7 @@ async function runWorkerFirst(
  */
 export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
   name: string
+  target: 'workers' | 'pages'
   serverTarget: 'browser'
   runtimes: ['ts', 'rust']
   serverOnly: string[]
@@ -284,15 +286,16 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
   const env = (): string | undefined => options.env ?? (process.env.CLOUDFLARE_ENV || undefined)
   const workerModule = options.worker ?? WORKER_ENTRY
   const maxGzip = options.maxGzip === undefined ? {} : { maxGzip: options.maxGzip }
+  const target = options.target ?? CLOUDFLARE_TARGET
   // A service's own adapter with one of these names its Worker itself.
   const picked = options.config !== undefined || options.env !== undefined
   return {
     name: 'fyrqo/adapters/cloudflare',
+    target,
     serverTarget: 'browser',
     runtimes: ['ts', 'rust'],
     serverOnly: [workerModule],
     async build(ctx) {
-      const target = options.target ?? CLOUDFLARE_TARGET
       // Emptied before it is written: it must be a folder of its own inside outDir.
       const out = outputFolder(
         ctx.outDir,
@@ -408,7 +411,8 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
               classes: [...exports.classes, ...built.classes],
               handlers: [...exports.handlers, ...built.handlers.filter(isHandler)],
             }
-        } else await bundleServer(ctx, entry, worker, 'index.js', 'cloudflare', ['cloudflare:*'])
+        } else
+          await bundleServer(ctx, entry, worker, 'index.js', 'cloudflare', ['cloudflare:*'], true)
         writeHeaders(assets, ctx)
         sayHeaderLimit(assets, (m) => ctx.log(`cloudflare: ${m}`))
         merged = mergeWranglerConfig(
@@ -433,7 +437,9 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           merged = { config: added.config, notes: [...merged.notes, ...added.notes] }
         }
       }
-      const config = app ? rebasePaths(merged.config, dirname(app.file), out) : merged.config
+      // Both are read after the build, when it is in its place.
+      const final = ctx.finalPath ?? ((path) => path)
+      const config = app ? rebasePaths(merged.config, dirname(app.file), final(out)) : merged.config
       mkdirSync(out, { recursive: true })
       writeFileSync(generated, `${JSON.stringify(config, null, 2)}\n`)
       // Wrangler only follows the redirect next to the app's own config file. Services would share it: they are deployed
@@ -446,7 +452,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         hostRoot(ctx, machine, relative(ctx.root, redirect)) === ctx.root
       if (redirected) {
         mkdirSync(dirname(redirect), { recursive: true })
-        writeFileSync(redirect, deployRedirect(from, generated))
+        writeFileSync(redirect, deployRedirect(from, final(generated)))
       } else rmSync(redirect, { force: true })
 
       const shown = relative(ctx.root, out) || out

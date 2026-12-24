@@ -83,6 +83,7 @@ function channelStream(
   const writer = stream.writable.getWriter()
   let closed = false
   let queued = 0
+  let drained: (() => void) | undefined
   let waiting: Uint8Array[] | undefined = session ? [] : undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
   /** The stream is over. */
@@ -119,20 +120,23 @@ function channelStream(
     void writer.write(bytes).then(
       () => {
         queued -= bytes.length - 4
+        drained?.()
         if (closed && deadline) wait()
       },
       () => {},
     )
   }
+  // One message of a client has a limit. A server limits what waits and not one frame, as on every transport.
+  const most = session ? Number.POSITIVE_INFINITY : limits.maxMessageBytes
   /** `false`: the frame was not taken, and the stream ends. */
   const send = (text: string): boolean => {
     if (closed) return false
     // Text is never shorter in UTF-8: a frame over the limit need not be encoded to know.
-    const body = text.length > limits.maxMessageBytes ? undefined : encoder.encode(text)
+    const body = text.length > most ? undefined : encoder.encode(text)
     if (
       !body ||
-      body.length > limits.maxMessageBytes ||
-      queued + body.length > limits.maxQueuedBytes
+      body.length > most ||
+      (session ? queued : queued + body.length) > limits.maxQueuedBytes
     ) {
       close()
       return false
@@ -151,13 +155,22 @@ function channelStream(
     waiting = undefined
   }
   if (session) {
+    session.hangUp = finish
     deadline = setTimeout(stop, REQUEST_TIMEOUT)
-    session.attach(send)
+    session.attach(send, {
+      get bufferedAmount() {
+        return queued
+      },
+      drained(fn) {
+        drained = fn
+      },
+    })
   } else void writer.write(new Uint8Array(4)).catch(() => {})
   // A stream that breaks fails its writes too.
   void writer.closed.catch(stop)
+  const largest = session ? limits.maxMessageBytes : Number.POSITIVE_INFINITY
   // A client that sends no more still gets the answers to its last calls.
-  void readFrames(reader, limits.maxMessageBytes, onFrame, session ? ready : undefined).then(
+  void readFrames(reader, largest, onFrame, session ? ready : undefined).then(
     session ? finish : stop,
     stop,
   )
@@ -190,13 +203,12 @@ export function webTransport(options: Options = {}) {
         ? options.create(url)
         : new WebTransport(url)
       let link: ReturnType<typeof channelStream> | undefined
-      let closed = false
+      const over = new AbortController()
       /** The session is over, or never began. */
       const close = (): void => {
-        if (closed) return
-        closed = true
+        if (over.signal.aborted) return
+        over.abort()
         clearTimeout(timer)
-        signal?.removeEventListener('abort', cancel)
         link?.stop()
         transport.close()
         onClose()
@@ -204,12 +216,21 @@ export function webTransport(options: Options = {}) {
       const cancel = (): void => (link ? link.close() : close())
       const timer = setTimeout(close, timeout)
       void transport.closed.then(close, close)
-      signal?.addEventListener('abort', cancel, { once: true })
+      signal?.addEventListener('abort', cancel, { signal: over.signal })
+      /**
+       * The page goes away. Chrome sometimes drops its sessions then without a word to the server, so the stream ends
+       * here, behind the page's own last messages: a page that was visible tells its `visibilitychange` listeners next,
+       * and the one added now comes last.
+       */
+      const leave = (): void => {
+        if (document.hidden) cancel()
+        else document.addEventListener('visibilitychange', cancel, { signal: over.signal })
+      }
       try {
         await transport.ready
-        if (closed) throw new Error('WebTransport closed')
+        if (over.signal.aborted) throw new Error('WebTransport closed')
         const stream = await transport.createBidirectionalStream()
-        if (closed) throw new Error('WebTransport closed')
+        if (over.signal.aborted) throw new Error('WebTransport closed')
         link = channelStream(
           stream,
           limits,
@@ -219,6 +240,7 @@ export function webTransport(options: Options = {}) {
           },
           close,
         )
+        globalThis.addEventListener?.('pagehide', leave, { signal: over.signal })
         return link
       } catch (error) {
         close()
@@ -275,6 +297,6 @@ export async function acceptWebTransport(
   } finally {
     if (!stream.readable.locked) void stream.readable.cancel().catch(() => {})
     if (!stream.writable.locked) void stream.writable.abort().catch(() => {})
-    if (accepted.session) await accepted.session.hub.close(accepted.session)
+    await accepted.session?.left()
   }
 }

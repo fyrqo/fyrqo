@@ -21,6 +21,7 @@ import { BUILTIN_PLUGINS, type BuiltinPluginName, isBuiltinName } from '#server'
 import type { CachePluginOptions } from '#server/builtin-plugins'
 import type { ApiConfig, FyrqoConfig, ResolvedApi, ResolvedConfig } from './config.ts'
 import type { BuiltinFeatures } from './crate-version.ts'
+import { servedChannels } from './modules.ts'
 import { CONFIG_FILE } from './out-dir.ts'
 import { cors as corsSpec } from './schema-app.ts'
 import { warnOnce } from './warn-once.ts'
@@ -218,6 +219,20 @@ function cacheOptions(
   return rest
 }
 
+/** The names of all plugins that a config lists, by its list of those that are no built-ins. */
+const namesOf = new WeakMap<readonly Plugin[], string[]>()
+
+/** The names of the plugins of a resolved config as it lists them, the built-ins among them. */
+export const pluginNames = (plugins: readonly Plugin[]): string[] =>
+  namesOf.get(plugins) ?? plugins.map((p) => p.name)
+
+/** The options that the built-ins among `listed` stand for, each at its key: `health()` is `server.health`. */
+export function builtinOptions(listed: readonly Plugin[]): FyrqoConfig {
+  const config: FyrqoConfig = {}
+  for (const p of listed) if (isBuiltinPlugin(p)) apply(config, p)
+  return config
+}
+
 /**
  * Splits the built-in plugins from the others, and puts their options where the old keys put them (RFC 0031 §1).
  * A built-in listed twice is an error; an old key warns once per start, and the plugin wins over it.
@@ -228,6 +243,10 @@ export function withBuiltins(
   root = '',
 ): WithBuiltins {
   const plugins: Plugin[] = []
+  namesOf.set(
+    plugins,
+    listed.map((p) => p.name),
+  )
   const builtins: AnyBuiltin[] = []
   for (const p of listed) {
     if (!isBuiltinPlugin(p)) {
@@ -369,6 +388,8 @@ export const ruled = (config: ResolvedConfig, key: string): boolean =>
 export function builtinUse(config: ResolvedConfig): BuiltinUse {
   const mentioned = sourcesMention(config.srcDir, ['cors', 'rateLimit', 'idempotent'])
   const compression = config.server.compression
+  // A channel answers the pages of the trusted origins over SSE as it does over WebSocket.
+  const sharedChannels = !!config.app.trustedOrigins?.length && servedChannels(config).length > 0
   return {
     sessions: Boolean(config.app.session),
     idempotency: config.idempotency !== undefined || mentioned.has('idempotent'),
@@ -380,7 +401,8 @@ export function builtinUse(config: ResolvedConfig): BuiltinUse {
     telemetry: !!config.server.telemetry,
     logs: !!config.server.logs,
     requestId: !!config.server.requestId,
-    cors: Boolean(config.app.cors) || ruled(config, 'cors') || mentioned.has('cors'),
+    cors:
+      Boolean(config.app.cors) || ruled(config, 'cors') || mentioned.has('cors') || sharedChannels,
     rateLimit:
       config.app.rateLimit !== undefined ||
       ruled(config, 'rateLimit') ||
@@ -420,18 +442,24 @@ export function builtinsEntry(use: BuiltinUse, ttl?: number): { imports: string[
   }
 }
 
+const JOIN_WORKERS = "import { joinWorkers } from '@fyrqo/server'"
+
 /**
  * What the server entry of `config`'s app imports, passes to `createAppHandler` and exports as `compressor` (the
- * `compression()` plugin's code, for the production server's `serveOptions.compress`; never a Worker's).
+ * `compression()` plugin's code, for the production server's `serveOptions.compress`; never a Worker's). A server of
+ * its own gets what joins its workers too.
  */
 export function serverEntryBuiltins(
   config: ResolvedConfig,
 ): ReturnType<typeof builtinsEntry> & { compressor: string } {
   const use = builtinUse(config)
-  const server = use.compression && config.adapter?.serverTarget !== 'browser'
+  // Vercel's and Cloudflare's hosts start no workers of their own.
+  const own = config.adapter?.serverTarget !== 'browser'
+  const { imports, arg } = builtinsEntry(use, config.idempotency?.ttl)
   return {
-    ...builtinsEntry(use, config.idempotency?.ttl),
-    compressor: `/** The compression() plugin's code, for the production server. */\n${server ? "export { compressor } from '@fyrqo/serve/compress'" : 'export const compressor = undefined'}`,
+    imports: own ? [...imports, JOIN_WORKERS] : imports,
+    arg: own ? `, workers: joinWorkers${arg}` : arg,
+    compressor: `/** The compression() plugin's code, for the production server. */\n${own && use.compression ? "export { compressor } from '@fyrqo/serve/compress'" : 'export const compressor = undefined'}`,
   }
 }
 

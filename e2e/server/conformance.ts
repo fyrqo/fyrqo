@@ -20,6 +20,8 @@ writeFileSync(join(site, 'file.txt'), '0123456789')
 writeFileSync(join(site, 'about.html'), '<h1>about</h1>')
 writeFileSync(join(site, '_fyrqo', 'app-1.js'), `console.log(${JSON.stringify('x'.repeat(2000))})`)
 writeFileSync(join(site, '.secret'), 'no')
+mkdirSync(join(site, '.well-known'))
+for (const name of ['security.txt', '.secret']) writeFileSync(join(site, '.well-known', name), name)
 
 async function bundle(target: 'node'): Promise<string> {
   const out = join(work, 'bundle')
@@ -102,13 +104,15 @@ const checks: Check[] = [
       ws.send('{"t":"ping"}')
       for (let i = 0; i < 100 && frames.length < 3; i++) await Bun.sleep(10)
       ws.close()
-      const [hello, reply, pong] = frames
+      const [hello, ...answers] = frames.map((frame) => JSON.stringify(frame))
+      // The ping is answered at once, also while the call is at work.
+      const expected = [
+        JSON.stringify({ t: 'pong' }),
+        JSON.stringify({ t: 'rpc', id: 1, d: { x: 'é'.repeat(300) } }),
+      ]
       return ok(
-        hello?.t === 'hello' &&
-          JSON.stringify(reply) ===
-            JSON.stringify({ t: 'rpc', id: 1, d: { x: 'é'.repeat(300) } }) &&
-          pong?.t === 'pong',
-        JSON.stringify(frames).slice(0, 300),
+        frames[0]?.t === 'hello' && answers.sort().join() === expected.join(),
+        `${hello} ${answers}`.slice(0, 300),
       )
     },
   ],
@@ -228,6 +232,14 @@ const checks: Check[] = [
       const a = await fetch(`${b}/.secret`)
       const c = await fetch(`${b}/%2e%2e/%2e%2e/etc/passwd`)
       return ok(a.status === 404 && c.status === 404, [a.status, c.status])
+    },
+  ],
+  [
+    '/.well-known/ served, a dotfile in it refused',
+    async (b) => {
+      const open = await fetch(`${b}/.well-known/security.txt`)
+      const inside = await fetch(`${b}/.well-known/.secret`)
+      return ok(open.status === 200 && inside.status === 404, [open.status, inside.status])
     },
   ],
   [

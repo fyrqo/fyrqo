@@ -175,6 +175,7 @@ globalThis.running = await ${start}(Object.assign(served, app), ${JSON.stringify
       outdir: work,
       target: 'node',
       naming: 'server.mjs',
+      define: { 'import.meta.env.DEV': 'false' },
     })
     if (!built.success) throw new Error(`the bundle failed: ${built.logs.join('\n')}`)
     entry = join(work, 'server.mjs')

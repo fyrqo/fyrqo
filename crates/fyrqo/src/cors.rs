@@ -2,7 +2,7 @@
 
 use crate::Response;
 use crate::defaults::{CORS_MAX_AGE, CORS_METHODS};
-use http::{HeaderMap, HeaderValue, Method};
+use http::{HeaderMap, HeaderValue, Method, StatusCode};
 
 pub use crate::spec::CorsOptions;
 
@@ -73,25 +73,19 @@ pub fn preflight(headers: &HeaderMap, cors: &CorsOptions) -> Response {
     r
 }
 
+/// Adds CORS headers to an actual (non-preflight) response. A WebSocket takes none: browsers do not look at them.
 pub fn with_cors(headers: &HeaderMap, mut r: Response, cors: &CorsOptions) -> Response {
-    let vary = r.headers().get("vary").and_then(|v| v.to_str().ok()).map(str::to_string);
-    let varies = vary.as_deref().is_some_and(|v| v.to_lowercase().split(',').any(|p| p.trim() == "origin"));
-    let new_vary = vary.as_ref().map_or_else(|| "origin".to_string(), |v| format!("{v}, origin"));
-    let Some(origin) = cors.allowed_origin(headers) else {
-        if !varies {
-            set(&mut r, "vary", &new_vary);
-        }
+    if r.status() == StatusCode::SWITCHING_PROTOCOLS {
         return r;
-    };
+    }
+    crate::http_rules::add_vary(r.headers_mut(), "origin");
+    let Some(origin) = cors.allowed_origin(headers) else { return r };
     set(&mut r, "access-control-allow-origin", &origin);
     if cors.credentials {
         set(&mut r, "access-control-allow-credentials", "true");
     }
     if let Some(e) = cors.expose_headers.as_ref().filter(|e| !e.is_empty()) {
         set(&mut r, "access-control-expose-headers", &e.join(", "));
-    }
-    if !varies {
-        set(&mut r, "vary", &new_vary);
     }
     r
 }

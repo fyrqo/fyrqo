@@ -11,7 +11,7 @@ Fyrqo has two navigation modes. Pick one per app in `fyrqo.config.ts`.
 
 | What changes | `document` (default) | `client` |
 | --- | --- | --- |
-| JavaScript | 0 KB | about 8 KB, loaded once |
+| JavaScript | 0 KB | about 9 KB, loaded once |
 | A link click | Loads the next document (prerendered on hover) | Fetches the next page and updates only what changed |
 | Islands and global stores | Start fresh on each page (stores reload from storage) | **Stay live** across pages |
 | Loading state you can style | No | `navigation.state`, `data-nav`, `+loading` pages |
@@ -53,14 +53,14 @@ export default defineConfig({
 })
 ```
 
-`navigation: 'client'` is the short form. A small router (about 8 KB, compressed) then handles same-origin links and forms:
+`navigation: 'client'` is the short form. A small router (about 9 KB, compressed) then handles same-origin links and forms:
 
 1. **Prefetch** the page on hover, focus or touch, or when links scroll into view.
 2. **Fetch** it, with `x-fyrqo-nav: 1` so your server can tell.
-3. **Morph** it into the current page. Only nodes that differ are touched, so the header, sidebars and their scroll positions, open `<details>`, and **live islands with unchanged props** all stay exactly as they are. What the server rendered [inside such an island](/docs/islands#static-children) becomes that of the new page. Global stores keep their state.
-4. Update `<head>` (title, meta, styles), push a **real history entry**, restore or reset scroll, move focus to the new `<h1>`, and announce the page title to screen readers.
+3. **Morph** it into the current page. Only nodes that differ are touched, so the header, sidebars and their scroll positions, open `<details>`, and **live islands with unchanged props** all stay exactly as they are. What the server rendered [inside such an island](/docs/islands#static-children) becomes that of the new page. Global stores keep their state, and take [what the server changed](#stores-and-data-of-the-next-page).
+4. Update `<head>` (title, meta, styles), push a **real history entry**, restore or reset scroll, move focus to the new `<h1>` (or to the section a link names, and after Back to the link that was used), and announce the page title to screen readers.
 
-If anything unexpected happens (a non-HTML response, a network failure, a new deploy with different client code, a page that cannot be put in whole), the router falls back to a normal page load, once. After a form that is the page the form led to, so nothing is sent twice. It never leaves the user stuck. That holds for Back to a place in a page (`/docs#install`) too.
+If anything unexpected happens (a non-HTML response, a network failure, a new deploy with different client code, a page that cannot be put in whole), the router falls back to a normal page load, once. After a form that is the page the form led to, so nothing is sent twice. When a newer version of the app answers a form itself ("Saved", or a field that is wrong), that answer is shown, without the scripts of the new version, and the next click loads the page. It never leaves the user stuck. That holds for Back to a place in a page (`/docs#install`) too.
 
 **Security policies stay the browser's.** A page's `Content-Security-Policy`, `Permissions-Policy` and other document policies apply when a document loads, not when the router morphs one in. So a page that a path rule in `headers` gives its own policies (say `/admin/*` with a stricter CSP) is always reached by a normal page load, in both directions; pages under the same rules navigate in place.
 
@@ -76,6 +76,8 @@ The router knows the rules in `headers` and `security`, because the build reads 
 
 **Scripts obey the policy of the page they come with.** Under [the strict preset](/docs/security#the-strict-preset) every kind of page opens in place: with islands, with streamed content, with JSON-LD, with a script of your own. A script runs only when that page's policy allows it. A policy with `'strict-dynamic'` lets every script run that another script puts in, so a page under one opens in place when all of its scripts have the page's nonce, and by a normal page load otherwise. A page with a script of your own that has a nonce opens by a normal page load, too, when the page on screen has no nonce to give it, as a prerendered page has none.
 
+**A page that has to be kept apart is the browser's.** A page with `Content-Security-Policy: sandbox`, such as [HTML that visitors wrote](/docs/storage#files-from-visitors), is never put into the page that is open. The router lets the browser load it.
+
 Links in open shadow roots also use client navigation. Set `data-reload` on a host to opt out. A link with `data-reload` is not prefetched either. Leaving such a page needs the same mark on its links back, or the stricter policy stays in force for pages morphed in after it.
 
 **Fields keep what was typed while the server sends the same form.** The morph keeps an `<input>`, `<textarea>` or `<select>` it finds again, and with it what the visitor typed or chose, for as long as the server sends the same thing for it: the same default (the `value`, `checked` or `selected` attribute, a textarea's text), name and type, in a form that goes to the same address with the same hidden fields. So [`refresh()`](#guards-and-hooks) and a form posted back to its own page keep a draft, and a search box in the header keeps its text from page to page. When any of it differs, the field shows what the server sent. A form without an `action` goes to the page it is on, so the form on `/records/2` never holds what was typed on `/records/1`, and a file chosen there is dropped. A `<select>` whose list of options changed shows the server's choice. A checkbox or radio shows the `checked` the server sent and keeps the `value` it sent, none included: one without a `value` still sends `on`.
@@ -84,16 +86,22 @@ A field's record is its form's, wherever the field is: one outside the form, tie
 
 **Custom elements run their own DOM.** Once its definition has run, a custom element (a component library's `<pm-tabs>`) sets roles, states, slots and tab stops on itself and on what is inside it, which the server never sent. While the server sends the same markup for it as before, the router leaves it as it is, with all of that and the visitor's choices in it, as it leaves an island with the same inputs. Once the server sends other markup for it, its place decides:
 
-- **In a layout** (an app shell, a side bar, a header) it stays, with its listeners and all that was typed or opened in it. The router writes into it only what the server changed since the page before: a text, the `aria-current` of a link, an attribute the element observes (`observedAttributes`), what is new or gone, and the page in it. What the element or a script of yours changed there stays. A modal dialog or a popover that it shows over the page from its shadow root closes when another page opens, [as every overlay does](#mobile-and-the-back-button). An overlay that is neither, such as a drawer of its own, is the element's to close: listen to `fyrqo:navigate-end`. The element hears of a change as it does when any script makes it, by `attributeChangedCallback`, `slotchange` or a `MutationObserver`. One that looks at its children only when it is connected, to give each a role for example, misses new ones: give it an `id` that changes with them, and it starts again.
-- **In the page** it is replaced by a new one made from that markup, which starts again.
+- **In a layout** (an app shell, a side bar, a header) it stays, with its listeners and all that was typed or opened in it. The router writes into it only what the server changed since the page before: a text, the `aria-current` of a link, an attribute the element observes (`observedAttributes`), what is new or gone, and the page in it. What the element or a script of yours changed there stays. A modal dialog or a popover that it shows over the page from its shadow root closes when another page opens or a link is followed, [as every overlay does](#mobile-and-the-back-button), and when a form was taken and led back to the page. A form that is refused leaves it open, and so does `refresh()`. An overlay that is neither, such as a drawer of its own, is the element's to close: listen to `fyrqo:navigate-end`. The element hears of a change as it does when any script makes it, by `attributeChangedCallback`, `slotchange` or a `MutationObserver`. One that looks at its children only when it is connected, to give each a role for example, misses new ones: give it an `id` that changes with them, and it starts again.
+- **In the page** it is replaced by a new one made from that markup, which starts again. When the page that is open is answered again (a form that was refused, `refresh()`), it stays, as one in a layout does: a field shows its error and keeps what was typed.
 
 One in a layout starts again, too, when it cannot take the change: when the server changed an attribute of its own that it does not observe (often `class`), or changed something at a place where the element or a script added, moved or removed nodes, and when it is a field that has another name or value now. To start one again on purpose, give it an `id` that changes. Two layouts with the same element at the same place, say an app shell around the shop and one around the admin pages, share it: give each its own `id` if the state of one has no place in the other. To keep one whatever the server sends, put `data-persist` on it. A custom element that is not defined yet is still only the server's markup, and is morphed like any element.
+
+**What other scripts put on the page stays.** An element that a script adds to `<head>` or `<body>` (a chat, a consent banner, the styles of a library) is no page's, so it stays when the page changes. So do the classes and attributes that scripts set on `<body>`. What your own code adds there for one page only, it has to take away as the page is left, for example with `onCleanup` in the island that added it. One that a script adds while the document is still loading (before `DOMContentLoaded`) counts as the page's: put `data-fyrqo-keep` on it to keep it. What an island appends is never that early. One deeper in the page goes with the page. With `data-fyrqo-keep` it stays for as long as the element around it does. What a page brought goes with that page, also when a script moved it into `<head>` or `<body>`. What an island or a custom element moved there out of itself stays for as long as it does.
+
+What changes only its place in the page goes on there: a frame, a video, an animation. In a browser without [`moveBefore()`](https://developer.mozilla.org/en-US/docs/Web/API/Element/moveBefore) a frame starts again then. A shadow root that the server writes (`<template shadowrootmode>`) comes with its page as it does on a document load.
 
 A form that sends different records to one address, with nothing in its markup to tell them apart, needs an `id` that names the record (`<form id={`note-${note.id}`}>`): elements with different ids are never taken for each other. To keep a field whatever the server sends, put `data-persist` on it.
 
 **An open `<details>` stays open while the server sends the same.** `open` is where the server writes its default and where the visitor's click lands, so the router remembers what the server last sent. A `<details>` in a shared layout that the visitor opened stays open from page to page, and one they closed stays closed, for as long as the server sends the same `open` (or none) as before; once the server sends the other, it follows the server. A `<dialog open>` the server sends (a notice) is treated the same way: dismissed, it stays dismissed. A dialog or popover the visitor opened is an overlay of the page being left, and [navigation closes it](#mobile-and-the-back-button).
 
-A successful empty response (204) leaves the current page visible and resets the progress state. Attachment responses use the existing response body. After a POST, a cross-origin redirect is handed to the browser as a document navigation, preserving a single submission.
+**A link to a file is the browser's.** Many files are known by their address (`/report.pdf`). Of any other the answer tells: it is not HTML, or it has `Content-Disposition: attachment`. The router stops at the headers then and lets the browser ask for the file, which shows how far a download is and can stop it. Your server gets two requests for such a link, and the first one ends at its headers. With `download` on the link there is only one. After an empty response (204) the page stays as it is.
+
+After a POST, a cross-origin redirect is handed to the browser as a document navigation, preserving a single submission.
 
 A navigation waits up to 30 seconds for headers or the next HTML chunk, including when it takes over a pending prefetch. Then the browser loads the page itself. Set `app.navigation.fetchTimeout` in milliseconds to change this deadline or use `0` to disable it.
 
@@ -107,7 +115,7 @@ staged links. The `cssTimeout` bound also applies when traversing browser histor
 
 **Prefetched pages are short-lived and few.** A prefetched page is reused for `prefetchTtl` (30 s by default) and let go the moment that has passed, whether or not anything else is prefetched. Use `navigation.prefetchMaxEntries` (default 32) and `navigation.prefetchMaxBytes` (default 8,000,000) to bound pages in flight and retained HTML. Each UTF-16 code unit counts as two bytes. The oldest entries go first, including requests still in flight. Set either limit to zero to disable prefetch requests. A page sent with `Cache-Control: no-store` is never kept for later.
 
-**After a change nothing older is shown.** Every prefetched page is dropped when a form is posted, and again when its answer is there, since signing in or saving something changes what pages show. The same goes for a call of the [typed client](/docs/openapi#typed-client) other than `GET` that worked, a [`mutation()`](/docs/persistence#writes-mutation) that worked, `refresh()` and a switch of language. After a request of your own that changes something, call `dropPrefetched()`:
+**After a change nothing older is shown.** Every prefetched page is dropped when a form is posted, and again when its answer is there, since signing in or saving something changes what pages show. After [signing in or out](/docs/sessions#signing-out) the browser loads the next page, so nothing in memory outlives the session. The same goes for a call of the [typed client](/docs/openapi#typed-client) other than `GET` that worked, a [`mutation()`](/docs/persistence#writes-mutation) that worked, `refresh()` and a switch of language. After a request of your own that changes something, call `dropPrefetched()`:
 
 ```ts
 import { dropPrefetched } from 'fyrqo/navigation'
@@ -116,15 +124,24 @@ await fetch('/api/votes', { method: 'POST' })
 dropPrefetched()
 ```
 
+### Stores and data of the next page
+
+A store that is in use goes on with its state. When the server sends another value for one of its fields than it did before, the field takes it: after a form whose action filled the cart, the header shows it. A field that the visitor changed in the browser keeps its value, until your code says that it is saved or given up ([`$commit()`, `$revert()`](/docs/state-management#defaults-baseline-and-unsaved-changes)). A store that is saved in the browser goes by [`persist.source`](/docs/persistence#whose-state-a-store-starts-from-persistsource), as at the start: what the device has stays, unless the state is the server's.
+
+A page made for every visitor (`prerender`, `revalidate`) knows nothing of the one who reads it. It changes only the fields that its loader or its components gave a value: the cart in the header stays as full as it was.
+
+What a page gives a [`resource`](/docs/persistence#one-request-for-every-reader-key) as `initial` is newer than what was asked for before that page came, so it takes the place of what is in memory.
+
 ### Opting out
 
 | Opt out with | Behaviour |
 | --- | --- |
 | `<a data-reload>` | Always a full page load (also on any ancestor, and on forms) |
 | `target`, `download`, modifier keys | Native behaviour |
-| Links to files (`.pdf`, `.svg`, …) and other origins | Native behaviour |
+| Links to files (`.pdf`, `.svg`, …) and other origins | Native behaviour. A file at an address without an extension: `download` |
 | `data-no-prefetch` | Don't prefetch this link |
 | `data-persist="id"` | Keep this element and its contents across pages, even if the next page's HTML differs |
+| `data-fyrqo-keep` | Keep an element that a script added, for as long as the element around it stays |
 
 ## Navigation state
 
@@ -174,7 +191,7 @@ export function NavSpinner() {
 | `progress` | 0 to 1: estimated while waiting, exact while the page downloads |
 | `error` | The last navigation error |
 
-**3. Events**, for analytics or third-party scripts: `fyrqo:navigate-start`, `fyrqo:navigate-end`, `fyrqo:navigate-cancel` and `fyrqo:navigate-error` on `document`.
+**3. Events**, for analytics or third-party scripts: `fyrqo:navigate-start`, `fyrqo:navigate-end`, `fyrqo:navigate-cancel` and `fyrqo:navigate-error` on `document`. A navigation to which no page came (a file, a 204) ends with `fyrqo:navigate-cancel`.
 
 A page's scripts run when navigation brings them in, as they would on a document load, with one exception: an inline `<script type="module">` with the same text as one navigation has already run is not run again. A module is evaluated once per document, as one loaded from a URL is, and the browser keeps every inline module it runs until the page closes, so running the same one on every visit would grow the page. Code that should run on every page listens to `fyrqo:navigate-end`.
 
@@ -217,12 +234,22 @@ Every client navigation is a real history entry, so **Android's back button, the
 
 Each entry keeps the position its page was left at, whichever way it was left: Back returns to where the visitor was reading, and Forward after it does too. The position is written to the entry as scrolling ends, so a page loaded again (a reload, or Back from another site) also opens where it was. When the page is not tall enough yet to reach that position (part of it is still to come: a stream, an island, the page's own script), the browser stops short; the entry keeps the position the visitor left, the router goes there as the page grows, and it gives up once the visitor scrolls. A page left for another site goes into the browser's back/forward cache, and comes back from it exactly as it was: the router writes nothing to history as the page is put away, which would make Chrome evict it.
 
-Open overlays count too. In client mode, every `popover` and `<dialog>` gets a history entry while it's open, so **back closes the menu or dialog first**, as users expect on phones. A link followed or a form sent from inside an open overlay (a link to a place on the same page too) closes it and leaves its entry before the choice gets its own: back from the page chosen is the page it was chosen on, with the overlay closed. Opt out with `data-no-history`. For custom overlays (a drawer that isn't a popover), call `historyLayer`:
+The focus goes with the position: after Back or Forward it is on what had it when the page was left, so `Tab` goes on from the link that was used. A link is found by its address, also when its list has other entries by then. After a link to a section the focus is on that section. A heading or a section that takes no focus by itself has a `tabindex` for as long as it has the focus.
+
+Open overlays count too. In client mode, every `popover` and `<dialog>` gets a history entry while it's open, so **back closes the menu or dialog first**, as users expect on phones. A link followed or a form sent from inside an open overlay (a link to a place on the same page too) closes it and leaves its entry before the choice gets its own: back from the page chosen is the page it was chosen on, with the overlay closed. An address that the page is given while an overlay is open, such as a filter chosen in a menu and kept with [`searchParam`](/docs/persistence), stays however the overlay closes. (Safari before 26.2 and Firefox before 147 do not tell the page what the address was before Back: if that closes the overlay there, the page has its earlier address again.) Opt out with `data-no-history`. For custom overlays (a drawer that isn't a popover, or a dialog in the shadow root of an element, whose `toggle` event does not leave it), call `historyLayer`:
 
 ```ts
 const release = historyLayer(() => drawer.close()) // back button closes it
 drawer.onclose = release // closed another way: drop the history entry
 ```
+
+An overlay that closes in another way than by Back leaves no entry behind: the page steps back over it. The entry stays where that step would do more than that:
+
+- The page was given another address since the overlay opened. Your `popstate` and `hashchange` listeners would hear the old one.
+- The browser follows a link to another site, or fetches a file. A step back would stop it.
+- There is a frame in the page (an embedded map, a video, a preview). It moves through the same history as the page, and would go back too, to where it was when the overlay opened.
+
+The next overlay takes such an entry over. (After a reload, or once the visitor is back from another page, it adds its own.) One press of Back goes past all of them. Only on the first page of a visit, where there is nothing to go back to, does that press do nothing.
 
 When the browser plays its own back-swipe animation (iOS Safari), the router skips its view transition so the page doesn't animate twice. Pages restored from the back/forward cache reset the navigation state.
 
@@ -234,7 +261,7 @@ In client mode, forms are submitted in the background:
 
 - `GET` forms navigate to the new URL.
 - `POST` forms set `state` to `submitting`. A redirect (`303`) navigates to the target; otherwise the page re-renders with the action's result (`form` prop) in place, keeping scroll position and what the user typed.
-- A form answered on its own page (an error next to a field, or a redirect back to the page) leaves the visitor where they were: the reading position stays, and so does the focus, on the field or the button they used. To take them somewhere, say so in the answer. The first element with `aria-invalid="true"` gets the focus and is scrolled into view; without one, an element with `autofocus` that the page did not have before does (a "Saved" message with `tabindex="-1"`, say). An `autofocus` that was already there, like the one on the form's first field, moves nothing.
+- A form answered on its own page (an error next to a field, or a redirect back to the page) leaves the visitor where they were: the reading position stays, and so does the focus, on the field or the button they used. To take them somewhere, say so in the answer. The first element with `aria-invalid="true"` gets the focus and is scrolled into view, also one in the open shadow root of a component library's field; without one, an element with `autofocus` that the page did not have before does (a "Saved" message with `tabindex="-1"`, say). An `autofocus` that was already there, like the one on the form's first field, moves nothing.
 - A `POST` answered with something that is not a page (JSON from an endpoint, a file) is shown from the answer the router already holds. The form's request is the only one: the router never asks for the URL again, which would be a `GET` where the form had posted. A response with `Content-Disposition: attachment` is downloaded under its file name, and the visitor stays on the page; a `204 No Content` leaves them there too. JSON, plain text, CSV, a PDF or a picture opens the way the browser shows that type, under a `blob:` address instead of the form's URL. Any other type (SVG and XML can carry a script, and would run as a page of your app without the headers the response came with) is downloaded. Put `data-reload` on a form that always answers with a document of its own, and the browser submits it itself.
 - `multipart/form-data` (file uploads) works as is.
 - A `GET` form and a URL-encoded `POST` send exactly what the browser would send without the router: a file field as the file's name, line breaks in names and values as CRLF, the clicked button's name and value, and `application/x-www-form-urlencoded` as the content type.
@@ -245,7 +272,7 @@ Without JavaScript, the same forms post normally. See [Loaders, actions & endpoi
 
 ### A form without an answer
 
-The connection is gone, a `fetchTimeout` you set has passed, or a proxy answers for your server (`502`, `503`, `504`). The form then stays on the page with everything that was typed, and has the attribute `data-nav-error` until it is sent again. Say so next to the button:
+The connection is gone, also in the middle of the answer, a `fetchTimeout` you set has passed, or a proxy answers for your server (`502`, `503`, `504`). The form then stays on the page with everything that was typed, and has the attribute `data-nav-error` until it is sent again. Say so next to the button:
 
 ```tsx
 export default function Checkout() {

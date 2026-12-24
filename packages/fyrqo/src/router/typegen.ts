@@ -5,7 +5,7 @@
  */
 import { dirname, relative } from 'node:path'
 import { compilePattern } from './match.ts'
-import { importPath, type ScanResult, urlPattern } from './scan.ts'
+import { importPath, type RouteFile, type ScanResult, urlPattern } from './scan.ts'
 
 /** A param of a pattern, as the matcher fills it in. */
 export interface PatternParam {
@@ -57,6 +57,9 @@ export interface RouteTypesOptions {
   hooks?: string
 }
 
+/** The layouts whose hooks run for a route: an endpoint alone draws none, and has the hooks of those above it. */
+const typedLayouts = (r: RouteFile): readonly string[] => r.ruleLayouts ?? r.layouts
+
 /** The text of `routes.d.ts`. */
 export function routeTypes(scan: ScanResult, options: RouteTypesOptions): string {
   return mergedRouteTypes([{ scan, options }])
@@ -88,7 +91,7 @@ export function mergedRouteTypes(
     if (parts.length > 1) {
       for (const r of scan.routes) {
         claim(`route:${r.pattern}`, options.routesDir)
-        for (const l of r.layouts) claim(`layout:${layoutId(options.routesDir, l)}`, l)
+        for (const l of typedLayouts(r)) claim(`layout:${layoutId(options.routesDir, l)}`, l)
       }
       for (const c of options.channels ?? []) claim(`channel:${c.name}`, c.file)
       for (const j of options.jobs ?? []) claim(`job:${j.name}`, j.file)
@@ -99,11 +102,12 @@ export function mergedRouteTypes(
       const fields = [`params: ${paramsType(r.pattern)}`]
       if (r.page) fields.push(`page: ${mod(r.page)}`)
       // Outermost first: their `before` hooks type the route's `ctx.locals`, and `LayoutProps` reads them.
-      const ids = r.layouts.map((l) => JSON.stringify(layoutId(options.routesDir, l)))
+      const above = typedLayouts(r)
+      const ids = above.map((l) => JSON.stringify(layoutId(options.routesDir, l)))
       fields.push(`layouts: [${ids.join(', ')}]`)
       if (r.endpoint) fields.push(`endpoint: ${mod(r.endpoint)}`)
       if (!routes.has(r.pattern)) routes.set(r.pattern, fields)
-      r.layouts.forEach((l, i) => {
+      above.forEach((l, i) => {
         const id = layoutId(options.routesDir, l)
         if (layouts.has(id)) return
         const pattern = urlPattern(folderOf(options.routesDir, l))
@@ -162,6 +166,25 @@ declare module 'fyrqo/router' {
     out += '  }\n}\n'
   }
   return out
+}
+
+/**
+ * The text of `channels.ts`: every channel's module compared with its own contract. A module of its own, not a
+ * declaration file, since most apps leave the errors in those out (`skipLibCheck`). `undefined` without a channel.
+ */
+export function channelChecks(outDir: string, files: readonly string[]): string | undefined {
+  if (files.length === 0) return undefined
+  const checks = files.map((file, i) => {
+    const mod = `typeof import(${JSON.stringify(importPath(outDir, file))})`
+    return `export type Channel${i + 1} = Exports<ChannelFunctions<${mod}>, ${mod}>\n`
+  })
+  return `// Written by fyrqo from src/channels. Do not edit.
+import type { ChannelFunctions } from 'fyrqo/realtime'
+
+// An error below is one in the channel it names: a function its \`contract\` asks for is missing there, or differs.
+type Exports<Wanted, Module extends Wanted> = Module
+
+${checks.join('')}`
 }
 
 /**

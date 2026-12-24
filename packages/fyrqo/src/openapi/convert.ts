@@ -1,7 +1,7 @@
 /** Text of a query, a path or a form for a schema that checks its values itself, such as Zod's. */
-import { SCHEMA_MAX_DEPTH, SCHEMA_MAX_ISSUES } from '#config/defaults'
+import { SCHEMA_MAX_DEPTH, SCHEMA_MAX_ISSUES } from '#config/defaults-schema'
 import { isPlainObject, record } from '#config/guards'
-import { fields, takes } from './fields.ts'
+import { fields, listed, takes } from './fields.ts'
 import { referenced } from './rules.ts'
 import { coerce, type Issue, scan, types } from './validate.ts'
 
@@ -76,8 +76,9 @@ export function convert(
     if (!isPlainObject(v)) return v
     return Object.fromEntries(
       Object.entries(v).map(([k, x]) => {
-        const all = fieldAt(root, s, k)
-        return [k, all.reduce((x, schema) => one(schema, x, `${path}/${k}`, depth + 1), x)]
+        const read = (x: unknown, schema: unknown): unknown =>
+          one(schema, listed(schema, x, root), `${path}/${k}`, depth + 1)
+        return [k, fieldAt(root, s, k).reduce(read, x)]
       }),
     )
   }

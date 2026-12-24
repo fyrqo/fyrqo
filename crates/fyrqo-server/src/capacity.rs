@@ -2,6 +2,11 @@
 //! share is above `1 - reserve`, a new request waits in the queue instead of starting; running ones go on, and the
 //! internal endpoints (health, readiness, metrics, profile) answer at once. A full queue answers `503` with
 //! `Retry-After`. Below the limit nothing waits: admission is one atomic read. `fyrqo/serve` does the same per worker.
+//!
+//! With fewer worker threads than cores the process's share stays low however busy they are. When they are, and the
+//! server is late, nobody has an answer meanwhile, a health check neither: as long as a task can run, tokio looks at the
+//! connections after 61 of them only. Then as many requests start at once as there are workers, each after that look.
+//! A count of those running can't do that: a page that only computes is done before the next request is read.
 
 use crate::args::{Args, parse_args};
 use crate::options::ServeOptions;
@@ -9,9 +14,11 @@ use fyrqo::Response;
 use fyrqo::defaults as d;
 use http::{HeaderValue, header};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
+use tokio::time::MissedTickBehavior;
 
 /// `server.workers`: every core the process may use, or a count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,10 +98,14 @@ pub fn threads() -> tokio::runtime::Builder {
     threads
 }
 
-/// The tokio runtime a server runs on: `workers` worker threads. Flag errors are reported by `serve`.
+/// The tokio runtime a server runs on: `workers` worker threads, and what looks after them. Flag errors are reported by
+/// `serve`. The process may have as many files open from here on as its system lets it.
 pub fn runtime(options: &ServeOptions, argv: &[String]) -> std::io::Result<tokio::runtime::Runtime> {
+    crate::open_files::raise();
     let args = parse_args(argv.to_vec()).unwrap_or_default();
-    threads().worker_threads(worker_threads(options, &args)).build()
+    let runtime = threads().worker_threads(worker_threads(options, &args)).build()?;
+    crate::lookout::begin(&runtime);
+    Ok(runtime)
 }
 
 /// What admits requests: the limit on those running, the ones running, and the ones waiting.
@@ -102,9 +113,15 @@ pub struct Capacity {
     /// Requests that may run at once; `usize::MAX` while the share is below the target.
     limit: AtomicUsize,
     running: AtomicUsize,
-    waiting: Mutex<VecDeque<oneshot::Sender<()>>>,
+    /// Those that wait for a slot or for their turn, oldest first. `true` tells one that it starts slowly.
+    waiting: Mutex<VecDeque<oneshot::Sender<bool>>>,
     /// `waiting.len()`, read without the lock.
     queued: AtomicUsize,
+    /// The workers were late: requests start slowly, until none waits.
+    slow: AtomicBool,
+    /// Requests that are starting, while `slow`; at most `workers`.
+    starting: AtomicUsize,
+    workers: AtomicUsize,
     queue: usize,
     target: f64,
 }
@@ -118,16 +135,27 @@ impl Drop for Permit<'_> {
     }
 }
 
+/// A request that starts slowly; dropping it lets the next one start.
+struct Start(Arc<Capacity>);
+
+impl Drop for Start {
+    fn drop(&mut self) {
+        self.0.starting.fetch_sub(1, Ordering::SeqCst);
+        self.0.wake();
+    }
+}
+
 /// A request in the queue. Dropped (the client left) after it was let in but before it ran, it gives its slot back.
 struct Waiting<'a> {
-    capacity: &'a Capacity,
-    rx: oneshot::Receiver<()>,
+    capacity: &'a Arc<Capacity>,
+    rx: oneshot::Receiver<bool>,
 }
 
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
         self.rx.close();
-        if self.rx.try_recv().is_ok() {
+        if let Ok(slowly) = self.rx.try_recv() {
+            drop(slowly.then(|| Start(self.capacity.clone())));
             self.capacity.release();
         }
     }
@@ -140,6 +168,9 @@ impl Capacity {
             running: AtomicUsize::new(0),
             waiting: Mutex::new(VecDeque::new()),
             queued: AtomicUsize::new(0),
+            slow: AtomicBool::new(false),
+            starting: AtomicUsize::new(0),
+            workers: AtomicUsize::new(1),
             queue,
             target: 1.0 - reserve,
         }
@@ -163,27 +194,42 @@ impl Capacity {
     }
 
     /// Lets a request in now, or once a slot is free; `None` when the queue is full (answer 503).
-    pub async fn admit(&self) -> Option<Permit<'_>> {
-        if self.limit.load(Ordering::Relaxed) == usize::MAX {
+    pub async fn admit(self: &Arc<Self>) -> Option<Permit<'_>> {
+        if self.limit.load(Ordering::Relaxed) == usize::MAX && !self.slow.load(Ordering::Relaxed) {
             self.running.fetch_add(1, Ordering::SeqCst);
             return Some(Permit(self));
         }
-        let rx = {
+        let (rx, slow) = {
             let mut q = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
-            if self.running.load(Ordering::SeqCst) < self.limit.load(Ordering::SeqCst) {
+            let free = self.running.load(Ordering::SeqCst) < self.limit.load(Ordering::SeqCst);
+            let slow = self.slow.load(Ordering::SeqCst);
+            if free && !slow {
                 self.running.fetch_add(1, Ordering::SeqCst);
                 return Some(Permit(self));
             }
-            if q.len() >= self.queue {
+            // The next one to start waits for no slot.
+            if q.len() >= self.queue.max(usize::from(free)) {
                 return None;
             }
             let (tx, rx) = oneshot::channel();
             q.push_back(tx);
             self.queued.store(q.len(), Ordering::SeqCst);
-            rx
+            (rx, slow)
         };
         let mut waiting = Waiting { capacity: self, rx };
-        (&mut waiting.rx).await.ok().map(|()| Permit(self))
+        if slow {
+            self.wake();
+        }
+        let slowly = (&mut waiting.rx).await.ok()?;
+        let permit = Permit(self);
+        if slowly {
+            let start = Start(self.clone());
+            // The other tasks and the connections come first.
+            tokio::task::yield_now().await;
+            // The next one starts when a worker has time for this task: after what this request computes now.
+            tokio::spawn(async move { drop(start) });
+        }
+        Some(permit)
     }
 
     fn release(&self) {
@@ -200,33 +246,45 @@ impl Capacity {
         self.wake();
     }
 
-    /// One measurement: `share` is the part of the CPU the process used since the last one (0 to 1). Above the
+    /// One measurement: `share` is the part of its cores the process used since the last one (0 to 1). Above the
     /// target, the limit becomes what was running scaled down to the target; below it, it grows back the same way,
-    /// and it goes when nothing waits.
-    pub fn adjust(&self, share: f64) {
+    /// and it goes when nothing waits. `workers` is the part of its time that a worker thread was busy, and `late` how
+    /// long after its time the measurement came: busy workers that are late start requests slowly. When they are late
+    /// all the same, the requests are too many for them once they run, and half as many may.
+    pub fn adjust(&self, share: f64, workers: f64, late: Duration) {
         let limit = self.limit();
-        if share > self.target {
+        let busy = workers > self.target;
+        let slow = busy && late > Duration::from_millis(d::CAPACITY_LATE);
+        if share > self.target || (slow && self.slow.load(Ordering::SeqCst)) {
             let base = limit.min(self.running().max(1));
-            self.limit.store(((base as f64 * self.target / share).floor() as usize).max(1), Ordering::SeqCst);
-        } else if limit != usize::MAX {
-            let next = if self.waiting() == 0 {
-                usize::MAX
-            } else {
-                (limit + 1).max((limit as f64 * self.target / share.max(0.01)).ceil() as usize)
-            };
-            self.limit.store(next, Ordering::SeqCst);
+            let part = (self.target / share).min(if slow { 0.5 } else { 1.0 });
+            self.limit.store(((base as f64 * part).floor() as usize).max(1), Ordering::SeqCst);
+        } else if self.waiting() == 0 && !busy {
+            self.limit.store(usize::MAX, Ordering::SeqCst);
+            self.slow.store(false, Ordering::SeqCst);
+        } else if limit != usize::MAX && !busy {
+            let grown = (limit as f64 * self.target / share.max(workers).max(0.01)).ceil() as usize;
+            self.limit.store((limit + 1).max(grown), Ordering::SeqCst);
+        }
+        if slow {
+            self.slow.store(true, Ordering::SeqCst);
         }
         self.wake();
     }
 
     fn wake(&self) {
         let mut q = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
-        while self.running.load(Ordering::SeqCst) < self.limit.load(Ordering::SeqCst) {
+        let slow = self.slow.load(Ordering::SeqCst);
+        while self.running.load(Ordering::SeqCst) < self.limit.load(Ordering::SeqCst)
+            && !(slow && self.starting.load(Ordering::SeqCst) >= self.workers.load(Ordering::SeqCst))
+        {
             let Some(tx) = q.pop_front() else { break };
             self.running.fetch_add(1, Ordering::SeqCst);
+            self.starting.fetch_add(usize::from(slow), Ordering::SeqCst);
             // The client left while it waited.
-            if tx.send(()).is_err() {
+            if tx.send(slow).is_err() {
                 self.running.fetch_sub(1, Ordering::SeqCst);
+                self.starting.fetch_sub(usize::from(slow), Ordering::SeqCst);
             }
         }
         self.queued.store(q.len(), Ordering::SeqCst);
@@ -235,7 +293,7 @@ impl Capacity {
 
 /// The 503 of a full queue, with `Retry-After: retry_after` seconds (`server.retryAfter`).
 pub fn busy(retry_after: u64) -> Response {
-    let mut r = fyrqo::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
+    let mut r = fyrqo::schema::error_json(503, "Service Unavailable");
     let h = r.headers_mut();
     h.insert(header::RETRY_AFTER, HeaderValue::from(retry_after));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -253,32 +311,39 @@ pub fn cpu_seconds() -> Option<f64> {
 }
 
 /// `server.reserveInterval`: how often the CPU share is measured (at least a millisecond).
-pub fn interval(options: &ServeOptions) -> std::time::Duration {
-    std::time::Duration::from_millis(options.reserve_interval.unwrap_or(d::CAPACITY_INTERVAL).max(1))
+pub fn interval(options: &ServeOptions) -> Duration {
+    Duration::from_millis(options.reserve_interval.unwrap_or(d::CAPACITY_INTERVAL).max(1))
 }
 
-/// Measures the CPU share every `every` (`interval`) and feeds it to `capacity`, while it exists. Where the CPU time
-/// can't be read the reserve is off, said once.
-pub fn watch(capacity: &Arc<Capacity>, every: std::time::Duration) {
+/// Measures the CPU share and the workers every `every` (`interval`) and feeds them to `capacity`, while it exists.
+/// Where the CPU time can't be read the reserve is off, said once.
+pub fn watch(capacity: &Arc<Capacity>, every: Duration) {
     let Some(first) = cpu_seconds() else {
         eprintln!("[fyrqo] this system doesn't say how much CPU the process uses: server.reserve is off");
         return;
     };
     let weak: Weak<Capacity> = Arc::downgrade(capacity);
     let cores = cpu_allowance(cores() as f64);
+    let threads = tokio::runtime::Handle::current().metrics();
+    let workers = threads.num_workers().max(1);
+    capacity.workers.store(workers, Ordering::SeqCst);
+    let busy = move || (0..workers).map(|w| threads.worker_total_busy_duration(w)).sum::<Duration>();
     tokio::spawn(async move {
-        let mut last = (first, std::time::Instant::now());
+        let mut last = (first, busy(), Instant::now());
         let mut tick = tokio::time::interval(every);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         tick.tick().await;
         loop {
             tick.tick().await;
             let Some(capacity) = weak.upgrade() else { return };
-            let (Some(cpu), now) = (cpu_seconds(), std::time::Instant::now()) else { continue };
-            let wall = now.duration_since(last.1).as_secs_f64();
-            if wall > 0.0 {
-                capacity.adjust((cpu - last.0) / (wall * cores));
+            let (Some(cpu), work, now) = (cpu_seconds(), busy(), Instant::now()) else { continue };
+            let wall = now.duration_since(last.2);
+            let part = |used: f64, of: f64| used / (wall.as_secs_f64() * of);
+            if !wall.is_zero() {
+                let work = work.saturating_sub(last.1).as_secs_f64();
+                capacity.adjust(part(cpu - last.0, cores), part(work, workers as f64), wall.saturating_sub(every));
             }
-            last = (cpu, now);
+            last = (cpu, work, now);
         }
     });
 }
@@ -289,14 +354,14 @@ mod tests {
 
     #[tokio::test]
     async fn below_the_limit_nothing_waits_at_it_requests_queue_then_are_refused() {
-        let c = Capacity::new(0.1, 1);
+        let c = Arc::new(Capacity::new(0.1, 1));
         let a = c.admit().await.unwrap();
         drop(a);
         c.set_limit(1);
         let first = c.admit().await.unwrap();
         let waiting = c.admit();
         tokio::pin!(waiting);
-        let wait = std::time::Duration::from_millis(20);
+        let wait = Duration::from_millis(20);
         assert!(tokio::time::timeout(wait, &mut waiting).await.is_err(), "it waits");
         assert!(c.admit().await.is_none(), "the queue holds one");
         drop(first);
@@ -307,15 +372,73 @@ mod tests {
 
     #[tokio::test]
     async fn the_limit_follows_the_share() {
-        let c = Capacity::new(0.1, 10);
+        let c = Arc::new(Capacity::new(0.1, 10));
         let held: Vec<_> = futures_util::future::join_all((0..10).map(|_| c.admit())).await;
-        c.adjust(0.5);
+        c.adjust(0.5, 0.5, Duration::ZERO);
         assert_eq!(c.limit(), usize::MAX);
-        c.adjust(1.0);
+        c.adjust(1.0, 1.0, Duration::ZERO);
         assert_eq!(c.limit(), 9);
         drop(held);
-        c.adjust(0.6);
+        c.adjust(0.6, 0.6, Duration::ZERO);
         assert_eq!(c.limit(), usize::MAX, "nothing waits");
+    }
+
+    /// Ends the tasks that a start leaves behind.
+    async fn settle() {
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn busy_workers_that_are_late_start_one_request_after_the_other_until_none_waits() {
+        let c = Arc::new(Capacity::new(0.1, 100));
+        // One of sixteen cores: the machine has plenty.
+        c.adjust(1.0 / 16.0, 1.0, Duration::from_millis(d::CAPACITY_LATE));
+        assert!(tokio::time::timeout(Duration::ZERO, c.admit()).await.is_ok(), "in time: nobody waits");
+        c.adjust(1.0 / 16.0, 1.0, Duration::from_millis(d::CAPACITY_LATE + 1));
+        // Pages that only compute: with each, what a connection asked for meanwhile has its turn.
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let pages = (0..3).map(|n| {
+            let (c, seen) = (c.clone(), seen.clone());
+            tokio::spawn(async move {
+                let _permit = c.admit().await.unwrap();
+                seen.lock().unwrap().push(format!("page {n}"));
+                let seen = seen.clone();
+                tokio::spawn(async move { seen.lock().unwrap().push(format!("asked beside {n}")) });
+            })
+        });
+        for page in pages.collect::<Vec<_>>() {
+            page.await.unwrap();
+        }
+        settle().await;
+        let expected = ["page 0", "asked beside 0", "page 1", "asked beside 1", "page 2", "asked beside 2"];
+        assert_eq!(*seen.lock().unwrap(), expected);
+        assert_eq!((c.running(), c.waiting(), c.starting.load(Ordering::SeqCst)), (0, 0, 0));
+        // One that leaves while it starts gives its turn back.
+        {
+            let left = c.admit();
+            tokio::pin!(left);
+            assert!(futures_util::poll!(&mut left).is_pending());
+            assert_eq!(c.running(), 1);
+        }
+        assert_eq!((c.running(), c.starting.load(Ordering::SeqCst)), (0, 0));
+        c.adjust(1.0 / 16.0, 0.5, Duration::ZERO);
+        assert!(futures_util::poll!(std::pin::pin!(c.admit())).is_ready(), "less to do, and nobody waits: as before");
+    }
+
+    #[tokio::test]
+    async fn workers_that_are_late_all_the_same_let_half_as_many_run() {
+        let c = Arc::new(Capacity::new(0.1, 100));
+        let _held: Vec<_> = futures_util::future::join_all((0..64).map(|_| c.admit())).await;
+        let limits = [1500, 1500, 750, 375, 180, 90].map(|late| {
+            c.adjust(1.0 / 16.0, 1.0, Duration::from_millis(late));
+            c.limit()
+        });
+        assert_eq!(limits, [usize::MAX, 32, 16, 8, 4, 4]);
+        // Late with time to spare: something else had kept them.
+        c.adjust(1.0 / 16.0, 0.5, Duration::from_millis(1500));
+        assert_eq!(c.limit(), usize::MAX);
     }
 
     #[test]
@@ -329,9 +452,9 @@ mod tests {
 
     #[test]
     fn reserve_interval_sets_how_often_the_cpu_is_measured() {
-        assert_eq!(interval(&ServeOptions::default()), std::time::Duration::from_millis(d::CAPACITY_INTERVAL));
+        assert_eq!(interval(&ServeOptions::default()), Duration::from_millis(d::CAPACITY_INTERVAL));
         let options = ServeOptions { reserve_interval: Some(250), ..Default::default() };
-        assert_eq!(interval(&options), std::time::Duration::from_millis(250));
+        assert_eq!(interval(&options), Duration::from_millis(250));
     }
 
     #[test]
