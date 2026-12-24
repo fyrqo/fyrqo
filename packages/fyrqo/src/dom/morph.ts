@@ -135,9 +135,14 @@ const foreign = (n: Marked): boolean =>
  */
 export function begin(): void {
   if (page().$$tag)
-    for (const { lastChild } of [document.head, document.body])
-      for (let n: Marked | null = lastChild; n && n.$$page !== n.parentNode; n = n.previousSibling)
-        if (n.nodeName !== 'SCRIPT') n.$$page ??= null
+    // (Elements only, as it does: a text or a comment there is the page's.)
+    for (const { lastElementChild } of [document.head, document.body])
+      for (
+        let el: (Element & Marked) | null = lastElementChild;
+        el && el.$$page !== el.parentNode;
+        el = el.previousElementSibling
+      )
+        if (el.nodeName !== 'SCRIPT') el.$$page ??= null
   const all: Marked[] = [...document.querySelectorAll('*'), ...nodesOf(document.body)]
   for (const n of all) if (n.$$page === undefined) n.$$page = n.parentElement
   page().$$tag ??= document.importNode(document.body)
