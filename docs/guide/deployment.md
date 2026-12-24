@@ -346,7 +346,8 @@ A client that keeps the server waiting too long loses its connection:
   second one for long uploads over slow lines. On Node and in Rust it counts from the start of the request, so read a
   large body before you do other slow work.
 - **In the middle of an answer** it has `requestTimeout` as well: a client that takes nothing for that long loses its
-  connection. A slow client keeps it.
+  connection. A slow client keeps it. A download that somebody pauses for longer goes on later where the answer has
+  ranges: static files do, and files of your own with [`file()`](/docs/openapi#download-ranges). Others start again.
 - **While your code works or a stream has nothing to send** nothing is closed, however long it takes.
 
 The [config reference](/docs/config) says how Bun and Deno count each limit.
