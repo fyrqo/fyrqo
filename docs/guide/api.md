@@ -6158,7 +6158,7 @@ What a job's `run` receives.
 | `kvs` | `AppKvs` |  |
 | `dbs` | `AppDbs` |  |
 | `jobs` | `Jobs` |  |
-| `signal` | `AbortSignal` | Aborted when the run's `timeout` passes. |
+| `signal` | `AbortSignal` | Aborted when the run's `timeout` passes, or when a server that stops gives the job back to the queue. |
 
 #### `JobInfo`
 

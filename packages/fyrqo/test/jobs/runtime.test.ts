@@ -329,6 +329,49 @@ describe('schedules', () => {
     const [back] = await rt.queue.claim('hang', 1, Date.now(), Date.now() + 1000)
     expect(back?.attempts).toBe(1)
   })
+  test('what a stop has given back is told so, and its end here is not noted: another instance has it', async () => {
+    const queue = memoryQueue()
+    const asked: string[] = []
+    const own: JobQueue = {
+      ...queue,
+      release: async (jobs) => {
+        asked.push(`release, aborted: ${signals.map((signal) => signal.aborted)}`)
+        return queue.release(jobs)
+      },
+      complete: async (id) => {
+        asked.push('complete')
+        return queue.complete(id)
+      },
+      fail: async (...input) => {
+        asked.push('fail')
+        return queue.fail(...input)
+      },
+    }
+    const signals: AbortSignal[] = []
+    const reported: unknown[] = []
+    const call = (ctx: JobContext): Promise<void> => {
+      signals.push(ctx.signal)
+      return new Promise((_, no) => {
+        ctx.signal.addEventListener('abort', () => no(ctx.signal.reason))
+      })
+    }
+    const { rt, events } = runtime(
+      { call: job({ retry: { attempts: 1 }, run: call }) },
+      { options: { driver: own }, report: (e) => reported.push(e) },
+    )
+    const runner = startRunner(rt, { platform: {}, poll: 5 })
+    await rt.client({}).send('call')
+    for (let i = 0; i < 100 && signals.length < 1; i++) await Bun.sleep(5)
+    await runner.stop(10)
+    const [other] = await queue.claim('call', 1, Date.now(), Date.now() + 1000)
+    await Bun.sleep(20)
+    expect(asked).toEqual(['release, aborted: true'])
+    expect(signals[0]?.reason).toEqual(new Error('the server stops'))
+    // The other instance runs it: its first attempt still.
+    expect(other?.attempts).toBe(1)
+    expect(await queue.failed(5)).toEqual([])
+    expect([events.map((e) => e.event), reported]).toEqual([['queued'], []])
+  })
 })
 
 describe("a queue of the app's own that fails", () => {
@@ -514,6 +557,26 @@ describe("a queue of the app's own that fails", () => {
     expect(tries).toBe(6)
     expect(ran).toEqual(['first', 'mail', 'report'])
     expect(said).toEqual(ran.map((name) => `[fyrqo] job ${name}: the queue failed: Error: gone`))
+  })
+  test('at the end of a run, until the server stops: it is noted then, and nobody runs the job again', async () => {
+    const queue = memoryQueue()
+    let [away, noted] = [true, 0]
+    const own: JobQueue = {
+      ...queue,
+      complete: async (id) => {
+        if (away) throw new Error('away')
+        noted++
+        return queue.complete(id)
+      },
+    }
+    const { rt } = runtime({ once: job({ run() {} }) }, { options: { driver: own } })
+    const runner = startRunner(rt, { platform: {}, poll: 5 })
+    await rt.client({}).send('once')
+    await Bun.sleep(50)
+    away = false
+    await runner.stop(10)
+    expect(noted).toBe(1)
+    expect(await queue.claim('once', 1, Date.now(), Date.now() + 1000)).toEqual([])
   })
   test('that gives a job twice: a stop waits for both runs', async () => {
     const ends = [20, 60]

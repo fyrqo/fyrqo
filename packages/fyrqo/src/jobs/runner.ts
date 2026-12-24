@@ -203,7 +203,8 @@ const runOf = (
   rt: JobsRuntime,
   job: JobRecord,
   platform: unknown,
-): Promise<RunResult | undefined> => rt.run(job, platform).catch(refused(job))
+  cut?: AbortSignal,
+): Promise<RunResult | undefined> => rt.run(job, platform, cut).catch(refused(job))
 
 /**
  * Runs every due job, each job's `concurrency` at a time, until none is left (passes are bounded): where no runner
@@ -310,15 +311,6 @@ function lastTick(s: Schedule, now: number): number | undefined {
   return undefined
 }
 
-/** Gives what still runs back to the queue: another worker runs it (it may run twice, as at least once allows). */
-async function giveBack(rt: JobsRuntime, running: readonly JobRecord[]): Promise<void> {
-  const held = [...new Map(running.map((job) => [job.id, job])).values()]
-  if (held.length === 0) return
-  await rt.queue
-    .release(held)
-    .catch((e) => console.error(`[fyrqo] jobs: giving back ${held.length} running jobs failed:`, e))
-}
-
 /**
  * Starts polling the queue and running the schedules. Where all instances share the queue's locks, a run that was due
  * while none of them was there is made up for, unless `catchUp` is false: the latest one of each schedule.
@@ -338,8 +330,8 @@ export function startRunner(
       (catchUp ? lastTick(s, started) : undefined) ?? nextRun(s.cron, started, s.offsetAt),
     ]),
   )
-  /** Each run, also two of one job: a queue may give a job twice. */
-  const running = new Set<{ job: JobRecord; done: Promise<unknown> }>()
+  /** Each run, also two of one job: a queue may give a job twice. `cut` sends the job back to the queue. */
+  const running = new Set<{ cut: AbortController; done: Promise<unknown> }>()
   const busy = new Map<string, number>()
   /** One that a look left out, because the queue had not answered it yet, is asked at the next look. */
   const queue = new Questions(poll, (askedAgain) => (askedAgain ? wake() : arm()))
@@ -351,9 +343,10 @@ export function startRunner(
 
   const start = (job: JobRecord): void => {
     busy.set(job.name, (busy.get(job.name) ?? 0) + 1)
+    const cut = new AbortController()
     const run = {
-      job,
-      done: runOf(rt, job, options.platform).finally(() => {
+      cut,
+      done: runOf(rt, job, options.platform, cut.signal).finally(() => {
         busy.set(job.name, (busy.get(job.name) ?? 1) - 1)
         running.delete(run)
         wake()
@@ -433,10 +426,10 @@ export function startRunner(
       clearTimeout(timer)
       rt.onSend(undefined)
       await atMost(grace, Promise.all([...queue.pending(), ...[...running].map((r) => r.done)]))
-      await giveBack(
-        rt,
-        [...running].map((r) => r.job),
-      )
+      // Another worker runs these again: that may be twice, as at least once allows.
+      const left = [...running]
+      for (const { cut } of left) cut.abort(new Error('the server stops'))
+      await Promise.all(left.map(({ done }) => done))
     },
   }
 }

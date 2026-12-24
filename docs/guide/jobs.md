@@ -42,7 +42,7 @@ export async function POST(ctx: RequestContext) {
 - **Typed.** `fyrqo sync` (and `fyrqo dev`) writes the job names and payloads into `.fyrqo/types`, so a wrong name or payload is a type error. The payload's schema is also checked when it is sent: a payload that doesn't match rejects `send()` with `JobPayloadError`, and nothing is queued.
 - **`delay`** is milliseconds or `'90s'`, `'15m'`, `'1h'`, `'2d'`. **`key`** deduplicates waiting or running jobs with the same job name and key. Repeating a send returns that job’s id. Different job names can reuse a key. Drain pending keyed jobs before upgrading a persistent queue to avoid duplicates across the change in key format.
 - **Bounded.** A payload is JSON of at most `jobs.maxPayloadBytes` (64 KiB). The memory driver holds `jobs.maxQueued` jobs (10 000); past that `send()` throws.
-- `run(ctx, payload)` gets `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.jobs`, `ctx.platform`, `ctx.job` (`id`, `name`, `attempt` from 1, `attempts`), the `requestId` of the request that sent it, and `ctx.signal`, aborted when the `timeout` passes. What a job needs to know about a visitor (their address, their language) goes into its payload: it runs on its own, often in another process.
+- `run(ctx, payload)` gets `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.jobs`, `ctx.platform`, `ctx.job` (`id`, `name`, `attempt` from 1, `attempts`), the `requestId` of the request that sent it, and `ctx.signal`, aborted when the `timeout` passes or a [server that stops](#where-jobs-run) cuts the run off. What a job needs to know about a visitor (their address, their language) goes into its payload: it runs on its own, often in another process.
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -171,7 +171,7 @@ bun dist/index.js --jobs only    # the jobs and schedules, no HTTP
 
 With the `database` driver, run as many of each as you need. Do this when a job works for long without a pause (images, many rows): on the TypeScript runtime it shares its thread with the requests of that process, and they wait. `--jobs off` on the `memory` driver is a warning: what that server queues stays in its memory.
 
-**Shutdown.** On a stop signal the runner takes no new jobs; running ones get the shutdown timeout (`server.shutdown.timeout`) less a second to finish. Those that are still running then go back to the queue for another instance, before `onStop` runs.
+**Shutdown.** On a stop signal the runner takes no new jobs; running ones get the shutdown timeout (`server.shutdown.timeout`) less a second to finish. Those that are still running then go back to the queue for another instance, before `onStop` runs. Their `ctx.signal` is aborted, and how they end on this server no longer counts.
 
 On native Rust builds that unwind on panic, a panic in a job handler counts as a failed attempt.
 Retries and dead letters follow the job's usual policy. Other jobs and schedules keep running.

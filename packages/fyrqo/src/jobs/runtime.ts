@@ -104,10 +104,20 @@ export interface JobsRuntime {
   readonly driver: string
   /** `ctx.jobs` for a request (its id goes on what it sends) or a job; `wake` runs after each send. */
   client(platform: unknown, requestId?: string): Jobs
-  /** Runs one claimed job and records what happened (done, retry, dead letter). */
-  run(job: JobRecord, platform: unknown): Promise<RunResult>
-  /** Runs one job's code with its context and timeout: `undefined` when it succeeded, else what it threw. */
-  execute(job: JobRecord, platform: unknown): Promise<{ error: unknown } | undefined>
+  /**
+   * Runs one claimed job and records what happened (done, retry, dead letter). When `cut` is aborted while its code
+   * still works, the job goes back to the queue instead, and there is no result.
+   */
+  run(job: JobRecord, platform: unknown, cut?: AbortSignal): Promise<RunResult | undefined>
+  /**
+   * Runs one job's code with its context and timeout: `undefined` when it succeeded, else what it threw, or why `cut`
+   * was aborted.
+   */
+  execute(
+    job: JobRecord,
+    platform: unknown,
+    cut?: AbortSignal,
+  ): Promise<{ error: unknown } | undefined>
   /** A job claimed until: now, plus its timeout and a margin. */
   leaseUntil(name: string, now: number): number
   /**
@@ -225,6 +235,7 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
   const execute = async (
     job: JobRecord,
     platform: unknown,
+    cut?: AbortSignal,
   ): Promise<{ error: unknown } | undefined> => {
     const def = o.jobs[job.name]
     const spec = specs[job.name]
@@ -232,16 +243,21 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
     const controller = new AbortController()
     const ctx = runContext(o, job, platform, controller.signal, spec, client)
     contexts.set(job, ctx)
-    return timed(() => def.run(ctx, job.payload), spec.timeout, controller)
+    return timed(() => def.run(ctx, job.payload), spec.timeout, controller, cut)
   }
 
-  const run = async (job: JobRecord, platform: unknown): Promise<RunResult> => {
+  const run: JobsRuntime['run'] = async (job, platform, cut) => {
     const started = Date.now()
     const spec = specs[job.name]
     const failure =
       spec && job.attempts > spec.attempts
         ? { error: new Error('Attempt limit exhausted after an expired lease') }
-        : await execute(job, platform)
+        : await execute(job, platform, cut)
+    // Whoever takes the job now notes how it went: what its code still does here must not end that run.
+    if (cut?.aborted && failure?.error === cut.reason) {
+      await queue.release([job])
+      return undefined
+    }
     const now = Date.now()
     const base = {
       name: job.name,
@@ -252,19 +268,20 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
     }
     const result = { id: job.id, name: job.name, attempt: job.attempts }
     const held = leaseUntil(job.name, started)
+    const noted = (note: () => Promise<void>): Promise<void> => persist(note, held, cut)
     if (failure === undefined) {
-      await noted(() => queue.complete(job.id), held)
+      await noted(() => queue.complete(job.id))
       log({ event: 'done', ...base }, platform)
       return { ...result, outcome: 'done' }
     }
     const error = text(failure.error)
     if (spec && job.attempts < spec.attempts) {
       const runAt = now + backoffDelay(spec, job.attempts)
-      await noted(() => queue.fail(job, error, runAt, now), held)
+      await noted(() => queue.fail(job, error, runAt, now))
       log({ event: 'retry', ...base, runAt, error }, platform)
       return { ...result, outcome: 'retry', error }
     }
-    await noted(() => queue.fail(job, error, null, now), held)
+    await noted(() => queue.fail(job, error, null, now))
     log({ event: 'failed', ...base, error }, platform)
     // There was no run to make a context when its last lease had run out, or when this build has no such job.
     const ended = AbortSignal.abort(failure.error)
@@ -292,16 +309,29 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
 
 /**
  * Notes in the queue what a run did. When that fails it is tried again while the job is held (`until`): a job that has
- * ended would run a second time, or be a dead letter, because its database was away for a moment.
+ * ended would run a second time, or be a dead letter, because its database was away for a moment. Once `cut` is aborted
+ * it is tried at once, and that is the last time.
  */
-async function noted(note: () => Promise<void>, until: number): Promise<void> {
+async function persist(
+  note: () => Promise<void>,
+  until: number,
+  cut: AbortSignal | undefined,
+): Promise<void> {
   for (let pause = JOBS_NOTE_PAUSE; ; pause *= 4) {
+    const last = cut?.aborted
     try {
       return await note()
     } catch (e) {
-      if (Date.now() + pause > until) throw e
+      if (last || Date.now() + pause > until) throw e
     }
-    await new Promise((next) => setTimeout(next, pause))
+    await new Promise<void>((next) => {
+      if (cut?.aborted) return next()
+      const stop = startTimer(pause, next)
+      cut?.addEventListener('abort', () => {
+        stop()
+        next()
+      })
+    })
   }
 }
 
@@ -377,22 +407,27 @@ function failedJob(j: JobRecord): FailedJob {
   return out
 }
 
-/** Runs `fn` for at most `ms`: past it, `controller` is aborted and the run fails. Resolves with what it threw. */
+/**
+ * Runs `fn` for at most `ms`, or until `cut` is aborted: then `controller` is, and the run fails. Resolves with what it
+ * threw.
+ */
 async function timed(
   fn: () => unknown,
   ms: number,
   controller: AbortController,
+  cut: AbortSignal | undefined,
 ): Promise<{ error: unknown } | undefined> {
   let stop: (() => void) | undefined
-  const timeout = new Promise<never>((_, reject) => {
-    stop = startTimer(ms, () => {
-      const e = new Error(`timed out after ${ms} ms`)
+  const early = new Promise<never>((_, reject) => {
+    const end = (e: unknown): void => {
       controller.abort(e)
       reject(e)
-    })
+    }
+    stop = startTimer(ms, () => end(new Error(`timed out after ${ms} ms`)))
+    cut?.addEventListener('abort', () => end(cut.reason))
   })
   try {
-    unlessError(await Promise.race([Promise.resolve().then(fn), timeout]))
+    unlessError(await Promise.race([Promise.resolve().then(fn), early]))
     return undefined
   } catch (error) {
     return { error }

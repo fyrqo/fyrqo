@@ -107,7 +107,7 @@ export interface JobContext {
   kvs: AppKvs
   dbs: AppDbs
   jobs: Jobs
-  /** Aborted when the run's `timeout` passes. */
+  /** Aborted when the run's `timeout` passes, or when a server that stops gives the job back to the queue. */
   signal: AbortSignal
 }
 
