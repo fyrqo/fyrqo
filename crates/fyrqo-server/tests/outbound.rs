@@ -320,6 +320,11 @@ async fn limits_time_size_and_failures() {
     assert_eq!(message, "fetch: the response is over 1000 bytes (server.fetch.responseBytes)");
     let res = call(&p, &small, &format!("{base}/gzip"), Value::Undefined).await.unwrap();
     assert!(thrown(fyrqo::fetch::text(&res).await.unwrap_err()).1.contains("over 1000 bytes"));
+    // Several gzip parts count together: "one " fits, "two" after it does not.
+    let tiny = Limits { response_bytes: 5, ..Limits::default() };
+    let res = call(&p, &tiny, &format!("{base}/joined"), Value::Undefined).await.unwrap();
+    let (_, message) = thrown(fyrqo::fetch::text(&res).await.unwrap_err());
+    assert_eq!(message, "fetch: the response is over 5 bytes (server.fetch.responseBytes)");
     let res = call(&p, &Limits::default(), &format!("{base}/gzip"), Value::Undefined).await.unwrap();
     assert_eq!(fyrqo::fetch::text(&res).await.unwrap().to_js_string(), "y".repeat(4000));
     // Nothing listening: `TypeError: fetch failed`, the reason as the cause.
