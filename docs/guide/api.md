@@ -301,14 +301,16 @@ function signal<T>(value: T, options?: SignalOptions<T>): Signal<T>
 #### `SSR_HOOKS`
 
 Hooks the server renderer installs while it renders (unset in the browser). `suspend` makes
-the current region wait for a promise; `boundary` renders a Suspense region; `image` is the
-state of the automatic image priority; `rendering` is there on every server.
+the current region wait for a promise; `boundary` renders a Suspense region; `attempt` renders the
+children of an ErrorBoundary; `image` is the state of the automatic image priority; `rendering` is
+there on every server.
 
 ```ts
 const SSR_HOOKS: {
     /** Returns the promise to use for this place in the tree, waiting for it if pending. */
     suspend?: (<T>(value: T) => T) | undefined;
     boundary?: ((render: () => unknown, fallback: () => unknown) => unknown) | undefined;
+    attempt?: ((children: () => unknown, instead: (error: unknown) => unknown) => unknown) | undefined;
     /** `fyrqo/image`: the document's automatic priority choice (unset in islands and Suspense regions). */
     image?: {
         auto: boolean;
