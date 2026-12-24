@@ -11,7 +11,7 @@ import { PUBSUB_CHANNEL_TOPIC } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import { randomHex } from '#config/text'
 import type { PubSub } from '#data'
-import type { Relay } from './server.ts'
+import type { Relay } from './session.ts'
 
 /** The message format; a message of another is ignored. */
 const FORMAT = 1
