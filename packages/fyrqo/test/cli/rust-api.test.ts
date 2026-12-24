@@ -205,9 +205,13 @@ test('a contract that serde would not keep stops the build, with the attribute',
     ],
   ] as const)
     await expect(fixture(code).then(({ config }) => rustApiFiles(config))).rejects.toThrow(message)
-  // An answer has one name for each field.
-  const { config } = await fixture(alias + api('GET', '() -> Old'))
-  expect(rustApiFiles(config).size).toBe(1)
+  for (const code of [
+    // An answer has one name for each field.
+    alias,
+    // The trait is `From`: that what it takes can be written says nothing about the struct.
+    `${struct('pub a: u8')} impl<T: serde::Serialize> From<Vec<T>> for Old { }`,
+  ])
+    expect(rustApiFiles((await fixture(code + api('GET', '() -> Old'))).config).size).toBe(1)
 })
 
 test('a Rust-only backend builds without a src folder and passes named arguments across the addon boundary', async () => {

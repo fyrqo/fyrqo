@@ -268,11 +268,14 @@ function structsIn(code: string): RustStruct[] {
   })
 }
 
-/** The types with a `Serialize` or `Deserialize` of their own: nothing says what their JSON is. */
+/**
+ * The types with a `Serialize` or `Deserialize` of their own: nothing says what their JSON is. The trait stands right
+ * before the `for`; as the bound of a type (`impl<T: Serialize> From<T> for …`) it is another trait's.
+ */
 const byHand = (code: string): string[] =>
   Array.from(
     code.matchAll(
-      /\bimpl\b[^{};]*?\b(?:Serialize|Deserialize)\b[^{};]*?\bfor\s+(?:\w+\s*::\s*)*(\w+)/g,
+      /\b(?:Serialize|Deserialize\s*<\s*'\w+\s*>)\s*for\s+(?:(?:::\s*)?\w+\s*::\s*)*(\w+)/g,
     ),
     ([, name = '']) => name,
   )
