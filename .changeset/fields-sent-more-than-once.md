@@ -15,3 +15,5 @@ Changes (Pages): `form.values` of a [typed form](https://www.fyrqo.com/docs/data
 Changes (Requests): a form with an empty file picker that the schema does not name is accepted by the TypeScript server too, as by the Rust server. It answered 400.
 
 Changes (Requests): both servers read the same from a multipart form. On Rust its first field was lost when the form starts with an empty line, and a file whose name ends in `\` counted as a text field. On TypeScript a field lost the byte-order mark that it starts with, and such a file had quotes in its name.
+
+Changes (Requests): the Rust server reads a query that starts with two question marks as the TypeScript server and a browser do: in `/search??q=tea` the name is `?q`. It dropped every question mark at the start and read `q`.

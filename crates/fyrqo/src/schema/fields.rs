@@ -172,7 +172,7 @@ fn text(s: &Json, root: &Json, depth: u64) -> bool {
 pub(super) fn query(schema: &Json, ctx: &crate::Ctx) -> Object {
     let plan = Fields::read(schema);
     let mut out = Object::new();
-    for (key, value) in crate::url::query_pairs(ctx.url.search.trim_start_matches('?')) {
+    for (key, value) in ctx.url.pairs() {
         let field = plan.get(&key);
         if field.is_none() && !plan.required.contains(key.as_str()) && !plan.strict {
             continue;

@@ -154,7 +154,7 @@ pub fn paginate(ctx: &crate::Ctx, options: &crate::Value) -> Result<Response> {
     let mut response = json(&Value::object([("items", items), ("next", cursor.clone())]));
     response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
     if let Some(next) = cursor.as_str() {
-        let mut fields = url::query_pairs(ctx.url.search.trim_start_matches('?'));
+        let mut fields = ctx.url.pairs();
         url::set_param(&mut fields, "cursor", next);
         url::set_param(&mut fields, "limit", &options.get("limit").to_js_string());
         let path = ctx.url.pathname.trim_start_matches('/');
