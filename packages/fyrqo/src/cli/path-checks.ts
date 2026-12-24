@@ -98,13 +98,19 @@ function passes(pattern: string, text: string, how: Exclude<Comparison, 'constan
     case 'part':
       return fixed.includes(text)
     case 'pattern':
-      // `/ADMIN/i` is found too: only the source of an expression is known here.
-      try {
-        return new RegExp(text, 'iu').test(fixed)
-      } catch {
-        return new RegExp(text, 'i').test(fixed)
-      }
+      return expression(text).test(fixed)
   }
+}
+
+/** The expression with this source, in any case: its flags are not known here, and some sources are valid with one only. */
+function expression(source: string): RegExp {
+  for (const flags of ['iu', 'iv'])
+    try {
+      return new RegExp(source, flags)
+    } catch {
+      // It has other flags.
+    }
+  return new RegExp(source, 'i')
 }
 
 /** What a comparison with a constant may be. */
