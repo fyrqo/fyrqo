@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test'
 import * as resolve from '#i18n/resolve'
 import fixture from '../../../../crates/fyrqo/tests/fixtures/ctx-path.json'
 import type { RouteDef } from '../../src/router/index.ts'
+import { pathRules } from '../../src/router/rules.ts'
 import { type AppOptions, createHandler, type Hooks } from '../../src/server/handler.ts'
 
 const answer = (ctx: { path: string }): Response => new Response(ctx.path)
@@ -76,6 +77,22 @@ test('it follows a `handle` that sends the request to another route', async () =
     },
   )
   expect(await (await h(at('/old-prices'))).text()).toBe('/pricing')
+})
+
+test('and one that passes a context of its own: the rules of that route hold', async () => {
+  const rules = pathRules({ '/pricing': { cache: 'private, max-age=7' } })
+  const to = (address: URL): URL => new URL('/pricing', address)
+  const handles: NonNullable<Hooks['handle']>[] = [
+    ({ ctx, resolve }) => resolve({ ...ctx, url: to(ctx.url) }),
+    ({ ctx, resolve }) => resolve(Object.create(ctx, { url: { value: to(ctx.url) } })),
+  ]
+  for (const handle of handles) {
+    const res = await app({ rules }, { handle })(at('/old-prices'))
+    expect([await res.text(), res.headers.get('cache-control')]).toEqual([
+      '/pricing',
+      'private, max-age=7',
+    ])
+  }
 })
 
 test('the copy for everybody is rendered with it', async () => {

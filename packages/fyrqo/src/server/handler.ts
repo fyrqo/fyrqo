@@ -451,7 +451,10 @@ export function createAppHandler(app: App): Handler {
       response.headers.set('cache-control', CACHE_BUILTIN)
       return response
     }
-    const routePath = base.path
+    const routePath = loc?.path ?? url.pathname
+    // A `handle` may pass a context of its own on, with another address: its `path` is that one's too.
+    if (base.path !== routePath)
+      Object.defineProperty(base, 'path', { value: routePath, enumerable: true })
     let found: Found | null
     try {
       found = routes.find(base, loc)
