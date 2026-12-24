@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, test } from 'bun:test'
-import { deflateRawSync, gzipSync } from 'node:zlib'
+import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync } from 'node:zlib'
 import { allowedHost, configureFetch, fetch } from '../../src/server/outbound.ts'
 
 // The upstream: what each path answers. The messages checked here are the Rust runtime's
@@ -40,6 +40,14 @@ const upstream = Bun.serve({
       })
     if (url.pathname === '/raw')
       return new Response(deflateRawSync('one two'), { headers: { 'content-encoding': 'deflate' } })
+    // A body with zeros after it, up to a full block.
+    if (url.pathname === '/padded') {
+      const coding = url.search.slice(1)
+      const coded = { gzip: gzipSync, deflate: deflateSync }[coding] ?? brotliCompressSync
+      return new Response(Buffer.concat([coded('one two'), Buffer.alloc(500)]), {
+        headers: { 'content-encoding': coding },
+      })
+    }
     if (url.pathname === '/big') return new Response('x'.repeat(2000))
     if (url.pathname === '/gzip')
       return new Response(gzipSync('y'.repeat(4000)), { headers: { 'content-encoding': 'gzip' } })
@@ -117,7 +125,7 @@ test('an empty POST, a joined answer, and an address with a password', async () 
       method,
       '0',
     ])
-  for (const path of ['/joined', '/raw'])
+  for (const path of ['/joined', '/raw', '/padded?gzip', '/padded?deflate', '/padded?br'])
     expect([path, await (await fetch(`${base}${path}`)).text()]).toEqual([path, 'one two'])
   const named = `http://user:secret@127.0.0.1:${upstream.port}/echo`
   for (const url of [named, `${base}/to?302&${named}`])

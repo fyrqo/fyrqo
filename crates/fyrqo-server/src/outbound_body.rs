@@ -2,6 +2,7 @@
 //! br), and capped on the decoded bytes, so a small compressed body can't fill memory.
 
 use bytes::Bytes;
+use flate2::write::GzDecoder;
 use fyrqo::BoxFuture;
 use fyrqo::fetch::BodyError;
 use http_body_util::BodyExt;
@@ -34,6 +35,7 @@ impl Decoded {
 }
 
 /// Bytes up to a limit; past it a write fails, and `over` says why.
+#[derive(Default)]
 struct Capped {
     bytes: Vec<u8>,
     limit: usize,
@@ -54,11 +56,34 @@ impl Write for Capped {
     }
 }
 
+/// Gives a decoder its bytes, and returns those that come after its end: some servers fill an answer up with zeros. They
+/// are no part of it, as for Bun and Node.
+fn feed<'a>(decoder: &mut impl Write, mut data: &'a [u8]) -> std::io::Result<&'a [u8]> {
+    while !data.is_empty() {
+        match decoder.write(data)? {
+            0 => break,
+            taken => data = &data[taken..],
+        }
+    }
+    Ok(data)
+}
+
+/// The same for gzip, whose body may have several members (RFC 1952 §2.2): files that were joined. Each begins with the
+/// byte `1f`.
+fn feed_gzip<'a>(decoder: &mut GzDecoder<Capped>, data: &'a [u8]) -> std::io::Result<&'a [u8]> {
+    let mut rest = feed(decoder, data)?;
+    while rest.first() == Some(&0x1f) {
+        let member = std::mem::replace(decoder, GzDecoder::new(Capped::default()));
+        *decoder = GzDecoder::new(member.finish()?);
+        rest = feed(decoder, rest)?;
+    }
+    Ok(rest)
+}
+
 /// Where the body's frames go: as they are, or through their decoder.
 enum Sink {
     Identity(Capped),
-    /// All members of the body (RFC 1952 §2.2): files that were joined have several.
-    Gzip(flate2::write::MultiGzDecoder<Capped>),
+    Gzip(GzDecoder<Capped>),
     Deflate(flate2::write::ZlibDecoder<Capped>),
     /// `deflate` without the zlib header it should have, as some servers send it and every browser reads it.
     Raw(flate2::write::DeflateDecoder<Capped>),
@@ -71,7 +96,7 @@ impl Sink {
         let out = Capped { bytes: Vec::new(), limit, over: false };
         match coding {
             Coding::Identity => Sink::Identity(out),
-            Coding::Gzip => Sink::Gzip(flate2::write::MultiGzDecoder::new(out)),
+            Coding::Gzip => Sink::Gzip(GzDecoder::new(out)),
             // A zlib header starts with its method, 8. A deflate block does not.
             Coding::Deflate if first & 0x0f == 8 => Sink::Deflate(flate2::write::ZlibDecoder::new(out)),
             Coding::Deflate => Sink::Raw(flate2::write::DeflateDecoder::new(out)),
@@ -94,15 +119,16 @@ impl Sink {
         if self.capped().over { BodyError::TooLarge } else { BodyError::Failed(format!("decoding the body: {e}")) }
     }
 
-    fn write(&mut self, data: &[u8]) -> Result<(), BodyError> {
-        let written = match self {
-            Sink::Identity(c) => c.write_all(data),
-            Sink::Gzip(d) => d.write_all(data),
-            Sink::Deflate(d) => d.write_all(data),
-            Sink::Raw(d) => d.write_all(data),
-            Sink::Brotli(d) => d.write_all(data),
+    /// Takes the next bytes. Whether the body goes on after them.
+    fn write(&mut self, data: &[u8]) -> Result<bool, BodyError> {
+        let after = match self {
+            Sink::Identity(c) => feed(c, data),
+            Sink::Gzip(d) => feed_gzip(d, data),
+            Sink::Deflate(d) => feed(d, data),
+            Sink::Raw(d) => feed(d, data),
+            Sink::Brotli(d) => feed(d, data),
         };
-        written.map_err(|e| self.error(&e))
+        after.map(<[u8]>::is_empty).map_err(|e| self.error(&e))
     }
 
     fn finish(self) -> Result<Vec<u8>, BodyError> {
@@ -136,13 +162,14 @@ impl fyrqo::fetch::Body for Decoded {
     fn read(self: Box<Self>, limit: usize) -> BoxFuture<'static, Result<Bytes, BodyError>> {
         Box::pin(async move {
             let Decoded { mut body, coding } = *self;
-            let mut sink = None;
+            let (mut sink, mut goes_on) = (None, true);
             while let Some(frame) = body.frame().await {
                 let frame = frame.map_err(|e| BodyError::Failed(e.to_string()))?;
                 if let Ok(data) = frame.into_data()
+                    && goes_on
                     && let Some(first) = data.first()
                 {
-                    sink.get_or_insert_with(|| Sink::new(&coding, limit, *first)).write(&data)?;
+                    goes_on = sink.get_or_insert_with(|| Sink::new(&coding, limit, *first)).write(&data)?;
                 }
             }
             // No body at all (`HEAD`, 204), whatever its `Content-Encoding` says: nothing to decode.

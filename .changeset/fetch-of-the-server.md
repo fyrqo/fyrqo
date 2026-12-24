@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes (Requests): `fetch` of a loader, an endpoint or a job does the same on both runtimes in three more cases. A `POST`, `PUT` or `PATCH` without a body says `content-length: 0`, which some servers insist on. An answer in several gzip parts is read whole, where the Rust server took the first part for all of it. And a `deflate` answer without its usual header is read, as in every browser.
+Changes (Requests): `fetch` of a loader, an endpoint or a job does the same on both runtimes in more cases. A `POST`, `PUT` or `PATCH` without a body says `content-length: 0`, which some servers insist on. And the Rust server reads three kinds of compressed answers that it refused with `fetch failed`: one in several gzip parts, a `deflate` one without its usual header, and one that is filled up with zeros after its end.
 
 Changes (Requests): `fetch` on the server refuses an address with a user name or a password in it (`https://user:secret@host/`) with a `TypeError`, as the Fetch standard says, also when a redirect leads there. Bun sent them, Node refused with an error that named them, and the Rust server left them out.
 

@@ -83,6 +83,32 @@ async fn upstream(req: Request) -> fyrqo::Response {
             res.headers_mut().insert("content-encoding", "deflate".parse().unwrap());
             res
         }
+        // A body with zeros after it, up to a full block: some of them in its last piece, and a piece of their own.
+        "/padded" => {
+            let quick = flate2::Compression::default();
+            let coded = match query.as_str() {
+                "gzip" => {
+                    let mut to = flate2::write::GzEncoder::new(Vec::new(), quick);
+                    to.write_all(b"one two").unwrap();
+                    to.finish().unwrap()
+                }
+                "deflate" => {
+                    let mut to = flate2::write::ZlibEncoder::new(Vec::new(), quick);
+                    to.write_all(b"one two").unwrap();
+                    to.finish().unwrap()
+                }
+                _ => {
+                    let mut to = brotli::CompressorWriter::new(Vec::new(), 4096, 5, 20);
+                    to.write_all(b"one two").unwrap();
+                    to.into_inner()
+                }
+            };
+            let pieces = [[coded, vec![0; 100]].concat(), vec![0; 400]];
+            let pieces = pieces.map(|piece| Ok::<_, fyrqo::body::BoxError>(Bytes::from(piece)));
+            let mut res = http::Response::new(fyrqo::Body::stream(futures_util::stream::iter(pieces)));
+            res.headers_mut().insert("content-encoding", query.parse().unwrap());
+            res
+        }
         "/to" => {
             // `/to?303&<url>`: a redirect with this status to this URL.
             let (status, to) = query.split_once('&').unwrap();
@@ -203,7 +229,7 @@ async fn an_empty_post_a_joined_answer_and_an_address_with_a_password() {
         let seen = fyrqo::fetch::json(&res).await.unwrap();
         assert_eq!(seen.get("length").to_js_string(), length, "{method}");
     }
-    for path in ["/joined", "/raw"] {
+    for path in ["/joined", "/raw", "/padded?gzip", "/padded?deflate", "/padded?br"] {
         let res = call(&p, &limits, &format!("{base}{path}"), Value::Undefined).await.unwrap();
         assert_eq!(fyrqo::fetch::text(&res).await.unwrap().to_js_string(), "one two", "{path}");
     }
