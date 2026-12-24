@@ -439,6 +439,9 @@ function warnDeprecated(response: Response, op: string): boolean {
   return true
 }
 
+/** An answer that is not 2xx, before the types of the call say more. */
+type Refused = { status: number; problem: unknown }
+
 /** Headers by name, to put some over others. */
 const plain = (headers?: HeadersInit) => Object.fromEntries(new Headers(headers))
 
@@ -508,10 +511,8 @@ function transport(
           response &&
           !warned?.has(op) &&
           warnDeprecated(response, op)
-        ) {
-          warned ??= new Set()
-          warned.add(op)
-        }
+        )
+          warned = (warned ?? new Set<string>()).add(op)
         // Read here, so that an answer that breaks off is a failed try, as one that never came.
         if (response?.ok)
           try {
@@ -519,9 +520,8 @@ function transport(
             if (stream) limit?.stop?.()
             const data = stream ?? (await read(response))
             if (method !== 'GET') dropPrefetched()
-            return args.throw === false
-              ? { ok: true, status: response.status, data, response }
-              : data
+            if (args.throw !== false) return data
+            return { ok: true, status: response.status, data, response }
           } catch (e) {
             failure = e
           }
@@ -544,11 +544,8 @@ function transport(
         if (response && !response.ok)
           try {
             const data = await read(response)
-            failure = new ApiError<{ status: number; problem: unknown }>(
-              response.status,
-              typeof data === 'object' ? data : null,
-              response,
-            )
+            const problem = typeof data === 'object' ? data : null
+            failure = new ApiError<Refused>(response.status, problem, response)
           } catch (e) {
             failure = e
           }
