@@ -95,12 +95,21 @@ async fn connection(
     let runs = crate::visitor::runs();
     let mut requests = JoinSet::new();
     let mut asked = false;
+    // The last answer that Quinn may still hold a part of. Its request is at work until the client has it.
+    let mut leaving = None;
     loop {
         let resolver = tokio::select! {
             biased;
             _ = stop.changed() => break,
             () = to_close(held.as_ref()) => break,
-            _ = requests.join_next(), if !requests.is_empty() => continue,
+            Some(done) = requests.join_next(), if !requests.is_empty() => {
+                leaving = done.ok().flatten().or(leaving);
+                continue;
+            }
+            () = arrived(&conn), if leaving.is_some() => {
+                leaving = None;
+                continue;
+            }
             accepted = h3.accept() => {
                 let Ok(Some(resolver)) = accepted else { return };
                 resolver
@@ -118,11 +127,12 @@ async fn connection(
                 resolver.resolve_request().await.ok()
             };
             let Ok(Some((request, stream))) = tokio::time::timeout(limits.headers_timeout, headers).await else {
-                return;
+                return None;
             };
             let busy = held.as_ref().map(Held::begin);
             let peer = Conn { over: busy.as_ref().is_some_and(|b| b.over), ..peer };
-            let _ = respond(request, stream, &server, peer, &runs, limits.request_timeout).await;
+            let large = respond(request, stream, &server, peer, &runs, limits.request_timeout).await;
+            busy.filter(|_| large.unwrap_or(false))
         });
     }
     // GOAWAY names the first unaccepted stream.
@@ -151,7 +161,8 @@ async fn arrived(conn: &quinn::Connection) {
     }
 }
 
-/// One request: its body streams to the app as it arrives; the answer streams back frame by frame.
+/// One request: its body streams to the app as it arrives; the answer streams back frame by frame. Says whether that was
+/// more than a piece, so that some of it may still wait for the client.
 async fn respond<S>(
     request: http::Request<()>,
     stream: h3::server::RequestStream<S, Bytes>,
@@ -159,7 +170,7 @@ async fn respond<S>(
     peer: Conn,
     runs: &Arc<Semaphore>,
     request_timeout: Duration,
-) -> Result<(), h3::error::StreamError>
+) -> Result<bool, h3::error::StreamError>
 where
     S: h3::quic::BidiStream<Bytes> + Send + 'static,
     <S as h3::quic::BidiStream<Bytes>>::RecvStream: Send + 'static,
@@ -183,13 +194,15 @@ where
         parts.headers.remove(name);
     }
     send.send_response(http::Response::from_parts(parts, ())).await?;
+    let mut sent_bytes = 0;
     while let Some(frame) = body.frame().await {
         let Ok(frame) = frame else {
             // What the client has so far must not pass for the whole answer.
             send.stop_stream(Code::H3_INTERNAL_ERROR);
-            return Ok(());
+            return Ok(false);
         };
         let mut data = frame.into_data().unwrap_or_default();
+        sent_bytes += data.len();
         while !data.is_empty() {
             let piece = data.split_to(data.len().min(PIECE));
             match tokio::time::timeout(request_timeout, send.send_data(piece)).await {
@@ -197,10 +210,11 @@ where
                 Err(_) => {
                     // The client takes nothing of it.
                     send.stop_stream(Code::H3_REQUEST_CANCELLED);
-                    return Ok(());
+                    return Ok(false);
                 }
             }
         }
     }
-    send.finish().await
+    send.finish().await?;
+    Ok(sent_bytes > PIECE)
 }

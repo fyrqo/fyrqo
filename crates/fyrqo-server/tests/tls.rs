@@ -339,6 +339,28 @@ async fn an_http3_connection_counts_for_the_limit() {
     assert!(second.close_reason().is_none());
 }
 
+/// QUIC has all of the answer and the handler is done, but most of it is still on its way over a slow line.
+#[tokio::test]
+async fn an_http3_answer_on_its_way_keeps_its_connection_busy() {
+    const LARGE: usize = 1_000_000;
+    let app = FetchFn(|_: Request, _: Arc<dyn Platform>| async { fyrqo::text("x".repeat(LARGE), 200) });
+    let (running, der) = http3_server("h3-busy", Arc::new(app), r#"{ "connections": 1 }"#).await;
+    let (_endpoint, mut http) = http3_client(slow_line(running.addr.port()).await, &der).await;
+    let mut stream = http.send_request(http::Request::get("https://localhost/").body(()).unwrap()).await.unwrap();
+    stream.finish().await.unwrap();
+    assert_eq!(stream.recv_response().await.unwrap().status(), 200);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let mut others = Vec::new();
+    for _ in 0..80 {
+        others.push(tokio::net::TcpStream::connect(running.addr).await.unwrap());
+    }
+    let mut got = 0;
+    while let Some(chunk) = stream.recv_data().await.expect("cut off in the middle of its answer") {
+        got += chunk.remaining();
+    }
+    assert_eq!(got, LARGE);
+}
+
 /// RFC 9114, section 4.2: an answer has none of the fields that speak of an HTTP/1.1 connection. This one does there.
 #[tokio::test]
 async fn an_http3_answer_has_no_fields_of_an_http1_connection() {
