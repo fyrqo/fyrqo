@@ -352,6 +352,32 @@ export function setTitle(text: string) {
   expect(await checkPortable(await loadConfig(root), {})).toBeNull()
 })
 
+test('`portable: true` names what a Rust server would not have in the page', async () => {
+  const root = create({
+    'fyrqo.config.ts': 'export default { portable: true }',
+    'src/components/Table.tsx': `import { signal } from 'fyrqo'
+export default function Table(props: { rows: number[] }) {
+  const down = signal(false)
+  const rows = [...props.rows].sort((a, b) => a - b)
+  return <ul onClick={() => { down.value = true }}>{rows.map((r) => <li>{r}</li>)}</ul>
+}`,
+    'src/routes/+page.tsx': `import Table from '../components/Table.tsx'
+export function loader() { console.log('at', JSON.stringify({ a: 1 }, null, 2)); return { rows: [2, 1] } }
+export default ({ data }) => <main><Table rows={data.rows} /></main>`,
+  })
+  const said: string[] = []
+  const config = await loadConfig(root)
+  expect(await checkPortable(config, {}, false, (line) => said.push(line))).toBeNull()
+  expect(said).toEqual([
+    expect.stringMatching(
+      /^rust: island rendered in the browser only: src\/components\/Table\.tsx#Table: \S+Table\.tsx:4:32: `\.sort\(\)` is not portable: sort in the query/,
+    ),
+    expect.stringMatching(
+      /^rust: warning: \S+\+page\.tsx:2:\d+: .+ has the code of this argument in place of its value\.$/,
+    ),
+  ])
+})
+
 test('a hook that cannot be read makes no island and is named', async () => {
   const file = 'src/components/Remote.tsx'
   const root = create({

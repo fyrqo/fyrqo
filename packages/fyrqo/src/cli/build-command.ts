@@ -68,12 +68,14 @@ async function compile(
   config: ResolvedConfig,
   mode: ReportMode,
   progress: (phase: string) => void,
+  log: (message: string) => void,
 ) {
   // A previous report must not describe a later summary, route-only or failed build.
   rmSync(join(config.workDir, 'loading.json'), { force: true })
   progress('checking routes and runtime compatibility')
   // \`portable: true\` or a Rust build: the app must stay translatable to the Rust runtime.
-  const problem = config.backend.runtime === 'ts' ? await checkPortable(config) : null
+  const problem =
+    config.backend.runtime === 'ts' ? await checkPortable(config, process.env, false, log) : null
   if (problem) throw new Error(problem)
   const loading =
     mode === 'files' || config.budgets.routes ? new LoadingReport(mode === 'files') : undefined
@@ -143,7 +145,7 @@ async function buildInto(
   const mode = options.report ?? BUILD_REPORT
   const progress = (phase: string) =>
     log(`[${Math.round(performance.now() - started)} ms] ${phase}…`)
-  const { result, loading } = await compile(config, mode, progress)
+  const { result, loading } = await compile(config, mode, progress, log)
   const report = buildReport(mode, log, result.routeSizes, loading)
   for (const use of result.hookIslands) log(hookNote(use))
   checkBudgets(config, result, log, mode === 'files')

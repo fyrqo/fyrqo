@@ -86,7 +86,35 @@ src/routes/+page.tsx:4:10: `Object.assign()` is not portable: write `{ ...a, ...
        |          ^
 ```
 
-Islands (browser code) are never restricted.
+### Islands
+
+An island may use everything a browser has: its handlers, its effects and what it does in `onMount` stay JavaScript. The
+server renders it too, for the first HTML, and there the rules above hold. When the code that makes its HTML breaks one of
+them, the build goes on, and the Rust server sends the island without its HTML: the browser renders it when it starts, so
+until then, and for a visitor or a crawler without JavaScript, its place is empty. The build names each such island, with
+the line and what to write instead:
+
+```text
+rust: island rendered in the browser only: src/components/Table.tsx#Table: src/components/Table.tsx:4:32: `.sort()` is not portable: sort in the query that reads the data, or in a `rust:` function.
+```
+
+`fyrqo build` of an app on the TypeScript runtime prints the same lines with `portable: true`. What is met most often:
+
+| In the island's HTML | Write |
+| --- | --- |
+| `rows.sort(…)`, `rows.toSorted(…)` | Sort in the loader's query, and pass the sorted list |
+| `n.toLocaleString()`, `new Intl.NumberFormat(…)`, `new Date()` | `number()` and `date()` of `fyrqo/fmt`, and a time from the loader |
+| `new Set(tags)`, `Array.from({ length: n })` | `tags.includes(tag)`, `[...'.'.repeat(n)].map((_, i) => …)` |
+| `text.replace(a, b)` | `text.replaceAll(a, b)`, or `split` and `slice` for the first match only |
+| `Math.max(...sizes)` | `sizes.reduce((a, b) => Math.max(a, b), 0)` |
+| `list.filter(Boolean)` | `list.filter((x) => x)` |
+| `crypto.randomUUID()` | An id from the loader, or one made in `onMount` |
+| `{label(row)}`, where `label` is made in the component | `label` at the top level of the file, or a `computed` |
+| `const save = debounce(send, 200)` | The call in the attribute: `onInput={debounce(send, 200)}` |
+
+A function that an island uses from the top level of a file, its own or another of your app, follows the rules above in any
+case. When Rust can't compile it, such as a `debounce` that you wrote, the build stops there: declare it inside the
+component, or take it from a package.
 
 ## Outbound HTTP
 
