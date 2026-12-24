@@ -14,6 +14,8 @@ import { hostNet, type Net } from '../../src/server/public-net.ts'
 
 const text = 'one two three '.repeat(200)
 const seen: string[] = []
+/** Where `/to?n=0`, `/to?n=1`… redirect to, and with which status. */
+const moves: { at: string; as: number }[] = []
 
 function answer(req: IncomingMessage, res: ServerResponse): void {
   const { pathname, searchParams } = new URL(req.url ?? '/', 'http://x')
@@ -21,10 +23,8 @@ function answer(req: IncomingMessage, res: ServerResponse): void {
   const coded = (coding: string, body: Uint8Array): void => {
     res.writeHead(200, { 'content-encoding': coding }).end(body)
   }
-  if (pathname === '/to')
-    res
-      .writeHead(Number(searchParams.get('as') ?? 302), { location: searchParams.get('at') ?? '' })
-      .end('moved')
+  const move = pathname === '/to' ? moves[Number(searchParams.get('n'))] : undefined
+  if (move) res.writeHead(move.as, { location: move.at }).end('moved')
   else if (pathname === '/gzip') coded('gzip', gzipSync(text))
   else if (pathname === '/deflate') coded('deflate', deflateSync(text))
   else if (pathname === '/raw') coded('deflate', deflateRawSync(text))
@@ -133,8 +133,8 @@ export async function run(cert: string, key: string): Promise<Record<string, unk
     }
     out[name] = { got, seen: [...seen], asked: [...asked], dialled: [...dialled] }
   }
-  const to = (at: string, as = 302): string =>
-    `http://example.test/to?as=${as}&at=${encodeURIComponent(at)}`
+  const to = (at: string, as = 302, host = 'example.test'): string =>
+    `http://${host}/to?n=${moves.push({ at, as }) - 1}`
 
   await row('http', 'http://example.test/a?b=c#d')
   await row('port in the name', 'http://example.test:8080/')
@@ -153,9 +153,9 @@ export async function run(cert: string, key: string): Promise<Record<string, unk
   await row('a private address', 'http://0x7f.1/')
   await row('to a private address', to('http://169.254.169.254/latest/'))
   await row('to a private name', to('https://private.test/'))
-  await row('to a name that turns', to('http://turns.test/to?at=http://turns.test/'))
+  await row('to a name that turns', to(to('http://turns.test/', 302, 'turns.test')))
   await row('to another scheme', to('file:///etc/passwd'))
-  await row('to itself, for ever', to('/to?at=/to'))
+  await row('to itself, for ever', to(`/to?n=${moves.length}`))
   const headers = { authorization: 'Bearer t', cookie: 'a=1', host: 'inner.test' }
   await row('to the same origin', to('/x'), { headers })
   await row('to another origin', to('https://example.test/'), { headers })

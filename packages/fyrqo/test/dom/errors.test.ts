@@ -19,6 +19,18 @@ async function load(source: string): Promise<Record<string, unknown>> {
 }
 afterAll(() => rmSync(join(import.meta.dir, '.compiled-errors'), { recursive: true, force: true }))
 
+/** The HTML in `el` without the comments that mark places. */
+function withoutComments(el: Element): string {
+  const copy = el.cloneNode(true) as Element
+  const drop = (node: Node): void => {
+    for (const child of [...node.childNodes])
+      if (child.nodeType === Node.COMMENT_NODE) child.remove()
+      else drop(child)
+  }
+  drop(copy)
+  return copy.innerHTML
+}
+
 describe('ErrorBoundary in the browser', () => {
   test('shows the fallback from compiled TSX', async () => {
     const m = await load(`
@@ -56,7 +68,7 @@ describe('ErrorBoundary in the browser', () => {
     document.body.append(el)
     const stop = render(m.App as () => Node, el)
     const caught = '<div><i>boom</i><hr></div>'
-    const seen = (): string => el.innerHTML.replace(/<!--.*?-->/g, '')
+    const seen = (): string => withoutComments(el)
     expect(seen()).toBe(caught)
     for (let round = 0; round < 2; round++) {
       on.value = false
@@ -82,7 +94,7 @@ describe('ErrorBoundary in the browser', () => {
       }`)
     const el = document.createElement('div')
     render(m.App as () => Node, el)
-    expect(el.innerHTML.replace(/<!--.*?-->/g, '')).toBe('<div><i>outer</i></div>')
+    expect(withoutComments(el)).toBe('<div><i>outer</i></div>')
   })
 
   test('reset renders the children again', () => {
