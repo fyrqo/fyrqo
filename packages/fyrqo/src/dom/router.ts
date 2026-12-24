@@ -1160,7 +1160,7 @@ document.addEventListener(
 // and the entry current by then is the next page's. Not while a navigation runs: after Back or Forward the
 // current entry is already the next page's, with the page being left still on screen.
 const noteScroll = (): void => {
-  noted = Date.now()
+  noted = performance.now()
   if (!controller) saveScroll()
 }
 let noted = 0
@@ -1171,7 +1171,7 @@ addEventListener(
   'onscrollend' in window ? 'scrollend' : 'scroll',
   () => {
     clearTimeout(rest)
-    rest = setTimeout(noteScroll, noted + 150 - Date.now())
+    rest = setTimeout(noteScroll, noted + 150 - performance.now())
   },
   { passive: true },
 )

@@ -712,6 +712,24 @@ describe('client router', () => {
     Object.defineProperty(window, 'scrollY', { value: 0, configurable: true })
   })
 
+  test('the position is kept when the clock of the device is set back', async () => {
+    const scrollTo = async (top: number): Promise<void> => {
+      Object.defineProperty(window, 'scrollY', { value: top, configurable: true })
+      dispatchEvent(new Event('onscrollend' in window ? 'scrollend' : 'scroll'))
+      await Bun.sleep(180)
+    }
+    await scrollTo(300)
+    const hourAgo = Date.now() - 3_600_000
+    const clock = spyOn(Date, 'now').mockImplementation(() => hourAgo)
+    try {
+      await scrollTo(700)
+      expect(history.state.fyrqoScroll).toEqual([0, 700])
+    } finally {
+      clock.mockRestore()
+      await scrollTo(0)
+    }
+  })
+
   test('Back to a place the page is not tall enough for yet: the entry keeps it until the page gets there or the visitor scrolls', async () => {
     // A page 1500 px from the top at most: the browser stops a scroll to 3000 there.
     let max = 1500
