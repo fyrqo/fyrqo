@@ -10,9 +10,9 @@ Changes (API): in a handler of `route()` or `implement()`, a body field with a d
 
 Changes (API): an endpoint that implements a contract and can also answer `problem()` is typed for the client, which got `unknown`.
 
-Changes (API): in such an endpoint too, `tsc` stops with `error TS2345` at a json() that is not the contract's body. Only the development server found the wrong body.
+Changes (API): in such an endpoint too, `tsc` stops with `error TS2345` at a handler whose json() is not the contract's body (TS2322 where the handler is a single expression). Only the development server found the wrong body.
 
-**What to do:** where TypeScript names such a `json()`, give the value the type of the contract, for example `const roles: Infer<typeof User>['roles'] = ['viewer']`. Without it, `roles` is a `string[]`, which a list of `s.enum([…])` does not take.
+**What to do:** where TypeScript names such a handler, give the value in its `json()` the type of the contract, for example `const roles: Infer<typeof User>['roles'] = ['viewer']`. Without it, `roles` is a `string[]`, which a list of `s.enum([…])` does not take.
 
 Changes (API): the typed client types a route id (`/api/users/[id]`) from the endpoint's module alone. With the OpenAPI document on, the types of the last build came first: the same code could pass on one machine and fail on another, and an endpoint without `responses` was `unknown`. A path with `{id}` has the types of the last build, as before. `fyrqo sync` and `fyrqo build` remove `.fyrqo/types/api.d.ts` when the app has no document any more.
 
