@@ -41,6 +41,10 @@ export const CLASSES: Record<string, DefaultClass> = {
   CDN_PURGE_CLOUDFLARE: fixed("Cloudflare's purge-by-tag API (`app.cdn`)."),
   CDN_PURGE_VERCEL: fixed("Vercel's invalidate-by-tag API (`app.cdn`)."),
   CDN_PURGE_NETLIFY: fixed("Netlify's purge API (`app.cdn`)."),
+  CDN_NETLIFY_VARY_HEADER: fixed("The name of Netlify's header."),
+  CDN_NETLIFY_NO_QUERY: fixed(
+    "Netlify's header can't say that no parameter counts, so it names one that no address has.",
+  ),
   STARTER_API_DIR: option('`--api-dir` during project setup, `create.apiDir` for generators.'),
   MULTIPART_HEADERS: fixed(
     'Per-part header limit shared by both multipart parsers. The request body and file limits can be lowered separately.',
@@ -104,6 +108,13 @@ export const CLASSES: Record<string, DefaultClass> = {
   OTLP_RETRY_MAX_DELAY: fixed('Bound that pause, so a collector that is back is found soon.'),
   LOG_BUFFER_BYTES: fixed('Bound the memory of log lines nobody reads.'),
   LOG_ERRORS: fixed('Bound one entry of the log when errors name each other as their cause.'),
+  KEEP_ALIVE_TIMEOUT_LIMITED: option('server.limits.keepAliveTimeout'),
+  CONNECTIONS_OVER: fixed(
+    'Only for as long as a refusal takes. Fewer would cut off health checks in a flood of new connections.',
+  ),
+  CONNECTION_FIRST: fixed(
+    'A visitor who has just come is not sent away for the next one. Longer, and silent connections could keep the places.',
+  ),
   ACCEPT_RETRY_MS: fixed('Back off after a socket accept error to avoid a busy loop.'),
   ACCEPT_LOG_MS: fixed('Such errors come many times a second. One line a minute says all of it.'),
   CONNECTION_RUNS: fixed(
@@ -165,6 +176,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   LOOP_TURN: fixed(
     'How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn.',
+  ),
+  READY_LOST: fixed(
+    'So many times `server.health.timeout`: long enough for a check that is only slow, and an answer that was lost keeps no server away for good.',
   ),
   START_RETRY_AFTER: fixed(
     'Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it.',
@@ -269,6 +283,13 @@ export const CLASSES: Record<string, DefaultClass> = {
   SESSION_KV_PREFIX: fixed(
     'Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys.',
   ),
+  SESSION_OWNER_PREFIX: fixed(
+    "Where the mark of a person's sessions is; both runtimes and every server of the app use the same keys.",
+  ),
+  SESSION_OWNER_LENGTH: fixed('An owner is an id. It is in the cookie of each of their sessions.'),
+  SESSION_CLOCK_SKEW: fixed(
+    'More than the clocks of two servers of an app differ, so that no ended session outlives the mark that ends it.',
+  ),
   SOURCEMAP_DIR: fixed(
     "A folder of `outDir` that is never served; error reporters' upload steps look for it there.",
   ),
@@ -334,9 +355,13 @@ export const CLASSES: Record<string, DefaultClass> = {
   REALTIME_CLOSE_TIMEOUT: fixed(
     '`close()` returns at once. This only ends a connection whose other side takes nothing.',
   ),
+  REALTIME_RETRY_AFTER: fixed(
+    'A hint for other clients. `connect()` waits longer after each try, whatever it says.',
+  ),
   PUBSUB_STORE_TOPIC: fixed(PUBSUB_TOPICS),
   PUBSUB_CHANNEL_TOPIC: fixed(PUBSUB_TOPICS),
   CHANNEL_LOCALS_HEADER: fixed(CHANNEL_PROTOCOL),
+  CHANNEL_VISITOR_HEADER: fixed(CHANNEL_PROTOCOL),
   PRERENDER_HEADER: fixed(OWN_PARTS),
   PRERENDER_ORIGIN: option('`i18n.site`, `og.site`, `staticAdapter({ origin })`'),
   CACHE_STATE_HEADER: fixed(OWN_PARTS),
@@ -380,6 +405,13 @@ export const CLASSES: Record<string, DefaultClass> = {
     'The dev watcher groups notifications for one save without delaying continuous edits indefinitely.',
   ),
   DEV_PATH_PREFIX: fixed(OWN_PARTS),
+  API_WRAPPER_PREFIX: fixed(
+    'A name between the `fyrqo-macros` crate and the build, which ship together.',
+  ),
+  NOT_PUBLIC: fixed(
+    'The special-purpose ranges of the IANA registries, which `fetchPublic` refuses.',
+  ),
+  NAT64_PREFIX: fixed('Where RFC 6052 puts the IPv4 internet for a network without IPv4.'),
   EXPORT_WRAPPER_PREFIX: fixed(
     'A name between the `fyrqo-macros` crate and the build, which ship together.',
   ),
@@ -515,6 +547,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   JOBS_KEY_PREFIX: fixed(
     "The `ctx.kv` keys the `cloudflare-queues` driver keeps a job's `key` under: Fyrqo's own, apart from the app's.",
+  ),
+  JOBS_METRICS_BUCKETS: fixed(
+    'What a dashboard over several apps can compare; from a job that only writes a row to one of half an hour.',
+  ),
+  JOBS_COUNT_TIMEOUT: fixed(
+    'A scraper has its own limit, often 10 seconds: the other metrics come in time without the count of the queue.',
   ),
   JOBS_CRON_PATH: fixed(
     "One of Fyrqo's own paths (`/_fyrqo/…`): the build writes it into the host's cron config, so it must not move under it.",

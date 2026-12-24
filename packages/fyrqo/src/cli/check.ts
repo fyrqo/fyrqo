@@ -103,7 +103,7 @@ async function checkTarget(
     })
     return
   }
-  const hooks: HooksFound = { uses: [], passing: [], files: appModules(), root }
+  const hooks: HooksFound = { uses: [], islands: [], passing: [], files: appModules(), root }
   const reactive = reactiveModules(hooks.files)
   const glob = new Bun.Glob('**/*.{ts,tsx}')
   if (existsSync(config.srcDir))
@@ -130,7 +130,11 @@ async function checkTarget(
               ...(routeFile ? { routeFile } : {}),
             })
           : undefined
-        if (output?.islands.length) islands.push({ file: id, names: output.islands })
+        if (output?.islands.length) {
+          const found = { file: id, names: output.islands }
+          islands.push(found)
+          hooks.islands.push(found)
+        }
         for (const call of output?.hooks ?? []) hooks.uses.push({ file: id, ...call })
         if (routeFile && routeFile.kind !== 'server' && (!output || output.passesOn))
           hooks.passing.push(file)

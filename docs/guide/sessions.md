@@ -91,8 +91,8 @@ export default ({ data }: PageProps<'/account'>) => <h1>Account of {data.userId}
 | --- | --- |
 | `get(key)`, `has(key)` | Read a value |
 | `set(key, value)`, `delete(key)` | Change it (values are JSON) |
-| `regenerate()` | A new id with the same data, and the sign-in time set. Call it after sign-in |
-| `destroy()` | Clear it and expire the cookie ([sign-out](#signing-out)) |
+| `regenerate()` | A new id with the same data, and the sign-in time set. Call it after sign-in. With `{ owner }` it says [whose session it is](#signing-out-on-every-device) |
+| `destroy()` | Clear it and expire the cookie ([sign-out](#signing-out)). With `{ everywhere: true }` on every device |
 | `authAge()` | Seconds since the last `regenerate()`, for step-up checks before a sensitive action |
 | `id`, `isNew` | A random id (for logs and audit) and whether the request brought no valid session |
 
@@ -178,13 +178,59 @@ too. Back loads the page again that was open. What is left is for your app to de
 An [installed app](/docs/pwa#pages-of-a-signed-in-visitor) keeps no page of a signed-in visitor for offline, unless you
 turn that on. Then they go with the sign-out, if it is a form or a call and not a link.
 
+### Signing out on every device
+
+Say at the sign-in whose session it is. Then you can end all sessions of that person, on every device:
+
+```ts title="src/lib/devices.ts"
+import { endSessions, type RequestContext } from 'fyrqo/server'
+
+/** At the sign-in, in place of `regenerate()`. */
+export const signedIn = (ctx: RequestContext, userId: string) =>
+  ctx.session.regenerate({ owner: userId })
+
+/** "Sign out on all devices". */
+export const signOutEverywhere = (ctx: RequestContext) => ctx.session.destroy({ everywhere: true })
+
+/** After a new password: this session stays, the others end. */
+export const passwordChanged = (ctx: RequestContext) => ctx.session.regenerate({ others: 'end' })
+
+/** From an admin's page, a webhook or a job: a closed account, a stolen phone. */
+export const lockOut = (ctx: Pick<RequestContext, 'kv'>, userId: string) => endSessions(ctx, userId)
+```
+
+- **The owner** is a text of up to 256 bytes (256 plain letters) that never changes, such as the user's id. A later `regenerate()` keeps
+  it and `destroy()` drops it.
+- **What it needs** is a [stored `ctx.kv`](/docs/storage) that all servers of the app share: `sqlite` with a file on one
+  machine, `cloudflare-kv` on Workers, or a driver of your own. It keeps one mark for each person whose sessions were
+  ended, under `fyrqo:session-owner:<owner>`, for as long as a session can live (`maxAge`) and an hour more, as the
+  clocks of your servers can differ. A longer `maxAge` counts for sessions from before too, so end them again after you
+  raise it.
+- **With `data.kv` in memory**, a restart would bring ended sessions back. So `owner` and `endSessions()` fail there
+  outside development, and the message says what to set. Sessions kept in that same memory (`store: 'kv'`) end with it, so
+  there they work, for one process.
+- **It costs** one read of `ctx.kv` for a request whose session has an owner, and one more when the session is written. A
+  session without an owner costs none.
+- **When `ctx.kv` fails**, a request whose session has an owner fails with a 500. An ended session is never taken for a
+  live one.
+- **A request that is still running** when the sessions end finishes its work, and its session does not come back.
+  `regenerate()` with options fails in it: the visitor signs in again.
+  Without a request, nothing tells the device: it is signed out from its next request on. A [channel](/docs/realtime) that
+  is open stays open until your app closes it.
+- **On Workers KV** another place can take up to a minute to see the change. Until then a session goes on there, and a
+  sign-in there may have to be done again.
+- **Data of stored sessions** that end this way leaves the store when its time is over. No request gets it before that.
+- **Sessions from before** you named an owner have none: `endSessions()` does not reach them. To end all sessions of the
+  app, change `SESSION_SECRET`.
+
 ### Keeping sessions on the server
 
 By default the data is in the cookie: nothing to set up, but browsers take 4,096 bytes of one, which is about 2,900
 letters of session data once they are encrypted. A request that puts more in fails with a `500`, and the log names the
 largest values. `fyrqo dev` warns before that. And a session lives until it times out. With cookie storage, changing an ID or clearing the browser cookie cannot
 revoke a copy held elsewhere. A request that is still running when the visitor signs out can bring the session back, if
-it changes or prolongs it and its answer comes last. Choose server storage for immediate revocation.
+it changes or prolongs it and its answer comes last. Choose server storage for immediate revocation, or [end all
+sessions of the person](#signing-out-on-every-device).
 `store: 'kv'` keeps the data in [`ctx.kv`](/docs/storage) instead, under `fyrqo:session:<id>`, and the
 cookie carries only the encrypted id:
 

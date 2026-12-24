@@ -89,28 +89,33 @@ async fn app(request: Request, platform: Arc<dyn Platform>) -> Response {
 }
 
 fn main() -> std::io::Result<()> {
-    let options = ServeOptions::from_json(
-        &serde_json::json!({
-            "host": "127.0.0.1",
-            // Compression and the static files' `ETag` are opt-in: the checks cover both.
-            "static": { "dir": std::env::var("CONFORMANCE_STATIC").unwrap_or_default(), "etag": true },
-            "compression": true,
-            "health": true,
-            "requestId": true,
-            "trustProxy": 1,
-            "forwardedHost": true,
-            "limits": { "bodyBytes": 1000 },
-            "shutdown": { "timeout": 3000 },
-            "metrics": true,
-            "logs": true,
-            // The collector is the suite's (`OTEL_EXPORTER_OTLP_ENDPOINT`), and it is busy.
-            "telemetry": { "batch": 10 },
-            "profile": true,
-            "env": { "FYRQO_PROFILE_TOKEN": "conformance-profile" }
-        })
-        .to_string(),
-    )
-    .map_err(std::io::Error::other)?;
+    let mut options = serde_json::json!({
+        "host": "127.0.0.1",
+        // Compression and the static files' `ETag` are opt-in: the checks cover both.
+        "static": { "dir": std::env::var("CONFORMANCE_STATIC").unwrap_or_default(), "etag": true },
+        "compression": true,
+        "health": true,
+        "requestId": true,
+        "trustProxy": 1,
+        "forwardedHost": true,
+        "limits": { "bodyBytes": 1000 },
+        "shutdown": { "timeout": 3000 },
+        "metrics": true,
+        "logs": true,
+        // The collector is the suite's (`OTEL_EXPORTER_OTLP_ENDPOINT`), and it is busy.
+        "telemetry": { "batch": 10 },
+        "profile": true,
+        "env": { "FYRQO_PROFILE_TOKEN": "conformance-profile" }
+    });
+    // What one of the checks runs the server with.
+    if let Some(serde_json::Value::Object(more)) =
+        std::env::var("CONFORMANCE_OPTIONS").ok().and_then(|text| serde_json::from_str(&text).ok())
+    {
+        for (name, value) in more {
+            options[name] = value;
+        }
+    }
+    let options = ServeOptions::from_json(&options.to_string()).map_err(std::io::Error::other)?;
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     rt.block_on(async move {
         let running = fyrqo_server::serve(Arc::new(FetchFn(app)), options, std::env::args().skip(1).collect()).await?;

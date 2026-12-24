@@ -111,6 +111,14 @@ export const HTTP3_HEADERS_AT_ONCE = 8
 export const HTTP3_RECEIVE_BYTES = 8 * 1024 * 1024
 /** Seconds an idle keep-alive connection stays open. */
 export const KEEP_ALIVE_TIMEOUT = 5
+/** The same where `limits.connections` holds: longer than the 60 seconds that proxies keep theirs. */
+export const KEEP_ALIVE_TIMEOUT_LIMITED = 75
+/** Connections open at once; `0`: no limit. */
+export const LIMIT_CONNECTIONS = 0
+/** Connections above `limits.connections` that may be open for as long as it takes to tell them so. */
+export const CONNECTIONS_OVER = 64
+/** Requests that run at once; `0`: no limit. */
+export const LIMIT_REQUESTS = 0
 /** Milliseconds between two reads of a request's body once it is answered; after more, the rest is dropped (Node). */
 export const BODY_READ_PAUSE = 1000
 /** Family the reverse proxy supplies when trust is enabled. */
@@ -197,6 +205,10 @@ export const SHUTDOWN_AGAIN = 500
 export const HEALTH_PATH = '/_fyrqo/health'
 /** Readiness check path, when `health` is enabled: 503 until the app's `init` hook has finished. */
 export const READY_PATH = '/_fyrqo/ready'
+/** `server.health.timeout`: milliseconds `ready` in `src/hooks.ts` may take. Probes wait for 5 seconds as a rule. */
+export const HEALTH_TIMEOUT = 3000
+/** After this many times `server.health.timeout`, a `ready` that has not ended counts as lost, and a new one may run. */
+export const READY_LOST = 10
 /** Prometheus metrics path, when `metrics` is enabled. */
 export const METRICS_PATH = '/_fyrqo/metrics'
 /** Upper bounds, in seconds, of the request duration histogram's buckets (Prometheus' usual ones). */
@@ -411,6 +423,10 @@ export const CDN_PURGE_NETLIFY = 'https://api.netlify.com/api/v1/purge'
 export const CDN_CLOUDFLARE_TAG_HEADER = 'Cache-Tag'
 export const CDN_VERCEL_TAG_HEADER = 'Vercel-Cache-Tag'
 export const CDN_NETLIFY_TAG_HEADER = 'Netlify-Cache-Tag'
+/** Tells Netlify's cache which query parameters make a copy of their own (`revalidate.query`). */
+export const CDN_NETLIFY_VARY_HEADER = 'Netlify-Vary'
+/** The header needs a parameter's name: this one, which no address has, says that none counts. */
+export const CDN_NETLIFY_NO_QUERY = 'fyrqo-no-query'
 export const CDN_CLOUDFLARE_TOKEN_ENV = 'CLOUDFLARE_API_TOKEN'
 export const CDN_CLOUDFLARE_ZONE_ENV = 'CLOUDFLARE_ZONE_ID'
 export const CDN_VERCEL_TOKEN_ENV = 'VERCEL_TOKEN'
@@ -652,6 +668,8 @@ export const PEER_FIRST_OFFER = 1_000
 export const REALTIME_CLOSE_TIMEOUT = 5_000
 /** What a received message takes of `realtime.maxQueuedBytes` besides its text, while it waits for its handler. */
 export const REALTIME_MESSAGE_COST = 64
+/** Seconds (`Retry-After`) after which a visitor with too many open connections to a channel may ask again. */
+export const REALTIME_RETRY_AFTER = 5
 export const REALTIME_TRANSPORTS = ['websocket', 'sse'] as const
 /**
  * The header an SSE client's POSTs carry its session's token in (from its `hello` frame): only the
@@ -660,6 +678,8 @@ export const REALTIME_TRANSPORTS = ['websocket', 'sse'] as const
 export const CHANNEL_TOKEN_HEADER = 'x-fyrqo-channel-token'
 /** The header that carries a channel connection's `locals` to the Durable Object that serves it (Cloudflare). */
 export const CHANNEL_LOCALS_HEADER = 'x-fyrqo-channel-locals'
+/** The header that says there whom the channel's limits count the visitor as. */
+export const CHANNEL_VISITOR_HEADER = 'x-fyrqo-channel-visitor'
 /** Random bytes in an SSE session's POST token (hex on the wire). */
 export const CHANNEL_TOKEN_BYTES = 32
 
@@ -723,6 +743,8 @@ export const CACHE_BUILTIN = 'no-cache'
 export const DEV_PATH_PREFIX = '/_fyrqo/dev/'
 /** The name `#[fyrqo::export]` gives a function's JSON wrapper: `<prefix><name>`, which the build calls. */
 export const EXPORT_WRAPPER_PREFIX = '__fyrqo_export_'
+/** The same for the wrapper `#[fyrqo::api]` adds, which takes the request and keeps the error. */
+export const API_WRAPPER_PREFIX = '__fyrqo_api_'
 
 /** `app.navigation`: normal page loads (no JavaScript for navigation). */
 export const NAVIGATION = 'document' as const

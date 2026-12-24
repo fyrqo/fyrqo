@@ -104,6 +104,9 @@
     },
     "0044": {
       "adds": "Set runtime and network boundaries, trace dependency chains and control shared module hints."
+    },
+    "0045": {
+      "adds": "End sessions and live connections from the server, limit channels and servers, and check addresses, readiness and jobs."
     }
   },
   "features": [
@@ -1340,6 +1343,78 @@
       "status": "done",
       "commit": "92fe56f2",
       "date": "2026-12-22"
+    },
+    {
+      "rfc": "0045",
+      "id": "request-path",
+      "feature": "Give every hook and handler the path that routes are chosen by, without language prefix (`ctx.path`)",
+      "status": "done",
+      "commit": "1602691f",
+      "date": "2026-12-24"
+    },
+    {
+      "rfc": "0045",
+      "id": "session-owner",
+      "feature": "End all sessions of a person",
+      "status": "done",
+      "commit": "ce71bfe0",
+      "date": "2026-12-24"
+    },
+    {
+      "rfc": "0045",
+      "id": "channels-from-anywhere",
+      "feature": "Emit to a channel, and close its connections, from loaders, actions, endpoints, hooks and jobs",
+      "status": "done",
+      "commit": "8d9979f8",
+      "date": "2026-12-24"
+    },
+    {
+      "rfc": "0045",
+      "id": "channel-limits",
+      "feature": "Limit the messages and the open connections of one visitor per channel",
+      "status": "done",
+      "commit": "70ac743f",
+      "date": "2026-12-24"
+    },
+    {
+      "rfc": "0045",
+      "id": "server-limits",
+      "feature": "Limit the requests and connections of a worker, and keep idle connections longer than proxies do",
+      "status": "done",
+      "commit": "9a8b74d6",
+      "date": "2026-12-24"
+    },
+    {
+      "rfc": "0045",
+      "id": "cache-query",
+      "feature": "Name the query parameters that make a copy of a cached page",
+      "status": "done",
+      "commit": "02983c99",
+      "date": "2026-12-24"
+    },
+    {
+      "rfc": "0045",
+      "id": "readiness-check",
+      "feature": "Ask the app whether it is ready, and report jobs in the metrics",
+      "status": "done",
+      "commit": "86fb922f",
+      "date": "2026-12-24"
+    },
+    {
+      "rfc": "0045",
+      "id": "rust-endpoint-request",
+      "feature": "Give Rust endpoints the request, their own errors and a status",
+      "status": "done",
+      "commit": "8a0c79cd",
+      "date": "2026-12-24"
+    },
+    {
+      "rfc": "0045",
+      "id": "fetch-public",
+      "feature": "Fetch an address that a visitor typed, for public addresses only",
+      "status": "done",
+      "commit": "a66f43ea",
+      "date": "2026-12-24"
     }
   ]
 }

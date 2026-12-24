@@ -29,7 +29,7 @@ pub fn now_nanos() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
 }
 
-fn attributes(a: &[(&str, Value)]) -> Value {
+pub(crate) fn attributes(a: &[(&str, Value)]) -> Value {
     Value::Array(
         a.iter()
             .map(|(k, v)| match v {
@@ -84,8 +84,15 @@ struct Trouble {
     paths: BTreeSet<&'static str>,
 }
 
-/// The metrics to send: their counts, the requests in flight, and when counting began.
-pub type Counts = (Snapshot, usize, u128);
+/// The metrics to send.
+pub struct Counts {
+    pub requests: Snapshot,
+    pub inflight: usize,
+    /// When counting began.
+    pub start: u128,
+    /// Those of the jobs, when the app has any.
+    pub jobs: Option<crate::server::JobsSnapshot>,
+}
 
 /// Buffers spans and sends them, and the metrics: when a batch is full, every `telemetry.interval`, and once more at a
 /// stop. One send at a time. After one that failed, nothing is sent until its pause is over (OTLP/HTTP: `Retry-After`,
@@ -257,7 +264,8 @@ impl Exporter {
     }
 
     /// The OTLP JSON for the metrics as they are now (cumulative, from `start`).
-    pub fn metrics_body(&self, s: &Snapshot, inflight: usize, start: u128) -> Value {
+    pub fn metrics_body(&self, counts: &Counts) -> Value {
+        let Counts { requests: s, inflight, start, jobs } = counts;
         let now = now_nanos().to_string();
         let start = start.to_string();
         // OTLP buckets count each range on its own; Prometheus' (kept here) count everything at or under.
@@ -290,17 +298,22 @@ impl Exporter {
                     "attributes": attributes(&[("state", json!(st))]) })
             })
             .collect();
-        json!({ "resourceMetrics": [{ "resource": self.resource, "scopeMetrics": [{ "scope": { "name": "fyrqo" }, "metrics": [
-            { "name": "fyrqo.requests", "description": "Requests answered, by method, route and status.", "unit": "{request}",
-              "sum": { "aggregationTemporality": 2, "isMonotonic": true, "dataPoints": requests } },
-            { "name": "fyrqo.request.duration", "description": "Time to answer a request.", "unit": "s",
+        let mut metrics = vec![
+            json!({ "name": "fyrqo.requests", "description": "Requests answered, by method, route and status.", "unit": "{request}",
+              "sum": { "aggregationTemporality": 2, "isMonotonic": true, "dataPoints": requests } }),
+            json!({ "name": "fyrqo.request.duration", "description": "Time to answer a request.", "unit": "s",
               "histogram": { "aggregationTemporality": 2, "dataPoints": [{ "startTimeUnixNano": start, "timeUnixNano": now,
-                "count": s.total.to_string(), "sum": s.sum, "bucketCounts": per, "explicitBounds": s.buckets }] } },
-            { "name": "fyrqo.requests.in_flight", "description": "Requests being answered now.", "unit": "{request}",
-              "gauge": { "dataPoints": [{ "timeUnixNano": now, "asInt": inflight.to_string() }] } },
-            { "name": "fyrqo.isr", "description": "Pages with `revalidate` answered, by cache state.", "unit": "{response}",
-              "sum": { "aggregationTemporality": 2, "isMonotonic": true, "dataPoints": isr } }
-        ] }] }] })
+                "count": s.total.to_string(), "sum": s.sum, "bucketCounts": per, "explicitBounds": s.buckets }] } }),
+            json!({ "name": "fyrqo.requests.in_flight", "description": "Requests being answered now.", "unit": "{request}",
+              "gauge": { "dataPoints": [{ "timeUnixNano": now, "asInt": inflight.to_string() }] } }),
+            json!({ "name": "fyrqo.isr", "description": "Pages with `revalidate` answered, by cache state.", "unit": "{response}",
+              "sum": { "aggregationTemporality": 2, "isMonotonic": true, "dataPoints": isr } }),
+        ];
+        if let Some(jobs) = jobs {
+            metrics.extend(jobs.points(&start, &now));
+        }
+        json!({ "resourceMetrics": [{ "resource": self.resource, "scopeMetrics": [
+            { "scope": { "name": "fyrqo" }, "metrics": metrics }] }] })
     }
 
     /// One request to the collector. What fails is said, and how long the next try waits. `parts`: it can go in smaller
@@ -425,8 +438,8 @@ impl Exporter {
                 Outcome::Retry => return self.restore(batch),
             }
         }
-        if let Some((s, inflight, start)) = metrics {
-            self.post("/v1/metrics", &self.metrics_body(&s, inflight, start), false).await;
+        if let Some(counts) = metrics {
+            self.post("/v1/metrics", &self.metrics_body(&counts), false).await;
         }
     }
 

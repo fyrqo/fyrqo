@@ -16,7 +16,10 @@ import {
   defer,
   type EndpointHandler,
   type EndpointId,
+  endSessions,
   error,
+  type FetchPublicInit,
+  fetchPublic,
   type Handle,
   type HandleError,
   type HookContext,
@@ -32,6 +35,7 @@ import {
   notFound,
   type Platform,
   type Prerender,
+  type Ready,
   type RequestContext,
   type Revalidate,
   type RevalidateOptions,
@@ -40,6 +44,7 @@ import {
   type RouteInfo,
   type RouteLocals,
   type RouteParams,
+  type RunningApp,
   redirect,
   revalidatePath,
   revalidateTag,
@@ -147,6 +152,8 @@ expectTypeOf<HandleError>()
     'request' | 'stream' | 'regenerate' | 'error-page' | 'background' | 'channel' | 'job'
   >()
 expectTypeOf<Init>().toEqualTypeOf<(input: { env: Record<string, unknown> }) => unknown>()
+expectTypeOf<Ready>().toEqualTypeOf<(app: RunningApp) => unknown>()
+expectTypeOf<Parameters<Ready>[0]['db']>().toHaveProperty('query')
 expectTypeOf<AuditSink>().toEqualTypeOf<(event: router.AuditEvent) => unknown>()
 // `cdn`: the app's own purge by tag, for any CDN; the tag header is optional.
 expectTypeOf<CdnPurge['purge']>().toEqualTypeOf<(tags: readonly string[]) => Promise<void>>()
@@ -175,6 +182,19 @@ export const syncStore: CacheStore = { get: () => undefined, set: () => {}, dele
 // @ts-expect-error a store has `delete`
 export const partialStore: CacheStore = { get: () => undefined, set: () => {} }
 
+// All sessions of a person: the owner is a text, and a context needs no more than `kv` (a job has no session).
+expectTypeOf(endSessions).parameter(1).toEqualTypeOf<string>()
+expectTypeOf(endSessions).returns.toEqualTypeOf<Promise<void>>()
+expectTypeOf<Pick<router.RequestContext, 'kv'>>().toExtend<Parameters<typeof endSessions>[0]>()
+expectTypeOf<router.Session['regenerate']>().toEqualTypeOf<
+  (options?: { owner?: string; others?: 'end' }) => Promise<void>
+>()
+expectTypeOf<router.Session['destroy']>().toEqualTypeOf<
+  (options?: { everywhere?: boolean }) => void
+>()
+// @ts-expect-error a user without an id has no sessions to end
+export const nobody = (ctx: router.RequestContext) => endSessions(ctx, undefined)
+
 // Sessions: stores, and the settings a handler made in code takes.
 expectTypeOf(memorySessionStore()).toEqualTypeOf<SessionStore>()
 expectTypeOf(kvSessionStore).returns.toEqualTypeOf<SessionStore>()
@@ -187,3 +207,12 @@ expectTypeOf<SessionSettings['store']>().toEqualTypeOf<'cookie' | 'kv' | Session
 expectTypeOf<SessionSettings>().toHaveProperty('maxAge').toEqualTypeOf<number | undefined>()
 // @ts-expect-error a session store is cookie, kv, or the app's own
 export const badSettings: SessionSettings = { store: 'redis' }
+
+expectTypeOf(fetchPublic).parameter(0).toEqualTypeOf<string | URL>()
+expectTypeOf(fetchPublic).parameter(1).toEqualTypeOf<FetchPublicInit | undefined>()
+expectTypeOf(fetchPublic).returns.resolves.toEqualTypeOf<Response>()
+expectTypeOf<keyof FetchPublicInit>().toEqualTypeOf<
+  'method' | 'headers' | 'body' | 'redirect' | 'signal' | 'integrity'
+>()
+// @ts-expect-error a `Request` can say where a platform connects
+void (() => fetchPublic(new Request('https://a.test')))

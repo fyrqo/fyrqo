@@ -7,6 +7,7 @@ import { getHeapSnapshot } from 'node:v8'
 import {
   HEADERS_TIMEOUT,
   KEEP_ALIVE_TIMEOUT,
+  KEEP_ALIVE_TIMEOUT_LIMITED,
   REALTIME_MAX_MESSAGE_BYTES,
   REQUEST_TIMEOUT,
 } from '#config/defaults'
@@ -35,6 +36,7 @@ import { acceptKey, nodeWebSocket, upgradedResponse } from '../websocket.ts'
 import { cpuClocks } from './allowance.ts'
 import { loadTls } from './certs.ts'
 import { joinOthers, listening, plan, supervise } from './cluster.ts'
+import { type ConnectionLimit, connectionLimit, startNotes } from './connections.ts'
 import { inspectorProfiler } from './inspector.ts'
 import {
   adminFront,
@@ -355,6 +357,17 @@ export function withoutUpgrade(server: Front['http'], req: NodeRequest, rest: Bu
   server.emit(isSecure(req) ? 'secureConnection' : 'connection', socket)
 }
 
+/**
+ * Tells when the client ends `socket` while nobody reads from it: what it sends meanwhile stays for who reads next.
+ * Returns what ends the watch.
+ */
+function whenLeft(socket: Socket, left: () => void): () => void {
+  // At the end of what has come, `read(0)` gives the `end` event.
+  const look = (): void => void socket.read(0)
+  socket.on('readable', look).once('end', left).once('close', left)
+  return () => void socket.off('readable', look).off('end', left).off('close', left)
+}
+
 /** `upgrade` events: the app decides; a 101 from `upgradeWebSocket` completes the handshake. */
 export function nodeUpgradeListener(
   server: FyrqoServer,
@@ -389,14 +402,21 @@ export function nodeUpgradeListener(
         )
         return
       }
-      const request = new Request(url, { method: req.method ?? 'GET', headers })
+      const visitor = new AbortController()
+      const here = whenLeft(socket, () => visitor.abort())
+      const request = new Request(url, {
+        method: req.method ?? 'GET',
+        headers,
+        signal: visitor.signal,
+      })
       let upgraded = false
       const facts = connection(req)
       const response = await server.fetch(request, {
         ...(facts instanceof Promise ? await facts : facts),
         upgradeWebSocket: (_request, options) => {
-          if (socket.destroyed || !socket.writable)
+          if (socket.destroyed || !socket.writable || visitor.signal.aborted)
             throw new Error('Connection closed during upgrade')
+          here()
           upgraded = true
           socket.write(
             `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acceptKey(key)}\r\n\r\n`,
@@ -406,6 +426,7 @@ export function nodeUpgradeListener(
         },
       })
       if (upgraded) return
+      here()
       const body = Buffer.from(await response.arrayBuffer())
       let out = `HTTP/1.1 ${response.status} ${response.statusText || STATUS_CODES[response.status] || 'Error'}\r\n`
       response.headers.forEach((v, k) => {
@@ -441,10 +462,12 @@ const adminListener = (server: FyrqoServer): ((req: NodeRequest, res: NodeRespon
   nodeListener(server, (req) => ({ remoteAddress: req.socket.remoteAddress, admin: true }))
 
 /** The limits `node:http` applies, set on each HTTP server (the TLS one's HTTP/1.1 side reads the same fields). */
-function applyLimits(front: Front, opts: Deployed): void {
+function applyLimits(front: Front, opts: Deployed, limited: boolean): void {
   const headersTimeout = opts.limits?.headersTimeout ?? HEADERS_TIMEOUT
   const requestTimeout = opts.limits?.requestTimeout ?? REQUEST_TIMEOUT
-  const keepAliveTimeout = (opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT) * 1000
+  // A connection that waits costs little where it makes room for another one.
+  const seconds = limited ? KEEP_ALIVE_TIMEOUT_LIMITED : KEEP_ALIVE_TIMEOUT
+  const keepAliveTimeout = (opts.limits?.keepAliveTimeout ?? seconds) * 1000
   const set = [headersTimeout, requestTimeout, HEADERS_TIMEOUT].filter((ms) => ms > 0)
   front.secure?.on('session', (s) => limitSession(s, keepAliveTimeout, requestTimeout))
   Object.assign(front.http, {
@@ -469,9 +492,11 @@ async function openAll(
   opts: Deployed,
   tls: TlsMaterial | undefined,
   answers: Answers,
+  limit: ConnectionLimit | undefined,
 ): Promise<{ fronts: Front[]; bound: string[]; port: number }> {
-  const connection = connectionOf(tls)
-  const listener = nodeListener(server, connection, answers, opts.limits?.requestTimeout)
+  const connection = connectionOf(tls, limit)
+  const answer = nodeListener(server, connection, answers, opts.limits?.requestTimeout)
+  const listener = limit ? limit.requests(answer) : answer
   const upgrade = nodeUpgradeListener(
     server,
     opts.limits?.bodyBytes ?? REALTIME_MAX_MESSAGE_BYTES,
@@ -480,10 +505,13 @@ async function openAll(
   const front = (): Front => {
     const f = makeFront(tls, listener)
     f.http.on('upgrade', (req: NodeRequest, socket: Duplex, rest: Buffer) => {
-      if (req.headers.upgrade?.toLowerCase() === 'websocket') upgrade(req, socket, rest)
-      else withoutUpgrade(f.http, req, rest)
+      if (req.headers.upgrade?.toLowerCase() !== 'websocket')
+        return withoutUpgrade(f.http, req, rest)
+      limit?.upgrade(req)
+      upgrade(req, socket, rest)
     })
-    applyLimits(f, opts)
+    applyLimits(f, opts, limit !== undefined)
+    limit?.watchFront(f)
     return f
   }
   const fronts: Front[] = []
@@ -493,9 +521,10 @@ async function openAll(
   if (shared) fronts.push(shared)
   for (const address of opts.addresses) {
     let socket: NetServer
-    if (shared)
+    if (shared) {
       socket = await netFront(shared, address, opts.limits?.headersTimeout ?? HEADERS_TIMEOUT)
-    else if (bunIgnoresV6Only(address)) {
+      limit?.watch(socket)
+    } else if (bunIgnoresV6Only(address)) {
       const f = front()
       fronts.push(f)
       socket = await netFront(f, address, undefined)
@@ -532,7 +561,7 @@ export async function serveNode(
       : null,
   )
   const first = role.role !== 'worker'
-  if (first) for (const note of opts.notes) console.warn(note)
+  if (first) startNotes(opts)
   // Made (or read) before any worker starts, so they all find the same self-signed certificate.
   const tls = opts.tls
     ? await loadTls(opts.tls, certificateNames(opts.addresses), opts.env)
@@ -555,7 +584,8 @@ export async function serveNode(
     worker: others,
   })
   const answers = new Answers()
-  const { fronts, bound, port } = await openAll(server, opts, tls, answers)
+  const limit = connectionLimit(opts.limits)
+  const { fronts, bound, port } = await openAll(server, opts, tls, answers, limit)
   const admin = opts.admin
     ? await adminFront(server, opts.admin, opts.host, adminListener)
     : undefined

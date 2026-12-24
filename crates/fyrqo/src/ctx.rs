@@ -9,6 +9,8 @@ use http::{HeaderMap, Method};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
+mod stores;
+
 /// One request. Shared (`Arc<Ctx>`) between the layout loaders and the page loader, which run
 /// in parallel; everything mutable sits behind a lock.
 pub struct Ctx {
@@ -58,6 +60,8 @@ pub struct Ctx {
     pub named: Arc<crate::data::Named>,
     /// `ctx.jobs` (`src/jobs`).
     pub jobs: Option<Arc<crate::jobs::Jobs>>,
+    /// `ctx.channels` (`src/channels`).
+    pub channels: Option<crate::realtime::Channels>,
     /// `ctx.job`: in a job's run, which job and which attempt.
     pub job: Option<crate::jobs::JobInfo>,
     /// Validated `route()` input: `{ params, query, body }`.
@@ -91,11 +95,14 @@ pub struct Ctx {
     /// The app's body codecs (RFC 0031 §6), set when an endpoint is called: a `route()`'s own `after` hooks get the
     /// data its handler returned written by `Accept`, as on the TS runtime.
     pub(crate) codecs: std::sync::OnceLock<crate::codec::Codecs>,
+    /// The request is the TypeScript server's, and this is what crossed of it for a Rust endpoint.
+    pub(crate) crossing: Option<Box<crate::endpoint::Crossing>>,
 }
 
 impl Ctx {
-    /// The canonical path used to select the route and all its policy levels.
-    pub(crate) fn route_path(&self) -> &str {
+    /// `ctx.path`: the path that routes and their rules are chosen by, the same for each address of a page. It has the
+    /// source language's names, no language prefix and no slash at the end (`/pricing` for `/es/precios`).
+    pub fn path(&self) -> &str {
         self.resolution.as_ref().map_or(self.url.pathname.as_str(), |loc| loc.path.as_str())
     }
 
@@ -126,6 +133,7 @@ impl Ctx {
             files: None,
             named: Arc::default(),
             jobs: None,
+            channels: None,
             job: None,
             input: std::sync::OnceLock::new(),
             search: std::sync::OnceLock::new(),
@@ -141,7 +149,13 @@ impl Ctx {
             defer_max: usize::try_from(crate::defaults::BACKGROUND_MAX_TASKS).unwrap_or(usize::MAX),
             observed: None,
             codecs: std::sync::OnceLock::new(),
+            crossing: None,
         }
+    }
+
+    /// Tells the TypeScript server of something a Rust endpoint did to its request: whether it is one.
+    pub(crate) fn crossed(&self, call: impl FnOnce() -> serde_json::Value) -> bool {
+        self.crossing.as_ref().map(|crossing| crossing.call(call())).is_some()
     }
 
     /// `f`, its time added to `phase` when the request is timed; with no timing, `f` alone, no clock read.
@@ -153,8 +167,15 @@ impl Ctx {
         out
     }
 
-    /// The validated input of a `route()` endpoint (`{ params, query, body }`).
+    /// The validated input of a `route()` endpoint (`{ params, query, body }`), for compiled TypeScript.
+    ///
+    /// # Panics
+    /// In an `#[fyrqo::api]` function behind the TypeScript server: it has these values as its arguments.
     pub fn input(&self) -> Value {
+        assert!(
+            self.crossing.is_none(),
+            "ctx.input() is for compiled TypeScript: the function has it as its arguments"
+        );
         self.input.get().cloned().unwrap_or_else(|| {
             Value::object([
                 ("params", self.params_value()),
@@ -313,7 +334,7 @@ impl Ctx {
         self.try_set_cookie(name, "", &Value::Object(Arc::new(o)))
     }
 
-    fn with_session<T>(&self, f: impl FnOnce(&mut crate::session::State) -> T) -> Result<T> {
+    pub(crate) fn with_session<T>(&self, f: impl FnOnce(&mut crate::session::State) -> T) -> Result<T> {
         let Some(s) = &self.session else {
             return Err(Error::Other(
                 self.session_error
@@ -342,24 +363,39 @@ impl Ctx {
     /// `ctx.session.set(key, value)`.
     pub fn session_set(&self, key: &str, value: &Value) -> Result<Value> {
         let json = value.json_tree()?;
+        if self.session.is_some() {
+            self.crossed(|| serde_json::json!(["set", key, json]));
+        }
         self.with_session(|s| s.set(key, json)).map(|()| Value::Undefined)
     }
     /// `ctx.session.delete(key)`.
     pub fn session_delete(&self, key: &str) -> Result<Value> {
+        if self.session.is_some() {
+            self.crossed(|| serde_json::json!(["delete", key]));
+        }
         self.with_session(|s| s.delete(key)).map(|()| Value::Undefined)
     }
     /// `await ctx.session.regenerate()`.
     pub fn session_regenerate(&self) -> Result<Value> {
+        self.session_renewed(|| serde_json::json!(["regenerate"]))
+    }
+    /// The new id of `call`, which the TypeScript server gets when this is an endpoint behind it.
+    pub(crate) fn session_renewed(&self, call: impl FnOnce() -> serde_json::Value) -> Result<Value> {
         let now = self.now_s();
-        if self.session.is_some() {
+        // (The TypeScript server writes the event itself when it does it.)
+        if self.session.is_some() && !self.crossed(call) {
             self.audit("session.regenerated", Value::object::<_, String>([]));
         }
         self.with_session(|s| s.regenerate(now)).map(|()| Value::Undefined)
     }
     /// `ctx.session.destroy()`.
     pub fn session_destroy(&self) -> Result<Value> {
+        self.session_dropped(|| serde_json::json!(["destroy"]))
+    }
+    /// The end of the session by `call`, as [`Ctx::session_renewed`].
+    pub(crate) fn session_dropped(&self, call: impl FnOnce() -> serde_json::Value) -> Result<Value> {
         let now = self.now_s();
-        if self.session.is_some() {
+        if self.session.is_some() && !self.crossed(call) {
             self.audit("session.destroyed", Value::object::<_, String>([]));
         }
         self.with_session(|s| s.destroy(now)).map(|()| Value::Undefined)
@@ -367,11 +403,22 @@ impl Ctx {
     /// The id of a session the visitor already has: `None` with sessions off or a new one (its id changes on each
     /// request until the cookie comes back).
     pub fn known_session_id(&self) -> Option<String> {
-        self.with_session(|s| (!s.is_new).then(|| s.id.clone())).ok().flatten()
+        let crossed = self.crossing.is_some();
+        self.with_session(|s| (!s.is_new && !(crossed && s.other)).then(|| s.id.clone())).ok().flatten()
     }
     /// `ctx.session.id`.
+    ///
+    /// # Errors
+    /// Without sessions. In a Rust endpoint behind the TypeScript server also after `regenerate()` or `destroy()`: that
+    /// server draws the new id once the function has returned.
     pub fn session_id(&self) -> Result<Value> {
-        self.with_session(|s| Value::str(s.id()))
+        let crossed = self.crossing.is_some();
+        self.with_session(|s| (!(crossed && s.other)).then(|| Value::str(s.id())))?.ok_or_else(|| {
+            crate::other(
+                "ctx.session: the TypeScript server draws the new id once this Rust function has returned, so it has \
+                 none yet",
+            )
+        })
     }
     /// `ctx.session.isNew`.
     pub fn session_is_new(&self) -> Result<Value> {
@@ -386,6 +433,16 @@ impl Ctx {
     /// `ctx.audit(event, details)`: who (`ctx.locals.user`'s `id`, or the value itself), what, when, the request
     /// id and the address, to `audit` in hooks, else one JSON line on stdout. One the hook fails on is a line on stderr.
     pub fn audit(&self, event: &str, details: Value) {
+        if self.crossing.is_some() {
+            let details = match &details {
+                Value::Object(_) => {
+                    details.json_tree().unwrap_or_else(|e| serde_json::json!({ "error": e.to_string() }))
+                }
+                _ => serde_json::json!({}),
+            };
+            self.crossed(|| serde_json::json!(["audit", event, details]));
+            return;
+        }
         let user = match self.local("user") {
             Value::Object(o) => o.get("id").cloned().unwrap_or(Value::Null),
             v => v,
@@ -465,125 +522,38 @@ impl Ctx {
     }
 
     /// `ctx.locals.<name>`.
+    ///
+    /// # Panics
+    /// In a Rust endpoint behind the TypeScript server, for a value that JSON has no form for (a `Map`, a function, a
+    /// client of a database): the request ends with a 500, and the log says what to do.
     pub fn local(&self, name: &str) -> Value {
-        self.locals.lock().ok().and_then(|l| l.get(name).cloned()).unwrap_or_default()
+        let value = self.locals.lock().ok().and_then(|l| l.get(name).cloned());
+        // One that the function set itself is there.
+        if let (None, Some(crossing)) = (&value, &self.crossing) {
+            crossing.assert_came("ctx.locals", name);
+        }
+        value.unwrap_or_default()
     }
     /// A value a plugin's `derive` put on the context (`ctx.tenant`), `undefined` without it.
+    ///
+    /// # Panics
+    /// As [`Ctx::local`].
     pub fn derived(&self, name: &str) -> Value {
+        if let Some(crossing) = &self.crossing {
+            crossing.assert_came("ctx", name);
+        }
         self.derived.lock().ok().and_then(|d| d.get(name).cloned()).unwrap_or_default()
     }
     pub fn set_local(&self, name: &str, value: Value) {
+        // In its place among the calls: an audit event says who the user was at that moment.
+        if self.crossing.is_some()
+            && let Ok(json) = value.json_tree()
+        {
+            self.crossed(|| serde_json::json!(["local", name, json]));
+        }
         if let Ok(mut l) = self.locals.lock() {
             l.insert(name.to_string(), value);
         }
-    }
-    fn kv_store(&self) -> Result<&Arc<dyn crate::data::KvStore>> {
-        self.kv.as_ref().ok_or_else(|| crate::other("ctx.kv is not configured"))
-    }
-    fn database(&self) -> Result<&Arc<dyn crate::data::Database>> {
-        self.db.as_ref().ok_or_else(|| {
-            crate::other("ctx.db is not configured: set `data.db` in fyrqo.config.ts, or give the app a database")
-        })
-    }
-    /// `await ctx.kv.get(key)`: the value, or `null`.
-    pub async fn kv_get(&self, key: &Value) -> Result<Value> {
-        crate::data::KvCalls(self.kv_store()?.as_ref()).get(key).await
-    }
-    /// `await ctx.kv.set(key, value, { ttl })`.
-    pub async fn kv_set(&self, key: &Value, value: &Value, options: &Value) -> Result<Value> {
-        crate::data::KvCalls(self.kv_store()?.as_ref()).set(key, value, options).await
-    }
-    /// `await ctx.kv.delete(key)`.
-    pub async fn kv_delete(&self, key: &Value) -> Result<Value> {
-        crate::data::KvCalls(self.kv_store()?.as_ref()).delete(key).await
-    }
-    /// `await ctx.db.query(sql, params)`: rows.
-    pub async fn db_query(&self, sql: &Value, params: &Value) -> Result<Value> {
-        crate::data::DbCalls(self.database()?.as_ref()).query(sql, params).await
-    }
-    /// `await ctx.db.run(sql, params)`: `{ changes, lastInsertRowid }`.
-    pub async fn db_run(&self, sql: &Value, params: &Value) -> Result<Value> {
-        crate::data::DbCalls(self.database()?.as_ref()).run(sql, params).await
-    }
-    /// `await ctx.db.batch(statements)`: atomic; one `{ changes, lastInsertRowid }` per statement.
-    pub async fn db_batch(&self, statements: &Value) -> Result<Value> {
-        crate::data::DbCalls(self.database()?.as_ref()).batch(statements).await
-    }
-    /// `ctx.db.dialect`: `sqlite` for the built-in drivers, or `undefined`.
-    pub fn db_dialect(&self) -> Result<Value> {
-        Ok(crate::data::DbCalls(self.database()?.as_ref()).dialect())
-    }
-    /// `ctx.kvs.<name>`: a named KV store (`data.kvs`).
-    pub fn kvs(&self, name: &str) -> Result<crate::data::KvCalls<'_>> {
-        self.named
-            .kvs
-            .get(name)
-            .map(|kv| crate::data::KvCalls(kv.as_ref()))
-            .ok_or_else(|| crate::other(format!("ctx.kvs.{name} is not configured: set `data.kvs.{name}`")))
-    }
-    /// `ctx.dbs.<name>`: a named database (`data.dbs`).
-    pub fn dbs(&self, name: &str) -> Result<crate::data::DbCalls<'_>> {
-        self.named
-            .dbs
-            .get(name)
-            .map(|db| crate::data::DbCalls(db.as_ref()))
-            .ok_or_else(|| crate::other(format!("ctx.dbs.{name} is not configured: set `data.dbs.{name}`")))
-    }
-    fn jobs_of(&self) -> Result<&Arc<crate::jobs::Jobs>> {
-        self.jobs.as_ref().ok_or_else(|| crate::other("[fyrqo] ctx.jobs: this app has no jobs (a module in src/jobs/)"))
-    }
-    /// `await ctx.jobs.send(name, payload, { delay, key })`: the job's id.
-    pub async fn jobs_send(&self, name: &Value, payload: &Value, options: &Value) -> Result<Value> {
-        let id = self
-            .jobs_of()?
-            .send(&self.platform, Some(self.request_id()), &name.to_js_string(), payload, options)
-            .await?;
-        Ok(Value::str(id))
-    }
-    /// `await ctx.jobs.failed(limit)`: the dead letters, newest first.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    pub async fn jobs_failed(&self, limit: &Value) -> Result<Value> {
-        let limit = match limit {
-            Value::Number(n) if *n >= 0.0 => *n as usize,
-            _ => usize::try_from(crate::defaults::JOBS_FAILED_LIST).unwrap_or(100),
-        };
-        crate::jobs::in_time(&self.platform, Box::pin(self.jobs_of()?.failed(limit))).await
-    }
-    /// `await ctx.jobs.retry(id)`: whether a dead letter with that id was queued again.
-    pub async fn jobs_retry(&self, id: &Value) -> Result<Value> {
-        Ok(Value::Bool(self.jobs_of()?.retry(&self.platform, &id.to_js_string()).await?))
-    }
-    fn file_store(&self) -> Result<&Arc<dyn crate::data::FileStore>> {
-        self.files
-            .as_ref()
-            .ok_or_else(|| crate::other("ctx.files is not configured: set `data.files` in fyrqo.config.ts"))
-    }
-    /// `await (await ctx.files.get(key))?.text()`: the body, or `None`.
-    pub async fn files_text(&self, key: &Value) -> Result<Option<String>> {
-        let key = key.to_js_string();
-        self.file_store()?.get_text(crate::data::safe_key(&key)?).await
-    }
-    /// `await ctx.files.put(key, text, { type })`.
-    pub async fn files_put(&self, key: &Value, body: &Value, options: &Value) -> Result<Value> {
-        let key = key.to_js_string();
-        let content_type = match options.get("type") {
-            Value::Undefined | Value::Null => None,
-            t => Some(t.to_js_string()),
-        };
-        self.file_store()?.put(crate::data::safe_key(&key)?, &body.to_js_string(), content_type.as_deref()).await?;
-        Ok(Value::Undefined)
-    }
-    /// `await ctx.files.delete(key)`.
-    pub async fn files_delete(&self, key: &Value) -> Result<Value> {
-        let key = key.to_js_string();
-        self.file_store()?.delete(crate::data::safe_key(&key)?).await?;
-        Ok(Value::Undefined)
-    }
-    /// `await ctx.files.list(prefix)`: sorted keys.
-    pub async fn files_list(&self, prefix: &Value) -> Result<Value> {
-        let prefix = if matches!(prefix, Value::Undefined) { String::new() } else { prefix.to_js_string() };
-        let keys = self.file_store()?.list(&prefix).await?;
-        Ok(Value::array(keys.into_iter().map(Value::str).collect()))
     }
 
     /// An environment variable or platform binding.
@@ -613,7 +583,8 @@ impl Ctx {
 
     /// A context with no request, on the platform of the request that runs now ([`current`], or a
     /// [`TestPlatform`] when there is none): what a `#[fyrqo::export]` function's `ctx: &Ctx`
-    /// parameter receives, so it can reach `ctx.platform` and its bindings.
+    /// parameter receives, so it can reach `ctx.platform` and its bindings. (An `#[fyrqo::api]` function gets its
+    /// request's own context, and this one when TypeScript calls it as an export.)
     ///
     /// [`current`]: crate::platform::current
     /// [`TestPlatform`]: crate::TestPlatform
@@ -628,9 +599,15 @@ impl Ctx {
         self.bytes_while(|_| true).await
     }
     pub(crate) async fn bytes_while(&self, inspect: impl FnMut(&[u8]) -> bool) -> Result<Bytes> {
-        let body = self.body.lock().ok().and_then(|mut b| b.take()).unwrap_or_default();
+        if self.crossing.is_some() {
+            return Err(crate::endpoint::no_body());
+        }
+        let body = self.body.lock().ok().and_then(|mut b| b.take());
+        if body.is_none() && self.input.get().is_some() {
+            return Err(crate::endpoint::read_already());
+        }
         let limit = self.body_limit();
-        let read = body.bytes_while(limit, inspect).await;
+        let read = body.unwrap_or_default().bytes_while(limit, inspect).await;
         read.map_err(|e| match crate::body::unread(&e, limit.is_some(), &*self.platform) {
             crate::Error::Http { status: 413, .. } => self.too_large(),
             e => e,
@@ -692,6 +669,7 @@ impl Ctx {
                 [
                     ("params", self.params_value()),
                     ("url", self.url.to_value()),
+                    ("path", Value::str(self.path())),
                     ("locals", Value::Object(Arc::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()))),
                     ("route", self.route_value()),
                     ("search", self.search()),

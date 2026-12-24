@@ -23,6 +23,7 @@ import { SocketShim } from '../websocket.ts'
 import { type Machine, perProcessWarning, restartDelay, workerCount } from '../workers.ts'
 import { availableCpu, cpuClocks } from './allowance.ts'
 import { loadTls } from './certs.ts'
+import { startNotes } from './connections.ts'
 import { inspectorProfiler } from './inspector.ts'
 import { clearSocketFiles } from './listeners.ts'
 
@@ -362,7 +363,7 @@ export async function serveDeno(
     cpu: cpuClocks(opts, cores),
     worker: line && { ...line, id: inThread?.id ?? 1 },
   })
-  if (inThread === undefined) for (const note of opts.notes) console.warn(note)
+  if (inThread === undefined) startNotes(opts)
   const tls = opts.tls
     ? await loadTls(opts.tls, certificateNames(opts.addresses), opts.env)
     : undefined

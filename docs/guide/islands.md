@@ -69,7 +69,7 @@ export function loader({ locals }: RequestContext) {
 export { AccountPage as default } from '../../features/account.tsx'
 ```
 
-`AccountPage` is a component like any other, so a hook with state makes it an island. Its props are those of the page: everything the loader returns is in the HTML. Fyrqo warns when that happens. Return only what the page shows, or move the interactive part into a smaller component. If this is meant, add `'use island'` to `AccountPage`, and the warning is gone.
+`AccountPage` is a component like any other, so a hook with state makes it an island. Its props are those of the page: everything the loader returns is in the HTML. Fyrqo warns when that happens. It also warns when the page gives such a component everything in another way: `<AccountPage {...props} />`, or `export default withAuth(AccountPage)`, where `withAuth` decides what it passes on. Return only what the page shows, or move the interactive part into a smaller component. If this is meant, add `'use island'` to `AccountPage`, and the warning is gone.
 
 Fyrqo follows no function with another name, such as `cartTotal()`, and none that the component's own file declares. It also can't see the signals that a hook takes out of a `Map` or an `import()`. A component that gets its signals in one of these ways needs `'use island'`.
 

@@ -41,9 +41,13 @@ describe('the names of exports', () => {
           'export const middleware = []\nexport const get = () => new Response()\nexport const POST = get',
         'src/hooks.ts': 'export const befor = [() => new Response()]',
         'src/channels/chat.ts': 'export const Before = []\nexport const send = () => {}',
+        'src/channels/news.ts': `export const ratelimit = { limit: 1, window: 1 }
+export const connection = () => {}
+export const connections = { limit: 1 }`,
       }),
     ).toEqual([
       'error: src/channels/chat.ts:1 exports `Before`: the name that Fyrqo reads is `before`.',
+      'warning: src/channels/news.ts:1 exports `ratelimit`: the name that Fyrqo reads is `rateLimit`.',
       'error: src/hooks.ts:1 exports `befor`: the name that Fyrqo reads is `before`.',
       'error: src/routes/a/+page.tsx:1 exports `gaurd`: the name that Fyrqo reads is `guard`.',
       'error: src/routes/b/+layout.tsx:2 exports `guards`: the name that Fyrqo reads is `guard`.',
@@ -144,7 +148,7 @@ export { text as PUT }`,
     expect(await said(Object.fromEntries(files))).toEqual([
       `error: src/routes/a/+page.tsx:2: ${shape}`,
       `error: src/routes/b/+page.tsx:2: ${shape}`,
-      'error: src/routes/c/+page.tsx:2: `rules.revalidate` is seconds or `{ after, every, stale, tags }`.',
+      'error: src/routes/c/+page.tsx:2: `rules.revalidate` is seconds or `{ after, every, stale, tags, query }`.',
       'error: src/routes/d/+page.tsx:2: `rules.ratelimit` is not a rule (cache, rateLimit, headers, cors, bodyLimit, timeout, revalidate, prerender).',
     ])
   })

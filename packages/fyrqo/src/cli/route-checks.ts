@@ -77,6 +77,7 @@ const HOOKS = {
   audit: true,
   securityReport: true,
   init: true,
+  ready: true,
   onStart: true,
   onStop: true,
   drivers: true,
@@ -92,7 +93,7 @@ const NAMES: Record<Kind, readonly string[]> = {
   loading: Object.keys({ default: true } satisfies Record<keyof LoadingModule, true>),
   hooks: Object.keys(HOOKS),
   // Every other name is a function for its clients.
-  channel: ['before'],
+  channel: ['before', 'rateLimit', 'connections'],
 }
 
 /** What a hooks file is read for. */
@@ -149,6 +150,8 @@ function* nameIssues({ kind, named, id }: Read): Generator<FileIssue> {
     const right = names.includes('before')
       ? (FOREIGN[name] ?? meant(name, names))
       : meant(name, names)
+    // The function `connection` of a channel handles an event of that name.
+    if (kind === 'channel' && right !== 'before' && !isData(value)) continue
     // `export const options = { … }` in an endpoint is not meant to be `OPTIONS`.
     if (right && !(isMethod(right) && isData(value)))
       yield {

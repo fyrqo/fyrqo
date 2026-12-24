@@ -580,8 +580,12 @@ export interface LimitOptions {
   headersTimeout?: number
   /** Milliseconds to receive the whole request. Default 60 000. */
   requestTimeout?: number
-  /** Seconds an idle keep-alive connection stays open. Default 5. */
+  /** Seconds an idle keep-alive connection stays open. Default 5, or 75 where `connections` holds. */
   keepAliveTimeout?: number
+  /** Requests that run at once; more wait in `queue`. Default 0, no limit. */
+  requests?: number
+  /** Connections open at once on Node and the Rust server; one more closes the longest idle one. Default 0, no limit. */
+  connections?: number
 }
 
 /** A route rule's rate limit, with the name its count is kept under. */
@@ -651,6 +655,8 @@ export interface Problem {
   detail?: string
   /** Each failing field. */
   errors?: Issue[]
+  /** Past a limit of a channel: the seconds until it may be asked again. */
+  retryAfter?: number
 }
 
 export type RateLimitKey = 'ip' | 'session' | 'global'
@@ -771,6 +777,8 @@ export interface RuleRevalidate {
   stale?: number | false
   /** Names `revalidateTag()` drops the copies by. */
   tags?: string[]
+  /** The query parameters that make a copy of their own. Default: all of them. */
+  query?: string[]
 }
 
 /** `rules` from the config: the rules of the paths a pattern matches, in order. */
@@ -898,7 +906,7 @@ export interface ServeOptions {
     | {
         header?: string
       }
-  /** Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished. Off by default. */
+  /** Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished, and while its `ready` fails or takes longer than `timeout` ms. Off by default. */
   health?:
     | boolean
     | {
@@ -909,8 +917,9 @@ export interface ServeOptions {
     | {
         path?: string
         readyPath?: string
+        timeout?: number
       }
-  /** Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default. */
+  /** Prometheus metrics: request counts by method and status, a duration histogram, requests in flight, ISR states and the background jobs. Off by default. */
   metrics?:
     | boolean
     | {
@@ -1010,6 +1019,7 @@ export type ServerFrame =
       t: 'error'
       id?: number
       problem: Problem
+      end?: boolean
     }
   | {
       t: 'pong'

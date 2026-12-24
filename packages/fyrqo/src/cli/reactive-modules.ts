@@ -10,8 +10,10 @@ import {
   type ModuleFiles,
   type ModuleOutline,
   moduleOutline,
+  ownName,
   type ReactiveLookup,
   reactiveImports,
+  receivers,
 } from '#compiler'
 import { moduleResolver, once, type ResolverOptions } from './module-resolver.ts'
 
@@ -84,7 +86,9 @@ function hookIssue(use: HookUse): HookIssue {
 /** What a build found out about hooks. */
 export interface HooksFound {
   uses: HookUse[]
-  /** The route files whose default export can be a component of another file. */
+  /** The islands of each module, whatever makes them one. */
+  islands: { file: string; names: readonly string[] }[]
+  /** The route files whose default export can be a component of another file, or gives its props to others. */
   passing: string[]
   files: ModuleFiles
   root: string
@@ -94,24 +98,39 @@ export interface HooksFound {
  * What to tell the author about the hooks of an app: the components that stay server HTML, and the pages and layouts
  * whose loader data is all in the HTML, because their component is another file's island and only a hook makes it one.
  */
-export function hookIssues({ uses, passing, files, root }: HooksFound): HookIssue[] {
-  const islands = new Map<string, HookUse>()
-  for (const use of uses) if (use.island) islands.set(`${use.file} ${use.component}`, use)
-  const id = (file: string): string => relative(root, file).split('\\').join('/')
+export function hookIssues({ uses, islands, passing, files, root }: HooksFound): HookIssue[] {
+  const byHook = new Map<string, HookUse>()
+  for (const use of uses) if (use.island) byHook.set(`${use.file} ${use.component}`, use)
+  const known = new Set(
+    islands.flatMap(({ file, names }) => names.map((name) => `${file} ${ownName(name)}`)),
+  )
+  const id = (file: string, name: string): string =>
+    `${relative(root, file).split('\\').join('/')} ${name}`
+  const isIsland = (file: string, name: string): boolean => known.has(id(file, name))
   const loaded = (route: string): HookIssue[] => {
-    const page = islands.size > 0 ? findExport(files, route, 'default') : undefined
-    const use = page && islands.get(`${id(page.file)} ${page.name}`)
     const outline = files.read(route)
-    if (!use || outline?.clientOnly) return []
+    if (byHook.size === 0 || outline?.clientOnly) return []
+    const found = receivers(files, route, isIsland).flatMap((to) => {
+      const use = byHook.get(id(to.file, to.name))
+      return use ? [{ ...to, use }] : []
+    })
     // A loader counts wherever it comes from, also from a package that cannot be read.
     if (!outline?.exports.has('loader') && !findExport(files, route, 'loader')) return []
-    const component = nameIn(use)
-    return [
-      {
-        message: `${id(route)}: its default export is ${component} of ${use.file}, an island because it calls ${use.hook}(). Everything the loader returns is in the page's HTML.`,
+    return found.map(({ how, by, use }) => {
+      const component = nameIn(use)
+      const [is, sent] = {
+        same: ['is', 'Everything the loader returns'],
+        props: ['gives all of its props to', 'Everything the loader returns'],
+        call: [
+          `calls ${by ? `${by}()` : 'a function'} with`,
+          `What ${by ? `${by}()` : 'that function'} passes on of the loader's data`,
+        ],
+      }[how]
+      return {
+        message: `${id(route, '').trim()}: its default export ${is} ${component} of ${use.file}, an island because it calls ${use.hook}(). ${sent} is in the page's HTML.`,
         fix: `Return only what the page shows, or move the interactive part into a smaller component. If this is meant, add 'use island' to ${component} in ${use.file}, and this warning is gone.`,
-      },
-    ]
+      }
+    })
   }
   return [
     ...uses.filter((use) => !use.island).map(hookIssue),

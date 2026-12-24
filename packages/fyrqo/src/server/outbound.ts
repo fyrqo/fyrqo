@@ -138,6 +138,13 @@ function target(href: string, at: Limits): URL {
   return url
 }
 
+/** Sends one request, as the platform's `fetch` does. */
+type Send = (input: URL | Request, init: RequestInit) => Promise<Response>
+const platformSend: Send = (input, init) => globalThis.fetch(input, init)
+
+/** Why `fetchPublic` sends a request nowhere: the call ends with this error as it is. */
+export class RefusedAddress extends TypeError {}
+
 /** One call: its deadline, the caller's signal, and the origin whose turn it holds. */
 class Call {
   readonly signal: AbortSignal
@@ -148,6 +155,7 @@ class Call {
     timeoutMs: number,
     private readonly perHost: number,
     caller: AbortSignal | null,
+    private readonly send: Send,
   ) {
     const own = new AbortController()
     const reason = new DOMException(
@@ -175,10 +183,11 @@ class Call {
       throw this.signal.reason
     }
     try {
-      return await globalThis.fetch(input, { ...init, signal: this.signal })
+      return await this.send(input, { ...init, signal: this.signal })
     } catch (e) {
       if (this.signal.aborted) throw this.signal.reason
       // Node's own error is this one already, its reason in `cause`.
+      if (e instanceof RefusedAddress) throw e
       if (e instanceof TypeError && e.message === 'fetch failed') throw e
       throw new TypeError('fetch failed', { cause: e })
     }
@@ -398,7 +407,15 @@ function methodOf(request: Request): string {
 }
 
 /** `fetch` for the app's server code: the platform's, within `server.fetch` (see the module's comment). */
-export async function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+export const fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+  fetchWith(platformSend, input, init)
+
+/** The same call with each of its requests sent by `send`. */
+export async function fetchWith(
+  send: Send,
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
   const at = limits
   const href = input instanceof Request ? input.url : String(input)
   // The message the Rust runtime gives, not the platform's own (Bun's names no URL).
@@ -430,6 +447,7 @@ export async function fetch(input: RequestInfo | URL, init?: RequestInit): Promi
     at.timeoutMs,
     at.perHost,
     own === undefined && input instanceof Request ? input.signal : (own ?? null),
+    send,
   )
   try {
     let url = target(first.url, at)

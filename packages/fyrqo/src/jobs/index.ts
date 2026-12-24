@@ -37,6 +37,7 @@ export {
   type JobRecord,
   type MemoryQueueOptions,
   memoryQueue,
+  type QueueCounts,
   type QueueNames,
 } from './queue.ts'
 export {

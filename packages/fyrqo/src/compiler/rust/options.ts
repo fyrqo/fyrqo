@@ -12,6 +12,7 @@ import {
 } from '#router'
 import type { RateLimit } from '#router/rules'
 import { parseRules } from '#router/rules'
+import { channelLimit } from './channel-limits.ts'
 import { type Node, type Scope, unwrapTs } from './emit.ts'
 import { PortableError } from './errors.ts'
 import type { ModuleKind } from './kind.ts'
@@ -98,7 +99,8 @@ export function readOption(
   if (typeof ssr === 'boolean') options.ssr = ssr
   // The schema itself reaches the Rust runtime through operations.json.
   if (name === 'search') options.search = true
-  if (name === 'rateLimit') options.rateLimit = rateLimitOf(init, file, source)
+  if (kind === 'channel') Object.assign(options, channelLimit(name, init, file, source))
+  else if (name === 'rateLimit') options.rateLimit = rateLimitOf(init, file, source)
   const routed = kind !== 'job' && kind !== 'module'
   // The route's rules (RFC 0019 §7): a literal the build merges with its layouts' and methods'.
   if (name === 'rules' && routed) options.rules = rulesLiteral(init, file, source)
@@ -188,7 +190,9 @@ export function renderOptionOf(
   const v = literalValue(e)
   if (name === 'revalidate') {
     const revalidate = revalidateOf(v)
-    return revalidate ? { revalidate } : fail('`60` or `{ after: 60, stale: 600, tags: ["news"] }`')
+    return revalidate
+      ? { revalidate }
+      : fail('`60` or `{ after: 60, stale: 600, tags: ["news"], query: ["page"] }`')
   }
   const cache = cacheControlOf(cacheHeaderOf(v))
   return cache === undefined

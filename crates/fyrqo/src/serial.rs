@@ -57,7 +57,7 @@ enum Seen {
     Null,
     Bool(bool),
     Number(u64),
-    String(Arc<str>),
+    String(crate::js::Str),
 }
 
 /// Where a walk is, for the error it may end with.

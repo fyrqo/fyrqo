@@ -3,10 +3,11 @@
 //! `packages/fyrqo/src/jobs/sql.ts`, so a TypeScript server and a Rust one can share a queue (the parity fixture
 //! compares the text).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::queue::JobQueue;
+use super::queue::{JobQueue, QueueCount};
 use crate::data::Database;
 use crate::spec::JobRecord;
 use crate::{BoxFuture, Result, Value};
@@ -47,6 +48,11 @@ pub const SQL: &[(&str, &str)] = &[
     (
         "names",
         "SELECT name, COUNT(*) AS jobs FROM fyrqo_jobs WHERE state = 'queued' AND run_at <= ? AND held_until <= ? GROUP BY name",
+    ),
+    // From the index alone: it reads no job, however many there are.
+    (
+        "counts",
+        "SELECT name, state, COUNT(*) AS jobs FROM fyrqo_jobs WHERE state = 'failed' OR run_at <= ? GROUP BY name, state",
     ),
     (
         "failed",
@@ -259,6 +265,20 @@ impl JobQueue for DatabaseQueue {
             self.init().await?;
             let rows = self.db.query(sql("names"), &[ms(now), ms(now)]).await?;
             Ok(rows.iter().map(|row| (row.get("name").to_js_string(), row.get("jobs").to_number() as u64)).collect())
+        })
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn counts(&self, now: f64) -> BoxFuture<'_, Result<Option<Vec<QueueCount>>>> {
+        Box::pin(async move {
+            self.init().await?;
+            let mut names = BTreeMap::<String, (u64, u64)>::new();
+            for row in &self.db.query(sql("counts"), &[ms(now)]).await? {
+                let (waiting, dead) = names.entry(row.get("name").to_js_string()).or_default();
+                let jobs = row.get("jobs").to_number() as u64;
+                *(if row.get("state").to_js_string() == "failed" { dead } else { waiting }) = jobs;
+            }
+            let counts = names.into_iter();
+            Ok(Some(counts.map(|(name, (waiting, dead))| QueueCount { name, waiting, dead }).collect()))
         })
     }
     fn lock<'a>(&'a self, key: &'a str, now: f64, until: f64) -> BoxFuture<'a, Result<bool>> {

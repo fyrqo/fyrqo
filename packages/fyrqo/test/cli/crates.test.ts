@@ -253,6 +253,7 @@ test('the heap and CPU profilers, TLS and the HTTP client are in the Rust binary
   ])
   // The HTTP client only in a binary whose compiled code calls `fetch`.
   expect(serverFeatures({}, 'let x = fyrqo::fetch::fetch(&u, &i, &s).await?;')).toEqual(['fetch'])
+  expect(serverFeatures({}, 'fyrqo::fetch::fetch_public(&u, &i, &s).await?;')).toEqual(['fetch'])
   expect(serverFeatures({}, 'fyrqo::fetch::fetch_for(&ctx, &u, &i).await?')).toEqual(['fetch'])
   expect(serverFeatures({}, 'fyrqo::fetch::text(&r)')).toEqual([])
   const server = (toml: string) => toml.split('\n').find((l) => l.startsWith('fyrqo-server ='))
@@ -510,7 +511,8 @@ test("a crate's hooks called from the TS runtime: the context goes as JSON, loca
   if (!tenant || !stamp) throw new Error('the hooks are not exported')
   const set: [string, string][] = []
   const ctx = {
-    request: new Request('http://site.test/posts/a', { headers: { 'x-a': '1' } }),
+    request: new Request('http://site.test/es/posts/a', { headers: { 'x-a': '1' } }),
+    path: '/posts/a',
     params: { slug: 'a' },
     locals: { user: 'ada' },
     route: { id: '/posts/[slug]' },
@@ -525,7 +527,8 @@ test("a crate's hooks called from the TS runtime: the context goes as JSON, loca
     [
       {
         method: 'GET',
-        url: 'http://site.test/posts/a',
+        url: 'http://site.test/es/posts/a',
+        path: '/posts/a',
         headers: [['x-a', '1']],
         params: { slug: 'a' },
         locals: { user: 'ada' },

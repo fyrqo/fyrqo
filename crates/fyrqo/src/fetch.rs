@@ -12,6 +12,9 @@ use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use std::sync::{Arc, Mutex, RwLock};
 
+mod public;
+pub use public::{NO_PUBLIC_CLIENT, REFUSED, is_public, may_be_public};
+
 /// One request for a host to send: absolute, `http` or `https`, no redirect followed, its body whole.
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -108,7 +111,13 @@ fn type_error(message: impl Into<String>) -> Error {
 
 /// A failed exchange: `TypeError: fetch failed`, the host's reason as its cause (as undici and Bun give it). A host
 /// with no client says so in the message, which is about the build, not the network.
-fn failed(cause: String) -> Error {
+fn failed(cause: String, url: &url::Url) -> Error {
+    if cause == REFUSED {
+        return public::refused(url);
+    }
+    if cause == NO_PUBLIC_CLIENT {
+        return type_error(format!("fetchPublic: {NO_PUBLIC_CLIENT}"));
+    }
     if cause == NO_CLIENT {
         return type_error(format!("fetch: {NO_CLIENT}"));
     }
@@ -191,6 +200,14 @@ impl Deadline {
     }
 }
 
+/// Which of the host's clients a call goes through.
+#[derive(Clone, Copy, PartialEq)]
+enum To {
+    Anywhere,
+    /// Public addresses only (`fetchPublic`).
+    Public,
+}
+
 fn platform() -> Result<Arc<dyn crate::Platform>> {
     crate::platform::current().ok_or_else(|| type_error(format!("fetch: {NO_CLIENT}")))
 }
@@ -206,7 +223,34 @@ pub async fn fetch(url: &Value, init: &Value, signal_ms: &Value) -> Result<Value
 pub async fn fetch_for(ctx: &crate::Ctx, url: &Value, init: &Value) -> Result<Value> {
     let (platform, limits) = (ctx.platform.clone(), limits());
     let deadline = Deadline { visitor: true, ..deadline(&*platform, &limits, &Value::Undefined) };
-    call(platform, &limits, url, init, deadline).await
+    call(platform, &limits, url, init, deadline, To::Anywhere).await
+}
+
+/// `await fetchPublic(url, { method, headers, body })` (RFC 0045 §9): [`fetch`] for an address that a visitor typed. It
+/// goes to public addresses only. A name is looked up once, refused when any of its addresses is private, loopback,
+/// link-local, shared or reserved, and the connection goes to an address that was checked. Each redirect is checked the
+/// same way. A refusal is a `TypeError`.
+pub async fn fetch_public(url: &Value, init: &Value, signal_ms: &Value) -> Result<Value> {
+    fetch_public_on(platform()?, &limits(), url, init, signal_ms).await
+}
+
+/// [`fetch_public`] with `signal: ctx.request.signal`, as [`fetch_for`].
+pub async fn fetch_public_for(ctx: &crate::Ctx, url: &Value, init: &Value) -> Result<Value> {
+    let (platform, limits) = (ctx.platform.clone(), limits());
+    let deadline = Deadline { visitor: true, ..deadline(&*platform, &limits, &Value::Undefined) };
+    call(platform, &limits, url, init, deadline, To::Public).await
+}
+
+/// [`fetch_public`] through this platform, with these limits: what a host's tests call.
+pub async fn fetch_public_on(
+    platform: Arc<dyn crate::Platform>,
+    limits: &Limits,
+    url: &Value,
+    init: &Value,
+    signal_ms: &Value,
+) -> Result<Value> {
+    let deadline = deadline(&*platform, limits, signal_ms);
+    call(platform, limits, url, init, deadline, To::Public).await
 }
 
 /// [`fetch`] through this platform, with these limits: what a host's tests call.
@@ -218,7 +262,7 @@ pub async fn fetch_on(
     signal_ms: &Value,
 ) -> Result<Value> {
     let deadline = deadline(&*platform, limits, signal_ms);
-    call(platform, limits, url, init, deadline).await
+    call(platform, limits, url, init, deadline, To::Anywhere).await
 }
 
 async fn call(
@@ -227,12 +271,24 @@ async fn call(
     url: &Value,
     init: &Value,
     deadline: Deadline,
+    to: To,
 ) -> Result<Value> {
     let mut request = request(url, init)?;
+    if to == To::Public {
+        // The server is told the name that was checked.
+        request.headers.remove(http::header::HOST);
+    }
     check_target(&request.url, limits)?;
     for hops in 0.. {
         let sent = request.clone();
-        let exchange = deadline.within(&*platform, platform.fetch(sent)).await?.map_err(failed)?;
+        let exchange = match to {
+            To::Anywhere => platform.fetch(sent),
+            To::Public => {
+                public::check(&request.url)?;
+                platform.fetch_public(sent)
+            }
+        };
+        let exchange = deadline.within(&*platform, exchange).await?.map_err(|cause| failed(cause, &request.url))?;
         let location = exchange.headers.get(http::header::LOCATION).map(|l| address(l.as_bytes()));
         let Some(location) = location.filter(|_| matches!(exchange.status, 301 | 302 | 303 | 307 | 308)) else {
             return Ok(Value::Response(Arc::new(Response {
@@ -403,7 +459,9 @@ async fn read(res: &Value) -> Result<Bytes> {
         Err(BodyError::TooLarge) => {
             Err(type_error(format!("fetch: the response is over {} bytes (server.fetch.responseBytes)", res.limit)))
         }
-        Err(BodyError::Failed(cause)) => Err(failed(cause)),
+        Err(BodyError::Failed(cause)) => {
+            Err(Error::Thrown { name: "TypeError", message: "fetch failed".into(), cause: Some(cause) })
+        }
     }
 }
 

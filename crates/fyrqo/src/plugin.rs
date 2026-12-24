@@ -38,8 +38,8 @@ pub struct RunningApp {
 }
 
 impl RunningApp {
-    /// Runs `onStart` or `onStop` of `src/hooks.ts`: with `{ env }`, and a context of no request that holds the stores.
-    fn run(&self, hook: &JobFn) -> BoxFuture<'static, Result<Value>> {
+    /// Runs `onStart`, `onStop` or `ready` of `src/hooks.ts`: with `{ env }`, and a context of no request that holds the stores.
+    pub(crate) fn run(&self, hook: &JobFn) -> BoxFuture<'static, Result<Value>> {
         let mut ctx = Ctx::detached();
         ctx.kv = Some(self.kv.clone());
         ctx.db.clone_from(&self.db);

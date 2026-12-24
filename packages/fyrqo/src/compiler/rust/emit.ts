@@ -16,6 +16,8 @@ import {
   VOID_ELEMENTS,
 } from '../html.ts'
 import { ANSWERS, EXIT, leavingNames, outcomes } from './answers.ts'
+import { isCallback } from './callbacks.ts'
+import { channelCall } from './channels.ts'
 import { logged } from './console.ts'
 import { readIsoDate } from './date.ts'
 import {
@@ -29,6 +31,7 @@ import {
   notPortableBinding,
   PortableError,
 } from './errors.ts'
+import { REQUEST } from './exports.ts'
 import {
   fetchCall,
   isFetchCall,
@@ -60,9 +63,11 @@ import {
   withContextFields,
 } from './members.ts'
 import { inherited, type Method, methodOf, notPortableMethod } from './methods.ts'
+import { type Source, warnOfPassed } from './passed.ts'
 import { callsGiven, notWaitedFor, PROMISE_METHODS, shownIn } from './promises.ts'
 import type { Origin } from './reads.ts'
 import { boxedName } from './recursion.ts'
+import { sessionWait } from './session.ts'
 import { stateTransform } from './state.ts'
 import {
   type StoreMember,
@@ -113,7 +118,7 @@ export type Binding =
   | { kind: 'accessor'; rust: string }
   /** `boxed`: it can come to call itself, so its future is boxed (`recursion.ts`). */
   | { kind: 'component'; path: string; boxed?: true }
-  | { kind: 'fn'; path: string; async: boolean; params: number; boxed?: true }
+  | { kind: 'fn'; path: string; async: boolean; params: number; boxed?: true; source?: Source }
   | { kind: 'builtin'; name: string }
   | { kind: 'rust'; path: string /** `#[fyrqo::export]` JSON wrapper. */; wrapper?: string }
   /** `app`: the context of no request that `onStart` and `onStop` get, which holds the stores. */
@@ -801,9 +806,14 @@ export class Emitter {
       'session.set': `${c}.session_set(${key}, &${a[1] ?? u})?`,
       'session.delete': `${c}.session_delete(${key})?`,
       'session.regenerate': `${c}.session_regenerate()?`,
-      'session.destroy': `${c}.session_destroy()?`,
+      'session.destroy': `${c}.session_destroy${a[0] ? `_with(&${a[0]})` : '()'}?`,
       'session.authAge': `${c}.session_auth_age()?`,
     }
+    if (which === 'session' && m === 'regenerate' && a[0])
+      this.fail(
+        e,
+        '`regenerate()` with options must be awaited: `await ctx.session.regenerate(…)`.',
+      )
     const call = calls[`${which}.${m}`]
     if (!call)
       this.fail(callee.property, `\`ctx.${which}.${m}()\` is not portable to the Rust runtime.`)
@@ -874,6 +884,7 @@ export class Emitter {
     if (a === 'locals' && field) return `${c}.local(${rustStr(field)})`
     if (a === 'nonce' && path.length === 1) return `${c}.nonce()`
     if (a === 'requestId' && path.length === 1) return `fyrqo::Value::str(${c}.request_id())`
+    if (a === 'path' && path.length === 1) return `fyrqo::Value::str(${c}.path())`
     if (a === 'route' && path.length === 1) return `${c}.route_value()`
     if (a === 'route' && field === 'id') return `${c}.route_value().get("id")`
     if (a === 'job' && field) return `${c}.to_value().get("job").read(${rustStr(field)})?`
@@ -949,7 +960,7 @@ export class Emitter {
     return undefined
   }
 
-  /** `conn.emit/join/leave/broadcast/set/presence(…)`, `conn.to(room).emit(…)`, `conn.url.searchParams.get(k)`. */
+  /** `conn.emit/join/leave/broadcast/set/presence(…)`, `conn.url.searchParams.get(k)`. */
   private connCall(e: Node, callee: Node, scope: Scope): string | undefined {
     const method = callee.property.name as string
     const obj = unwrapTs(callee.object)
@@ -971,19 +982,6 @@ export class Emitter {
           return `${b.rust}.presence(&${a[0] ?? u})`
       }
       this.fail(callee, `\`conn.${method}()\` is not part of the portable connection API.`)
-    }
-    // conn.to(room).emit(event, data)
-    if (obj.type === 'CallExpression' && method === 'emit') {
-      const inner = unwrapTs(obj.callee)
-      if (inner.type === 'MemberExpression' && !inner.computed && inner.property.name === 'to') {
-        const root = unwrapTs(inner.object)
-        const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
-        if (b?.kind === 'conn') {
-          const room = this.args(obj, scope)[0] ?? u
-          const a = args()
-          return `{ ${b.rust}.to(&${room}).emit(&${a[0] ?? u}, &${a[1] ?? 'fyrqo::Value::Null'}); fyrqo::Value::Undefined }`
-        }
-      }
     }
     // conn.url.searchParams.get(name)
     if (
@@ -1066,11 +1064,26 @@ export class Emitter {
     })
   }
 
+  /** A call of an endpoint of a crate with the request it answers: `item$request(ctx, id)`. */
+  private endpointCall(e: Node, wrapper: string | undefined, scope: Scope): string {
+    const [first, ...rest] = e.arguments
+    const holder = scope.get(first?.name)
+    if (holder?.kind !== 'ctx') return this.fail(e, `\`${e.callee.name}\` takes the \`ctx\` first.`)
+    const args = this.args({ ...e, arguments: rest }, scope)
+    const call = `fyrqo::endpoint::call(${wrapper}, &${holder.rust}, &[${args.join(', ')}])`
+    return `${this.settled(e, call)}?`
+  }
+
   /** A call of a function of the app, as the `Result` it gives: a value, or how it ended (`fyrqo::answers::Exit`). */
   private ownCall(e: Node, fn: Extract<Binding, { kind: 'fn' }>, scope: Scope): string {
     this.ctx.uses.add(fn.path)
     this.calls = true
     const args = this.args(e, scope)
+    const given: Node[] = e.arguments
+    for (const [i, arg] of given.entries()) {
+      const shape = fn.source && this.shapeOf(arg, scope)
+      if (fn.source && shape) warnOfPassed(fn.source, i, shape, this.ctx)
+    }
     while (args.length < fn.params) args.push(U)
     const call = `${fn.boxed ? boxedName(fn.path) : fn.path}(${args.join(', ')})`
     return fn.async ? this.settled(e, call) : call
@@ -1094,6 +1107,7 @@ export class Emitter {
       if (b?.kind === 'fn') return `${this.ownCall(e, b, scope)}?`
       if (b?.kind === 'rust') {
         this.ctx.uses.add(b.path)
+        if (b.path.endsWith(REQUEST)) return this.endpointCall(e, b.wrapper, scope)
         const args = this.args(e, scope)
         if (b.wrapper)
           return `${this.settled(e, `fyrqo::bridge::call_export(${b.wrapper}, &[${args.join(', ')}])`)}?`
@@ -1110,7 +1124,7 @@ export class Emitter {
       return this.globalCall(name, e, scope)
     }
     if (callee.type === 'MemberExpression' && !callee.computed) {
-      const connCall = this.connCall(e, callee, scope)
+      const connCall = channelCall(this, e, callee, scope) ?? this.connCall(e, callee, scope)
       if (connCall) return connCall
       const fetched = responseCall(this, e, scope)
       if (fetched) return fetched
@@ -1364,7 +1378,7 @@ export class Emitter {
    * The `fyrqo::Error` of `error(…)`, `notFound(…)`, `redirect(…)` or `new Error(…)`: what throwing it gives, and
    * what `fyrqo::answers::caught` makes a value of. `undefined` for any other expression.
    */
-  private errorOf(e: Node, scope: Scope): string | undefined {
+  errorOf(e: Node, scope: Scope): string | undefined {
     const callee =
       e.type === 'CallExpression' || e.type === 'NewExpression' ? unwrapTs(e.callee) : undefined
     if (callee?.type !== 'Identifier') return undefined
@@ -1446,10 +1460,12 @@ export class Emitter {
         const args = a()
         return `fyrqo::Value::str(fyrqo::router::href(&${args[0] ?? 'fyrqo::Value::Undefined'}, &${args[1] ?? 'fyrqo::Value::Undefined'}, &${args[2] ?? 'fyrqo::Value::Undefined'})?)`
       }
+      case 'endSessions':
       case 'revalidatePath':
       case 'revalidateTag':
       case 'sign':
       case 'verifyWebhook':
+      case 'fetchPublic':
         return this.fail(e, `\`${name}()\` must be awaited: \`await ${name}(…)\`.`)
       default:
         return this.fail(e, `\`${name}\` is not portable.`)
@@ -1799,6 +1815,8 @@ export class Emitter {
     const read = arg.type === 'CallExpression' ? responseRead(this, arg, scope) : undefined
     if (read) return read
     if (arg.type === 'CallExpression') {
+      const session = sessionWait(this, arg, scope)
+      if (session) return session
       const callee = unwrapTs(arg.callee)
       if (callee.type === 'Identifier') {
         const b = scope.get(callee.name)
@@ -2990,7 +3008,8 @@ export class Emitter {
         const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
         if (expr.type === 'JSXEmptyExpression') value = 'fyrqo::Value::Undefined'
         else if (name === 'ref') continue
-        else if (/^on[A-Z:]/.test(name) && this.callbackProp(expr, scope)) continue
+        else if (/^on[A-Z:]/.test(name) && isCallback(expr, { scope, file: this.ctx.file }))
+          continue
         else value = this.expr(expr, scope)
       }
       entries.push(`(${rustStr(name)}.to_string(), ${value})`)
@@ -3008,23 +3027,6 @@ export class Emitter {
     if (groups.length === 1)
       return spread ? `fyrqo::js::props(${groups[0]})` : (groups[0] as string)
     return `fyrqo::js::merge(vec![${groups.join(', ')}])`
-  }
-
-  /** Whether the value of an `on…` prop is a function, or may be one. The server has no use for it: it is left out. */
-  private callbackProp(expr: Node, scope: Scope): boolean {
-    const e = unwrapTs(expr)
-    if (isFn(e)) return true
-    const oneOf = (nodes: Node[]): boolean => nodes.some((n) => this.callbackProp(n, scope))
-    if (e.type === 'ConditionalExpression') return oneOf([e.consequent, e.alternate])
-    if (e.type === 'LogicalExpression') return oneOf([e.left, e.right])
-    if (e.type === 'CallExpression') {
-      // `debounce(save, 200)` and `save.bind(null, 1)` make a function of another; `price(item)` gives data.
-      const callee = unwrapTs(e.callee)
-      if (callee.type !== 'MemberExpression') return oneOf(e.arguments)
-      return callee.property.name === 'bind' && this.callbackProp(callee.object, scope)
-    }
-    const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
-    return b?.kind === 'closure' || b?.kind === 'fn' || b?.kind === 'rust'
   }
 
   private attr(node: Node, name: string): Node | null | undefined {

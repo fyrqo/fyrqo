@@ -300,6 +300,31 @@ test("the app's own CDN purge (cdn in src/hooks.ts) is left out of the Rust buil
   expect(app.code).not.toContain('Surrogate-Key')
 })
 
+test('whose a session is: regenerate and destroy with options, and endSessions', () => {
+  const code = emitEndpoint(`
+    import { endSessions, json } from 'fyrqo/server'
+    export async function POST(ctx) {
+      const { id } = await ctx.request.json()
+      await ctx.session.regenerate({ owner: id, others: 'end' })
+      await endSessions(ctx, id)
+      ctx.session.destroy({ everywhere: true })
+      return json({ ok: true })
+    }`)
+  expect(code).toMatch(/ctx\.session_regenerate_with\(&.*"owner".*"others".*\)\.await\?/)
+  expect(code).toMatch(/ctx\.end_sessions_of\(&.*id.*\)\.await\?/)
+  expect(code).toMatch(/ctx\.session_destroy_with\(&.*"everywhere".*\)\?/)
+  const refused = (line: string) => () =>
+    emitEndpoint(`
+      import { endSessions, json } from 'fyrqo/server'
+      export async function POST(ctx) {
+        ${line}
+        return json({ ok: true })
+      }`)
+  expect(refused("ctx.session.regenerate({ owner: 'a' })")).toThrow('must be awaited')
+  expect(refused("endSessions(ctx, 'a')")).toThrow('must be awaited')
+  expect(refused("await endSessions({ kv: ctx.kv }, 'a')")).toThrow('takes the context')
+})
+
 test('ctx.cookies and ctx.session compile to the Rust context', () => {
   const code = emitEndpoint(`
     import { json } from 'fyrqo/server'
@@ -1146,6 +1171,13 @@ test('a hook list that names anything but functions of the module is not portabl
   )
 })
 
+test('ctx.path reads the path the route was found by', () => {
+  const code = emitEndpoint(
+    `import { json } from 'fyrqo/server'\nexport async function GET(ctx) { return json({ path: ctx.path, admin: ctx.path.startsWith('/admin') }) }`,
+  )
+  expect(code).toContain('fyrqo::Value::str(ctx.path())')
+})
+
 test('ctx.route reads the route id the runtime set', () => {
   const code = emitEndpoint(
     `import { json } from 'fyrqo/server'\nexport async function GET(ctx) { return json({ id: ctx.route.id, route: ctx.route }) }`,
@@ -1200,7 +1232,7 @@ test("a channel's `before` hooks and a crate's #[fyrqo::before]/#[fyrqo::after] 
   expect(app.code).not.toContain('.handler("gate"')
 })
 
-test('plugin rules, plugins and onStart / onStop (RFC 0031): wired only where written', async () => {
+test('plugin rules, plugins, onStart / onStop (RFC 0031) and ready: wired only where written', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-rs-'))
   const files: Record<string, string> = {
     'src/routes/(admin)/+layout.tsx':
@@ -1213,7 +1245,7 @@ test('plugin rules, plugins and onStart / onStop (RFC 0031): wired only where wr
     'src/routes/plain/+server.ts':
       "import { json } from 'fyrqo/server'\nexport function GET() { return json({}) }",
     'src/hooks.ts':
-      'export async function onStart({ env }) { return env.DB }\nexport function onStop() { return 1 }',
+      'export async function onStart({ env }) { return env.DB }\nexport function onStop() { return 1 }\nexport const ready = async (app) => { await app.kv.get("up") }',
   }
   for (const [f, s] of Object.entries(files)) {
     mkdirSync(dirname(join(root, f)), { recursive: true })
@@ -1256,6 +1288,9 @@ test('plugin rules, plugins and onStart / onStop (RFC 0031): wired only where wr
   )
   expect(app.code).toContain(
     'b = b.on_stop_ctx(fyrqo::jobs::job_fn(|c, v| async move { Ok(m_src_hooks::f_onStop(c, v).await?) }));',
+  )
+  expect(app.code).toContain(
+    'b = b.ready_ctx(fyrqo::jobs::job_fn(|c, v| async move { Ok(m_src_hooks::f_ready(c, v).await?) }));',
   )
   // Nothing for routes without rules, and no plugin lines without plugins.
   expect(ruleSet('plain')).toBeUndefined()
@@ -1354,11 +1389,45 @@ test('portable server rendering keeps values from untrack and data props beginni
   expect(code).not.toContain('onClick')
   expect(code).toContain('Number(5')
 })
+test('a function of the app that reads what a value of Fyrqo lacks is named in a warning', () => {
+  const warned = (code: string): string[] => {
+    const tsOnly: string[] = []
+    const scan = scanModule('/app/src/routes/+page.tsx', 'src/routes/+page.tsx', code)
+    emitModule(scan, { resolve: () => undefined, tsOnly })
+    return tsOnly
+  }
+  const caught = (text: string): string[] =>
+    warned(`${text}
+ export async function loader(ctx) { try { return ctx.params.x.y } catch (e) { return text(e) + text(e) } }
+ export default () => <p />`)
+  expect(caught('const text = (e) => e.mesage')).toEqual([
+    '/app/src/routes/+page.tsx:1:23: `mesage` of a caught error is not portable: the Rust runtime has `name`, `message` and `status`. /app/src/routes/+page.tsx calls this function with one, and it reads `undefined` then.',
+  ])
+  expect(caught('const text = ({ message, code }) => message + code')).toHaveLength(1)
+  expect(caught('function text(e) { const { code } = e; return code }')).toHaveLength(1)
+  for (const fine of [
+    'const text = (e) => e.name + e.message.toUpperCase() + e.status + e.stack + e.toString()',
+    'const text = (e) => [{ code: 1 }].map((e) => e.code).length',
+    'const text = ({ message }) => message',
+  ])
+    expect(caught(fine)).toEqual([])
+  const head = (title: string): string[] =>
+    warned(`const title = (all) => ${title}
+ export function head(all) { return { title: title(all) } }
+ export default () => <p />`)
+  expect(head('all.requestId + all.url.hash')).toEqual([
+    expect.stringContaining('`head` has no `requestId` on the Rust runtime'),
+    expect.stringContaining('`hash` of a URL is not portable'),
+  ])
+  expect(head("all.data.name + all.url.pathname + all.url.searchParams.get('q')")).toEqual([])
+})
 test('a handler that is chosen, or made of another function, is left out like any other', () => {
   const page = (attrs: string): string =>
     emit(`import debounce from 'lodash/debounce'
  function Badge(p) { return <i>{p.onSale}</i> }
  const price = (item) => item * 2
+ const later = (fn, _ms) => fn
+ const soon = (fn) => later(fn, 1)
  export default function Page(p) { const go = (n) => n; return <Badge onSale={price(4)} ${attrs}/> }`)
   const plain = page('')
   expect(plain).toMatch(/"onSale"\.to_string\(\), [\w:]*f_price\(/)
@@ -1367,10 +1436,48 @@ test('a handler that is chosen, or made of another function, is left out like an
     'p.can && (() => go(1))',
     'debounce(() => go(1), 200)',
     'debounce(go, 200)',
+    'later(() => go(1), 200)',
+    'soon(go)',
     'go.bind(null, 1)',
     'p.onClick ?? (() => {})',
   ])
     expect(page(`onClick={${handler}}`)).toBe(plain)
+})
+test('data of an on… prop reaches the component, or stops the build, when its call takes a function', () => {
+  const page = (value: string, before = ''): string => `import { untrack } from 'fyrqo'
+ function Badge(p) { return <i>{p.onSale}</i> }
+ const isNew = (row) => row.new
+ const pick = (rows, test) => rows[0]
+ ${before}
+ export default function Page(p) { return <Badge onSale={${value}} /> }`
+  expect(emit(page('untrack(() => p.sale)'))).toContain('("onSale".to_string(), v_p.get("sale"))')
+  const refused = (source: string): string[] => {
+    const clientOnlyIslands: string[] = []
+    const scan = scanModule('/app/src/routes/+page.tsx', 'src/routes/+page.tsx', source)
+    emitModule(scan, { resolve: () => undefined, clientOnlyIslands })
+    return clientOnlyIslands
+  }
+  expect(refused(page('pick(p.rows, isNew)'))).toEqual([
+    expect.stringMatching(/`isNew` can't be used as a value here/),
+  ])
+  expect(refused(page('uniqBy(p.rows, isNew)', "import uniqBy from 'lodash/uniqBy'"))).toEqual([
+    expect.stringMatching(/can only use Fyrqo built-ins/),
+  ])
+  // What a function of the component gives is read in its code.
+  const local = (code: string): string =>
+    emit(`import debounce from 'lodash/debounce'
+ function Badge(p) { return <i>{p.onSale}</i> }
+ export default function Page(p) { ${code} return <Badge onSale={wrap(() => p.sale, 1)} /> }`)
+  const plain = local('const wrap = (f) => f;')
+  expect(plain).toContain('c_Badge(r.clone()')
+  expect(plain).not.toContain('"onSale".to_string()')
+  for (const code of [
+    'const wrap = (f) => () => f();',
+    'const wrap = (f, ms) => debounce(f, ms);',
+    'function wrap(f) { const later = () => f(); if (p.now) return f; return later }',
+  ])
+    expect(local(code)).toBe(plain)
+  expect(local('const wrap = (f, n) => n;')).not.toBe(plain)
 })
 test('a mark that turns the direction of text is written as its number', () => {
   const turns = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]

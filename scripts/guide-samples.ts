@@ -338,7 +338,10 @@ export async function translate(app: App): Promise<void> {
   for (const [path, file] of files) if (path.startsWith('server/')) put(app, path, file)
   for (let done = false; !done; ) {
     try {
-      await writeRustCrate(await loadConfig(dir), () => {})
+      const config = await loadConfig(dir)
+      // A page shows a plugin before its Rust half, without which the build of an app stops.
+      const plugins = config.plugins.map((p) => ({ ...p, rust: p.rust ?? false }))
+      await writeRustCrate({ ...config, plugins }, () => {})
       done = true
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)

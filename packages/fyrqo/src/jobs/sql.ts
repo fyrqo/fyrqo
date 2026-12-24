@@ -31,6 +31,8 @@ export const SQL = {
   dead: `UPDATE ${T} SET state = 'failed', job_key = NULL, held_until = 0, error = ?, failed_at = ? WHERE id = ? AND attempts <= ?`,
   release: `UPDATE ${T} SET held_until = 0, attempts = attempts - 1 WHERE id = ? AND attempts = ?`,
   names: `SELECT name, COUNT(*) AS jobs FROM ${T} WHERE state = 'queued' AND run_at <= ? AND held_until <= ? GROUP BY name`,
+  // From the index alone: it reads no job, however many there are.
+  counts: `SELECT name, state, COUNT(*) AS jobs FROM ${T} WHERE state = 'failed' OR run_at <= ? GROUP BY name, state`,
   failed: `SELECT ${COLUMNS} FROM ${T} WHERE state = 'failed' ORDER BY failed_at DESC LIMIT ?`,
   retry: `UPDATE ${T} SET state = 'queued', attempts = 0, run_at = ?, held_until = 0, error = NULL, failed_at = NULL WHERE id = ? AND state = 'failed'`,
   unlockTick: `DELETE FROM ${L} WHERE lock_key = ? AND held_until = ?`,

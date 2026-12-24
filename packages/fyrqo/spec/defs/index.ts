@@ -218,6 +218,10 @@ const RuleRevalidate = s
         'Seconds past fresh a stale copy may be served; `false`: never. Default `app.revalidate.stale`.',
       ),
     tags: s.array(s.string()).default([]).describe('Names `revalidateTag()` drops the copies by.'),
+    query: s
+      .array(s.string())
+      .optional()
+      .describe('The query parameters that make a copy of their own. Default: all of them.'),
   })
   .named('RuleRevalidate')
   .describe('`revalidate` as an object (`60` is `{ after: 60 }`).')
@@ -1290,7 +1294,17 @@ const LimitOptions = s
       .describe('Milliseconds to receive the whole request. Default 60 000.'),
     keepAliveTimeout: u64()
       .optional()
-      .describe('Seconds an idle keep-alive connection stays open. Default 5.'),
+      .describe(
+        'Seconds an idle keep-alive connection stays open. Default 5, or 75 where `connections` holds.',
+      ),
+    requests: u64()
+      .optional()
+      .describe('Requests that run at once; more wait in `queue`. Default 0, no limit.'),
+    connections: u64()
+      .optional()
+      .describe(
+        'Connections open at once on Node and the Rust server; one more closes the longest idle one. Default 0, no limit.',
+      ),
   })
   .named('LimitOptions')
 
@@ -1477,11 +1491,15 @@ const ServeOptions = s
     health: s
       .union([
         Env(s.boolean()),
-        s.object({ path: s.string().optional(), readyPath: s.string().optional() }),
+        s.object({
+          path: s.string().optional(),
+          readyPath: s.string().optional(),
+          timeout: u64().optional(),
+        }),
       ])
       .optional()
       .describe(
-        'Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished. Off by default.',
+        'Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished, and while its `ready` fails or takes longer than `timeout` ms. Off by default.',
       ),
     metrics: s
       .union([
@@ -1490,7 +1508,7 @@ const ServeOptions = s
       ])
       .optional()
       .describe(
-        'Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default.',
+        'Prometheus metrics: request counts by method and status, a duration histogram, requests in flight, ISR states and the background jobs. Off by default.',
       ),
     profile: s
       .union([
@@ -1681,6 +1699,9 @@ const Problem = s
     status: nonNeg().max(999),
     detail: s.string().optional(),
     errors: s.array(Issue).optional().describe('Each failing field.'),
+    retryAfter: u64()
+      .optional()
+      .describe('Past a limit of a channel: the seconds until it may be asked again.'),
   })
   .named('Problem')
   .describe('An RFC 9457 problem body (`application/problem+json`).')
@@ -1706,7 +1727,13 @@ const ServerFrame = s
     }),
     s.object({ t: s.literal('emit'), e: s.string(), d: s.unknown() }),
     s.object({ t: s.literal('rpc'), id: nonNeg(), d: s.unknown() }),
-    s.object({ t: s.literal('error'), id: nonNeg().optional(), problem: Problem }),
+    s.object({
+      t: s.literal('error'),
+      id: nonNeg().optional(),
+      problem: Problem,
+      // The server ends the connection (`conn.close(error(401))`), and the client does not open it again by itself.
+      end: s.boolean().optional(),
+    }),
     s.object({ t: s.literal('pong') }),
   ])
   .named('ServerFrame')

@@ -23,8 +23,17 @@ export interface PathCheck {
  */
 export type Comparison = 'whole' | 'start' | 'part' | 'pattern' | 'constant'
 
-/** Whether something has several addresses of which only some pass a comparison with `text`. */
-export type HasOthers = (text: string, how: Comparison) => boolean
+/** A text that the path is compared with, and how. */
+export interface Compared {
+  text: string
+  how: Comparison
+}
+
+/**
+ * Whether something has several addresses of which only some pass a comparison with `text`. `beside`: the other texts that
+ * count like it, as in a list (`['/admin', '/v1/admin'].includes(path)`) or in `path === '/admin' || path === '/v1/admin'`.
+ */
+export type HasOthers = (text: string, how: Comparison, beside: readonly Compared[]) => boolean
 
 /** What a value holds: the request's URL, its path (or a part of the path), or anything else. */
 type Kind = 'url' | 'path' | undefined
@@ -46,6 +55,10 @@ interface File {
   imports: Map<string, string>
   /** Functions written as `const name = () => {}`. */
   named: Map<AnyNode, string>
+  /** For a comparison that stands beside others: what those compare the path with. */
+  beside: Map<AnyNode, Compared[]>
+  /** For a function that gets each item of a list, `LIST.some((p) => …)`: the list. */
+  items: Map<AnyNode, AnyNode>
   found: AnyNode[]
 }
 
@@ -61,6 +74,8 @@ const DECODERS = new Set(['decodeURI', 'decodeURIComponent', 'String'])
 /** `path.startsWith(x)`, and `x.test(path)`. */
 const ON_PATH = new Set(['endsWith', 'includes', 'indexOf', 'match', 'search', 'startsWith'])
 const WITH_PATH = new Set(['exec', 'has', 'includes', 'indexOf', 'test'])
+/** Methods that ask a function about each item of a list. */
+const OF_LIST = new Set(['every', 'filter', 'find', 'some'])
 /** What asks a table for an address: `RULES.get(path)`, `ADMIN.test(ctx.url)`. */
 const IN_TABLE = new Set(['exec', 'get', 'has', 'test'])
 
@@ -137,35 +152,92 @@ function bind(pattern: unknown, kind: Kind, scope: Scope): void {
     }
 }
 
+/** `section` of `section + '/'` and of `${section}/`, which stands for what is below it. */
+function withoutSlash(e: AnyNode | undefined): AnyNode | undefined {
+  if (e?.type === 'BinaryExpression')
+    return e.operator === '+' && plain(e.right)?.value === '/' ? plain(e.left) : e
+  const [of, more] = e?.type === 'TemplateLiteral' ? asNodes(e.expressions) : []
+  const around = asNodes(e?.quasis).map((q) => Reflect.get(Object(q.value), 'cooked'))
+  return of && !more && around.join('') === '/' && around[1] === '/' ? plain(of) : e
+}
+
+/** The entries of `['/a', '/b']` and of `new Set(['/a', '/b'])`. */
+function entriesOf(e: AnyNode | undefined): AnyNode[] {
+  const isSet = e?.type === 'NewExpression' && nameOf(e.callee) === 'Set'
+  const list = isSet ? plain(asNodes(e.arguments)[0]) : e
+  return list?.type === 'ArrayExpression' ? asNodes(list.elements) : []
+}
+
+/** The source of a regular expression. */
+function patternOf(e: AnyNode | undefined): string | undefined {
+  const source: unknown =
+    typeof e?.regex === 'object' && e.regex ? Reflect.get(e.regex, 'pattern') : undefined
+  return typeof source === 'string' ? source : undefined
+}
+
+/** The texts in what a path is compared with: its own, or those of a list. */
+function textsIn(value: unknown, how: Comparison): Compared[] {
+  const e = plain(value)
+  const pattern = patternOf(e)
+  if (pattern !== undefined) return [{ text: pattern, how: 'pattern' }]
+  if (typeof e?.value === 'string') return [{ text: e.value, how }]
+  return entriesOf(e).flatMap((entry) => textsIn(entry, how))
+}
+
+/** What stands for one of `values`: the texts of all others. */
+const others = (values: readonly unknown[], one: unknown, how: Comparison): Compared[] =>
+  values.flatMap((v) => (v === one ? [] : textsIn(v, how)))
+
 /**
  * Whether what a path is compared with can name a page: `'/admin'`, a list that has it, or a variable, not `'/'`,
  * `'.png'`, `'/_x'`, or an address that is the only one. A constant names what it holds.
  */
-function namesPage(value: unknown, scope: Scope, file: File, how: Comparison): boolean {
+function namesPage(
+  value: unknown,
+  scope: Scope,
+  file: File,
+  how: Comparison,
+  beside: readonly Compared[] = [],
+): boolean {
   const e = plain(value)
-  const name = nameOf(e)
+  const name = nameOf(withoutSlash(e))
   if (name) return name !== 'undefined' && !scopeOf(name, scope)?.others.has(name)
-  const isSet = e?.type === 'NewExpression' && nameOf(e.callee) === 'Set'
-  const list = isSet ? plain(asNodes(e.arguments)[0]) : e
-  const entries = list?.type === 'ArrayExpression' ? asNodes(list.elements) : []
+  const entries = entriesOf(e)
   // An empty list is filled later, with who knows what.
-  if (entries.length) return entries.some((entry) => isPage(entry, scope, file, how))
+  if (entries.length)
+    return entries.some((entry) =>
+      isPage(entry, scope, file, how, [...beside, ...others(entries, entry, how)]),
+    )
   if (e?.type !== 'Literal') return e !== undefined
-  const pattern: unknown = typeof e.regex === 'object' && e.regex && Reflect.get(e.regex, 'pattern')
-  if (typeof pattern === 'string')
+  const pattern = patternOf(e)
+  if (pattern !== undefined)
     return (
       !pattern.startsWith('\\.') &&
       /[a-z]/i.test(pattern.replace(/\\./g, '')) &&
-      file.hasOthers(pattern, 'pattern')
+      file.hasOthers(pattern, 'pattern', beside)
     )
   return (
-    typeof e.value === 'string' && /^\/*[\p{L}\p{N}]/u.test(e.value) && file.hasOthers(e.value, how)
+    typeof e.value === 'string' &&
+    /^\/*[\p{L}\p{N}]/u.test(e.value) &&
+    file.hasOthers(e.value, how, beside)
   )
 }
 
 /** The same for a whole address. `'/'` is one, and the home page has others too: `/es`. */
-const isPage = (value: unknown, scope: Scope, file: File, how: Comparison = 'whole'): boolean =>
-  plain(value)?.value === '/' ? file.hasOthers('/', 'whole') : namesPage(value, scope, file, how)
+const isPage = (
+  value: unknown,
+  scope: Scope,
+  file: File,
+  how: Comparison = 'whole',
+  beside: readonly Compared[] = [],
+): boolean =>
+  plain(value)?.value === '/'
+    ? file.hasOthers('/', 'whole', beside)
+    : namesPage(value, scope, file, how, beside)
+
+/** Whether one of `values`, which count alike, is the address of a page. */
+const somePage = (values: readonly unknown[], scope: Scope, file: File): boolean =>
+  values.some((v) => isPage(v, scope, file, 'whole', others(values, v, 'whole')))
 
 /** `{ '/admin': … }`, `new Map([['/admin', …]])`, a `URLPattern`, or a constant that is one. */
 function isTable(value: unknown, scope: Scope, file: File): boolean {
@@ -173,15 +245,80 @@ function isTable(value: unknown, scope: Scope, file: File): boolean {
   const name = nameOf(e)
   if (name) return scopeOf(name, scope)?.tables.has(name) ?? false
   if (e?.type === 'ObjectExpression')
-    return asNodes(e.properties).some(
-      ({ key, computed }) =>
-        (computed || asNode(key)?.type === 'Literal') && isPage(key, scope, file),
+    return somePage(
+      asNodes(e.properties)
+        .filter(({ key, computed }) => computed || asNode(key)?.type === 'Literal')
+        .map(({ key }) => key),
+      scope,
+      file,
     )
   const made = e?.type === 'NewExpression' ? nameOf(e.callee) : undefined
   if (made !== 'Map') return made === 'URLPattern'
-  return asNodes(plain(asNodes(e?.arguments)[0])?.elements).some((entry) =>
-    isPage(asNodes(entry.elements)[0], scope, file),
+  const entries = asNodes(plain(asNodes(e?.arguments)[0])?.elements)
+  return somePage(
+    entries.map((entry) => asNodes(entry.elements)[0]),
+    scope,
+    file,
   )
+}
+
+/** The path compared with a value: `path === '/admin'`, `path.startsWith('/admin')`, `PRIVATE.includes(path)`. */
+function comparison(
+  node: AnyNode,
+  scope: Scope,
+): { value: unknown; how: Comparison; whole?: true } | undefined {
+  const isPath = (v: unknown): boolean => kindOf(v, scope) === 'path'
+  if (node.type === 'BinaryExpression') {
+    if (!EQUALITY.has(String(node.operator)) || isPath(node.left) === isPath(node.right))
+      return undefined
+    return { value: isPath(node.left) ? node.right : node.left, how: 'whole', whole: true }
+  }
+  const callee = node.type === 'CallExpression' ? plain(node.callee) : undefined
+  if (callee?.type !== 'MemberExpression') return undefined
+  const method = property(callee) ?? ''
+  const [first] = asNodes(node.arguments)
+  const on = kindOf(callee.object, scope)
+  if (on) {
+    const text = plain(first)?.value
+    // `url.href.includes('/admin')`: the only string that a URL gives as it is.
+    const reads = on === 'path' || (typeof text === 'string' && text[0] === '/')
+    return reads && ON_PATH.has(method)
+      ? { value: first, how: method === 'startsWith' ? 'start' : 'part' }
+      : undefined
+  }
+  return WITH_PATH.has(method) && isPath(first) ? { value: callee.object, how: 'whole' } : undefined
+}
+
+/** `node` without the `!` before it, and whether it asks for a path that is not the one compared. */
+function asked(value: unknown): { node: AnyNode | undefined; not: boolean } {
+  const node = plain(value)
+  if (node?.type === 'UnaryExpression' && node.operator === '!') {
+    const inner = asked(node.argument)
+    return { node: inner.node, not: !inner.not }
+  }
+  return { node, not: node?.type === 'BinaryExpression' && String(node.operator)[0] === '!' }
+}
+
+/** Notes the comparisons of `a || b || c`, one of which is enough, and those of `!a && !b`, which is the same. */
+function compareTogether(node: AnyNode, scope: Scope, file: File): void {
+  const parts = (value: unknown): unknown[] => {
+    const e = plain(value)
+    return e?.type === 'LogicalExpression' && e.operator === node.operator
+      ? [...parts(e.left), ...parts(e.right)]
+      : [value]
+  }
+  const together = parts(node).flatMap((part) => {
+    const { node: at, not } = asked(part)
+    const with_ = at && not === (node.operator === '&&') ? comparison(at, scope) : undefined
+    return at && with_ ? [{ at, texts: textsIn(with_.value, with_.how) }] : []
+  })
+  // An inner part of the chain has been noted with all of it.
+  for (const one of together)
+    if (!file.beside.has(one.at))
+      file.beside.set(
+        one.at,
+        together.flatMap((other) => (other === one ? [] : other.texts)),
+      )
 }
 
 function isCheck(node: AnyNode, scope: Scope, file: File): boolean {
@@ -189,31 +326,28 @@ function isCheck(node: AnyNode, scope: Scope, file: File): boolean {
   if (node.type === 'MemberExpression')
     return node.computed === true && isPath(node.property) && isTable(node.object, scope, file)
   if (node.type === 'SwitchStatement')
-    return isPath(node.discriminant) && asNodes(node.cases).some((c) => isPage(c.test, scope, file))
-  if (node.type === 'BinaryExpression') {
-    if (node.operator === 'in') return isPath(node.left)
-    if (!EQUALITY.has(String(node.operator)) || isPath(node.left) === isPath(node.right))
-      return false
-    return isPage(isPath(node.left) ? node.right : node.left, scope, file)
+    return (
+      isPath(node.discriminant) &&
+      somePage(
+        asNodes(node.cases).map((c) => c.test),
+        scope,
+        file,
+      )
+    )
+  if (node.type === 'BinaryExpression' && node.operator === 'in') return isPath(node.left)
+  const compared = comparison(node, scope)
+  if (compared) {
+    const names = compared.whole ? isPage : namesPage
+    if (names(compared.value, scope, file, compared.how, file.beside.get(node))) return true
   }
   const callee = node.type === 'CallExpression' ? plain(node.callee) : undefined
   if (callee?.type !== 'MemberExpression') return false
-  const method = property(callee) ?? ''
+  if (kindOf(callee.object, scope) || !IN_TABLE.has(property(callee) ?? '')) return false
   const [first] = asNodes(node.arguments)
-  const text = plain(first)?.value
-  // `url.href.includes('/admin')`: the only string that a URL gives as it is.
-  if (kindOf(callee.object, scope) === 'url' && !(typeof text === 'string' && text[0] === '/'))
-    return false
-  if (kindOf(callee.object, scope))
-    return (
-      ON_PATH.has(method) &&
-      namesPage(first, scope, file, method === 'startsWith' ? 'start' : 'part')
-    )
-  if (IN_TABLE.has(method) && isTable(callee.object, scope, file))
-    return [first, ...asNodes(plain(first)?.properties).map((p) => p.value)].some((v) =>
-      kindOf(v, scope),
-    )
-  return WITH_PATH.has(method) && isPath(first) && namesPage(callee.object, scope, file, 'whole')
+  return (
+    isTable(callee.object, scope, file) &&
+    [first, ...asNodes(plain(first)?.properties).map((p) => p.value)].some((v) => kindOf(v, scope))
+  )
 }
 
 /** Notes what a node gives to names and to the app's functions, before its children are read. */
@@ -235,7 +369,12 @@ function learn(node: AnyNode, scope: Scope, file: File): void {
     const kind = kindOf(node.right, scope)
     if (kind) bind(node.left, kind, scope)
   } else if (node.type === 'CallExpression') {
-    const local = nameOf(plain(node.callee))
+    const callee = plain(node.callee)
+    const each = asNodes(node.arguments)[0]
+    const list = asNode(callee?.object)
+    if (each && list && FUNCTIONS.has(each.type) && OF_LIST.has(property(callee ?? each) ?? ''))
+      file.items.set(each, list)
+    const local = nameOf(callee)
     if (!local) return
     const name = file.imports.get(local) ?? local
     const known = file.args.get(name) ?? []
@@ -254,12 +393,16 @@ function enter(node: AnyNode, outer: Scope, file: File): Scope {
   const kinds = file.args.get(file.named.get(node) ?? nameOf(node.id) ?? '')
   for (const [i, param] of asNodes(node.params).entries())
     bind(param, kinds?.[i] ?? (nameOf(param) === 'url' ? 'url' : undefined), scope)
+  const list = file.items.get(node)
+  const item = nameOf(asNodes(node.params)[0])
+  if (list && item && !namesPage(list, outer, file, 'constant')) scope.others.add(item)
   return scope
 }
 
 function read(node: AnyNode, outer: Scope, file: File): void {
   const scope = enter(node, outer, file)
   learn(node, scope, file)
+  if (node.type === 'LogicalExpression') compareTogether(node, scope, file)
   if (isCheck(node, scope, file)) file.found.push(node)
   walk(node, (child) => {
     read(child, scope, file)
@@ -303,7 +446,8 @@ export function pathChecks(files: SourceFile[], hasOthers: HasOthers = () => tru
       const found: AnyNode[] = []
       const imports = importedNames(program)
       const scope: Scope = { names: new Map(), others: new Set(), tables: new Set() }
-      read(program, scope, { hasOthers, args, imports, named: new Map(), found })
+      const notes = { named: new Map(), beside: new Map(), items: new Map() }
+      read(program, scope, { hasOthers, args, imports, ...notes, found })
       for (const { start } of found) {
         const line = source.slice(0, start).split('\n').length
         checks.set(`${file}:${line}`, { file, line })

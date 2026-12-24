@@ -38,6 +38,8 @@ export const SESSION_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.sess
 export const END_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.end')
 /** Hands the host work of the request to finish after its answer (a function), in the request's scope. */
 export const WAIT_UNTIL_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.waitUntil')
+/** On the `fetch` that `mockFetch` of `fyrqo/test` puts in place: `fetchPublic` asks that one too. */
+export const MOCK_FETCH_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.mockFetch')
 /** The persisted stores that reflect fields onto `<html>` (on `globalThis`), which the build reads. */
 export const REFLECT_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.reflect')
 /** What props that follow a signal (`liveProps`) bring along. No text: a spread object can come from JSON. */

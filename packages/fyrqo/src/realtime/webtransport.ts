@@ -111,6 +111,7 @@ function channelStream(
    */
   const finish = (): void => {
     if (closed) return
+    ready()
     closed = true
     wait()
     void writer.close().then(session && stop, () => {})

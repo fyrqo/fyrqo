@@ -44,7 +44,6 @@ import { emitStore, preferenceName, storeOf } from './store-module.ts'
 import { checkTopLevel, isStyle } from './top-level.ts'
 
 export { type ModuleKind, moduleKind, rustModName } from './kind.ts'
-export type { HookRef } from './options.ts'
 
 export interface ModuleScan {
   file: string
@@ -75,6 +74,8 @@ export interface ModuleScan {
     search?: boolean
     /** `export const rateLimit = { limit, window, key }`, as literals. */
     rateLimit?: RateLimit
+    /** `export const connections = { limit, key }` in a channel, as literals. */
+    connections?: Pick<RateLimit, 'limit' | 'key'>
     /** `export const rules = { … }` (RFC 0019 §7), as a literal. */
     rules?: Rules
     /** `export const cdn` in src/hooks.ts: the app's own CDN purge, which runs on the TypeScript runtime only. */
@@ -364,7 +365,9 @@ export function bindingFor(scan: ModuleScan, d: Decl): Binding {
       const runs = given(scan.kind, exportedAs(scan, d))
       // It takes a context, which only the runtime has.
       if (runs?.ctx) return { kind: 'closure', node: d.node }
-      return { kind: 'fn', path, async: !!d.async, params: Math.max(d.params ?? 0, runs ? 1 : 0) }
+      const params = Math.max(d.params ?? 0, runs ? 1 : 0)
+      const source = d.fn && { fn: d.fn, file: scan.file, source: scan.source }
+      return { kind: 'fn', path, async: !!d.async, params, ...(source ? { source } : {}) }
     }
     case 'const':
       return constantBinding(scan.rust, d.name, d.init)

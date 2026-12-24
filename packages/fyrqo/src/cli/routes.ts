@@ -195,6 +195,7 @@ function describeRule(
         r?.every !== undefined ? `every ${r.every}s` : '',
         r?.stale !== undefined ? `stale ${r.stale === false ? 'never' : `${r.stale}s`}` : '',
         r?.tags?.length ? `tags ${r.tags.join(', ')}` : '',
+        r?.query ? `query ${r.query.join(', ') || 'none'}` : '',
       ]
       return parts.filter(Boolean).join(', ') || 'until invalidated'
     }

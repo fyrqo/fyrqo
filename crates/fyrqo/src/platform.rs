@@ -77,6 +77,17 @@ pub trait Platform: MaybeSend + MaybeSync {
         let _ = request;
         Box::pin(async { Err(crate::fetch::NO_CLIENT.to_string()) })
     }
+    /// The same for `fetchPublic` (RFC 0045 §9): the host looks the name up once, answers
+    /// [`REFUSED`](crate::fetch::REFUSED) unless [`is_public`](crate::fetch::is_public) holds for every address, and
+    /// connects to one of those. An address in the URL is checked before the call. The default sends nothing: a host's
+    /// [`fetch`](Platform::fetch) reaches addresses that a visitor must not choose.
+    fn fetch_public(
+        &self,
+        request: crate::fetch::Request,
+    ) -> BoxFuture<'static, std::result::Result<crate::fetch::Exchange, String>> {
+        let _ = request;
+        Box::pin(async { Err(crate::fetch::NO_PUBLIC_CLIENT.to_string()) })
+    }
     /// Resolves when the visitor of this request has left and the request goes on without them: what
     /// `ctx.request.signal` says. Never (the default) on hosts that drop the request with its visitor.
     fn gone(&self) -> BoxFuture<'static, ()> {
@@ -135,6 +146,12 @@ pub trait Platform: MaybeSend + MaybeSync {
     /// binding). `None`: this process serves it.
     fn forward_channel<'a>(&'a self, channel: &'a str, ctx: &'a crate::Ctx) -> Option<BoxFuture<'a, crate::Response>> {
         let _ = (channel, ctx);
+        None
+    }
+    /// The way to the connections of a channel where they are not in this process (Cloudflare: in the rooms' Durable
+    /// Objects), for `ctx.channels`. `None`: they are here, and at the other end of the app's broker.
+    fn channel_relay(&self, channel: &str) -> Option<Arc<dyn crate::realtime::Relay>> {
+        let _ = channel;
         None
     }
     /// This host without the visitor, for work that is for nobody in particular (a copy cached for everyone, a job).

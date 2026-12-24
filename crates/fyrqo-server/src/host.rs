@@ -1,6 +1,7 @@
 //! The socket side: hyper (HTTP/1.1 and HTTP/2) on tokio, timeouts and graceful shutdown.
 
 use crate::args::{parse_args, with_deploy_args};
+use crate::connections::{Connections, Flushed, Held, Leaving, to_close, to_cut, unless_closed};
 use crate::http2::{Sent, Streams};
 use crate::idle::OpenStreams;
 use crate::options::ServeOptions;
@@ -210,6 +211,7 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let (quit_tx, quit_rx) = tokio::sync::watch::channel(false);
     let mut endpoints = Vec::new();
+    let connections = Connections::from_options(&server.options);
     let mut quic = JoinSet::new();
     let secure = match tls {
         Some(t) => Some(secure(&t, &list, &server)?),
@@ -217,7 +219,9 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     };
     for b in &bound {
         let alt_svc = match (&secure, b.local_addr()) {
-            (Some(sec), Some(addr)) => sec.http3(addr, &server, limits, quit_rx.clone(), &mut quic)?,
+            (Some(sec), Some(addr)) => {
+                sec.http3(addr, &server, (limits, connections.clone()), quit_rx.clone(), &mut quic)?
+            }
             _ => None,
         };
         endpoints.push(Endpoint { secure: secure.clone(), alt_svc, admin: false });
@@ -234,7 +238,7 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     // `onStart` (RFC 0031 §5) once every listener is open (the listen addresses, HTTP/3, the admin port): made before
     // they accept, so a request that comes meanwhile waits for this one start, and readiness says `starting`.
     let starting = server.on_start();
-    let shared = Arc::new(Shared { srv: server.clone(), limits, proxied });
+    let shared = Arc::new(Shared { srv: server.clone(), limits, proxied, connections });
     let listeners = bound.into_iter().zip(endpoints).collect();
     let done = beside(accept_loop(listeners, shared, signals, stop_rx, (quit_tx, quit_rx), jobs.clone(), quic));
     let running = Running { addr, addresses, admin: admin_addr, server: server.clone(), stop: stop_tx, done };
@@ -291,6 +295,10 @@ async fn wind_down(srv: &Server, jobs: &crate::jobs::Jobs, timeout: Duration, de
     // Jobs that were cut off go back to the queue before `onStop`, which may close their database. A queue that is away
     // leaves it half of the time.
     let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    // The requests that still run may never end. Who waits for their place hears it, and asks another server.
+    if let Some(capacity) = srv.capacity() {
+        capacity.close();
+    }
     let _ = tokio::time::timeout(left / 2, jobs).await;
     stop_app(srv, deadline).await;
 }
@@ -318,10 +326,13 @@ impl Limits {
         let set = &options.limits;
         // 0 is no limit, as on Node and Bun: a time that never comes (136 years).
         let limit = |time: Duration| if time.is_zero() { Duration::from_secs(1 << 32) } else { time };
+        // A connection that waits costs little where it makes room for another one.
+        let limited = set.connections.unwrap_or(d::LIMIT_CONNECTIONS) > 0;
+        let keep_alive = if limited { d::KEEP_ALIVE_TIMEOUT_LIMITED } else { d::KEEP_ALIVE_TIMEOUT };
         Limits {
             headers_timeout: limit(Duration::from_millis(set.headers_timeout.unwrap_or(d::HEADERS_TIMEOUT))),
             request_timeout: limit(Duration::from_millis(set.request_timeout.unwrap_or(d::REQUEST_TIMEOUT))),
-            keep_alive: limit(Duration::from_secs(set.keep_alive_timeout.unwrap_or(d::KEEP_ALIVE_TIMEOUT))),
+            keep_alive: limit(Duration::from_secs(set.keep_alive_timeout.unwrap_or(keep_alive))),
             shutdown_timeout: Duration::from_millis(options.shutdown.timeout.unwrap_or(d::SHUTDOWN_TIMEOUT)),
         }
     }
@@ -333,6 +344,8 @@ struct Shared {
     limits: Limits,
     /// `server.proxyProtocol`: every connection to a public address starts with a PROXY header.
     proxied: bool,
+    /// `limits.connections`, for every listener but the admin one.
+    connections: Option<Arc<Connections>>,
 }
 
 /// What one listener adds: TLS (with `Alt-Svc` when HTTP/3 runs on its port), or the admin side.
@@ -399,7 +412,7 @@ impl Secure {
         &self,
         addr: SocketAddr,
         server: &Arc<Server>,
-        limits: Limits,
+        limits: (Limits, Option<Arc<Connections>>),
         stop: tokio::sync::watch::Receiver<bool>,
         tasks: &mut JoinSet<()>,
     ) -> std::io::Result<Option<http::HeaderValue>> {
@@ -418,7 +431,7 @@ impl Secure {
         &self,
         _addr: SocketAddr,
         _server: &Arc<Server>,
-        _limits: Limits,
+        _limits: (Limits, Option<Arc<Connections>>),
         _stop: tokio::sync::watch::Receiver<bool>,
         _tasks: &mut JoinSet<()>,
     ) -> std::io::Result<Option<http::HeaderValue>> {
@@ -488,7 +501,7 @@ async fn accept_loop(
     jobs: Arc<crate::jobs::Jobs>,
     mut quic: JoinSet<()>,
 ) {
-    let open = Connections::default();
+    let open = Accepted::default();
     let accepting: Vec<_> = listeners
         .into_iter()
         .map(|(bound, endpoint)| {
@@ -529,7 +542,7 @@ async fn accept_loop(
 
 /// The connections of every TCP and Unix listener, and what tells them to end once their answers are out.
 #[derive(Clone, Default)]
-struct Connections {
+struct Accepted {
     tasks: TaskTracker,
     end: CancellationToken,
 }
@@ -551,7 +564,7 @@ async fn accept_on(
     bound: crate::listeners::Bound,
     endpoint: Arc<Endpoint>,
     shared: Arc<Shared>,
-    open: Connections,
+    open: Accepted,
     mut quit: tokio::sync::watch::Receiver<bool>,
 ) {
     use std::io::ErrorKind::{ConnectionAborted, ConnectionReset, Interrupted};
@@ -576,7 +589,8 @@ async fn accept_on(
                 };
                 // A token of its own: asking a shared one takes a lock that all connections share.
                 let end = open.end.child_token();
-                open.tasks.spawn(connection(stream, peer, endpoint.clone(), shared.clone(), end));
+                let held = shared.connections.as_ref().filter(|_| !endpoint.admin).map(Connections::open);
+                open.tasks.spawn(connection(stream, peer, endpoint.clone(), shared.clone(), (end, held)));
             }
             _ = quit.changed() => break,
         }
@@ -591,51 +605,55 @@ async fn connection(
     peer: Option<SocketAddr>,
     endpoint: Arc<Endpoint>,
     shared: Arc<Shared>,
-    end: CancellationToken,
+    (end, held): (CancellationToken, Option<Arc<Held>>),
 ) {
     let mut stream = crate::listeners::Taken::new(stream, shared.limits.request_timeout);
-    let mut conn = Conn { remote: peer.map(|p| p.ip().to_string()), peer: None, admin: endpoint.admin };
+    let mut conn = Conn { remote: peer.map(|p| p.ip().to_string()), peer: None, admin: endpoint.admin, over: false };
     // The admin listener is for the cluster's own probes and scrapers, not behind the load balancer.
     if shared.proxied && !endpoint.admin {
-        match crate::proxy_protocol::read_header(&mut stream, shared.limits.headers_timeout).await {
-            Ok(Some((address, _))) => conn.remote = Some(address),
+        let header = crate::proxy_protocol::read_header(&mut stream, shared.limits.headers_timeout);
+        match unless_closed(held.as_ref(), header).await {
+            Some(Ok(Some((address, _)))) => conn.remote = Some(address),
             // LOCAL (the balancer's own check) or UNKNOWN: the socket's peer stays.
-            Ok(None) => {}
-            Err(_) => return,
+            Some(Ok(None)) => {}
+            Some(Err(_)) | None => return,
         }
     }
     match &endpoint.secure {
         #[cfg(feature = "tls")]
         Some(t) => {
-            let Ok(Ok(stream)) = tokio::time::timeout(shared.limits.headers_timeout, t.acceptor.accept(stream)).await
-            else {
+            let handshake = tokio::time::timeout(shared.limits.headers_timeout, t.acceptor.accept(stream));
+            let Some(Ok(Ok(stream))) = unless_closed(held.as_ref(), handshake).await else {
                 return;
             };
             if let Some(verifier) = &t.client {
                 conn.peer = crate::tls::peer(stream.get_ref().1, verifier).map(Arc::new);
             }
             let h2 = stream.get_ref().1.alpn_protocol() == Some(b"h2");
-            requests(stream, conn, &shared, Some(endpoint.alt_svc.clone()), h2, end).await;
+            requests(stream, conn, &shared, Some(endpoint.alt_svc.clone()), h2, (end, held)).await;
         }
         #[cfg(not(feature = "tls"))]
         Some(t) => match **t {},
-        None => requests(stream, conn, &shared, None, false, end).await,
+        None => requests(stream, conn, &shared, None, false, (end, held)).await,
     }
 }
 
 /// Answers the requests of a connection until it closes. It ends once its answers are out when the server stops, and when
-/// it has been idle over HTTP/2 for too long. `h2`: the handshake chose HTTP/2. `secure`: as for [`service`].
+/// it has been idle over HTTP/2 for too long, or `held` says so. `h2`: the handshake chose HTTP/2. `secure`: as for [`service`].
 async fn requests(
     stream: impl crate::listeners::Io,
     conn: Conn,
     shared: &Shared,
     secure: Option<Option<http::HeaderValue>>,
     h2: bool,
-    end: CancellationToken,
+    (end, held): (CancellationToken, Option<Arc<Held>>),
 ) {
     let limits = shared.limits;
     let streams = OpenStreams::new(h2, limits.headers_timeout, limits.keep_alive);
-    let service = service(shared.srv.clone(), conn, limits.request_timeout, secure, streams.clone());
+    let leaving = held.as_ref().map(|_| Leaving::default());
+    let stream = Flushed { stream, leaving: leaving.clone() };
+    let limit = held.clone().zip(leaving);
+    let service = service(shared.srv.clone(), conn, limits.request_timeout, secure, (streams.clone(), limit));
     let builder = builder(limits);
     let mut served = std::pin::pin!(builder.serve_connection_with_upgrades(TokioIo::new(stream), service));
     tokio::select! {
@@ -643,9 +661,13 @@ async fn requests(
         _ = served.as_mut() => return,
         () = end.cancelled() => {}
         () = streams.idle() => {}
+        () = to_close(held.as_ref()) => {}
     }
     served.as_mut().graceful_shutdown();
-    let _ = served.await;
+    tokio::select! {
+        _ = served => {}
+        () = to_cut(held.as_ref()) => {}
+    }
 }
 
 /// One connection's service. Over TLS, an HTTP/1.1 request's URL is `https` (its request line has no scheme), and
@@ -655,7 +677,7 @@ fn service(
     conn: Conn,
     request_timeout: Duration,
     secure: Option<Option<http::HeaderValue>>,
-    streams: OpenStreams,
+    (streams, limit): (OpenStreams, Option<(Arc<Held>, Leaving)>),
 ) -> impl hyper::service::Service<
     hyper::Request<Incoming>,
     Response = http::Response<Sent>,
@@ -666,7 +688,9 @@ fn service(
     hyper::service::service_fn(move |mut req: hyper::Request<Incoming>| {
         let srv = srv.clone();
         let secure = secure.clone();
-        let conn = conn.clone();
+        let mut busy = limit.as_ref().map(|(held, _)| held.begin());
+        let leaving = limit.as_ref().map(|(_, leaving)| leaving.clone());
+        let conn = Conn { over: busy.as_ref().is_some_and(|b| b.over), ..conn.clone() };
         let runs = runs.clone();
         let stream = streams.open(req.version());
         async move {
@@ -682,8 +706,12 @@ fn service(
             if let Some(Some(alt)) = &secure {
                 response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
             }
-            let response = crate::ws::finish_upgrade(response, key, on_upgrade, &srv.sockets);
-            Ok::<_, Infallible>(response.map(|body| Sent::new(body, version, stream)))
+            let response = crate::ws::finish_upgrade(response, key, on_upgrade, &srv.sockets, &mut busy);
+            let busy = match leaving.filter(|_| version != http::Version::HTTP_2) {
+                Some(leaving) => leaving.after(busy),
+                None => busy.into(),
+            };
+            Ok::<_, Infallible>(response.map(|body| Sent::new(body, version, stream, busy)))
         }
     })
 }

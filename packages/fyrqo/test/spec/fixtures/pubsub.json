@@ -76,6 +76,14 @@
       "r": "conn:4f1c",
       "m": "{\"t\":\"emit\",\"e\":\"dm\",\"d\":null}",
       "text": "{\"f\":1,\"i\":\"0123456789abcdef\",\"r\":\"conn:4f1c\",\"m\":\"{\\\"t\\\":\\\"emit\\\",\\\"e\\\":\\\"dm\\\",\\\"d\\\":null}\"}"
+    },
+    {
+      "name": "the end of a room's connections",
+      "channel": "chat",
+      "i": "fedcba9876543210",
+      "r": "user:1",
+      "m": "{\"t\":\"error\",\"problem\":{\"type\":\"about:blank\",\"title\":\"Unauthorized\",\"status\":401,\"detail\":\"Signed out\"},\"end\":true}",
+      "text": "{\"f\":1,\"i\":\"fedcba9876543210\",\"r\":\"user:1\",\"m\":\"{\\\"t\\\":\\\"error\\\",\\\"problem\\\":{\\\"type\\\":\\\"about:blank\\\",\\\"title\\\":\\\"Unauthorized\\\",\\\"status\\\":401,\\\"detail\\\":\\\"Signed out\\\"},\\\"end\\\":true}\"}"
     }
   ]
 }

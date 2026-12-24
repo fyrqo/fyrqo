@@ -1,6 +1,7 @@
 /** Route metadata and execution of layout guards, hooks and endpoint handlers. */
 import {
   CHANNEL_PREFIX,
+  INVALID_SEARCH,
   REALTIME_HEARTBEAT,
   REALTIME_MAX_MESSAGE_BYTES,
   REALTIME_TRANSPORTS,
@@ -8,6 +9,7 @@ import {
 import { CLOUDFLARE_CHANNELS_BINDING } from '#config/defaults-hosts'
 import type { PubSub } from '#data'
 import { channelsNamespace, forwardChannel } from '#realtime/cloudflare'
+import { visitorOf } from '#realtime/limits'
 import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '#realtime/server'
 import {
   type After,
@@ -26,7 +28,7 @@ import { unlessError } from '#router/answers'
 import { answerFor, bodies, codecsOf } from '#router/codecs'
 import type * as Spec from '#spec'
 import { rateLimiter } from './app-options.ts'
-import type { App, HookContext } from './app-types.ts'
+import type { App, HookContext, SearchParser } from './app-types.ts'
 import type { BuiltinCode } from './builtins.ts'
 import { waitUntil } from './cache.ts'
 import { ANY_ROUTE, type ReportTarget } from './inventory.ts'
@@ -104,6 +106,10 @@ export function limitsOf(
   return limits
 }
 
+/** Whom a limit counts: the visitor's session when it goes by that and they have one, else their address. */
+const limitedBy = (key: 'ip' | 'session', ctx: RequestContext): string | undefined =>
+  (key === 'session' ? sessionId(ctx) : undefined) ?? clientAddress(ctx.request, ctx.platform)
+
 /** Counts a request against its limits, before its body is parsed: the error for one that is over them. */
 export async function applyLimits(
   code: BuiltinCode,
@@ -115,14 +121,29 @@ export async function applyLimits(
   const limited = await rateLimiter(code).check(
     limits,
     ctx.kv,
-    (key) =>
-      (key === 'session' ? sessionId(ctx) : undefined) ?? clientAddress(ctx.request, ctx.platform),
+    (key) => limitedBy(key, ctx),
     Date.now(),
   )
   for (const [k, v] of limited.headers) headers.append(k, v)
   if (limited.retryAfter === undefined) return undefined
   ctx.audit('rate.limited', { route: routeId })
   return refusal(headers, 429, 'Too Many Requests', { 'retry-after': String(limited.retryAfter) })
+}
+
+/**
+ * `ctx.search`: `params` as the route's `search` schema (the page's, else the endpoint's) reads them, or the 400 of a
+ * query that does not match it, as on the Rust runtime.
+ */
+export function typedSearch(
+  app: App,
+  route: RouteDef,
+  schema: unknown,
+  params: URLSearchParams,
+): ReturnType<SearchParser> {
+  if (schema === undefined) return { value: {} }
+  if (!app.parseSearch)
+    throw new Error(`route ${route.id} exports \`search\`, but no parser was passed`)
+  return app.parseSearch(schema, params, (app.options?.invalidSearch ?? INVALID_SEARCH) === '400')
 }
 
 /** `ctx.route` of a route: one object per route, made when first matched. */
@@ -280,7 +301,10 @@ export async function channelResponse(
   if (refused) return refused
   // Cloudflare Workers with the channels Durable Object: the room's object serves it.
   const ns = channelsNamespace(platformEnv(base.platform), CLOUDFLARE_CHANNELS_BINDING)
-  if (ns) return forwardChannel(ns, name, request, url, ctx.locals)
+  // Only the one who opens a connection is counted: its messages count as that visitor's.
+  const visitor =
+    request.method === 'GET' ? visitorOf(mod, (key) => limitedBy(key, ctx)) : undefined
+  if (ns) return forwardChannel(ns, name, request, url, ctx.locals, visitor)
   const upgrade = (base.platform as { upgradeWebSocket?: UpgradeWebSocket } | undefined)
     ?.upgradeWebSocket
   return serveChannel({
@@ -289,6 +313,7 @@ export async function channelResponse(
     request,
     url,
     locals: ctx.locals,
+    visitor,
     platform: ctx.platform,
     waitUntil: (task) => waitUntil(ctx.platform, task),
     report: (error, fn) => pages.report(error, ctx, 'channel', 500, `channel ${name} ${fn}`),

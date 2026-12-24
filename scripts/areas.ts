@@ -9,10 +9,12 @@
 export const AREAS = {
   'api-docs': {},
   cli: {},
-  compiler: { rust: 'rust/index.ts' },
+  // `rust-exports`: the names the CLI and the compiler give the functions of a crate.
+  compiler: { rust: 'rust/index.ts', 'rust-exports': 'rust/exports.ts' },
   config: {
     api: 'api.ts',
     defaults: 'defaults.ts',
+    'defaults-addresses': 'defaults/addresses.ts',
     'defaults-assets': 'defaults/assets.ts',
     'defaults-hosts': 'defaults/hosts.ts',
     'defaults-i18n': 'defaults/i18n.ts',
@@ -21,6 +23,7 @@ export const AREAS = {
     'defaults-navigation': 'defaults/navigation.ts',
     'defaults-schema': 'defaults/schema.ts',
     'defaults-services': 'defaults/services.ts',
+    'defaults-sessions': 'defaults/sessions.ts',
     'all-defaults': 'all-defaults.ts',
     'deps-map.json': 'deps-map.json',
     download: 'download.ts',
@@ -90,7 +93,14 @@ export const AREAS = {
     // The API reference page's: `$ref`s resolved as the document's other readers do.
     types: 'types.ts',
   },
-  realtime: { client: 'client.ts', server: 'server.ts', cloudflare: 'cloudflare.ts' },
+  realtime: {
+    client: 'client.ts',
+    server: 'server.ts',
+    cloudflare: 'cloudflare.ts',
+    limits: 'limits.ts',
+    // `ctx.channels`, which the build links only into an app with channels.
+    senders: 'senders.ts',
+  },
   // `docs` and `match`: the statuses and URL patterns the OpenAPI document and the reference page read, without the
   // scanner (which reads files) or the public `fyrqo/router` entry.
   router: {

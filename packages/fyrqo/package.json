@@ -297,6 +297,10 @@
       "types": "./dist/compiler/rust/index.d.ts",
       "default": "./src/compiler/rust/index.ts"
     },
+    "#compiler/rust-exports": {
+      "types": "./dist/compiler/rust/exports.d.ts",
+      "default": "./src/compiler/rust/exports.ts"
+    },
     "#compiler/*": {
       "types": "./dist/compiler/*.d.ts",
       "default": "./src/compiler/*.ts"
@@ -304,6 +308,10 @@
     "#config": {
       "types": "./dist/config/index.d.ts",
       "default": "./src/config/index.ts"
+    },
+    "#config/defaults-addresses": {
+      "types": "./dist/config/defaults/addresses.d.ts",
+      "default": "./src/config/defaults/addresses.ts"
     },
     "#config/defaults-assets": {
       "types": "./dist/config/defaults/assets.d.ts",
@@ -336,6 +344,10 @@
     "#config/defaults-services": {
       "types": "./dist/config/defaults/services.d.ts",
       "default": "./src/config/defaults/services.ts"
+    },
+    "#config/defaults-sessions": {
+      "types": "./dist/config/defaults/sessions.d.ts",
+      "default": "./src/config/defaults/sessions.ts"
     },
     "#config/deps-map.json": "./src/config/deps-map.json",
     "#config/*": {

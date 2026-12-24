@@ -98,6 +98,30 @@ const KINDS: Record<keyof typeof METHODS, string> = {
   queue: 'JobQueue',
 }
 
+// The Cloudflare adapter sets this to `false` in the Worker it bundles, which then leaves the SQLite drivers out:
+// workerd has the name `node:sqlite`, and no database behind it. Undefined anywhere else.
+declare global {
+  interface ImportMeta {
+    readonly fyrqoHostSqlite?: boolean
+  }
+}
+
+const noSqlite = (instead: string) => (): Promise<never> =>
+  Promise.reject(
+    new Error(
+      `The \`sqlite\` driver does not run on Cloudflare Workers. Use \`${instead}\` in fyrqo.config.ts, with a binding.`,
+    ),
+  )
+const noKv = noSqlite('cloudflare-kv')
+const noSqliteDb = noSqlite('d1')
+const sqliteLeftOut: Database = {
+  dialect: 'sqlite',
+  query: noSqliteDb,
+  run: noSqliteDb,
+  batch: noSqliteDb,
+  transaction: noSqliteDb,
+}
+
 const isKv = (v: unknown): v is KvStore => hasMethods(v, ...METHODS.kv)
 const isDb = (v: unknown): v is Database => hasMethods(v, ...METHODS.db)
 const isFiles = (v: unknown): v is FileStore => hasMethods(v, ...METHODS.files)
@@ -137,7 +161,10 @@ function kvOf(
   clients?: ClientKeys,
 ): KvStore {
   const driver = o?.driver ?? KV_DRIVER
-  if (driver === 'sqlite') return sqliteKv(o?.path)
+  if (driver === 'sqlite')
+    return import.meta.fyrqoHostSqlite !== false
+      ? sqliteKv(o?.path)
+      : { get: noKv, set: noKv, delete: noKv }
   if (driver === 'cloudflare-kv') return cloudflareKv(bindings, o?.binding)
   if (driver === 'memory') return memoryKv(clients)
   throw new Error(`${where}: unknown driver "${driver}"`)
@@ -147,7 +174,8 @@ function kvOf(
 function dbOf(o: DriverOptions | undefined, bindings: Bindings, where: string): Database {
   const driver = o?.driver
   if (driver === undefined) return unconfigured
-  if (driver === 'sqlite') return sqlite(o?.path)
+  if (driver === 'sqlite')
+    return import.meta.fyrqoHostSqlite !== false ? sqlite(o?.path) : sqliteLeftOut
   if (driver === 'd1') return d1(bindings, o?.binding)
   throw new Error(`${where}: unknown driver "${driver}"`)
 }

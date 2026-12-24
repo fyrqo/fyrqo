@@ -176,7 +176,10 @@ The typed API client reads these handlers' `json()` types by route id: `createCl
 
 ## Helpers
 
-`redirect()` escapes what is outside ASCII in the address, so `redirect('/café')` works. It
+`redirect()` escapes what is outside ASCII in the address, so `redirect('/café')` works. In a
+`Location` that you write yourself, `new Response(null, { status: 303, headers: { location } })`,
+Fyrqo escapes such characters too, but on JavaScript hosts a header can't be made with one past
+`ÿ`: with `/日本` the `Response` itself throws a `TypeError`. `redirect()` takes every address. It
 accepts external destinations. For a return URL from a form or query string,
 select a known local path from an allowlist. Passing an unchecked `next` value can send the
 visitor to another origin, including when the value starts with `//`.

@@ -6,7 +6,7 @@ import { JOBS_QUEUE_TIMEOUT } from '#config/defaults-jobs'
 import { SharedRun, shared } from '#config/shared-run'
 import type { Database } from '#data'
 import type { JobRecord } from '#spec'
-import { type JobQueue, scopedKey } from './queue.ts'
+import { type JobQueue, type QueueCounts, scopedKey } from './queue.ts'
 import { SQL } from './sql.ts'
 
 /** A row of the jobs table as the database gives it back. */
@@ -142,6 +142,17 @@ export function databaseQueue(db: Database): JobQueue {
       const t = Math.floor(now)
       const rows = await db.query(SQL.names, [t, t])
       return rows.map((row) => ({ name: String(row.name), jobs: num(row.jobs) }))
+    },
+    async counts(now) {
+      await init()
+      const names = new Map<string, QueueCounts>()
+      for (const row of await db.query(SQL.counts, [Math.floor(now)])) {
+        const name = String(row.name)
+        const count = names.get(name) ?? { name, waiting: 0, dead: 0 }
+        count[row.state === 'failed' ? 'dead' : 'waiting'] = num(row.jobs)
+        names.set(name, count)
+      }
+      return [...names.values()]
     },
     async lock(key, now, until) {
       await init()

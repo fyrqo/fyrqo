@@ -17,5 +17,7 @@ export function GET(ctx: RequestContext) {
   } catch {
     return json({ caught: true })
   }
+  // An address the app writes itself is escaped as `redirect()` escapes it.
+  if (id === 'moved') return new Response(null, { status: 303, headers: { location: '/café?é=ü' } })
   return id === '1' ? json({ id }) : notFound('No such item')
 }

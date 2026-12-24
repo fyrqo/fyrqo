@@ -12,6 +12,10 @@ pub fn greeting(name: String) -> String {
 }
 ```
 
+A leading `ctx: &fyrqo::Ctx` is the request. `Err(fyrqo::error(404, "No such item"))` and
+`Err(fyrqo::redirect("/login", 303))` are the answer, and `status = 201` after the path sets the
+status of a success.
+
 See [Rust-first endpoints](https://www.fyrqo.com/docs/rust-backend#rust-first-endpoints)
 for the supported parameter and return types.
 

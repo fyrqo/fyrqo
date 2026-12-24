@@ -55,6 +55,8 @@ const OWN_HEADERS: [&str; 2] = ["ratelimit-policy", "ratelimit"];
 pub(super) struct Cached {
     route: Arc<Route>,
     pub(super) ctx: Arc<Ctx>,
+    /// The address that names the copy, where it has other parameters than the request's (`rule.query`).
+    named: Option<crate::Url>,
     pub(super) rule: Rule,
     /// What its answers say to the caches in front of the app.
     control: Cow<'static, str>,
@@ -67,12 +69,17 @@ pub(super) struct Cached {
 }
 
 impl Cached {
+    /// The address that names the copy: the request's, with the parameters of `rule.query` alone.
+    fn url(&self) -> &crate::Url {
+        self.named.as_ref().unwrap_or(&self.ctx.url)
+    }
+
     /// Where the build's copy of this URL is (`GET <path>` for an endpoint); nowhere with a query, or in a codec's type.
     pub(super) fn built(&self) -> Option<Cow<'_, str>> {
-        if !self.ctx.url.search.is_empty() || self.typed.is_some() {
+        if !self.url().search.is_empty() || self.typed.is_some() {
             return None;
         }
-        let path = self.ctx.url.pathname.as_str();
+        let path = self.url().pathname.as_str();
         Some(if self.endpoint { Cow::Owned(format!("GET {path}")) } else { Cow::Borrowed(path) })
     }
 }
@@ -121,14 +128,16 @@ impl Inner {
             // CDNs (Vercel, Netlify, Cloudflare...) keep a copy at the edge with the same rules.
             None => Cow::Owned(rule.cache_control()),
         };
-        let mut key = format!("{}{}{}", self.build, if endpoint { "GET " } else { "" }, cache_key(&ctx.url));
+        let named = rule.query.as_ref().map(|names| ctx.url.named(names));
+        let address = cache_key(named.as_ref().unwrap_or(&ctx.url));
+        let mut key = format!("{}{}{address}", self.build, if endpoint { "GET " } else { "" });
         // Translated: one entry per locale (`query` and `none` routing serve them at one URL).
         if self.i18n.is_some() {
             key.push('#');
             key.push_str(&ctx.locale);
         }
         let key = variant_key(key, typed.as_deref());
-        Some(Cached { route: route.clone(), ctx: ctx.clone(), rule, control, endpoint, typed, key })
+        Some(Cached { route: route.clone(), ctx: ctx.clone(), named, rule, control, endpoint, typed, key })
     }
 
     /// The copy an endpoint's answer to `ctx` is kept as, with codecs (RFC 0031 §6): `Some(None)` for the plain key
@@ -408,6 +417,12 @@ impl Inner {
     /// when a plugin can't do that without a visitor: each visitor then gets a render of their own.
     async fn render_shared(self: &Arc<Self>, c: &Cached) -> Result<Option<Response>> {
         let ctx = shared_ctx(c, self.dev());
+        // What the schema makes of the parameters that name the copy.
+        if c.named.is_some()
+            && let Some(refused) = self.parse_search(&c.route, &ctx)
+        {
+            return Ok(Some(refused));
+        }
         let (derived, route) = (crate::plugin::derive(&self.plugins, &ctx).await, &c.route.pattern);
         if let Err(e) = derived {
             if locked(&self.index).underived.insert(route.clone()) {
@@ -506,12 +521,14 @@ fn shared_ctx(c: &Cached, dev: bool) -> Arc<Ctx> {
         parts.headers.insert(header::ACCEPT, HeaderValue::from_static("text/html"));
         parts.headers.insert(d::PRERENDER_HEADER, HeaderValue::from_static("1"));
     }
-    let mut fresh = Ctx::new(parts, ctx.url.clone(), Body::Empty, crate::platform::unvisited(&ctx.platform));
+    let mut fresh = Ctx::new(parts, c.url().clone(), Body::Empty, crate::platform::unvisited(&ctx.platform));
     fresh.params.clone_from(&ctx.params);
     fresh.route_id.clone_from(&ctx.route_id);
     fresh.locale.clone_from(&ctx.locale);
     fresh.resolution.clone_from(&ctx.resolution);
-    fresh.search = ctx.search.clone();
+    if c.named.is_none() {
+        fresh.search = ctx.search.clone();
+    }
     fresh.store.clone_from(&ctx.store);
     fresh.regenerating.clone_from(&ctx.regenerating);
     fresh.cache_index.clone_from(&ctx.cache_index);
@@ -521,6 +538,7 @@ fn shared_ctx(c: &Cached, dev: bool) -> Arc<Ctx> {
     fresh.files.clone_from(&ctx.files);
     fresh.named = ctx.named.clone();
     fresh.jobs.clone_from(&ctx.jobs);
+    fresh.channels.clone_from(&ctx.channels);
     fresh.audit_sink.clone_from(&ctx.audit_sink);
     fresh.on_error.clone_from(&ctx.on_error);
     fresh.defer_max = ctx.defer_max;

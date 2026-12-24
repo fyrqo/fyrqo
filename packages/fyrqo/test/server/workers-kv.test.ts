@@ -155,6 +155,38 @@ test('a quick request with an `Idempotency-Key` gets its answer, and a repeat th
   expect([runs(), KV.refused, logged.mock.calls]).toEqual([1, [], []])
 })
 
+test('a repeat that comes too early gets its 409 at once, and its request lasts as long as the first', async () => {
+  let finish = () => {}
+  const work = new Promise<void>((end) => {
+    finish = end
+  })
+  let begin = () => {}
+  const begun = new Promise<void>((start) => {
+    begin = start
+  })
+  const POST = async () => {
+    begin()
+    await work
+    return Response.json('paid', { status: 201 })
+  }
+  const ask = app({ idempotent: {}, POST })
+  const pay = () => ask({ method: 'POST', headers: { 'idempotency-key': '"order-8"' } })
+  const first = pay()
+  // Of two that come at once either may be the first.
+  await during(begun)
+  expect((await during(pay())).status).toBe(409)
+  // Its promise and that of the first, which a Worker's runtime waits for before it ends their requests.
+  expect(tasks).toHaveLength(2)
+  const ended: number[] = []
+  for (const [i, task] of tasks.entries()) void task.then(() => ended.push(i))
+  await crypto.subtle.digest('SHA-1', new Uint8Array(1))
+  expect(ended).toEqual([])
+  finish()
+  expect((await during(first)).status).toBe(201)
+  await during(Promise.all(tasks))
+  expect(ended.sort()).toEqual([0, 1])
+})
+
 test('after a server error the key is free again as soon as KV takes the next write', async () => {
   const { runs, pay } = payment(503)
   expect((await during(pay())).status).toBe(503)

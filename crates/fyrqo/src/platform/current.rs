@@ -167,6 +167,12 @@ impl Platform for Unvisited {
     fn fetch(&self, request: crate::fetch::Request) -> BoxFuture<'static, Result<crate::fetch::Exchange, String>> {
         self.0.fetch(request)
     }
+    fn fetch_public(
+        &self,
+        request: crate::fetch::Request,
+    ) -> BoxFuture<'static, Result<crate::fetch::Exchange, String>> {
+        self.0.fetch_public(request)
+    }
     fn bindings(&self) -> Option<&dyn Bindings> {
         self.0.bindings()
     }

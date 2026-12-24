@@ -1,3 +1,4 @@
+export { channelSenders } from '#realtime/senders'
 export type { After, Before, BeforeResult } from '#router'
 export { background, sequence } from '#router'
 export type { Codec } from '#router/codecs'
@@ -19,7 +20,14 @@ export {
   defineDeploymentPeer,
   defineDeploymentState,
 } from './deployment.ts'
+export {
+  type InlineScript,
+  inlineScriptBodies,
+  inlineScriptsOf,
+  inlineStyleBodies,
+} from './document.ts'
 export { etagCode } from './etag.ts'
+export { type FetchPublicInit, fetchPublic } from './fetch-public.ts'
 export type {
   App,
   AppOptions,
@@ -33,7 +41,7 @@ export type {
   HookContext,
   Hooks,
   Init,
-  InlineScript,
+  Ready,
   ResponseChecker,
   SearchParser,
   TypedResponse,
@@ -44,14 +52,9 @@ export {
   defer,
   error,
   HttpError,
-  inlineScriptBodies,
-  inlineScriptsOf,
-  inlineStyleBodies,
   json,
   notFound,
   redirect,
-  runtime,
-  sleep,
 } from './handler.ts'
 export { idempotencyCode } from './idempotency.ts'
 export type { PageScript, SecurityReporter } from './inventory.ts'
@@ -79,6 +82,7 @@ export {
   serverLifecycle,
 } from './plugins.ts'
 export { rateLimitCode } from './rate-limit.ts'
+export { runtime, sleep } from './responses.ts'
 export { decodedOr } from './route-handler.ts'
 export type {
   IslandStrategy,
@@ -98,6 +102,7 @@ export {
 export { securityCode } from './security.ts'
 export type { SessionSettings, SessionStore } from './session.ts'
 export { kvSessionStore, memorySessionStore, sessionsCode } from './session.ts'
+export { endSessions } from './session-owner.ts'
 export type {
   SignOptions,
   VerifyWebhookOptions,

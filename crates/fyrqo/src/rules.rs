@@ -128,6 +128,7 @@ pub fn revalidate_of(r: &crate::spec::RuleRevalidate) -> crate::cache::Revalidat
             crate::spec::Toggle::Off => 0.0,
         }),
         tags: r.tags.clone(),
+        query: r.query.clone(),
     }
 }
 

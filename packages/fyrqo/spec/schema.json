@@ -1537,7 +1537,19 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991,
-          "description": "Seconds an idle keep-alive connection stays open. Default 5."
+          "description": "Seconds an idle keep-alive connection stays open. Default 5, or 75 where `connections` holds."
+        },
+        "requests": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Requests that run at once; more wait in `queue`. Default 0, no limit."
+        },
+        "connections": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Connections open at once on Node and the Rust server; one more closes the longest idle one. Default 0, no limit."
         }
       }
     },
@@ -1697,6 +1709,12 @@
             "$ref": "#/$defs/Issue"
           },
           "description": "Each failing field."
+        },
+        "retryAfter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Past a limit of a channel: the seconds until it may be asked again."
         }
       },
       "required": ["type", "title", "status"],
@@ -2016,6 +2034,13 @@
           },
           "default": [],
           "description": "Names `revalidateTag()` drops the copies by."
+        },
+        "query": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The query parameters that make a copy of their own. Default: all of them."
         }
       },
       "description": "`revalidate` as an object (`60` is `{ after: 60 }`)."
@@ -2376,11 +2401,16 @@
                 },
                 "readyPath": {
                   "type": "string"
+                },
+                "timeout": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 }
               }
             }
           ],
-          "description": "Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished. Off by default."
+          "description": "Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished, and while its `ready` fails or takes longer than `timeout` ms. Off by default."
         },
         "metrics": {
           "anyOf": [
@@ -2420,7 +2450,7 @@
               }
             }
           ],
-          "description": "Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default."
+          "description": "Prometheus metrics: request counts by method and status, a duration histogram, requests in flight, ISR states and the background jobs. Off by default."
         },
         "profile": {
           "anyOf": [
@@ -2702,6 +2732,9 @@
             },
             "problem": {
               "$ref": "#/$defs/Problem"
+            },
+            "end": {
+              "type": "boolean"
             }
           },
           "required": ["t", "problem"]

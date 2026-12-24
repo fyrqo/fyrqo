@@ -358,8 +358,6 @@ function useContext<T>(ctx: Context<T>): T
 | `AwaitProps` |  |
 | `Component` | A function component. |
 | `Context` |  |
-| `CookieOptions` | Options of a cookie set with `ctx.cookies.set`. |
-| `Cookies` | `ctx.cookies`. |
 | `EndpointHandler` | An endpoint function. |
 | `EndpointId` | Ids of routes with a `+server` endpoint. |
 | `Equals` | When a new value counts as the old one, so nothing is told. |
@@ -443,33 +441,6 @@ type Component<P = Record<string, never>> = (props: P) => JSX.Element
 | --- | --- | --- |
 | `id` | `symbol` |  |
 | `defaultValue` | `T` |  |
-
-#### `CookieOptions`
-
-Options of a cookie set with `ctx.cookies.set`.
-
-| Member | Type | What it is |
-| --- | --- | --- |
-| `maxAge?` | `number` | Seconds until it expires. Without it (and `expires`), it lasts as long as the browser session. |
-| `expires?` | `Date` |  |
-| `path?` | `string` | Default `/`. |
-| `domain?` | `string` |  |
-| `secure?` | `boolean` | Default `true`. Browsers accept `Secure` cookies on `http://localhost` too. |
-| `httpOnly?` | `boolean` | Default `true`: scripts can't read it. |
-| `sameSite?` | `'strict' \| 'lax' \| 'none'` | Default `'lax'`. `'none'` needs `secure`. |
-| `partitioned?` | `boolean` |  |
-| `priority?` | `'low' \| 'medium' \| 'high'` |  |
-
-#### `Cookies`
-
-`ctx.cookies`: the request's cookies, and the ones the response sets.
-
-| Member | Type | What it is |
-| --- | --- | --- |
-| `get` | `(name: string): string \| undefined` | A cookie the request sent, decoded. |
-| `getAll` | `(): Record<string, string>` | Every cookie the request sent. |
-| `set` | `(name: string, value: string, options?: CookieOptions): void` | Sets a cookie on the response: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless an option says otherwise. |
-| `delete` | `(name: string, options?: Pick<CookieOptions, 'path' \| 'domain'>): void` | Expires a cookie in the browser. `path` and `domain` must be the ones it was set with. |
 
 #### `EndpointHandler`
 
@@ -769,8 +740,8 @@ type SearchParams<R extends string> = [SearchSchema<R>] extends [undefined] ? Re
 | `has` | `(key: string): boolean` |  |
 | `set` | `<K extends keyof SessionValues & string>(key: K, value: SessionValues[K]): void` | Values must be JSON. |
 | `delete` | `(key: string): void` |  |
-| `regenerate` | `(): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
-| `destroy` | `(): void` | Ends the session: its data is cleared and the cookie expired. |
+| `regenerate` | `(options?: { /** Whose session it is, up to 256 bytes: `endSessions(ctx, owner)` ends all of theirs. A later call keeps it. */ owner?: string; /** Ends the owner's sessions on all other devices. This one stays: call it after a new password. */ others?: 'end'; }): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
+| `destroy` | `(options?: { everywhere?: boolean; }): void` | Ends the session: its data is cleared and the cookie expired. `everywhere`: on all devices of its owner. |
 | `authAge` | `(): number \| undefined` | Seconds since the last `regenerate()` (the sign-in), for step-up checks; `undefined` if never. |
 
 #### `SessionData`
@@ -1916,7 +1887,9 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `defineDeploymentState` | Restore one bounded snapshot or delta into standby storage after authenticating the sender. |
 | `definePlugin` | Makes a plugin. |
 | `defineService` | Identity helper that types a service's start file; it keeps each plugin's own types, for `fyrqo sync`. |
+| `endSessions` | Ends all sessions of `owner`, as `regenerate({ owner })` named them, on every device. |
 | `error` | Creates an `HttpError` to throw or return. |
+| `fetchPublic` | `fetch` for an address that a visitor typed. |
 | `href` | A link to a route, checked by the compiler. |
 | `HttpError` | Throw or return it from a loader, action, guard, hook or endpoint to respond with an HTTP error. |
 | `json` | Creates a JSON `Response`; its body's type reaches the typed API client. |
@@ -2015,12 +1988,35 @@ function defineService<const P extends readonly Plugin[] = readonly []>(service:
 }
 ```
 
+#### `endSessions`
+
+Ends all sessions of `owner`, as `regenerate({ owner })` named them, on every device: their next request has none. It
+works wherever there is a `ctx.kv`: in an action, a webhook, a job. `ctx.session.regenerate({ others: 'end' })` keeps
+the visitor's own.
+
+```ts
+function endSessions(ctx: {
+    readonly kv: Pick<KvStore, 'get' | 'set'>;
+}, owner: string): Promise<void>
+```
+
 #### `error`
 
 Creates an `HttpError` to throw or return.
 
 ```ts
 function error(status: number, message?: string): HttpError
+```
+
+#### `fetchPublic`
+
+`fetch` for an address that a visitor typed: a link to preview, a webhook to call. It goes to public addresses only:
+a name is looked up once, refused when any of its addresses is private, loopback, link-local, shared or reserved, and
+the connection goes to an address that was checked. Each redirect is checked the same way. A refusal is a
+`TypeError`. The limits of `server.fetch` hold.
+
+```ts
+const fetchPublic: (url: string | URL, init?: FetchPublicInit) => Promise<Response>
 ```
 
 #### `href`
@@ -2252,6 +2248,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `DriverSource` | A driver, or a function that makes it. |
 | `EndpointHandler` | An endpoint function. |
 | `EndpointId` | Ids of routes with a `+server` endpoint. |
+| `FetchPublicInit` | The options of a `fetchPublic` call. |
 | `FileStore` | Files by key (`avatars/ann.png`). |
 | `Handle` |  |
 | `HandleError` | `handleError` in `src/hooks.ts`. |
@@ -2275,6 +2272,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `PluginValues` | What a list of plugins adds to `ctx` together. |
 | `Prerender` | `export const prerender`. |
 | `PubSub` | A topic-based broker. |
+| `Ready` | `ready` in `src/hooks.ts`. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
 | `ResolveOptions` | What resolution needs from the `i18n` options. |
 | `Revalidate` | `export const revalidate`. |
@@ -2567,6 +2565,14 @@ type EndpointId = {
 }[RouteId]
 ```
 
+#### `FetchPublicInit`
+
+The options of a `fetchPublic` call. One that says where a platform connects (`proxy`, `dispatcher`) is refused.
+
+```ts
+type FetchPublicInit = Pick<RequestInit, 'method' | 'headers' | 'body' | 'redirect' | 'signal' | 'integrity'>
+```
+
 #### `FileStore`
 
 Files by key (`avatars/ann.png`): R2 on Workers, a folder on servers.
@@ -2719,7 +2725,7 @@ A plugin: what `definePlugin()` returns, and what `plugins` lists.
 | `onStop?` | `(app: RunningApp): unknown` |  |
 | `build?` | `PluginBuild \| undefined` |  |
 | `validate?` | `(config: Readonly<Record<string, unknown>>): Findings` |  |
-| `rust?` | `PluginRust \| undefined` |  |
+| `rust?` | `PluginRust \| false \| undefined` |  |
 
 #### `PluginBuild`
 
@@ -2797,7 +2803,7 @@ What `definePlugin()` takes.
 | `onStop?` | `(app: RunningApp) => unknown` | Runs after the server stops accepting, in reverse order, within `server.shutdown.timeout`. |
 | `build?` | `PluginBuild` | Build steps: files to emit. |
 | `validate?` | `(config: Readonly<Record<string, unknown>>) => Findings` | Checks the config as written (`fyrqo.config.ts`) when it is read: returned messages are warnings; a throw stops the build or the dev server with its message. |
-| `rust?` | `PluginRust` | Its Rust half, with the same hooks. Without one, a Rust build warns and the server runs without the plugin. |
+| `rust?` | `PluginRust \| false` | Its Rust half, with the same hooks. Without one, the Rust server runs without the plugin: a Rust build warns, and stops when the plugin has a `before`. `false` says that this is meant. |
 
 #### `PluginValues`
 
@@ -2828,6 +2834,16 @@ A topic-based broker: each message published to a topic reaches every subscriber
 | `publish` | `(topic: string, message: string): Promise<void>` | Sends `message` to every subscriber of `topic`, this instance's own included. |
 | `subscribe` | `(topic: string, handler: (message: string) => void): () => void` | Calls `handler` with each message published to `topic` from now on, in the order each publisher sent them. Returns the unsubscribe; after it, `handler` is not called again. |
 | `close?` | `(): Promise<void>` | Ends its connections. Fyrqo doesn't call it: it is for the app's own shutdown code and tests. |
+
+#### `Ready`
+
+`ready` in `src/hooks.ts`: asked by the server's readiness check (`server.health`), once the app has started. While
+it throws, or takes longer than `server.health.timeout`, the check answers 503 and no traffic comes. One runs at a
+time, for all who ask. What it returns counts for nothing.
+
+```ts
+type Ready = (app: RunningApp) => unknown
+```
 
 #### `RequestContext`
 
@@ -2882,6 +2898,7 @@ type Revalidate = number | RevalidateOptions
 | `every?` | `number` | Seconds between refreshes on a timer, requests or not (servers that keep time; a build warning elsewhere). |
 | `stale?` | `number \| false` | Seconds past `after` (or `every`) a stale copy may be served while a fresh one renders; `false`: never, the request waits for the fresh one. Default `app.revalidate.stale`. |
 | `tags?` | `readonly string[]` | Names `revalidateTag()` refreshes this route's copies by. |
+| `query?` | `readonly string[]` | The query parameters that make a copy of their own: `/news?page=2&utm_source=x` gets the copy of `/news?page=2`. The render of a copy sees these alone in `ctx.url` and `ctx.search`. `[]`: one copy whatever the query. Without `query` each query string has its own copy. |
 
 #### `RouteDocs`
 
@@ -3537,6 +3554,7 @@ What a deployment adapter receives after `fyrqo build`.
 | `workDir?` | `string` | Fyrqo's work folder (`workDir`, `.fyrqo` by default), absolute: generated files and caches go here. |
 | `serverEntry` | `string` | ES module exporting `handler: (Request, platform?) => Promise<Response>` and `routes`. |
 | `pagePaths?` | `readonly string[]` | Fixed pages without actions or endpoints, before static output is removed from consideration. |
+| `pageQueries?` | `Readonly<Record<string, readonly string[]>>` | The query parameters that make a cached copy of their own (`revalidate.query`), by the path of a fixed page. |
 | `prerendered` | `string[]` | URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). |
 | `headers` | `Required<HeaderRule>[]` | Response header rules (`security`, with the CSP hashes, and `headers`): for a `_headers` file or the like. |
 | `immutable` | `{ prefix: string; cacheControl: string; }` | Files cached for good: their URL prefix and `Cache-Control` (`server.static`; the prefix is `assetsPrefix` unless set). |
@@ -5889,12 +5907,14 @@ function webTransport(options?: Options): {
 | `ChannelFunctions` | What the channel module `M` exports for its `contract`. |
 | `ChannelId` | Names of the app's channels. |
 | `Channels` | The app's channels by name (`src/channels/<name>.ts`), filled in by `fyrqo sync`. |
+| `ChannelSender` | Sends to a channel from outside of its connections. |
 | `Conn` | What a channel handler receives. |
 | `Connection` |  |
 | `ConnectOptions` |  |
 | `IpcTransport` | An in-process transport (Tauri IPC in an app that embeds the Rust runtime). |
 | `PeerOptions` | Where `peer` connects to, and how. |
 | `Problem` | An RFC 9457 problem body (`application/problem+json`). |
+| `ServerChannels` | The app's channels, each with the events of its contract. |
 | `State` |  |
 | `Transport` |  |
 
@@ -5923,7 +5943,7 @@ What the channel module `M` exports for its `contract`: a function for each even
 channel of the app (`.fyrqo/types/channels.ts`).
 
 ```ts
-type ChannelFunctions<M> = Pick<ChannelModule, 'before' | 'join' | 'leave'> & (M extends {
+type ChannelFunctions<M> = Pick<ChannelModule, 'before' | 'join' | 'leave' | 'rateLimit' | 'connections'> & (M extends {
     contract: infer T;
 } ? Handlers<T> : unknown)
 ```
@@ -5945,6 +5965,14 @@ interface Channels {
 }
 ```
 
+#### `ChannelSender`
+
+Sends to a channel from outside of its connections: to a room, or to all of them.
+
+```ts
+type ChannelSender<T = Contract> = Pick<Conn<T>, 'to' | 'broadcast'>
+```
+
 #### `Conn`
 
 What a channel handler receives: this connection, its rooms, and the request it came from. `Conn<typeof contract>`
@@ -5960,7 +5988,8 @@ sends the contract's `server` events only, with their data.
 | `emit` | `<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<Given<ServerEvents<T>[K]>>): void` | Sends an event to this connection. |
 | `join` | `(room: string): void` |  |
 | `leave` | `(room: string): void` |  |
-| `to` | `(room: string): Pick<Conn<T>, 'emit'>` | Sends to everyone in a room (this connection too, if it is in it). |
+| `to` | `(room: string): Pick<Conn<T>, 'emit' \| 'close'>` | Everyone in a room (this connection too, if it is in it): sends to them, or closes their connections. |
+| `close` | `(why: HttpError): void` | Ends the connection for good: `conn.close(error(401, 'Signed out'))`. The client gets the problem in `onError`, its `state` is `closed`, and it asks again only after its next navigation. What still waits is let go, and `leave` runs. |
 | `broadcast` | `<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<Given<ServerEvents<T>[K]>>): void` | Sends to every connection of this channel. |
 | `presence` | `(room: string): unknown[]` | Presence data of a room's members, in join order. |
 | `set` | `(data: unknown): void` |  |
@@ -6026,6 +6055,19 @@ An RFC 9457 problem body (`application/problem+json`).
 | `status` | `number` |  |
 | `detail?` | `string` |  |
 | `errors?` | `Issue[]` | Each failing field. |
+| `retryAfter?` | `number` | Past a limit of a channel: the seconds until it may be asked again. |
+
+#### `ServerChannels`
+
+The app's channels, each with the events of its contract.
+
+```ts
+type ServerChannels = {
+    readonly [N in keyof Channels]: ChannelSender<Channels[N] extends {
+        contract: infer C;
+    } ? C : Contract>;
+}
+```
 
 <!-- api:end -->
 
@@ -6146,6 +6188,7 @@ const s: {
 | `JobRegistry` | The jobs of the app, by name (`src/jobs/<name>.ts`); written by `fyrqo sync`, so `send()` is typed. |
 | `Jobs` | `ctx.jobs`. |
 | `MemoryQueueOptions` | Options of the memory driver. |
+| `QueueCounts` | The jobs of one name in a queue. |
 | `RetryOptions` | How a failing job is retried. |
 | `SendArgs` | `send(name, payload)`, the payload optional when the job takes none. |
 | `SendOptions` | `send()` options. |
@@ -6197,6 +6240,7 @@ What a job's `run` receives.
 | `kvs` | `AppKvs` |  |
 | `dbs` | `AppDbs` |  |
 | `jobs` | `Jobs` |  |
+| `channels` | `ServerChannels` | The app's channels, as loaders get them: `ctx.channels.orders.to(room).emit('status', data)`. |
 | `signal` | `AbortSignal` | Aborted when the run's `timeout` passes, or when a server that stops gives the job back to the queue. |
 
 #### `JobInfo`
@@ -6258,6 +6302,7 @@ claimed again once that has passed. `claim` counts the attempt, so a job that ki
 | `lock` | `(key: string, now: number, until: number): Promise<boolean>` | Takes `key` until `until` (ms): true for the first caller only. One run per schedule tick across instances. |
 | `unlock?` | `(key: string, until: number): Promise<void>` | Undo a schedule reservation when storing its job failed. |
 | `names?` | `(now: number): Promise<{ name: string; jobs: number; }[]>` | How many jobs of each name are due at `now` and not held: the log tells of those that no build knows any more. |
+| `counts?` | `(now: number): Promise<QueueCounts[] \| undefined>` | For the metrics: how many jobs of each name are due at `now` and have not ended (one that runs is still in the queue), and how many are dead letters. Asked at each scrape, so it should not read every job. Without it, or with `undefined`, the metrics leave the two numbers out. |
 
 #### `JobRecord`
 
@@ -6303,6 +6348,16 @@ Options of the memory driver.
 | --- | --- | --- |
 | `maxQueued?` | `number` | Jobs it holds; past it, `push` throws. Default 10 000. |
 | `maxFailed?` | `number` | Dead letters it keeps, newest first. Default 1000. |
+
+#### `QueueCounts`
+
+The jobs of one name in a queue.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `name` | `string` |  |
+| `waiting` | `number` |  |
+| `dead` | `number` |  |
 
 #### `RetryOptions`
 
@@ -6807,10 +6862,11 @@ function memoryFiles(): FileStore
 
 #### `memorySession`
 
-A session in memory, for tests: what it holds is `values`, and `regenerate` and `destroy` act on it.
+A session in memory, for tests: what it holds is `values`, and `regenerate` and `destroy` act on it. With `kv`, the
+sessions of an owner end there as they do in an app.
 
 ```ts
-function memorySession(values?: Partial<SessionValues>): Session
+function memorySession(values?: Partial<SessionValues>, kv?: Pick<AppKv, 'get' | 'set'>): Session
 ```
 
 #### `mockFetch`
@@ -6954,6 +7010,7 @@ type ContextJobs = Jobs | Record<string, Job>
 | Member | Type | What it is |
 | --- | --- | --- |
 | `url?` | `string \| URL` | Default `http://localhost/`. A path is taken relative to it. |
+| `path?` | `string` | `ctx.path`. Default: the URL's path. A page's address in another language needs it: a context knows no languages. |
 | `method?` | `string` | Default `GET`, or `POST` with a `body`. |
 | `headers?` | `HeadersInit` |  |
 | `body?` | `BodyInit \| Record<string, unknown> \| unknown[]` | A plain object is sent as JSON; `FormData`, `URLSearchParams` and strings as they are. |
@@ -6969,6 +7026,7 @@ type ContextJobs = Jobs | Record<string, Job>
 | `kvs?` | `AppKvs` | `ctx.kvs`, the named KV stores. Default: none. |
 | `dbs?` | `AppDbs` | `ctx.dbs`, the named databases. Default: none. |
 | `jobs?` | `ContextJobs` | The app's jobs, by name (`{ 'send-receipt': sendReceipt }`, each module's default export): sends are checked by their schemas and queued in memory, and `runJobs(ctx)` runs them with this context's stores. Or a `Jobs` of your own. Default: each send is recorded, and nothing runs. `ctx.jobs.sent()` lists the sends either way. |
+| `channels?` | `RequestContext['channels']` | `ctx.channels`: senders of your own, to see what is sent. Default: nobody is connected. |
 | `locale?` | `string` |  |
 | `session?` | `Partial<SessionValues>` | What `ctx.session` holds. A session is always there in tests, configured or not. |
 
@@ -7817,8 +7875,6 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 | `CacheHeader` | `export const cache`. |
 | `ConfigRules` | The rules of a path in the config. |
 | `ContextStores` | What a request's or a job's context holds of the app's stores. |
-| `CookieOptions` | Options of a cookie set with `ctx.cookies.set`. |
-| `Cookies` | `ctx.cookies`. |
 | `DataLayoutProps` | Props of a layout typed by hand. |
 | `DataPageProps` | Props of a page typed by hand. |
 | `DataRegistry` | The app's stores, for the types of `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.kvs` and `ctx.dbs`. |
@@ -8054,33 +8110,6 @@ What a request's or a job's context holds of the app's stores.
 | `files` | `AppFiles` |  |
 | `kvs` | `AppKvs` |  |
 | `dbs` | `AppDbs` |  |
-
-#### `CookieOptions`
-
-Options of a cookie set with `ctx.cookies.set`.
-
-| Member | Type | What it is |
-| --- | --- | --- |
-| `maxAge?` | `number` | Seconds until it expires. Without it (and `expires`), it lasts as long as the browser session. |
-| `expires?` | `Date` |  |
-| `path?` | `string` | Default `/`. |
-| `domain?` | `string` |  |
-| `secure?` | `boolean` | Default `true`. Browsers accept `Secure` cookies on `http://localhost` too. |
-| `httpOnly?` | `boolean` | Default `true`: scripts can't read it. |
-| `sameSite?` | `'strict' \| 'lax' \| 'none'` | Default `'lax'`. `'none'` needs `secure`. |
-| `partitioned?` | `boolean` |  |
-| `priority?` | `'low' \| 'medium' \| 'high'` |  |
-
-#### `Cookies`
-
-`ctx.cookies`: the request's cookies, and the ones the response sets.
-
-| Member | Type | What it is |
-| --- | --- | --- |
-| `get` | `(name: string): string \| undefined` | A cookie the request sent, decoded. |
-| `getAll` | `(): Record<string, string>` | Every cookie the request sent. |
-| `set` | `(name: string, value: string, options?: CookieOptions): void` | Sets a cookie on the response: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless an option says otherwise. |
-| `delete` | `(name: string, options?: Pick<CookieOptions, 'path' \| 'domain'>): void` | Expires a cookie in the browser. `path` and `domain` must be the ones it was set with. |
 
 #### `DataLayoutProps`
 
@@ -8487,6 +8516,7 @@ type Revalidate = number | RevalidateOptions
 | `every?` | `number` | Seconds between refreshes on a timer, requests or not (servers that keep time; a build warning elsewhere). |
 | `stale?` | `number \| false` | Seconds past `after` (or `every`) a stale copy may be served while a fresh one renders; `false`: never, the request waits for the fresh one. Default `app.revalidate.stale`. |
 | `tags?` | `readonly string[]` | Names `revalidateTag()` refreshes this route's copies by. |
+| `query?` | `readonly string[]` | The query parameters that make a copy of their own: `/news?page=2&utm_source=x` gets the copy of `/news?page=2`. The render of a copy sees these alone in `ctx.url` and `ctx.search`. `[]`: one copy whatever the query. Without `query` each query string has its own copy. |
 
 #### `RevalidateRule`
 
@@ -8498,6 +8528,7 @@ A route's `revalidate`, resolved: how long a copy is fresh, how long stale, its 
 | `stale` | `number` | Seconds past `fresh` a stale copy may be served; 0 with `stale: false`. |
 | `every?` | `number` | Seconds between timed refreshes. |
 | `tags` | `readonly string[]` |  |
+| `query?` | `readonly string[]` | The query parameters that make a copy of their own; all of them without it. |
 
 #### `RouteDef`
 
@@ -8648,8 +8679,8 @@ type SearchValue = string | number | boolean
 | `has` | `(key: string): boolean` |  |
 | `set` | `<K extends keyof SessionValues & string>(key: K, value: SessionValues[K]): void` | Values must be JSON. |
 | `delete` | `(key: string): void` |  |
-| `regenerate` | `(): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
-| `destroy` | `(): void` | Ends the session: its data is cleared and the cookie expired. |
+| `regenerate` | `(options?: { /** Whose session it is, up to 256 bytes: `endSessions(ctx, owner)` ends all of theirs. A later call keeps it. */ owner?: string; /** Ends the owner's sessions on all other devices. This one stays: call it after a new password. */ others?: 'end'; }): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
+| `destroy` | `(options?: { everywhere?: boolean; }): void` | Ends the session: its data is cleared and the cookie expired. `everywhere`: on all devices of its owner. |
 | `authAge` | `(): number \| undefined` | Seconds since the last `regenerate()` (the sign-in), for step-up checks; `undefined` if never. |
 
 #### `SessionData`
@@ -9379,6 +9410,7 @@ function writeHeaders(out: string, ctx?: HeadersContext): void
 | `clientDir` | `string` |  |
 | `serverEntry` | `string` |  |
 | `pagePaths?` | `readonly string[]` | Fixed pages without actions or endpoints, before static output is removed from consideration. |
+| `pageQueries?` | `Readonly<Record<string, readonly string[]>>` | The query parameters that make a cached copy of their own (`revalidate.query`), by the path of a fixed page. |
 | `prerendered?` | `string[]` | URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). |
 | `srcDir?` | `string` | The app's sources (`src` by default). |
 | `workDir?` | `string` | Fyrqo's work folder (`workDir` in the config), absolute. Default `<root>/.fyrqo`. |

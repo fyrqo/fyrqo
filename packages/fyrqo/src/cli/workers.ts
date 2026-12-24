@@ -2,7 +2,7 @@ import { JOBS_DRIVER } from '#config/defaults'
 import { JOBS_CRON_SECRET_ENV } from '#config/defaults-jobs'
 import type { ResolvedConfig } from './config.ts'
 
-/** Hosts that scale by starting more instances, where `workers`, `reserve` and `queue` don't apply. */
+/** Hosts that scale by starting more instances, where `workers`, `reserve`, `queue` and the limits don't apply. */
 const SERVERLESS = ['cloudflare', 'vercel', 'netlify', 'aws-lambda']
 
 /** The serverless host the build is for (`cloudflare`, `vercel`…), if it is for one. */
@@ -12,12 +12,18 @@ export function serverlessHost(config: Pick<ResolvedConfig, 'adapter'>): string 
 }
 
 /** The note for a serverless adapter with one of the capacity options set; the build goes on. */
-export function serverlessNote(config: ResolvedConfig): string | undefined {
+export function serverlessNote(
+  config: Pick<ResolvedConfig, 'adapter' | 'server'>,
+): string | undefined {
   const host = serverlessHost(config)
   if (!host) return undefined
-  const set = (['workers', 'reserve', 'queue'] as const).filter(
-    (k) => config.server[k] !== undefined,
-  )
+  const { server } = config
+  const set = [
+    ...(['workers', 'reserve', 'queue'] as const).filter((k) => server[k] !== undefined),
+    ...(['requests', 'connections'] as const)
+      .filter((k) => server.limits?.[k] !== undefined)
+      .map((k) => `limits.${k}`),
+  ]
   if (set.length === 0) return undefined
   return `[fyrqo] server.${set.join(', server.')}: ${host} runs more instances under load by itself, so ${set.length > 1 ? 'these do' : 'this does'} nothing there.`
 }
@@ -25,13 +31,19 @@ export function serverlessNote(config: ResolvedConfig): string | undefined {
 /** Serverless hosts without a place that keeps a channel's connections. Cloudflare has Durable Objects. */
 const NO_CHANNELS = ['vercel', 'netlify', 'aws-lambda']
 
+/** The host the build is for, when that keeps no connections: `ctx.channels` names it. */
+export function channelsHost(config: Pick<ResolvedConfig, 'adapter'>): string | undefined {
+  const host = serverlessHost(config)
+  return host && NO_CHANNELS.includes(host) ? host : undefined
+}
+
 /** The note for an app with realtime channels on a host that has none, said at build time (the build goes on). */
 export function serverlessChannelsNote(
   config: Pick<ResolvedConfig, 'adapter'>,
   channels: readonly string[],
 ): string | undefined {
-  const host = serverlessHost(config)
-  if (!host || !NO_CHANNELS.includes(host) || channels.length === 0) return undefined
+  const host = channelsHost(config)
+  if (!host || channels.length === 0) return undefined
   return `[fyrqo] channels: ${channels.join(', ')} will not work on ${host}. A function there ends with its answer, and the next message reaches another one. Hosts that have channels: https://www.fyrqo.com/docs/realtime#where-channels-run`
 }
 

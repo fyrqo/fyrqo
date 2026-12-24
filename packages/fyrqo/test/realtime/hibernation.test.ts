@@ -4,7 +4,8 @@
  * and a namespace that routes `idFromName` to one object per name.
  */
 import { afterAll, beforeAll, expect, jest, spyOn, test } from 'bun:test'
-import { REALTIME_CLOSE_TIMEOUT } from '#config/defaults'
+import { CHANNEL_VISITOR_HEADER, REALTIME_CLOSE_TIMEOUT } from '#config/defaults'
+import { error } from '#server'
 import { s } from '../../src/openapi/index.ts'
 import { channel } from '../../src/realtime/channel.ts'
 import {
@@ -17,6 +18,7 @@ import {
   roomObjectName,
 } from '../../src/realtime/cloudflare.ts'
 import { PING } from '../../src/realtime/protocol.ts'
+import { type ChannelSender, channelSenders } from '../../src/realtime/senders.ts'
 import { type ChannelModule, type Conn, serveChannel } from '../../src/realtime/server.ts'
 
 /** The server end of a pair: what it sends, and an attachment like workerd's. */
@@ -130,6 +132,7 @@ const chat: ChannelModule = {
   async grow(conn: Conn, size: number) {
     conn.set({ blob: 'x'.repeat(size) })
   },
+  out: (conn: Conn) => conn.close(error(401, 'Signed out')),
   hang: () => new Promise(() => {}),
   leave(conn: Conn) {
     left.push(conn.url.href)
@@ -274,6 +277,45 @@ test('what a channel sends is compared with its contract, also when the object h
   }
 })
 
+test('limits count the visitor that the Worker names, also after the object has slept', async () => {
+  const limited: ChannelModule = {
+    rateLimit: { limit: 1, window: 3600 },
+    connections: { limit: 1 },
+    echo: (_: Conn, text: string) => text,
+  }
+  const world = namespace(
+    channelsObject({ chat: limited }, { binding: 'FYRQO_CHANNELS', defaults }),
+  )
+  const url = 'https://app.test/_fyrqo/ch/chat'
+  const ask = (address: string | undefined) => {
+    // What a client sends for this header counts for nothing.
+    const headers = { upgrade: 'websocket', [CHANNEL_VISITOR_HEADER]: '{"connections":"me"}' }
+    const visitor = address && { messages: address, connections: address }
+    const request = new Request(url, { headers })
+    return forwardChannel(world.ns, 'chat', request, new URL(url), {}, visitor || undefined)
+  }
+  expect((await ask('203.0.113.1')).status).toBe(200)
+  const a = last as FakeSocket
+  const full = await ask('203.0.113.1')
+  expect([full.status, full.headers.get('retry-after')]).toEqual([429, '5'])
+  expect((await ask('203.0.113.2')).status).toBe(200)
+  // A channel whose limits name nobody.
+  expect((await ask(undefined)).status).toBe(200)
+  expect((await ask(undefined)).status).toBe(200)
+
+  const name = roomObjectName('chat', '')
+  const woken = world.wake(name)
+  expect((await ask('203.0.113.1')).status).toBe(429)
+  await woken.webSocketMessage(a, rpc(1, 'echo', 'a'))
+  await woken.webSocketMessage(a, rpc(2, 'echo', 'b'))
+  expect(a.frames().slice(1)).toEqual([
+    { t: 'rpc', id: 1, d: 'a' },
+    { t: 'error', id: 2, problem: expect.objectContaining({ status: 429 }) },
+  ])
+  await woken.webSocketClose(a, 1005, '')
+  expect((await ask('203.0.113.1')).status).toBe(200)
+})
+
 test('the pings of the clients do not wake the object: its host answers them', async () => {
   const world = namespace()
   await connect(world)
@@ -415,4 +457,47 @@ test('messages that wait for a handler have a limit: above it the socket is clos
   await object.webSocketMessage(a, shout)
   await world.wake(roomObjectName('chat', 'busy')).webSocketClose(a, 1008, '')
   expect(gone()).toBe(1)
+})
+
+test("a close reaches the room's object, awake or not, and leave runs once", async () => {
+  left.length = 0
+  const world = namespace()
+  const [a, b] = [await connect(world, 'red'), await connect(world, 'blue')]
+  const [red, blue] = ['red', 'blue'].map((room) => roomObjectName('chat', room))
+  if (!red || !blue) throw new Error('two rooms')
+  world.wake(red)
+  const senders = channelSenders({
+    channels: { chat },
+    pubsub: () => undefined,
+    env: () => ({ FYRQO_CHANNELS: world.ns }),
+    waitUntil: (_platform, task) => world.state(blue).waitUntil(task),
+    check: false,
+  })(undefined)
+  const sender: ChannelSender = Reflect.get(senders, 'chat')
+  sender.broadcast('said', 'to all')
+  await world.settle()
+  sender.to('red').close(error(401, 'Signed out'))
+  await world.settle()
+  expect(a.frames().slice(-2)).toMatchObject([
+    { t: 'emit', d: 'to all' },
+    { t: 'error', problem: { status: 401, detail: 'Signed out' }, end: true },
+  ])
+  expect([a.closed, a.code, b.closed]).toEqual([true, 1008, false])
+  expect(b.frames().at(-1)).toMatchObject({ t: 'emit', d: 'to all' })
+  // The runtime tells of the end of the socket, also to an object that has slept.
+  await world.object(red).webSocketClose(a as never, 1008, '')
+  await world.wake(red).webSocketClose(a as never, 1008, '')
+  await world.settle()
+  expect(left).toEqual(['https://app.test/_fyrqo/ch/chat?room=red'])
+  expect(() => sender.to('conn:1').emit('said', 'x')).toThrow('Durable Object')
+})
+
+test('a handler closes its own connection in an object', async () => {
+  left.length = 0
+  const world = namespace()
+  const a = await connect(world)
+  await world.object(roomObjectName('chat', '')).webSocketMessage(a as never, rpc(1, 'out', null))
+  await world.settle()
+  expect(a.frames().at(-1)).toMatchObject({ t: 'error', problem: { status: 401 }, end: true })
+  expect([a.code, left.length, a.deserializeAttachment()]).toEqual([1008, 1, null])
 })

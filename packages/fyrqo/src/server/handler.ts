@@ -3,7 +3,6 @@ import {
   CACHE_BUILTIN,
   CSRF,
   ETAG,
-  INVALID_SEARCH,
   LANG,
   TRAILING_SLASH,
 } from '#config/defaults'
@@ -11,6 +10,7 @@ import { wantsNonce } from '#config/headers'
 import { BROKEN_ANSWER, logError } from '#config/log'
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
 import { createData, createPubSub, createQueue, deferredKv } from '#data'
+import { channelSenders } from '#realtime/senders'
 import { closeChannels } from '#realtime/server'
 import {
   type Cookies,
@@ -45,7 +45,7 @@ import { etagCode } from './etag.ts'
 import { type I18nRuntime, pageFile, redirectTo, requestLocale } from './i18n.ts'
 import { idempotencyCode } from './idempotency.ts'
 import { askedOf, inRequest } from './in-request.ts'
-import { appJobs, envReader, noJobs } from './jobs.ts'
+import { appChannels, appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
 import { fromThrown, renderPage } from './pages.ts'
@@ -63,6 +63,7 @@ import {
   wantsHtml,
 } from './request-context.ts'
 import {
+  asciiAddress,
   clearPagesAhead,
   endpointAnswer,
   error,
@@ -75,6 +76,7 @@ import {
   redirect,
   refusal,
   varyOn,
+  withAddress,
   withHeaderRules,
   withHeaders,
 } from './responses.ts'
@@ -90,10 +92,12 @@ import {
   reportChanges,
   routeInfo,
   routeOfRequest,
+  typedSearch,
   unrouted,
 } from './route-handler.ts'
 import { type Found, routeFinder } from './routing.ts'
 import { jsonInput, limitBody, routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
+import { keepInner } from './rust-request.ts'
 import { securityCode } from './security.ts'
 import { noSession, sessionsCode } from './session.ts'
 import { Starting } from './starting.ts'
@@ -116,6 +120,7 @@ type Resolution = ReturnType<I18nRuntime['resolveLocale']>
 export function createHandler(app: App): Handler {
   return createAppHandler({
     workers: joinWorkers,
+    senders: channelSenders,
     ...app,
     builtins: {
       cors: corsCode,
@@ -178,6 +183,7 @@ export function createAppHandler(app: App): Handler {
   // The broker between instances (`drivers.pubsub`), if the app has one: `sync` stores and channel rooms use it.
   const pubsub = createPubSub(app.hooks?.drivers, () => bindings)
   installStoreSync(pubsub)
+  const channelsFor = appChannels(app, pubsub)
   // `codecs` in src/hooks.ts: checked now, bound to each endpoint's context (`route()` reads bodies with them).
   const codecs = app.hooks?.codecs === undefined ? undefined : checkCodecs(app.hooks.codecs)
   const withCodecs = <C extends RequestContext>(ctx: C): C => {
@@ -194,8 +200,7 @@ export function createAppHandler(app: App): Handler {
     return ctx
   }
   const jobs = appJobs({
-    jobs: app.jobs,
-    options: app.options?.jobs,
+    app,
     data,
     hasDb: app.options?.data?.db !== undefined || app.hooks?.drivers?.db !== undefined,
     queue: createQueue(app.hooks?.drivers, () => bindings),
@@ -203,7 +208,7 @@ export function createAppHandler(app: App): Handler {
     bind: (platform) => {
       bindings = platformEnv(platform) ?? bindings
     },
-    hooks: app.hooks,
+    channels: channelsFor,
     dev,
   })
   const sessions = app.options?.session
@@ -216,6 +221,7 @@ export function createAppHandler(app: App): Handler {
         deferredKv(() => data.kv),
       )
     : undefined
+  const owners = sessions && code.sessions?.owners(sessions, () => data.kv)
   /** `api`: the security schemes and versions requests are checked and routed by (RFC 0019). */
   const apiOptions = app.options?.api
   const retry = code.idempotency?.replays(apiOptions, code.idempotencyTtl)
@@ -332,12 +338,16 @@ export function createAppHandler(app: App): Handler {
             audit(event)
           },
           sessionStore,
+          owners,
         )
       : undefined
     const loaded = reading instanceof Promise ? await reading : reading
     const base: HookContext = {
       request,
       url,
+      get path() {
+        return loc?.path ?? base.url.pathname
+      },
       // Whatever the host passed (or nothing); its shape is the generated `Platform`.
       platform: hostPlatform(platform),
       tls: platformTls(platform),
@@ -347,6 +357,7 @@ export function createAppHandler(app: App): Handler {
       defer,
       setHeader: headerSetter(headers),
       ...contextStores(data),
+      channels: channelsFor(platform),
       // A configured locale (resolution only returns those), or the app's `lang`.
       locale: (loc?.locale ?? app.options?.lang ?? LANG) as Locale,
       get cookies() {
@@ -368,6 +379,7 @@ export function createAppHandler(app: App): Handler {
     }
     // Set, not spread in: no object made per request for a CSP that is off.
     if (nonce) base.nonce = nonce
+    keepInner(base, headers, loaded)
     if (hook) routes.ahead(base, loc)
     /** Where the route's answer leads: that is in the request's locale already. */
     let sent: string | null = null
@@ -412,15 +424,15 @@ export function createAppHandler(app: App): Handler {
   /** Redirects to the page in this locale, and `Vary` for a route's pages whose locale was detected (`loc`). */
   function localized(response: Response, ctx: HookContext, loc?: Resolution): Response {
     const rules = i18n as NonNullable<typeof i18n>
-    const location = response.headers.get('location')
+    const location = asciiAddress(response.headers.get('location') ?? '')
     const page = (response.headers.get('content-type') ?? '').startsWith('text/html')
     const vary = page ? loc?.vary : undefined
-    if (!(location?.startsWith('/') && response.status >= 300 && response.status < 400) && !vary)
+    if (!(location.startsWith('/') && response.status >= 300 && response.status < 400) && !vary)
       return response
     const out = isUpgrade(response)
       ? response
       : inPlaceOf(response, new Response(response.body, response))
-    if (location?.startsWith('/') && response.status >= 300 && response.status < 400)
+    if (location.startsWith('/') && response.status >= 300 && response.status < 400)
       out.headers.set('location', redirectTo(rules, location, ctx, !loc, slashes))
     if (vary) for (const v of vary) out.headers.append('vary', v)
     if (vary && localePages?.has(ctx.request)) out.headers.set('cache-control', 'private, no-store')
@@ -447,6 +459,9 @@ export function createAppHandler(app: App): Handler {
       return response
     }
     const routePath = loc?.path ?? url.pathname
+    // A `handle` may pass a context of its own on, with another address: its `path` is that one's too.
+    if (base.path !== routePath)
+      Object.defineProperty(base, 'path', { value: routePath, enumerable: true })
     let found: Found | null
     try {
       found = routes.find(base, loc)
@@ -499,13 +514,8 @@ export function createAppHandler(app: App): Handler {
     const failed = async (e: unknown, letIn: Access | undefined): Promise<Response> =>
       keyed(await fromThrown(pages, e, ctx, headers, route, letIn))
     const answered = async (): Promise<Response> => {
-      // The route's `search` schema (the page's, else the endpoint's), as on the Rust runtime.
-      const schema = leaf?.search
-      if (schema !== undefined) {
-        if (!app.parseSearch)
-          throw new Error(`route ${route.id} exports \`search\`, but no parser was passed`)
-        const strict = (app.options?.invalidSearch ?? INVALID_SEARCH) === '400'
-        const parsed = await app.parseSearch(schema, url.searchParams, strict)
+      if (leaf?.search !== undefined) {
+        const parsed = await typedSearch(app, route, leaf.search, url.searchParams)
         if ('response' in parsed) return withHeaders(parsed.response, headers)
         ctx.search = parsed.value
       }
@@ -673,7 +683,7 @@ export function createAppHandler(app: App): Handler {
     try {
       const nonce = nonces?.nonce()
       let response = finish(request, await handle(request, platform, nonce), tag)
-      response = navigationRedirect(request, response, otherSession.has(request))
+      response = navigationRedirect(request, withAddress(response), otherSession.has(request))
       const own = answeredBy.get(request)
       const tags = own?.revalidate?.tags
       if (
@@ -744,8 +754,7 @@ export function createAppHandler(app: App): Handler {
     return i18n && kind === 'page' ? pageFile(i18n, request, address, platform) : { path }
   }
   if (jobs) respond.jobs = jobs
-  const { channels } = app
-  if (channels) respond.closeChannels = () => closeChannels(channels)
+  if (app.channels) respond.closeChannels = () => closeChannels(app.channels ?? {})
   if (init) respond.init = (env) => init.run(env)
   if (app.workers) respond.workers = app.workers
   respond.failed = (error, where, what) => {
@@ -753,13 +762,15 @@ export function createAppHandler(app: App): Handler {
     if (at) report(error, at.ctx, where, at.status, what)
     return at !== undefined
   }
-  // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
-  const life = app.lifecycle?.(respond, app, (env) => {
-    // The app starts before the first request is handled: its stores may be bindings of this `env`.
+  // Before the first request is handled, the app's stores may be bindings of this `env`.
+  const stores = (env: Record<string, unknown>) => {
     bindings ??= env
     return contextStores(data)
-  })
-  return life ?? respond
+  }
+  const { ready } = app.hooks ?? {}
+  if (ready) respond.ready = async (env) => void unlessError(await ready({ env, ...stores(env) }))
+  // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
+  return app.lifecycle?.(respond, app, stores) ?? respond
 }
 
 export type {
@@ -772,15 +783,10 @@ export type {
   HookContext,
   Hooks,
   Init,
+  Ready,
   ResponseChecker,
   SearchParser,
 } from './app-types.ts'
-export {
-  type InlineScript,
-  inlineScriptBodies,
-  inlineScriptsOf,
-  inlineStyleBodies,
-} from './document.ts'
 export {
   defer,
   error,
@@ -788,7 +794,5 @@ export {
   json,
   notFound,
   redirect,
-  runtime,
-  sleep,
   type TypedResponse,
 } from './responses.ts'

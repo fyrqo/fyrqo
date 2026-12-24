@@ -85,6 +85,35 @@ test('Vercel ISR accepts public pages only and builds one callable function', as
   }
 })
 
+test('Vercel ISR counts the parameters that `revalidate.query` of a page names', async () => {
+  await vercelAdapter({ isr: { origin, pages: { '/': 60, '/news/start': 120 } } }).build({
+    ...ctx,
+    pageQueries: { '/news/start': ['page', 'sort'] },
+  })
+  const config = (key: string) =>
+    JSON.parse(readFileSync(join(functions, key + '.prerender-config.json'), 'utf8'))
+  expect(config('index')).toMatchObject({ allowQuery: [], passQuery: false })
+  expect(config('news/start')).toMatchObject({ allowQuery: ['page', 'sort'], passQuery: true })
+  // Another file than the first test's, which is loaded already.
+  const file = join(functions, 'news/start.func/index.mjs')
+  const { default: answer } = await import(`${file}?query`)
+  const server = createServer(answer)
+  try {
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('missing port')
+    const text = async (path: string) =>
+      (await fetch(`http://127.0.0.1:${address.port}${path}`)).text()
+    expect(await text('/news/start?x=1&sort=a&page=2')).toBe(
+      `${origin}/news/start?page=2&sort=a anonymous`,
+    )
+    expect(await text('/news/start?x=1')).toBe(`${origin}/news/start anonymous`)
+    expect(await text('/?page=2')).toBe(`${origin}/ anonymous`)
+  } finally {
+    server.close()
+  }
+})
+
 test('Vercel ISR validates paths, times and origin before packaging', async () => {
   for (const path of [
     '/render',

@@ -105,6 +105,8 @@ createContext({ params: { id: 1 } })
 
 // A test names the part of the platform it needs, and a declaration of it is not necessary.
 createContext({ platform: { env: { API_URL: 'https://api.test' } } })
+// `ctx.path` of a page's address in another language.
+expectTypeOf(createContext({ url: '/es/precios', path: '/pricing' }).path).toEqualTypeOf<string>()
 expectTypeOf(createContext({ platform: { clientAddress: '192.0.2.1' } }).platform).toEqualTypeOf<
   RequestContext['platform']
 >()

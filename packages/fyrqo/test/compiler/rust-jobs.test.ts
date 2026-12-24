@@ -14,6 +14,18 @@ const emitJob = (source: string): string => {
   return emitModule(scan, { resolve: () => undefined })
 }
 
+test('a job ends all sessions of a person', () => {
+  const code = emitJob(`
+    import { job } from 'fyrqo/jobs'
+    import { endSessions } from 'fyrqo/server'
+    export default job({
+      async run(ctx, payload) {
+        await endSessions(ctx, payload.user)
+      },
+    })`)
+  expect(code).toMatch(/ctx\.end_sessions_of\(&.*"user".*\)\.await\?/)
+})
+
 test('a job module becomes an async run function of the context and the payload', () => {
   const code = emitJob(`
     import { job } from 'fyrqo/jobs'

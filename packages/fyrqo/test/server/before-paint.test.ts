@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { createHandler, inlineScriptBodies } from '../../src/server/handler.ts'
+import { inlineScriptBodies } from '../../src/server/document.ts'
+import { createHandler } from '../../src/server/handler.ts'
 
 const manifest = {
   islands: {},

@@ -275,8 +275,9 @@ export interface RustPlugin {
 }
 
 /**
- * The Rust halves of the plugins, for a Rust build. A plugin without one runs on the TypeScript runtime only: a
- * warning names it, and the Rust server runs without it. A half has the hooks of its TypeScript half (`checkRustHalf`).
+ * The Rust halves of the plugins, for a Rust build. A plugin without one runs on the TypeScript runtime only, and the
+ * Rust server runs without it: a warning names it. One whose `before` can refuse a request stops the build, unless it
+ * says `rust: false`. A half has the hooks of its TypeScript half (`checkRustHalf`).
  */
 export function rustPlugins(
   plugins: readonly Plugin[],
@@ -286,10 +287,14 @@ export function rustPlugins(
   const out: RustPlugin[] = []
   for (const p of plugins) {
     if (!p.rust) {
-      const lets = p.before ? ', and lets through what its `before` refuses' : ''
-      warn(
-        `plugin ${p.name} has no Rust half (\`rust\` in definePlugin): the Rust server runs without it${lets}`,
-      )
+      const without = `plugin ${p.name} has no Rust half (\`rust\` in definePlugin): the Rust server `
+      if (p.before && p.rust !== false)
+        throw new RustHalfError(
+          `[fyrqo] ${without}would let through what its \`before\` refuses. Write the half, or say \`rust: false\` if the app is safe without it (\`{ ...plugin, rust: false }\` in \`plugins\` for one that is not yours): https://www.fyrqo.com/docs/plugins#rust`,
+        )
+      // Said also when it is meant: the one who wrote the plugin may not be the one who runs the app.
+      if (p.before) warn(`${without}runs without it, and lets through what its \`before\` refuses`)
+      else if (p.rust !== false) warn(`${without}runs without it`)
       continue
     }
     const at = p.rust.plugin.lastIndexOf('::')

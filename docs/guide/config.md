@@ -161,7 +161,9 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.limits.bodyBytes` | `number` | `10485760` | Largest request body (413 above). |
 | `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers. On Bun, and on the Rust server after the first request of a connection, `keepAliveTimeout` holds for them; Deno has limits of its own. `0`: no limit. |
 | `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request. On Bun, and over HTTP/2 on Node, the longest pause in its body: Bun takes seconds up to 255, and less than 16 KB a second is a pause to it. Also the longest time a client may take nothing of an answer. On Bun, from 1.5 on, that is for static files only, and up to three times as long. Deno has limits of its own. `0`: no limit. |
-| `server.limits.keepAliveTimeout` | `number` | `5` | Seconds a connection stays open without a request. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own. `0`: no limit. |
+| `server.limits.keepAliveTimeout` | `number` | `5` | Seconds a connection stays open without a request. With `connections` on Node and the Rust server the default is 75. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own. `0`: no limit. |
+| `server.limits.requests` | `number` | `0` | Requests that run at once in a TypeScript worker, or in the Rust server; more wait in `server.queue`. `0`: no limit. |
+| `server.limits.connections` | `number` | `0` | Connections that are open at once in a worker on Node, or in the Rust server. One more closes the longest idle one, and gets a 503 when none is idle. Not on Bun and Deno. `0`: no limit. |
 | `server.fetch` | `object` | — | `fetch` in server code (loaders, actions, endpoints, hooks), on both runtimes. |
 | `server.fetch.timeoutMs` | `number` | `10000` | Milliseconds a whole call may take, redirects and reading the body included; a `signal` may end it sooner. |
 | `server.fetch.responseBytes` | `number` | `5242880` | Bytes `text()` and `json()` read into memory, after decompression; past it they throw. |
@@ -177,7 +179,8 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.requestId.header` | `string` | `"x-request-id"` | Header name. |
 | `server.health` | `boolean (or per stage) \| object` | `false` | Health and readiness endpoints. Off by default. Use `health()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.health.path` | `string` | `"/_fyrqo/health"` | Liveness path: 200 while serving, 503 while draining. |
-| `server.health.readyPath` | `string` | `"/_fyrqo/ready"` | Readiness path: 503 until `init` in `src/hooks.ts` has finished, while the queue of the jobs does not answer, and while draining. |
+| `server.health.readyPath` | `string` | `"/_fyrqo/ready"` | Readiness path: 503 until `init` in `src/hooks.ts` has finished, while its `ready` fails, while the queue of the jobs does not answer, and while draining. |
+| `server.health.timeout` | `number` | `3000` | Milliseconds that `ready` in `src/hooks.ts` may take. After that the readiness check answers 503. |
 | `server.metrics` | `boolean (or per stage) \| object` | `false` | Prometheus metrics. Off by default. With `FYRQO_METRICS_TOKEN` set, the endpoint wants that bearer token. Use `metrics()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.metrics.path` | `string` | `"/_fyrqo/metrics"` | Path. |
 | `server.metrics.buckets` | `number[]` | `[0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5,10]` | Upper bounds of the duration histogram, in seconds. |
@@ -648,6 +651,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `CROSS_ORIGIN_RESOURCE_POLICY` | `"same-origin"` | `security.crossOriginResourcePolicy` (the value `true` stands for) |
 | `PERMISSIONS_POLICY` | `["camera=()","microphone=()","geolocation=()","payment=()…` | `security.permissionsPolicy` (the value `true` stands for) |
 | `CSP_DIRECTIVES` | `["default-src 'self'","script-src 'self'","style-src 'sel…` | `security.csp` (the policy `true` stands for) |
+| `KEEP_ALIVE_TIMEOUT_LIMITED` | `75` | server.limits.keepAliveTimeout |
 | `COMPRESS_CACHE_ENTRY_BYTES` | `65536` | `server.compression.cacheEntries`: more copies may take more memory |
 | `IDEMPOTENCY_TTL` | `86400` | `export const idempotent = { ttl }` in the route |
 | `WEBHOOK_TOLERANCE` | `300` | `verifyWebhook(request, secret, { tolerance })` |
@@ -703,6 +707,8 @@ These can't be changed, and this is why.
 | `CDN_PURGE_CLOUDFLARE` | `"https://api.cloudflare.com/client/v4/zones/{zone}/purge_…` | Cloudflare's purge-by-tag API (`app.cdn`). |
 | `CDN_PURGE_VERCEL` | `"https://api.vercel.com/v1/edge-cache/invalidate-by-tags"` | Vercel's invalidate-by-tag API (`app.cdn`). |
 | `CDN_PURGE_NETLIFY` | `"https://api.netlify.com/api/v1/purge"` | Netlify's purge API (`app.cdn`). |
+| `CDN_NETLIFY_VARY_HEADER` | `"Netlify-Vary"` | The name of Netlify's header. |
+| `CDN_NETLIFY_NO_QUERY` | `"fyrqo-no-query"` | Netlify's header can't say that no parameter counts, so it names one that no address has. |
 | `MULTIPART_HEADERS` | `16384` | Per-part header limit shared by both multipart parsers. The request body and file limits can be lowered separately. |
 | `TEST_HOOKS_PATH` | `"/_fyrqo/test"` | Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it. |
 | `TEST_KEY_ENV` | `"FYRQO_TEST_KEY"` | Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it. |
@@ -719,6 +725,8 @@ These can't be changed, and this is why.
 | `OTLP_RETRY_MAX_DELAY` | `30000` | Bound that pause, so a collector that is back is found soon. |
 | `LOG_BUFFER_BYTES` | `16777216` | Bound the memory of log lines nobody reads. |
 | `LOG_ERRORS` | `10` | Bound one entry of the log when errors name each other as their cause. |
+| `CONNECTIONS_OVER` | `64` | Only for as long as a refusal takes. Fewer would cut off health checks in a flood of new connections. |
+| `CONNECTION_FIRST` | `1000` | A visitor who has just come is not sent away for the next one. Longer, and silent connections could keep the places. |
 | `ACCEPT_RETRY_MS` | `100` | Back off after a socket accept error to avoid a busy loop. |
 | `ACCEPT_LOG_MS` | `60000` | Such errors come many times a second. One line a minute says all of it. |
 | `CONNECTION_RUNS` | `200` | A form or a write runs to its end on the Rust server when its visitor leaves. This bounds how many one connection leaves behind. |
@@ -740,6 +748,7 @@ These can't be changed, and this is why.
 | `WORKER_STORES` | `1000` | Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first. |
 | `CAPACITY_LATE` | `100` | A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second. |
 | `LOOP_TURN` | `10` | How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn. |
+| `READY_LOST` | `10` | So many times `server.health.timeout`: long enough for a check that is only slow, and an answer that was lost keeps no server away for good. |
 | `START_RETRY_AFTER` | `5` | Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it. |
 | `SHUTDOWN_RESERVE` | `1000` | What a stop keeps of `server.shutdown.timeout` for its last steps, or a request or a job that takes all of it leaves them none. |
 | `SHUTDOWN_LOOK` | `20` | How soon a stop notices that the last answer is out. Bun has a count to look at, and no event. |
@@ -767,6 +776,9 @@ These can't be changed, and this is why.
 | `COOKIE_MAX_BYTES` | `4096` | What browsers take in one cookie (RFC 6265bis). `sessions({ store: 'kv' })` keeps larger sessions on the server. |
 | `SESSION_COOKIE_FULL` | `3000` | When `fyrqo dev` warns, before a session is too large for its cookie. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |
+| `SESSION_OWNER_PREFIX` | `"fyrqo:session-owner:"` | Where the mark of a person's sessions is; both runtimes and every server of the app use the same keys. |
+| `SESSION_OWNER_LENGTH` | `256` | An owner is an id. It is in the cookie of each of their sessions. |
+| `SESSION_CLOCK_SKEW` | `3600` | More than the clocks of two servers of an app differ, so that no ended session outlives the mark that ends it. |
 | `SOURCEMAP_DIR` | `"sourcemaps"` | A folder of `outDir` that is never served; error reporters' upload steps look for it there. |
 | `SBOM_FILE` | `"sbom.cdx.json"` | A file of `outDir` that is never served; a CI step that attests or uploads the SBOM looks for it there. |
 | `CSP_NONCE_SOURCE` | `"'nonce-{fyrqo}'"` | The placeholder both runtimes replace with each request's nonce; not a valid nonce, so a host that doesn't replace it drops only that source. |
@@ -800,9 +812,11 @@ These can't be changed, and this is why.
 | `REALTIME_HANDSHAKE_TIMEOUT` | `5000` | Only when a client goes on with SSE. `transport` picks one transport, and then nothing is timed. |
 | `PEER_FIRST_OFFER` | `1000` | How long `peer()` with `initiator: false` waits for the first offer of the other side before it sends its own. With `initiator: true` it waits for nothing. |
 | `REALTIME_CLOSE_TIMEOUT` | `5000` | `close()` returns at once. This only ends a connection whose other side takes nothing. |
+| `REALTIME_RETRY_AFTER` | `5` | A hint for other clients. `connect()` waits longer after each try, whatever it says. |
 | `PUBSUB_STORE_TOPIC` | `"fyrqo:store:"` | What every instance of the app subscribes to, on either runtime, so they must agree. An app that shares its broker with others namespaces the topics in its `PubSub` adapter. |
 | `PUBSUB_CHANNEL_TOPIC` | `"fyrqo:ch:"` | What every instance of the app subscribes to, on either runtime, so they must agree. An app that shares its broker with others namespaces the topics in its `PubSub` adapter. |
 | `CHANNEL_LOCALS_HEADER` | `"x-fyrqo-channel-locals"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
+| `CHANNEL_VISITOR_HEADER` | `"x-fyrqo-channel-visitor"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
 | `PRERENDER_HEADER` | `"x-fyrqo-prerender"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `CACHE_STATE_HEADER` | `"x-fyrqo-cache"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `ISR_STATES` | `["HIT","STALE","MISS"]` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
@@ -821,6 +835,9 @@ These can't be changed, and this is why.
 | `CACHE_BUILTIN` | `"no-cache"` | The documents change with each build: browsers ask again every time, and get a 304 when unchanged. |
 | `DEV_BATCH_MS` | `8` | The dev watcher groups notifications for one save without delaying continuous edits indefinitely. |
 | `DEV_PATH_PREFIX` | `"/_fyrqo/dev/"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `API_WRAPPER_PREFIX` | `"__fyrqo_api_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |
+| `NOT_PUBLIC` | `["0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","…` | The special-purpose ranges of the IANA registries, which `fetchPublic` refuses. |
+| `NAT64_PREFIX` | `"64:ff9b::/96"` | Where RFC 6052 puts the IPv4 internet for a network without IPv4. |
 | `EXPORT_WRAPPER_PREFIX` | `"__fyrqo_export_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |
 | `SQLITE_KV_SWEEP_WRITES` | `64` | Amortize indexed cleanup of expired keys in both runtimes. |
 | `SQLITE_BUSY_TIMEOUT` | `5000` | How long a write to a SQLite file waits for another writer. |
@@ -873,6 +890,8 @@ These can't be changed, and this is why.
 | `JOBS_LOCK_TTL` | `86400000` | How long a schedule tick stays claimed after the next one: longer than any instance takes to see a tick, so it runs once, and short enough that the table does not grow. |
 | `JOBS_SCHEDULE_TTL` | `315360000000` | How long a schedule counts as known: longer than any pause of an app. It is one row for each schedule. |
 | `JOBS_KEY_PREFIX` | `"fyrqo:job-key:"` | The `ctx.kv` keys the `cloudflare-queues` driver keeps a job's `key` under: Fyrqo's own, apart from the app's. |
+| `JOBS_METRICS_BUCKETS` | `[0.01,0.05,0.1,0.5,1,5,10,30,60,300,1800]` | What a dashboard over several apps can compare; from a job that only writes a row to one of half an hour. |
+| `JOBS_COUNT_TIMEOUT` | `2000` | A scraper has its own limit, often 10 seconds: the other metrics come in time without the count of the queue. |
 | `JOBS_CRON_PATH` | `"/_fyrqo/jobs/cron"` | One of Fyrqo's own paths (`/_fyrqo/…`): the build writes it into the host's cron config, so it must not move under it. |
 | `JOBS_CRON_SECRET_ENV` | `"CRON_SECRET"` | The variable Vercel sends as the bearer token of its cron calls. |
 | `JOBS_ZONE_YEARS` | `30` | How far ahead the build writes a time zone's offsets for the Rust runtime; the next build writes them again. |

@@ -27,7 +27,7 @@ impl Inner {
     pub(super) fn channel_at(&self, path: &str, platform: &dyn Platform) -> Option<(String, Arc<Channel>)> {
         let name = path.strip_prefix(d::CHANNEL_PREFIX)?;
         let name = decode_uri_component(name).unwrap_or_else(|_| name.to_string());
-        let channel = self.channels.get(&name)?.clone();
+        let channel = self.channels.as_ref()?.get(&name)?.clone();
         self.served(&channel_id(&name), platform).then_some((name, channel))
     }
 
@@ -78,7 +78,7 @@ impl Inner {
         if let Some(found) = self.version_at(asked, |h| ctx.header(h), &*ctx.platform)? {
             return Ok(Some(found));
         }
-        let path = ctx.route_path();
+        let path = ctx.path();
         let Some((route, params)) = self.matcher.find(path)?.filter(|_| self.served(path, &*ctx.platform)) else {
             return Ok(None);
         };
@@ -137,6 +137,7 @@ impl Ctx {
             files: self.files.clone(),
             named: self.named.clone(),
             jobs: self.jobs.clone(),
+            channels: self.channels.clone(),
             job: self.job.clone(),
             input: self.input.clone(),
             search: self.search.clone(),
@@ -152,6 +153,7 @@ impl Ctx {
             defer_max: self.defer_max,
             observed: self.observed.clone(),
             codecs: self.codecs.clone(),
+            crossing: None,
         })
     }
 }

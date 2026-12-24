@@ -14,6 +14,7 @@ pub const API_SECURITY_CHECK: &str = "document";
 pub const API_VALIDATE_RESPONSES: bool = false;
 pub const API_VALIDATE_RESPONSES_DEV: bool = true;
 pub const API_VERSION_PATH: &str = "/v{version}";
+pub const API_WRAPPER_PREFIX: &str = "__fyrqo_api_";
 pub const APPLE_TOUCH_ICON_SIZE: u64 = 180;
 pub const APPLE_TOUCH_PADDING: u64 = 0;
 pub const ASSETS_PREFIX: &str = "/_fyrqo/";
@@ -47,9 +48,11 @@ pub const CAPACITY_RETRY_AFTER: u64 = 1;
 pub const CDN_CLOUDFLARE_TAG_HEADER: &str = "Cache-Tag";
 pub const CDN_CLOUDFLARE_TOKEN_ENV: &str = "CLOUDFLARE_API_TOKEN";
 pub const CDN_CLOUDFLARE_ZONE_ENV: &str = "CLOUDFLARE_ZONE_ID";
+pub const CDN_NETLIFY_NO_QUERY: &str = "fyrqo-no-query";
 pub const CDN_NETLIFY_SITE_ENV: &str = "NETLIFY_SITE_ID";
 pub const CDN_NETLIFY_TAG_HEADER: &str = "Netlify-Cache-Tag";
 pub const CDN_NETLIFY_TOKEN_ENV: &str = "NETLIFY_PURGE_API_TOKEN";
+pub const CDN_NETLIFY_VARY_HEADER: &str = "Netlify-Vary";
 pub const CDN_PURGE_CLOUDFLARE: &str = "https://api.cloudflare.com/client/v4/zones/{zone}/purge_cache";
 pub const CDN_PURGE_NETLIFY: &str = "https://api.netlify.com/api/v1/purge";
 pub const CDN_PURGE_VERCEL: &str = "https://api.vercel.com/v1/edge-cache/invalidate-by-tags";
@@ -61,6 +64,7 @@ pub const CHANNEL_LOCALS_HEADER: &str = "x-fyrqo-channel-locals";
 pub const CHANNEL_PREFIX: &str = "/_fyrqo/ch/";
 pub const CHANNEL_TOKEN_BYTES: u64 = 32;
 pub const CHANNEL_TOKEN_HEADER: &str = "x-fyrqo-channel-token";
+pub const CHANNEL_VISITOR_HEADER: &str = "x-fyrqo-channel-visitor";
 pub const CHANNELS_DIR: &str = "channels";
 pub const CLEAR_PAGES_AHEAD: &str = "\"prefetchCache\", \"prerenderCache\"";
 pub const CLIENT_RETRY_AFTER_MAX: u64 = 60_000;
@@ -99,7 +103,9 @@ pub const COMPRESS_INLINE_BYTES: u64 = 16_384;
 pub const COMPRESS_MIN_BYTES: u64 = 512;
 pub const COMPRESSIBLE: &str = "^(text/|application/(javascript|json|xml|rss\\+xml|atom\\+xml|manifest\\+json|problem\\+json|ld\\+json|wasm)|image/svg\\+xml)";
 pub const COMPRESSION: bool = false;
+pub const CONNECTION_FIRST: u64 = 1_000;
 pub const CONNECTION_RUNS: u64 = 200;
+pub const CONNECTIONS_OVER: u64 = 64;
 pub const CONTENT_TYPE_OPTIONS: &str = "nosniff";
 pub const CONTRACTS_DIR: &str = "contracts";
 pub const COOKIE_MAX_BYTES: u64 = 4_096;
@@ -179,6 +185,7 @@ pub const GZIP_LEVEL: u64 = 6;
 pub const GZIP_LEVEL_STATIC: u64 = 9;
 pub const HEADERS_TIMEOUT: u64 = 30_000;
 pub const HEALTH_PATH: &str = "/_fyrqo/health";
+pub const HEALTH_TIMEOUT: u64 = 3_000;
 pub const HOOKS_FILE: &str = "hooks";
 pub const HSTS_INCLUDE_SUBDOMAINS: bool = true;
 pub const HSTS_MAX_AGE: u64 = 63_072_000;
@@ -277,6 +284,7 @@ pub const JOB_MAX_DELAY: u64 = 3_600_000;
 pub const JOB_MIN_DELAY: u64 = 10_000;
 pub const JOB_OVERLAP: bool = false;
 pub const JOB_TIMEOUT: u64 = 60_000;
+pub const JOBS_COUNT_TIMEOUT: u64 = 2_000;
 pub const JOBS_CRON_CATCHUP: u64 = 60;
 pub const JOBS_CRON_PATH: &str = "/_fyrqo/jobs/cron";
 pub const JOBS_CRON_SECRET_ENV: &str = "CRON_SECRET";
@@ -290,6 +298,7 @@ pub const JOBS_LOCK_TTL: u64 = 86_400_000;
 pub const JOBS_MAX_FAILED: u64 = 1_000;
 pub const JOBS_MAX_PAYLOAD_BYTES: u64 = 65_536;
 pub const JOBS_MAX_QUEUED: u64 = 10_000;
+pub const JOBS_METRICS_BUCKETS: &[f64] = &[0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 1800.0];
 pub const JOBS_MODE: &str = "on";
 pub const JOBS_NOTE_PAUSE: u64 = 100;
 pub const JOBS_POLL: u64 = 1_000;
@@ -304,10 +313,13 @@ pub const JOBS_UNKNOWN_KEPT: u64 = 604_800_000;
 pub const JOBS_ZONE_YEARS: u64 = 30;
 pub const JS_EXTENSIONS: &[&str] = &[".js", ".jsx", ".mjs", ".cjs"];
 pub const KEEP_ALIVE_TIMEOUT: u64 = 5;
+pub const KEEP_ALIVE_TIMEOUT_LIMITED: u64 = 75;
 pub const KV_DRIVER: &str = "memory";
 pub const KV_WRITE_TRIES: u64 = 3;
 pub const LAMBDA_ANSWER_MARGIN: u64 = 500;
 pub const LANG: &str = "en";
+pub const LIMIT_CONNECTIONS: u64 = 0;
+pub const LIMIT_REQUESTS: u64 = 0;
 pub const LOADER_PROMISE_VALUES: u64 = 1_000;
 pub const LOG_BUFFER_BYTES: u64 = 16_777_216;
 pub const LOG_ERRORS: u64 = 10;
@@ -333,6 +345,7 @@ pub const METRICS_BUCKETS: &[f64] = &[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 
 pub const METRICS_PATH: &str = "/_fyrqo/metrics";
 pub const METRICS_TOKEN_ENV: &str = "FYRQO_METRICS_TOKEN";
 pub const MULTIPART_HEADERS: u64 = 16_384;
+pub const NAT64_PREFIX: &str = "64:ff9b::/96";
 pub const NAV_CSS_TIMEOUT: u64 = 3_000;
 pub const NAV_FETCH_TIMEOUT: u64 = 30_000;
 pub const NAV_FOCUS_MAX_ENTRIES: u64 = 50;
@@ -346,6 +359,34 @@ pub const NAV_SHOW_AFTER: u64 = 120;
 pub const NAV_STEP_TIMEOUT: u64 = 1_000;
 pub const NAV_VIEW_TRANSITION: bool = true;
 pub const NAVIGATION: &str = "document";
+pub const NOT_PUBLIC: &[&str] = &[
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.0.2.0/24",
+    "192.31.196.0/24",
+    "192.52.193.0/24",
+    "192.88.99.0/24",
+    "192.168.0.0/16",
+    "192.175.48.0/24",
+    "198.18.0.0/15",
+    "198.51.100.0/24",
+    "203.0.113.0/24",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+    "::/3",
+    "2001::/23",
+    "2001:db8::/32",
+    "2002::/16",
+    "2620:4f:8000::/48",
+    "3fff::/20",
+    "4000::/2",
+    "8000::/1",
+];
 pub const OG_DIR: &str = "og";
 pub const OG_HEIGHT: u64 = 630;
 pub const OG_MISSING: &str = "error";
@@ -403,6 +444,7 @@ pub const PWA_SCOPE: &str = "/";
 pub const PWA_START_URL: &str = "/";
 pub const RATE_LIMIT_IPV6_PREFIX: u64 = 64;
 pub const RATE_LIMIT_KEY: &str = "ip";
+pub const READY_LOST: u64 = 10;
 pub const READY_PATH: &str = "/_fyrqo/ready";
 pub const REALTIME_CLOSE_TIMEOUT: u64 = 5_000;
 pub const REALTIME_HANDSHAKE_TIMEOUT: u64 = 5_000;
@@ -410,6 +452,7 @@ pub const REALTIME_HEARTBEAT: u64 = 25_000;
 pub const REALTIME_MAX_MESSAGE_BYTES: u64 = 65_536;
 pub const REALTIME_MAX_QUEUED_BYTES: u64 = 1_048_576;
 pub const REALTIME_MESSAGE_COST: u64 = 64;
+pub const REALTIME_RETRY_AFTER: u64 = 5;
 pub const REALTIME_TRANSPORTS: &[&str] = &["websocket", "sse"];
 pub const REDIRECT_STATUS: u64 = 303;
 pub const REFERRER_POLICY: &str = "strict-origin-when-cross-origin";
@@ -465,11 +508,14 @@ pub const SERVICE_PARALLEL: u64 = 2;
 pub const SERVICE_WORKER_CACHE: &str = "fyrqo-";
 pub const SERVICE_WORKER_PATH: &str = "/sw.js";
 pub const SERVICES_WORK_DIR: &str = "services";
+pub const SESSION_CLOCK_SKEW: u64 = 3_600;
 pub const SESSION_COOKIE: &str = "__Host-fyrqo-session";
 pub const SESSION_COOKIE_FULL: u64 = 3_000;
 pub const SESSION_IDLE: u64 = 1_800;
 pub const SESSION_KV_PREFIX: &str = "fyrqo:session:";
 pub const SESSION_MAX_AGE: u64 = 86_400;
+pub const SESSION_OWNER_LENGTH: u64 = 256;
+pub const SESSION_OWNER_PREFIX: &str = "fyrqo:session-owner:";
 pub const SESSION_SECRET_ENV: &str = "SESSION_SECRET";
 pub const SESSION_STORE: &str = "cookie";
 pub const SHARED_RUN_SILENCE: u64 = 3_000;

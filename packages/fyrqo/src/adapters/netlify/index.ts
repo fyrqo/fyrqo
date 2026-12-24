@@ -6,10 +6,12 @@ import { hostRoot } from '#adapters/utils/paths'
 import { builtJobs, hostCrons, jobsManifest } from '#jobs'
 
 const FUNCTION = `import { handler } from __SERVER_ENTRY__
+import { varyByQuery } from ${JSON.stringify(join(import.meta.dir, 'vary.ts'))}
 
-export default (request, context) => handler(request, context?.ip
-  ? Object.assign(Object.create(context), { clientAddress: context.ip })
-  : context)
+export default (request, context) => handler(request, Object.assign(Object.create(context ?? null), {
+  varyByQuery,
+  ...(context?.ip ? { clientAddress: context.ip } : {}),
+}))
 
 export const config = { path: '/*', preferStatic: true }
 `

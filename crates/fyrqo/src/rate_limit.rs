@@ -4,9 +4,9 @@
 use crate::data::{KvStore, MemoryKv, counted, too_soon};
 use crate::defaults::RATE_LIMIT_IPV6_PREFIX;
 use crate::spec::{RateLimitKey, RateLimitRule};
+use crate::visitor::counted_as;
 use crate::{Result, Value};
 use http::HeaderValue;
-use std::net::Ipv6Addr;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -74,18 +74,6 @@ impl Counts {
     }
 }
 
-/// Whom an address is counted as: an IPv6 one as its network, the first `bits` (`2001:db8:1:2::/64`), an IPv4 one written
-/// as IPv6 as that IPv4 address. Any other text is returned as it is.
-fn network_of(client: String, bits: u64) -> String {
-    let Ok(ip) = client.split('%').next().unwrap_or_default().parse::<Ipv6Addr>() else { return client };
-    if let Some(v4) = ip.to_ipv4_mapped() {
-        return v4.to_string();
-    }
-    let bits = u32::try_from(bits).unwrap_or(128).min(128);
-    let mask = u128::MAX.checked_shl(128 - bits).unwrap_or(0);
-    format!("{}/{bits}", Ipv6Addr::from(u128::from(ip) & mask))
-}
-
 /// Counts this request against each rule. `who(key)` names the client for a key; `None` shares one count.
 pub async fn check(
     rules: &[(String, RateLimitRule)],
@@ -110,20 +98,8 @@ pub(crate) async fn check_in(
     for (name, rule) in rules {
         let window = rule.window.max(1);
         let key = rule.key.unwrap_or(RateLimitKey::Ip);
-        let client = match key {
-            RateLimitKey::Global => "*".to_string(),
-            _ => who(&key).unwrap_or_else(|| "?".to_string()),
-        };
-        if matches!(key, RateLimitKey::Ip) && client == "?" {
-            static MISSING: std::sync::Once = std::sync::Once::new();
-            MISSING.call_once(|| {
-                eprintln!(
-                    "[fyrqo] IP rate limit has no trusted clientAddress. Requests without an address share a counter."
-                )
-            });
-        }
         let slot = now / window;
-        let client = network_of(client, rule.ipv6_prefix.map_or(RATE_LIMIT_IPV6_PREFIX, u64::from));
+        let client = counted_as(key, &who, rule.ipv6_prefix.map_or(RATE_LIMIT_IPV6_PREFIX, u64::from));
         let id = format!("fyrqo:rate:{name}:{client}:{slot}");
         let count = counts.add(kv, &id, window).await;
         let reset = (slot + 1) * window - now;

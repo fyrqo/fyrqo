@@ -68,7 +68,7 @@ const answerCases: Case[] = [
       body: '{}',
     },
   ]),
-  ...['?hook=error', '?hook=redirect', '', '?id=1', '?id=2'].map((query) => ({
+  ...['?hook=error', '?hook=redirect', '', '?id=1', '?id=2', '?id=moved'].map((query) => ({
     path: `/api/returned${query}`,
   })),
 ]
@@ -268,6 +268,8 @@ export function headersToCompare(c: Case, compareVary: boolean): string[] {
     'x-hooks',
     'x-hooks-route',
     'x-route',
+    // `ctx.path`, set by the hooks of examples/i18n.
+    'x-path',
     // RFC 0019: the 401's challenges, an operation's lifecycle, and the version header's Vary.
     'www-authenticate',
     'deprecation',

@@ -83,6 +83,7 @@ test('a post is read and may be cached', async () => {
 
 - `createContext()` builds a typed request context: `url`, `method`, `headers`, `body` (a plain object is sent
   as JSON), `cookies`, `params`, `route` (`ctx.route.id`, the URL's path by default), `search`, `locals` and `platform`.
+  `path` is [`ctx.path`](/docs/middleware#protect-a-section) for a `url` in another language.
 - Name the `route` for code that names it too (`RequestContext<'/blog/[slug]'>`): `params`, `search` and `locals` then
   have the types of that route.
 - `ctx.kv`, `ctx.db` (SQLite) and `ctx.files` are fresh and in memory unless you pass your own (`db: myDriver`), and `kvs` / `dbs` give the named stores. A driver of your own proves itself with [`fyrqo/test/drivers`](/docs/storage#testing-a-driver).

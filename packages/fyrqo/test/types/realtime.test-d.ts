@@ -9,6 +9,7 @@ import {
   ChannelError,
   type ChannelFunctions,
   type ChannelId,
+  type ChannelSender,
   type Channels,
   type Conn,
   type Connection,
@@ -19,11 +20,13 @@ import {
   type PeerOptions,
   type Problem,
   peer,
+  type ServerChannels,
   type State,
   setIpcTransport,
   type Transport,
   webTransport,
 } from 'fyrqo/realtime'
+import { error } from 'fyrqo/server'
 
 // channel: a contract of client events, server events and RPCs, each with a schema.
 const chat = channel({
@@ -137,8 +140,23 @@ export const typed = (conn: Conn<typeof chat>): void => {
   conn.to('room').emit('said', { text: 1, from: 'y' })
   // @ts-expect-error what an event carries is not left out
   conn.emit('said')
+  conn.close(error(401, 'Signed out'))
+  conn.to('room').close(error(401))
+  // @ts-expect-error a reason is an HTTP error
+  conn.close(new Error('Signed out'))
   // A function for the connections of every channel takes it.
   greet(conn)
+}
+
+// ChannelSender: what `ctx.channels.<name>` does, with the channel's own events. The names are the app's.
+expectTypeOf<ServerChannels>().toEqualTypeOf<Record<never, never>>()
+expectTypeOf<keyof ChannelSender>().toEqualTypeOf<'to' | 'broadcast'>()
+export const outside = (sender: ChannelSender<typeof chat>): void => {
+  sender.to('room').emit('said', { text: 'x', from: 'y' })
+  sender.to('room').close(error(401))
+  sender.broadcast('said', { text: 'x', from: 'y' })
+  // @ts-expect-error a client's event
+  sender.broadcast('say', { text: 'x' })
 }
 
 // ChannelFunctions: what a channel's module has to export for its contract. `fyrqo sync` writes the comparison down.
@@ -151,12 +169,17 @@ const room = {
 }
 expectTypeOf(room).toExtend<ChannelFunctions<typeof room>>()
 expectTypeOf<keyof ChannelFunctions<typeof room>>().toEqualTypeOf<
-  'before' | 'join' | 'leave' | 'say' | 'count'
+  'before' | 'join' | 'leave' | 'rateLimit' | 'connections' | 'say' | 'count'
 >()
 type Exports<Wanted, Module extends Wanted> = Module
 const { say: _, ...silent } = room
 // @ts-expect-error nobody handles `say`
 export type Missing = Exports<ChannelFunctions<typeof silent>, typeof silent>
+const limited = { ...room, rateLimit: { limit: 30, window: 10 }, connections: { limit: 5 } }
+export type Limited = Exports<ChannelFunctions<typeof limited>, typeof limited>
+const endless = { ...room, rateLimit: { limit: 30 } }
+// @ts-expect-error a limit needs its window
+export type Endless = Exports<ChannelFunctions<typeof endless>, typeof endless>
 const input = { ...room, count: async (_: Conn, input: { room: number }) => input.room }
 // @ts-expect-error `count` takes something else
 export type Input = Exports<ChannelFunctions<typeof input>, typeof input>

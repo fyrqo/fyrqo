@@ -33,6 +33,19 @@ pub fn add_server_timing(response: &mut Response, entries: &str, total_ms: f64) 
     }
 }
 
+/// Writes a failure of the server's own to the log: as text, or as a line of the JSON log (`logs()`).
+pub fn log_failure(json: bool, what: &str, why: &str) {
+    if json {
+        let at = fyrqo::js::iso_string(
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64),
+        );
+        let error = serde_json::json!({ "at": at, "what": what, "name": "Error", "message": why });
+        eprintln!("{}", serde_json::json!({ "error": error }));
+    } else {
+        eprintln!("[fyrqo] {what}: {why}");
+    }
+}
+
 /// The phases of a slow request, as a JSON object in their order.
 pub struct Phases(pub Vec<(&'static str, f64)>);
 

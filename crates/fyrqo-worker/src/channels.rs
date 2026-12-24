@@ -6,7 +6,7 @@
 
 use crate::{Build, Waiter, WorkerPlatform, app_for, wire};
 use fyrqo::platform::scope;
-use fyrqo::realtime::{self, Channel, Hub, Relay, Session};
+use fyrqo::realtime::{self, Channel, Hub, Relay, Session, Visitor};
 use fyrqo::{App, AppBuilder, Platform, Value};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -16,6 +16,9 @@ use std::sync::Arc;
 
 /// `ctx.locals` of the request that opened a channel (the fetch Worker ran the hooks).
 pub const LOCALS_HEADER: &str = fyrqo::defaults::CHANNEL_LOCALS_HEADER;
+
+/// Whom the channel's limits count the visitor as, from there too.
+const VISITOR_HEADER: &str = fyrqo::defaults::CHANNEL_VISITOR_HEADER;
 
 /// JSON with every character outside printable ASCII written as a `\uXXXX` escape (UTF-16, as
 /// JSON spells it), so it fits in a header; `asciiJson` in TS. Outside strings JSON has no such
@@ -53,6 +56,9 @@ struct Attachment {
     data: serde_json::Value,
     locals: serde_json::Value,
     url: String,
+    /// Only where the channel has limits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    visitor: Option<Visitor>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -70,11 +76,11 @@ fn frame_value(text: &str) -> serde_json::Value {
 }
 
 /// Posts a message to another room object of the channel (in the background).
-fn post(state: &worker::State, env: &worker::Env, channel: &str, room: &str, message: &Internal) {
+fn post(waiter: &Waiter, env: &worker::Env, channel: &str, room: &str, message: &Internal) {
     let Ok(body) = serde_json::to_string(message) else { return };
     let env = env.clone();
     let name = room_object_name(channel, room);
-    state.wait_until(async move {
+    waiter.wait_until(async move {
         let sent = async move {
             let ns = env.durable_object(fyrqo::defaults::CLOUDFLARE_CHANNELS_BINDING)?;
             let stub = ns.id_from_name(&name)?.get_stub()?;
@@ -89,17 +95,22 @@ fn post(state: &worker::State, env: &worker::Env, channel: &str, room: &str, mes
     });
 }
 
+/// The connection is over: the socket's last events don't bring it back.
+fn forget(ws: &worker::WebSocket) -> worker::Result<()> {
+    ws.serialize_attachment(None::<Attachment>)
+}
+
 /// The index (the channel's own object) sends a frame to every room object but `from`.
 fn fan_out(state: &Rc<worker::State>, env: &worker::Env, channel: &str, frame: serde_json::Value, from: &str) {
     let storage = state.storage();
     let env = env.clone();
     let (channel, from) = (channel.to_string(), from.to_string());
-    let state2 = Rc::clone(state);
+    let waiter = Waiter::Object(Rc::clone(state));
     state.wait_until(async move {
         let rooms: Vec<String> = storage.get("rooms").await.ok().flatten().unwrap_or_default();
         for room in rooms.into_iter().filter(|r| *r != from) {
             post(
-                &state2,
+                &waiter,
                 &env,
                 &channel,
                 &room,
@@ -109,39 +120,51 @@ fn fan_out(state: &Rc<worker::State>, env: &worker::Env, channel: &str, frame: s
     });
 }
 
-struct ObjectRelay {
-    state: Rc<worker::State>,
+/// The way from a room's object, or from a Worker (`ctx.channels`), to the objects of the channel's other rooms.
+pub(crate) struct ObjectRelay {
+    waiter: Waiter,
     env: worker::Env,
     channel: String,
-    room: String,
+    /// The object's own room. `None` for a Worker, which has no connection.
+    room: Option<(Rc<worker::State>, String)>,
+}
+
+impl ObjectRelay {
+    pub(crate) fn of_worker(platform: &WorkerPlatform, channel: &str) -> ObjectRelay {
+        ObjectRelay {
+            waiter: platform.waiter.clone(),
+            env: platform.env.clone(),
+            channel: channel.to_string(),
+            room: None,
+        }
+    }
+    fn post(&self, room: &str, message: &Internal) {
+        post(&self.waiter, &self.env, &self.channel, room, message);
+    }
 }
 
 impl Relay for ObjectRelay {
     fn empty(&self) {
-        if !self.room.is_empty() {
-            post(
-                &self.state,
-                &self.env,
-                &self.channel,
-                "",
-                &Internal::Unregister { channel: self.channel.clone(), room: self.room.clone() },
-            );
+        if let Some((_, room)) = self.room.as_ref().filter(|(_, room)| !room.is_empty()) {
+            self.post("", &Internal::Unregister { channel: self.channel.clone(), room: room.clone() });
         }
     }
     fn room(&self, target: &str, frame: &str) {
         // The room's own object delivers to its members; this one already delivered to its own.
-        if target != self.room {
-            let m =
-                Internal::Room { channel: self.channel.clone(), room: target.to_string(), frame: frame_value(frame) };
-            post(&self.state, &self.env, &self.channel, target, &m);
+        if self.room.as_ref().is_none_or(|(_, room)| target != room) {
+            let (channel, room) = (self.channel.clone(), target.to_string());
+            self.post(target, &Internal::Room { channel, room, frame: frame_value(frame) });
         }
     }
     fn all(&self, frame: &str) {
-        if self.room.is_empty() {
-            fan_out(&self.state, &self.env, &self.channel, frame_value(frame), "");
-        } else {
-            let m = Internal::All { channel: self.channel.clone(), from: self.room.clone(), frame: frame_value(frame) };
-            post(&self.state, &self.env, &self.channel, "", &m);
+        match &self.room {
+            Some((state, room)) if room.is_empty() => {
+                fan_out(state, &self.env, &self.channel, frame_value(frame), "");
+            }
+            own => {
+                let from = own.as_ref().map(|(_, room)| room.clone()).unwrap_or_default();
+                self.post("", &Internal::All { channel: self.channel.clone(), from, frame: frame_value(frame) });
+            }
         }
     }
 }
@@ -202,10 +225,10 @@ impl ChannelsObject {
         }
         let channel = self.app.as_ref()?.channel(name)?;
         let relay = ObjectRelay {
-            state: Rc::clone(&self.state),
+            waiter: Waiter::Object(Rc::clone(&self.state)),
             env: self.env.clone(),
             channel: name.to_string(),
-            room: room.to_string(),
+            room: Some((Rc::clone(&self.state), room.to_string())),
         };
         let place =
             Place { channel, name: name.to_string(), room: room.to_string(), hub: Hub::new(Some(Arc::new(relay))) };
@@ -214,14 +237,24 @@ impl ChannelsObject {
     }
 
     fn attach(s: &Arc<Session>, ws: &worker::WebSocket) {
-        let ws = ws.clone();
-        s.attach_fn(Box::new(move |text| {
+        let (ws, ends) = (ws.clone(), ws.clone());
+        let send = move |text| {
             let _ = ws.send_with_str(text);
-        }));
+        };
+        s.attach_socket(
+            Box::new(send),
+            Box::new(move || {
+                let _ = forget(&ends);
+                let _ = ends.close(Some(1008), Some(realtime::REFUSED));
+            }),
+        );
     }
 
     /// Keeps the session's state on its socket, for after hibernation.
     fn save(&self, s: &Arc<Session>, ws: &worker::WebSocket) {
+        if !s.is_open() {
+            return;
+        }
         let Some(place) = self.place.borrow().clone() else { return };
         // Kept in memory until the object hibernates; past that, the last state that fit.
         let too_large = || {
@@ -237,6 +270,7 @@ impl ChannelsObject {
             data,
             locals,
             url: s.url().href(),
+            visitor: s.visitor().cloned(),
         };
         let size = serde_json::to_string(&a).map_or(usize::MAX, |j| j.len());
         if size > ATTACHMENT_MAX_BYTES {
@@ -254,7 +288,7 @@ impl ChannelsObject {
             return Some(s);
         }
         let url = fyrqo::Url::parse(&a.url)?;
-        let s = Session::restore(
+        let s = Session::restore_for(
             &place.channel,
             &place.hub,
             &a.id,
@@ -262,6 +296,7 @@ impl ChannelsObject {
             url,
             Value::from(a.data),
             &a.rooms,
+            a.visitor,
         );
         Self::attach(&s, ws);
         Some(s)
@@ -270,7 +305,8 @@ impl ChannelsObject {
     fn register(&self, op: fn(String, String) -> Internal) {
         let Some(place) = self.place.borrow().clone() else { return };
         if !place.room.is_empty() {
-            post(&self.state, &self.env, &place.name, "", &op(place.name.clone(), place.room.clone()));
+            let waiter = Waiter::Object(Rc::clone(&self.state));
+            post(&waiter, &self.env, &place.name, "", &op(place.name.clone(), place.room.clone()));
         }
     }
 
@@ -296,6 +332,7 @@ impl ChannelsObject {
             .and_then(|h| serde_json::from_str::<serde_json::Value>(&h).ok())
             .filter(serde_json::Value::is_object)
             .map_or_else(|| Value::object(Vec::<(String, Value)>::new()), Value::from);
+        let visitor: Option<Visitor> = req.headers().get(VISITOR_HEADER)?.and_then(|h| serde_json::from_str(&h).ok());
         let options = self.options();
         let fyrqo_url = fyrqo::Url::parse(url.as_str()).unwrap_or_else(|| fyrqo::Url::new("https", "localhost", "/"));
         let upgrade = req.headers().get("upgrade")?.is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
@@ -303,7 +340,8 @@ impl ChannelsObject {
             if !realtime::offers(options, "websocket") {
                 return to_worker(realtime::problem_response(400, "WebSocket is not offered"));
             }
-            let opening = pin!(realtime::open_with(&place.channel, &place.hub, locals, fyrqo_url, options, false));
+            let opening =
+                pin!(realtime::open_for(&place.channel, &place.hub, locals, fyrqo_url, options, false, visitor));
             let s = match scope(self.platform.clone(), opening).await {
                 Ok(s) => s,
                 Err(r) => return to_worker(r),
@@ -335,6 +373,10 @@ impl ChannelsObject {
             && let Ok(mut l) = ctx.locals.lock()
         {
             *l = obj.as_ref().clone();
+        }
+        // An object knows no visitor itself.
+        if let Ok(mut all) = ctx.extensions.lock() {
+            all.insert(visitor.unwrap_or_default());
         }
         let serving = pin!(realtime::serve_in(&place.channel, &place.hub, &ctx, options, false));
         let response = scope(self.platform.clone(), serving).await;
@@ -400,17 +442,14 @@ impl ChannelsObject {
         };
         if let Some(s) = self.session(&ws) {
             if text != realtime::PING && !s.takes(&[&text]) {
-                // The connection is over: the socket's last events don't bring it back.
-                ws.serialize_attachment(None::<Attachment>)?;
+                forget(&ws)?;
                 ws.close(Some(1008), Some(realtime::TOO_MANY))?;
                 scope(self.platform.clone(), pin!(s.close())).await;
                 return Ok(());
             }
             let max = realtime::max_message_bytes(self.options());
             scope(self.platform.clone(), pin!(s.receive(&text, max))).await;
-            if s.is_open() {
-                self.save(&s, &ws);
-            }
+            self.save(&s, &ws);
         }
         Ok(())
     }
@@ -457,9 +496,13 @@ async fn forward_inner(platform: &WorkerPlatform, name: &str, ctx: &fyrqo::Ctx) 
     };
     let mut request = http::Request::builder().method(ctx.method.clone()).uri(ctx.url.href());
     for (k, v) in &ctx.headers {
-        if k.as_str() != LOCALS_HEADER {
+        if ![LOCALS_HEADER, VISITOR_HEADER].contains(&k.as_str()) {
             request = request.header(k, v);
         }
+    }
+    let visitor = ctx.extensions.lock().ok().and_then(|all| all.get::<Visitor>().cloned());
+    if let Some(visitor) = visitor.and_then(|v| serde_json::to_string(&v).ok()) {
+        request = request.header(VISITOR_HEADER, ascii_json(&visitor));
     }
     let request = request
         .header(LOCALS_HEADER, ascii_json(&locals))

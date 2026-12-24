@@ -379,6 +379,7 @@ pub async fn tenant(ctx: Arc<fyrqo::Ctx>) -> fyrqo::Result<Before> {
     let seen = Value::object([
         ("tenant", tenant),
         ("route", ctx.route_value().get("id")),
+        ("path", Value::str(ctx.path())),
         ("user", ctx.local("user")),
         ("slug", Value::from(ctx.param("slug").map(str::to_string))),
     ]);
@@ -398,7 +399,8 @@ pub async fn stamp(_ctx: Arc<fyrqo::Ctx>, mut response: Response) -> fyrqo::Resu
 fn crate_hooks_take_the_context_as_json_from_the_ts_runtime() {
     let ctx = json!({
         "method": "GET",
-        "url": "http://site.test/posts/a?x=1",
+        "url": "http://site.test/es/posts/a?x=1",
+        "path": "/posts/a",
         "headers": [["x-tenant", "acme"]],
         "params": { "slug": "a" },
         "locals": { "user": "ada" },
@@ -409,7 +411,7 @@ fn crate_hooks_take_the_context_as_json_from_the_ts_runtime() {
     let out = block_on(__fyrqo_export_tenant(vec![ctx.clone()])).unwrap();
     assert_eq!(
         out,
-        json!({ "locals": { "tenant": "acme", "route": "/posts/[slug]", "user": "ada", "slug": "a" }, "headers": [] })
+        json!({ "locals": { "tenant": "acme", "route": "/posts/[slug]", "path": "/posts/a", "user": "ada", "slug": "a" }, "headers": [] })
     );
     let mut bare = ctx;
     bare["headers"] = json!([]);

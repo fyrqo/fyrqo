@@ -7,6 +7,7 @@
  */
 
 import type { DataOptions, DriverOptions } from '#spec'
+import { keptInMemory } from './in-memory.ts'
 import { tooSoon } from './pace.ts'
 import { bind } from './sqlite.ts'
 import type { Database, FileStore, KvStore, RunResult } from './types.ts'
@@ -25,6 +26,7 @@ export {
   deferredKv,
 } from './drivers.ts'
 export { fsFiles } from './fs-files.ts'
+export { inMemory, sqliteInMemory } from './in-memory.ts'
 export { paced, tooSoon } from './pace.ts'
 export { memoryPubSub, type PubSub } from './pubsub.ts'
 export { sqlite, sqliteKv } from './sqlite.ts'
@@ -239,7 +241,7 @@ export function memoryKv(clients?: ClientKeys): KvStore {
   const values = new Expiring<string>()
   const theirs = clients && new Expiring<string>(clients)
   const of = (key: string) => (theirs && key.startsWith(clients.prefix) ? theirs : values)
-  return {
+  const kv: KvStore = {
     async get(key) {
       const text = of(key).get(key)
       return text === undefined ? null : JSON.parse(text)
@@ -257,4 +259,5 @@ export function memoryKv(clients?: ClientKeys): KvStore {
       of(key).delete(key)
     },
   }
+  return keptInMemory(kv)
 }

@@ -12,6 +12,18 @@ extern "C" {
     fn wait_until(promise: &worker::js_sys::Promise) -> Result<(), JsValue>;
 }
 
+impl Waiter {
+    /// Keeps the Worker up for `task`.
+    pub(crate) fn wait_until(&self, task: impl Future<Output = ()> + 'static) {
+        match self {
+            Waiter::Request(ctx) => ctx.wait_until(task),
+            Waiter::Schedule(ctx) => ctx.wait_until(task),
+            Waiter::Object(state) => state.wait_until(task),
+            Waiter::Isolate => keep_alive(task),
+        }
+    }
+}
+
 /// Runs `task`, and keeps the event that runs now alive until it is done.
 pub(crate) fn keep_alive(task: impl Future<Output = ()> + 'static) {
     let task = worker::observability::in_current_span(task);

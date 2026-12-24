@@ -8,6 +8,8 @@
  *   (`ctx.request.signal`), a job's (`ctx.signal`) or `AbortSignal.timeout(ms)`.
  * - on the response: `ok`, `status`, `statusText`, `headers.get(name)`, `await res.text()`, `await res.json()`.
  * - `await Promise.all([…])` over calls: they run at once.
+ *
+ * `fetchPublic` from `fyrqo/server` takes and gives the same.
  */
 import { unwrapTs } from '../ast.ts'
 import { EXIT } from './answers.ts'
@@ -37,12 +39,20 @@ const BODY_TYPES = new Set([
   'ReadableStream',
 ])
 
-/** `fetch(…)`: a call of the global (no binding of the same name in scope). */
+/** A call of `fetchPublic`, under whatever name the module imports it. */
+function isPublicCall(call: Node, scope: Scope): boolean {
+  const callee = unwrapTs(call.callee)
+  const b = callee.type === 'Identifier' ? scope.get(callee.name) : undefined
+  return b?.kind === 'builtin' && b.name === 'fetchPublic'
+}
+
+/** `fetch(…)`: a call of the global (no binding of the same name in scope), or of `fetchPublic`. */
 export function isFetchCall(node: Node, scope: Scope): boolean {
   const e = unwrapTs(node)
   if (e.type !== 'CallExpression') return false
   const callee = unwrapTs(e.callee)
-  return callee.type === 'Identifier' && callee.name === 'fetch' && !scope.get('fetch')
+  if (callee.type !== 'Identifier') return false
+  return (callee.name === 'fetch' && !scope.get('fetch')) || isPublicCall(e, scope)
 }
 
 /** A fetch response: a variable that holds one, or `(await fetch(…))`. */
@@ -150,9 +160,10 @@ export function fetchCall(em: FetchEmitter, call: Node, scope: Scope): string {
   }
   const [value, until] = options(em, init, scope)
   const target = `&${em.expr(url, scope)}, &${value}`
+  const name = isPublicCall(call, scope) ? 'fetch_public' : 'fetch'
   return 'ctx' in until
-    ? `fyrqo::fetch::fetch_for(&${until.ctx}, ${target}).await?`
-    : `fyrqo::fetch::fetch(${target}, &${until.ms}).await?`
+    ? `fyrqo::fetch::${name}_for(&${until.ctx}, ${target}).await?`
+    : `fyrqo::fetch::${name}(${target}, &${until.ms}).await?`
 }
 
 /** Stops the build on a member of a response outside the subset; the portable ones go on as plain reads. */

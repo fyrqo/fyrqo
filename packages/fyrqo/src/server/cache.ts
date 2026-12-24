@@ -127,6 +127,19 @@ export interface AppCache {
   purge?: ((tags: readonly string[]) => Promise<void>) | undefined
   /** With `i18n.translatePaths`: a page's address as `locale` spells it, or back. */
   spell?: Spell | undefined
+  /** The `revalidate.query` lists of the app's routes: what a copy can be counted by. */
+  queries: () => readonly (readonly string[])[]
+}
+
+/**
+ * The query string with the parameters `names` alone, in their order and in one spelling, whatever the visitor sent. The
+ * values of a repeated one stay in the order they came in. The Rust runtime makes the same (`Url::named`).
+ */
+export function namedQuery(search: string, names: readonly string[]): string {
+  const sent = new URLSearchParams(search)
+  const kept = new URLSearchParams()
+  for (const name of new Set(names)) for (const value of sent.getAll(name)) kept.append(name, value)
+  return kept.size > 0 ? `?${kept}` : ''
 }
 
 /** `/news` → `/noticias` in `es`; with `back`, `/noticias` → `/news`. */
@@ -199,6 +212,23 @@ export async function revalidatePath(path: string): Promise<void> {
   await Promise.all([dropPath(path), others?.('path', path)])
 }
 
+/**
+ * A path with a query names one copy. A route with `revalidate.query` keeps it under the parameters it counts: these
+ * addresses, for the lists of the app.
+ */
+function countedPaths(app: AppCache, path: string): string[] {
+  const at = path.indexOf('?')
+  if (at < 0) return []
+  const own = app.queries().map((names) => path.slice(0, at) + namedQuery(path.slice(at), names))
+  return [...new Set(own)].filter((counted) => counted !== path)
+}
+
+/** Whether a key of `app` holds the page at `path`, or one of its `counted` addresses. */
+const holder =
+  (app: AppCache, path: string, counted: readonly string[]) =>
+  (key: string): boolean =>
+    cachedPath(key, path, app.spell) || counted.some((own) => cachedPath(key, own, app.spell, true))
+
 /** `revalidatePath` in this process. */
 export async function dropPath(written: string): Promise<void> {
   // As the keys have it: `/café/` is `/caf%C3%A9` there.
@@ -206,27 +236,29 @@ export async function dropPath(written: string): Promise<void> {
   // First, before anything is awaited: a render that began before this call read the page as it was. Taken out
   // here, it no longer stores its result, and a request from now on starts a render of its own.
   for (const app of apps) {
-    const holds = (key: string) => cachedPath(key, path, app.spell)
+    const holds = holder(app, path, countedPaths(app, path))
     for (const key of [...app.renders.keys()]) if (holds(key)) app.renders.delete(key)
     for (const [key, copy] of app.writes) if (holds(key)) copy.entry = undefined
     app.seed.clear()
   }
   for (const app of apps) {
     const { store, prefix, spell } = app
-    const holds = (key: string) => cachedPath(key, path, spell)
+    const counted = countedPaths(app, path)
+    const holds = holder(app, path, counted)
     // An endpoint's copies in each type besides JSON too (`codecs`).
     const ends = ['', ...[...variants].map((t) => ` ${t}`)]
     for (const host of hosts)
       for (const at of ['', 'GET '])
-        for (const end of at ? ends : ['']) {
-          await store.delete(prefix + at + host + path + end)
-          for (const locale of locales) {
-            const local = spell ? spelled(path, locale, spell) : path
-            for (const own of new Set([path, local]))
-              for (const address of [own, localized(own, locale)])
-                await store.delete(`${prefix}${at}${host}${address}#${locale}${end}`)
+        for (const end of at ? ends : [''])
+          for (const page of [path, ...counted]) {
+            await store.delete(prefix + at + host + page + end)
+            for (const locale of locales) {
+              const local = spell ? spelled(page, locale, spell) : page
+              for (const own of new Set([page, local]))
+                for (const address of [own, localized(own, locale)])
+                  await store.delete(`${prefix}${at}${host}${address}#${locale}${end}`)
+            }
           }
-        }
     for (const key of app.uncacheable.keys()) if (holds(key)) app.uncacheable.delete(key)
     for (const key of [...app.tagged.keys()]) if (holds(key)) app.tagged.delete(key)
     if (!store.keys) continue
@@ -284,14 +316,15 @@ const spelled = (url: string, locale: string, spell: Spell, back?: boolean): str
 /**
  * Whether a cache key (its build, then `host + path + query`, then `#<locale>` for a translated page, then ` <type>`
  * for an endpoint's copy in a codec's type) holds `path` or one of its query-string variants, in any locale:
- * `/es/blog#es` holds `/blog`, and `/es/noticias#es` holds `/news` where `spell` says so.
+ * `/es/blog#es` holds `/blog`, and `/es/noticias#es` holds `/news` where `spell` says so. `alone`: `path` itself, and no
+ * variant of it.
  */
-export function cachedPath(key: string, path: string, spell?: Spell): boolean {
+export function cachedPath(key: string, path: string, spell?: Spell, alone = false): boolean {
   const at = key.indexOf('/')
   // A URL's path and query never hold `#` or a space: what follows `#` is the locale, and a space the type.
   const [own = ''] = (at === -1 ? key : key.slice(at)).split(' ')
   const [url = '', locale] = own.split('#')
-  const holds = (own: string) => own === path || own.startsWith(`${path}?`)
+  const holds = (own: string) => own === path || (!alone && own.startsWith(`${path}?`))
   if (locale === undefined) return holds(url)
   return [url, unprefixed(url, locale)].some(
     (own) => holds(own) || (spell !== undefined && holds(spelled(own, locale, spell, true))),

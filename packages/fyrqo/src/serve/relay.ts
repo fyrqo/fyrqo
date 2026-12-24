@@ -103,7 +103,7 @@ export function workerRelay<P>(send: (to: P, message: Message) => void): {
 /** What a server asks the other workers itself, beside its app's `WorkerLine`. */
 export interface ServerLine {
   /** Joins the others: `counts` gives what this worker has counted, whenever one of them asks for all. */
-  counting(counts: () => Counts): void
+  counting(counts: () => Counts | Promise<Counts>): void
   /** What all of them have counted, `own` by this one; `undefined` when the main process does not answer. */
   counted(own: Counts): Promise<Counts | undefined>
   /** The last counts of this one, which ends now. */
@@ -116,7 +116,7 @@ export function workerLine(
 ): WorkerLine & ServerLine & { receive(message: unknown): void } {
   const waiting = new Map<number, (text: string) => void>()
   let handler: ((topic: string, text: string) => unknown) | undefined
-  let counts: (() => Counts) | undefined
+  let counts: (() => Counts | Promise<Counts>) | undefined
   let count = 0
   const call = (
     topic: string,
@@ -138,7 +138,7 @@ export function workerLine(
     })
   const taken = async (topic: string, text: string): Promise<string> => {
     try {
-      if (topic === COUNTS) return JSON.stringify(counts?.() ?? {})
+      if (topic === COUNTS) return JSON.stringify((await counts?.()) ?? {})
       const answer = await handler?.(topic, text)
       return typeof answer === 'string' ? answer : ''
     } catch (e) {

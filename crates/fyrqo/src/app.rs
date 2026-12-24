@@ -334,7 +334,7 @@ struct Inner {
     /// `codecs` (RFC 0031 §6): `None` without them, so bodies and answers are as they always were.
     codecs: Option<crate::codec::Codecs>,
     /// `src/channels/<name>.ts`, by name.
-    channels: HashMap<String, Arc<crate::realtime::Channel>>,
+    channels: Option<crate::realtime::Channels>,
     /// The rules of every channel's address: CORS for the origins whose connections it takes.
     channel_rules: Arc<crate::spec::RouteRules>,
     /// `src/jobs/<name>.ts`: `ctx.jobs`, and what the hosts run.
@@ -364,6 +364,8 @@ struct Inner {
     monitor: Option<Arc<crate::inventory::Monitor>>,
     /// The plugins (RFC 0031), in the config's order: empty, none of their code runs.
     plugins: Vec<Arc<dyn crate::plugin::Plugin>>,
+    /// `ready` of `src/hooks.ts`: asked by the server's readiness check.
+    ready: Option<JobFn>,
     /// `onStart` / `onStop` of the plugins and `src/hooks.ts`, and their start.
     life: Arc<crate::plugin::Lifecycle>,
     life_started: starting::Starting,
@@ -411,6 +413,7 @@ pub struct AppBuilder {
     plugin_error: Option<String>,
     on_start: Option<JobFn>,
     on_stop: Option<JobFn>,
+    ready: Option<JobFn>,
 }
 
 /// Wraps a typed loader/action into a [`LoadFn`].
@@ -774,6 +777,11 @@ impl AppBuilder {
         self.on_stop = Some(f);
         self
     }
+    /// `ready` of `src/hooks.ts`: the server's readiness check asks it, and answers 503 while it fails.
+    pub fn ready_ctx(mut self, f: JobFn) -> Self {
+        self.ready = Some(f);
+        self
+    }
     /// A plugin (RFC 0031), after the ones added before it: its `before` runs after theirs, its `after` before.
     pub fn plugin(mut self, p: Arc<dyn crate::plugin::Plugin>) -> Self {
         self.plugins.push(p);
@@ -993,13 +1001,21 @@ impl AppBuilder {
                 Arc::new(crate::session::KvSessionStore::new(kv.clone()))
             })
         });
-        let named = Arc::new(self.named);
+        let mut named = self.named;
+        if let Some(session) = &self.options.session {
+            // Sessions in the memory that `ctx.kv` is in end with it.
+            let outlive = session_store.as_ref().is_none_or(|store| !store.in_memory());
+            named.sessions = crate::session::Life { max_age: session.max_age, outlive, dev: self.options.dev };
+        }
+        let named = Arc::new(named);
+        let channels = opened(self.channels, self.channel_schemas, realtime, self.pubsub);
         let jobs = (!self.job_fns.is_empty()).then(|| {
             let stores = crate::jobs::Stores {
                 kv: Some(kv.clone()),
                 db: self.db.clone(),
                 files: self.files.clone(),
                 named: named.clone(),
+                channels: channels.clone(),
             };
             let manifest = self.jobs_manifest.unwrap_or_default();
             let jobs =
@@ -1013,6 +1029,8 @@ impl AppBuilder {
             .clone()
             .map(|o| Arc::new(crate::inventory::Monitor::new(o, self.security_report.clone())));
         let i18n = self.options.i18n.clone().map(|o| Arc::new(crate::i18n::I18n::new(o)));
+        let queries = ruled::query_lists(&self.routes, self.options.rules.as_deref().unwrap_or(&[]));
+        let index = crate::cache::Indexes { seed: self.seed, max, i18n: i18n.clone(), queries, ..Default::default() };
         Ok(App {
             inner: Arc::new(Inner {
                 pages_ahead: self.options.pages_ahead() && self.routes.iter().any(|r| r.page.is_some()),
@@ -1056,14 +1074,15 @@ impl AppBuilder {
                 operations: crate::schema::compiled::link(self.operations, self.validators),
                 codecs: self.codecs.map(Into::into),
                 channel_rules,
-                channels: opened(self.channels, self.channel_schemas, realtime, self.pubsub),
+                channels,
                 regenerating: Arc::new(Mutex::new(HashMap::new())),
                 renders: std::sync::atomic::AtomicU64::new(0),
                 writing: Default::default(),
                 failing: Default::default(),
-                index: Arc::new(Mutex::new(crate::cache::Indexes { seed: self.seed, max, i18n, ..Default::default() })),
+                index: Arc::new(Mutex::new(index)),
                 timers: Mutex::new(IndexMap::new()),
                 max_entries: max,
+                ready: self.ready,
                 life: Arc::new(crate::plugin::Lifecycle::new(self.plugins.clone(), self.on_start, self.on_stop)),
                 plugins: self.plugins,
                 life_started: starting::Starting::default(),
@@ -1072,13 +1091,13 @@ impl AppBuilder {
     }
 }
 
-/// The app's channels by name, each with its contract, the app's `realtime` options and its broker.
+/// The app's channels by name, each with its contract, the app's `realtime` options and its broker. `None`: it has none.
 fn opened(
     channels: Vec<crate::realtime::Channel>,
     mut schemas: HashMap<String, crate::realtime::ContractSchemas>,
     options: Option<crate::spec::RealtimeOptions>,
     pubsub: Option<Arc<dyn crate::pubsub::PubSub>>,
-) -> HashMap<String, Arc<crate::realtime::Channel>> {
+) -> Option<crate::realtime::Channels> {
     // `sync` stores and rooms reach the other instances through the app's broker, if it has one.
     crate::store::set_pubsub(pubsub.clone());
     let open = |mut channel: crate::realtime::Channel| {
@@ -1092,7 +1111,7 @@ fn opened(
         };
         (channel.name.clone(), Arc::new(channel))
     };
-    channels.into_iter().map(open).collect()
+    (!channels.is_empty()).then(|| Arc::new(channels.into_iter().map(open).collect()))
 }
 
 /// Channels answer the pages of the origins the app trusts, whatever its own `cors` says.
@@ -1469,12 +1488,13 @@ impl App {
 
     /// The server stops: ends the connections to every channel, each with its `leave`.
     pub async fn close_channels(&self) {
-        futures_util::future::join_all(self.inner.channels.values().map(|channel| channel.close())).await;
+        let all = self.inner.channels.iter().flat_map(|channels| channels.values());
+        futures_util::future::join_all(all.map(|channel| channel.close())).await;
     }
 
     /// A realtime channel by name (`src/channels/<name>.ts`), for in-process transports.
     pub fn channel(&self, name: &str) -> Option<Arc<crate::realtime::Channel>> {
-        self.inner.channels.get(name).cloned()
+        self.inner.channels.as_ref()?.get(name).cloned()
     }
 
     pub fn builder() -> AppBuilder {
@@ -1531,6 +1551,22 @@ impl App {
         Box::pin(async move {
             let Some(hook) = hook else { return Ok(()) };
             hook(Value::object([("env", env)])).await.and_then(unless_error).map(|_| ()).map_err(|e| e.to_string())
+        })
+    }
+
+    /// Whether the app has a `ready` hook, which readiness checks ask.
+    pub fn has_ready(&self) -> bool {
+        self.inner.ready.is_some()
+    }
+
+    /// Runs `ready` from `src/hooks.ts` with `{ env }` and the app's stores: `Err` while the app is not ready, with the
+    /// reason, which is for the log alone.
+    pub fn ready(&self, env: Value) -> BoxFuture<'static, std::result::Result<(), String>> {
+        let (hook, app) = (self.inner.ready.clone(), self.running(env));
+        Box::pin(async move {
+            let Some(hook) = hook else { return Ok(()) };
+            let ran = crate::error::unless_panic("it", async { app.run(&hook).await }).await;
+            ran.and_then(unless_error).map(|_| ()).map_err(|e| e.to_string())
         })
     }
 
@@ -1664,6 +1700,7 @@ impl App {
         ctx.files = inner.files.clone();
         ctx.named = inner.named.clone();
         ctx.jobs = inner.jobs.clone();
+        ctx.channels = inner.channels.clone();
         ctx.audit_sink = inner.audit.clone();
         ctx.on_error = inner.on_error.clone();
         if let Some(max) = inner.options.defer_max_tasks {
@@ -1681,7 +1718,7 @@ impl App {
                     cfg.stored = store.is_some();
                     let now = (ctx.platform.now_ms() / 1000.0).floor() as i64;
                     let raw = ctx.sent_cookie(&cfg.cookie);
-                    crate::session::load(raw.as_deref(), &cfg, store, now).await.map(|state| {
+                    crate::session::load_owned(raw.as_deref(), &cfg, store, now, ctx.owners()).await.map(|state| {
                         let state = Arc::new(std::sync::Mutex::new(state));
                         ctx.session = Some(state.clone());
                         Some((cfg, state))
@@ -1714,7 +1751,7 @@ impl App {
             inner.look_ahead(&mut ctx);
         }
         let ctx = Arc::new(ctx);
-        let path = ctx.route_path().to_owned();
+        let path = ctx.path().to_owned();
         let session = session.map(|(cfg, state)| (cfg, state, ctx.clone()));
         let mut answer = match (slash, unread) {
             (Some(to), _) => redirect(&to, 308),
@@ -1735,7 +1772,7 @@ impl App {
             // Before the session is written: `session` stores that changed save into it.
             stores.save_sessions();
             let now = (now_ms / 1000.0).floor() as i64;
-            match crate::session::save(&state, &cfg, store, now).await {
+            match crate::session::save_owned(&state, &cfg, store, now, ctx.owners()).await {
                 Ok(Some(line)) => {
                     if let Ok(v) = http::HeaderValue::from_str(&line) {
                         personal = true;
@@ -2062,6 +2099,14 @@ impl Inner {
                     Err(e) => return self.from_thrown(e, ctx, None).await,
                 }
             }
+        }
+        // Whom the channel's limits count, also where another place holds the connection. Only the one who opens it is
+        // asked for: its messages count as that visitor's.
+        if ctx.method == Method::GET
+            && let Some(visitor) = channel.visitor(ctx)
+            && let Ok(mut all) = ctx.extensions.lock()
+        {
+            all.insert(visitor);
         }
         if let Some(forwarded) = ctx.platform.forward_channel(name, ctx) {
             return forwarded.await;
@@ -2875,7 +2920,7 @@ impl Inner {
         let folders = match route {
             // A route without an error page has none around it either.
             Some(r) => own.as_ref().map(|_| Folder::of(r, &self.folders)).unwrap_or_default(),
-            None => Folder::at(ctx.route_path(), &self.folders),
+            None => Folder::at(ctx.path(), &self.folders),
         };
         // One copy after the other: the body goes along.
         let mut at = ctx.clone();
@@ -3119,6 +3164,7 @@ fn report_failure(
             Value::object([
                 ("requestId", Value::str(ctx.request_id())),
                 ("url", ctx.url.to_value()),
+                ("path", Value::str(ctx.path())),
                 ("request", Value::object([("method", Value::str(ctx.method.as_str()))])),
                 ("params", ctx.params_value()),
             ]),

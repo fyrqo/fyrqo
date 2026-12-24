@@ -177,7 +177,7 @@ export function parseRules(v: unknown, where: string, plugins?: readonly string[
         break
       case 'revalidate': {
         const r = revalidateOf(value)
-        out.revalidate = r ?? fail(key, 'seconds or `{ after, every, stale, tags }`')
+        out.revalidate = r ?? fail(key, 'seconds or `{ after, every, stale, tags, query }`')
         break
       }
       case 'prerender':
@@ -237,6 +237,7 @@ function revalidateSpec(r: Revalidate): Spec.RuleRevalidate {
     ...(o.every === undefined ? {} : { every: o.every }),
     ...(o.stale === undefined ? {} : { stale: o.stale }),
     tags: [...(o.tags ?? [])],
+    ...(o.query === undefined ? {} : { query: [...o.query] }),
   }
 }
 
@@ -468,6 +469,19 @@ export function buildRules(
   return overlay(out, mergeRules(routeLevels(route, target, method)))
 }
 
+/** The `revalidate.query` lists an app's rules hold: what its cached copies can be counted by. */
+export function queryLists(
+  routes: readonly Parameters<typeof routeLevels>[0][],
+  paths: readonly Spec.RulesByPath[] = [],
+): (readonly string[])[] {
+  const own = routes.flatMap((route) =>
+    ['page', 'GET'].map((target) => mergeRules(routeLevels(route, target))),
+  )
+  return [...paths.map((p) => p.rules), ...own].flatMap((rules) =>
+    rules.revalidate?.query ? [rules.revalidate.query] : [],
+  )
+}
+
 /** The target of a POST to a page (its `action`): the page's rules, then the action's own `route({ rules })`. */
 export const ACTION = 'action'
 
@@ -549,6 +563,26 @@ function verifyRules(mod: object, from: string, plugins: readonly string[] | und
     parseRules(checked(rules), `[fyrqo] ${from}`, plugins)
 }
 
+/** A channel's limits. A function of such a name is the handler of an event. */
+function verifyLimits(mod: object, from: string): void {
+  const whole = (v: unknown, least: number): boolean =>
+    typeof v === 'number' && Number.isSafeInteger(v) && v >= least
+  for (const name of ['rateLimit', 'connections']) {
+    const v: unknown = Reflect.get(mod, name)
+    if (v === undefined || typeof v === 'function') continue
+    const messages = name === 'rateLimit'
+    const ok =
+      isRecord(v) &&
+      whole(v.limit, messages ? 0 : 1) &&
+      (!messages || whole(v.window, 1)) &&
+      (v.key === undefined || ['ip', 'session', 'global'].includes(String(v.key)))
+    if (!ok)
+      throw new Error(
+        `[fyrqo] ${from}: \`${name}\` is \`${messages ? '{ limit: 30, window: 10 }' : '{ limit: 5 }'}\`, in whole numbers, with a \`key\` of 'ip', 'session' or 'global' if it needs one.`,
+      )
+  }
+}
+
 /**
  * Validate the runtime shape too, including JavaScript projects, generated route modules and values that only running
  * a module gives. `plugins`: the names of the listed plugins, where they are known.
@@ -597,5 +631,9 @@ export function verifyModules(
     for (const layout of route.ruleLayouts ?? route.layouts)
       verifyRoute(layout, route.id + ' layout')
   }
-  if (channels) for (const [name, mod] of Object.entries(channels)) verify(mod, 'channel ' + name)
+  if (channels)
+    for (const [name, mod] of Object.entries(channels)) {
+      verify(mod, 'channel ' + name)
+      verifyLimits(mod, 'channel ' + name)
+    }
 }

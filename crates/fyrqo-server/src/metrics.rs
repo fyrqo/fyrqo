@@ -106,8 +106,13 @@ impl Metrics {
     }
 
     /// The Prometheus text exposition (version 0.0.4), with `inflight` requests being answered now. `spans_dropped` is
-    /// for a server with telemetry.
-    pub fn text(&self, inflight: usize, spans_dropped: Option<u64>) -> String {
+    /// for a server with telemetry, `jobs` for an app with jobs.
+    pub fn text(
+        &self,
+        inflight: usize,
+        spans_dropped: Option<u64>,
+        jobs: Option<&crate::server::JobsSnapshot>,
+    ) -> String {
         let s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = String::from(
             "# HELP fyrqo_requests_total Requests answered, by method, route and status.\n# TYPE fyrqo_requests_total counter\n",
@@ -139,6 +144,9 @@ impl Metrics {
         if let Some(n) = spans_dropped {
             out.push_str("# HELP fyrqo_telemetry_spans_dropped_total Spans that never reached the collector.\n# TYPE fyrqo_telemetry_spans_dropped_total counter\n");
             out.push_str(&format!("fyrqo_telemetry_spans_dropped_total {n}\n"));
+        }
+        if let Some(jobs) = jobs {
+            jobs.text(&mut out, label, js);
         }
         out
     }

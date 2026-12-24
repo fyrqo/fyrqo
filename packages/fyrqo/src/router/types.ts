@@ -4,12 +4,14 @@ import type { CHANNEL_PREFIX } from '#config/defaults'
 import type { JSX } from '#core'
 import type { Database, DriverInput, FileStore, KvStore } from '#data'
 import type { Jobs } from '#jobs'
+import type { ServerChannels } from '#realtime/senders'
 import type { TlsPeer } from '#spec'
 import type { HttpError } from './answers.ts'
+import type { CookieOptions, Cookies } from './cookies.ts'
 import type { RouteDocs } from './docs.ts'
 import type { PluginValues } from './plugins.ts'
 
-export type { TlsPeer }
+export type { CookieOptions, Cookies, TlsPeer }
 
 import type { CacheHeader, Prerender, Revalidate } from './render-options.ts'
 import type { Rules } from './rules.ts'
@@ -307,36 +309,6 @@ export interface UnknownRoute<R> {
   url: URL
 }
 
-/** Options of a cookie set with `ctx.cookies.set`. */
-export interface CookieOptions {
-  /** Seconds until it expires. Without it (and `expires`), it lasts as long as the browser session. */
-  maxAge?: number
-  expires?: Date
-  /** Default `/`. */
-  path?: string
-  domain?: string
-  /** Default `true`. Browsers accept `Secure` cookies on `http://localhost` too. */
-  secure?: boolean
-  /** Default `true`: scripts can't read it. */
-  httpOnly?: boolean
-  /** Default `'lax'`. `'none'` needs `secure`. */
-  sameSite?: 'strict' | 'lax' | 'none'
-  partitioned?: boolean
-  priority?: 'low' | 'medium' | 'high'
-}
-
-/** `ctx.cookies`: the request's cookies, and the ones the response sets. */
-export interface Cookies {
-  /** A cookie the request sent, decoded. */
-  get(name: string): string | undefined
-  /** Every cookie the request sent. */
-  getAll(): Record<string, string>
-  /** Sets a cookie on the response: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless an option says otherwise. */
-  set(name: string, value: string, options?: CookieOptions): void
-  /** Expires a cookie in the browser. `path` and `domain` must be the ones it was set with. */
-  delete(name: string, options?: Pick<CookieOptions, 'path' | 'domain'>): void
-}
-
 /**
  * What sessions hold, by key: extend it to type `ctx.session`, in a file with an `import` or `export {}`:
  * `declare module 'fyrqo/router' { interface SessionData { userId: string } }`. Other keys read as `unknown`.
@@ -359,16 +331,28 @@ export interface Session {
   set<K extends keyof SessionValues & string>(key: K, value: SessionValues[K]): void
   delete(key: string): void
   /** A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). */
-  regenerate(): Promise<void>
-  /** Ends the session: its data is cleared and the cookie expired. */
-  destroy(): void
+  regenerate(options?: {
+    /** Whose session it is, up to 256 bytes: `endSessions(ctx, owner)` ends all of theirs. A later call keeps it. */
+    owner?: string
+    /** Ends the owner's sessions on all other devices. This one stays: call it after a new password. */
+    others?: 'end'
+  }): Promise<void>
+  /** Ends the session: its data is cleared and the cookie expired. `everywhere`: on all devices of its owner. */
+  destroy(options?: { everywhere?: boolean }): void
   /** Seconds since the last `regenerate()` (the sign-in), for step-up checks; `undefined` if never. */
   authAge(): number | undefined
 }
 
 interface ContextBase<P, S, R = unknown> {
   request: Request
+  /** The address that was asked for, with its language and its names. */
   url: URL
+  /**
+   * The path that routes and their rules are chosen by, the same for each address of a page: the source language's
+   * names, no language prefix, no slash at the end. `/es/precios` and `/pricing` give `/pricing`. Escapes that a path
+   * needs stay (`/caf%C3%A9`, `/a%2Fb`).
+   */
+  readonly path: string
   params: P
   /**
    * The query string parsed with the route module's `search` schema (`export const search =
@@ -424,6 +408,12 @@ interface ContextBase<P, S, R = unknown> {
    * with backoff, carrying this request's id. The same on both runtimes.
    */
   jobs: Jobs
+  /**
+   * The app's channels (`src/channels/<name>.ts`): `ctx.channels.orders.to(room).emit('status', data)` sends to a room,
+   * `broadcast` to every connection, and `to(room).close(error(401))` ends the connections of a room. The same on both
+   * runtimes.
+   */
+  channels: ServerChannels
   /** The request's locale (`i18n`, RFC 0007): from the URL, else the reader's choice. Without `i18n`, `lang`. */
   locale: Locale
   /** The request's cookies, and the ones the response sets. */

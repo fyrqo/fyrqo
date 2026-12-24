@@ -4,6 +4,7 @@
  * dropping unused constants and grew every client bundle.
  */
 
+export * from './defaults/addresses.ts'
 export * from './defaults/assets.ts'
 export * from './defaults/hosts.ts'
 export * from './defaults/i18n.ts'
@@ -12,4 +13,5 @@ export * from './defaults/media.ts'
 export * from './defaults/navigation.ts'
 export * from './defaults/schema.ts'
 export * from './defaults/services.ts'
+export * from './defaults/sessions.ts'
 export * from './defaults.ts'

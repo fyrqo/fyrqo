@@ -31,6 +31,8 @@ pub mod ctx;
 pub mod data;
 pub mod defaults;
 pub mod download;
+#[doc(hidden)]
+pub mod endpoint;
 pub mod error;
 pub mod fetch;
 pub mod fmt;
@@ -71,6 +73,7 @@ pub mod timing;
 pub mod trace;
 pub mod types;
 pub mod url;
+mod visitor;
 #[doc(hidden)]
 pub mod wasm_call;
 pub mod webhooks;

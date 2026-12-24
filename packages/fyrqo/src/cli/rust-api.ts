@@ -1,11 +1,12 @@
 /** Rust-first endpoints use the same route contract, compiler and dispatch as +server.ts. */
 import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
+import { REQUEST } from '#compiler/rust-exports'
 import { within, writeIfChanged } from '#config/fs'
 import type { ResolvedConfig } from './config.ts'
 import { type CrateInfo, findCrates, type RustExport, rustTarget } from './crates.ts'
-import { splitTop } from './data-types.ts'
 import { endpointFolders, paramNames } from './rust-api-folder.ts'
+import { resultOf } from './rust-results.ts'
 
 type Source = 'params' | 'query' | 'body' | 'response'
 
@@ -100,12 +101,26 @@ function handler(
   if (params.length !== names.length) throw new Error(`missing path argument for ${path}`)
   if (params.length) spec.push(`params: ${object(params)}`)
   if (query.length) spec.push(`query: ${object(query)}`)
-  const result = /^(?:[\w:]+::)?Result\s*<(.*)>$/s.exec(fn.ret)?.[1]
-  const ret = result ? (splitTop(result)[0] ?? '') : fn.ret
-  spec.push(`responses: { 200: ${schema(crate, ret, 'response')} }`)
-  const call = `await call${method}(${args.join(', ')})`
-  return `import { ${fn.name} as call${method} } from 'rust:${crate.ident}'
-export const ${method} = route({ ${spec.join(', ')} }, async (${args.length ? '_ctx, input' : ''}) => json(${call}))`
+  const ret = (resultOf(fn.ret)?.[0] ?? fn.ret).trim()
+  const status = fn.api?.status ?? 200
+  if (status === 204 && ret !== '()')
+    throw new Error(
+      'an answer with the status 204 has no body: let the function give nothing, `()`',
+    )
+  const ctx = fn.request ? 'ctx' : '_ctx'
+  const passed = fn.request ? [ctx, ...args] : args
+  const taken = args.length ? `${ctx}, input` : fn.request ? ctx : ''
+  const call = `await call${method}(${passed.join(', ')})`
+  const init = status === 200 ? '' : `, { status: ${status} }`
+  spec.push(
+    status === 204
+      ? `responses: { 204: { description: 'No Content' } as unknown as TypeOnly<undefined> }`
+      : `responses: { ${status}: ${schema(crate, ret, 'response')} }`,
+  )
+  const answer =
+    status === 204 ? `{ ${call}; return new Response(null${init}) }` : `json(${call}${init})`
+  return `import { ${fn.name}${fn.request ? REQUEST : ''} as call${method} } from 'rust:${crate.ident}'
+export const ${method} = route({ ${spec.join(', ')} }, async (${taken}) => ${answer})`
 }
 
 /** What a build says of an endpoint in a crate whose endpoints the app doesn't serve. */
@@ -162,9 +177,11 @@ export function rustApiFiles(
   const generated = join(config.workDir, 'rust-api')
   const old = new Set(existsSync(generated) ? readdirSync(generated) : [])
   for (const [folder, handlers] of groups) {
-    const code = `import { route, s } from 'fyrqo/openapi'
+    const all = [...handlers.values()].join('\n')
+    const types = all.includes('TypeOnly<') ? ', type TypeOnly' : ''
+    const code = `import { route, s${types} } from 'fyrqo/openapi'
 import { json } from 'fyrqo/server'
-${[...handlers.values()].join('\n')}
+${all}
 `
     const name = Bun.hash(`${config.backend.crate}:${folder}`).toString(36)
     const file = join(generated, name, '+server.ts')

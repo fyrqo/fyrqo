@@ -15,6 +15,7 @@ mod checked;
 mod deep;
 mod json;
 mod module;
+mod part;
 mod text;
 pub(crate) use checked::thrown;
 pub use checked::{Fault, fields_of, kind, object};
@@ -22,6 +23,7 @@ pub(crate) use deep::each_leaf;
 pub use deep::{List, Object};
 pub use json::{from_json, from_json_with, json_parse, parse};
 pub use module::{Constant, Localized, Module};
+pub use part::Str;
 pub use text::Text;
 
 /// How deep the lists and objects may be nested in what the runtime keeps as a tree of serde_json, which goes through
@@ -36,11 +38,11 @@ pub enum Value {
     Null,
     Bool(bool),
     Number(f64),
-    String(Arc<str>),
+    String(Str),
     Array(Arc<List>),
     Object(Arc<Object>),
     /// Already-escaped HTML (a rendered JSX element). Rendered as is.
-    Html(Arc<str>),
+    Html(Str),
     /// A value still loading (`defer()` in a loader): `<Await>` renders it when it arrives.
     Promise(Promise),
     /// An uploaded file: what `form.get(name)` gives for a file part of `await ctx.request.formData()`.
@@ -107,10 +109,10 @@ impl Promise {
 pub use Value::Undefined;
 
 impl Value {
-    pub fn str(s: impl Into<Arc<str>>) -> Value {
+    pub fn str(s: impl Into<Str>) -> Value {
         Value::String(s.into())
     }
-    pub fn html(s: impl Into<Arc<str>>) -> Value {
+    pub fn html(s: impl Into<Str>) -> Value {
         Value::Html(s.into())
     }
     pub fn array(items: Vec<Value>) -> Value {
@@ -699,6 +701,18 @@ pub fn template(parts: &[&str], values: &[Value]) -> Value {
 
 /* ---------------------------------------------------------------- methods */
 
+/// Where the UTF-16 position `at` is in the bytes of `s`; `None` inside a character.
+fn byte_at(s: &str, at: usize) -> Option<usize> {
+    let mut units = 0;
+    for (byte, c) in s.char_indices() {
+        if units >= at {
+            return (units == at).then_some(byte);
+        }
+        units += c.len_utf16();
+    }
+    (units == at).then_some(s.len())
+}
+
 fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
@@ -801,9 +815,16 @@ impl Value {
                 Value::array(if s < e { a[s..e].to_vec() } else { Vec::new() })
             }
             Value::String(s) => {
-                let u = utf16(s);
-                let (a, b) = (relative(start, u.len(), 0), relative(end, u.len(), u.len()));
-                Value::str(if a < b { String::from_utf16_lossy(&u[a..b]) } else { String::new() })
+                let len = s.encode_utf16().count();
+                let (a, b) = (relative(start, len, 0), relative(end, len, len));
+                if a >= b {
+                    return Value::str("");
+                }
+                match (byte_at(s, a), byte_at(s, b)) {
+                    (Some(from), Some(to)) => Value::String(s.part(from, to)),
+                    // Half of a character.
+                    _ => Value::str(String::from_utf16_lossy(&utf16(s)[a..b])),
+                }
             }
             Value::Children(c) => c.value.slice(start, end),
             _ => Value::Undefined,
@@ -878,6 +899,11 @@ impl Value {
         Value::str(self.to_js_string().to_lowercase())
     }
     pub fn trim(&self) -> Value {
+        if let Value::String(s) = self {
+            let text = trim_space(s);
+            let from = text.as_ptr() as usize - s.as_ptr() as usize;
+            return Value::String(s.part(from, from + text.len()));
+        }
         Value::str(trim_space(&self.to_js_string()))
     }
     pub fn starts_with(&self, p: &Value) -> bool {

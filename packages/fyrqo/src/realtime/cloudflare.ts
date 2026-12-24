@@ -9,14 +9,16 @@
  * Web-standard code only: the Durable Object types are declared here, not imported.
  */
 
-import { CHANNEL_LOCALS_HEADER } from '#config/defaults'
+import { CHANNEL_LOCALS_HEADER, CHANNEL_VISITOR_HEADER } from '#config/defaults'
 import type { RealtimeOptions } from '#spec'
 import { comparison } from './check.ts'
+import type { Visitor } from './limits.ts'
 import { CHANNEL_PREFIX, PING, PONG, problemOf, type ServerFrame } from './protocol.ts'
 import {
   type ChannelModule,
   Hub,
   problemResponse,
+  REFUSED,
   type Relay,
   receiveOr,
   type Session,
@@ -70,6 +72,8 @@ interface Attachment {
   data: unknown
   locals: Record<string, unknown>
   url: string
+  /** Only where the channel has limits. */
+  visitor?: Visitor
 }
 
 type Internal =
@@ -103,8 +107,8 @@ export const asciiJson = (json: string): string =>
   json.replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
 
 /**
- * Sends a channel request to its room's object, with `ctx.locals` from the hooks. The header is
- * always replaced, so a client can never set it.
+ * Sends a channel request to its room's object, with `ctx.locals` from the hooks, and whom its limits
+ * count. The headers are always replaced, so a client can never set them.
  */
 export function forwardChannel(
   ns: ChannelsNamespace,
@@ -112,6 +116,7 @@ export function forwardChannel(
   request: Request,
   url: URL,
   locals: Record<string, unknown>,
+  visitor?: Visitor,
 ): Promise<Response> {
   let json: string
   try {
@@ -125,6 +130,8 @@ export function forwardChannel(
   }
   const headers = new Headers(request.headers)
   headers.set(LOCALS_HEADER, asciiJson(json))
+  if (visitor) headers.set(CHANNEL_VISITOR_HEADER, asciiJson(JSON.stringify(visitor)))
+  else headers.delete(CHANNEL_VISITOR_HEADER)
   const room = url.searchParams.get('room') ?? ''
   const stub = ns.get(ns.idFromName(roomObjectName(name, room)))
   // A copy: the response of a stub has immutable headers, and the handler adds its own.
@@ -146,6 +153,13 @@ const internal = (stub: Stub, message: Internal): Promise<Response> =>
       body: JSON.stringify(message),
       headers: { 'content-type': 'application/json' },
     }),
+  )
+
+/** Sends to one room's object. A room nobody hears from is said in the log, and stops nobody. */
+export const tellRoom = (ns: ChannelsNamespace, room: string, message: Internal): Promise<void> =>
+  internal(ns.get(ns.idFromName(roomObjectName(message.channel, room))), message).then(
+    () => {},
+    (e: unknown) => console.error('[fyrqo] channel relay:', e),
   )
 
 /** Options of the generated class. */
@@ -210,11 +224,7 @@ export function channelsObject(
 
     private send(room: string, message: Internal): void {
       const ns = this.ns()
-      if (!ns) return
-      const stub = ns.get(ns.idFromName(roomObjectName(this.channel, room)))
-      this.state.waitUntil(
-        internal(stub, message).catch((e: unknown) => console.error('[fyrqo] channel relay:', e)),
-      )
+      if (ns) this.state.waitUntil(tellRoom(ns, room, message))
     }
 
     private hubFor(channel: string, room: string): Hub {
@@ -228,10 +238,12 @@ export function channelsObject(
         room: (target, frame) => {
           // The room's own object has its members; this object delivered to its own already.
           if (target !== this.room) this.send(target, { op: 'room', channel, room: target, frame })
+          return undefined
         },
         all: (frame) => {
           if (this.room === '') void this.fanOut(frame, '')
           else this.send('', { op: 'all', channel, from: this.room, frame })
+          return undefined
         },
       }
       this.hub = new Hub(relay)
@@ -245,7 +257,23 @@ export function channelsObject(
         if (room !== from) this.send(room, { op: 'local-all', channel: this.channel, frame })
     }
 
+    /** The session has its socket, and keeps what it must know after hibernation with it. */
+    private bind(s: Session, ws: HibernatingSocket): void {
+      s.hangUp = () => {
+        this.forget(ws)
+        ws.close(1008, REFUSED)
+      }
+      s.afterFrame = () => this.save(s, ws)
+      s.attach((text) => ws.send(text))
+    }
+
+    /** The connection is over: the socket's last events don't bring it back. */
+    private forget(ws: HibernatingSocket): void {
+      ws.serializeAttachment(null)
+    }
+
     private save(s: Session, ws: HibernatingSocket): void {
+      if (s.closed) return
       const attachment: Attachment = {
         id: s.id,
         channel: this.channel,
@@ -254,6 +282,7 @@ export function channelsObject(
         data: s.data,
         locals: s.locals,
         url: s.url.href,
+        ...(s.options.visitor ? { visitor: s.options.visitor } : {}),
       }
       let json: string
       try {
@@ -282,9 +311,10 @@ export function channelsObject(
       const s = hub.restore(a.id, mod, a.locals, new URL(a.url), this.platform(), a.data, a.rooms, {
         maxQueued: options.realtime?.maxQueuedBytes,
         comparison: comparison(options.check, a.channel, mod.contract),
+        visitor: a.visitor,
+        keep: (work) => this.state.waitUntil(work),
       })
-      s.attach((text) => ws.send(text))
-      s.afterFrame = () => this.save(s, ws)
+      this.bind(s, ws)
       return s
     }
 
@@ -299,8 +329,11 @@ export function channelsObject(
       const room = url.searchParams.get('room') ?? ''
       const hub = this.hubFor(name, room)
       let locals: Record<string, unknown> = {}
+      let visitor: Visitor | undefined
       try {
         locals = JSON.parse(request.headers.get(LOCALS_HEADER) ?? '{}') as Record<string, unknown>
+        const counted = request.headers.get(CHANNEL_VISITOR_HEADER)
+        if (counted) visitor = JSON.parse(counted)
       } catch {
         // Not from the fetch Worker: no locals.
       }
@@ -310,14 +343,14 @@ export function channelsObject(
         request,
         url,
         locals,
+        visitor,
         platform: this.platform((request as { cf?: unknown }).cf),
         waitUntil: (task) => this.state.waitUntil(task),
         hub,
         hibernate: (socket, s) => {
           const ws = socket as HibernatingSocket
           this.state.acceptWebSocket(ws)
-          s.attach((text) => ws.send(text))
-          s.afterFrame = () => this.save(s, ws)
+          this.bind(s, ws)
           this.save(s, ws)
         },
         ...(options.realtime ? { options: options.realtime } : {}),
@@ -359,8 +392,7 @@ export function channelsObject(
       const s = this.session(ws)
       if (!s) return
       const close = (code: number, reason: string): void => {
-        // The connection is over: the socket's last events don't bring it back.
-        ws.serializeAttachment(null)
+        this.forget(ws)
         ws.close(code, reason)
       }
       await receiveOr(close, s, message, max)

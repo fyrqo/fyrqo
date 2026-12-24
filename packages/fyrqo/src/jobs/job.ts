@@ -14,6 +14,7 @@ import {
 } from '#config/defaults'
 import { duration } from '#config/duration'
 import { type InferSource, resolveSchema, type SchemaSource, type TypeOnly } from '#openapi'
+import type { ServerChannels } from '#realtime/senders'
 import type { AppDatabase, AppDbs, AppFiles, AppKv, AppKvs, Platform } from '#router'
 import type { Backoff, JobSpec } from '#spec'
 import { CronError, parseCron } from './cron.ts'
@@ -107,6 +108,8 @@ export interface JobContext {
   kvs: AppKvs
   dbs: AppDbs
   jobs: Jobs
+  /** The app's channels, as loaders get them: `ctx.channels.orders.to(room).emit('status', data)`. */
+  channels: ServerChannels
   /** Aborted when the run's `timeout` passes, or when a server that stops gives the job back to the queue. */
   signal: AbortSignal
 }

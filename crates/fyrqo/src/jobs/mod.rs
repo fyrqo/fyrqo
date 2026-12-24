@@ -14,7 +14,7 @@ mod schedule;
 use std::collections::{HashMap, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use futures_util::FutureExt;
 use futures_util::future::{Either, select};
@@ -26,7 +26,7 @@ use crate::{BoxFuture, Ctx, MaybeSend, MaybeSync, Platform, Result, Value};
 
 pub use database::DatabaseQueue;
 use ended::Ended;
-pub use queue::{JobQueue, MemoryQueue, renamed, scoped_key};
+pub use queue::{JobQueue, MemoryQueue, QueueCount, renamed, scoped_key};
 pub use runner::{Runner, runner};
 use schedule::Schedule;
 
@@ -145,6 +145,9 @@ fn tell_unknown(name: &str, jobs: u64) {
     );
 }
 
+/// Hears of each run that ended: the job's name, `done`, `retry` or `failed`, and its milliseconds.
+pub type RanFn = Arc<dyn Fn(&str, &str, f64) + Send + Sync>;
+
 /// The stores a job's context gets.
 #[derive(Clone, Default)]
 pub struct Stores {
@@ -152,6 +155,8 @@ pub struct Stores {
     pub db: Option<Arc<dyn crate::data::Database>>,
     pub files: Option<Arc<dyn crate::data::FileStore>>,
     pub named: Arc<crate::data::Named>,
+    /// `ctx.channels`.
+    pub channels: Option<crate::realtime::Channels>,
 }
 
 /// The jobs of an app.
@@ -176,6 +181,7 @@ pub struct Jobs {
     unnoted: Mutex<HashMap<String, Arc<Ended>>>,
     /// What was sent, once [`Jobs::record_sends`] has been called (`fyrqo/test`).
     sent: Mutex<Option<Vec<JobRecord>>>,
+    ran: OnceLock<RanFn>,
 }
 
 fn usize_of(n: Option<u64>, default: u64) -> usize {
@@ -239,7 +245,22 @@ impl Jobs {
             queue_away: AtomicBool::new(false),
             unnoted: Mutex::default(),
             sent: Mutex::new(None),
+            ran: OnceLock::new(),
         }
+    }
+
+    /// Tells `ran` of each run from now on, for the server's metrics. The first one stays.
+    pub fn on_run(&self, ran: RanFn) {
+        let _ = self.ran.set(ran);
+    }
+
+    /// How many jobs are due at `now` and have not ended, and how many are dead letters; `None` when the queue can't say.
+    ///
+    /// # Errors
+    /// The queue's.
+    pub async fn counts(&self, now: f64) -> Result<Option<(u64, u64)>> {
+        let counts = self.queue.counts(now).await?;
+        Ok(counts.map(|names| names.iter().fold((0, 0), |(w, d), count| (w + count.waiting, d + count.dead))))
     }
 
     /// `handleError` and whether this is a dev server (readable logs).
@@ -525,6 +546,7 @@ impl Jobs {
         ctx.files = self.stores.files.clone();
         ctx.named = self.stores.named.clone();
         ctx.jobs = Some(self.clone());
+        ctx.channels = self.stores.channels.clone();
         ctx.on_error = self.on_error.clone();
         let id = job.request_id.clone().unwrap_or_else(|| job.id.clone());
         let _ = ctx.request_id.set(id.into_boxed_str());

@@ -27,6 +27,7 @@ pub mod args;
 pub mod capacity;
 #[cfg(feature = "compression")]
 pub mod compress;
+mod connections;
 pub mod deployment;
 pub mod file_store;
 pub mod files;
@@ -47,6 +48,8 @@ pub mod otlp;
 pub mod outbound;
 #[cfg(feature = "fetch")]
 mod outbound_body;
+#[cfg(feature = "fetch")]
+mod outbound_names;
 pub mod platform;
 pub mod profile;
 pub mod proxy;

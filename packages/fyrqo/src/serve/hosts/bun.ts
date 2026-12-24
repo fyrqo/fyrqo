@@ -25,6 +25,7 @@ import { idleLimit, keepAliveSeconds } from './bun-idle.ts'
 import type { BunServer } from './bun-reads.ts'
 import { loadTls } from './certs.ts'
 import { joinOthers, listening, plan, supervise } from './cluster.ts'
+import { startNotes } from './connections.ts'
 import { inspectorProfiler } from './inspector.ts'
 import { clearSocketFiles } from './listeners.ts'
 import { processReading } from './memory.ts'
@@ -306,7 +307,7 @@ export async function serveBun(
         : noSharedPort,
   )
   const worker = role.role === 'worker'
-  if (!worker) for (const note of opts.notes) console.warn(note)
+  if (!worker) startNotes(opts)
   // Made (or read) before any worker starts, so they all find the same self-signed certificate.
   const tls = opts.tls
     ? await loadTls(opts.tls, certificateNames(opts.addresses), opts.env)

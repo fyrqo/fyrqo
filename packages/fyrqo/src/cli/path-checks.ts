@@ -1,7 +1,7 @@
 /** A warning for hooks that compare the request's path in an app where one page or endpoint has several addresses. */
 import { readFileSync } from 'node:fs'
 import { relative } from 'node:path'
-import { type Comparison, type HasOthers, pathChecks } from '#compiler'
+import { type Compared, type Comparison, type HasOthers, pathChecks } from '#compiler'
 import { isVersion, versionedPath } from '#config/api'
 import type { VersionRule } from '#spec'
 import { hooksModule } from './app-types.ts'
@@ -70,13 +70,42 @@ interface Versioned {
   version: string
 }
 
+/** The same for each version of a `[version]` folder. */
+interface AnyVersion {
+  /** The endpoint in the folder of `version`. */
+  at: (version: string) => Versioned
+  /** The versions that its addresses in the hooks may name, from texts like `/v1/admin`. */
+  named: (texts: readonly Compared[]) => string[]
+}
+
 /** The endpoints among `patterns` that answer at a second address, by the rule that `api.version` makes. */
-function versionedEndpoints(rule: VersionRule, patterns: readonly string[]): Versioned[] {
+function versionedEndpoints(
+  rule: VersionRule,
+  patterns: readonly string[],
+): (Versioned | AnyVersion)[] {
   const [before = '', after = ''] = rule.segment.split('{version}')
-  const start = `${rule.prefix}/${before}`
-  return patterns.flatMap((own) => {
-    if (!own.startsWith(start)) return []
-    const [segment = ''] = own.slice(rule.prefix.length + 1).split('/')
+  const top = `${rule.prefix}/`
+  return patterns.flatMap((own): (Versioned | AnyVersion)[] => {
+    if (!own.startsWith(top)) return []
+    const [segment = ''] = own.slice(top.length).split('/')
+    if (/^\[\w+\]$/.test(segment)) {
+      const rest = own.slice(top.length + segment.length)
+      const at = (version: string): Versioned => ({
+        own: `${top}${before}${version}${after}${rest}`,
+        short: `${rule.prefix}${rest}` || '/',
+        version,
+      })
+      const named = (texts: readonly Compared[]): string[] =>
+        texts.flatMap(({ text, how }) => {
+          const path = pathIn(text)
+          const [name = '', next] = path.startsWith(top) ? path.slice(top.length).split('/') : []
+          if (how === 'pattern' || !next) return []
+          const version = name.slice(before.length, name.length - after.length)
+          return isVersion(version) && name === `${before}${version}${after}` ? [version] : []
+        })
+      return [{ at, named }]
+    }
+    if (!segment.startsWith(before)) return []
     const version = segment.slice(before.length, segment.length - after.length)
     if (!segment.endsWith(after) || !isVersion(version)) return []
     const short = `${rule.prefix}${own.slice(rule.prefix.length + 1 + segment.length)}` || '/'
@@ -113,19 +142,53 @@ function expression(source: string): RegExp {
   return new RegExp(source, 'i')
 }
 
+/** Versions of a `[version]` folder when nothing names one. */
+const USUAL = ['1', 'v1', '2026-01-01']
+
 /** What a comparison with a constant may be. */
 const NAMED = ['whole', 'start', 'part'] as const
 
-/** Whether only one of the two addresses passes: `/admin` of `/v1/admin` and `/admin`, and `/v1` of them. */
-function differs(endpoint: Versioned, given: string, how: Comparison): boolean {
-  if (how === 'constant') return NAMED.some((use) => differs(endpoint, given, use))
-  const { own, short } = endpoint
-  // `GET /admin`: the method is alike for both.
-  const text = given.includes(' /') ? given.slice(given.indexOf(' /') + 1) : given
+/** The path of `GET /admin`: the method is alike for both addresses. */
+const pathIn = (text: string): string =>
+  text.includes(' /') ? text.slice(text.indexOf(' /') + 1) : text
+
+/** Which of the two addresses pass a comparison. */
+function passing(
+  { own, short }: Versioned,
+  given: string,
+  how: Exclude<Comparison, 'constant'>,
+): { own: boolean; short: boolean } {
+  const text = pathIn(given)
   // One part of the path (`path.split('/')[1] === 'admin'`): it is at another place in the other address.
-  if (how === 'whole' && !text.includes('/')) return own.split('/').includes(text)
+  if (how === 'whole' && !text.includes('/'))
+    return { own: own.split('/').includes(text), short: false }
   const asked = how === 'part' || how === 'pattern' || text.startsWith('/') ? text : `/${text}`
-  return passes(own, asked, how) !== passes(short, asked, how)
+  return { own: passes(own, asked, how), short: passes(short, asked, how) }
+}
+
+/**
+ * Whether only one of the two addresses passes: `/admin` of `/v1/admin` and `/admin`, and `/v1` of them. Not when a
+ * comparison `beside` it lets the other one pass.
+ */
+function differs(
+  endpoint: Versioned,
+  { text, how }: Compared,
+  beside: readonly Compared[],
+): boolean {
+  if (how === 'constant')
+    return NAMED.some((use) =>
+      differs(
+        endpoint,
+        { text, how: use },
+        beside.map((other) => (other.how === how ? { ...other, how: use } : other)),
+      ),
+    )
+  const { own, short } = passing(endpoint, text, how)
+  if (own === short) return false
+  return !beside.some((other) => {
+    const also = other.how === 'constant' ? undefined : passing(endpoint, other.text, other.how)
+    return own ? also?.short : also?.own
+  })
 }
 
 /** The same warning where `api.version` gives the endpoints at `patterns` a second address, when it is news. */
@@ -138,15 +201,33 @@ export function versionCheckWarning(
   // In an app with languages the other warning names every comparison already.
   const endpoints =
     rule && !(i18n && severalPaths(i18n)) ? versionedEndpoints(rule, patterns) : undefined
-  const first = endpoints?.[0]
-  if (!rule || !endpoints || !first) return news(config, 'versions', undefined)
+  if (!rule || !endpoints?.length) return news(config, 'versions', undefined)
+  /** The addresses of an endpoint. A `[version]` folder has the versions that the hooks name, or else usual ones. */
+  const addresses = (e: Versioned | AnyVersion, texts: readonly Compared[]): Versioned[] => {
+    if ('own' in e) return [e]
+    const versions = new Set([...(rule.default ? [rule.default] : []), ...e.named(texts)])
+    if (versions.size) return [...versions].map(e.at)
+    const usual = USUAL.map(e.at)
+    // An expression for the versions of this app: `/^\/(v\d+\/)?admin/`.
+    const [one] = texts
+    const covers = (at: Versioned): boolean => {
+      const { own, short } = passing(at, one?.text ?? '', 'pattern')
+      return own && short
+    }
+    return one?.how === 'pattern' && usual.some(covers) ? [] : usual
+  }
   let example: Versioned | undefined
-  const where = comparisons(config, (text, how) => {
-    const found = endpoints.find((e) => differs(e, text, how))
+  const where = comparisons(config, (text, how, beside) => {
+    const one = { text, how }
+    const found = endpoints
+      .flatMap((e) => addresses(e, [one, ...beside]))
+      .find((e) => differs(e, one, beside))
     example ??= found
     return found !== undefined
   })
-  const { own, short, version } = example ?? first
+  const first = example ?? endpoints.flatMap((e) => addresses(e, []))[0]
+  if (!first) return news(config, 'versions', undefined)
+  const { own, short, version } = first
   const none = rule.default === version ? ', or with none' : ''
   return news(
     config,
