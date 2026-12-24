@@ -249,6 +249,7 @@ describe('an endpoint that a version header reaches at a second address', () => 
       "pathname.split('/')[1] === 'admin'",
       "pathname.slice(1).startsWith('v1/admin')",
       '/^\\/v1\\/admin/.test(pathname)',
+      '/^\\/ADMIN/i.test(pathname)',
       "['/health', '/v1/admin/users'].includes(pathname)",
       'PRIVATE.some((p) => pathname.startsWith(p))',
       // biome-ignore lint/suspicious/noTemplateCurlyInString: source code
