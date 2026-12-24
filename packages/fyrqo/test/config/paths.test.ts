@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  escapedPath,
   hostPaths,
   otherSpelling,
   pathMatches,
@@ -159,4 +160,12 @@ describe('route lists', () => {
   test('a pattern that reaches no route is reported', () => {
     expect(unmatched({ include: ['/api', '/apii'] }, ['/api/users', '/'])).toEqual(['/apii'])
   })
+})
+
+test('a path that is written with its letters is escaped as a request has it, once', () => {
+  expect(escapedPath('/café/el año/😀')).toBe('/caf%C3%A9/el%20a%C3%B1o/%F0%9F%98%80')
+  expect(escapedPath('/caf%C3%A9/a%2Fb/(x)*')).toBe('/caf%C3%A9/a%2Fb/(x)*')
+  expect(escapedPath('/tags/c#')).toBe('/tags/c%23')
+  // One half of a character: no address, and no error for the page that names it.
+  expect(escapedPath('/a\ud83d')).toBe('/a\ud83d')
 })

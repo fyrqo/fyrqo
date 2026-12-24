@@ -60,6 +60,13 @@ export function trailingSlash(
   return { redirect: `${bare}/` }
 }
 
+/**
+ * A path that is written with its letters, as a request has it: `/café` → `/caf%C3%A9`. Escapes that are there stay, and
+ * so does one half of a character (a lone surrogate), for which there is no escape.
+ */
+export const escapedPath = (path: string): string =>
+  path.replace(/[^!-~\ud800-\udfff]|#/gu, encodeURIComponent)
+
 /** Normalize equivalent spellings without decoding reserved path separators or nested escapes. */
 export function normalizedPath(path: string): string {
   if (!path.includes('%')) return path

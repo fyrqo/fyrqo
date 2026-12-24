@@ -2,12 +2,8 @@ import type { Params, RouteDef } from './types.ts'
 
 export { fileFor } from '#config/paths'
 
-/**
- * A folder's name, or a path, as a request has it: `/café` → `/caf%C3%A9`. Escapes that are there stay, and so does one
- * half of a character (a lone surrogate), for which there is no escape.
- */
-export const staticPath = (s: string): string =>
-  s.replace(/[^!-~\ud800-\udfff]|[?#]/gu, encodeURIComponent)
+// Static folder names are URL path components. Keep existing URL escapes and path punctuation.
+const staticPath = (s: string): string => s.replace(/[^!-~]|[?#]/gu, encodeURIComponent)
 
 /** Whether a folder name is a route group (`(app)`). */
 export const isGroup = (name: string): boolean => /^\(.*\)$/.test(name)

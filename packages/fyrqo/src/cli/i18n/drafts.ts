@@ -536,6 +536,20 @@ function show(item: ReturnType<typeof review>[number], log: (s: string) => void)
     log(`  glossary: "${term}" is "${translation}"`)
 }
 
+/** The end of a run that leaves messages without a translation: how many, and what to do about them. */
+function leftOpen(refused: Open[], locale: string, file: string, pulling: boolean): Refusal {
+  const smaller = refused.some((r) => r.most)
+    ? ' Fewer messages in a request can help (`i18n.ai.batch.maxMessages`).'
+    : ''
+  return new Refusal(
+    refused,
+    `${locale}: ${refused.length} message${refused.length === 1 ? '' : 's'} got no valid translation`,
+    pulling
+      ? 'Correct them and import them again.'
+      : `Translate them in ${file}, or run the command again.${smaller}`,
+  )
+}
+
 /** Saves each valid answer as it comes. A subsequent invocation skips every saved translation. */
 export async function drafts(
   config: ResolvedConfig,
@@ -647,18 +661,8 @@ export async function drafts(
       ? JSON.stringify(result)
       : `${locale}: ${count} messages in ${groups.length} batches, ~${spent} tokens${result.estimatedCost === null ? '' : ` (~${result.estimatedCost.toFixed(4)})`}, ${written} drafts saved`,
   )
-  if (refused.length) {
-    const smaller = refused.some((r) => r.most)
-      ? ' Fewer messages in a request can help (`i18n.ai.batch.maxMessages`).'
-      : ''
-    throw new Refusal(
-      refused,
-      `${locale}: ${refused.length} message${refused.length === 1 ? '' : 's'} got no valid translation`,
-      pulling
-        ? 'Correct them and import them again.'
-        : `Translate them in ${relative(config.root, catalogFile(i18n, locale))}, or run the command again.${smaller}`,
-    )
-  }
+  if (refused.length)
+    throw leftOpen(refused, locale, relative(config.root, catalogFile(i18n, locale)), pulling)
 }
 
 const onDisk = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : undefined)
