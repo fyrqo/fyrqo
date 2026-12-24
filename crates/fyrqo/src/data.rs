@@ -221,9 +221,10 @@ pub fn expired(expires: Option<f64>) -> bool {
     expires.is_some_and(|e| e <= now_ms())
 }
 
-/// Values are stored as JSON text, so a read returns a fresh copy (like the TS stores).
-pub fn encode(value: &Value) -> Result<String> {
-    value.to_json().ok_or_else(|| crate::other("ctx.kv: the value is not JSON-serializable"))
+/// The value of `key` as it is stored: JSON text, so a read returns a fresh copy (like the TS stores).
+pub fn encode(key: &str, value: &Value) -> Result<String> {
+    let refused = || format!("ctx.kv.set({}): the value is not JSON-serializable", crate::js::stringify(key));
+    value.to_json().ok_or_else(|| crate::other(refused()))
 }
 
 pub fn decode(text: &str) -> Result<Value> {
@@ -358,7 +359,7 @@ impl KvStore for MemoryKv {
         Box::pin(async move { found.map_or(Ok(Value::Null), |t| decode(&t)) })
     }
     fn set<'a>(&'a self, key: &'a str, value: &'a Value, ttl: Option<f64>) -> BoxFuture<'a, Result<()>> {
-        let r = encode(value).map(|text| {
+        let r = encode(key, value).map(|text| {
             if let Some(mut answers) = self.answers(key) {
                 answers.set(key, text, ttl);
             } else if let Ok(mut m) = self.map.lock() {

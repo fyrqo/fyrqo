@@ -474,7 +474,7 @@ impl KvStore for SqliteKv {
         })
     }
     fn set<'a>(&'a self, key: &'a str, value: &'a Value, ttl: Option<f64>) -> BoxFuture<'a, Result<()>> {
-        let (key, text, expires) = (key.to_string(), encode(value), expires_at(ttl));
+        let (key, text, expires) = (key.to_string(), encode(key, value), expires_at(ttl));
         let sweep = if self.sweep_due() { expires_at(Some(0.0)) } else { None };
         Box::pin(async move {
             let text = text?;

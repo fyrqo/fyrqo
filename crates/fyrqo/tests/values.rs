@@ -142,6 +142,12 @@ fn a_missing_key_is_null_whatever_the_driver_gives() {
 }
 
 #[test]
+fn a_value_that_is_no_json_is_refused_with_its_key() {
+    let refused = block_on(MemoryKv::new().set("started", &Value::Undefined, None)).unwrap_err();
+    assert_eq!(refused.to_string(), r#"ctx.kv.set("started"): the value is not JSON-serializable"#);
+}
+
+#[test]
 fn a_statement_takes_no_array_object_or_url() {
     let refused = |v: Value| scalars(&[Value::Null, v]).is_err();
     for v in [Value::array(vec![]), empty(), Url::new("http", "h", "/").to_value()] {

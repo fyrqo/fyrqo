@@ -361,7 +361,7 @@ export function sqliteKv(path = SQLITE_PATH): KvStore {
       return Number(r.value)
     },
     async set(key, value, options) {
-      const text = encode(value)
+      const text = encode(key, value)
       await write((c) =>
         exec(c, 'INSERT OR REPLACE INTO fyrqo_kv (key, value, expires) VALUES (?, ?, ?)', [
           key,
