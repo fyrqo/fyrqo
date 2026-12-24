@@ -94,8 +94,9 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    /// The canonical path used to select the route and all its policy levels.
-    pub(crate) fn route_path(&self) -> &str {
+    /// `ctx.path`: the path that routes and their rules are chosen by, the same for each address of a page. It has the
+    /// source language's names, no language prefix and no slash at the end (`/pricing` for `/es/precios`).
+    pub fn path(&self) -> &str {
         self.resolution.as_ref().map_or(self.url.pathname.as_str(), |loc| loc.path.as_str())
     }
 
@@ -692,6 +693,7 @@ impl Ctx {
                 [
                     ("params", self.params_value()),
                     ("url", self.url.to_value()),
+                    ("path", Value::str(self.path())),
                     ("locals", Value::Object(Arc::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()))),
                     ("route", self.route_value()),
                     ("search", self.search()),

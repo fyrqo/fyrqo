@@ -1146,6 +1146,13 @@ test('a hook list that names anything but functions of the module is not portabl
   )
 })
 
+test('ctx.path reads the path the route was found by', () => {
+  const code = emitEndpoint(
+    `import { json } from 'fyrqo/server'\nexport async function GET(ctx) { return json({ path: ctx.path, admin: ctx.path.startsWith('/admin') }) }`,
+  )
+  expect(code).toContain('fyrqo::Value::str(ctx.path())')
+})
+
 test('ctx.route reads the route id the runtime set', () => {
   const code = emitEndpoint(
     `import { json } from 'fyrqo/server'\nexport async function GET(ctx) { return json({ id: ctx.route.id, route: ctx.route }) }`,

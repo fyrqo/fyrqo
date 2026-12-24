@@ -1,4 +1,5 @@
 import { SQLITE_PATH } from '#config/defaults'
+import { canonicalPath } from '#config/paths'
 import type { FileStore, StoredFile } from '#data'
 import { memoryKv, sqlite } from '#data'
 import type {
@@ -65,6 +66,8 @@ export function memoryFiles(): FileStore {
 export interface ContextOptions<P extends Params = Params> {
   /** Default `http://localhost/`. A path is taken relative to it. */
   url?: string | URL
+  /** `ctx.path`. Default: the URL's path. A page's address in another language needs it: a context knows no languages. */
+  path?: string
   /** Default `GET`, or `POST` with a `body`. */
   method?: string
   headers?: HeadersInit
@@ -229,6 +232,7 @@ export function createContext(options: ContextOptions = {}): AnyContext {
   const ctx: AnyContext = {
     request,
     url,
+    path: options.path ?? canonicalPath(url.pathname, 'ignore'),
     params: options.params ?? {},
     route: { id: options.route ?? url.pathname },
     search: options.search ?? {},

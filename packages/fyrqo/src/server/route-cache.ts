@@ -68,6 +68,7 @@ function shared(
   return withPluginValues({
     request,
     url: new URL(ctx.url),
+    path: ctx.path,
     params: ctx.params,
     search: ctx.search,
     route: ctx.route,

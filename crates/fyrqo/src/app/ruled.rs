@@ -19,7 +19,7 @@ impl Ctx {
     /// The paths that the config's rules match this request by.
     pub(super) fn paths(&self) -> RequestPath<'_> {
         let versioned = self.answered_by.get().and_then(|a| a.versioned.as_deref());
-        RequestPath { asked: self.route_path(), versioned }
+        RequestPath { asked: self.path(), versioned }
     }
 
     /// `bodyLimit` of the rules that answer this request.
@@ -140,7 +140,7 @@ impl Inner {
         let by = ctx.answered_by.get_or_init(|| {
             let page = wants_page(route, ctx) || route.endpoint.is_none();
             let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
-            let path = RequestPath { asked: ctx.route_path(), versioned: versioned.as_deref() };
+            let path = RequestPath { asked: ctx.path(), versioned: versioned.as_deref() };
             let rules = Arc::new(self.rules_at(Some(route), page, &method, path));
             AnsweredBy { rules, versioned }
         });

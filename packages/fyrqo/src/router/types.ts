@@ -368,7 +368,14 @@ export interface Session {
 
 interface ContextBase<P, S, R = unknown> {
   request: Request
+  /** The address as it was sent. */
   url: URL
+  /**
+   * The path that routes and their rules are chosen by, the same for each address of a page: the source language's
+   * names, no language prefix, no slash at the end. `/es/precios` and `/pricing` give `/pricing`. Escapes that a path
+   * needs stay (`/caf%C3%A9`, `/a%2Fb`).
+   */
+  readonly path: string
   params: P
   /**
    * The query string parsed with the route module's `search` schema (`export const search =

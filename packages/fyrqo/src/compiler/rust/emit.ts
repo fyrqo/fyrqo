@@ -874,6 +874,7 @@ export class Emitter {
     if (a === 'locals' && field) return `${c}.local(${rustStr(field)})`
     if (a === 'nonce' && path.length === 1) return `${c}.nonce()`
     if (a === 'requestId' && path.length === 1) return `fyrqo::Value::str(${c}.request_id())`
+    if (a === 'path' && path.length === 1) return `fyrqo::Value::str(${c}.path())`
     if (a === 'route' && path.length === 1) return `${c}.route_value()`
     if (a === 'route' && field === 'id') return `${c}.route_value().get("id")`
     if (a === 'job' && field) return `${c}.to_value().get("job").read(${rustStr(field)})?`

@@ -331,6 +331,9 @@ const i18nCases: Case[] = [
   { path: '/es/about', method: 'POST', headers: form, body: 'x=1' },
   { path: '/api/hello' },
   { path: '/es/api/hello' },
+  // `ctx.path`: one for each address of a page.
+  { path: '/%65s/ab%6fut', headers: html },
+  { path: '/es/a%2Fb', headers: html },
 ]
 const cases = basic ? basicCases : translated ? i18nCases : rustAppCases
 

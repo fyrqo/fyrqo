@@ -194,7 +194,7 @@ pub(super) fn at_home(before: &Arc<Ctx>, ctx: &Ctx, folder: Option<&Folder>) -> 
     let Some(f) = folder else { return before.routed(ctx.params.clone(), ctx.route_id.clone()) };
     let params = match ctx.route_id {
         Some(_) => f.test.of(&ctx.params),
-        None => f.test.params(ctx.route_path()).unwrap_or_default(),
+        None => f.test.params(ctx.path()).unwrap_or_default(),
     };
     before.routed(params, Some(Arc::from(f.pages.pattern.as_str())))
 }
@@ -313,7 +313,7 @@ impl<'a> Admission<'a> {
     /// At an address without a route, the rules a page in `folder` would have. They come before what is asked for it:
     /// the rate limits, each counted once, and `bodyLimit`. `None` for a request past one of them.
     async fn rules_first(&self, folder: &Folder, at: &mut Arc<Ctx>) -> Option<Arc<RouteRules>> {
-        let rules = Arc::new(self.app.rules_in(folder.rules.page.as_ref(), self.ctx.route_path().into()));
+        let rules = Arc::new(self.app.rules_in(folder.rules.page.as_ref(), self.ctx.path().into()));
         let mut limits = self.app.limits_of(self.ctx, &rules);
         if let Ok(mut counted) = self.ctx.access.counted.lock() {
             limits.retain(|(name, _)| !counted.contains(name));

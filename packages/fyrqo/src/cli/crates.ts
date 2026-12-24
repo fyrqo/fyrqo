@@ -618,7 +618,7 @@ function loaderModule(loader: RustLoader): string {
 }
 
 /**
- * How a crate's hooks are called from the TS runtime: the context goes as JSON (its request's head, params, `locals`,
+ * How a crate's hooks are called from the TS runtime: the context goes as JSON (its request's head, path, params, `locals`,
  * `route.id`, locale and request id), and `{ locals }`, an answer, or the `after` hook's response come back. A response
  * with no body keeps the original's (an `after` hook gets the status and headers only). What the hook gave as an `Err`
  * is thrown here.
@@ -627,6 +627,7 @@ const HOOK_BRIDGE = `import { error } from 'fyrqo/server'
 const hookContext = (ctx) => ({
   method: ctx.request.method,
   url: ctx.request.url,
+  path: ctx.path,
   headers: [...ctx.request.headers],
   params: ctx.params ?? {},
   locals: ctx.locals,

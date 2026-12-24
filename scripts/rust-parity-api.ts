@@ -268,6 +268,8 @@ export function headersToCompare(c: Case, compareVary: boolean): string[] {
     'x-hooks',
     'x-hooks-route',
     'x-route',
+    // `ctx.path`, set by the hooks of examples/i18n.
+    'x-path',
     // RFC 0019: the 401's challenges, an operation's lifecycle, and the version header's Vary.
     'www-authenticate',
     'deprecation',

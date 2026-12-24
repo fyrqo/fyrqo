@@ -35,13 +35,16 @@ fn header_pairs(h: &HeaderMap) -> Json {
     Json::Array(h.iter().map(|(k, v)| json!([k.as_str(), latin1(v.as_bytes())])).collect())
 }
 
-/// The context a crate's hook gets from the TS runtime: `{ method, url, headers, params, locals, route, locale,
-/// requestId }`, as its bridge sends it. It has no body: a hook reads the request's head.
+/// The context a crate's hook gets from the TS runtime: `{ method, url, path, headers, params, locals, route,
+/// locale, requestId }`, as its bridge sends it. It has no body: a hook reads the request's head.
 pub fn ctx_from_json(v: &Json) -> Ctx {
     let mut ctx = Ctx::detached();
     ctx.method = Method::from_bytes(text(v, "method").as_bytes()).unwrap_or(Method::GET);
     if let Some(url) = Url::parse(text(v, "url")) {
         ctx.url = url;
+    }
+    if let Some(path) = v.get("path").and_then(Json::as_str) {
+        ctx.resolution = Some(Arc::new(crate::i18n::Resolution { path: path.to_string(), ..Default::default() }));
     }
     ctx.headers = headers_of(v.get("headers"));
     if let Some(params) = v.get("params").and_then(Json::as_object) {

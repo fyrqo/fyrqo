@@ -78,7 +78,7 @@ impl Inner {
         if let Some(found) = self.version_at(asked, |h| ctx.header(h), &*ctx.platform)? {
             return Ok(Some(found));
         }
-        let path = ctx.route_path();
+        let path = ctx.path();
         let Some((route, params)) = self.matcher.find(path)?.filter(|_| self.served(path, &*ctx.platform)) else {
             return Ok(None);
         };

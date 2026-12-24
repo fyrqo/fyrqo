@@ -90,7 +90,7 @@ import {
   type TlsPeer,
   type UnknownRoute,
 } from 'fyrqo/router'
-import { error, type HttpError, redirect } from 'fyrqo/server'
+import { error, type HookContext, type HttpError, redirect } from 'fyrqo/server'
 import type { ROUTE_EXPORTS } from '../../src/compiler/server-exports.ts'
 
 // The types `fyrqo` re-exports are these.
@@ -319,6 +319,9 @@ expectTypeOf(hostPlatform).toEqualTypeOf<(platform: unknown) => Platform>()
 // What Fyrqo's servers pass is there without a declaration. None of it is certain: another host passes its own.
 expectTypeOf<Platform['clientAddress']>().toEqualTypeOf<string | undefined>()
 expectTypeOf<Platform['requestId']>().toEqualTypeOf<string | undefined>()
+// `ctx.path` in every hook and handler, `handle` too: read, never set.
+expectTypeOf<RequestContext['path']>().toEqualTypeOf<string>()
+expectTypeOf<HookContext['path']>().toEqualTypeOf<string>()
 expectTypeOf<Platform['trace']>().toEqualTypeOf<{ traceparent: string } | undefined>()
 
 // Route rules (RFC 0019 §7): the same keys at every level; `null` turns one off.

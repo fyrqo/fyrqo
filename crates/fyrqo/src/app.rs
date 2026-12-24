@@ -1714,7 +1714,7 @@ impl App {
             inner.look_ahead(&mut ctx);
         }
         let ctx = Arc::new(ctx);
-        let path = ctx.route_path().to_owned();
+        let path = ctx.path().to_owned();
         let session = session.map(|(cfg, state)| (cfg, state, ctx.clone()));
         let mut answer = match (slash, unread) {
             (Some(to), _) => redirect(&to, 308),
@@ -2875,7 +2875,7 @@ impl Inner {
         let folders = match route {
             // A route without an error page has none around it either.
             Some(r) => own.as_ref().map(|_| Folder::of(r, &self.folders)).unwrap_or_default(),
-            None => Folder::at(ctx.route_path(), &self.folders),
+            None => Folder::at(ctx.path(), &self.folders),
         };
         // One copy after the other: the body goes along.
         let mut at = ctx.clone();
@@ -3119,6 +3119,7 @@ fn report_failure(
             Value::object([
                 ("requestId", Value::str(ctx.request_id())),
                 ("url", ctx.url.to_value()),
+                ("path", Value::str(ctx.path())),
                 ("request", Value::object([("method", Value::str(ctx.method.as_str()))])),
                 ("params", ctx.params_value()),
             ]),

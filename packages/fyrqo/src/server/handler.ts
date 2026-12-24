@@ -338,6 +338,9 @@ export function createAppHandler(app: App): Handler {
     const base: HookContext = {
       request,
       url,
+      get path() {
+        return loc?.path ?? base.url.pathname
+      },
       // Whatever the host passed (or nothing); its shape is the generated `Platform`.
       platform: hostPlatform(platform),
       tls: platformTls(platform),
@@ -446,7 +449,7 @@ export function createAppHandler(app: App): Handler {
       response.headers.set('cache-control', CACHE_BUILTIN)
       return response
     }
-    const routePath = loc?.path ?? url.pathname
+    const routePath = base.path
     let found: Found | null
     try {
       found = routes.find(base, loc)

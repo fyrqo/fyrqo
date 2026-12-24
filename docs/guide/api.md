@@ -6954,6 +6954,7 @@ type ContextJobs = Jobs | Record<string, Job>
 | Member | Type | What it is |
 | --- | --- | --- |
 | `url?` | `string \| URL` | Default `http://localhost/`. A path is taken relative to it. |
+| `path?` | `string` | `ctx.path`. Default: the URL's path. A page's address in another language needs it: a context knows no languages. |
 | `method?` | `string` | Default `GET`, or `POST` with a `body`. |
 | `headers?` | `HeadersInit` |  |
 | `body?` | `BodyInit \| Record<string, unknown> \| unknown[]` | A plain object is sent as JSON; `FormData`, `URLSearchParams` and strings as they are. |
