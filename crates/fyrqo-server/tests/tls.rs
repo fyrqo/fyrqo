@@ -262,7 +262,7 @@ async fn a_stop_waits_for_an_http3_answer_that_is_still_on_its_way() {
     drop(peer);
 }
 
-/// A server that can't wait any longer says so. Its process ends then, and over UDP no system tells the clients.
+/// A server that can't wait any longer says so to each client. Its process ends then, and over UDP no system tells them.
 #[tokio::test]
 async fn a_stop_at_its_deadline_tells_its_http3_clients() {
     let (listens, server) = tokio::sync::oneshot::channel();
@@ -284,15 +284,21 @@ async fn a_stop_at_its_deadline_tells_its_http3_clients() {
         });
     });
     let (port, der) = server.await.unwrap();
-    let (_endpoint, conn) = quic(port, &der).await;
-    let (mut driver, mut http) = h3::client::new(h3_quinn::Connection::new(conn.clone())).await.unwrap();
-    tokio::spawn(async move { driver.wait_idle().await });
-    let mut stream = http.send_request(http::Request::get("https://localhost/").body(()).unwrap()).await.unwrap();
-    stream.finish().await.unwrap();
-    entered.notified().await;
+    let mut clients = Vec::new();
+    for _ in 0..20 {
+        let (endpoint, conn) = quic(port, &der).await;
+        let (mut driver, mut http) = h3::client::new(h3_quinn::Connection::new(conn.clone())).await.unwrap();
+        tokio::spawn(async move { driver.wait_idle().await });
+        let mut stream = http.send_request(http::Request::get("https://localhost/").body(()).unwrap()).await.unwrap();
+        stream.finish().await.unwrap();
+        entered.notified().await;
+        clients.push((endpoint, conn, http, stream));
+    }
     stop.send(()).unwrap();
-    let told = tokio::time::timeout(std::time::Duration::from_secs(5), conn.closed()).await;
-    assert!(matches!(told, Ok(quinn::ConnectionError::ApplicationClosed(_))), "{told:?}");
+    for (_, conn, ..) in &clients {
+        let told = tokio::time::timeout(std::time::Duration::from_secs(5), conn.closed()).await;
+        assert!(matches!(told, Ok(quinn::ConnectionError::ApplicationClosed(_))), "{told:?}");
+    }
     process.join().unwrap();
 }
 
