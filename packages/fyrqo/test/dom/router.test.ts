@@ -674,7 +674,7 @@ describe('client router', () => {
       Object.defineProperty(window, 'scrollY', { value: top, configurable: true })
       // The browser's word that scrolling has ended, or (without it) a scroll and a moment of rest.
       dispatchEvent(new Event('onscrollend' in window ? 'scrollend' : 'scroll'))
-      await Bun.sleep(130)
+      await Bun.sleep(180)
     }
     await scrollBy(660)
     expect(position()).toEqual([0, 660])
@@ -692,6 +692,23 @@ describe('client router', () => {
     off()
     dispatchEvent(new Event('pagehide'))
     expect(position()).toEqual([0, 1470])
+    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true })
+  })
+
+  test('many small scrolls change the history a few times only, and the last position is kept', async () => {
+    const writes = spyOn(history, 'replaceState')
+    const began = Date.now()
+    let top = 0
+    while (Date.now() - began < 900) {
+      Object.defineProperty(window, 'scrollY', { value: ++top, configurable: true })
+      dispatchEvent(new Event('onscrollend' in window ? 'scrollend' : 'scroll'))
+      await Bun.sleep(5)
+    }
+    await Bun.sleep(180)
+    expect(history.state.fyrqoScroll).toEqual([0, top])
+    // Safari refuses more than 100 in 10 seconds.
+    expect(writes.mock.calls.length).toBeLessThanOrEqual(Math.ceil((Date.now() - began) / 150) + 1)
+    writes.mockRestore()
     Object.defineProperty(window, 'scrollY', { value: 0, configurable: true })
   })
 
@@ -729,7 +746,7 @@ describe('client router', () => {
     const watching = (): boolean => watched.lastIndexOf('html') > watched.lastIndexOf('-')
     const scrolled = async (): Promise<void> => {
       dispatchEvent(new Event('onscrollend' in window ? 'scrollend' : 'scroll'))
-      await Bun.sleep(130)
+      await Bun.sleep(180)
     }
     pages['/b'] = { html: doc_('Page B', '<h1>B</h1>') }
     await navigate('/b')

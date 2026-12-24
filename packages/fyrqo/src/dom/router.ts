@@ -1160,21 +1160,21 @@ document.addEventListener(
 // and the entry current by then is the next page's. Not while a navigation runs: after Back or Forward the
 // current entry is already the next page's, with the page being left still on screen.
 const noteScroll = (): void => {
+  noted = Date.now()
   if (!controller) saveScroll()
 }
-if ('onscrollend' in window) addEventListener('scrollend', noteScroll)
-else {
-  // Without `scrollend` (Safari before 26.2): once the scrolling has rested for a moment.
-  let rest: ReturnType<typeof setTimeout> | undefined
-  addEventListener(
-    'scroll',
-    () => {
-      clearTimeout(rest)
-      rest = setTimeout(noteScroll, 100)
-    },
-    { passive: true },
-  )
-}
+let noted = 0
+let rest: ReturnType<typeof setTimeout> | undefined
+// Each small step of a wheel ends in a `scrollend` of its own, and Safari refuses more than 100 changes of the history
+// in 10 seconds. (Before 26.2 it has no such event.)
+addEventListener(
+  'onscrollend' in window ? 'scrollend' : 'scroll',
+  () => {
+    clearTimeout(rest)
+    rest = setTimeout(noteScroll, noted + 150 - Date.now())
+  },
+  { passive: true },
+)
 // Leaving the document for good: the last position is written. Not when the page goes into the back/forward cache
 // (`persisted`): it comes back as it was, scroll included, and Chrome evicts a page that writes history while it is
 // put away (Lighthouse: "Page prevented back/forward cache restoration").
