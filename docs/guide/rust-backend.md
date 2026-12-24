@@ -194,6 +194,7 @@ What to know before you rely on it:
 - **On Cloudflare Workers** an address in the URL is checked, and the name is left to Cloudflare, whose Workers have no private network to reach. `wrangler dev` runs on your machine, and there a name can lead into your network.
 - **Hosts that refuse every call:** Vercel's Edge runtime, and Deno before 2.9. They have no way to connect to an address that was checked.
 - **It is slower than `fetch`** to the same host again and again: on Bun, Node and Deno each request opens a connection of its own.
+- **A streamed body is read whole** into memory there before it is sent, within `timeoutMs`.
 - The error names the host. Don't show it to visitors, or they learn which names exist in your network.
 
 In tests, `mockFetch` answers for it too. The address in the URL is still checked. In Rust code, call `fyrqo::fetch::fetch_public`. A host of your own implements `Platform::fetch_public`; until then every call is refused.

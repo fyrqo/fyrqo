@@ -139,6 +139,8 @@ function check(all: Record<string, Row>): void {
   gives('post without a body', { method: 'POST', length: '0' })
   gives('post, 307', { method: 'POST', body: 'words' })
   gives('post, 303', { method: 'GET', body: '' })
+  expect(got('a body that never ends')).toStartWith('TimeoutError: ')
+  expect(row('a body that never ends').dialled).toEqual([])
   expect(got('redirect: error')).toBe('TypeError: fetch failed')
   expect(row('redirect: manual')).toMatchObject({ got: 'moved', seen: ['example.test/to'] })
 

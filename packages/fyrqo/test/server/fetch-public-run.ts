@@ -164,6 +164,11 @@ export async function run(cert: string, key: string): Promise<Record<string, unk
   await row('post without a body', 'http://example.test/', { method: 'POST' })
   await row('post, 307', to('/', 307), post)
   await row('post, 303', to('/', 303), post)
+  const endless = { ...post, duplex: 'half', body: new ReadableStream({}) }
+  await row('a body that never ends', 'http://example.test/', {
+    ...endless,
+    signal: AbortSignal.timeout(100),
+  })
   await row('redirect: error', to('/'), { redirect: 'error' })
   await row('redirect: manual', to('http://10.0.0.1/'), { redirect: 'manual' })
   for (const coding of ['gzip', 'deflate', 'raw', 'br', 'broken', 'empty', 'cut'])

@@ -30,7 +30,8 @@ async function during<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
   let stop = (): void => {}
   const over = new Promise<never>((_, reject) => {
     stop = () => reject(signal.reason)
-    signal.addEventListener('abort', stop, { once: true })
+    if (signal.aborted) stop()
+    else signal.addEventListener('abort', stop, { once: true })
   })
   try {
     return await Promise.race([work, over])
@@ -68,7 +69,8 @@ async function sendTo(net: Net, url: URL, request: Request, signal: AbortSignal)
   if (!request.headers.has('accept')) request.headers.set('accept', '*/*')
   if (!request.headers.has('accept-encoding'))
     request.headers.set('accept-encoding', FETCH_ACCEPT_ENCODING)
-  const body = new Uint8Array(await request.arrayBuffer())
+  // A streamed body may never end.
+  const body = new Uint8Array(await during(signal, request.arrayBuffer()))
   const addresses = await addressesOf(url, net, signal)
   for (const [i, address] of addresses.entries()) {
     signal.throwIfAborted()
