@@ -17,11 +17,14 @@ import { SSRNode } from '../../src/server/runtime.ts'
 /** A request, and how many of its calls to the outside come back before the host ends it. */
 class Visit {
   calls = 0
+  over = false
   #end: () => void = () => {}
   /** Settles when the host ends it. */
   readonly ended = new Promise<never>((_, reject) => {
-    this.#end = () =>
+    this.#end = () => {
+      this.over = true
       reject(new Error('This promise was created by a request that has since ended'))
+    }
   })
   constructor(readonly last: number = Number.POSITIVE_INFINITY) {
     // Nobody may be waiting.
@@ -37,9 +40,16 @@ const visits = new AsyncLocalStorage<Visit>()
 
 /**
  * The rule of the Workers runtime for a promise that one request made and another waits for: it is rejected as soon as
- * the first has ended, for those who wait and for those who come later.
+ * the first has ended, for those who wait and for those who come later. The timers of a request end with it.
  */
 function asOnWorkers(): () => void {
+  const start = setTimeout
+  Reflect.set(globalThis, 'setTimeout', (run: (...args: unknown[]) => void, ms?: number) => {
+    const visit = visits.getStore()
+    return start(() => {
+      if (!visit?.over) run()
+    }, ms)
+  })
   const { then, catch: caught } = Promise.prototype
   const makers = new WeakMap<object, Visit>()
   Reflect.set(Promise.prototype, 'then', function (this: Promise<unknown>, ...on: []) {
@@ -54,6 +64,7 @@ function asOnWorkers(): () => void {
     return then.call(Promise.race([this, maker.ended]), undefined, failed)
   })
   return () => {
+    Reflect.set(globalThis, 'setTimeout', start)
     Reflect.set(Promise.prototype, 'then', then)
     Reflect.set(Promise.prototype, 'catch', caught)
   }
