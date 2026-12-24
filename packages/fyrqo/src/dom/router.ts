@@ -23,6 +23,7 @@ import {
 } from '#config/defaults-navigation'
 import { RESOURCE_COPY, STORES_KEY, SWAP_KEY } from '#config/keys'
 import { readersPage } from '#i18n/files'
+import type { LoadingPage } from '#router/match'
 import { leave } from './leave.ts'
 import {
   attr,
@@ -82,7 +83,6 @@ interface Loaded {
 
 /** Set by `fyrqo/i18n`, once an island has loaded it: the locale changes with the page. */
 interface SwapHooks {
-  path?: (pathname: string) => string
   apply: (next: Document) => void
 }
 const swapHooks = (): SwapHooks | undefined =>
@@ -260,8 +260,8 @@ function setProgress(value: number): void {
 
 /* ---------------------------------------------------------------- +loading */
 
-/** The deepest first, each with the regex of the paths it is for. The build writes them. */
-let loadingPages: { test: string; html: string }[] = []
+/** The deepest first. The build writes them. */
+let loadingPages: LoadingPage[] = []
 if (config.loading) {
   const url = config.loading
   const fetchLoading = (): void => {
@@ -287,16 +287,14 @@ const SLOT = 'fyrqo-loading'
  */
 function showLoading(to: URL): void {
   // Only within the same section: the skeleton is designed for the layout already on screen.
-  const path = swapHooks()?.path ?? ((value: string) => value)
-  const target = path(to.pathname)
-  const page = loadingPages.find((p) => target.match(p.test))
-  if (!page || stashed || !path(current.pathname).match(page.test)) return
+  const page = loadingPages.find((p) => to.pathname.match(p.test))
+  if (!page || stashed || !current.pathname.match(page.test)) return
   const outlet = [...document.querySelectorAll('fyrqo-outlet')].at(-1)
   if (!outlet) return
   const skeleton = document.createElement('div')
   skeleton.slot = SLOT
   skeleton.style.display = 'contents'
-  skeleton.innerHTML = trustedHTML(page.html)
+  skeleton.innerHTML = trustedHTML(page.in?.[root.lang] ?? page.html)
   outlet.append(skeleton)
   stashed = { outlet, skeleton }
   slot(outlet, ` name="${SLOT}"`)
