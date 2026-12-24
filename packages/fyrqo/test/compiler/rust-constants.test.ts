@@ -166,12 +166,64 @@ test('a table goes into the program as JSON, with every value it has', () => {
     emit(`export const STOCK = ${list} as const satisfies unknown[]\nlet at = 0`)
   expect(tables(code(JSON.stringify(rows)))).toEqual([rows])
   expect(code(JSON.stringify(rows))).toContain('Ok(K_STOCK.data(|| fyrqo::js::from_json("[{')
-  // Code in it, or a value that JSON lacks: it stays Rust code.
   const row = `{ text: '${'x'.repeat(2000)}', at: `
-  for (const value of ['undefined', '-0', 'Date.now()', '[1e999]', '{ ...{} }'])
-    expect(tables(code(`[${row}${value} }]`))).toEqual([])
   expect(tables(code(`[${row}'\\ud83d' }]`))).toEqual([[{ text: 'x'.repeat(2000), at: '�' }]])
   expect(tables(code("[{ id: 1, text: 'short' }]"))).toEqual([])
+})
+
+test('only what is code in a table, or a value that JSON lacks, is Rust code', () => {
+  const code = (list: string): string =>
+    emit(`const KG = 'kg'
+let now = 1
+export const next = () => { now = now + 1; return now }
+export const STOCK = ${list}
+export const of = (id) => STOCK[id]`)
+  const text = 'x'.repeat(2000)
+  /** The JSON of the table, and the Rust code of each part. */
+  const table = (list: string): [unknown, string[]] => {
+    const made = code(list)
+    const json = /from_json_with\(("(?:[^"\\]|\\.)*"), __parts/.exec(made)?.[1] ?? '""'
+    const parts = [...made.matchAll(/__parts\w*\.push\((.*)\);/g)].map(([, part = '']) => part)
+    return [JSON.parse(JSON.parse(json) || 'null'), parts]
+  }
+  const part = (at: number): string => `\u{10ffff}${at}`
+  const value = 'fyrqo::Value'
+  expect(
+    table(
+      `[{ text: '${text}', unit: KG }, [-0, undefined, 1, 2], { in: { unit: KG + '!' }, id: 3 }]`,
+    ),
+  ).toEqual([
+    [{ text, unit: part(0) }, [part(1), part(2), 1, 2], { in: { unit: part(3) }, id: 3 }],
+    [
+      expect.stringMatching(/^super::\w+::k_KG\(\)\?\.clone\(\)$/),
+      `fyrqo::js::neg(&${value}::Number(0.0))`,
+      `${value}::Undefined`,
+      expect.stringMatching(/^fyrqo::js::add\(.*"!".*\)$/),
+    ],
+  ])
+  // A list or an object that has more than fields and items is code as a whole, and a text that looks like a part too.
+  expect(table(`[{ text: '${text}' }, [...[KG]], { ...{}, id: 1 }, '${part(0)}', 7, 8]`)).toEqual([
+    [{ text }, part(0), part(1), part(2), 7, 8],
+    [
+      expect.stringMatching(/^fyrqo::js::spread_array\(/),
+      expect.stringMatching(/^fyrqo::js::merge\(/),
+      `${value}::str("${part(0)}")`,
+    ],
+  ])
+  // A constant has one value wherever it stands. What a call gives, or a `let` holds, can be another each time.
+  expect(table(`[KG, '${text}', { of: KG }, KG.length, now, KG.length, now, 1, 2, 3]`)).toEqual([
+    [part(0), text, { of: part(0) }, part(1), part(2), part(1), part(3), 1, 2, 3],
+    [
+      expect.stringMatching(/k_KG\(\)\?\.clone\(\)$/),
+      expect.stringMatching(/k_KG\(\)\?\.length\(\)$/),
+      expect.stringContaining('S_now.get('),
+      expect.stringContaining('S_now.get('),
+    ],
+  ])
+  // More code than data, or data that is short.
+  const codes = Array.from({ length: 200 }, (_, i) => `a_rather_long_name_${i}: KG + ${i}`)
+  for (const list of [`{ id: 1, ${codes} }`, `[{ id: 1, at: KG + '${text}' }]`])
+    expect(code(list)).toMatch(new RegExp(`${value}::object\\(vec!\\[\\("id"`))
 })
 
 test('a `.json` file is the value it holds, and its fields have names', () => {

@@ -1,13 +1,16 @@
 /**
  * Data that is written out: a table in a module, an imported `.json` file. As Rust code, 500 rows took `rustc` half a
  * minute and more than a gigabyte. So it goes into the program as JSON (`fyrqo::js::from_json`), which is read when the
- * value is made.
+ * value is made. Of a table with some code in it (`unit: KG`, `sold: undefined`), only that is Rust code.
  */
 import { unwrapTs } from '../ast.ts'
 import type { Node } from './emit.ts'
 
 /** A literal of so many characters in the source is a table. A shorter one costs `rustc` nothing that anyone notices. */
 const TABLE = 2000
+
+/** Begins the text that stands in the JSON for a part that is code: this character, which no text has, and its number. */
+const PART = '\u{10ffff}'
 
 /** `text` as JSON. Rust text has no half of an emoji: it is `�` there, also in a literal that is written as code. */
 const textJson = (text: string): string => JSON.stringify(text.replace(/\p{Surrogate}/gu, '\ufffd'))
@@ -35,40 +38,66 @@ function plainJson(e: Node): string | undefined {
   return typeof value === 'boolean' || raw === 'null' ? raw : undefined
 }
 
-/** Writes a literal's JSON to `out`. False when there is code in it, or a value that JSON has not. */
-function write(node: Node | null, out: string[]): boolean {
-  if (!node) return false
-  const e = unwrapTs(node)
-  if (e.type === 'ArrayExpression') {
-    const elements: (Node | null)[] = e.elements
-    for (const [i, element] of elements.entries()) {
-      out.push(i ? ',' : '[')
-      if (!write(element, out)) return false
-    }
-    out.push(elements.length ? ']' : '[]')
-    return true
-  }
-  if (e.type === 'ObjectExpression') {
-    const fields: Node[] = e.properties
-    for (const [i, p] of fields.entries()) {
-      if (p.type !== 'Property' || p.kind !== 'init' || p.method || p.computed) return false
-      const key = String(p.key.name ?? p.key.value)
-      // It names the prototype, which is no field.
-      if (key === '__proto__') return false
-      out.push(`${i ? ',' : '{'}${textJson(key)}:`)
-      if (!write(p.value, out)) return false
-    }
-    out.push(fields.length ? '}' : '{}')
-    return true
-  }
-  const json = plainJson(e)
-  if (json !== undefined) out.push(json)
-  return json !== undefined
+/** A literal as data. */
+export interface Table {
+  /** Its JSON, with a text of `PART` and a number for each part. */
+  json: string
+  /** What is code in it, in order. */
+  parts: Node[]
 }
 
-/** The JSON of a literal that is a table, or `undefined`. */
-export function tableJson(node: Node): string | undefined {
-  if (node.end - node.start < TABLE) return undefined
-  const out: string[] = []
-  return write(node, out) ? out.join('') : undefined
+const keyOf = (p: Node): string => String(p.key.name ?? p.key.value)
+
+/** `name: value`, with a name that is written out. `__proto__` names the prototype, which is no field. */
+const isField = (p: Node): boolean =>
+  p.type === 'Property' && p.kind === 'init' && !p.method && !p.computed && keyOf(p) !== '__proto__'
+
+/** Writes a literal's JSON to `out`. `place` gives the number of a part, which has none. Returns how many values do. */
+function write(node: Node, out: string[], place: (part: Node) => number): number {
+  const e = unwrapTs(node)
+  const items: (Node | null)[] = e.type === 'ArrayExpression' ? e.elements : []
+  const fields: Node[] = e.type === 'ObjectExpression' ? e.properties : []
+  let data = 0
+  if (e.type === 'ArrayExpression' && items.every((x) => x && x.type !== 'SpreadElement')) {
+    for (const [i, item] of items.entries()) {
+      out.push(i ? ',' : '[')
+      if (item) data += write(item, out, place)
+    }
+    out.push(items.length ? ']' : '[]')
+  } else if (e.type === 'ObjectExpression' && fields.every(isField)) {
+    for (const [i, p] of fields.entries()) {
+      out.push(`${i ? ',' : '{'}${textJson(keyOf(p))}:`)
+      data += write(p.value, out, place)
+    }
+    out.push(fields.length ? '}' : '{}')
+  } else {
+    const json = plainJson(e)
+    const plain = json !== undefined && !json.startsWith(`"${PART}`)
+    out.push(plain ? json : textJson(`${PART}${place(node)}`))
+    return plain ? 1 : 0
+  }
+  return data
+}
+
+/**
+ * A literal that is a table, or `undefined`. One with more code than data in it is made as quickly by the code.
+ * `constant`: the name of a part that has the same value wherever it stands, and so is one part.
+ */
+export function tableOf(
+  node: Node,
+  constant: (part: Node) => string | undefined,
+): Table | undefined {
+  const length = node.end - node.start
+  if (length < TABLE) return undefined
+  const [out, parts]: [string[], Node[]] = [[], []]
+  const places = new Map<string, number>()
+  const data = write(node, out, (part) => {
+    const name = constant(part)
+    const at = (name && places.get(name)) ?? parts.push(part) - 1
+    if (name) places.set(name, at)
+    return at
+  })
+  const code = parts.reduce((sum, p) => sum + p.end - p.start, 0)
+  if (parts.length && (length - code < TABLE || data < parts.length)) return undefined
+  return { json: out.join(''), parts }
 }

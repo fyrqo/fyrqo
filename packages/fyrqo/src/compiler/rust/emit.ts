@@ -74,7 +74,7 @@ import {
   storeUse,
   storeValueError,
 } from './store.ts'
-import { tableJson } from './tables.ts'
+import { tableOf } from './tables.ts'
 import { notOnServers } from './top-level.ts'
 import { webhookCall } from './webhooks.ts'
 
@@ -1623,9 +1623,34 @@ export class Emitter {
     }
   }
 
+  /** The name of a constant, or of a field of one (`Unit.Kg`): it has the same value wherever it stands. */
+  private constant(node: Node, scope: Scope): string | undefined {
+    const e = unwrapTs(node)
+    if (e.type === 'MemberExpression' && !e.computed) {
+      const of = this.constant(e.object, scope)
+      return of && `${of}.${e.property.name}`
+    }
+    if (e.type !== 'Identifier') return undefined
+    const b = scope.get(e.name)
+    const same = b ? b.kind === 'value' && !b.mutable : e.name === 'undefined'
+    return same ? e.name : undefined
+  }
+
+  /** A long literal, which goes into the program as data. `undefined` for any other. */
+  private table(e: Node, scope: Scope): string | undefined {
+    const table = tableOf(e, (part) => this.constant(part, scope))
+    if (!table) return undefined
+    const json = rustStr(table.json)
+    if (table.parts.length === 0) return `fyrqo::js::from_json(${json})`
+    // Each on a line of its own: one `vec!` of 500 parts that can fail takes `rustc` minutes.
+    const parts = this.uid('__parts')
+    const each = table.parts.map((p) => `${parts}.push(${this.expr(p, scope)});`)
+    return `{ let mut ${parts} = Vec::new();\n${each.join('\n')}\nfyrqo::js::from_json_with(${json}, ${parts}) }`
+  }
+
   private object(e: Node, scope: Scope): string {
-    const table = tableJson(e)
-    if (table) return `fyrqo::js::from_json(${rustStr(table)})`
+    const table = this.table(e, scope)
+    if (table) return table
     const groups: string[] = []
     let entries: string[] = []
     let spread = false
@@ -1662,8 +1687,8 @@ export class Emitter {
   }
 
   private array(e: Node, scope: Scope): string {
-    const table = tableJson(e)
-    if (table) return `fyrqo::js::from_json(${rustStr(table)})`
+    const table = this.table(e, scope)
+    if (table) return table
     const parts: string[] = []
     let spread = false
     for (const el of e.elements as (Node | null)[]) {
