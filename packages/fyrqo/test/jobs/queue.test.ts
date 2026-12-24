@@ -314,9 +314,13 @@ describe('a database that is away for a moment', () => {
   /** Timers that wait for the queue for 20 ms, not for ten seconds. */
   const impatient = () => {
     const set = globalThis.setTimeout
-    const hurried = (run: () => void, ms?: number, ...rest: unknown[]) =>
-      set(run, ms === JOBS_QUEUE_TIMEOUT ? 20 : ms, ...rest)
-    return spyOn(globalThis, 'setTimeout').mockImplementation(Object.assign(hurried, set))
+    // Made before the spy is there: this loads `node:timers/promises`, which would keep the spy for the tests to come.
+    const hurried = Object.assign(
+      (run: () => void, ms?: number, ...rest: unknown[]) =>
+        set(run, ms === JOBS_QUEUE_TIMEOUT ? 20 : ms, ...rest),
+      set,
+    )
+    return spyOn(globalThis, 'setTimeout').mockImplementation(hurried)
   }
   const work = (run: (payload: unknown) => void) =>
     createJobs({
