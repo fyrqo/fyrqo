@@ -8,7 +8,7 @@ use fyrqo::{BoxFuture, Result, Value};
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::{Mutex, Notify};
 
@@ -530,6 +530,52 @@ async fn whichever_statement_is_lost_each_job_starts_one_time_and_ends_well() {
         seen.sort_by(f64::total_cmp);
         assert_eq!(seen, [0.0, 1.0, 2.0], "statement {at}: {fate:?}");
     }
+}
+
+/// One job ends well and one for good while the database is away, and it is back when the server stops.
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread")]
+async fn what_has_ended_is_noted_at_the_stop_and_does_not_run_again() {
+    let db: Arc<dyn fyrqo::data::Database> = Arc::new(fyrqo_server::sqlite::Sqlite::open(":memory:").unwrap());
+    queued(&db, 2).await;
+    let runs = Arc::new(AtomicU64::new(0));
+    let (counted, asked) = (runs.clone(), runs.clone());
+    let run = jobs::job_fn(move |_, payload| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        let result = if payload.to_number() == 0.0 { Ok(Value::Undefined) } else { Err(fyrqo::other("no such user")) };
+        async { result }
+    });
+    let back = Arc::new(AtomicBool::new(false));
+    let here = back.clone();
+    let faulty = Faulty::new(&db, move |_, _: &str| {
+        if asked.load(Ordering::SeqCst) < 2 || here.load(Ordering::SeqCst) { Fate::Works } else { Fate::Fails }
+    });
+    let stores = jobs::Stores { db: Some(Arc::new(faulty)), ..jobs::Stores::default() };
+    let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let on_error = jobs::job_fn(move |_, input| {
+        let _ = tell.send(input.get("error").get("message").to_js_string());
+        async { Ok(Value::Undefined) }
+    });
+    let jobs = work(run, serde_json::json!({ "driver": "database" }), stores, None);
+    let (runner, look) = jobs::runner(Arc::new(jobs.with_reporting(Some(on_error), false)), Arc::new(Timers), 5);
+    let task = tokio::spawn(look);
+    soon("both runs", async {
+        while runs.load(Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    // The second try has failed too: the third is a long time off.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    back.store(true, Ordering::SeqCst);
+    runner.stop(10);
+    soon("the runner's end", task).await.unwrap();
+    let queue = jobs::DatabaseQueue::new(db);
+    let now = Timers.now_ms();
+    assert!(queue.claim("work", 2, now, now + 1000.0).await.unwrap().is_empty(), "nobody runs them again");
+    let failed = queue.failed(5).await.unwrap();
+    assert_eq!(failed.iter().map(|job| (job.id.as_str(), job.attempts)).collect::<Vec<_>>(), [("job-1", 1)]);
+    assert_eq!(soon("handleError", told.recv()).await.as_deref(), Some("no such user"));
 }
 
 /// A run that was due while no server was there is made up for, once: the same cases as in

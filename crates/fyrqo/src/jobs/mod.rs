@@ -6,6 +6,7 @@
 
 pub mod cron;
 pub mod database;
+mod ended;
 pub mod queue;
 mod runner;
 mod schedule;
@@ -24,6 +25,7 @@ use crate::spec::{Backoff, JobDriver, JobRecord, JobSpec, JobsManifest, JobsOpti
 use crate::{BoxFuture, Ctx, MaybeSend, MaybeSync, Platform, Result, Value};
 
 pub use database::DatabaseQueue;
+use ended::Ended;
 pub use queue::{JobQueue, MemoryQueue, renamed, scoped_key};
 pub use runner::{Runner, runner};
 use schedule::Schedule;
@@ -170,6 +172,8 @@ pub struct Jobs {
     waker: Mutex<Option<futures_channel::oneshot::Sender<()>>>,
     /// Whether the queue has answered none of the runner's last questions.
     queue_away: AtomicBool,
+    /// The runs that have ended and whose note the queue did not take yet, by their job's id.
+    unnoted: Mutex<HashMap<String, Arc<Ended>>>,
     /// What was sent, once [`Jobs::record_sends`] has been called (`fyrqo/test`).
     sent: Mutex<Option<Vec<JobRecord>>>,
 }
@@ -233,6 +237,7 @@ impl Jobs {
             mode: AtomicU8::new(BACKGROUND),
             waker: Mutex::new(None),
             queue_away: AtomicBool::new(false),
+            unnoted: Mutex::default(),
             sent: Mutex::new(None),
         }
     }
@@ -483,53 +488,14 @@ impl Jobs {
             self.execute(&job, &ctx).await
         };
         let now = platform.now_ms().floor();
-        let took = Some(now - started.floor());
-        let result = |outcome: Outcome, error: Option<&str>| RunResult {
-            id: job.id.clone(),
-            name: job.name.clone(),
-            attempt: job.attempts,
-            outcome,
-            error: error.map(str::to_string),
-        };
-        let held = self.lease_until(&job.name, started);
-        let Some(error) = failure else {
-            self.noted(&job, platform, held, || self.queue.complete(&job.id)).await;
-            self.log("done", &job, took, None);
-            return result(Outcome::Done, None);
-        };
         let spec = self.specs.get(&job.name);
-        let retry = spec.filter(|s| job.attempts < u64::from(s.attempts));
+        let retry = spec.filter(|s| failure.is_some() && job.attempts < u64::from(s.attempts));
         #[allow(clippy::cast_precision_loss)]
         let run_at = retry.map(|s| now + backoff_delay(s, job.attempts) as f64);
-        self.noted(&job, platform, held, || self.queue.fail(&job, &error, run_at, now)).await;
-        if run_at.is_some() {
-            self.log("retry", &job, took, Some(&error));
-            return result(Outcome::Retry, Some(&error));
-        }
-        self.log("failed", &job, took, Some(&error));
-        self.report(&error, &ctx);
-        result(Outcome::Failed, Some(&error))
-    }
-
-    /// Notes in the queue what a run did. When that fails it is tried again while the job is held: a job that has ended
-    /// would run a second time, or be a dead letter, because its database was away for a moment.
-    async fn noted<'a>(
-        &self,
-        job: &JobRecord,
-        platform: &Arc<dyn Platform>,
-        held: f64,
-        note: impl Fn() -> BoxFuture<'a, Result<()>>,
-    ) {
-        let mut pause = d::JOBS_NOTE_PAUSE;
-        while let Err(e) = in_time(platform, note()).await {
-            #[allow(clippy::cast_precision_loss)]
-            if platform.now_ms() + pause as f64 > held {
-                eprintln!("[fyrqo] job {}: the queue failed: {e}", job.name);
-                return;
-            }
-            platform.sleep(pause).await;
-            pause = pause.saturating_mul(4);
-        }
+        let held = self.lease_until(&job.name, started);
+        let ended = Arc::new(Ended { job, ctx, error: failure, run_at, at: now, took: now - started.floor() });
+        self.noted(&ended, platform, held).await;
+        self.told(&ended)
     }
 
     /// Runs one job's code with its context and timeout: the error's text when it failed.

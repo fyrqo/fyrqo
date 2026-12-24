@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::task::{Context, Poll};
 
-use futures_util::future::select;
+use futures_util::future::{join, select};
 use futures_util::stream::FuturesUnordered;
 use futures_util::{FutureExt, StreamExt};
 
@@ -164,12 +164,18 @@ async fn run(jobs: Arc<Jobs>, platform: Arc<dyn Platform>, poll: u64, state: Run
     }
     // Cut off first: they may hold what the queue needs (a transaction in the jobs' database).
     drop(running);
+    // A run that has ended does not run again: its note is tried once more. The others go back.
+    let ended = jobs.cut_notes();
+    held.retain(|id, _| !ended.contains_key(id));
     let left: Vec<JobRecord> = held.into_values().collect();
-    if !left.is_empty()
-        && let Err(e) = in_time(&platform, jobs.queue.release(&left)).await
-    {
-        eprintln!("[fyrqo] jobs: giving back {} running jobs failed: {e}", left.len());
-    }
+    let give_back = async {
+        if !left.is_empty()
+            && let Err(e) = in_time(&platform, jobs.queue.release(&left)).await
+        {
+            eprintln!("[fyrqo] jobs: giving back {} running jobs failed: {e}", left.len());
+        }
+    };
+    join(jobs.note_all(&ended, &platform), give_back).await;
     jobs.mode.store(super::BACKGROUND, Ordering::Release);
 }
 
