@@ -160,16 +160,9 @@ function skip(n: Node | null): Node | null {
 
 /**
  * A template's node: its name, its text, the shapes in it, and itself. Read once, since each row is compared with it.
- * For `compare`: how many texts and attributes the whole template has, and the names of those of the node.
+ * For `compare`: the names of its attributes.
  */
-type Shape = [
-  name: string,
-  text: string | null,
-  kids: Shape[],
-  node: Part,
-  most?: number,
-  attributes?: string[],
-]
+type Shape = [name: string, text: string | null, kids: Shape[], node: Part, attributes?: string[]]
 type Part = Node & Partial<Pick<Element, 'getAttribute' | 'getAttributeNames' | 'replaceWith'>>
 const shape = (node: Node): Shape => [
   node.nodeName,
@@ -264,7 +257,7 @@ export function template(html: string): Template {
 }
 
 /** The templates of the page with the same tags, by those tags and by the HTML of each. */
-const alike: Record<string, string[]> = {}
+const alike: Record<string, [html: string, most: number][]> = {}
 
 /**
  * Compares the texts and attributes of server nodes with those of the templates, too. Called by every module with
@@ -274,7 +267,7 @@ const alike: Record<string, string[]> = {}
  */
 export function compare(): void {
   /** The templates with the tags of the one in question. */
-  let all: string[]
+  let all: (typeof alike)[string]
   /** Whether to read attributes, and whether Chrome's page translation put a `<font>` in the place of a text. */
   let attributes: boolean
   let translated: boolean
@@ -299,8 +292,8 @@ export function compare(): void {
           if (write) s.textContent = ''
         }
         if (attributes && s instanceof Element) {
-          part[5] ??= node.getAttributeNames?.() ?? []
-          for (const name of write ? [...s.getAttributeNames(), ...part[5]] : part[5]) {
+          part[4] ??= node.getAttributeNames?.() ?? []
+          for (const name of write ? [...s.getAttributeNames(), ...part[4]] : part[4]) {
             const now = s.getAttribute(name)
             const next = node.getAttribute?.(name)
             // A space stands for a value that the browser sets.
@@ -319,7 +312,8 @@ export function compare(): void {
       const tags = `${html.match(/<\/?\w+/g)}`
       if (alike[html]) continue
       alike[html] = alike[tags] ??= []
-      alike[html].push(html)
+      // How many texts and attributes it has. Its HTML tells without being parsed.
+      alike[html].push([html, html.split(/="[^"]*"| [^ "=<>]+(?=[ >])|>[^<]+/).length - 1])
     }
     made.length = 0
     all = alike[html] ?? []
@@ -334,12 +328,8 @@ export function compare(): void {
     const other =
       own < 0 ||
       (attributes &&
-        all.some((html) => {
-          const t = parsed(html)
-          t[4] ??= count(t, t[3])
-          // Mostly it has not enough texts and attributes to win.
-          return t[4] > own && count(t, el) > own
-        }))
+        // Mostly another one has not enough of them to win.
+        all.some(([html, most]) => most > own && count(parsed(html), el) > own))
     return (!other && !translated) || count(t, el, other) > -Infinity
   }
 }
@@ -634,8 +624,11 @@ export function select(el: Field, value: Value): void {
 export function html(el: Element, value: Value): void {
   bindValue(value, (v) => {
     v ??= ''
-    if (el.innerHTML === v) return
+    const now = el.innerHTML
+    if (now === v) return
     if (left) {
+      // Of the `<path/>` in an icon the browser makes `<path></path>`.
+      if (now.replace(/><\/\w+>/g, '/>') === v) return
       // The server's HTML stays with what others made of it, if it has the same text and the same drawings, whose text is
       // only a title. If it has neither: the same HTML. An element like it, which belongs to no page, tells: what is in
       // an `svg` is not read as HTML.

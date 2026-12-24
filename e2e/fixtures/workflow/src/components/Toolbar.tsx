@@ -10,6 +10,14 @@ export function Toolbar() {
   return (
     <p class="toolbar">
       Showing <output>{filter.value}</output>
+      <button type="button" popovertarget="choose">
+        Choose
+      </button>
+      <span id="choose" popover>
+        <button type="button" onClick={() => (filter.value = 'open')}>
+          Open
+        </button>
+      </span>
     </p>
   )
 }

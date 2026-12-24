@@ -1,3 +1,4 @@
+import { NAVIGATION_KEY } from '#config/keys'
 import { currentScope, effect, type Signal, signal } from '#core'
 import { listen } from './listen.ts'
 import { defineStore, type PersistOptions, type Store, useStore } from './store.ts'
@@ -53,7 +54,13 @@ export function searchParam(name: string, initial = ''): Signal<string> {
   }
   // Back and Forward, and the client router's navigations, which move to the next URL without a `popstate`:
   // its `navigate-end` comes once one has committed, at the URL it ended at (a cancelled one never ends).
-  listen(globalThis, 'popstate', sync)
+  listen(globalThis, 'popstate', () => {
+    // On its own step out of a closed overlay the router puts the address back. An island that started before the
+    // router is told of the step first: it reads the address when that is done.
+    const router: { stepping?: number } | undefined = Reflect.get(globalThis, NAVIGATION_KEY)
+    if (router?.stepping) setTimeout(sync)
+    else sync()
+  })
   listen(document, 'fyrqo:navigate-end', sync)
   return s
 }
