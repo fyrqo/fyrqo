@@ -1,5 +1,86 @@
 # fyrqo
 
+## 0.25.0
+
+### Minor Changes
+
+- ce71bfe: End all sessions of a person. `await ctx.session.regenerate({ owner: user.id })` at the sign-in says whose session it is. Then `ctx.session.destroy({ everywhere: true })` signs out on every device, `await ctx.session.regenerate({ others: 'end' })` keeps only this session after a new password, and `await endSessions(ctx, user.id)` works from an action, a webhook or a job. A request that is still running does not bring an ended session back. It works with sessions in the cookie, in `ctx.kv` and in a store of your own, on both runtimes, and needs a stored `data.kv`: with one in memory it is an error outside development. A session without an owner costs nothing more, and its cookie is the same.
+  
+  Changes (Rust): `fyrqo::data::Named` can't be written as a literal any more.
+  
+  **What to do:** in Rust, make it with `Named::default()` and set `kvs` and `dbs`. Nothing else changes for an app that names no owner.
+- 02983c9: `revalidate` takes `query`: the query parameters that make a cached copy of their own. With `{ after: 300, query: ['page', 'sort'] }`, `/news?page=2&utm_source=mail` gets the copy of `/news?page=2`, in whatever order the visitor sent them. The render for the cache sees these parameters alone in `ctx.url` and `ctx.search`. `query: []` keeps one copy. Without `query` each query string has its own copy, as before. Both runtimes. On Netlify and in Vercel's `isr.pages` the CDN counts the same parameters.
+- 8d9979f: Send to a channel from anywhere on the server, and end connections. Loaders, actions, endpoints, hooks and jobs have `ctx.channels`, typed by the contracts of `src/channels`: `ctx.channels.orders.to('user:1').emit('status', { state: 'shipped' })` and `ctx.channels.orders.broadcast(…)`. `ctx.channels.orders.to(room).close(error(401, 'Signed out'))`, and in a handler `conn.close(…)` and `conn.to(room).close(…)`, end connections with a reason: `onError` gets it, `state` is `closed`, and the client does not reconnect by itself. Messages and closes reach other instances through `drivers.pubsub` and Durable Objects, as `conn.to(room)` does, and TypeScript and Rust servers do the same. In Rust: `ctx.channel("orders")?.to(&room)?.emit(&event, &data)`.
+- 8a0c79c: Changes (Rust): a `#[fyrqo::api]` function whose first parameter is `ctx: &fyrqo::Ctx` gets the request that it answers, on both servers: its headers, cookies, session, path, parameters and `ctx.locals` from your hooks. What it sets there is the request's too. Behind the TypeScript server the request is a copy: what cannot be copied, such as `ctx.db`, is an error that says so.
+  
+  Changes (Rust): `Err(fyrqo::error(404, "No such item"))` and `Err(fyrqo::redirect("/login", 303))` of such a function are the answer. Any other error stays a 500 whose text is for the log.
+  
+  Changes (Rust): `#[fyrqo::api(POST, "/items", status = 201)]` sets the status of a success, 200 to 204, also in the OpenAPI document and in the types of the client.
+  
+  Changes (Rust): on the Rust server, `ctx.request.text()`, `json()` and `formData()` in the handler of a `route()` that has a `body` are an error, as they always were on the TypeScript server: `route()` has read the body. Before, they gave an empty one there. Use `input.body`.
+  
+  **What to do:** if a `#[fyrqo::api]` function gives a `fyrqo::Error` that a visitor should not see, give `fyrqo::other("…")` instead of `fyrqo::error(…)`: until now, every error of such a function was a 500 without its text.
+- a66f43e: Changes (Requests): `fetchPublic(url, init)` from `fyrqo/server` is `fetch` for an address that a visitor typed, such as a link to preview or a webhook to call. It reaches public addresses only, on both servers: a name is looked up once, refused when any of its addresses is private, loopback, link-local, shared or reserved, and the connection goes to an address that was checked. Each redirect is checked the same way. The limits of `server.fetch` hold.
+  
+  Changes (Rust): `fyrqo::fetch::fetch_public` is the same for Rust code. A host with its own `Platform` implements `Platform::fetch_public`; until then such a call is refused.
+  
+  **What to do:** where your server calls an address that came from a visitor, use `fetchPublic` in place of `fetch`. Vercel's Edge runtime and Deno before 2.9 refuse every call of it.
+- 70ac743: Changes (Data): a channel can limit its visitors. `export const rateLimit = { limit: 30, window: 10 }` in `src/channels/chat.ts` allows one visitor 30 messages in 10 seconds, and `export const connections = { limit: 5 }` five open connections at once. `key` is `'ip'` (default), `'session'` or `'global'`. A message past the limit does not reach its handler: the call rejects, or `onError` gets, a 429 with `retryAfter`. A connection past the limit is refused with 429 and `Retry-After`, and the client tries again. Each server process counts for itself, and on Cloudflare Workers each room. TypeScript and Rust servers do the same.
+  
+  **What to do:** nothing, unless a channel already exports something named `rateLimit` or `connections` that is no function. It was ignored. Now it is a limit, and one that has not this form, such as `export const connections = new Map()`, stops the start of the server. Rename it, or do not export it.
+- 9a8b74d: Changes (Servers): `server.limits.requests` is the number of requests that run at once, in each TypeScript worker or in
+  the Rust server. More wait in `server.queue`, and past that they get the busy 503. Health checks are answered at once. The
+  default is no limit.
+  
+  Changes (Servers): `server.limits.connections` is the number of connections open at once, on Node and the Rust server.
+  One more closes the connection that was idle for the longest, and gets a 503 when none is idle. With it the default of
+  `keepAliveTimeout` is 75 seconds, longer than proxies keep their connections, and not 5.
+  
+  Changes (Servers): a visitor who leaves while the request waits in `server.queue` makes room for the next one, and on the
+  TypeScript server nothing runs for them any more. (On Deno and the Rust server a visitor who leaves in the middle of an
+  upload is only missed when the app reads it.) Who still waits when the time of a stop is over gets a 503 and not a
+  connection that breaks.
+- 1602691: `ctx.path` is the path that Fyrqo finds a route by, the same for each address of a page. It has the source language's names, no language prefix, no slash at the end and no needless escapes: `/es/precios`, `/%70ricing` and `/pricing` give `/pricing`. Hooks, guards, loaders, actions, endpoints and the `before` hooks of a channel have it, on both runtimes. `ctx.url` stays the address that was asked for, with its language and its names. In tests, `createContext({ url, path })` sets it.
+  
+  Changes (Requests): `path` is a name of `ctx` now, so a plugin whose `derive` returns `path` fails with `which ctx already has`.
+  
+  **What to do:** give that value another name. A test that writes a `RequestContext` by hand needs a `path` too, `createContext()` has one.
+- 9a1b8ba: A Rust build stops when a plugin with a `before` has no Rust half: the Rust server would let through what the plugin refuses. Until now it warned. Write the half, or say `rust: false` in the plugin when the app is safe without it (`{ ...plugin, rust: false }` in `plugins` for one that is not yours). The build then goes on and warns. Plugins without a `before` are a warning, as before.
+- 86fb922: Changes (Servers): `export const ready` in `src/hooks.ts` is asked by the readiness check, on the TypeScript and the
+  Rust server. While it throws, or takes longer than `server.health.timeout` (3 seconds), `/_fyrqo/ready` answers 503 and
+  no traffic comes. The reason is in the log. Without `ready` nothing changes.
+  
+  Changes (Servers): the metrics have the background jobs: how many wait, the dead letters, each run by job and result,
+  how long runs take and when a job last succeeded. The telemetry sends them too.
+  **What to do:** a `JobQueue` of your own can add the optional method `counts(now)`, for the two numbers of the queue.
+
+### Patch Changes
+
+- 9a4157c: In the browser, `<ErrorBoundary>` also takes the error of an expression, a condition or a `<Show>` that stands beside another child (`<ErrorBoundary><p>…</p>{total()}</ErrorBoundary>`), on the first render and on each later update. Until now the error left the boundary, and the visitor saw an empty or old part of the page instead of the fallback. An expression beside others is also run again only when a signal of its own changes.
+  
+  Changes (Pages): an app with islands loads other `client code` for it, `at most 0.1 KB more` with Brotli.
+  
+  Changes (Pages): the small `<script…>` in a page that starts its islands does what it did, with other names for some of its variables.
+- 8feb46c: Changes (Rust): a prop whose name starts with `on` but holds data, such as `onSale={untrack(() => props.sale)}`, reaches its component on the Rust server when its value comes from a call that takes a function. It was missing there, and only there. Where portable code can't make the value (`onSale={pick(rows, isNew)}` passes a function on), the build says so as for every other prop: it stops, or names the island whose HTML only the browser makes.
+  
+  **What to do:** when the build names such a line, compute the value with an array method in the page, `rows.find((row) => row.new)`. Event handlers are left out of the server's HTML as before.
+- f81b123: Changes (Hosts): on Cloudflare Workers, a request that repeats an `Idempotency-Key` while the first one still runs leaves no "A promise was resolved or rejected from a different request context" warning in the log any more. It gets its `409` at once, as before.
+- ea33c2d: Changes (Build): the warning that everything a loader returns is in the page's HTML also comes when the page gives its props to an island in another way than exporting it: `<AccountPage {...props} />`, or `export default withAuth(AccountPage)`. As before it is about components that only a hook with state makes an island.
+  
+  **What to do:** return only what the page shows, pass the component only what it needs, or add `'use island'` to it if this is meant.
+  
+  Changes (Build): the warning about path checks with `api.version` also counts a folder for every version (`src/routes/[version]/admin`), whose endpoints a version header reaches at a second address too. It no longer comes for a check that names both addresses, `path.startsWith('/admin') || path.startsWith('/v1/admin')` or a list with both.
+- cdd1690: Changes (Requests): a `Location` header that your code writes itself (`new Response(null, { status: 303, headers: { location: '/café' } })`) goes out with the characters outside ASCII escaped, `/caf%C3%A9`, as `redirect()` writes it and as the Rust server does. The TypeScript servers sent the letter as a single byte that browsers do not read as `é`. An address that is ASCII already is sent as it is. For letters beyond `ÿ` use `redirect()`: JavaScript refuses to make a header with them.
+- 2ce8133: Changes (Rust): the Rust build warns when a function of your app reads a member that the value it is given does not have on the Rust server: `text(error)` in a `catch`, where `text` reads `error.code`, or `title(all)` in `head(all)`, where `title` reads `all.requestId`. It is `undefined` there. Until now only a member read in the `catch` or in `head` itself was checked. The build goes on, as the function may be given other values too.
+  
+  Changes (Rust): two of Fyrqo's attributes on one Rust function, such as two `#[fyrqo::api(…)]`, stop `fyrqo dev`, `fyrqo build`, `fyrqo sync` and `fyrqo routes` with the file, the line and what to write. `fyrqo routes` left one endpoint out, and the build ended in a compiler error about a name that is defined twice.
+- ac4e5d4: Changes (Rust): on the Rust server a text that `slice` or `trim` cuts from a longer one shares its memory. A function that calls itself with `text.slice(1)` kept a copy of the text for each call.
+  
+  Changes (Rust): in `fyrqo::Value`, `String` and `Html` hold a `fyrqo::js::Str`, which reads as a `str`, in place of an `Arc<str>`.
+  
+  **What to do:** nothing in most crates, as `Value::str(…)` and `value.as_str()` are the same. Where your own Rust code takes the `Arc<str>` out of a `Value`, write `Arc::from(&**text)`.
+- 2175cff: Changes (Hosts): a Worker on Cloudflare no longer carries the SQLite drivers, which cannot run there: about 2 KB less after gzip. An app with `driver: 'sqlite'` on Workers is told to use `d1` or `cloudflare-kv`, where it got "Illegal constructor".
+
 ## 0.24.1
 
 ### Patch Changes
