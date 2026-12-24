@@ -14,6 +14,7 @@ pub const API_SECURITY_CHECK: &str = "document";
 pub const API_VALIDATE_RESPONSES: bool = false;
 pub const API_VALIDATE_RESPONSES_DEV: bool = true;
 pub const API_VERSION_PATH: &str = "/v{version}";
+pub const API_WRAPPER_PREFIX: &str = "__fyrqo_api_";
 pub const APPLE_TOUCH_ICON_SIZE: u64 = 180;
 pub const APPLE_TOUCH_PADDING: u64 = 0;
 pub const ASSETS_PREFIX: &str = "/_fyrqo/";

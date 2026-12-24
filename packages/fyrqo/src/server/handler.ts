@@ -94,6 +94,7 @@ import {
 } from './route-handler.ts'
 import { type Found, routeFinder } from './routing.ts'
 import { jsonInput, limitBody, routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
+import { keepInner } from './rust-request.ts'
 import { securityCode } from './security.ts'
 import { noSession, sessionsCode } from './session.ts'
 import { Starting } from './starting.ts'
@@ -368,6 +369,7 @@ export function createAppHandler(app: App): Handler {
     }
     // Set, not spread in: no object made per request for a CSP that is off.
     if (nonce) base.nonce = nonce
+    keepInner(base, headers, loaded)
     if (hook) routes.ahead(base, loc)
     /** Where the route's answer leads: that is in the request's locale already. */
     let sent: string | null = null

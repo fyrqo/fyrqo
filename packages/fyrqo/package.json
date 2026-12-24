@@ -297,6 +297,10 @@
       "types": "./dist/compiler/rust/index.d.ts",
       "default": "./src/compiler/rust/index.ts"
     },
+    "#compiler/rust-exports": {
+      "types": "./dist/compiler/rust/exports.d.ts",
+      "default": "./src/compiler/rust/exports.ts"
+    },
     "#compiler/*": {
       "types": "./dist/compiler/*.d.ts",
       "default": "./src/compiler/*.ts"

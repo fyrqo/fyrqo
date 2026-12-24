@@ -7,7 +7,7 @@ import { scanRoutes } from '#router/scan'
 import { writeRouteTypes } from '../../src/cli/app-types.ts'
 import { build } from '../../src/cli/build.ts'
 import { loadConfig } from '../../src/cli/config.ts'
-import { findCrates, isRoutePath, rustDts } from '../../src/cli/crates.ts'
+import { dispatchRs, findCrates, isRoutePath, rustDts } from '../../src/cli/crates.ts'
 import { routeReport } from '../../src/cli/routes.ts'
 import { rustApiFiles } from '../../src/cli/rust-api.ts'
 import { projects } from './fixtures/app.ts'
@@ -229,6 +229,70 @@ test('a Rust-only backend builds without a src folder and passes named arguments
   expect(result.clientInputs).toEqual([])
 })
 
+test('an endpoint that takes the request or can answer by its error is called with it, any other as before', async () => {
+  const { config, crates, root } = await fixture(`
+#[fyrqo::api(GET, "/ctx/[id]")] pub fn ctx(ctx: &fyrqo::Ctx, id: u32) -> String { todo!() }
+#[fyrqo::api(GET, "/err")] pub fn err() -> fyrqo::Result<u8> { todo!() }
+#[fyrqo::api(POST, "/made", status = 201)] pub fn made(body: u8) -> Result<u8, fyrqo::Error> { todo!() }
+#[fyrqo::api(DELETE, "/gone", status = 204,)] pub fn gone() -> Result<(), std::string::String> { todo!() }
+#[fyrqo::api(GET, "/text")] pub fn text() -> Result<u8, &'static str> { todo!() }
+#[fyrqo::api(GET, "/plain")] pub fn plain() -> u8 { todo!() }
+#[fyrqo::export] pub fn local(ctx: &fyrqo::Ctx) -> fyrqo::Result<u8> { todo!() }
+`)
+  const files = rustApiFiles(config, crates)
+  const code = (path: string) => readFileSync(files.get(path) ?? '', 'utf8')
+  expect(code('ctx/[id]')).toContain("import { ctx$request as callGET } from 'rust:test_server'")
+  expect(code('ctx/[id]')).toContain(
+    'async (ctx, input) => json(await callGET(ctx, input.params.id)))',
+  )
+  expect(code('err')).toContain('async (ctx) => json(await callGET(ctx)))')
+  expect(code('made')).toContain('responses: { 201: s.integer()')
+  expect(code('made')).toContain('json(await callPOST(ctx, input.body), { status: 201 }))')
+  expect(code('gone')).toContain('await callDELETE(); return new Response(null, { status: 204 })')
+  for (const path of ['text', 'plain'])
+    expect(code(path)).toContain(
+      `import { ${path} as callGET } from 'rust:test_server'\nexport const GET = route({ responses: { 200: s.integer().min(0).max(255) } }, async () => json(await callGET()))`,
+    )
+  const types = rustDts(crates)
+  expect(types).toContain(
+    "export function ctx$request(ctx: import('fyrqo/server').RequestContext, id: number): Promise<string>",
+  )
+  expect(types.match(/\$request/g)).toHaveLength(3)
+  const dispatch = dispatchRs(crates)
+  expect(dispatch).toContain(
+    '"test_server.err$request" => fyrqo::endpoint::answer(args, test_server::__fyrqo_api_err).await',
+  )
+  expect(dispatch).toContain('"test_server.err" => test_server::__fyrqo_export_err(args).await')
+  const native = await compileRustApp({
+    root,
+    srcDir: config.srcDir,
+    crates,
+    endpoints: files,
+  })
+  expect(native.code).toContain('fyrqo::endpoint::call(test_server::__fyrqo_api_ctx, &ctx, &[')
+  expect(native.code).toContain('fyrqo::bridge::call_export(test_server::__fyrqo_export_plain, &[')
+  // The status is in the document and in the types of the client.
+  mkdirSync(join(root, 'node_modules'))
+  symlinkSync(resolve(import.meta.dir, '../..'), join(root, 'node_modules/fyrqo'), 'junction')
+  writeFileSync(join(root, 'mock.ts'), 'export const gone = () => null, made$request = (_, x) => x')
+  const load = async (path: string) => {
+    writeFileSync(join(root, `${path}.ts`), code(path).replaceAll('rust:test_server', './mock.ts'))
+    return import(join(root, `${path}.ts`))
+  }
+  const [gone, made] = [await load('gone'), await load('made')]
+  const doc = openapiDocument(
+    [
+      { id: 'gone', pattern: '/gone', layouts: [], endpoint: gone },
+      { id: 'made', pattern: '/made', layouts: [], endpoint: made },
+    ],
+    { info: { title: 'Example', version: '1' } },
+  )
+  const paths = JSON.stringify(doc.paths)
+  expect(paths).toContain('"204":{"description":"No Content"}')
+  expect(paths).toContain('"201":{')
+  expect(paths).not.toContain('"200":{')
+})
+
 test('backend isolation and collisions with grouped TS routes', async () => {
   const { config, crates, routesDir } = await fixture()
   expect(
@@ -260,6 +324,9 @@ test('invalid or ambiguous contracts fail before code generation', async () => {
     ['#[fyrqo::api(GET, "/[id]")] pub fn bad() {}', 'missing path argument'],
     ['#[fyrqo::api(GET, "/")] pub fn bad(body: String) {}', 'body requires'],
     ['#[fyrqo::api(GET, "/")] pub fn bad() -> Secret { todo!() }', 'unsupported response'],
+    ['#[fyrqo::api(GET, "/", status = 404)] pub fn bad() {}', '200 to 204'],
+    ['#[fyrqo::api(GET, "/", code = 201)] pub fn bad() {}', 'status = 201'],
+    ['#[fyrqo::api(GET, "/", status = 204)] pub fn bad() -> u8 { 1 }', 'has no body'],
     [
       '#[fyrqo::api(GET, "/")] pub fn first() {} #[fyrqo::api(GET, "/")] pub fn second() {}',
       'duplicate GET',

@@ -152,6 +152,7 @@ impl Ctx {
             defer_max: self.defer_max,
             observed: self.observed.clone(),
             codecs: self.codecs.clone(),
+            crossing: None,
         })
     }
 }

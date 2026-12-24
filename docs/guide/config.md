@@ -821,6 +821,7 @@ These can't be changed, and this is why.
 | `CACHE_BUILTIN` | `"no-cache"` | The documents change with each build: browsers ask again every time, and get a 304 when unchanged. |
 | `DEV_BATCH_MS` | `8` | The dev watcher groups notifications for one save without delaying continuous edits indefinitely. |
 | `DEV_PATH_PREFIX` | `"/_fyrqo/dev/"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `API_WRAPPER_PREFIX` | `"__fyrqo_api_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |
 | `EXPORT_WRAPPER_PREFIX` | `"__fyrqo_export_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |
 | `SQLITE_KV_SWEEP_WRITES` | `64` | Amortize indexed cleanup of expired keys in both runtimes. |
 | `SQLITE_BUSY_TIMEOUT` | `5000` | How long a write to a SQLite file waits for another writer. |

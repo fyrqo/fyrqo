@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ENV_RUST_FOUND } from '../packages/fyrqo/src/config/defaults/hosts.ts'
 import {
+  API_WRAPPER_PREFIX,
   ENV_WORK_DIR,
   EXPORT_WRAPPER_PREFIX,
   WORK_DIR,
@@ -113,5 +114,8 @@ test('the Rust macros look for the work folder under the same name and variable'
   )
   expect(exportMacro).toContain(
     `const EXPORT_WRAPPER_PREFIX: &str = ${JSON.stringify(EXPORT_WRAPPER_PREFIX)};`,
+  )
+  expect(exportMacro).toContain(
+    `const API_WRAPPER_PREFIX: &str = ${JSON.stringify(API_WRAPPER_PREFIX)};`,
   )
 })

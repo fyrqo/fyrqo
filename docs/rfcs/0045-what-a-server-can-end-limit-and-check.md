@@ -101,6 +101,12 @@ for everybody. Without `query` each address has its own copy, as today. Netlify 
 - `Result<T, fyrqo::Error>`: `Err(fyrqo::error(404, "No such item"))` and `Err(fyrqo::redirect("/login", 303))` are
   the answer. Any other error stays a 500 whose text is for the log.
 - `#[fyrqo::api(POST, "/items", status = 201)]` sets the status of a success, in OpenAPI and in the client's types.
+  It is 200 to 204, the ones those types know as a success with JSON or with nothing.
+- Behind the TypeScript server the crate is an addon or a Wasm module, so the request is copied to it as JSON, and what
+  the function did to it (headers, cookies, the session, `locals`, audit events) comes back and is done to the real one,
+  also when the function failed. What has no copy is an error that says so, never an empty value: a value of `locals`
+  that JSON has no form for, the app's stores and jobs, the raw body, and the id a session gets by `regenerate`.
+- A function that takes no `ctx` and whose error is only a text is called as before.
 
 ### 9. Fetching an address that a visitor typed: `fetchPublic`
 

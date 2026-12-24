@@ -50,7 +50,7 @@ export function runOnce(
 }
 
 /** The trace id the server gave the request (`server.telemetry`), if any. */
-function traceIdOf(platform: unknown): string | undefined {
+export function traceIdOf(platform: unknown): string | undefined {
   const id = field(field(platform, 'trace'), 'traceId')
   return typeof id === 'string' ? id : undefined
 }

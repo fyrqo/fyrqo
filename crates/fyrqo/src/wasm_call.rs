@@ -88,8 +88,9 @@ pub fn call(input: &[u8], dispatch: impl AsyncFnOnce(&str, Vec<Json>) -> Result<
             (Some(Err(message)), _) => Err(message),
             (Some(out), Some(())) => out,
             _ => Err(format!(
-                "{name} waits for a timer, a request or a store. The Wasm module of the TypeScript runtime has none: \
-                 wait in TypeScript, and pass the function what it needs"
+                "{} waits for a timer, a request or a store. The Wasm module of the TypeScript runtime has none: \
+                 wait in TypeScript, and pass the function what it needs",
+                name.trim_end_matches("$request")
             )),
         }
     });

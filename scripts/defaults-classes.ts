@@ -380,6 +380,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     'The dev watcher groups notifications for one save without delaying continuous edits indefinitely.',
   ),
   DEV_PATH_PREFIX: fixed(OWN_PARTS),
+  API_WRAPPER_PREFIX: fixed(
+    'A name between the `fyrqo-macros` crate and the build, which ship together.',
+  ),
   EXPORT_WRAPPER_PREFIX: fixed(
     'A name between the `fyrqo-macros` crate and the build, which ship together.',
   ),

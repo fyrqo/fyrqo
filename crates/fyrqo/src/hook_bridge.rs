@@ -31,7 +31,7 @@ fn headers_of(v: Option<&Json>) -> HeaderMap {
 }
 
 /// Headers as `[[name, value], …]`, the same way.
-fn header_pairs(h: &HeaderMap) -> Json {
+pub(crate) fn header_pairs(h: &HeaderMap) -> Json {
     Json::Array(h.iter().map(|(k, v)| json!([k.as_str(), latin1(v.as_bytes())])).collect())
 }
 
@@ -79,7 +79,7 @@ async fn response_json(r: Response) -> Result<Json, String> {
 
 /// The `Err` of a hook, which the bridge throws again: an HTTP error as `{ status, message }`, a response as
 /// `{ response }`, any other as `{ message }`.
-async fn thrown_json(e: Error) -> Result<Json, String> {
+pub(crate) async fn thrown_json(e: Error) -> Result<Json, String> {
     Ok(match e {
         Error::Http { status, message } => json!({ "status": status, "message": message }),
         Error::Timeout => json!({ "status": 504, "message": e.to_string() }),
