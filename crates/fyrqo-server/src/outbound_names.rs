@@ -287,6 +287,9 @@ mod tests {
         let net = Net { platform, at, seen: Lines::default(), asked: Lines::default() };
         assert_eq!(net.get("https://example.test/").await, Ok("ok".into()));
         assert_eq!(*told.lock().unwrap(), ["example.test"]);
+        // The dot at the end of a full name is no part of it for TLS.
+        assert_eq!(net.get("https://example.test./").await, Ok("ok".into()));
+        assert_eq!(told.lock().unwrap().last().map(String::as_str), Some("example.test"));
         let other = net.get("https://other.test/").await.unwrap_err();
         assert!(other.starts_with("TypeError: fetch failed"), "{other}");
     }
