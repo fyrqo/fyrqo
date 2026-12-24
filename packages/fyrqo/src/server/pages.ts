@@ -39,6 +39,7 @@ import {
   translateHead,
 } from './i18n.ts'
 import { ANY_ROUTE } from './inventory.ts'
+import { isAsync, Late } from './late.ts'
 import { timed } from './observe.ts'
 import { PagePromises } from './promises.ts'
 import { crossSite, type requestObservers, wantsHtml } from './request-context.ts'
@@ -52,6 +53,7 @@ import {
   withHeaders,
 } from './responses.ts'
 import {
+  c,
   collectState,
   escapeHtml,
   island,
@@ -252,14 +254,17 @@ async function renderDocument(
   renderCtx.scope?.data.set(PROMISES_KEY, promises)
   const base = { params: ctx.params, url: ctx.url }
   const outlet = clientNavigation(app.options ?? {}) !== null
+  const shown: unknown[] = []
   const render = (): unknown => {
     let node: unknown = view(leafData)
     // Client navigation shows `+loading` here while the next page loads.
     if (outlet) node = [new SSRNode('<fyrqo-outlet>'), node, new SSRNode('</fyrqo-outlet>')]
     for (let i = layouts.length - 1; i >= 0; i--) {
       const layout = layouts[i] as LayoutModule
-      const children = node as JSX.Element
-      node = dataOf(layout.default({ ...base, data: results[i] as never, children }))
+      shown[i] = node
+      // An `async` layout is called once, and the page in it drawn in each pass.
+      const children = (isAsync(layout.default) ? new Late(() => shown[i]) : node) as JSX.Element
+      node = c(layout.default, { ...base, data: results[i] as never, children })
     }
     const id = `:elements:${ctx.route.id ?? ANY_ROUTE}`
     if (app.manifest.islands[id])
@@ -387,7 +392,7 @@ async function answerPage(
           'client:only': loading ? () => loading.default() : true,
         } as never)
       // A page that is an island is the page itself, on screen from the start: it comes to life at load.
-      const view = (): unknown => dataOf(page.default({ ...props, 'client:load': true } as never))
+      const view = (): unknown => c(page.default, { ...props, 'client:load': true } as never)
       // With a `+loading` page, a page that waits for data streams: layouts and the
       // loading page first, the page when its data arrives.
       return loading
@@ -523,8 +528,7 @@ async function renderError(
     requestId: ctx.requestId,
   }
   if (stack) props.stack = stack
-  const view = (): unknown =>
-    dataOf(boundary.page.default({ ...props, 'client:load': true } as never))
+  const view = (): unknown => c(boundary.page.default, { ...props, 'client:load': true } as never)
   for (const layouts of [boundary.layouts, []]) {
     try {
       return await withPromises(pages, at, status, (promises) =>

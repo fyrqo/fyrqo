@@ -394,6 +394,28 @@ export default () => <main>
   <Side />
 </main>
 `,
+  // An async component that shows what waits itself, in an async layout.
+  'src/routes/listed/nested/+layout.tsx': `import { load } from '../../../load.ts'
+export default async function Around(props) { const by = await load(1); return <main title={by}>{props.children}</main> }
+`,
+  'src/routes/listed/nested/+page.tsx': `import { Await, ErrorBoundary, For, Suspense } from 'fyrqo'
+import { load } from '../../../load.ts'
+async function Own(props) { const text = await load(props.id); return <li>{text}</li> }
+async function Deep(props) { const text = await load(props.id); return <ul title={text}><Own id={props.id + 1} /></ul> }
+async function Fails() { const text = await load(4); throw new Error(text) }
+export default async function Nested() {
+  const head = <Own id={5} />
+  const title = await load(1)
+  return <article>
+    <h1>{title}</h1>{head}<p>{load(2)}</p>
+    <Await value={load(3)}>{(text) => <b>{text}</b>}</Await>
+    <For each={[1, 2]}>{(id) => <Own id={id} />}</For>
+    <Deep id={3} />
+    <ErrorBoundary fallback={(e) => <i>{e.message}</i>}><Fails /></ErrorBoundary>
+    <Suspense fallback={<i>wait</i>}><Own id={-9} /></Suspense>
+  </article>
+}
+`,
   // Files whose paths differ only in characters that no Rust name has.
   'src/routes/+page.tsx': 'export default () => <h1>root</h1>\n',
   'src/routes/日本/+page.tsx': 'export default () => <h1>日本</h1>\n',
@@ -716,6 +738,12 @@ test.skipIf(!cargo)('a page waits for each promise that it shows', async () => {
   expect(rows).toContain(
     `<main><ul>${first}</ul><b>n5</b><ul>${second}</ul><b>n5</b><i>gone</i><i>n4</i><b>n5</b></main>`,
   )
+  const [, nested] = await ask('/listed/nested', 'text/html')
+  expect(nested).toContain(
+    '<main title="n1"><article><h1>n1</h1><li>n5</li><p>n2</p><b>n3</b><li>n1</li><li>n2</li>',
+  )
+  expect(nested).toContain('<ul title="n3"><li>n4</li></ul><i>n4</i>')
+  expect(nested).toContain('<li>n-9</li>')
 })
 
 test.skipIf(!cargo)('a function that keeps its thread holds up no other request', async () => {

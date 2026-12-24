@@ -92,9 +92,9 @@ async function Forecast(props: { city: string }) {
 
 Put it inside a `<Suspense>` to stream it; otherwise the page waits for it. Each async component is called **once** per request, however the page renders.
 
-Let it `await` everything that it shows. What still waits in the markup it returns is lost on the TypeScript servers: another async component, a promise, an `<Await>` or a `<Suspense>` shows nothing there, or its fallback for good. Put those beside it, in a component that is not `async`.
+What it returns may wait for more: another async component, a promise, an `<Await>` or a `<Suspense>` works there as anywhere else on the page, and contexts hold after an `await`. For that the TypeScript servers need a runtime with `AsyncLocalStorage`: Bun, Node 22+, Deno, and Cloudflare with `nodejs_compat`. Where it's missing, let the component `await` everything that it shows.
 
-Islands inside an async component still become interactive on runtimes with `AsyncLocalStorage`: Bun, Node 22+, Deno, and Cloudflare with `nodejs_compat`. Where it's missing, an island rendered after an `await` stays static HTML and Fyrqo logs a warning. Render the island outside the async component, or pass it data from an `<Await>`. Async components run on the server only. In islands, use `<Await>` or `resource()`.
+Islands inside an async component become interactive on the same runtimes. Elsewhere an island rendered after an `await` stays static HTML and Fyrqo logs a warning. Render the island outside the async component, or pass it data from an `<Await>`. Async components run on the server only. In islands, use `<Await>` or `resource()`.
 
 ## Pages that wait: `+loading.tsx`
 

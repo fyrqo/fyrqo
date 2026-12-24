@@ -3,7 +3,16 @@ declare const __FYRQO_BROWSER__: true | undefined
 const server = typeof __FYRQO_BROWSER__ === 'undefined'
 
 import type { JSX } from './jsx.ts'
-import { batch, Computation, createRoot, ERROR, onCleanup, Signal, untrack } from './reactive.ts'
+import {
+  batch,
+  Computation,
+  createRoot,
+  ERROR,
+  type Owner,
+  onCleanup,
+  Signal,
+  untrack,
+} from './reactive.ts'
 
 type Accessor<T> = () => T
 
@@ -257,6 +266,8 @@ export const SSR_HOOKS: {
   image?: { auto: boolean } | undefined
   /** Whether the code that asks belongs to a page's render, also after an `await`. */
   rendering?: () => boolean
+  /** The owner of the code that runs, also after an `await` in an async component. */
+  around?: () => Owner | null
 } = {}
 
 export interface SuspenseProps {
