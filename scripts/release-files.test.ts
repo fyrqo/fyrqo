@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { packages } from './publish.ts'
-import { collect, MAX_TEXT, others } from './release-files.ts'
+import { collect, MAX_TEXT, others, releaseText } from './release-files.ts'
 import { id, releaseFiles } from './release-plan.ts'
 import { changelogSection } from './version.ts'
 
@@ -48,8 +48,10 @@ test('each release has its own folder and text, and every file its checksum', ()
   for (const p of [fyrqo, create])
     expect(readdirSync(join(dir, id(p))).sort()).toEqual(releaseFiles(p).sort())
   const log = readFileSync(join(import.meta.dir, '..', fyrqo.dir, 'CHANGELOG.md'), 'utf8')
+  const all = changelogSection(log, fyrqo.version)
+  // Whole, unless GitHub does not take that much (the next test).
   expect(readFileSync(join(dir, `${id(fyrqo)}.md`), 'utf8').trim()).toBe(
-    changelogSection(log, fyrqo.version),
+    Buffer.byteLength(all) <= MAX_TEXT ? all : releaseText(fyrqo).trim(),
   )
   // Read by the tool that reads them in the workflow. They cover all but themselves.
   const check = Bun.spawnSync(['sha256sum', '--check', '--strict', 'SHA256SUMS'], { cwd: dir })
