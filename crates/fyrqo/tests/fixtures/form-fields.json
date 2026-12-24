@@ -1,5 +1,5 @@
 {
-  "$comment": "What each control of a form becomes, on the TS (packages/fyrqo/test/server/forms.test.ts) and Rust (crates/fyrqo/tests/forms.rs) runtimes. `body` is what the action gets, byte for byte; `errors` is the first message of each field of a form that is sent back with a 400, and `values` what it is filled in with.",
+  "$comment": "What each control of a form becomes, on the TS (packages/fyrqo/test/server/forms.test.ts) and Rust (crates/fyrqo/tests/forms.rs) runtimes. `body` is what the action gets, byte for byte; `errors` is the first message of each field of a form that is sent back with a 400, and `values` what it is filled in with. `files`: the name of a file, by the header of its part.",
   "unions": {
     "$comment": "A name that is a list in one branch of a union and one value in another, with the branches in both orders. `value` is what `fields` become, in a query and in a form.",
     "schemas": [
@@ -543,6 +543,31 @@
         "age": null,
         "tags": null
       }
+    },
+    {
+      "name": "multipart: a line break before the first part, and a parameter without a value",
+      "contentType": "multipart/form-data; x; boundary=\"b\"",
+      "payload": "\r\n--b\r\nContent-Disposition: form-data; x; name=\"name\"\r\n\r\nAda\r\n--b--\r\n",
+      "body": {
+        "name": "Ada"
+      }
+    },
+    {
+      "name": "multipart: a byte-order mark is a character of its field",
+      "contentType": "multipart/form-data; boundary=b",
+      "payload": "--b\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\n\ufeffAda\r\n--b--\r\n",
+      "body": {
+        "name": "\ufeffAda"
+      }
     }
+  ],
+  "files": [
+    { "sent": "filename=\"a.txt\"", "name": "a.txt" },
+    { "sent": "filename=\"a\\\"", "name": "a\\" },
+    { "sent": "filename=\"a\\\\\"", "name": "a\\\\" },
+    { "sent": "filename=\"a\\\"b.txt\"; x=y", "name": "a\"b.txt" },
+    { "sent": "x=\"; filename=b\"; filename=\"C:\\dir\\a;b.txt\"", "name": "C:\\dir\\a;b.txt" },
+    { "sent": "x; FileName = a b.txt ;y", "name": "a b.txt" },
+    { "sent": "filename=\"a.txt", "name": "a.txt" }
   ]
 }

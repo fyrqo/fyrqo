@@ -3,7 +3,8 @@ import { fields, formField, repeated } from './fields.ts'
 import { uploadIssue } from './upload.ts'
 import type { Issue } from './validate.ts'
 
-const decoder = new TextDecoder()
+// A byte-order mark is a character of the field that starts with it.
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 const bad = 'Invalid multipart form'
 class Invalid extends Error {
   constructor(
@@ -23,10 +24,32 @@ function header(lines: string[], key: string): string | undefined {
   return undefined
 }
 
-/** Parameters are split only outside a quoted string. A semicolon in a filename is data. */
-function parameter(value: string, key: string): string | undefined {
-  for (const m of value.matchAll(/;\s*([^\s=;]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;\s]*))/g)) {
-    if (m[1]?.toLowerCase() === key) return m[2]?.replace(/\\(")/g, '$1') ?? m[3]
+/** Where the quoted text that starts at `from` ends. */
+function closing(header: string, from: number): number {
+  let i = from
+  while (i < header.length && header[i] !== '"') i += header[i] === '\\' ? 2 : 1
+  if (i < header.length) return i
+  // Each quote that is left has a `\` before it. The last one is the end: a browser sends the file `a\` as `"a\"`.
+  const last = header.lastIndexOf('"')
+  return last < from ? header.length : last
+}
+
+/** A parameter of a header: `; key=value`, or `; key="value"` in which a `;` is data and `\"` a quote. */
+function parameter(header: string, key: string): string | undefined {
+  let at = header.indexOf(';')
+  while (at >= 0) {
+    let next = header.indexOf(';', at + 1)
+    const text = header.slice(at + 1, next < 0 ? undefined : next)
+    const equals = text.indexOf('=')
+    let value = text.slice(equals + 1).trim()
+    if (equals >= 0 && value.startsWith('"')) {
+      const from = header.indexOf('"', at + 1 + equals) + 1
+      const to = closing(header, from)
+      value = header.slice(from, to).replace(/\\(")/g, '$1')
+      next = header.indexOf(';', to)
+    }
+    if (equals > 0 && text.slice(0, equals).trim().toLowerCase() === key) return value
+    at = next
   }
   return undefined
 }
@@ -124,7 +147,8 @@ export async function multipart(
   const out: Record<string, unknown> = {}
   let error: Issue | undefined
   try {
-    let { last } = await cursor.until(marker, true, boundedHeaders)
+    // The line break that the cursor starts with is not the sender's.
+    let { last } = await cursor.until(marker, true, (n) => boundedHeaders(n - crlf.length))
     while (!last) {
       const head = await cursor.until(endHeaders, false, boundedHeaders)
       const lines = decoder.decode(head.bytes).split('\r\n')

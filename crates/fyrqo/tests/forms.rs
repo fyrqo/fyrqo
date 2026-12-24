@@ -86,6 +86,21 @@ fn each_control_becomes_the_same_as_on_the_ts_runtime() {
 }
 
 #[test]
+fn the_name_of_a_file() {
+    let all: Json = serde_json::from_str(include_str!("fixtures/form-fields.json")).unwrap();
+    let file = serde_json::json!({ "type": "string", "format": "binary", "x-fyrqo-file": {} });
+    let body = serde_json::json!({ "type": "object", "properties": { "f": file }, "required": ["f"] });
+    let op = Operation { body: Some(body), ..Operation::default() };
+    let a = app_with(Some(op), |body| serde_json::json!({ "name": body.get("f").get("name").to_json_value() }));
+    for c in all["files"].as_array().unwrap() {
+        let sent = c["sent"].as_str().unwrap();
+        let part = format!("--b\r\nContent-Disposition: form-data; name=\"f\"; {sent}\r\n\r\nx\r\n--b--\r\n");
+        let answer = post(&a, "multipart/form-data; boundary=b", &part);
+        assert_eq!(answer, (200, serde_json::json!({ "name": c["name"] }).to_string()), "{sent}");
+    }
+}
+
+#[test]
 fn a_name_that_is_a_list_in_one_branch_of_a_union_and_one_value_in_another() {
     let all: Json = serde_json::from_str(include_str!("fixtures/form-fields.json")).unwrap();
     let unions = &all["unions"];

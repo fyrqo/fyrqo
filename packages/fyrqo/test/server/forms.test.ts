@@ -110,6 +110,16 @@ describe('what each control becomes (crates/fyrqo/tests/fixtures/form-fields.jso
       if (values) expect(state.values).toEqual(values)
     })
 
+  test('the name of a file', async () => {
+    const one = contract({ method: 'POST', path: '/signup', body: s.object({ f: s.file() }) })
+    const files = app(implement(one, async (_ctx, { body }) => ({ name: body.f.name })))
+    for (const { sent, name } of controls.files) {
+      const part = `--b\r\nContent-Disposition: form-data; name="f"; ${sent}\r\n\r\nx\r\n--b--\r\n`
+      const answer = await send(files, post(part, 'multipart/form-data; boundary=b'))
+      expect([sent, answer]).toEqual([sent, { status: 200, form: JSON.stringify({ name }) }])
+    }
+  })
+
   test('a name that is a list in one branch of a union and one value in another', async () => {
     const { schemas, cases, form } = controls.unions
     for (const schema of schemas) {

@@ -2,6 +2,7 @@
 //! with its name; a part with a `filename` is a file. A part's content is a slice of the body, never
 //! a copy, so a form holds no more than the body the server's limit let in.
 
+use crate::js::trim_space;
 use bytes::Bytes;
 use std::ops::Range;
 
@@ -19,19 +20,11 @@ pub struct Part {
 
 /// The `boundary` parameter of a `multipart/form-data` content type, unquoted.
 pub fn boundary(content_type: &str) -> Option<String> {
-    let (kind, params) = content_type.split_once(';')?;
-    if !kind.trim().eq_ignore_ascii_case("multipart/form-data") {
+    if crate::http_rules::media_type(Some(content_type)) != "multipart/form-data" {
         return None;
     }
-    params.split(';').find_map(|p| {
-        let (k, v) = p.split_once('=')?;
-        if !k.trim().eq_ignore_ascii_case("boundary") {
-            return None;
-        }
-        let v = v.trim();
-        let v = v.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(v);
-        (!v.is_empty() && v.len() <= 70 && v.bytes().all(|b| (32..=126).contains(&b))).then(|| v.to_string())
-    })
+    let fits = |v: &String| !v.is_empty() && v.len() <= 70 && v.bytes().all(|b| (32..=126).contains(&b));
+    param(content_type, "boundary").filter(fits)
 }
 
 fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
@@ -41,30 +34,31 @@ fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     hay[from..].windows(needle.len()).position(|w| w == needle).map(|i| i + from)
 }
 
-/// A `name="…"` or `filename="…"` parameter of a `Content-Disposition` header.
-fn param(disposition: &str, key: &str) -> Option<String> {
-    let mut rest = disposition;
+/// The quoted text that `text` starts with (its first quote is taken off already), and the rest from its end on.
+fn quoted(text: &str) -> (String, &str) {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i] != b'"' {
+        i += if bytes[i] == b'\\' { 2 } else { 1 };
+    }
+    // Each quote that is left has a `\` before it. The last one is the end: a browser sends the file `a\` as `"a\"`.
+    let end = if i < bytes.len() { i } else { text.rfind('"').unwrap_or(text.len()) };
+    (text[..end].replace("\\\"", "\""), &text[end..])
+}
+
+/// A parameter of a header, as `parameter` in `multipart.ts` reads it: `; key=value`, or `; key="value"` in which a `;`
+/// is data and `\"` a quote.
+fn param(header: &str, key: &str) -> Option<String> {
+    let mut rest = header;
     while let Some((_, args)) = rest.split_once(';') {
-        let (k, after) = args.split_once('=')?;
-        let value = after.trim_start();
-        let mut text = String::new();
-        let mut chars = value.chars();
-        if value.starts_with('"') {
-            chars.next();
-            loop {
-                match chars.next()? {
-                    '\\' if chars.as_str().starts_with('"') => text.push(chars.next()?),
-                    '"' => break,
-                    c => text.push(c),
-                }
-            }
-            rest = chars.as_str();
-        } else {
-            let i = value.find(';').unwrap_or(value.len());
-            text.push_str(value[..i].trim());
-            rest = &value[i..];
+        let end = args.find(';').unwrap_or(args.len());
+        rest = &args[end..];
+        let Some((k, value)) = args[..end].split_once('=') else { continue };
+        let mut text = trim_space(value).to_string();
+        if text.starts_with('"') {
+            (text, rest) = quoted(args[k.len()..].split_once('"')?.1);
         }
-        if k.trim().eq_ignore_ascii_case(key) {
+        if trim_space(k).eq_ignore_ascii_case(key) {
             return Some(text);
         }
     }
@@ -74,20 +68,25 @@ fn param(disposition: &str, key: &str) -> Option<String> {
 /// A header of a part, by name.
 fn header(head: &str, name: &str) -> Option<String> {
     head.split("\r\n")
-        .find_map(|line| line.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)))
-        .map(|(_, v)| v.trim().to_string())
+        .find_map(|line| line.split_once(':').filter(|(k, _)| trim_space(k).eq_ignore_ascii_case(name)))
+        .map(|(_, v)| trim_space(v).to_string())
 }
 
 impl Part {
     pub(crate) fn field(self, read_at: f64) -> (String, crate::js::Value) {
         use crate::js::Value;
         let value = match self.filename {
-            Some(name) => Value::File(std::sync::Arc::new(crate::js::File {
-                name,
-                content_type: self.content_type.map_or_else(|| "text/plain".into(), |t| t.to_ascii_lowercase()),
-                last_modified: read_at,
-                bytes: self.content,
-            })),
+            Some(name) => {
+                let content_type = self.content_type.map_or_else(|| "text/plain".into(), |t| t.to_ascii_lowercase());
+                // The `type` of a `File` is printable ASCII, or empty.
+                let printable = content_type.bytes().all(|b| (32..=126).contains(&b));
+                Value::File(std::sync::Arc::new(crate::js::File {
+                    name,
+                    content_type: if printable { content_type } else { String::new() },
+                    last_modified: read_at,
+                    bytes: self.content,
+                }))
+            }
             None => Value::str(String::from_utf8_lossy(&self.content)),
         };
         (self.name, value)
@@ -116,7 +115,9 @@ impl Scan {
 
     fn delimiter(&mut self, body: &[u8], first: bool) -> Option<(usize, usize, bool)> {
         while self.at < body.len() {
-            let marker = if first && self.at == 0 { &self.marker[2..] } else { &self.marker[..] };
+            // The first delimiter may start the body, or follow an empty line.
+            let starts = first && self.at == 0 && body[0] != b'\r';
+            let marker = if starts { &self.marker[2..] } else { &self.marker[..] };
             let rest = &body[self.at..];
             if rest.len() < marker.len() + 2
                 && rest[..rest.len().min(marker.len())].iter().zip(marker).all(|(a, b)| a == b)
@@ -149,7 +150,7 @@ impl Scan {
                 }
                 let text = String::from_utf8_lossy(&body[start..end]);
                 let Some(disp) = header(&text, "content-disposition") else { return false };
-                if !disp.split(';').next().is_some_and(|s| s.trim().eq_ignore_ascii_case("form-data")) {
+                if !disp.split(';').next().is_some_and(|s| trim_space(s).eq_ignore_ascii_case("form-data")) {
                     return false;
                 }
                 let Some(name) = param(&disp, "name") else { return false };
