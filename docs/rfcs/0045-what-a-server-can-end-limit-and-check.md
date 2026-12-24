@@ -40,8 +40,8 @@ await endSessions(ctx, user.id)                      // an admin, a webhook, a j
 - The mark is kept as long as a session can live (`maxAge`). No mark means that nothing was ended since.
 - A store that fails fails the request, as `SessionStore` does. An ended session is never taken for a live one.
 - A session with an owner is written (changed, or prolonged) only after a second look at the mark: a request that began
-  before the sessions ended does not bring its own back. For the same reason `regenerate({ others: 'end' })` fails for a
-  session that has ended meanwhile.
+  before the sessions ended does not bring its own back. For the same reason `regenerate()` with `others` or
+  `owner` fails for a session that has ended meanwhile.
 - `destroy({ everywhere: true })` writes the mark before the answer goes out. If that fails, the request fails.
 - `others` and `everywhere` for a session without an owner are an error: nobody knows which the others are.
 - With sessions in cookies and `data.kv` in memory, a restart would bring ended sessions back, and other workers

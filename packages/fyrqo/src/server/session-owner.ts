@@ -180,8 +180,8 @@ export class Claim {
     if (owner === undefined) throw new Error(NO_OWNER)
     const owners = this.#home()
     await this.settle()
-    // Else a session that was ended a moment ago would end the others, and stay.
-    if (given === undefined && !(await owners.holds(this.#whose)))
+    // Else a session that was ended a moment ago would end the others, or stay with its data under the new mark.
+    if (await this.overtaken())
       throw new Error('[fyrqo] ctx.session.regenerate: another request ended this session')
     const mark = options.others ? await owners.end(owner) : await owners.mark(owner)
     this.#whose = { o: owner, m: mark }

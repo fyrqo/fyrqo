@@ -150,7 +150,7 @@ async fn act(ctx: &Ctx, path: &str) -> fyrqo::Result<()> {
     Ok(())
 }
 
-const PATHS: [&str; 14] = [
+const PATHS: [&str; 16] = [
     "in",
     "in-others",
     "in-bob",
@@ -164,6 +164,8 @@ const PATHS: [&str; 14] = [
     "slow-set",
     "slow-renew",
     "slow-password",
+    "slow-in",
+    "slow-in-others",
     "slow-me",
 ];
 
@@ -343,7 +345,14 @@ fn a_later_regenerate_keeps_the_owner_and_destroy_drops_it() {
 #[test]
 fn a_request_that_runs_while_the_sessions_end_does_not_bring_its_own_back() {
     for kind in KINDS {
-        for (path, now) in [("slow-set", NOW), ("slow-renew", NOW), ("slow-password", NOW), ("slow-me", NOW + 200.0)] {
+        for (path, now, answer) in [
+            ("slow-set", NOW, 200),
+            ("slow-renew", NOW, 200),
+            ("slow-password", NOW, 500),
+            ("slow-in", NOW, 500),
+            ("slow-in-others", NOW, 500),
+            ("slow-me", NOW + 200.0, 200),
+        ] {
             // The last one only prolongs its session.
             let site = site_with(kind, serde_json::json!({ "idle": 400 }));
             let app = &site.app;
@@ -356,7 +365,7 @@ fn a_request_that_runs_while_the_sessions_end_does_not_bring_its_own_back() {
                 go.send(()).unwrap();
             };
             let ((status, set, _), ()) = block_on(join(late.ask(app, path, now), ended));
-            assert_eq!((status, set), (if path == "slow-password" { 500 } else { 200 }, None), "{kind:?} {path}");
+            assert_eq!((status, set), (answer, None), "{kind:?} {path}");
             assert_eq!(
                 [late.user(app), laptop.user(app), phone.user(app)],
                 [None, None, Some("ann")],

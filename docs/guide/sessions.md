@@ -213,6 +213,7 @@ export const lockOut = (ctx: Pick<RequestContext, 'kv'>, userId: string) => endS
 - **When `ctx.kv` fails**, a request whose session has an owner fails with a 500. An ended session is never taken for a
   live one.
 - **A request that is still running** when the sessions end finishes its work, and its session does not come back.
+  `regenerate()` with options fails in it: the visitor signs in again.
   Without a request, nothing tells the device: it is signed out from its next request on. A [channel](/docs/realtime) that
   is open stays open until your app closes it.
 - **On Workers KV** another place can take up to a minute to see the change. Until then a session goes on there, and a

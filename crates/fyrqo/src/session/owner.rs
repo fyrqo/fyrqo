@@ -163,11 +163,10 @@ async fn renew(state: &Mutex<State>, owners: Owners<'_>, options: &Value) -> Res
         return Ok(());
     }
     let own = locked(state).owner.clone();
-    let named = given.is_some();
     let Some(owner) = given.or(own) else { return Err(Error::Other(NO_OWNER.into())) };
     settle(state, Some(owners)).await?;
-    // Else a session that was ended a moment ago would end the others, and stay.
-    if !named && overtaken(state, Some(owners)).await? {
+    // Else a session that was ended a moment ago would end the others, or stay with its data under the new mark.
+    if overtaken(state, Some(owners)).await? {
         return Err(Error::Other("[fyrqo] ctx.session.regenerate: another request ended this session".into()));
     }
     let mark = if others { Some(owners.end(&owner).await?) } else { owners.mark(&owner).await? };

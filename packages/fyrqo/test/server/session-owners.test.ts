@@ -106,6 +106,14 @@ const routes = (more: RouteDef[] = []): RouteDef[] => [
     await slow
     await ctx.session.regenerate({ others: 'end' })
   }),
+  post('/slow-in', async (ctx) => {
+    await slow
+    await ctx.session.regenerate({ owner: 'ann' })
+  }),
+  post('/slow-in-others', async (ctx) => {
+    await slow
+    await ctx.session.regenerate({ owner: 'ann', others: 'end' })
+  }),
   post('/slow-me', async () => {
     await slow
   }),
@@ -238,7 +246,8 @@ describe.each([
 
   test('a request that runs while the sessions end does not bring its own back', async () => {
     using log = quiet()
-    for (const path of ['/slow-set', '/slow-renew', '/slow-password']) {
+    const fails = ['/slow-password', '/slow-in', '/slow-in-others']
+    for (const path of ['/slow-set', '/slow-renew', ...fails]) {
       const { phone, laptop, handle } = await people()
       let go = () => {}
       slow = new Promise((resolve) => {
@@ -250,7 +259,7 @@ describe.each([
       await phone.send('/password')
       go()
       const { line, status } = await answer
-      expect([path, line, status]).toEqual([path, undefined, path === '/slow-password' ? 500 : 200])
+      expect([path, line, status]).toEqual([path, undefined, fails.includes(path) ? 500 : 200])
       expect([await late.user(), await laptop.user(), await phone.user()]).toEqual([
         null,
         null,
