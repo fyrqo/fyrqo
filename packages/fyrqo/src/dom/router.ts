@@ -1175,19 +1175,19 @@ if (maxPages && maxBytes && config.prefetch !== 'none' && !saveData) {
   const intent = (e: Event): void => {
     clearTimeout(pointed)
     const url = linkTarget(e, true)
-    if (url) pointed = setTimeout(() => prefetch(url), e.type === 'pointerover' ? 60 : 0)
+    if (url) pointed = setTimeout(prefetch, e.type === 'pointerover' ? 60 : 0, url)
   }
   for (const event of ['pointerover', 'touchstart', 'focusin'])
     document.addEventListener(event, intent, { passive: true })
   if (config.prefetch === 'viewport' && 'IntersectionObserver' in window) {
     const seen = new WeakSet<Element>()
     const io = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue
-        io.unobserve(entry.target)
-        const url = linkTarget(entry.target, true)
-        if (url) prefetch(url)
-      }
+      for (const { isIntersecting, target } of entries)
+        if (isIntersecting) {
+          io.unobserve(target)
+          const url = linkTarget(target, true)
+          if (url) prefetch(url)
+        }
     })
     const watch = (): void => {
       for (const a of document.querySelectorAll('a[href]'))
