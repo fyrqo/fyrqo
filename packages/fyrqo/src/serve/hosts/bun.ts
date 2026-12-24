@@ -342,7 +342,7 @@ export async function serveBun(
   const admin = opts.admin ? openAdmin(server, opts.admin, opts, worker) : undefined
   const listeners = [...servers, ...(admin ? [admin] : [])]
   // `onStart` (RFC 0031 §5) once every listener is open; a throw closes them and stops the start.
-  await startOrClose(server, () => {
+  await startOrClose(server, opts, () => {
     for (const s of listeners) void s.stop(true)
   })
   const tcp = servers.find((s) => s.port !== undefined)

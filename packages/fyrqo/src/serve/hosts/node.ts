@@ -560,7 +560,7 @@ export async function serveNode(
     ? await adminFront(server, opts.admin, opts.host, adminListener)
     : undefined
   // `onStart` (RFC 0031 §5) once every listener is open; a throw closes them and stops the start.
-  await startOrClose(server, async () => {
+  await startOrClose(server, opts, async () => {
     for (const f of fronts) destroyFront(f)
     admin?.closeAllConnections()
     await Promise.all([...fronts.map(closeFront), admin ? closeAdmin(admin) : undefined])

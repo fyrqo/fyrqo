@@ -165,6 +165,40 @@ describe.if(process.platform === 'linux').each([...RUNTIMES])(
   },
 )
 
+/** Its plugin has started, and its own `onStart` waits for a database that does not come. */
+const STARTING = `await (async () => {
+  const { createHandler } = await import(${JSON.stringify(join(import.meta.dir, '../../src/server/handler.ts'))})
+  const { pluginHost, serverLifecycle } = await import(${JSON.stringify(join(import.meta.dir, '../../src/server/plugins.ts'))})
+  return createHandler({
+    manifest: { islands: {}, loader: '' },
+    routes: [],
+    plugins: pluginHost([{ name: 'mail', onStart() {}, onStop: () => console.log('mail stopped') }], []),
+    hooks: {
+      onStart: () => (console.log('waiting'), sleep(60_000)),
+      onStop: () => console.log('onStop ran'),
+    },
+    lifecycle: serverLifecycle,
+  })
+})()`
+
+describe.each([...RUNTIMES])('a signal while onStart works on %s', (runtime) => {
+  // Its own end, not the system's: the first process of a container gets none for a signal that it does not hear.
+  test.each([{ workers: 1 }, { workers: 2 }, { jobs: 'only' }])(
+    'ends the server at once: %j',
+    async (options) => {
+      const server = await serveProcess(runtime, STARTING, options)
+      expect(await until(() => server.log().includes('waiting'), 10_000)).toBe(true)
+      const asked = performance.now()
+      server.signalAll('SIGTERM')
+      expect(await server.exited).toBe(0)
+      expect(performance.now() - asked).toBeLessThan(2000)
+      expect(server.log()).toContain('mail stopped')
+      expect(server.log()).not.toContain('onStop ran')
+    },
+    30_000,
+  )
+})
+
 /** A channel whose `leave` writes to a store that takes its time, one that answers late, and `onStop`. */
 const CHANNEL = `await (async () => {
   const { createHandler } = await import(${JSON.stringify(join(import.meta.dir, '../../src/server/handler.ts'))})

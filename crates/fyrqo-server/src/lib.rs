@@ -85,9 +85,7 @@ pub fn run(app: impl Fetch, options: ServeOptions) -> std::io::Result<()> {
     // `workers` threads (RFC 0026): known before the runtime starts.
     let rt = capacity::runtime(&options, &argv)?;
     rt.block_on(async move {
-        let running = serve(std::sync::Arc::new(app), options, argv).await?;
-        println!("{}", running.banner());
-        running.wait().await;
+        serve(std::sync::Arc::new(app), options, argv).await?.run().await;
         Ok(())
     })
 }

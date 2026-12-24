@@ -4,8 +4,8 @@ use crate::args::{parse_args, with_deploy_args};
 use crate::options::ServeOptions;
 use crate::server::{Conn, Fetch, Server};
 use futures_util::{FutureExt, StreamExt};
-use fyrqo::Body;
 use fyrqo::defaults as d;
+use fyrqo::{Body, BoxFuture};
 use hyper::body::Incoming;
 use hyper::rt::Timer;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
@@ -17,6 +17,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::task::JoinSet;
 
+/// The end of what serves, for all who wait for it.
+type Done = futures_util::future::Shared<BoxFuture<'static, ()>>;
+
+/// Runs `serving` beside its caller.
+fn beside(serving: impl Future<Output = ()> + Send + 'static) -> Done {
+    let task = tokio::spawn(serving);
+    let done: BoxFuture<'static, ()> = Box::pin(async move { drop(task.await) });
+    done.shared()
+}
+
 /// A running server.
 pub struct Running {
     /// The first TCP address it listens on (`0.0.0.0:0` with none: `--jobs only`, or Unix sockets alone).
@@ -27,7 +37,7 @@ pub struct Running {
     pub admin: Option<SocketAddr>,
     pub server: Arc<Server>,
     stop: tokio::sync::watch::Sender<bool>,
-    done: tokio::task::JoinHandle<()>,
+    done: Done,
 }
 
 impl Running {
@@ -64,11 +74,34 @@ impl Running {
     /// (up to the shutdown timeout), then the rest are dropped.
     pub async fn stop(self) {
         let _ = self.stop.send(true);
-        let _ = self.done.await;
+        self.done.await;
     }
     /// Waits until the server stops (on a signal).
     pub async fn wait(self) {
-        let _ = self.done.await;
+        self.done.await;
+    }
+    /// As a program of its own: says where it listens, and waits until it stops.
+    pub(crate) async fn run(self) {
+        // A signal may have stopped it while `onStart` worked.
+        if self.done.peek().is_none() {
+            println!("{}", self.banner());
+        }
+        self.wait().await;
+    }
+    /// Waits for `onStart`: whether the server goes on. A failed one ends it. When a signal ends it first, nobody
+    /// waits for `onStart` any more.
+    async fn started(&self, starting: impl Future<Output = Result<(), String>>) -> std::io::Result<bool> {
+        let started = tokio::select! {
+            started = starting => started,
+            () = self.done.clone() => return Ok(false),
+        };
+        if let Err(e) = started {
+            // A failed start closes the listeners again: nothing stays running.
+            let _ = self.stop.send(true);
+            self.done.clone().await;
+            return Err(std::io::Error::other(e));
+        }
+        Ok(true)
     }
 }
 
@@ -147,10 +180,12 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     }
     if jobs_mode == crate::spec::JobsMode::Only {
         // `onStart` (RFC 0031 §5) before `init` and the jobs; an `Err` stops the start.
-        server.on_start().await.map_err(std::io::Error::other)?;
         let jobs = Arc::new(crate::jobs::Jobs::default());
-        start_init(&server, jobs.clone(), jobs_mode);
-        return Ok(jobs_only(server, jobs, signals, limits.shutdown_timeout));
+        let running = jobs_only(server.clone(), jobs.clone(), signals, limits.shutdown_timeout);
+        if running.started(server.on_start()).await? {
+            start_init(&server, jobs, jobs_mode);
+        }
+        return Ok(running);
     }
     let mode = crate::args::mode_gone(std::env::var("FYRQO_MODE").ok().as_deref());
     for note in notes.iter().chain(tls_note.iter()).chain(mode.iter()) {
@@ -195,17 +230,14 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     let starting = server.on_start();
     let shared = Arc::new(Shared { srv: server.clone(), limits, proxied });
     let listeners = bound.into_iter().zip(endpoints).collect();
-    let done = tokio::spawn(accept_loop(listeners, shared, signals, stop_rx, (quit_tx, quit_rx), jobs.clone(), quic));
-    if let Err(e) = starting.await {
-        // A failed start closes the listeners again: nothing stays running.
-        let _ = stop_tx.send(true);
-        let _ = done.await;
-        return Err(std::io::Error::other(e));
-    }
+    let done = beside(accept_loop(listeners, shared, signals, stop_rx, (quit_tx, quit_rx), jobs.clone(), quic));
+    let running = Running { addr, addresses, admin: admin_addr, server: server.clone(), stop: stop_tx, done };
     // `init` starts now that the ports are open and `onStart` has run: readiness is 503 until it has. The jobs start
     // after it.
-    start_init(&server, jobs, jobs_mode);
-    Ok(Running { addr, addresses, admin: admin_addr, server, stop: stop_tx, done })
+    if running.started(starting).await? {
+        start_init(&server, jobs, jobs_mode);
+    }
+    Ok(running)
 }
 
 /// Runs `init` until it works, then the jobs and schedules (as `jobs_mode` says).
@@ -227,7 +259,7 @@ fn jobs_only(
 ) -> Running {
     let (stop, mut stop_rx) = tokio::sync::watch::channel(false);
     let srv = server.clone();
-    let done = tokio::spawn(async move {
+    let done = beside(async move {
         let _interrupts = stop_or_signal(&mut stop_rx, &signals).await;
         let deadline = tokio::time::Instant::now() + shutdown_timeout;
         srv.drain();

@@ -22,7 +22,7 @@ export async function serveJobsOnly(
     console.warn('[fyrqo] --jobs only: this app has no jobs (src/jobs), so there is nothing to run')
   const server = serverWith(app, options, internals)
   // `onStart` (RFC 0031 §5) before anything runs; `onStop` once the jobs have stopped.
-  await startOrClose(server, () => {})
+  await startOrClose(server, options, () => {})
   // While an `init` that failed waits for its next try, there are no jobs yet, and nothing else that keeps the process.
   const alive = app.jobs && setInterval(() => {}, INIT_RETRY_MAX)
   let removeSignals = (): void => {}

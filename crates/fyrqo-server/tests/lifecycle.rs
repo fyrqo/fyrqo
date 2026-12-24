@@ -238,6 +238,31 @@ async fn a_failed_on_start_closes_the_listeners_and_stops_the_start() {
     std::net::TcpListener::bind(("127.0.0.1", admin)).unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_signal_while_on_start_works_ends_the_server_and_waits_for_nothing() {
+    // The tests hear it too, so that it never ends them.
+    let _heard = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).unwrap();
+    for args in [vec![], vec!["--jobs".to_string(), "only".to_string()]] {
+        let seen: Seen = Arc::default();
+        // Nobody opens its gate: a database that does not come.
+        let app = Arc::new(Lifecycle { seen: seen.clone(), gate: Arc::default(), fail: false });
+        let (port, admin) = free_ports();
+        let mut options = options(port, admin);
+        options.shutdown.signals = Some(fyrqo::spec::Toggle::On(vec!["SIGHUP".into()]));
+        let mut serving = tokio::spawn(fyrqo_server::serve(app, options, args.clone()));
+        while seen.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let own = std::process::id().to_string();
+        assert!(std::process::Command::new("kill").args(["-HUP", &own]).status().unwrap().success());
+        let ended = tokio::time::timeout(Duration::from_secs(5), &mut serving).await;
+        ended.unwrap_or_else(|_| panic!("still waits for onStart {args:?}")).unwrap().unwrap().wait().await;
+        assert_eq!(*seen.lock().unwrap(), ["start", "stop"], "{args:?}");
+    }
+}
+
 #[tokio::test]
 async fn an_init_that_fails_is_tried_again_until_it_works() {
     use std::sync::atomic::{AtomicUsize, Ordering};

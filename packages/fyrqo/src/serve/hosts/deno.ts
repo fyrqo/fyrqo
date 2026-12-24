@@ -413,7 +413,8 @@ export async function serveDeno(
         false,
       )
     : undefined
-  await startOrClose(server, () => abort.abort()) // `onStart` (RFC 0031 §5), all listeners open
+  // `onStart` (RFC 0031 §5), all listeners open. The main thread hears the signals.
+  await startOrClose(server, inThread ? undefined : opts, () => abort.abort())
   const first = servers.find((ds) => ds.addr.port !== undefined)
   let removeSignals = (): void => {}
   const running: Running = {
