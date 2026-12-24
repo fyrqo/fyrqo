@@ -8,6 +8,9 @@
  * history is read afterwards: one entry for the choice, Back is the page before with nothing open, Forward the
  * page chosen. Each choice is made with the page fetched ahead, with the page answering at once, and with the
  * page answering while the step back is on its way (see `Timing`).
+ *
+ * The page has one address, whatever opens and closes on it: what it is given while an overlay is open stays, and
+ * nobody hears of an older one. Where a step back would show one, the overlay's entry stays, and Back goes past it.
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -20,9 +23,30 @@ import { loadConfig } from '../packages/fyrqo/src/cli/config.ts'
 import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
 import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
 
+/** A page without the client router, whose drawer asks for its entry itself and closes on a click in it. */
+const DOCUMENT = `<title>Document</title><h1>Document</h1>
+<button id="open">Open</button>
+<div id="drawer" hidden><a id="away" href="/e2e/slow">Slow</a><button id="close">Close</button></div>
+<script type="module">
+  import { historyLayer } from '/e2e/navigation.js'
+  const drawer = document.getElementById('drawer')
+  let release
+  const close = () => {
+    drawer.hidden = true
+    release()
+  }
+  document.getElementById('open').onclick = () => {
+    drawer.hidden = false
+    release = historyLayer(close)
+  }
+  drawer.onclick = close
+</script>`
+
 const root = join(import.meta.dir, 'fixtures', 'workflow')
 const temp = mkdtempSync(join(tmpdir(), 'fyrqo-overlay-e2e-'))
 let server: ReturnType<typeof Bun.serve> | undefined
+/** `fyrqo/navigation` as a page loads it. */
+let library = ''
 let browser: Browser
 let origin = ''
 
@@ -57,6 +81,12 @@ beforeAll(async () => {
   const { handler } = (await import(result.serverEntry)) as {
     handler: (r: Request) => Promise<Response>
   }
+  const bundle = await Bun.build({
+    entrypoints: [join(import.meta.dir, '../packages/fyrqo/src/cli/navigation.ts')],
+    target: 'browser',
+    define: { 'import.meta.env.DEV': 'false' },
+  })
+  library = (await bundle.outputs[0]?.text()) ?? ''
   server = Bun.serve({
     port: 0,
     async fetch(request) {
@@ -65,10 +95,26 @@ beforeAll(async () => {
         kept?.release()
         return new Response(null, { status: 204 })
       }
-      if (pathname === '/e2e/frame')
-        return new Response('<!doctype html><title>A frame</title>', {
-          headers: { 'content-type': 'text/html' },
+      const html = (body: string): Response =>
+        new Response(`<!doctype html>${body}`, { headers: { 'content-type': 'text/html' } })
+      if (pathname === '/e2e/frame') return html('<title>A frame</title>')
+      // Slower than a step back, as a page of another site is.
+      if (pathname === '/e2e/slow') {
+        await Bun.sleep(400)
+        return html('<title>Slow</title><h1>Slow</h1>')
+      }
+      if (pathname === '/e2e/file') {
+        await Bun.sleep(400)
+        return new Response('invoice,total', {
+          headers: {
+            'content-type': 'text/csv',
+            'content-disposition': 'attachment; filename="invoices.csv"',
+          },
         })
+      }
+      if (pathname === '/e2e/navigation.js')
+        return new Response(library, { headers: { 'content-type': 'text/javascript' } })
+      if (pathname === '/e2e/document') return html(DOCUMENT)
       if (kept && pathname === CHOSEN) {
         kept.arrived()
         await kept.answer
@@ -581,30 +627,208 @@ test('Back closes a dialog in one press, also after a menu was opened and closed
   await v.page.close()
 })
 
-test('what is chosen in an open menu and written to the address stays there when the menu closes', async () => {
-  const v = await visit()
-  await show(v, '#open-menu')
-  await v.page.evaluate(() => {
+/* The page has one address. */
+
+/** Writes the page's address as `searchParam()` does. */
+const write = (page: Page, address: string): Promise<void> =>
+  page.evaluate((to) => history.replaceState(history.state, '', location.pathname + to), address)
+/** The query and the #hash of the page's address. */
+const address = (page: Page): string => {
+  const { search, hash } = new URL(page.url())
+  return search + hash
+}
+
+/** Notes each step the page hears of, with the address it had then. */
+const listen = (page: Page): Promise<void> =>
+  page.evaluate(() => {
     const heard: string[] = []
     Reflect.set(window, 'e2eHeard', heard)
-    addEventListener('popstate', () => heard.push(location.search))
-    // As `searchParam()` writes it.
-    history.replaceState(history.state, '', '?sort=name')
+    for (const type of ['popstate', 'hashchange'])
+      addEventListener(type, () => heard.push(`${type} ${location.search}${location.hash}`))
   })
-  await v.page.keyboard.press('Escape')
-  await quiet(v.page)
-  // The page's own entry has it, and nothing on the page has seen the old address again.
-  expect(await v.where()).toEqual(before)
-  expect(new URL(v.page.url()).search).toBe('?sort=name')
-  expect(await v.page.evaluate(() => Reflect.get(window, 'e2eHeard'))).toEqual(['?sort=name'])
+const heard = (page: Page): Promise<string[]> =>
+  page.evaluate(() => Reflect.get(window, 'e2eHeard'))
+
+test('what is chosen in an open menu and written to the address stays when the menu closes: the page hears of no step, and one press of Back is the page before', async () => {
+  const v = await visit()
+  await listen(v.page)
+  // A menu with filters, used again and again, and a page that keeps its state behind the `#`.
+  for (const to of ['?sort=name', '?sort=date', '?sort=date#t=2', '?sort=date#t=3']) {
+    await show(v, '#open-menu')
+    await write(v.page, to)
+    await v.page.keyboard.press('Escape')
+    await quiet(v.page)
+    expect(address(v.page)).toBe(to)
+    expect(await v.where()).toMatchObject({ entries: 1, open: [] })
+  }
   // Once more, now with nothing chosen.
   await show(v, '#open-menu')
   await v.page.keyboard.press('Escape')
   await quiet(v.page)
-  expect(await v.where()).toEqual(before)
-  expect(new URL(v.page.url()).search).toBe('?sort=name')
+  expect(await heard(v.page)).toEqual([])
+  expect(await traverse(v, 'back')).toMatchObject(first)
+  expect(await traverse(v, 'forward')).toMatchObject({ index: 0, open: [] })
+  expect(address(v.page)).toBe('?sort=date#t=3')
+  await v.page.close()
+})
+
+test('Back closes a menu, and what was chosen in it stays', async () => {
+  const v = await visit()
+  await show(v, '#open-menu')
+  await write(v.page, '?sort=name')
+  expect(await traverse(v, 'back')).toEqual(before)
+  expect(address(v.page)).toBe('?sort=name')
   expect(await traverse(v, 'back')).toMatchObject(first)
   await v.page.close()
+})
+
+for (const closing of ['a button in it', 'Escape', 'Back'])
+  test(`an address that says a dialog is open, taken away as it closes with ${closing}: it is gone, and so is the dialog's entry`, async () => {
+    const v = await visit()
+    for (const when of ['close', 'toggle', 'a moment later']) {
+      await v.page.evaluate((on) => {
+        const dialog = document.getElementById('dialog')
+        const say = (query: string): void =>
+          history.replaceState(history.state, '', location.pathname + query)
+        const over = new AbortController()
+        const { signal } = over
+        const closed = (): void => {
+          over.abort()
+          say('')
+        }
+        dialog?.addEventListener(
+          'toggle',
+          (e) => {
+            if (e instanceof ToggleEvent && e.newState === 'open') say('?dialog=1')
+            else if (on === 'toggle') closed()
+          },
+          { signal },
+        )
+        dialog?.addEventListener(
+          'close',
+          () => {
+            if (on === 'close') closed()
+            else if (on === 'a moment later') setTimeout(closed, 20)
+          },
+          { signal },
+        )
+      }, when)
+      await show(v, '#open-dialog')
+      await v.page.waitForFunction(() => location.search === '?dialog=1')
+      if (closing === 'Back') await v.page.evaluate(() => history.back())
+      else if (closing === 'Escape') await v.page.keyboard.press('Escape')
+      else await v.page.evaluate(() => document.querySelector('dialog')?.close())
+      await quiet(v.page)
+      expect([when, address(v.page)]).toEqual([when, ''])
+      // (Taken away only later: the entry stays, and the next dialog takes it over.)
+      if (when !== 'a moment later') expect(await v.where()).toEqual(before)
+    }
+    expect(await traverse(v, 'back')).toMatchObject(first)
+    await v.page.close()
+  })
+
+test('an address written while the step back is on its way is the one the page keeps', async () => {
+  const v = await visit()
+  await show(v, '#open-menu')
+  await v.page.evaluate(() => {
+    const { go } = history
+    history.go = (delta) => {
+      go.call(history, delta)
+      history.replaceState(history.state, '', '?late')
+    }
+  })
+  await v.page.keyboard.press('Escape')
+  await quiet(v.page)
+  expect(address(v.page)).toBe('?late')
+  expect(await v.where()).toEqual(before)
+  await v.page.close()
+})
+
+test('a menu whose item opens a dialog: the dialog has the entry of the menu, and the page hears of no step', async () => {
+  const v = await visit()
+  await listen(v.page)
+  await show(v, '#open-menu')
+  await v.page.evaluate(() => {
+    document.getElementById('menu')?.hidePopover()
+    document.querySelector('dialog')?.showModal()
+  })
+  await quiet(v.page)
+  expect(await v.where()).toMatchObject({ entries: 1, index: 1, layer: 1, open: ['dialog'] })
+  expect(await heard(v.page)).toEqual([])
+  expect(await traverse(v, 'back')).toEqual(before)
+  await v.page.close()
+})
+
+test('a page scrolled while a menu is open opens there again after Back and Forward', async () => {
+  const v = await visit()
+  await show(v, '#open-menu')
+  await v.page.evaluate(() => scrollTo(0, 700))
+  await v.page.waitForFunction(() => history.state?.fyrqoScroll?.[1] === 700)
+  await v.page.keyboard.press('Escape')
+  await quiet(v.page)
+  expect(await traverse(v, 'back')).toMatchObject(first)
+  await traverse(v, 'forward')
+  expect(await v.page.evaluate(() => scrollY)).toBe(700)
+  await v.page.close()
+})
+
+/* A link that the browser follows itself: a step back must not stop it. */
+
+/** Puts a link into the menu, beside those of the app. */
+const addLink = (page: Page, href: string): Promise<void> =>
+  page.evaluate((to) => {
+    const link = document.createElement('a')
+    link.id = 'away'
+    link.href = to
+    link.dataset.reload = ''
+    link.textContent = 'Away'
+    document.getElementById('menu')?.append(link)
+  }, href)
+
+test('a link to another document in a menu that closes on the click is followed, however long it takes to answer', async () => {
+  const v = await visit()
+  await addLink(v.page, '/e2e/slow')
+  await show(v, '#open-menu')
+  await v.page.click('#away')
+  await v.page.waitForURL('**/e2e/slow')
+  expect(await v.page.textContent('h1')).toBe('Slow')
+  await v.page.close()
+})
+
+test('a file in a menu that closes on the click is downloaded, and one press of Back is the page before', async () => {
+  const v = await visit()
+  await addLink(v.page, '/e2e/file')
+  await show(v, '#open-menu')
+  const download = v.page.waitForEvent('download')
+  await v.page.click('#away')
+  expect((await download).suggestedFilename()).toBe('invoices.csv')
+  await quiet(v.page)
+  expect(await v.where()).toMatchObject({ at: '/overlays Overlays', entries: 1, open: [] })
+  expect(await traverse(v, 'back')).toMatchObject(first)
+  await v.page.close()
+})
+
+test('without the client router: Back closes a drawer, a link in it is followed, and a drawer that was closed is no step', async () => {
+  const page = await browser.newPage()
+  await page.goto(`${origin}/e2e/frame`)
+  await page.goto(`${origin}/e2e/document`)
+  const state = (): Promise<unknown> =>
+    page.evaluate(() => [document.getElementById('drawer')?.hidden, history.state])
+  await page.click('#open')
+  expect(await state()).toEqual([false, { fyrqoIndex: 1, fyrqoLayer: 1 }])
+  await page.evaluate(() => history.back())
+  await page.waitForFunction(() => !history.state?.fyrqoLayer)
+  expect(await state()).toEqual([true, null])
+  await page.click('#open')
+  await page.click('#close')
+  await page.waitForFunction(() => !history.state?.fyrqoLayer)
+  await page.click('#open')
+  await page.click('#away')
+  await page.waitForURL('**/e2e/slow')
+  await page.goBack()
+  await page.waitForSelector('#drawer', { state: 'attached' })
+  expect(new URL(page.url()).pathname).toBe('/e2e/document')
+  await page.close()
 })
 
 test('Back closes a menu and loads nothing, also when the page was given another address before', async () => {

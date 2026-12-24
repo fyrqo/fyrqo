@@ -168,7 +168,7 @@ export const BUDGETS = {
   // 14.36 KB until the copies of a `cacheKey` were for the build that saved them, and had a bound in the storage:
   // +122 B, 14,698 → 14,820 B, for apps that import `resource`. 14.48 KB until the effects of a request's stores ended
   // with it: the same code (41,574 B) with other names, +13 B. 14.49 KB until `searchParam` read the address after the
-  // step out of a menu's history entry, not in the middle of it: 14,838 B.
+  // step out of a menu's history entry, not in the middle of it: 14,844 B.
   'store-full': 14.5 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
@@ -245,7 +245,11 @@ export const BUDGETS = {
   // version to a form (270 B), an address that the app changed, a policy with `sandbox`: +1,253 B, 8,183 → 9,436 B.
   // 9.22 KB until closing a menu or a dialog took back neither a frame of the page nor the address that the page was given
   // while it was open, and Back went past the entry that stays for a frame: +196 B, 9,436 → 9,632 B.
-  router: 9.41 * 1024,
+  // 9.41 KB until the build wrote the regex of the paths each `+loading` page is for, and a few tests of links and
+  // timers were said in fewer words: -145 B, 9,632 → 9,487 B.
+  // 9.28 KB until a page kept its one address however an overlay closes, and a menu that closes stopped no link to
+  // another site and no download chosen in it: +107 B, 9,487 → 9,594 B.
+  router: 9.38 * 1024,
   // With `css.split`: the next page's new stylesheets are added before the swap, off (`media="not all"`) until it,
   // waited for up to `navigation.cssTimeout`, and a prefetched page's are fetched ahead: +327 B (6,588 → 6,915 B).
   // Load missing route sheets only on navigation, respecting integrity and media.
@@ -259,7 +263,9 @@ export const BUDGETS = {
   // 8 KB until more stayed right over a page change (see `router`): +243 B, 8,185 → 8,428 B.
   // 8.24 KB until a page change left alone what is not the page's (see `router`): +1,231 B, 8,428 → 9,659 B.
   // 9.44 KB until closing a menu took back neither a frame nor an address (see `router`): +204 B, 9,659 → 9,863 B.
-  'router-split': 9.64 * 1024,
+  // 9.64 KB until the build wrote the regexes of `+loading` pages (see `router`): -140 B, 9,863 → 9,723 B.
+  // 9.51 KB until a page kept its one address however an overlay closes (see `router`): +93 B, 9,723 → 9,816 B.
+  'router-split': 9.6 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

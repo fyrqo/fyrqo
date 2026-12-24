@@ -35,7 +35,7 @@ interface Page {
 }
 const pages: Record<string, Page> = {
   '/_fyrqo/loading.json': {
-    html: JSON.stringify([{ pattern: '/', html: '<p class="skeleton">Loading…</p>' }]),
+    html: JSON.stringify([{ test: '^(?:/|$)', html: '<p class="skeleton">Loading…</p>' }]),
     type: 'application/json',
   },
 }
@@ -1061,6 +1061,9 @@ describe('client router', () => {
       },
     }
   }
+  /** The turn after the next frame, in which the entry of a closed overlay is looked at. */
+  const settled = (): Promise<unknown> =>
+    new Promise((done) => requestAnimationFrame(() => setTimeout(done)))
   /** The page has answered in full, and the router has had its turn with the answer. */
   const answered = async (path: string): Promise<void> => {
     await read[path]
@@ -1080,8 +1083,9 @@ describe('client router', () => {
     const release = historyLayer(() => closed++)
     const layer: Entry = history.state
     expect(layer.fyrqoLayer).toBe(1)
-    // The menu closes on the click that follows the link: its step back is asked for, and on its way.
+    // The menu closes on the click that follows the link: its step back is asked for with the next frame, and on its way.
     release()
+    await settled()
     expect(history_.asked).toEqual([-1])
     const done = ended()
     void navigate('/chosen')
@@ -1143,6 +1147,7 @@ describe('client router', () => {
     const drawer: Entry = history.state
     const release = historyLayer(() => closed.push('menu'))
     release()
+    await settled()
     expect(history_.asked).toEqual([-1])
     const done = ended()
     void navigate('/chosen')
@@ -1150,7 +1155,7 @@ describe('client router', () => {
     // Nothing is closed or asked for while the menu's step is on its way.
     expect([closed, history_.asked]).toEqual([[], [-1]])
     history_.arrive(drawer, '/a')
-    await Bun.sleep(5)
+    await Bun.sleep(40)
     // On the drawer's entry now: the drawer is closed, and its entry left.
     expect([closed, history_.asked, location.pathname]).toEqual([['drawer'], [-1, -1], '/a'])
     history_.arrive(page, '/a')
@@ -1233,6 +1238,7 @@ describe('client router', () => {
     const history_ = steps()
     // An overlay that closed on the click, and one still open when the page arrives.
     historyLayer(() => {})()
+    await settled()
     let closed = 0
     historyLayer(() => closed++)
     const entries = history.length
@@ -1314,6 +1320,8 @@ describe('client router', () => {
     let closed = 0
     historyLayer(() => closed++)
     expect(choose()).toBe(true)
+    await settled()
+    await Bun.sleep(1)
     expect([closed, history_.asked, assigned]).toEqual([1, [-1], []])
     history_.arrive(page, '/a')
     // Not from inside the step's `popstate`: in a turn of its own.
@@ -1324,6 +1332,8 @@ describe('client router', () => {
     // An overlay that closed on the click and is stepping back: the place waits for that step.
     historyLayer(() => closed++)()
     expect(choose()).toBe(true)
+    await settled()
+    await Bun.sleep(1)
     expect([closed, history_.asked, assigned.length]).toEqual([1, [-1, -1], 1])
     history_.arrive(page, '/a')
     await Bun.sleep(5)

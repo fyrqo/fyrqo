@@ -1130,7 +1130,7 @@ const ClientManifest = s
       .string()
       .optional()
       .describe(
-        'Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON).',
+        'Prerendered `+loading` pages for the router: `[{ test, html }]`, deepest first (JSON); `test` is the regex of the paths a page is for.',
       ),
     i18n: s
       .record(s.record(s.string()))

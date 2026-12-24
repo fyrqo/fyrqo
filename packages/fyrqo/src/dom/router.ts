@@ -20,7 +20,6 @@ import {
   NAV_PREFETCH_MAX_ENTRIES,
   NAV_PREFETCH_TTL,
   NAV_SHOW_AFTER,
-  NAV_STEP_TIMEOUT,
 } from '#config/defaults-navigation'
 import { RESOURCE_COPY, STORES_KEY, SWAP_KEY } from '#config/keys'
 import { leave } from './leave.ts'
@@ -247,31 +246,22 @@ function loadSheets(next: Document, signal: AbortSignal): Promise<void> {
  * browser work out the style of the whole page again, which a navigation that is over at once has no use for.
  */
 function setProgress(value: number): void {
-  const p = Math.min(1, Math.max(0, value))
+  const p = Math.min(1, value)
   shared.progress.value = p
   if (root.dataset.nav) root.style.setProperty(PROGRESS, String(p))
 }
 
 /* ---------------------------------------------------------------- +loading */
 
-let loadingPages: { test: RegExp; html: string }[] = []
-const prefixRegex = (pattern: string): RegExp => {
-  let source = '^'
-  for (const seg of pattern.split('/').filter(Boolean)) {
-    if (/^\[\.\.\.\w+\]$/.test(seg)) source += '(?:/.*)?'
-    else if (/^\[\[\w+\]\]$/.test(seg)) source += '(?:/[^/]+)?'
-    else if (/^\[\w+\]$/.test(seg)) source += '/[^/]+'
-    else source += '/' + seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  }
-  return new RegExp(source + '(?:/|$)')
-}
+/** The deepest first, each with the regex of the paths it is for. The build writes them. */
+let loadingPages: { test: string; html: string }[] = []
 if (config.loading) {
   const url = config.loading
   const fetchLoading = (): void => {
     fetch(url)
-      .then((r) => r.json() as Promise<{ pattern: string; html: string }[]>)
+      .then((r) => r.json())
       .then((pages) => {
-        loadingPages = pages.map((p) => ({ test: prefixRegex(p.pattern), html: p.html }))
+        loadingPages = pages
       })
       .catch(() => {})
   }
@@ -292,8 +282,8 @@ function showLoading(to: URL): void {
   // Only within the same section: the skeleton is designed for the layout already on screen.
   const path = swapHooks()?.path ?? ((value: string) => value)
   const target = path(to.pathname)
-  const page = loadingPages.find((p) => p.test.test(target))
-  if (!page || stashed || !page.test.test(path(current.pathname))) return
+  const page = loadingPages.find((p) => target.match(p.test))
+  if (!page || stashed || !path(current.pathname).match(page.test)) return
   const outlets = document.querySelectorAll('fyrqo-outlet')
   const outlet = outlets[outlets.length - 1]
   if (!outlet) return
@@ -323,10 +313,8 @@ function restoreContent(): void {
 }
 
 function stopTimers(): void {
-  clearTimeout(reveal)
-  clearTimeout(skeleton)
-  clearTimeout(handed)
-  clearInterval(trickle)
+  // (One list of timers in every browser: `clearTimeout` ends an interval too.)
+  for (const timer of [reveal, skeleton, handed, trickle]) clearTimeout(timer)
 }
 
 function start(kind: 'loading' | 'submitting', to: URL): void {
@@ -558,9 +546,9 @@ function announce(): void {
     announcer = document.createElement('div')
     announcer.setAttribute('aria-live', 'assertive')
     announcer.setAttribute('aria-atomic', 'true')
-    announcer.setAttribute('data-fyrqo-keep', '')
+    announcer.dataset.fyrqoKeep = ''
     announcer.style.cssText =
-      'position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap'
+      'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap'
   }
   if (!announcer.isConnected) document.body.append(announcer)
   announcer.textContent = document.title
@@ -681,32 +669,29 @@ interface GoOptions extends NavigateOptions {
  * written before it does (a link followed by the click that closed the menu) is the one the step walks out of.
  * So that step is waited for, and the entries of overlays still open are stepped over here, in one step.
  * After Back or Forward (`stay`) the entry arrived at is the page's: the overlays are closed, nothing is stepped.
- * A step that has not arrived after `NAV_STEP_TIMEOUT` is given up (`lost`): the page is written where history is.
+ * An entry that has to stay (`settle`), or whose step was lost, stays under the page's.
  */
 async function leaveLayers(stay?: unknown): Promise<void> {
-  for (let lost = false; ; ) {
-    if (!shared.stepping) {
-      closeAbove()
-      if (!stay && !lost) settle()
-      if (!shared.stepping) return
-    }
+  for (let told = stay; ; ) {
     // `closeLayers` calls what is held when the last step has arrived, from inside its `popstate`. Carrying on
     // takes a turn of its own: an entry written in there is written while the browser is still arriving (it
     // then forgets the `:target` of a place gone to), and the page's other `popstate` listeners would be told
     // of the step with the next address already in place.
-    await new Promise<void>((arrived) => {
-      // A browser does not owe the page its step (the entry on top can be another frame's, and a handler of
-      // the app's can refuse a traversal): without an end to the wait, no navigation would ever finish again.
-      const late = setTimeout(() => {
-        lost = true
-        shared.stepping = 0
-        for (const held of shared.held.splice(0)) held()
-      }, NAV_STEP_TIMEOUT)
-      shared.held.push(() => {
-        clearTimeout(late)
-        setTimeout(arrived)
-      })
-    })
+    if (shared.stepping) await new Promise((on) => shared.held.push(() => setTimeout(on)))
+    else {
+      closeAbove()
+      // What closes tells the app by the next frame, and that can write to the address of the page being left. (A
+      // window that is covered draws none.)
+      if (!told && entry().fyrqoLayer)
+        told = await new Promise((on) => {
+          requestAnimationFrame(on)
+          setTimeout(on, NAV_FRAME_TIMEOUT, 1)
+        })
+      else {
+        if (!stay) settle()
+        if (!shared.stepping) return
+      }
+    }
   }
 }
 
@@ -860,6 +845,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
       }
       if (replace) history.replaceState(state, '', final)
       else history.pushState(state, '', final)
+      shared.still = false
     }
     noteFocus()
     shared.entry = entry()
@@ -953,20 +939,16 @@ function linkTarget(e: Event | Element, ahead = false): URL | null {
     if (e instanceof Element ? node.closest(skip) : node.matches(skip)) return null
     if (!a && node instanceof HTMLAnchorElement && node.hasAttribute('href')) a = node
   }
-  if (!a || a.hasAttribute('download')) return null
-  if (a.target && a.target !== '_self') return null
+  if (!a || a.hasAttribute('download') || (a.target && a.target !== '_self')) return null
   const url = new URL(a.href, location.href)
   const key = keyOf(url)
-  // (Ahead, not the page that is open, nor the one that is on its way.)
-  if (
-    url.origin !== location.origin ||
+  // Files (images, PDFs, feeds) load natively. (Ahead, not the page that is open, nor the one that is on its way.)
+  return url.origin !== location.origin ||
     files.has(key) ||
+    /\.(?!html?$)\w+$/.test(url.pathname) ||
     (ahead && [current, shared.to.value].some((to) => to && keyOf(to) === key))
-  )
-    return null
-  // Files (images, PDFs, feeds) load natively.
-  if (/\.\w+$/.test(url.pathname) && !/\.html?$/.test(url.pathname)) return null
-  return url
+    ? null
+    : url
 }
 
 // The outlet a page is swapped into is a custom element like any other: defined, so it matches `:defined` (code that
@@ -977,8 +959,7 @@ if (!customElements.get('fyrqo-outlet'))
 // On `window`, after every handler on the page (islands' delegated ones on `document` included): a link an island
 // handles itself (`preventDefault()`) is left alone.
 window.addEventListener('click', (e) => {
-  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
-    return
+  if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
   const url = linkTarget(e)
   if (!url) return
   if (keyOf(url) === keyOf(pageUrl()) && url.href.includes('#')) {
@@ -1100,6 +1081,8 @@ window.addEventListener('popstate', (e) => {
     // Another entry of the page on screen (an overlay's, a #hash, the way back from a refused step, or the
     // router's own step out of an overlay's entry).
     at = state?.fyrqoIndex ?? at
+    // (The visitor can have scrolled since the overlay opened.)
+    if (ours) saveScroll()
     return
   }
   void go(url.href, {
