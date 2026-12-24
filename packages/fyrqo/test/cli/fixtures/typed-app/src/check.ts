@@ -99,6 +99,15 @@ export function locals(blog: RequestContext<'/blog/[slug]'>, about: RequestConte
   blog.locals.owner.toUpperCase()
 }
 
+/** A helper for any route takes the context of each, and one for some params that of each route with them. */
+export function helped(blog: RequestContext<'/blog/[slug]'>, user: RequestContext<'/api/users/[id]'>): string[] {
+  const host = (ctx: RequestContext) => ctx.url.hostname + ctx.locals.user.name
+  const slug = (ctx: RequestContext<{ slug: string }>) => ctx.params.slug
+  // @ts-expect-error: this route has no `slug`
+  slug(user)
+  return [host(blog), host(user), slug(blog)]
+}
+
 /** A guard has what the hooks of src/hooks.ts add, and nothing of those that run after it. */
 export const memberOnly: Guard = (ctx) => {
   const name: string = ctx.locals.user.name

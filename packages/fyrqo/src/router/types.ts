@@ -445,7 +445,14 @@ type OwnContext<R> =
     ? R extends RouteId | LayoutId
       ? ContextBase<RouteParams<R>, SearchParams<R>, R>
       : ContextBase<never, never> & { 'unknown route': R }
-    : ContextBase<R extends Params ? R : Params, Record<string, unknown>>
+    : AnyContext<R extends Params ? R : Params>
+
+/**
+ * The context of any route. An interface of its own, so TypeScript compares a route's context with it field by field:
+ * two `ContextBase` of different routes are unrelated to it, whatever they hold, and `requireUser(ctx: RequestContext)`
+ * would refuse a `RequestContext<'/account'>`.
+ */
+interface AnyContext<P> extends ContextBase<P, Record<string, unknown>> {}
 
 export interface HeadData {
   title?: string
@@ -568,13 +575,18 @@ export type BeforeResult = undefined | Answer | { locals: Partial<Locals> }
  * What hooks get: a request past routing, so `ctx.route.id` is always set: a route's id, or a channel's path
  * (`'/_fyrqo/ch/chat'`) when the request opens a channel connection.
  */
-export type HookRequestContext = RequestContext & { route: RouteInfo<AnyRouteId | ChannelPath> }
+export type HookRequestContext = PluginContext & PluginValues
 
+// An interface with a `route` of its own: `RequestContext & { route: … }` pairs each route id with every other, which
+// is too many for TypeScript in an app with hundreds of routes.
 /**
  * What a plugin's hooks get (`definePlugin`): a routed request's context without what other plugins add, so a
  * plugin's types never depend on the app's list. Its own `derive` result is added to it.
  */
-export type PluginContext = OwnContext<Params> & { route: RouteInfo<AnyRouteId | ChannelPath> }
+export interface PluginContext extends AnyContext<Params> {
+  /** The route the request matched, or the channel it opens: `ctx.route.id` is always set. */
+  route: RouteInfo<AnyRouteId | ChannelPath>
+}
 
 /**
  * A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel):
