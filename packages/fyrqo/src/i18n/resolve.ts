@@ -144,8 +144,12 @@ export function isCrawler(
   acceptLanguage: string | null | undefined,
   crawlers: readonly string[] = I18N_CRAWLERS,
 ): boolean {
-  if (!acceptLanguage) return true
-  const ua = (userAgent ?? '').toLowerCase()
+  return !acceptLanguage || namesCrawler(userAgent ?? '', crawlers)
+}
+
+/** Whether a user agent has one of `crawlers` (lowercase) in it. */
+export function namesCrawler(userAgent: string, crawlers: readonly string[]): boolean {
+  const ua = userAgent.toLowerCase()
   return crawlers.some((s) => ua.includes(s))
 }
 

@@ -90,6 +90,7 @@ const rules: FileRules = {
   pages: [],
   cookie: 'fyrqo-locale',
   detect: ['cookie', 'header'],
+  crawlers: [],
 }
 
 /** The page that is put in when the host answered `address` with `sent`: its language, and the files asked for. */

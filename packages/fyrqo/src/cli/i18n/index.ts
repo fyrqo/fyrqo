@@ -701,6 +701,7 @@ export function fileRules(i18n: ResolvedI18n): FileRules {
     ...(i18n.routing === 'query' ? { param: i18n.queryParam } : {}),
     ...(i18n.cookie ? { cookie: i18n.cookie.name } : {}),
     detect: i18n.detect.filter((d) => d === 'cookie' || d === 'header'),
+    crawlers: i18n.crawlers,
     aliases: i18n.aliases,
     crossScript: i18n.crossScript,
     scripts: scriptHints(i18n),

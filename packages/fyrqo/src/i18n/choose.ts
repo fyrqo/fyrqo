@@ -4,7 +4,7 @@
  * the language switch (`files.ts`) all ask here, so that a link, Back and a reload show the same.
  */
 
-import { type MatchOptions, matchRange } from './resolve.ts'
+import { type MatchOptions, matchRange, namesCrawler } from './resolve.ts'
 
 /** What the choice reads of `i18n` (the build writes it: `fileRules`). */
 export interface FileRules extends MatchOptions {
@@ -17,6 +17,8 @@ export interface FileRules extends MatchOptions {
   cookie?: string
   /** The cookie and the browser's languages, in the order of `i18n.detect`. */
   detect: readonly ('cookie' | 'header')[]
+  /** Who is not asked for the browser's languages (`i18n.crawlers`). */
+  crawlers: readonly string[]
 }
 
 /**
@@ -55,6 +57,8 @@ function savedIn(cookie: string): string | undefined {
 }
 
 function preferred(codes: readonly string[], rules: FileRules): string | undefined {
+  // (A search engine that runs scripts has to find the page that a server sends it at this address.)
+  if (namesCrawler(navigator.userAgent, rules.crawlers)) return
   for (const tag of navigator.languages) {
     const code = matchRange(tag, codes, rules)
     if (code) return code

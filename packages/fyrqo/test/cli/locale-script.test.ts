@@ -15,6 +15,7 @@ interface Visit {
   /** The browser's languages and cookies. */
   asks?: string[]
   cookie?: string
+  agent?: string
 }
 
 const app = (config: Partial<I18nConfig>) =>
@@ -43,7 +44,7 @@ function run(script: Function, v: Visit): { opens: string } | { shows: string } 
     },
     { pathname, search, hash, replace: (to: string) => (opens = to) },
     { state: null, replaceState: (_state: unknown, _title: string, to: string) => (shows = to) },
-    { languages: v.asks ?? ['en-US'] },
+    { languages: v.asks ?? ['en-US'], userAgent: v.agent ?? '' },
     () => 0,
   )
   return opens === undefined ? { shows } : { opens }
@@ -113,6 +114,18 @@ describe('the script that opens a page’s file in the reader’s language', () 
     expect(await visit({ ...es, at: '/about.es.html?lang=en', cookie }, query)).toEqual({
       opens: '/about?lang=en',
     })
+    // A crawler reads the page that is at the address: its browser's languages say nothing.
+    const crawler = { ...about, asks, agent: 'Mozilla/5.0 (compatible; Googlebot/2.1)' }
+    expect(await visit(crawler)).toEqual({ shows: about.at })
+    expect(await visit({ ...crawler, at: '/about?lang=es' }, query)).toEqual({
+      opens: '/about.es.html?lang=es',
+    })
+    expect(await visit(crawler, { crawlers: ['Acme'] })).toEqual({
+      opens: '/about.es.html?x=1#team',
+    })
+    expect(await visit({ ...crawler, agent: 'acme/1' }, { crawlers: ['Acme'] })).toEqual({
+      shows: about.at,
+    })
     // Only the languages the page is published in, however its address is written.
     const pages = { pages: { '/about': { locales: ['en', 'de'] } } }
     expect(await visit({ ...about, asks }, pages)).toEqual({ shows: about.at })
@@ -132,6 +145,9 @@ describe('the script that opens a page’s file in the reader’s language', () 
       'fyrqo-locale=%',
     ]
     const languages = [['en-US', 'en'], ['es-MX', 'en'], ['fr', 'de-AT'], ['fr'], ['ca'], []]
+    const visitors = ['Chrome/159.0.0.0', 'Googlebot/2.1; Chrome/159.0.0.0'].flatMap((agent) =>
+      languages.map((asks) => ({ agent, asks })),
+    )
     const pages = { '/legal': { locales: ['en', 'de'] }, '/café': { locales: ['en', 'es'] } }
     const wrong: string[] = []
     let compared = 0
@@ -148,11 +164,12 @@ describe('the script that opens a page’s file in the reader’s language', () 
         for (const path of paths)
           for (const search of searches)
             for (const cookie of cookies)
-              for (const asks of languages) {
+              for (const { agent, asks } of visitors) {
                 const { locale, notFound } = resolveLocale(server, {
                   url: `https://acme.dev${path}${search}`,
                   cookie,
                   acceptLanguage: asks.map((tag, i) => `${tag};q=${1 - i / 10}`).join(),
+                  userAgent: agent,
                 })
                 // The address names a language the page is not published in: a 404, which a file host cannot answer.
                 if (notFound) continue
@@ -164,6 +181,7 @@ describe('the script that opens a page’s file in the reader’s language', () 
                   lang: 'en',
                   asks,
                   cookie,
+                  agent,
                 })
                 const opened = 'opens' in visited ? visited.opens : ''
                 const file = staticPages(server, path).find((made) =>
@@ -172,11 +190,11 @@ describe('the script that opens a page’s file in the reader’s language', () 
                 const want = locale === 'en' ? '' : `/${file?.file}${search}`
                 if (decodeURIComponent(opened) !== want)
                   wrong.push(
-                    `${routing} ${detect} ${path}${search} ${cookie} ${asks}: ${opened}, not ${want}`,
+                    `${routing} ${detect} ${path}${search} ${cookie} ${asks} ${agent}: ${opened}, not ${want}`,
                   )
               }
       }
     expect(wrong).toEqual([])
-    expect(compared).toBe(6960)
+    expect(compared).toBe(13_920)
   })
 })

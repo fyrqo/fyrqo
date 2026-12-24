@@ -2295,6 +2295,7 @@ describe('a page that a host answers with in the source language', () => {
     pages: [],
     param: 'lang',
     detect: [],
+    crawlers: [],
   }
   const defines = { __FYRQO_I18N_ONE_ADDRESS__: true, __FYRQO_I18N_FILES__: rules }
   const file = (lang: string, main: string): string =>
