@@ -2,8 +2,8 @@
 "fyrqo": patch
 ---
 
-`<progress value={done.value}>` and `<meter>` without a number no longer stop the island. A bar without a `value` shows that something is going on, as in the HTML from the server.
+`<progress value={done.value}>` and `<meter>` no longer stop the island at a value that is no number, such as `NaN`.
 
-Changes (Pages): in an island, the `value` of `<progress>`, `<meter>`, `<li>`, `<button>`, `<option>` and `<data>` is written as an attribute, as the server does it. Before, it was set as a property: `<li value={undefined}>` counted from `0`, and a `<progress>` threw at `undefined`.
+Changes (Pages): in an island, the `value` of `<progress>`, `<meter>`, `<li>`, `<button>`, `<option>` and `<data>` is written as an attribute, as the server does it. Before, it was set as a property, which made `0` or an empty text of `undefined` and `null`. Without a `value`, a `<progress>` shows now that something is going on, a `<li>` goes on counting, and an `<option>` stands for its text.
 
-**What to do:** nothing, unless a test or a style sheet looks at that attribute.
+**What to do:** pass the value that you mean: `<progress value={done.value ?? 0}>` for an empty bar, `<option value="">All</option>` for an option that stands for nothing.
