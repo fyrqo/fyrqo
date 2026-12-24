@@ -21,7 +21,8 @@ import { loadConfig, type ResolvedConfig } from './config.ts'
 import { bindingsFor } from './env.ts'
 import { runLimited } from './resource-host.ts'
 import { resourceArgs } from './resource-options.ts'
-import { builtOptions, builtSchedules, schedulesNote, start, startBuild } from './run-build.ts'
+import { builtOptions, builtSchedules, start, startBuild } from './run-build.ts'
+import { schedulesNote } from './shared-schedules.ts'
 import { onEachSignal } from './signals.ts'
 
 /** The flags the server reads: the command's own, without the service names and the CLI's `--root <dir>`. */
