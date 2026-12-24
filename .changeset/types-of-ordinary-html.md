@@ -7,3 +7,7 @@ TypeScript takes ordinary HTML that it refused: every event of its DOM library (
 Changes (Pages): on a custom element, the value of `on:` has to be a function or `undefined`. `on:done={ready && save}` is a type error: it gives `false` while `ready` is false, and the browser throws for a handler that is `false`.
 
 **What to do:** write `on:done={ready ? save : undefined}`.
+
+Changes (Pages): the types of elements know these names, so a component whose props extend an element's cannot give one of them another type. `interface PanelProps extends Base { onResize?: (width: number) => void }` or `data?: Row[]` is a type error, with `type Base = JSX.IntrinsicElements['div']`.
+
+**What to do:** take the element's own prop out: `interface PanelProps extends Omit<Base, 'onResize'> { onResize?: (width: number) => void }`.
