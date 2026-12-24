@@ -58,6 +58,7 @@ import {
   readHistory,
   regressions,
 } from './preflight-history.ts'
+import { endOfLog } from './preflight-log.ts'
 import { fileName, loadStore, type RunRecord, saveStore, treeState } from './preflight-records.ts'
 import { generate, type Job, type Registry } from './registry.ts'
 
@@ -348,9 +349,9 @@ if (import.meta.main) {
     console.log(
       `${result === 'pass' ? 'pass ' : result === 'fail' ? 'FAIL ' : 'INCOMPLETE'} ${id} (${seconds}s${note ? `; ${note}` : ''})${result === 'pass' ? '' : `  → ${log}`}`,
     )
-    // On CI the log is gone with the runner: its end goes into the job's output.
+    // On CI the log is gone with the runner: what failed and its end go into the job's output.
     if (process.env.CI && result !== 'pass' && existsSync(log))
-      console.log(readFileSync(log, 'utf8').split('\n').slice(-200).join('\n'))
+      console.log(endOfLog(readFileSync(log, 'utf8')))
   }
 
   for (const id of ids) {
