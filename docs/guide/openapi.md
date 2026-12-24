@@ -714,7 +714,7 @@ await api.post('/api/orders', { body: { sku: 'tee' }, retry: false })
 - **`timeout`** (ms) bounds each try: it fails with a `TimeoutError` `DOMException`, as `AbortSignal.timeout()` does. It is combined with the call's own `signal` (`AbortSignal.any`), so either one stops the try. Bound a whole call, retries included, with `signal: AbortSignal.timeout(ms)`.
 - **`retry`** is a policy: `(failure) => milliseconds to wait, or undefined to stop`. `backoff()` is the one Fyrqo ships, and only apps that import it carry it:
   - it retries `GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE` (idempotent, RFC 9110 §9.2.2), and any method sent with an `Idempotency-Key` header;
-  - after a network failure, a timeout, or a `408`, `425`, `429`, `500`, `502`, `503` or `504`;
+  - after a network failure or a timeout, also in the middle of an answer, or a `408`, `425`, `429`, `500`, `502`, `503` or `504`;
   - up to `limit` times (2), waiting a random time below a ceiling that starts at `delay` (300 ms) and doubles up to `maxDelay` (10 s), so clients that failed together don't retry together;
   - a `Retry-After` header (seconds or an HTTP-date, RFC 9110 §10.2.3) replaces the wait. One longer than `maxRetryAfter` (60 s) is not waited for: the call fails with that answer.
 

@@ -4576,8 +4576,8 @@ What a retry policy is told about a try that failed.
 | `attempt` | `number` | Tries made so far: 1 after the first. |
 | `method` | `string` | The request's method, upper case. |
 | `headers` | `Headers` | The request's headers: an `Idempotency-Key` makes any method safe to send again. |
-| `response` | `Response \| undefined` | The answer, when there was one (a status that is not 2xx). |
-| `error` | `unknown` | What `fetch` threw, when there was no answer (a network failure, a `TimeoutError`). |
+| `response` | `Response \| undefined` | The answer, when there was one: of a status that is not 2xx, or a 2xx that could not be read (`error`). |
+| `error` | `unknown` | What was thrown when no answer came (a network failure, a `TimeoutError`) or a 2xx broke off. |
 
 #### `RetryPolicy`
 

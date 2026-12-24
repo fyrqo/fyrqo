@@ -20,9 +20,9 @@ export interface RetryContext {
   method: string
   /** The request's headers: an `Idempotency-Key` makes any method safe to send again. */
   headers: Headers
-  /** The answer, when there was one (a status that is not 2xx). */
+  /** The answer, when there was one: of a status that is not 2xx, or a 2xx that could not be read (`error`). */
   response: Response | undefined
-  /** What `fetch` threw, when there was no answer (a network failure, a `TimeoutError`). */
+  /** What was thrown when no answer came (a network failure, a `TimeoutError`) or a 2xx broke off. */
   error: unknown
 }
 
@@ -47,7 +47,7 @@ export interface BackoffOptions {
   maxRetryAfter?: number
 }
 
-/** A failure worth another try: no answer came (`fetch` throws a `TypeError`) or the try ran out of time. */
+/** A failure worth another try: the connection failed (`fetch` throws a `TypeError`) or the try ran out of time. */
 const transient = (error: unknown): boolean =>
   error instanceof TypeError ||
   (typeof error === 'object' && error !== null && Reflect.get(error, 'name') === 'TimeoutError')
@@ -69,7 +69,7 @@ export function backoff(options: BackoffOptions = {}): RetryPolicy {
   return ({ attempt, method, headers, response, error }) => {
     if (attempt > limit || !(methods.includes(method) || headers.has('idempotency-key')))
       return undefined
-    if (response) {
+    if (response && !response.ok) {
       if (!statuses.includes(response.status)) return undefined
       const asked = retryAfter(response.headers.get('retry-after'))
       if (asked !== undefined) return asked > maxRetryAfter ? undefined : asked

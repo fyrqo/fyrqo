@@ -291,6 +291,47 @@ describe('retry', () => {
     expect(seen).toHaveLength(4)
   })
 
+  test('so is an answer that breaks off or that ends too late, but not what a POST got', async () => {
+    draw(0)
+    /** An answer that fails after its headers and the start of its body. */
+    const broken = (error: Error) => () =>
+      new Response(
+        new ReadableStream({
+          pull(body) {
+            body.enqueue(new TextEncoder().encode('{"ok":'))
+            body.error(error)
+          },
+        }),
+        { headers: { 'content-type': 'application/json' } },
+      )
+    const cut = broken(new TypeError('terminated'))
+    const late = broken(new DOMException('slow', 'TimeoutError'))
+    const cutOff = () => new Response('{"ok":', { headers: { 'content-type': 'application/json' } })
+    const { fetch, seen } = scripted([cut, late, Response.json({ ok: 1 }), cut, cutOff])
+    const failures: unknown[] = []
+    const policy = backoff({ limit: 3 })
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({
+      baseUrl: 'http://x',
+      fetch,
+      retry: (failure) => {
+        failures.push([failure.response?.status, String(failure.error)])
+        return policy(failure)
+      },
+    })
+    expect(await api.get('/a')).toEqual({ ok: 1 })
+    expect(seen).toHaveLength(3)
+    // The server may have done what it was asked: a policy sees that it said so.
+    expect(failures).toEqual([
+      [200, 'TypeError: terminated'],
+      [200, 'TimeoutError: slow'],
+    ])
+    await expect(api.post('/a', { body: {} })).rejects.toThrow('terminated')
+    // JSON that is whole and wrong comes again the same.
+    await expect(api.get('/a')).rejects.toThrow(SyntaxError)
+    expect(seen).toHaveLength(5)
+  })
+
   test('backoff: exponential ceilings with full jitter, capped; long Retry-After gives up', () => {
     const policy = backoff({ limit: 10, delay: 100, maxDelay: 1000, maxRetryAfter: 5000 })
     const failure = (attempt: number, response?: Response) => ({

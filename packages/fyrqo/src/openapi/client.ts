@@ -512,8 +512,21 @@ function transport(
           warned ??= new Set()
           warned.add(op)
         }
+        // Read here, so that an answer that breaks off is a failed try, as one that never came.
+        if (response?.ok)
+          try {
+            const stream = decode?.(response)
+            if (stream) limit?.stop?.()
+            const data = stream ?? (await read(response))
+            if (method !== 'GET') dropPrefetched()
+            return args.throw === false
+              ? { ok: true, status: response.status, data, response }
+              : data
+          } catch (e) {
+            failure = e
+          }
         const wait =
-          retry && !caller?.aborted && !response?.ok
+          retry && !caller?.aborted
             ? retry({
                 attempt: attempt + 1,
                 method,
@@ -528,17 +541,9 @@ function transport(
           await sleep(wait, caller)
           continue
         }
-        if (response)
+        if (response && !response.ok)
           try {
-            const stream = decode?.(response)
-            if (stream) limit?.stop?.()
-            const data = stream ?? (await read(response))
-            if (response.ok) {
-              if (method !== 'GET') dropPrefetched()
-              return args.throw === false
-                ? { ok: true, status: response.status, data, response }
-                : data
-            }
+            const data = await read(response)
             failure = new ApiError<{ status: number; problem: unknown }>(
               response.status,
               typeof data === 'object' ? data : null,
