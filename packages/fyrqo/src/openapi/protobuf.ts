@@ -1,5 +1,5 @@
 /** The unary wire format. A descriptor names every tag explicitly so another runtime never infers its order. */
-import { SCHEMA_MAX_DEPTH } from '#config/defaults'
+import { SCHEMA_MAX_DEPTH } from '#config/defaults-schema'
 import { isRecord } from '#config/guards'
 import type { JsonSchema } from './schema.ts'
 

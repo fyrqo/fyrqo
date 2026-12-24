@@ -1,5 +1,5 @@
 /** Text of a query, a path or a form for a schema that checks its values itself, such as Zod's. */
-import { SCHEMA_MAX_DEPTH, SCHEMA_MAX_ISSUES } from '#config/defaults'
+import { SCHEMA_MAX_DEPTH, SCHEMA_MAX_ISSUES } from '#config/defaults-schema'
 import { isPlainObject, record } from '#config/guards'
 import { fields, listed, takes } from './fields.ts'
 import { referenced } from './rules.ts'

@@ -3,7 +3,7 @@
  * JSON Schema (TypeBox, a generated file, a plain object), or `type<T>()`. Each resolves once to what validation,
  * the OpenAPI document and the Rust runtime need.
  */
-import { SCHEMA_MAX_DEPTH, SCHEMA_MAX_ISSUES, SCHEMA_SAMPLE } from '#config/defaults'
+import { SCHEMA_MAX_DEPTH, SCHEMA_MAX_ISSUES, SCHEMA_SAMPLE } from '#config/defaults-schema'
 import type { StandardIssue, StandardSchemaV1 } from '#config/standard-schema'
 import { dataOf } from '#router/answers'
 import { convert } from './convert.ts'

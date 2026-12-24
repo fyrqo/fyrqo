@@ -17,7 +17,7 @@ import {
   SCHEMA_MAX_ISSUES,
   SCHEMA_NUMERIC,
   SCHEMA_PATTERN_CACHE,
-} from '#config/defaults'
+} from '#config/defaults-schema'
 
 import { isRecord, record } from '#config/guards'
 import { listed } from './fields.ts'
