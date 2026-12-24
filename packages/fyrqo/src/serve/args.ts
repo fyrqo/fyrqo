@@ -39,6 +39,13 @@ export interface Args {
 const OPTIONS = ['--port', '--host', '--include', '--exclude', '--workers', '--usage', '--jobs']
 const FLAGS = OPTIONS.join(', ').replace(/, (?=\S+$)/, ' and ')
 
+/** A port as it is written in `name`, an option or a variable: a number in digits, as the Rust server reads it. */
+function portOf(name: string, text: string): number {
+  const port = /^\d+$/.test(text.trim()) ? Number(text) : Number.NaN
+  if (port <= 65_535) return port
+  throw new Error(`[fyrqo] invalid ${name} "${text}": a port is a whole number from 0 to 65535`)
+}
+
 /**
  * Command line flags a built server understands: `--port`, `--host`, `--workers`, `--jobs on|off|only`, and
  * `--include` / `--exclude` (comma-separated paths: they narrow the build's route lists; given twice, both count).
@@ -61,12 +68,8 @@ export function parseArgs(argv: readonly string[]): Args {
       if (!listOf(list)) throw new Error(`[fyrqo] ${name} needs a value`)
       return before ? `${before},${list}` : list
     }
-    if (name === '--port') {
-      const port = Number(value())
-      if (!Number.isInteger(port) || port < 0 || port > 65_535)
-        throw new Error(`[fyrqo] invalid --port`)
-      out.port = port
-    } else if (name === '--host') out.host = value()
+    if (name === '--port') out.port = portOf(name, value())
+    else if (name === '--host') out.host = value()
     else if (name === '--include') out.include = paths(out.include)
     else if (name === '--exclude') out.exclude = paths(out.exclude)
     else if (name === '--mode')
@@ -132,12 +135,12 @@ export type Deployed = Omit<ServeOptions, 'tls'> & {
 
 /**
  * `--port` / `PORT` and `--host` / `HOST`: the address given at deploy time, when one is. An empty variable is one
- * that is not set, as on the Rust server.
+ * that is not set, and a `PORT` that is no port stops the start, as on the Rust server.
  */
 export function deployAddress(args: Args): { port: number | undefined; host: string | undefined } {
   const port = readEnv(ENV_PORT)
   return {
-    port: args.port ?? (port ? Number(port) : undefined),
+    port: args.port ?? (port?.trim() ? portOf(ENV_PORT, port) : undefined),
     host: args.host ?? (readEnv(ENV_HOST) || undefined),
   }
 }

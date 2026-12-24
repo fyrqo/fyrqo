@@ -40,6 +40,13 @@ fn joined(before: Option<String>, list: String) -> String {
     before.map_or(list.clone(), |b| format!("{b},{list}"))
 }
 
+/// A port as it is written in `name`, an option or a variable: a number in digits, as the TypeScript server reads it.
+fn port_of(name: &str, text: &str) -> Result<u16, String> {
+    let digits = text.trim();
+    let port = digits.parse().ok().filter(|_| !digits.starts_with('+'));
+    port.ok_or_else(|| format!("[fyrqo] invalid {name} \"{text}\": a port is a whole number from 0 to 65535"))
+}
+
 /// Parses `--port 8080`, `--host=127.0.0.1`, `--include /api`, `--workers 4`. Words are ignored. An option it does not
 /// know is an error, since `--exlude /admin` would serve what it should leave out. What follows `--` is the app's.
 pub fn parse_args<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, String> {
@@ -72,7 +79,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, Strin
                 .ok_or_else(|| format!("[fyrqo] {name} needs a value"))
         };
         match name.as_str() {
-            "--port" => out.port = Some(value()?.parse().map_err(|_| "[fyrqo] invalid --port".to_string())?),
+            "--port" => out.port = Some(port_of(&name, &value()?)?),
             "--host" => out.host = Some(value()?),
             "--include" => out.include = Some(joined(out.include, value()?)),
             "--exclude" => out.exclude = Some(joined(out.exclude, value()?)),
@@ -154,12 +161,18 @@ pub(crate) fn mode_gone(value: Option<&str>) -> Option<String> {
     })
 }
 
+/// `--port`, or what `PORT` holds. One that is no port stops the start: nobody would look for the server on 3000.
+pub(crate) fn deploy_port(args: &Args, env: Option<&str>) -> Result<Option<u16>, String> {
+    let env = env.filter(|v| args.port.is_none() && !v.trim().is_empty());
+    Ok(args.port.or(env.map(|v| port_of(d::ENV_PORT, v)).transpose()?))
+}
+
 /// `--port` / `PORT` and `--host` / `HOST`: the address given at deploy time, when one is. It wins over
 /// `server.listen` (RFC 0031 §4).
 pub fn deploy_address(args: &Args) -> (Option<u16>, Option<String>) {
-    let env_port = std::env::var(d::ENV_PORT).ok().and_then(|p| p.parse::<u16>().ok());
+    let port = deploy_port(args, std::env::var(d::ENV_PORT).ok().as_deref()).unwrap_or_default();
     let env_host = std::env::var(d::ENV_HOST).ok().filter(|h| !h.is_empty());
-    (args.port.or(env_port), args.host.clone().or(env_host))
+    (port, args.host.clone().or(env_host))
 }
 
 #[cfg(test)]
@@ -179,6 +192,20 @@ mod tests {
         assert_eq!(parse_args(s(&["--usage", "inherit"])).unwrap().reserve, None);
     }
     #[test]
+    fn a_port_is_a_number_in_digits() {
+        // As on the TypeScript server (`packages/fyrqo/test/serve/proxy-args.test.ts`).
+        let from_env = |env: &str| deploy_port(&Args::default(), Some(env));
+        for given in ["x", "0x50", "1e3", "80.0", "-1", "+80", "65536"] {
+            let why = format!("\"{given}\": a port is a whole number from 0 to 65535");
+            let option = parse_args(vec![format!("--port={given}")]);
+            assert_eq!(option.unwrap_err(), format!("[fyrqo] invalid --port {why}"));
+            assert_eq!(from_env(given).unwrap_err(), format!("[fyrqo] invalid PORT {why}"));
+            assert_eq!(deploy_port(&Args { port: Some(80), ..Default::default() }, Some(given)), Ok(Some(80)));
+        }
+        // `set PORT=8080 && app` on Windows gives the space, too.
+        assert_eq!([from_env("8080 "), from_env(" "), from_env("")], [Ok(Some(8080)), Ok(None), Ok(None)]);
+    }
+    #[test]
     fn flags() {
         assert_eq!(
             parse_args(s(&["--port", "8080", "--host=127.0.0.1", "--include", "/api", "--exclude=/api/x", "x"]))
@@ -195,7 +222,6 @@ mod tests {
         );
         assert_eq!(parse_args(s(&["--workers=auto"])).unwrap().workers, Some(Workers::Auto));
         assert!(parse_args(s(&["--workers", "0"])).unwrap_err().contains("--workers must be"));
-        assert_eq!(parse_args(s(&["--port", "x"])).unwrap_err(), "[fyrqo] invalid --port");
         assert!(parse_args(s(&["--mode", "api"])).unwrap_err().contains("--mode is gone"));
         assert!(mode_gone(Some("api")).unwrap().contains("FYRQO_ROUTES_INCLUDE"));
         assert_eq!([mode_gone(None), mode_gone(Some(""))], [None, None]);

@@ -383,7 +383,7 @@ Use `--port 0` to let the OS assign a port, or `--port 4100 --strict-port` to re
 Local preview binds `127.0.0.1`. Use the URL printed after binding. A deployment's `PORT` or `HOST` does not override the local preview.
 Rebuild older Rust binaries to get preview retries. [Named services](/docs/services) can each have a port.
 
-Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000. [Services started together](/docs/services#fyrqo-build-and-fyrqo-start) without a port of their own count up from there.
+Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000. They do not start when `$PORT` is no port, and neither does a Rust server. [Services started together](/docs/services#fyrqo-build-and-fyrqo-start) without a port of their own count up from there.
 
 ## Other host names in dev
 

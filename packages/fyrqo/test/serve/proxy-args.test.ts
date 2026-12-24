@@ -57,9 +57,23 @@ describe('deploy args', () => {
         'other',
       ]),
     ).toEqual({ port: 8080, host: '127.0.0.1', include: '/api', exclude: '/api/x' })
-    expect(() => parseArgs(['--port', 'x'])).toThrow('invalid --port')
     expect(() => parseArgs(['--mode', 'api'])).toThrow('--mode is gone: --include <paths>')
     expect(() => parseArgs(['--host'])).toThrow('--host needs a value')
+  })
+  test('a port is a number in digits, as an option and as `PORT`; any other stops the server', () => {
+    // The Rust server says the same (`crates/fyrqo-server/src/args.rs`).
+    for (const given of ['x', '0x50', '1e3', '80.0', '-1', '+80', '65536']) {
+      const why = `"${given}": a port is a whole number from 0 to 65535`
+      expect(() => parseArgs([`--port=${given}`])).toThrow(`[fyrqo] invalid --port ${why}`)
+      process.env.PORT = given
+      expect(() => withDeployArgs({ port: 4000 })).toThrow(`[fyrqo] invalid PORT ${why}`)
+      expect(withDeployArgs({}, ['--port', '80']).port).toBe(80)
+    }
+    // `set PORT=8080 && app` on Windows gives the space, too.
+    process.env.PORT = '8080 '
+    expect(withDeployArgs({ port: 4000 }).port).toBe(8080)
+    process.env.PORT = ' '
+    expect(withDeployArgs({ port: 4000 }).port).toBe(4000)
   })
   test('an option that nothing reads or that has no value stops the server; the app has its own after `--`', () => {
     for (const args of [
