@@ -75,6 +75,18 @@ const callback = (schema: Json): Json => {
   })
 }
 
+/** `GET /x` with a query parameter, which calls the client back as the client called it. */
+const relay = (parameter: Json): Json =>
+  doc({
+    '/x': {
+      get: {
+        parameters: [parameter],
+        callbacks: { next: { '{$url}': { $ref: '#/paths/~1x' } } },
+        responses: { 200: ok },
+      },
+    },
+  })
+
 const REQ = `POST /x request body (${J})`
 const RES = `GET /x response 200 (${J})`
 
@@ -453,6 +465,15 @@ const TABLE: [string, Json, Json, [boolean, string, string][]][] = [
         `POST /x callback done POST {$request.body#/url} request body (${J}).state`,
         'removed',
       ],
+    ],
+  ],
+  [
+    'a callback that leads back to its own operation',
+    relay(q('n', str)),
+    relay(q('n', int)),
+    [
+      [true, 'GET /x query n', 'changed the type from string to integer'],
+      [true, 'GET /x callback next GET {$url} query n', 'changed the type from string to integer'],
     ],
   ],
   // `$ref`, `allOf` and cycles

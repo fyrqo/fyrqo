@@ -87,6 +87,8 @@ function written(doc: Json, p: Json): { how: string; one: boolean } {
 class Differ {
   readonly changes: ApiChange[] = []
   private readonly schemas: SchemaDiff
+  /** The operations around the one being compared, by the way their requests go: a callback can lead back to them. */
+  private readonly open = { request: new Set<Json>(), response: new Set<Json>() }
 
   constructor(
     private readonly a: Json,
@@ -114,6 +116,9 @@ class Differ {
     { at, op: b, shared: sharedB }: Operation,
     dir: Direction,
   ): void {
+    const open = this.open[dir]
+    if (open.has(a)) return
+    open.add(a)
     // The document's own requirement is that of its paths.
     const all = dir === 'request'
     if (authorization(this.a, a, all) !== authorization(this.b, b, all))
@@ -123,6 +128,7 @@ class Differ {
     this.requestBody(at, deref(this.a, a.requestBody), deref(this.b, b.requestBody), dir)
     this.responses(at, record(a.responses) ?? {}, record(b.responses) ?? {}, other(dir))
     this.operations(callbacks(this.a, a, at), callbacks(this.b, b, at), other(dir))
+    open.delete(a)
   }
 
   /** An operation's parameters with its path's, by place and name (path parameters by position: names may change). */
