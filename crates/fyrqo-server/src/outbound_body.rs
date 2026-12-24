@@ -57,18 +57,24 @@ impl Write for Capped {
 /// Where the body's frames go: as they are, or through their decoder.
 enum Sink {
     Identity(Capped),
-    Gzip(flate2::write::GzDecoder<Capped>),
+    /// All members of the body (RFC 1952 §2.2): files that were joined have several.
+    Gzip(flate2::write::MultiGzDecoder<Capped>),
     Deflate(flate2::write::ZlibDecoder<Capped>),
+    /// `deflate` without the zlib header it should have, as some servers send it and every browser reads it.
+    Raw(flate2::write::DeflateDecoder<Capped>),
     Brotli(Box<brotli::DecompressorWriter<Capped>>),
 }
 
 impl Sink {
-    fn new(coding: &Coding, limit: usize) -> Sink {
+    /// `first`: the first byte of the body.
+    fn new(coding: &Coding, limit: usize, first: u8) -> Sink {
         let out = Capped { bytes: Vec::new(), limit, over: false };
         match coding {
             Coding::Identity => Sink::Identity(out),
-            Coding::Gzip => Sink::Gzip(flate2::write::GzDecoder::new(out)),
-            Coding::Deflate => Sink::Deflate(flate2::write::ZlibDecoder::new(out)),
+            Coding::Gzip => Sink::Gzip(flate2::write::MultiGzDecoder::new(out)),
+            // A zlib header starts with its method, 8. A deflate block does not.
+            Coding::Deflate if first & 0x0f == 8 => Sink::Deflate(flate2::write::ZlibDecoder::new(out)),
+            Coding::Deflate => Sink::Raw(flate2::write::DeflateDecoder::new(out)),
             Coding::Brotli => Sink::Brotli(Box::new(brotli::DecompressorWriter::new(out, 4096))),
         }
     }
@@ -78,6 +84,7 @@ impl Sink {
             Sink::Identity(c) => c,
             Sink::Gzip(d) => d.get_ref(),
             Sink::Deflate(d) => d.get_ref(),
+            Sink::Raw(d) => d.get_ref(),
             Sink::Brotli(d) => d.get_ref(),
         }
     }
@@ -92,6 +99,7 @@ impl Sink {
             Sink::Identity(c) => c.write_all(data),
             Sink::Gzip(d) => d.write_all(data),
             Sink::Deflate(d) => d.write_all(data),
+            Sink::Raw(d) => d.write_all(data),
             Sink::Brotli(d) => d.write_all(data),
         };
         written.map_err(|e| self.error(&e))
@@ -110,6 +118,10 @@ impl Sink {
                 Ok(()) => d.finish().map(|c| c.bytes).map_err(|_| truncated()),
                 Err(_) => Err(over(d.get_ref())),
             },
+            Sink::Raw(mut d) => match d.try_finish() {
+                Ok(()) => d.finish().map(|c| c.bytes).map_err(|_| truncated()),
+                Err(_) => Err(over(d.get_ref())),
+            },
             Sink::Brotli(mut d) => {
                 if d.flush().is_err() {
                     return Err(over(d.get_ref()));
@@ -124,20 +136,17 @@ impl fyrqo::fetch::Body for Decoded {
     fn read(self: Box<Self>, limit: usize) -> BoxFuture<'static, Result<Bytes, BodyError>> {
         Box::pin(async move {
             let Decoded { mut body, coding } = *self;
-            let mut sink = Sink::new(&coding, limit);
-            let mut empty = true;
+            let mut sink = None;
             while let Some(frame) = body.frame().await {
                 let frame = frame.map_err(|e| BodyError::Failed(e.to_string()))?;
-                if let Ok(data) = frame.into_data() {
-                    empty &= data.is_empty();
-                    sink.write(&data)?;
+                if let Ok(data) = frame.into_data()
+                    && let Some(first) = data.first()
+                {
+                    sink.get_or_insert_with(|| Sink::new(&coding, limit, *first)).write(&data)?;
                 }
             }
             // No body at all (`HEAD`, 204), whatever its `Content-Encoding` says: nothing to decode.
-            if empty {
-                return Ok(Bytes::new());
-            }
-            sink.finish().map(Bytes::from)
+            sink.map_or_else(|| Ok(Bytes::new()), |sink| sink.finish().map(Bytes::from))
         })
     }
 }

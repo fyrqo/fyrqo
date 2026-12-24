@@ -43,6 +43,7 @@ async fn upstream(req: Request) -> fyrqo::Response {
                 ("type", header(&req, "content-type")),
                 ("agent", header(&req, "user-agent")),
                 ("accept", header(&req, "accept")),
+                ("length", header(&req, "content-length")),
             ]);
             let bytes = req.into_body().bytes(None).await.unwrap_or_default();
             let body = String::from_utf8_lossy(&bytes).into_owned();
@@ -60,6 +61,26 @@ async fn upstream(req: Request) -> fyrqo::Response {
             gz.write_all("y".repeat(4000).as_bytes()).unwrap();
             let mut res = http::Response::new(fyrqo::Body::from(gz.finish().unwrap()));
             res.headers_mut().insert("content-encoding", "gzip".parse().unwrap());
+            res
+        }
+        // Two files after each other, as a log server joins them.
+        "/joined" => {
+            let mut all = Vec::new();
+            for part in ["one ", "two"] {
+                let mut gz = flate2::write::GzEncoder::new(&mut all, flate2::Compression::default());
+                gz.write_all(part.as_bytes()).unwrap();
+                gz.finish().unwrap();
+            }
+            let mut res = http::Response::new(fyrqo::Body::from(all));
+            res.headers_mut().insert("content-encoding", "gzip".parse().unwrap());
+            res
+        }
+        // `deflate` without its zlib header.
+        "/raw" => {
+            let mut raw = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+            raw.write_all(b"one two").unwrap();
+            let mut res = http::Response::new(fyrqo::Body::from(raw.finish().unwrap()));
+            res.headers_mut().insert("content-encoding", "deflate".parse().unwrap());
             res
         }
         "/to" => {
@@ -166,6 +187,32 @@ async fn the_request_carries_method_headers_body_and_defaults() {
     assert_eq!(bad, "fetch: /relative is not a valid URL");
     let (_, file) = thrown(call(&p, &Limits::default(), "file:///etc/passwd", Value::Undefined).await.unwrap_err());
     assert_eq!(file, "fetch: file: URLs are not supported in server code");
+    running.stop().await;
+}
+
+/// As `packages/fyrqo/test/server/outbound.test.ts` checks it on the TypeScript runtime.
+#[tokio::test]
+async fn an_empty_post_a_joined_answer_and_an_address_with_a_password() {
+    let (running, base) = plain().await;
+    let (p, _) = platform(Client::new(None));
+    let limits = Limits::default();
+    // Some servers answer 411 to a POST that does not say how long it is.
+    for (method, length) in [("POST", "0"), ("PUT", "0"), ("PATCH", "0"), ("GET", "null"), ("DELETE", "null")] {
+        let init = Value::object(vec![("method", s(method))]);
+        let res = call(&p, &limits, &format!("{base}/echo"), init).await.unwrap();
+        let seen = fyrqo::fetch::json(&res).await.unwrap();
+        assert_eq!(seen.get("length").to_js_string(), length, "{method}");
+    }
+    for path in ["/joined", "/raw"] {
+        let res = call(&p, &limits, &format!("{base}{path}"), Value::Undefined).await.unwrap();
+        assert_eq!(fyrqo::fetch::text(&res).await.unwrap().to_js_string(), "one two", "{path}");
+    }
+    let named = format!("http://user:secret@127.0.0.1:{}/echo", running.addr.port());
+    let message = "fetch: an address cannot have a user name or a password in it: send an `authorization` header";
+    for url in [format!("{base}/to?302&{named}"), named] {
+        let e = call(&p, &limits, &url, Value::Undefined).await.unwrap_err();
+        assert_eq!(thrown(e), ("TypeError".into(), message.into()));
+    }
     running.stop().await;
 }
 

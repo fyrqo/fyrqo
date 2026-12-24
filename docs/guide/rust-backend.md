@@ -108,6 +108,8 @@ export default ({ data }: PageProps<'/blog/[slug]'>) => <h1>{data.post.title}</h
 ```
 
 A route parameter is decoded, so it can hold `/`, `..` or `?`. `encodeURIComponent` keeps it one part of the address.
+An address with a user name or a password in it (`https://user:secret@host`) is a `TypeError`, as the standard says: send
+them in an `authorization` header.
 
 `ctx.platform.env` holds the server's environment on both runtimes.
 [Name the variables you read](/docs/server-and-browser-code#environment-variables) once, so that they are typed.
