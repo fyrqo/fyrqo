@@ -424,22 +424,42 @@ describe('a page that comes with a new cookie for the session is kept as what it
   ] as const)
     test(`${JSON.stringify(headers)}: ${kept ?? 'not kept'}`, async () => {
       const w = worker({ sessions: true, keepPersonalPages: personal })
+      w.serve((path) => answer(`<p>${path}</p>`, headers))
+      await w.fetch(ask('/news'))
       for (const kind of ['navigate', 'router'] as const) {
         w.log.length = 0
         w.serve(renewing(headers))
         expect(await text(await w.fetch(ask('/news', kind)))).toBe('<p>/news</p>')
-        expect(w.log).toEqual(['/news', '/news'])
+        // Asked for once more where there is a copy to lose.
+        expect(w.log).toEqual(kept ? ['/news', '/news'] : ['/news'])
         expect([...w.paths('pages'), ...w.paths('personal')]).toEqual(kept ? ['/news'] : [])
         if (kept) expect(w.paths(kept)).toEqual(['/news'])
       }
+      // One that was never here is kept as well where pages of the visitor's own are.
+      w.serve(renewing(headers))
+      await w.fetch(ask('/today'))
+      expect(w.paths('personal')).toEqual(personal ? ['/news', '/today'] : [])
     })
+
+  test('an app that changes the session at every request is asked once for each page', async () => {
+    for (const keepPersonalPages of [false, true]) {
+      const w = worker({ sessions: true, keepPersonalPages })
+      const page = (path: string) => withCookie(answer(`<p>${path}</p>`), 'seen=2')
+      w.serve((path) => like(page(path), { type: 'basic' }))
+      for (const path of ['/', '/news', '/account', '/news']) await w.fetch(ask(path))
+      expect(w.log).toEqual(['/', '/news', '/account', '/news'])
+    }
+  })
 
   test('one that says `no-store` itself says it again: it is not kept, and not asked for each time', async () => {
     const w = worker({ sessions: true, keepPersonalPages: true })
+    w.serve(() => answer('<p>Ada</p>', own))
+    await w.fetch(ask('/account'))
+    w.log.length = 0
     w.serve((path) => answer(`<p>${path}</p>`, { 'cache-control': 'private, no-store' }))
     for (let visits = 0; visits < 3; visits++) await w.fetch(ask('/pin'))
     expect(w.log).toEqual(['/pin', '/pin', '/pin', '/pin'])
-    expect(w.paths('personal')).toEqual([])
+    expect(w.paths('personal')).toEqual(['/account'])
     // Without sessions nobody but the app says so.
     const plain = worker()
     plain.serve(renewing({}))

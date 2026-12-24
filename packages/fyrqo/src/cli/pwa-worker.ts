@@ -369,10 +369,13 @@ const twice = new Set()
 const withCookie = (response) =>
   SESSIONS && !tells(response) && complete(response) && isPage(response) &&
   response.headers.get('cache-control') === 'private, no-store'
+// Asked again only where it can help: this page has a copy, or others of the visitor's own have. In an app that changes
+// the session at every request, none has.
+const helps = async (request) => (OWN && (await caches.has(OWN))) || (await cached(request, [PAGES], ANY))
 
 const keep = async (name, request, response, from) => {
   if (!withCookie(response)) twice.delete(request.url)
-  else if (!twice.has(request.url)) {
+  else if (!twice.has(request.url) && (await helps(request))) {
     twice.add(request.url)
     const next = await fetch(request).catch(() => undefined)
     if (next) return keep(name, request, next, from)
