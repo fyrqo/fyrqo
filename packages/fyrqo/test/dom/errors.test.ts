@@ -32,6 +32,59 @@ describe('ErrorBoundary in the browser', () => {
     expect(el.innerHTML).toBe('<div><p>boom</p></div>')
   })
 
+  // What stands beside another child is read by the place the boundary is in, not by the boundary itself.
+  test.each([
+    ['an only child', `{on.value ? boom() : 'x'}`],
+    ['an expression beside an element', `<p>a</p>{on.value ? boom() : 'x'}`],
+    ['one in a list', `<p>a</p>{[1, () => (on.value ? boom() : 'x')]}`],
+    ['<Show> beside an element', `<p>a</p><Show when={on.value}>{() => boom()}</Show>`],
+    ['a computed value beside an element', `<p>a</p>{late}`],
+    ['a component beside an element', `<p>a</p><Part />`],
+  ])('takes the error of %s, at the start, later and again', async (name, children) => {
+    const only = name === 'an only child'
+    const m = await load(`
+      import { computed, ErrorBoundary, Show, signal } from 'fyrqo'
+      export const on = signal(true)
+      const boom = (): string => { throw new Error('boom') }
+      const late = computed(() => (on.value ? boom() : 'x'))
+      function Part() { return <b>{on.value ? boom() : 'x'}</b> }
+      export function App() {
+        return <div><ErrorBoundary fallback={(e, reset) => <i onClick={reset}>{(e as Error).message}</i>}>${children}</ErrorBoundary><hr /></div>
+      }`)
+    const on = m.on as { value: boolean }
+    const el = document.createElement('div')
+    document.body.append(el)
+    const stop = render(m.App as () => Node, el)
+    const caught = '<div><i>boom</i><hr></div>'
+    const seen = (): string => el.innerHTML.replace(/<!--.*?-->/g, '')
+    expect(seen()).toBe(caught)
+    for (let round = 0; round < 2; round++) {
+      on.value = false
+      // An only child that has failed is read by the boundary itself, which looks again when its signal changes.
+      if (only) expect(seen()).toBe('<div>x<hr></div>')
+      else expect(seen()).toBe(caught)
+      el.querySelector('i')?.click()
+      expect(seen()).not.toContain('boom')
+      expect(seen()).toEndWith('<hr></div>')
+      on.value = true
+      expect(seen()).toBe(caught)
+    }
+    stop()
+    el.remove()
+  })
+
+  test('an error of the fallback goes to the boundary around it', async () => {
+    const m = await load(`
+      import { ErrorBoundary } from 'fyrqo'
+      const boom = (text: string): string => { throw new Error(text) }
+      export function App() {
+        return <div><ErrorBoundary fallback={(e) => <i>{(e as Error).message}</i>}><ErrorBoundary fallback={<><u>b</u>{boom('outer')}</>}><p>a</p>{boom('inner')}</ErrorBoundary></ErrorBoundary></div>
+      }`)
+    const el = document.createElement('div')
+    render(m.App as () => Node, el)
+    expect(el.innerHTML.replace(/<!--.*?-->/g, '')).toBe('<div><i>outer</i></div>')
+  })
+
   test('reset renders the children again', () => {
     const broken = signal(true)
     let reset: (() => void) | undefined

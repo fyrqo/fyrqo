@@ -8,6 +8,7 @@ import {
   Computation,
   createRoot,
   ERROR,
+  isSignal,
   type Owner,
   onCleanup,
   Signal,
@@ -175,6 +176,23 @@ const resolveLazy = (out: unknown): unknown => {
 }
 
 /**
+ * Several children of a boundary, whose functions and signals the place around it reads, one after the other: `fail`
+ * gets their errors. Each is a computed of its own, since what a place writes while it is drawn does not draw it again.
+ */
+const guard = (value: unknown, fail: (error: unknown) => void): unknown => {
+  if (Array.isArray(value)) return value.map((v) => guard(v, fail))
+  const read = isSignal(value) ? () => value.value : value
+  if (typeof read !== 'function') return value
+  return new Computation(() => {
+    try {
+      return guard(read(), fail)
+    } catch (e) {
+      return fail(e)
+    }
+  }, false)
+}
+
+/**
  * Server only: the context key of what an `ErrorBoundary` shows for an error. The server asks for it when a region
  * inside fails that went out as its fallback before.
  */
@@ -197,6 +215,9 @@ export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
     const f = props.fallback
     return typeof f === 'function' ? untrack(() => f(e, reset)) : f
   }
+  const fail = (e: unknown): void => {
+    failure.value = [e]
+  }
   const view = new Computation<JSX.Element>(() => {
     const f = failure.value
     failed = false
@@ -205,21 +226,17 @@ export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
       return SSR_HOOKS.attempt(() => props.children, fallback) as JSX.Element
     try {
       // Resolve lazy children here, so their errors are caught by this boundary.
-      return resolveLazy(props.children) as JSX.Element
+      const children = resolveLazy(props.children)
+      return guard(children, fail) as JSX.Element
     } catch (err) {
       return fallback(err)
     }
   }, false)
-  view.context = new Map<symbol, unknown>([
-    [
-      ERROR,
-      (e: unknown) => {
-        failure.value = [e]
-      },
-    ],
-  ])
+  view.context = new Map<symbol, unknown>([[ERROR, fail]])
   if (server) view.context.set(CAUGHT, fallback)
-  return () => view.value
+  const shown = () => view.value
+  // In a list in the browser: a boundary around it would call it itself, and make this one anew with each failure.
+  return server && SSR_HOOKS.attempt ? shown : [shown]
 }
 /* ---------------------------------------------------------------- async */
 

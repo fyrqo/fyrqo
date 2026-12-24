@@ -32,7 +32,7 @@
 | --- | --- |
 | **0 KB JS by default** | Pages render to HTML on the server. A page with no interactive components ships no JavaScript. |
 | **Islands, inferred** | Components that use `signal()` or event handlers are detected by the compiler and become islands automatically. No directives are needed. |
-| **Tiny when you do need JS** | The budget for the full signals and DOM runtime is **6.57 KB brotli**. The default island loader is under **1.62 KB** and is inlined only on pages that use it. |
+| **Tiny when you do need JS** | The budget for the full signals and DOM runtime is **6.59 KB brotli**. The default island loader is under **1.62 KB** and is inlined only on pages that use it. |
 | **Global state, persisted** | `defineStore()` gives every island the same store: one instance per page in the browser and one per request on the server. Persistence is opt-in: choose the storage (local, session, IndexedDB, memory or your own), which fields, versioned migrations, cross-tab sync, and wait for cookie consent if you need to. About 5.9 KB. |
 | **No hydration tax** | Islands load when visible, when idle or on first interaction. Clicks made before an island is live are captured and replayed. |
 | **Compiled, fine-grained** | TSX compiles to template cloning plus direct signal→DOM bindings. There is no virtual DOM and no re-rendering of components. |

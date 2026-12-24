@@ -257,6 +257,61 @@ export function Safe() {
     expect(withoutComments(el.innerHTML)).toBe('<div><p><i>x</i></p></div>')
   })
 
+  test.each([
+    ['a text and an element of a choice', `Hello {props.on ? <b>one</b> : null}!`],
+    [
+      'texts between choices',
+      `{props.on ? <b>one</b> : 'no'} and {props.n} {props.on && <i>two</i>} end`,
+    ],
+    [
+      'adjacent texts and a component',
+      `{props.n}{props.n}<Part />{props.n}{[props.n, <u>three</u>]}`,
+    ],
+    [
+      'a list and <Show>',
+      `<p>a</p><For each={[1, 2]}>{(n) => <li>{n}</li>}</For><Show when={props.on}>yes</Show>`,
+    ],
+    [
+      'a boundary in it',
+      `x{props.n}<ErrorBoundary fallback="no"><s>in</s>{props.n}</ErrorBoundary>{props.on ? <b>one</b> : null}`,
+    ],
+  ])('an ErrorBoundary around %s keeps the nodes of the server', async (_name, children) => {
+    const source = `import { ErrorBoundary, For, Show, signal } from 'fyrqo'
+function Part() { return <em>part</em> }
+export function Safe(props) {
+  'use island'
+  return <div><ErrorBoundary fallback={<b>oops</b>}>${children}</ErrorBoundary><hr /></div>
+}`
+    const { el, Comp, html } = await serve(source, 'Safe', { on: true, n: 5 })
+    // Not the texts: the parser made one of those that stand side by side.
+    const elements = (): Node[] => nodes(el).filter((n) => n.nodeType !== 3)
+    const before = elements()
+    const removed = await removals(el, () => hydrate(() => Comp({ on: true, n: 5 }), el))
+    expect(removed).toEqual([])
+    expect(identical(elements(), before)).toBe(true)
+    expect(withoutComments(el.innerHTML)).toBe(withoutComments(html))
+  })
+
+  test('an ErrorBoundary whose child fails on the server and in the browser keeps its fallback', async () => {
+    for (const child of [
+      `<p>a</p>{fail()}`,
+      `{fail()}`,
+      `<p>a</p><Part />`,
+      `a {props.on ? fail() : ''} b`,
+    ]) {
+      const source = `import { ErrorBoundary } from 'fyrqo'
+const fail = () => { throw new Error('boom') }
+function Part() { return <em>{fail()}</em> }
+export function Safe(props) {
+  'use island'
+  return <div><ErrorBoundary fallback={<b>oops</b>}>${child}</ErrorBoundary><hr /></div>
+}`
+      const { el, Comp } = await serve(source, 'Safe', { on: true })
+      hydrate(() => Comp({ on: true }), el)
+      expect(withoutComments(el.innerHTML), child).toBe('<div><b>oops</b><hr></div>')
+    }
+  })
+
   test('draws only the part that differs, and keeps the rest with what the visitor typed', async () => {
     const source = `import { signal } from 'fyrqo'
 export function Sign(props) {
