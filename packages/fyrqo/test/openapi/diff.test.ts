@@ -50,6 +50,31 @@ const mapped = (names: Record<string, string>): Json => ({
   mapping: Object.fromEntries(Object.entries(names).map(([k, v]) => [k, ref(v).$ref])),
 })
 
+/** Webhooks by name, each with the schema of what it sends. */
+const hooks = (events: Record<string, Json>): Json => ({
+  ...doc({}),
+  webhooks: Object.fromEntries(
+    Object.entries(events).map(([name, schema]) => [
+      name,
+      {
+        post: {
+          requestBody: { required: true, content: { [J]: { schema } } },
+          responses: { 200: ok },
+        },
+      },
+    ]),
+  ),
+})
+/** `POST /x`, which calls the client back with `schema`. */
+const callback = (schema: Json): Json => {
+  const post = { requestBody: { content: { [J]: { schema } } }, responses: { 200: ok } }
+  return doc({
+    '/x': {
+      post: { callbacks: { done: { '{$request.body#/url}': { post } } }, responses: { 200: ok } },
+    },
+  })
+}
+
 const REQ = `POST /x request body (${J})`
 const RES = `GET /x response 200 (${J})`
 
@@ -354,6 +379,81 @@ const TABLE: [string, Json, Json, [boolean, string, string][]][] = [
     doc({ '/x': { get: { responses: { 200: { ...ok, headers: { ETag: { schema: str } } } } } } }),
     query(),
     [[true, 'GET /x response 200 header ETag', 'removed']],
+  ],
+  [
+    'the type of a response header changed, its name written in small letters',
+    doc({
+      '/x': { get: { responses: { 200: { ...ok, headers: { 'X-Left': { schema: int } } } } } },
+    }),
+    doc({
+      '/x': { get: { responses: { 200: { ...ok, headers: { 'x-left': { schema: str } } } } } },
+    }),
+    [[true, 'GET /x response 200 header x-left', 'changed the type from integer to string']],
+  ],
+  // How a value is written
+  [
+    'a list in one value instead of a parameter for each item',
+    query(q('tags', { type: 'array', items: str })),
+    query({ ...q('tags', { type: 'array', items: str }), explode: false }),
+    [
+      [
+        true,
+        'GET /x query tags',
+        'changed the style from form, explode: true to form, explode: false',
+      ],
+    ],
+  ],
+  [
+    'one value, which looks the same in each style',
+    query(q('p', str)),
+    query({ ...q('p', str), style: 'pipeDelimited' }),
+    [],
+  ],
+  [
+    'a parameter that becomes JSON text',
+    query(q('p', obj({ a: str }))),
+    query({ name: 'p', in: 'query', content: { [J]: { schema: obj({ a: str }) } } }),
+    [[true, 'GET /x query p', `changed the style from form, explode: true to ${J}`]],
+  ],
+  [
+    'a parameter of one value that becomes JSON text',
+    query(q('p', str)),
+    query({ name: 'p', in: 'query', content: { [J]: { schema: str } } }),
+    [[true, 'GET /x query p', `changed the style from form, explode: true to ${J}`]],
+  ],
+  [
+    'a parameter of one value that is JSON text no more',
+    query({ name: 'p', in: 'query', content: { [J]: { schema: str } } }),
+    query(q('p', str)),
+    [[true, 'GET /x query p', `changed the style from ${J} to form, explode: true`]],
+  ],
+  // Webhooks and callbacks: what they send, the client receives
+  [
+    'a webhook that loses a field, one that gains a field, and one that is gone',
+    hooks({
+      paid: obj({ id: int, total: int }, ['id']),
+      sent: obj({ id: int }),
+      refunded: obj({ id: int }),
+    }),
+    hooks({ paid: obj({ id: str }, ['id']), sent: obj({ id: int, by: str }) }),
+    [
+      [true, `webhook POST paid request body (${J}).id`, 'changed the type from integer to string'],
+      [true, `webhook POST paid request body (${J}).total`, 'removed'],
+      [false, `webhook POST sent request body (${J}).by`, 'added'],
+      [true, 'webhook POST refunded', 'removed'],
+    ],
+  ],
+  [
+    'a callback',
+    callback(obj({ state: str }, ['state'])),
+    callback(obj({}, [])),
+    [
+      [
+        true,
+        `POST /x callback done POST {$request.body#/url} request body (${J}).state`,
+        'removed',
+      ],
+    ],
   ],
   // `$ref`, `allOf` and cycles
   [

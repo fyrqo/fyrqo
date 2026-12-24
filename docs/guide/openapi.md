@@ -836,7 +836,7 @@ takes values of the old branches as well, because `oneOf` refuses a value that f
 - A `$ref` to another file is compared by its name. Bundle the documents to compare what it holds.
 
 Changes to required credential schemes, locations or scopes are treated as breaking.
-An operation, a status (`200` → `201` is a status removed), a response body, a response header or a media type taken away is breaking; one added is not. A path whose parameters were only renamed (`{id}` → `{invoiceId}`) is the same operation.
+An operation, a status (`200` → `201` is a status removed), a response body, a response header or a media type taken away is breaking; one added is not. So is another way to write a parameter (`style`, `explode` or `content`: `tags=a&tags=b` → `tags=a,b`). Webhooks and callbacks are compared the other way round, since the client receives them: a field that is gone from the event is breaking. A path whose parameters were only renamed (`{id}` → `{invoiceId}`) is the same operation.
 
 - `--fail-on breaking` exits with 1 when a change is breaking: a CI gate.
 - `--json` prints `{ breaking, nonBreaking, changes: [{ breaking, at, change }] }`.
