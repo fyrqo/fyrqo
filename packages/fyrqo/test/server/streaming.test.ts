@@ -344,7 +344,8 @@ describe('renderToStream', () => {
     console.error = original
     expect(stream.shell).toContain('waiting')
     expect(chunks).toEqual([])
-    expect(errors.length).toBe(1)
+    // (What an earlier test left running can log in the meantime.)
+    expect(errors.filter((line) => String(line).includes('streamed region')).length).toBe(1)
   })
 })
 
