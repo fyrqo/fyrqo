@@ -1372,6 +1372,42 @@ test('a handler that is chosen, or made of another function, is left out like an
   ])
     expect(page(`onClick={${handler}}`)).toBe(plain)
 })
+test('data of an on… prop reaches the component, or stops the build, when its call takes a function', () => {
+  const page = (value: string, before = ''): string => `import { untrack } from 'fyrqo'
+ function Badge(p) { return <i>{p.onSale}</i> }
+ const isNew = (row) => row.new
+ const pick = (rows, test) => rows[0]
+ ${before}
+ export default function Page(p) { return <Badge onSale={${value}} /> }`
+  expect(emit(page('untrack(() => p.sale)'))).toContain('("onSale".to_string(), v_p.get("sale"))')
+  const refused = (source: string): string[] => {
+    const clientOnlyIslands: string[] = []
+    const scan = scanModule('/app/src/routes/+page.tsx', 'src/routes/+page.tsx', source)
+    emitModule(scan, { resolve: () => undefined, clientOnlyIslands })
+    return clientOnlyIslands
+  }
+  expect(refused(page('pick(p.rows, isNew)'))).toEqual([
+    expect.stringMatching(/`isNew` can't be used as a value here/),
+  ])
+  expect(refused(page('uniqBy(p.rows, isNew)', "import uniqBy from 'lodash/uniqBy'"))).toEqual([
+    expect.stringMatching(/can only use Fyrqo built-ins/),
+  ])
+  // What a function of the component gives is read in its code.
+  const local = (code: string): string =>
+    emit(`import debounce from 'lodash/debounce'
+ function Badge(p) { return <i>{p.onSale}</i> }
+ export default function Page(p) { ${code} return <Badge onSale={wrap(() => p.sale, 1)} /> }`)
+  const plain = local('const wrap = (f) => f;')
+  expect(plain).toContain('c_Badge(r.clone()')
+  expect(plain).not.toContain('"onSale".to_string()')
+  for (const code of [
+    'const wrap = (f) => () => f();',
+    'const wrap = (f, ms) => debounce(f, ms);',
+    'function wrap(f) { const later = () => f(); if (p.now) return f; return later }',
+  ])
+    expect(local(code)).toBe(plain)
+  expect(local('const wrap = (f, n) => n;')).not.toBe(plain)
+})
 test('a mark that turns the direction of text is written as its number', () => {
   const turns = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]
   for (const code of turns) {

@@ -16,6 +16,7 @@ import {
   VOID_ELEMENTS,
 } from '../html.ts'
 import { ANSWERS, EXIT, leavingNames, outcomes } from './answers.ts'
+import { isCallback } from './callbacks.ts'
 import { logged } from './console.ts'
 import { readIsoDate } from './date.ts'
 import {
@@ -2990,7 +2991,7 @@ export class Emitter {
         const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
         if (expr.type === 'JSXEmptyExpression') value = 'fyrqo::Value::Undefined'
         else if (name === 'ref') continue
-        else if (/^on[A-Z:]/.test(name) && this.callbackProp(expr, scope)) continue
+        else if (/^on[A-Z:]/.test(name) && isCallback(expr, scope)) continue
         else value = this.expr(expr, scope)
       }
       entries.push(`(${rustStr(name)}.to_string(), ${value})`)
@@ -3008,23 +3009,6 @@ export class Emitter {
     if (groups.length === 1)
       return spread ? `fyrqo::js::props(${groups[0]})` : (groups[0] as string)
     return `fyrqo::js::merge(vec![${groups.join(', ')}])`
-  }
-
-  /** Whether the value of an `on…` prop is a function, or may be one. The server has no use for it: it is left out. */
-  private callbackProp(expr: Node, scope: Scope): boolean {
-    const e = unwrapTs(expr)
-    if (isFn(e)) return true
-    const oneOf = (nodes: Node[]): boolean => nodes.some((n) => this.callbackProp(n, scope))
-    if (e.type === 'ConditionalExpression') return oneOf([e.consequent, e.alternate])
-    if (e.type === 'LogicalExpression') return oneOf([e.left, e.right])
-    if (e.type === 'CallExpression') {
-      // `debounce(save, 200)` and `save.bind(null, 1)` make a function of another; `price(item)` gives data.
-      const callee = unwrapTs(e.callee)
-      if (callee.type !== 'MemberExpression') return oneOf(e.arguments)
-      return callee.property.name === 'bind' && this.callbackProp(callee.object, scope)
-    }
-    const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
-    return b?.kind === 'closure' || b?.kind === 'fn' || b?.kind === 'rust'
   }
 
   private attr(node: Node, name: string): Node | null | undefined {
