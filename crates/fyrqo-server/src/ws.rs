@@ -3,7 +3,7 @@
 
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use fyrqo::defaults::WEBSOCKET_IDLE_TIMEOUT;
-use fyrqo::realtime::{WsSession, WsUpgrade};
+use fyrqo::realtime::{self, WsSession, WsUpgrade};
 use fyrqo::{Body, Response};
 use http::{HeaderValue, StatusCode, header};
 use hyper::upgrade::OnUpgrade;
@@ -103,6 +103,7 @@ async fn pump<S: AsyncRead + AsyncWrite + Unpin>(stream: S, ws: &WsSession, idle
                     (Message::text(text), bytes)
                 }
                 None if session.fell_behind() => break End::Refused(CloseCode::Again, "Too far behind"),
+                None if session.refused() => break End::Refused(CloseCode::Policy, realtime::REFUSED),
                 None if session.dismissed() => break End::Refused(CloseCode::Away, "Going away"),
                 None => break End::Closed,
             },
