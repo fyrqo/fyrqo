@@ -11,6 +11,7 @@ import {
   TIMING_HEADER,
 } from '../packages/fyrqo/src/config/defaults.ts'
 import type { ClientManifest } from '../packages/fyrqo/src/spec/types.ts'
+import { compareOwners } from './parity-owners.ts'
 import { apiCases, builtinCases, type Case, headersToCompare, json } from './rust-parity-api.ts'
 import { channelScript, socketFrames } from './rust-parity-channel.ts'
 
@@ -439,6 +440,11 @@ if (basic) await sessionStores()
 if (basic) await serverTiming()
 if (basic) failed += await compareOutbound(handler, origin, upstream.url)
 if (translated) await i18nOnly()
+if (dir.endsWith(join('examples', 'rust-app')))
+  failed += await compareOwners(
+    (path, init) => handler(new Request(`http://localhost${path}`, init)),
+    askRust,
+  )
 
 /**
  * The build's files: the Rust server serves every URL the manifest names, cached for good, wherever the app's

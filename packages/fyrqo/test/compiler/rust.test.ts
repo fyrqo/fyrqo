@@ -300,6 +300,31 @@ test("the app's own CDN purge (cdn in src/hooks.ts) is left out of the Rust buil
   expect(app.code).not.toContain('Surrogate-Key')
 })
 
+test('whose a session is: regenerate and destroy with options, and endSessions', () => {
+  const code = emitEndpoint(`
+    import { endSessions, json } from 'fyrqo/server'
+    export async function POST(ctx) {
+      const { id } = await ctx.request.json()
+      await ctx.session.regenerate({ owner: id, others: 'end' })
+      await endSessions(ctx, id)
+      ctx.session.destroy({ everywhere: true })
+      return json({ ok: true })
+    }`)
+  expect(code).toMatch(/ctx\.session_regenerate_with\(&.*"owner".*"others".*\)\.await\?/)
+  expect(code).toMatch(/ctx\.end_sessions_of\(&.*id.*\)\.await\?/)
+  expect(code).toMatch(/ctx\.session_destroy_with\(&.*"everywhere".*\)\?/)
+  const refused = (line: string) => () =>
+    emitEndpoint(`
+      import { endSessions, json } from 'fyrqo/server'
+      export async function POST(ctx) {
+        ${line}
+        return json({ ok: true })
+      }`)
+  expect(refused("ctx.session.regenerate({ owner: 'a' })")).toThrow('must be awaited')
+  expect(refused("endSessions(ctx, 'a')")).toThrow('must be awaited')
+  expect(refused("await endSessions({ kv: ctx.kv }, 'a')")).toThrow('takes the context')
+})
+
 test('ctx.cookies and ctx.session compile to the Rust context', () => {
   const code = emitEndpoint(`
     import { json } from 'fyrqo/server'
