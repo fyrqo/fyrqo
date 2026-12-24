@@ -322,7 +322,7 @@ export default function Chart(props: PageProps<'/chart'>) {
 ```
 
 - The **server** still runs the loader and the layouts, and sends the page's `+loading` (if there is one) where the page will go. The header, navigation and footer arrive as normal HTML.
-- The **browser** renders the page as soon as its JavaScript loads, with the same props: `data`, `params`, `form` and `url`.
+- The **browser** renders the page as soon as its JavaScript loads, with the same props: `data`, `params`, `form` and `url`. With [client navigation](/docs/navigation), a link that changes only the query keeps the page and its state when `data`, `params` and `form` are the same as before, and `url` stays the address the page started at. Read the query with [`searchParam()`](/docs/persistence#url-state-searchparam), which follows the link.
 - The default export must be a named function: `export default function Chart()`.
 
 Everything the loader returns is sent to the browser (it's in the page as the page's props), so return only what the page needs.
