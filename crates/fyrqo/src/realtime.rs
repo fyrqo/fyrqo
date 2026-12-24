@@ -83,6 +83,10 @@ impl Channel {
             options: None,
         }
     }
+    /// The server stops: ends its connections, each with its `leave`.
+    pub(crate) async fn close(&self) {
+        self.hub.close().await;
+    }
     /// It is a channel of the app with these options.
     pub(crate) fn within(&mut self, options: Option<RealtimeOptions>) {
         self.options = options;
@@ -197,6 +201,8 @@ pub struct Session {
     state: AtomicU8,
     /// Whether it ended because its client did not keep up.
     slow: AtomicBool,
+    /// Whether it ended because its server stops.
+    dismissed: AtomicBool,
     inbox: Inbox,
     /// The frame that came last, where one can't wait for another in `inbox`.
     last: Mutex<Option<Life>>,
@@ -337,6 +343,11 @@ impl Hub {
     /// A session by id.
     pub fn session(&self, id: &str) -> Option<Arc<Session>> {
         self.sessions.lock().ok().and_then(|all| all.get(id).cloned())
+    }
+    /// The server stops: ends every session, each with the channel's `leave`.
+    pub(crate) async fn close(&self) {
+        let all: Vec<Arc<Session>> = self.sessions.lock().map(|s| s.values().cloned().collect()).unwrap_or_default();
+        futures_util::future::join_all(all.iter().map(Session::dismiss)).await;
     }
     /// No open sessions.
     pub fn is_empty(&self) -> bool {
@@ -496,6 +507,11 @@ impl Session {
         self.slow.load(Ordering::SeqCst)
     }
 
+    /// Whether it ended because its server stops.
+    pub fn dismissed(&self) -> bool {
+        self.dismissed.load(Ordering::SeqCst)
+    }
+
     /// Puts a frame on its way to the client.
     fn queue(&self, tx: &UnboundedSender<String>, counted: bool, text: String) {
         if counted {
@@ -575,6 +591,7 @@ impl Session {
             limit,
             state: AtomicU8::new(JOINING),
             slow: AtomicBool::new(false),
+            dismissed: AtomicBool::new(false),
             inbox: Inbox::new(limit),
             last: Mutex::default(),
             token,
@@ -889,6 +906,19 @@ impl Session {
     pub async fn close(self: &Arc<Self>) {
         if self.detach() == OPEN {
             self.finish().await;
+            self.leave().await;
+        }
+    }
+
+    /// The server stops: what has come is handled, then the connection ends, and the client opens a new one to a server
+    /// that goes on.
+    async fn dismiss(self: &Arc<Self>) {
+        self.finish().await;
+        self.dismissed.store(true, Ordering::SeqCst);
+        // While `join` runs, `leave` follows that.
+        if self.detach() == OPEN {
+            // The host sends what waits, and then ends the connection.
+            *locked(&self.sink) = Sink::Nobody;
             self.leave().await;
         }
     }

@@ -42,7 +42,7 @@ export async function POST(ctx: RequestContext) {
 - **Typed.** `fyrqo sync` (and `fyrqo dev`) writes the job names and payloads into `.fyrqo/types`, so a wrong name or payload is a type error. The payload's schema is also checked when it is sent: a payload that doesn't match rejects `send()` with `JobPayloadError`, and nothing is queued.
 - **`delay`** is milliseconds or `'90s'`, `'15m'`, `'1h'`, `'2d'`. **`key`** deduplicates waiting or running jobs with the same job name and key. Repeating a send returns that job’s id. Different job names can reuse a key. Drain pending keyed jobs before upgrading a persistent queue to avoid duplicates across the change in key format.
 - **Bounded.** A payload is JSON of at most `jobs.maxPayloadBytes` (64 KiB). The memory driver holds `jobs.maxQueued` jobs (10 000); past that `send()` throws.
-- `run(ctx, payload)` gets `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.jobs`, `ctx.platform`, `ctx.job` (`id`, `name`, `attempt` from 1, `attempts`), the `requestId` of the request that sent it, and `ctx.signal`, aborted when the `timeout` passes. What a job needs to know about a visitor (their address, their language) goes into its payload: it runs on its own, often in another process.
+- `run(ctx, payload)` gets `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.jobs`, `ctx.platform`, `ctx.job` (`id`, `name`, `attempt` from 1, `attempts`), the `requestId` of the request that sent it, and `ctx.signal`, aborted when the `timeout` passes or a [server that stops](#where-jobs-run) cuts the run off. What a job needs to know about a visitor (their address, their language) goes into its payload: it runs on its own, often in another process.
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -52,9 +52,10 @@ export async function POST(ctx: RequestContext) {
 | `retry.minDelay` | `'10s'` | The wait before the first retry |
 | `retry.maxDelay` | `'1h'` | The longest wait |
 | `timeout` | `'60s'` | How long one run may take; a run past it fails (and is retried) |
-| `concurrency` | 1 | Runs of this job at once, per process |
+| `concurrency` | 1 | Runs of this job at once, per process (per call of the consumer with [`cloudflare-queues`](#cloudflare-workers)) |
 | `schedule` | none | A cron expression: the job runs on it ([Schedules](#schedules)) |
 | `timezone` | UTC | The schedule's IANA time zone (`'Europe/London'`) |
+| `overlap` | `false` | Whether the schedule starts another run while the last one waits or runs ([Schedules](#schedules)) |
 
 ## Retries and dead letters
 
@@ -62,6 +63,15 @@ Delivery is at least once: a run that throws, returns an error or passes its `ti
 
 Each expired lease counts as an attempt, including when a worker stops abruptly. After the limit,
 the next worker records a dead letter without invoking the job again.
+
+A queue that fails for a moment costs no run: a job that has ended is noted again and again until that works, or until
+its lease is over (its `timeout` and 30 seconds).
+
+The queue has ten seconds for each answer. A database that fails over can lose a statement without a word, and a
+statement without an answer counts as failed then: the runner says so in the log and asks again, and
+`ctx.jobs.send()` throws `the queue did not answer in 10 s`. The job may be in the queue all the same. Sent with a
+`key`, it is not queued twice when you send it again. While the queue answers nothing at all, the server is
+[not ready](/docs/deployment#health-readiness-and-metrics). A server with `--jobs off` never asks, so it stays ready.
 
 After the last attempt the job is a dead letter, and [`handleError`](/docs/error-handling#reporting-errors) is called with `where: 'job'` and `job` (`id`, `name`, `attempt`, `attempts`):
 
@@ -74,6 +84,8 @@ export const handleError: HandleError = (failed) => {
 ```
 
 `ctx.jobs.failed(limit?)` lists the dead letters, newest first (100 by default; the memory driver keeps `jobs.maxFailed`, 1000), and `ctx.jobs.retry(id)` queues one again with its attempts counted from zero. `fyrqo jobs failed` and `fyrqo jobs retry <id>` do the same from the terminal.
+
+**Renaming or removing a job.** Jobs that wait under a name the build does not have stay in the queue: while a deployment goes on, the old version still runs them, and so it does when you take the deployment back. The server's log says how many there are, at its start and once an hour. Seven days after its time such a job becomes a dead letter, which `handleError` hears of. To run them all, keep the old module until its jobs are done. On Cloudflare Queues such a job is a dead letter at once. Two projects with one database each take the other's jobs for renamed ones: give each project a database or a schema of its own.
 
 ## Drivers
 
@@ -91,13 +103,13 @@ export default defineConfig({
 | Driver | Where jobs wait |
 | --- | --- |
 | `memory` (default) | In the process. Fine for development and tests; a queued job is lost on restart, and with several instances each runs its own |
-| `database` | A table in [`ctx.db`](/docs/storage) (`fyrqo_jobs`, created on first use): every instance shares it, and each job is taken by one. Any `Database` works: SQLite, D1, or your own driver ([Your own driver](/docs/storage#your-own-driver)) |
+| `database` | A table in [`ctx.db`](/docs/storage) (`fyrqo_jobs`, created on first use): every instance shares it, and each job is taken by one. Any `Database` works: SQLite, D1, or your own driver ([Your own driver](/docs/storage#your-own-driver)), on a database that knows `RETURNING`. Its `query` writes too: it takes the jobs |
 | `cloudflare-queues` | The Worker's own queue ([Cloudflare](#cloudflare-workers)) |
 | your own | `drivers.queue` in `src/hooks.ts`, see below |
 
 Fyrqo ships the queue interface and these drivers; a driver for another product (a broker, a hosted queue) is the app's or that product's code.
 
-**Your own queue** is any object with the methods of the `JobQueue` interface: `push`, `claim`, `complete`, `fail`, `release`, `failed`, `retry` and `lock`. Export it with your [other drivers](/docs/storage#your-own-driver), as the object or as a function of the environment that makes it. It takes the place of `jobs.driver`, on the TypeScript runtime:
+**Your own queue** is any object with the methods of the `JobQueue` interface: `push`, `claim`, `complete`, `fail`, `release`, `failed`, `retry` and `lock` (`unlock` and `names` are optional). Export it with your [other drivers](/docs/storage#your-own-driver), as the object or as a function of the environment that makes it. It takes the place of `jobs.driver`, on the TypeScript runtime:
 
 <!-- TypeScript runtime only: a driver of the Rust server is written in Rust -->
 ```ts title="src/hooks.ts"
@@ -132,8 +144,11 @@ export default job({
 - **Cron syntax:** five fields (minute, hour, day of month, month, day of week) with `*`, lists, ranges and steps (`*/15`, `1-5`, `MON-FRI`, `JAN`), or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. As in cron, a schedule that restricts both day fields runs when either matches. A schedule that can't be parsed is a warning, and the job is not scheduled.
 - **Once across instances.** Each tick takes a lock in the queue's store, so three servers on the `database` driver run the nightly report once, not three times.
 - **One app of several.** [Named apps](/docs/services#shared-jobs) with one `src/jobs` run its schedules in one of them.
-- **Time zones and clock changes.** A schedule in a time zone follows its local time. A job at a fixed time that a clock change skips (02:30 on the night the clock goes forward) runs right after the jump; one at a time that happens twice (when the clock goes back) runs once. Wildcard schedules (`*/15 * * * *`) run on real minutes.
-- **Missed runs.** A busy runner makes up the latest one. Where the host's own scheduler calls the app, each call looks back one hour for a run that nobody made, if all instances share the queue's locks: with the `database` driver, or a queue of your own (its `lock` has to hold for all instances). With `memory`, and with `cloudflare-queues` without `data.db`, only the minute of the call counts, because a new instance can't tell a missed run from one that was made. A run whose call comes a minute late, or not at all, is then left out. A failed enqueue releases the lock on built-in queues. A custom queue can implement `unlock(key, until)` to release that specific lease when its push fails.
+- **One run at a time.** While a run waits, goes on or waits for its next attempt, the schedule's next one is left out, on all instances, and the log has a line with `"event":"skipped"` for it. So a job that is slower than its schedule does not pile up. With `overlap: true` each run is queued. `cloudflare-queues` queues each run too.
+- **Time zones and clock changes.** A schedule in a time zone follows its local time. A job at a fixed time that a clock change skips (02:30 on the night the clock goes forward) runs right after the jump; one at a time that happens twice (when the clock goes back) runs once. Wildcard schedules (`*/15 * * * *`) run on real minutes. When a machine starts with a wrong clock and sets it right while the server runs, the next run comes by the new time.
+- **Missed runs.** A run whose time comes while no server is there (a restart, an outage) is made up for when one starts: the latest one, once, with a line in the log. That needs a queue whose locks all instances share: the `database` driver, or a queue of your own (its `lock` has to hold for all instances). A schedule that is new or has changed has missed nothing, and `fyrqo dev` makes no run up. With `memory` such a run is left out, as nobody remembers it.
+- **Missed runs on hosts with a scheduler of their own.** Each call of the host looks back one hour for a run that nobody made, if all instances share the queue's locks. With `memory`, and with `cloudflare-queues` without `data.db`, only the minute of the call counts, because a new instance can't tell a missed run from one that was made. A run whose call comes a minute late, or not at all, is then left out.
+- **When the queue fails** in the middle of queuing a run, the runner gives its lock back and queues the run again at the next look. A queue of your own does that with `unlock(key, until)`, which ends the lock that `lock` gave until that time.
 
 ## Where jobs run
 
@@ -154,9 +169,9 @@ bun dist/index.js --jobs off     # HTTP only: jobs it sends wait in the queue
 bun dist/index.js --jobs only    # the jobs and schedules, no HTTP
 ```
 
-With the `database` driver, run as many of each as you need. `--jobs off` on the `memory` driver is a warning: what that server queues stays in its memory.
+With the `database` driver, run as many of each as you need. Do this when a job works for long without a pause (images, many rows): on the TypeScript runtime it shares its thread with the requests of that process, and they wait. `--jobs off` on the `memory` driver is a warning: what that server queues stays in its memory.
 
-**Shutdown.** On a stop signal the runner takes no new jobs; running ones get the shutdown timeout (`server.shutdown.timeout`) to finish, then go back to the queue for another instance.
+**Shutdown.** On a stop signal the runner takes no new jobs; running ones get the shutdown timeout (`server.shutdown.timeout`) less a second to finish. Those that are still running then go back to the queue for another instance, before `onStop` runs. Their `ctx.signal` is aborted, and how they end on this server no longer counts.
 
 On native Rust builds that unwind on panic, a panic in a job handler counts as a failed attempt.
 Retries and dead letters follow the job's usual policy. Other jobs and schedules keep running.
@@ -168,7 +183,9 @@ Schedules become one [cron trigger](https://developers.cloudflare.com/workers/co
 
 With `jobs.driver: 'database'`, or a queue of your own, the trigger fires every minute, also when no job has a schedule: a retry and a delayed job wait in the queue until somebody looks. When your own config has a trigger for every minute, that one does it, and Fyrqo adds none.
 
-With `jobs.driver: 'cloudflare-queues'`, jobs go to a [queue](https://developers.cloudflare.com/queues/): the build adds its producer (binding `FYRQO_JOBS_QUEUE`, or `jobs.binding`) and consumer (queue `<worker name>-jobs`, or `jobs.queue`), and the Worker's `queue` handler runs the jobs. Cloudflare holds the retries and their delays (at most 12 hours); dead letters are kept in `ctx.db` when `data.db` is set (D1), else in the isolate's memory. A `key` is remembered in `ctx.kv` while its job waits. Create the queue once with `wrangler queues create <name>`. Another queue's batches still go to your own `queue` handler.
+With `jobs.driver: 'cloudflare-queues'`, jobs go to a [queue](https://developers.cloudflare.com/queues/): the build adds its producer (binding `FYRQO_JOBS_QUEUE`, or `jobs.binding`) and consumer (queue `<worker name>-jobs`, or `jobs.queue`), and the Worker's `queue` handler runs the jobs. Cloudflare holds the retries and their delays. It holds a message for 12 hours at most: a job with a longer delay comes back then, and is sent again with the rest of it. Dead letters are kept in `ctx.db` when `data.db` is set (D1), else in the isolate's memory. A `key` is remembered in `ctx.kv` while its job waits. Create the queue once with `wrangler queues create <name>`. Another queue's batches still go to your own `queue` handler.
+
+`concurrency` holds for each call of the consumer, which brings up to 10 jobs. When many jobs wait, Cloudflare makes several calls at once. For a job that must run alone, write the consumer in your own Wrangler config (`queues.consumers`), with the queue's name, `max_concurrency: 1` and `max_retries: 100`, as in the one that Fyrqo writes: Fyrqo counts the attempts itself, and Cloudflare drops a message that has no retries left. Fyrqo keeps a consumer that is there. A call ends after 15 minutes, so the jobs it has no time for go back to the queue, without a count of their attempts.
 
 Pages Functions run only `fetch`: there, jobs run after the request that sent them, and schedules don't tick. The Workers target (the default) runs both.
 

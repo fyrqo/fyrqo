@@ -2,7 +2,7 @@
  * The `database` driver: jobs in a table of any `Database` (`ctx.db`: SQLite, D1, or the app's own driver), safe for
  * several workers and instances. A job is claimed with a conditional update, so two workers never take the same run.
  */
-import { SHARED_RUN_TIMEOUT } from '#config/defaults'
+import { JOBS_QUEUE_TIMEOUT } from '#config/defaults-jobs'
 import { SharedRun, shared } from '#config/shared-run'
 import type { Database } from '#data'
 import type { JobRecord } from '#spec'
@@ -15,13 +15,25 @@ type Row = Record<string, unknown>
 const num = (v: unknown): number => (typeof v === 'number' ? v : Number(v ?? 0))
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
-/** A row as a job record. */
-function record(row: Row): JobRecord {
+/** Why a job cannot run when somebody has repaired its row by hand, and not well. */
+const UNREADABLE = 'its payload in the queue is not JSON'
+
+/** The payload of a row, `undefined` when it has none; or that it cannot be read. */
+function payloadOf(row: Row): { payload: unknown; unreadable?: true } {
   const text = str(row.payload)
+  try {
+    return { payload: text === undefined ? undefined : JSON.parse(text) }
+  } catch {
+    return { payload: undefined, unreadable: true }
+  }
+}
+
+/** A row as a job record. A payload that cannot be read is left out. */
+function record(row: Row, payload = payloadOf(row).payload): JobRecord {
   const job: JobRecord = {
     id: String(row.id),
     name: String(row.name),
-    payload: text === undefined ? undefined : JSON.parse(text),
+    payload,
     attempts: num(row.attempts),
     runAt: num(row.run_at),
     createdAt: num(row.created_at),
@@ -52,7 +64,7 @@ export function databaseQueue(db: Database): JobQueue {
     shared(
       () => ready,
       () => {
-        ready = new SharedRun(create, SHARED_RUN_TIMEOUT)
+        ready = new SharedRun(create, JOBS_QUEUE_TIMEOUT)
         return ready
       },
     )
@@ -81,15 +93,24 @@ export function databaseQueue(db: Database): JobQueue {
     async claim(name, limit, now, until) {
       await init()
       const t = Math.floor(now)
-      const due = await db.query<{ id: unknown }>(SQL.due, [name, t, t, limit])
+      const due = [name, t, t, limit]
+      // Most of the time there is none. That is a read, which waits for no writer.
+      const line = (await db.query<{ id: unknown }>(SQL.due, due)).map((row) => String(row.id))
+      if (line.length === 0) return []
       const out: JobRecord[] = []
-      for (const { id } of due) {
-        // Another worker may have taken it since the select: only a row this update changed is ours.
-        if ((await db.run(SQL.take, [Math.floor(until), id, t])).changes !== 1) continue
-        const [row] = await db.query<Row>(SQL.read, [id])
-        if (row) out.push(record(row))
+      for (const row of await db.query<Row>(SQL.take, [Math.floor(until), t, ...due])) {
+        const { payload, unreadable } = payloadOf(row)
+        const job = record(row, payload)
+        if (!unreadable) {
+          out.push(job)
+          continue
+        }
+        console.error(`[fyrqo] job ${name}: ${job.id} is a dead letter: ${UNREADABLE}`)
+        // One that is not noted now is met again after its lease.
+        await db.run(SQL.dead, [UNREADABLE, t, job.id, job.attempts]).catch(() => {})
       }
-      return out
+      // An update answers in an order of its own.
+      return out.sort((a, b) => line.indexOf(a.id) - line.indexOf(b.id))
     },
     async complete(id) {
       await init()
@@ -97,16 +118,16 @@ export function databaseQueue(db: Database): JobQueue {
     },
     async fail(job, error, runAt, now) {
       await init()
-      if (runAt === null) await db.run(SQL.dead, [error, Math.floor(now), job.id])
-      else await db.run(SQL.again, [Math.floor(runAt), error, job.id])
+      if (runAt === null) await db.run(SQL.dead, [error, Math.floor(now), job.id, job.attempts])
+      else await db.run(SQL.again, [Math.floor(runAt), error, job.id, job.attempts])
     },
     async release(jobs) {
       await init()
-      for (const job of jobs) await db.run(SQL.release, [job.id])
+      for (const job of jobs) await db.run(SQL.release, [job.id, job.attempts])
     },
     async failed(limit) {
       await init()
-      return (await db.query<Row>(SQL.failed, [limit])).map(record)
+      return (await db.query<Row>(SQL.failed, [limit])).map((row) => record(row))
     },
     async retry(id, now) {
       await init()
@@ -115,6 +136,12 @@ export function databaseQueue(db: Database): JobQueue {
     async unlock(key, until) {
       await init()
       await db.run(SQL.unlockTick, [key, Math.floor(until)])
+    },
+    async names(now) {
+      await init()
+      const t = Math.floor(now)
+      const rows = await db.query(SQL.names, [t, t])
+      return rows.map((row) => ({ name: String(row.name), jobs: num(row.jobs) }))
     },
     async lock(key, now, until) {
       await init()

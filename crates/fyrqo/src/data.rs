@@ -9,10 +9,12 @@ pub mod conformance;
 mod pace;
 pub(crate) use pace::{paced, too_soon};
 
+use crate::cache::locked;
+use crate::defaults as d;
 use crate::js::Value;
 use crate::{BoxFuture, MaybeSend, MaybeSync, Result};
 use futures_util::future::{Either, select};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 /// Key-value storage: values are JSON, with an optional time to live (seconds).
@@ -228,16 +230,94 @@ pub fn decode(text: &str) -> Result<Value> {
     Ok(crate::js::parse(text)?)
 }
 
+/// The answers to idempotency keys. Clients choose the keys, so any number of them can come: the oldest are dropped
+/// first.
+#[derive(Default)]
+struct Answers {
+    kept: HashMap<Arc<str>, Answer>,
+    /// The keys by when they were written.
+    order: BTreeMap<u64, Arc<str>>,
+    written: u64,
+    /// The last one looked at for its expiry.
+    looked: u64,
+    bytes: u64,
+    /// The first one that had to go is told.
+    told: bool,
+}
+
+struct Answer {
+    text: String,
+    expires: Option<f64>,
+    number: u64,
+}
+
+impl Answers {
+    fn get(&mut self, key: &str) -> Option<String> {
+        if self.kept.get(key).is_some_and(|answer| expired(answer.expires)) {
+            self.delete(key);
+        }
+        self.kept.get(key).map(|answer| answer.text.clone())
+    }
+
+    fn delete(&mut self, key: &str) {
+        if let Some(answer) = self.kept.remove(key) {
+            self.order.remove(&answer.number);
+            self.bytes -= (key.len() + answer.text.len()) as u64;
+        }
+    }
+
+    fn set(&mut self, key: &str, text: String, ttl: Option<f64>) {
+        // Faster than they come.
+        for _ in 0..2 {
+            let next = self.order.range(self.looked + 1..).next().map(|(number, key)| (*number, key.clone()));
+            self.looked = next.as_ref().map_or(0, |(number, _)| *number);
+            if let Some((_, key)) = next.filter(|(_, key)| self.kept.get(key).is_some_and(|a| expired(a.expires))) {
+                self.delete(&key);
+            }
+        }
+        // Written again, it is the newest.
+        self.delete(key);
+        let bytes = (key.len() + text.len()) as u64;
+        let fits = bytes <= d::IDEMPOTENCY_MAX_BYTES;
+        let mut full = !fits;
+        while fits
+            && (self.kept.len() as u64 >= d::IDEMPOTENCY_MAX_ENTRIES || self.bytes + bytes > d::IDEMPOTENCY_MAX_BYTES)
+        {
+            full = true;
+            let Some((_, oldest)) = self.order.pop_first() else { break };
+            self.delete(&oldest);
+        }
+        if fits {
+            self.written += 1;
+            self.bytes += bytes;
+            let key: Arc<str> = key.into();
+            self.order.insert(self.written, key.clone());
+            self.kept.insert(key, Answer { text, expires: expires_at(ttl), number: self.written });
+        }
+        if full && !std::mem::replace(&mut self.told, true) {
+            eprintln!(
+                "[fyrqo] ctx.kv in memory has no room for more Idempotency-Keys, so the oldest are dropped before their `ttl` and a repeat of one runs again. Keep them in a stored driver (`data.kv`), and limit such routes with `rateLimit`."
+            );
+        }
+    }
+}
+
 /// KV in memory, per process.
 #[derive(Default)]
 pub struct MemoryKv {
     map: Mutex<HashMap<String, (String, Option<f64>)>>,
     sweep_at: std::sync::atomic::AtomicUsize,
+    answers: Mutex<Answers>,
 }
 
 impl MemoryKv {
     pub fn new() -> MemoryKv {
         MemoryKv::default()
+    }
+
+    /// Where `key` is when it is an answer to an idempotency key.
+    fn answers(&self, key: &str) -> Option<std::sync::MutexGuard<'_, Answers>> {
+        key.starts_with(d::IDEMPOTENCY_KV_PREFIX).then(|| locked(&self.answers))
     }
 
     /// Counts one more under `key` in one step: after `found` when others counted further.
@@ -264,19 +344,24 @@ impl MemoryKv {
 
 impl KvStore for MemoryKv {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Value>> {
-        let found = self.map.lock().ok().and_then(|mut m| match m.get(key) {
-            Some((_, e)) if expired(*e) => {
-                m.remove(key);
-                None
-            }
-            Some((v, _)) => Some(v.clone()),
-            None => None,
-        });
+        let found = match self.answers(key) {
+            Some(mut answers) => answers.get(key),
+            None => self.map.lock().ok().and_then(|mut m| match m.get(key) {
+                Some((_, e)) if expired(*e) => {
+                    m.remove(key);
+                    None
+                }
+                Some((v, _)) => Some(v.clone()),
+                None => None,
+            }),
+        };
         Box::pin(async move { found.map_or(Ok(Value::Null), |t| decode(&t)) })
     }
     fn set<'a>(&'a self, key: &'a str, value: &'a Value, ttl: Option<f64>) -> BoxFuture<'a, Result<()>> {
         let r = encode(value).map(|text| {
-            if let Ok(mut m) = self.map.lock() {
+            if let Some(mut answers) = self.answers(key) {
+                answers.set(key, text, ttl);
+            } else if let Ok(mut m) = self.map.lock() {
                 self.keep(&mut m, key, text, ttl);
             }
         });
@@ -287,7 +372,9 @@ impl KvStore for MemoryKv {
         Box::pin(async move { Ok(count) })
     }
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>> {
-        if let Ok(mut m) = self.map.lock() {
+        if let Some(mut answers) = self.answers(key) {
+            answers.delete(key);
+        } else if let Ok(mut m) = self.map.lock() {
             m.remove(key);
         }
         Box::pin(async { Ok(()) })
@@ -363,5 +450,45 @@ impl DbCalls<'_> {
     /// `db.dialect`: its name, or `undefined`.
     pub fn dialect(&self) -> Value {
         self.0.dialect().map_or(Value::Undefined, Value::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_executor::block_on;
+
+    #[test]
+    fn memory_keeps_the_newest_answers_to_idempotency_keys_and_all_that_is_not_one() {
+        let kv = MemoryKv::new();
+        let id = |n: &str| format!("{}:{n}", d::IDEMPOTENCY_KV_PREFIX);
+        let set = |key: &str, value: &str| block_on(kv.set(key, &Value::str(value), Some(60.0))).unwrap();
+        let get = |key: &str| block_on(kv.get(key)).unwrap();
+        set("own", "value");
+        set(&id("0"), "first");
+        set(&id("1"), "second");
+        // Written again, it is not the oldest any more.
+        set(&id("0"), "again");
+        (2..d::IDEMPOTENCY_MAX_ENTRIES).for_each(|n| set(&id(&n.to_string()), "x"));
+        assert_eq!(get(&id("1")).to_js_string(), "second");
+        assert!(!locked(&kv.answers).told);
+        set(&id("new"), "one more");
+        assert!(get(&id("1")).is_nullish() && locked(&kv.answers).told);
+        assert_eq!(["0", "2", "new"].map(|n| get(&id(n)).to_js_string()), ["again", "x", "one more"]);
+        // Large ones: a third of the bytes each.
+        let most = usize::try_from(d::IDEMPOTENCY_MAX_BYTES).unwrap();
+        let large = "x".repeat(most / 3 - 100);
+        ["a", "b", "c", "d"].iter().for_each(|n| set(&id(n), &large));
+        assert_eq!(["new", "a", "b", "c", "d"].map(|n| get(&id(n)).truthy()), [false, false, true, true, true]);
+        // One that never fits is not kept, and takes no other's place.
+        set(&id("d"), &"x".repeat(most));
+        assert_eq!(["b", "c", "d"].map(|n| get(&id(n)).truthy()), [true, true, false]);
+        // What is deleted makes room.
+        block_on(kv.delete(&id("c"))).unwrap();
+        set(&id("e"), &large);
+        assert_eq!(["b", "c", "e"].map(|n| get(&id(n)).truthy()), [true, false, true]);
+        assert_eq!(get("own").to_js_string(), "value");
+        let answers = locked(&kv.answers);
+        assert_eq!((answers.kept.len(), answers.order.len()), (2, 2));
     }
 }

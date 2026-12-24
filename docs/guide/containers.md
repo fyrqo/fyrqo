@@ -199,10 +199,12 @@ On a read-only root filesystem, mount a volume at that path.
 | Probe | Path | 200 | 503 |
 | --- | --- | --- | --- |
 | liveness | `/_fyrqo/health` | the process serves | shutdown has begun |
-| readiness | `/_fyrqo/ready` | `init` in `src/hooks.ts` has finished | before that, after `init` threw until a later try works, and during shutdown |
+| readiness | `/_fyrqo/ready` | `init` in `src/hooks.ts` has finished | before that, after `init` threw until a later try works, while the queue of the app's jobs does not answer, and during shutdown |
 
 - **Probes don't wait in the queue.** At the CPU limit (`server.reserve`), requests wait in a queue, but probes,
-  metrics and profiles answer at once. A busy pod is not restarted for being busy.
+  metrics and profiles answer at once. A busy pod is not restarted for being busy. A probe still waits for the page that
+  is being made right now, and in the first seconds of a peak for several of them: give it more time than the one second
+  that Kubernetes has as the default (`timeoutSeconds`, below).
 - **A failed `init` doesn't restart the pod.** The pod stays alive, is not ready, and tries `init` again: after
   1 second, 2, 4 and so on, up to 30. It becomes ready when, say, the database is back. A rollout waits at that pod
   meanwhile. The server's log says why `init` failed, once for each try.
@@ -239,12 +241,14 @@ Leave `admin` out of the Service's ports; a Prometheus `PodMonitor` scrapes the 
 On `SIGTERM` (or `SIGINT`), both runtimes:
 
 1. stop accepting connections;
-2. answer 503 on both probes;
-3. wait for in-flight requests, `ctx.defer` work, `audit` and `handleError` hooks, and running jobs;
+2. answer 503 on both probes, and end the connections to the app's channels, each with its `leave`;
+3. wait for in-flight requests, answers that are still streamed, `ctx.defer` work, `audit` and `handleError` hooks, and
+   running jobs. An event stream of the app's own (`text/event-stream`) may never end, so nothing waits for it;
 4. run `onStop`, then send the spans that still wait for the collector (at most `server.telemetry.stopTimeout` ms, 2000);
 5. close what is left, and exit.
 
-All of it takes at most `server.shutdown.timeout` ms (10000). Jobs that didn't finish go back to the queue.
+All of it takes at most `server.shutdown.timeout` ms (10000). Step 3 ends a second before that (at half of a timeout
+below two seconds): jobs that didn't finish then go back to the queue, and `onStop` has the time that is left.
 
 A signal that comes again changes nothing: what is in flight still finishes. So it doesn't matter whether your service
 manager signals one process or all of them (systemd does by default), or signals twice. Only at a terminal does a
@@ -305,9 +309,11 @@ spec:
           livenessProbe:
             httpGet: { path: /_fyrqo/health, port: http }
             periodSeconds: 10
+            timeoutSeconds: 5
           readinessProbe:
             httpGet: { path: /_fyrqo/ready, port: http }
             periodSeconds: 5
+            timeoutSeconds: 5
           lifecycle:
             preStop:
               sleep: { seconds: 5 }
@@ -321,6 +327,16 @@ spec:
   ports:
     - { name: http, port: 80, targetPort: http }
 ```
+
+An ingress in front of the Service ends HTTPS and tells the server who the visitor is in headers, which the server
+reads when you say so:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({ server: { trustProxy: 1 } })
+```
+
+Count a load balancer before the ingress too. Without this setting, rate limits count all visitors as one, `ctx.url`
+says `http:`, and older browsers cannot post your forms: [Forwarded request headers](/docs/deployment#forwarded-request-headers).
 
 ### While a release rolls out
 

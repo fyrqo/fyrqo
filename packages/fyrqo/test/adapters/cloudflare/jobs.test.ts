@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addJobs, workerJobs } from '../../../src/adapters/cloudflare/jobs.ts'
 import { workerEntry } from '../../../src/adapters/cloudflare/worker.ts'
-import { JOB_ATTEMPTS } from '../../../src/config/defaults.ts'
 
 const work = mkdtempSync(join(tmpdir(), 'fyrqo-worker-jobs-'))
 afterAll(() => rmSync(work, { recursive: true, force: true }))
@@ -12,7 +11,7 @@ afterAll(() => rmSync(work, { recursive: true, force: true }))
 test('where jobs wait in a store, a cron looks for them every minute: a retry has nobody else', async () => {
   const [minutely, daily] = [['* * * * *'], ['0 2 * * *']]
   const own = 'export const drivers = { queue: () => ({}) }'
-  const queue = { name: 'shop-jobs', binding: 'FYRQO_JOBS_QUEUE', retries: JOB_ATTEMPTS }
+  const queue = { name: 'shop-jobs', binding: 'FYRQO_JOBS_QUEUE' }
   type Made = Awaited<ReturnType<typeof workerJobs>>
   const cases: [name: string, schedule: string, driver: string, more: string, want: Made][] = [
     ['database', '', 'database', '', { crons: minutely }],
@@ -49,7 +48,7 @@ test("the jobs' crons join the app's own, and the jobs queue gets a producer and
   }
   const { config, added, others, notes } = addJobs(app, {
     crons: ['15 * * * *'],
-    queue: { name: 'shop-jobs', binding: 'FYRQO_JOBS_QUEUE', retries: 5 },
+    queue: { name: 'shop-jobs', binding: 'FYRQO_JOBS_QUEUE' },
   })
   expect(added).toEqual(['15 * * * *'])
   expect(others).toEqual(['0 3 * * *'])
@@ -59,14 +58,15 @@ test("the jobs' crons join the app's own, and the jobs queue gets a producer and
       { binding: 'EMAILS', queue: 'emails' },
       { binding: 'FYRQO_JOBS_QUEUE', queue: 'shop-jobs' },
     ],
-    consumers: [{ queue: 'emails' }, { queue: 'shop-jobs', max_retries: 5 }],
+    // Fyrqo counts the runs, and Cloudflare never drops a job before.
+    consumers: [{ queue: 'emails' }, { queue: 'shop-jobs', max_retries: 100 }],
   })
   expect(notes.join('\n')).toContain('wrangler queues create shop-jobs')
   // The app's own config is not changed, and what it already has is kept as written.
   expect(app.triggers.crons).toEqual(['0 3 * * *'])
   const again = addJobs(config, {
     crons: ['15 * * * *'],
-    queue: { name: 'shop-jobs', binding: 'FYRQO_JOBS_QUEUE', retries: 5 },
+    queue: { name: 'shop-jobs', binding: 'FYRQO_JOBS_QUEUE' },
   })
   // The app has the jobs' cron itself: its own handler gets it too.
   expect(again.added).toEqual([])

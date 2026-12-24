@@ -1473,6 +1473,10 @@
         "timezone": {
           "type": "string",
           "description": "The schedule's IANA time zone. Default UTC."
+        },
+        "overlap": {
+          "type": "boolean",
+          "description": "Whether a tick queues a run while the last one waits or runs. Default false."
         }
       },
       "required": ["attempts", "backoff", "minDelay", "maxDelay", "timeout", "concurrency"],
@@ -1712,6 +1716,12 @@
         "key": {
           "$ref": "#/$defs/RateLimitKey",
           "description": "Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together)."
+        },
+        "ipv6Prefix": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 128,
+          "description": "How many bits of an IPv6 address are one client. Default 64."
         }
       },
       "required": ["limit", "window"],
@@ -2291,6 +2301,10 @@
           "$ref": "#/$defs/ForwardedHeaders",
           "description": "Header family written by the trusted proxy."
         },
+        "forwardedHost": {
+          "type": "boolean",
+          "description": "Take the site's host from `X-Forwarded-Host`, not from `Host`: for a proxy that changes `Host` and writes this header itself. A visitor can send it through any other. Off by default."
+        },
         "trustProxy": {
           "anyOf": [
             {
@@ -2301,7 +2315,7 @@
               "minimum": 0
             }
           ],
-          "description": "Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default."
+          "description": "Trust the `X-Forwarded-*` (or `Forwarded`) headers of the proxies in front: their number. The visitor's address is the entry that the first of them wrote. `true` takes the first entry of all, which a visitor can write unless the proxy replaces the header. Off by default."
         },
         "requestId": {
           "anyOf": [
@@ -2740,7 +2754,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991,
-          "description": "Milliseconds in-flight requests get to finish. Default 10 000."
+          "description": "Milliseconds a stop takes at most. Requests and jobs have all but the last second of it. Default 10 000."
         }
       },
       "description": "Graceful shutdown on signals: stop accepting, finish in-flight requests, exit."

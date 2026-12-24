@@ -97,6 +97,7 @@ const running = await serve(
     health: true,
     requestId: true,
     trustProxy: 1,
+    forwardedHost: true,
     limits: { bodyBytes: 1000 },
     shutdown: { timeout: 3000 },
     metrics: true,

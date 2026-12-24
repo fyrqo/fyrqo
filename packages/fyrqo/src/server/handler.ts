@@ -8,9 +8,10 @@ import {
   TRAILING_SLASH,
 } from '#config/defaults'
 import { wantsNonce } from '#config/headers'
-import { logError } from '#config/log'
+import { BROKEN_ANSWER, logError } from '#config/log'
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
 import { createData, createPubSub, createQueue, deferredKv } from '#data'
+import { closeChannels } from '#realtime/server'
 import {
   type Cookies,
   contextStores,
@@ -23,7 +24,7 @@ import {
   withPluginValues,
 } from '#router'
 import { unlessError } from '#router/answers'
-import { bindCodecs, bindErrors, buffered } from '#router/codecs'
+import { bindCodecs, bindErrors, bodies, buffered } from '#router/codecs'
 import { folderParams } from '#router/match'
 import { verifyHookLists } from '#router/rules'
 import type * as Spec from '#spec'
@@ -43,12 +44,12 @@ import { answerElsewhere } from './elsewhere.ts'
 import { etagCode } from './etag.ts'
 import { type I18nRuntime, pageFile, redirectTo, requestLocale } from './i18n.ts'
 import { idempotencyCode } from './idempotency.ts'
-import { inRequest } from './in-request.ts'
+import { askedOf, inRequest } from './in-request.ts'
 import { appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
 import { fromThrown, renderPage } from './pages.ts'
-import { field, platformEnv, platformTls } from './platform.ts'
+import { field, platformEnv, platformTls, watchBody } from './platform.ts'
 import { rateLimitCode } from './rate-limit.ts'
 import {
   clientAddress,
@@ -167,7 +168,13 @@ export function createAppHandler(app: App): Handler {
   /** The latest platform `env` (Workers bindings are the same object for every request). */
   let bindings: Record<string, unknown> | undefined
   // The app's own drivers (`drivers` in src/hooks.ts) are made on first use, once the host's bindings are known.
-  const data = createData(app.options?.data, () => bindings, app.hooks?.drivers)
+  const data = createData(
+    app.options?.data,
+    () => bindings,
+    app.hooks?.drivers,
+    undefined,
+    code.idempotency?.keys,
+  )
   // The broker between instances (`drivers.pubsub`), if the app has one: `sync` stores and channel rooms use it.
   const pubsub = createPubSub(app.hooks?.drivers, () => bindings)
   installStoreSync(pubsub)
@@ -211,7 +218,7 @@ export function createAppHandler(app: App): Handler {
     : undefined
   /** `api`: the security schemes and versions requests are checked and routed by (RFC 0019). */
   const apiOptions = app.options?.api
-  const retry = code.idempotency?.(apiOptions, code.idempotencyTtl)
+  const retry = code.idempotency?.replays(apiOptions, code.idempotencyTtl)
   /** `app.trailingSlash`: where `/about/` and `/about` lead. */
   const slashes = app.options?.trailingSlash ?? TRAILING_SLASH
   /** `app.csrf`: refuse form posts from other sites (on unless `false`). */
@@ -372,19 +379,34 @@ export function createAppHandler(app: App): Handler {
           return routed
         }
       : (ctx: HookContext): Promise<Response> => dispatch(ctx, headers, loc)
-    const answer = hook
-      ? async (): Promise<Response> => {
-          let own: Response
-          try {
-            own = unlessError(await hook({ ctx: base, resolve: run }))
-          } catch (e) {
-            own = await fromThrown(pages, e, unrouted(base), headers, null)
-          }
-          return loc && own.headers.get('location') !== sent ? localized(own, base) : own
-        }
-      : (): Promise<Response> => run(base)
-    const response = await inRequest(url, platform, loaded, waitFor, answer, deferred)
-    return ownAnswer(request, response, loaded, fromCookie)
+    const failed = (e: unknown, sent = headers): Promise<Response> =>
+      fromThrown(pages, e, unrouted(base), sent, null)
+    const answer =
+      loaded && 'failure' in loaded
+        ? (): Promise<Response> => failed(loaded.failure)
+        : hook
+          ? async (): Promise<Response> => {
+              let own: Response
+              try {
+                own = unlessError(await hook({ ctx: base, resolve: run }))
+              } catch (e) {
+                own = await failed(e)
+              }
+              return loc && own.headers.get('location') !== sent ? localized(own, base) : own
+            }
+          : (): Promise<Response> => run(base)
+    const at = { app, ctx: base, status: 200 }
+    const response = ownAnswer(
+      request,
+      await inRequest(at, platform, loaded, waitFor, answer, failed, deferred),
+      loaded,
+      fromCookie,
+    )
+    at.status = response.status
+    // One that is whole already can't break, and a page tells of its own regions.
+    if (!bodies.has(response))
+      watchBody(platform, response, (e) => report(e, base, 'stream', at.status, BROKEN_ANSWER))
+    return response
   }
 
   /** Redirects to the page in this locale, and `Vary` for a route's pages whose locale was detected (`loc`). */
@@ -722,8 +744,15 @@ export function createAppHandler(app: App): Handler {
     return i18n && kind === 'page' ? pageFile(i18n, request, address, platform) : { path }
   }
   if (jobs) respond.jobs = jobs
+  const { channels } = app
+  if (channels) respond.closeChannels = () => closeChannels(channels)
   if (init) respond.init = (env) => init.run(env)
   if (app.workers) respond.workers = app.workers
+  respond.failed = (error, where, what) => {
+    const at = askedOf(app)
+    if (at) report(error, at.ctx, where, at.status, what)
+    return at !== undefined
+  }
   // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
   const life = app.lifecycle?.(respond, app, (env) => {
     // The app starts before the first request is handled: its stores may be bindings of this `env`.

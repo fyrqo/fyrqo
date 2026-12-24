@@ -96,7 +96,9 @@ export async function serveStatic(
   if (slashed) pathname = slash.path
   if (!(options.dotfiles ?? STATIC_DOTFILES) && hidden(pathname)) return null
   const index = options.index ?? INDEX_FILE
-  const pretty = !extension(pathname) && (options.htmlExtension ?? STATIC_HTML_EXTENSION)
+  // A name with an ending is a file's: the disk says whether it is there now.
+  const ending = extension(pathname) !== ''
+  const pretty = !ending && (options.htmlExtension ?? STATIC_HTML_EXTENSION)
   const candidates =
     pathname === '/'
       ? index
@@ -123,6 +125,7 @@ export async function serveStatic(
   const root = normalize(options.dir)
   const { endpoints = {} } = options
   for (const candidate of candidates) {
+    if (!ending && files.has?.(candidate) === false) continue
     const path = normalize(join(root, candidate))
     if (path !== root && !path.startsWith(root.endsWith(sep) ? root : root + sep)) return null
     const info = await files.stat(path)
@@ -168,6 +171,9 @@ function pagePath(file: string, index: string | false): string {
   const path = index && file.endsWith(`/${index}`) ? file.slice(0, -index.length) : file
   return path.replace(/\.html$/, '').replace(/(.)\/$/, '$1') || '/'
 }
+
+/** The answers that are a file as it lies there: while one goes out, the server waits for nobody but the client. */
+export const fileAnswers = new WeakSet<Response>()
 
 const CACHE_DEFAULT: ReadonlySet<string> = new Set(['cache-control'])
 
@@ -233,5 +239,7 @@ function respond(
   headers.set('content-length', String(end - start + 1))
   if (range) headers.set('content-range', `bytes ${start}-${end}/${info.size}`)
   const body = request.method === 'HEAD' ? null : files.body(path, start, end)
-  return new Response(body, { status: range ? 206 : 200, headers })
+  const response = new Response(body, { status: range ? 206 : 200, headers })
+  fileAnswers.add(response)
+  return response
 }

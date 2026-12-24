@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ipBytes, ipText } from '#config/ip'
 import {
   bits,
   children,
@@ -17,7 +18,7 @@ import {
   utf8,
 } from '../../src/serve/der.ts'
 import { selfSignedFiles } from '../../src/serve/hosts/certs.ts'
-import { certificateFacts, ipBytes, ipText, peerOf, selfSigned } from '../../src/serve/x509.ts'
+import { certificateFacts, peerOf, selfSigned } from '../../src/serve/x509.ts'
 
 const fixtures = join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures')
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-x509-'))

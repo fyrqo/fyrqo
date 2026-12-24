@@ -23,7 +23,7 @@ const span = (): ServerSpan => ({
   error: false,
 })
 
-type Answer = (signal: AbortSignal) => Response | Promise<Response>
+type Answer = (signal: AbortSignal, spans: number) => Response | Promise<Response>
 
 /** An exporter to a collector that answers `answer()`: the paths it was asked for, and the spans in each. */
 function exporting(answer: Answer, metrics = false) {
@@ -31,11 +31,11 @@ function exporting(answer: Answer, metrics = false) {
   const send = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const spans = String(init?.body).split('"spanId"').length - 1
     calls.push({ path: new URL(String(input)).pathname, spans })
-    return answer(init?.signal ?? new AbortController().signal)
+    return answer(init?.signal ?? new AbortController().signal, spans)
   }
   const exporter = new Exporter({
     endpoint: 'http://collector:4318',
-    serviceName: 'shop',
+    resource: { 'service.name': 'shop' },
     headers: {},
     fetch: Object.assign(send, { preconnect: fetch.preconnect }),
     interval: 60_000,
@@ -186,6 +186,52 @@ describe('a collector that answers with an error', () => {
   })
 })
 
+describe('a request too large for the collector', () => {
+  test('goes in halves, and the next ones are that small too', async () => {
+    const small: Answer = (_, spans) => new Response('{}', { status: spans > 150 ? 413 : 200 })
+    const { exporter, calls, record } = exporting(small, true)
+    await record(BATCH)
+    await exporter.flush()
+    const sent = calls.filter((c) => c.path === '/v1/traces').map((c) => c.spans)
+    expect(sent).toEqual([512, 256, 128, 128, 128, 128])
+    await record(128)
+    await exporter.flush()
+    expect(calls.filter((c) => c.path === '/v1/traces').at(-1)?.spans).toBe(128)
+    expect(exporter.dropped).toBe(0)
+    expect(said).toEqual([
+      '[fyrqo] telemetry: 512 spans in one request are too large for the collector (413): sending at most 256',
+      '[fyrqo] telemetry: 256 spans in one request are too large for the collector (413): sending at most 128',
+    ])
+    await exporter.stop(0)
+  })
+
+  test('a single span that it refuses is lost, and the next ones are sent', async () => {
+    let first = true
+    const { exporter, calls, record } = exporting(() => {
+      const code = first ? 413 : 200
+      first = false
+      return new Response('{}', { status: code })
+    })
+    await record(1)
+    await exporter.flush()
+    await record(2)
+    await exporter.flush()
+    expect(calls.map((c) => c.spans)).toEqual([1, 2])
+    expect(exporter.dropped).toBe(1)
+    await exporter.stop(0)
+  })
+
+  test('what a visitor writes does not make it so: each text has a limit', async () => {
+    const { exporter } = exporting(status(200))
+    const long = { ...span(), attributes: { 'user_agent.original': 'x'.repeat(7000), n: 1 } }
+    exporter.record(long)
+    const body = JSON.stringify(exporter.tracesBody([long]))
+    expect(body).toContain(`"${'x'.repeat(512)}"`)
+    expect(body).toContain('{"key":"n","value":{"intValue":"1"}}')
+    await exporter.stop(0)
+  })
+})
+
 describe('a stop', () => {
   test('sends what is left and the metrics, even in a pause', async () => {
     let up = false
@@ -206,11 +252,11 @@ describe('a stop', () => {
 
   test('waits its time for a collector that never answers, then drops what is left and says so', async () => {
     let ended = false
-    const { exporter, record } = exporting((signal) => {
+    const { exporter, record } = exporting((signal, spans) => {
       signal.addEventListener('abort', () => {
         ended = true
       })
-      return silent(signal)
+      return silent(signal, spans)
     })
     await record(BATCH + 10)
     const started = Date.now()

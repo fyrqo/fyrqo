@@ -3,6 +3,7 @@
  * what a client certificate says (`ctx.tls.peer`). The Rust server does the same with rcgen and its own reader; the
  * shared vectors in `crates/fyrqo/tests/fixtures/x509-peers.json` keep the two readings equal.
  */
+import { ipBytes, ipText } from '#config/ip'
 import type { TlsPeer } from '#spec'
 import {
   bits,
@@ -43,64 +44,6 @@ const SHORT_NAMES: Record<string, string> = {
   '2.5.4.9': 'STREET',
   '0.9.2342.19200300.100.1.25': 'DC',
   '0.9.2342.19200300.100.1.1': 'UID',
-}
-
-const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/
-
-/** IPv6 as 16 bytes, from the 8 groups of its canonical form; `undefined` when it isn't one. */
-function ipv6Bytes(text: string): Uint8Array | undefined {
-  // Only what an IPv6 address is made of: the URL parser below would take `::1]/x` as `::1`.
-  if (!/^[0-9A-Fa-f:.]+$/.test(text)) return undefined
-  let host: string
-  try {
-    host = new URL(`http://[${text}]/`).hostname.slice(1, -1)
-  } catch {
-    return undefined
-  }
-  const [head = '', tail] = host.split('::')
-  const left = head ? head.split(':') : []
-  const right = tail ? tail.split(':') : []
-  const groups = [...left, ...Array(8 - left.length - right.length).fill('0'), ...right]
-  const out = new Uint8Array(16)
-  groups.forEach((g, i) => {
-    const v = Number.parseInt(g, 16)
-    out[i * 2] = v >> 8
-    out[i * 2 + 1] = v & 0xff
-  })
-  return out
-}
-
-/** An IP address's bytes (4 or 16); `undefined` for a host name. */
-export function ipBytes(text: string): Uint8Array | undefined {
-  if (IPV4.test(text)) return Uint8Array.from(text.split('.'), Number)
-  return text.includes(':') ? ipv6Bytes(text) : undefined
-}
-
-/**
- * An address as both runtimes write it: IPv4 dotted, IPv6 in RFC 5952's form (lowercase, the first longest run of
- * zero groups as `::`, hex groups only).
- */
-export function ipText(bytes: Uint8Array): string | undefined {
-  if (bytes.length === 4) return Array.from(bytes).join('.')
-  if (bytes.length !== 16) return undefined
-  const groups = Array.from(
-    { length: 8 },
-    (_, i) => ((bytes[i * 2] ?? 0) << 8) | (bytes[i * 2 + 1] ?? 0),
-  )
-  let best = -1
-  let bestLen = 1
-  for (let i = 0; i < 8; ) {
-    let j = i
-    while (j < 8 && groups[j] === 0) j++
-    if (j - i > bestLen) {
-      best = i
-      bestLen = j - i
-    }
-    i = j === i ? i + 1 : j
-  }
-  const h = (gs: number[]): string => gs.map((g) => g.toString(16)).join(':')
-  if (best < 0) return h(groups)
-  return `${h(groups.slice(0, best))}::${h(groups.slice(best + bestLen))}`
 }
 
 /** A name as a certificate holds it: the canonical address for an IP, the name itself otherwise. */

@@ -16,11 +16,12 @@ import { SharedRun, shared } from '#config/shared-run'
 import { randomHex, sameSecret } from '#config/text'
 import type { PubSub } from '#data'
 import { resolveSchema } from '#openapi'
-import type { Before, Platform } from '#router'
+import type { Platform } from '#router'
 import { dataOf, unlessError } from '#router/answers'
 import type { RealtimeOptions } from '#spec'
 import { type Contract, type Given, isReserved, type Sent, type ServerEvents } from './channel.ts'
 import { type Comparison, comparison } from './check.ts'
+import type { ChannelModule, Conn } from './module.ts'
 import {
   CHANNEL_TOKEN_HEADER,
   type ClientFrame,
@@ -35,61 +36,8 @@ import {
 import { pubsubRelay } from './relay.ts'
 import { Room, type Way } from './way.ts'
 
-/**
- * What a channel handler receives: this connection, its rooms, and the request it came from. `Conn<typeof contract>`
- * sends the contract's `server` events only, with their data.
- */
-export interface Conn<T = Contract> {
-  /**
-   * Unique per connection. Every connection is also in the room `conn:<id>`. Not a secret: it may
-   * be shown to others (the SSE transport authorizes its POSTs with a separate token).
-   */
-  readonly id: string
-  /** `ctx.locals` from hooks: `src/hooks.ts`'s `before` and the channel's own run before it connects. */
-  readonly locals: Record<string, unknown>
-  /** Route-like params: `{ name }` of the channel. */
-  readonly url: URL
-  /** The host's bindings for the request that opened this connection (`ctx.platform`). */
-  readonly platform: Platform
-  /** This connection's presence data (`set()` it; others see it in `presence()`). */
-  readonly data: unknown
-  /** Sends an event to this connection. */
-  emit<K extends keyof ServerEvents<T> & string>(
-    event: K,
-    ...data: Sent<Given<ServerEvents<T>[K]>>
-  ): void
-  join(room: string): void
-  leave(room: string): void
-  /** Sends to everyone in a room (this connection too, if it is in it). */
-  to(room: string): Pick<Conn<T>, 'emit'>
-  /** Sends to every connection of this channel. */
-  broadcast<K extends keyof ServerEvents<T> & string>(
-    event: K,
-    ...data: Sent<Given<ServerEvents<T>[K]>>
-  ): void
-  /** Presence data of a room's members, in join order. */
-  presence(room: string): unknown[]
-  set(data: unknown): void
-}
-
-export interface ChannelModule {
-  contract?: Contract
-  /**
-   * Run when a connection opens, after `src/hooks.ts`'s `before` (RFC 0019 §6): one can refuse it (a `Response` or
-   * `error(…)`, thrown or returned) or add to `locals`.
-   */
-  before?: readonly Before[]
-  /** Runs once the hooks let a connection through: a `Response` or `error(…)`, thrown or returned, still refuses it. */
-  join?: (conn: Conn) => unknown
-  /**
-   * Runs once for each connection that `join` let in, after the last of its messages. Also when the visitor left while
-   * `join` ran.
-   */
-  leave?: (conn: Conn) => unknown
-  [handler: string]: unknown
-}
-
 export type { RealtimeOptions } from '#spec'
+export type { ChannelModule, Conn } from './module.ts'
 
 type HttpLike = { status: number; message: string }
 const isHttp = (e: unknown): e is HttpLike =>
@@ -130,6 +78,8 @@ export class Session {
   token: string | null = null
   /** Runs after each frame is handled (the Durable Object host saves the connection's state). */
   afterFrame: (() => void) | null = null
+  /** Ends the connection from here, as its transport does that. */
+  hangUp: (() => void) | null = null
   readonly platform: Platform
   constructor(
     readonly id: string,
@@ -294,6 +244,23 @@ export class Session {
         `[fyrqo] channel ${this.url.pathname}: ${this.inbox.length} messages of a client that left were let go: the one before them takes more than ${REALTIME_CLOSE_TIMEOUT} ms.`,
       )
     if (this.hub.remove(this)) await this.leave()
+  }
+
+  /**
+   * The server stops: what has come is handled, then the connection ends, and the client opens a new one to a server
+   * that goes on.
+   */
+  async dismiss(): Promise<void> {
+    await this.finish()
+    // While `join` runs, `leave` follows that.
+    const { joining } = this
+    if (!this.hub.remove(this) || joining) return
+    try {
+      this.hangUp?.()
+    } catch {
+      // The client has left at the same moment.
+    }
+    await this.leave()
   }
 
   /** The connection is over: what still waits is let go, a handler that never ends or not. */
@@ -649,6 +616,7 @@ function socketFor(
     const close = (code: number, reason: string): void => socket.close(code, reason)
     socket.addEventListener('message', (e) => void receiveOr(close, s, e.data, max))
     socket.addEventListener('close', () => gone(r, s))
+    s.hangUp = () => socket.close(1001, 'Going away')
     s.attach((text) => {
       // Known on hosts that report what is still unsent.
       if ((socket.bufferedAmount ?? 0) > maxQueued) {
@@ -740,6 +708,10 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
   const body = new ReadableStream<Uint8Array>(
     {
       start(controller) {
+        s.hangUp = () => {
+          clearInterval(timer)
+          controller.close()
+        }
         const push = (chunk: Uint8Array): void => {
           if ((controller.desiredSize ?? 0) < 0) {
             clearInterval(timer)
@@ -780,6 +752,15 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
       'x-accel-buffering': 'no',
     },
   })
+}
+
+/** The server stops: ends the connections to an app's channels. Resolves when `leave` has run for each of them. */
+export async function closeChannels(channels: Record<string, ChannelModule>): Promise<void> {
+  const open = Object.entries(channels).flatMap(([name, mod]) =>
+    // Another app of this process may have a channel of the same name.
+    [...(hubs.get(name)?.sessions.values() ?? [])].filter((s) => s.mod === mod),
+  )
+  await Promise.all(open.map((s) => s.dismiss()))
 }
 
 /** Test helper: drops all hubs. */

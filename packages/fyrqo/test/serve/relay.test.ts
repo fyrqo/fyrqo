@@ -1,6 +1,7 @@
 /**
  * What the workers of one machine tell each other: a page that was revalidated and a change in an `app` store reach
- * all of them, on real processes (Bun, Node) and threads (Deno); and the lines between them, in one process.
+ * all of them, and a scrape has the counts of all, on real processes (Bun, Node) and threads (Deno); and the lines
+ * between them, in one process.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
@@ -82,6 +83,36 @@ describe('the line between workers', () => {
     } finally {
       console.error = error
     }
+  })
+
+  test('what all have counted is added up, and what one had that has ended stays', async () => {
+    const { lines, relay } = workers(3)
+    for (const [i, l] of lines.entries())
+      l.counting(() => ({ total: 10 ** i, 'in flight': i, [`only ${i}`]: 1 }))
+    const own = { total: 1, 'in flight': 0, 'only 0': 1 }
+    const only = { 'only 0': 1, 'only 1': 1, 'only 2': 1 }
+    const all = () => line(lines, 0).counted(own)
+    expect(await all()).toEqual({ total: 111, 'in flight': 3, ...only })
+    line(lines, 1).ended({ total: 15, 'in flight': 1, 'only 1': 1 })
+    relay.gone(1)
+    expect(await all()).toEqual({ total: 116, 'in flight': 2, ...only })
+    // It was added up: what still comes from it changes nothing.
+    line(lines, 1).ended({ total: 15, 'in flight': 1, 'only 1': 1 })
+    expect(await all()).toEqual({ total: 116, 'in flight': 2, ...only })
+  })
+
+  test('one that hangs counts as it did before, and nothing is said without the main process', async () => {
+    let silent = -1
+    const { lines } = workers(3, (to) => to !== silent)
+    let total = 5
+    for (const l of lines) l.counting(() => ({ total }))
+    expect(await line(lines, 0).counted({ total })).toEqual({ total: 15 })
+    silent = 2
+    total = 7
+    const alone = workerLine(() => {})
+    expect(
+      await Promise.all([line(lines, 0).counted({ total }), alone.counted({ total })]),
+    ).toEqual([{ total: 19 }, undefined])
   })
 
   test('anything else on the same channel is left alone', () => {
@@ -168,5 +199,39 @@ describe.if(process.platform === 'linux')('several workers answer as one', () =>
       } finally {
         rmSync(file, { force: true })
       }
+    }, 60_000)
+
+  /** Counts of what it answers; `/fail` leaves an error that nobody catches, which ends its worker. */
+  const COUNTED = `(request, platform) => {
+    const { pathname } = new URL(request.url)
+    if (pathname === '/fail') setTimeout(() => { throw new Error('gone') }, 5)
+    return new Response(me, { headers: { 'x-fyrqo-route': pathname } })
+  }`
+
+  for (const runtime of RUNTIMES)
+    test(`${runtime}: a scrape has the counts of all, also of one that has ended`, async () => {
+      const server = await serveProcess(runtime, COUNTED, { workers: 4, metrics: true })
+      expect((await server.pids(4)).size).toBe(4)
+      // A new connection each time: any of the workers takes it.
+      const read = async (path: string) =>
+        (await fetch(server.url + path, { headers: { connection: 'close' } })).text()
+      const ask = (times: number) =>
+        Promise.all(Array.from({ length: times }, () => read('/orders')))
+      const counted = async (route: string) => {
+        const line = new RegExp(`requests_total.*route="${route}".* (\\d+)$`, 'm')
+        return Number(line.exec(await read('/_fyrqo/metrics'))?.[1])
+      }
+      expect(new Set(await ask(400)).size).toBe(4)
+      // Whichever worker answers.
+      expect(await Promise.all(Array.from({ length: 12 }, () => counted('/orders')))).toEqual(
+        Array.from({ length: 12 }, () => 400),
+      )
+      expect(await read('/_fyrqo/metrics')).toContain('fyrqo_requests_in_flight 0\n')
+      await ask(100)
+      const pid = await read('/fail')
+      expect(await until(() => server.log().includes('starting another'))).toBe(true)
+      expect(await until(async () => (await server.pids(4)).size === 4)).toBe(true)
+      expect(await server.pids(4)).not.toContain(pid)
+      expect([await counted('/orders'), await counted('/fail')]).toEqual([500, 1])
     }, 60_000)
 })

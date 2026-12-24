@@ -12,6 +12,7 @@ import {
   resetChannels,
   type State,
 } from '../../src/realtime/index.ts'
+import { SocketShim } from '../../src/serve/websocket.ts'
 
 const chat = channel({
   client: { say: s.string(), fail: s.string() },
@@ -81,6 +82,28 @@ afterEach(async () => {
   Object.assign(globalThis, real)
   await server.stop(true)
   resetChannels()
+})
+
+test('nobody reads the headers of a request that has become a WebSocket: Deno refuses that', async () => {
+  const app = createHandler({
+    routes: [],
+    manifest: { islands: {}, loader: '' },
+    options: { trustedOrigins: ['https://app.example'] },
+    channels: { chat: { contract: chat } },
+  })
+  const headers = { connection: 'Upgrade', upgrade: 'websocket', origin: 'https://app.example' }
+  const request = new Request('https://site.example/_fyrqo/ch/chat', { headers })
+  const opening = await app(request, {
+    upgradeWebSocket: () => {
+      Object.defineProperty(request, 'headers', {
+        get: () => {
+          throw new TypeError('request closed')
+        },
+      })
+      return { socket: new SocketShim(), response: new Response(null, { status: 101 }) }
+    },
+  })
+  expect(opening.status).toBe(101)
 })
 
 const problem = { type: 'about:blank', title: 'Unauthorized', status: 401, detail: 'Sign in' }

@@ -35,6 +35,16 @@ async function visitor(
 }
 const sidOf = (line: string | null): string => line?.split(';')[0]?.slice(4) ?? ''
 
+/** A store that gives the very object it keeps. */
+function ownObjects(): SessionStore {
+  const kept = new Map<string, Record<string, unknown>>()
+  return {
+    get: async (id) => kept.get(id) ?? null,
+    set: async (id, data) => void kept.set(id, data),
+    delete: async (id) => void kept.delete(id),
+  }
+}
+
 describe('requests that change one session at the same time', () => {
   test('each keeps its own changes: values set, changed in place and deleted', async () => {
     const { load, stored } = await visitor({ cart: ['pen'], theme: 'dark', flash: 'hi' })
@@ -47,6 +57,38 @@ describe('requests that change one session at the same time', () => {
     d.session.set('theme', 'light')
     await Promise.all([a.commit(), b.commit(), c.commit(), d.commit()])
     expect(await stored()).toEqual({ cart: ['pen', 'ink'], theme: 'light', a: 1, c: 3 })
+  })
+
+  test('a store that gives its own objects learns of a change when it is written, not before', async () => {
+    const { load, stored } = await visitor({ cart: ['pen'] }, ownObjects())
+    const [signsIn, fails] = [await load(), await load()]
+    await signsIn.session.regenerate()
+    for (const { session } of [signsIn, fails]) {
+      session.set('user', 'Ada')
+      const cart = session.get('cart')
+      if (Array.isArray(cart)) cart.push('ink')
+    }
+    expect(await stored()).toEqual({ cart: ['pen'] })
+    const cookie = sidOf(await signsIn.commit())
+    expect([await stored(cookie), await stored()]).toEqual([
+      { cart: ['pen', 'ink'], user: 'Ada' },
+      null,
+    ])
+  })
+
+  test('a stored session is copied once a value that can change is read, not for a name', async () => {
+    const { load } = await visitor({ user: 'Ada', cart: ['pen'], seen: ['home'] }, ownObjects())
+    const parse = spyOn(JSON, 'parse')
+    const copies = () => parse.mock.calls.filter(([text]) => text.includes('pen')).length
+    try {
+      const { session } = await load()
+      expect([session.get('user'), copies()]).toEqual(['Ada', 0])
+      const cart = session.get('cart')
+      expect([cart, session.get('seen'), copies()]).toEqual([['pen'], ['home'], 1])
+      expect(session.get('cart')).toBe(cart)
+    } finally {
+      parse.mockRestore()
+    }
   })
 
   test('a key that one of them deletes stays deleted, though another has set it meanwhile', async () => {

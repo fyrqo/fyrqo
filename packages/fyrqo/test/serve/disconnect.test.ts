@@ -138,6 +138,7 @@ const OPTS: ServeOptions = {
   port: 0,
   host: '127.0.0.1',
   trustProxy: true,
+  forwardedHost: true,
   shutdown: { signals: false, timeout: 200 },
 }
 

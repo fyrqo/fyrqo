@@ -6185,7 +6185,7 @@ What a job's `run` receives.
 | `kvs` | `AppKvs` |  |
 | `dbs` | `AppDbs` |  |
 | `jobs` | `Jobs` |  |
-| `signal` | `AbortSignal` | Aborted when the run's `timeout` passes. |
+| `signal` | `AbortSignal` | Aborted when the run's `timeout` passes, or when a server that stops gives the job back to the queue. |
 
 #### `JobInfo`
 
@@ -6217,6 +6217,7 @@ A job's options.
 | `concurrency?` | `number` | Runs of this job at once, per process. Default 1. |
 | `schedule?` | `string` | A cron expression (`'0 2 * * *'`, `'@daily'`): the job runs on it, once across instances. |
 | `timezone?` | `string` | The schedule's IANA time zone (`'Europe/London'`). Default UTC. |
+| `overlap?` | `boolean` | Whether the schedule starts another run while the last one waits or runs. Default false: that run is left out. |
 
 #### `JobPayload`
 
@@ -6238,7 +6239,7 @@ claimed again once that has passed. `claim` counts the attempt, so a job that ki
 | `push` | `(job: JobRecord): Promise<string>` | Adds a job. With a `key`, the id of the waiting or running job with that key when there is one. |
 | `claim` | `(name: string, limit: number, now: number, until: number): Promise<JobRecord[]>` | Takes up to `limit` jobs of `name` due at `now`, holding them until `until`; their `attempts` counts this run. |
 | `complete` | `(id: string): Promise<void>` | A run that succeeded: the job is gone. |
-| `fail` | `(job: JobRecord, error: string, runAt: number \| null, now: number): Promise<void>` | A run that failed at `now`: back in the queue at `runAt`, or (`null`) a dead letter. |
+| `fail` | `(job: JobRecord, error: string, runAt: number \| null, now: number): Promise<void>` | A run that failed at `now`: back in the queue at `runAt`, or (`null`) a dead letter. Nothing changes when a later run holds the job by now, one with more `attempts`: a call that was not answered in time comes again. |
 | `release` | `(jobs: readonly JobRecord[]): Promise<void>` | Claimed jobs this worker gives back unrun (a stop past its grace period): due now, the attempt not counted. |
 | `failed` | `(limit: number): Promise<JobRecord[]>` | The dead letters, newest first. |
 | `retry` | `(id: string, now: number): Promise<boolean>` | A dead letter queued again, due now, its attempts from zero. False when there is none with that id. |

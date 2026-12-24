@@ -10,6 +10,7 @@ import {
   OTLP_RETRY_MAX_DELAY,
   OTLP_RETRY_STATUSES,
   OTLP_SEND_TIMEOUT,
+  OTLP_TEXT,
 } from '#config/defaults'
 import { retryAfter } from '#config/http'
 import type { MetricsSnapshot } from './metrics.ts'
@@ -28,7 +29,8 @@ export interface ServerSpan {
 
 export interface ExporterOptions {
   endpoint: string
-  serviceName: string
+  /** What names this process on everything it sends (`resourceOf`). */
+  resource: Record<string, string>
   headers: Record<string, string>
   fetch: typeof fetch
   /** `telemetry.interval`: milliseconds between sends. */
@@ -39,6 +41,26 @@ export interface ExporterOptions {
   queue: number
   /** Where `fyrqo.requests.in_flight` is read when metrics are sent. */
   metrics: (() => { snapshot: MetricsSnapshot; inflight: number; start: string }) | undefined
+}
+
+/**
+ * What names a process of the service `name` on everything it sends, with the `given` attributes
+ * (`OTEL_RESOURCE_ATTRIBUTES`). `service.instance.id` keeps the metrics of two processes apart: under one name each
+ * send would replace the other's. A given one is that of the machine, so each of several workers adds its number.
+ */
+export function resourceOf(
+  name: string,
+  given: Record<string, string>,
+  worker?: number,
+): Record<string, string> {
+  const { 'service.name': _, 'service.instance.id': id, ...others } = given
+  return {
+    'service.name': name,
+    'service.instance.id': id ? (worker ? `${id}-${worker}` : id) : crypto.randomUUID(),
+    ...others,
+    'telemetry.sdk.name': 'fyrqo',
+    'telemetry.sdk.language': 'webjs',
+  }
 }
 
 /** Now as Unix nanoseconds, a decimal string. */
@@ -100,8 +122,11 @@ class SpanQueue {
   }
 }
 
-/** What came of one post: the collector has it, it refused it (sending it again would not help), or try again later. */
-type Outcome = 'taken' | 'refused' | 'retry'
+/**
+ * What came of one post: the collector has it, it refused it (sending it again would not help), it is too large in one
+ * piece, or try again later.
+ */
+type Outcome = 'taken' | 'refused' | 'large' | 'retry'
 
 /**
  * Buffers spans and sends them, and the metrics: when a batch is full, every `interval`, and once more at a stop. One
@@ -110,6 +135,8 @@ type Outcome = 'taken' | 'refused' | 'retry'
  */
 export class Exporter {
   private readonly queue = new SpanQueue()
+  /** Spans per request: `batch`, or fewer once that was too large for the collector. */
+  private size: number
   /** Spans that never reached the collector: past the queue's limit, refused, or left at the stop. */
   dropped = 0
   private sending: Promise<void> | undefined
@@ -131,6 +158,7 @@ export class Exporter {
 
   constructor(private readonly o: ExporterOptions) {
     this.url = o.endpoint.replace(/\/+$/, '')
+    this.size = o.batch
     this.timer = setInterval(() => void this.flush(), o.interval)
     // The sends never keep the process alive on their own (Deno's timers are numbers).
     const timer: unknown = this.timer
@@ -138,20 +166,17 @@ export class Exporter {
   }
 
   private resource() {
-    return {
-      attributes: attributes({
-        'service.name': this.o.serviceName,
-        'telemetry.sdk.name': 'fyrqo',
-        'telemetry.sdk.language': 'webjs',
-      }),
-    }
+    return { attributes: attributes(this.o.resource) }
   }
 
   /** Adds a finished span; the oldest go when the queue is full. A full batch is sent, unless a send runs or waits. */
   record(span: ServerSpan): void {
     if (!span.trace.sampled) return
+    for (const [key, value] of Object.entries(span.attributes))
+      if (typeof value === 'string' && value.length > OTLP_TEXT)
+        span.attributes[key] = value.slice(0, OTLP_TEXT)
     if (this.queue.push(span, this.o.queue)) this.dropped++
-    if (this.queue.length >= this.o.batch && !this.sending && performance.now() >= this.pausedUntil)
+    if (this.queue.length >= this.size && !this.sending && performance.now() >= this.pausedUntil)
       void this.start(false)
   }
 
@@ -262,8 +287,8 @@ export class Exporter {
     }
   }
 
-  /** One request to the collector. What fails is said, and how long the next try waits. */
-  private async post(path: string, body: unknown): Promise<Outcome> {
+  /** One request to the collector. What fails is said, and how long the next try waits. `parts`: it can go in smaller ones. */
+  private async post(path: string, body: unknown, parts = false): Promise<Outcome> {
     if (this.over) return 'retry'
     const url = this.url + path
     const call = new AbortController()
@@ -291,6 +316,7 @@ export class Exporter {
           )
         return 'taken'
       }
+      if (res.status === 413 && parts) return 'large'
       why = `${res.status} ${res.statusText}`.trim()
       if (!OTLP_RETRY_STATUSES.includes(res.status)) {
         this.failures = 0
@@ -326,16 +352,20 @@ export class Exporter {
   private async send(withMetrics: boolean): Promise<void> {
     if (performance.now() < this.pausedUntil) return
     for (let left = this.queue.length; left > 0 && this.queue.length > 0; ) {
-      const batch = this.queue.take(Math.min(left, this.o.batch))
-      left -= batch.length
+      const batch = this.queue.take(Math.min(left, this.size))
       this.posting = batch.length
-      const outcome = await this.post('/v1/traces', this.tracesBody(batch))
+      const outcome = await this.post('/v1/traces', this.tracesBody(batch), batch.length > 1)
       this.posting = 0
       if (outcome === 'refused') this.dropped += batch.length
-      if (outcome === 'retry') {
+      if (outcome === 'large' || outcome === 'retry')
         this.dropped += this.queue.restore(batch, this.o.queue)
-        return
-      }
+      if (outcome === 'retry') return
+      if (outcome === 'large') {
+        this.size = Math.ceil(batch.length / 2)
+        console.warn(
+          `[fyrqo] telemetry: ${batch.length} spans in one request are too large for the collector (413): sending at most ${this.size}`,
+        )
+      } else left -= batch.length
     }
     const m = withMetrics ? this.o.metrics?.() : undefined
     if (m) await this.post('/v1/metrics', this.metricsBody(m))
@@ -387,8 +417,11 @@ export class Exporter {
   }
 }
 
-/** `OTEL_EXPORTER_OTLP_HEADERS`: `k=v,k2=v2`, values percent-encoded, as the OpenTelemetry specification writes it. */
-export function otelHeaders(value: string | undefined): Record<string, string> {
+/**
+ * `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_RESOURCE_ATTRIBUTES`: `k=v,k2=v2`, values percent-encoded, as the
+ * OpenTelemetry specification writes them.
+ */
+export function otelPairs(value: string | undefined): Record<string, string> {
   const out: Record<string, string> = {}
   for (const pair of (value ?? '').split(',')) {
     const at = pair.indexOf('=')

@@ -49,6 +49,8 @@ export default function Post({ params }: PageProps<'/blog/[slug]'>) {
 
 Paths not in `entries` still work: the server renders them on request, and a dynamic route without `entries` is rendered on its first request. A file has the decoded name of its address: `/%C3%BCber-uns` is `über-uns.html` ([what stays escaped](/docs/deployment#static)). Two pages that would write the same file (`/` and `/index` both write `index.html`, or a page and a file in `public/`) stop the build with both names. Pages with an `action` aren't prerendered (a form post needs the server).
 
+Fyrqo's servers read the names in that folder once, when they start, so a request for any other page or endpoint asks nothing of the disk. A page that you put there later is served after a restart. A file that is asked for with its ending (`/app.css`, `/news.html`) and everything under `/.well-known/` is found at once.
+
 A `GET` endpoint prerenders the same way: `export const prerender = true` in `src/routes/feed.json/+server.ts` writes `feed.json` with what `GET` returns. The build also keeps the headers of the answer, such as its type and its `Cache-Control`: Fyrqo's servers send the file with them, and hosts get them as header rules. A cookie, an `ETag` and `Vary` are left out, because one file answers everybody.
 
 > [!WARNING]

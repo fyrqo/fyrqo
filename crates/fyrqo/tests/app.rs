@@ -355,6 +355,26 @@ fn forms_actions_and_csrf() {
 }
 
 #[test]
+fn a_browser_that_says_where_the_page_is_from_is_believed_whatever_address_the_server_sees() {
+    let a = app(AppOptions { trusted_origins: vec!["https://pay.test".into()], ..AppOptions::default() });
+    let status = |origin: &str, site: Option<&str>| {
+        let form = ("content-type", "application/x-www-form-urlencoded");
+        let mut headers = vec![HTML, form, ("origin", origin)];
+        headers.extend(site.map(|site| ("sec-fetch-site", site)));
+        send(&a, req("POST", "/form", &headers, "x=1")).0
+    };
+    // A proxy that ends HTTPS, and `Referrer-Policy: no-referrer` on the page.
+    for origin in ["https://site.test", "null"] {
+        assert_eq!(status(origin, Some("same-origin")), 200, "{origin}");
+        assert_eq!(status(origin, None), 403, "{origin}");
+    }
+    assert_eq!(status("null", Some("cross-site")), 403);
+    assert_eq!(status("http://site.test", Some("cross-site")), 403);
+    assert_eq!(status("http://shop.site.test", Some("same-site")), 403);
+    assert_eq!(status("https://pay.test", Some("cross-site")), 200);
+}
+
+#[test]
 fn route_lists_from_options_or_env() {
     let rule = |path: &str, exact: bool| fyrqo::spec::PathRule { path: path.into(), exact };
     let lists = |include: Option<Vec<fyrqo::spec::PathRule>>, exclude: Option<Vec<fyrqo::spec::PathRule>>| {
@@ -947,10 +967,10 @@ impl Platform for Forwarding {
 
 #[test]
 fn a_forwarded_websocket_upgrade_keeps_its_socket_and_no_body() {
-    let cors = serde_json::from_str(r#"{"origins":["https://app.test"]}"#).unwrap();
+    let options = r#"{"cors":{"origins":["https://app.test"]},"headers":[{"path":"/*","set":{"x-rule":"1"}}]}"#;
     let a = App::builder()
         .channel(fyrqo::realtime::Channel::new("chat"))
-        .options(AppOptions { cors: Some(cors), ..AppOptions::default() })
+        .options(serde_json::from_str(options).unwrap())
         .build()
         .unwrap();
     let r = req("GET", "/_fyrqo/ch/chat", &[("upgrade", "websocket"), ("origin", "https://app.test")], "");
@@ -958,8 +978,9 @@ fn a_forwarded_websocket_upgrade_keeps_its_socket_and_no_body() {
     assert_eq!(res.status(), 101);
     assert!(res.extensions().get::<Socket>().is_some());
     assert!(matches!(res.body(), Body::Empty));
-    // Headers are added in place: the response is never rebuilt.
-    assert_eq!(res.headers()["access-control-allow-origin"], "https://app.test");
+    // Headers are added in place: the response is never rebuilt. CORS adds none: browsers look at them on no WebSocket.
+    assert_eq!(res.headers()["x-rule"], "1");
+    assert!(!res.headers().contains_key("access-control-allow-origin") && !res.headers().contains_key("vary"));
     assert!(fyrqo::response::null_body_status(res.status()));
     assert!(!fyrqo::response::null_body_status(fyrqo::http::StatusCode::OK));
 }
@@ -1620,7 +1641,7 @@ fn rate_limits_answer_429_before_the_handler() {
     use fyrqo::app::{EndpointModule, handler_fn};
     let mut r = Route::new("/api/login");
     let mut e = EndpointModule {
-        rate_limit: Some(fyrqo::spec::RateLimitRule { limit: 1, window: 60, key: None }),
+        rate_limit: Some(fyrqo::spec::RateLimitRule { limit: 1, window: 60, key: None, ipv6_prefix: None }),
         ..Default::default()
     };
     e.handlers.insert("POST".to_string(), handler_fn(|_ctx| async move { Ok(json(&HashMap::from([("ok", true)]))) }));
@@ -1694,6 +1715,44 @@ fn unexpected_errors_reach_on_error_with_the_request_id() {
     assert_eq!(seen[0].get("status").to_js_string(), "500");
     assert_eq!(seen[0].get("where").to_js_string(), "request");
     assert_eq!(seen[1].get("ctx").get("requestId").to_js_string(), "4bf92f3577b34da6a3ce929d0e0e4736");
+}
+
+#[test]
+fn an_endpoints_stream_that_breaks_half_way_is_told_to_on_error_once() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let sink = seen.clone();
+    let rows = |fails: bool| {
+        let rows = futures_util::stream::iter(0..3);
+        Body::stream(futures_util::StreamExt::map(rows, move |row| match row {
+            1 if fails => Err("the database is gone".into()),
+            row => Ok(format!("row {row}\n").into()),
+        }))
+    };
+    let a = App::builder()
+        .api(Method::GET, "/export", move |_ctx| async move {
+            Ok(fyrqo::http::Response::builder().status(206).body(rows(true)).unwrap())
+        })
+        .api(Method::GET, "/whole", move |_ctx| async move { Ok(Response::new(rows(false))) })
+        .on_error(fyrqo::app::error_fn(move |v| {
+            sink.lock().unwrap().push(v);
+            async { Ok(Value::Undefined) }
+        }))
+        .build()
+        .unwrap();
+    assert_eq!(send(&a, req("GET", "/whole", &[], "")).2, "row 0\nrow 1\nrow 2\n");
+    let export = req("GET", "/export", &[("x-request-id", "r-9")], "");
+    let read = block_on(async { a.fetch(export, platform(&[])).await.into_body().bytes(None).await });
+    assert_eq!(read.unwrap_err().to_string(), "the database is gone");
+    let seen = seen.lock().unwrap();
+    let heard: Vec<String> = seen
+        .iter()
+        .map(|v| {
+            let of = |value: Value| value.to_js_string();
+            let (error, id) = (v.get("error").get("message"), v.get("ctx").get("requestId"));
+            [of(v.get("where")), of(v.get("status")), of(id), of(error)].join(" ")
+        })
+        .collect();
+    assert_eq!(heard, ["stream 206 r-9 the database is gone"]);
 }
 
 #[test]

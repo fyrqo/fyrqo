@@ -1,9 +1,12 @@
-import { createReadStream } from 'node:fs'
+import { createReadStream, type Dirent, readdirSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
 
 /** How the server reads files. Bun, Node and Deno all support `node:fs`; hosts may swap in a faster one. */
 export interface Files {
+  /** Whether the folder can hold a file of this name (`/about.html`). Without it, the disk is asked for each name. */
+  has?(name: string): boolean
   /** Size and modification time of a regular file, or `null`. */
   stat(path: string): Promise<{ size: number; mtimeMs: number } | null>
   /** The file's bytes from `start` to `end` (inclusive) as a response body. */
@@ -28,4 +31,35 @@ export const nodeFiles: Files = {
     if (end < start) return new Uint8Array(0)
     return webStream(Readable.toWeb(createReadStream(path, { start, end })))
   },
+}
+
+/**
+ * `files`, with the names that `dir` holds now. The address of a page or of an endpoint has no ending and is seldom a
+ * file's: this tells so without asking the disk at each request.
+ */
+export function listed(files: Files, dir: string): Files {
+  const names = new Set<string>()
+  // Where a name may come later (the challenge of a certificate), and folders that this does not look into: a link, and
+  // one that cannot be read.
+  const open = ['/.well-known/']
+  const walk = (folder: string): void => {
+    let entries: Dirent[]
+    try {
+      entries = readdirSync(join(dir, folder), { withFileTypes: true })
+    } catch (e) {
+      if (!(e instanceof Error && 'code' in e && e.code === 'ENOENT')) open.push(folder)
+      return
+    }
+    for (const entry of entries) {
+      const name = `${folder}${entry.name}`
+      if (entry.isDirectory()) walk(`${name}/`)
+      else names.add(name)
+      if (entry.isSymbolicLink()) open.push(`${name}/`)
+    }
+  }
+  walk('/')
+  return {
+    ...files,
+    has: (name) => names.has(name) || open.some((folder) => name.startsWith(folder)),
+  }
 }

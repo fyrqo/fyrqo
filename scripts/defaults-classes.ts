@@ -94,6 +94,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Bound the lifetime of a telemetry export when the collector stops responding.',
   ),
   OTLP_RETRY_STATUSES: fixed('The OTLP/HTTP specification lists them.'),
+  OTLP_TEXT: fixed(
+    'What a visitor writes must not make a request that the collector refuses. The longest user agents of real browsers fit.',
+  ),
   OTLP_RETRY_DELAY: fixed('The OTLP/HTTP specification asks for a growing pause after a failure.'),
   OTLP_RETRY_MAX_DELAY: fixed('Bound that pause, so a collector that is back is found soon.'),
   LOG_BUFFER_BYTES: fixed('Bound the memory of log lines nobody reads.'),
@@ -150,12 +153,28 @@ export const CLASSES: Record<string, DefaultClass> = {
   WORKER_STORES: fixed(
     'Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first.',
   ),
+  CAPACITY_LATE: fixed(
+    'A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second.',
+  ),
+  LOOP_TURN: fixed(
+    'How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn.',
+  ),
   START_RETRY_AFTER: fixed(
     'Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it.',
+  ),
+  SHUTDOWN_RESERVE: fixed(
+    'What a stop keeps of `server.shutdown.timeout` for its last steps, or a request or a job that takes all of it leaves them none.',
+  ),
+  SHUTDOWN_LOOK: fixed(
+    'How soon a stop notices that the last answer is out. Bun has a count to look at, and no event.',
   ),
   SHUTDOWN_AGAIN: fixed(
     'Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it.',
   ),
+  UNCAUGHT_TOLD: fixed(
+    'Keeps a loop that fails each time from filling the disk with its lines. A line says how many errors were left out.',
+  ),
+  UNCAUGHT_WINDOW: fixed('As `UNCAUGHT_TOLD`: the time that this number is for.'),
   PORTABLE_STRING_LIMIT: fixed('Bound memory for a single string expansion in portable code.'),
   WEBSOCKET_FRAGMENTS: fixed('WebSocket message fragment safety limit'),
   WEBSOCKET_IDLE_TIMEOUT: fixed(
@@ -180,6 +199,13 @@ export const CLASSES: Record<string, DefaultClass> = {
   IDEMPOTENCY_RETRY_AFTER: fixed(
     '`Retry-After` in seconds while the first request with the key runs',
   ),
+  IDEMPOTENCY_KV_PREFIX: fixed(
+    'A key in `ctx.kv` that servers of both runtimes share. Give the app a `ctx.kv` of its own to keep it apart.',
+  ),
+  IDEMPOTENCY_MAX_ENTRIES: fixed(
+    'Guards the memory of a server whose `ctx.kv` is in memory. A stored driver (`data.kv`) has no such limit.',
+  ),
+  IDEMPOTENCY_MAX_BYTES: fixed('As `IDEMPOTENCY_MAX_ENTRIES`, for large answers.'),
   IDEMPOTENCY_TTL: option('`export const idempotent = { ttl }` in the route'),
   WEBHOOK_TOLERANCE: option('`verifyWebhook(request, secret, { tolerance })`'),
   WEBHOOK_REPLAY_MAX_ENTRIES: option(
@@ -227,6 +253,12 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable.',
   ),
   LOG_REDACTED: fixed('What log readers search for; the same from both servers.'),
+  COOKIE_MAX_BYTES: fixed(
+    "What browsers take in one cookie (RFC 6265bis). `sessions({ store: 'kv' })` keeps larger sessions on the server.",
+  ),
+  SESSION_COOKIE_FULL: fixed(
+    'When `fyrqo dev` warns, before a session is too large for its cookie.',
+  ),
   SESSION_KV_PREFIX: fixed(
     'Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys.',
   ),
@@ -436,10 +468,29 @@ export const CLASSES: Record<string, DefaultClass> = {
   JOB_MAX_DELAY: option('`job({ retry: { maxDelay } })`'),
   JOB_TIMEOUT: option('`job({ timeout })`'),
   JOB_CONCURRENCY: option('`job({ concurrency })`'),
+  JOB_OVERLAP: option('`job({ overlap })`'),
   JOBS_FAILED_LIST: option('`ctx.jobs.failed(limit)`'),
   ENV_JOBS: fixed(ENV_NAME),
   JOBS_LEASE_MARGIN: fixed(
     "Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job.",
+  ),
+  JOBS_QUEUE_TIMEOUT: fixed(
+    "How long one statement of the queue may take: under the margin of a job's lease, so a claimed job starts while its lease covers its `timeout`. A driver with a limit of its own fails sooner.",
+  ),
+  JOBS_QUEUE_PATIENCE: fixed(
+    'When the runner asks the queue its next question beside one that takes its time: long for a statement on an index, short for the jobs behind it.',
+  ),
+  JOBS_NOTE_PAUSE: fixed(
+    'The first pause before the queue is asked again to note what a run did. A job that has ended must not run again because its database was away for a moment.',
+  ),
+  JOBS_UNKNOWN_EVERY: fixed(
+    'How often the queue is looked through for names that the build does not have: it reads every queued row once.',
+  ),
+  JOBS_UNKNOWN_KEPT: fixed(
+    'How long such a job waits for a build that has it. It is a dead letter afterwards, which `ctx.jobs.retry()` queues again.',
+  ),
+  JOBS_SCHEDULE_KEY: fixed(
+    "Fyrqo's own `key`, beside those the app sends with: every instance and both runtimes must use the same one.",
   ),
   JOBS_TABLE: fixed(
     "The `database` driver's table: every instance and both runtimes must find the same one. An app that wants another layout writes its own `JobQueue`.",
@@ -448,7 +499,10 @@ export const CLASSES: Record<string, DefaultClass> = {
     "The `database` driver's lock table, for the same reason as its jobs table.",
   ),
   JOBS_LOCK_TTL: fixed(
-    'How long a schedule tick stays claimed: longer than any instance takes to see a tick, so it runs once, and short enough that the table does not grow.',
+    'How long a schedule tick stays claimed after the next one: longer than any instance takes to see a tick, so it runs once, and short enough that the table does not grow.',
+  ),
+  JOBS_SCHEDULE_TTL: fixed(
+    'How long a schedule counts as known: longer than any pause of an app. It is one row for each schedule.',
   ),
   JOBS_KEY_PREFIX: fixed(
     "The `ctx.kv` keys the `cloudflare-queues` driver keeps a job's `key` under: Fyrqo's own, apart from the app's.",

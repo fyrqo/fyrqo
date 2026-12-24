@@ -4,7 +4,9 @@
 
 use fyrqo::data::conformance::{self, KvOptions};
 use fyrqo::data::{Database, SqlStatement, TxBody};
+use fyrqo::jobs::{DatabaseQueue, JobQueue, MemoryQueue};
 use fyrqo::platform::{Platform, TestPlatform};
+use fyrqo::spec::JobRecord;
 use fyrqo::{BoxFuture, Value};
 use fyrqo_server::file_store::FsFiles;
 use fyrqo_server::sqlite::{Sqlite, SqliteKv};
@@ -85,6 +87,27 @@ async fn a_nested_transaction_is_a_savepoint_and_a_handle_after_its_end_fails() 
     let tx = leaked.lock().unwrap().take().unwrap();
     let late = tx.run("INSERT INTO t VALUES (?)", &[Value::from("late")]).await.unwrap_err();
     assert!(late.to_string().contains("this transaction has ended"), "{late}");
+}
+
+/// As `packages/fyrqo/test/jobs/queue.test.ts` has it of the TS drivers.
+#[tokio::test]
+async fn what_is_noted_of_a_run_changes_nothing_once_a_later_one_holds_the_job() {
+    let db: Arc<dyn Database> = Arc::new(Sqlite::open(":memory:").unwrap());
+    let queues: [Arc<dyn JobQueue>; 2] = [Arc::new(MemoryQueue::new(10, 10)), Arc::new(DatabaseQueue::new(db))];
+    for queue in queues {
+        queue.push(JobRecord { id: "job".into(), name: "slow".into(), ..JobRecord::default() }).await.unwrap();
+        let claim = async |now: f64, until: f64| queue.claim("slow", 1, now, until).await.unwrap().pop();
+        let first = claim(1000.0, 2000.0).await.unwrap();
+        let second = claim(2001.0, 9000.0).await.unwrap();
+        // The queue was told late, or a second time, because it had not answered.
+        queue.fail(&first, "boom", Some(2100.0), 2050.0).await.unwrap();
+        queue.fail(&first, "boom", None, 2050.0).await.unwrap();
+        queue.release(std::slice::from_ref(&first)).await.unwrap();
+        assert!(claim(3000.0, 9000.0).await.is_none(), "the second run goes on");
+        assert!(queue.failed(5).await.unwrap().is_empty());
+        queue.fail(&second, "boom", Some(3500.0), 3000.0).await.unwrap();
+        assert_eq!(claim(4000.0, 9000.0).await.unwrap().attempts, 3);
+    }
 }
 
 /// As on a full disk: SQLite rolls back itself, and there is nothing left to undo.

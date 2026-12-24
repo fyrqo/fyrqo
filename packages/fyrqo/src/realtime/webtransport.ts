@@ -154,6 +154,7 @@ function channelStream(
     waiting = undefined
   }
   if (session) {
+    session.hangUp = finish
     deadline = setTimeout(stop, REQUEST_TIMEOUT)
     session.attach(send, {
       get bufferedAmount() {

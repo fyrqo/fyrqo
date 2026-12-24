@@ -17,6 +17,16 @@ export function platformEnv(platform: unknown): Record<string, unknown> | undefi
   return isRecord(env) ? env : undefined
 }
 
+/** Calls `failed` when `response` breaks half-way, on a host that can tell: Fyrqo's server on Bun, Node and Deno. */
+export function watchBody(
+  platform: unknown,
+  response: Response,
+  failed: (error: unknown) => void,
+): void {
+  const watch = field(platform, 'watchBody')
+  if (typeof watch === 'function' && response.body) watch(response.body, failed)
+}
+
 /** What a host's platform has for every request alike: `env`, `waitUntil`, Fyrqo's server's timer; Netlify's site. */
 const HOST_FIELDS = ['env', 'host', 'timer', 'waitUntil', 'account', 'deploy', 'server', 'site']
 /** The same of its execution context. A Worker's `props` and a Lambda's `identity` and `clientContext` are the caller's. */

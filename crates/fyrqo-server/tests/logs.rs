@@ -68,6 +68,7 @@ fn app(told: PathBuf) -> App {
         concurrency: 1,
         schedule: None,
         timezone: None,
+        overlap: None,
     };
     let join = fyrqo::realtime::handler_fn(|conn, _| async move {
         Err(fyrqo::other(format!("no such name: {}", conn.query(&Value::str("name")).to_js_string())))

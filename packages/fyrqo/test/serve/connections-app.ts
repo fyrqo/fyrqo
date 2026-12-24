@@ -28,6 +28,9 @@ async function rest(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<st
 
 const decode = (bytes: ArrayBuffer | Uint8Array): string => new TextDecoder().decode(bytes)
 
+/** The size of `/large`. */
+export const LARGE = 30_000_000
+
 /** Every way to read a request's body, which is `1234`: `POST /work?read=<name>`. */
 export const WAYS: Record<string, (request: Request) => Promise<unknown>> = {
   arrayBuffer: async (request) => decode(await request.arrayBuffer()),
@@ -84,6 +87,11 @@ export const app: AppLike = async (request, platform) => {
     } catch {
       return new Response(null, { status: 499 })
     }
+  }
+  // More than the buffers of a connection hold.
+  if (url.pathname === '/large') {
+    const large = new Uint8Array(LARGE)
+    return new Response(large, { headers: { 'content-length': `${LARGE}` } })
   }
   // Two pieces with a silence between them.
   if (url.pathname === '/stream') {

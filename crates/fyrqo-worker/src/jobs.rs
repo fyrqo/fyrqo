@@ -23,10 +23,25 @@ thread_local! {
 /// The longest delay Cloudflare Queues takes, in seconds (12 hours).
 const MAX_DELAY_SECONDS: f64 = 43_200.0;
 
+/// How long one call of a consumer may take (15 minutes): Cloudflare ends it then, and its runs with it.
+const CONSUMER_MS: f64 = 900_000.0;
+
+/// A message that comes this much before its time is no early one: two machines' clocks differ a little.
+const CLOCKS_MS: f64 = 1000.0;
+
 fn seconds(ms: f64) -> u32 {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let s = (ms / 1000.0).ceil().clamp(0.0, MAX_DELAY_SECONDS) as u32;
     s
+}
+
+/// The runs that a message has brought, this one included: its `deliveries`, without those before the job was due. It
+/// comes back from such a one when no new message could be sent in its place.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::cast_sign_loss)]
+fn runs_of(deliveries: u32, sent: u64, run_at: f64) -> u64 {
+    let waited = run_at - CLOCKS_MS - sent as f64;
+    let early = ((waited / (MAX_DELAY_SECONDS * 1000.0)).ceil() - 1.0).max(0.0) as u64;
+    u64::from(deliveries).saturating_sub(early).max(1)
 }
 
 fn other(e: impl std::fmt::Display) -> fyrqo::Error {
@@ -51,6 +66,33 @@ impl CloudflareQueue {
         let body = serde_json::to_value(job).map_err(other)?;
         self.producer.send(worker::MessageBuilder::new(body).delay_seconds(delay).build()).await.map_err(other)
     }
+    /// Queues has no lookup: the key's job is remembered in `ctx.kv` until it finishes.
+    async fn remember(&self, job: &JobRecord) -> fyrqo::Result<()> {
+        let Some(key) = &job.key else { return Ok(()) };
+        let name = format!("{}{}", fyrqo::defaults::JOBS_KEY_PREFIX, scoped_key(&job.name, key));
+        #[allow(clippy::cast_precision_loss)]
+        let ttl = (fyrqo::defaults::JOBS_LOCK_TTL / 1000) as f64;
+        self.kv.set(&name, &Value::str(job.id.as_str()), Some(ttl)).await
+    }
+    /// Sends a job in a new message, due at its `run_at`, in place of the one it came in. `attempts`: the runs it had.
+    async fn again(&self, job: &JobRecord) -> fyrqo::Result<()> {
+        // Its key lasts a day, and a message half of one: it is still remembered when the job comes again.
+        self.remember(job).await?;
+        self.send(job, seconds(job.run_at - worker::js_sys::Date::now())).await?;
+        if let Some((message, _)) = self.take(&job.id) {
+            message.ack();
+        }
+        Ok(())
+    }
+    /// [`CloudflareQueue::again`] for each of them. The log tells of those that cannot be sent.
+    async fn send_again(&self, jobs: Vec<JobRecord>) {
+        futures_util::future::join_all(jobs.into_iter().map(|job| async move {
+            if let Err(e) = self.again(&job).await {
+                worker::console_error!("[fyrqo] job {}: the queue failed: {e}", job.name);
+            }
+        }))
+        .await;
+    }
     async fn unkey(&self, key: Option<String>) {
         if let Some(key) = key {
             let _ = self.kv.delete(&format!("{}{key}", fyrqo::defaults::JOBS_KEY_PREFIX)).await;
@@ -65,14 +107,11 @@ impl JobQueue for CloudflareQueue {
     fn push(&self, job: JobRecord) -> BoxFuture<'_, fyrqo::Result<String>> {
         Box::pin(async move {
             if let Some(key) = &job.key {
-                // Queues has no lookup: the key's job is remembered in `ctx.kv` until it finishes.
                 let name = format!("{}{}", fyrqo::defaults::JOBS_KEY_PREFIX, scoped_key(&job.name, key));
                 if let Some(held) = self.kv.get(&name).await?.as_str() {
                     return Ok(held.to_string());
                 }
-                #[allow(clippy::cast_precision_loss)]
-                let ttl = (fyrqo::defaults::JOBS_LOCK_TTL / 1000) as f64;
-                self.kv.set(&name, &Value::str(job.id.as_str()), Some(ttl)).await?;
+                self.remember(&job).await?;
             }
             if let Err(e) = self.send(&job, seconds(job.run_at - worker::js_sys::Date::now())).await {
                 if let Some(key) = job.key.as_deref() {
@@ -107,9 +146,11 @@ impl JobQueue for CloudflareQueue {
         now: f64,
     ) -> BoxFuture<'a, fyrqo::Result<()>> {
         Box::pin(async move {
-            let held = self.take(&job.id);
+            if let Some(at) = run_at.filter(|at| at - now > MAX_DELAY_SECONDS * 1000.0) {
+                return self.again(&JobRecord { run_at: at, ..job.clone() }).await;
+            }
             if let Some(at) = run_at {
-                if let Some((message, _)) = held {
+                if let Some((message, _)) = self.take(&job.id) {
                     let options = worker::QueueRetryOptionsBuilder::new().with_delay_seconds(seconds(at - now)).build();
                     message.retry_with_options(&options);
                 }
@@ -118,7 +159,7 @@ impl JobQueue for CloudflareQueue {
             let dead = JobRecord { key: None, ..job.clone() };
             self.store.push(dead.clone()).await?;
             self.store.fail(&dead, error, None, now).await?;
-            if let Some((message, key)) = held {
+            if let Some((message, key)) = self.take(&job.id) {
                 message.ack();
                 self.unkey(key).await;
             }
@@ -129,7 +170,9 @@ impl JobQueue for CloudflareQueue {
         Box::pin(async move {
             for job in jobs {
                 if let Some((message, _)) = self.take(&job.id) {
-                    message.retry();
+                    let delay = seconds(job.run_at - worker::js_sys::Date::now());
+                    let options = worker::QueueRetryOptionsBuilder::new().with_delay_seconds(delay).build();
+                    message.retry_with_options(&options);
                 }
             }
             Ok(())
@@ -168,7 +211,9 @@ fn record_of(body: &worker::wasm_bindgen::JsValue) -> Option<JobRecord> {
     serde_json::from_str(&text).ok()
 }
 
-/// The `queue` handler for a batch of the jobs queue: each message is a job, its attempt Cloudflare's count.
+/// The `queue` handler for a batch of the jobs queue, each job's `concurrency` at a time: each message is a job, its
+/// attempt the runs it had before and Cloudflare's count. A job that is not due yet, its delay being longer than
+/// Cloudflare holds a message, is sent again, and so is one that this call has no time for.
 pub async fn queue(
     app: fn() -> AppBuilder,
     build: &Build,
@@ -187,22 +232,36 @@ pub async fn queue(
         )));
     };
     let platform: Arc<dyn Platform> = Arc::new(WorkerPlatform::new(env, crate::Waiter::Request(Rc::new(ctx))));
-    let mut runs = Vec::new();
+    let started = platform.now_ms();
+    let (mut due, mut early) = (Vec::new(), Vec::new());
+    let mut batched = Vec::new();
     for message in batch.raw_iter() {
         let Some(mut job) = record_of(&message.body()) else {
             worker::console_error!("[fyrqo] jobs: message {} of {} is not a job; dropped", message.id(), batch.queue());
             message.ack();
             continue;
         };
-        job.attempts = u64::from(message.attempts());
+        let is_early = job.run_at - started > CLOCKS_MS;
+        if !is_early {
+            job.attempts += runs_of(message.attempts(), message.timestamp().as_millis(), job.run_at);
+        }
         queue
             .in_flight
             .borrow_mut()
             .insert(job.id.clone(), (message, job.key.as_deref().map(|k| scoped_key(&job.name, k))));
-        runs.push(jobs.run(job, &platform));
+        batched.push(job.clone());
+        if is_early { &mut early } else { &mut due }.push(job);
     }
-    futures_util::future::join_all(runs).await;
-    Ok(())
+    #[allow(clippy::cast_precision_loss)]
+    let until = started + CONSUMER_MS - fyrqo::defaults::JOBS_LEASE_MARGIN as f64;
+    let (mut left, ()) = futures_util::future::join(jobs.run_all(due, &platform, until), queue.send_again(early)).await;
+    for job in &mut left {
+        // This time was no run of theirs.
+        job.attempts -= 1;
+    }
+    queue.send_again(left).await;
+    // Of these nothing could be noted. A message that nobody answers for is gone with its batch.
+    queue.release(&batched).await.map_err(|e| worker::Error::RustError(e.to_string()))
 }
 
 /// The jobs of the build (`jobs.json`) and, with `jobs.driver: 'cloudflare-queues'`, their queue: the producer

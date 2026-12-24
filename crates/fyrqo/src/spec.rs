@@ -952,6 +952,9 @@ pub struct JobSpec {
     /// The schedule's IANA time zone. Default UTC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
+    /// Whether a tick queues a run while the last one waits or runs. Default false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlap: Option<bool>,
 }
 
 /// A route rule's rate limit, with the name its count is kept under.
@@ -1084,6 +1087,9 @@ pub struct RateLimitRule {
     /// Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<RateLimitKey>,
+    /// How many bits of an IPv6 address are one client. Default 64.
+    #[serde(rename = "ipv6Prefix", default, skip_serializing_if = "Option::is_none")]
+    pub ipv6_prefix: Option<u16>,
 }
 
 /// Realtime channels: heartbeat, message size limit, transports.
