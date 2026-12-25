@@ -525,6 +525,9 @@ The build stops, with the reason, where the app would behave differently:
   Keep it in `ctx.kv`, or on one side
 - code that needs the request there (`locale()`, a cookie, a store). Pass on its value
 - a function that uses `this`, `arguments` or `...rest`
+- `e instanceof StripeError`: the other side gets plain data, which is of no class. Ask in a function that keeps the
+  package's object, or read `e.name`
+- a function given to a package that reads a variable of yours which gets another value later
 
 Bun has to be on the machine that runs the server: `bun` on the `PATH`, or `FYRQO_BUN` with the path of the binary.
 [`rustAdapter()`](/docs/containers#rust) puts it into the image. An app without such code needs none, and is one program
