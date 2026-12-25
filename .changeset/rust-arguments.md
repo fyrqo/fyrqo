@@ -12,4 +12,6 @@ Changes (Rust): the build warns about each written `any` in the code it compiles
 
 Changes (Servers): `fyrqo start` stops with a message when a service was built for a runtime that this version of Fyrqo does not know. It started it as a JavaScript server.
 
+Link preview images (`og`) work with `@fontsource/inter` 6, which has WOFF2 files alone: the build said that the package was not installed. `og.fonts` takes WOFF2 files too.
+
 Changes (Apps): the service worker, `/sw.js` in the `client code`, has other short names for its variables. It does the same and is as large as before. From now on only the version of its caches changes in it when your pages or scripts change.

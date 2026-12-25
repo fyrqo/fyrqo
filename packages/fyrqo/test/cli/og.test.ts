@@ -186,6 +186,14 @@ describe('og', () => {
     expect(warning).toContain(': /ja (日本語). ')
     // The picture is taken from the cache, with what is said about it.
     expect(await build({ ja: '日本語' })).toEqual([0, warning ?? ''])
+    // The files that the package has alone from version 6 on.
+    const woff2 = (font: OgFont): OgFont => ({ ...font, path: `${font.path}2` })
+    expect(
+      await build(
+        { uk: europe.uk },
+        [inter('latin'), inter('cyrillic-ext'), inter('cyrillic')].map(woff2),
+      ),
+    ).toEqual([1])
     // A family in several files: each has letters of its own, whatever name the app gives them.
     const files = [inter('latin'), inter('latin-ext')]
     expect(await build({ pl: europe.pl }, files)).toEqual([1])

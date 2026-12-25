@@ -86,7 +86,7 @@ export const mediaOptions: Record<string, Spec> = {
             of: {
               type: 'object',
               keys: {
-                path: str('TTF, OTF or WOFF file (not WOFF2), or a package path.'),
+                path: str('TTF, OTF, WOFF or WOFF2 file, or a package path.'),
                 name: str('Family name the card uses.'),
                 weight: { type: 'number', doc: 'Weight, 100 to 900.' },
                 style: { type: 'enum', values: ['normal', 'italic'], doc: 'Style.' },
