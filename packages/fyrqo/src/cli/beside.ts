@@ -9,6 +9,7 @@ import { builtInEnv } from '#compiler'
 import { BESIDE_FILE, PortableError, type RustApp, UNITS } from '#compiler/rust'
 import { bundledFiles, fail, frameworkResolver } from './build.ts'
 import type { ResolvedConfig } from './config.ts'
+import { isNative } from './runtimes.ts'
 import { bundleServerPackages, packageNotes } from './server-packages.ts'
 
 type Staying = NonNullable<RustApp['staying']>
@@ -29,8 +30,12 @@ function alone(config: ResolvedConfig): string | undefined {
   return process.platform === 'win32' ? 'None can run beside the program on Windows.' : undefined
 }
 
-/** Whether what Rust refuses stays JavaScript in this build. */
-export const staysBeside = (config: ResolvedConfig): boolean => alone(config) === undefined
+/**
+ * Whether what Rust refuses stays JavaScript in this build. `portable: true` of an app that runs as TypeScript asks
+ * whether all of it compiles, so there nothing stays.
+ */
+export const staysBeside = (config: ResolvedConfig): boolean =>
+  isNative(config.backend.runtime) && alone(config) === undefined
 
 /** `compile`, whose refusals say why the code can't stay JavaScript here. */
 export async function orAlone(
@@ -40,7 +45,7 @@ export async function orAlone(
   try {
     return await compile()
   } catch (error) {
-    const why = alone(config)
+    const why = isNative(config.backend.runtime) ? alone(config) : undefined
     if (!why || !(error instanceof PortableError) || error.rule.mistake) throw error
     throw error.and(`It can't stay JavaScript either: ${why}`)
   }

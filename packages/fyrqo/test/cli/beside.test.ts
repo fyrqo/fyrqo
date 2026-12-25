@@ -84,6 +84,11 @@ describe('the JavaScript beside a Rust server', () => {
     const beside = await app(files)
     expect(await checkPortable(beside, process.env, false, (m) => notes.push(m))).toBeNull()
     expect(notes[0]).toContain('2 pieces of code')
+    // An app that runs as TypeScript asks whether all of it compiles.
+    const ts = { ...beside, portable: true, backend: { ...beside.backend, runtime: 'ts' as const } }
+    const strict = await checkPortable(ts)
+    expect(strict).toContain('src/lib/page.ts:3')
+    expect(strict).not.toContain("can't stay")
     const tauri = { ...beside, adapter: { name: 'fyrqo/tauri', build: async () => {} } }
     expect(await checkPortable(tauri)).toContain('a desktop or mobile app')
   })

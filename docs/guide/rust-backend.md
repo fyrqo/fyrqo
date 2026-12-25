@@ -18,7 +18,7 @@ Pages marked `prerender` are rendered by the binary at build time, the `prerende
 
 ## Portable TS
 
-The TypeScript runtime accepts server-side packages and unrestricted TypeScript by default. For an app that must work on both runtimes, set `portable: true` to check translation in development and production. Rust builds check automatically. Remove an explicit `portable: false` before selecting Rust.
+The TypeScript runtime accepts server-side packages and unrestricted TypeScript by default. For an app that must work on both runtimes, set `portable: true` to check translation in development and production. With it, all server code has to compile. A Rust build may keep the rest as JavaScript ([npm packages](#npm-packages)). Remove an explicit `portable: false` before selecting Rust.
 
 A written `any` in code that is compiled to Rust is a warning with its file, line and column. Write the real type, or `unknown` and a check of the value.
 
