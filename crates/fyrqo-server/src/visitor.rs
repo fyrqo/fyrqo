@@ -46,7 +46,7 @@ where
     let mut request = request.map(|body| match body {
         // A body that breaks off says so too, before the app sees that error.
         Body::Stream(chunks) => Body::stream(chunks.inspect_err(move |e| {
-            if e.to_string() != fyrqo::body::TOO_SLOW {
+            if !matches!(e.to_string().as_str(), fyrqo::body::TOO_SLOW | fyrqo::body::MALFORMED) {
                 cut.cancel();
             }
         })),
