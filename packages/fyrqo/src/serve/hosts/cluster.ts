@@ -141,8 +141,9 @@ export function supervise(
     relay.gone(worker)
     if (stopped) {
       if (alive.size === 0) allGone()
-    } else if (!served && stopSignals(opts).includes(String(how))) {
-      // The signal went to the whole group, and this process may hear of its own only after the worker's end.
+    } else if (!served && (how === 0 || stopSignals(opts).includes(String(how)))) {
+      // The signal went to the whole group, and this process may hear of its own only after the worker's end. A worker
+      // that has heard it itself, in `onStart`, ends with code 0.
       setTimeout(lost, SIGNAL_WAIT, worker, how)
     } else lost(worker, how)
   }

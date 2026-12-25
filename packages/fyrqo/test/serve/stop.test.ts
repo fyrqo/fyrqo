@@ -199,13 +199,20 @@ describe.each([...RUNTIMES])('a signal while onStart works on %s', (runtime) => 
   )
 })
 
-/** Its workers never listen. Each calls `begin` first, once its supervisor knows of it. */
-const starting = (begin: string): string => `await (async () => {
+/**
+ * Its workers never listen. Each calls `begin` first, once its supervisor knows of it, and `onStart` when its server
+ * hears signals.
+ */
+const starting = (begin: string, onStart = ''): string => `await (async () => {
   const { spawn } = await import('node:child_process')
   const cluster = (await import('node:cluster')).default
   if (cluster.isWorker) { ${begin} }
   return Object.assign(() => new Response('never'), {
-    start: () => (console.log('waiting'), sleep(60_000)),
+    start: async () => {
+      console.log('waiting')
+      ${onStart}
+      await sleep(60_000)
+    },
     stop: async () => {},
   })
 })()`
@@ -234,6 +241,26 @@ describe.if(process.platform === 'linux').each(CLUSTERS)('workers that start on 
     expect(await server.exited).toBe(0)
     expect(server.log()).not.toContain('before the server listened')
   }, 30_000)
+
+  test('may end in `onStart` by the signal before their supervisor hears of its own', async () => {
+    const both = `spawn('sh', ['-c', 'kill -TERM ' + process.pid + '; sleep 0.1; kill -TERM ' + process.ppid])`
+    const server = await serveProcess(runtime, starting('', both), { workers: 2 })
+    expect(await server.exited).toBe(0)
+    expect(server.log()).not.toContain('before the server listened')
+  }, 30_000)
+
+  test('are replaced when the signal was for one of them and another listens', async () => {
+    const app = `await (async () => {
+      const cluster = (await import('node:cluster')).default
+      if (cluster.worker?.id === 1) { process.kill(process.pid, 'SIGTERM'); await sleep(60_000) }
+      return Object.assign(() => new Response('ok'), { start: async () => {}, stop: async () => {} })
+    })()`
+    const server = await serveProcess(runtime, app, { workers: 2, restartDelay: 10 })
+    expect((await server.pids(2)).size).toBe(2)
+    expect(server.log()).toContain('stopped (SIGTERM): starting another')
+    process.kill(server.pid, 'SIGTERM')
+    expect(await server.exited).toBe(0)
+  }, 40_000)
 
   test('end the start when the signal was for one of them alone', async () => {
     const one = `process.kill(process.pid, 'SIGTERM'); await sleep(60_000)`
