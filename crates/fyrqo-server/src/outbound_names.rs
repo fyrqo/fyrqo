@@ -108,8 +108,9 @@ mod tests {
                     let host = head.lines().find_map(|l| l.strip_prefix("host: ")).unwrap_or("none").to_string();
                     let secret = if head.contains("authorization: ") { " with a secret" } else { "" };
                     seen.lock().unwrap().push(format!("{host}{path}{secret}"));
-                    if path == "/switch" {
-                        let head = "HTTP/1.1 101 Switching Protocols\r\nconnection: upgrade\r\nupgrade: x\r\n\r\n";
+                    if path.starts_with("/switch") {
+                        let headers = if path == "/switch" { "connection: upgrade\r\nupgrade: x\r\n" } else { "" };
+                        let head = format!("HTTP/1.1 101 Switching Protocols\r\n{headers}\r\n");
                         stream.write_all(head.as_bytes()).await.unwrap();
                         // Open until the client ends it.
                         let _ = stream.read_u8().await;
@@ -244,15 +245,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_switch_of_protocols_is_no_answer() {
-        let net = net().await;
-        assert_eq!(net.get("http://example.test/switch").await, Err("TypeError: fetch failed".into()));
-        for _ in 0..100 {
-            if net.seen().len() > 1 {
-                break;
+        // With the headers of a switch, and without.
+        for path in ["/switch", "/switch-bare"] {
+            let net = net().await;
+            assert_eq!(net.get(&format!("http://example.test{path}")).await, Err("TypeError: fetch failed".into()));
+            for _ in 0..100 {
+                if net.seen().len() > 1 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            assert_eq!(net.seen(), [format!("example.test{path} with a secret"), "closed".into()]);
         }
-        assert_eq!(net.seen(), ["example.test/switch with a secret", "closed"]);
     }
 
     #[tokio::test]
