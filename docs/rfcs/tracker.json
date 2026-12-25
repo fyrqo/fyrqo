@@ -107,6 +107,9 @@
     },
     "0045": {
       "adds": "End sessions and live connections from the server, limit channels and servers, and check addresses, readiness and jobs."
+    },
+    "0046": {
+      "adds": "One list of rules for each compile target, a check of npm packages, and JavaScript that runs beside a compiled program."
     }
   },
   "features": [
@@ -1403,6 +1406,48 @@
       "status": "done",
       "commit": "a66f43ea",
       "date": "2026-12-24"
+    },
+    {
+      "rfc": "0046",
+      "id": "target-rules",
+      "feature": "One list of what compiles to Rust, read by the compiler, its messages, the guide and the tests",
+      "status": "todo"
+    },
+    {
+      "rfc": "0046",
+      "id": "packages-check",
+      "feature": "`fyrqo packages`: which npm packages of an app compile to its target",
+      "status": "todo"
+    },
+    {
+      "rfc": "0046",
+      "id": "javascript-beside",
+      "feature": "JavaScript beside a Rust program for the code that does not compile",
+      "status": "todo"
+    },
+    {
+      "rfc": "0046",
+      "id": "duoryn-functions",
+      "feature": "Call functions of `.duo` files from TypeScript",
+      "status": "todo"
+    },
+    {
+      "rfc": "0046",
+      "id": "typed-middle-form",
+      "feature": "One typed form between TypeScript and each target language",
+      "status": "todo"
+    },
+    {
+      "rfc": "0046",
+      "id": "duoryn-typescript",
+      "feature": "Compile TypeScript functions to Duoryn",
+      "status": "todo"
+    },
+    {
+      "rfc": "0046",
+      "id": "packages-compiled",
+      "feature": "Compile the npm packages that pass the check",
+      "status": "todo"
     }
   ]
 }

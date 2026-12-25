@@ -1,0 +1,176 @@
+# RFC 0046: Compile targets, their rules, and the JavaScript that stays
+
+- Start date: 2026-12-26
+- Author(s): axxra
+- Status: accepted by the founder on 2026-12-26, built step by step (see the [tracker](tracker.json))
+
+## Summary
+
+One TypeScript app compiles to JavaScript, to Rust or, later, to Duoryn. Each target has one list of rules that says
+what compiles for it. What does not compile stays JavaScript and runs beside the compiled program, where the host can do
+that. A check says for each npm package whether it can be compiled too.
+
+This extends [RFC 0030](0030-language-targets.md), which names the targets. It adds no other language.
+
+## Motivation
+
+Today one import of an npm package on the server stops a Rust build. The app then has to go without the package or
+without Rust. And what the Rust build accepts is written in some 220 places of the compiler and once more by hand in the
+guide. A second compiled target would double both.
+
+## Detailed design
+
+### 1. Who compiles what
+
+| Files | Compiled by | Into |
+| --- | --- | --- |
+| `.ts`, `.tsx` | Fyrqo | JavaScript, or source of the target language |
+| `.rs` | Cargo | the same Rust program as the app's compiled TypeScript |
+| `.duo` | Duoryn | the same Duoryn program as the app's compiled TypeScript |
+
+Rust is never compiled to Duoryn, nor the other way round. Languages meet at function calls that pass plain data: what
+JSON can hold.
+
+### 2. Choosing the target
+
+`backend.runtime`, or `runtime` of a named service, is `ts`, `rust` or, once it is built, `duoryn`. `--runtime` and
+`FYRQO_RUNTIME` win. This is what exists. A target that is not built yet is refused, as RFC 0030 says.
+
+The host decides the form:
+
+| Host | JavaScript | Rust | Duoryn |
+| --- | --- | --- | --- |
+| Browser, Cloudflare | runs there | `.wasm` | `.wasm`, for functions that only calculate |
+| Server or container, `ts` | Bun, Node, Deno | `.node` | a program of its own |
+| Server or container, `rust` or `duoryn` | Bun beside the program, when some is left | native | native, Linux x86-64 |
+| Desktop, mobile | the web view, no server JavaScript | native | `.wasm` |
+
+A target and a host that don't fit stop the build, with the ones that do.
+
+### 3. The rules of a target
+
+A target has one list. A rule has an id, what it is about, an example, and its state:
+
+- **compiled**: gives the same result as JavaScript
+- **warned**: compiled, and the build says something about it (`any` on Rust)
+- **refused**: not compiled, with the reason and what to write instead
+
+The compiler takes the text of an error from the list and can refuse nothing that has no rule. A test compiles the
+example of each rule and fails when the outcome is not the state in the list. The table in the guide is generated. So a
+target that learns something needs its translation, one changed state and nothing else.
+
+`any` is **refused** on Duoryn, which has no value without a type.
+
+### 4. What happens to refused code
+
+On a server or in a container it stays JavaScript. The unit is the smallest one that keeps the result the same:
+
+1. **A function**, when its arguments and its result are plain data and the code that calls it can wait for the answer.
+   The program calls it over a local socket.
+2. **Otherwise the function that calls it**, by the same rule, and so on upwards.
+3. **At the top, the route.** A route whose loader, action, endpoint or page holds such code is answered by the
+   JavaScript server that Fyrqo already builds for the app. The program passes the request on.
+
+The app looks the same from outside in each case. Every value is checked when it crosses: one that is not plain data is an
+error that names it, never a changed value. A function that declares its result type in plain types has its answer
+checked against that type.
+
+The build prints what stayed, with file, line and reason. `backend.javascript: 'refuse'` stops the build instead, for an
+app that must not need Bun. The default is `'beside'`. With nothing left, the output is what it is today: one program and
+no Bun.
+
+Where no JavaScript can run beside the program, refused code stops the build as today: desktop, mobile and the Rust
+Worker. The error says so.
+
+Three things need care, and an app that would behave differently is refused with a reason:
+
+- **State.** Two processes have two memories. `ctx.kv` in memory, rate limits, live channels and stores of one process
+  belong to the program. JavaScript asks the program for them over the same socket.
+- **Failures.** The program starts Bun, waits until it answers, and starts it again when it ends. Until then those routes
+  answer 503, and readiness says no.
+- **Access.** The socket is a file only the app's user can open. Hooks run once, in the program, before a request is
+  passed on.
+
+An island whose HTML the target can't make is sent without it, as today.
+
+### 5. npm packages
+
+A package stays JavaScript unless the check says that it compiles. It compiles when all of these hold:
+
+- it ships the TypeScript source of what the app imports (type declarations are not source)
+- the source compiles by the rules of the target
+- so does every package it imports
+
+There is no close enough: a package with one refused line stays JavaScript as a whole.
+
+`fyrqo packages` checks the packages of the app and those they use, and writes `fyrqo.packages.json`: for each package its
+version and, for each target, `compiled` or `javascript` with the reason. `fyrqo packages <name>` and `--target` narrow
+it. `--check` writes nothing and fails when the file is out of date.
+
+- The file is sorted and has no dates, paths or names of a machine. The same lockfile and the same Fyrqo give the same
+  bytes. It is made to be committed.
+- `fyrqo add` and `fyrqo build` keep it up to date. A package whose version and Fyrqo's rules are the same is not read
+  again.
+- `backend.packages: { name: 'javascript' }` keeps a package JavaScript whatever the check says.
+- An app that never builds for a compiled target has no such file.
+- For a package that stays, the report names what Fyrqo has built in for the same job, where there is something.
+
+The check reads packages and runs none of their code.
+
+### 6. One form between TypeScript and the targets
+
+The compiler reads the syntax tree and writes Rust in one step. Before a second language it is split: from TypeScript to
+one description with types, and from there to each language. The Rust that comes out must stay the same to the byte.
+
+### 7. Duoryn
+
+It comes in three steps, each usable alone: functions in the app's own `.duo` files, called as `rust:` functions are;
+then functions of the app compiled from TypeScript; then whole apps. The target stays marked experimental, and the guide
+names its limits: native programs on Linux x86-64 only, no network or files as `.wasm`, and what its own documentation says
+about where not to use it.
+
+Differences the compiler has to handle or refuse: integers stop at an overflow (numbers of JavaScript are floats), text is
+UTF-8 with lengths in bytes, values are copied, and there are no functions as values and no exceptions.
+
+## Order
+
+1. This document.
+2. The rules of Rust as a list. No result changes.
+3. `fyrqo packages`, as a report. No build changes.
+4. JavaScript beside a Rust program.
+5. Functions in `.duo` files.
+6. The form between TypeScript and the targets.
+7. TypeScript functions to Duoryn.
+8. Whole apps on Duoryn.
+9. Builds use the packages that compile.
+
+## Proof
+
+The programs that compare TypeScript with Rust today run for each target and must give the same answers. Size, memory,
+start and throughput are measured before and after each step. An app that builds for Rust today builds to the same program
+after steps 2, 3 and 6.
+
+## Cost
+
+- Client runtime: none.
+- A route that stays JavaScript costs what the JavaScript server costs, plus a pass over a local socket, plus Bun's
+  memory. The build says so where it lists what stayed.
+- Maintenance: one list and one set of examples for each target.
+
+## Alternatives
+
+- **Refuse everything that doesn't compile** (today). Simple, and it keeps apps with one npm package off Rust.
+- **A JavaScript engine inside the program.** One process, but another engine than the app was developed on, without
+  Bun's or Node's modules, and larger programs for everybody.
+- **Translate the JavaScript a package ships.** It has no types, so the result could differ without a word.
+- **Mark by hand what stays JavaScript.** One more thing to learn, and wrong after the next change.
+
+## Adoption
+
+Nothing breaks. A Rust app that builds today has nothing that stays, so it changes in nothing. `portable: true` keeps its
+meaning: the code compiles, or the check fails.
+
+## Unresolved questions
+
+- How a stream crosses from a JavaScript route through the program without being held back (step 4).
+- Whether the checker of TypeScript can run inside a build at a bearable cost (step 6).

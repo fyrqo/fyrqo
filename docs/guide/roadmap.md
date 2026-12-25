@@ -99,6 +99,7 @@ For production deployments, see [named services](/docs/services) and the
 | [0043 Portable request validation, channel membership and job recovery](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0043-portable-request-and-channel-safety.md) | Authorize room membership, validate portable requests and bound job recovery. | 1 of 1 |
 | [0044 Runtime and loading controls](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0044-runtime-and-loading-controls.md) | Set runtime and network boundaries, trace dependency chains and control shared module hints. | 2 of 2 |
 | [0045 What a server can end, limit and check](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0045-what-a-server-can-end-limit-and-check.md) | End sessions and live connections from the server, limit channels and servers, and check addresses, readiness and jobs. | 9 of 9 |
+| [0046 Compile targets, their rules, and the JavaScript that stays](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0046-compile-targets.md) | One list of rules for each compile target, a check of npm packages, and JavaScript that runs beside a compiled program. | 0 of 7 |
 
 ### Every feature
 
@@ -365,6 +366,16 @@ For production deployments, see [named services](/docs/services) and the
 - ✅ Ask the app whether it is ready, and report jobs in the metrics ([86fb922](https://github.com/fyrqo/fyrqo/commit/86fb922f), 2026-12-24)
 - ✅ Give Rust endpoints the request, their own errors and a status ([8a0c79c](https://github.com/fyrqo/fyrqo/commit/8a0c79cd), 2026-12-24)
 - ✅ Fetch an address that a visitor typed, for public addresses only ([a66f43e](https://github.com/fyrqo/fyrqo/commit/a66f43ea), 2026-12-24)
+
+#### RFC 0046: Compile targets, their rules, and the JavaScript that stays
+
+- One list of what compiles to Rust, read by the compiler, its messages, the guide and the tests
+- `fyrqo packages`: which npm packages of an app compile to its target
+- JavaScript beside a Rust program for the code that does not compile
+- Call functions of `.duo` files from TypeScript
+- One typed form between TypeScript and each target language
+- Compile TypeScript functions to Duoryn
+- Compile the npm packages that pass the check
 
 <!-- tracker:end -->
 
