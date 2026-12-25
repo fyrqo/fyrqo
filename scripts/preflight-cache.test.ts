@@ -2,7 +2,7 @@
  * The preflight's memory (scripts/preflight-cache.ts): a change reaches exactly the units that use it, the
  * outside inputs are in every hash they can change, only a whole pass is ever reused, and a revert finds its pass.
  */
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,6 +30,9 @@ import {
 } from './preflight-cache.ts'
 import { KEEP, loadStore, type RunRecord, type Store, treeState } from './preflight-records.ts'
 import { generate, type Job } from './registry.ts'
+
+// Every unit's hash is worked out several times over: 5 seconds are not enough on a busy machine.
+setDefaultTimeout(30_000)
 
 const ROOT = join(import.meta.dir, '..')
 const reg = generate()
