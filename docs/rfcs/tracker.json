@@ -1426,7 +1426,15 @@
     {
       "rfc": "0046",
       "id": "javascript-beside",
-      "feature": "JavaScript beside a Rust program for the code that does not compile",
+      "feature": "JavaScript beside a Rust program for the expressions and functions that do not compile",
+      "status": "done",
+      "commit": "2401c1fb",
+      "date": "2026-12-26"
+    },
+    {
+      "rfc": "0046",
+      "id": "javascript-routes",
+      "feature": "Whole routes that stay JavaScript beside a Rust program",
       "status": "todo"
     },
     {
