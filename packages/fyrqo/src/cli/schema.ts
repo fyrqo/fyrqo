@@ -2,6 +2,7 @@ import type { Spec } from '#config'
 import * as d from '#config/all-defaults'
 import { SCHEMAS, TYPE_SOURCES } from './create-options.ts'
 import { resourceSpec } from './resource-options.ts'
+import { RUNTIMES } from './runtimes.ts'
 import { apiOptions } from './schema-api.ts'
 import { appSpec, cors, navigation, routeRules } from './schema-app.ts'
 import { bool, num, str, whole } from './schema-fields.ts'
@@ -164,7 +165,7 @@ export const configSpec: Spec = {
       keys: {
         runtime: {
           type: 'enum',
-          values: ['ts', 'rust'],
+          values: RUNTIMES,
           doc: 'Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it.',
           default: d.RUNTIME,
         },
@@ -695,7 +696,7 @@ export const configSpec: Spec = {
           tls: { ...tlsSpec, doc: 'HTTPS for this service, as `server.tls` takes it.' },
           runtime: {
             type: 'enum',
-            values: ['ts', 'rust'],
+            values: RUNTIMES,
             doc: 'The runtime this service is built for. `--runtime` and `FYRQO_RUNTIME` win.',
           },
           routes: {

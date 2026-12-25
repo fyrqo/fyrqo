@@ -4,6 +4,9 @@
  */
 import type { Runtime } from './config.ts'
 
+/** The runtimes, as `--runtime`, `FYRQO_RUNTIME` and the config name them. */
+export const RUNTIMES: readonly Runtime[] = ['ts', 'rust']
+
 /** Whether the server is a program compiled from the app's TypeScript, with no JavaScript engine in it. */
 const NATIVE: Record<Runtime, boolean> = { ts: false, rust: true }
 

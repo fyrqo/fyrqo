@@ -52,7 +52,7 @@ import {
   resolveResources,
   resourceArgs,
 } from './resource-options.ts'
-import { isNative } from './runtimes.ts'
+import { isNative, RUNTIMES } from './runtimes.ts'
 import { configSpec } from './schema.ts'
 import {
   type Isolation,
@@ -1020,8 +1020,8 @@ export function resolveBackend(
   overrides: ConfigOverrides = {},
 ): { runtime: Runtime } {
   const runtime =
-    pick<Runtime>('--runtime', overrides.runtime, ['ts', 'rust']) ??
-    pick<Runtime>(d.ENV_RUNTIME, readEnv(d.ENV_RUNTIME), ['ts', 'rust']) ??
+    pick<Runtime>('--runtime', overrides.runtime, RUNTIMES) ??
+    pick<Runtime>(d.ENV_RUNTIME, readEnv(d.ENV_RUNTIME), RUNTIMES) ??
     backend?.runtime ??
     d.RUNTIME
   return { runtime }
