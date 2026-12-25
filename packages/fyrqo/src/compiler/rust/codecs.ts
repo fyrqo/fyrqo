@@ -6,6 +6,7 @@
  */
 import { type Node, rustStr, unwrapTs } from './emit.ts'
 import type { ModuleScan } from './module.ts'
+import { exported } from './reexports.ts'
 
 /** A codec of an app's crate: its media type and the Rust path of its type. */
 export interface RustCodec {
@@ -57,8 +58,8 @@ function codecObject(
     const spec = specs.find((x) => x.type === 'ImportSpecifier' && x.local.name === name)
     if (!spec || !imp.source.startsWith('.')) continue
     const from = resolve(scan, imp.source)
-    const local = from?.exports.get(spec.imported.name ?? spec.imported.value)
-    const init = local ? from?.locals.get(local)?.init : undefined
+    const found = from && exported(from, spec.imported.name ?? spec.imported.value, resolve)
+    const init = found?.module?.locals.get(found.local)?.init
     return init ? unwrapTs(init) : undefined
   }
   return undefined

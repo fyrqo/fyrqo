@@ -74,6 +74,10 @@ export const COMPILED = {
       'imports from other files of the app, by name',
       inModule("import { price } from './prices.ts'\nexport const twice = () => price * 2"),
     ),
+    compiled(
+      'a module that passes on what others export: `export … from`, `export * from`',
+      inModule("export { price as net } from './prices.ts'\nexport * from './prices.ts'"),
+    ),
   ],
   values: [
     compiled(

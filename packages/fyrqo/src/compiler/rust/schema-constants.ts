@@ -1,5 +1,6 @@
 import { type AnyNode, asNode, asNodes, unwrapTs, walk } from '../ast.ts'
 import type { Decl, EmitOptions, ModuleScan } from './module.ts'
+import { exported } from './reexports.ts'
 
 /** Constants used exclusively by the build's operation schemas need no Rust value. */
 export function schemaConstants(scans: Iterable<ModuleScan>, resolve: EmitOptions['resolve']) {
@@ -18,8 +19,8 @@ export function schemaConstants(scans: Iterable<ModuleScan>, resolve: EmitOption
         const key = spec.type === 'ImportDefaultSpecifier' ? 'default' : asNode(spec.imported)?.name
         if (typeof key !== 'string') continue
         if (key === 'contract' && source === 'fyrqo/openapi') contracts.add(local)
-        const name = target?.exports.get(key)
-        const decl = name ? target?.locals.get(name) : undefined
+        const found = target && exported(target, key, resolve)
+        const decl = found?.module?.locals.get(found.local)
         if (decl?.kind === 'const') names.set(local, decl)
       }
     }

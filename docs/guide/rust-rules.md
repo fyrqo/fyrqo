@@ -38,6 +38,7 @@ Compiled:
 | Type annotations, `as`, `satisfies` and generics |  |
 | Constants and `let`s of a file |  |
 | Imports from other files of the app, by name |  |
+| A module that passes on what others export: `export … from`, `export * from` |  |
 
 Not compiled:
 
@@ -207,9 +208,12 @@ Not compiled:
 | An export without a Rust form |  | "./prices.ts" has no portable export `missing`. |
 | `import * as name` of a JSON file or an image |  | `import * as` of a file is not portable. Import its value: `import data from './data.json'`. |
 | Destructuring at the top level |  | Destructuring at the top level is not portable: declare each name, `const limit = CONFIG.limit`. |
-| `export … from` | `export { price } from './prices.ts'` | Re-exports (`export … from`) are not portable. Declare the export in this module. |
-| `export * from` | `export * from './prices.ts'` | Re-exports are not portable. Declare each export in this module. |
-| Exporting an imported name |  | Re-export of `price` is not portable. Declare it in this module. |
+| `export … from` in a route file, src/hooks.ts, a channel or a job | `export { GET } from './prices.ts'` | Re-exports (`export … from`) are not portable here: the build reads the exports of this file by name. Declare the export in this module. |
+| `export * from` in a route file, src/hooks.ts, a channel or a job | `export * from './prices.ts'` | Re-exports are not portable here: the build reads the exports of this file by name. Declare each export in this module. |
+| Exporting an imported name in a route file, src/hooks.ts, a channel or a job |  | Re-export of `GET` is not portable. Declare it in this module. |
+| `export * as name from` | `export * as prices from './prices.ts'` | `export * as` makes an object of a whole module, which portable code can't hold. Export what is used of it by name: `export { … } from './prices.ts'`. |
+| `export … from` of a JSON file or an image | `export { default as data } from './data.json'` | `export … from` of a file is not portable. Import its value and export a constant: `import data from './data.json'`, `export const prices = data`. |
+| `export * from` of a package or of Fyrqo | `export * from 'fyrqo/fmt'` | `export * from 'fyrqo/fmt'` names nothing the Rust build could look up. Name what is used: `export { … } from 'fyrqo/fmt'`. |
 | A default export that is not a function | `export default { a: 1 }` | This default export is not portable: export it by a name, `export const config = …`. |
 | Statements at the top level of a file |  | Only imports, exports, types and declarations are portable at the top level of a module: this would run when the module is loaded, which the Rust build has no code for. Give a constant its whole value where it is declared, `const PLANS = ALL.filter(…).map(…)` or `const PLANS = makePlans()`. Work to do once goes into `onStart` of src/hooks.ts, browser code into `onMount`. |
 | The import of a package for what it does |  | `import 'dotenv/config'` is there for what the package does when it is loaded, which the Rust build does not have. If the browser needs it, import it in an island, or name its tag in `elements` (fyrqo.config.ts). For a server, do its work in a `rust:` function, or set `portable: false` (TS runtime only). |

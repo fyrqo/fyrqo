@@ -46,6 +46,7 @@ const semanticsCases: Case[] = [
   // Twice: what a module makes when it is loaded is the same on the next request.
   { path: '/api/semantics/constants' },
   { path: '/api/semantics/constants' },
+  { path: '/api/semantics/exports', status: 200 },
   // A function that never ends is one request's error: the server goes on.
   { path: '/api/semantics/deep?throw' },
   { path: '/api/semantics/deep?later' },

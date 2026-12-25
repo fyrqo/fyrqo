@@ -128,6 +128,7 @@ const isType = (node: AnyNode): boolean =>
 const DECLARATIONS = new Set([
   'ClassDeclaration',
   'EmptyStatement',
+  'ExportAllDeclaration',
   'ExportNamedDeclaration',
   'FunctionDeclaration',
   'TSEnumDeclaration',

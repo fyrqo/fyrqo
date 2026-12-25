@@ -66,19 +66,39 @@ export const MODULES = {
       'Destructuring at the top level is not portable: declare each name, `const limit = CONFIG.limit`.',
   ),
   exportFrom: refused(
-    '`export … from`',
-    inModule("export { price } from './prices.ts'"),
-    () => 'Re-exports (`export … from`) are not portable. Declare the export in this module.',
+    '`export … from` in a route file, src/hooks.ts, a channel or a job',
+    inEndpoint("export { GET } from './prices.ts'"),
+    () =>
+      'Re-exports (`export … from`) are not portable here: the build reads the exports of this file by name. Declare the export in this module.',
   ),
   exportAll: refused(
-    '`export * from`',
-    inModule("export * from './prices.ts'"),
-    () => 'Re-exports are not portable. Declare each export in this module.',
+    '`export * from` in a route file, src/hooks.ts, a channel or a job',
+    inEndpoint("export * from './prices.ts'"),
+    () =>
+      'Re-exports are not portable here: the build reads the exports of this file by name. Declare each export in this module.',
   ),
   exportImported: refused(
-    'exporting an imported name',
-    inModule("import { price } from './prices.ts'\nexport { price }"),
+    'exporting an imported name in a route file, src/hooks.ts, a channel or a job',
+    inEndpoint("import { price } from './prices.ts'\nexport { price as GET }"),
     (name: string) => `Re-export of \`${name}\` is not portable. Declare it in this module.`,
+  ),
+  exportWhole: refused(
+    '`export * as name from`',
+    inModule("export * as prices from './prices.ts'"),
+    (from: string) =>
+      `\`export * as\` makes an object of a whole module, which portable code can't hold. Export what is used of it by name: \`export { … } from '${from}'\`.`,
+  ),
+  exportFile: refused(
+    '`export … from` of a JSON file or an image',
+    inModule("export { default as data } from './data.json'"),
+    () =>
+      "`export … from` of a file is not portable. Import its value and export a constant: `import data from './data.json'`, `export const prices = data`.",
+  ),
+  exportAllOf: refused(
+    '`export * from` of a package or of Fyrqo',
+    inModule("export * from 'fyrqo/fmt'"),
+    (from: string) =>
+      `\`export * from '${from}'\` names nothing the Rust build could look up. Name what is used: \`export { … } from '${from}'\`.`,
   ),
   exportDefault: refused(
     'a default export that is not a function',

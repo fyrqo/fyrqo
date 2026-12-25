@@ -42,6 +42,7 @@ import {
   routeHooks,
 } from './options.ts'
 import { boxedName, callsItself } from './recursion.ts'
+import { BUILD_FILE, exported, importOf, passedOn, type Reexport } from './reexports.ts'
 import { CONTEXT } from './rules/context.ts'
 import { LANGUAGE } from './rules/language.ts'
 import { MODULES } from './rules/modules.ts'
@@ -64,6 +65,8 @@ export interface ModuleScan {
   locals: Map<string, Decl>
   /** Exported name → local name. */
   exports: Map<string, string>
+  /** What it exports of other modules. */
+  reexports: Reexport[]
   /** Relative imports: specifier → resolved file (filled by the caller). */
   imports: { source: string; node: Node }[]
   /** `export const ssr = false`. */
@@ -135,6 +138,7 @@ export function scanModule(
     program,
     locals: new Map(),
     exports: new Map(),
+    reexports: [],
     imports: [],
     clientOnly: false,
     islands: [],
@@ -215,6 +219,7 @@ export function scanModule(
       }
       return
     }
+    if (d.type === 'TSEnumDeclaration' && exported) scan.exports.set(d.id.name, d.id.name)
     if (d.type === 'ClassDeclaration')
       throw new PortableError(
         nameOf(d.superClass)?.startsWith('HTML')
@@ -232,13 +237,12 @@ export function scanModule(
         scan.imports.push({ source: stmt.source.value, node: stmt })
         break
       case 'ExportAllDeclaration':
-        if (stmt.exportKind === 'type') break
-        throw new PortableError(MODULES.exportAll(), file, source, stmt.start)
+        if (stmt.exportKind !== 'type') scan.reexports.push(...passedOn(scan, stmt))
+        break
       case 'ExportNamedDeclaration':
         if (stmt.exportKind === 'type') break
         if (stmt.declaration) declare(stmt.declaration, true)
-        else if (stmt.source)
-          throw new PortableError(MODULES.exportFrom(), file, source, stmt.start)
+        else if (stmt.source) scan.reexports.push(...passedOn(scan, stmt))
         else
           for (const spec of stmt.specifiers as Node[]) {
             if (spec.exportKind === 'type') continue
@@ -288,10 +292,15 @@ export function scanModule(
   // Resolve aliases after the declarations. Missing hooks must never become an unguarded route.
   const enums = enumsOf(program)
   for (const [name, at] of aliases) {
-    const local = scan.locals.get(scan.exports.get(name) ?? '')
-    if (!local && enums.has(scan.exports.get(name) ?? '')) continue
-    if (!local) throw new PortableError(MODULES.exportImported(name), file, source, at.start)
-    if (local.kind === 'const')
+    const of = scan.exports.get(name) ?? ''
+    const local = scan.locals.get(of)
+    if (!local && enums.has(of)) continue
+    if (!local) {
+      const from = kind === 'module' ? importOf(scan, of) : undefined
+      if (!from) throw new PortableError(MODULES.exportImported(name), file, source, at.start)
+      scan.exports.delete(name)
+      scan.reexports.push({ name, ...from, start: at.start })
+    } else if (local.kind === 'const')
       readOption(scan.options, name, local.init ?? null, kind, file, source)
   }
   scan.clientOnly = kind === 'page' && scan.options.ssr === false
@@ -310,11 +319,8 @@ const enumsOf = (program: Program): ReadonlySet<string> =>
 
 /** The enums a module exports. The module compiles with them, and an import of one doesn't. */
 export function exportedEnums({ program, exports }: ModuleScan): string[] {
-  const named = new Set(exports.values())
-  const written = asNodes(program.body)
-    .filter((s) => s.type === 'ExportNamedDeclaration')
-    .map((s) => nameOf(asNode(s.declaration)?.id))
-  return [...enumsOf(program)].filter((name) => named.has(name) || written.includes(name))
+  const enums = enumsOf(program)
+  return [...exports.values()].filter((name) => enums.has(name))
 }
 
 /** Rust identifiers for declarations. */
@@ -450,8 +456,13 @@ export function crateHookPath(
   return undefined
 }
 
-/** Files whose import gives what the build knows of them. */
-const BUILD_FILE = /\.(jpe?g|png|webp|avif|gif|svg|json)$/i
+/** The name of what Fyrqo exports as `imported`, in the emitter's table of them. */
+function builtinName(source: string, imported: string): string | undefined {
+  if (FYRQO_SOURCES.has(source)) return imported
+  if (OPENAPI_SOURCES.has(source)) return imported === 'problem' ? 'problem' : `openapi.${imported}`
+  const area = /^@?fyrqo\/(fmt|image|i18n)$/.exec(source)?.[1]
+  return area && `${area}.${imported}`
+}
 
 const HEADER =
   '#[allow(non_upper_case_globals, unused_variables, unused_mut, unused_labels, unused_braces, unused_parens, non_snake_case, unreachable_code, dead_code, unused_imports, clippy::all)]'
@@ -476,6 +487,33 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
   const bind = (m: ModuleScan, d: Decl): Binding => {
     const b = bindingFor(m, d)
     return (b.kind === 'fn' || b.kind === 'component') && boxed(m, d) ? { ...b, boxed: true } : b
+  }
+  /** What the name `imported` of `src` is here. */
+  const bindImport = (src: string, imported: string, fail: (why: Refusal) => never): Binding => {
+    const builtin = builtinName(src, imported)
+    if (builtin) return { kind: 'builtin', name: builtin }
+    if (src.startsWith('rust:')) {
+      const crate = src.slice(5).replace(/-/g, '_').replace(/\//g, '::')
+      const wrapper = options.rustExports?.get(`${crate}.${imported}`)
+      if (options.rustExports && !wrapper) fail(MODULES.rustExport(src, imported))
+      return { kind: 'rust', path: `${crate}::${imported}`, ...(wrapper ? { wrapper } : {}) }
+    }
+    const relative = src.startsWith('.') || src.startsWith('/')
+    const target = relative || options.packages ? options.resolve(scan, src) : undefined
+    if (!target) {
+      if (!relative) return { kind: 'npm', source: src }
+      return fail(unresolved(scan.file, src) ?? MODULES.unresolved(`Cannot resolve "${src}".`))
+    }
+    loads.add(target)
+    const found = exported(target, imported, options.resolve)
+    if (!found) return fail(MODULES.noExport(src, imported))
+    // A module of the app that passes on what a package or Fyrqo exports.
+    if (!found.module) return bindImport(found.source, found.imported, fail)
+    const decl = found.module.locals.get(found.local)
+    if (decl) return bind(found.module, decl)
+    return enumsOf(found.module.program).has(found.local)
+      ? { kind: 'enum' }
+      : fail(MODULES.noExport(src, imported))
   }
   // Imports.
   for (const imp of scan.imports) {
@@ -509,46 +547,16 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         spec.type === 'ImportDefaultSpecifier'
           ? 'default'
           : (spec.imported.name ?? spec.imported.value)
-      if (FYRQO_SOURCES.has(src)) scope.set(local, { kind: 'builtin', name: imported })
-      else if (OPENAPI_SOURCES.has(src))
-        scope.set(local, {
-          kind: 'builtin',
-          name: imported === 'problem' ? 'problem' : `openapi.${imported}`,
-        })
-      else if (src === 'fyrqo/fmt' || src === '@fyrqo/fmt')
-        scope.set(local, { kind: 'builtin', name: `fmt.${imported}` })
-      else if (src === 'fyrqo/image' || src === '@fyrqo/image')
-        scope.set(local, { kind: 'builtin', name: `image.${imported}` })
-      else if (src === 'fyrqo/i18n' || src === '@fyrqo/i18n')
-        scope.set(local, { kind: 'builtin', name: `i18n.${imported}` })
-      else if (src.startsWith('rust:')) {
-        const crate = src.slice(5).replace(/-/g, '_').replace(/\//g, '::')
-        const wrapper = options.rustExports?.get(`${crate}.${imported}`)
-        if (options.rustExports && !wrapper) fail(MODULES.rustExport(src, imported))
-        scope.set(local, {
-          kind: 'rust',
-          path: `${crate}::${imported}`,
-          ...(wrapper ? { wrapper } : {}),
-        })
-      } else if (
-        src.startsWith('.') ||
-        src.startsWith('/') ||
-        (options.packages && options.resolve(scan, src))
-      ) {
-        const target = options.resolve(scan, src)
-        if (!target)
-          return fail(unresolved(scan.file, src) ?? MODULES.unresolved(`Cannot resolve "${src}".`))
-        loads.add(target)
-        const localName = target.exports.get(imported)
-        const decl = localName ? target.locals.get(localName) : undefined
-        if (!decl && enumsOf(target.program).has(localName ?? imported)) {
-          scope.set(local, { kind: 'enum' })
-          continue
-        }
-        if (!decl) return fail(MODULES.noExport(src, imported))
-        scope.set(local, bind(target, decl))
-      } else scope.set(local, { kind: 'npm', source: src })
+      scope.set(local, bindImport(src, imported, fail))
     }
+  }
+  for (const { name, imported, source, start } of scan.reexports) {
+    const fail = (why: Refusal): never => {
+      throw new PortableError(why, scan.file, scan.source, start)
+    }
+    if (name !== undefined) bindImport(source, imported, fail)
+    else if (!options.resolve(scan, source))
+      fail(unresolved(scan.file, source) ?? MODULES.exportAllOf(source))
   }
   // Top-level declarations.
   for (const name of enumsOf(scan.program)) scope.set(name, { kind: 'enum' })

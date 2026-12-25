@@ -152,6 +152,26 @@ describe('what compiles', () => {
       expect([types, exporting(`${types}\n${DOUBLE}`)]).toEqual([types, 'compiled'])
   })
 
+  test('an entry that passes on what other files and packages export', () => {
+    const other: Files = { 'package.json': TS, 'src/index.ts': DOUBLE }
+    const files = (index: string): Files => ({
+      'package.json': TS,
+      'src/index.ts': index,
+      'src/a.ts':
+        "import { four } from './index.js'\nexport const eight = (n: number) => four(n) * 2",
+      'src/four.ts':
+        "import { double } from 'other'\nexport const four = (n: number) => double(double(n))",
+    })
+    const index = "export * from './a.js'\nexport { four } from './four.js'\nexport * from 'other'"
+    expect(result(files(index), { other })).toBe('compiled')
+    expect(result(files(index), { other: { 'index.js': '' } })).toEqual({
+      javascript: 'imports other, which stays JavaScript',
+    })
+    expect(result(files("export { five } from './four.js'"), { other })).toEqual({
+      javascript: 'src/index.ts:1: "./four.js" has no portable export `five`.',
+    })
+  })
+
   test('a file that is not on the way from the entry is not read', () => {
     expect(
       result({ 'package.json': TS, 'src/index.ts': DOUBLE, 'src/bench.ts': 'class A {}' }),
