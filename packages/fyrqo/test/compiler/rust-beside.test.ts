@@ -19,10 +19,14 @@ async function compile(files: Record<string, string>, beside = true) {
     writeFileSync(file, source)
   }
   const app = await compileRustApp({ root, srcDir: join(root, 'src'), beside })
-  const staying = [...app.staying].flatMap(([file, units]) =>
+  const units = [...(app.staying?.units ?? [])]
+  const staying = units.flatMap(([file, units]) =>
     units.map((u) => `${file.slice(root.length + 5)} ${u.label}: ${u.code}`),
   )
-  return { code: app.code, staying, units: [...app.staying.values()].flat() }
+  /** The JavaScript side of a file, without the lines that are empty there. */
+  const source = (path: string) =>
+    (app.staying?.sources.get(join(root, 'src', path)) ?? '').split('\n').filter((l) => l.trim())
+  return { code: app.code, staying, units: units.flatMap(([, list]) => list), source, app }
 }
 
 const SERVER = "import { json } from 'fyrqo/server'\n"
@@ -100,6 +104,16 @@ describe('an expression stays by itself', () => {
     })
     expect(units.map((u) => u.code)).toEqual(['($0) => (chunk($0, 2))'])
   })
+})
+
+test('what the log leaves out stays left out, and needs no JavaScript', async () => {
+  const files = {
+    [ROUTE]: `${SERVER}export const GET = async () => { console.log(new Date().toLocaleTimeString()); return json(1) }`,
+  }
+  const { code, app } = await compile(files)
+  expect(app.staying).toBeUndefined()
+  expect(app.tsOnly).toHaveLength(1)
+  expect(code).toBe((await compile(files, false)).code)
 })
 
 describe('a function stays whole', () => {
@@ -211,4 +225,68 @@ describe('the build still stops', () => {
       '`locale` of "fyrqo/i18n" needs the request or the server',
     )
   })
+})
+
+describe('the modules of the JavaScript', () => {
+  test('hold what it uses, and no more', async () => {
+    const lib = [
+      MARKED,
+      "import { other } from './b.ts'",
+      'const PREFIX = "a", COUNT = other(1)',
+      'export const both = (n: number) => n + COUNT',
+      'const wrap = (t: string) => `${PREFIX}${t}`',
+      'export const html = (t: string) => wrap(marked(t))',
+      'export { wrap, both as twice }',
+    ]
+    const { source, staying } = await compile({
+      'lib/a.ts': lib.join('\n'),
+      'lib/b.ts': 'export const other = (n: number) => n * 2',
+      'lib/index.ts': "export { html, both } from './a.ts'\nexport * from './b.ts'",
+      [ROUTE]: `${SERVER}import { both, html } from '../../../lib/index.ts'\nexport const GET = async () => json([html('a'), both(1)])`,
+    })
+    expect(staying).toEqual(['lib/a.ts html(): html'])
+    expect(source('lib/a.ts')).toEqual([
+      ...lib.slice(0, 2),
+      'const PREFIX = "a"',
+      ...lib.slice(4, 6),
+      'export { wrap }',
+      'export const __fyrqo_beside = { "src/lib/a.ts#html": html }',
+    ])
+    expect(source('lib/b.ts')).toEqual([])
+    expect(source('lib/index.ts')).toEqual([
+      "export { html } from './a.ts'",
+      "export * from './b.ts'",
+    ])
+    expect(source(ROUTE).join()).not.toContain('GET')
+  })
+
+  test('set up packages before they are used', async () => {
+    const setup =
+      "import dayjs from 'dayjs'\nimport utc from 'dayjs/plugin/utc'\ndayjs.extend(utc)\nexport { dayjs }"
+    const { units, app, source } = await compile({
+      'lib/time.ts': setup,
+      [ROUTE]: `${SERVER}import { dayjs } from '../../../lib/time.ts'\nexport const GET = async (ctx) => json(dayjs(ctx.params.d).utc().format('H'))`,
+    })
+    expect(units.map((u) => u.code)).toEqual(["($0) => (dayjs($0).utc().format('H'))"])
+    expect(app.staying?.load.map((f) => f.split('/src/')[1])).toEqual(['lib/time.ts', ROUTE])
+    expect(source('lib/time.ts')).toEqual(setup.split('\n'))
+  })
+
+  test('a class of the app', async () => {
+    const lib =
+      'class Box {\n  constructor(readonly n: number) {}\n  get twice() { return this.n * 2 }\n}\nexport const twice = (n: number) => new Box(n).twice'
+    const { staying, source } = await compile({
+      'lib/a.ts': lib,
+      [ROUTE]: `${SERVER}import { twice } from '../../../lib/a.ts'\nexport const GET = async () => json(twice(2))`,
+    })
+    expect(staying).toEqual(['lib/a.ts twice(): twice'])
+    expect(source('lib/a.ts').join('\n')).toStartWith(lib)
+  })
+
+  test('a statement alone starts none', () =>
+    expect(
+      compile({
+        [ROUTE]: `${SERVER}${MARKED}\nmarked.use({})\nexport const GET = async () => json(1)`,
+      }),
+    ).rejects.toThrow('top level'))
 })

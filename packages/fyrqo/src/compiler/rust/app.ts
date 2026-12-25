@@ -19,12 +19,12 @@ import {
 import { type BoundaryFile, type RouteFile, scanRoutes } from '#router/scan'
 import type { RouteRuleSet, RulesByPath } from '#spec'
 import type { ReactiveLookup } from '../reactive-imports.ts'
-import { Beside, NOTES, type Unit } from './beside.ts'
+import { Beside, NOTES, type Staying } from './beside.ts'
 import { limitCalls } from './channel-limits.ts'
 import { codecsLine, codecWarnings, hooksCodecs, type RustCodec } from './codecs.ts'
 import { driverLines, nativeHooks, type RustDriver } from './drivers.ts'
 import { type Node, namesIn, rustStr } from './emit.ts'
-import { PortableError } from './errors.ts'
+import { Held, PortableError } from './errors.ts'
 import { type RustCrate, wrappersOf } from './exports.ts'
 import { nameModules } from './kind.ts'
 import {
@@ -98,8 +98,8 @@ export interface RustApp {
   tsOnly: string[]
   /** Each `any` that the app's compiled code writes, with its place and what to write instead, for a warning. */
   untyped: string[]
-  /** What stays JavaScript, by the file it is in. */
-  staying: Map<string, Unit[]>
+  /** What stays JavaScript beside the program. */
+  staying?: Staying
 }
 
 /** The JavaScript beside the program, in the folder of its binary. */
@@ -186,6 +186,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       options.transform ? options.transform(file, source) : source,
       moduleKind(file, { hooks: hooksFile, channels: channelDir, jobs: jobDir }),
       options.reactive,
+      options.beside,
     )
     if (hooksOnly) {
       if (!retainLayoutHooks(m)) {
@@ -279,17 +280,21 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     beside?.round()
     clientOnlyIslands.length = 0
     tsOnly.length = 0
+    const held = new Held(beside !== undefined)
     compiled = [...modules.values()].map((m) => {
       try {
         return emit(m)
       } catch (error) {
-        if (!beside || !(error instanceof PortableError) || error.rule.mistake) throw error
-        throw error.noted ? error : error.and(NOTES.handler)
+        const more = error instanceof PortableError && !error.rule.mistake && !error.noted
+        held.hold(beside && more ? error.and(NOTES.handler) : error)
+        return ''
       }
     })
+    // What was found since may be what the code that failed has to know.
+    if (!beside?.changed) held.release()
   } while (beside?.changed)
   parts.push(...compiled)
-  const staying = beside?.units([...modules.values()]) ?? new Map<ModuleScan, Unit[]>()
+  const staying = beside?.result([...modules.values()], compiled.join('\n'))
 
   const mod = (file: string): ModuleScan => modules.get(file) as ModuleScan
   const exportFn = (m: ModuleScan, name: string): string | undefined => {
@@ -619,7 +624,7 @@ pub const PRERENDER: &[&str] = &[${prerender.map(rustStr).join(', ')}];
 
 /// The app: add the client manifest and options, then \`.build()\`.
 pub fn app() -> fyrqo::AppBuilder {
-  let mut b = fyrqo::App::builder()${options.validators ? '.validators(validators::RULES)' : ''}${staying.size > 0 ? `.beside(${rustStr(BESIDE_FILE)})` : ''};
+  let mut b = fyrqo::App::builder()${options.validators ? '.validators(validators::RULES)' : ''}${staying ? `.beside(${rustStr(BESIDE_FILE)})` : ''};
   let layouts = layouts();
   let boundaries = boundaries(&layouts);
   for r in routes(&layouts, &boundaries) {
@@ -644,6 +649,6 @@ ${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${registratio
       ...tsOnly,
     ],
     untyped,
-    staying: new Map([...staying].map(([scan, units]) => [scan.file, units])),
+    ...(staying ? { staying } : {}),
   }
 }

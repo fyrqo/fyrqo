@@ -49,3 +49,21 @@ export class PortableError extends Error {
     return error
   }
 }
+
+/**
+ * The first error of several parts. The others are tried all the same where code may stay JavaScript: what is found in
+ * them can be what the first one needs to know.
+ */
+export class Held {
+  private first: PortableError | undefined
+  constructor(private readonly goesOn: boolean) {}
+
+  hold(error: unknown): void {
+    if (!this.goesOn || !(error instanceof PortableError)) throw error
+    this.first ??= error
+  }
+
+  release(): void {
+    if (this.first) throw this.first
+  }
+}

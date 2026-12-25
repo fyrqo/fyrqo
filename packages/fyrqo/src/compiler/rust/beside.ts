@@ -5,9 +5,11 @@
  * What stays is as little as gives the same result: an expression (`marked(text)`), else the function it is in, else the
  * function that calls that one. A constant that Rust can't make (`new Stripe(key)`) stays with the code that uses it.
  */
+import type { AnyNode } from '../ast.ts'
 import { usedNames, walkCode } from '../module-parts.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { EXIT } from './answers.ts'
+import { besideSource } from './beside-source.ts'
 import { type Binding, type Emitter, type Node, rustStr, type Scope } from './emit.ts'
 import { PortableError, position } from './errors.ts'
 import { type Decl, declRust, type EmitOptions, type ModuleScan } from './module.ts'
@@ -27,14 +29,13 @@ export interface Unit {
   reason: string
 }
 
-/** What a function or an expression may use of Fyrqo there: what needs no request and no running server. */
+/** What the JavaScript may use of Fyrqo: what needs no request and no running server. */
 const WITHOUT_REQUEST: ReadonlyMap<string, readonly string[]> = new Map([
   ['fyrqo/server', ['error', 'notFound', 'redirect', 'sleep']],
 ])
-const usableThere = ({ source, imported }: { source: string; imported: string }): boolean =>
-  /^(@?fyrqo(\/|$)|rust:)/.test(source)
-    ? source === 'fyrqo/schema' || WITHOUT_REQUEST.get(source)?.includes(imported) === true
-    : true
+const FRAMEWORK = /^(@?fyrqo(\/|$)|rust:)/
+/** A path of the app that names no module (an image, a file that isn't there), or an alias, which may name one. */
+const UNKNOWN = /^([./#~$]|@\/)/
 
 /** What gives another value each time, so two processes don't have the same. */
 const CHANGING = /\b(Date|crypto|performance)\b|\bMath\s*\.\s*random\b/
@@ -43,11 +44,55 @@ const CHANGING = /\b(Date|crypto|performance)\b|\bMath\s*\.\s*random\b/
 export const NOTES = {
   alone:
     "It can't stay JavaScript beside the program either: a function with `this`, `arguments` or `...rest` is not called from there.",
-  request: ({ source, imported }: { source: string; imported: string }): string =>
-    `It can't stay JavaScript beside the program either: \`${imported}\` of "${source}" needs the request or the server. Pass on what it gives.`,
   handler:
     'Put this into a function of its own that takes and gives plain data: such a function can stay JavaScript beside the program.',
 }
+const either = (why: string): string => `It can't stay JavaScript beside the program either: ${why}`
+
+/** Why the JavaScript can't use what a name stands for, or `undefined` where it can. */
+function missing(from: Exported): string | undefined {
+  if (from.module) {
+    const decl = from.module.locals.get(from.local)
+    const code = decl && (decl.fn ?? decl.init)
+    return code && hasJsx(code)
+      ? either(
+          `\`${from.local}\` makes HTML. Let it give the data, and make the HTML where it is used.`,
+        )
+      : undefined
+  }
+  const { source, imported } = from
+  const name = `\`${imported}\` of "${source}"`
+  if (FRAMEWORK.test(source))
+    return source === 'fyrqo/schema' || WITHOUT_REQUEST.get(source)?.includes(imported)
+      ? undefined
+      : either(`${name} needs the request or the server. Pass on what it gives.`)
+  return UNKNOWN.test(source) && !/^\..*\.json$/.test(source)
+    ? either(`${name} is no module that it can load.`)
+    : undefined
+}
+
+function hasJsx(code: Node): boolean {
+  let found = false
+  walkCode(code, (node) => {
+    if (/^JSX(Element|Fragment)$/.test(node.type)) found = true
+    return found ? false : undefined
+  })
+  return found
+}
+
+/** What stays JavaScript of an app, by the files of its modules. */
+export interface Staying {
+  units: Map<string, Unit[]>
+  /** The modules that the JavaScript starts with, in this order. */
+  load: string[]
+  /** What each module of the app is there. */
+  sources: Map<string, string>
+}
+
+const CALL = 'fyrqo::beside::call'
+
+const ofApp = (from: Exported): from is Extract<Exported, { module: ModuleScan }> =>
+  from.module !== undefined
 
 const keyOf = (scan: ModuleScan, name: string): string => `${scan.file}\0${name}`
 
@@ -58,6 +103,10 @@ export class Beside {
   private readonly expressions = new Map<ModuleScan, Unit[]>()
   /** The names that each expression uses, by the id of its unit. */
   private readonly used = new Map<string, readonly string[]>()
+  private readonly statements = new Map<
+    ModuleScan,
+    { node: AnyNode; names: string[]; why: PortableError }[]
+  >()
   /** Something was found that other modules have to know. */
   changed = false
 
@@ -67,6 +116,8 @@ export class Beside {
   round(): void {
     this.changed = false
     this.expressions.clear()
+    this.statements.clear()
+    this.used.clear()
   }
 
   why(scan: ModuleScan, name: string): PortableError | undefined {
@@ -78,8 +129,8 @@ export class Beside {
     if (why.rule.mistake || this.why(scan, decl.name)) throw why
     if (decl.kind !== 'fn' && decl.kind !== 'const') throw why
     if (decl.kind === 'fn' && !standsAlone(decl.fn)) throw why.and(NOTES.alone)
-    for (const from of this.reached(scan, [decl.name]))
-      if (!from.module && !usableThere(from)) throw why.and(NOTES.request(from))
+    const without = this.without(scan, [decl.name])
+    if (without) throw why.and(without)
     this.staying.set(keyOf(scan, decl.name), { scan, decl, why })
     this.changed = true
   }
@@ -89,19 +140,91 @@ export class Beside {
     if (why.rule.mistake || !em.fn.async || em.fn.island || em.fn.store) return undefined
     const found: Outline | undefined = outline(em, node, scope, (name) => this.origin(scan, name))
     if (!found) return undefined
-    for (const from of this.reached(scan, found.uses))
-      if (!from.module && !usableThere(from)) return undefined
+    if (this.without(scan, found.uses)) return undefined
     const units = this.expressions.get(scan) ?? []
     this.expressions.set(scan, units)
     const id = `${scan.id}#${units.length}`
     const { line } = position(scan.source, node.start)
     this.used.set(id, found.uses)
     units.push({ id, code: found.code, label: found.label, line, reason: why.reason })
-    return `fyrqo::beside::call(${rustStr(id)}, vec![${found.values.join(', ')}]).await?`
+    return `${CALL}(${rustStr(id)}, vec![${found.values.join(', ')}]).await?`
   }
 
-  /** The units of each module that has some, and the state that both sides would keep. */
-  units(modules: readonly ModuleScan[]): Map<ModuleScan, Unit[]> {
+  /**
+   * Lets a statement at the top level stay: one that only sets up a package, `dayjs.extend(utc)`. Compiled code can't
+   * see that it ran.
+   */
+  statement(scan: ModuleScan, node: AnyNode, why: PortableError): boolean {
+    if (node.type !== 'ExpressionStatement') return false
+    const names = [...usedNames(node)]
+    const ofPackage = names.some((name) => {
+      const from = this.origin(scan, name)
+      return from && !from.module && !FRAMEWORK.test(from.source)
+    })
+    if (!ofPackage || hasJsx(node) || this.without(scan, names)) return false
+    const list = this.statements.get(scan) ?? []
+    this.statements.set(scan, [...list, { node, names, why }])
+    return true
+  }
+
+  private without(scan: ModuleScan, names: Iterable<string>): string | undefined {
+    for (const from of this.reached(scan, names)) {
+      const why = missing(from)
+      if (why) return why
+    }
+    return undefined
+  }
+
+  /** What the JavaScript is made of, or `undefined` where nothing stays. `compiled`: the program. */
+  result(modules: readonly ModuleScan[], compiled: string): Staying | undefined {
+    const units = this.units(modules, compiled)
+    const [first] = [...this.statements.values()].flat()
+    // A package that nothing uses on the server needs no JavaScript there: the statement is what stops the build.
+    if (units.size === 0) {
+      if (first) throw first.why
+      return undefined
+    }
+    this.checkShared(modules, units)
+    const names = new Map<ModuleScan, Set<string>>()
+    for (const { scan, uses } of this.users(units))
+      for (const from of this.reached(scan, uses))
+        if (from.module) {
+          const of = names.get(from.module) ?? new Set()
+          names.set(from.module, of.add(from.local))
+        }
+    const statements = new Map(
+      [...this.statements].map(([scan, list]) => [scan, list.map((s) => s.node)]),
+    )
+    const kept = { names, statements, units }
+    return {
+      units: new Map([...units].map(([scan, list]) => [scan.file, list])),
+      // A package is set up before anything uses it.
+      load: [...new Set([...statements.keys(), ...units.keys()])].map((scan) => scan.file),
+      sources: new Map(modules.map((m) => [m.file, besideSource(m, kept, this.resolve)])),
+    }
+  }
+
+  /** All code that runs as JavaScript, with the names of its module that it uses. */
+  private users(units: Map<ModuleScan, Unit[]>) {
+    const calls = [...units].flatMap(([scan, list]) =>
+      list.map((unit) => ({
+        scan,
+        uses: this.used.get(unit.id) ?? [unit.code],
+        by: unit.label,
+      })),
+    )
+    const loads = [...this.statements].flatMap(([scan, list]) =>
+      list.map(({ names, node }) => ({
+        scan,
+        uses: names,
+        by: scan.source.slice(node.start, node.end),
+      })),
+    )
+    return [...calls, ...loads]
+  }
+
+  /** The units of each module that has some. An attempt that was given up left some that the program never calls. */
+  private units(modules: readonly ModuleScan[], compiled: string): Map<ModuleScan, Unit[]> {
     const out = new Map<ModuleScan, Unit[]>()
     for (const scan of modules) {
       const whole = [...this.staying.values()]
@@ -113,10 +236,11 @@ export class Beside {
           line: position(scan.source, decl.node.start).line,
           reason: why.reason,
         }))
-      const all = [...whole, ...(this.expressions.get(scan) ?? [])]
+      const all = [...whole, ...(this.expressions.get(scan) ?? [])].filter(({ id }) =>
+        compiled.includes(`${CALL}(${rustStr(id)},`),
+      )
       if (all.length > 0) out.set(scan, all)
     }
-    this.checkShared(modules, out)
     return out
   }
 
@@ -152,17 +276,12 @@ export class Beside {
   /** Stops the build where a value would live twice: a `let`, or a constant that no two processes make the same. */
   private checkShared(modules: readonly ModuleScan[], units: Map<ModuleScan, Unit[]>): void {
     const kept = new Map<string, { scan: ModuleScan; decl: Decl; by: string }>()
-    for (const [scan, list] of units)
-      for (const unit of list) {
-        const own = scan.locals.get(unit.code)
-        const names = own ? [own.name] : (this.used.get(unit.id) ?? [])
-        for (const from of this.reached(scan, names)) {
-          const module = from.module
-          const decl = module?.locals.get(from.local)
-          if (!module || !decl || this.why(module, decl.name)) continue
-          if (decl.kind === 'state' || (decl.kind === 'const' && this.differs(module, decl)))
-            kept.set(keyOf(module, decl.name), { scan: module, decl, by: unit.label })
-        }
+    for (const { scan, uses, by } of this.users(units))
+      for (const { module, local } of this.reached(scan, uses).filter(ofApp)) {
+        const decl = module.locals.get(local)
+        if (!decl || this.why(module, decl.name)) continue
+        if (decl.kind === 'state' || (decl.kind === 'const' && this.differs(module, decl)))
+          kept.set(keyOf(module, decl.name), { scan: module, decl, by })
       }
     // From what the runtime calls, through what is compiled: code that only the JavaScript uses keeps nothing.
     const seen = new Set<Decl>()
@@ -225,7 +344,7 @@ export function stayingFn(scan: ModuleScan, d: Decl): string[] {
   if (d.kind !== 'fn') return []
   const names = Array.from({ length: d.params ?? 0 }, (_, i) => `p${i}`)
   const params = names.map((name) => `${name}: fyrqo::Value`).join(', ')
-  const call = `fyrqo::beside::call(${rustStr(`${scan.id}#${d.name}`)}, vec![${names.join(', ')}])`
+  const call = `${CALL}(${rustStr(`${scan.id}#${d.name}`)}, vec![${names.join(', ')}])`
   return [
     `pub async fn ${declRust(d)}(${params}) -> fyrqo::Result<fyrqo::Value, ${EXIT}> { Ok(${call}.await?) }`,
   ]

@@ -367,7 +367,9 @@ export interface EmitContext {
   /** What only the TypeScript runtime does as the code has it, for the build's warnings. Filled in. */
   tsOnly?: string[] | undefined
   /** The call of an expression that Rust refuses, where it can stay JavaScript beside the program. */
-  beside?: (em: Emitter, node: Node, scope: Scope, why: PortableError) => string | undefined
+  beside?:
+    | ((em: Emitter, node: Node, scope: Scope, why: PortableError) => string | undefined)
+    | undefined
 }
 
 /** Compiles expressions and statements of one function. */
@@ -629,6 +631,17 @@ export class Emitter {
   expr(node: Node, scope: Scope): string {
     const e = unwrapTs(withContextFields(node, scope))
     return this.ctx.beside ? this.orBeside(e, scope) : this.portable(e, scope)
+  }
+
+  /** The Rust of `node` alone: what Rust refuses in it fails, whatever could stay JavaScript. */
+  inRust(node: Node, scope: Scope): string {
+    const { beside } = this.ctx
+    this.ctx.beside = undefined
+    try {
+      return this.expr(node, scope)
+    } finally {
+      this.ctx.beside = beside
+    }
   }
 
   /** The Rust of `e`, or a call of it where it stays JavaScript: `dayjs(d).format('D')` as a whole. */

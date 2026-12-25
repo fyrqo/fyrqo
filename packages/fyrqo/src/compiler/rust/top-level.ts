@@ -226,7 +226,9 @@ export function checkTopLevel(scan: ModuleScan, options: EmitOptions): void {
     if (isType(node) || declares(node)) continue
     if (isIdle(node, declared, origin, options.dev === true)) continue
     if (browser && ![...(uses.get(node) ?? portable)].some((name) => portable.has(name))) continue
-    fail(node, MODULES.topStatement(hint(node)))
+    const why = MODULES.topStatement(hint(node))
+    const refused = new PortableError(why, scan.file, scan.source, node.start)
+    if (!options.beside?.statement(scan, statement, refused)) throw refused
   }
 }
 

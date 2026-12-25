@@ -119,8 +119,9 @@ class Taking {
 
   /** The Rust of a value that is passed on, or `undefined` for one that has none. */
   private compiled(at: AnyNode): string | undefined {
+    // What stays inside of it goes with the whole expression, not by a call of its own.
     try {
-      return this.em.expr(at, this.scope)
+      return this.em.inRust(at, this.scope)
     } catch (error) {
       if (error instanceof PortableError) return undefined
       throw error
