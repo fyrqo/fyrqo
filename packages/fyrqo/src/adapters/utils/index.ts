@@ -11,6 +11,7 @@ import {
   type TrailingSlash,
 } from '#config/paths'
 import { bundleServer } from './bundle.ts'
+import { ownBun } from './own-bun.ts'
 import { fileRules, staticRules } from './rules.ts'
 
 export interface AdapterContext extends HeadersContext {
@@ -240,7 +241,7 @@ export async function renderNative(
   answers?: string,
 ): Promise<void> {
   const proc = Bun.spawn([binary, 'render', out, ...(answers ? [answers] : [])], {
-    env: { ...process.env, FYRQO_DIST: outDir },
+    env: { ...process.env, ...ownBun(), FYRQO_DIST: outDir },
     // Bytes, not a `Blob`: a DOM shim in the same process (tests) may have replaced `Blob`.
     stdin: new TextEncoder().encode(
       JSON.stringify(jobs.map(({ anyStatus, ...j }) => ({ ...j, any_status: !!anyStatus }))),
