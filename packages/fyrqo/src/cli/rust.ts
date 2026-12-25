@@ -262,10 +262,10 @@ const cargoBinary = (config: ResolvedConfig): string =>
 const wasmFile = (config: ResolvedConfig, name: string): string =>
   join(config.rust.targetDir, WASM_TARGET, 'release', `${name.replaceAll('-', '_')}.wasm`)
 
-/** Names what a Rust server does otherwise than a TypeScript one, though the app builds. */
+/** Names what a Rust server does otherwise than a TypeScript one, and what has no type, though the app builds. */
 function logNotes(app: RustApp, log: (message: string) => void): void {
   for (const i of app.clientOnlyIslands) log(`rust: island rendered in the browser only: ${i}`)
-  for (const w of app.tsOnly) log(`rust: warning: ${w}`)
+  for (const w of [...app.tsOnly, ...app.untyped]) log(`rust: warning: ${w}`)
 }
 
 /**

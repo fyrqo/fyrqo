@@ -1,3 +1,9 @@
+/** The line and the column of the offset `start` in `source`, both from 1. */
+export function position(source: string, start: number): { line: number; column: number } {
+  const before = source.slice(0, start)
+  return { line: before.split('\n').length, column: start - before.lastIndexOf('\n') }
+}
+
 /** A construct the Rust build can't translate, with a code frame pointing at it. */
 export class PortableError extends Error {
   override name = 'PortableError'
@@ -5,9 +11,7 @@ export class PortableError extends Error {
   readonly line: number
   readonly column: number
   constructor(message: string, file: string, source: string, start: number) {
-    const before = source.slice(0, start)
-    const line = before.split('\n').length
-    const column = start - before.lastIndexOf('\n')
+    const { line, column } = position(source, start)
     const lines = source.split('\n')
     const frame = [line - 1, line, line + 1]
       .filter((n) => n >= 1 && n <= lines.length)

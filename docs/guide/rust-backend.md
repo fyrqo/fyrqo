@@ -20,6 +20,8 @@ Pages marked `prerender` are rendered by the binary at build time, the `prerende
 
 The TypeScript runtime accepts server-side packages and unrestricted TypeScript by default. For an app that must work on both runtimes, set `portable: true` to check translation in development and production. Rust builds check automatically. Remove an explicit `portable: false` before selecting Rust.
 
+A written `any` in code that is compiled to Rust is a warning with its file, line and column. Write the real type, or `unknown` and a check of the value.
+
 Await each request or storage operation where you call it. Passing an opaque request context, saving an unresolved storage operation for later or exporting an unsupported policy fails compilation with a source location. Keep policy exports directly in their route module.
 
 Module-level increments and pure assignments such as `recent = [...recent, item].slice(-50)`

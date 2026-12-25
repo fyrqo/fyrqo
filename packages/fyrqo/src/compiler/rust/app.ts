@@ -35,6 +35,7 @@ import {
 } from './module.ts'
 import { schemaConstants } from './schema-constants.ts'
 import { browserModules } from './top-level.ts'
+import { writtenAny } from './untyped.ts'
 
 export interface RustAppOptions {
   /** Build-time operation validators generated from the selected routes. */
@@ -91,6 +92,8 @@ export interface RustApp {
    * of `console.log` that is not portable), for a warning.
    */
   tsOnly: string[]
+  /** Each `any` that the app's compiled code writes, with its place and what to write instead, for a warning. */
+  untyped: string[]
 }
 
 const EXTENSIONS = ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
@@ -159,6 +162,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   const metadata = new Map<string, ModuleScan>()
   const hookLayouts = new Set<string>()
   const modules = new Map<string, ModuleScan>()
+  const untyped: string[] = []
   const id = (file: string): string => relative(options.root, file).split('\\').join('/')
   const imports = new Map<ModuleScan, Map<string, ModuleScan>>()
   const resolveModule = (from: ModuleScan, spec: string) => imports.get(from)?.get(spec)
@@ -182,6 +186,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       hookLayouts.add(file)
     }
     modules.set(file, m)
+    untyped.push(...writtenAny(m, raw))
     const linked = new Map<string, ModuleScan>()
     imports.set(m, linked)
     for (const imp of m.imports) {
@@ -612,5 +617,6 @@ ${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${registratio
       ...(listed ? codecWarnings(listed, rustCodecs) : []),
       ...tsOnly,
     ],
+    untyped,
   }
 }
