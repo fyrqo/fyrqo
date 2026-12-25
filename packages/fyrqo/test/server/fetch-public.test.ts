@@ -151,7 +151,11 @@ function check(all: Record<string, Row>): void {
   // A status that `Response` has no room for, and one without a body: neither leaves a connection open.
   expect(got('odd')).toBe('TypeError: fetch failed')
   expect(got('reset')).toBe('')
-  for (const name of ['odd', 'reset'])
+  expect(got('switch')).toBe('TypeError: fetch failed')
+  expect<unknown>(all.causes).toMatchObject({
+    switch: 'the server switched to another protocol (101)',
+  })
+  for (const name of ['odd', 'reset', 'switch'])
     expect<unknown>(all[`${name}, later`]).toEqual([`example.test/${name}`, 'closed'])
   for (const name of ['empty', 'head']) expect(got(name), name).toBe('')
   expect<unknown>(all['the answer']).toEqual({

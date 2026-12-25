@@ -289,6 +289,10 @@ async fn call(
             }
         };
         let exchange = deadline.within(&*platform, exchange).await?.map_err(|cause| failed(cause, &request.url))?;
+        // Nobody asked for one: it is no answer, and the connection speaks no HTTP any more.
+        if exchange.status == 101 {
+            return Err(failed("the server switched to another protocol (101)".into(), &request.url));
+        }
         let location = exchange.headers.get(http::header::LOCATION).map(|l| address(l.as_bytes()));
         let Some(location) = location.filter(|_| matches!(exchange.status, 301 | 302 | 303 | 307 | 308)) else {
             return Ok(Value::Response(Arc::new(Response {

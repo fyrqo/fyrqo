@@ -32,6 +32,8 @@ export interface Answer extends Readable {
   rawHeaders: string[]
 }
 interface Outgoing extends Emitter {
+  once(event: 'upgrade', listener: (head: unknown, socket: { destroy(): void }) => void): unknown
+  once(event: string, listener: (value: never) => void): unknown
   end(body: Uint8Array): void
   destroy(): void
 }
@@ -160,6 +162,12 @@ export function exchange(
       head.on('error', () => {})
       resolve(head)
     })
+    // A 101 that nobody asked for is no answer, and the connection speaks no HTTP any more.
+    sent.once('upgrade', (_, socket) => {
+      socket.destroy()
+      reject(new Error('the server switched to another protocol (101)'))
+    })
+    sent.once('close', () => reject(new Error('the connection closed before the answer')))
     sent.end(body)
   })
 }
