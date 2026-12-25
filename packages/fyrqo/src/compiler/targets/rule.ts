@@ -58,6 +58,12 @@ export const mistake = <A extends unknown[]>(
   text: (...args: A) => string,
 ): Say<A> => say({ about, state: 'refused', mistake: true, example: exampleOf(example) }, text)
 
+/** Code that the target can't have, which no single file shows: it depends on the config or on other files. */
+export const refusedElsewhere = <A extends unknown[]>(
+  about: string,
+  text: (...args: A) => string,
+): Say<A> => say({ about, state: 'refused' }, text)
+
 /** What only the compiler itself could get wrong. */
 export const internal = <A extends unknown[]>(
   about: string,
@@ -70,6 +76,13 @@ export const compiled = (about: string, example: string | Example): Rule => ({
   state: 'compiled',
   example: exampleOf(example),
 })
+
+/** Code that is compiled, and that the build says something about. */
+export const warned = <A extends unknown[]>(
+  about: string,
+  example: string | Example,
+  text: (...args: A) => string,
+): Say<A> => say({ about, state: 'warned', example: exampleOf(example) }, text)
 
 const at =
   (place: Place) =>

@@ -52,7 +52,7 @@ everyone who uses the module gets its error.
 
 For portable JSON input use finite numbers, well-formed Unicode strings and fewer than 128 levels of nesting. A malformed JSON body should carry the JSON content type so either server can return a 400 on decoding. For binary SQLite results use a stable projection such as `hex(column)`. The Rust WebSocket host enforces its message cap before allocating the full payload and closes oversized frames with code 1009. A frame accepted by the transport can still receive a 413 error from the channel.
 
-The compiler translates the TypeScript you'd write in loaders, endpoints and components anyway:
+The compiler translates the TypeScript you'd write in loaders, endpoints and components anyway. [What compiles to Rust](/docs/rust-rules) has every rule with an example and what the build says; these need more words:
 
 - `const`/`let`, `if`, `for…of`, `switch` (with fall-through and `break`), `try`/`catch`/`finally`, `throw error(…)`, `async`/`await`
 - a call of an `async` function where something waits for it: `await load()`, `return load()`, `await Promise.all([load(), count()])`, `defer(load())`, `<Await value={load()}>`, a page that shows what it gives (`<p>{load()}</p>`, `{ids.map((id) => row(id))}`), or `ctx.defer(notify())` for work that goes on after the answer. A call that nothing waits for stops the build: `notify()` on a line of its own, `const user = load()`, `if (isBanned())`, or `return load()` in a `try`, whose `catch` would not hear of its error. JavaScript goes on without such a call, and the Rust server can't

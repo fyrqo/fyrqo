@@ -1222,6 +1222,8 @@ export class Emitter {
   }
 
   private globalCall(name: string, e: Node, scope: Scope): string {
+    // Before their arguments: a function is one of them, and the hint for that would not help.
+    if (name === 'setTimeout' || name === 'setInterval') this.fail(e, LANGUAGE.timers(name))
     const max: Record<string, number> = {
       Number: 1,
       String: 1,
@@ -1246,13 +1248,13 @@ export class Emitter {
         return `fyrqo::js::parse_float(&${a[0] ?? U})`
       case 'encodeURIComponent':
         return `fyrqo::Value::str(fyrqo::router::encode_uri_component(&${a[0] ?? U}.to_js_string()))`
-      case 'setTimeout':
-      case 'setInterval':
-        return this.fail(e, LANGUAGE.timers(name))
       case 'fetch':
         return this.fail(e, FETCH.waited())
       default:
-        return this.fail(e, LANGUAGE.globalCall(name))
+        return this.fail(
+          e,
+          lacking(name, `\`${name}()\` is not portable`, () => LANGUAGE.globalCall(name)),
+        )
     }
   }
 

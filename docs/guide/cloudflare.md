@@ -2,7 +2,7 @@
 title: Cloudflare
 description: Deploy to Cloudflare Workers from your own wrangler.jsonc, with typed bindings, local bindings in dev, queues, crons, Durable Objects, channels on Durable Objects, R2 and a shared response cache, on both runtimes.
 section: Deploy
-order: 7
+order: 8
 ---
 
 # Cloudflare

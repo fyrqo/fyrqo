@@ -26,7 +26,7 @@ const LIST = `\`n\` items are ${RANGE}, and a copy of a list is \`[...xs]\``
 const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Object.fromEntries(
   (
     [
-      ['Array', LIST, 'const a = new Array(n)'],
+      ['Array', LIST, 'const a = Array(n)'],
       ['Array.from', LIST, 'const a = Array.from({ length: n })'],
       [
         'Intl',
@@ -70,7 +70,7 @@ const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Objec
       [
         'structuredClone',
         'leave it out, as portable code never changes an object',
-        'const a = [structuredClone]',
+        'const a = structuredClone(o)',
       ],
       [
         'ContinueStatement',
@@ -97,7 +97,7 @@ const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Objec
     ] as const
   ).map(([what, instead, example]) => [
     what,
-    { instead, rule: refused(written(what), example, () => '').rule },
+    { instead, rule: refused(`\`${written(what)}\``, example, () => '').rule },
   ]),
 )
 
@@ -116,7 +116,7 @@ function written(type: string): string {
 
 export const LANGUAGE = {
   npm: refused(
-    'npm packages',
+    'packages from npm',
     inModule(
       "import slugify from 'slugify'\nexport const slug = (title: string) => slugify(title)",
     ),
@@ -146,11 +146,7 @@ export const LANGUAGE = {
     () =>
       'A custom element is code for the browser: name its module in `elements` (fyrqo.config.ts), and the build loads it there.',
   ),
-  classExpression: refused(
-    'class expressions',
-    'const Cart = [class {}]',
-    () => `Classes are not portable. ${CLASS}`,
-  ),
+  classExpression: refused('class expressions', 'const Cart = [class {}]', () => CLASS),
   newObject: refused(
     'objects of a class, `new Name()`',
     'const w = new WeakMap()',
@@ -230,7 +226,7 @@ export const LANGUAGE = {
   ),
   timers: refused(
     'timers',
-    'setTimeout(n, 5)',
+    'setTimeout(() => load(), 5)',
     (name: string) =>
       `\`${name}\` is not portable: wait with \`await sleep(ms)\` from \`fyrqo/server\`, or do the work in a \`rust:\` function.`,
   ),

@@ -2,7 +2,7 @@
 title: Air-gapped installs
 description: What needs the network to install, build and run a Fyrqo app, and how to do each from a private npm registry, vendored crates or a proxy.
 section: Deploy
-order: 9
+order: 10
 ---
 
 # Air-gapped installs

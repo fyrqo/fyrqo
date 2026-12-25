@@ -2,7 +2,7 @@
 title: Serving some routes
 description: Choose which routes a deployment serves (an API alone, pages alone, or any mix) with include and exclude lists, and CORS for frontends elsewhere.
 section: Deploy
-order: 5
+order: 6
 ---
 
 # Serving some routes

@@ -9,6 +9,7 @@ import {
   internal,
   mistake,
   refused,
+  refusedElsewhere,
 } from '../../targets/rule.ts'
 
 /** The drivers of `src/hooks.ts` that no option gives the generated Rust server, and what there is instead. */
@@ -90,7 +91,7 @@ export const MODULES = {
     (hint: string) =>
       `Only imports, exports, types and declarations are portable at the top level of a module: this would run when the module is loaded, which the Rust build has no code for. ${hint}`,
   ),
-  importApp: internal(
+  importApp: refusedElsewhere(
     'an import of a file of the app for what it does',
     (from: string) =>
       `\`import '${from}'\` is there for what the module does when it is loaded, which the Rust build has no code for. Export a function from it, and call that in \`onStart\` of src/hooks.ts or where it is needed. If it defines a custom element, name the tag in \`elements\` (fyrqo.config.ts).`,
@@ -107,17 +108,17 @@ export const MODULES = {
     () =>
       `\`drivers\` in src/hooks.ts are TS-runtime drivers. On the Rust runtime a driver is a Rust type implementing \`fyrqo::data::KvStore\`, \`Database\` or \`FileStore\` (see the Storage guide). Set \`data.<slot>.driver.rust\` to its factory path, such as \`my_store::driver\`. For an app that stays on the TS runtime set \`portable: false\`, or use the built-in drivers of the \`data\` options. The generated server has no such option for \`drivers.queue\` and \`drivers.pubsub\`. ${[...TS_ONLY_DRIVERS.values()].join(' ')}`,
   ),
-  driversForm: internal(
+  driversForm: refusedElsewhere(
     '`drivers` of an app with Rust drivers, in another form',
     () =>
       'Write `export const drivers = { kv, db, files, kvs: { cache } }` with explicit keys for a Rust build. A driver implementation can come from any TypeScript module.',
   ),
-  driverOnlyTs: internal(
+  driverOnlyTs: refusedElsewhere(
     'a driver that only TypeScript servers have',
     (name: string, instead: string) =>
       `drivers.${name} works on the TypeScript servers only: the generated Rust server takes none. ${instead} Or use portable: false for a TypeScript-only app.`,
   ),
-  driverMissing: internal(
+  driverMissing: refusedElsewhere(
     'a driver without its Rust half',
     (name: string) =>
       `drivers.${name} has no Rust implementation. Set data.${name}.driver.rust to a factory in your crate, or use portable: false for a TypeScript-only app.`,
