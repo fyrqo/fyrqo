@@ -7,8 +7,10 @@ const LINES = ['*one*', 'two & three', '', '`ünï` 🎉']
 
 /** One line of a list, or an error the client sees. */
 function lineAt(index: string): string {
-  if (!/^\d$/.test(index)) error(400, 'which line?')
-  return render(LINES[Number(index)] ?? error(404, 'no such line'))
+  if (!/^\d$/.test(index)) throw error(400, 'which line?')
+  const line = LINES[Number(index)]
+  if (line === undefined) throw error(404, 'no such line')
+  return render(line)
 }
 
 /** GET /api/javascript?date=…&line=…: npm packages on the Rust runtime (docs/guide/rust-backend.md). */
@@ -30,6 +32,6 @@ export async function GET(ctx: RequestContext) {
 
 /** POST: a value of the request, in and out. */
 export async function POST(ctx: RequestContext) {
-  const { text } = await ctx.request.json<{ text: string }>()
+  const { text }: { text: string } = await ctx.request.json()
   return json({ html: render(text), length: text.length })
 }

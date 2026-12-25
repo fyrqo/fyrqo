@@ -87,6 +87,19 @@ function rootOf(node: AnyNode | undefined): string | undefined {
   return at && nameOf(chainOf(at).at(-1) ?? at)
 }
 
+/** The value that Fyrqo gives, no plain data, that would go along with `at`: `e` in `{ error: e, at: e.message }`. */
+export function specialIn(em: Emitter, at: AnyNode, scope: Scope): AnyNode | undefined {
+  if (FUNCTIONS.has(at.type)) return undefined
+  if (/^(Identifier|MemberExpression)$/.test(at.type) && em.special(at, scope)) return at
+  // What a member or a call gives is a value of its own.
+  if (/^(Member|Call)Expression$/.test(at.type)) return undefined
+  for (const child of codeIn(at)) {
+    const found = specialIn(em, child, scope)
+    if (found) return found
+  }
+  return undefined
+}
+
 /** Why the expression can't go to the JavaScript. */
 class Impossible extends Error {}
 
@@ -122,6 +135,12 @@ class Taking {
 
   /** The Rust of a value that is passed on, or `undefined` for one that has none. */
   private compiled(at: AnyNode): string | undefined {
+    const special = specialIn(this.em, at, this.scope)
+    if (special) {
+      const { source } = this.em.ctx
+      const said = source.slice(special.start, special.end)
+      throw new Impossible(`\`${said}\` is no plain data, so pass on what you need of it`)
+    }
     // What stays inside of it goes with the whole expression, not by a call of its own.
     try {
       return this.em.inRust(at, this.scope)
@@ -163,6 +182,7 @@ class Taking {
       if (!bound.has(own)) this.name(at, own)
       return
     }
+    if (!later && this.part(at, bound)) return
     if (at.type === 'AwaitExpression' && !later) this.waits = true
     if (at.type === 'AssignmentExpression' || at.type === 'UpdateExpression') {
       // Only what its own functions hold: `(sum, x) => { sum.n += x; return sum }`.
@@ -197,12 +217,27 @@ class Taking {
     if (at.type === 'NewExpression') this.acted = true
   }
 
+  /** Passes on a plain part of a value that itself can't be: `ctx.params.id`, `e.message`, `await response.text()`. */
+  private part(at: AnyNode, bound: Names): boolean {
+    if (!/^(Member|Call|Await|Chain)Expression$/.test(at.type) || (this.acted && acts(at)))
+      return false
+    const root = chainOf(at).find((of) => this.em.special(of, this.scope))
+    if (!root || bound.has(rootOf(at) ?? '') || specialIn(this.em, at, this.scope)) return false
+    const code = this.compiled(at)
+    if (code === undefined) return false
+    this.parameter(at, code)
+    return true
+  }
+
   private call(at: AnyNode, bound: Names, later: boolean): void {
     const callee = asNode(at.callee)
     if (!callee) throw new Impossible('it calls something without a name')
     const args = asNodes(at.arguments)
     this.changesNothing(unwrapTs(callee), args[0], bound)
-    this.walk(callee, bound, later)
+    // A method is no value of its own, only what it is called on.
+    const on = unwrapTs(callee)
+    for (const part of on.type === 'MemberExpression' ? codeIn(on) : [callee])
+      this.walk(part, bound, later)
     for (const arg of args) this.argument(arg, bound, later || at.optional === true)
     this.acted = true
   }

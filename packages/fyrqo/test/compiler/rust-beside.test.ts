@@ -184,6 +184,16 @@ test('a constant stays with the code that uses it', async () => {
   ])
 })
 
+test.each([
+  ['ctx.params.a.replace(/a/g, "b")', '($0) => ($0.replace(/a/g, "b"))'],
+  ['ctx.request.headers.get("a")?.match(/a/)', '($0) => ($0?.match(/a/))'],
+  ['marked(ctx.url.searchParams.get("q"))', '($0) => (marked($0))'],
+])('a part of a value of Fyrqo is passed on: %s', async (body, code) => {
+  expect(
+    (await handler(`return json(${body})`, MARKED)).map((l) => l.slice(l.indexOf('($0) =>'))),
+  ).toEqual([code])
+})
+
 test('a statement gives nothing back, so what the package gives may be anything', async () => {
   const send = "import { send } from 'mailer'"
   expect(await handler('await send(ctx.params.a); return json(1)', send)).toEqual([
@@ -219,6 +229,27 @@ describe('the build still stops', () => {
     // Its own words say why: the function may read the variable after it changed.
     const later = 'let n = 1; const f = marked(() => n); n = 2; return json(f)'
     await stops(get(later, MARKED), 'a function in it reads `n`, which gets other values')
+  })
+
+  test('for a value of Fyrqo that is no plain data', async () => {
+    const said = (value: string) => `\`${value}\` is no plain data, so pass on what you need of it`
+    await stops(get('return json(marked(ctx.url))', MARKED), said('ctx.url'))
+    await stops(get('return json(marked({ a: [ctx.url] }))', MARKED), said('ctx.url'))
+    const caught = (what: string) =>
+      get(`try { await marked(1) } catch (e) { return json(${what}) } return json(1)`, MARKED)
+    await stops(caught('marked(e)'), said('e'))
+    await stops(caught('e.code'), '`code` of a caught error is not portable')
+    const answer = "const r = await fetch('https://a.b'); return json(marked(r))"
+    await stops(get(answer, MARKED), said('r'))
+    const form = 'const f = await ctx.request.formData(); return json(marked(f))'
+    await stops(get(form, MARKED), said('f'))
+    // A function of the app that stays gets plain data too.
+    const own = (value: string) => ({
+      'lib/a.ts': `${MARKED}\nexport const html = (t: string) => marked(t)`,
+      [ROUTE]: `${SERVER}import { html } from '../../../lib/a.ts'\nexport const GET = async (ctx) => json(html(${value}))`,
+    })
+    await stops(own('ctx.url'), "`ctx.url` is a value of Fyrqo's own")
+    expect((await compile(own('ctx.url.href'))).staying).toEqual(['lib/a.ts html(): html'])
   })
 
   test('for the class of a value: a copy has none', () =>

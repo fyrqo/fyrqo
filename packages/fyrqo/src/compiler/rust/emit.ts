@@ -54,7 +54,7 @@ import {
   withContextFields,
 } from './members.ts'
 import { type Method, methodOf } from './methods.ts'
-import { chainOf } from './outline.ts'
+import { chainOf, specialIn } from './outline.ts'
 import { type Source, warnOfPassed } from './passed.ts'
 import { callsGiven, PROMISE_METHODS, shownIn } from './promises.ts'
 import type { Origin } from './reads.ts'
@@ -916,6 +916,18 @@ export class Emitter {
     return undefined
   }
 
+  /**
+   * Whether `node` is a value that Fyrqo gives and that is no plain data: a URL, a caught error, a response, a form. A
+   * copy of it would have fewer members, or none.
+   */
+  special(node: Node, scope: Scope): boolean {
+    const e = unwrapTs(node)
+    const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
+    if (b?.kind === 'value' && (b.response || b.form || b.forms)) return true
+    if (b && b.kind !== 'value') return b.kind === 'ctx' || b.kind === 'conn'
+    return this.shapeOf(e, scope) !== undefined
+  }
+
   /** The members of what `node` gives, when Fyrqo gives it and the Rust runtime has fewer of them. */
   private shapeOf(node: Node, scope: Scope): Shape | undefined {
     return shapeAt(node, scope, (e) => this.shapeOfAwaited(e, scope))
@@ -1082,6 +1094,9 @@ export class Emitter {
     for (const [i, arg] of given.entries()) {
       const shape = fn.source && this.shapeOf(arg, scope)
       if (fn.source && shape) warnOfPassed(fn.source, i, shape, this.ctx)
+      const special = fn.stays && specialIn(this, arg, scope)
+      if (special)
+        this.fail(arg, BESIDE.passed(this.sourceOf(special, 'it'), unwrapTs(e.callee).name))
     }
     while (args.length < fn.params) args.push(U)
     const call = `${fn.boxed ? boxedName(fn.path) : fn.path}(${args.join(', ')})`

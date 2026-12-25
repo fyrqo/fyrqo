@@ -524,6 +524,8 @@ The build stops, with the reason, where the app would behave differently:
 - a module's `let`, or a constant that holds the time or a random value, which both sides use: each would have its own.
   Keep it in `ctx.kv`, or on one side
 - code that needs the request there (`locale()`, a cookie, a store). Pass on its value
+- a value of Fyrqo's own that a package or such a function gets whole: `ctx.url`, a caught error, a `fetch` response, a
+  form. Pass on what it needs of it: `ctx.url.href`, `error.message`, `await response.text()`
 - a function that uses `this`, `arguments` or `...rest`
 - `e instanceof StripeError`: the other side gets plain data, which is of no class. Ask in a function that keeps the
   package's object, or read `e.name`

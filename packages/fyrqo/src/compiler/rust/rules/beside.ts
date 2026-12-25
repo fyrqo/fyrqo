@@ -7,6 +7,11 @@ export const BESIDE = {
     (name: string) =>
       `\`${name}()\` stays JavaScript, and nothing can wait for its answer here. Call it from an \`async\` function.`,
   ),
+  passed: refusedElsewhere(
+    'a value of Fyrqo given to a function that stays JavaScript',
+    (value: string, name: string) =>
+      `\`${name}()\` stays JavaScript and gets plain data only. \`${value}\` is a value of Fyrqo's own: pass on what the function needs of it, such as \`url.href\` or \`error.message\`.`,
+  ),
   constant: refusedElsewhere(
     'a constant that stays JavaScript',
     (name: string) =>

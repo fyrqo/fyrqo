@@ -9,7 +9,7 @@ export function loader() {
 }
 
 /** Markdown by a package, in the HTML of a page that Rust makes. */
-export default function Notes({ data }: PageProps<typeof loader>) {
+export default function Notes({ data }: PageProps<'/notes'>) {
   return (
     <main>
       <h1>{data.count} notes</h1>
