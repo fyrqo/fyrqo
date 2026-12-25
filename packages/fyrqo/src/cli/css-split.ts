@@ -24,6 +24,13 @@ export interface CssPlan {
   order: string[]
 }
 
+/** Two plans that give every page the same files in the same order. */
+export const samePlan = (a: CssPlan | undefined, b: CssPlan | undefined): boolean => {
+  const key = (plan: CssPlan | undefined) =>
+    plan && JSON.stringify([plan.shared, [...plan.routes], [...(plan.cuts ?? [])]])
+  return key(a) === key(b)
+}
+
 /** A module graph: by absolute path, each module's imports in source order. */
 export type ImportGraph = Map<string, string[]>
 

@@ -25,6 +25,7 @@ import {
   type ResolvedConfig,
 } from './config.ts'
 import { findCrates } from './crates.ts'
+import { swapStyles } from './css-build.ts'
 import { buildMorph, devClient, MORPH_PATH, RELOAD_PATH } from './dev-client.ts'
 import { devHosts, refuseHost } from './dev-hosts.ts'
 import { DevModules } from './dev-modules.ts'
@@ -589,12 +590,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         const start = performance.now()
         try {
           const sheet = await current.refresh()
-          const prior = current.manifest.css
-          if (prior && 'href' in prior && sheet.css && 'href' in sheet.css)
-            swap = { from: prior.href, to: sheet.css.href }
-          if (sheet.css) current.manifest.css = sheet.css
-          else delete current.manifest.css
-          current.manifest.fonts = sheet.fonts
+          swap = swapStyles(current.manifest, sheet)
           current.sheet = sheet
           swaps++
           console.log(`${say}CSS updated in ${Math.round(performance.now() - start)} ms`)

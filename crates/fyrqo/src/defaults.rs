@@ -132,6 +132,7 @@ pub const CSS_ASSET_INLINE_LIMIT: u64 = 2_048;
 pub const CSS_FONT_FALLBACKS: bool = false;
 pub const CSS_LAYOUT_SHARED: u64 = 1;
 pub const CSS_MINIFY: bool = true;
+pub const CSS_MISSING: &str = "warn";
 pub const CSS_SHARED: f64 = 0.5;
 pub const CSS_SPLIT: bool = false;
 pub const CSS_TRANSPILE: bool = false;

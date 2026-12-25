@@ -271,7 +271,7 @@ export const mediaOptions: Record<string, Spec> = {
 
 export const cssOptions: Spec = {
   type: 'object',
-  doc: 'How `fyrqo build` writes the stylesheets. The dev server always writes one, unminified.',
+  doc: 'How the stylesheets are written. The dev server gives a page the same ones, unminified.',
   keys: {
     fontFallbacks: {
       type: 'union',
@@ -308,6 +308,12 @@ export const cssOptions: Spec = {
       'With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them.',
       d.CSS_WARN_CONFLICTS,
     ),
+    missing: {
+      type: 'enum',
+      values: ['warn', 'error', false],
+      doc: "With `split`: a prerendered page uses a class whose rules are bundled for other routes only. `'warn'` names the class, its stylesheet, the component and the page, `'error'` also stops the build.",
+      default: d.CSS_MISSING,
+    },
     transpile: bool(
       '`false` keeps modern CSS syntax. `true` asks Bun to target Chrome 80 and Safari 14. Available transforms depend on the Bun version. See the styling guide for fallbacks.',
       d.CSS_TRANSPILE,
