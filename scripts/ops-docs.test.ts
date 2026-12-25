@@ -191,6 +191,6 @@ test('SECURITY.md and the support page state the same response targets', () => {
   expect(targets(security)).toEqual([
     '| Acknowledgement of a report | 2 business days |',
     '| Fix or mitigation of a critical issue | 7 days |',
-    '| Disclosure | a GitHub security advisory, with a CVE id |',
+    '| Disclosure | a GitHub security advisory, with a CVE id on request |',
   ])
 })

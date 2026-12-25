@@ -40,10 +40,14 @@ export function freePort(): number {
   return probe.port
 }
 
-/** The first of `count` free ports in a row, for a command that counts up from it. */
+/**
+ * The first of `count` free ports in a row, for a command that counts up from it. They are below the ports that the
+ * system gives out by itself (from 32768 on Linux, 49152 elsewhere): one of those can go to somebody else between this
+ * look and the command's start.
+ */
 export function freePorts(count: number): number {
   for (;;) {
-    const first = freePort()
+    const first = 12_000 + Math.floor(Math.random() * 20_000)
     const probes: { stop(force?: boolean): void }[] = []
     try {
       for (let i = 0; i < count; i++)
