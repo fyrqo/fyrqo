@@ -198,6 +198,36 @@ fn an_error_of_an_api_is_json_in_one_shape_whether_the_app_gave_it_or_the_server
 }
 
 #[test]
+fn an_error_with_a_status_that_has_no_body_is_an_answer_without_one() {
+    for status in [204, 205, 304] {
+        let get = handler_fn(move |_| async move { Err(error(status, "words")) });
+        let fails: LoadFn = load_fn(move |_ctx| async move { Err::<Value, _>(error(status, "words")) });
+        let app = App::builder()
+            .route(at("/api", None, Some(endpoint(vec![("GET", get)])), ""))
+            .route(at("/", Some(PageModule { load: Some(fails), ..page() }), None, ""))
+            .fallback(Fallback { pattern: "/".into(), error: Some(boundary()), not_found: None })
+            .build()
+            .unwrap();
+        for seen in
+            [ask(&app, "GET", "/api", &[], ""), ask(&app, "GET", "/", &[], ""), ask(&app, "GET", "/", &[HTML], "")]
+        {
+            assert_eq!((seen.0, seen.1.get("content-type"), seen.2.as_str()), (status, None, ""));
+        }
+    }
+}
+
+#[test]
+fn an_error_of_compiled_code_names_the_status_it_was_given() {
+    let of = |n: f64| fyrqo::js::error(&Value::Number(n), "words").to_string();
+    for (given, said) in [(-5.0, "-5"), (99_999.0, "99999"), (f64::NAN, "NaN"), (99.5, "99.5"), (600.5, "600.5")] {
+        assert_eq!(of(given), format!("RangeError: The status of a response is 200 to 599, not {said}"));
+    }
+    for held in [99.0, 404.0, 404.5, 1000.0] {
+        assert_eq!(of(held), "words");
+    }
+}
+
+#[test]
 fn an_error_with_a_status_that_no_answer_can_have_is_a_mistake_of_the_code() {
     for status in [99, 150, 600, 1000] {
         let told: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();

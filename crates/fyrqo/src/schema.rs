@@ -424,8 +424,12 @@ pub fn error_json(status: u16, detail: &str) -> crate::Response {
 }
 
 fn problem_answer(status: u16, fields: Vec<(&str, Value)>) -> crate::Response {
+    let status = http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::BAD_REQUEST);
+    if crate::response::null_body_status(status) {
+        return crate::response::empty(status.as_u16());
+    }
     let mut r = http::Response::new(crate::Body::from(Value::object(fields).to_json().unwrap_or_default()));
-    *r.status_mut() = http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::BAD_REQUEST);
+    *r.status_mut() = status;
     r.headers_mut().insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/problem+json"));
     r
 }

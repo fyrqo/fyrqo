@@ -1398,7 +1398,7 @@ export class Emitter {
     if (b.name === 'redirect') return `fyrqo::redirect(${this.redirectTo(e, scope)})`
     const args = this.args(e, scope)
     if (b.name === 'notFound') return `fyrqo::error(404, ${text(args, 0, 'Not found')})`
-    return `fyrqo::error(fyrqo::js::status(&${args[0] ?? U}), ${text(args, 1, 'Error')})`
+    return `fyrqo::js::error(&${args[0] ?? U}, ${text(args, 1, 'Error')})`
   }
 
   /** The arguments of `redirect(location, status)`, whose status is the usual one for `undefined` as well. */

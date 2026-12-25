@@ -1,6 +1,6 @@
 /** Run page actions and layout loaders, render the document and recover through the nearest boundary. */
 import { LANG, PRERENDER_HEADER, RENDER_TIMEOUT } from '#config/defaults'
-import { errorJson } from '#config/http'
+import { errorJson, isBodyless } from '#config/http'
 import { I18N_KEY, PREFS_KEY, PROMISES_KEY, STATE_KEY, URL_KEY } from '#config/keys'
 import type { TrailingSlash } from '#config/paths'
 import { currentScope, isThenable, type JSX, Suspense } from '#core'
@@ -17,7 +17,7 @@ import {
   type RouteDef,
   routed,
 } from '#router'
-import { dataOf } from '#router/answers'
+import { dataOf, wrongStatus } from '#router/answers'
 import type { FolderParams } from '#router/match'
 import { type Access, admission, admitted } from './access.ts'
 import type { App, AppOptions } from './app-types.ts'
@@ -553,13 +553,6 @@ async function renderError(
   return plainError(status, message, headers)
 }
 
-/** What was thrown. An `error(99)` is a mistake in the code: no answer can have that status, as `new Response` says. */
-function answerable(thrown: unknown): unknown {
-  if (!(thrown instanceof HttpError) || (thrown.status >= 200 && thrown.status < 600)) return thrown
-  const why = `The status of a response is 200 to 599, not ${thrown.status}`
-  return new RangeError(why, { cause: thrown })
-}
-
 /**
  * Turns anything thrown while handling a request into a response. `access`: how far the request came through its
  * checks; `undefined` when it was refused before them.
@@ -576,7 +569,9 @@ export async function fromThrown(
   if (thrown instanceof Response) return withHeaders(thrown, headers)
   if (clientGone(thrown, ctx.request)) return goneResponse(ctx.request, dev)
   const e =
-    thrown instanceof RenderTimeoutError ? new HttpError(504, thrown.message) : answerable(thrown)
+    thrown instanceof RenderTimeoutError
+      ? new HttpError(504, thrown.message)
+      : (thrown instanceof HttpError && wrongStatus(thrown)) || thrown
   const known = e instanceof HttpError
   const status = known ? e.status : 500
   if (!known) report(e, ctx, 'request', 500, route ? `route ${route.id}` : ctx.url.pathname)
@@ -588,7 +583,9 @@ export async function fromThrown(
     return paged ? varyOn(answer, 'Accept') : answer
   }
   const stack = !known && dev && e instanceof Error ? e.stack : undefined
-  const page = await renderError(pages, status, message, ctx, headers, route, access, stack)
+  const page = isBodyless(status)
+    ? withHeaders(new Response(null, { status }), headers)
+    : await renderError(pages, status, message, ctx, headers, route, access, stack)
   // Whatever the hooks and the loaders around the page set: nobody keeps an error page.
   page.headers.set('cache-control', 'no-store')
   return page

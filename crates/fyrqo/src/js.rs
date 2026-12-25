@@ -1485,16 +1485,22 @@ pub fn get_or_null(v: &Value, key: &Value) -> Value {
     }
 }
 
-/// The status of an `error(status, text)` as a whole number, 0 for what is none. Whether an answer can have it is asked
-/// when there is one to make.
+/// `error(status, text)`. Whether an answer can have the status is asked when there is one to make. Of a number that a
+/// `u16` does not hold (`error(-5)`) it is the error that says so at once, with the number.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub fn status(v: &Value) -> u16 {
-    v.to_number() as u16
+pub fn error(status: &Value, text: impl Into<String>) -> crate::Error {
+    let n = status.to_number();
+    let held = n as u16;
+    if (200.0..600.0).contains(&n) || f64::from(held) == n {
+        return crate::error(held, text);
+    }
+    crate::error::no_status(&status.to_js_string())
 }
 
 /// The status of an argument that may be left out: `redirect('/new', moved ? 308 : undefined)`. 500 for no status.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub fn status_or(v: &Value, or: u16) -> u16 {
-    match status(v) {
+    match v.to_number() as u16 {
         _ if matches!(v, Value::Undefined) => or,
         known @ 100..1000 => known,
         _ => 500,

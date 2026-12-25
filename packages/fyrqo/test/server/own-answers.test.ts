@@ -163,6 +163,27 @@ describe('an error of an API', () => {
   })
 })
 
+/** Node and Deno make no `Response` that has both such a status and a body; Bun does. */
+test('an error() with a status that has no body is an answer without one', async () => {
+  const wrong: unknown[] = []
+  for (const status of [204, 205, 304]) {
+    const fails = () => {
+      throw error(status, 'words')
+    }
+    const ask = app(
+      [
+        route('/api', { endpoint: { GET: fails } }),
+        route('/', { page: { ...view, loader: fails } }),
+      ],
+      {},
+      (e) => wrong.push(e),
+    )
+    for (const r of [await ask('/api'), await ask('/'), await ask('/', 'GET', HTML)])
+      expect([r.status, r.body, r.headers.get('content-type')]).toEqual([status, null, null])
+  }
+  expect(wrong).toEqual([])
+})
+
 test('an error() with a status that no answer can have is a mistake of the code', async () => {
   const log = spyOn(console, 'error').mockImplementation(() => {})
   for (const status of [99, 150, 600, 1000]) {

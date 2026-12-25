@@ -284,7 +284,7 @@ test('a function of a store throws an answer: returned there, it stops the build
       ),
       { resolve: () => undefined },
     )
-  expect(clear('throw error(403)')).toContain('return Err(fyrqo::error(')
+  expect(clear('throw error(403)')).toContain('return Err(fyrqo::js::error(')
   fails(() => clear('return error(403)'), /`error\(\)` must be thrown: `throw error\(…\)`/)
   fails(() => clear('const denied = error(403)\nreturn denied'), /must be thrown:/)
 })

@@ -512,6 +512,33 @@ fn more_messages_than_may_wait_are_refused() {
 }
 
 #[test]
+fn a_join_that_refuses_with_a_status_that_no_answer_can_have_is_a_mistake_of_the_code() {
+    for (status, closes) in [99, 101, 600, 999].into_iter().flat_map(|status| [(status, false), (status, true)]) {
+        let (host, log) = (Arc::new(Host::default()), Log::default());
+        let told = log.clone();
+        let join = handler_fn(move |conn: Conn, _| async move {
+            if closes {
+                conn.close(&fyrqo::error(status, "words"));
+                return Ok(Value::Undefined);
+            }
+            Result::<Value>::Err(fyrqo::error(status, "words"))
+        });
+        let hear = Arc::new(move |input: Value| {
+            note(&told, input.get("error").get("message").to_js_string());
+            Box::pin(async { Ok(Value::Undefined) }) as BoxFuture<'static, _>
+        });
+        let app = App::builder().channel(Channel::new("notes").handler("join", join)).on_error(hear).build().unwrap();
+        let refused = ask(&app, &host, request("GET", "notes", &[], ""));
+        host.pass(0);
+        assert_eq!(refused.status(), 500, "{status}");
+        let body = futures_executor::block_on(refused.into_body().bytes(None)).unwrap();
+        assert_eq!(body, r#"{"type":"about:blank","title":"Internal Server Error","status":500}"#);
+        let why = format!("RangeError: The status of a response is 200 to 599, not {status}");
+        assert_eq!(noted(&log), [why]);
+    }
+}
+
+#[test]
 fn the_app_hears_of_the_errors_of_a_channels_functions() {
     let (host, log) = (Arc::new(Host::default()), Log::default());
     let told = log.clone();

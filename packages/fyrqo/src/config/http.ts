@@ -110,8 +110,12 @@ export function retryAfter(value: string | null, now = Date.now()): number | und
   return Number.isNaN(ms) ? undefined : Math.max(0, ms)
 }
 
+/** Whether an answer with `status` has no body (204, 205, 304). Node and Deno make none that has both. */
+export const isBodyless = (status: number): boolean => [204, 205, 304].includes(Math.trunc(status))
+
 /** An RFC 9457 `application/problem+json` response. */
 export function problemJson(body: object, status: number): Response {
+  if (isBodyless(status)) return new Response(null, { status })
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/problem+json' },
