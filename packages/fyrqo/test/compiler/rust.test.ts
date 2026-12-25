@@ -78,7 +78,7 @@ test('thrown errors become HTTP errors', () => {
   const code = emit(
     "import { error } from 'fyrqo/server'\nexport function loader() { throw error(403, 'No') }\nexport default function P() { return <p /> }",
   )
-  expect(code).toContain('return Err(fyrqo::error(fyrqo::js::status(&')
+  expect(code).toContain('return Err(fyrqo::js::error(&')
 })
 
 test('module lets become per-process state', () => {

@@ -74,7 +74,7 @@ export const handleError: HandleError = async ({ error, ctx, status, where }) =>
 - Not a client that went away. When a visitor disconnects mid-request, `ctx.request.signal` aborts, and the abort, or the `AbortError` of work made with that signal (an outbound `fetch`), is neither reported nor logged as an error, as Node's `http`, Fastify and Hono treat it. The answer, which nobody reads, is a 499. `fyrqo dev` prints one line: `[fyrqo] GET /path: the client disconnected`. Any other error the handler throws, even after its client left, is reported as usual. The same holds when the client leaves while a route's `timeout` races the handler (a 499, not the 504), and when it leaves while the first request waits for `onStart` on a host that starts on first request: the app then runs nothing for it.
 - Not a request whose body never arrives whole, on the Rust server. When its visitor leaves while sending it, reading the body fails with an `AbortError`, a 499. When it takes longer than `server.limits.requestTimeout`, the answer is a `408`. A handler with a typed body does not run in either case.
 - A promise that nobody awaits, as `void audit()`, or the second of two started calls when the first one fails too (`where: 'background'`). The server logs it and goes on. It names the request where the runtime still knows it: not on Bun below 1.5, and not for work that no request began (a timer of your own, a job). Such an error is in the log only. Give work that should outlive its answer to [`ctx.defer`](/docs/middleware#work-after-the-response): a server that stops waits for it too.
-- An error that a timer throws, or an `error` event without a listener. Nobody can say what it left half done, so the server logs it, tells `handleError` where it knows the request (Bun and Node), finishes the requests it has and ends with exit code 1. With several workers the main process starts another one. A server of one process needs somebody to start it again: a service manager, or the restart policy of its container.
+- An error that a timer throws, or an `error` event without a listener. Nobody can say what it left half done, so the server logs it, tells `handleError` where it knows the request (Bun and Node), finishes the requests it has and ends with exit code 1. With several workers the main process starts another one. On Deno the workers are threads and the main thread is one of them: such an error there ends the whole server. That server, and a server of one process, need somebody to start them again: a service manager, or the restart policy of their container.
 - It can't change the answer. What it returns is ignored, and an error it throws is logged. So is one of its own work that nobody awaits, or that it defers.
 - It runs in the background (`waitUntil`), so a slow reporter doesn't slow the page.
 
@@ -146,13 +146,15 @@ For a URL that matches nothing, Fyrqo uses the deepest folder the URL falls unde
 | `error(403, 'Members only')` | 403 | `Members only` |
 | `notFound()` | 404 | `Not found` |
 | `redirect('/login')` | 303 | (redirects) |
+| `error(204)`, `error(205)`, `error(304)` | The same | None: an answer with this status has no body |
+| `error(99, 'Too low')`: no answer can have a status below 200 or above 599 | 500 | As for any other exception |
 | Any other exception | 500 | `Something went wrong` in production, the real message in dev |
 
 `error()`, `notFound()` and `redirect()` answer the same when a loader, an action, a guard, a hook, an endpoint or a channel's `join` returns them.
 
 Unexpected errors are logged on the server with the route id. Headers you set before the error (cookies, for example) are kept on the error response, and error pages are sent with `cache-control: no-store`.
 
-What the server itself refuses is such an error too: a wrong method (405), a form from another site (403), a body over `bodyLimit` (413), a request past a rate limit (429).
+What the server itself refuses is such an error too: a wrong method (405), a form from another site (403), a body over `bodyLimit` (413), a request past a rate limit (429). Two answers have no body, and no app is asked: 405 for the methods `TRACE`, `TRACK` and `CONNECT`, and 501 for a method in lowercase, such as `get`. Node ends a request with `TRACK` or an unknown method with a 400, and a connection that asks for `CONNECT` without an answer.
 
 Requests that don't accept HTML (`fetch` calls, API clients) get JSON instead, an RFC 9457 problem (`application/problem+json`). `error(404, 'No such order')` is:
 

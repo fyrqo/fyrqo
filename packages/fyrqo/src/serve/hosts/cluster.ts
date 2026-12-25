@@ -1,11 +1,11 @@
 import cluster, { type Worker } from 'node:cluster'
 import { availableParallelism } from 'node:os'
 import { ENV_WORKERS } from '#config/defaults'
-import { ENV_SUPERVISOR } from '#config/defaults-hosts'
+import { ENV_SUPERVISOR, SIGNAL_WAIT } from '#config/defaults-hosts'
 import { assertEnv } from '../env.ts'
 import type { Address } from '../listen.ts'
 import { type ServerLine, workerLine, workerRelay } from '../relay.ts'
-import { onSignals, type Running, STOP_WORKER, shutdownTimeout } from '../shutdown.ts'
+import { onSignals, type Running, STOP_WORKER, shutdownTimeout, stopSignals } from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { perProcessWarning, restartDelay, type Workers, workerCount } from '../workers.ts'
 import { availableCpu } from './allowance.ts'
@@ -86,6 +86,8 @@ export function supervise(
   /** The one stop, once it has begun. */
   let stopped: Promise<void> | undefined
   let served = false
+  /** The workers whose process has not ended. `cluster.workers` keeps one until its channel is closed too. */
+  const alive = new Set<Worker>()
   /** The workers that listen. */
   const up = new Set<Worker>()
   let ready = (): void => {}
@@ -94,9 +96,8 @@ export function supervise(
     ready = resolve
     failed = reject
   })
-  const alive = (): Worker[] => Object.values(cluster.workers ?? {}).filter((w) => w !== undefined)
   const end = (): void => {
-    for (const w of alive()) w.process.kill('SIGKILL')
+    for (const w of alive) w.process.kill('SIGKILL')
   }
   let allGone = (): void => {}
   const relay = workerRelay<Worker>((worker, m) => worker.send(m, () => {}))
@@ -105,40 +106,51 @@ export function supervise(
       [ENV_WORKERS]: String(count),
       [ENV_SUPERVISOR]: String(process.pid),
     })
+    alive.add(worker)
     worker.on('message', (m: unknown) => {
       if (m !== LISTENING) return relay.receive(worker, m)
       served = true
       if (up.add(worker).size === count) ready()
     })
+    // `node:cluster` answers a worker that has just ended (`EPIPE`): its exit says the rest. One that could not be
+    // started has no exit.
+    worker.on('error', (e) => {
+      if (worker.process.pid === undefined) gone(worker, e.message)
+    })
   }
-  cluster.on('exit', (worker, code, signal) => {
-    up.delete(worker)
-    relay.gone(worker)
-    if (stopped) {
-      if (alive().length === 0) allGone()
-      return
-    }
+  /** A worker ended that nobody asked to: another in its place, or the end of a start that cannot succeed. */
+  const lost = ({ process: { pid } }: Worker, how: string | number): void => {
+    if (stopped) return
     if (!served) {
       // One that can't start (a port in use, an error at start) would only fail again.
-      const why = new Error(
-        `[fyrqo] a worker stopped (${signal ?? code}) before the server listened`,
-      )
+      const why = new Error(`[fyrqo] a worker stopped (${how}) before the server listened`)
       console.error(why.message)
       process.exitCode = 1
       failed(why)
       void stop()
       return
     }
-    console.error(
-      `[fyrqo] worker ${worker.process.pid} stopped (${signal ?? code}): starting another`,
-    )
+    console.error(`[fyrqo] worker ${pid} stopped (${how}): starting another`)
     setTimeout(() => {
       if (!stopped) fork()
     }, restartDelay(opts))
-  })
+  }
+  const gone = (worker: Worker, how: string | number): void => {
+    alive.delete(worker)
+    up.delete(worker)
+    relay.gone(worker)
+    if (stopped) {
+      if (alive.size === 0) allGone()
+    } else if (!served && (how === 0 || stopSignals(opts).includes(String(how)))) {
+      // The signal went to the whole group, and this process may hear of its own only after the worker's end. A worker
+      // that has heard it itself, in `onStart`, ends with code 0.
+      setTimeout(lost, SIGNAL_WAIT, worker, how)
+    } else lost(worker, how)
+  }
+  cluster.on('exit', (worker, code, signal) => gone(worker, signal ?? code))
   const stop = (): Promise<void> => {
     stopped ??= new Promise<void>((resolve) => {
-      if (alive().length === 0) return resolve()
+      if (alive.size === 0) return resolve()
       // Each worker drains as one server does; past its timeout, and a second, what is left is ended.
       const late = setTimeout(end, shutdownTimeout(opts) + 1000)
       allGone = () => {
@@ -147,20 +159,21 @@ export function supervise(
       }
       // By message: a signal may be one the workers don't handle (`server.shutdown.signals`), and on Windows it ends
       // them at once. A worker that doesn't listen yet has nothing in flight, and no ear for the message.
-      for (const w of alive()) {
+      for (const w of alive) {
         if (up.has(w)) w.send(STOP_WORKER, () => {})
         else w.process.kill('SIGTERM')
       }
     })
     return stopped
   }
-  for (let i = 0; i < count; i++) fork()
   const shown = opts.host === '0.0.0.0' || opts.host === '::' ? 'localhost' : opts.host
   const running: Running = {
     url: new URL(`http://${shown.includes(':') ? `[${shown}]` : shown}:${opts.port}/`),
     port: opts.port,
     stop,
   }
+  // Before there is a worker: from then on a signal ends them all, with the code of any other stop.
   onSignals(opts, stop, { end })
+  for (let i = 0; i < count; i++) fork()
   return { running, ready: started }
 }

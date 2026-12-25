@@ -252,7 +252,8 @@ below two seconds): jobs that didn't finish then go back to the queue, and `onSt
 
 A signal that comes again changes nothing: what is in flight still finishes. So it doesn't matter whether your service
 manager signals one process or all of them (systemd does by default), or signals twice. Only at a terminal does a
-second Ctrl+C end the server at once, with exit code 130.
+second Ctrl+C end the server at once, with exit code 130. A signal while the server still starts ends it too, with exit
+code 0: it doesn't wait for `onStart`.
 
 Kubernetes sends `SIGTERM` while the pod's endpoints are still being removed from Services. For a few seconds,
 new connections can still arrive, and the server has already stopped accepting them. A `preStop` sleep keeps the

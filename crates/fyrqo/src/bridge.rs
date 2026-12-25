@@ -71,10 +71,7 @@ fn answer_status(status: &Value) -> Result<StatusCode> {
     let n = status.to_number();
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let known = (200.0..600.0).contains(&n).then_some(n as u16).and_then(|n| StatusCode::from_u16(n).ok());
-    known.ok_or_else(|| {
-        let message = format!("The status of a response is 200 to 599, not {}", status.to_js_string());
-        crate::Error::Thrown { name: "RangeError", message, cause: None }
-    })
+    known.ok_or_else(|| crate::error::no_status(&status.to_js_string()))
 }
 
 /// `json(data, init)`.

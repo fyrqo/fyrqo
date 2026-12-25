@@ -9,7 +9,7 @@ import { CHANNEL_TOKEN_BYTES, REALTIME_MAX_QUEUED_BYTES } from '#config/defaults
 import { problemJson } from '#config/http'
 import { randomHex, sameSecret } from '#config/text'
 import type { PubSub } from '#data'
-import { dataOf, unlessError } from '#router/answers'
+import { dataOf, unlessError, wrongStatus } from '#router/answers'
 import type { RealtimeOptions } from '#spec'
 import { comparison } from './check.ts'
 import type { Visitor } from './limits.ts'
@@ -92,9 +92,9 @@ export async function open(
   } catch (e) {
     hub.remove(s)
     if (e instanceof Response) return e
-    if (!isHttp(e)) s.report(e, 'join')
-    const p = isHttp(e) ? problemOf(e.status, e.message) : problemOf(500)
-    return problemJson(p, p.status)
+    if (isHttp(e)) return refused(s, e, problemOf(e.status, e.message))
+    s.report(e, 'join')
+    return problemJson(problemOf(500), 500)
   } finally {
     s.joining = false
     signal?.removeEventListener('abort', abort)
@@ -102,7 +102,15 @@ export async function open(
   if (!s.closed) return s
   await s.leave()
   // Closed by the app, it is refused as by an error of `join`.
-  return s.refusal ? problemJson(s.refusal, s.refusal.status) : problemResponse(503, CLOSED)
+  return s.refusal ? refused(s, s.refusal, s.refusal) : problemResponse(503, CLOSED)
+}
+
+/** The answer to a connection that `join` refused with `why`: `problem`, unless `why` can answer nothing. */
+function refused(s: Session, why: { status: number }, problem: Problem): Response {
+  const wrong = wrongStatus(why)
+  if (!wrong) return problemJson(problem, problem.status)
+  s.report(wrong, 'join')
+  return problemJson(problemOf(500), 500)
 }
 
 /** A WebSocket's message gets its turn, or ends the connection when too many wait already. */

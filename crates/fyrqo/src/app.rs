@@ -3025,6 +3025,7 @@ impl Inner {
                 }
                 return crate::response::empty(499);
             }
+            let e = e.answerable();
             self.report_thrown(&e, ctx, route);
             let (status, message) = match e {
                 Error::Response(r) => return with_headers(r, &Self::out_headers(ctx)),
@@ -3041,7 +3042,11 @@ impl Inner {
                     // A browser gets the error page: a cache that keeps a 404 must not give it this JSON.
                     return vary_on(answer, "Accept");
                 }
-                let mut page = self.render_error(status, &message, ctx, route, None).await;
+                let mut page = if StatusCode::from_u16(status).is_ok_and(crate::response::null_body_status) {
+                    with_headers(crate::response::empty(status), &Self::out_headers(ctx))
+                } else {
+                    self.render_error(status, &message, ctx, route, None).await
+                };
                 // Whatever the hooks and the loaders around the page set: nobody keeps an error page.
                 page.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
                 return page;

@@ -43,6 +43,14 @@ function answer(req: IncomingMessage, res: ServerResponse): void {
   } else if (pathname === '/cut') {
     res.writeHead(200, { 'content-length': '100' }).write('start')
     setTimeout(() => res.destroy(), 20)
+  } else if (pathname.startsWith('/switch')) {
+    const headers = {
+      '/switch': 'connection: upgrade\r\nupgrade: x\r\n',
+      '/switch-connection': 'connection: upgrade\r\n',
+      '/switch-upgrade': 'upgrade: x\r\n',
+    }[pathname]
+    req.socket.write(`HTTP/1.1 101 Switching Protocols\r\n${headers ?? ''}\r\n`)
+    req.socket.on('close', () => seen.push('closed'))
   } else if (pathname === '/never') return
   else {
     const chunks: Uint8Array[] = []
@@ -64,6 +72,9 @@ const listen = (server: Server): Promise<number> =>
   new Promise((go) => {
     server.listen(0, '127.0.0.1', () => go((server.address() as AddressInfo).port))
   })
+
+/** A `101` with the headers of a switch, with one of them, and without. */
+export const SWITCHES = ['switch', 'switch-connection', 'switch-upgrade', 'switch-bare']
 
 const PUBLIC = '93.184.216.34'
 const CLOSED = '93.184.216.35'
@@ -114,7 +125,8 @@ export async function run(cert: string, key: string): Promise<Record<string, unk
     },
   }
   const fetch = publicFetch(() => net)
-  const out: Record<string, unknown> = {}
+  const causes: Record<string, string> = {}
+  const out: Record<string, unknown> = { causes }
   const about = (e: unknown): string => {
     if (!(e instanceof Error)) return String(e)
     return e.message === 'fetch failed' ? `${e.name}: fetch failed` : `${e.name}: ${e.message}`
@@ -130,6 +142,7 @@ export async function run(cert: string, key: string): Promise<Record<string, unk
       got = await shown(await fetch(url, init))
     } catch (e) {
       got = about(e)
+      if (e instanceof Error && e.cause instanceof Error) causes[name] = e.cause.message
     }
     out[name] = { got, seen: [...seen], asked: [...asked], dialled: [...dialled] }
   }
@@ -138,6 +151,9 @@ export async function run(cert: string, key: string): Promise<Record<string, unk
 
   await row('http', 'http://example.test/a?b=c#d')
   await row('port in the name', 'http://example.test:8080/')
+  await row('port 0', 'http://example.test:0/')
+  await row('port 0 of https', 'https://example.test:0/')
+  await row('to port 0', to('http://example.test:0/'))
   await row('https', 'https://example.test/')
   await row('https, a name that the certificate has not', 'https://other.test/')
   trust = undefined
@@ -173,7 +189,7 @@ export async function run(cert: string, key: string): Promise<Record<string, unk
   await row('redirect: manual', to('http://10.0.0.1/'), { redirect: 'manual' })
   for (const coding of ['gzip', 'deflate', 'raw', 'br', 'broken', 'empty', 'cut'])
     await row(coding, `http://example.test/${coding}`)
-  for (const name of ['odd', 'reset']) {
+  for (const name of ['odd', 'reset', ...SWITCHES]) {
     await row(name, `http://example.test/${name}`)
     await new Promise((go) => setTimeout(go, 200))
     out[`${name}, later`] = [...seen]

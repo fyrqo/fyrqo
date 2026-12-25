@@ -16,6 +16,7 @@
  * request, which the platform answers.
  */
 import * as d from '#config/defaults'
+import { isForbiddenMethod } from '#config/http'
 import type * as Spec from '#spec'
 
 interface Limits {
@@ -56,7 +57,6 @@ const CONNECTION_HEADERS = [
   'upgrade',
   'content-length',
 ]
-const FORBIDDEN_METHODS = new Set(['CONNECT', 'TRACE', 'TRACK'])
 /** The options a call's requests get from here; the others go to the platform as they are. */
 const OWN_OPTIONS = ['method', 'headers', 'body', 'redirect', 'signal', 'integrity']
 /** What a `Request` says of the way it is fetched. */
@@ -402,7 +402,7 @@ async function intact(res: Response, integrity: string): Promise<Response> {
 /** The method as Fetch normalizes it, refusing the ones it forbids. */
 function methodOf(request: Request): string {
   const m = request.method
-  if (FORBIDDEN_METHODS.has(m.toUpperCase())) throw new TypeError(`fetch: ${m} is not allowed`)
+  if (isForbiddenMethod(m)) throw new TypeError(`fetch: ${m} is not allowed`)
   return m
 }
 

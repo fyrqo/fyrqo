@@ -2,6 +2,7 @@
  * What `fetchPublic` connects with: `node:http`, which Node, Bun and Deno have. A request goes to an address as a
  * number, so nobody looks the name up again. The name is there for TLS and for `Host` alone.
  */
+import { isBodyless } from '#config/http'
 import { ipBytes } from '#config/ip'
 import { isPublicAddress } from './public-address.ts'
 
@@ -32,6 +33,8 @@ export interface Answer extends Readable {
   rawHeaders: string[]
 }
 interface Outgoing extends Emitter {
+  once(event: 'upgrade', listener: (head: unknown, socket: { destroy(): void }) => void): unknown
+  once(event: string, listener: (value: never) => void): unknown
   end(body: Uint8Array): void
   destroy(): void
 }
@@ -155,11 +158,20 @@ export function exchange(
     signal.addEventListener('abort', stop, { once: true })
     // Kept for what goes wrong later too: where the body is read, it says so.
     sent.on('error', (e) => reject(e))
+    // A 101 that nobody asked for is no answer, and the connection speaks no HTTP any more.
+    const switched = (connection: { destroy(): void }): void => {
+      connection.destroy()
+      reject(new Error('the server switched to another protocol (101)'))
+    }
     sent.once('response', (head: Answer) => {
-      answer = head
       head.on('error', () => {})
+      // Without the headers of a switch it comes as an answer.
+      if (head.statusCode === 101) return switched(sent)
+      answer = head
       resolve(head)
     })
+    sent.once('upgrade', (_, socket) => switched(socket))
+    sent.once('close', () => reject(new Error('the connection closed before the answer')))
     sent.end(body)
   })
 }
@@ -199,8 +211,6 @@ function streamOf(body: Readable): ReadableStream<Uint8Array> {
   })
 }
 
-const NULL_BODY = new Set([204, 205, 304])
-
 /** The answer as a `Response`, as the platform's `fetch` would give it. One that is no answer ends its connection. */
 export async function responseOf(net: Net, answer: Answer, request: Request): Promise<Response> {
   try {
@@ -217,7 +227,7 @@ async function made(net: Net, answer: Answer, request: Request): Promise<Respons
   for (let i = 0; i + 1 < rawHeaders.length; i += 2)
     headers.append(rawHeaders[i] ?? '', rawHeaders[i + 1] ?? '')
   let body: ReadableStream | null = null
-  if (request.method === 'HEAD' || NULL_BODY.has(status)) answer.destroy()
+  if (request.method === 'HEAD' || isBodyless(status)) answer.destroy()
   else {
     const coding = headers.get('content-encoding')?.trim().toLowerCase()
     body = streamOf(await decoded(net, answer, coding))

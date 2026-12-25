@@ -76,8 +76,10 @@ const ok = (cond: boolean, why: unknown): true | string => (cond ? true : String
 const PROFILE_TOKEN = 'conformance-profile'
 /** One GET whose header lines go out byte for byte, one character each: `fetch` would encode or refuse some. */
 const rawGet = (base: string, path: string, ...lines: string[]) =>
+  rawAsk(base, `GET ${path}`, ...lines)
+const rawAsk = (base: string, asked: string, ...lines: string[]) =>
   new Promise<string>((resolve, reject) => {
-    const head = [`GET ${path} HTTP/1.1`, 'Host: internal', 'Connection: close', ...lines]
+    const head = [`${asked} HTTP/1.1`, 'Host: internal', 'Connection: close', ...lines]
     let answer = ''
     const socket = connect(Number(new URL(base).port), '127.0.0.1')
     socket.write(Buffer.from(`${head.join('\r\n')}\r\n\r\n`, 'latin1'))
@@ -241,6 +243,17 @@ const checks: Check[] = [
       const open = await fetch(`${b}/.well-known/security.txt`)
       const inside = await fetch(`${b}/.well-known/.secret`)
       return ok(open.status === 200 && inside.status === 404, [open.status, inside.status])
+    },
+  ],
+  [
+    'TRACE → 405, a lowercase method is refused, also when a proxy names another address',
+    async (b) => {
+      const seen: string[] = []
+      for (const lines of [[], ['X-Forwarded-Proto: https']])
+        for (const method of ['TRACE', 'get'])
+          seen.push((await rawAsk(b, `${method} /echo`, ...lines)).split(' ')[1] ?? '')
+      // Node's parser knows no `get` (400); the others say 501.
+      return ok(/^405,(400|501),405,(400|501)$/.test(String(seen)), seen)
     },
   ],
   [

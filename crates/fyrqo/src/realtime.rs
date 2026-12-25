@@ -423,12 +423,18 @@ fn refuse(status: u16, detail: Option<&str>) -> Response {
     answer_problem(&problem_json(status, detail, None))
 }
 
+fn status_of(problem: &Value) -> u16 {
+    if let Value::Number(status) = problem.get("status") { status as u16 } else { 500 }
+}
+
 /// The answer that is this problem, with its status.
 fn answer_problem(problem: &Value) -> Response {
-    let status = if let Value::Number(status) = problem.get("status") { status as u16 } else { 500 };
-    let body = problem.to_json().unwrap_or_default();
-    let mut r = http::Response::new(crate::Body::from(body));
-    *r.status_mut() = http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR);
+    let status = http::StatusCode::from_u16(status_of(problem)).unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR);
+    if crate::response::null_body_status(status) {
+        return crate::response::empty(status.as_u16());
+    }
+    let mut r = http::Response::new(crate::Body::from(problem.to_json().unwrap_or_default()));
+    *r.status_mut() = status;
     r.headers_mut().insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/problem+json"));
     r
 }
@@ -1023,8 +1029,13 @@ impl Session {
             Ok(()) => {
                 self.leave().await;
                 // Closed by the app, it is refused as by an error of `join`.
-                let why = locked(&self.refusal).take();
-                why.map_or_else(|| problem_response(503, CLOSED_EARLY), |problem| answer_problem(&Value::from(problem)))
+                match locked(&self.refusal).take().map(Value::from) {
+                    None => problem_response(503, CLOSED_EARLY),
+                    Some(problem) => match crate::error(status_of(&problem), "").answerable() {
+                        crate::Error::Http { .. } => answer_problem(&problem),
+                        wrong => self.refusal(wrong),
+                    },
+                }
             }
             Err(e) => {
                 self.detach();
@@ -1036,6 +1047,7 @@ impl Session {
 
     /// The answer to a connection that `join` did not let in.
     fn refusal(&self, e: crate::Error) -> Response {
+        let e = e.answerable();
         if let crate::Error::Response(answer) = e {
             return answer;
         }

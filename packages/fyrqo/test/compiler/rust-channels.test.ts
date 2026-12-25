@@ -29,7 +29,7 @@ test('a route sends to a channel, and closes the connections of a room', () => {
     return json({})`)
   expect(code).toMatch(/\.channel\("orders"\)\?\.to\(&.*"user:1".*\)\?\.emit\(&.*"status"/)
   expect(code).toMatch(/\.channel\("orders"\)\?\.broadcast\(&.*"notice".*, &fyrqo::Value::Null\)/)
-  expect(code).toMatch(/\.to\(&.*\)\?\.close\(&fyrqo::error\(fyrqo::js::status\(&/)
+  expect(code).toMatch(/\.to\(&.*\)\?\.close\(&fyrqo::js::error\(&/)
 })
 
 test('a channel whose name needs quotes is named in brackets', () => {
@@ -40,7 +40,7 @@ test('a channel whose name needs quotes is named in brackets', () => {
 
 test('a handler closes its own connection and those of a room', () => {
   const code = handler(`conn.close(error(401, 'Signed out')); conn.to(data).close(notFound())`)
-  expect(code).toContain('.close(&fyrqo::error(fyrqo::js::status(&')
+  expect(code).toContain('.close(&fyrqo::js::error(&')
   expect(code).toMatch(/\.to\(&.*\)\.close\(&fyrqo::error\(404, "Not found"/)
 })
 

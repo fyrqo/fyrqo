@@ -1485,16 +1485,26 @@ pub fn get_or_null(v: &Value, key: &Value) -> Value {
     }
 }
 
-/// An HTTP status from a JS number (500 if it isn't one).
+/// `error(status, text)`. Whether an answer can have the status is asked when there is one to make. Of a number that a
+/// `u16` does not hold (`error(-5)`) it is the error that says so at once, with the number.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub fn status(v: &Value) -> u16 {
-    let n = v.to_number();
-    if n.is_finite() && (100.0..1000.0).contains(&n) { n as u16 } else { 500 }
+pub fn error(status: &Value, text: impl Into<String>) -> crate::Error {
+    let n = status.to_number();
+    let held = n as u16;
+    if (200.0..600.0).contains(&n) || f64::from(held) == n {
+        return crate::error(held, text);
+    }
+    crate::error::no_status(&status.to_js_string())
 }
 
-/// The status of an argument that may be left out: `redirect('/new', moved ? 308 : undefined)`.
+/// The status of an argument that may be left out: `redirect('/new', moved ? 308 : undefined)`. 500 for no status.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub fn status_or(v: &Value, or: u16) -> u16 {
-    if matches!(v, Value::Undefined) { or } else { status(v) }
+    match v.to_number() as u16 {
+        _ if matches!(v, Value::Undefined) => or,
+        known @ 100..1000 => known,
+        _ => 500,
+    }
 }
 
 /// The text of an argument that may be left out: `error(404, text)`, `new Error(text)`.

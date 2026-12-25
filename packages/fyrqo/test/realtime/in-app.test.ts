@@ -1,6 +1,6 @@
 /** Channels as a part of the app: which origins may use them, and who hears of their errors. */
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { type AppOptions, createHandler, type HandleError } from '#server'
+import { type AppOptions, createHandler, error, type HandleError } from '#server'
 import { type ChannelModule, type Conn, resetChannels } from '../../src/realtime/index.ts'
 import { CHANNEL_TOKEN_HEADER } from '../../src/realtime/protocol.ts'
 
@@ -108,6 +108,34 @@ describe('`handleError`', () => {
       throw new Error('in leave')
     },
   }
+
+  test('hears of a `join` that refuses with a status that no answer can have', async () => {
+    const logged = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      for (const status of [99, 101, 600, -5]) {
+        const why = `RangeError: The status of a response is 200 to 599, not ${status}`
+        const ways: ChannelModule[] = [
+          { join: () => error(status, 'words') },
+          { join: (conn: Conn) => conn.close(error(status, 'words')) },
+        ]
+        for (const mod of ways) {
+          const heard: unknown[][] = []
+          const answer = await serve(mod, {}, ({ error, where, status }) => {
+            heard.push([String(error), where, status])
+          })()
+          expect(answer.status).toBe(500)
+          expect(await answer.json()).toEqual({
+            type: 'about:blank',
+            title: 'Internal Server Error',
+            status: 500,
+          })
+          expect(heard).toEqual([[why, 'channel', 500]])
+        }
+      }
+    } finally {
+      logged.mockRestore()
+    }
+  })
 
   test('hears of what fails in a channel, and not of what the channel refuses', async () => {
     const logged = spyOn(console, 'error').mockImplementation(() => {})

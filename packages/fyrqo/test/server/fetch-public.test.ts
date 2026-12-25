@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { mockFetch } from '../../src/cli/testing/fetch.ts'
 import { fetchPublic } from '../../src/server/fetch-public.ts'
 import { holds } from '../../src/server/public-net.ts'
+import { SWITCHES } from './fetch-public-run.ts'
 
 /** What a call gave: its result, the requests the servers saw, the names looked up, the addresses connected to. */
 interface Row {
@@ -49,6 +50,8 @@ beforeAll(async () => {
       ]),
     ),
     NO_PROXY: '',
+    // Deno looks for a new version of itself through that proxy.
+    DENO_NO_UPDATE_CHECK: '1',
     no_proxy: '',
   }
   const built = await Bun.build({
@@ -95,6 +98,14 @@ function check(all: Record<string, Row>): void {
   gives('http', { method: 'GET', url: '/a?b=c', host: 'example.test' })
   expect(row('http').dialled).toEqual([FIRST])
   gives('port in the name', { host: 'example.test:8080' })
+  for (const name of ['port 0', 'port 0 of https'])
+    expect(row(name), name).toEqual({
+      got: 'TypeError: fetch failed',
+      seen: [],
+      asked: [],
+      dialled: [],
+    })
+  expect(row('to port 0')).toMatchObject({ got: 'TypeError: fetch failed', dialled: [FIRST] })
   gives('https', { host: 'example.test', sni: 'example.test' })
   gives('an address in the URL', { host: FIRST })
   expect(row('an address in the URL').asked).toEqual([])
@@ -151,7 +162,13 @@ function check(all: Record<string, Row>): void {
   // A status that `Response` has no room for, and one without a body: neither leaves a connection open.
   expect(got('odd')).toBe('TypeError: fetch failed')
   expect(got('reset')).toBe('')
-  for (const name of ['odd', 'reset'])
+  for (const name of SWITCHES) expect(got(name), name).toBe('TypeError: fetch failed')
+  const switched = 'the server switched to another protocol (101)'
+  expect<unknown>(all.causes).toMatchObject({
+    'port 0': 'no server listens on port 0',
+    ...Object.fromEntries(SWITCHES.map((name) => [name, switched])),
+  })
+  for (const name of ['odd', 'reset', ...SWITCHES])
     expect<unknown>(all[`${name}, later`]).toEqual([`example.test/${name}`, 'closed'])
   for (const name of ['empty', 'head']) expect(got(name), name).toBe('')
   expect<unknown>(all['the answer']).toEqual({

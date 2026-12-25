@@ -15,6 +15,16 @@ export class HttpError extends Error {
   }
 }
 
+/**
+ * The error in place of `answer` when no answer can have its status: an `error(99)` is a mistake in the code, as
+ * `new Response` says.
+ */
+export function wrongStatus(answer: { status: number }): RangeError | undefined {
+  const { status } = answer
+  if (status >= 200 && status < 600) return undefined
+  return new RangeError(`The status of a response is 200 to 599, not ${status}`, { cause: answer })
+}
+
 /** Whether `value` answers a request, thrown or returned. */
 export const isAnswer = (value: unknown): value is Response | HttpError =>
   value instanceof Response || value instanceof HttpError
