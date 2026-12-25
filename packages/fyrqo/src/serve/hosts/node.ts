@@ -284,7 +284,7 @@ export async function writeResponse(
 
 /** A request's connection as the server sees it: the socket's peer, by default. */
 type ConnectionOf = (req: ConnectionRequest) => Connection | Promise<Connection>
-const plainConnection: ConnectionOf = (req) => ({ remoteAddress: req.socket.remoteAddress })
+const plainConnection: ConnectionOf = connectionOf()
 
 export function nodeListener(
   server: FyrqoServer,

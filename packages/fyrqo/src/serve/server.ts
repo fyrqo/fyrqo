@@ -41,7 +41,7 @@ import { startTimer } from '#config/timer'
 import type { Observe } from '#config/timing'
 import type { TlsPeer } from '#spec'
 import { limitBody } from './body-limit.ts'
-import { busy, Capacity, type CpuClocks, watchCpu } from './capacity.ts'
+import { busy, Capacity, type CpuClocks, clientLeft, watchCpu } from './capacity.ts'
 import { compressor } from './compress.ts'
 import type { Counts } from './counts.ts'
 import { assertEnv } from './env.ts'
@@ -113,6 +113,8 @@ export interface Connection {
   admin?: boolean | undefined
   /** It is above `limits.connections`: only the internal endpoints answer, and the connection closes after it. */
   over?: boolean | undefined
+  /** The client has reset it: nobody knows its address any more, and nothing runs for it. */
+  gone?: boolean | undefined
   upgradeWebSocket?: UpgradeWebSocket | undefined
 }
 
@@ -411,6 +413,7 @@ export function serverWith(
     const url = new URL(request.url)
     const upgrade = connection?.upgradeWebSocket
     let ip = connection?.remoteAddress
+    if (connection?.gone) return { response: clientLeft(), id: undefined, ip }
     let id: string | undefined
     if (trust !== false && trust !== 0) {
       const family = options.forwardedHeaders ?? FORWARDED_HEADERS
@@ -460,7 +463,7 @@ export function serverWith(
     if (typeof admitted !== 'boolean') admitted = await admitted
     if (!admitted) {
       const left = request.signal.aborted
-      return { response: left ? new Response(null, { status: 499 }) : busy(retryAfter), id, ip }
+      return { response: left ? clientLeft() : busy(retryAfter), id, ip }
     }
     try {
       return { response: await run(request, id, ip, upgrade, trace, observe, peer), id, ip }

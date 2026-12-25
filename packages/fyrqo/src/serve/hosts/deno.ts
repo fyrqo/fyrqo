@@ -279,9 +279,12 @@ function denoHandler(
       info: { remoteAddr: { hostname?: string }; completed?: Promise<void> },
     ): Promise<Response> => {
       const sent = answers.begin()
+      // What Deno says of a client that has reset its connection.
+      const gone = info.remoteAddr.hostname === '0.0.0.0'
       try {
         const response = await server.fetch(request, {
-          remoteAddress: visitor(info.remoteAddr.hostname, socket),
+          remoteAddress: gone ? undefined : visitor(info.remoteAddr.hostname, socket),
+          gone,
           ...extra,
           upgradeWebSocket: () => {
             const { socket, response } = deno.upgradeWebSocket(request)
