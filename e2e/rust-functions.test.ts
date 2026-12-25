@@ -58,6 +58,12 @@ compile_error!("not for WebAssembly");
 #[fyrqo::export]
 pub fn threads() -> usize { std::thread::available_parallelism().map_or(1, usize::from) }
 `,
+  'src/routes/api/echo/+server.ts': `import { json } from 'fyrqo/server'
+import { echo } from 'rust:app-server'
+const sent = (value: unknown) => echo(value).catch(String)
+export const GET = async () =>
+  json([await sent({ a: [-0, 1.5], b: undefined }), await sent({ tags: new Set() }), await sent([Number.NaN])])
+`,
   'server/src/lib.rs': `#[fyrqo::api(GET, "/api/items/[id]")]
 pub fn item(id: usize) -> u32 { [10, 20, 30][id] }
 
@@ -83,6 +89,9 @@ pub fn place() -> usize { native::threads() }
 #[cfg(target_arch = "wasm32")]
 #[fyrqo::api(GET, "/api/place")]
 pub fn place() -> &'static str { "the edge" }
+
+#[fyrqo::export]
+pub fn echo(value: fyrqo::serde_json::Value) -> fyrqo::serde_json::Value { value }
 `,
 }
 const VISITS = {
@@ -159,6 +168,19 @@ test.skipIf(!tools)('a panic answers its own request, and the next one goes on',
     [200, 10],
     [500, wrong],
     [200, 20],
+  ])
+})
+
+test.skipIf(!tools)('an argument that JSON has no form for is an error', async () => {
+  const refused = (why: string) =>
+    `TypeError: echo: argument 1 ${why} and cannot go to Rust: pass plain data`
+  expect(await clock('/api/echo')).toEqual([
+    200,
+    [
+      { a: [0, 1.5] },
+      refused('has `tags`, which is of the class Set,'),
+      refused('has `0`, which is NaN,'),
+    ],
   ])
 })
 

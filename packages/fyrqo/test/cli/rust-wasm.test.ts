@@ -2,6 +2,7 @@
 import { afterAll, expect, test } from 'bun:test'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { frameworkResolver } from '../../src/cli/build.ts'
 import { findCrates, rustImportPlugin } from '../../src/cli/crates.ts'
 import { wasmHost, writeGlue } from '../../src/cli/rust-wasm.ts'
 import { projects } from './fixtures/app.ts'
@@ -84,6 +85,7 @@ test('a panic ends its own call: the next one gets a new instance, also one that
     entrypoints: [join(root, 'entry.ts')],
     outdir: out,
     plugins: [
+      frameworkResolver(root),
       rustImportPlugin(findCrates(root, 'server'), { kind: 'wasm', file: './fyrqo-addon.wasm' }),
     ],
   })

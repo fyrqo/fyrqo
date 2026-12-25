@@ -269,8 +269,12 @@ test('an endpoint that takes the request or can answer by its error is called wi
     crates,
     endpoints: files,
   })
-  expect(native.code).toContain('fyrqo::endpoint::call(test_server::__fyrqo_api_ctx, &ctx, &[')
-  expect(native.code).toContain('fyrqo::bridge::call_export(test_server::__fyrqo_export_plain, &[')
+  expect(native.code).toContain(
+    'fyrqo::endpoint::call("ctx", test_server::__fyrqo_api_ctx, &ctx, &[',
+  )
+  expect(native.code).toContain(
+    'fyrqo::bridge::call_export("plain", test_server::__fyrqo_export_plain, &[',
+  )
   // The status is in the document and in the types of the client.
   mkdirSync(join(root, 'node_modules'))
   symlinkSync(resolve(import.meta.dir, '../..'), join(root, 'node_modules/fyrqo'), 'junction')

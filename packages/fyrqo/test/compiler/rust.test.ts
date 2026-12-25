@@ -377,7 +377,7 @@ test('rust: imports call the #[fyrqo::export] wrapper', () => {
      export async function GET() { return json({ s: await slug('A B') }) }`,
     exportsMap,
   )
-  expect(code).toContain('fyrqo::bridge::call_export(tools::text::__fyrqo_export_slug, &[')
+  expect(code).toContain('fyrqo::bridge::call_export("slug", tools::text::__fyrqo_export_slug, &[')
   expect(() =>
     emitEndpoint(`import { nope } from 'rust:tools'\nexport async function GET() {}`, exportsMap),
   ).toThrow(/no `#\[fyrqo::export\]` function `nope`/)
@@ -392,7 +392,7 @@ test('runtime({ ts, rust }) uses the Rust function in the Rust build', () => {
      export async function GET() { return json({ h: await hash('pw') }) }`,
     exportsMap,
   )
-  expect(code).toContain('fyrqo::bridge::call_export(tools::__fyrqo_export_hash, &[')
+  expect(code).toContain('fyrqo::bridge::call_export("hash", tools::__fyrqo_export_hash, &[')
   expect(code).not.toContain('bcrypt')
   expect(() =>
     emitEndpoint(

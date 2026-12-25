@@ -431,6 +431,8 @@ Types for `rust:` imports are generated (`fyrqo sync` writes `.fyrqo/types/rust.
 | TS runtime on Cloudflare/Vercel Edge | a [Wasm build](#as-webassembly) of the crate |
 | Rust runtime | a direct function call |
 
+**What an argument can be.** Arguments go to Rust as JSON. One that JSON has no form for is a `TypeError` that names it, wherever the call runs: a `Map`, a `Set`, a `File`, an `Error`, a function, `NaN` or `Infinity`, also inside an object or an array. Pass plain data: `[...map]`, `await file.text()`, `Number.isFinite(n) ? n : null`. As in `JSON.stringify`, a `Date` arrives as text, and a member that is `undefined` or a function is left out.
+
 **What the build finds.** Fyrqo reads the source of `backend.crate`, of its workspace members and of every crate these use by `path`: `lib.rs` and every `.rs` file beside and below it. It finds an attribute by its path (`#[fyrqo::export]`), by a name you import (`use fyrqo::api;`) and in a `#[cfg_attr(…)]`, whatever other attributes, comments and texts are around it. What cargo leaves out of a build is left out here too: what is only for tests, for another system (`#[cfg(not(target_arch = "wasm32"))]`) or for a feature that is off. A feature is on when it is one of the crate's `default` features, or when another crate of the app asks for it. When the build cannot use what an attribute stands on, such as an endpoint that is not `pub` or a function in the body of a `macro_rules!` macro, it stops with the file and the line.
 
 While cargo compiles the crate, each attribute checks that the build found its function. One in an `include!` file, or under another name for the `fyrqo` crate, stops the build at its line, so no endpoint, hook or export is missing without a word.
