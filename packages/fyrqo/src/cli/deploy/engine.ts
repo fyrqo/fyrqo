@@ -4,6 +4,7 @@ import * as d from '#config/all-defaults'
 import type { ResolvedConfig } from '../config.ts'
 import { jobFiles } from '../jobs-build.ts'
 import type { Deployment, Resources } from '../resource-options.ts'
+import { isNative } from '../runtimes.ts'
 import { ownDrivers } from '../worker-state.ts'
 import { checkRoute, parseRoute, proxyOptions } from './proxy.ts'
 
@@ -55,6 +56,7 @@ export function planFor(config: ResolvedConfig): Plan {
   const deploy = config.deploy
   const service = config.service?.name
   if (!deploy || !service) throw new Error('Enable deploy on a named app first')
+  const { runtime } = config.backend
   const target = deploy.target
   if (!target || !/^\w[\w-]*$/.test(target))
     throw new Error(`services.${service}.deploy.target needs an operator profile name`)
@@ -77,7 +79,7 @@ export function planFor(config: ResolvedConfig): Plan {
     state,
     isolation: deploy.isolation ?? d.DEPLOY_ISOLATION,
     resources: config.resources ?? {},
-    runtime: config.backend.runtime === 'rust' ? 'rust' : (config.adapter?.name ?? 'ts'),
+    runtime: isNative(runtime) ? runtime : (config.adapter?.name ?? 'ts'),
     timeout: deploy.readiness?.timeout ?? d.DEPLOY_READINESS,
     successes: deploy.readiness?.successes ?? d.DEPLOY_SUCCESSES,
     drainTimeout: deploy.drainTimeout ?? stopTimeout,

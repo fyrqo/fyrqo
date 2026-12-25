@@ -25,6 +25,7 @@ import { checkPageBudgets } from './page-budgets.ts'
 import { prerenderPages } from './prerender.ts'
 import { hookNote } from './reactive-modules.ts'
 import { buildNotes, checkRenderOptions, storeObjectNote } from './render-options.ts'
+import { isNative } from './runtimes.ts'
 import { buildRust, buildWorker, cargoBin, checkPortable, type RustWorkerOptions } from './rust.ts'
 import { readCargo, writeAppSbom } from './sbom.ts'
 import { packageNotes, servesBundle } from './server-packages.ts'
@@ -76,8 +77,9 @@ async function compile(
   rmSync(join(config.workDir, 'loading.json'), { force: true })
   progress('checking routes and runtime compatibility')
   // \`portable: true\` or a Rust build: the app must stay translatable to the Rust runtime.
-  const problem =
-    config.backend.runtime === 'ts' ? await checkPortable(config, process.env, false, log) : null
+  const problem = isNative(config.backend.runtime)
+    ? null
+    : await checkPortable(config, process.env, false, log)
   if (problem) throw new Error(problem)
   const loading =
     mode === 'files' || config.budgets.routes ? new LoadingReport(mode === 'files') : undefined

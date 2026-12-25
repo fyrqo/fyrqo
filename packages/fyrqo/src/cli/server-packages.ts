@@ -12,6 +12,7 @@ import { bundleForHost, exactly } from '#adapters/utils/host'
 import { isRecord } from '#config/guards'
 import type { Adapter, ResolvedConfig } from './config.ts'
 import { type BuildInputs, builtInputs } from './dev-packages.ts'
+import { isNative } from './runtimes.ts'
 import { resolvePackage } from './sbom.ts'
 
 /** What the end of a build says about these packages. */
@@ -324,7 +325,7 @@ export const servesBundle = ({
   adapter,
   backend,
 }: Pick<ResolvedConfig, 'adapter' | 'backend'>): boolean =>
-  backend.runtime !== 'rust' && !NO_SERVER.includes(adapter?.name ?? '')
+  !isNative(backend.runtime) && !NO_SERVER.includes(adapter?.name ?? '')
 
 /** Bundles the server, without the packages that do not work in a bundle. */
 export async function bundleServerPackages(
@@ -338,11 +339,11 @@ export async function bundleServerPackages(
 ): Promise<{ server: BuildOutput; packages?: ServerPackages }> {
   // Only Workers and edge functions are bundled as for a browser.
   const server = await (build.target === 'browser' ? bundleForHost(build) : Bun.build(build))
-  // Dev loads packages on its own. Workers and edge functions have no files, and a Rust server no packages.
+  // Dev loads packages on its own. Workers and edge functions have no files, and a native server no packages.
   const plain =
     (options.dev && !options.inProcess) ||
     build.target === 'browser' ||
-    config.backend.runtime === 'rust'
+    isNative(config.backend.runtime)
   if (plain || !server.success || !server.metafile) return { server }
   const found = misplaced(server, config.root)
   if (!found.size) return { server }
