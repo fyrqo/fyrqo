@@ -272,6 +272,15 @@ test('a build with its worker and its manifest in a folder, and with a manifest 
   }
 })
 
+test('the code of the service worker is the same for each version of its caches', async () => {
+  const options = { precache: ['/'], assetsPrefix: '/_fyrqo/' }
+  const [one, other] = await Promise.all(
+    ['2qxfmm4zxyk3v', '1s1eyska1ppvz'].map((v) => builtWorker({ ...options, cache: `fyrqo-${v}` })),
+  )
+  expect(one).toContain('"fyrqo-2qxfmm4zxyk3v.pages"')
+  expect(other).toBe(one?.replaceAll('2qxfmm4zxyk3v', '1s1eyska1ppvz') ?? '')
+})
+
 test('a path in the registration script cannot end the script tag', () => {
   const tag = registerScript('/x</script><script>alert(1)</script>.js', '/')
   expect(tag.indexOf('</script>')).toBe(tag.length - '</script>'.length)
