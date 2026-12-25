@@ -31,13 +31,13 @@ mod answered {
 /// when this host runs none.
 pub async fn call(id: &'static str, args: Vec<Value>) -> Result<Value> {
     let Some(platform) = crate::platform::current() else { return Err(no_javascript(id)) };
-    let request = values::request(id, name(id), &args)?;
+    let request = values::request(id, &args)?;
     drop(args);
     let answer = platform.beside(id, request).await?;
     read(&answer).unwrap_or_else(|why| {
         Err(match why {
             Unread::Deep => {
-                let message = format!("{}() returned a value that is nested too deep", name(id));
+                let message = format!("{} returned a value that is nested too deep", name(id));
                 Fault::new("RangeError", message).into()
             }
             Unread::Broken => crate::other(format!("{id}: the answer can't be read")),
@@ -55,9 +55,13 @@ fn no_javascript(id: &str) -> Error {
     crate::other(format!("{id} is JavaScript, and this server runs none: only fyrqo-server on Linux and macOS does"))
 }
 
-/// `src/lib/slug.ts#slug` as errors name it, without its `()`: `slug`.
-fn name(id: &str) -> &str {
-    id.split_once('#').map_or(id, |(_, name)| name)
+/// `src/lib/slug.ts#slug` as errors name it: `slug()`. An expression has a number there, which says nothing: its file does.
+fn name(id: &str) -> String {
+    match id.split_once('#') {
+        Some((file, n)) if n.bytes().all(|b| b.is_ascii_digit()) => format!("the JavaScript of {file}"),
+        Some((_, name)) => format!("{name}()"),
+        None => format!("{id}()"),
+    }
 }
 
 /// What an answer says.
@@ -106,11 +110,10 @@ fn failed(said: &Value) -> Error {
 
 /// The names of errors: text of the program in [`Error::Thrown`], and here text that comes from outside.
 mod names {
+    use crate::defaults::BESIDE_ERROR_NAMES;
     use std::collections::HashSet;
     use std::sync::{Mutex, PoisonError};
 
-    /// So many names are kept, for good. The errors of an app and its packages have fewer.
-    const MOST: usize = 1000;
     /// The bytes one of them has at most.
     const LONGEST: usize = 100;
 
@@ -123,7 +126,7 @@ mod names {
         if let Some(known) = kept.get(name) {
             return known;
         }
-        if kept.len() >= MOST || name.len() > LONGEST {
+        if kept.len() as u64 >= BESIDE_ERROR_NAMES || name.len() > LONGEST {
             return "Error";
         }
         let name: &'static str = Box::leak(name.into());

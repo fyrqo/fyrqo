@@ -9,7 +9,7 @@ import { logError } from '#config/log'
 import { HttpError, isAnswer } from '#router/answers'
 import { HALF, HEAD, kindOf, Reader, Refused, TOO_DEEP, Writer } from './beside-values.ts'
 
-/** The app's functions by the names the build gave them: `src/lib/slug.ts#slug`. */
+/** The app's functions by the names the build gave them: `src/lib/slug.ts#slug`, or `src/routes/+page.tsx#0`. */
 export type Units = Record<string, (...args: unknown[]) => unknown>
 
 /** What the first byte of an answer says of the rest. The numbers are those of `crates/fyrqo/src/beside.rs`. */
@@ -24,8 +24,15 @@ const FAILED = 3
 /** Signals that a terminal or a service manager sends to every process: the server ends this one after its last request. */
 const SERVER_ONLY = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const
 
-/** `src/lib/slug.ts#slug` as errors name it: `slug()`. */
-const nameOf = (id: string): string => `${id.slice(id.indexOf('#') + 1)}()`
+/**
+ * `src/lib/slug.ts#slug` as errors name it: `slug()`. An expression has a number there, which says nothing: its file
+ * does.
+ */
+function nameOf(id: string): string {
+  const at = id.indexOf('#')
+  const name = id.slice(at + 1)
+  return /^\d*$/.test(name) ? `the JavaScript of ${id.slice(0, at)}` : `${name}()`
+}
 
 /** What a message says at most of why a value can't cross. */
 const LONGEST_WHY = 1000

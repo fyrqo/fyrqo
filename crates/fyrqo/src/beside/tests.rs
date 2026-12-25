@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 /// The bytes of `v` alone.
 fn written(v: &Value) -> Result<Vec<u8>> {
-    // A call without a name: its length, and how many arguments.
-    Ok(request("", "slug", std::slice::from_ref(v))?.split_off(8))
+    let id = "a.ts#slug";
+    // Before it are the id with its length, and how many arguments.
+    Ok(request(id, std::slice::from_ref(v))?.split_off(4 + id.len() + 4))
 }
 
 fn read_back(bytes: &[u8]) -> Value {
@@ -76,12 +77,21 @@ fn what_is_not_plain_data_is_refused_with_its_place() {
     ];
     for (value, what) in refused {
         let end = "only plain data goes from Rust to JavaScript";
-        let e = request("a.ts#slug", "slug", &[Value::Null, value.clone()]).unwrap_err();
+        let e = request("a.ts#slug", &[Value::Null, value.clone()]).unwrap_err();
         assert_eq!(e.to_string(), format!("TypeError: slug() was given {what} as argument 2: {end}"));
         let inside = Value::object([("rows", Value::array(vec![Value::from(1), value]))]);
-        let e = request("a.ts#slug", "slug", &[inside]).unwrap_err();
+        let e = request("a.ts#slug", &[inside]).unwrap_err();
         assert_eq!(e.to_string(), format!("TypeError: slug() was given {what} as argument 1, at .rows[1]: {end}"));
     }
+}
+
+#[test]
+fn an_expression_is_named_by_its_file() {
+    let e = request("src/routes/x/+page.tsx#0", &[Value::html("<b>")]).unwrap_err().to_string();
+    assert!(
+        e.starts_with("TypeError: the JavaScript of src/routes/x/+page.tsx was given a rendered element as"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -160,6 +170,11 @@ fn an_error_keeps_its_name_and_message() {
     // Names that a program makes up without an end are not all kept.
     let long = "x".repeat(1000);
     assert_eq!(failed(&long, "a").get("name").to_js_string(), "Error");
+    for i in 0..crate::defaults::BESIDE_ERROR_NAMES {
+        failed(&format!("Made{i}"), "a");
+    }
+    assert_eq!(failed("OneMore", "a").get("name").to_js_string(), "Error");
+    assert_eq!(failed("ParseError", "a").get("name").to_js_string(), "ParseError");
 }
 
 #[test]

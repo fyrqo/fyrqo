@@ -24,6 +24,7 @@ const emptied = (why: string): Bound => ({ emptied: why })
  * `crates/<crate>/src/<file>:<NAME>`.
  */
 export const BOUNDS: Record<string, Bound> = {
+  'crates/fyrqo/src/beside.rs:KEPT': limit('BESIDE_ERROR_NAMES'),
   'crates/fyrqo/src/schema.rs:PATTERNS': limit('SCHEMA_PATTERN_CACHE'),
   'crates/fyrqo/src/webhooks.rs:SEEN': limit('WEBHOOK_REPLAY_MAX_ENTRIES'),
   'crates/fyrqo/src/inventory.rs:REPORTED': limit('SECURITY_REPORT_MAX_ENTRIES'),

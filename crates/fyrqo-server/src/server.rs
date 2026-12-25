@@ -183,6 +183,12 @@ fn setting(options: &ServeOptions, name: &str) -> Option<String> {
     options.env.get(name).cloned().or_else(|| std::env::var(name).ok()).filter(|v| !v.is_empty())
 }
 
+/// The JavaScript in `file`, which starts with the server.
+fn beside_of(file: &str, options: &ServeOptions) -> Arc<crate::beside::Beside> {
+    let pause = Duration::from_millis(options.restart_delay.unwrap_or(d::WORKER_RESTART_DELAY));
+    crate::beside::Beside::new(file, setting(options, d::ENV_BUN), pause)
+}
+
 /// Writes the line of each request to stdout: as text, or as JSON.
 fn log_writer(text: bool) -> LogWriter {
     Arc::new(move |e: &LogEntry| {
@@ -254,10 +260,7 @@ impl Server {
             }
         });
         let init = init::Init::new(app.has_init());
-        let beside = app.beside().map(|file| {
-            let pause = Duration::from_millis(options.restart_delay.unwrap_or(d::WORKER_RESTART_DELAY));
-            crate::beside::Beside::new(file, setting(&options, d::ENV_BUN), pause)
-        });
+        let beside = app.beside().map(|file| beside_of(file, &options));
         let as_text = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
             .map(|o| o.get("format").and_then(|v| v.as_str()) == Some("text"));
         let json_log = as_text == Some(false);
@@ -376,10 +379,12 @@ impl Server {
         self.app.on_stop(&self.env).await;
     }
 
-    /// Ends the JavaScript beside the app, by `deadline`: after `onStop`, which may call it.
+    /// Ends the JavaScript beside the app: after `onStop`, which may call it. It has half of the time until `deadline`:
+    /// a Bun that computes without an end takes nothing from what comes after it.
     pub(crate) async fn stop_beside(&self, deadline: tokio::time::Instant) {
         if let Some(beside) = &self.beside {
-            beside.stop(deadline).await;
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            beside.stop(deadline - left / 2).await;
         }
     }
 

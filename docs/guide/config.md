@@ -886,6 +886,7 @@ These can't be changed, and this is why.
 | `ENV_BUN` | `"FYRQO_BUN"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `BESIDE_SOCKET_ENV` | `"FYRQO_BESIDE_SOCKET"` | Between a Rust server and the Bun it starts, which ship together. |
 | `BESIDE_START_TIMEOUT` | `30000` | Ends the start of a Rust server whose JavaScript never gets ready. Loading modules takes less than a second. |
+| `BESIDE_ERROR_NAMES` | `1000` | Bounds what names made up at run time can take. The errors of an app and its packages have far fewer. |
 | `BESIDE_FRAME_BYTES` | `33554432` | Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body. |
 | `JOBS_LEASE_MARGIN` | `30000` | Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job. |
 | `JOBS_QUEUE_TIMEOUT` | `10000` | How long one statement of the queue may take: under the margin of a job's lease, so a claimed job starts while its lease covers its `timeout`. A driver with a limit of its own fails sooner. |

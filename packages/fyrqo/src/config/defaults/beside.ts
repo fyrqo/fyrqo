@@ -11,3 +11,5 @@ export const BESIDE_SOCKET_ENV = 'FYRQO_BESIDE_SOCKET'
 export const BESIDE_START_TIMEOUT = 30_000
 /** Bytes the arguments of one call take at most, and its result. */
 export const BESIDE_FRAME_BYTES = 32 * 1024 * 1024
+/** Names of errors from JavaScript that a Rust server keeps. An error with one more is an `Error`. */
+export const BESIDE_ERROR_NAMES = 1000

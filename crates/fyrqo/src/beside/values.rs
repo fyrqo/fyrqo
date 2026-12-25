@@ -26,11 +26,11 @@ enum Refused {
     Large,
 }
 
-/// A call of `id` with `args`: the id, how many arguments, and each. `name`: the function, for the error.
+/// A call of `id` with `args`: the id, how many arguments, and each.
 ///
 /// # Errors
 /// For an argument that is not plain data, or nested deeper than the stack goes, and for more than fits a frame.
-pub(super) fn request(id: &str, name: &str, args: &[Value]) -> Result<Vec<u8>> {
+pub(super) fn request(id: &str, args: &[Value]) -> Result<Vec<u8>> {
     let mut out = Writer(Vec::with_capacity(64));
     let write = |out: &mut Writer, i: usize, arg: &Value| {
         out.value(arg, &Path::Root).map_err(|why| {
@@ -44,7 +44,7 @@ pub(super) fn request(id: &str, name: &str, args: &[Value]) -> Result<Vec<u8>> {
                 Refused::Deep => ("RangeError", format!("a value that is nested too deep as argument {}", i + 1)),
                 Refused::Large => ("RangeError", format!("more than {} MiB", BESIDE_FRAME_BYTES >> 20)),
             };
-            crate::Error::from(Fault::new(kind, format!("{name}() was given {text}")))
+            crate::Error::from(Fault::new(kind, format!("{} was given {text}", super::name(id))))
         })
     };
     // The build made both: the name of a function, and as many arguments as a call has in the source.

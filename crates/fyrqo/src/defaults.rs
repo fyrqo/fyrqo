@@ -21,6 +21,7 @@ pub const ASSETS_PREFIX: &str = "/_fyrqo/";
 pub const BACKEND_JAVASCRIPT: &str = "beside";
 pub const BACKGROUND_MAX_TASKS: u64 = 1_024;
 pub const BEFORE_PAINT_MAX_BYTES: u64 = 4_096;
+pub const BESIDE_ERROR_NAMES: u64 = 1_000;
 pub const BESIDE_FRAME_BYTES: u64 = 33_554_432;
 pub const BESIDE_SOCKET_ENV: &str = "FYRQO_BESIDE_SOCKET";
 pub const BESIDE_START_TIMEOUT: u64 = 30_000;

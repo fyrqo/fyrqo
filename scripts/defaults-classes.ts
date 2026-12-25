@@ -522,6 +522,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   BESIDE_START_TIMEOUT: fixed(
     'Ends the start of a Rust server whose JavaScript never gets ready. Loading modules takes less than a second.',
   ),
+  BESIDE_ERROR_NAMES: fixed(
+    'Bounds what names made up at run time can take. The errors of an app and its packages have far fewer.',
+  ),
   BESIDE_FRAME_BYTES: fixed(
     'Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body.',
   ),

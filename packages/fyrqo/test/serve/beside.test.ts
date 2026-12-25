@@ -23,12 +23,18 @@ function written(value: unknown): Buffer {
 const ANSWERS = ['value', 'returned', 'thrown', 'failed'] as const
 
 /** Calls `unit` as the Rust server does, and reads the answer. */
-async function call(unit: Units[string], ...args: unknown[]): Promise<[string, unknown]> {
+const call = (unit: Units[string], ...args: unknown[]) => callAs('src/lib/a.ts#unit', unit, args)
+
+async function callAs(
+  name: string,
+  unit: Units[string],
+  args: unknown[],
+): Promise<[string, unknown]> {
   const { promise, resolve } = Promise.withResolvers<Buffer>()
-  const beside = new Beside({ 'src/lib/a.ts#unit': unit }, () =>
+  const beside = new Beside({ [name]: unit }, () =>
     resolve(Buffer.from(beside.out.bytes.subarray(0, beside.out.at))),
   )
-  const id = Buffer.from('src/lib/a.ts#unit')
+  const id = Buffer.from(name)
   const count = (n: number) => Buffer.from(Uint32Array.of(n).buffer)
   beside.call(
     7,
@@ -177,6 +183,15 @@ describe('what is not plain data is refused, with its place', () => {
     const message = `unit() returned ${what}: only plain data goes from JavaScript to Rust`
     expect(await failure(() => value)).toBe(message)
     expect(await failure(async () => value)).toBe(message)
+  })
+
+  test('an expression is named by its file', async () => {
+    const [, said] = await callAs('src/routes/x/+page.tsx#0', () => ({ created: new Date() }), [])
+    expect(said).toEqual({
+      name: 'TypeError',
+      message:
+        'the JavaScript of src/routes/x/+page.tsx returned a Date at .created: only plain data goes from JavaScript to Rust',
+    })
   })
 
   test('a refusal that names something odd or endless is still an answer', async () => {

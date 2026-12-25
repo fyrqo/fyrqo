@@ -27,7 +27,7 @@ serveBeside({
   'a.ts#lost': () => { throw notFound() },
   'a.ts#moved': () => { throw redirect('/new', 308) },
   'a.ts#fail': () => { throw new RangeError('the secret') },
-  'a.ts#forget': () => { Promise.reject(new Error('nobody awaits this')) },
+  'a.ts#0': ($0) => { Promise.reject(new Error($0)) },
 })
 "#;
 
@@ -227,7 +227,8 @@ async fn what_a_function_answers_or_throws_arrives_as_that() {
     assert!(status == 500 && !body.contains("secret") && !body.contains("beside.js"), "{status} {body}");
     // A promise that fails with nobody to await it ends nothing.
     let before = pid(&server).await;
-    call(&server, "a.ts#forget", vec![]).await.unwrap();
+    let floating = call(&server, "a.ts#0", vec![Value::str("nobody awaits this")]).await.unwrap();
+    assert!(matches!(floating, Value::Undefined));
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(pid(&server).await, before);
     server.stop().await;

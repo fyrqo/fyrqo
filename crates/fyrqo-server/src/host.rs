@@ -318,9 +318,7 @@ async fn stop_app(srv: &Server, deadline: tokio::time::Instant) {
     if tokio::time::timeout_at(deadline, srv.on_stop()).await.is_err() {
         eprintln!("[fyrqo] shutdown timeout: onStop did not finish in time");
     }
-    // It may take half of what is left: a Bun that computes without an end takes nothing from the telemetry.
-    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-    srv.stop_beside(deadline - left / 2).await;
+    srv.stop_beside(deadline).await;
     srv.stop_telemetry(deadline.saturating_duration_since(tokio::time::Instant::now())).await;
 }
 
