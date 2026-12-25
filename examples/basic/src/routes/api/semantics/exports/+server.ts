@@ -16,7 +16,7 @@ export function GET() {
   const first = nextTicket()
   return json({
     same: PLANS === OWN && findPlan(LARGEST) === planOf('team'),
-    seats: PLANS.map(seats),
+    seats: PLANS.map((plan) => seats(plan)),
     missing: seats(findPlan('none')),
     counts: nextTicket() - first,
   })
