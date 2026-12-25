@@ -753,6 +753,7 @@ These can't be changed, and this is why.
 | `SHUTDOWN_RESERVE` | `1000` | What a stop keeps of `server.shutdown.timeout` for its last steps, or a request or a job that takes all of it leaves them none. |
 | `SHUTDOWN_LOOK` | `20` | How soon a stop notices that the last answer is out. Bun has a count to look at, and no event. |
 | `SHUTDOWN_AGAIN` | `500` | Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it. |
+| `SIGNAL_WAIT` | `250` | Tells a stop from a start that fails, where a signal ends a worker before the main process has heard its own. Both come within milliseconds. |
 | `UNCAUGHT_TOLD` | `100` | Keeps a loop that fails each time from filling the disk with its lines. A line says how many errors were left out. |
 | `UNCAUGHT_WINDOW` | `10000` | As `UNCAUGHT_TOLD`: the time that this number is for. |
 | `PORTABLE_STRING_LIMIT` | `16777216` | Bound memory for a single string expansion in portable code. |

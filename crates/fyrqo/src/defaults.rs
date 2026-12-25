@@ -525,6 +525,7 @@ pub const SHUTDOWN_LOOK: u64 = 20;
 pub const SHUTDOWN_RESERVE: u64 = 1_000;
 pub const SHUTDOWN_SIGNALS: &[&str] = &["SIGTERM", "SIGINT"];
 pub const SHUTDOWN_TIMEOUT: u64 = 10_000;
+pub const SIGNAL_WAIT: u64 = 250;
 pub const SOURCEMAP: bool = false;
 pub const SOURCEMAP_DIR: &str = "sourcemaps";
 pub const SPECULATION_EAGERNESS: &str = "moderate";
