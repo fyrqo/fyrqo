@@ -1,7 +1,7 @@
 /**
  * An expression that stays JavaScript, as a function of the values it uses (RFC 0046 §4): `marked(post.text)` in a
  * compiled loader is `($0) => marked($0)`, called with `post.text`. Names of the module stay as they are, because the
- * function lies in that module. `undefined` where the expression can't be taken out with the same result.
+ * function lies in that module. A text says why an expression can't be taken out with the same result.
  */
 import { type AnyNode, asNode, asNodes, unwrapTs } from '../ast.ts'
 import { codeIn, usedNames, walkCode } from '../module-parts.ts'
@@ -33,14 +33,14 @@ const GIVING = new Set([
   'TaggedTemplateExpression',
   'TemplateLiteral',
 ])
-/** What has no meaning outside of its place. */
-const BOUND_TO_PLACE = new Set([
-  'JSXElement',
-  'JSXFragment',
-  'MetaProperty',
-  'Super',
-  'ThisExpression',
-  'YieldExpression',
+/** What has no meaning outside of its place, with what is said of it. */
+const BOUND_TO_PLACE: ReadonlyMap<string, string> = new Map([
+  ['JSXElement', 'it makes HTML'],
+  ['JSXFragment', 'it makes HTML'],
+  ['MetaProperty', 'it uses `import.meta`'],
+  ['Super', 'it uses `super`'],
+  ['ThisExpression', 'it uses `this`'],
+  ['YieldExpression', 'it uses `yield`'],
 ])
 /** Methods that change what they are called on, or their first argument. */
 const CHANGES = new Set(
@@ -87,6 +87,7 @@ function rootOf(node: AnyNode | undefined): string | undefined {
   return at && nameOf(chainOf(at).at(-1) ?? at)
 }
 
+/** Why the expression can't go to the JavaScript. */
 class Impossible extends Error {}
 
 /** Takes one expression out. */
@@ -94,6 +95,8 @@ class Taking {
   readonly values: string[] = []
   readonly uses = new Set<string>()
   waits = false
+  /** How many functions of the expression the walk is in. What they read, they may read later. */
+  private functions = 0
   /** A call that stays was passed: a value with effects after it can't be made before it. */
   private acted = false
   private readonly edits: { start: number; end: number; text: string }[] = []
@@ -131,7 +134,7 @@ class Taking {
   /** A name: of the module, or a value that is passed. `key`: it is short for `{ key: key }`. */
   private name(at: AnyNode, own: string, key?: string): void {
     const b = this.scope.get(own)
-    if (own === 'arguments' || own === 'eval') throw new Impossible()
+    if (own === 'arguments' || own === 'eval') throw new Impossible(`it uses \`${own}\``)
     if (!b) return
     const top = this.scope.topLevel(own)
     const from = top ? this.origin(own) : undefined
@@ -140,17 +143,21 @@ class Taking {
     const written = decl?.kind === 'const' && !!decl.init && isData(decl.init)
     if (b.kind === 'value' && !written) {
       const code = this.compiled(at)
-      if (code === undefined) throw new Impossible()
+      if (code === undefined) throw new Impossible(`\`${own}\` is no plain data`)
+      if (this.functions > 0 && b.mutable)
+        throw new Impossible(`a function in it reads \`${own}\`, which gets other values`)
       this.parameter(at, code, key)
       return
     }
-    if (!top || b.kind === 'state') throw new Impossible()
+    if (b.kind === 'state') throw new Impossible(`\`${own}\` is kept in the program`)
+    if (!top) throw new Impossible(`it uses \`${own}\``)
     this.uses.add(own)
   }
 
   /** `later`: the code runs when a function is called, or only sometimes. */
   walk(at: AnyNode, bound: Names, later: boolean): void {
-    if (BOUND_TO_PLACE.has(at.type)) throw new Impossible()
+    const place = BOUND_TO_PLACE.get(at.type)
+    if (place) throw new Impossible(place)
     const own = at.type === 'Identifier' ? nameOf(at) : undefined
     if (own !== undefined) {
       if (!bound.has(own)) this.name(at, own)
@@ -160,7 +167,14 @@ class Taking {
     if (at.type === 'AssignmentExpression' || at.type === 'UpdateExpression') {
       // Only what its own functions hold: `(sum, x) => { sum.n += x; return sum }`.
       const root = rootOf(asNode(at.left) ?? asNode(at.argument))
-      if (root === undefined || !bound.has(root)) throw new Impossible()
+      if (root === undefined || !bound.has(root))
+        throw new Impossible(`it changes ${root === undefined ? 'a value' : `\`${root}\``}`)
+    }
+    if (at.type === 'BinaryExpression' && at.operator === 'instanceof') {
+      // What is passed is a copy, plain data: it is of no class there.
+      const root = rootOf(asNode(at.left))
+      if (root === undefined || !bound.has(root))
+        throw new Impossible('it asks for the class of a value, and only plain data is passed on')
     }
     if (at.type === 'CallExpression') {
       this.call(at, bound, later)
@@ -176,13 +190,16 @@ class Taking {
     const inner = names.length > 0 ? new Set([...bound, ...names]) : bound
     const lazy =
       later || FUNCTIONS.has(at.type) || /^(Logical|Conditional|Chain)Expression$/.test(at.type)
+    const deeper = FUNCTIONS.has(at.type) ? 1 : 0
+    this.functions += deeper
     for (const child of codeIn(at)) this.walk(child, inner, lazy)
+    this.functions -= deeper
     if (at.type === 'NewExpression') this.acted = true
   }
 
   private call(at: AnyNode, bound: Names, later: boolean): void {
     const callee = asNode(at.callee)
-    if (!callee) throw new Impossible()
+    if (!callee) throw new Impossible('it calls something without a name')
     const args = asNodes(at.arguments)
     this.changesNothing(unwrapTs(callee), args[0], bound)
     this.walk(callee, bound, later)
@@ -207,31 +224,34 @@ class Taking {
     for (const on of [asNode(callee.object), first]) {
       const root = rootOf(on)
       if (root !== undefined && !bound.has(root) && this.scope.get(root)?.kind === 'value')
-        throw new Impossible()
+        throw new Impossible(`it changes \`${root}\``)
     }
   }
 }
 
+/** What `outline` makes, or why it can't. `unused`: nobody takes the value, so it may be anything. */
 export function outline(
   em: Emitter,
   node: Node,
   scope: Scope,
   origin: Origin,
-): Outline | undefined {
+  unused: boolean,
+): Outline | string {
   const kept = node.type === 'Identifier' && scope.get(node.name)?.kind === 'stays'
-  if (!kept && !GIVING.has(node.type)) return undefined
+  if (!kept && !GIVING.has(node.type)) return ''
   const taking = new Taking(em, scope, origin)
   try {
     taking.walk(node, new Set(), false)
   } catch (error) {
-    if (error instanceof Impossible) return undefined
+    if (error instanceof Impossible) return error.message
     throw error
   }
   const { values, uses, waits } = taking
   const params = values.map((_, i) => `$${i}`).join(', ')
   const label = em.ctx.source.slice(node.start, node.end).replace(/\s+/g, ' ')
+  const body = taking.text(node)
   return {
-    code: `${waits ? 'async ' : ''}(${params}) => (${taking.text(node)})`,
+    code: `${waits ? 'async ' : ''}(${params}) => ${unused ? `{ ${body} }` : `(${body})`}`,
     values,
     uses: [...uses],
     label: label.length > LABEL_WIDTH ? `${label.slice(0, LABEL_WIDTH - 1)}…` : label,

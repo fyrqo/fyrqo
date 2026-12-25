@@ -485,7 +485,9 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     ...(options.bindings ? { bindings: options.bindings } : {}),
     ...(options.codecs ? { codecs: true } : {}),
     ...(beside
-      ? { beside: (em, node, at, why) => beside.expression(em, node, at, scan, why) }
+      ? {
+          beside: (em, node, at, why, unused) => beside.expression(em, node, at, scan, why, unused),
+        }
       : {}),
   }
   const scope = new Scope()

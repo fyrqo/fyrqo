@@ -184,6 +184,13 @@ test('a constant stays with the code that uses it', async () => {
   ])
 })
 
+test('a statement gives nothing back, so what the package gives may be anything', async () => {
+  const send = "import { send } from 'mailer'"
+  expect(await handler('await send(ctx.params.a); return json(1)', send)).toEqual([
+    'await send(ctx.params.a): async ($0) => { await send($0) }',
+  ])
+})
+
 describe('the build still stops', () => {
   const stops = (files: Record<string, string>, message: string) =>
     expect(compile(files)).rejects.toThrow(message)
@@ -209,7 +216,19 @@ describe('the build still stops', () => {
       '`marked` comes from',
     )
     await stops(get('const o = {}; Object.assign(o, { a: 1 }); return json(o)'), 'Object.assign')
+    // Its own words say why: the function may read the variable after it changed.
+    const later = 'let n = 1; const f = marked(() => n); n = 2; return json(f)'
+    await stops(get(later, MARKED), 'a function in it reads `n`, which gets other values')
   })
+
+  test('for the class of a value: a copy has none', () =>
+    stops(
+      get(
+        'try { return json(await s.a()) } catch (e) { return json(e instanceof Stripe.Failed) }',
+        "import Stripe from 'stripe'\nconst s = new Stripe('k')",
+      ),
+      'it asks for the class of a value',
+    ))
 
   test('for what is wrong on every runtime', () =>
     stops(get('return json(await useStore(1))', "import { useStore } from 'fyrqo/store'"), ''))

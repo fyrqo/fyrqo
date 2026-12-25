@@ -353,6 +353,15 @@ const MATH: Record<string, string> = {
   sqrt: 'sqrt',
 }
 
+/** The call of an expression that stays JavaScript. `unused`: nobody takes its value. */
+type Stay = (
+  em: Emitter,
+  node: Node,
+  scope: Scope,
+  why: PortableError,
+  unused: boolean,
+) => string | undefined
+
 export interface EmitContext {
   file: string
   source: string
@@ -367,9 +376,7 @@ export interface EmitContext {
   /** What only the TypeScript runtime does as the code has it, for the build's warnings. Filled in. */
   tsOnly?: string[] | undefined
   /** The call of an expression that Rust refuses, where it can stay JavaScript beside the program. */
-  beside?:
-    | ((em: Emitter, node: Node, scope: Scope, why: PortableError) => string | undefined)
-    | undefined
+  beside?: Stay | undefined
 }
 
 /** Compiles expressions and statements of one function. */
@@ -391,6 +398,8 @@ export class Emitter {
   private leaving: Set<unknown> | undefined
   /** The parts of chains being emitted: what is refused in one stays with the whole chain, not by itself. */
   private links = new Set<AnyNode>()
+  /** The expression of a statement, whose value nobody takes. */
+  private unused: Node | undefined
   /** The function calls one of the app, or renders a component: so it may be on its way to itself. */
   calls = false
   constructor(
@@ -653,7 +662,7 @@ export class Emitter {
       return this.portable(e, scope)
     } catch (error) {
       if (inside || !(error instanceof PortableError)) throw error
-      const call = this.ctx.beside?.(this, e, scope, error)
+      const call = this.ctx.beside?.(this, e, scope, error, e === this.unused)
       if (call !== undefined) return call
       // Not as a whole (it makes JSX, for one): then the last call that it goes on from.
       const last = parts.findIndex((part) => /^(Await|Call)Expression$/.test(part.type))
@@ -2517,7 +2526,10 @@ export class Emitter {
       if (b?.kind !== 'value' || !b.mutable) this.fail(e, LANGUAGE.updateConst())
       return `${b.rust} = ${step}(&${b.rust}, &fyrqo::Value::Number(1.0));`
     }
-    if (e.type === 'AwaitExpression') return `let _ = ${this.expr(e, scope)};`
+    if (e.type === 'AwaitExpression') {
+      this.unused = e
+      return `let _ = ${this.expr(e, scope)};`
+    }
     if (e.type === 'CallExpression') {
       const callee = unwrapTs(e.callee)
       if (callee.type === 'Identifier') {
@@ -2555,7 +2567,8 @@ export class Emitter {
           }
         }
       }
-      return `let _ = ${this.call(e, scope)};`
+      this.unused = e
+      return `let _ = ${this.expr(e, scope)};`
     }
     if (e.type === 'UnaryExpression' && e.operator === 'delete') return this.unary(e, scope)
     if (e.type === 'UnaryExpression' && e.operator === 'void')

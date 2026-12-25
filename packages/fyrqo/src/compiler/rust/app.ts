@@ -19,7 +19,7 @@ import {
 import { type BoundaryFile, type RouteFile, scanRoutes } from '#router/scan'
 import type { RouteRuleSet, RulesByPath } from '#spec'
 import type { ReactiveLookup } from '../reactive-imports.ts'
-import { Beside, NOTES, type Staying } from './beside.ts'
+import { Beside, type Staying } from './beside.ts'
 import { limitCalls } from './channel-limits.ts'
 import { codecsLine, codecWarnings, hooksCodecs, type RustCodec } from './codecs.ts'
 import { driverLines, nativeHooks, type RustDriver } from './drivers.ts'
@@ -285,8 +285,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       try {
         return emit(m)
       } catch (error) {
-        const more = error instanceof PortableError && !error.rule.mistake && !error.noted
-        held.hold(beside && more ? error.and(NOTES.handler) : error)
+        held.hold(beside && error instanceof PortableError ? beside.stop(error) : error)
         return ''
       }
     })

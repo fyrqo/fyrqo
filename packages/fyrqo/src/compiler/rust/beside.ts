@@ -13,7 +13,7 @@ import { besideSource } from './beside-source.ts'
 import { type Binding, type Emitter, type Node, rustStr, type Scope } from './emit.ts'
 import { PortableError, position } from './errors.ts'
 import { type Decl, declRust, type EmitOptions, type ModuleScan } from './module.ts'
-import { type Outline, outline } from './outline.ts'
+import { outline } from './outline.ts'
 import { type Exported, exported, importOf } from './reexports.ts'
 import { BESIDE } from './rules/beside.ts'
 
@@ -44,10 +44,11 @@ const CHANGING = /\b(Date|crypto|performance)\b|\bMath\s*\.\s*random\b/
 export const NOTES = {
   alone:
     "It can't stay JavaScript beside the program either: a function with `this`, `arguments` or `...rest` is not called from there.",
+  either: (why: string): string => `It can't stay JavaScript beside the program either: ${why}`,
+  hint: (why: string): string => `It can't stay JavaScript as it is: ${why}.`,
   handler:
     'Put this into a function of its own that takes and gives plain data: such a function can stay JavaScript beside the program.',
 }
-const either = (why: string): string => `It can't stay JavaScript beside the program either: ${why}`
 
 /** Why the JavaScript can't use what a name stands for, or `undefined` where it can. */
 function missing(from: Exported): string | undefined {
@@ -55,9 +56,7 @@ function missing(from: Exported): string | undefined {
     const decl = from.module.locals.get(from.local)
     const code = decl && (decl.fn ?? decl.init)
     return code && hasJsx(code)
-      ? either(
-          `\`${from.local}\` makes HTML. Let it give the data, and make the HTML where it is used.`,
-        )
+      ? `\`${from.local}\` makes HTML. Let it give the data, and make the HTML where it is used.`
       : undefined
   }
   const { source, imported } = from
@@ -65,9 +64,9 @@ function missing(from: Exported): string | undefined {
   if (FRAMEWORK.test(source))
     return source === 'fyrqo/schema' || WITHOUT_REQUEST.get(source)?.includes(imported)
       ? undefined
-      : either(`${name} needs the request or the server. Pass on what it gives.`)
+      : `${name} needs the request or the server. Pass on what it gives.`
   return UNKNOWN.test(source) && !/^\..*\.json$/.test(source)
-    ? either(`${name} is no module that it can load.`)
+    ? `${name} is no module that it can load.`
     : undefined
 }
 
@@ -109,6 +108,8 @@ export class Beside {
     ModuleScan,
     { node: AnyNode; names: string[]; why: PortableError }[]
   >()
+  /** Why the code of an error can't be taken out. */
+  private readonly hints = new WeakMap<PortableError, string>()
   /** Something was found that other modules have to know. */
   changed = false
 
@@ -123,6 +124,13 @@ export class Beside {
     this.taken.clear()
   }
 
+  /** What stops the build at `error`, with why the code can't stay JavaScript as it is, and what to do. */
+  stop(error: PortableError): PortableError {
+    if (error.rule.mistake || error.noted) return error
+    const hint = this.hints.get(error)?.replace(/\.$/, '')
+    return error.and(hint ? `${NOTES.hint(hint)} ${NOTES.handler}` : NOTES.handler)
+  }
+
   why(scan: ModuleScan, name: string): PortableError | undefined {
     return this.staying.get(keyOf(scan, name))?.why
   }
@@ -133,7 +141,7 @@ export class Beside {
     if (decl.kind !== 'fn' && decl.kind !== 'const') throw why
     if (decl.kind === 'fn' && !standsAlone(decl.fn)) throw why.and(NOTES.alone)
     const without = this.without(scan, [decl.name])
-    if (without) throw why.and(without)
+    if (without) throw why.and(NOTES.either(without))
     this.staying.set(keyOf(scan, decl.name), { scan, decl, why })
     this.changed = true
   }
@@ -160,11 +168,21 @@ export class Beside {
   }
 
   /** The call of an expression that stays, or `undefined` where it can't. */
-  expression(em: Emitter, node: Node, scope: Scope, scan: ModuleScan, why: PortableError) {
+  expression(
+    em: Emitter,
+    node: Node,
+    scope: Scope,
+    scan: ModuleScan,
+    why: PortableError,
+    unused: boolean,
+  ): string | undefined {
     if (why.rule.mistake || !em.fn.async || em.fn.island || em.fn.store) return undefined
-    const found: Outline | undefined = outline(em, node, scope, (name) => this.origin(scan, name))
-    if (!found) return undefined
-    if (this.without(scan, found.uses)) return undefined
+    const found = outline(em, node, scope, (name) => this.origin(scan, name), unused)
+    const without = typeof found === 'string' ? found : this.without(scan, found.uses)
+    if (typeof found === 'string' || without) {
+      if (without) this.hints.set(why, without)
+      return undefined
+    }
     const units = this.expressions.get(scan) ?? []
     this.expressions.set(scan, units)
     const id = `${scan.id}#${units.length}`
