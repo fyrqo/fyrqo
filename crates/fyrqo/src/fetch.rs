@@ -392,7 +392,7 @@ fn method(v: &Value) -> Result<Method> {
     }
     let m = v.to_js_string();
     let upper = m.to_ascii_uppercase();
-    if matches!(upper.as_str(), "CONNECT" | "TRACE" | "TRACK") {
+    if crate::http_rules::is_forbidden_method(&m) {
         return Err(type_error(format!("fetch: {m} is not allowed")));
     }
     let name = if matches!(upper.as_str(), "DELETE" | "GET" | "HEAD" | "OPTIONS" | "POST" | "PUT") { upper } else { m };

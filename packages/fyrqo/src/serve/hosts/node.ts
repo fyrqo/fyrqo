@@ -11,6 +11,7 @@ import {
   REALTIME_MAX_MESSAGE_BYTES,
   REQUEST_TIMEOUT,
 } from '#config/defaults'
+import { isForbiddenMethod } from '#config/http'
 import { logError } from '#config/log'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { endSocket } from '../end-socket.ts'
@@ -301,7 +302,7 @@ export function nodeListener(
       let status = 500
       const sent = answers.begin()
       try {
-        if (req.method === 'TRACE' || req.method === 'TRACK' || req.method === 'CONNECT') {
+        if (isForbiddenMethod(req.method ?? 'GET')) {
           res.writeHead(405, undefined, { 'content-length': '0' })
           res.end()
           return

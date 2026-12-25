@@ -34,7 +34,7 @@ import {
   TELEMETRY_SERVICE_NAME,
 } from '#config/defaults'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
-import { isRequestId } from '#config/http'
+import { isRequestId, methodRefusal } from '#config/http'
 import { logError } from '#config/log'
 import { sameSecret } from '#config/text'
 import { startTimer } from '#config/timer'
@@ -410,6 +410,7 @@ export function serverWith(
   ): Promise<{ response: Response; id: string | undefined; ip: string | undefined }> {
     const url = new URL(request.url)
     const upgrade = connection?.upgradeWebSocket
+    const refusal = methodRefusal(request.method)
     let ip = connection?.remoteAddress
     let id: string | undefined
     if (trust !== false && trust !== 0) {
@@ -431,12 +432,14 @@ export function serverWith(
         // The URL host setter keeps the old port when the new host has none.
         if (!/:\d+$/.test(named)) url.port = ''
       }
-      if (url.href !== request.url) request = new Request(url, request)
+      // One with such a method cannot be made again.
+      if (!refusal && url.href !== request.url) request = new Request(url, request)
     }
     if (import.meta.fyrqoHostRequestId !== false && idHeader) {
       const incoming = trust !== false && trust !== 0 ? request.headers.get(idHeader) : null
       id = incoming && isRequestId(incoming) ? incoming : crypto.randomUUID()
     }
+    if (refusal) return { response: new Response(null, { status: refusal }), id, ip }
     const read = request.method === 'GET' || request.method === 'HEAD'
     // With an admin listener, the internal endpoints answer there only, and nothing else does.
     const internal = !admin || connection?.admin === true

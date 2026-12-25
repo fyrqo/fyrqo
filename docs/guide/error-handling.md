@@ -154,7 +154,7 @@ For a URL that matches nothing, Fyrqo uses the deepest folder the URL falls unde
 
 Unexpected errors are logged on the server with the route id. Headers you set before the error (cookies, for example) are kept on the error response, and error pages are sent with `cache-control: no-store`.
 
-What the server itself refuses is such an error too: a wrong method (405), a form from another site (403), a body over `bodyLimit` (413), a request past a rate limit (429).
+What the server itself refuses is such an error too: a wrong method (405), a form from another site (403), a body over `bodyLimit` (413), a request past a rate limit (429). Two answers have no body, and no app is asked: 405 for the methods `TRACE`, `TRACK` and `CONNECT`, and 501 for a method in lowercase, such as `get`. Node ends a request with `TRACK` or an unknown method with a 400, and a connection that asks for `CONNECT` without an answer.
 
 Requests that don't accept HTML (`fetch` calls, API clients) get JSON instead, an RFC 9457 problem (`application/problem+json`). `error(404, 'No such order')` is:
 
