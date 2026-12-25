@@ -14,6 +14,8 @@ export class PortableError extends Error {
   readonly column: number
   /** The rule of the target that the code meets. */
   readonly rule: Rule
+  /** What is said of it, without the place. */
+  readonly reason: string
   constructor(refusal: Refusal, file: string, source: string, start: number) {
     const { line, column } = position(source, start)
     const lines = source.split('\n')
@@ -26,6 +28,7 @@ export class PortableError extends Error {
       .join('\n')
     super(`${file}:${line}:${column}: ${refusal.text}\n${frame}`)
     this.rule = refusal.rule
+    this.reason = refusal.text
     this.file = file
     this.line = line
     this.column = column

@@ -109,8 +109,8 @@ it. `--check` writes nothing and fails when the file is out of date.
 
 - The file is sorted and has no dates, paths or names of a machine. The same lockfile and the same Fyrqo give the same
   bytes. It is made to be committed.
-- `fyrqo add` and `fyrqo build` keep it up to date. A package whose version and Fyrqo's rules are the same is not read
-  again.
+- `fyrqo add` and `fyrqo build` keep it up to date in an app that has one. Every run reads all packages: that takes less
+  than a tenth of a second for 84 of them, and an answer kept from before could be wrong.
 - `backend.packages: { name: 'javascript' }` keeps a package JavaScript whatever the check says.
 - An app that never builds for a compiled target has no such file.
 - For a package that stays, the report names what Fyrqo has built in for the same job, where there is something.

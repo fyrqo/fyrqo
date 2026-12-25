@@ -41,8 +41,7 @@ function said({ example }: Rule): string {
     compileExample(example)
   } catch (error) {
     if (!(error instanceof PortableError)) throw error
-    const [first = ''] = error.message.split('\n')
-    return first.slice(`${error.file}:${error.line}:${error.column}: `.length)
+    return error.reason
   }
   return ''
 }

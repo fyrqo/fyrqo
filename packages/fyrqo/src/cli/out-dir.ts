@@ -24,6 +24,8 @@ export type InputDirs = Pick<
 
 /** The config file's name in the project root. */
 export const CONFIG_FILE = 'fyrqo.config.ts'
+/** Which npm packages compile for a target, as `fyrqo packages` writes it. */
+export const PACKAGES_FILE = 'fyrqo.packages.json'
 
 /** Configs under another extension, such as `fyrqo.config.js`: nothing reads them. */
 export const otherConfigs = (root: string): string[] =>

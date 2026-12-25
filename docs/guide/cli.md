@@ -33,6 +33,7 @@ loading project configuration. Arguments after `--` do not request help.
 | `fyrqo jobs retry <id>` | Queues a dead letter again, its attempts counted from zero |
 | `fyrqo jobs send <name> [json]` | Queues a run of a job, with a JSON payload, for a server's runner to pick up |
 | `fyrqo check` | Check project setup, routes and island modules without bundling, and name [files and exports that are a letter off](/docs/routing#names-that-are-a-letter-off). Use `fyrqo check --json` for diagnostics and the island list. Errors exit 1 |
+| `fyrqo packages [name]` | Checks which [npm packages compile to Rust](/docs/rust-backend#npm-packages) and writes `fyrqo.packages.json`. `--check` writes nothing and exits with 1 when the file is out of date (CI), `--target rust` checks for one target |
 | `fyrqo mcp` | Run the [local assistant tools](/docs/ai) over stdio |
 | `fyrqo doctor` | Checks the project and says how to fix what it finds: a Bun too old, old `@fyrqo/*` packages, a different installed `fyrqo`, config options that don't exist, a Rust crate on another release of the `fyrqo` crate, two services with the same address, generated types missing or older than the routes, `tsconfig.json` without them, `.env` files git would commit. Exits with 1 when something must be fixed |
 | `fyrqo info` | Prints the versions (Fyrqo, Bun, and the Node version Bun stands for), the OS, the adapter, the backend and the features in use, to paste into a bug report. No secrets and no environment values |

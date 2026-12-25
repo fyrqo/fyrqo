@@ -28,6 +28,8 @@ Commands:
             api, contracts, service <name>, adapter <name>, i18n, pwa, api-docs, store <name>, channel <name>,
             sessions, prismora [--dry-run] [--service name] [--no-install]
   check     Check project conventions and list islands without bundling (--json for tools)
+  packages  Check which npm packages compile to Rust, and write fyrqo.packages.json; packages <name>: that one.
+            --check writes nothing and exits 1 when the file is out of date (CI), --target <name>: one target
   mcp       Serve the installed guide and project tools over stdio
   doctor    Check the project's setup (versions, config, generated types, secrets in git) and say how to fix it
   info      Versions and effective targets for a bug report (--json for tools)

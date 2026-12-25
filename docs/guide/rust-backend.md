@@ -472,6 +472,29 @@ On the Rust runtime `ctx.platform` also tells what the host knows of the visitor
 
 `fyrqo add crate:argon2` adds a crate (creating `server/` if needed). For an npm package on the server of a portable app, `fyrqo add` suggests a Rust equivalent, and `runtime({ ts, rust })` pairs the two per function.
 
+### npm packages
+
+Server code in Rust can't call an npm package today. `fyrqo packages` checks which packages of your app could be compiled:
+
+```sh
+fyrqo packages
+```
+
+```txt
+  1 of 3 npm packages compile to Rust
+  tiny-math 1.2.0: compiles to Rust
+  slugify 1.6.6: stays JavaScript, ships no TypeScript source
+    Rust has the crate slug (slug::slugify(text)): `fyrqo add crate:slug`
+```
+
+A package compiles when it ships the TypeScript source of everything it exports, all of that follows
+[the rules](/docs/rust-rules), and so does every package it imports. Type declarations (`.d.ts`) are not source. The
+check reads packages and runs none of their code.
+
+The result goes into `fyrqo.packages.json`, sorted and without dates or folders of your machine. Commit it.
+`fyrqo add` and `fyrqo build` keep it up to date once it is there, and `fyrqo packages --check` fails in CI when it is
+not. For now it is a report: no build uses it yet.
+
 ### Errors of a Rust function
 
 An `Err` is a thrown `Error` with that text, on both runtimes. A `catch` in TypeScript sees it in `e.message`. When nothing catches it, the visitor gets a 500 that says "Something went wrong", and the text goes to the log and to [`handleError`](/docs/error-handling#reporting-errors): it may name a host, a query or a file. `fyrqo dev` shows it on the page. So `.map_err(|e| e.to_string())?` is safe for everything that should not happen. A panic (an `unwrap()` that finds nothing) is treated as such an `Err`.

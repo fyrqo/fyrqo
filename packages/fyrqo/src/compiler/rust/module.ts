@@ -308,6 +308,15 @@ const enumsOf = (program: Program): ReadonlySet<string> =>
       .flatMap((d) => (d.type === 'TSEnumDeclaration' ? [nameOf(d.id) ?? ''] : [])),
   )
 
+/** The enums a module exports. The module compiles with them, and an import of one doesn't. */
+export function exportedEnums({ program, exports }: ModuleScan): string[] {
+  const named = new Set(exports.values())
+  const written = asNodes(program.body)
+    .filter((s) => s.type === 'ExportNamedDeclaration')
+    .map((s) => nameOf(asNode(s.declaration)?.id))
+  return [...enumsOf(program)].filter((name) => named.has(name) || written.includes(name))
+}
+
 /** Rust identifiers for declarations. */
 export const declRust = (d: Decl): string => {
   const safe = d.name.replace(/\$/g, '_d')
@@ -386,6 +395,8 @@ export interface EmitOptions {
   schemaConstants?: ReadonlySet<Decl>
   /** Resolves a relative import of `scan` to the module it names. */
   resolve: (scan: ModuleScan, source: string) => ModuleScan | undefined
+  /** `resolve` knows the packages that are compiled too, not only relative imports. */
+  packages?: boolean
   /** Islands that failed to translate: rendered client-only. Filled in. */
   clientOnlyIslands?: string[]
   /** See `EmitContext`. Filled in. */
@@ -519,7 +530,11 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
           path: `${crate}::${imported}`,
           ...(wrapper ? { wrapper } : {}),
         })
-      } else if (src.startsWith('.') || src.startsWith('/')) {
+      } else if (
+        src.startsWith('.') ||
+        src.startsWith('/') ||
+        (options.packages && options.resolve(scan, src))
+      ) {
         const target = options.resolve(scan, src)
         if (!target)
           return fail(unresolved(scan.file, src) ?? MODULES.unresolved(`Cannot resolve "${src}".`))
