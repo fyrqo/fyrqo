@@ -976,18 +976,6 @@
     },
     {
       "rfc": "0030",
-      "id": "server-go",
-      "feature": "Go server target (future milestone)",
-      "status": "todo"
-    },
-    {
-      "rfc": "0030",
-      "id": "server-python",
-      "feature": "Python server target (future milestone)",
-      "status": "todo"
-    },
-    {
-      "rfc": "0030",
       "id": "server-duoryn",
       "feature": "Duoryn server target (future milestone)",
       "status": "todo"
