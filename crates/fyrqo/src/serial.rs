@@ -61,7 +61,7 @@ enum Seen {
 }
 
 /// Where a walk is, for the error it may end with.
-enum Path<'a> {
+pub(crate) enum Path<'a> {
     Root,
     Item(&'a Path<'a>, usize),
     Field(&'a Path<'a>, &'a str),

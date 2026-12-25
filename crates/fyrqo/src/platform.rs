@@ -88,6 +88,13 @@ pub trait Platform: MaybeSend + MaybeSync {
         let _ = request;
         Box::pin(async { Err(crate::fetch::NO_PUBLIC_CLIENT.to_string()) })
     }
+    /// Carries a call of the app's JavaScript to where it runs, and its answer back (RFC 0046 §4): `id` names the
+    /// function for an error, `request` is what [`crate::beside::call`] wrote. A host that runs no JavaScript says so
+    /// (the default).
+    fn beside(&self, id: &'static str, request: Vec<u8>) -> BoxFuture<'static, Result<Vec<u8>>> {
+        let _ = request;
+        crate::beside::none(id)
+    }
     /// Resolves when the visitor of this request has left and the request goes on without them: what
     /// `ctx.request.signal` says. Never (the default) on hosts that drop the request with its visitor.
     fn gone(&self) -> BoxFuture<'static, ()> {

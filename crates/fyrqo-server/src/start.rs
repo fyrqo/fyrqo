@@ -9,6 +9,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// How `main` ends after [`start`] or [`crate::run`]: what kept a server from its start is told in its own words, and the
 /// exit code is 1. A `main` that returns the error itself prints it as Rust writes a value.
@@ -161,19 +162,39 @@ pub fn serve_options(dist: &Path) -> std::io::Result<ServeOptions> {
     serde_json::from_value(v).map_err(|e| invalid("serve.json", e))
 }
 
-/// The platform of build-time rendering: no `env` bindings, and its own HTTP client for the pages' `fetch`.
-fn build_platform() -> ServerPlatform {
-    ServerPlatform::background(
+/// Runs `render` on the platform of build-time rendering: no `env` bindings, its own HTTP client for the pages' `fetch`,
+/// and the JavaScript of the app, which runs until `render` is done.
+async fn at_build<T>(
+    app: &fyrqo::App,
+    render: impl AsyncFnOnce(Arc<dyn Platform>) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let platform = ServerPlatform::background(
         Arc::new(HashMap::new()),
         tokio_util::task::TaskTracker::new(),
         Arc::new(crate::outbound::Client::new(None)),
-    )
+    );
+    let Some(file) = app.beside() else { return render(Arc::new(platform)).await };
+    let bun = std::env::var(fyrqo::defaults::ENV_BUN).ok().filter(|bun| !bun.is_empty());
+    let pause = Duration::from_millis(fyrqo::defaults::WORKER_RESTART_DELAY);
+    let beside = crate::beside::Beside::new(file, bun, pause);
+    beside.start().await.map_err(std::io::Error::other)?;
+    let done = render(Arc::new(ServerPlatform { beside: Some(beside.clone()), ..platform })).await;
+    beside.stop(tokio::time::Instant::now() + Duration::from_millis(fyrqo::defaults::SHUTDOWN_TIMEOUT)).await;
+    done
 }
 
 /// Renders `paths` to HTML files in `client_dir` (`/about` → `about.html`), once per locale
 /// with `i18n` (`/es/about.html`…); returns the root-relative paths of the files written.
 pub async fn prerender(app: &fyrqo::App, paths: &[&str], client_dir: &Path) -> std::io::Result<Vec<String>> {
-    let platform: Arc<dyn Platform> = Arc::new(build_platform());
+    at_build(app, async |platform| prerender_on(app, paths, client_dir, &platform).await).await
+}
+
+async fn prerender_on(
+    app: &fyrqo::App,
+    paths: &[&str],
+    client_dir: &Path,
+    platform: &Arc<dyn Platform>,
+) -> std::io::Result<Vec<String>> {
     let mut done = Vec::new();
     for path in paths {
         for page in app.static_pages(path) {
@@ -225,7 +246,15 @@ pub async fn render(app: &fyrqo::App, jobs: &[RenderJob], out: &Path) -> std::io
 type Answers = BTreeMap<String, Vec<(String, String)>>;
 
 async fn render_answers(app: &fyrqo::App, jobs: &[RenderJob], out: &Path) -> std::io::Result<Answers> {
-    let platform: Arc<dyn Platform> = Arc::new(build_platform());
+    at_build(app, async |platform| render_answers_on(app, jobs, out, &platform).await).await
+}
+
+async fn render_answers_on(
+    app: &fyrqo::App,
+    jobs: &[RenderJob],
+    out: &Path,
+    platform: &Arc<dyn Platform>,
+) -> std::io::Result<Answers> {
     let mut answers = Answers::new();
     for job in jobs {
         // An absolute URL: the address of the site, or a locale's domain (`i18n` with `domain` routing).

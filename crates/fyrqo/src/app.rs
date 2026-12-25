@@ -366,6 +366,8 @@ struct Inner {
     plugins: Vec<Arc<dyn crate::plugin::Plugin>>,
     /// `ready` of `src/hooks.ts`: asked by the server's readiness check.
     ready: Option<JobFn>,
+    /// The file with the JavaScript that runs beside the app (RFC 0046 §4).
+    beside: Option<String>,
     /// `onStart` / `onStop` of the plugins and `src/hooks.ts`, and their start.
     life: Arc<crate::plugin::Lifecycle>,
     life_started: starting::Starting,
@@ -414,6 +416,7 @@ pub struct AppBuilder {
     on_start: Option<JobFn>,
     on_stop: Option<JobFn>,
     ready: Option<JobFn>,
+    beside: Option<String>,
 }
 
 /// Wraps a typed loader/action into a [`LoadFn`].
@@ -782,6 +785,12 @@ impl AppBuilder {
         self.ready = Some(f);
         self
     }
+    /// Some of the app's code is JavaScript (RFC 0046 §4), which `file` runs in Bun beside the server
+    /// ([`crate::beside::call`]). The file is next to the program: `beside.js` is `dist/server/beside.js`.
+    pub fn beside(mut self, file: impl Into<String>) -> Self {
+        self.beside = Some(file.into());
+        self
+    }
     /// A plugin (RFC 0031), after the ones added before it: its `before` runs after theirs, its `after` before.
     pub fn plugin(mut self, p: Arc<dyn crate::plugin::Plugin>) -> Self {
         self.plugins.push(p);
@@ -1083,6 +1092,7 @@ impl AppBuilder {
                 timers: Mutex::new(IndexMap::new()),
                 max_entries: max,
                 ready: self.ready,
+                beside: self.beside,
                 life: Arc::new(crate::plugin::Lifecycle::new(self.plugins.clone(), self.on_start, self.on_stop)),
                 plugins: self.plugins,
                 life_started: starting::Starting::default(),
@@ -1552,6 +1562,11 @@ impl App {
             let Some(hook) = hook else { return Ok(()) };
             hook(Value::object([("env", env)])).await.and_then(unless_error).map(|_| ()).map_err(|e| e.to_string())
         })
+    }
+
+    /// The file with the app's JavaScript, if some of its code did not compile to Rust ([`AppBuilder::beside`]).
+    pub fn beside(&self) -> Option<&str> {
+        self.inner.beside.as_deref()
     }
 
     /// Whether the app has a `ready` hook, which readiness checks ask.

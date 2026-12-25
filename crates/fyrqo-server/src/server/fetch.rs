@@ -43,6 +43,10 @@ pub trait Fetch: Send + Sync + 'static {
     fn on_stop(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, ()> {
         Box::pin(async {})
     }
+    /// The file with the app's JavaScript, which the server runs in Bun beside itself (RFC 0046 §4).
+    fn beside(&self) -> Option<&str> {
+        None
+    }
     /// The app's jobs (`src/jobs`): the server runs them.
     fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
         None
@@ -89,6 +93,9 @@ impl Fetch for fyrqo::App {
         let app = self.clone();
         let env = env_value(env);
         Box::pin(async move { app.stop(env).await })
+    }
+    fn beside(&self) -> Option<&str> {
+        fyrqo::App::beside(self)
     }
     fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
         fyrqo::App::jobs(self).cloned()

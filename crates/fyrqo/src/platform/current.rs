@@ -173,6 +173,9 @@ impl Platform for Unvisited {
     ) -> BoxFuture<'static, Result<crate::fetch::Exchange, String>> {
         self.0.fetch_public(request)
     }
+    fn beside(&self, id: &'static str, request: Vec<u8>) -> BoxFuture<'static, crate::Result<Vec<u8>>> {
+        self.0.beside(id, request)
+    }
     fn bindings(&self) -> Option<&dyn Bindings> {
         self.0.bindings()
     }

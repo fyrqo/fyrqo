@@ -317,6 +317,10 @@
       "types": "./dist/config/defaults/assets.d.ts",
       "default": "./src/config/defaults/assets.ts"
     },
+    "#config/defaults-beside": {
+      "types": "./dist/config/defaults/beside.d.ts",
+      "default": "./src/config/defaults/beside.ts"
+    },
     "#config/defaults-hosts": {
       "types": "./dist/config/defaults/hosts.d.ts",
       "default": "./src/config/defaults/hosts.ts"
