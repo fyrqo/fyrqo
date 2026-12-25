@@ -201,12 +201,27 @@ describe.if(process.platform === 'linux')('several workers answer as one', () =>
       }
     }, 60_000)
 
-  /** Counts of what it answers; `/fail` leaves an error that nobody catches, which ends its worker. */
+  /**
+   * Counts of what it answers; `/fail` leaves an error that nobody catches, which ends its worker. On Deno the main
+   * thread is a worker too, and ends the whole server: it answers `/fail` with nothing, and fails for `/fail-main`.
+   */
   const COUNTED = `(request, platform) => {
     const { pathname } = new URL(request.url)
-    if (pathname === '/fail') setTimeout(() => { throw new Error('gone') }, 5)
+    const main = globalThis.Deno?.mainModule !== undefined
+    if (pathname.startsWith('/fail') && main !== (pathname === '/fail-main')) return new Response('')
+    if (pathname.startsWith('/fail')) setTimeout(() => { throw new Error('gone') }, 5)
     return new Response(me, { headers: { 'x-fyrqo-route': pathname } })
   }`
+
+  /** Asks until a worker that can has failed, and gives its name. */
+  async function fail(url: string, path = '/fail'): Promise<string> {
+    let name = ''
+    await until(async () => {
+      name = await (await fetch(url + path, { headers: { connection: 'close' } })).text()
+      return name !== ''
+    })
+    return name
+  }
 
   for (const runtime of RUNTIMES)
     test(`${runtime}: a scrape has the counts of all, also of one that has ended`, async () => {
@@ -228,10 +243,22 @@ describe.if(process.platform === 'linux')('several workers answer as one', () =>
       )
       expect(await read('/_fyrqo/metrics')).toContain('fyrqo_requests_in_flight 0\n')
       await ask(100)
-      const pid = await read('/fail')
+      const pid = await fail(server.url)
       expect(await until(() => server.log().includes('starting another'))).toBe(true)
       expect(await until(async () => (await server.pids(4)).size === 4)).toBe(true)
       expect(await server.pids(4)).not.toContain(pid)
       expect([await counted('/orders'), await counted('/fail')]).toEqual([500, 1])
     }, 60_000)
+
+  test.skipIf(!RUNTIMES.includes('deno'))(
+    'deno: an error in the main thread ends the server with code 1, as with one worker',
+    async () => {
+      const server = await serveProcess('deno', COUNTED, { workers: 4 })
+      expect((await server.pids(4)).size).toBe(4)
+      await fail(server.url, '/fail-main')
+      expect(await server.exited).toBe(1)
+      expect(server.log()).not.toContain('starting another')
+    },
+    60_000,
+  )
 })
