@@ -1411,7 +1411,9 @@
       "rfc": "0046",
       "id": "target-rules",
       "feature": "One list of what compiles to Rust, read by the compiler, its messages, the guide and the tests",
-      "status": "todo"
+      "status": "done",
+      "commit": "42879551",
+      "date": "2026-12-26"
     },
     {
       "rfc": "0046",
