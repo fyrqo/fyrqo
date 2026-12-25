@@ -3,6 +3,7 @@
  * needs no check, and where it knows the kind, a method can be called straight away. Everything else is checked when
  * the code runs, and throws where JavaScript throws.
  */
+
 import { unwrapTs } from '../ast.ts'
 import type { Node, Scope } from './emit.ts'
 import { isResponse } from './fetch.ts'

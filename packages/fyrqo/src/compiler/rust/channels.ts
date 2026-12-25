@@ -2,19 +2,19 @@
  * What portable code sends to a channel's connections: `conn.to(room).emit(…)`, `ctx.channels.orders.to(room).emit(…)`
  * and `broadcast(…)`, and what ends them, `close(error(…))`. The runtime side is `crates/fyrqo/src/realtime/senders.rs`.
  */
+
 import { unwrapTs } from '../ast.ts'
+import type { Refusal } from '../targets/rule.ts'
 import { type Node, rustStr, type Scope } from './emit.ts'
+import { CONTEXT } from './rules/context.ts'
 
 /** What this module needs of the emitter. */
 export interface ChannelEmitter {
   expr(node: Node, scope: Scope): string
   /** The Rust error that `error(…)` or `notFound(…)` makes. */
   errorOf(node: Node, scope: Scope): string | undefined
-  fail(node: Node, message: string): never
+  fail(node: Node, refusal: Refusal): never
 }
-
-const FORMS =
-  '`ctx.channels.<name>.to(room).emit(event, data)`, `.to(room).close(error(…))` and `.broadcast(event, data)`'
 
 const property = (node: Node): string | undefined =>
   node.type === 'MemberExpression' && !node.computed ? node.property.name : undefined
@@ -35,7 +35,7 @@ function senderOf(em: ChannelEmitter, node: Node, scope: Scope): string | undefi
   const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
   if (b?.kind !== 'ctx') return undefined
   const name = channelName(e)
-  if (name === undefined) em.fail(e, `Name the channel in the code: ${FORMS}.`)
+  if (name === undefined) em.fail(e, CONTEXT.channelName())
   return `${b.rust}.channel(${rustStr(name)})?`
 }
 
@@ -49,7 +49,7 @@ function reason(em: ChannelEmitter, call: Node, scope: Scope): string {
   const why = call.arguments[0] ? unwrapTs(call.arguments[0]) : undefined
   const made = why?.type === 'CallExpression' ? em.errorOf(why, scope) : undefined
   if (made === undefined || made.startsWith('fyrqo::redirect('))
-    em.fail(why ?? call, "Write the reason in the call: `close(error(401, 'Signed out'))`.")
+    em.fail(why ?? call, CONTEXT.closeReason())
   return `&${made}`
 }
 
@@ -70,8 +70,7 @@ export function channelCall(
   }
   const sender = senderOf(em, of, scope)
   if (sender !== undefined) {
-    if (method !== 'broadcast')
-      em.fail(callee, `\`${method}\` of a channel is only portable as ${FORMS}.`)
+    if (method !== 'broadcast') em.fail(callee, CONTEXT.channelMethod(String(method)))
     return done(`${sender}.broadcast(${event(em, call, scope)})`)
   }
   // `<conn or channel>.to(room).emit(…)` and `.close(…)`.
@@ -87,5 +86,5 @@ export function channelCall(
   const room = `${from}.to(&${at})${b?.kind === 'conn' ? '' : '?'}`
   if (method === 'emit') return done(`${room}.emit(${event(em, call, scope)})`)
   if (method === 'close') return done(`${room}.close(${reason(em, call, scope)})`)
-  return em.fail(callee, `\`${method}\` of a room is not portable: it has \`emit\` and \`close\`.`)
+  return em.fail(callee, CONTEXT.roomMethod(String(method)))
 }

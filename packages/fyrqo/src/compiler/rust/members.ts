@@ -4,9 +4,11 @@
  * without a word. So reading one stops the build, with what to read instead.
  */
 import { unwrapTs } from '../ast.ts'
+import type { Refusal } from '../targets/rule.ts'
 import type { EmitContext, Node, Scope } from './emit.ts'
-import { KIND_NAMES } from './errors.ts'
 import type { ModuleKind } from './kind.ts'
+import { CONTEXT as CONTEXT_RULES } from './rules/context.ts'
+import { VALUES } from './rules/values.ts'
 
 /**
  * `true`: a plain value. `false`: optional in the type, and never there on the Rust runtime. A shape: a value with
@@ -18,7 +20,7 @@ type Members = Readonly<Record<string, Member>>
 export interface Shape {
   readonly members: Members
   /** Why another member can't be read. Without a reason it is read as it is: the app's own, or a plugin's. */
-  readonly refuse?: (member: string, ctx: EmitContext) => string | undefined
+  readonly refuse?: (member: string, ctx: EmitContext) => Refusal | undefined
   /** The value is always there, where a value of another shape may be missing (`ctx.tls`, an R2 object). */
   readonly there?: true
   /** What each of its plain members always is. */
@@ -55,7 +57,7 @@ function closed(what: string, members: Members, ...also: string[]): Shape {
   const has = listed([...Object.keys(members).filter((n) => members[n] !== false), ...also])
   return {
     members,
-    refuse: (member) => `\`${member}\` of ${what} is not portable: the Rust runtime has ${has}.`,
+    refuse: (member) => VALUES.member(member, what, has),
   }
 }
 
@@ -90,11 +92,8 @@ const CONTEXT: Shape = {
     job: JOB,
   },
   refuse: (member) => {
-    if (CTX_CALLS.has(member))
-      return `Call \`ctx.${member}(…)\` where you need it: portable code can't keep a function in a variable.`
-    return member === 'signal'
-      ? '`ctx.signal` is portable as the `signal` of a `fetch`: the Rust runtime ends a run that is out of time where it waits.'
-      : undefined
+    if (CTX_CALLS.has(member)) return CONTEXT_RULES.functionField(member)
+    return member === 'signal' ? CONTEXT_RULES.signal() : undefined
   },
 }
 const CONNECTION: Shape = { members: { url: ADDRESS } }
@@ -106,7 +105,7 @@ const head = (data: Member): Shape => ({
   members: { ...CONTEXT.members, data },
   refuse: (member) =>
     CTX_OPAQUE.has(member) || CTX_CALLS.has(member) || member === 'requestId' || member === 'nonce'
-      ? `\`head\` has no \`${member}\` on the Rust runtime: return what it needs from the loader, and read it from \`data\`.`
+      ? CONTEXT_RULES.headMember(member)
       : undefined,
 })
 
@@ -118,7 +117,7 @@ const ENV: Shape = {
     const kind = ctx.bindings?.[name]
     return !kind || kind === 'var' || kind === 'secret'
       ? undefined
-      : `\`env.${name}\` (${KIND_NAMES[kind] ?? 'a binding'}) is not portable: on the Rust runtime \`env\` holds vars and secrets. Use the stores \`onStart\` and \`onStop\` get, or a \`rust:\` function.`
+      : CONTEXT_RULES.hookBinding(name, kind)
   },
 }
 const stores = (...names: string[]): Members =>
@@ -237,7 +236,7 @@ export function refusal(
   shape: Shape | undefined,
   name: string,
   ctx: EmitContext,
-): string | undefined {
+): Refusal | undefined {
   return memberOf(shape, name) === undefined ? shape?.refuse?.(name, ctx) : undefined
 }
 

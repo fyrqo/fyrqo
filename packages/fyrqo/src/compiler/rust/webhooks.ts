@@ -6,19 +6,19 @@
  * - `await sign(body, secret)`, `await sign(body, secret, { id, timestamp })`: the body text.
  * - `await verifyWebhook(ctx.request, secret)`, with `{ tolerance, store }`: `store` is `ctx.kv` or `false`.
  */
+
 import { unwrapTs } from '../ast.ts'
+import type { Refusal } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
+import { CONTEXT } from './rules/context.ts'
 
 /** What this module needs of the emitter. */
 export interface WebhookEmitter {
   expr(node: Node, scope: Scope): string
-  fail(node: Node, message: string): never
+  fail(node: Node, refusal: Refusal): never
 }
 
 const U = 'fyrqo::Value::Undefined'
-const VERIFY =
-  'Portable `verifyWebhook` takes `ctx.request`, the secret (or a list of them) and an object literal of `tolerance` and `store` (`ctx.kv` or `false`).'
-
 /** The Rust name of `node` when it is `<ctx>.<field>`, the handler's context. */
 function ctxField(node: Node, field: string, scope: Scope): string | undefined {
   const e = unwrapTs(node)
@@ -34,23 +34,19 @@ function verifyOptions(em: WebhookEmitter, node: Node | undefined, scope: Scope)
   let store = 'fyrqo::webhooks::Store::Memory'
   if (!node) return [tolerance, store]
   const o = unwrapTs(node)
-  if (o.type !== 'ObjectExpression') em.fail(o, `${VERIFY} Write the options in the call.`)
+  if (o.type !== 'ObjectExpression') em.fail(o, CONTEXT.webhookOptions())
   const properties: Node[] = o.properties
   for (const p of properties) {
     if (p.type === 'SpreadElement' || p.computed || p.kind !== 'init' || p.method)
-      em.fail(p, VERIFY)
+      em.fail(p, CONTEXT.webhook())
     const key: string = p.key.type === 'Identifier' ? p.key.name : String(p.key.value)
     const value = unwrapTs(p.value)
     if (key === 'tolerance') tolerance = em.expr(value, scope)
     else if (key === 'store') {
       if (value.type === 'Literal' && value.value === false) store = 'fyrqo::webhooks::Store::Off'
       else if (ctxField(value, 'kv', scope)) store = 'fyrqo::webhooks::Store::Kv'
-      else
-        em.fail(
-          value,
-          "A portable `store` is `ctx.kv` or `false`: a store of the app's own is TS-only (`portable: false`), or a `rust:` function.",
-        )
-    } else em.fail(p, `\`${key}\` is not a \`verifyWebhook\` option. ${VERIFY}`)
+      else em.fail(value, CONTEXT.webhookStore())
+    } else em.fail(p, CONTEXT.webhookOption(key))
   }
   return [tolerance, store]
 }
@@ -63,19 +59,15 @@ export function webhookCall(
   scope: Scope,
 ): string {
   const args: Node[] = call.arguments
-  if (args.some((a) => a.type === 'SpreadElement'))
-    em.fail(call, `\`${name}(...args)\` is not portable.`)
-  if (args.length > 3) em.fail(args[3] ?? call, `\`${name}\` takes three arguments at most.`)
+  if (args.some((a) => a.type === 'SpreadElement')) em.fail(call, CONTEXT.webhookSpread(name))
+  if (args.length > 3) em.fail(args[3] ?? call, CONTEXT.webhookMore(name))
   const [first, secret, options] = args
   if (!first || !secret)
-    return em.fail(
-      call,
-      `\`${name}\` needs a ${name === 'sign' ? 'body' : 'request'} and a secret.`,
-    )
+    return em.fail(call, CONTEXT.webhookLess(name, name === 'sign' ? 'body' : 'request'))
   if (name === 'sign')
     return `fyrqo::webhooks::sign_value(&${em.expr(first, scope)}, &${em.expr(secret, scope)}, &${options ? em.expr(options, scope) : U})?`
   const ctx = ctxField(first, 'request', scope)
-  if (!ctx) return em.fail(first, VERIFY)
+  if (!ctx) return em.fail(first, CONTEXT.webhook())
   const [tolerance, store] = verifyOptions(em, options, scope)
   return `fyrqo::webhooks::verify_value(&${ctx}, &${em.expr(secret, scope)}, &${tolerance}, ${store}).await?`
 }

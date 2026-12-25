@@ -2,12 +2,15 @@
  * What a module does when it is loaded, besides making the values it declares. The Rust build has no code for that
  * moment: a statement at the top level, left out, would change what the app answers. It stops the build.
  */
+
 import { type AnyNode, asNode, asNodes, unwrapTs } from '../ast.ts'
 import { moduleParts } from '../module-parts.ts'
 import { nameOf } from '../routes.ts'
+import type { Refusal } from '../targets/rule.ts'
 import { PortableError } from './errors.ts'
 import type { EmitOptions, ModuleScan } from './module.ts'
 import { type Origin, printsOnly } from './reads.ts'
+import { MODULES } from './rules/modules.ts'
 import { unresolved } from './unresolved.ts'
 
 /** What no server has, whatever the global object of the process that builds the app holds. */
@@ -192,8 +195,8 @@ function hint(node: AnyNode): string {
  * module with islands what only packages for the browser see (`Chart.register(BarController)`).
  */
 export function checkTopLevel(scan: ModuleScan, options: EmitOptions): void {
-  const fail = (at: AnyNode, message: string): never => {
-    throw new PortableError(message, scan.file, scan.source, at.start)
+  const fail = (at: AnyNode, refusal: Refusal): never => {
+    throw new PortableError(refusal, scan.file, scan.source, at.start)
   }
   const browser = options.browser?.has(scan) ?? forBrowsers(scan)
   const parts = moduleParts(scan.program)
@@ -222,22 +225,13 @@ export function checkTopLevel(scan: ModuleScan, options: EmitOptions): void {
     if (isType(node) || declares(node)) continue
     if (isIdle(node, declared, origin, options.dev === true)) continue
     if (browser && ![...(uses.get(node) ?? portable)].some((name) => portable.has(name))) continue
-    fail(
-      node,
-      `Only imports, exports, types and declarations are portable at the top level of a module: this would run when the module is loaded, which the Rust build has no code for. ${hint(node)}`,
-    )
+    fail(node, MODULES.topStatement(hint(node)))
   }
 }
 
 /** `import './setup.ts'`: nothing of the module is used, so it is there for what it does. */
-function sideEffect(from: string, browser: boolean, fail: (message: string) => never): void {
+function sideEffect(from: string, browser: boolean, fail: (why: Refusal) => never): void {
   if (/^@?fyrqo(\/|$)/.test(from)) return
-  if (isPortable(from))
-    fail(
-      `\`import '${from}'\` is there for what the module does when it is loaded, which the Rust build has no code for. Export a function from it, and call that in \`onStart\` of src/hooks.ts or where it is needed. If it defines a custom element, name the tag in \`elements\` (fyrqo.config.ts).`,
-    )
-  if (!browser)
-    fail(
-      `\`import '${from}'\` is there for what the package does when it is loaded, which the Rust build does not have. If the browser needs it, import it in an island, or name its tag in \`elements\` (fyrqo.config.ts). For a server, do its work in a \`rust:\` function, or set \`portable: false\` (TS runtime only).`,
-    )
+  if (isPortable(from)) fail(MODULES.importApp(from))
+  if (!browser) fail(MODULES.importPackage(from))
 }

@@ -3,13 +3,16 @@
  * `ctx.session.destroy({ everywhere })` and `await endSessions(ctx, owner)`. The runtime side is
  * `crates/fyrqo/src/session/owner.rs` (`packages/fyrqo/src/server/session-owner.ts` on the TS runtime).
  */
+
 import { unwrapTs } from '../ast.ts'
+import type { Refusal } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
+import { CONTEXT } from './rules/context.ts'
 
 /** What this module needs of the emitter. */
 export interface SessionEmitter {
   expr(node: Node, scope: Scope): string
-  fail(node: Node, message: string): never
+  fail(node: Node, refusal: Refusal): never
 }
 
 /** The Rust name of the handler's context when `node` is it. */
@@ -29,7 +32,7 @@ export function sessionWait(em: SessionEmitter, call: Node, scope: Scope): strin
     if (b?.kind !== 'builtin' || b.name !== 'endSessions') return undefined
     const ctx = contextOf(first, scope)
     if (!ctx || !second || second.type === 'SpreadElement' || args.length > 2)
-      return em.fail(call, 'Portable `endSessions` takes the context and the owner: `(ctx, id)`.')
+      return em.fail(call, CONTEXT.endSessions())
     return `${ctx}.end_sessions_of(&${em.expr(second, scope)}).await?`
   }
   if (callee.type !== 'MemberExpression' || callee.computed) return undefined

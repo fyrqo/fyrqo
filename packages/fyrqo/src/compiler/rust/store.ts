@@ -7,8 +7,11 @@
  * actions, and `$id`, `$snapshot()`, `$patch()` and `$reset()`. Anything else of a store stops the build with its
  * name, never compiled to something else.
  */
+
 import { unwrapTs } from '../ast.ts'
+import type { Refusal } from '../targets/rule.ts'
 import type { Binding, FnState, Node, Scope } from './emit.ts'
+import { STORES } from './rules/stores.ts'
 
 /** One name a store returns (or keeps to itself), as the Rust build compiles it. */
 export type StoreMember =
@@ -36,7 +39,7 @@ export interface StoreEmitter {
   readonly fn: FnState
   calls: boolean
   expr(node: Node, scope: Scope): string
-  fail(node: Node, message: string): never
+  fail(node: Node, refusal: Refusal): never
 }
 
 const U = 'fyrqo::Value::Undefined'
@@ -47,10 +50,6 @@ const OPS: Record<string, string> = {
   '/=': 'div',
   '%=': 'rem',
 }
-const PORTABLE =
-  'A store is portable through its fields (`.value`, `.peek()`), computeds, getters, plain values and synchronous actions, and `$id`, `$snapshot()`, `$patch()` and `$reset()`.'
-const TS_ONLY = 'Keep the code that needs it on the TS runtime with `portable: false`.'
-
 type StoreBinding = Extract<Binding, { kind: 'store' }>
 type LocalBinding = Extract<Binding, { kind: 'storeLocal' }>
 
@@ -70,12 +69,8 @@ function memberOf(em: StoreEmitter, b: StoreBinding, prop: Node): StoreMember {
   const name = String(prop.name)
   const m = b.shape.members.get(name)
   if (m) return m
-  if (name.startsWith('$'))
-    return em.fail(
-      prop,
-      `\`${name}\` of a store is not portable yet (store '${b.shape.id}'). ${PORTABLE} ${TS_ONLY}`,
-    )
-  return em.fail(prop, `Store '${b.shape.id}' has no \`${name}\`.`)
+  if (name.startsWith('$')) return em.fail(prop, STORES.member(name, b.shape.id))
+  return em.fail(prop, STORES.noMember(b.shape.id, name))
 }
 
 /** A signal or a computed, read: `__s` is the store's own slots inside its functions. */
@@ -93,7 +88,7 @@ function reactive(em: StoreEmitter, node: Node, scope: Scope): string | undefine
   if (local?.kind === 'storeLocal') {
     const code = read(local.member, '__s')
     em.calls ||= local.member.kind === 'computed'
-    return code ?? em.fail(e, '`.value` reads a signal or a computed of the store.')
+    return code ?? em.fail(e, STORES.valueOf())
   }
   // Where it is used: `cart.items` of `cart.items.value`.
   if (e.type !== 'MemberExpression' || !named(e)) return undefined
@@ -102,14 +97,14 @@ function reactive(em: StoreEmitter, node: Node, scope: Scope): string | undefine
   const m = memberOf(em, b, e.property)
   if (m.kind === 'signal') return `${b.rust}.get(${m.slot})`
   if (m.kind === 'computed') return `${b.rust}.read(|__s| ${m.fn}(__s))?`
-  return em.fail(e.property, `\`${e.property.name}\` of store '${b.shape.id}' has no \`.value\`.`)
+  return em.fail(e.property, STORES.noValue(e.property.name, b.shape.id))
 }
 
 /** `obj.prop` on a store: its value, or undefined when `obj` is no store. */
 export function storeMember(em: StoreEmitter, e: Node, scope: Scope): string | undefined {
   const prop = named(e)
   if (prop === undefined) {
-    if (bound(e.object, scope)) em.fail(e, `Computed keys on a store are not portable. ${PORTABLE}`)
+    if (bound(e.object, scope)) em.fail(e, STORES.computedKey())
     return undefined
   }
   if (prop === 'value') {
@@ -118,26 +113,22 @@ export function storeMember(em: StoreEmitter, e: Node, scope: Scope): string | u
   }
   const b = bound(e.object, scope)
   if (!b) return undefined
-  if (b.kind === 'storeLocal')
-    return em.fail(e, `Read a signal or a computed of the store with \`.value\`. ${PORTABLE}`)
+  if (b.kind === 'storeLocal') return em.fail(e, STORES.readValue())
   if (prop === '$id') return `fyrqo::Value::str(${b.rust}.id())`
   const m = memberOf(em, b, e.property)
   if (m.kind === 'getter') return `${b.rust}.read(|__s| ${m.fn}(__s))?`
   if (m.kind === 'const') return `${b.rust}.get(${m.slot})`
-  if (m.kind === 'action') return em.fail(e, `\`${prop}\` is an action: call it. ${PORTABLE}`)
-  return em.fail(
-    e,
-    `\`${prop}\` of store '${b.shape.id}' is a signal: read \`.value\`. ${PORTABLE}`,
-  )
+  if (m.kind === 'action') return em.fail(e, STORES.actionValue(prop))
+  return em.fail(e, STORES.signalValue(prop, b.shape.id))
 }
 
 /** The arguments of a call, in order; a spread stops the build. */
 function args(em: StoreEmitter, e: Node, scope: Scope, max: number): string[] {
   const list: Node[] = e.arguments
   const extra = list[max]
-  if (extra) em.fail(extra, `This takes ${max} argument${max === 1 ? '' : 's'} at most here.`)
+  if (extra) em.fail(extra, STORES.arguments(`${max} argument${max === 1 ? '' : 's'}`))
   return list.map((a) => {
-    if (a.type === 'SpreadElement') em.fail(a, 'Spread arguments are not portable.')
+    if (a.type === 'SpreadElement') em.fail(a, STORES.spread())
     return em.expr(a, scope)
   })
 }
@@ -161,10 +152,8 @@ export function storeCall(em: StoreEmitter, e: Node, scope: Scope): string | und
     const local = bound(callee, scope)
     if (local?.kind !== 'storeLocal') return undefined
     const m = local.member
-    if (m.kind !== 'action')
-      return em.fail(callee, `\`${callee.name}\` is not a function of the store. ${PORTABLE}`)
-    if (em.fn.store !== 'write')
-      em.fail(e, 'A computed or a getter only reads: an action is called from an action.')
+    if (m.kind !== 'action') return em.fail(callee, STORES.notFunction(callee.name))
+    if (em.fn.store !== 'write') em.fail(e, STORES.readsOnly())
     em.calls = true
     return `${action(m, '__s', args(em, e, scope, Number.POSITIVE_INFINITY))}?`
   }
@@ -178,14 +167,10 @@ export function storeCall(em: StoreEmitter, e: Node, scope: Scope): string | und
     }
   }
   if (method === 'update' && bound(callee.object, scope)?.kind === 'storeLocal')
-    return em.fail(
-      callee,
-      'Write the new value: `items.value = next` (`signal.update` is not portable in a store yet).',
-    )
+    return em.fail(callee, STORES.update())
   const b = bound(callee.object, scope)
   if (!b || method === undefined) return undefined
-  if (b.kind === 'storeLocal')
-    return em.fail(callee, `\`.${method}()\` is not portable on a store's own names. ${PORTABLE}`)
+  if (b.kind === 'storeLocal') return em.fail(callee, STORES.ownMethod(method))
   const values = (max: number): string[] => args(em, e, scope, max)
   switch (method) {
     case '$snapshot':
@@ -197,8 +182,7 @@ export function storeCall(em: StoreEmitter, e: Node, scope: Scope): string | und
       return `{ ${b.rust}.reset(&${values(1)[0] ?? U}); ${U} }`
   }
   const m = memberOf(em, b, callee.property)
-  if (m.kind !== 'action')
-    return em.fail(callee.property, `\`${method}\` of store '${b.shape.id}' is not a function.`)
+  if (m.kind !== 'action') return em.fail(callee.property, STORES.notAction(method, b.shape.id))
   // The arguments first, outside the lock: they may read the store.
   const given = values(Number.POSITIVE_INFINITY)
   const names = given.map((_, i) => `__a${i}`)
@@ -216,9 +200,8 @@ function target(
   if (t.type !== 'MemberExpression' || named(t) !== 'value') return undefined
   const local = bound(t.object, scope)
   if (local?.kind === 'storeLocal') {
-    if (local.member.kind !== 'signal') em.fail(t, 'Only a signal of the store can be written.')
-    if (em.fn.store !== 'write')
-      em.fail(t, 'A computed or a getter only reads: write in an action.')
+    if (local.member.kind !== 'signal') em.fail(t, STORES.writeSignal())
+    if (em.fn.store !== 'write') em.fail(t, STORES.writeReads())
     return { slot: local.member.slot }
   }
   const field = unwrapTs(t.object)
@@ -226,8 +209,7 @@ function target(
   const b = bound(field.object, scope)
   if (b?.kind !== 'store') return undefined
   const m = memberOf(em, b, field.property)
-  if (m.kind !== 'signal')
-    em.fail(t, `\`${field.property.name}\` of store '${b.shape.id}' is not a signal.`)
+  if (m.kind !== 'signal') em.fail(t, STORES.notSignal(field.property.name, b.shape.id))
   return { slot: m.slot, on: b.rust }
 }
 
@@ -238,8 +220,7 @@ export function storeAssign(em: StoreEmitter, e: Node, scope: Scope): string | u
   if (!where) return undefined
   // `++` counts, also on text: `'5'` becomes 6, where `+= 1` makes it `'51'`.
   const op = update ? (e.operator === '++' ? 'increment' : 'sub') : OPS[e.operator as string]
-  if (!update && e.operator !== '=' && !op)
-    em.fail(e, `\`${e.operator}\` is not portable on a store's signal.`)
+  if (!update && e.operator !== '=' && !op) em.fail(e, STORES.operator(e.operator))
   const value = update ? 'fyrqo::Value::Number(1.0)' : em.expr(e.right, scope)
   const next = (v: string): string => (op ? `fyrqo::js::${op}(&__s.get(${where.slot}), &${v})` : v)
   if (!where.on)
@@ -265,29 +246,21 @@ export function storeUse(
   const b = callee.type === 'Identifier' ? scope.get(callee.name) : undefined
   if (b?.kind !== 'builtin' || b.name !== 'useStore') return undefined
   const [defNode, options, extra]: (Node | undefined)[] = call.arguments
-  if (extra) em.fail(extra, '`useStore` takes a store and `{ key }`.')
+  if (extra) em.fail(extra, STORES.useExtra())
   const def = defNode ? unwrapTs(defNode) : undefined
   const d = def?.type === 'Identifier' ? scope.get(def.name) : undefined
-  if (d?.kind !== 'storeDef')
-    return em.fail(
-      def ?? call,
-      '`useStore()` takes a store definition (`defineStore`) by its name.',
-    )
+  if (d?.kind !== 'storeDef') return em.fail(def ?? call, STORES.useDefinition())
   let key = U
   if (options) {
     const o = unwrapTs(options)
     const props: Node[] = o.type === 'ObjectExpression' ? o.properties : []
     const only = props[0]
     if (props.length !== 1 || only?.type !== 'Property' || only.computed || only.key.name !== 'key')
-      em.fail(o, '`useStore(def, options)` is portable with `{ key }` only.')
+      em.fail(o, STORES.useOptions())
     key = em.expr(only.value, scope)
   }
   const host = em.fn.render ? 'r' : ctx
-  if (!host)
-    return em.fail(
-      call,
-      '`useStore()` is portable in components, loaders, actions, endpoints and hooks, which have the request.',
-    )
+  if (!host) return em.fail(call, STORES.useWhere())
   return { code: `${host}.use_store(&${d.shape.def}, &${key})?`, shape: d.shape }
 }
 
@@ -296,12 +269,8 @@ export const storeConst = (b: Binding): string | undefined =>
   b.kind === 'storeLocal' && b.member.kind === 'const' ? `__s.get(${b.member.slot})` : undefined
 
 /** Why a store, a store definition or a store's own name can't be used as a plain value. */
-export function storeValueError(b: Binding, name: string): string | undefined {
-  if (b.kind === 'storeDef')
-    return `\`${name}\` is a store definition: get its instance with \`useStore(${name})\`.`
-  if (b.kind === 'store')
-    return `\`${name}\` is a store: read its members (\`${name}.field.value\`), it can't be passed whole. ${PORTABLE}`
-  if (b.kind === 'storeLocal')
-    return `\`${name}\` belongs to the store: read it with \`.value\`, or call it. ${PORTABLE}`
-  return undefined
+export function storeValueError(b: Binding, name: string): Refusal | undefined {
+  if (b.kind === 'storeDef') return STORES.definition(name)
+  if (b.kind === 'store') return STORES.value(name)
+  return b.kind === 'storeLocal' ? STORES.ownName(name) : undefined
 }

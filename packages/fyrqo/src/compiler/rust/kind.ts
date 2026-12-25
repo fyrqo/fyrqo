@@ -2,9 +2,11 @@
  * What a source file is to the app (a route file, the middleware module, a channel, a job, a module), and the parts
  * of a module the scan reads by its shape: a `runtime()` pair's Rust path, a job's `run`.
  */
+
 import { type Node, unwrapTs } from './emit.ts'
 import { PortableError } from './errors.ts'
 import { isFnNode } from './options.ts'
+import { MODULES } from './rules/modules.ts'
 
 /** What a source module is, from its file name. */
 export type ModuleKind =
@@ -104,12 +106,7 @@ export function jobRun(d: Node, file: string, source: string): Node | undefined 
     if (p.type !== 'Property' || p.computed || (p.key?.name ?? p.key?.value) !== 'run') continue
     const fn = unwrapTs(p.value)
     if (isFnNode(fn)) return fn
-    throw new PortableError(
-      'Write `run` in `job({ run(ctx, payload) { … } })` itself to be portable.',
-      file,
-      source,
-      p.start,
-    )
+    throw new PortableError(MODULES.jobRun(), file, source, p.start)
   }
   return undefined
 }

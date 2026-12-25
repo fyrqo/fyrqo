@@ -3,6 +3,7 @@
  * functions, loaders/actions/endpoints/hooks become async handlers, helpers become functions,
  * module constants become functions and module `let`s become per-process state.
  */
+
 import { type Program, parseSync } from 'oxc-parser'
 import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import type { RevalidateOptions, Rules } from '#router'
@@ -11,6 +12,7 @@ import { asNode, asNodes } from '../ast.ts'
 import { findIslands, nameDefault } from '../islands.ts'
 import type { ReactiveLookup } from '../reactive-imports.ts'
 import { nameOf } from '../routes.ts'
+import type { Refusal } from '../targets/rule.ts'
 import { EXIT } from './answers.ts'
 import { isCodecLiteral } from './codecs.ts'
 import { constantBinding, fileConstant, stateBinding, TopLevel } from './constants.ts'
@@ -25,7 +27,7 @@ import {
   Scope,
   unwrapTs,
 } from './emit.ts'
-import { HINT, PortableError } from './errors.ts'
+import { PortableError } from './errors.ts'
 import { objectTypes } from './form-types.ts'
 import { handler } from './handler.ts'
 import { jobRun, type ModuleKind, moduleKind, runtimePair, rustModName } from './kind.ts'
@@ -40,6 +42,9 @@ import {
   routeHooks,
 } from './options.ts'
 import { boxedName, callsItself } from './recursion.ts'
+import { CONTEXT } from './rules/context.ts'
+import { LANGUAGE } from './rules/language.ts'
+import { MODULES } from './rules/modules.ts'
 import { emitStore, preferenceName, storeOf } from './store-module.ts'
 import { checkTopLevel, isStyle } from './top-level.ts'
 import { javaScript, unresolved } from './unresolved.ts'
@@ -114,7 +119,8 @@ export function scanModule(
 ): ModuleScan {
   const parsed = parseSync(file, source, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts' })
   const fatal = parsed.errors.find((e) => e.severity === 'Error')
-  if (fatal) throw new PortableError(javaScript(file) ?? fatal.message, file, source, 0)
+  if (fatal)
+    throw new PortableError(javaScript(file) ?? MODULES.syntax(fatal.message), file, source, 0)
   const program = parsed.program
   if (!/\bssr\s*=\s*false\b/.test(source)) {
     const named = nameDefault(program, source)
@@ -158,15 +164,10 @@ export function scanModule(
     if (d.type === 'VariableDeclaration') {
       for (const v of d.declarations as Node[]) {
         if (v.id.type !== 'Identifier')
-          throw new PortableError(
-            'Destructuring at the top level is not portable: declare each name, `const limit = CONFIG.limit`.',
-            file,
-            source,
-            v.start,
-          )
+          throw new PortableError(MODULES.topPattern(), file, source, v.start)
         const name = v.id.name as string
         if (exported && kind === 'hooks' && name === 'drivers')
-          throw new PortableError(HINT.drivers, file, source, v.start)
+          throw new PortableError(MODULES.drivers(), file, source, v.start)
         if (exported && kind === 'hooks' && name === 'cdn') {
           scan.options.cdn = true
           continue
@@ -217,8 +218,8 @@ export function scanModule(
     if (d.type === 'ClassDeclaration')
       throw new PortableError(
         nameOf(d.superClass)?.startsWith('HTML')
-          ? 'A custom element is code for the browser: name its module in `elements` (fyrqo.config.ts), and the build loads it there.'
-          : HINT.class,
+          ? LANGUAGE.customElement()
+          : LANGUAGE.classDeclaration(),
         file,
         source,
         d.start,
@@ -232,22 +233,12 @@ export function scanModule(
         break
       case 'ExportAllDeclaration':
         if (stmt.exportKind === 'type') break
-        throw new PortableError(
-          'Re-exports are not portable. Declare each export in this module.',
-          file,
-          source,
-          stmt.start,
-        )
+        throw new PortableError(MODULES.exportAll(), file, source, stmt.start)
       case 'ExportNamedDeclaration':
         if (stmt.exportKind === 'type') break
         if (stmt.declaration) declare(stmt.declaration, true)
         else if (stmt.source)
-          throw new PortableError(
-            'Re-exports (`export … from`) are not portable. Declare the export in this module.',
-            file,
-            source,
-            stmt.start,
-          )
+          throw new PortableError(MODULES.exportFrom(), file, source, stmt.start)
         else
           for (const spec of stmt.specifiers as Node[]) {
             if (spec.exportKind === 'type') continue
@@ -287,13 +278,7 @@ export function scanModule(
             params: fn.params.length,
           })
           scan.exports.set('default', 'default')
-        } else
-          throw new PortableError(
-            'This default export is not portable: export it by a name, `export const config = …`.',
-            file,
-            source,
-            d.start,
-          )
+        } else throw new PortableError(MODULES.exportDefault(), file, source, d.start)
         break
       }
       default:
@@ -305,13 +290,7 @@ export function scanModule(
   for (const [name, at] of aliases) {
     const local = scan.locals.get(scan.exports.get(name) ?? '')
     if (!local && enums.has(scan.exports.get(name) ?? '')) continue
-    if (!local)
-      throw new PortableError(
-        `Re-export of \`${name}\` is not portable. Declare it in this module.`,
-        file,
-        source,
-        at.start,
-      )
+    if (!local) throw new PortableError(MODULES.exportImported(name), file, source, at.start)
     if (local.kind === 'const')
       readOption(scan.options, name, local.init ?? null, kind, file, source)
   }
@@ -508,7 +487,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     for (const spec of (node.specifiers ?? []) as Node[]) {
       if (spec.importKind === 'type') continue
       const local = spec.local.name as string
-      const fail = (why: string): never => {
+      const fail = (why: Refusal): never => {
         throw new PortableError(why, scan.file, scan.source, spec.start)
       }
       if (spec.type === 'ImportNamespaceSpecifier') {
@@ -534,8 +513,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       else if (src.startsWith('rust:')) {
         const crate = src.slice(5).replace(/-/g, '_').replace(/\//g, '::')
         const wrapper = options.rustExports?.get(`${crate}.${imported}`)
-        if (options.rustExports && !wrapper)
-          fail(`"${src}" has no \`#[fyrqo::export]\` function \`${imported}\`.`)
+        if (options.rustExports && !wrapper) fail(MODULES.rustExport(src, imported))
         scope.set(local, {
           kind: 'rust',
           path: `${crate}::${imported}`,
@@ -543,7 +521,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         })
       } else if (src.startsWith('.') || src.startsWith('/')) {
         const target = options.resolve(scan, src)
-        if (!target) return fail(unresolved(scan.file, src) ?? `Cannot resolve "${src}".`)
+        if (!target)
+          return fail(unresolved(scan.file, src) ?? MODULES.unresolved(`Cannot resolve "${src}".`))
         loads.add(target)
         const localName = target.exports.get(imported)
         const decl = localName ? target.locals.get(localName) : undefined
@@ -551,7 +530,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
           scope.set(local, { kind: 'enum' })
           continue
         }
-        if (!decl) return fail(`"${src}" has no portable export \`${imported}\`.`)
+        if (!decl) return fail(MODULES.noExport(src, imported))
         scope.set(local, bind(target, decl))
       } else scope.set(local, { kind: 'npm', source: src })
     }
@@ -571,7 +550,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       const b = bindingFor(scan, d) as { wrapper: string }
       if (options.rustExports && ![...options.rustExports.values()].includes(b.wrapper))
         throw new PortableError(
-          `runtime(): \`${d.rust}\` is not a \`#[fyrqo::export]\` function in the app's crates.`,
+          MODULES.runtimePair(String(d.rust)),
           scan.file,
           scan.source,
           d.node.start,
@@ -595,7 +574,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
           crateHookPath(scan, h.name, options.rustExports) === undefined
         )
           throw new PortableError(
-            `\`${h.name}\` in \`${d.name}\` must be a function declared in this module, or a \`#[fyrqo::${d.name}]\` function of a crate, to be portable.`,
+            MODULES.hookFunction(h.name, d.name),
             scan.file,
             scan.source,
             d.node.start,
@@ -606,7 +585,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     for (const h of Object.values(methodHooks).flat())
       if (scan.locals.get(h.name)?.kind !== 'fn')
         throw new PortableError(
-          `\`${h.name}\` in \`${d.name}\`'s hooks must be a function declared in this module to be portable.`,
+          MODULES.methodHook(h.name, d.name),
           scan.file,
           scan.source,
           d.node.start,
@@ -703,12 +682,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       const [c, data] = fn.params as Node[]
       const cp = c ? (c.type === 'TSParameterProperty' ? c.parameter : c) : undefined
       if (cp && cp.type !== 'Identifier')
-        throw new PortableError(
-          'Name the connection parameter (`conn`).',
-          ctx.file,
-          ctx.source,
-          cp.start,
-        )
+        throw new PortableError(CONTEXT.connectionName(), ctx.file, ctx.source, cp.start)
       if (cp) inner.set(cp.name, { kind: 'conn', rust: 'conn' })
       const binds = data ? em.bindPattern(data, 'data', inner) : ''
       out.push(

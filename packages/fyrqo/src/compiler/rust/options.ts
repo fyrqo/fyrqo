@@ -17,6 +17,7 @@ import { type Node, type Scope, unwrapTs } from './emit.ts'
 import { PortableError } from './errors.ts'
 import type { ModuleKind } from './kind.ts'
 import type { ModuleScan } from './module.ts'
+import { MODULES } from './rules/modules.ts'
 
 /** A hook named in `before` or `after`: a function of the module, run in the background or not. */
 export interface HookRef {
@@ -57,12 +58,7 @@ export function routeHandler(init: Node | null): Node | undefined {
 /** `[auth, background(audit)]` → the hooks it names; anything else is not portable. */
 export function hookRefs(init: Node | null, name: string, file: string, source: string): HookRef[] {
   const fail = (at: Node | null): never => {
-    throw new PortableError(
-      `Name each hook in \`${name}\`: \`export const ${name} = [auth, background(audit)]\`, each a function of this module.`,
-      file,
-      source,
-      at?.start ?? 0,
-    )
+    throw new PortableError(MODULES.hookNames(name), file, source, at?.start ?? 0)
   }
   if (init?.type !== 'ArrayExpression') return fail(init)
   const elements: (Node | null)[] = init.elements
@@ -174,12 +170,7 @@ export function renderOptionOf(
 ): { prerender?: boolean; revalidate?: RevalidateOptions; cache?: string } {
   const e = n ? unwrapTs(n) : undefined
   const fail = (example: string): never => {
-    throw new PortableError(
-      `Write \`${name}\` as a literal: ${example}.`,
-      file,
-      source,
-      e?.start ?? 0,
-    )
+    throw new PortableError(MODULES.optionLiteral(name, example), file, source, e?.start ?? 0)
   }
   if (name === 'prerender') {
     // `{ entries }` runs at build time, in TypeScript: the Rust runtime only needs to know it's prerendered.
@@ -204,12 +195,7 @@ export function renderOptionOf(
 export function rateLimitOf(n: Node | null | undefined, file: string, source: string): RateLimit {
   const e = n ? unwrapTs(n) : undefined
   const fail = (): never => {
-    throw new PortableError(
-      'Write `rateLimit` as a literal: `{ limit: 5, window: 60, key: "ip" }`.',
-      file,
-      source,
-      e?.start ?? 0,
-    )
+    throw new PortableError(MODULES.rateLimit(), file, source, e?.start ?? 0)
   }
   if (e?.type !== 'ObjectExpression') return fail()
   const out: Record<string, unknown> = {}
@@ -229,12 +215,7 @@ export function rateLimitOf(n: Node | null | undefined, file: string, source: st
 export function rulesLiteral(n: Node | null | undefined, file: string, source: string): Rules {
   const e = n ? unwrapTs(n) : undefined
   const fail = (why: string): never => {
-    throw new PortableError(
-      `Write \`rules\` as a literal (${why}): \`{ cache: { public: true, maxAge: 60 }, rateLimit: { limit: 5, window: 60 } }\`.`,
-      file,
-      source,
-      e?.start ?? 0,
-    )
+    throw new PortableError(MODULES.rules(why), file, source, e?.start ?? 0)
   }
   const value = rulesValue(e)
   if (value === undefined)
@@ -273,12 +254,7 @@ export function idempotentOf(
 ): number | null {
   const e = n ? unwrapTs(n) : undefined
   const fail = (): never => {
-    throw new PortableError(
-      'Write `idempotent` as `{}` or with a positive integer in seconds, e.g. `{ ttl: 3600 }`.',
-      file,
-      source,
-      e?.start ?? 0,
-    )
+    throw new PortableError(MODULES.idempotent(), file, source, e?.start ?? 0)
   }
   if (e?.type !== 'ObjectExpression') return fail()
   let ttl: number | null = null
@@ -311,12 +287,7 @@ export function routeHooks(
   for (const p of props) {
     const key: unknown = p.type === 'Property' && !p.computed ? p.key?.name : undefined
     if ((key === 'before' || key === 'after') && pageAction)
-      throw new PortableError(
-        "A page action's own `before` and `after` are not portable: export them from the page instead.",
-        file,
-        source,
-        p.start,
-      )
+      throw new PortableError(MODULES.actionHooks(), file, source, p.start)
     if (key === 'before' || key === 'after') out[key] = hookRefs(p.value, key, file, source)
     // The method's own route rules (RFC 0019 §7): read as a literal, like the module's.
     if (key === 'rules') out.rules = rulesLiteral(p.value, file, source)
