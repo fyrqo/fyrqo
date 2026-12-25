@@ -1,0 +1,214 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { compileRustApp } from '../../src/compiler/rust/index.ts'
+
+const roots: string[] = []
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+/** Compiles an app of these files in `src`. What stays is given as `file label: code`. */
+async function compile(files: Record<string, string>, beside = true) {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-beside-'))
+  roots.push(root)
+  for (const [path, source] of Object.entries(files)) {
+    const file = join(root, 'src', path)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, source)
+  }
+  const app = await compileRustApp({ root, srcDir: join(root, 'src'), beside })
+  const staying = [...app.staying].flatMap(([file, units]) =>
+    units.map((u) => `${file.slice(root.length + 5)} ${u.label}: ${u.code}`),
+  )
+  return { code: app.code, staying, units: [...app.staying.values()].flat() }
+}
+
+const SERVER = "import { json } from 'fyrqo/server'\n"
+const ROUTE = 'routes/api/x/+server.ts'
+/** What stays of a handler with this body. */
+const handler = async (body: string, top = '') =>
+  (
+    await compile({ [ROUTE]: `${SERVER}${top}\nexport const GET = async (ctx) => { ${body} }` })
+  ).staying.map((line) => line.slice(ROUTE.length + 1))
+const MARKED = "import { marked } from 'marked'"
+
+describe('an expression stays by itself', () => {
+  test('a call of a package, with the values it uses', async () => {
+    const { code, units } = await compile({
+      [ROUTE]: `${SERVER}${MARKED}\nexport const GET = async (ctx) => {\n  return json({ html: marked(ctx.params.text) })\n}`,
+    })
+    expect(units).toEqual([
+      {
+        id: `src/${ROUTE}#0`,
+        code: '($0) => (marked($0))',
+        label: 'marked(ctx.params.text)',
+        line: 4,
+        reason: expect.stringContaining('`marked` comes from "marked"'),
+      },
+    ])
+    expect(code).toContain(`fyrqo::beside::call("src/${ROUTE}#0", vec![`)
+    expect(code).toContain('.beside("beside.js")')
+  })
+
+  test.each([
+    ['return json(await marked(ctx.params.a))', 'async ($0) => (await marked($0))'],
+    [
+      'return json(marked(ctx.params.a, { gfm: true }).trim())',
+      '($0) => (marked($0, { gfm: true }).trim())',
+    ],
+    [
+      'const n = 2; return json(marked.lexer(ctx.params.a, n)[0].text)',
+      '($0, $1) => (marked.lexer($0, $1)[0].text)',
+    ],
+    ["const word = 'a'; return json(marked({ word }))", '($0) => (marked($0))'],
+    [
+      'const word = 1; return json(marked([1], (x) => x + word))',
+      '($0) => (marked([1], (x) => x + $0))',
+    ],
+    [
+      'const word = 1; return json(marked((x) => ({ x, word })))',
+      '($0) => (marked((x) => ({ x, word: $0 })))',
+    ],
+    ['return json(/a+/.test(ctx.params.a))', '($0) => (/a+/.test($0))'],
+    ["const t = 'a'; return json(t.normalize())", '($0) => ($0.normalize())'],
+  ])('%s', async (body, code) => {
+    const [only, ...more] = await handler(body, MARKED)
+    expect(more).toEqual([])
+    expect(only?.slice(only.search(/: (async )?\(\$/) + 2)).toBe(code)
+  })
+
+  test('what Rust has is compiled inside of it, and around it', async () => {
+    const { code, units } = await compile({
+      [ROUTE]: `${SERVER}${MARKED}\nexport const GET = async (ctx) => {\n  const post = await ctx.kv.get('post')\n  return json([marked(post.text.toUpperCase())].map((x) => x + '!'))\n}`,
+    })
+    expect(units.map((u) => u.code)).toEqual(['($0) => (marked($0))'])
+    expect(code).toContain('upper')
+  })
+
+  test('constants: written out they are on both sides, others are passed', async () => {
+    const top = `${MARKED}\nconst OPTIONS = { gfm: true }\nconst STARTED = Date.now()`
+    expect(await handler('return json(marked(ctx.params.a, OPTIONS, STARTED))', top)).toEqual([
+      'marked(ctx.params.a, OPTIONS, STARTED): ($0, $1) => (marked($0, OPTIONS, $1))',
+    ])
+  })
+
+  test('a list in JSX: the package’s part stays, the rest is compiled', async () => {
+    const { units } = await compile({
+      'routes/+page.tsx': `import { chunk } from 'lodash-es'\nexport default function Page({ data }) {\n  return <ul>{chunk(data.rows, 2).map((row) => <li>{row[0]}</li>)}</ul>\n}`,
+    })
+    expect(units.map((u) => u.code)).toEqual(['($0) => (chunk($0, 2))'])
+  })
+})
+
+describe('a function stays whole', () => {
+  const lib = (code: string, use = 'await f(ctx.params.a)') =>
+    compile({
+      'lib/a.ts': code,
+      [ROUTE]: `${SERVER}import { f } from '../../../lib/a.ts'\nexport const GET = async (ctx) => json(${use})`,
+    })
+
+  test('when it can’t wait, and its callers wait for it', async () => {
+    const { code, staying } = await lib(
+      `${MARKED}\nexport const f = (t: string) => marked(t)`,
+      'f(ctx.params.a)',
+    )
+    expect(staying).toEqual(['lib/a.ts f(): f'])
+    expect(code).toMatch(/super::m_src_lib_a::f_f\([^;]*\)\.await\?/)
+    expect(code).toContain('Ok(fyrqo::beside::call("src/lib/a.ts#f", vec![p0]).await?)')
+  })
+
+  test('with an object of a package in it', async () => {
+    const { staying } = await lib(
+      "import Stripe from 'stripe'\nexport async function f(id: string) {\n  const client = new Stripe('key')\n  const found = await client.charges.retrieve(id)\n  return { id: found.id }\n}",
+    )
+    expect(staying).toEqual(['lib/a.ts f(): f'])
+  })
+
+  test('and the functions that call it without waiting, but not what waits for them', async () => {
+    const { staying } = await lib(
+      `${MARKED}\nconst inner = (t: string) => marked(t)\nconst outer = (t: string) => inner(t) + '!'\nconst other = (n: number) => n * 2\nexport const f = async (t: string) => ({ html: outer(t), n: other(2) })`,
+    )
+    expect(staying).toEqual(['lib/a.ts inner(): inner', 'lib/a.ts outer(): outer'])
+  })
+
+  test('across files', async () => {
+    const { staying } = await compile({
+      'lib/a.ts': `${MARKED}\nexport const html = (t: string) => marked(t)`,
+      'lib/index.ts': "export * from './a.ts'",
+      'lib/b.ts':
+        "import { html } from './index.ts'\nexport const page = (t: string) => '<main>' + html(t)",
+      [ROUTE]: `${SERVER}import { page } from '../../../lib/b.ts'\nexport const GET = async () => json(page('a'))`,
+    })
+    expect(staying.sort()).toEqual(['lib/a.ts html(): html', 'lib/b.ts page(): page'])
+  })
+})
+
+test('a constant stays with the code that uses it', async () => {
+  const top =
+    "import { z } from 'zod'\nconst Body = z.object({ a: z.string() })\nconst LIMIT = Body.shape"
+  expect(await handler('return json(Body.parse(await ctx.request.json()))', top)).toEqual([
+    'Body.parse(await ctx.request.json()): ($0) => (Body.parse($0))',
+  ])
+})
+
+describe('the build still stops', () => {
+  const stops = (files: Record<string, string>, message: string) =>
+    expect(compile(files)).rejects.toThrow(message)
+  const get = (body: string, top = '') => ({
+    [ROUTE]: `${SERVER}${top}\nexport const GET = async (ctx) => { ${body} }`,
+  })
+
+  test('without the option, as before', async () => {
+    const files = get('return json(marked(ctx.params.a))', MARKED)
+    await expect(compile(files, false)).rejects.toThrow('`marked` comes from "marked"')
+  })
+
+  test('for a handler that holds an object of a package', () =>
+    stops(
+      get("const c = new Stripe('k'); return json(await c.a())", "import Stripe from 'stripe'"),
+      'new Stripe()',
+    ))
+
+  test('for a change of a value of the program', async () => {
+    await stops(get('const xs = [1]; xs.push(2); return json(xs)'), '`.push()`')
+    await stops(
+      get('let n = 1; return json(marked(() => { n = 2 }))', MARKED),
+      '`marked` comes from',
+    )
+    await stops(get('const o = {}; Object.assign(o, { a: 1 }); return json(o)'), 'Object.assign')
+  })
+
+  test('for what is wrong on every runtime', () =>
+    stops(get('return json(await useStore(1))', "import { useStore } from 'fyrqo/store'"), ''))
+
+  test('for state that both sides would keep', async () => {
+    const lib = `${MARKED}\nlet n = 0\nexport const next = () => { n += 1; return n }\nexport const html = () => marked(String(next()))`
+    const files = {
+      'lib/a.ts': lib,
+      [ROUTE]: `${SERVER}import { html, next } from '../../../lib/a.ts'\nexport const GET = async () => json([html(), next()])`,
+    }
+    await stops(files, '`n` is used by compiled code and by `html`')
+    const time = lib.replace('let n = 0', 'const n = Date.now()').replace('n += 1; ', '')
+    await stops({ ...files, 'lib/a.ts': time }, '`n` is used by compiled code and by `html`')
+    // Only the JavaScript keeps it: nothing of the program reads it.
+    const alone = await compile({
+      ...files,
+      [ROUTE]: `${SERVER}import { html } from '../../../lib/a.ts'\nexport const GET = async () => json(html())`,
+    })
+    expect(alone.staying).toEqual(['lib/a.ts html(): html'])
+  })
+
+  test('for what needs the request there', async () => {
+    const i18n = "import { locale } from 'fyrqo/i18n'"
+    const lib = `${MARKED}\n${i18n}\nexport const f = () => marked(locale())`
+    await stops(
+      {
+        'lib/a.ts': lib,
+        [ROUTE]: `${SERVER}import { f } from '../../../lib/a.ts'\nexport const GET = async () => json(f())`,
+      },
+      '`locale` of "fyrqo/i18n" needs the request or the server',
+    )
+  })
+})

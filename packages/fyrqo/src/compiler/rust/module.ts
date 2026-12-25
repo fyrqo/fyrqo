@@ -13,11 +13,10 @@ import { findIslands, nameDefault } from '../islands.ts'
 import type { ReactiveLookup } from '../reactive-imports.ts'
 import { nameOf } from '../routes.ts'
 import type { Refusal } from '../targets/rule.ts'
-import { EXIT } from './answers.ts'
+import { type Beside, orStays, stayingBinding, stayingFn } from './beside.ts'
 import { isCodecLiteral } from './codecs.ts'
 import { constantBinding, fileConstant, stateBinding, TopLevel } from './constants.ts'
 import {
-  type About,
   type Binding,
   type EmitContext,
   Emitter,
@@ -29,6 +28,7 @@ import {
 } from './emit.ts'
 import { PortableError } from './errors.ts'
 import { objectTypes } from './form-types.ts'
+import { boxedFn, fnBody, plainFn } from './functions.ts'
 import { handler } from './handler.ts'
 import { jobRun, type ModuleKind, moduleKind, runtimePair, rustModName } from './kind.ts'
 import { given, propsOf, type Shape } from './members.ts'
@@ -41,7 +41,7 @@ import {
   routeHandler,
   routeHooks,
 } from './options.ts'
-import { boxedName, callsItself } from './recursion.ts'
+import { callsItself } from './recursion.ts'
 import { BUILD_FILE, exported, importOf, passedOn, type Reexport } from './reexports.ts'
 import { CONTEXT } from './rules/context.ts'
 import { LANGUAGE } from './rules/language.ts'
@@ -403,6 +403,8 @@ export interface EmitOptions {
   resolve: (scan: ModuleScan, source: string) => ModuleScan | undefined
   /** `resolve` knows the packages that are compiled too, not only relative imports. */
   packages?: boolean
+  /** Keeps what Rust refuses in the JavaScript beside the program. Without it, the build stops there. */
+  beside?: Beside
   /** Islands that failed to translate: rendered client-only. Filled in. */
   clientOnlyIslands?: string[]
   /** See `EmitContext`. Filled in. */
@@ -468,6 +470,7 @@ const HEADER =
   '#[allow(non_upper_case_globals, unused_variables, unused_mut, unused_labels, unused_braces, unused_parens, non_snake_case, unreachable_code, dead_code, unused_imports, clippy::all)]'
 
 export function emitModule(scan: ModuleScan, options: EmitOptions): string {
+  const { beside } = options
   checkTopLevel(scan, options)
   const ctx: EmitContext = {
     file: scan.file,
@@ -477,6 +480,9 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     tsOnly: options.tsOnly,
     ...(options.bindings ? { bindings: options.bindings } : {}),
     ...(options.codecs ? { codecs: true } : {}),
+    ...(beside
+      ? { beside: (em, node, at, why) => beside.expression(em, node, at, scan, why) }
+      : {}),
   }
   const scope = new Scope()
   const out: string[] = []
@@ -485,6 +491,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     (d.kind === 'component' || (d.kind === 'fn' && !!d.async)) &&
     callsItself(m, d.name, options.resolve)
   const bind = (m: ModuleScan, d: Decl): Binding => {
+    if (beside?.why(m, d.name))
+      return d.kind === 'fn' ? stayingBinding(m, d) : { kind: 'stays', name: d.name }
     const b = bindingFor(m, d)
     return (b.kind === 'fn' || b.kind === 'component') && boxed(m, d) ? { ...b, boxed: true } : b
   }
@@ -625,8 +633,16 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       out.push(...emitStore(store, ctx, scope))
       continue
     }
+    if (beside?.why(scan, d.name)) {
+      out.push(...stayingFn(scan, d))
+      continue
+    }
     if (d.kind === 'const' || d.kind === 'state') {
-      out.push(...(d.kind === 'const' ? top.constant(d.name, d.init) : top.state(d.name, d.init)))
+      out.push(
+        ...orStays(scan, d, beside, () =>
+          d.kind === 'const' ? top.constant(d.name, d.init) : top.state(d.name, d.init),
+        ),
+      )
       continue
     }
     const fn = d.fn as Node
@@ -729,46 +745,12 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       )
     } else {
       const runs = given(scan.kind, exported)
-      const list: Node[] = fn.params
-      // What the runtime gives is a parameter of the Rust function whether the app's takes it or not.
-      const params = Array.from(
-        { length: Math.max(list.length, runs ? 1 : 0) },
-        (_, i) => `p${i}: fyrqo::Value`,
-      )
-      if (runs?.ctx) params.unshift('ctx: std::sync::Arc<fyrqo::Ctx>')
-      const async = !!d.async || runs?.ctx !== undefined
-      const em = new Emitter(ctx, { async, ret: [{ kind: 'own' }], island: false })
-      const inner = scope.child()
-      if (runs?.ctx) inner.set('\0ctx', { kind: 'ctx', rust: 'ctx', app: runs.ctx === 'app' })
-      const about: About = runs ? { shape: runs.shape, known: 'object' } : {}
-      const binds = list.map((p, i) => em.bindPattern(p, `p${i}`, inner, i === 0 ? about : {}))
-      const result = `fyrqo::Result<fyrqo::Value, ${EXIT}>`
-      out.push(
-        `pub ${async ? 'async ' : ''}fn ${rustName}(${params.join(', ')}) -> ${result} { ${runs ? 'load()?; ' : ''}${fnBody(em, fn, inner, binds.join(''))} }`,
-      )
-      if (!runs?.ctx && boxed(scan, d)) out.push(boxedFn(rustName, params, result))
+      const emit = () => plainFn(ctx, scope, fn, rustName, !!d.async, runs, boxed(scan, d))
+      out.push(...(runs ? emit() : orStays(scan, d, beside, emit)))
     }
   }
   out.push(top.load())
   return `${HEADER}\npub mod ${scan.rust} {\n${out.join('\n\n')}\n}\n`
-}
-
-/** `fn boxed_f_tree(…) -> BoxFuture<…>`: its future is `Send` or not, which Rust can't ask inside `f_tree`. */
-const boxedFn = (rustName: string, params: readonly string[], result: string): string => {
-  const names = params.map((p) => p.slice(0, p.indexOf(':'))).join(', ')
-  return `pub fn ${boxedName(rustName)}(${params.join(', ')}) -> fyrqo::BoxFuture<'static, ${result}> { Box::pin(${rustName}(${names})) }`
-}
-
-/** A function's body. `binds`: its parameters, whose defaults run after the check, as they may call it again. */
-function fnBody(em: Emitter, fn: Node, scope: Scope, binds = ''): string {
-  if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
-    em.keep(fn.body)
-    em.gives(fn.body)
-    return em.guarded(`${binds} ${em.result(em.expr(fn.body, scope))}`)
-  }
-  return em.guarded(
-    `${binds} ${em.block(fn.body.body, scope)}\n#[allow(unreachable_code)] Ok(fyrqo::Value::Undefined)`,
-  )
 }
 
 /** A component's body. `shape`: the members of the props the runtime gives it. */

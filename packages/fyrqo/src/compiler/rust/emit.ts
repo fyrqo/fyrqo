@@ -54,10 +54,12 @@ import {
   withContextFields,
 } from './members.ts'
 import { type Method, methodOf } from './methods.ts'
+import { chainOf } from './outline.ts'
 import { type Source, warnOfPassed } from './passed.ts'
 import { callsGiven, PROMISE_METHODS, shownIn } from './promises.ts'
 import type { Origin } from './reads.ts'
 import { boxedName } from './recursion.ts'
+import { BESIDE } from './rules/beside.ts'
 import { COMPONENTS, CONTEXT, notPortableBinding } from './rules/context.ts'
 import { FETCH } from './rules/fetch.ts'
 import { foreign, hasInstead, LANGUAGE, lacking, lacks } from './rules/language.ts'
@@ -114,7 +116,16 @@ export type Binding =
   | { kind: 'accessor'; rust: string }
   /** `boxed`: it can come to call itself, so its future is boxed (`recursion.ts`). */
   | { kind: 'component'; path: string; boxed?: true }
-  | { kind: 'fn'; path: string; async: boolean; params: number; boxed?: true; source?: Source }
+  /** `stays`: it runs in the JavaScript beside the program, so a call of it always waits. */
+  | {
+      kind: 'fn'
+      path: string
+      async: boolean
+      params: number
+      boxed?: true
+      source?: Source
+      stays?: true
+    }
   | { kind: 'builtin'; name: string }
   | { kind: 'rust'; path: string /** `#[fyrqo::export]` JSON wrapper. */; wrapper?: string }
   /** `app`: the context of no request that `onStart` and `onStop` get, which holds the stores. */
@@ -129,6 +140,8 @@ export type Binding =
   /** From a package. `whole`: a module of its own, `import * as name`, from anywhere. */
   | { kind: 'npm'; source: string; whole?: true }
   | { kind: 'enum' }
+  /** A constant that stays JavaScript beside the program (`beside.ts`). */
+  | { kind: 'stays'; name: string }
   | { kind: 'state'; rust: string; init: string }
   /** `preference()` from `fyrqo/store`: its `.value` is the reader's, read while rendering. */
   | { kind: 'preference'; name: string }
@@ -148,6 +161,10 @@ export class Scope {
   }
   set(name: string, b: Binding): void {
     this.vars.set(name, b)
+  }
+  /** Whether the module itself binds `name`, and nothing nearer does. */
+  topLevel(name: string): boolean {
+    return this.parent ? !this.vars.has(name) && this.parent.topLevel(name) : this.vars.has(name)
   }
   child(): Scope {
     return new Scope(this)
@@ -349,6 +366,8 @@ export interface EmitContext {
   types?: ObjectTypes
   /** What only the TypeScript runtime does as the code has it, for the build's warnings. Filled in. */
   tsOnly?: string[] | undefined
+  /** The call of an expression that Rust refuses, where it can stay JavaScript beside the program. */
+  beside?: (em: Emitter, node: Node, scope: Scope, why: PortableError) => string | undefined
 }
 
 /** Compiles expressions and statements of one function. */
@@ -368,6 +387,8 @@ export class Emitter {
   private grows = new Set<AnyNode>()
   /** The variables the function returns or throws, read at its first block. */
   private leaving: Set<unknown> | undefined
+  /** The parts of chains being emitted: what is refused in one stays with the whole chain, not by itself. */
+  private links = new Set<AnyNode>()
   /** The function calls one of the app, or renders a component: so it may be on its way to itself. */
   calls = false
   constructor(
@@ -607,6 +628,29 @@ export class Emitter {
 
   expr(node: Node, scope: Scope): string {
     const e = unwrapTs(withContextFields(node, scope))
+    return this.ctx.beside ? this.orBeside(e, scope) : this.portable(e, scope)
+  }
+
+  /** The Rust of `e`, or a call of it where it stays JavaScript: `dayjs(d).format('D')` as a whole. */
+  private orBeside(e: Node, scope: Scope): string {
+    const inside = this.links.has(e)
+    const parts = chainOf(e)
+    for (const part of parts) this.links.add(part)
+    try {
+      return this.portable(e, scope)
+    } catch (error) {
+      if (inside || !(error instanceof PortableError)) throw error
+      const call = this.ctx.beside?.(this, e, scope, error)
+      if (call !== undefined) return call
+      // Not as a whole (it makes JSX, for one): then the last call that it goes on from.
+      const last = parts.findIndex((part) => /^(Await|Call)Expression$/.test(part.type))
+      if (last < 0) throw error
+      for (const part of parts.slice(0, last + 1)) this.links.delete(part)
+      return this.portable(e, scope)
+    }
+  }
+
+  private portable(e: Node, scope: Scope): string {
     switch (e.type) {
       case 'Literal':
         return this.literalExpr(e)
@@ -711,6 +755,8 @@ export class Emitter {
         return `${b.rust}.get(${b.init})`
       case 'npm':
         return this.fail(e, foreign(name, b))
+      case 'stays':
+        return this.fail(e, BESIDE.constant(name))
       case 'closure':
         return this.fail(e, LANGUAGE.functionName(name))
       case 'field':
@@ -1017,7 +1063,10 @@ export class Emitter {
     }
     while (args.length < fn.params) args.push(U)
     const call = `${fn.boxed ? boxedName(fn.path) : fn.path}(${args.join(', ')})`
-    return fn.async ? this.settled(e, call) : call
+    if (!fn.stays || fn.async) return fn.async ? this.settled(e, call) : call
+    // Its caller goes on without waiting in JavaScript: it has the answer at once there.
+    if (!this.fn.async || this.fn.island) this.fail(e, BESIDE.calls(unwrapTs(e.callee).name))
+    return `${call}.await`
   }
 
   private call(e: Node, scope: Scope): string {

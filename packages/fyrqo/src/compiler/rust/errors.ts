@@ -16,7 +16,14 @@ export class PortableError extends Error {
   readonly rule: Rule
   /** What is said of it, without the place. */
   readonly reason: string
-  constructor(refusal: Refusal, file: string, source: string, start: number) {
+  /** `and` has said more already. */
+  noted = false
+  constructor(
+    refusal: Refusal,
+    file: string,
+    private readonly source: string,
+    private readonly start: number,
+  ) {
     const { line, column } = position(source, start)
     const lines = source.split('\n')
     const frame = [line - 1, line, line + 1]
@@ -32,5 +39,13 @@ export class PortableError extends Error {
     this.file = file
     this.line = line
     this.column = column
+  }
+
+  /** The same with more to say. */
+  and(note: string): PortableError {
+    const refusal = { rule: this.rule, text: `${this.reason} ${note}` }
+    const error = new PortableError(refusal, this.file, this.source, this.start)
+    error.noted = true
+    return error
   }
 }

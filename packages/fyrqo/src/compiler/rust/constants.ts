@@ -25,7 +25,7 @@ function isLocalized(value: unknown): boolean {
 }
 
 /** Whether a value is written out in the code: a literal, or an array or an object of such. */
-function isData(node: Node): boolean {
+export function isData(node: Node): boolean {
   const e = unwrapTs(node)
   const elements: (Node | null)[] = e.elements ?? []
   const properties: Node[] = e.properties ?? []
