@@ -1,10 +1,12 @@
 /** `export const rateLimit` and `connections` of a channel, from their literals to the Rust channel. */
+
 import type { RateLimit } from '#router/rules'
 import { unwrapTs } from '../ast.ts'
 import type { Node } from './emit.ts'
 import { PortableError } from './errors.ts'
 import type { ModuleScan } from './module.ts'
 import { literalOf } from './options.ts'
+import { MODULES } from './rules/modules.ts'
 
 type Limits = Pick<ModuleScan['options'], 'rateLimit' | 'connections'>
 
@@ -28,12 +30,7 @@ export function channelLimit(
   const e = init ? unwrapTs(init) : undefined
   const fail = (): never => {
     const shape = messages ? "{ limit: 30, window: 10, key: 'ip' }" : "{ limit: 5, key: 'ip' }"
-    throw new PortableError(
-      `Write \`${name}\` of a channel as a literal, in whole numbers: \`${shape}\`.`,
-      file,
-      source,
-      e?.start ?? 0,
-    )
+    throw new PortableError(MODULES.channelLimit(name, shape), file, source, e?.start ?? 0)
   }
   if (e?.type !== 'ObjectExpression') return fail()
   const out = new Map<string, unknown>()

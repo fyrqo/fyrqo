@@ -28,6 +28,7 @@ export const VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--route',
   '--min',
   '--from',
+  '--target',
 ])
 
 const LISTS = ['--include', '--exclude']
@@ -70,6 +71,7 @@ const OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
   ['routes', ['--service', '--runtime', ...LISTS]],
   ['jobs', ['--service', '--limit']],
   ['check', ['--json']],
+  ['packages', ['--target', '--check']],
   ['doctor', ['--json']],
   ['info', ['--json']],
   ['sync', ['--workspace', '--workspace-member', '--runtime', '--cf-env']],

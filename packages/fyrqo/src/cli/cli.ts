@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve, sep } from 'node:path'
 import {
   BODY_LIMIT,
@@ -10,7 +10,7 @@ import {
 import { SERVICE_PARALLEL } from '#config/defaults-services'
 import { FEATURE_PACKAGES } from '#config/packages'
 import { deployLists } from '#config/paths'
-import { add } from './add.ts'
+import { add, equivalents } from './add.ts'
 import { apiCommand } from './api-command.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { channelFiles } from './build.ts'
@@ -36,6 +36,7 @@ import { migrateTypedRoutes } from './migrate.ts'
 import { dataForTypes } from './native-data.ts'
 import { migrateOnePackage } from './one-package.ts'
 import { checkOptions, pathsOption, VALUE_FLAGS } from './options.ts'
+import { PACKAGES_FILE } from './out-dir.ts'
 import { writePluginTypes } from './plugins.ts'
 import { preview } from './preview.ts'
 import { findingText } from './project-needs.ts'
@@ -81,6 +82,13 @@ const PRODUCTION = new Set([
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name)
   return i >= 0 ? args[i + 1] : args.find((s) => s.startsWith(`${name}=`))?.slice(name.length + 1)
+}
+
+/** Brings `fyrqo.packages.json` up to date, in an app that has one. */
+async function refreshPackages(root: string): Promise<void> {
+  if (!existsSync(join(root, PACKAGES_FILE))) return
+  const { updatePackages } = await import('./package-list.ts')
+  if (updatePackages(root, VERSION)) console.log(`  ${PACKAGES_FILE} updated`)
 }
 
 /**
@@ -202,6 +210,7 @@ export async function run(argv: string[], enter: (root: string) => void = () => 
           `[fyrqo] No service "${name}": the config has ${Object.keys(config.services).join(', ') || 'no services'}.`,
         )
     if (command === 'build') {
+      await refreshPackages(root)
       const options = {
         sbom: args.includes('--sbom'),
         version: VERSION,
@@ -224,6 +233,19 @@ export async function run(argv: string[], enter: (root: string) => void = () => 
       parallel,
       ...(single === service ? { config } : {}),
     })
+  }
+  if (command === 'packages') {
+    const { packagesCommand } = await import('./package-list.ts')
+    const config = await loadConfig(root, 'dev', overrides)
+    const ok = packagesCommand(root, VERSION, {
+      names: requested,
+      target: flag(args, '--target'),
+      check: args.includes('--check'),
+      equivalents: equivalents(config),
+      log: (m) => console.log(m),
+    })
+    if (!ok) process.exitCode = 1
+    return
   }
   if (command === 'mcp') {
     const { mcp } = await import('./mcp.ts')
@@ -419,6 +441,7 @@ export async function run(argv: string[], enter: (root: string) => void = () => 
       cargo: cargoBin(),
       fyrqoDep: fyrqoDep('fyrqo', localCrates(config.rust.fyrqo)),
     })
+    await refreshPackages(root)
     return
   }
   if (command === 'tauri') {

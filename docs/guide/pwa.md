@@ -2,7 +2,7 @@
 title: PWA & icons
 description: Every app icon from one image, and an installable app that opens offline, from two options in fyrqo.config.ts, on every host and both runtimes.
 section: Deploy
-order: 6
+order: 7
 ---
 
 # PWA & icons

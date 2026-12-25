@@ -1,6 +1,7 @@
 import { type EmitContext, Emitter, type Node, type Scope } from './emit.ts'
 import { PortableError } from './errors.ts'
 import { CTX_OPAQUE, shapeOfName } from './members.ts'
+import { MODULES } from './rules/modules.ts'
 
 /** An after hook may rename the response it receives. Keep that binding for implicit returns. */
 function bindAfter(ctx: EmitContext, p: Node, inner: Scope): { given: string; binds: string } {
@@ -8,12 +9,7 @@ function bindAfter(ctx: EmitContext, p: Node, inner: Scope): { given: string; bi
   let binds = ''
   const pat = p.type === 'TSParameterProperty' ? p.parameter : p
   if (pat.type !== 'ObjectPattern')
-    throw new PortableError(
-      'Write an `after` hook as `({ ctx, response }) => …` to be portable.',
-      ctx.file,
-      ctx.source,
-      pat.start,
-    )
+    throw new PortableError(MODULES.afterForm(), ctx.file, ctx.source, pat.start)
   const props: Node[] = pat.properties
   for (const prop of props) {
     const key = prop.key?.name
@@ -23,13 +19,7 @@ function bindAfter(ctx: EmitContext, p: Node, inner: Scope): { given: string; bi
       given = `res_${local}`
       inner.set(local, { kind: 'response', rust: given })
       binds += `let mut ${given} = response;`
-    } else
-      throw new PortableError(
-        'An `after` hook receives `{ ctx, response }`.',
-        ctx.file,
-        ctx.source,
-        prop.start,
-      )
+    } else throw new PortableError(MODULES.afterNames(), ctx.file, ctx.source, prop.start)
   }
   return { given, binds }
 }
@@ -64,24 +54,13 @@ export function handler(
     const pat = p.type === 'TSParameterProperty' ? p.parameter : p
     if (kind === 'hook') {
       if (pat.type !== 'ObjectPattern')
-        throw new PortableError(
-          'Write `handle` as `async ({ ctx, resolve }) => …` to be portable.',
-          ctx.file,
-          ctx.source,
-          pat.start,
-        )
+        throw new PortableError(MODULES.handleForm(), ctx.file, ctx.source, pat.start)
       for (const prop of pat.properties as Node[]) {
         const key = prop.key?.name
         const local = prop.value?.type === 'Identifier' ? prop.value.name : undefined
         if (key === 'ctx' && local) inner.set(local, { kind: 'ctx', rust: 'ctx' })
         else if (key === 'resolve' && local) inner.set(local, { kind: 'resolve' })
-        else
-          throw new PortableError(
-            '`handle` receives `{ ctx, resolve }`.',
-            ctx.file,
-            ctx.source,
-            prop.start,
-          )
+        else throw new PortableError(MODULES.handleNames(), ctx.file, ctx.source, prop.start)
       }
     } else if (pat.type === 'Identifier') inner.set(pat.name, { kind: 'ctx', rust: 'ctx' })
     else {
@@ -99,12 +78,7 @@ export function handler(
           )
         })
       )
-        throw new PortableError(
-          'Destructure only context data fields. Use session, stores and request directly on ctx.',
-          ctx.file,
-          ctx.source,
-          pat.start,
-        )
+        throw new PortableError(MODULES.contextPattern(), ctx.file, ctx.source, pat.start)
       const shape = shapeOfName('\0ctx', inner)
       binds = em.bindPattern(pat, 'ctx.to_value()', inner, { shape, known: 'object' })
     }

@@ -2,7 +2,7 @@
 title: Containers & Kubernetes
 description: Run the built server in a container as a non-root user on a read-only filesystem, with liveness and readiness probes, graceful shutdown and several replicas on Kubernetes.
 section: Deploy
-order: 8
+order: 9
 ---
 
 # Containers & Kubernetes

@@ -11,23 +11,22 @@
  *
  * `fetchPublic` from `fyrqo/server` takes and gives the same.
  */
+
 import { unwrapTs } from '../ast.ts'
+import type { Refusal } from '../targets/rule.ts'
 import { EXIT } from './answers.ts'
 import type { Node, Scope } from './emit.ts'
+import { FETCH } from './rules/fetch.ts'
 
 /** What this module needs of the emitter. */
 export interface FetchEmitter {
   expr(node: Node, scope: Scope): string
-  fail(node: Node, message: string): never
+  fail(node: Node, refusal: Refusal): never
   /** `await node`, as the emitter compiles it. */
   awaited(node: Node, scope: Scope): string
 }
 
 const U = 'fyrqo::Value::Undefined'
-const SUBSET =
-  "Portable `fetch` takes a URL and an object literal of `method`, `headers`, `body`, `signal` and `redirect: 'follow'`."
-const RESPONSE_SUBSET =
-  'A fetch response is portable as `res.ok`, `res.status`, `res.statusText`, `res.headers.get(name)`, `await res.text()` and `await res.json()`.'
 const BODY_TYPES = new Set([
   'FormData',
   'Blob',
@@ -93,10 +92,7 @@ function signal(em: FetchEmitter, node: Node, scope: Scope): Signal {
     if (named && callee.property.name === 'timeout' && e.arguments.length === 1)
       return { ms: em.expr(e.arguments[0], scope) }
   }
-  return em.fail(
-    e,
-    'A portable `signal` is `ctx.request.signal` (the call ends with the request), `ctx.signal` in a job, or `AbortSignal.timeout(ms)`. `server.fetch.timeoutMs` bounds every call.',
-  )
+  return em.fail(e, FETCH.signal())
 }
 
 /** The options object: `{ method, headers, body }` as a value, and the signal. */
@@ -104,38 +100,26 @@ function options(em: FetchEmitter, node: Node | undefined, scope: Scope): [strin
   let until: Signal = { ms: U }
   if (!node) return [U, until]
   const o = unwrapTs(node)
-  if (o.type !== 'ObjectExpression')
-    em.fail(o, `${SUBSET} Write the options in the call, not in a variable.`)
+  if (o.type !== 'ObjectExpression') em.fail(o, FETCH.optionsVariable())
   const fields: string[] = []
   const properties: Node[] = o.properties
   for (const p of properties) {
     if (p.type === 'SpreadElement' || p.computed || p.kind !== 'init' || p.method)
-      em.fail(p, `${SUBSET} Spread and computed keys are not.`)
+      em.fail(p, FETCH.optionsSpread())
     const key: string = p.key.type === 'Identifier' ? p.key.name : String(p.key.value)
     const value = unwrapTs(p.value)
     if (key === 'signal') until = signal(em, value, scope)
     else if (key === 'redirect') {
-      if (value.type !== 'Literal' || value.value !== 'follow')
-        em.fail(
-          value,
-          "`redirect: 'manual'` (or `'error'`) is not portable: redirects are followed, up to `server.fetch.redirects`. To see a redirect itself, make the request in a `rust:` function.",
-        )
+      if (value.type !== 'Literal' || value.value !== 'follow') em.fail(value, FETCH.redirect())
     } else if (key === 'headers') {
-      if (value.type !== 'ObjectExpression')
-        em.fail(
-          value,
-          'Portable `headers` are an object literal (`{ authorization: token }`): a `Headers` object or a variable is not.',
-        )
+      if (value.type !== 'ObjectExpression') em.fail(value, FETCH.headers())
       fields.push(`("headers", ${em.expr(value, scope)})`)
     } else if (key === 'body') {
       if (value.type === 'NewExpression' && BODY_TYPES.has(unwrapTs(value.callee).name))
-        em.fail(
-          value,
-          `A \`${unwrapTs(value.callee).name}\` body is not portable: send text, such as \`JSON.stringify(data)\` with a \`content-type\` header. Binary and form bodies go through a \`rust:\` function.`,
-        )
+        em.fail(value, FETCH.body(unwrapTs(value.callee).name))
       fields.push(`("body", ${em.expr(value, scope)})`)
     } else if (key === 'method') fields.push(`("method", ${em.expr(value, scope)})`)
-    else em.fail(p, `\`${key}\` is not a portable fetch option. ${SUBSET}`)
+    else em.fail(p, FETCH.option(key))
   }
   return [fields.length ? `fyrqo::Value::object(vec![${fields.join(', ')}])` : U, until]
 }
@@ -144,19 +128,14 @@ function options(em: FetchEmitter, node: Node | undefined, scope: Scope): [strin
 export function fetchCall(em: FetchEmitter, call: Node, scope: Scope): string {
   const args: Node[] = call.arguments
   const [first, init, extra] = args
-  if (args.some((a) => a.type === 'SpreadElement')) em.fail(call, SUBSET)
-  if (!first) return em.fail(call, '`fetch` needs a URL.')
-  if (extra) em.fail(extra, SUBSET)
+  if (args.some((a) => a.type === 'SpreadElement')) em.fail(call, FETCH.spread())
+  if (!first) return em.fail(call, FETCH.noUrl())
+  if (extra) em.fail(extra, FETCH.extra())
   const url = unwrapTs(first)
   if (url.type === 'NewExpression') {
     const name = unwrapTs(url.callee).name
-    if (name === 'Request')
-      em.fail(
-        url,
-        '`fetch(new Request(…))` is not portable: pass the URL and an object literal of options.',
-      )
-    if (name === 'URL')
-      em.fail(url, 'Pass the URL as text, a template literal for one: `new URL()` is not portable.')
+    if (name === 'Request') em.fail(url, FETCH.request())
+    if (name === 'URL') em.fail(url, FETCH.url())
   }
   const [value, until] = options(em, init, scope)
   const target = `&${em.expr(url, scope)}, &${value}`
@@ -171,14 +150,9 @@ export function responseMember(em: FetchEmitter, e: Node, scope: Scope): void {
   if (e.computed || !isResponse(e.object, scope)) return
   const prop: string = e.property.name
   if (prop === 'ok' || prop === 'status' || prop === 'statusText') return
-  if (prop === 'headers')
-    em.fail(e, `Read a header with \`res.headers.get(name)\`. ${RESPONSE_SUBSET}`)
-  if (prop === 'body')
-    em.fail(
-      e,
-      '`res.body` (a stream) is not portable: read the body with `await res.text()` or `await res.json()`, within `server.fetch.responseBytes`.',
-    )
-  em.fail(e, `\`res.${prop}\` is not portable. ${RESPONSE_SUBSET}`)
+  if (prop === 'headers') em.fail(e, FETCH.responseHeaders())
+  if (prop === 'body') em.fail(e, FETCH.responseStream())
+  em.fail(e, FETCH.responseMember(prop))
 }
 
 /** `await res.text()` / `await res.json()`, or `undefined` when `call` is no such read. */
@@ -187,7 +161,7 @@ export function responseRead(em: FetchEmitter, call: Node, scope: Scope): string
   if (callee.type !== 'MemberExpression' || callee.computed) return undefined
   const m: string = callee.property.name
   if ((m !== 'text' && m !== 'json') || !isResponse(callee.object, scope)) return undefined
-  if (call.arguments.length > 0) em.fail(call.arguments[0], `\`.${m}()\` takes no arguments.`)
+  if (call.arguments.length > 0) em.fail(call.arguments[0], FETCH.noArguments(m))
   return `fyrqo::fetch::${m}(&${em.expr(callee.object, scope)}).await?`
 }
 
@@ -203,46 +177,27 @@ export function responseCall(em: FetchEmitter, call: Node, scope: Scope): string
     holder.property.name === 'headers'
   ) {
     if (!isResponse(holder.object, scope)) return undefined
-    if (m !== 'get')
-      em.fail(callee.property, `\`res.headers.${m}()\` is not portable. ${RESPONSE_SUBSET}`)
-    if (call.arguments.length !== 1) em.fail(call, '`res.headers.get()` takes the header name.')
+    if (m !== 'get') em.fail(callee.property, FETCH.headersMethod(m))
+    if (call.arguments.length !== 1) em.fail(call, FETCH.headerName())
     return `fyrqo::fetch::header(&${em.expr(holder.object, scope)}, &${em.expr(call.arguments[0], scope)})?`
   }
-  if (isFetchCall(holder, scope) && m === 'then')
-    em.fail(
-      callee.property,
-      '`.then()` is not portable: `const res = await fetch(…)`, then `await res.json()`.',
-    )
+  if (isFetchCall(holder, scope) && m === 'then') em.fail(callee.property, FETCH.chained())
   if (!isResponse(holder, scope)) return undefined
-  if (m === 'text' || m === 'json') em.fail(call, `Await the body: \`await res.${m}()\`.`)
+  if (m === 'text' || m === 'json') em.fail(call, FETCH.bodyAwait(m))
   if (m === 'arrayBuffer' || m === 'blob' || m === 'bytes' || m === 'formData')
-    em.fail(
-      callee.property,
-      `\`res.${m}()\` is not portable: portable code reads a body as text (\`await res.text()\`) or JSON. Binary bodies go through a \`rust:\` function.`,
-    )
-  if (m === 'clone')
-    em.fail(
-      callee.property,
-      '`res.clone()` is not portable: read the body once, and keep what you read.',
-    )
-  return em.fail(callee.property, `\`res.${m}()\` is not portable. ${RESPONSE_SUBSET}`)
+    em.fail(callee.property, FETCH.bodyBytes(m))
+  if (m === 'clone') em.fail(callee.property, FETCH.clone())
+  return em.fail(callee.property, FETCH.responseMethod(m))
 }
 
 /** `await Promise.all([a, b, …])`: each element awaited in a task of its own, all at once. */
 export function promiseAll(em: FetchEmitter, call: Node, scope: Scope): string {
   const list = call.arguments[0] ? unwrapTs(call.arguments[0]) : undefined
   if (list?.type !== 'ArrayExpression' || call.arguments.length !== 1)
-    return em.fail(
-      call,
-      '`Promise.all` is portable over an array literal: `await Promise.all([fetch(a), fetch(b)])`.',
-    )
+    return em.fail(call, FETCH.allList())
   const elements: (Node | null)[] = list.elements
   const tasks = elements.map((el) => {
-    if (!el || el.type === 'SpreadElement')
-      return em.fail(
-        el ?? list,
-        '`Promise.all` is portable over the calls written in the array, without holes or spread.',
-      )
+    if (!el || el.type === 'SpreadElement') return em.fail(el ?? list, FETCH.allHoles())
     return `Box::pin(async { Ok::<fyrqo::Value, ${EXIT}>(${em.awaited(el, scope)}) }) as fyrqo::BoxFuture<'_, fyrqo::Result<fyrqo::Value, ${EXIT}>>`
   })
   return `fyrqo::js::all(vec![${tasks.join(', ')}]).await?`

@@ -162,7 +162,7 @@ const LEFT_OUT: { why: string; text: RegExp; by: (text: string) => string }[] = 
   },
   {
     why: "the version of a service worker's caches: made of the names of built files, which are compared themselves",
-    text: /(?<=["'`][\w-]*)[0-9a-z]{9,13}(?=\.(?:pages|files)["'`])/g,
+    text: /(?<=["'`][\w-]*)[0-9a-z]{9,13}(?=\.(?:pages|files|personal)?["'`])/g,
     by: () => '<hash>',
   },
   {

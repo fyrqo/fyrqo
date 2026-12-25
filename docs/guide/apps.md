@@ -2,7 +2,7 @@
 title: Desktop & mobile apps
 description: Ship a Fyrqo app to Windows, macOS, Linux, Android and iOS with Tauri 2, with the backend running offline inside the app.
 section: Deploy
-order: 4
+order: 5
 ---
 
 # Desktop & mobile apps

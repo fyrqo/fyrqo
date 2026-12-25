@@ -4,6 +4,7 @@ import { WORK_DIR } from '#config/defaults'
 import { asNode, walk } from '../ast.ts'
 import { position } from './errors.ts'
 import type { ModuleScan } from './module.ts'
+import { WRITTEN_ANY } from './rules/compiled.ts'
 
 /** Whether the path `id` is of a package, or of what `fyrqo sync` and builds wrote. */
 const isForeign = (id: string): boolean =>
@@ -22,9 +23,7 @@ export function writtenAny(scan: ModuleScan, source: string): string[] {
     if (page && asNode(node.id)?.name === page) return false
     if (node.type !== 'TSAnyKeyword') return true
     const { line, column } = position(source, node.start)
-    out.push(
-      `${file}:${line}:${column}: \`any\` turns the type check off. Write the real type, or \`unknown\` and a check of the value`,
-    )
+    out.push(`${file}:${line}:${column}: ${WRITTEN_ANY().text}`)
     return false
   })
   return out

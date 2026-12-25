@@ -62,9 +62,3 @@ export const PROMISE_METHODS: ReadonlyMap<string, string> = new Map([
   ],
   ['finally', '`await` the call in a `try`, and write the rest into its `finally` block.'],
 ])
-
-/** The build error for a call of `name` that nothing waits for. `inAsync`: the code around it could wait. */
-export const notWaitedFor = (name: string, inAsync: boolean): string =>
-  inAsync
-    ? `Nothing waits for \`${name}()\` here. JavaScript goes on without it, and the Rust server can't: write \`await ${name}(…)\`. Work that goes on after the answer is \`ctx.defer(${name}(…))\`, data that a page streams is \`defer(${name}(…))\`, and several run at once in \`await Promise.all([…])\`.`
-    : `\`${name}()\` is async, and nothing can wait for it here: write \`await ${name}(…)\` in an \`async\` function. What a constant of the module would wait for, load in the function that uses it.`

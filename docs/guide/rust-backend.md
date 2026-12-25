@@ -52,7 +52,7 @@ everyone who uses the module gets its error.
 
 For portable JSON input use finite numbers, well-formed Unicode strings and fewer than 128 levels of nesting. A malformed JSON body should carry the JSON content type so either server can return a 400 on decoding. For binary SQLite results use a stable projection such as `hex(column)`. The Rust WebSocket host enforces its message cap before allocating the full payload and closes oversized frames with code 1009. A frame accepted by the transport can still receive a 413 error from the channel.
 
-The compiler translates the TypeScript you'd write in loaders, endpoints and components anyway:
+The compiler translates the TypeScript you'd write in loaders, endpoints and components anyway. [What compiles to Rust](/docs/rust-rules) has every rule with an example and what the build says; these need more words:
 
 - `const`/`let`, `if`, `for…of`, `switch` (with fall-through and `break`), `try`/`catch`/`finally`, `throw error(…)`, `async`/`await`
 - a call of an `async` function where something waits for it: `await load()`, `return load()`, `await Promise.all([load(), count()])`, `defer(load())`, `<Await value={load()}>`, a page that shows what it gives (`<p>{load()}</p>`, `{ids.map((id) => row(id))}`), or `ctx.defer(notify())` for work that goes on after the answer. A call that nothing waits for stops the build: `notify()` on a line of its own, `const user = load()`, `if (isBanned())`, or `return load()` in a `try`, whose `catch` would not hear of its error. JavaScript goes on without such a call, and the Rust server can't
@@ -471,6 +471,29 @@ On the Rust runtime `ctx.platform` also tells what the host knows of the visitor
 **Slow functions.** Write a function that computes for long, or that waits for a file, without `async`: other requests go on meanwhile, on both runtimes. In an `async` function give that part to `tokio::task::spawn_blocking`, or it holds up the requests of its thread.
 
 `fyrqo add crate:argon2` adds a crate (creating `server/` if needed). For an npm package on the server of a portable app, `fyrqo add` suggests a Rust equivalent, and `runtime({ ts, rust })` pairs the two per function.
+
+### npm packages
+
+Server code in Rust can't call an npm package today. `fyrqo packages` checks which packages of your app could be compiled:
+
+```sh
+fyrqo packages
+```
+
+```txt
+  1 of 3 npm packages compile to Rust
+  tiny-math 1.2.0: compiles to Rust
+  slugify 1.6.6: stays JavaScript, ships no TypeScript source
+    Rust has the crate slug (slug::slugify(text)): `fyrqo add crate:slug`
+```
+
+A package compiles when it ships the TypeScript source of everything it exports, all of that follows
+[the rules](/docs/rust-rules), and so does every package it imports. Type declarations (`.d.ts`) are not source. The
+check reads packages and runs none of their code.
+
+The result goes into `fyrqo.packages.json`, sorted and without dates or folders of your machine. Commit it.
+`fyrqo add` and `fyrqo build` keep it up to date once it is there, and `fyrqo packages --check` fails in CI when it is
+not. For now it is a report: no build uses it yet.
 
 ### Errors of a Rust function
 

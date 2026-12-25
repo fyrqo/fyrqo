@@ -1,5 +1,6 @@
 import { unwrapTs } from '../ast.ts'
 import type { Binding, Emitter, Node, Scope } from './emit.ts'
+import { LANGUAGE } from './rules/language.ts'
 
 /**
  * Compile a single read-modify-write. Only value operations on the current value and
@@ -61,10 +62,6 @@ export function stateTransform(
         return false
     }
   }
-  if (!pure(right))
-    em.fail(
-      right,
-      'Only pure value transforms are portable in a module read-modify-write. Compute other inputs first or use an app store.',
-    )
+  if (!pure(right)) em.fail(right, LANGUAGE.moduleTransform())
   return `{ ${inputs.join(' ')} ${state.rust}.transform(${state.init}, |${current}| Ok(${em.expr(right, inner)}))?; }`
 }

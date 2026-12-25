@@ -6,19 +6,18 @@
  *
  * Also `preference()` of `fyrqo/store`, read from the render context.
  */
+
 import { STORE_VERSION } from '#config/defaults'
+import type { Refusal } from '../targets/rule.ts'
 import { type EmitContext, Emitter, type Node, rustStr, type Scope, unwrapTs } from './emit.ts'
 import { PortableError } from './errors.ts'
 import type { Decl, ModuleScan } from './module.ts'
+import { STORES } from './rules/stores.ts'
 import type { StoreMember, StoreShape } from './store.ts'
 
 const STORE_SOURCES = new Set(['fyrqo/store', '@fyrqo/store'])
 /** Where `signal` and `computed` come from. */
 const REACTIVE_SOURCES = new Set(['fyrqo', '@fyrqo/core', ...STORE_SOURCES])
-const TS_ONLY = 'Keep this store on the TS runtime with `portable: false`.'
-const SETUP =
-  "A store's setup is portable as `const` signals, computeds, functions and values, then `return { … }`."
-
 /** The name `local` was imported as from one of `sources`, or undefined. */
 function importedName(scan: ModuleScan, local: string, sources: Set<string>): string | undefined {
   for (const i of scan.imports) {
@@ -44,12 +43,7 @@ export function preferenceName(scan: ModuleScan, d: Decl): string | undefined {
   if (!init || builtinCalled(scan, init, STORE_SOURCES) !== 'preference') return undefined
   const name = init.arguments[0] ? unwrapTs(init.arguments[0]) : undefined
   if (name?.type !== 'Literal' || typeof name.value !== 'string')
-    throw new PortableError(
-      '`preference()` takes its name as a string literal.',
-      scan.file,
-      scan.source,
-      init.start,
-    )
+    throw new PortableError(STORES.preferenceName(), scan.file, scan.source, init.start)
   return name.value
 }
 
@@ -101,20 +95,16 @@ export function storeOf(scan: ModuleScan, d: Decl): StoreDecl | undefined {
 }
 
 function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
-  const fail = (n: Node, message: string): never => {
-    throw new PortableError(message, scan.file, scan.source, n.start)
+  const fail = (n: Node, refusal: Refusal): never => {
+    throw new PortableError(refusal, scan.file, scan.source, n.start)
   }
   const [idNode, setupNode, optionsNode]: (Node | undefined)[] = call.arguments
   const id = idNode ? unwrapTs(idNode) : undefined
   if (id?.type !== 'Literal' || typeof id.value !== 'string')
-    return fail(idNode ?? call, '`defineStore()` takes its id as a string literal.')
+    return fail(idNode ?? call, STORES.id())
   const setup = setupNode ? unwrapTs(setupNode) : undefined
-  if (!setup || !isFn(setup))
-    return fail(
-      setupNode ?? call,
-      '`defineStore()` takes its setup as a function written in place.',
-    )
-  if (setup.async) fail(setup, `An async setup is not portable. ${TS_ONLY}`)
+  if (!setup || !isFn(setup)) return fail(setupNode ?? call, STORES.setup())
+  if (setup.async) fail(setup, STORES.asyncSetup())
   const base = `super::${scan.rust}::st_${safe(d.name)}`
   const decl: StoreDecl = {
     shape: { id: id.value, def: `super::${scan.rust}::ST_${safe(d.name)}`, members: new Map() },
@@ -134,27 +124,18 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
     }
     if (made === 'computed') {
       const fn = init.arguments[0] ? unwrapTs(init.arguments[0]) : undefined
-      if (!fn || !isFn(fn) || fn.params.length > 0)
-        return fail(
-          init,
-          '`computed()` in a store takes a function of no arguments, written in place.',
-        )
+      if (!fn || !isFn(fn) || fn.params.length > 0) return fail(init, STORES.computedForm())
       decl.fns.push({ rust, kind: 'computed', node: fn })
       return { kind: 'computed', fn: rust }
     }
-    if (made !== undefined)
-      return fail(init, `\`${made}()\` in a store is not portable yet. ${TS_ONLY}`)
+    if (made !== undefined) return fail(init, STORES.otherBuiltin(made))
     if (isFn(init)) return actionOf(local, init, prefix)
     // Made with the instance, once, and out of reach of `$reset`.
     decl.slots.push({ local, init, signal: false })
     return { kind: 'const', slot: decl.slots.length - 1 }
   }
   const actionOf = (local: string, fn: Node, prefix: string): StoreMember => {
-    if (fn.async || fn.generator)
-      fail(
-        fn,
-        `\`${local}\` is async: async actions (and \`$queue\`) are not portable yet; an action runs on the Rust runtime when it is synchronous. ${TS_ONLY}`,
-      )
+    if (fn.async || fn.generator) fail(fn, STORES.asyncAction(local))
     const rust = `${base}__${prefix}${safe(local)}`
     decl.fns.push({ rust, kind: 'action', node: fn })
     return { kind: 'action', fn: rust, params: fn.params.length }
@@ -169,10 +150,10 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
       return
     }
     if (s.type === 'VariableDeclaration') {
-      if (s.kind !== 'const') fail(s, `\`${s.kind}\` in a store's setup is not portable: ${SETUP}`)
+      if (s.kind !== 'const') fail(s, STORES.setupVariable(s.kind))
       const list: Node[] = s.declarations
       for (const v of list) {
-        if (v.id.type !== 'Identifier' || !v.init) fail(v, SETUP)
+        if (v.id.type !== 'Identifier' || !v.init) fail(v, STORES.setupPattern())
         decl.locals.set(v.id.name, declare(v.id.name, unwrapTs(v.init), 'l_'))
       }
       return
@@ -181,17 +162,13 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
       returned(unwrapTs(s.argument))
       return
     }
-    fail(s, `${SETUP} Effects and other statements are not portable yet. ${TS_ONLY}`)
+    fail(s, STORES.setupStatement())
   })
   function returned(o: Node): void {
-    if (o.type !== 'ObjectExpression') fail(o, `${SETUP} Return an object literal.`)
+    if (o.type !== 'ObjectExpression') fail(o, STORES.setupReturn())
     const props: Node[] = o.properties
     for (const p of props) {
-      if (p.type !== 'Property' || p.computed || p.kind === 'set')
-        fail(
-          p,
-          `Spreads, computed keys and setters in a store's object are not portable. ${TS_ONLY}`,
-        )
+      if (p.type !== 'Property' || p.computed || p.kind === 'set') fail(p, STORES.setupKeys())
       const key = String(p.key.name ?? p.key.value)
       const value = unwrapTs(p.value)
       let m: StoreMember
@@ -200,16 +177,14 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
         decl.fns.push({ rust, kind: 'getter', node: value })
         m = { kind: 'getter', fn: rust }
       } else if (value.type === 'Identifier') {
-        m =
-          decl.locals.get(value.name) ??
-          fail(value, `\`${value.name}\` must be declared in the store's setup.`)
+        m = decl.locals.get(value.name) ?? fail(value, STORES.setupName(value.name))
       } else m = declare(key, value, 'r_')
       decl.shape.members.set(key, m)
       if (m.kind === 'signal') decl.fields.push([key, m.slot])
     }
   }
   if (decl.shape.members.size === 0 && !stmts.some((s) => s.type === 'ReturnStatement'))
-    fail(setup, `${SETUP} It returns nothing.`)
+    fail(setup, STORES.setupNothing())
   return decl
 }
 
@@ -217,46 +192,32 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
 function options(
   node: Node | undefined,
   at: Node,
-  fail: (n: Node, message: string) => never,
+  fail: (n: Node, refusal: Refusal) => never,
 ): Pick<StoreDecl, 'scope' | 'handoff' | 'sync' | 'version'> {
   const o = node ? unwrapTs(node) : undefined
-  if (o && o.type !== 'ObjectExpression')
-    fail(o, "A store's options are portable as an object literal.")
+  if (o && o.type !== 'ObjectExpression') fail(o, STORES.options())
   const props = new Map<string, Node>()
   const list: Node[] = o?.properties ?? []
   for (const p of list) {
-    if (p.type !== 'Property' || p.computed)
-      fail(p, "A store's options are portable as plain keys.")
+    if (p.type !== 'Property' || p.computed) fail(p, STORES.optionKeys())
     props.set(String(p.key.name ?? p.key.value), p)
   }
   const lit = (name: string): unknown => {
     const v = props.get(name)?.value
     const e = v ? unwrapTs(v) : undefined
-    return e?.type === 'Literal'
-      ? e.value
-      : e
-        ? fail(e, `\`${name}\` is portable as a literal.`)
-        : undefined
+    return e?.type === 'Literal' ? e.value : e ? fail(e, STORES.optionLiteral(name)) : undefined
   }
   const scopeName = lit('scope') ?? 'request'
   const scope = typeof scopeName === 'string' ? SCOPES.get(scopeName) : undefined
-  if (!scope) return fail(props.get('scope') ?? at, '`scope` is request, session, app or browser.')
+  if (!scope) return fail(props.get('scope') ?? at, STORES.scope())
   for (const [name, p] of props) {
-    if (name === 'history') fail(p, `\`history\` (undo and redo) is not portable yet. ${TS_ONLY}`)
-    if (name === 'schema' && scope === 'Session')
-      fail(
-        p,
-        `\`schema\` on a \`session\` store is not portable yet: the Rust runtime reads its copy unchecked. ${TS_ONLY}`,
-      )
+    if (name === 'history') fail(p, STORES.history())
+    if (name === 'schema' && scope === 'Session') fail(p, STORES.sessionSchema())
     if (name === 'persist' && scope === 'App') {
       const v = unwrapTs(p.value)
       const saved: Node[] = v.type === 'ObjectExpression' ? v.properties : []
       const storage = saved.find((s) => s.key?.name === 'storage')
-      if (storage && unwrapTs(storage.value).type !== 'Literal')
-        fail(
-          p,
-          `An \`app\` store saved by a \`persist.storage\` driver is not portable yet: on the Rust runtime it would live in memory only. ${TS_ONLY}`,
-        )
+      if (storage && unwrapTs(storage.value).type !== 'Literal') fail(p, STORES.savedBy())
     }
     if (
       ![
@@ -272,7 +233,7 @@ function options(
         'sync',
       ].includes(name)
     )
-      fail(p, `\`${name}\` is not a store option the Rust build knows.`)
+      fail(p, STORES.unknownOption(name))
   }
   const h = props.get('handoff')
   const hv = h ? unwrapTs(h.value) : undefined
@@ -283,25 +244,22 @@ function options(
       const x = e ? unwrapTs(e) : undefined
       return x?.type === 'Literal' && typeof x.value === 'string'
         ? x.value
-        : fail(x ?? hv, '`handoff` lists fields as string literals.')
+        : fail(x ?? hv, STORES.handoffFields())
     })
-  else if (hv) fail(hv, '`handoff` is portable as `true`, `false` or a list of fields.')
+  else if (hv) fail(hv, STORES.handoff())
   const sync = lit('sync') ?? false
-  if (typeof sync !== 'boolean')
-    return fail(props.get('sync') ?? at, '`sync` is `true` or `false`.')
+  if (typeof sync !== 'boolean') return fail(props.get('sync') ?? at, STORES.sync())
   return { scope, handoff, sync, version: persistVersion(props.get('persist'), fail) }
 }
 
 /** `persist.version` when the store gives one as a number, else the default. */
-function persistVersion(p: Node | undefined, fail: (n: Node, message: string) => never): number {
+function persistVersion(p: Node | undefined, fail: (n: Node, refusal: Refusal) => never): number {
   const v = p ? unwrapTs(p.value) : undefined
   const list: Node[] = v?.type === 'ObjectExpression' ? v.properties : []
   const given = list.find((x) => x.key?.name === 'version')
   if (!given) return STORE_VERSION
   const n = unwrapTs(given.value)
-  return n.type === 'Literal' && typeof n.value === 'number'
-    ? n.value
-    : fail(n, '`persist.version` is portable as a number literal.')
+  return n.type === 'Literal' && typeof n.value === 'number' ? n.value : fail(n, STORES.version())
 }
 
 /** An array literal's items (`null` for a hole). */

@@ -631,7 +631,7 @@ test('non-portable calls name the way out', () => {
     'export function loader() { return setTimeout(1) }',
     /`setTimeout` is not portable: wait with `await sleep\(ms\)` from `fyrqo\/server`/,
   )
-  fails('export function loader() { return structuredClone(1) }', /not available in portable code/)
+  fails('export function loader() { return btoa(1) }', /not available in portable code/)
   fails(
     "import { error } from 'fyrqo/server'\nexport function loader() { const e = error(404); return 1 }",
     /must be thrown/,

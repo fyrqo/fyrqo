@@ -2,7 +2,7 @@
 title: Privacy
 description: Network traffic, telemetry, browser storage and consent controls in a Fyrqo app.
 section: Deploy
-order: 10
+order: 11
 ---
 
 # Privacy

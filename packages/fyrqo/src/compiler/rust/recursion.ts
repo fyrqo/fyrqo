@@ -6,6 +6,7 @@
 import { type AnyNode, asNode } from '../ast.ts'
 import { moduleParts, usedNames } from '../module-parts.ts'
 import type { EmitOptions, ModuleScan } from './module.ts'
+import { exported } from './reexports.ts'
 
 /** The names a top-level name's code uses, without its own declaration (which names it). */
 const used = new WeakMap<ModuleScan, ReadonlyMap<string, ReadonlySet<string>>>()
@@ -42,8 +43,8 @@ function meant(
       spec.type === 'ImportDefaultSpecifier'
         ? 'default'
         : String(asNode(spec.imported)?.name ?? asNode(spec.imported)?.value)
-    const local = from?.exports.get(imported)
-    return from && local ? [from, local] : undefined
+    const found = from && exported(from, imported, resolve)
+    return found?.module && [found.module, found.local]
   }
   return undefined
 }

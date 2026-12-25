@@ -36,7 +36,11 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       'return json(Array.from({ length: n }, (_, i) => i))',
       "return json([...'.'.repeat(n)].map((_, i) => i))",
     ],
-    ['`Array()` is not', 'return json(Array(n))', "return json([...'.'.repeat(n)].map(() => 0))"],
+    [
+      '`Array()` is not portable: ',
+      'return json(Array(n))',
+      "return json([...'.'.repeat(n)].map(() => 0))",
+    ],
     [
       '`new Intl.NumberFormat()` is not portable',
       "return json(new Intl.NumberFormat('en').format(n))",
@@ -69,7 +73,7 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       'try { return json(o) } catch (e) { return json(e instanceof Error ? e.message : 0) }',
       'try { return json(o) } catch (e) { return json((e as Error).message) }',
     ],
-    ['`structuredClone()`', 'return json(structuredClone(o))', 'return json(o)'],
+    ['`structuredClone()` is not portable: ', 'return json(structuredClone(o))', 'return json(o)'],
     ['`delete`', 'delete o.a; return json(o)', 'const { a, ...rest } = o; return json(rest)'],
     [
       '`for (;;)`',

@@ -202,7 +202,12 @@ function npmComponent(
  */
 export function npmGraph(
   dir: string,
-  options: { dev?: boolean; integrity?: Map<string, string> } = {},
+  options: {
+    dev?: boolean
+    integrity?: Map<string, string>
+    /** Hears of each package and its folder. `false` leaves it out, with what only it brings in. */
+    found?: (manifest: Manifest, at: string) => boolean
+  } = {},
 ): Graph {
   const g = emptyGraph()
   const subject = readManifest(dir)
@@ -223,7 +228,7 @@ export function npmGraph(
       let ref = seen.get(at)
       if (!ref) {
         const m = readManifest(at)
-        if (!m) continue
+        if (!m || options.found?.(m, at) === false) continue
         ref = npmRef(m)
         seen.set(at, ref)
         if (!g.components.has(ref)) g.components.set(ref, npmComponent(m, scope, integrity))

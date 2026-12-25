@@ -4,10 +4,12 @@
  * modules it imports and then makes its own values (`fyrqo::js::Module`). A value that is written out in the code
  * (`['a', 'b']`) needs no such moment, as nothing can tell when it was made: it is made when it is first read.
  */
+
 import { isNode, unwrapTs } from '../ast.ts'
 import { type Binding, type EmitContext, Emitter, type Node, rustStr, Scope } from './emit.ts'
 import { PortableError } from './errors.ts'
 import { knownOf } from './known.ts'
+import { MODULES } from './rules/modules.ts'
 import { dataJson } from './tables.ts'
 
 const VALUE = 'fyrqo::Value'
@@ -95,12 +97,7 @@ export function fileConstant(
   file: unknown,
 ): { items: string[]; binding: Binding } {
   if (spec.type === 'ImportNamespaceSpecifier')
-    throw new PortableError(
-      "`import * as` of a file is not portable. Import its value: `import data from './data.json'`.",
-      module.file,
-      module.source,
-      spec.start,
-    )
+    throw new PortableError(MODULES.wholeFile(), module.file, module.source, spec.start)
   const key: string = spec.imported?.name ?? spec.imported?.value ?? 'default'
   const isObject = typeof file === 'object' && file !== null
   const value: unknown = key === 'default' ? file : isObject ? Reflect.get(file, key) : undefined
