@@ -84,7 +84,8 @@ export function packageSource(dir: string): PackageSource {
       const found = code.flatMap((pattern) => matching(dir, pattern))
       for (const { file, star } of found) {
         // `"./lang/*": "./src/lang/*"`: the app writes the ending, and that of JavaScript.
-        const key = path.replace('*', star.replace(/\.([cm]?)ts(x?)$/, '.$1js$2'))
+        const written = star.replace(/\.([cm]?)ts(x?)$/, '.$1js$2')
+        const key = path.replaceAll('*', () => written)
         if (!entries.has(key)) entries.set(key, join(dir, file))
       }
       if (found.length === 0) without ??= path
