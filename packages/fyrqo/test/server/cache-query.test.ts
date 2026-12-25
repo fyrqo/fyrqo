@@ -189,6 +189,26 @@ describe("Netlify's cache", () => {
     expect(await vary(undefined, '/news?x=1')).toEqual([null, open])
   })
 
+  test('is told of a parameter once', async () => {
+    expect(await vary(['page', 'sort', 'page'], '/news?page=2')).toEqual(['query=page|sort', open])
+    // With `query` routing the language is one of them, also where the app has listed it.
+    const i18n: I18nOptions = {
+      source: 'en',
+      locales: [{ code: 'en' }, { code: 'es' }],
+      ...JSON.parse(
+        '{"routing":"query","queryParam":"lang","detect":["url"],"cookie":false,"catalogs":{}}',
+      ),
+    }
+    const handler = createHandler({
+      routes: [endpoint({ after: 60, query: ['lang', 'page'] })],
+      manifest,
+      options: { i18n },
+      i18n: resolve,
+    })
+    const { headers } = await handler(at('/news?lang=es'), { varyByQuery })
+    expect(headers.get('netlify-vary')).toBe('query=lang|page')
+  })
+
   test('keeps no copy of an address that it could read in another way than the app', async () => {
     for (const address of ['/news?page=1&page=2', '/news?%70age=2'])
       expect(await vary(['page'], address)).toEqual([null, 'private, no-cache'])

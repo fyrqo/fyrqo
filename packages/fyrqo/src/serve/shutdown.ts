@@ -176,8 +176,6 @@ function thenExit(stop: () => Promise<void>): () => void {
  * `end` first. Returns what takes the handlers away.
  */
 function hearSignals(options: ServeOptions, begin: () => void, end?: () => void): () => void {
-  const signals =
-    options.shutdown?.signals === false ? [] : (options.shutdown?.signals ?? SHUTDOWN_SIGNALS)
   const { proc, deno } = thisProcess()
   /** When Ctrl+C was first pressed. */
   let pressed: number | undefined
@@ -190,7 +188,7 @@ function hearSignals(options: ServeOptions, begin: () => void, end?: () => void)
     }
     begin()
   }
-  const handlers = signals.map((s) => [s, s === 'SIGINT' ? interrupt : begin] as const)
+  const handlers = stopSignals(options).map((s) => [s, s === 'SIGINT' ? interrupt : begin] as const)
   for (const [s, handler] of handlers) {
     if (deno?.addSignalListener) deno.addSignalListener(s, handler)
     else proc?.on(s, handler)
@@ -240,3 +238,7 @@ export function onSignals(
 
 export const shutdownTimeout = (options: ServeOptions): number =>
   options.shutdown?.timeout ?? SHUTDOWN_TIMEOUT
+
+/** The signals that stop the server (`server.shutdown.signals`). */
+export const stopSignals = (options: ServeOptions): readonly string[] =>
+  options.shutdown?.signals === false ? [] : (options.shutdown?.signals ?? SHUTDOWN_SIGNALS)

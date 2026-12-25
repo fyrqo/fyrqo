@@ -71,8 +71,9 @@ after the swap. Prefetch (`prefetch: 'hover'`) also preloads the next page's sty
 
 ### Dev
 
-`fyrqo dev` keeps one stylesheet (fast rebuilds, no ordering surprises while editing); `fyrqo build` and `preview`
-split when `css.split` is on. A test runs a built app to cover the split.
+`fyrqo dev` gives a page the same stylesheets as the build, following `css.split` (amended 2026-12-25). It kept one
+stylesheet before, so a page that misses its own looked right until it was built. The build also names such a page
+(`css.missing`): it compares the classes in the prerendered HTML with the rules that page loads.
 
 ## Costs
 

@@ -192,6 +192,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   SHUTDOWN_AGAIN: fixed(
     'Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it.',
   ),
+  SIGNAL_WAIT: fixed(
+    'Tells a stop from a start that fails, where a signal ends a worker before the main process has heard its own. Both come within milliseconds.',
+  ),
   UNCAUGHT_TOLD: fixed(
     'Keeps a loop that fails each time from filling the disk with its lines. A line says how many errors were left out.',
   ),

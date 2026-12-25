@@ -108,6 +108,15 @@ mod tests {
                     let host = head.lines().find_map(|l| l.strip_prefix("host: ")).unwrap_or("none").to_string();
                     let secret = if head.contains("authorization: ") { " with a secret" } else { "" };
                     seen.lock().unwrap().push(format!("{host}{path}{secret}"));
+                    if path.starts_with("/switch") {
+                        let headers = if path == "/switch" { "connection: upgrade\r\nupgrade: x\r\n" } else { "" };
+                        let head = format!("HTTP/1.1 101 Switching Protocols\r\n{headers}\r\n");
+                        stream.write_all(head.as_bytes()).await.unwrap();
+                        // Open until the client ends it.
+                        let _ = stream.read_u8().await;
+                        seen.lock().unwrap().push("closed".into());
+                        return;
+                    }
                     let answer = path.strip_prefix("/to?").map_or_else(
                         || "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok".to_string(),
                         |to| {
@@ -232,6 +241,36 @@ mod tests {
         assert_eq!(net.seen().len(), 1);
         let endless = net.get("http://example.test/to?/to?/to?/to?/to?/to?/to?/to?/to?/to").await;
         assert_eq!(endless, Err("TypeError: fetch: more than 5 redirects (server.fetch.redirects)".into()));
+    }
+
+    #[tokio::test]
+    async fn a_switch_of_protocols_is_no_answer() {
+        // With the headers of a switch, and without.
+        for path in ["/switch", "/switch-bare"] {
+            let net = net().await;
+            assert_eq!(net.get(&format!("http://example.test{path}")).await, Err("TypeError: fetch failed".into()));
+            for _ in 0..100 {
+                if net.seen().len() > 1 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert_eq!(net.seen(), [format!("example.test{path} with a secret"), "closed".into()]);
+        }
+    }
+
+    #[tokio::test]
+    async fn nobody_is_asked_for_port_0() {
+        let net = net().await;
+        for url in ["http://example.test:0/", "https://example.test:0/"] {
+            assert_eq!(net.get(url).await, Err("TypeError: fetch failed".into()));
+            assert!(net.asked().is_empty() && net.seen().is_empty());
+        }
+        assert_eq!(
+            net.get("http://example.test/to?http://example.test:0/").await,
+            Err("TypeError: fetch failed".into())
+        );
+        assert_eq!(net.asked(), ["example.test"]);
     }
 
     #[tokio::test]

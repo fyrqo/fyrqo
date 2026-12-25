@@ -27,6 +27,21 @@ pub fn one_line_each(headers: &mut HeaderMap) {
     }
 }
 
+/// Whether Fetch forbids the method: a JavaScript `Request` cannot have it, however it is written.
+pub fn is_forbidden_method(method: &str) -> bool {
+    ["CONNECT", "TRACE", "TRACK"].iter().any(|m| m.eq_ignore_ascii_case(method))
+}
+
+/// What a server answers a method that no app is asked for: 405 for one that Fetch forbids, 501 for `get`. Names of
+/// methods are case-sensitive (RFC 9110 §9.1), and a JavaScript `Request` would make a `GET` of it.
+pub fn method_refusal(method: &str) -> Option<u16> {
+    if is_forbidden_method(method) {
+        return Some(405);
+    }
+    let renamed = |known: &&str| known.eq_ignore_ascii_case(method) && *known != method;
+    ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"].iter().any(renamed).then_some(501)
+}
+
 /// Whether `name` can be a cookie's name (an RFC 9110 token).
 pub fn is_cookie_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))

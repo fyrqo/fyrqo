@@ -29,5 +29,7 @@ function plain(search: string, names: readonly string[]): boolean {
 export function varyByQuery(names: readonly string[], search: string): [string, string][] {
   if (!names.every((name) => PLAIN.test(name))) return []
   if (!plain(search, names)) return [['cache-control', CACHE_GUARDED]]
-  return [[CDN_NETLIFY_VARY_HEADER, `query=${names.join('|') || CDN_NETLIFY_NO_QUERY}`]]
+  // A name that is listed twice counts once, as in the app's own copies.
+  const list = [...new Set(names)].join('|')
+  return [[CDN_NETLIFY_VARY_HEADER, `query=${list || CDN_NETLIFY_NO_QUERY}`]]
 }

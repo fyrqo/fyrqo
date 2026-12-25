@@ -132,6 +132,7 @@ pub const CSS_ASSET_INLINE_LIMIT: u64 = 2_048;
 pub const CSS_FONT_FALLBACKS: bool = false;
 pub const CSS_LAYOUT_SHARED: u64 = 1;
 pub const CSS_MINIFY: bool = true;
+pub const CSS_MISSING: &str = "warn";
 pub const CSS_SHARED: f64 = 0.5;
 pub const CSS_SPLIT: bool = false;
 pub const CSS_TRANSPILE: bool = false;
@@ -364,6 +365,7 @@ pub const NOT_PUBLIC: &[&str] = &[
     "10.0.0.0/8",
     "100.64.0.0/10",
     "127.0.0.0/8",
+    "168.63.129.16/32",
     "169.254.0.0/16",
     "172.16.0.0/12",
     "192.0.0.0/24",
@@ -525,6 +527,7 @@ pub const SHUTDOWN_LOOK: u64 = 20;
 pub const SHUTDOWN_RESERVE: u64 = 1_000;
 pub const SHUTDOWN_SIGNALS: &[&str] = &["SIGTERM", "SIGINT"];
 pub const SHUTDOWN_TIMEOUT: u64 = 10_000;
+pub const SIGNAL_WAIT: u64 = 250;
 pub const SOURCEMAP: bool = false;
 pub const SOURCEMAP_DIR: &str = "sourcemaps";
 pub const SPECULATION_EAGERNESS: &str = "moderate";

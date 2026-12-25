@@ -619,6 +619,9 @@ impl Server {
         if bad_host {
             return (fyrqo::text("Bad Request: invalid Host header", 400), id, ip, log_path);
         }
+        if let Some(status) = fyrqo::http_rules::method_refusal(parts.method.as_str()) {
+            return (fyrqo::response::empty(status), id, ip, log_path);
+        }
         #[cfg(feature = "test")]
         if crate::test_hooks::claims(self, &path, &parts.headers) {
             return (crate::test_hooks::answer(self, &parts.method, &path, body).await, id, ip, log_path);

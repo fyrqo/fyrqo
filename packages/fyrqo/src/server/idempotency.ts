@@ -11,6 +11,7 @@ import {
   IDEMPOTENCY_RETRY_AFTER,
   IDEMPOTENCY_TTL,
 } from '#config/defaults'
+import { isBodyless } from '#config/http'
 import { SharedRun } from '#config/shared-run'
 import { base64url, toHex, unbase64url } from '#config/text'
 import { type ClientKeys, paced } from '#data'
@@ -70,8 +71,6 @@ const conflict = (ctx: RequestContext, changed: boolean): HttpError =>
     : refused(ctx, 409, 'A request with this Idempotency-Key is in progress', {
         'retry-after': String(IDEMPOTENCY_RETRY_AFTER),
       })
-
-const empty = (status: number) => status === 204 || status === 205 || status === 304
 
 /** Whether an answer says that the write was not made. It takes no key, so the client can correct it, or try again. */
 const failed = (status: number) => status >= 400
@@ -217,7 +216,7 @@ async function replay(
     if (seen.stream) throw refused(ctx, 409, 'Event streams cannot be replayed')
     const headers = new Headers(seen.h ?? [])
     headers.set('idempotency-replayed', 'true')
-    return new Response(empty(seen.s) ? null : unbase64url(seen.b ?? ''), {
+    return new Response(isBodyless(seen.s) ? null : unbase64url(seen.b ?? ''), {
       status: seen.s,
       headers,
     })

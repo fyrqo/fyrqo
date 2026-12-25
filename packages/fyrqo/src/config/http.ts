@@ -110,8 +110,26 @@ export function retryAfter(value: string | null, now = Date.now()): number | und
   return Number.isNaN(ms) ? undefined : Math.max(0, ms)
 }
 
+/** Whether an answer with `status` has no body (204, 205, 304). Node and Deno make none that has both. */
+export const isBodyless = (status: number): boolean => [204, 205, 304].includes(Math.trunc(status))
+
+/** The methods that Fetch forbids: a `Request` cannot have one, however it is written. */
+export const isForbiddenMethod = (method: string): boolean =>
+  /^(?:connect|trace|track)$/i.test(method)
+
+/**
+ * What a server answers a method that no app is asked for: 405 for one that Fetch forbids, 501 for `get`. Names of
+ * methods are case-sensitive (RFC 9110 §9.1), and `Request` would make a `GET` of it. `undefined` for any other.
+ */
+export function methodRefusal(method: string): 405 | 501 | undefined {
+  if (isForbiddenMethod(method)) return 405
+  const known = /^(?:delete|get|head|options|patch|post|put)$/i.test(method)
+  return known && method !== method.toUpperCase() ? 501 : undefined
+}
+
 /** An RFC 9457 `application/problem+json` response. */
 export function problemJson(body: object, status: number): Response {
+  if (isBodyless(status)) return new Response(null, { status })
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/problem+json' },

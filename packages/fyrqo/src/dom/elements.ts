@@ -12,6 +12,7 @@ export function watchElements(
   const idle = new Set<string>()
   const pending = new Set<string>()
   const observed = new Set<Element>()
+  let stopped = false
   const observer =
     typeof IntersectionObserver === 'undefined'
       ? undefined
@@ -40,10 +41,16 @@ export function watchElements(
     if (!waiting.delete(tag)) return
     for (const target of observed) if (target.localName === tag) forget(target)
     if (!waiting.size) changes.disconnect()
-    if (!customElements.get(tag))
-      definitions[tag]?.[0]().catch((error) => {
+    const get = definitions[tag]?.[0]
+    if (get && !customElements.get(tag)) load(el, get, true)
+  }
+  /** A script can be lost on its way (a network that changes): asked for once more, after a pause, before it is an error. */
+  function load(el: Element, get: Import, again: boolean) {
+    get().catch((error) => {
+      if (again) setTimeout(() => stopped || load(el, get, false), idleMs)
+      else
         el.dispatchEvent(new CustomEvent('fyrqo:element-error', { bubbles: true, detail: error }))
-      })
+    })
   }
   function whenIdle(tag: string) {
     if (pending.has(tag)) return
@@ -81,6 +88,7 @@ export function watchElements(
   const release = answerButtons(definitions, start)
   scan()
   return () => {
+    stopped = true
     release()
     waiting.clear()
     changes.disconnect()

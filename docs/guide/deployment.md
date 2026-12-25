@@ -349,6 +349,9 @@ is not counted.
 
 - **Each TypeScript worker counts its own.** With 4 workers `requests: 50` is up to 200 on the machine. The Rust server
   is one process, and its threads share one limit.
+- **A slow upload holds its place** until it is whole, or `limits.requestTimeout` (60 seconds) ends it. Who opens as
+  many of them as you allow requests keeps the others waiting. Put a proxy in front that takes in an upload before it
+  passes it on (nginx does, unless `proxy_request_buffering` is off), or set a shorter `requestTimeout`.
 - **A slow reader holds no place of `requests`**, or a few of them would shut everybody else out. So the limit does not
   count what a streamed page still loads after its answer has begun.
 - **An app that calls its own address** needs a second place for that call. With a small limit all places may wait for
@@ -469,6 +472,9 @@ When the entry of your first proxy is no IP address (`unknown`, a name, nothing)
 `ctx.platform.clientAddress` is `undefined`, and [IP rate limits](/docs/sessions#rate-limits) count such requests
 together and warn. The server never puts the proxy's own address in its place. A request without the header did not
 come through the proxy, such as a check on the machine itself, and has the address of its connection.
+
+A visitor who resets the connection before the server looks at the request has no address any more on Bun, Node and
+Deno. Nothing of the app runs for such a request, and the access log has it with the status 499.
 
 ### Where it listens
 

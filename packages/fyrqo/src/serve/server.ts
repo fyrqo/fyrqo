@@ -34,14 +34,14 @@ import {
   TELEMETRY_SERVICE_NAME,
 } from '#config/defaults'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
-import { isRequestId } from '#config/http'
+import { isRequestId, methodRefusal } from '#config/http'
 import { logError } from '#config/log'
 import { sameSecret } from '#config/text'
 import { startTimer } from '#config/timer'
 import type { Observe } from '#config/timing'
 import type { TlsPeer } from '#spec'
 import { limitBody } from './body-limit.ts'
-import { busy, Capacity, type CpuClocks, watchCpu } from './capacity.ts'
+import { busy, Capacity, type CpuClocks, clientLeft, watchCpu } from './capacity.ts'
 import { compressor } from './compress.ts'
 import type { Counts } from './counts.ts'
 import { assertEnv } from './env.ts'
@@ -113,6 +113,8 @@ export interface Connection {
   admin?: boolean | undefined
   /** It is above `limits.connections`: only the internal endpoints answer, and the connection closes after it. */
   over?: boolean | undefined
+  /** The client has reset it: nobody knows its address any more, and nothing runs for it. */
+  gone?: boolean | undefined
   upgradeWebSocket?: UpgradeWebSocket | undefined
 }
 
@@ -410,7 +412,9 @@ export function serverWith(
   ): Promise<{ response: Response; id: string | undefined; ip: string | undefined }> {
     const url = new URL(request.url)
     const upgrade = connection?.upgradeWebSocket
+    const refusal = methodRefusal(request.method)
     let ip = connection?.remoteAddress
+    if (connection?.gone) return { response: clientLeft(), id: undefined, ip }
     let id: string | undefined
     if (trust !== false && trust !== 0) {
       const family = options.forwardedHeaders ?? FORWARDED_HEADERS
@@ -431,12 +435,14 @@ export function serverWith(
         // The URL host setter keeps the old port when the new host has none.
         if (!/:\d+$/.test(named)) url.port = ''
       }
-      if (url.href !== request.url) request = new Request(url, request)
+      // One with such a method cannot be made again.
+      if (!refusal && url.href !== request.url) request = new Request(url, request)
     }
     if (import.meta.fyrqoHostRequestId !== false && idHeader) {
       const incoming = trust !== false && trust !== 0 ? request.headers.get(idHeader) : null
       id = incoming && isRequestId(incoming) ? incoming : crypto.randomUUID()
     }
+    if (refusal) return { response: new Response(null, { status: refusal }), id, ip }
     const read = request.method === 'GET' || request.method === 'HEAD'
     // With an admin listener, the internal endpoints answer there only, and nothing else does.
     const internal = !admin || connection?.admin === true
@@ -460,7 +466,7 @@ export function serverWith(
     if (typeof admitted !== 'boolean') admitted = await admitted
     if (!admitted) {
       const left = request.signal.aborted
-      return { response: left ? new Response(null, { status: 499 }) : busy(retryAfter), id, ip }
+      return { response: left ? clientLeft() : busy(retryAfter), id, ip }
     }
     try {
       return { response: await run(request, id, ip, upgrade, trace, observe, peer), id, ip }

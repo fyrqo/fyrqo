@@ -24,7 +24,7 @@ const endpoint = (source: string, codecs = false): string =>
   emit('src/routes/api/+server.ts', source, codecs)
 
 const LOGIN = 'fyrqo::redirect(&fyrqo::Value::str("/login").to_js_string()'
-const DENIED = 'fyrqo::error(fyrqo::js::status(&fyrqo::Value::Number(403.0)), "Error")'
+const DENIED = 'fyrqo::js::error(&fyrqo::Value::Number(403.0), "Error")'
 
 test('an answer is a value wherever a loader or a guard returns it: the runtime answers with it', () => {
   const forms = {

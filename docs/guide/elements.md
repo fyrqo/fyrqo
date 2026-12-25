@@ -64,8 +64,10 @@ shown or a button with `commandfor` or `popovertarget` opens it. The press is no
 element opens as soon as it is defined.
 Choose `idle` to use the island idle timeout and fallback, or `load` for controls needed on
 arrival. Definitions still wait until a matching tag exists. The observer covers late additions
-and disconnects when the route is removed or every tag is handled. An import failure dispatches
-`fyrqo:element-error` on the element with the exception in `detail`. Keep the fallback usable.
+and disconnects when the route is removed or every tag is handled. A definition that does not
+arrive is asked for once more after `app.islands.idleTimeout`. When that fails too,
+`fyrqo:element-error` is dispatched on the element with the exception in `detail`. Keep the
+fallback usable.
 
 ## Attributes, data and functions
 

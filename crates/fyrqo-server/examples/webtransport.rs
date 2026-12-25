@@ -67,7 +67,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             origins: vec![origin.clone()],
             max_sessions: 64,
             handshake_timeout: Duration::from_secs(5),
-            idle_timeout: Duration::from_secs(60),
+            // Below the 20 seconds that the test waits: a browser may close its connection without a word.
+            idle_timeout: Duration::from_secs(10),
         },
     )?;
     let realtime = RealtimeOptions { transports: Some(vec![Transport::Webtransport]), ..Default::default() };

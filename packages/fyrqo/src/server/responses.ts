@@ -13,7 +13,7 @@ import { isUpgrade } from './upgrade.ts'
 
 export { HttpError } from '#router/answers'
 
-/** Creates an `HttpError` to throw or return. */
+/** Creates an `HttpError` to throw or return. `status`: 200 to 599; any other is answered with a 500. */
 export function error(status: number, message = 'Error'): HttpError {
   return new HttpError(status, message)
 }

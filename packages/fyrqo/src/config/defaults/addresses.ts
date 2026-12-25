@@ -4,13 +4,15 @@
  *
  * The ranges are all those of IANA's IPv4 and IPv6 Special-Purpose Address Registries (RFC 6890, RFC 8190), also the few
  * that are reachable everywhere: none of them is where a page or an API is. Multicast has registries of its own. Of
- * IPv6, only 2000::/3 is given out as global unicast (RFC 4291), so the rest is refused whole.
+ * IPv6, only 2000::/3 is given out as global unicast (RFC 4291), so the rest is refused whole. One address is in no
+ * registry: that of a cloud's own services.
  */
 export const NOT_PUBLIC = [
   '0.0.0.0/8', // this network: RFC 791, RFC 1122
   '10.0.0.0/8', // private: RFC 1918
   '100.64.0.0/10', // shared by the customers of a provider: RFC 6598
   '127.0.0.0/8', // loopback: RFC 1122
+  '168.63.129.16/32', // the services of Azure for its own machines, which nobody else reaches
   '169.254.0.0/16', // link-local, where clouds have their metadata: RFC 3927
   '172.16.0.0/12', // private: RFC 1918
   '192.0.0.0/24', // protocol assignments: RFC 6890 (in it RFC 7335, 7600, 7723, 8155, 7050 and 8880)

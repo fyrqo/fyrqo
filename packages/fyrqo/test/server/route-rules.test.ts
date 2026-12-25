@@ -293,6 +293,10 @@ describe('CDN purge by tag', () => {
       (m) => logged.push(m),
     )
     expect(logged).toEqual(['[fyrqo] CDN purge (cloudflare) of news failed: 500 nope'])
+    // This app stays registered for the test files after this one: without credentials it asks no CDN.
+    await handler(call('GET', '/news'), { env: {} })
+    await revalidateTag('news')
+    expect(sent).toHaveLength(2)
   })
 })
 

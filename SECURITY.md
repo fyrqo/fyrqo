@@ -14,7 +14,7 @@ runtimes each release is tested on.
 | --- | --- |
 | Acknowledgement of a report | 2 business days |
 | Fix or mitigation of a critical issue | 7 days |
-| Disclosure | a GitHub security advisory, with a CVE id |
+| Disclosure | a GitHub security advisory, with a CVE id on request |
 
 We credit reporters in the advisory unless you prefer otherwise.
 

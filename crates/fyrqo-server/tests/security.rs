@@ -55,6 +55,27 @@ async fn host_and_forwarded_host_never_change_the_path() {
     assert!(text(r).await.contains("PUBLIC-PAGE"));
 }
 
+/// `packages/fyrqo/test/serve/methods.test.ts` has the same cases for the TypeScript servers.
+#[tokio::test]
+async fn no_app_is_asked_for_a_forbidden_method_or_a_lowercase_one() {
+    let echo: Arc<dyn Fetch> = Arc::new(FetchFn(|r: Request, _: Arc<dyn Platform>| {
+        std::future::ready(fyrqo::text(format!("the app: {}", r.method()), 200))
+    }));
+    let options = ServeOptions::from_json(r#"{ "trustProxy": true }"#).unwrap();
+    let s = Server::new(echo, options);
+    let proxied = [("host", "ok.test"), ("x-forwarded-proto", "https")];
+    for (method, status) in
+        [("TRACE", 405), ("TRACK", 405), ("CONNECT", 405), ("trace", 405), ("get", 501), ("Post", 501)]
+    {
+        let r = s.fetch(request(method, "/public", &proxied), None).await;
+        assert_eq!((r.status().as_u16(), text(r).await.as_str()), (status, ""), "{method}");
+    }
+    for method in ["PROPFIND", "FOO", "foo"] {
+        let r = s.fetch(request(method, "/public", &proxied), None).await;
+        assert_eq!((r.status().as_u16(), text(r).await), (200, format!("the app: {method}")));
+    }
+}
+
 /// `packages/fyrqo/test/serve/server.test.ts` runs the same cases against the TypeScript server.
 #[tokio::test]
 async fn forwarded_headers_read_as_the_shared_fixture_says() {

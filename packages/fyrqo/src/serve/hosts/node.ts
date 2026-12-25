@@ -11,6 +11,7 @@ import {
   REALTIME_MAX_MESSAGE_BYTES,
   REQUEST_TIMEOUT,
 } from '#config/defaults'
+import { isForbiddenMethod } from '#config/http'
 import { logError } from '#config/log'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { endSocket } from '../end-socket.ts'
@@ -284,7 +285,7 @@ export async function writeResponse(
 
 /** A request's connection as the server sees it: the socket's peer, by default. */
 type ConnectionOf = (req: ConnectionRequest) => Connection | Promise<Connection>
-const plainConnection: ConnectionOf = (req) => ({ remoteAddress: req.socket.remoteAddress })
+const plainConnection: ConnectionOf = connectionOf()
 
 export function nodeListener(
   server: FyrqoServer,
@@ -301,7 +302,7 @@ export function nodeListener(
       let status = 500
       const sent = answers.begin()
       try {
-        if (req.method === 'TRACE' || req.method === 'TRACK' || req.method === 'CONNECT') {
+        if (isForbiddenMethod(req.method ?? 'GET')) {
           res.writeHead(405, undefined, { 'content-length': '0' })
           res.end()
           return

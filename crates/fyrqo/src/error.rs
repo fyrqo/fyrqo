@@ -32,6 +32,20 @@ impl Error {
             Error::Timeout | Error::Other(_) | Error::Thrown { .. } => None,
         }
     }
+
+    /// The error a request is answered with. An `error(99)` is a mistake in the code, as `new Response` says of it.
+    pub(crate) fn answerable(self) -> Error {
+        match self {
+            Error::Http { status, .. } if !(200..600).contains(&status) => no_status(&status.to_string()),
+            e => e,
+        }
+    }
+}
+
+/// The `RangeError` for a status that no answer can have: it is 200 to 599.
+pub(crate) fn no_status(given: &str) -> Error {
+    let message = format!("The status of a response is 200 to 599, not {given}");
+    Error::Thrown { name: "RangeError", message, cause: None }
 }
 
 impl<E: std::error::Error> From<E> for Error {
@@ -63,7 +77,8 @@ impl fmt::Display for Error {
     }
 }
 
-/// An HTTP error to return: `return Err(error(403, "Forbidden"))`.
+/// An HTTP error to return: `return Err(error(403, "Forbidden"))`. `status`: 200 to 599. A request that fails with any
+/// other is answered with a 500, as after an unexpected error.
 pub fn error(status: u16, message: impl Into<String>) -> Error {
     Error::Http { status, message: message.into() }
 }

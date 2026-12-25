@@ -110,12 +110,21 @@ impl Running {
     }
 }
 
+/// Why a body ended early: its visitor left, or sent bytes that are no body.
+fn broken(e: hyper::Error) -> fyrqo::body::BoxError {
+    let io = std::error::Error::source(&e).and_then(|e| e.downcast_ref::<std::io::Error>());
+    match io.map(std::io::Error::kind) {
+        Some(std::io::ErrorKind::InvalidInput | std::io::ErrorKind::InvalidData) => fyrqo::body::MALFORMED.into(),
+        _ => Box::new(e),
+    }
+}
+
 fn incoming_body(body: Incoming, request_timeout: Duration) -> Body {
     let deadline = tokio::time::Instant::now() + request_timeout;
     let stream = http_body_util::BodyStream::new(body).filter_map(|frame| async move {
         match frame {
             Ok(f) => f.into_data().ok().map(Ok),
-            Err(e) => Some(Err(Box::new(e) as fyrqo::body::BoxError)),
+            Err(e) => Some(Err(broken(e))),
         }
     });
     let timed = futures_util::stream::unfold((Box::pin(stream), deadline), |(mut s, deadline)| async move {

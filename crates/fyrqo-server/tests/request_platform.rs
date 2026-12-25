@@ -175,3 +175,21 @@ async fn a_socket_keeps_its_own_visitor_while_others_talk() {
     }
     running.stop().await;
 }
+
+#[tokio::test]
+async fn a_body_that_is_none_is_a_400_and_no_visitor_who_left() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let app = App::builder()
+        .api(Method::POST, "/size", |ctx| async move { Ok(fyrqo::text(ctx.bytes().await?.len().to_string(), 200)) })
+        .build()
+        .unwrap();
+    let running = start(app).await;
+    for (body, status) in [("5\r\nhello\r\n0\r\n\r\n", 200), ("0x0\r\n\r\n", 400), ("5\r\nhelloXX0\r\n\r\n", 400)] {
+        let mut tcp = tokio::net::TcpStream::connect(running.addr).await.unwrap();
+        let head = "POST /size HTTP/1.1\r\nHost: a\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n";
+        tcp.write_all(format!("{head}{body}").as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        let _ = tokio::time::timeout(Duration::from_secs(5), tcp.read_to_string(&mut answer)).await.unwrap();
+        assert!(answer.starts_with(&format!("HTTP/1.1 {status} ")), "{body:?}: {answer}");
+    }
+}

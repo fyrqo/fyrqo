@@ -199,6 +199,92 @@ describe.each([...RUNTIMES])('a signal while onStart works on %s', (runtime) => 
   )
 })
 
+/**
+ * Its workers never listen. Each calls `begin` first, once its supervisor knows of it, and `onStart` when its server
+ * hears signals.
+ */
+const starting = (begin: string, onStart = ''): string => `await (async () => {
+  const { spawn } = await import('node:child_process')
+  const cluster = (await import('node:cluster')).default
+  if (cluster.isWorker) { ${begin} }
+  return Object.assign(() => new Response('never'), {
+    start: async () => {
+      console.log('waiting')
+      ${onStart}
+      await sleep(60_000)
+    },
+    stop: async () => {},
+  })
+})()`
+
+/** The process that starts the workers uses `node:cluster` on these; Deno's workers are threads. */
+const CLUSTERS = RUNTIMES.filter((r) => r !== 'deno')
+
+describe.if(process.platform === 'linux').each(CLUSTERS)('workers that start on %s', (runtime) => {
+  test('are gone with their process, also while their channel is still open', async () => {
+    // A child of the worker holds it: the supervisor hears of the worker's end, and not yet of the channel's.
+    const held = `const fd = process.channel?.fd ?? 3
+      spawn('sleep', ['20'], { stdio: ['ignore', 'ignore', 'ignore', fd] })`
+    const options = { workers: 2, shutdown: { timeout: 3000 } }
+    const server = await serveProcess(runtime, starting(held), options)
+    expect(await until(() => server.log().split('waiting').length > 2, 10_000)).toBe(true)
+    const asked = performance.now()
+    process.kill(server.pid, 'SIGTERM')
+    expect(await server.exited).toBe(0)
+    expect(performance.now() - asked).toBeLessThan(2000)
+  }, 30_000)
+
+  test('may end by the signal before their supervisor hears of its own', async () => {
+    const both = `spawn('sh', ['-c', 'kill -TERM ' + process.pid + '; sleep 0.05; kill -TERM ' + process.ppid])
+      await sleep(60_000)`
+    const server = await serveProcess(runtime, starting(both), { workers: 2 })
+    expect(await server.exited).toBe(0)
+    expect(server.log()).not.toContain('before the server listened')
+  }, 30_000)
+
+  test('may end in `onStart` by the signal before their supervisor hears of its own', async () => {
+    const both = `spawn('sh', ['-c', 'kill -TERM ' + process.pid + '; sleep 0.1; kill -TERM ' + process.ppid])`
+    const server = await serveProcess(runtime, starting('', both), { workers: 2 })
+    expect(await server.exited).toBe(0)
+    expect(server.log()).not.toContain('before the server listened')
+  }, 30_000)
+
+  test('are replaced when the signal was for one of them and another listens', async () => {
+    const app = `await (async () => {
+      const cluster = (await import('node:cluster')).default
+      if (cluster.worker?.id === 1) { process.kill(process.pid, 'SIGTERM'); await sleep(60_000) }
+      return Object.assign(() => new Response('ok'), { start: async () => {}, stop: async () => {} })
+    })()`
+    const server = await serveProcess(runtime, app, { workers: 2, restartDelay: 10 })
+    expect((await server.pids(2)).size).toBe(2)
+    expect(server.log()).toContain('stopped (SIGTERM): starting another')
+    process.kill(server.pid, 'SIGTERM')
+    expect(await server.exited).toBe(0)
+  }, 40_000)
+
+  test('end the start when the signal was for one of them alone', async () => {
+    const one = `process.kill(process.pid, 'SIGTERM'); await sleep(60_000)`
+    const server = await serveProcess(runtime, starting(one), { workers: 2 })
+    expect(await server.exited).toBe(1)
+    expect(server.log()).toContain('a worker stopped (SIGTERM) before the server listened')
+  }, 30_000)
+})
+
+describe.if(process.platform === 'linux').each(CLUSTERS)('the supervisor on %s', (runtime) => {
+  test('goes on when a message to a worker that has just ended fails', async () => {
+    const app = `await (async () => {
+      const cluster = (await import('node:cluster')).default
+      cluster.on('online', (worker) => worker.process.emit('error', new Error('write EPIPE')))
+      return Object.assign(() => new Response('ok'), { start: async () => {}, stop: async () => {} })
+    })()`
+    const server = await serveProcess(runtime, app, { workers: 2 })
+    expect((await server.pids(2)).size).toBe(2)
+    expect(server.log()).not.toContain('EPIPE')
+    process.kill(server.pid, 'SIGTERM')
+    expect(await server.exited).toBe(0)
+  }, 40_000)
+})
+
 /** A channel whose `leave` writes to a store that takes its time, one that answers late, and `onStop`. */
 const CHANNEL = `await (async () => {
   const { createHandler } = await import(${JSON.stringify(join(import.meta.dir, '../../src/server/handler.ts'))})

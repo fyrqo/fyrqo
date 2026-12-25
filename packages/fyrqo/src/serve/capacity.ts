@@ -179,6 +179,9 @@ export function busy(retryAfter: number): Response {
   return refused
 }
 
+/** The answer to a request whose client has left before anything ran for it: nobody reads it (499, as `server/disconnect.ts`). */
+export const clientLeft = (): Response => new Response(null, { status: 499 })
+
 /** How a host reads the CPU time its process or a thread of it has used, in microseconds. */
 export type CpuClock = () => number
 

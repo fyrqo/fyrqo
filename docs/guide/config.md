@@ -541,11 +541,12 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `inlineCssLimit` | `number` | `14000` | Inline CSS up to this many bytes in `<head>`. A CSP that requires style hashes keeps per-route CSS linked. |
 | `cssAssetInlineLimit` | `number` | `2048` | Fonts and raster images referenced from CSS under this many bytes stay inline. SVG data URLs stay inline at any size. |
 | `fontPreloads` | `number` | `3` | Latin font files preloaded from CSS. |
-| `css` | `object` | — | How `fyrqo build` writes the stylesheets. The dev server always writes one, unminified. |
+| `css` | `object` | — | How the stylesheets are written. The dev server gives a page the same ones, unminified. |
 | `css.fontFallbacks` | `false \| object of object` | `false` | Local fallback names mapped to { local, sizeAdjust?, ascentOverride?, descentOverride?, lineGapOverride? }. All metrics are percentages. |
 | `css.split` | `false \| true \| "layout"` | `false` | `false` links one app stylesheet. `true` shares common styles and adds a sheet per route. `'layout'` also reuses ordered layout styles across pages with different CSS. The client router loads new sheets before swapping. |
 | `css.shared` | `number` | `0.5` | Files used by more than this fraction of routes become shared. App, root layout, boundary and loading styles always stay shared. Layout mode defaults to 1, which shares only those. Set 0 to share every file. |
 | `css.warnConflicts` | `boolean` | `true` | With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them. |
+| `css.missing` | `"warn" \| "error" \| false` | `"warn"` | With `split`: a prerendered page uses a class whose rules are bundled for other routes only. `'warn'` names the class, its stylesheet, the component and the page, `'error'` also stops the build. |
 | `css.transpile` | `boolean` | `false` | `false` keeps modern CSS syntax. `true` asks Bun to target Chrome 80 and Safari 14. Available transforms depend on the Bun version. See the styling guide for fallbacks. |
 | `css.minify` | `boolean` | `true` | Drop comments and spare whitespace from production stylesheets. |
 | `budgets` | `object` | — | Size budgets enforced by `fyrqo build`. |
@@ -753,6 +754,7 @@ These can't be changed, and this is why.
 | `SHUTDOWN_RESERVE` | `1000` | What a stop keeps of `server.shutdown.timeout` for its last steps, or a request or a job that takes all of it leaves them none. |
 | `SHUTDOWN_LOOK` | `20` | How soon a stop notices that the last answer is out. Bun has a count to look at, and no event. |
 | `SHUTDOWN_AGAIN` | `500` | Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it. |
+| `SIGNAL_WAIT` | `250` | Tells a stop from a start that fails, where a signal ends a worker before the main process has heard its own. Both come within milliseconds. |
 | `UNCAUGHT_TOLD` | `100` | Keeps a loop that fails each time from filling the disk with its lines. A line says how many errors were left out. |
 | `UNCAUGHT_WINDOW` | `10000` | As `UNCAUGHT_TOLD`: the time that this number is for. |
 | `PORTABLE_STRING_LIMIT` | `16777216` | Bound memory for a single string expansion in portable code. |
