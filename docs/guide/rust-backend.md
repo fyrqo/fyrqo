@@ -181,7 +181,7 @@ export async function GET(ctx: RequestContext) {
 }
 ```
 
-- **What is refused:** every private, loopback, link-local, shared, multicast and reserved address, IPv4 and IPv6, however it is written (`http://2130706433/`), and `localhost`. A name is refused when any one of its addresses is. A refusal is a `TypeError`.
+- **What is refused:** every private, loopback, link-local, shared, multicast and reserved address, IPv4 and IPv6, however it is written (`http://2130706433/`), `localhost`, and the metadata services of the clouds, also Azure's `168.63.129.16`, which is a public address by its number. A name is refused when any one of its addresses is. A refusal is a `TypeError`.
 - **The connection goes to the address that was checked.** The name is looked up once, so it can't lead elsewhere a moment later. The certificate and the `Host` header are still for the name.
 - **Each redirect is checked the same way**, and drops credentials as `fetch` does.
 - **The limits** of `server.fetch` hold, `allow` too. It compiles to Rust in the same forms as `fetch`.
