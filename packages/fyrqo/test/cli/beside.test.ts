@@ -2,6 +2,9 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { BESIDE_SOCKET_ENV } from '#config/defaults-beside'
+import { frames } from '#serve/beside'
+import { HEAD, Reader, Writer } from '#serve/beside-values'
 import { besideNotes, buildBeside, staysBeside } from '../../src/cli/beside.ts'
 import { loadConfig } from '../../src/cli/config.ts'
 import { checkPortable } from '../../src/cli/rust.ts'
@@ -36,6 +39,58 @@ async function app(files: Record<string, string>, config = 'export default {}') 
   return loadConfig(root, 'production', { runtime: 'rust' })
 }
 
+const count = (n: number): Buffer => Buffer.from(Uint32Array.of(n).buffer)
+
+/** The bytes of a value, without the head of a frame. */
+function bytesOf(value: unknown): Buffer {
+  const out = new Writer()
+  out.begin(0)
+  out.whole(value)
+  return Buffer.from(out.bytes.subarray(HEAD, out.at))
+}
+
+/** Runs a built `beside.js` as the Rust server does, and gives what each call answers. */
+async function run(file: string, calls: [id: string, ...args: unknown[]][]): Promise<unknown[]> {
+  const unix = join(dirname(file), 'test.sock')
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const answers: unknown[] = []
+  const receive = frames((_, payload) => {
+    // The first frame says that it is ready. An answer begins with how it went: 0 for a value.
+    if (payload.length)
+      answers.push(payload[0] ? 'failed' : new Reader(payload.subarray(1)).value())
+    if (answers.length === calls.length) resolve()
+  })
+  const server = Bun.listen({
+    unix,
+    socket: {
+      open(socket) {
+        for (const [i, [id, ...args]] of calls.entries()) {
+          const name = Buffer.from(id)
+          const values = args.map(bytesOf)
+          const call = Buffer.concat([count(name.length), name, count(args.length), ...values])
+          socket.write(Buffer.concat([count(call.length), count(i + 1), call]))
+        }
+      },
+      data: (_, chunk) => receive(chunk),
+    },
+  })
+  const proc = Bun.spawn([process.execPath, file], {
+    env: { ...process.env, [BESIDE_SOCKET_ENV]: unix },
+    stdin: 'pipe',
+    stderr: 'pipe',
+  })
+  try {
+    const ended = proc.exited.then(async () => {
+      throw new Error(await new Response(proc.stderr).text())
+    })
+    await Promise.race([promise, ended])
+    return answers
+  } finally {
+    proc.kill()
+    server.stop(true)
+  }
+}
+
 const PAGE = `import { setMark, shout } from 'shout'
 import { bracket, never } from './text.ts'
 setMark('?')
@@ -66,8 +121,11 @@ describe('the JavaScript beside a Rust server', () => {
     const ids = [...(staying?.units.values() ?? [])].flat().map((u) => u.id)
     expect(ids.sort()).toEqual(['src/lib/page.ts#0', 'src/lib/page.ts#local'])
     expect(
-      await run(file, "console.log(u['src/lib/page.ts#0']('a'), u['src/lib/page.ts#local']('b'))"),
-    ).toBe('productionA? [productionB?]\n')
+      await run(file, [
+        ['src/lib/page.ts#0', 'a'],
+        ['src/lib/page.ts#local', 'b'],
+      ]),
+    ).toEqual(['productionA?', '[productionB?]'])
     // The next build has nothing for it.
     await buildBeside(config, undefined, () => {})
     expect(existsSync(file)).toBe(false)
