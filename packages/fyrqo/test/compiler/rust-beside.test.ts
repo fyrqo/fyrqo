@@ -140,6 +140,23 @@ describe('a function stays whole', () => {
     expect(staying).toEqual(['lib/a.ts f(): f'])
   })
 
+  test('with an answer of a package in a variable, unless it uses state of the program', async () => {
+    const lib = (more: string) =>
+      `import { load } from 'pkg'\nlet hits = 0\nexport const seen = () => hits\nexport async function f(id: string) {\n  ${more}\n  const found = await load(id)\n  return { id: found.id }\n}`
+    const use = 'json([await f(ctx.params.a), seen()])'
+    const files = (more: string) => ({
+      'lib/a.ts': lib(more),
+      [ROUTE]: `${SERVER}import { f, seen } from '../../../lib/a.ts'\nexport const GET = async (ctx) => ${use}`,
+    })
+    expect((await compile(files(''))).staying).toEqual(['lib/a.ts f(): f'])
+    expect((await compile(files('hits += 1'))).staying).toEqual([
+      'lib/a.ts await load(id): async ($0) => (await load($0))',
+    ])
+    // A handler can't stay.
+    const top = "import { load } from 'pkg'"
+    expect(await handler('const x = await load(1); return json(x.id)', top)).toHaveLength(1)
+  })
+
   test('and the functions that call it without waiting, but not what waits for them', async () => {
     const { staying } = await lib(
       `${MARKED}\nconst inner = (t: string) => marked(t)\nconst outer = (t: string) => inner(t) + '!'\nconst other = (n: number) => n * 2\nexport const f = async (t: string) => ({ html: outer(t), n: other(2) })`,

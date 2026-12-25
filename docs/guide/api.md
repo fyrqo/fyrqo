@@ -3565,7 +3565,7 @@ What a deployment adapter receives after `fyrqo build`.
 | `claim?` | `(what: string, hint: string) => void` | With `services`: takes a name or a folder of the host; stops the build when another service of the run has it. |
 | `previews?` | `(dir: string, paths: string[]) => Promise<void>` | With `og` in the config: draws the link preview images of these prerendered pages (URL paths) in `dir` and adds their tags. An adapter that prerenders pages itself calls it on its output. |
 | `backend?` | `{ runtime: Runtime; }` | The resolved backend: which runtime this build targets. |
-| `rust?` | `{ binary: string; /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */ appRs?: string; /** * Builds the Cloudflare Rust Worker into `out/_worker.js/`; `options.user` is `src/worker.ts` * (bundled next to the Wasm), `options.channels` adds `FyrqoChannels`. Returns what it exports. */ worker?: (out: string, options?: { user?: { file: string; module: string; classes: string[]; handlers: string[]; }; channels?: boolean; /** The jobs' crons Fyrqo added, the app's other ones, and the jobs queue the Worker consumes (`src/jobs`). */ jobs?: { crons: string[]; others?: string[]; queue?: string; }; /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */ maxGzip?: number; }) => Promise<{ worker: string; wasm: string; bytes: number; /** Durable Object classes the Worker exports. */ classes: string[]; /** `scheduled` / `queue`, when the Rust crate defines them. */ handlers: string[]; }>; }` | `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`). |
+| `rust?` | `{ binary: string; /** Bun runs a part of the app beside the binary (`beside.js` next to it). */ beside?: boolean; /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */ appRs?: string; /** * Builds the Cloudflare Rust Worker into `out/_worker.js/`; `options.user` is `src/worker.ts` * (bundled next to the Wasm), `options.channels` adds `FyrqoChannels`. Returns what it exports. */ worker?: (out: string, options?: { user?: { file: string; module: string; classes: string[]; handlers: string[]; }; channels?: boolean; /** The jobs' crons Fyrqo added, the app's other ones, and the jobs queue the Worker consumes (`src/jobs`). */ jobs?: { crons: string[]; others?: string[]; queue?: string; }; /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */ maxGzip?: number; }) => Promise<{ worker: string; wasm: string; bytes: number; /** Durable Object classes the Worker exports. */ classes: string[]; /** `scheduled` / `queue`, when the Rust crate defines them. */ handlers: string[]; }>; }` | `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`). |
 | `log` | `(message: string) => void` |  |
 
 #### `AdapterImages`
@@ -3616,6 +3616,7 @@ What `types` and `devPlatform` receive.
 | `runtime?` | `Runtime` | `ts` (default) or `rust`. Chosen at build time; `--runtime` / `FYRQO_RUNTIME` override it. |
 | `routes?` | `RouteLists` | Which routes this build serves: `include` first (none: every route), then `exclude`. A path is a base (`/api` is `/api` and everything under it), `*` one segment, `{ path, exact: true }` that path alone. A route left out is not built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at deploy time. |
 | `crate?` | `string` | Rust runtime: the app's server crate directory. Default `server`. |
+| `javascript?` | `'beside' \| 'refuse'` | Rust runtime: what happens to code that can't be compiled, such as a call of an npm package. `beside` (default): it stays JavaScript, which Bun runs beside the server, and the build lists each piece with its reason. `refuse`: the build stops there, for an app that must not need Bun. |
 | `cors?` | `CorsOptions \| false` | Cross-origin access for browsers on other origins. Off unless set. |
 
 #### `Budgets`
@@ -3811,7 +3812,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `plugins` | `readonly Plugin[]` | `plugins`, checked (each one's `validate` has run), without the built-ins (`fyrqo/plugins`). |
 | `oldKeys?` | `readonly OldKeyUse[]` | Config keys a built-in plugin replaces, still set (RFC 0031 §1): `fyrqo doctor` lists them. |
 | `idempotency?` | `{ ttl?: number; }` | Optional default for a route that declares idempotency. |
-| `backend` | `{ runtime: Runtime; routes: SpecRouteLists \| undefined; crate: string; cors: CorsOptions \| false; }` |  |
+| `backend` | `{ runtime: Runtime; routes: SpecRouteLists \| undefined; crate: string; javascript: 'beside' \| 'refuse'; cors: CorsOptions \| false; }` |  |
 | `server` | `ServerOptions` |  |
 | `typescript` | `TypeScriptOptions` |  |
 | `create?` | `CreateOptions` |  |
@@ -9225,10 +9226,14 @@ See [Rust backend](/docs/rust-backend).
 
 #### `dockerfile`
 
-The Dockerfile for `dist/`: the binary, the build's JSON files and the static client, run as `user`.
+The Dockerfile for `dist/`: the binary, the build's JSON files and the static client, run as `user`. `beside`: Bun
+too, for the part of the app that stays JavaScript, and its `packages` that no bundle holds.
 
 ```ts
-function dockerfile(binary: string, image: string, port: number, user?: string): string
+function dockerfile(binary: string, image: string, port: number, user?: string, beside?: {
+    packages: boolean;
+    bun: string;
+} | undefined): string
 ```
 
 #### `rustAdapter`
@@ -9260,14 +9265,14 @@ Matches `AdapterContext` from `fyrqo/config`, kept structural.
 | --- | --- | --- |
 | `outDir` | `string` |  |
 | `backend?` | `{ runtime: string; }` |  |
-| `rust?` | `{ binary: string; }` |  |
+| `rust?` | `{ binary: string; beside?: boolean; }` |  |
 | `log` | `(message: string) => void` |  |
 
 #### `RustAdapterOptions`
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `docker?` | `false \| { image?: string; port?: number; user?: string; }` | Write `Dockerfile` next to the build output. `false` to skip. Default: on. `user` is who runs the binary (`uid:gid`), not root by default. |
+| `docker?` | `false \| { image?: string; port?: number; user?: string; bun?: string; }` | Write `Dockerfile` next to the build output. `false` to skip. Default: on. `user` is who runs the binary (`uid:gid`), not root by default. `bun` is the image that Bun is taken from, for an app with code that stays JavaScript. |
 
 <!-- api:end -->
 

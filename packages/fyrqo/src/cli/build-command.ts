@@ -232,6 +232,7 @@ async function buildInto(
       ? {
           rust: {
             binary: native.binary,
+            ...(native.beside ? { beside: true } : {}),
             appRs: join(config.rust.genDir, 'src', 'app.rs'),
             worker: (out: string, options?: RustWorkerOptions) =>
               buildWorker(config, out, log, options),
@@ -287,7 +288,7 @@ function writeSbom(
     file,
     clientInputs,
     // The bundle of a static site or a Rust server only makes pages during the build.
-    serverInputs: servesBundle(config) ? serverInputs : [],
+    serverInputs: servesBundle(config) ? serverInputs : (native?.beside ?? []),
     ...(native
       ? { rust: { binary: native.binary, ...readCargo(cargoBin(), native.manifest) } }
       : {}),

@@ -60,6 +60,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `backend.routes.include` | `string \| object[]` | — | Only the routes under these paths: `/api` is `/api` and everything under it; `*` is one segment. |
 | `backend.routes.exclude` | `string \| object[]` | — | The routes under these paths are left out, after `include`. |
 | `backend.crate` | `string` | `"server"` | Rust runtime: the app's server crate directory. |
+| `backend.javascript` | `"beside" \| "refuse"` | `"beside"` | Rust runtime: what happens to code that can't be compiled, such as a call of an npm package. `beside`: it stays JavaScript, which Bun runs beside the server, and the build lists it. `refuse`: the build stops there. |
 | `backend.cors` | `object \| false` | — | Cross-origin access for browsers on other origins. Off unless set. Now the `cors()` plugin (`fyrqo/plugins`); works until 1.0. |
 | `backend.cors.origins` | `string[]` | — | Allowed origins, e.g. `["https://app.example.com"]`, or `["*"]` for any (never with credentials). |
 | `backend.cors.credentials` | `boolean` | `false` | Allow cookies and auth headers. |
@@ -629,6 +630,8 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `STARTER_API_DIR` | `"api"` | `--api-dir` during project setup, `create.apiDir` for generators. |
 | `BUILD_REPORT` | `"routes"` | `fyrqo build --report summary\|routes\|files` |
 | `TEST_START_TIMEOUT` | `30000` | `loadApp(root, { runtime: 'rust', startTimeout })` in `fyrqo/test` |
+| `BUN_DOCKER_IMAGE` | `"oven/bun:1"` | `rust({ docker: { bun } })` |
+| `BACKEND_JAVASCRIPT` | `"beside"` | `backend.javascript` |
 | `RUST_DOCKER_IMAGE` | `"gcr.io/distroless/cc-debian12"` | `rust({ docker: { image } })` |
 | `RUST_DOCKER_USER` | `"65532:65532"` | `rust({ docker: { user } })` |
 | `CLOUDFLARE_TARGET` | `"workers"` | `cloudflare({ target })` |

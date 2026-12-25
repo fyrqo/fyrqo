@@ -474,7 +474,66 @@ On the Rust runtime `ctx.platform` also tells what the host knows of the visitor
 
 ### npm packages
 
-Server code in Rust can't call an npm package today. `fyrqo packages` checks which packages of your app could be compiled:
+Server code may call an npm package on the Rust runtime too. The package stays JavaScript, and so does as little of your
+code as gives the same result. The rest of the file is compiled:
+
+```ts title="src/routes/posts/[slug]/+page.tsx"
+import { marked } from 'marked'
+
+export async function loader(ctx: PageContext) {
+  const post = await findPost(ctx.params.slug) // compiled
+  return { title: post.title, html: marked.parse(post.body) } // `marked.parse(…)` stays JavaScript
+}
+```
+
+`fyrqo build --runtime rust` lists each piece that stays, with its place and its reason:
+
+```txt
+rust: 1 piece of code can't be compiled and stays JavaScript, which Bun runs beside the server:
+rust:   src/routes/posts/[slug]/+page.tsx:5 marked.parse(post.body): `marked` comes from "marked".
+```
+
+The code goes into `dist/server/beside.js`. The server starts it with Bun, waits until it is ready, and starts it again
+if it ends. The two talk over a socket that only the user of the server can open. Each piece takes and gives plain data:
+text, numbers, booleans, `null`, `undefined`, lists and objects. A `Date` or a class instance that crosses is an error
+that names the piece, never a changed value.
+
+What stays is found in this order:
+
+1. The expression, `marked.parse(post.body)`, in code that can wait for it: an `async` function or a page's HTML.
+2. The function that it is in, when that function can't wait, or keeps an object of the package in a variable
+   (`const stripe = new Stripe(key)`). A constant like that at the top of a file stays with the functions that use it.
+3. The functions that call such a function without waiting for it.
+
+A loader, an action or an endpoint can't stay as a whole. Put the part that keeps a package's object into a function of
+its own:
+
+```ts title="src/lib/payments.ts"
+import Stripe from 'stripe'
+
+const stripe = new Stripe(process.env.STRIPE_KEY ?? '')
+
+export async function priceOf(id: string): Promise<{ amount: number | null }> {
+  const price = await stripe.prices.retrieve(id)
+  return { amount: price.unit_amount }
+}
+```
+
+The build stops, with the reason, where the app would behave differently:
+
+- a module's `let`, or a constant that holds the time or a random value, which both sides use: each would have its own.
+  Keep it in `ctx.kv`, or on one side
+- code that needs the request there (`locale()`, a cookie, a store). Pass on its value
+- a function that uses `this`, `arguments` or `...rest`
+
+Bun has to be on the machine that runs the server: `bun` on the `PATH`, or `FYRQO_BUN` with the path of the binary.
+[`rustAdapter()`](/docs/containers#rust) puts it into the image. An app without such code needs none, and is one program
+as before. `backend: { javascript: 'refuse' }` stops the build instead of keeping JavaScript. That is always so for
+desktop and mobile apps, Cloudflare Workers and Windows, where no Bun can run beside the program.
+
+A call takes longer than one of a compiled function. Give a piece all of its work at once: one call with a list is
+faster than one for each entry. Where speed counts, use a crate:
+`fyrqo packages` checks which packages of your app could be compiled, and names crates that do the same:
 
 ```sh
 fyrqo packages

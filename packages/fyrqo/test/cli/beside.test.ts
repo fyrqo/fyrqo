@@ -1,0 +1,90 @@
+import { afterAll, describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { besideNotes, buildBeside, staysBeside } from '../../src/cli/beside.ts'
+import { loadConfig } from '../../src/cli/config.ts'
+import { checkPortable } from '../../src/cli/rust.ts'
+import { compileRustApp } from '../../src/compiler/rust/index.ts'
+
+const roots: string[] = []
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true })
+})
+
+const ROUTE = `import { json } from 'fyrqo/server'
+import { page } from '../../../lib/page.ts'
+export const GET = async (ctx) => json(await page(ctx.params.t))
+`
+
+async function app(files: Record<string, string>, config = 'export default {}') {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-beside-cli-'))
+  roots.push(root)
+  const all = {
+    'package.json': '{"type":"module"}',
+    'fyrqo.config.ts': config,
+    'node_modules/shout/package.json': '{"name":"shout","version":"1.0.0","main":"index.js"}',
+    'node_modules/shout/index.js':
+      'let mark = "!"\nexports.setMark = (m) => { mark = m }\nexports.shout = (t) => process.env.NODE_ENV + t.toUpperCase() + mark',
+    'src/routes/api/x/+server.ts': ROUTE,
+    ...files,
+  }
+  for (const [path, text] of Object.entries(all)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), text)
+  }
+  return loadConfig(root, 'production', { runtime: 'rust' })
+}
+
+const PAGE = `import { setMark, shout } from 'shout'
+import { bracket, never } from './text.ts'
+setMark('?')
+export const page = async (t: string) => ({ html: bracket(shout(t)), n: never })
+const local = (t: string) => bracket(shout(t))
+export const both = async (t: string) => local(t)
+`
+const TEXT = `export const bracket = (t: string): string => \`[\${t}]\`
+export const never = 1
+`
+
+describe('the JavaScript beside a Rust server', () => {
+  test('is bundled with its packages, and gives what the app would', async () => {
+    const config = await app({ 'src/lib/page.ts': PAGE, 'src/lib/text.ts': TEXT })
+    const { staying } = await compileRustApp({
+      root: config.root,
+      srcDir: config.srcDir,
+      beside: true,
+    })
+    expect(besideNotes(config.root, staying)).toEqual([
+      "2 pieces of code can't be compiled and stay JavaScript, which Bun runs beside the server:",
+      '  src/lib/page.ts:5 local(): `shout` comes from "shout".',
+      '  src/lib/page.ts:4 shout(t): `shout` comes from "shout".',
+    ])
+    await buildBeside(config, staying, () => {})
+    const file = join(config.outDir, 'server', 'beside.js')
+    expect(existsSync(file)).toBe(true)
+    const ids = [...(staying?.units.values() ?? [])].flat().map((u) => u.id)
+    expect(ids.sort()).toEqual(['src/lib/page.ts#0', 'src/lib/page.ts#local'])
+    expect(
+      await run(file, "console.log(u['src/lib/page.ts#0']('a'), u['src/lib/page.ts#local']('b'))"),
+    ).toBe('productionA? [productionB?]\n')
+    // The next build has nothing for it.
+    await buildBeside(config, undefined, () => {})
+    expect(existsSync(file)).toBe(false)
+  })
+
+  test('has no place in every build, and the build says why', async () => {
+    const files = { 'src/lib/page.ts': PAGE, 'src/lib/text.ts': TEXT }
+    const refuse = await app(files, "export default { backend: { javascript: 'refuse' } }")
+    expect(staysBeside(refuse)).toBe(false)
+    const problem = await checkPortable(refuse)
+    expect(problem).toContain('src/lib/page.ts:3')
+    expect(problem).toContain("It can't stay JavaScript either: `backend.javascript: 'refuse'`")
+    const notes: string[] = []
+    const beside = await app(files)
+    expect(await checkPortable(beside, process.env, false, (m) => notes.push(m))).toBeNull()
+    expect(notes[0]).toContain('2 pieces of code')
+    const tauri = { ...beside, adapter: { name: 'fyrqo/tauri', build: async () => {} } }
+    expect(await checkPortable(tauri)).toContain('a desktop or mobile app')
+  })
+})

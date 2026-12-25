@@ -40,6 +40,8 @@ export const INVALID_SEARCH = 'defaults' as const
 // Runtime matrix
 export const RUNTIME = 'ts' as const
 export const RUST_CRATE = 'server'
+/** What a Rust build does with code it can't compile: `beside` keeps it JavaScript, `refuse` stops the build. */
+export const BACKEND_JAVASCRIPT = 'beside' as const
 /** Cargo target dir shared by every project, so crates compile once (`~` is the home dir). */
 export const RUST_TARGET_DIR = '~/.cache/fyrqo/cargo-target'
 /** Name of the native server binary in `dist/server`. */
@@ -48,6 +50,8 @@ export const RUST_BINARY = 'app'
 export const RUST_RELEASE = true
 /** Base image of the Dockerfile adapter-rust writes (glibc, no shell). */
 export const RUST_DOCKER_IMAGE = 'gcr.io/distroless/cc-debian12'
+/** Where that Dockerfile takes Bun from, for an app with code that stays JavaScript beside its Rust server. */
+export const BUN_DOCKER_IMAGE = 'oven/bun:1'
 /**
  * The user the Dockerfile adapter-rust writes runs the binary as: distroless's `nonroot` (65532), as numbers so
  * Kubernetes' `runAsNonRoot` can check it, and any image runs it without a passwd entry.

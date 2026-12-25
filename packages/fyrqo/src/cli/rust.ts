@@ -19,11 +19,12 @@ import { gzipSync } from 'node:zlib'
 import { hostBundle } from '#adapters/utils/host'
 import type { RenderReport } from '#adapters/utils/report'
 import { inlineEnvSource, localize } from '#compiler'
-import { compileRustApp, PortableError, type RustApp } from '#compiler/rust'
+import { compileRustApp, PortableError, type RustApp, type RustAppOptions } from '#compiler/rust'
 import { ENV_WORK_DIR } from '#config/defaults'
 import { CLOUDFLARE_WORKER_MAX_GZIP, ENV_RUST_FOUND } from '#config/defaults-hosts'
 import { record } from '#config/guards'
 import { crateDirs } from './app-crates.ts'
+import { besideNotes, buildBeside, orAlone, staysBeside } from './beside.ts'
 import { builtinFeatures, builtinUse } from './builtins.ts'
 import type { ResolvedConfig } from './config.ts'
 import { type BuiltinFeatures, fyrqoDep, withFeatures } from './crate-version.ts'
@@ -71,6 +72,8 @@ export interface RustBuild {
   prerendered: string[]
   /** The generated crate's `Cargo.toml` the binary was built from. */
   manifest: string
+  /** The files of the JavaScript that Bun runs beside it, when the app has some. */
+  beside?: string[]
 }
 
 /** A local checkout of the fyrqo crates: the option, or the repo this CLI runs from. */
@@ -263,7 +266,8 @@ const wasmFile = (config: ResolvedConfig, name: string): string =>
   join(config.rust.targetDir, WASM_TARGET, 'release', `${name.replaceAll('-', '_')}.wasm`)
 
 /** Names what a Rust server does otherwise than a TypeScript one, and what has no type, though the app builds. */
-function logNotes(app: RustApp, log: (message: string) => void): void {
+function logNotes(root: string, app: RustApp, log: (message: string) => void): void {
+  for (const line of besideNotes(root, app.staying)) log(`rust: ${line}`)
   for (const i of app.clientOnlyIslands) log(`rust: island rendered in the browser only: ${i}`)
   for (const w of [...app.tsOnly, ...app.untyped]) log(`rust: warning: ${w}`)
 }
@@ -279,6 +283,16 @@ export async function writeRustCrate(
   features: readonly string[] = [],
   crates: CrateInfo[] = findCrates(config.root, config.backend.crate, rustTarget(config)),
 ): Promise<string> {
+  return (await writeCrate(config, log, env, features, crates)).dir
+}
+
+async function writeCrate(
+  config: ResolvedConfig,
+  log: (message: string) => void,
+  env: BuildEnv,
+  features: readonly string[],
+  crates: CrateInfo[],
+): Promise<{ dir: string; app: RustApp }> {
   const bindings = cloudflareBindings(config.workDir)
   // The plugins' Rust halves; one without a half is a warning that names it (RFC 0031 §1).
   const plugins = rustPlugins(config.plugins, crates, (m) => log(`rust: ${m}`))
@@ -286,7 +300,8 @@ export async function writeRustCrate(
   const validators = existsSync(operations)
     ? validatorCode(record(JSON.parse(readFileSync(operations, 'utf8'))) ?? {}, 'rust')
     : ''
-  const app = await compileRustApp({
+  const options: RustAppOptions = {
+    beside: staysBeside(config),
     endpoints: rustApiFiles(config, crates),
     validators,
     idempotencyTtl: config.idempotency?.ttl,
@@ -302,8 +317,9 @@ export async function writeRustCrate(
     ...sourceTransform(config, env, false),
     // The same `ImageSource` the TS build gave each import (a pure function of file and config).
     image: (file) => describeImage(file, readFileSync(file), config.images).source,
-  })
-  logNotes(app, log)
+  }
+  const app = await orAlone(config, () => compileRustApp(options))
+  logNotes(config.root, app, log)
   const dir = config.rust.genDir
   mkdirSync(join(dir, 'src'), { recursive: true })
   writeFileSync(
@@ -319,7 +335,7 @@ export async function writeRustCrate(
   )
   writeFileSync(join(dir, 'src', 'main.rs'), MAIN_RS)
   writeFileSync(join(dir, 'src', 'app.rs'), app.code)
-  return dir
+  return { dir, app }
 }
 
 /**
@@ -333,7 +349,9 @@ export async function buildRust(
   report?: RenderReport,
 ): Promise<RustBuild> {
   const crates = findCrates(config.root, config.backend.crate, rustTarget(config))
-  const dir = await writeRustCrate(config, log, process.env, features, crates)
+  const { dir, app } = await writeCrate(config, log, process.env, features, crates)
+  // Before cargo, which takes longer to say that something is wrong. The binary renders pages with it below.
+  const beside = await buildBeside(config, app.staying, (message) => log(`rust: ${message}`))
   const { targetDir, jobs, release, binary } = config.rust
   log(`rust: cargo build${release ? ' --release' : ''} (${jobs} jobs)`)
   await cargoBuild(config, crates, dir, { release, target: 'host' })
@@ -360,7 +378,12 @@ export async function buildRust(
           report,
           config.og?.site,
         )
-  return { binary: out, prerendered, manifest: join(dir, 'Cargo.toml') }
+  return {
+    binary: out,
+    prerendered,
+    manifest: join(dir, 'Cargo.toml'),
+    ...(beside ? { beside } : {}),
+  }
 }
 
 /**
@@ -379,7 +402,8 @@ export async function checkPortable(
   try {
     const bindings = cloudflareBindings(config.workDir)
     const crates = findCrates(config.root, config.backend.crate, rustTarget(config))
-    const app = await compileRustApp({
+    const options: RustAppOptions = {
+      beside: staysBeside(config),
       root: config.root,
       srcDir: config.srcDir,
       ...conventions(config),
@@ -389,9 +413,10 @@ export async function checkPortable(
       drivers: config.rustDrivers,
       ...(bindings ? { bindings } : {}),
       ...sourceTransform(config, env, dev),
-    })
+    }
+    const app = await orAlone(config, () => compileRustApp(options))
     rustPlugins(config.plugins, crates, (m) => log(`rust: ${m}`))
-    logNotes(app, log)
+    logNotes(config.root, app, log)
     return null
   } catch (e) {
     if (!(e instanceof PortableError || e instanceof RustHalfError)) throw e

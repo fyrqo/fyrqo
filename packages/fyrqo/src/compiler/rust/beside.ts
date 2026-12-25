@@ -5,7 +5,7 @@
  * What stays is as little as gives the same result: an expression (`marked(text)`), else the function it is in, else the
  * function that calls that one. A constant that Rust can't make (`new Stripe(key)`) stays with the code that uses it.
  */
-import type { AnyNode } from '../ast.ts'
+import { type AnyNode, asNode, unwrapTs } from '../ast.ts'
 import { usedNames, walkCode } from '../module-parts.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { EXIT } from './answers.ts'
@@ -103,6 +103,8 @@ export class Beside {
   private readonly expressions = new Map<ModuleScan, Unit[]>()
   /** The names that each expression uses, by the id of its unit. */
   private readonly used = new Map<string, readonly string[]>()
+  /** Where the expressions are, for `holds`. */
+  private readonly taken = new Map<number, { scan: ModuleScan; why: PortableError }>()
   private readonly statements = new Map<
     ModuleScan,
     { node: AnyNode; names: string[]; why: PortableError }[]
@@ -118,6 +120,7 @@ export class Beside {
     this.expressions.clear()
     this.statements.clear()
     this.used.clear()
+    this.taken.clear()
   }
 
   why(scan: ModuleScan, name: string): PortableError | undefined {
@@ -135,6 +138,27 @@ export class Beside {
     this.changed = true
   }
 
+  /**
+   * Lets a function stay whole that keeps what a package gives in a variable: `const price = await stripe.prices…`. It
+   * is often an object with methods, which only the JavaScript can hold. State of the module stays in the program.
+   */
+  holds(scan: ModuleScan, decl: Decl): boolean {
+    if (decl.kind !== 'fn' || !decl.fn || !standsAlone(decl.fn)) return false
+    let why: PortableError | undefined
+    walkCode(decl.fn, (node) => {
+      const value = heldIn(node)
+      const taken = value && this.taken.get(value.start)
+      if (taken?.scan === scan) why ??= taken.why
+      return undefined
+    })
+    if (!why || this.without(scan, [decl.name])) return false
+    const own = this.reached(scan, [decl.name]).filter(ofApp)
+    if (own.some(({ module, local }) => this.isShared(module, module.locals.get(local))))
+      return false
+    this.keep(scan, decl, why)
+    return true
+  }
+
   /** The call of an expression that stays, or `undefined` where it can't. */
   expression(em: Emitter, node: Node, scope: Scope, scan: ModuleScan, why: PortableError) {
     if (why.rule.mistake || !em.fn.async || em.fn.island || em.fn.store) return undefined
@@ -146,6 +170,7 @@ export class Beside {
     const id = `${scan.id}#${units.length}`
     const { line } = position(scan.source, node.start)
     this.used.set(id, found.uses)
+    this.taken.set(node.start, { scan, why })
     units.push({ id, code: found.code, label: found.label, line, reason: why.reason })
     return `${CALL}(${rustStr(id)}, vec![${found.values.join(', ')}]).await?`
   }
@@ -280,7 +305,7 @@ export class Beside {
       for (const { module, local } of this.reached(scan, uses).filter(ofApp)) {
         const decl = module.locals.get(local)
         if (!decl || this.why(module, decl.name)) continue
-        if (decl.kind === 'state' || (decl.kind === 'const' && this.differs(module, decl)))
+        if (this.isShared(module, decl))
           kept.set(keyOf(module, decl.name), { scan: module, decl, by })
       }
     // From what the runtime calls, through what is compiled: code that only the JavaScript uses keeps nothing.
@@ -307,6 +332,12 @@ export class Beside {
     return new PortableError(refusal, scan.file, scan.source, decl.node.start)
   }
 
+  /** Whether two processes would have two of it: a `let`, or a constant that each makes in its own way. */
+  private isShared(scan: ModuleScan, decl: Decl | undefined): boolean {
+    if (decl?.kind === 'const') return !this.why(scan, decl.name) && this.differs(scan, decl)
+    return decl?.kind === 'state'
+  }
+
   /** Whether a constant can have another value in each process. */
   private differs(scan: ModuleScan, decl: Decl): boolean {
     return this.reached(scan, [decl.name]).some((from) => {
@@ -317,6 +348,17 @@ export class Beside {
       return !!code && CHANGING.test(from.module.source.slice(code.start, code.end))
     })
   }
+}
+
+/** What a node puts into a variable: `await f()` of `const a = await f()` and of `a = await f()`. */
+function heldIn(node: AnyNode): AnyNode | undefined {
+  const value =
+    node.type === 'VariableDeclarator'
+      ? asNode(node.init)
+      : node.type === 'AssignmentExpression'
+        ? asNode(node.right)
+        : undefined
+  return value && unwrapTs(value)
 }
 
 /** Whether a function gets all that it uses by its parameters and its module: no `this`, no `arguments`. */
@@ -358,7 +400,8 @@ export function orStays(
   emit: () => string[],
 ): string[] {
   try {
-    return emit()
+    const code = emit()
+    return beside?.holds(scan, d) ? stayingFn(scan, d) : code
   } catch (error) {
     if (!beside || !(error instanceof PortableError)) throw error
     beside.keep(scan, d, error)

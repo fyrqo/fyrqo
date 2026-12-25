@@ -58,6 +58,8 @@ export const CLASSES: Record<string, DefaultClass> = {
     "Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it.",
   ),
   // Set where they are used
+  BUN_DOCKER_IMAGE: option('`rust({ docker: { bun } })`'),
+  BACKEND_JAVASCRIPT: option('`backend.javascript`'),
   RUST_DOCKER_IMAGE: option('`rust({ docker: { image } })`'),
   RUST_DOCKER_USER: option('`rust({ docker: { user } })`'),
   CLOUDFLARE_TARGET: option('`cloudflare({ target })`'),
