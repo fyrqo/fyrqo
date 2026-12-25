@@ -198,28 +198,24 @@ fn normalize(path: &str) -> String {
         return path;
     }
     let mut out: Vec<&str> = Vec::new();
-    let segs: Vec<&str> = path[1..].split('/').collect();
-    let last = segs.len() - 1;
-    let mut trailing = false;
-    for (i, seg) in segs.iter().enumerate() {
-        let lower = seg.to_ascii_lowercase();
-        match lower.as_str() {
-            "." | "%2e" => trailing = i == last,
+    let mut segments = path[1..].split('/').peekable();
+    while let Some(segment) = segments.next() {
+        match segment.to_ascii_lowercase().as_str() {
+            "." | "%2e" => {}
             ".." | ".%2e" | "%2e." | "%2e%2e" => {
                 out.pop();
-                trailing = i == last;
             }
             _ => {
-                out.push(seg);
-                trailing = false;
+                out.push(segment);
+                continue;
             }
         }
+        // A dot segment at the end leaves its slash.
+        if segments.peek().is_none() {
+            out.push("");
+        }
     }
-    let mut s = format!("/{}", out.join("/"));
-    if trailing && !s.ends_with('/') {
-        s.push('/');
-    }
-    s
+    format!("/{}", out.join("/"))
 }
 
 /// `URLSearchParams` serialization of pairs.
@@ -283,6 +279,9 @@ mod tests {
         let bare = Url::new("https", "h.dev", "/p?");
         assert_eq!((bare.href().as_str(), bare.search.as_str()), ("https://h.dev/p?", ""));
         assert_eq!(pathname("/a/./b/../c d/%2e"), "/a/c%20d/");
+        for (target, path) in [("//.", "//"), ("//%2E", "//"), ("//..", "/"), ("/a//..", "/a/"), ("/../a", "/a")] {
+            assert_eq!(pathname(target), path, "{target}");
+        }
     }
 
     #[test]
