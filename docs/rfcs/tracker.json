@@ -1419,7 +1419,9 @@
       "rfc": "0046",
       "id": "packages-check",
       "feature": "`fyrqo packages`: which npm packages of an app compile to its target",
-      "status": "todo"
+      "status": "done",
+      "commit": "c8664ab4",
+      "date": "2026-12-26"
     },
     {
       "rfc": "0046",
