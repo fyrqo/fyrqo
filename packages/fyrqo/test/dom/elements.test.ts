@@ -169,3 +169,46 @@ test('a button does not reach an element of a page that is gone', async () => {
   await Promise.resolve()
   expect(heard).toBe(0)
 })
+
+/** A definition whose first `fails` requests are lost. */
+function lose(tag: string, fails: number) {
+  document.body.innerHTML = `<${tag}>Text</${tag}>`
+  let asked = 0
+  const errors: unknown[] = []
+  const heard = (e: Event) => errors.push(Reflect.get(e, 'detail'))
+  document.body.addEventListener('fyrqo:element-error', heard, { once: true })
+  const lost = new TypeError('Failed to fetch dynamically imported module')
+  stop = watchElements(
+    { [tag]: [() => (++asked > fails ? Promise.resolve() : Promise.reject(lost)), 'load'] },
+    '200px',
+    IDLE,
+    FALLBACK,
+  )
+  return { lost, errors, asked: () => asked }
+}
+const settled = () => new Promise<void>((done) => queueMicrotask(() => queueMicrotask(done)))
+
+test('a definition that is lost on its way is asked for once more, after a pause', async () => {
+  const { asked, errors } = lose('x-lost', 1)
+  await settled()
+  expect([asked(), errors, timers.map(({ ms }) => ms)]).toEqual([1, [], [IDLE]])
+  timers[0]?.run()
+  await settled()
+  expect([asked(), errors, timers.length]).toEqual([2, [], 1])
+})
+
+test('a definition that is lost twice is an error, and is not asked for again', async () => {
+  const { asked, errors, lost } = lose('x-lost-twice', 2)
+  await settled()
+  timers[0]?.run()
+  await settled()
+  expect([asked(), errors, timers.length]).toEqual([2, [lost], 1])
+})
+
+test('a page that is gone asks for nothing more', async () => {
+  const { asked } = lose('x-lost-left', 1)
+  await settled()
+  stop?.()
+  timers[0]?.run()
+  expect(asked()).toBe(1)
+})
