@@ -162,6 +162,22 @@ describe('several apps, each on an address of its own', () => {
     expect(await text(`${again.url}hello`)).toBe('billing')
     await again.stop()
   }, 30_000)
+
+  test('a build for a runtime this version does not know: nothing starts', async () => {
+    const root = create({
+      'fyrqo.config.ts': "export default { services: { web: { entry: 'web/server.ts' } } }\n",
+      ...app('web'),
+      'dist/web/service.json': '{ "runtime": "cobol" }',
+      'dist/web/server/entry.js': 'throw new Error("started")\n',
+    })
+    const says =
+      '[fyrqo] The service "web" was built for the runtime "cobol", which this version of Fyrqo does not know (it runs ts and rust). Build it again with `fyrqo build web`, or start it with the version of Fyrqo that built it.'
+    await expect(start('web', { dist: join(root, 'dist') })).rejects.toThrow(says)
+    const command = startApps(root, ['web'])
+    expect(await command.exited).toBe(1)
+    await until(() => command.log().includes(says))
+    expect(command.log()).not.toContain('started')
+  }, 30_000)
 })
 
 describe("what follows `--` is the app's own", () => {

@@ -17,6 +17,7 @@ import {
   withDeployArgs,
 } from '#serve'
 import { type ListeningApp, sharedAddresses } from './addresses.ts'
+import { RUNTIMES } from './runtimes.ts'
 import type { SharedSchedules } from './shared-schedules.ts'
 import { onEachSignal } from './signals.ts'
 
@@ -72,8 +73,13 @@ function builtService(dir: string, name: string): Built {
     throw new Error(
       `[fyrqo] No built service "${name}" in ${dir}: run \`fyrqo build ${name}\` first.`,
     )
+  const runtime = typeof facts.runtime === 'string' ? facts.runtime : 'ts'
+  if (!RUNTIMES.some((known) => known === runtime))
+    throw new Error(
+      `[fyrqo] The service "${name}" was built for the runtime "${runtime}", which this version of Fyrqo does not know (it runs ${RUNTIMES.join(' and ')}). Build it again with \`fyrqo build ${name}\`, or start it with the version of Fyrqo that built it.`,
+    )
   return {
-    runtime: typeof facts.runtime === 'string' ? facts.runtime : 'ts',
+    runtime,
     binary: typeof facts.binary === 'string' ? facts.binary : 'app',
   }
 }
