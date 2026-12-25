@@ -1,5 +1,39 @@
 # fyrqo
 
+## 0.25.1
+
+### Patch Changes
+
+- f13f59d: Changes (Requests): `fetchPublic` and `fyrqo::fetch::fetch_public` refuse `168.63.129.16` too, the address at which Azure's machines reach Azure's own services. It is no private address by its number.
+  
+  **What to do:** nothing. A server on Azure that has to call that address itself uses `fetch`.
+- ece47f0: Changes (Rust):
+  
+  - An address that ends in a dot segment after an empty one (`//.`) has the same path in Rust as in TypeScript and browsers.
+  - A request whose chunked body is malformed gets a 400 on the Rust server, as on Bun and Node. It got a 499.
+- cba1598: A custom element whose script does not arrive is asked for once more after a pause, so one lost request no longer leaves it dead until a reload.
+  
+  Changes (Pages): the loader in the page, `<script…>`, has other short names for its variables. It does the same and is as large as before.
+  
+  Changes (Pages): so do other scripts, and an app loads other `client code` than before, `at most 0.1 KB more`.
+- 45d71b1: Changes (Requests): an `error()` with a status that no answer can have, below 200 or above 599, is answered like any other mistake in the code, the same on both runtimes: status 500 with "Something went wrong", a `RangeError` in the log and in `handleError`. The Rust server answered `fyrqo::error(99, …)` with 400 and sent 600 to 999 as they are. The TypeScript servers sent a bare HTML page, also to a client that asked for JSON, and did not call `handleError`. The same holds for a channel's `join`, and the message names the number that the code gave, also one below 0 or above 65535.
+  
+  Changes (Requests): `error(204)`, `error(205)` and `error(304)` are answers with that status and without a body on every server. On Node and Deno they were a 500 with a bare HTML page, on Bun and the Rust server the answer still had a `Content-Type`.
+- 11e5d46: Changes (Requests): `fetchPublic` fails at once with `TypeError: fetch failed` when the other side answers with status 101, a switch to another protocol that nobody asked for. The TypeScript servers waited until `server.fetch.timeoutMs` was over, and on Bun a 101 without the headers of a switch was an answer. On the Rust server `fetchPublic` and `fetch` gave an answer with status 101, and they fail now too.
+- 8a8c862: Changes (Requests): `fetchPublic` refuses port 0, as in `http://example.com:0/`, with `TypeError: fetch failed`, and looks up no name for it. The TypeScript servers asked port 80 or 443 in its place.
+- 205b384: Changes (Hosts): on Netlify the `Netlify-Vary` header names each parameter of `revalidate.query` once. A name that the list has twice, or the language parameter of `i18n.routing: 'query'` that the list has too, was in it twice.
+- 44a2b87: Changes (Pages):
+  
+  - `fyrqo dev` follows `css.split`: a page loads the stylesheets that the build gives it, also after a client navigation. It loaded the CSS of the whole app, so a page that misses its stylesheet looked right until it was built.
+  - With `css.split`, the build warns about a prerendered page that uses a class whose rules are bundled for other routes only. It names the class, the stylesheet, the component and the page. `css.missing: 'error'` stops the build, and `false` turns the check off.
+- d3e8186: Changes (Requests): a `TRACE`, `TRACK` or `CONNECT` request gets a 405 from the TypeScript servers on Bun and Deno and from the Rust server, as on Node, and the app is not asked. Nor is it for a method in lowercase (`get`): that is a 501 on Bun 1.5, on Deno and from the Rust server, a 400 on Node, and Bun 1.4 closes the connection. On Deno such a request was a 500 behind a trusted proxy that names another host or `https`.
+- b1302b7: Changes (Servers): on Bun, Node and Deno, a request whose client has reset the connection before the server looks at it does not run any more. The server can't tell its address then, so `ctx.platform.clientAddress` was `undefined` (`0.0.0.0` on Deno), and rate limits and audit events did not know whose it was. The access log has such a request with the status 499. The Rust server knows the address from the start, and runs the request as before.
+  
+  **What to do:** nothing in most apps. A client that sends a request and does not wait for the answer must close its connection in the normal way, not reset it.
+- 1fba9cc: Changes (Servers): a TypeScript server with several workers that is stopped while they still start ends at once with exit code 0, as for any other stop. Now and then it waited until `server.shutdown.timeout` was over and ended with code 13 on Node, or it ended with code 1 and "a worker stopped (SIGTERM) before the server listened". A worker that a signal ends by itself during the start is replaced when another worker listens within a quarter of a second. When none does, the start still ends with code 1.
+  
+  Changes (Servers): a TypeScript server with several workers goes on when a worker ends in the moment in which it opens its port. Such an end could stop the whole server, with "write EPIPE" in the log and exit code 1.
+
 ## 0.25.0
 
 ### Minor Changes
