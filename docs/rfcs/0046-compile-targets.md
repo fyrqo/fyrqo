@@ -94,6 +94,11 @@ Three things need care, and an app that would behave differently is refused with
 
 An island whose HTML the target can't make is sent without it, as today.
 
+**The first version** has units 1 to 3. Until the rest is built, the build stops, with the reason, at a handler that would
+have to stay as a whole (unit 4), at code there that needs the request or a store, and at state that both sides would keep.
+An answer is checked to be plain data, and not yet against the declared type: as on the TypeScript runtime, a type that
+says something else than the function gives is not noticed.
+
 ### 5. npm packages
 
 A package stays JavaScript unless the check says that it compiles. It compiles when all of these hold:
