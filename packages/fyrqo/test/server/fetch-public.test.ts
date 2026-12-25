@@ -49,6 +49,8 @@ beforeAll(async () => {
       ]),
     ),
     NO_PROXY: '',
+    // Deno looks for a new version of itself through that proxy.
+    DENO_NO_UPDATE_CHECK: '1',
     no_proxy: '',
   }
   const built = await Bun.build({
