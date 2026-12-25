@@ -20,9 +20,14 @@ const ask = (port: number, method: string, ...lines: string[]) =>
     })
   })
 
+/** Bun 1.4 closes the connection without an answer. */
+const BUN_ANSWERS = Bun.semver.satisfies(Bun.version, '>=1.5.0')
+
 /** What the runtime's own parser says of a method that it does not know. Deno's knows none, and asks the server. */
 const UNKNOWN: Record<Runtime, { get: string; TRACK: string; FOO: string }> = {
-  bun: { get: '501', TRACK: '501', FOO: '501' },
+  bun: BUN_ANSWERS
+    ? { get: '501', TRACK: '501', FOO: '501' }
+    : { get: 'undefined', TRACK: 'undefined', FOO: 'undefined' },
   node: { get: '400', TRACK: '400', FOO: '400' },
   deno: { get: '501', TRACK: '405', FOO: '200 by the app' },
 }
