@@ -146,6 +146,7 @@ For a URL that matches nothing, Fyrqo uses the deepest folder the URL falls unde
 | `error(403, 'Members only')` | 403 | `Members only` |
 | `notFound()` | 404 | `Not found` |
 | `redirect('/login')` | 303 | (redirects) |
+| `error(99, 'Too low')`: no answer can have a status below 200 or above 599 | 500 | As for any other exception |
 | Any other exception | 500 | `Something went wrong` in production, the real message in dev |
 
 `error()`, `notFound()` and `redirect()` answer the same when a loader, an action, a guard, a hook, an endpoint or a channel's `join` returns them.

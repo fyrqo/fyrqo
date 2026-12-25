@@ -198,6 +198,36 @@ fn an_error_of_an_api_is_json_in_one_shape_whether_the_app_gave_it_or_the_server
 }
 
 #[test]
+fn an_error_with_a_status_that_no_answer_can_have_is_a_mistake_of_the_code() {
+    for status in [99, 150, 600, 1000] {
+        let told: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let hears = told.clone();
+        let get = handler_fn(move |_| async move { Err(error(status, "words")) });
+        let fails: LoadFn = load_fn(move |_ctx| async move { Err::<Value, _>(error(status, "words")) });
+        let app = App::builder()
+            .route(at("/api", None, Some(endpoint(vec![("GET", get)])), ""))
+            .route(at("/", Some(PageModule { load: Some(fails), ..page() }), None, ""))
+            .fallback(Fallback { pattern: "/".into(), error: Some(boundary()), not_found: None })
+            .on_error(fyrqo::app::error_fn(move |input| {
+                hears.lock().unwrap().push(input.get("error").get("message").to_js_string());
+                async { Ok(Value::Undefined) }
+            }))
+            .build()
+            .unwrap();
+        let body = problem(500, "Internal Server Error", "Something went wrong");
+        for path in ["/api", "/"] {
+            let seen = ask(&app, "GET", path, &[], "");
+            assert_eq!((seen.0, header(&seen, "content-type"), &seen.2), (500, PROBLEM, &body));
+        }
+        let shown = ask(&app, "GET", "/", &[HTML], "");
+        assert_eq!((shown.0, header(&shown, "content-type")), (500, PAGE));
+        assert!(shown.2.contains("500: Something went wrong"), "{}", shown.2);
+        let why = format!("RangeError: The status of a response is 200 to 599, not {status}");
+        assert_eq!(*told.lock().unwrap(), [why.clone(), why.clone(), why]);
+    }
+}
+
+#[test]
 fn a_body_that_is_no_json_is_refused_with_just_that_and_not_with_what_a_parser_says() {
     let reads = handler_fn(|ctx| async move { ctx.json_value().await.map(|body| json(&body.to_json_value())) });
     let app = app(vec![at("/api/notes", None, Some(endpoint(vec![("POST", reads)])), "")], "{}");

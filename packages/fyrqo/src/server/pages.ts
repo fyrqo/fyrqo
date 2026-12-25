@@ -553,6 +553,13 @@ async function renderError(
   return plainError(status, message, headers)
 }
 
+/** What was thrown. An `error(99)` is a mistake in the code: no answer can have that status, as `new Response` says. */
+function answerable(thrown: unknown): unknown {
+  if (!(thrown instanceof HttpError) || (thrown.status >= 200 && thrown.status < 600)) return thrown
+  const why = `The status of a response is 200 to 599, not ${thrown.status}`
+  return new RangeError(why, { cause: thrown })
+}
+
 /**
  * Turns anything thrown while handling a request into a response. `access`: how far the request came through its
  * checks; `undefined` when it was refused before them.
@@ -568,7 +575,8 @@ export async function fromThrown(
   const { dev, report, pagesServed } = pages
   if (thrown instanceof Response) return withHeaders(thrown, headers)
   if (clientGone(thrown, ctx.request)) return goneResponse(ctx.request, dev)
-  const e = thrown instanceof RenderTimeoutError ? new HttpError(504, thrown.message) : thrown
+  const e =
+    thrown instanceof RenderTimeoutError ? new HttpError(504, thrown.message) : answerable(thrown)
   const known = e instanceof HttpError
   const status = known ? e.status : 500
   if (!known) report(e, ctx, 'request', 500, route ? `route ${route.id}` : ctx.url.pathname)

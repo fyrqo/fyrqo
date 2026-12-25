@@ -457,7 +457,7 @@ pub fn typed_problem(
 
 /// `problem(status, details)` from compiled TS: `{ type, title, status, ...details }`.
 pub fn problem_value(status: &Value, details: &Value) -> crate::Response {
-    let code = crate::js::status(status);
+    let code = crate::js::status_or(status, 500);
     let mut o = Object::new();
     o.insert(
         "type".into(),

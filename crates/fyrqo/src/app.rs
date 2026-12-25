@@ -3025,6 +3025,7 @@ impl Inner {
                 }
                 return crate::response::empty(499);
             }
+            let e = e.answerable();
             self.report_thrown(&e, ctx, route);
             let (status, message) = match e {
                 Error::Response(r) => return with_headers(r, &Self::out_headers(ctx)),

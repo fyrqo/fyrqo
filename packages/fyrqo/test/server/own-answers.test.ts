@@ -23,7 +23,11 @@ const route = (path: string, more: Partial<RouteDef>): RouteDef => ({
   ...more,
 })
 
-function app(routes: RouteDef[], options: AppOptions = {}) {
+function app(
+  routes: RouteDef[],
+  options: AppOptions = {},
+  failed: (error: unknown) => void = () => {},
+) {
   const boundary = {
     page: { default: (p: { status: number; message: string }) => `${p.status}: ${p.message}` },
     layouts: [],
@@ -33,6 +37,7 @@ function app(routes: RouteDef[], options: AppOptions = {}) {
     fallbacks: [{ id: '/', pattern: '/', error: boundary as never }],
     manifest: { islands: {}, loader: '' },
     options,
+    hooks: { handleError: ({ error }) => failed(error) },
   })
   return (path: string, method = 'GET', headers: Record<string, string> = {}, body?: BodyInit) =>
     handler(new Request(`http://localhost${path}`, { method, headers, ...(body ? { body } : {}) }))
@@ -156,6 +161,38 @@ describe('an error of an API', () => {
       expect([same.headers.get('content-type'), same.headers.get('vary')]).toEqual([PROBLEM, null])
     }
   })
+})
+
+test('an error() with a status that no answer can have is a mistake of the code', async () => {
+  const log = spyOn(console, 'error').mockImplementation(() => {})
+  for (const status of [99, 150, 600, 1000]) {
+    const fails = () => {
+      throw error(status, 'words')
+    }
+    const told: string[] = []
+    const ask = app(
+      [
+        route('/api', { endpoint: { GET: fails } }),
+        route('/', { page: { ...view, loader: fails } }),
+      ],
+      {},
+      (e) => told.push(String(e)),
+    )
+    const answers = [await ask('/api'), await ask('/'), await ask('/', 'GET', HTML)]
+    expect(answers.map((r) => [r.status, r.headers.get('content-type')])).toEqual([
+      [500, PROBLEM],
+      [500, PROBLEM],
+      [500, PAGE],
+    ])
+    for (const r of answers.slice(0, 2))
+      expect<unknown>(await r.json()).toEqual(
+        problem(500, 'Internal Server Error', 'Something went wrong'),
+      )
+    expect(await answers[2]?.text()).toContain('500: Something went wrong')
+    const why = `RangeError: The status of a response is 200 to 599, not ${status}`
+    expect(told).toEqual([why, why, why])
+  }
+  log.mockRestore()
 })
 
 test('what a page refuses is the error page', async () => {

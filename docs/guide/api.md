@@ -2002,7 +2002,7 @@ function endSessions(ctx: {
 
 #### `error`
 
-Creates an `HttpError` to throw or return.
+Creates an `HttpError` to throw or return. `status`: 200 to 599; any other is answered with a 500.
 
 ```ts
 function error(status: number, message?: string): HttpError
