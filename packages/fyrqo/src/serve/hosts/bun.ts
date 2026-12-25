@@ -184,9 +184,11 @@ function openAll(
         let upgraded = false
         let file = false
         limit.begin(request, srv)
+        const remoteAddress = srv.requestIP(request)?.address
         try {
           const response = await server.fetch(request, {
-            remoteAddress: srv.requestIP(request)?.address,
+            remoteAddress,
+            gone: remoteAddress === undefined && address.kind === 'tcp',
             upgradeWebSocket: bunUpgrader(srv, request),
           })
           upgraded = isUpgraded(response)

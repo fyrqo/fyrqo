@@ -32,7 +32,7 @@ import type { NodeRequest, NodeResponse } from './node.ts'
 type Listener = (req: NodeRequest, res: NodeResponse) => void
 
 /** A request's socket as the listener sees it: a `node:net` socket, a TLS one, or HTTP/2's stand-in for it. */
-type SocketLike = { remoteAddress?: string | undefined }
+type SocketLike = { remoteAddress?: string | undefined; localAddress?: string | undefined }
 
 /** What a PROXY header named, by the socket it came on (the TCP socket, under any TLS one). */
 const proxied = new WeakMap<object, { address: string } | null>()
@@ -76,11 +76,13 @@ export interface ConnectionRequest {
 
 /** How a request's connection is described to the server: its client address, and its certificate with `clientCa`. */
 export function connectionOf(
-  tls: TlsMaterial | undefined,
+  tls?: TlsMaterial | undefined,
   limit?: ConnectionLimit,
 ): (req: ConnectionRequest) => Connection | Promise<Connection> {
   return (req) => {
     const remoteAddress = clientOf(req.socket)
+    // The peer of a Unix socket has no address either, but there is no own one then.
+    if (remoteAddress === undefined && req.socket.localAddress !== undefined) return { gone: true }
     if (limit?.refuses(req.socket)) return { remoteAddress, over: true }
     if (!tls?.clientCa) return { remoteAddress }
     // HTTP/2's requests share their session; HTTP/1.1's their socket.
