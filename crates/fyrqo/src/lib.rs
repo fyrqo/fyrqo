@@ -17,6 +17,7 @@ pub mod answers;
 pub mod api_rules;
 pub mod app;
 mod background;
+pub mod beside;
 pub mod body;
 pub mod bridge;
 pub mod builtins;

@@ -1,0 +1,13 @@
+/**
+ * Defaults of the JavaScript that runs in Bun beside a Rust server (RFC 0046 §4). Imported directly
+ * (`#config/defaults-beside`), not re-exported.
+ */
+
+/** The variable that names the Bun binary to run; `bun` of the `PATH` without it. */
+export const ENV_BUN = 'FYRQO_BUN'
+/** The variable the server tells Bun its socket in. */
+export const BESIDE_SOCKET_ENV = 'FYRQO_BESIDE_SOCKET'
+/** Milliseconds Bun has to load the app's JavaScript and connect. A server whose Bun takes longer does not start. */
+export const BESIDE_START_TIMEOUT = 30_000
+/** Bytes the arguments of one call take at most, and its result. */
+export const BESIDE_FRAME_BYTES = 32 * 1024 * 1024

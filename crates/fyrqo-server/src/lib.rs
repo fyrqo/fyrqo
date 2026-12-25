@@ -24,6 +24,11 @@ macro_rules! eprintln {
 }
 
 pub mod args;
+#[cfg(unix)]
+mod beside;
+#[cfg(not(unix))]
+#[path = "beside/none.rs"]
+mod beside;
 pub mod capacity;
 #[cfg(feature = "compression")]
 pub mod compress;
