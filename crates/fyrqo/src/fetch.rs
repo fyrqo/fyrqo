@@ -285,6 +285,10 @@ async fn call(
             To::Anywhere => platform.fetch(sent),
             To::Public => {
                 public::check(&request.url)?;
+                // A bad port of the Fetch standard.
+                if request.url.port() == Some(0) {
+                    return Err(failed("no server listens on port 0".into(), &request.url));
+                }
                 platform.fetch_public(sent)
             }
         };

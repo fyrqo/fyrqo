@@ -95,6 +95,14 @@ function check(all: Record<string, Row>): void {
   gives('http', { method: 'GET', url: '/a?b=c', host: 'example.test' })
   expect(row('http').dialled).toEqual([FIRST])
   gives('port in the name', { host: 'example.test:8080' })
+  for (const name of ['port 0', 'port 0 of https'])
+    expect(row(name), name).toEqual({
+      got: 'TypeError: fetch failed',
+      seen: [],
+      asked: [],
+      dialled: [],
+    })
+  expect(row('to port 0')).toMatchObject({ got: 'TypeError: fetch failed', dialled: [FIRST] })
   gives('https', { host: 'example.test', sni: 'example.test' })
   gives('an address in the URL', { host: FIRST })
   expect(row('an address in the URL').asked).toEqual([])
@@ -153,6 +161,7 @@ function check(all: Record<string, Row>): void {
   expect(got('reset')).toBe('')
   expect(got('switch')).toBe('TypeError: fetch failed')
   expect<unknown>(all.causes).toMatchObject({
+    'port 0': 'no server listens on port 0',
     switch: 'the server switched to another protocol (101)',
   })
   for (const name of ['odd', 'reset', 'switch'])

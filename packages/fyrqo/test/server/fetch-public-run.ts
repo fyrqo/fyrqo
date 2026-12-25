@@ -145,6 +145,9 @@ export async function run(cert: string, key: string): Promise<Record<string, unk
 
   await row('http', 'http://example.test/a?b=c#d')
   await row('port in the name', 'http://example.test:8080/')
+  await row('port 0', 'http://example.test:0/')
+  await row('port 0 of https', 'https://example.test:0/')
+  await row('to port 0', to('http://example.test:0/'))
   await row('https', 'https://example.test/')
   await row('https, a name that the certificate has not', 'https://other.test/')
   trust = undefined

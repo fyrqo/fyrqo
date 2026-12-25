@@ -184,6 +184,7 @@ export async function GET(ctx: RequestContext) {
 - **What is refused:** every private, loopback, link-local, shared, multicast and reserved address, IPv4 and IPv6, however it is written (`http://2130706433/`), and `localhost`. A name is refused when any one of its addresses is. A refusal is a `TypeError`.
 - **The connection goes to the address that was checked.** The name is looked up once, so it can't lead elsewhere a moment later. The certificate and the `Host` header are still for the name.
 - **Each redirect is checked the same way**, and drops credentials as `fetch` does.
+- **Port 0** is refused too, as the Fetch standard says: no server can listen on it. The error is `fetch failed`, as for an answer that is none (a 101, which switches to another protocol).
 - **The limits** of `server.fetch` hold, `allow` too. It compiles to Rust in the same forms as `fetch`.
 - **The options** are `method`, `headers`, `body`, `redirect`, `signal` and `integrity`. One that says where to connect (`proxy`, `dispatcher`, `unix`) is a `TypeError`, a `Request` object is not taken, and a `Host` header of yours is dropped.
 

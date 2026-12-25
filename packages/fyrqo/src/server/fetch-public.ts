@@ -66,6 +66,8 @@ const notConnected = (e: unknown): boolean =>
 
 /** Sends one request to the address its URL leads to. */
 async function sendTo(net: Net, url: URL, request: Request, signal: AbortSignal) {
+  // A bad port of the Fetch standard, and `node:http` would take it for no port at all.
+  if (url.port === '0') throw new Error('no server listens on port 0')
   if (!request.headers.has('accept')) request.headers.set('accept', '*/*')
   if (!request.headers.has('accept-encoding'))
     request.headers.set('accept-encoding', FETCH_ACCEPT_ENCODING)

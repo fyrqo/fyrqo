@@ -256,6 +256,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nobody_is_asked_for_port_0() {
+        let net = net().await;
+        for url in ["http://example.test:0/", "https://example.test:0/"] {
+            assert_eq!(net.get(url).await, Err("TypeError: fetch failed".into()));
+            assert!(net.asked().is_empty() && net.seen().is_empty());
+        }
+        assert_eq!(
+            net.get("http://example.test/to?http://example.test:0/").await,
+            Err("TypeError: fetch failed".into())
+        );
+        assert_eq!(net.asked(), ["example.test"]);
+    }
+
+    #[tokio::test]
     async fn a_client_refuses_an_address_that_nobody_checked_before() {
         let url = "http://127.0.0.1:1/".parse().unwrap();
         let request =
