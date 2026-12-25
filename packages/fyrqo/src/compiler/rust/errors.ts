@@ -116,6 +116,9 @@ export function foreign(name: string, from: { source: string; whole?: true }): s
   if (whole && /^(\.|\/|rust:|@?fyrqo\/)/.test(source))
     return `\`${name}\` is a whole module, which portable code can't hold. Import what you use of it by name: \`import { … } from '${source}'\`.`
   if (hasInstead(source)) return instead(`\`${name}\` of "${source}" is not portable`, source)
+  // No package has such a name.
+  if (/^([#~$]|@\/)/.test(source))
+    return `\`${name}\` comes from "${source}", which is a path alias. The Rust build does not read these: import the file by its relative path, such as \`'../${source.replace(/^[#~$@]\/?/, '')}'\`.`
   return `\`${name}\` comes from "${source}". ${HINT.npm}`
 }
 
