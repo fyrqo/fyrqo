@@ -15,6 +15,7 @@ import { sharedInConfig } from './addresses.ts'
 import { type BuildResult, build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
+import { type MissingStyles, missingStylesNotes, pageStyleCheck } from './css-missing.ts'
 import { tauriIcons } from './icons.ts'
 import { saidSchedules } from './job-apps.ts'
 import { LoadingReport } from './loading-report.ts'
@@ -140,6 +141,17 @@ export async function buildApp(
   console.log(`  done in ${Math.round(performance.now() - started)} ms\n`)
 }
 
+/** `css.missing`: pages that use classes whose rules only other routes load. */
+function sayMissing(
+  missing: MissingStyles[],
+  { css, root }: ResolvedConfig,
+  warn: (m: string) => void,
+): void {
+  const notes = missingStylesNotes(missing, root)
+  if (css.missing === 'error' && notes.length > 0) throw new Error(notes.join('\n  '))
+  for (const note of notes) warn(note)
+}
+
 /** Every step of a build, with `output` as the output folder. */
 async function buildInto(
   output: Output,
@@ -178,13 +190,16 @@ async function buildInto(
   for (const note of [storeObjectNote(config.app.cache), refusedPolicies(root, result)])
     if (note) warn(note)
   const { og } = config
+  const styleCheck =
+    config.css.missing && result.pageStyles && pageStyleCheck(result.pageStyles, clientDir)
+  const rendering = styleCheck ? styleCheck.beside(report) : report
   // The Rust binary prerenders its own pages; adapter-static prerenders every page itself.
-  const native = rust ? await buildRust(config, log, [], report) : undefined
+  const native = rust ? await buildRust(config, log, [], rendering) : undefined
   const prerendered = native
     ? native.prerendered
     : isStatic
       ? []
-      : await prerenderPages(serverEntry, clientDir, log, undefined, report, og?.site)
+      : await prerenderPages(serverEntry, clientDir, log, undefined, rendering, og?.site)
   const previews = og
     ? async (dir: string, paths: string[]) => {
         progress('generating link previews')
@@ -201,6 +216,7 @@ async function buildInto(
   if (previews && prerendered.length > 0) await previews(clientDir, prerendered)
   const checkPages = (): void => {
     report.finish()
+    if (styleCheck) sayMissing(styleCheck.found(), config, warn)
     checkPageBudgets(config.budgets, result.routeSizes, loading)
   }
   // Before the adapter, which can write outside the output folder (`.vercel/output`). A static site gets its pages there.
@@ -208,7 +224,7 @@ async function buildInto(
   const icon = config.icon
   progress(`packaging with ${adapter.name}`)
   await adapter.build({
-    ...(isStatic ? { report, ...(og?.site ? { ogSite: og.site } : {}) } : {}),
+    ...(isStatic ? { report: rendering, ...(og?.site ? { ogSite: og.site } : {}) } : {}),
     ...serviceContext(config.service, taken),
     ...(native
       ? {

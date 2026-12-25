@@ -459,19 +459,22 @@ test('an edited store has its new fields and functions in the open page', async 
   await shop.close()
 })
 
-test('with the client router, links open their page in place after an edit to the CSS', async () => {
+test('with the client router, links open their page in place with its own CSS, after an edit to it too', async () => {
   const own = join(temp, 'router')
   cpSync(join(root, 'packages', 'create-fyrqo', 'template'), own, { recursive: true })
   writeFileSync(join(own, 'package.json'), '{"type":"module","private":true}')
   symlinkSync(join(root, 'examples', 'basic', 'node_modules'), join(own, 'node_modules'), 'dir')
-  const settings = "{ inlineCssLimit: 0, app: { navigation: 'client' } }"
+  // Each page has a stylesheet of its own beside the shared one, as in a build.
+  const settings = "{ inlineCssLimit: 0, css: { split: true }, app: { navigation: 'client' } }"
   writeFileSync(join(own, 'fyrqo.config.ts'), `export default ${settings}`)
   const route = (name: string, to: string, html: string): void => {
     mkdirSync(join(own, 'src/routes', name), { recursive: true })
     writeFileSync(
       join(own, 'src/routes', name, '+page.tsx'),
-      `export default () => <><h1>${html}</h1><a href="${to}">Go</a></>`,
+      `import './own.css'
+export default () => <><h1>${html}</h1><a href="${to}">Go</a></>`,
     )
+    writeFileSync(join(own, 'src/routes', name, 'own.css'), `h1 { --${name}: yes; }\n`)
   }
   route('one', '/two', 'One')
   route('two', '/one', 'Two')
@@ -498,6 +501,17 @@ test('with the client router, links open their page in place after an edit to th
       await tab.click('a')
       await until(async () => (await tab.textContent('h1')) === title)
       expect(await spaced()).toBe(spacing)
+      // The rules of this page, also after an edit to them, and none of the page before it.
+      const [here, before] = title === 'Two' ? ['two', 'one'] : ['one', 'two']
+      const has = (name: string): Promise<string> =>
+        tab.$eval('h1', (h, prop) => getComputedStyle(h).getPropertyValue(prop), `--${name}`)
+      expect([await has(here), await has(before)]).toEqual(['yes', ''])
+      await change(
+        join(own, 'src/routes', here, 'own.css'),
+        (rules) => rules.replace('yes', 'changed'),
+        async () => (await has(here)) === 'changed',
+      )
+      expect(await has(before)).toBe('')
     }
     expect(loads).toBe(1)
   } finally {

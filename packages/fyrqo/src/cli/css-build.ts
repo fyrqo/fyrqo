@@ -6,6 +6,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
+import type { ClientManifest } from '#server'
 import type { Css, RouteCss } from '#spec'
 import type { ResolvedConfig } from './config.ts'
 import { extractDataUrls, fontFallbacks, latinFonts } from './css-assets.ts'
@@ -228,8 +229,28 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
   }
   out.outputs = [...emitted].map((file) => relative(input.clientDir, file))
   out.bytes = (shared?.bytes ?? 0) + largest
-  if (plan && config.css.warnConflicts) warnConflicts(plan, config.root)
+  if (plan && !input.dev && config.css.warnConflicts) warnConflicts(plan, config.root)
   return out
+}
+
+/**
+ * Puts rebuilt stylesheets into the manifest of a running app. Where the sheet that every page links is all that
+ * changed, says which file took the place of which.
+ */
+export function swapStyles(
+  manifest: Pick<ClientManifest, 'css' | 'routeCss' | 'fonts'>,
+  { css, routeCss, fonts }: Styles,
+): { from: string; to: string } | undefined {
+  const prior = manifest.css
+  const alone = JSON.stringify(manifest.routeCss ?? {}) === JSON.stringify(routeCss)
+  if (css) manifest.css = css
+  else delete manifest.css
+  if (Object.keys(routeCss).length > 0) manifest.routeCss = routeCss
+  else delete manifest.routeCss
+  manifest.fonts = fonts
+  if (alone && prior && 'href' in prior && css && 'href' in css)
+    return { from: prior.href, to: css.href }
+  return undefined
 }
 
 /** The build warning for files that reach a page in another order than one stylesheet had them (`css.split`). */

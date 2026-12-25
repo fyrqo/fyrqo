@@ -56,13 +56,16 @@ import {
   workerClientGuard,
 } from './crates.ts'
 import { buildStyles, type Styles, type StylesInput } from './css-build.ts'
+import type { PageStyles } from './css-missing.ts'
 import {
+  type CssPlan,
   cssOrder,
   cssReach,
   cssSources,
   type ImportGraph,
   importGraph,
   planCss,
+  samePlan,
 } from './css-split.ts'
 import { browserDeclarations, declarations } from './declarations.ts'
 import { affectedPages, type DevModules } from './dev-modules.ts'
@@ -294,6 +297,7 @@ export interface BuildResult {
     registries: boolean
     options: AppOptions
     entries: string[]
+    plan: CssPlan | undefined
     sheet: Styles
     manifest: ClientManifest
     /** The island loader, without this build's number. */
@@ -303,6 +307,8 @@ export interface BuildResult {
   /** Client JS files with brotli sizes, for the report and budgets. */
   sizes: { file: string; bytes: number; brotli: number }[]
   cssBytes: number
+  /** With `css.split`: what tells a page that misses styles (`css.missing`). */
+  pageStyles?: PageStyles
   /** Documents served at fixed paths (OpenAPI, API docs): part of the app options. */
   builtins: Builtin[]
   /** Response header rules (`security`, `headers` and the headers of `rules`), as every host applies them. */
@@ -982,7 +988,7 @@ export async function build(
         ...i18nDefine,
         ...(script?.classic ? { 'import.meta.url': 'self.location.href' } : {}),
         // The router's code for pages with their own stylesheets ships only when they have them.
-        __FYRQO_CSS_SPLIT__: String(config.css.split && !dev),
+        __FYRQO_CSS_SPLIT__: String(!!config.css.split),
       },
       plugins: [
         ...(elements ? [elements.plugin] : []),
@@ -1154,11 +1160,24 @@ export async function build(
 
   options.progress?.('building styles and manifests')
   // 4. CSS: src/app.css plus every CSS file imported by components, in import order: one sheet, or with
-  // `css.split` a shared one and one per route (the dev server keeps one).
+  // `css.split` a shared one and one per route, in dev too: a page shows there what it will show.
   // In import order, the same on every build (not as the bundler happened to load the files).
   const appCss = join(config.srcDir, 'app.css')
   const first = existsSync(appCss) ? [appCss] : []
   const allCss = apiOnly ? [] : cssOrder(cssGraph, sources, first, cssFiles, browserGraph)
+  const plan =
+    !apiOnly && config.css.split
+      ? planCss(
+          cssGraph,
+          sources,
+          first,
+          allCss,
+          config.css.shared,
+          config.css.split === 'layout',
+          browserGraph,
+        )
+      : undefined
+  const splitting = plan && { plan, linkRoutes: hashesStyles(config.security, config.stage) }
   let styles: Styles
   try {
     const previous =
@@ -1169,24 +1188,13 @@ export async function build(
     if (
       cached &&
       previous &&
+      samePlan(cached.plan, plan) &&
       cached.entries.length === allCss.length &&
       allCss.every((entry, i) => entry === cached.entries[i])
     ) {
       reuseFiles(cached.sheet.outputs, previous.dir, clientDir, true)
       styles = cached.sheet
     } else {
-      const plan =
-        !apiOnly && config.css.split && !dev
-          ? planCss(
-              cssGraph,
-              sources,
-              first,
-              allCss,
-              config.css.shared,
-              config.css.split === 'layout',
-              browserGraph,
-            )
-          : undefined
       if (options.loading)
         options.loading.css = cssCoverage(
           config.root,
@@ -1206,7 +1214,7 @@ export async function build(
         assetDir,
         assetsPrefix,
         files: allCss,
-        ...(plan ? { plan, linkRoutes: hashesStyles(config.security, config.stage) } : {}),
+        ...splitting,
       })
     }
   } catch (e) {
@@ -1469,11 +1477,12 @@ export async function build(
                 : undefined,
             options: appOptions,
             entries: allCss,
+            plan,
             sheet: styles,
             manifest,
             loader,
             refresh: devStyles(
-              { config, dev, clientDir, assetDir, assetsPrefix, files: allCss },
+              { config, dev, clientDir, assetDir, assetsPrefix, files: allCss, ...splitting },
               scan,
             ),
           },
@@ -1481,6 +1490,7 @@ export async function build(
       : {}),
     sizes,
     cssBytes: styles.bytes,
+    ...(plan && !dev ? { pageStyles: { plan, graph: cssGraph, routes: sources.routes } } : {}),
     builtins: api.builtins,
     headers,
     fileHeaders,
@@ -1633,7 +1643,7 @@ function devStyles(
       const result = await buildStyles({ ...input, clientDir })
       const found = findSecrets(result.written, scan)
       if (found.length) throw new BoundaryError(secretsMessage(found, config.env.publicPrefix))
-      if (result.css && 'href' in result.css)
+      if (result.outputs.length > 0)
         cpSync(join(clientDir, assetDir), join(input.clientDir, assetDir), {
           recursive: true,
           force: false,

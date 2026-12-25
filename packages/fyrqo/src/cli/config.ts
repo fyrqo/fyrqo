@@ -221,7 +221,7 @@ export interface Budgets {
   css?: number
 }
 
-/** How `fyrqo build` writes the stylesheets (the dev server always writes one, unminified). */
+/** How the stylesheets are written. The dev server gives a page the same ones, unminified. */
 export interface CssOptions {
   /** Local font aliases with measured percentages. Refer to the aliases from your font stack. */
   fontFallbacks?:
@@ -249,6 +249,11 @@ export interface CssOptions {
   shared?: number
   /** With `split`: warn when two files styling the same selector reach a page in another order. Default `true`. */
   warnConflicts?: boolean
+  /**
+   * With `split`: a prerendered page that uses a class whose rules are bundled for other routes only. `'warn'`
+   * (default) names the class, its stylesheet, the component and the page, `'error'` also stops the build.
+   */
+  missing?: 'warn' | 'error' | false
   /** Ask Bun to target Chrome 80 and Safari 14. Support varies by CSS feature. Default `false` keeps modern syntax. */
   transpile?: boolean
   /** Drop comments and spare whitespace from production stylesheets. Default `true`. */
@@ -1644,6 +1649,19 @@ const resolveDev = (
   hosts: [...(dev?.hosts ?? []), ...(overrides.hosts ?? [])],
 })
 
+/** The `css` options with their defaults. */
+function resolveCss(css: CssOptions = {}): Required<CssOptions> {
+  return {
+    fontFallbacks: css.fontFallbacks ?? d.CSS_FONT_FALLBACKS,
+    split: css.split ?? d.CSS_SPLIT,
+    shared: css.shared ?? (css.split === 'layout' ? d.CSS_LAYOUT_SHARED : d.CSS_SHARED),
+    warnConflicts: css.warnConflicts ?? d.CSS_WARN_CONFLICTS,
+    missing: css.missing ?? d.CSS_MISSING,
+    transpile: css.transpile ?? d.CSS_TRANSPILE,
+    minify: css.minify ?? d.CSS_MINIFY,
+  }
+}
+
 /** `config` with every default filled in; `written` is the config file as written (its `services`). */
 async function resolveConfig(
   root: string,
@@ -1739,15 +1757,7 @@ async function resolveConfig(
     inlineCssLimit: config.inlineCssLimit ?? d.INLINE_CSS_LIMIT,
     cssAssetInlineLimit: config.cssAssetInlineLimit ?? d.CSS_ASSET_INLINE_LIMIT,
     fontPreloads: config.fontPreloads ?? d.FONT_PRELOADS,
-    css: {
-      fontFallbacks: config.css?.fontFallbacks ?? d.CSS_FONT_FALLBACKS,
-      split: config.css?.split ?? d.CSS_SPLIT,
-      shared:
-        config.css?.shared ?? (config.css?.split === 'layout' ? d.CSS_LAYOUT_SHARED : d.CSS_SHARED),
-      warnConflicts: config.css?.warnConflicts ?? d.CSS_WARN_CONFLICTS,
-      transpile: config.css?.transpile ?? d.CSS_TRANSPILE,
-      minify: config.css?.minify ?? d.CSS_MINIFY,
-    },
+    css: resolveCss(config.css),
     budgets: {
       ...config.budgets,
       clientJs: config.budgets?.clientJs ?? d.BUDGET_CLIENT_JS,

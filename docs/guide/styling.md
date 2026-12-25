@@ -22,7 +22,7 @@ At build time, all CSS is bundled and minified, and otherwise served as written:
 
 Rules come in import order, the same on every build: `src/app.css` first, then the root layout's imports, then each route's (by folder name: its layouts, then its page), each module's imports in the order they are written, a file where it is first imported. A stylesheet that only browser code imports, such as the one of a dialog that `onClick` loads with `import()`, comes after them.
 
-The `css` options change how the build writes it (the dev server always writes one stylesheet, unminified):
+The `css` options change how it is written. The dev server follows them too, unminified, so a page looks there as it will in production:
 
 ```ts title="fyrqo.config.ts"
 export default defineConfig({
@@ -30,6 +30,7 @@ export default defineConfig({
     split: true, // a shared stylesheet plus one per route (default false: one for the app)
     shared: 0.5, // with split: a file more than half the routes use is shared
     warnConflicts: true, // with split: warn when the cascade order changes for a page
+    missing: 'warn', // with split: a page uses a class whose rules only other routes load ('error' stops the build)
     transpile: false, // true asks Bun to target Chrome 80 and Safari 14
     minify: true, // false: keep comments and whitespace
   },
@@ -47,6 +48,16 @@ By default every page links the same stylesheet: the whole app's CSS, cached onc
 - With client navigation, the router stages missing sheets without applying them. It swaps after they load, fail or reach `navigation.cssTimeout` (3 seconds by default). A failed or slow stylesheet may still leave a page unstyled. A new navigation discards pending links. Prefetching a page can also preload its sheets.
 
 What can change is the order of two files that only some routes import: one stylesheet had them in one global order, and now each page has them in its own import order. When two such files style the same selector and a page now gets them the other way round, the build warns and names the pages. Import both from one shared component, or give them distinct `@scope` boundaries. The check compares a selector within its enclosing scopes, including inside `@media` rules. It cannot tell whether different selectors or scopes overlap at runtime. `css.warnConflicts: false` turns the warning off.
+
+### A page without its styles
+
+With `split`, a component that does not import its own stylesheet is styled only on the routes where something else imports it. The dev server shows such a page unstyled, as the build does. The build also reads each prerendered page and warns about a class whose rules are bundled for other routes only:
+
+```txt
+[fyrqo] css.split: / uses `.demo-box` (src/components/Box.tsx) without its rules: src/components/box.css is loaded on other routes only. Import it in src/components/Box.tsx.
+```
+
+`css: { missing: 'error' }` stops the build, for CI, and `false` turns the check off. A class without any rules is not reported. The check reads the HTML of the build, so it does not know pages that are rendered on request, nor classes that an island adds in the browser.
 
 ## Reusing layout styles
 

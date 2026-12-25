@@ -3512,7 +3512,7 @@ function underAssets(assetsPrefix: string, url: string): string
 | `Budgets` |  |
 | `ClientConfig` | One client of `clients`. |
 | `ConfigOverrides` | Overrides from the command line; they win over the environment and the config file. |
-| `CssOptions` | How `fyrqo build` writes the stylesheets (the dev server always writes one, unminified). |
+| `CssOptions` | How the stylesheets are written. |
 | `DevPlatform` | A running dev platform (see `Adapter.devPlatform`). |
 | `FyrqoConfig` |  |
 | `I18nConfig` | `i18n` in `fyrqo.config.ts` (RFC 0007 §10). |
@@ -3649,7 +3649,7 @@ Overrides from the command line; they win over the environment and the config fi
 
 #### `CssOptions`
 
-How `fyrqo build` writes the stylesheets (the dev server always writes one, unminified).
+How the stylesheets are written. The dev server gives a page the same ones, unminified.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -3657,6 +3657,7 @@ How `fyrqo build` writes the stylesheets (the dev server always writes one, unmi
 | `split?` | `boolean \| 'layout'` | `false` (default): one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per route (RFC 0009). `'layout'` also reuses ordered layout styles across pages with different CSS (RFC 0033). |
 | `shared?` | `number` | With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and the CSS of the root layout and of the boundary pages always do. The default is `0.5` for `true` and `1` for `'layout'`. Set `0` to share every file. |
 | `warnConflicts?` | `boolean` | With `split`: warn when two files styling the same selector reach a page in another order. Default `true`. |
+| `missing?` | `'warn' \| 'error' \| false` | With `split`: a prerendered page that uses a class whose rules are bundled for other routes only. `'warn'` (default) names the class, its stylesheet, the component and the page, `'error'` also stops the build. |
 | `transpile?` | `boolean` | Ask Bun to target Chrome 80 and Safari 14. Support varies by CSS feature. Default `false` keeps modern syntax. |
 | `minify?` | `boolean` | Drop comments and spare whitespace from production stylesheets. Default `true`. |
 
