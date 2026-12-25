@@ -38,7 +38,8 @@ const tasks: Promise<unknown>[] = []
 beforeEach(() => {
   KV = new Namespace()
   tasks.length = 0
-  jest.useFakeTimers()
+  // The start of a minute: a limit counts by the minute, and a test that starts at its end would go into the next one.
+  jest.useFakeTimers({ now: Date.UTC(2026, 0, 1) })
   logged = spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => {

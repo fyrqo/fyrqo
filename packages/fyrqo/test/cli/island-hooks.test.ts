@@ -417,7 +417,7 @@ export default function Table(props: { rows: number[] }) {
   return <ul onClick={() => { down.value = true }}>{rows.map((r) => <li>{r}</li>)}</ul>
 }`,
     'src/routes/+page.tsx': `import Table from '../components/Table.tsx'
-export function loader() { console.log('at', JSON.stringify({ a: 1 }, null, 2)); return { rows: [2, 1] } }
+export function loader() { console.log('at', JSON.stringify({ a: 1 }, null, 2)); return { rows: [2, 1] as any } }
 export default ({ data }) => <main><Table rows={data.rows} /></main>`,
   })
   const said: string[] = []
@@ -429,6 +429,9 @@ export default ({ data }) => <main><Table rows={data.rows} /></main>`,
     ),
     expect.stringMatching(
       /^rust: warning: \S+\+page\.tsx:2:\d+: .+ has the code of this argument in place of its value\.$/,
+    ),
+    expect.stringMatching(
+      /^rust: warning: \S+\+page\.tsx:2:\d+: `any` turns the type check off\. Write the real type, or `unknown`/,
     ),
   ])
 })

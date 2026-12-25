@@ -7,6 +7,10 @@ export interface RustCrate {
   exports: { name: string; wrapper: string; request?: { wrapper: string } }[]
 }
 
+/** The function's own name at the end of its path, as an error names it: `item` of `shop::item$request`. */
+export const functionName = (path: string): string =>
+  path.slice(path.lastIndexOf('::') + 2).replace(REQUEST, '')
+
 /** Every wrapper that TypeScript can call, by `crate.name`. */
 export function wrappersOf(crates: readonly RustCrate[]): Map<string, string> {
   const out = new Map<string, string>()

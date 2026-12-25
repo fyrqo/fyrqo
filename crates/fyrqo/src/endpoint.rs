@@ -5,7 +5,7 @@
 
 use crate::error::unless_panic;
 use crate::hook_bridge::{ctx_from_json, header_pairs, thrown_json};
-use crate::js::{Object, Value};
+use crate::js::{Object, Value, arguments};
 use crate::platform::{Bindings, Cancel, scope};
 use crate::response::{Buffered, header_value, latin1};
 use crate::{BoxFuture, Ctx, Error, Platform, Response, Result};
@@ -48,13 +48,13 @@ impl<E> NotAnAnswer<E> for Failed<E> {
     }
 }
 
-/// Calls an endpoint on the Rust server, in the request it answers. An `Err` is thrown as it is, so the rules of
+/// Calls the endpoint `name` on the Rust server, in the request it answers. An `Err` is thrown as it is, so the rules of
 /// `error()` and `redirect()` hold for it. A panic is an error with its text.
 ///
 /// # Errors
-/// What the function gave.
-pub async fn call(endpoint: Endpoint, ctx: &Ctx, args: &[Value]) -> Result<Value> {
-    let json = args.iter().map(Value::json_tree).collect::<Result<_>>()?;
+/// What the function gave, and a `TypeError` for an argument that JSON has no form for.
+pub async fn call(name: &str, endpoint: Endpoint, ctx: &Ctx, args: &[Value]) -> Result<Value> {
+    let json = arguments(name, args)?;
     unless_panic("a Rust function", async { endpoint(ctx, json).await.map(Value::from) }).await
 }
 

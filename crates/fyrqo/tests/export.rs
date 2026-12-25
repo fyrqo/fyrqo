@@ -61,7 +61,7 @@ fn wrappers_take_and_return_json() {
 fn the_text_of_an_err_is_for_the_error_hook_and_a_catch_not_for_the_visitor() {
     let call = || async {
         let price = Value::object([("net", Value::from(1)), ("rate", Value::from(-1))]);
-        fyrqo::bridge::call_export(__fyrqo_export_gross, &[price]).await
+        fyrqo::bridge::call_export("gross", __fyrqo_export_gross, &[price]).await
     };
     for (dev, shown) in [(false, "Something went wrong"), (true, "negative rate")] {
         let heard = Arc::new(Mutex::new(Vec::new()));
@@ -91,6 +91,69 @@ fn the_text_of_an_err_is_for_the_error_hook_and_a_catch_not_for_the_visitor() {
         assert_eq!(ask("/caught"), (200, json!(["Error", "negative rate", null])));
         assert_eq!(*heard.lock().unwrap(), ["negative rate"], "dev: {dev}");
     }
+}
+
+#[fyrqo::export]
+pub fn echo(value: serde_json::Value) -> serde_json::Value {
+    value
+}
+
+fn sent(value: Value) -> Result<Value, String> {
+    block_on(fyrqo::bridge::call_export("echo", __fyrqo_export_echo, &[value])).map_err(|e| {
+        let e = fyrqo::answers::caught(e);
+        format!("{}: {}", e.get("name").to_js_string(), e.get("message").to_js_string())
+    })
+}
+
+/// `packages/fyrqo/test/cli/rust-args.test.ts` has the same for the TypeScript server.
+#[test]
+fn an_argument_that_json_has_no_form_for_is_an_error() {
+    let file = || {
+        Value::File(Arc::new(fyrqo::js::File {
+            name: "a.txt".into(),
+            content_type: "text/plain".into(),
+            last_modified: 0.0,
+            bytes: "x".into(),
+        }))
+    };
+    let nest = |levels: usize| {
+        (0..levels).fold(
+            Value::Null,
+            |v, i| {
+                if i % 2 == 1 { Value::array(vec![v]) } else { Value::object([("next", v)]) }
+            },
+        )
+    };
+    let user = Value::object([("score", Value::from(f64::NAN))]);
+    let error = |e: fyrqo::Error| fyrqo::answers::caught(e);
+    for (value, why) in [
+        (file(), "is of the class File"),
+        (Value::Promise(fyrqo::js::Promise::new(async { Ok(Value::Null) })), "is of the class Promise"),
+        (error(fyrqo::redirect("/", 303)), "is of the class Response"),
+        (error(fyrqo::error(404, "No")), "is an Error"),
+        (Value::from(f64::NAN), "is NaN"),
+        (Value::from(f64::INFINITY), "is Infinity"),
+        (Value::from(f64::NEG_INFINITY), "is -Infinity"),
+        (Value::object([("at", Value::from(1)), ("photo", file())]), "has `photo`, which is of the class File,"),
+        (Value::object([("user", user)]), "has `user`, which is NaN,"),
+        (Value::array(vec![Value::from(1), file()]), "has `1`, which is of the class File,"),
+        (nest(101), "has `next`, which is nested deeper than 100 levels,"),
+    ] {
+        let message = format!("TypeError: echo: argument 1 {why} and cannot go to Rust: pass plain data");
+        assert_eq!(sent(value).unwrap_err(), message);
+    }
+    let kept = [("a", Value::from(1)), ("b", Value::Undefined), ("c", Value::array(vec![Value::Undefined]))];
+    for (value, arrives) in [
+        (Value::Undefined, "null"),
+        (Value::object(kept), r#"{"a":1,"c":[null]}"#),
+        (Value::from(-0.0), "0"),
+        (Value::from(9_007_199_254_740_994.0), "9007199254740994"),
+        (Value::from(1.5), "1.5"),
+        (Value::str("text"), r#""text""#),
+    ] {
+        assert_eq!(sent(value).unwrap().to_json().unwrap(), arrives);
+    }
+    assert_eq!(sent(nest(100)).unwrap().to_json(), nest(100).to_json());
 }
 
 /// A leading `ctx: &Ctx` is not an argument: it gets the platform (no request).

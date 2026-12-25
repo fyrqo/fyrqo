@@ -58,6 +58,8 @@ const apps = (old: boolean): Record<string, string> => ({
   'examples/lamp/src/hooks.ts': START(old ? undefined : 'no oil'),
   'examples/lamp/src/routes/+page.tsx': 'export default () => <p>Light</p>\n',
   'examples/same/src/routes/+page.tsx': 'export default () => <p>The same</p>\n',
+  // A service worker's caches are named after the names of the built files, which hold the folder of the package.
+  'examples/same/public/sw.js': `const pages = 'fyrqo-${old ? '2qxfmm4zxyk3v' : '19kd0cr7ab3f'}.pages'\n`,
   // Fails in both versions. Its message holds the app's folder and how long it took: neither counts.
   'examples/same/package.json':
     '{ "private": true, "type": "module", "scripts": { "test": "bun test" } }',

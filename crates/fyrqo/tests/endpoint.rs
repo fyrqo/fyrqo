@@ -253,7 +253,7 @@ fn the_rust_server_hands_over_its_own_request() {
     let app = App::builder()
         .api(Method::GET, "/act/[how]", |ctx| async move {
             let how = Value::str(ctx.params.get("how").map_or("", String::as_str));
-            Ok(fyrqo::json(&call(__fyrqo_api_act, &ctx, &[how]).await?))
+            Ok(fyrqo::json(&call("act", __fyrqo_api_act, &ctx, &[how]).await?))
         })
         .build()
         .unwrap();

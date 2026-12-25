@@ -9,50 +9,12 @@ import { revalidatePath, revalidateTag } from './cache.ts'
 import { field } from './platform.ts'
 import { clientAddress, traceIdOf } from './request-context.ts'
 import { error } from './responses.ts'
+import { notJson } from './rust-args.ts'
 import { type Inner, innerOf, useInner } from './rust-request.ts'
 import { nobodysSession, type SessionGiven } from './session.ts'
 import { endSessions } from './session-owner.ts'
 
 useInner()
-
-/** What an object is that JSON has no form for: `a Map`. */
-function kindOf(value: object): string {
-  const name: unknown = Object.getPrototypeOf(value)?.constructor?.name
-  return typeof name === 'string' && name ? `is of the class ${name}` : 'is no plain object'
-}
-
-/** The largest depth of a value that crosses: far more than data has, and less than either side can read. */
-const MAX_DEPTH = 100
-
-/**
- * Why a value cannot go to Rust as JSON, or `undefined` when it can: JSON would leave a function out, and make an empty
- * object of a `Map`. A value that says what its JSON is (`toJSON`, as a `Date` has) can.
- */
-function notJson(value: unknown, depth = 0): string | undefined {
-  switch (typeof value) {
-    case 'string':
-    case 'boolean':
-    case 'undefined':
-      return undefined
-    case 'number':
-      return Number.isFinite(value) ? undefined : `is ${value}`
-    case 'object':
-      break
-    default:
-      return `is a ${typeof value}`
-  }
-  if (value === null || typeof Reflect.get(value, 'toJSON') === 'function') return undefined
-  if (depth > MAX_DEPTH) return `is nested deeper than ${MAX_DEPTH} levels`
-  if (!Array.isArray(value)) {
-    const proto: unknown = Object.getPrototypeOf(value)
-    if (proto !== null && proto !== Object.prototype) return kindOf(value)
-  }
-  for (const [key, inner] of Object.entries(value)) {
-    const why = notJson(inner, depth + 1)
-    if (why) return depth === 0 ? `has \`${key}\`, which ${why},` : why
-  }
-  return undefined
-}
 
 /** `values` as they cross, and in `lost` what each of the others is: the function stops when it reads one. */
 function crossing(
@@ -62,7 +24,7 @@ function crossing(
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [key, value] of values) {
-    const why = notJson(value)
+    const why = notJson(value, 'plain')
     if (why) lost[`${holder}.${key}`] = why
     else out[key] = value
   }

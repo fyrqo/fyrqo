@@ -71,6 +71,11 @@ impl fmt::Display for ErrorValue {
 }
 
 impl ErrorValue {
+    /// Whether it is a response (`redirect()`), not an error.
+    pub(crate) fn is_response(&self) -> bool {
+        self.text.is_none()
+    }
+
     /// `e.name`, `e.message`, `e.status`.
     pub fn get(&self, key: &str) -> Value {
         match (key, &self.text) {

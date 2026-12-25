@@ -611,7 +611,9 @@ fn a_panic_gets_the_error_answer_with_the_after_hooks_and_handle_error_hears_of_
     let reports = heard.clone();
     let app = App::builder()
         .api(fyrqo::Method::GET, "/function", |_ctx| async move {
-            Ok(fyrqo::json(&fyrqo::bridge::call_export(__fyrqo_export_nth, &[Value::from(7)]).await?.to_json_value()))
+            Ok(fyrqo::json(
+                &fyrqo::bridge::call_export("nth", __fyrqo_export_nth, &[Value::from(7)]).await?.to_json_value(),
+            ))
         })
         .api(fyrqo::Method::GET, "/handler", |_ctx| async move { panic!("in the handler") })
         .api(fyrqo::Method::GET, "/fine", |_ctx| async move { Ok(fyrqo::text("fine", 200)) })

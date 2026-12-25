@@ -161,6 +161,11 @@ const LEFT_OUT: { why: string; text: RegExp; by: (text: string) => string }[] = 
     by: (text) => text.replace(/\d+/, '<bytes>'),
   },
   {
+    why: "the version of a service worker's caches: made of the names of built files, which are compared themselves",
+    text: /(?<=["'`][\w-]*)[0-9a-z]{9,13}(?=\.(?:pages|files)["'`])/g,
+    by: () => '<hash>',
+  },
+  {
     why: 'the hash of a script or a file, which is compared itself',
     text: /\bsha(?:256|384|512)-[\w+/-]+=*/g,
     by: (text) => `${text.slice(0, 7)}<hash>`,

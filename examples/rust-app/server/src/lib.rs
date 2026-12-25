@@ -25,6 +25,12 @@ pub async fn stats(text: String) -> Result<Stats, String> {
     Ok(Stats { words: text.split_whitespace().count(), chars: text.chars().count() })
 }
 
+/// Gives back what it got: any value that JSON has a form for.
+#[fyrqo::export]
+pub fn echo(value: fyrqo::serde_json::Value) -> fyrqo::serde_json::Value {
+    value
+}
+
 /// A Rust-first JSON endpoint. Both runtimes validate the path, query and body before dispatch.
 #[fyrqo::api(POST, "/api/stats/[limit]")]
 pub async fn count(limit: u16, trim: Option<bool>, body: String) -> Result<Stats, String> {

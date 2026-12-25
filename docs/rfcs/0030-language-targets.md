@@ -6,8 +6,8 @@
 
 ## Decision
 
-TypeScript and Rust are the current server targets. Go, Python and Duoryn are the only
-additional server language targets planned. This decision reserves the scope of future work.
+TypeScript and Rust are the current server targets. Duoryn is the only
+additional server language target planned. This decision reserves the scope of future work.
 It does not enable new values in the CLI or config.
 
 A service chooses its runtime in its own configuration and inherits the project's defaults.

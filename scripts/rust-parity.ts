@@ -118,6 +118,22 @@ const rustAppCases: Case[] = [
   { path: '/api/tenant', headers: { 'x-tenant-id': 'acme' } },
   { path: '/api/tenant/open' },
   { path: '/api/tenant/open', headers: { 'x-tenant-id': 'acme' } },
+  // Arguments of a Rust function: the same values arrive, and the same ones are refused in the same words.
+  ...['0', '7', 'none'].map(
+    (count): Case => ({
+      path: '/api/echo',
+      status: 200,
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data; boundary=b' },
+      body: [
+        ...[`name="count"\r\n\r\n${count}`, 'name="name"\r\n\r\npen'],
+        'name="photo"; filename="a.txt"\r\nContent-Type: text/plain\r\n\r\nx',
+      ]
+        .map((part) => `--b\r\nContent-Disposition: form-data; ${part}\r\n`)
+        .concat('--b--\r\n')
+        .join(''),
+    }),
+  ),
   // Body codecs (RFC 0031 §6): NDJSON in src/hooks.ts and in server/src/codecs.rs. Read by Content-Type, written by
   // Accept, and the same 400, 406 and 415 problems.
   ...[

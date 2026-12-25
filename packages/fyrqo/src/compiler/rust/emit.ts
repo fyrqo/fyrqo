@@ -31,7 +31,7 @@ import {
   notPortableBinding,
   PortableError,
 } from './errors.ts'
-import { REQUEST } from './exports.ts'
+import { functionName, REQUEST } from './exports.ts'
 import {
   fetchCall,
   isFetchCall,
@@ -1065,12 +1065,12 @@ export class Emitter {
   }
 
   /** A call of an endpoint of a crate with the request it answers: `item$request(ctx, id)`. */
-  private endpointCall(e: Node, wrapper: string | undefined, scope: Scope): string {
+  private endpointCall(e: Node, b: Extract<Binding, { kind: 'rust' }>, scope: Scope): string {
     const [first, ...rest] = e.arguments
     const holder = scope.get(first?.name)
     if (holder?.kind !== 'ctx') return this.fail(e, `\`${e.callee.name}\` takes the \`ctx\` first.`)
     const args = this.args({ ...e, arguments: rest }, scope)
-    const call = `fyrqo::endpoint::call(${wrapper}, &${holder.rust}, &[${args.join(', ')}])`
+    const call = `fyrqo::endpoint::call(${rustStr(functionName(b.path))}, ${b.wrapper}, &${holder.rust}, &[${args.join(', ')}])`
     return `${this.settled(e, call)}?`
   }
 
@@ -1107,10 +1107,10 @@ export class Emitter {
       if (b?.kind === 'fn') return `${this.ownCall(e, b, scope)}?`
       if (b?.kind === 'rust') {
         this.ctx.uses.add(b.path)
-        if (b.path.endsWith(REQUEST)) return this.endpointCall(e, b.wrapper, scope)
+        if (b.path.endsWith(REQUEST)) return this.endpointCall(e, b, scope)
         const args = this.args(e, scope)
         if (b.wrapper)
-          return `${this.settled(e, `fyrqo::bridge::call_export(${b.wrapper}, &[${args.join(', ')}])`)}?`
+          return `${this.settled(e, `fyrqo::bridge::call_export(${rustStr(functionName(b.path))}, ${b.wrapper}, &[${args.join(', ')}])`)}?`
         return `fyrqo::Value::from_serde(&${b.path}(${args.map((a) => `fyrqo::bridge::arg(&${a})?`).join(', ')}))`
       }
       if (b?.kind === 'builtin') return this.builtinCall(b.name, e, scope)

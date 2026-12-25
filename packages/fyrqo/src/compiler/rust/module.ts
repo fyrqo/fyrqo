@@ -42,6 +42,7 @@ import {
 import { boxedName, callsItself } from './recursion.ts'
 import { emitStore, preferenceName, storeOf } from './store-module.ts'
 import { checkTopLevel, isStyle } from './top-level.ts'
+import { javaScript, unresolved } from './unresolved.ts'
 
 export { type ModuleKind, moduleKind, rustModName } from './kind.ts'
 
@@ -112,8 +113,8 @@ export function scanModule(
   reactive?: ReactiveLookup,
 ): ModuleScan {
   const parsed = parseSync(file, source, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts' })
-  const fatal = parsed.errors.filter((e) => e.severity === 'Error')
-  if (fatal.length > 0) throw new PortableError(fatal[0]?.message ?? 'parse error', file, source, 0)
+  const fatal = parsed.errors.find((e) => e.severity === 'Error')
+  if (fatal) throw new PortableError(javaScript(file) ?? fatal.message, file, source, 0)
   const program = parsed.program
   if (!/\bssr\s*=\s*false\b/.test(source)) {
     const named = nameDefault(program, source)
@@ -507,6 +508,9 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     for (const spec of (node.specifiers ?? []) as Node[]) {
       if (spec.importKind === 'type') continue
       const local = spec.local.name as string
+      const fail = (why: string): never => {
+        throw new PortableError(why, scan.file, scan.source, spec.start)
+      }
       if (spec.type === 'ImportNamespaceSpecifier') {
         scope.set(local, { kind: 'npm', source: src, whole: true })
         continue
@@ -531,12 +535,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         const crate = src.slice(5).replace(/-/g, '_').replace(/\//g, '::')
         const wrapper = options.rustExports?.get(`${crate}.${imported}`)
         if (options.rustExports && !wrapper)
-          throw new PortableError(
-            `"${src}" has no \`#[fyrqo::export]\` function \`${imported}\`.`,
-            scan.file,
-            scan.source,
-            spec.start,
-          )
+          fail(`"${src}" has no \`#[fyrqo::export]\` function \`${imported}\`.`)
         scope.set(local, {
           kind: 'rust',
           path: `${crate}::${imported}`,
@@ -544,8 +543,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         })
       } else if (src.startsWith('.') || src.startsWith('/')) {
         const target = options.resolve(scan, src)
-        if (!target)
-          throw new PortableError(`Cannot resolve "${src}".`, scan.file, scan.source, spec.start)
+        if (!target) return fail(unresolved(scan.file, src) ?? `Cannot resolve "${src}".`)
         loads.add(target)
         const localName = target.exports.get(imported)
         const decl = localName ? target.locals.get(localName) : undefined
@@ -553,13 +551,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
           scope.set(local, { kind: 'enum' })
           continue
         }
-        if (!decl)
-          throw new PortableError(
-            `"${src}" has no portable export \`${imported}\`.`,
-            scan.file,
-            scan.source,
-            spec.start,
-          )
+        if (!decl) return fail(`"${src}" has no portable export \`${imported}\`.`)
         scope.set(local, bind(target, decl))
       } else scope.set(local, { kind: 'npm', source: src })
     }

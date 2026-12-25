@@ -49,7 +49,7 @@ export interface OgCard {
   height: number
 }
 
-/** A font the card can use. satori reads TTF, OTF and WOFF (not WOFF2). */
+/** A font the card can use. satori reads TTF, OTF, WOFF and WOFF2. */
 export interface OgFont {
   /** Path to the file, relative to the project root, or a package path (`@fontsource/inter/files/…`). */
   path: string
@@ -323,11 +323,12 @@ const INTER_FILES = ['latin-ext', 'vietnamese', 'greek', 'greek-ext', 'cyrillic'
 /** The card's fonts when the app names none: Inter 400 and 700, with all the letters the installed package has. */
 function defaultFonts(root: string): OgFont[] {
   const inter = (letters: string): OgFont[] =>
-    ([400, 700] as const).map((weight) => ({
-      path: `@fontsource/inter/files/inter-${letters}-${weight}-normal.woff`,
-      name: 'Inter',
-      weight,
-    }))
+    ([400, 700] as const).map((weight) => {
+      const woff = `@fontsource/inter/files/inter-${letters}-${weight}-normal.woff`
+      // From version 6 on the package has WOFF2 files alone.
+      const path = [woff, `${woff}2`].find((file) => resolveFrom(root, file)) ?? woff
+      return { path, name: 'Inter', weight }
+    })
   // The Latin files are in the list whether they are there or not: `checkOgPackages` says what to install.
   const others = INTER_FILES.flatMap(inter).filter((font) => resolveFrom(root, font.path))
   return [...inter('latin'), ...others]
@@ -397,7 +398,7 @@ function sayMissingLetters(missing: ReadonlyMap<string, string>, log: (m: string
     return `${page} (${letters.slice(0, 12).join('')}${letters.length > 12 ? '…' : ''})`
   })
   log(
-    `warning: og: the fonts of the card do not have all letters of these pages, and their pictures show a box for each of them: ${firstOf(pages)}. Name a font that has them in \`og.fonts\` (a TTF, OTF or WOFF file)`,
+    `warning: og: the fonts of the card do not have all letters of these pages, and their pictures show a box for each of them: ${firstOf(pages)}. Name a font that has them in \`og.fonts\` (a TTF, OTF, WOFF or WOFF2 file)`,
   )
 }
 

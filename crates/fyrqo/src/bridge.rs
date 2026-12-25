@@ -2,7 +2,7 @@
 //! for `rust:` functions.
 
 use crate::error::unless_panic;
-use crate::js::Value;
+use crate::js::{Value, arguments};
 use crate::response::{TEXT, null_body_status};
 use crate::{Body, Response, Result};
 use http::header::CONTENT_TYPE;
@@ -14,13 +14,15 @@ pub fn arg<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T> {
     v.to_serde().map_err(|e| crate::error(400, format!("Invalid argument: {e}")))
 }
 
-/// Calls a `#[fyrqo::export]` wrapper with JS values. An `Err` is thrown as an `Error` with its text, which the log,
+/// Calls the `#[fyrqo::export]` wrapper of the function `name` with JS values. One that JSON has no form for is a
+/// `TypeError`. An `Err` is thrown as an `Error` with its text, which the log,
 /// `handleError` and a `catch` see, and the visitor does not. So is a panic, as by the addon of the TypeScript runtime.
 pub async fn call_export(
+    name: &str,
     f: fn(Vec<serde_json::Value>) -> crate::BoxFuture<'static, std::result::Result<serde_json::Value, String>>,
     args: &[Value],
 ) -> Result<Value> {
-    let json = args.iter().map(Value::json_tree).collect::<Result<_>>()?;
+    let json = arguments(name, args)?;
     let call = async { f(json).await.map(Value::from).map_err(crate::other) };
     unless_panic("a Rust function", call).await
 }

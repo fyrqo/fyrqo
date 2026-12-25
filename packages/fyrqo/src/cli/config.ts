@@ -52,6 +52,7 @@ import {
   resolveResources,
   resourceArgs,
 } from './resource-options.ts'
+import { isNative, RUNTIMES } from './runtimes.ts'
 import { configSpec } from './schema.ts'
 import {
   type Isolation,
@@ -1019,8 +1020,8 @@ export function resolveBackend(
   overrides: ConfigOverrides = {},
 ): { runtime: Runtime } {
   const runtime =
-    pick<Runtime>('--runtime', overrides.runtime, ['ts', 'rust']) ??
-    pick<Runtime>(d.ENV_RUNTIME, readEnv(d.ENV_RUNTIME), ['ts', 'rust']) ??
+    pick<Runtime>('--runtime', overrides.runtime, RUNTIMES) ??
+    pick<Runtime>(d.ENV_RUNTIME, readEnv(d.ENV_RUNTIME), RUNTIMES) ??
     backend?.runtime ??
     d.RUNTIME
   return { runtime }
@@ -1676,7 +1677,7 @@ async function resolveConfig(
   const routes = routeLists(withBuildLists(config.backend?.routes, overrides.routes))
   const workspace = Object.keys(input.services ?? {}).length > 0
   if (!workspace) checkAdapter(config.adapter, runtime)
-  if (!workspace && runtime === 'rust' && config.portable === false)
+  if (!workspace && isNative(runtime) && config.portable === false)
     throw new Error(
       '[fyrqo] `portable: false` apps run on the TS runtime only. Set `portable: true` (and fix what the check reports) to build for Rust.',
     )
@@ -1708,7 +1709,7 @@ async function resolveConfig(
     typescript: config.typescript ?? {},
     ...(config.create ? { create: config.create } : {}),
     ...(written.types ? { types: written.types } : {}),
-    portable: config.portable ?? (runtime === 'rust' || d.PORTABLE),
+    portable: config.portable ?? (isNative(runtime) || d.PORTABLE),
     deps: { map: config.deps?.map ?? {} },
     api,
     clients: resolveClients(root, config.clients),

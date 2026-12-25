@@ -193,7 +193,7 @@ pub fn resize(name: &str) -> String {
 #[test]
 fn a_slow_rust_function_holds_up_no_other_request() {
     let slowest = beside_slow_code(1, || async {
-        fyrqo::bridge::call_export(__fyrqo_export_resize, &["photo".into()]).await.unwrap().to_js_string()
+        fyrqo::bridge::call_export("resize", __fyrqo_export_resize, &["photo".into()]).await.unwrap().to_js_string()
     });
     // The slow code goes on for 900 ms more.
     assert!(slowest < Duration::from_millis(300), "{slowest:?}");

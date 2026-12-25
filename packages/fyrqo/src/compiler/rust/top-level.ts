@@ -8,6 +8,7 @@ import { nameOf } from '../routes.ts'
 import { PortableError } from './errors.ts'
 import type { EmitOptions, ModuleScan } from './module.ts'
 import { type Origin, printsOnly } from './reads.ts'
+import { unresolved } from './unresolved.ts'
 
 /** What no server has, whatever the global object of the process that builds the app holds. */
 const BROWSER_ONLY = new Set([
@@ -212,7 +213,7 @@ export function checkTopLevel(scan: ModuleScan, options: EmitOptions): void {
       // A module of the app is compiled too, and its own top level checked.
       const read = isStyle(from) || options.isStyle?.(scan, from) || options.resolve(scan, from)
       if (importsNothing(statement) && !read)
-        sideEffect(from, browser, (message) => fail(statement, message))
+        sideEffect(from, browser, (why) => fail(statement, unresolved(scan.file, from) ?? why))
       continue
     }
     // Its value may be an expression: `scanModule` has read it, or refused it.

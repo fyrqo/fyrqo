@@ -144,6 +144,7 @@ import {
   reportHooks,
 } from './reactive-modules.ts'
 import { areaSpecifier } from './resolve.ts'
+import { isNative } from './runtimes.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
 import { ADDON_FILE } from './rust-addon.ts'
 import { rustApiFiles } from './rust-api.ts'
@@ -550,9 +551,9 @@ async function apiArtifacts(
   compile: boolean,
 ): Promise<{ builtins: Builtin[]; validators?: string }> {
   const { api } = config
-  const rust = config.backend.runtime === 'rust'
+  const native = isNative(config.backend.runtime)
   // A portable app's schemas must validate the same on the Rust runtime: their rules and `pattern` syntax.
-  const portable = rust || config.portable
+  const portable = native || config.portable
   // `implement(contract, …)` in a route: its contract's method and path are checked against the route's.
   const contracts = routesUse(config.routesDir, 'implement(')
   // `route({ security })` names schemes of `api.security`: checked against them.
@@ -603,7 +604,7 @@ async function apiArtifacts(
       ...Object.fromEntries(Object.entries(contracts).map(([n, c]) => [`channel ${n}`, c])),
     })
     if (problem) throw new Error(problem)
-    if (rust) {
+    if (native) {
       writeFileSync(join(serverDir, 'operations.json'), JSON.stringify(operations))
       if (channels) writeFileSync(join(serverDir, 'channels.json'), JSON.stringify(contracts))
     }
@@ -1299,7 +1300,7 @@ export async function build(
     await writeJobsManifest(
       serverDir,
       join(serverDir, 'app.js'),
-      config.portable || config.backend.runtime === 'rust',
+      config.portable || isNative(config.backend.runtime),
       await queueNames(config),
     )
   // 7. App icons and PWA files; their tags join `head`, which both runtimes render.

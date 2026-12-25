@@ -128,7 +128,7 @@ Its props are `title`, `description`, `path`, `site`, `lang`, `width` and `heigh
 child needs `display:flex`.
 
 Fonts default to Inter 400 and 700, with the Latin, Vietnamese, Greek and Cyrillic letters `@fontsource/inter` has. For
-other letters (Japanese, Arabic, emoji) or another look, list TTF, OTF or WOFF files in `og.fonts`, each like
+other letters (Japanese, Arabic, emoji) or another look, list TTF, OTF, WOFF or WOFF2 (satori 0.55 or later) files in `og.fonts`, each like
 `{ path: 'src/fonts/NotoSansJP-Bold.ttf', name: 'Noto Sans JP', weight: 700 }`. The list replaces Inter. A letter that
 one file lacks comes from the next that has it.
 

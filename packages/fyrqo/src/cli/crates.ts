@@ -710,25 +710,29 @@ export function rustImportPlugin(crates: CrateInfo[], loader: RustLoader): BunPl
           .map((e, i) => {
             // Generated code: the id as a string literal, escaped like any value written into code.
             const id = scriptJson(`${e.crate}.${e.name}`)
+            const given = `rustArgs(${scriptJson(e.name)}, args, ${e.params.length})`
             const code =
               e.hook === 'before'
                 ? `async (ctx) => fromBefore(ctx, await call(${id}, [hookContext(ctx)]))`
                 : e.hook === 'after'
                   ? `async ({ ctx, response }) => fromAfter(response, await call(${id}, [hookContext(ctx), { status: response.status, headers: [...response.headers] }]))`
-                  : `(...args) => call(${id}, args)`
+                  : `async (...args) => call(${id}, ${given})`
             // Its own name only in the list: a function may be called `delete`.
             const own = `const fn${i} = ${code}\nexport { fn${i} as ${e.name} }`
             if (!e.request) return own
             const asked = scriptJson(`${e.crate}.${e.name}${REQUEST}`)
-            return `${own}\nexport const ${e.name}${REQUEST} = (ctx, ...args) => callRustEndpoint(call, ${asked}, ${e.request.takes}, ctx, args)`
+            return `${own}\nexport const ${e.name}${REQUEST} = async (ctx, ...args) => callRustEndpoint(call, ${asked}, ${e.request.takes}, ctx, ${given})`
           })
           .join('\n')
         const hooks = crate.exports.some((e) => e.hook) ? HOOK_BRIDGE : ''
         const endpoints = crate.exports.some((e) => e.request)
           ? `import { callRustEndpoint } from '@fyrqo/server/rust-endpoint'\n`
           : ''
+        const checks = crate.exports.some((e) => !e.hook)
+          ? `import { rustArgs } from '@fyrqo/server/rust-args'\n`
+          : ''
         return {
-          contents: `import { call } from 'fyrqo-rust-loader'\n${endpoints}${hooks}${fns}\n`,
+          contents: `import { call } from 'fyrqo-rust-loader'\n${checks}${endpoints}${hooks}${fns}\n`,
           loader: 'js',
         }
       })
