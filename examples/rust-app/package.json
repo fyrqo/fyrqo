@@ -8,6 +8,8 @@
     "preview": "fyrqo preview"
   },
   "dependencies": {
-    "fyrqo": "workspace:*"
+    "dayjs": "1.11.23",
+    "fyrqo": "workspace:*",
+    "marked": "18.4.4"
   }
 }
