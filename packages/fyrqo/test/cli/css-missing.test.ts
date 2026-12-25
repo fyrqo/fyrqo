@@ -80,11 +80,13 @@ describe('css.missing', () => {
   })
 
   test('class names as an element has them', () => {
+    // Put in: Bun 1.4 writes such letters as escapes in the text of `String.raw`.
+    const size = 'größe'
     expect(
       classNames(
-        String.raw`/* .no */ .a.b-c:hover, .md\:w-1\/2 > .größe { width: .5rem; background: url(x.png); content: ".text" } .\31 0{} .content-\[\'\'\] .z{}`,
+        String.raw`/* .no */ .a.b-c:hover, .md\:w-1\/2 > .${size} { width: .5rem; background: url(x.png); content: ".text" } .\31 0{} .content-\[\'\'\] .z{}`,
       ),
-    ).toEqual(['a', 'b-c', 'md:w-1/2', 'größe', '10', "content-['']", 'z'])
+    ).toEqual(['a', 'b-c', 'md:w-1/2', size, '10', "content-['']", 'z'])
   })
 })
 
