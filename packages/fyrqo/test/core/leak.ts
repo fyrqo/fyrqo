@@ -32,10 +32,19 @@ export async function collect(): Promise<void> {
   }
 }
 
-/** Runs `run` `RUNS` times after a warm-up, and gives how many live objects per run the collected heap gained. */
+/**
+ * Runs `run` `RUNS` times after a warm-up, and gives how many live objects per run the collected heap gained. When that
+ * is a leak it counts once more: what is kept grows by as much in every round, and what the collector only had not
+ * reached yet does not.
+ */
 export async function growth(run: () => unknown, runs = RUNS): Promise<number> {
   // The warm-up: the engine compiles, and caches fill, before the first measurement.
   for (let i = 0; i < runs / 10; i++) await run()
+  const first = await round(run, runs)
+  return first < MAX_GROWTH ? first : Math.min(first, await round(run, runs))
+}
+
+async function round(run: () => unknown, runs: number): Promise<number> {
   await collect()
   const before = heapStats().objectCount
   for (let i = 0; i < runs; i++) await run()
