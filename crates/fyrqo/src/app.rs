@@ -1017,12 +1017,7 @@ impl AppBuilder {
         }
         let channel_rules = Arc::new(channel_rules(&trusted));
         let realtime = self.options.realtime.clone();
-        let max = self
-            .options
-            .cache
-            .as_ref()
-            .and_then(|c| c.max_entries)
-            .map_or(usize::try_from(d::CACHE_MAX_ENTRIES).unwrap_or(500), |n| usize::try_from(n).unwrap_or(usize::MAX));
+        let max = max_entries(&self.options);
         let build = self.manifest.cache_id.as_ref().map_or_else(String::new, |id| format!("{id}:"));
         let kv = self.kv.unwrap_or_else(|| Arc::new(crate::data::MemoryKv::new()));
         let kv_sessions =
@@ -1124,6 +1119,12 @@ impl AppBuilder {
             }),
         })
     }
+}
+
+/// `cache.maxEntries`: how many answers the app keeps.
+fn max_entries(options: &AppOptions) -> usize {
+    let set = options.cache.as_ref().and_then(|cache| cache.max_entries);
+    set.map_or(usize::try_from(d::CACHE_MAX_ENTRIES).unwrap_or(500), |n| usize::try_from(n).unwrap_or(usize::MAX))
 }
 
 /// The app's channels by name, each with its contract, the app's `realtime` options and its broker. `None`: it has none.
@@ -1735,22 +1736,19 @@ impl App {
         let clock = observed.as_ref().map(|_| ctx.platform.clone());
         ctx.observed = observed.clone();
         // The locale, before hooks (they see `ctx.locale`); routes match the path without its prefix.
-        match &inner.i18n {
-            Some(i18n) => {
-                let country = i18n.options.countries.as_ref().and_then(|_| ctx.platform.country());
-                let mut loc = crate::i18n::resolve_with_country(
-                    &i18n.options,
-                    &ctx.url,
-                    crate::i18n::LocaleRequest::of(&ctx.headers),
-                    country.as_deref(),
-                );
-                if !matches!(method, Method::GET | Method::HEAD) {
-                    loc = loc.answered_here(&i18n.options);
-                }
-                ctx.locale.clone_from(&loc.locale);
-                ctx.resolution = Some(Arc::new(loc));
+        if let Some(i18n) = &inner.i18n {
+            let country = i18n.options.countries.as_ref().and_then(|_| ctx.platform.country());
+            let mut loc = crate::i18n::resolve_with_country(
+                &i18n.options,
+                &ctx.url,
+                crate::i18n::LocaleRequest::of(&ctx.headers),
+                country.as_deref(),
+            );
+            if !matches!(method, Method::GET | Method::HEAD) {
+                loc = loc.answered_here(&i18n.options);
             }
-            None => {}
+            ctx.locale.clone_from(&loc.locale);
+            ctx.resolution = Some(Arc::new(loc));
         }
         ctx.services = inner.services.get_or_init(|| crate::near::Near::new(inner.services())).get().clone();
         let answered_by = ctx.answered_by.clone();

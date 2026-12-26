@@ -291,13 +291,7 @@ pub(crate) async fn serve_file(
         // `always`: a page asked for without its slash goes to the URL with it (files stay where they are), the path
         // as the request wrote it (still encoded).
         if add_slash && is_page {
-            let mut r = http::Response::new(Body::Empty);
-            *r.status_mut() = StatusCode::PERMANENT_REDIRECT;
-            let to = format!("{}/{search}", fyrqo::url::local_path(path));
-            if let Ok(v) = HeaderValue::from_str(&to) {
-                r.headers_mut().insert(http::header::LOCATION, v);
-            }
-            return Some(r);
+            return Some(with_slash(path, search));
         }
         // A page's file in the reader's language, beside its own (`about.es.html`). One the build did not write is the
         // app's to render.
@@ -322,6 +316,17 @@ pub(crate) async fn serve_file(
         return Some(response);
     }
     None
+}
+
+/// Leads to `path` with a slash at its end.
+fn with_slash(path: &str, search: &str) -> Response {
+    let mut r = http::Response::new(Body::Empty);
+    *r.status_mut() = StatusCode::PERMANENT_REDIRECT;
+    let to = format!("{}/{search}", fyrqo::url::local_path(path));
+    if let Ok(v) = HeaderValue::from_str(&to) {
+        r.headers_mut().insert(http::header::LOCATION, v);
+    }
+    r
 }
 
 /// What is known of a file besides itself: the reader's language it is in, and the headers of the answer of a

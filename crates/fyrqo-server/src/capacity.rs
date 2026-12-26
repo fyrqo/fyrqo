@@ -282,8 +282,14 @@ impl Capacity {
 
     /// Takes a slot while fewer than `limit` run. In one step, as it is taken with the lock and without.
     fn take(&self, limit: usize) -> bool {
-        let next = |running: usize| (running < limit).then(|| running + 1);
-        self.running.fetch_update(Ordering::SeqCst, Ordering::SeqCst, next).is_ok()
+        let mut running = self.running.load(Ordering::SeqCst);
+        while running < limit {
+            match self.running.compare_exchange_weak(running, running + 1, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return true,
+                Err(now) => running = now,
+            }
+        }
+        false
     }
 
     fn release(&self) {
