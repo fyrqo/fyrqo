@@ -481,7 +481,7 @@ export async function run(argv: string[], enter: (root: string) => void = () => 
       name,
       identifier:
         flag(args, '--identifier') ?? `com.example.${name.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-      runtime: config.backend.runtime,
+      runtime: config.backend.runtime === 'rust' ? 'rust' : 'ts',
       outDir: config.outDir,
       tauriDir,
       ...(dir ? { dir } : {}),

@@ -103,7 +103,7 @@ function output(
   ${adapter ? `adapter: ${adapter}Adapter(),` : ''}
   rust: { targetDir: ${JSON.stringify(join(work, 'target'))} },
 }\n`
-  const root = linkFyrqo(create({ ...app, 'fyrqo.config.ts': config }))
+  const root = linkFyrqo(create({ ...app, 'fyrqo.config.ts': config }), { typescript: true })
   const built = Bun.spawnSync(
     [process.execPath, 'node_modules/fyrqo/bin/fyrqo.ts', 'build', ...more],
     { cwd: root, stdout: 'pipe', stderr: 'pipe' },
@@ -201,6 +201,18 @@ const ask = async (path) => (await handler(new Request('http://x.dev' + path), {
       1_200_000,
     )
 
+  const program = system === 'linux-x64' || system === 'linux-x64-musl'
+  test.skipIf(!duoryn || !program)(
+    'answer in a server in Duoryn and beside it',
+    async () => {
+      const { dist, said } = output('duoryn', files(both), '', ['--runtime', 'duoryn'])
+      expect(said).toContain('server in Duoryn')
+      expect(existsSync(join(dist, 'server', 'app'))).toBe(true)
+      await asked(dist, [process.execPath, 'index.js'], both)
+    },
+    1_200_000,
+  )
+
   test.skipIf(!cargo)(
     'answer in a Rust server',
     async () => {
@@ -208,9 +220,8 @@ const ask = async (path) => (await handler(new Request('http://x.dev' + path), {
       const { dist, lines } = output('rust', files(languages), '', ['--runtime', 'rust'])
       const app = join(dist, 'server', windows ? 'app.exe' : 'app')
       // Where Duoryn has a native form the server calls the program itself, and no Bun runs.
-      const itself = system === 'linux-x64' || system === 'linux-x64-musl'
-      if (duoryn && itself) expect(lines.join()).toContain(`lib/sum.duo: program (${system})`)
-      expect(existsSync(join(dist, 'server', 'beside.js'))).toBe(duoryn && !itself && !windows)
+      if (duoryn && program) expect(lines.join()).toContain(`lib/sum.duo: program (${system})`)
+      expect(existsSync(join(dist, 'server', 'beside.js'))).toBe(duoryn && !program && !windows)
       await asked(dist, [app], languages)
     },
     2_400_000,

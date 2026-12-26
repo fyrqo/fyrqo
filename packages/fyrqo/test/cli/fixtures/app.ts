@@ -61,9 +61,13 @@ export function projects(): {
 }
 
 /** Lets the files of `root` import `fyrqo`, as an installed app does. */
-export function linkFyrqo(root: string): string {
-  mkdirSync(join(root, 'node_modules'), { recursive: true })
-  symlinkSync(join(import.meta.dir, '../../..'), join(root, 'node_modules', 'fyrqo'), 'dir')
+export function linkFyrqo(root: string, { typescript = false } = {}): string {
+  const modules = join(root, 'node_modules')
+  mkdirSync(modules, { recursive: true })
+  // For a build that has to know the types.
+  if (typescript)
+    symlinkSync(join(import.meta.dir, '../../../../../node_modules/typescript'), join(modules, 'typescript'), 'dir')
+  symlinkSync(join(import.meta.dir, '../../..'), join(modules, 'fyrqo'), 'dir')
   return root
 }
 

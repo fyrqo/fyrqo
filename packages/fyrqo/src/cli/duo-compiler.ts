@@ -28,6 +28,9 @@ const cacheOf = ({ workDir }: DuoConfig): string => join(workDir, 'cache', 'duo'
 export interface DuoNeeds {
   name: string
   parameters: string[]
+  /** The Duoryn types of the parameters, and of what it gives, which is '' for nothing. */
+  takes: string[]
+  result: string
   /** `none`: it gives nothing. `result`: it can give back an error. */
   gives: 'none' | 'value' | 'result'
   /** The permissions that it has, such as `files`: its own and those of all that it calls. */
@@ -294,6 +297,8 @@ function functionsOf(doc: unknown): DuoNeeds[] {
     parameters: Array.isArray(parameters)
       ? texts(parameters.map((p) => isRecord(p) && p.name))
       : [],
+    takes: Array.isArray(parameters) ? texts(parameters.map((p) => isRecord(p) && p.type)) : [],
+    result: typeof result === 'string' ? result : '',
     gives: typeof result !== 'string' ? 'none' : result.startsWith('Result<') ? 'result' : 'value',
     needs: texts(effects),
   }))

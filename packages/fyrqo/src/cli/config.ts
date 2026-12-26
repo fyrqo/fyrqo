@@ -70,7 +70,9 @@ import type { TypeScriptOptions } from './sources.ts'
 export type { System } from './languages/systems.ts'
 export type { Isolation, ServiceConfig, ServiceOptions } from './service-types.ts'
 
-export type Runtime = 'ts' | 'rust'
+export type Runtime = 'ts' | 'rust' | 'duoryn'
+/** The runtimes that adapters deploy and plugins see: a trial builds without either. */
+type DeployedRuntime = Exclude<Runtime, 'duoryn'>
 
 /** What a deployment adapter receives after `fyrqo build`. */
 export interface AdapterContext {
@@ -119,7 +121,7 @@ export interface AdapterContext {
    */
   previews?: (dir: string, paths: string[]) => Promise<void>
   /** The resolved backend: which runtime this build targets. */
-  backend?: { runtime: Runtime }
+  backend?: { runtime: DeployedRuntime }
   /**
    * `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same
    * app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`).
@@ -173,7 +175,7 @@ export interface Adapter {
   /** Bundler target for the server build. Default `node` (also runs on Bun and Deno). */
   serverTarget?: 'node' | 'bun' | 'browser'
   /** Runtimes this adapter can deploy. Default `['ts']`. */
-  runtimes?: Runtime[]
+  runtimes?: DeployedRuntime[]
   /** The system the host runs, when it is always the same one. */
   system?: System
   build: (ctx: AdapterContext) => Promise<void>
@@ -275,6 +277,11 @@ export interface DuorynOptions {
    * `FYRQO_DUORYN`, then `duoryn` on the PATH.
    */
   compiler?: string
+  /**
+   * Processes of a server in Duoryn (`runtime: 'duoryn'`), 1 to 512. Each answers one request at a time, also one that
+   * waits for the JavaScript beside it. Default 256: they are small.
+   */
+  workers?: number
   /**
    * The most processes that run the functions beside a server, where Duoryn is a program of its own. Each has one call
    * at a time. One starts with the first call, and more when all are busy. Default: the processors, less the tenth that
@@ -1108,15 +1115,21 @@ export function routeLists(lists: RouteLists | undefined): SpecRouteLists | unde
   }
 }
 
+/** What to do about an adapter that is not for the chosen runtime. */
+const ADAPTERS_FOR: Record<Runtime, string> = {
+  ts: 'Pick an adapter for the TS runtime.',
+  rust: 'Use fyrqo/adapters/rust, fyrqo/adapters/cloudflare or fyrqo/adapters/static.',
+  duoryn:
+    'A server in Duoryn needs none: leave out `adapter`. On this host the TS runtime runs, and the functions in `.duo` files with it.',
+}
+
 /** Fails clearly when the adapter cannot deploy the chosen runtime. */
 export function checkAdapter(adapter: Adapter | undefined, runtime: Runtime): void {
-  const supported = adapter?.runtimes ?? ['ts']
+  const supported: readonly Runtime[] = adapter?.runtimes ?? ['ts']
   if (adapter && !supported.includes(runtime))
     throw new Error(
       `[fyrqo] ${adapter.name} cannot deploy the ${runtime} runtime (it supports: ${supported.join(', ')}). ` +
-        (runtime === 'rust'
-          ? 'Use fyrqo/adapters/rust, fyrqo/adapters/cloudflare or fyrqo/adapters/static.'
-          : 'Pick an adapter for the TS runtime.'),
+        ADAPTERS_FOR[runtime],
     )
 }
 

@@ -12,7 +12,14 @@ import { bindingsFor, requiredServerEnv } from './env.ts'
 import { runCloudflareModules } from './host-modules.ts'
 import { foreignSystem } from './languages/hosts.ts'
 import { thisSystem } from './languages/systems.ts'
-import { candidate, listen, listenAsync, movedNote, portAttempts } from './listen.ts'
+import {
+  candidate,
+  type ListenOptions,
+  listen,
+  listenAsync,
+  movedNote,
+  portAttempts,
+} from './listen.ts'
 import { runApps } from './services.ts'
 import { onEachSignal } from './signals.ts'
 
@@ -154,6 +161,7 @@ export async function preview(
   }
   if (config.backend.runtime === 'rust')
     return previewRust(config, wanted, portAttempts(wanted, policy), host)
+  if (config.backend.runtime === 'duoryn') return previewDuoryn(config, wanted, policy, host)
   const entry = join(config.outDir, 'server', 'entry.js')
   if (!existsSync(entry)) throw new Error('No build found. Run `fyrqo build` first.')
   runCloudflareModules(config)
@@ -191,11 +199,46 @@ function previewRust(config: ResolvedConfig, wanted: number, attempts: number, h
   // The real build output: the native binary, on the same options as production.
   if (!existsSync(binary))
     throw new Error('No Rust build found. Run `fyrqo build --runtime rust` first.')
+  previewProgram([binary], config, wanted, host, {
+    ...ownBun(),
+    FYRQO_DIST: config.outDir,
+    FYRQO_PREVIEW_PORT_ATTEMPTS: String(attempts),
+  })
+}
+
+/** The entry of the build starts the program, on the first port that is free. */
+async function previewDuoryn(
+  config: ResolvedConfig,
+  wanted: number,
+  policy: ListenOptions,
+  host: string,
+): Promise<void> {
+  const entry = join(config.outDir, 'index.js')
+  if (!existsSync(entry))
+    throw new Error('No server in Duoryn found. Run `fyrqo build --runtime duoryn` first.')
+  const free = listen(
+    (port) => Bun.listen({ port, hostname: host, socket: { data() {} } }),
+    wanted,
+    policy,
+  )
+  free.server.stop(true)
+  if (free.moved) console.log(movedNote(wanted, free.port))
+  previewProgram([process.execPath, entry], config, free.port, host, {})
+}
+
+/** Runs a server that is a program of its own until this process ends. */
+function previewProgram(
+  command: readonly string[],
+  config: ResolvedConfig,
+  port: number,
+  host: string,
+  env: Record<string, string>,
+): void {
   const proc = Bun.spawn(
     [
-      binary,
+      ...command,
       '--port',
-      String(wanted),
+      String(port),
       '--host',
       host,
       ...(config.resources?.usage ? ['--usage', config.resources.usage] : []),
@@ -205,9 +248,7 @@ function previewRust(config: ResolvedConfig, wanted: number, attempts: number, h
       env: {
         ...process.env,
         ...bindingsFor(config.env, process.env),
-        ...ownBun(),
-        FYRQO_DIST: config.outDir,
-        FYRQO_PREVIEW_PORT_ATTEMPTS: String(attempts),
+        ...env,
       },
       stdout: 'inherit',
       stderr: 'inherit',

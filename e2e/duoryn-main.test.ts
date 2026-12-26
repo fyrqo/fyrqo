@@ -1,0 +1,493 @@
+/**
+ * End-to-end: an app whose server is in Duoryn, with its JavaScript beside it. Each request is asked of the same app on
+ * Bun alone too, and the answers are the same. Then what can go wrong between the two. Skipped without the compiler
+ * (`FYRQO_DUORYN`) and where Duoryn has no program for the system.
+ */
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { type ChildProcess, spawn } from 'node:child_process'
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { createConnection } from 'node:net'
+import { getPriority, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { thisSystem } from '../packages/fyrqo/src/cli/languages/systems.ts'
+import { s } from '../packages/fyrqo/src/openapi/index.ts'
+import { channel, connect } from '../packages/fyrqo/src/realtime/index.ts'
+import { linkFyrqo, projects, TSCONFIG } from '../packages/fyrqo/test/cli/fixtures/app.ts'
+import { freePort } from '../scripts/local-server.ts'
+
+const runs = Boolean(process.env.FYRQO_DUORYN) && thisSystem()?.startsWith('linux-x64') === true
+const cli = resolve(import.meta.dir, '../packages/fyrqo/bin/fyrqo.ts')
+const { create, remove } = projects()
+/** As in `src/channels/chat.ts` of the app. */
+const contract = channel({
+  client: { send: s.object({ text: s.string() }) },
+  server: { message: s.object({ text: s.string() }) },
+  rpc: { twice: { input: s.object({ n: s.number() }), output: s.number() } },
+})
+const work = mkdtempSync(join(tmpdir(), 'duoryn-main-'))
+
+const SERVER = "import { type EndpointHandler, error, json } from 'fyrqo/server'\n"
+const FILES = {
+  'package.json': '{"name":"shop","private":true,"type":"module"}',
+  'fyrqo.config.ts': `import { defineConfig } from 'fyrqo/config'
+export default defineConfig({
+  headers: { '/*': { 'x-shop': 'one, two' } },
+  security: { contentTypeOptions: 'nosniff', frameOptions: true },
+})\n`,
+  // As the starters have it: the build writes the types of the routes there.
+  'tsconfig.json': JSON.stringify({ ...JSON.parse(TSCONFIG), include: ['src', '.fyrqo/types'] }),
+  'src/routes/+page.tsx': 'export default () => <h1>Shop</h1>\n',
+  // Compiled.
+  'src/routes/api/hello/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ hello: 'world' })\n`,
+  'src/routes/api/users/[id]/+server.ts': `${SERVER}export const GET: EndpointHandler<'/api/users/[id]'> = ({ params, url }) => {
+  if (params.id === 'none') return error(409, 'Taken')
+  return json({ id: params.id, as: url.searchParams.get('as') }, { status: 201 })
+}\n`,
+  'src/routes/api/order/+server.ts': `import { route, s } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+export const POST = route(
+  { body: s.object({ name: s.string().min(2), count: s.integer() }) },
+  (_ctx, { body }) => json({ name: body.name, twice: body.count * 2 }),
+)\n`,
+  // More exact than \`[id]\`, and not compiled: it reads a header list.
+  'src/routes/api/users/me/+server.ts': `${SERVER}export const GET: EndpointHandler = ({ request }) =>
+  json(Object.fromEntries([...request.headers].filter(([name]) => !['host', 'connection'].includes(name))))\n`,
+  'src/routes/api/guarded/+server.ts': `${SERVER}export const guard = ({ request }) => request.headers.get('x-key') === 'open'
+export const GET = () => json({ in: true })\n`,
+  'src/routes/api/who/+server.ts': `${SERVER}export const GET = (ctx) => json({ ip: ctx.clientAddress ?? ctx.platform.clientAddress, pid: process.pid })\n`,
+  'src/routes/api/cookies/+server.ts': `export const GET = () => {
+  const headers = new Headers({ 'content-type': 'text/plain' })
+  headers.append('set-cookie', 'a=1')
+  headers.append('set-cookie', 'b=2')
+  return new Response('two', { headers })
+}\n`,
+  'src/routes/api/large/+server.ts': `export const GET = () => new Response('a'.repeat(6_000_000))
+export const POST = async ({ request }) => new Response(String((await request.arrayBuffer()).byteLength))\n`,
+  'src/routes/api/parts/+server.ts': `export const GET = ({ url }) => {
+  const { signal } = new AbortController()
+  let timer
+  return new Response(
+    new ReadableStream({
+      start(c) {
+        let n = 0
+        timer = setInterval(() => {
+          c.enqueue(new TextEncoder().encode(\`part \${n++};\`))
+          if (url.searchParams.has('die') && n === 2) process.exit(7)
+          if (n === 4) { clearInterval(timer); c.close() }
+        }, 60)
+      },
+      cancel() { clearInterval(timer) },
+    }),
+    { headers: { 'content-type': 'text/plain' } },
+  )
+}\n`,
+  'src/channels/chat.ts': `import { s } from 'fyrqo/openapi'
+import { type Conn, channel } from 'fyrqo/realtime'
+export const contract = channel({
+  client: { send: s.object({ text: s.string() }) },
+  server: { message: s.object({ text: s.string() }) },
+  rpc: { twice: { input: s.object({ n: s.number() }), output: s.number() } },
+})
+export const join = (conn: Conn) => conn.join('all')
+export const send = (conn: Conn<typeof contract>, msg: { text: string }) =>
+  conn.to('all').emit('message', { text: msg.text })
+export const twice = (_conn: Conn, input: { n: number }) => input.n * 2
+`,
+  'src/routes/api/slow/+server.ts': `import { appendFileSync } from 'node:fs'
+import type { EndpointHandler } from 'fyrqo/server'
+export const GET: EndpointHandler = async ({ request, url }) => {
+  request.signal.addEventListener('abort', () => appendFileSync(process.env.SEEN, 'left\\n'))
+  await new Promise((done) => setTimeout(done, url.searchParams.has('long') ? 4000 : 900))
+  return new Response('late')
+}
+export const POST = () => {
+  appendFileSync(process.env.SEEN, 'ran\\n')
+  process.exit(9)
+}\n`,
+}
+
+interface Server {
+  /** Its folder for temporary files. */
+  temp: string
+  url: string
+  child: ChildProcess
+  said: () => string
+  seen: () => string[]
+}
+
+const servers: ChildProcess[] = []
+
+/** Starts a build and waits until it answers. `command`: what starts it at a port, without: the build's entry. */
+async function start(
+  name: string,
+  env: Record<string, string> = {},
+  command = (_port: number): string[] => [join(work, name, 'index.js')],
+  cwd = work,
+): Promise<Server> {
+  const port = freePort()
+  const seen = join(work, `${name}-${port}.txt`)
+  const temp = mkdtempSync(join(work, 'temp-'))
+  let said = ''
+  const child = spawn(process.execPath, command(port), {
+    cwd,
+    env: {
+      ...process.env,
+      NODE_ENV: 'production',
+      PORT: String(port),
+      HOST: '127.0.0.1',
+      FYRQO_WORKERS: '1',
+      SEEN: seen,
+      TMPDIR: temp,
+      ...env,
+    },
+  })
+  servers.push(child)
+  for (const from of [child.stdout, child.stderr]) from?.on('data', (data) => (said += data))
+  const url = `http://127.0.0.1:${port}`
+  for (let i = 0; ; i++) {
+    const up = await fetch(`${url}/api/who`).then(
+      (r) => r.ok,
+      () => false,
+    )
+    if (up) break
+    if (i > 200 || child.exitCode !== null) throw new Error(`${name} does not answer: ${said}`)
+    await Bun.sleep(50)
+  }
+  return {
+    temp,
+    url,
+    child,
+    said: () => said,
+    seen: () => (existsSync(seen) ? readFileSync(seen, 'utf8').trim().split('\n') : []),
+  }
+}
+
+const ended = (child: ChildProcess): Promise<number | null> =>
+  child.exitCode === null && child.signalCode === null
+    ? new Promise((done) => child.once('exit', done))
+    : Promise.resolve(child.exitCode)
+
+/** Waits until `is` holds. */
+async function until(is: () => boolean | Promise<boolean>, what: string): Promise<void> {
+  for (let i = 0; !(await is()); i++) {
+    if (i > 100) throw new Error(`Not after 5 s: ${what}`)
+    await Bun.sleep(50)
+  }
+}
+
+/** The process that is the program: the one child of the server that is no Bun. */
+function programOf({ child }: Server): number {
+  const children = readFileSync(`/proc/${child.pid}/task/${child.pid}/children`, 'utf8')
+  const all = readdirSync(`/proc/${child.pid}/task`).flatMap((task) =>
+    readFileSync(`/proc/${child.pid}/task/${task}/children`, 'utf8').trim().split(' '),
+  )
+  const found = [...new Set([...children.trim().split(' '), ...all])].find(
+    (pid) => pid && readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('/server/app'),
+  )
+  if (!found) throw new Error('No program runs')
+  return Number(found)
+}
+
+describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () => {
+  let duo: Server
+  let bun: Server
+  let built = ''
+  let root = ''
+
+  beforeAll(async () => {
+    root = create(FILES)
+    linkFyrqo(root, { typescript: true })
+    for (const runtime of ['ts', 'duoryn']) {
+      const run = Bun.spawnSync([process.execPath, cli, 'build', '--runtime', runtime], {
+        cwd: root,
+      })
+      if (!run.success) throw new Error(`${run.stdout}${run.stderr}`)
+      cpSync(join(root, 'dist'), join(work, runtime), { recursive: true })
+      built = String(run.stdout)
+    }
+    ;[duo, bun] = await Promise.all([start('duoryn'), start('ts')])
+  }, 120_000)
+
+  afterAll(async () => {
+    for (const child of servers) child.kill('SIGTERM')
+    await Promise.all(servers.map(ended))
+    remove()
+    rmSync(work, { recursive: true, force: true })
+  })
+
+  test('the build says which routes are compiled, and why the others are not', () => {
+    expect(built).toContain('Duoryn answers GET /api/hello, POST /api/order, GET /api/users/[id]')
+    expect(built).toContain('/api/guarded: it exports `guard`')
+    expect(built).toContain('/: a page')
+    expect(built).toMatch(/\/api\/users\/me: line \d+: /)
+  })
+
+  /** What a visitor sees of an answer. */
+  async function ask({ url }: Server, path: string, init: RequestInit = {}) {
+    const answer = await fetch(url + path, { redirect: 'manual', ...init })
+    const headers = [...answer.headers].filter(
+      // Bun says no length for HEAD, and names its connection.
+      ([name]) =>
+        !['date', 'connection', 'keep-alive'].includes(name) &&
+        !(init.method === 'HEAD' && name === 'content-length'),
+    )
+    return { status: answer.status, headers, body: (await answer.text()).replaceAll(url, '') }
+  }
+
+  const json = { 'content-type': 'application/json' }
+  const order = JSON.stringify({ name: 'tea', count: 3 })
+  const post = (body: string, headers: Record<string, string> = json) => ({
+    method: 'POST',
+    body,
+    headers,
+  })
+  const cases: [string, RequestInit?][] = [
+    ['/'],
+    ['/', { headers: { accept: 'text/html' } }],
+    ['/api/hello'],
+    ['/api/hello', { method: 'HEAD' }],
+    ['/api/hello', { method: 'POST' }],
+    ['/api/hello', { method: 'OPTIONS' }],
+    ['/api/hello/'],
+    ['/api//hello'],
+    ['/api/h%65llo'],
+    ['/%E0%A4%A'],
+    ['/nothing'],
+    ['/nothing', { headers: { accept: 'text/html' } }],
+    ['/api/users/7?as=a%20b&as=c'],
+    ['/api/users/none'],
+    ['/api/users/none', { headers: { accept: 'text/html' } }],
+    ['/api/users/none', { method: 'HEAD' }],
+    ['/api/users/%C3%A9'],
+    ['/api/users/me', { headers: { cookie: 'a=1', 'accept-language': 'de', 'user-agent': 'x' } }],
+    ['/api/order', post(order)],
+    ['/api/order', post('{"name":"x","count":1.5}')],
+    ['/api/order', post('{')],
+    ['/api/order', post('')],
+    ['/api/order', post(order, { 'content-type': 'text/plain' })],
+    ['/api/order', post(order, { ...json, origin: 'https://other.example' })],
+    [
+      '/api/order',
+      post('name=tea&count=3', { 'content-type': 'application/x-www-form-urlencoded' }),
+    ],
+    [
+      '/api/order',
+      post('name=tea', {
+        'content-type': 'application/x-www-form-urlencoded',
+        origin: 'https://other.example',
+      }),
+    ],
+    ['/api/order'],
+    ['/api/order', post('a'.repeat(10 * 1024 * 1024 + 1))],
+    ['/api/guarded'],
+    ['/api/guarded', { headers: { 'x-key': 'open' } }],
+    ['/api/cookies'],
+    ['/api/large', post('b'.repeat(3_000_000), { 'content-type': 'application/octet-stream' })],
+    ['/api/parts'],
+    ['/_fyrqo/health'],
+  ]
+  for (const [path, init] of cases)
+    test(`${init?.method ?? 'GET'} ${path} ${JSON.stringify(init?.headers ?? {})} ${String(init?.body ?? '').slice(0, 20)}`, async () => {
+      expect(await ask(duo, path, init)).toEqual(await ask(bun, path, init))
+    })
+
+  test('the JavaScript knows who asks, and nobody else can say it', async () => {
+    const answer = await fetch(`${duo.url}/api/who`, {
+      headers: { 'x-fyrqo-peer': '9.9.9.9', 'x-forwarded-for': '8.8.8.8' },
+    })
+    expect((await answer.json()).ip).toBe('127.0.0.1')
+    const headers = await (
+      await fetch(`${duo.url}/api/users/me`, { headers: { 'x-fyrqo-peer': '9.9.9.9' } })
+    ).json()
+    expect(headers).not.toHaveProperty('x-fyrqo-peer')
+  })
+
+  test('an answer of many megabytes comes whole', async () => {
+    const answer = await fetch(`${duo.url}/api/large`)
+    expect((await answer.text()).length).toBe(6_000_000)
+  })
+
+  test('many at once: each gets its own answer', async () => {
+    const all = await Promise.all(
+      Array.from({ length: 400 }, async (_, i) =>
+        i % 2
+          ? (await (await fetch(`${duo.url}/api/users/${i}`)).json()).id === String(i)
+          : (await fetch(`${duo.url}/api/large`, post('c'.repeat(i * 50), {})))
+              .text()
+              .then((t) => t === String(i * 50)),
+      ),
+    )
+    expect(all.filter((ok) => !ok)).toEqual([])
+  })
+
+  test('a visitor who leaves ends the work beside the server too', async () => {
+    const leaves = fetch(`${duo.url}/api/slow?long`, { signal: AbortSignal.timeout(200) })
+    await expect(leaves).rejects.toThrow()
+    await until(() => duo.seen().includes('left'), 'the JavaScript hears that the visitor left')
+  })
+
+  test('a WebSocket is refused with a reason', async () => {
+    const answer = await fetch(`${duo.url}/`, {
+      headers: { connection: 'upgrade', upgrade: 'websocket' },
+    })
+    expect(answer.status).toBe(426)
+  })
+
+  test('JavaScript that stops takes no compiled route with it, and starts again', async () => {
+    const server = await start('duoryn')
+    const pid = async (): Promise<number> =>
+      (await (await fetch(`${server.url}/api/who`)).json()).pid
+    const before = await pid()
+    // In the middle of an answer: it must not look like a whole one.
+    await expect(fetch(`${server.url}/api/parts?die`).then((r) => r.text())).rejects.toThrow()
+    for (let i = 0; i < 20; i++) expect((await fetch(`${server.url}/api/hello`)).status).toBe(200)
+    await until(
+      async () => (await fetch(`${server.url}/api/who`)).ok,
+      'the JavaScript answers again',
+    )
+    expect(await pid()).not.toBe(before)
+    // What may not run twice runs once.
+    expect((await fetch(`${server.url}/api/slow`, { method: 'POST' })).status).toBe(502)
+    expect(server.seen()).toEqual(['ran'])
+  }, 20_000)
+
+  test('a program that stops starts again on the same port', async () => {
+    const server = await start('duoryn')
+    process.kill(programOf(server), 'SIGKILL')
+    await until(() => server.said().includes('the server in Duoryn stopped'), 'the stop is told')
+    await until(
+      () =>
+        fetch(`${server.url}/api/hello`).then(
+          (r) => r.ok,
+          () => false,
+        ),
+      'the program answers again',
+    )
+  }, 20_000)
+
+  test('a stop lets the requests end that are on their way, and leaves nothing behind', async () => {
+    const server = await start('duoryn')
+    const program = programOf(server)
+    const slow = fetch(`${server.url}/api/slow`).then((r) => r.text())
+    await Bun.sleep(200)
+    server.child.kill('SIGTERM')
+    expect(await slow).toBe('late')
+    expect(await ended(server.child)).toBe(0)
+    expect(existsSync(`/proc/${program}`)).toBe(false)
+    expect(readdirSync(server.temp)).toEqual([])
+  }, 20_000)
+
+  test('routes left out at the start are not answered', async () => {
+    const server = await start('duoryn', { FYRQO_ROUTES_EXCLUDE: '/api/hello' })
+    expect((await fetch(`${server.url}/api/hello`)).status).toBe(404)
+    expect((await fetch(`${server.url}/api/users/1`)).status).toBe(201)
+  }, 20_000)
+
+  test('a channel works over SSE, and says who is asked', async () => {
+    const chat = connect<typeof contract>('chat', { baseUrl: duo.url })
+    const heard: string[] = []
+    chat.on('message', ({ text }) => heard.push(text))
+    expect(await chat.rpc.twice({ n: 21 })).toBe(42)
+    expect(chat.transport).toBe('sse')
+    chat.emit('send', { text: 'hello' })
+    await until(() => heard.includes('hello'), 'the message comes back')
+    chat.close()
+  }, 20_000)
+
+  test('`fyrqo start` and `fyrqo preview` run the same server', async () => {
+    for (const command of ['start', 'preview']) {
+      const at = (port: number): string[] => [cli, command, '--port', String(port)]
+      const server = await start('duoryn', { FYRQO_RUNTIME: 'duoryn' }, at, root)
+      expect(await ask(server, '/api/users/7?as=x')).toEqual(await ask(duo, '/api/users/7?as=x'))
+      // The program answers, and the JavaScript is beside it.
+      expect(
+        (
+          await fetch(`${server.url}/`, {
+            headers: { connection: 'upgrade', upgrade: 'websocket' },
+          })
+        ).status,
+      ).toBe(426)
+      server.child.kill('SIGTERM')
+      await ended(server.child)
+      await expect(fetch(`${server.url}/api/hello`)).rejects.toThrow()
+      expect(readdirSync(server.temp)).toEqual([])
+    }
+  }, 30_000)
+
+  test('slow JavaScript holds up no compiled route, and what is too much is refused', async () => {
+    const server = await start('duoryn')
+    // More than the 256 processes of the program, over connections of their own.
+    const port = Number(new URL(server.url).port)
+    const all = Array.from({ length: 400 }, () => {
+      const socket = createConnection(port, '127.0.0.1')
+      socket.write('GET /api/slow HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n')
+      return new Promise<string>((done, failed) => {
+        let got = ''
+        socket.on('data', (data) => (got += data))
+        socket.on('close', () => done(got))
+        socket.on('error', failed)
+      })
+    })
+    await Bun.sleep(300)
+    const from = performance.now()
+    for (let i = 0; i < 50; i++)
+      expect((await fetch(`${server.url}/api/hello`, { keepalive: false })).status).toBe(200)
+    // Long before the slow ones have their answer, which takes 900 ms.
+    expect(performance.now() - from).toBeLessThan(500)
+    const answers = await Promise.all(all)
+    const refused = answers.filter((text) => text.startsWith('HTTP/1.1 503'))
+    expect(refused.length).toBeGreaterThan(100)
+    for (const text of refused) expect(text.toLowerCase()).toContain('retry-after: 1')
+    expect(answers.filter((text) => text.endsWith('late')).length).toBe(400 - refused.length)
+    // And then it goes on as before.
+    expect((await fetch(`${server.url}/api/who`)).status).toBe(200)
+  }, 20_000)
+
+  test('a server that is killed keeps no port', async () => {
+    const server = await start('duoryn')
+    const program = programOf(server)
+    const beside = [(await (await fetch(`${server.url}/api/who`)).json()).pid]
+    server.child.kill('SIGKILL')
+    await until(() => !existsSync(`/proc/${program}`), 'the program is gone')
+    await expect(fetch(`${server.url}/api/hello`)).rejects.toThrow()
+    for (const pid of beside) await until(() => !existsSync(`/proc/${pid}`), 'Bun is gone too')
+  }, 20_000)
+
+  test('several processes with the JavaScript share the work', async () => {
+    const server = await start('duoryn', { FYRQO_WORKERS: '3' })
+    const pids = new Set<number>()
+    await until(async () => {
+      pids.add((await (await fetch(`${server.url}/api/who`)).json()).pid)
+      return pids.size === 3
+    }, 'all three have answered')
+  }, 20_000)
+
+  test('the rest of the machine goes first, without `server.reserve: 0`', () => {
+    const program = programOf(duo)
+    const [worker] = readFileSync(`/proc/${program}/task/${program}/children`, 'utf8').split(' ')
+    expect(getPriority(program)).toBe(5)
+    expect(getPriority(Number(worker))).toBe(5)
+  })
+
+  test('a port that is taken stops the start, and says so', async () => {
+    const port = new URL(duo.url).port
+    const run = Bun.spawnSync([process.execPath, join(work, 'duoryn', 'index.js')], {
+      env: { ...process.env, PORT: port, HOST: '127.0.0.1', FYRQO_WORKERS: '1', TMPDIR: work },
+      timeout: 15_000,
+    })
+    expect(run.exitCode).toBe(1)
+    expect(String(run.stderr)).toContain('before it listened')
+  }, 20_000)
+
+  test('a request that nobody can read right is refused', async () => {
+    const socket = createConnection(Number(new URL(duo.url).port), '127.0.0.1')
+    socket.write(
+      'GET /api/users/me HTTP/1.1\r\nhost: a\r\ncontent-length: 4\r\ntransfer-encoding: chunked\r\n\r\n0\r\n\r\n',
+    )
+    const said = await new Promise<string>((done) =>
+      socket.once('data', (data) => done(String(data))),
+    )
+    socket.destroy()
+    expect(said).toStartWith('HTTP/1.1 400')
+  })
+})

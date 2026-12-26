@@ -1,0 +1,452 @@
+/**
+ * A server in Duoryn (RFC 0046, step 8): the endpoints compiled from TypeScript, the checks of their schemas, the app's
+ * `.duo` functions, and a generated main with the routes. What it does not answer itself goes to the app's JavaScript on a
+ * local socket.
+ */
+import { readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import {
+  ANSWER,
+  type DuoCallable,
+  duorynServer,
+  ENDPOINT_NEEDS,
+  type Endpoint,
+  FLAG,
+  listOf,
+  NUMBER,
+  PLAIN,
+  type ServerText,
+  TEXT,
+  type Type,
+  text,
+} from '#compiler/duoryn'
+import { CLEAR_PAGES_AHEAD, SERVER_HOST, SERVER_PORT } from '#config/defaults'
+import {
+  DUORYN_ALL_BEHIND,
+  DUORYN_BEHIND,
+  DUORYN_BEHIND_COUNT,
+  DUORYN_KEPT,
+  DUORYN_LISTENS,
+  DUORYN_PATIENCE,
+  DUORYN_SERVER_SECONDS,
+} from '#config/defaults-duoryn'
+import { SCHEMA_MAX_ISSUES } from '#config/defaults-schema'
+import { isRecord } from '#config/guards'
+import { STATUS_TITLES, statusTitle } from '#config/http'
+import { checkedByLibrary, fields, mayList, onlyList, portableError } from '#openapi/portable'
+import { byPrecedence } from '#router/match'
+import {
+  compileDuo,
+  compileDuoProgram,
+  type DuoConfig,
+  type DuoOutput,
+  duoSources,
+} from './duo-compiler.ts'
+import type { ServedRoute } from './duo-routes.ts'
+import { duoFile } from './duo-types.ts'
+import { checksOf } from './validator-code.ts'
+import { duorynCheck } from './validator-duoryn.ts'
+
+type Json = Record<string, unknown>
+
+/** What `.duo` types are to JavaScript, in the trial: whole numbers, numbers, texts, flags and lists of them. */
+function typeOf(duo: string): Type | undefined {
+  const item = /^List<(.+)>$/.exec(duo)?.[1]
+  if (item) {
+    const of = typeOf(item)
+    return of && listOf(of)
+  }
+  if (duo === 'Int' || duo === 'Float') return NUMBER
+  return duo === 'Text' ? TEXT : duo === 'Bool' ? FLAG : undefined
+}
+
+/** `value` of JavaScript's type as the `.duo` type, which may fail. */
+function into(value: string, duo: string, name: string): string {
+  if (duo === 'Int') return `wholeNumber(${value}, ${text(name)})?`
+  const item = /^List<(.+)>$/.exec(duo)?.[1]
+  return item && /\bInt\b/.test(item) ? `${value}.map(i => ${into('i', item, name)})` : value
+}
+
+/** The other way. */
+function out(value: string, duo: string): string {
+  if (duo === 'Int') return `toFloat(${value})`
+  const item = /^List<(.+)>$/.exec(duo)?.[1]
+  return item && /\bInt\b/.test(item) ? `${value}.map(i => ${out('i', item)})` : value
+}
+
+/** The functions of `.duo` files that endpoints can call, and the code of what calls them. */
+function callables(files: readonly DuoOutput[]): { all: DuoCallable[]; code: string[] } {
+  const all: DuoCallable[] = []
+  const code: string[] = []
+  for (const [m, file] of files.entries())
+    for (const fn of file.functions) {
+      const result = /^Result<(.+)>$/.exec(fn.result)?.[1] ?? fn.result
+      const [params, gives] = [fn.takes.map(typeOf), typeOf(result)]
+      const known = params.flatMap((type) => type ?? [])
+      if (!gives || known.length < params.length) continue
+      const name = `d${m}_${fn.name}`
+      const given = fn.takes.map((duo, i) => into(`a${i}`, duo, fn.parameters[i] ?? '')).join(', ')
+      const types = known.map((type, i) => `a${i}: ${jsType(type)}`).join(', ')
+      const uses = fn.needs.length ? ` uses ${fn.needs.join(', ')}` : ''
+      const call = `m${m}.${fn.name}(${given})`
+      const body =
+        fn.gives === 'result'
+          ? `match ${call} { Ok(value) { return Ok(${out('value', result)}) } Err(reason) { return Err(${text(PLAIN)} + reason) } }`
+          : `return Ok(${out(call, result)})`
+      code.push(`private fn ${name}(${types}) -> Result<${jsType(gives)}>${uses} { ${body} }`)
+      all.push({ name, params: known, gives, from: `duo:${file.name}`, exported: fn.name })
+    }
+  return { all, code }
+}
+
+const jsType = (type: Type): string =>
+  type.is === 'list'
+    ? `List<${jsType(type.of)}>`
+    : type.is === 'number'
+      ? 'Float'
+      : type.is === 'flag'
+        ? 'Bool'
+        : 'Text'
+
+/** A route's pattern as the parts that `server.duo` matches, and the names of its parameters. */
+export function partsOf(pattern: string): { parts: string; names: string[] } {
+  const names: string[] = []
+  const parts = pattern
+    .split('/')
+    .filter(Boolean)
+    .map((segment) => {
+      const [, maybe, rest, one] =
+        /^(?:\[\[(\w+)\]\]|\[\.\.\.(\w+)\]|\[(\w+)\])$/.exec(segment) ?? []
+      const name = maybe ?? rest ?? one
+      if (name) names.push(name)
+      return maybe
+        ? 'Part.Maybe'
+        : rest
+          ? 'Part.Rest'
+          : one
+            ? 'Part.One'
+            : `Part.Fixed(${text(segment)})`
+    })
+  return { parts: parts.length ? `[${parts.join(', ')}]` : 'emptyList<Part>()', names }
+}
+
+const listText = (all: readonly string[]): string =>
+  all.length ? `[${all.map(text).join(', ')}]` : 'emptyList<Text>()'
+
+/** The call that makes `searchParams` what the schema of a query checks. */
+export function queryCall(schema: Json): string {
+  const plan = fields(schema)
+  const listing = (name: string, key: string): string =>
+    `Listing { name: ${text(name)}, may: ${mayList(plan, key)}, only: ${onlyList(plan, key)} }`
+  const named = [...new Set([...plan.props.keys(), ...plan.required])]
+  const list = named.length
+    ? `[${named.map((n) => listing(n, n)).join(', ')}]`
+    : 'emptyList<Listing>()'
+  const rest = plan.extra || plan.strict ? `Some(${listing('', '\0')})` : 'None<Listing>()'
+  return `queryFields(requestQuery(), ${list}, ${rest})`
+}
+
+/** The function that checks the input of an endpoint and calls it. `schemas`: of `operations.json`. */
+function runner(
+  name: string,
+  { name: fn, inputs }: Endpoint,
+  schemas: Json,
+  roots: ReadonlyMap<string, string>,
+  uses: string,
+): string {
+  const lines: string[] = []
+  const of = (part: string): { schema: Json; check: string } | undefined => {
+    const schema = schemas[part]
+    if (!isRecord(schema)) return undefined
+    const check = roots.get(JSON.stringify(schema))
+    if (check) return { schema, check }
+    throw new Error(`The ${part} of an endpoint has a schema that this trial does not compile.`)
+  }
+  const checked = (part: string, check: string, value: string, texts: boolean): void => {
+    lines.push(
+      `let ${part} = ${check}(${value}, "/${part}", 0, ${texts})`,
+      `issues += ${part}.issues`,
+    )
+  }
+  const [params, query, body] = [of('params'), of('query'), of('body')]
+  if (params) checked('params', params.check, 'paramFields(asked)', true)
+  if (query) checked('query', query.check, queryCall(query.schema), true)
+  if (body) {
+    const missing = schemas.bodyOptional === true ? '' : 'issues += issue("/body", "Required")'
+    lines.push(
+      'var body = Checked { value: Json.Missing, issues: emptyList<Issue>() }',
+      `match bodyJson(request.body) { Err(_wrong) { issues += issue("/body", "Invalid JSON") } Ok(json) { if json == Json.Missing { ${missing} } else { body = ${body.check}(json, "/body", 0, false) issues += body.issues } } }`,
+    )
+  }
+  if (lines.length) {
+    lines.unshift('var issues = emptyList<Issue>()')
+    lines.push(
+      `if issues.len > 0 { return Ok(invalid(${text(statusTitle(400))}, "The request is invalid.", issues)) }`,
+    )
+  }
+  const given = [
+    'asked',
+    ...inputs.map(({ part, taker }) => {
+      if (!of(part)) throw new Error(`An endpoint takes \`${part}\` without a schema for it.`)
+      return `${taker}(${part}.value)`
+    }),
+  ]
+  lines.push(`return ${fn}(${given.join(', ')})`)
+  return `private fn ${name}(asked: Asked, request: Request) -> Result<Response> uses ${uses} {\n    ${lines.join('\n    ')}\n}`
+}
+
+/** What the generated main is made of besides the endpoints. */
+export interface MainParts {
+  /** The routes of the whole app: the more exact of two goes first, whoever answers it. */
+  readonly patterns: readonly string[]
+  /** The routes that Duoryn answers. */
+  readonly routes: readonly ServedRoute[]
+  readonly operations: Json
+  readonly duo: { modules: number; code: readonly string[]; needs: readonly string[] }
+  /** The headers that a request keeps on its way to the JavaScript. */
+  readonly headers: readonly string[]
+  /** Headers that all answers of this app have. */
+  readonly set: readonly (readonly [string, string])[]
+  readonly bodyLimit: number
+  /** Milliseconds for one answer. */
+  readonly timeout: number
+  readonly workers: number
+  /** The app has pages, so who asks for HTML gets an error as a page: from the JavaScript. */
+  readonly paged: boolean
+  /** Browsers may have made pages of this app ahead: an answer to a change lets go of them. */
+  readonly ahead: boolean
+}
+
+/** How the server lets the JavaScript answer, and what it makes of an answer or an error of its own. */
+const helpers = (
+  { workers, headers, timeout, paged, ahead, set }: MainParts,
+  uses: string,
+): string => `private const HEADERS: List<Text> = ${listText(headers)}
+
+/// Lets the JavaScript answer. Some workers stay free for what this program answers itself, however slow that is.
+private fn beside(request: Request) -> Response uses ${uses} {
+    let folder = environment("${DUORYN_BEHIND}").getOr("")
+    if requestHeader("upgrade").lower() == "websocket" { return refused(426, "This server passes no WebSocket on; use SSE") }
+    let pool = poolState()
+    if pool[1] > pool[0] - ${Math.ceil(workers / DUORYN_KEPT)} {
+        responseHeader("retry-after", "1")
+        return refused(503, title(503))
+    }
+    let count = parseInt(environment("${DUORYN_BEHIND_COUNT}").getOr("1")).getOr(1)
+    var places = emptyList<Text>()
+    for i in 0..count { places.push(folder + "/" + intText(i)) }
+    match passed(request, places, HEADERS, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
+        Ok(response) { return response }
+        Err(reason) {
+            if !hasLeft(reason) { eprint("[fyrqo] " + request.method + " " + request.path + ": no answer of the app's JavaScript: " + reason) }
+            return refused(502, title(502))
+        }
+    }
+}
+
+/// What an endpoint threw, as an answer. The text of other errors is for the log alone.
+private fn thrown(route: Int, reason: Text) -> Response uses console, net {
+${paged ? '    responseHeader("vary", "Accept")\n' : ''}    if reason.startsWith(${text(ANSWER)}) {
+        let end = reason.indexOf(" ")
+        let status = parseInt(reason.slice(1, end)).getOr(500)
+        return failure(status, title(status), reason.slice(end + 1))
+    }
+    eprint("[fyrqo] route " + PATTERNS[route] + ": Error: " + reason.slice(1))
+    return failure(500, title(500), "Something went wrong")
+}
+
+/// An answer of this program with what the app's config adds to each.
+private fn own(${ahead ? 'request' : '_request'}: Request, response: Response) -> Response uses net {
+${set.map(([name, value]) => `    responseHeader(${text(name)}, ${text(value)})\n`).join('')}${ahead ? `    if !["GET", "HEAD"].contains(request.method) && response.status < 400 { responseHeader("clear-site-data", ${text(CLEAR_PAGES_AHEAD)}) }\n` : ''}    return response
+}`
+
+/** The generated main of the server. */
+export function serverMain(
+  { code, endpoints }: Pick<ServerText, 'code' | 'endpoints'>,
+  parts: MainParts,
+): string {
+  const { patterns, routes, operations, duo, bodyLimit, timeout, workers, paged } = parts
+  const uses = [...new Set(['clock', 'connect', 'console', 'env', 'net', ...duo.needs])]
+    .sort()
+    .join(', ')
+  const { emitted, roots } = checksOf(operations, duorynCheck)
+  const sorted = [...patterns].sort(byPrecedence)
+  const matched = sorted.map(partsOf)
+  const runners: string[] = []
+  const cases = sorted.flatMap((pattern, i) => {
+    const file = routes.find((route) => route.pattern === pattern)?.file
+    const methods = endpoints
+      .filter((e) => e.file === file)
+      .map((endpoint) => {
+        const { method } = endpoint
+        const schemas = operations[`${method} ${pattern}`]
+        const name = `run_${i}_${method}`
+        runners.push(runner(name, endpoint, isRecord(schemas) ? schemas : {}, roots, uses))
+        return `${text(method)}${method === 'GET' ? ', "HEAD"' : ''} { return Ok(Some(${name}(asked, request)?)) }`
+      })
+    return methods.length
+      ? [
+          `        ${i} { match request.method { ${methods.join(' ')} else { return Ok(None<Response>()) } } }`,
+        ]
+      : []
+  })
+  const titles = Object.entries(STATUS_TITLES).map(
+    ([status, title]) => `${status} { ${text(title)} }`,
+  )
+  return `// Generated by fyrqo. Do not edit.
+use http
+use web
+use server
+use pass
+${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
+
+${code.replaceAll(ENDPOINT_NEEDS, uses)}
+${[...duo.code, ...emitted, ...runners].join('\n\n')}
+
+private const ROUTES: List<List<Part>> = [${matched.map((p) => p.parts).join(', ')}]
+private const NAMES: List<List<Text>> = [${matched.map((p) => listText(p.names)).join(', ')}]
+private const PATTERNS: List<Text> = ${listText(sorted.map((pattern) => pattern.slice(1)))}
+
+private fn title(status: Int) -> Text { return match status { ${titles.join(' ')} else { "Error" } } }
+
+private fn refused(status: Int, detail: Text) -> Response uses net {
+    responseHeader("cache-control", "no-store")
+    return failure(status, title(status), detail)
+}
+
+/// The answer of an endpoint in this program, or none where the JavaScript has it.
+private fn called(route: Int, asked: Asked, request: Request) -> Result<Option<Response>> uses ${uses} {
+    match route {
+${cases.join('\n')}
+        else { return Ok(None<Response>()) }
+    }
+}
+
+${helpers(parts, uses)}
+
+fn answer(request: Request) -> Response uses ${uses} {
+    if bodyTooLarge() { return failure(413, title(413), "Request body is larger than ${bodyLimit} bytes") }
+    let path = webPath(requestTarget().slice(0, requestTarget().indexOf("?")))
+    // Another form of an address, and a form that a page has sent, are the app's to look at.
+${paged ? '    // An endpoint runs once, so who has to answer its error is known before.\n    if requestHeader("accept").contains("text/html") { return beside(request) }\n' : ''}    if environment("${DUORYN_ALL_BEHIND}").getOr("") != "" || withoutSlash(path).isSome() || (request.body.len > 0 && isForm(request.method)) { return beside(request) }
+    match matchPath(ROUTES, path) {
+        Err(_reason) { return beside(request) }
+        Ok(found) {
+            match found {
+                None { return beside(request) }
+                Some(at) {
+                    let asked = Asked { path: path, method: request.method, names: NAMES[at.route], params: at.params }
+${timeout > 0 ? `                    timeLimit(${timeout})\n` : ''}                    match called(at.route, asked, request) {
+                        Ok(one) { match one { Some(response) { return own(request, response) } None { return beside(request) } } }
+                        Err(reason) { return own(request, thrown(at.route, reason)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn main() uses ${uses} {
+    assert(environment("${DUORYN_BEHIND}").getOr("") != "", "Start this server with \`bun index.js\` in the folder of the build: it starts the app's JavaScript beside it.")
+    let port = parseInt(environment("PORT").getOr("${SERVER_PORT}"))?
+    let host = environment("HOST").getOr("${SERVER_HOST}")
+    bodyLimit(${bodyLimit}, true)
+    let at = listenOn(host, port)?
+    print("${DUORYN_LISTENS}" + intText(at))
+    serveHttp(answer, ${workers}, ${DUORYN_SERVER_SECONDS})
+}
+`
+}
+
+/** A part of the server that is no generated code. */
+const part = (name: string): string =>
+  readFileSync(join(import.meta.dir, '../compiler/duoryn/server', name), 'utf8')
+
+/** Why the input of an endpoint can't be checked in Duoryn, by the pattern of its route. */
+function unchecked(operations: Json): Map<string, string> {
+  const { roots } = checksOf(operations, duorynCheck, checkedByLibrary)
+  const why = new Map<string, string>()
+  for (const [name, schemas] of Object.entries(operations)) {
+    if (!isRecord(schemas)) continue
+    const given = ['params', 'query', 'body'].map((at) => schemas[at]).filter(isRecord)
+    const reason =
+      portableError({ [name]: schemas }) ??
+      (given.every((schema) => roots.has(JSON.stringify(schema)))
+        ? undefined
+        : 'a schema of it has no check in Duoryn yet')
+    if (reason) why.set(name.slice(name.indexOf(' ') + 1), reason)
+  }
+  return why
+}
+
+/** What a build of the server gives. */
+export interface DuoServer {
+  /** The program. */
+  readonly file: string
+  /** What it answers itself: `GET /users/[id]`. */
+  readonly answers: readonly string[]
+  /** What of `routes` stays JavaScript, and why. */
+  readonly stays: readonly { readonly pattern: string; readonly why: string }[]
+}
+
+/** Compiles the server: the endpoints of `routes` that have a form in Duoryn, and the way to the JavaScript for the rest. */
+export async function buildDuoServer(
+  config: DuoConfig,
+  { routes, ...parts }: Omit<MainParts, 'duo'>,
+): Promise<DuoServer> {
+  const { root } = config
+  const without = unchecked(parts.operations)
+  const tried = routes.filter(({ pattern }) => !without.has(pattern))
+  const sources = new Map(tried.map(({ file }) => [file, readFileSync(file, 'utf8')] as const))
+  const named = new Set(
+    [...sources.values()].flatMap((code) =>
+      [...code.matchAll(/['"]duo:([^'"]+)['"]/g)].map(([, n = '']) => n),
+    ),
+  )
+  const files = await Promise.all(
+    [...named].sort().map((name) => compileDuo(config, duoFile(config, name))),
+  )
+  const { all, code } = callables(files)
+  const { stays, ...compiled } = tried.length
+    ? await duorynServer(root, sources, all)
+    : { code: '', endpoints: [], stays: [] }
+  const needs = files.flatMap((file) => file.functions.flatMap((fn) => fn.needs))
+  const duo = { modules: files.length, code, needs }
+  const main = serverMain(compiled, { ...parts, routes: tried, duo })
+  const runtime = part('server.duo').replace(
+    /^const MOST_ISSUES = \d+$/m,
+    `const MOST_ISSUES = ${SCHEMA_MAX_ISSUES}`,
+  )
+  const file = await compileDuoProgram(
+    config,
+    'server',
+    (from) => ({
+      'main.duo': main,
+      'server.duo': runtime,
+      'pass.duo': part('pass.duo'),
+      'duoryn.toml': `[dependencies]\n${files
+        .map((file, i) => {
+          const uses = [...new Set(file.functions.flatMap((fn) => fn.needs))].sort()
+          const allowed = uses.length ? `, uses = [${uses.map(text).join(', ')}]` : ''
+          return `m${i} = { path = ${text(relative(from, duoFile(config, file.name)).replaceAll('\\', '/'))}${allowed} }\n`
+        })
+        .join('')}`,
+    }),
+    'main.duo',
+    new Map(files.flatMap((file) => [...duoSources(duoFile(config, file.name))])),
+  )
+  const patternOf = (of: string): string => tried.find((r) => r.file === of)?.pattern ?? of
+  return {
+    file,
+    answers: compiled.endpoints.map((e) => `${e.method} ${patternOf(e.file)}`),
+    stays: [
+      ...routes.flatMap(({ pattern, file: of }) => {
+        const why = without.get(pattern)
+        if (why) return [{ pattern, why }]
+        // The first reason of a file that has no other: one is enough to know where to look.
+        const error = stays.find((e) => e.file === of)
+        return error ? [{ pattern, why: `line ${error.line}: ${error.reason}` }] : []
+      }),
+    ],
+  }
+}
