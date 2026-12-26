@@ -405,6 +405,27 @@ test('the dev server takes a change of a .duo file, also of one that is only use
   }
 }, 25_000)
 
+test('the dev server has a function that only the server can run, and its call says so', async () => {
+  // A program of another system does not start here, so the functions are WebAssembly.
+  const system = thisSystem() === 'linux-x64-musl' ? 'linux-x64' : 'linux-x64-musl'
+  const root = createApp({
+    ...APP,
+    'src/lib/prices.duo': PRICES.replace('-> Int', '-> Int uses files'),
+    'src/routes/+page.tsx': 'export default () => <p>Home</p>',
+  })
+  const app = await devApp({ root, overrides: { system } })
+  try {
+    const get = (path: string) =>
+      app.fetch(new Request(`http://localhost${path}`), { upgrade: () => false, timeout: () => {} })
+    expect((await get('/'))?.status).toBe(200)
+    const failed = await get('/api/total?n=1')
+    expect(failed?.status).toBe(500)
+    expect(await failed?.text()).toContain("total can't run here: it needs files")
+  } finally {
+    await app.stop()
+  }
+}, 25_000)
+
 test('the test kit calls the functions', async () => {
   const app = await loadApp(createApp(APP))
   expect(await (await app(total(4))).text()).toBe('7')

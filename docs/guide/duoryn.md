@@ -152,7 +152,7 @@ The calls, the types, the results and the errors are the same in both. `fyrqo de
 | --- | --- |
 | `linux-x64` | Yes |
 | `linux-arm64` | No: Duoryn has no native form for linux-arm64. |
-| `linux-x64-musl` | Not tried yet (the same program, which needs no C library) |
+| `linux-x64-musl` | Yes (the same program, which needs no C library) |
 | `linux-arm64-musl` | No: Duoryn has no native form for linux-arm64-musl. |
 | `macos-x64` | No: Duoryn has no native form for macos-x64. |
 | `macos-arm64` | No: Duoryn has no native form for macos-arm64. |
@@ -161,7 +161,7 @@ The calls, the types, the results and the errors are the same in both. `fyrqo de
 
 <!-- languages:end -->
 
-"Not tried yet" is an entry that nobody has built and called on such a system. The build takes it only when there is no other form.
+"Not tried yet" is an entry that nobody has built and called on such a system. The build takes it only when there is no other form. Netlify, AWS Lambda, Cloudflare and Vercel were tried with the runtime of the host on a Linux machine, not in an account there.
 
 Does the server run on another system than the one that builds? Say it with [`backend.system` or `--system`](/docs/deployment#build-for-another-system).
 
@@ -191,14 +191,26 @@ export default defineConfig({ duoryn: { processes: 4, timeLimit: 5000 } })
 
 ## When it is worth it
 
-Not for speed alone. The arguments and the result cross as JSON, and for one call JavaScript is faster in all of these:
+Not for speed alone. The arguments and the result cross as JSON, and one call after the other is faster in JavaScript in all of these. Milliseconds for one call:
 
-<!-- measured -->
+| Function | JavaScript | Program | WebAssembly |
+| --- | --- | --- | --- |
+| Doubles a number | below 0.001 | 0.006 | 0.002 |
+| Adds up 1,000 records | 0.001 | 0.10 | 0.14 |
+| Adds up 20,000 records | 0.02 | 1.9 | 2.8 |
+| Sorts 20,000 records | 1.6 | 5.8 | 6.9 |
+| Makes the HTML of a table with 1,000 rows | 0.13 | 0.31 | 0.48 |
+| Counts the primes below 200,000 | 7.8 | 18 | 34 |
+
+With many calls at the same time the program has the other processors too. Counting the primes below 20,000 in 64 calls at once took 0.14 ms for each in the program, and 0.39 ms in JavaScript, which does one after the other.
+
+Measured with the same functions in both languages on Bun 1.5.0 and Duoryn 0.9.0, on a laptop with an AMD Ryzen AI 7 350 (16 threads) and up to 14 processes. Node 24 gives the same order. Measure your own function before you move it for speed.
 
 What speaks for a Duoryn function:
 
 - Exact integers, and types that are checked down to the JSON.
-- As a program: files, network and databases with permissions that the code states, and work on several processors while the server goes on with other requests. A long calculation holds up nobody.
+- As a program: files, network and databases, with permissions that the code states.
+- As a program: work on several processors, while the server goes on with other requests. A long calculation holds up nobody.
 - A mistake or an endless loop ends its own process and nothing else.
 
 A very small call is slower in the program than in WebAssembly, because the way over the socket takes longer than the work.

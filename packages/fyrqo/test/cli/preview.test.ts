@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from '#serve'
 import { loadConfig } from '../../src/cli/config.ts'
+import { thisSystem } from '../../src/cli/languages/systems.ts'
 import { hostCompression } from '../../src/cli/preview.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-preview-'))
@@ -171,4 +172,20 @@ describe('the static preview serves files as a static host does', () => {
     expect(hostCompression({ enabled: false })).toEqual({ enabled: false })
     expect(hostCompression({ minBytes: 2048 })).toEqual({ minBytes: 2048 })
   })
+})
+
+test('a build for another system is not started, and the error says so', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-preview-system-'))
+  try {
+    const system = thisSystem() === 'windows-arm64' ? 'linux-x64' : 'windows-arm64'
+    writeFileSync(
+      join(root, 'fyrqo.config.ts'),
+      `export default { backend: { system: '${system}' } }`,
+    )
+    const proc = preview(root, '0')
+    expect(await proc.exited).toBe(1)
+    expect(await new Response(proc.stderr).text()).toContain(`This build is for ${system}, and`)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
