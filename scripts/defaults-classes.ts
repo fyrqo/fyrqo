@@ -542,6 +542,21 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_QUEUE: fixed(
     'Bounds memory only: more calls that wait mean that `duoryn.processes` is too low or the functions too slow.',
   ),
+  DUORYN_AHEAD: fixed(
+    'Past 16 calls on the way to one process, the wait between two of them is too small a part of a call to win more.',
+  ),
+  DUORYN_AHEAD_TIME: fixed(
+    'Short calls alone win by it: a longer one is worth the way there and back, and holds up those behind it.',
+  ),
+  DUORYN_AHEAD_BYTES: fixed(
+    'Sixteen such calls fit into the buffer of a local socket, so that writing them never waits for the program.',
+  ),
+  DUORYN_AHEAD_PATIENCE: fixed(
+    'Ten times what the calls of a process should take together. Those behind a slower one go to another process then.',
+  ),
+  DUORYN_TAKE_BACK: fixed(
+    'Between a server and the Duoryn program it starts, which one build writes.',
+  ),
   DUORYN_SAID: fixed(
     'Bounds memory only. What is longer is shown all the same, and the reason of a stop is a few lines.',
   ),
