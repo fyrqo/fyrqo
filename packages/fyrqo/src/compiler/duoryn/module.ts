@@ -7,7 +7,9 @@
 import { relative, sep } from 'node:path'
 import { askTypes, type Types } from '../targets/checker.ts'
 import type { PortableError } from '../targets/errors.ts'
+import { NEVER } from '../targets/types.ts'
 import { mayChange } from './changes.ts'
+import { type DuoFunction, endpointsOf, type InputPart } from './endpoint.ts'
 import { type HelperName, helperCode } from './helpers.ts'
 import { Files, type Found, isFound, linkOf, type Source } from './links.ts'
 import { named } from './names.ts'
@@ -21,7 +23,8 @@ import {
 } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { questionsOf } from './scan.ts'
-import { type Known, Unit } from './unit.ts'
+import { Takers } from './take.ts'
+import { type Known, type Serving, Unit } from './unit.ts'
 
 /** The functions of a file in Duoryn. */
 export interface DuorynModule {
@@ -54,10 +57,16 @@ class App {
     private readonly others: readonly Typed[],
     /** Who calls the functions that a file exports. */
     readonly callers: Callers,
+    /** The functions of `.duo` files by their path in the form, and whose endpoints a server has. */
+    readonly duo: ReadonlyMap<string, DuoFunction> = new Map(),
+    serving?: { readonly files: ReadonlySet<Source>; readonly duo: Serving['duo'] },
   ) {
     for (const [source] of sources) this.bySource.set(source, this.bySource.size)
     const pathOf = ({ in: source, name }: Found): string => `${this.bySource.get(source)} ${name}`
-    for (const [source, types] of sources) this.units.push(new Unit(source, types, pathOf))
+    for (const [source, types] of sources) {
+      const endpoints = serving?.files.has(source) ?? false
+      this.units.push(new Unit(source, types, pathOf, serving && { endpoints, duo: serving.duo }))
+    }
     for (const unit of this.units) this.fixed(unit)
     // A function throws when it calls one that does.
     const all = this.units.flatMap((unit) => [...unit.known.values()])
@@ -129,6 +138,33 @@ class App {
     return DUORYN.staysJavaScript(name, unit === from ? '' : where)
   }
 
+  /** The endpoints of those files among `sources` whose endpoints all have a form, and why the others have none. */
+  server(sources: readonly Source[]): ServerText {
+    const all = sources.flatMap((source) => {
+      const unit = this.units[this.bySource.get(source) ?? -1]
+      return unit
+        ? [...endpointsOf(source.scan)].map(([method, { name }]) => ({ unit, method, name }))
+        : []
+    })
+    const errorsOf = (wanted: readonly Wanted[]): PortableError[] =>
+      wanted.flatMap(({ unit, name }) => unit.stays.get(name) ?? [])
+    let wanted = all
+    // Each round finds more that has no form, until all of it is known: whoever reads the reasons wants them at once.
+    for (let known = -1; ; ) {
+      const [first] = wanted
+      const text = first && new ModuleText(this, first.unit).server(wanted)
+      const errors = errorsOf(wanted)
+      if (!errors.length && (text || !first))
+        return { ...(text ?? { code: '', endpoints: [] }), stays: errorsOf(all) }
+      if (errors.length && errors.length === known) {
+        // A file goes as a whole: its endpoints may share what it holds.
+        const files = new Set(errors.map(({ file }) => file))
+        wanted = wanted.filter(({ unit }) => !files.has(unit.source.file))
+        known = -1
+      } else known = errors.length
+    }
+  }
+
   module(source: Source): DuorynModule {
     const unit = this.units[this.bySource.get(source) ?? -1]
     if (!unit) throw new Error(`${source.file} was not read.`)
@@ -146,6 +182,30 @@ class App {
       return { ...text, stays }
     }
   }
+}
+
+/** An endpoint to compile. */
+interface Wanted {
+  readonly unit: Unit
+  readonly method: string
+  readonly name: string
+}
+
+/** A compiled endpoint. */
+export interface Endpoint {
+  readonly file: string
+  readonly method: string
+  /** Its function, which takes the request and then `inputs`, each made by its `taker`. */
+  readonly name: string
+  readonly inputs: readonly { readonly part: InputPart; readonly taker: string }[]
+}
+
+/** The endpoints of a server, and all functions, records and constants that they need. */
+export interface ServerText {
+  readonly code: string
+  readonly endpoints: readonly Endpoint[]
+  /** Why the endpoints of the other files have no form. */
+  readonly stays: readonly PortableError[]
 }
 
 /** One try at the text of a module. */
@@ -175,19 +235,8 @@ class ModuleText {
     )
     const own = this.around(this.unit)
     for (const path of paths.values()) own.called(path, 0)
-    const open = new Set(paths.values())
     const { size } = this.app.shared
-    let whole = true
-    // What a function calls and reads joins these while they are written.
-    for (const [path, called] of this.functions) {
-      const to = this.app.at(path)
-      const known = this.app.knownOf(path)
-      if (!to || !known) continue
-      const ok = to.unit.attempt(to.name, () =>
-        this.code.push(functionCode(this.around(to.unit, path), known.fn, called, !open.has(path))),
-      )
-      whole = this.constants() && ok && whole
-    }
+    const whole = this.bodies(new Set(paths.values()))
     // What a function gives counts for those that call it, which may stand before it.
     if (!whole || this.app.shared.size > size) return undefined
     const parts = [...recordCode(own), ...helperCode(this.helpers), ...this.code]
@@ -200,6 +249,50 @@ class ModuleText {
         }),
       ),
     }
+  }
+
+  /** Writes the functions that were called, and those that they call. `open`: those that others may call. */
+  private bodies(open: ReadonlySet<string>): boolean {
+    let whole = true
+    // What a function calls and reads joins these while they are written.
+    for (const [path, called] of this.functions) {
+      const to = this.app.at(path)
+      const known = this.app.knownOf(path)
+      if (!to || !known) continue
+      const ok = to.unit.attempt(to.name, () =>
+        this.code.push(functionCode(this.around(to.unit, path), known.fn, called, !open.has(path))),
+      )
+      whole = this.constants() && ok && whole
+    }
+    return whole
+  }
+
+  /** The endpoints `wanted` with all that they need, and with what takes their checked input. */
+  server(wanted: readonly Wanted[]): Omit<ServerText, 'stays'> | undefined {
+    const takers = new Takers(this.around(this.unit))
+    const endpoints: Endpoint[] = []
+    const open = new Set<string>()
+    let whole = true
+    for (const { unit, method, name } of wanted) {
+      const known = unit.known.get(name)
+      if (!known || unit.stays.has(name)) continue
+      whole =
+        unit.attempt(name, () => {
+          const inputs = (known.inputs ?? []).map(({ part, at }, i) => ({
+            part,
+            taker: takers.taker(known.params[i] ?? NEVER, at),
+          }))
+          const called = this.around(unit).called(unit.path(name), known.fn.at)
+          endpoints.push({ file: unit.source.file, method, name: called.name, inputs })
+          open.add(unit.path(name))
+        }) && whole
+    }
+    const { size } = this.app.shared
+    whole = this.bodies(open) && whole
+    if (!whole || this.app.shared.size > size) return undefined
+    const own = this.around(this.unit)
+    const parts = [...recordCode(own), ...helperCode(this.helpers), ...takers.code, ...this.code]
+    return { code: `${parts.join('\n\n')}\n`, endpoints }
   }
 
   /** What a function or a constant of `unit` has around it in this module. `self`: the path of the function. */
@@ -218,13 +311,16 @@ class ModuleText {
         if (self !== undefined && at !== undefined) this.app.shared.set(self, at)
       },
       called: (path, at) => {
+        const duo = this.app.duo.get(path)
+        if (duo) return { ...duo, throws: true, own: true }
         const [to, known] = [this.app.at(path), this.app.knownOf(path)]
         if (!to || !known) return unit.refuse(this.app.stays(unit, path), at)
         let called = functions.get(path)
         if (!called) {
           const { params, gives, throws } = known
           const own = !this.app.shared.has(path)
-          called = { name: named('f_', to.name, taken), params, gives, throws, own }
+          const endpoint = known.inputs !== undefined
+          called = { name: named('f_', to.name, taken), params, gives, throws, own, endpoint }
           functions.set(path, called)
         }
         return called
@@ -302,4 +398,40 @@ export async function duorynModules(
   )
   const withTypes = (source: Source): Typed => [source, types.get(source.file) ?? UNKNOWN]
   return writeDuoryn(root, sources.map(withTypes), wanted, looked.map(withTypes), callers)
+}
+
+/** A function of a `.duo` file that endpoints may call. */
+export interface DuoCallable extends DuoFunction {
+  /** The import and the name in it: `duo:lib/primes`, `primes`. */
+  readonly from: string
+  readonly exported: string
+}
+
+/** The endpoints of the route `files` of the app at `root`, given with their text, that have a Duoryn form. */
+export async function duorynServer(
+  root: string,
+  files: ReadonlyMap<string, string>,
+  callable: readonly DuoCallable[],
+): Promise<ServerText> {
+  const all = new Files(root, files)
+  const wanted = [...files].map(([file, text]) => all.read(file, text))
+  const sources = all.sources()
+  const types = await askTypes(
+    root,
+    new Map(
+      sources.map((of) => [of.file, questionsOf(of.text, of.scan, of.changes.names)] as const),
+    ),
+  )
+  const pathOf = (from: string, name: string): string => `duo ${from} ${name}`
+  const duo = new Map(callable.map((fn) => [pathOf(fn.from, fn.exported), fn] as const))
+  const typed = sources.map((source): Typed => [source, types.get(source.file) ?? UNKNOWN])
+  const app = new App(root, typed, [], 'duoryn', duo, {
+    files: new Set(wanted),
+    duo: (from, name) => {
+      const path = pathOf(from, name)
+      const fn = duo.get(path)
+      return fn && { path, params: fn.params.length }
+    },
+  })
+  return app.server(wanted)
 }

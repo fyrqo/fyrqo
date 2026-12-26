@@ -1,13 +1,13 @@
 ---
-title: Duoryn functions
-description: Call functions of your app's own .duo files from TypeScript. They run in a program beside the server or as WebAssembly, on every host and in islands, with generated types. Experimental.
+title: Duoryn
+description: Call functions of your app's own .duo files from TypeScript, on every host and in islands, or run the whole server in Duoryn with your JavaScript beside it. Experimental.
 section: Deploy
 order: 13
 ---
 
-# Duoryn functions
+# Duoryn
 
-> **Experimental.** The `duo:` import and its option may still change in a minor version.
+> **Experimental.** The `duo:` import, the server in Duoryn and their options may still change in a minor version.
 
 [Duoryn](https://www.duoryn.com) is a small language with exact integers and types that are checked before anything runs. Put a `.duo` file into your app and call its functions from TypeScript. The build compiles them to a small program beside your server, or to WebAssembly where there can be none, so they run on every host and in the browser.
 
@@ -193,6 +193,51 @@ export default defineConfig({
 
 **WebAssembly** runs in the thread that calls it. Other requests wait until the result is there, and nothing can stop a function that takes too long.
 
+## A server in Duoryn
+
+`fyrqo build --runtime duoryn`, or `runtime: 'duoryn'` for one of your [services](/docs/services), makes a server that is a Duoryn program. It has the public port. The build compiles your endpoints to Duoryn where it can, and those are answered by the program alone. Everything else, such as pages, stays JavaScript in Bun beside it, and the program passes these requests on over a local socket. You write no Duoryn for it and set nothing: the same app builds for each runtime.
+
+The build says what goes where, and why:
+
+```text
+Duoryn answers GET /api/hello, POST /api/orders
+JavaScript answers
+  /: a page
+  /api/guarded: it exports `guard`
+  /api/report: line 5: Duoryn has no form for this: `Object.fromEntries`.
+```
+
+Start it as every build: `bun dist/index.js`, `fyrqo start` or `fyrqo preview`. That process starts the program and the JavaScript, starts again what stops, and ends both with itself.
+
+**What the program can answer itself.** An endpoint in `+server.ts` whose code and input checks have a form in Duoryn, functions from `.duo` files included. It stays JavaScript when more belongs to the route: a page at the same address, a `guard`, `before` or `after`, a cache, a rate limit. Some things hold for every request, and then the JavaScript answers all routes: `src/hooks.ts`, `src/plugins.ts`, and options such as `i18n`, `cors` or a header rule for some paths only. The build names them, and says that `--runtime ts` is faster for such an app. In an app with pages, a request that asks for HTML goes to the JavaScript too, because an error is a page there.
+
+**How fast it is.** Requests per second of the same app with both servers, and the time that the slowest 1% took:
+
+| Endpoint | Duoryn | Bun alone |
+| --- | --- | --- |
+| Small JSON, compiled | 598,000 (0.2 ms) | 261,000 (1.0 ms) |
+| `POST` with a checked body, compiled | 358,000 (0.3 ms) | 193,000 (1.2 ms) |
+| Small JSON, passed on | 103,000 (2.7 ms) | 240,000 (1.2 ms) |
+| 41 KB of JSON, passed on | 22,000 (11 ms) | 34,000 (3.9 ms) |
+| Waits 50 ms, passed on | 1,279 (52 ms) | 1,279 (52 ms) |
+
+A route that is passed on takes about 0.02 ms more of a processor. That is a lot for a route that does next to nothing, and little for one that asks a database. So this server is worth it when the busy routes compile. Measured on a laptop with an AMD Ryzen AI 7 350, four of its threads for the server and 64 connections, with Bun 1.5.0 and Duoryn 0.10.0.
+
+**When something fails.** A compiled endpoint that crashes or never ends stops one process of the program, and the others go on. JavaScript that stops takes no compiled route with it. While it starts again, requests for it wait up to two seconds. A request that may have run already is not sent twice: a `POST` gets a 502 then.
+
+**How many at once.** Each process of the program has one request at a time, also one that waits for the JavaScript. `duoryn.workers` is their number, 256 without it and 512 at most. One in eight stays free for the compiled routes, so slow JavaScript doesn't stop them: past that, requests for it get a 503 with `Retry-After`. The [workers](/docs/deployment#capacity) of the server are the processes with the JavaScript, as with `--runtime ts`. The program can't measure how much of the machine it uses. In place of [`server.reserve`](/docs/deployment#capacity) it has a lower priority, so that other work on the machine goes first.
+
+**Where it runs.** On the systems with a native form in [the table above](#where-they-run), as a server or in a container. On the other systems, and on hosts such as Cloudflare, the build stops and names what works there: the TypeScript or Rust server, with your `.duo` files in the form for that place.
+
+**What it can't do yet:**
+
+- It passes no WebSocket on. [Channels](/docs/realtime) go over SSE, which the client chooses by itself. Each open stream keeps one process of the program, and ends after an hour at the latest; the client connects again.
+- No TLS, HTTP/2, IPv6 or second address of its own: let a proxy in front do that.
+- The JavaScript gets the headers that are common and those whose names are in your code. One that is only named in data, or put together while the app runs, is missing.
+- The headers of one answer take up to 8 KB, a request body up to 256 MB.
+- A compiled endpoint past `server.limits.requestTimeout` gives a 500, not a 504.
+- Logs, metrics and traces have only the requests that the JavaScript answers.
+
 ## When it is worth it
 
 Not for speed alone. The arguments and the result cross as JSON, and one call after the other is faster in JavaScript in all of these. Milliseconds for one call:
@@ -221,7 +266,7 @@ A very small call is slower in the program than in WebAssembly, because the way 
 
 ## Limits
 
-- A `.duo` file gives functions, not routes or pages. Fyrqo does not compile TypeScript to Duoryn.
+- A `.duo` file gives functions, not routes or pages. TypeScript is compiled to Duoryn only for the endpoints of [a server in Duoryn](#a-server-in-duoryn).
 - The arguments of one call to a program take up to 32 MB as JSON, and so does the result.
 - As WebAssembly, each file that you import from is a module of its own, which is loaded once per process and takes about 13 MB of memory.
 - How deep a function can call itself depends on the form. Both end the call with an error when it is too deep.
