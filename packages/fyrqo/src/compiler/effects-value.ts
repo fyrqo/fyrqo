@@ -55,6 +55,8 @@ export interface Value {
   runs: readonly Code[]
   /** Where its properties and methods are written. */
   shape: readonly Code[]
+  /** A list, a map or a set of JavaScript itself, whose methods do what their names say. */
+  list?: boolean
   /** It calls what it is given again, whenever something changes that this reads: Fyrqo's `effect`. */
   follows?: boolean
 }
@@ -99,6 +101,7 @@ export function join(a: Value, b: Value): Value {
     items: a.items && b.items ? join(a.items, b.items) : one === PLAIN ? undefined : one,
     runs: [...both(a.runs, b.runs)],
     shape: [...both(a.shape, b.shape)],
+    ...(a.list && b.list ? { list: true } : {}),
   }
 }
 
@@ -107,6 +110,9 @@ export const holding = (values: readonly Value[]): Value => ({
   ...NOTHING,
   items: values.length > 0 ? values.reduce(join) : undefined,
 })
+
+/** A new list, map or set with these in it. */
+export const listing = (values: readonly Value[]): Value => ({ ...holding(values), list: true })
 
 /** A part of a value: something it holds, which is a part of the thing itself too. */
 export function inside(value: Value): Value {
@@ -126,4 +132,10 @@ export function hold(owner: Value, value: Value): void {
 export function addAll(value: Value, out: Set<string>, depth = 0): void {
   for (const thing of value.is) out.add(thing)
   if (value.items && depth < 4) addAll(value.items, out, depth + 1)
+}
+
+/** Adds what a value came out of, and what it holds did. */
+export function addFrom(value: Value, out: Set<string>, depth = 0): void {
+  for (const thing of value.from) out.add(thing)
+  if (value.items && depth < 4) addFrom(value.items, out, depth + 1)
 }

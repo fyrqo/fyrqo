@@ -11,6 +11,7 @@ import { type AnyNode, asNode, unwrapTs } from '../ast.ts'
 import { usedNames, walkCode } from '../module-parts.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { EXIT } from './answers.ts'
+import { Changes } from './beside-changes.ts'
 import {
   codeOf,
   FRAMEWORK,
@@ -22,10 +23,14 @@ import {
   useOf,
 } from './beside-reach.ts'
 import { besideSource } from './beside-source.ts'
-import { type Binding, type Emitter, type Node, rustStr, type Scope } from './emit.ts'
+import { type Binding, type Emitter, type Node, rustStr, Scope } from './emit.ts'
 import { PortableError, position } from './errors.ts'
+import type { Constant } from './fixed.ts'
+import { objectTypes, typeOf } from './form-types.ts'
+import { isFixed } from './known.ts'
 import { type Decl, declRust, type EmitOptions, type ModuleScan } from './module.ts'
 import { outline } from './outline.ts'
+import { Reads } from './read-again.ts'
 import { type Exported, exported, importOf } from './reexports.ts'
 import { BESIDE } from './rules/beside.ts'
 
@@ -52,6 +57,10 @@ export const NOTES = {
     "It can't stay JavaScript beside the program either: a function with `this`, `arguments` or `...rest` is not called from there.",
   either: (why: string): string => `It can't stay JavaScript beside the program either: ${why}`,
   hint: (why: string): string => `It can't stay JavaScript as it is: ${why}.`,
+  again: (name: string): string =>
+    `\`${name}\` is used again after this, and would not have what this changes in it`,
+  copy: (code: string, name: string): string =>
+    `\`${code}\` runs in JavaScript beside the program and gets a copy of \`${name}\`, which is used again after this. Should it change something in it, the request fails. Give it the text it needs, or a copy of its own: \`structuredClone(${name})\`.`,
   whole: (name: string, why: string): string =>
     `\`${name}\` can't stay JavaScript beside the program as a whole: ${why}`,
   handler:
@@ -68,6 +77,13 @@ interface Route {
   uses: string[]
 }
 
+/** A value that the program and code beside it, `by`, both use. */
+interface Shared {
+  scan: ModuleScan
+  decl: Decl
+  by: string
+}
+
 /** What stays JavaScript of an app, by the files of its modules. */
 export interface Staying {
   units: Map<string, Unit[]>
@@ -78,6 +94,8 @@ export interface Staying {
 }
 
 const CALL = 'fyrqo::beside::call'
+/** How much of a call a warning shows. */
+const LONGEST_SHOWN = 60
 
 const ofApp = (from: Exported): from is Extract<Exported, { module: ModuleScan }> =>
   from.module !== undefined
@@ -99,14 +117,21 @@ export class Beside {
   >()
   /** Why the code of an error can't be taken out. */
   private readonly hints = new WeakMap<PortableError, string>()
+  /** Where a component gives away what is read again. It can't stay JavaScript with it, so the build says so. */
+  readonly warnings = new Set<string>()
   /** The handlers that stay as a whole. */
   private readonly routes = new Map<string, Route>()
   /** What neither compiles nor stays by itself, but can be part of a route that stays. */
   private readonly unusable = new Map<string, PortableError>()
+  /** The code of each expression that stays, by the id of its unit. */
+  private readonly nodes = new Map<string, AnyNode>()
+  private readonly changes: Changes
   /** Something was found that other modules have to know. */
   changed = false
 
-  constructor(private readonly resolve: EmitOptions['resolve']) {}
+  constructor(private readonly resolve: EmitOptions['resolve']) {
+    this.changes = new Changes(resolve)
+  }
 
   /** Starts a round: what stays whole is known from the last one, expressions are found anew. */
   round(): void {
@@ -114,8 +139,10 @@ export class Beside {
     this.expressions.clear()
     this.statements.clear()
     this.used.clear()
+    this.nodes.clear()
     this.taken.clear()
     this.routes.clear()
+    this.warnings.clear()
   }
 
   /** What stops the build at `error`, with why the code can't stay JavaScript as it is, and what to do. */
@@ -138,6 +165,44 @@ export class Beside {
     if (without) throw why.and(NOTES.either(without))
     this.staying.set(keyOf(scan, decl.name), { scan, decl, why })
     this.changed = true
+  }
+
+  /**
+   * Under which name code that is compiled still reads `value` after `call` gave it to the JavaScript. A component is
+   * always compiled, and most of what it calls changes nothing: there it is a warning. The JavaScript compares what it
+   * was given after each call, and answers with an error when that is another.
+   */
+  again(scan: ModuleScan, call: AnyNode, value: AnyNode, scope: Scope): string | undefined {
+    const at = [...scan.locals.values()].find(
+      ({ node }) => node.start <= call.start && call.end <= node.end,
+    )
+    if (!at?.fn) return undefined
+    // The props of a component are of the page, which may show them again. Those of a page are its own.
+    const called =
+      scan.kind === 'module' ||
+      ![...scan.exports.values()].includes(at.name) ||
+      (at.kind === 'component' &&
+        (scan.exports.get('default') !== at.name || this.changes.reaches(scan, at.fn)))
+    const constant = (name: string): Constant | undefined => {
+      const from = this.origin(scan, name)
+      const decl = from?.module?.locals.get(from.local)
+      if (!from?.module || decl?.kind !== 'const') return undefined
+      const objects = objectTypes(from.module.program)
+      return { type: typeOf(asNode(decl.node.id)), init: asNode(decl.node.init), objects }
+    }
+    const reads = new Reads(at.fn, objectTypes(scan.program), scope, called, constant)
+    const again = reads.again(value, call)
+    if (again === undefined || at.kind !== 'component') return again
+    const { line, column } = position(scan.source, call.start)
+    const code = scan.source.slice(call.start, call.end).replace(/\s+/g, ' ')
+    const shown = code.length > LONGEST_SHOWN ? `${code.slice(0, LONGEST_SHOWN)}…` : code
+    this.warnings.add(`${scan.file}:${line}:${column}: ${NOTES.copy(shown, again)}`)
+    return undefined
+  }
+
+  /** The parameters that a function which stays changes. */
+  changesOf(scan: ModuleScan, decl: Decl): ReadonlySet<number> {
+    return this.changes.parameters(scan, decl)
   }
 
   /** Why nothing but a route that stays can use a declaration. */
@@ -234,11 +299,21 @@ export class Beside {
       if (without) this.hints.set(why, without)
       return undefined
     }
+    const own = [...usedNames(node)].filter((name) => scope.get(name) && !scope.topLevel(name))
+    const changed = this.changes.locals(scan, node, own)
+    for (const given of found.given) {
+      if (![...usedNames(given)].some((name) => changed.has(name))) continue
+      const again = this.again(scan, node, given, scope)
+      if (again === undefined) continue
+      this.hints.set(why, NOTES.again(again))
+      return undefined
+    }
     const units = this.expressions.get(scan) ?? []
     this.expressions.set(scan, units)
     const id = `${scan.id}#${units.length}`
     const { line } = position(scan.source, node.start)
     this.used.set(id, found.uses)
+    this.nodes.set(id, node)
     this.taken.set(node.start, { scan, why })
     units.push({ id, code: found.code, label: found.label, line, reason: why.reason })
     return `${CALL}(${rustStr(id)}, vec![${found.values.join(', ')}]).await?`
@@ -315,6 +390,8 @@ export class Beside {
         scan,
         uses: this.usesOf(scan, unit),
         by: unit.label,
+        node: this.nodeOf(scan, unit),
+        handler: unit.route === true,
       })),
     )
     const loads = [...this.statements].flatMap(([scan, list]) =>
@@ -322,6 +399,8 @@ export class Beside {
         scan,
         uses: names,
         by: scan.source.slice(node.start, node.end),
+        node,
+        handler: false,
       })),
     )
     return [...calls, ...loads]
@@ -430,9 +509,34 @@ export class Beside {
     return out
   }
 
+  /** The code of a unit as it was written. */
+  private nodeOf(scan: ModuleScan, { id }: Unit): AnyNode | undefined {
+    return this.nodes.get(id) ?? scan.locals.get(id.slice(id.lastIndexOf('#') + 1))?.fn
+  }
+
+  /**
+   * Once nothing more is found: lets a constant stay that code beside the program changes in place, `todos.push(todo)`,
+   * and with it all that reads it.
+   */
+  settle(modules: readonly ModuleScan[], compiled: string): void {
+    const byFile = new Map(modules.map((scan) => [scan.file, scan]))
+    const changed = new Map<string, Shared>()
+    for (const { scan, node, by, handler } of this.users(this.units(modules, compiled)))
+      for (const key of node ? this.changes.constants(scan, node, handler) : []) {
+        const [file = '', name = ''] = key.split('\0')
+        const of = byFile.get(file)
+        const decl = of?.locals.get(name)
+        const fixed = decl?.init && isFixed(decl.init, new Scope())
+        if (of && decl?.kind === 'const' && !fixed && !this.why(of, name) && !changed.has(key))
+          changed.set(key, { scan: of, decl, by })
+      }
+    for (const both of this.compiledUses(modules, changed))
+      this.keep(both.scan, both.decl, this.sharedError(both, 'changes'))
+  }
+
   /** Stops the build where a value would live twice: a `let`, or a constant that no two processes make the same. */
   private checkShared(modules: readonly ModuleScan[], units: Map<ModuleScan, Unit[]>): void {
-    const kept = new Map<string, { scan: ModuleScan; decl: Decl; by: string }>()
+    const kept = new Map<string, Shared>()
     for (const { scan, uses, by } of this.users(units))
       for (const { module, local } of this.reached(scan, uses).filter(ofApp)) {
         const decl = module.locals.get(local)
@@ -440,6 +544,13 @@ export class Beside {
         if (this.isShared(module, decl))
           kept.set(keyOf(module, decl.name), { scan: module, decl, by })
       }
+    for (const both of this.compiledUses(modules, kept)) throw this.sharedError(both, 'uses')
+  }
+
+  /** Those of `kept` that the program uses too. */
+  private compiledUses(modules: readonly ModuleScan[], kept: ReadonlyMap<string, Shared>) {
+    if (kept.size === 0) return []
+    const out = new Set<Shared>()
     // From what the runtime calls, through what is compiled: code that only the JavaScript uses keeps nothing.
     const seen = new Set<Decl>()
     const waiting = modules
@@ -447,7 +558,7 @@ export class Beside {
       .flatMap((scan) => [...scan.locals.values()].map((decl) => ({ scan, decl })))
     for (const { scan, decl } of waiting) {
       const both = kept.get(keyOf(scan, decl.name))
-      if (both) throw this.sharedError(both)
+      if (both) out.add(both)
       const code = decl.fn ?? decl.init
       if (!code || seen.has(decl) || this.why(scan, decl.name)) continue
       if (this.routes.has(keyOf(scan, decl.name)) || this.unfit(scan, decl.name)) continue
@@ -458,10 +569,11 @@ export class Beside {
         if (from?.module && next) waiting.push({ scan: from.module, decl: next })
       }
     }
+    return [...out]
   }
 
-  private sharedError({ scan, decl, by }: { scan: ModuleScan; decl: Decl; by: string }) {
-    const refusal: Refusal = BESIDE.shared(decl.name, by.replace(/\(.*$/s, ''))
+  private sharedError({ scan, decl, by }: Shared, how: 'uses' | 'changes') {
+    const refusal: Refusal = BESIDE.shared(decl.name, by.replace(/\(.*$/s, ''), how)
     return new PortableError(refusal, scan.file, scan.source, decl.node.start)
   }
 
@@ -515,20 +627,25 @@ const exportOf = (scan: ModuleScan, decl: Decl): string =>
   [...scan.exports].find(([, local]) => local === decl.name)?.[0] ?? decl.name
 
 /** What code calls a function that stays as. */
-const stayingBinding = (scan: ModuleScan, d: Decl): Binding => ({
+const stayingBinding = (scan: ModuleScan, d: Decl, changes: ReadonlySet<number>): Binding => ({
   kind: 'fn',
   path: `super::${scan.rust}::${declRust(d)}`,
   async: !!d.async,
   params: d.params ?? 0,
   stays: true,
+  ...(changes.size > 0 ? { changes } : {}),
 })
 
 /** What a declaration is that is not compiled, or `undefined` for one that is. */
 export function bindingBeside(scan: ModuleScan, d: Decl, beside: Beside): Binding | undefined {
   const why = beside.unfit(scan, d.name)
   if (why) return { kind: 'stays', name: d.name, why }
-  if (!beside.why(scan, d.name)) return undefined
-  return d.kind === 'fn' ? stayingBinding(scan, d) : { kind: 'stays', name: d.name }
+  const stays = beside.why(scan, d.name)
+  if (!stays) return undefined
+  if (d.kind === 'fn') return stayingBinding(scan, d, beside.changesOf(scan, d))
+  const { rule, reason } = stays
+  const shared = rule === BESIDE.shared.rule ? { shared: { rule, text: reason } } : {}
+  return { kind: 'stays', name: d.name, ...shared }
 }
 
 /** The Rust function in place of one that stays: it asks the JavaScript. A constant has none. */
