@@ -891,6 +891,7 @@ These can't be changed, and this is why.
 | `ENV_BUN` | `"FYRQO_BUN"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `BESIDE_SOCKET_ENV` | `"FYRQO_BESIDE_SOCKET"` | Between a Rust server and the Bun it starts, which ship together. |
 | `BESIDE_SHARE_ENV` | `"FYRQO_BESIDE_SHARE"` | Between a Rust server and the Bun it starts, which ship together. |
+| `BESIDE_LAST_WORDS` | `1000` | The end of a program that is gone already. Only one that has started another one takes that long. |
 | `BESIDE_START_TIMEOUT` | `30000` | Ends the start of a Rust server whose JavaScript never gets ready. Loading modules takes less than a second. |
 | `BESIDE_ERROR_NAMES` | `1000` | Bounds what names made up at run time can take. The errors of an app and its packages have far fewer. |
 | `BESIDE_FRAME_BYTES` | `33554432` | Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body. |

@@ -215,6 +215,14 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
     }
   })
 
+  test('that leaves one of its own behind is over all the same', async () => {
+    const program = start({ processes: 1 })
+    const begun = Date.now()
+    await expect(call(program, 'leave')).rejects.toThrow(/^app\.duo:3/)
+    expect(await call(program, 'echo', 1)).toEqual([1])
+    expect(Date.now() - begun).toBeLessThan(4000)
+  })
+
   test('that never ends to write is stopped at its time', async () => {
     let shown = 0
     const log = spyOn(console, 'error').mockImplementation((text: string) => {
