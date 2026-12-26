@@ -176,7 +176,8 @@ async fn at_build<T>(
     let Some(file) = app.beside() else { return render(Arc::new(platform)).await };
     let bun = std::env::var(fyrqo::defaults::ENV_BUN).ok().filter(|bun| !bun.is_empty());
     let pause = Duration::from_millis(fyrqo::defaults::WORKER_RESTART_DELAY);
-    let beside = crate::beside::Beside::new(file, bun, pause);
+    // Pages are written one after the other: one does it.
+    let beside = crate::beside::Beside::new(file, bun, pause, 1);
     beside.start().await.map_err(std::io::Error::other)?;
     let done = render(Arc::new(ServerPlatform { beside: Some(beside.clone()), ..platform })).await;
     beside.stop(tokio::time::Instant::now() + Duration::from_millis(fyrqo::defaults::SHUTDOWN_TIMEOUT)).await;

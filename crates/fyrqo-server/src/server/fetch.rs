@@ -47,6 +47,10 @@ pub trait Fetch: Send + Sync + 'static {
     fn beside(&self) -> Option<&str> {
         None
     }
+    /// How many Bun processes run it, when the app says so.
+    fn beside_processes(&self) -> Option<usize> {
+        None
+    }
     /// The app's jobs (`src/jobs`): the server runs them.
     fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
         None
@@ -96,6 +100,9 @@ impl Fetch for fyrqo::App {
     }
     fn beside(&self) -> Option<&str> {
         fyrqo::App::beside(self)
+    }
+    fn beside_processes(&self) -> Option<usize> {
+        fyrqo::App::beside_processes(self)
     }
     fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
         fyrqo::App::jobs(self).cloned()

@@ -80,6 +80,8 @@ export interface RustAppOptions {
   dev?: boolean
   /** Keeps the code that Rust refuses as JavaScript, which runs beside the program. Without it, the build stops there. */
   beside?: boolean
+  /** `backend.processes`: how many processes run it. */
+  besideProcesses?: number | undefined
 }
 
 export interface RustApp {
@@ -104,6 +106,12 @@ export interface RustApp {
 
 /** The JavaScript beside the program, in the folder of its binary. */
 export const BESIDE_FILE = 'beside.js'
+
+/** What tells the program of its JavaScript. Without a count the server takes the default. */
+function besideCall(processes: number | undefined): string {
+  const count = processes ? `.beside_processes(${processes})` : ''
+  return `.beside(${rustStr(BESIDE_FILE)})${count}`
+}
 
 const EXTENSIONS = ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
 
@@ -633,7 +641,7 @@ pub const PRERENDER: &[&str] = &[${prerender.map(rustStr).join(', ')}];
 
 /// The app: add the client manifest and options, then \`.build()\`.
 pub fn app() -> fyrqo::AppBuilder {
-  let mut b = fyrqo::App::builder()${options.validators ? '.validators(validators::RULES)' : ''}${staying ? `.beside(${rustStr(BESIDE_FILE)})` : ''};
+  let mut b = fyrqo::App::builder()${options.validators ? '.validators(validators::RULES)' : ''}${staying ? besideCall(options.besideProcesses) : ''};
   let layouts = layouts();
   let boundaries = boundaries(&layouts);
   for r in routes(&layouts, &boundaries) {

@@ -3618,6 +3618,7 @@ What `types` and `devPlatform` receive.
 | `routes?` | `RouteLists` | Which routes this build serves: `include` first (none: every route), then `exclude`. A path is a base (`/api` is `/api` and everything under it), `*` one segment, `{ path, exact: true }` that path alone. A route left out is not built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at deploy time. |
 | `crate?` | `string` | Rust runtime: the app's server crate directory. Default `server`. |
 | `javascript?` | `'beside' \| 'refuse'` | Rust runtime: what happens to code that can't be compiled, such as a call of an npm package. `beside` (default): it stays JavaScript, which Bun runs beside the server, and the build lists each piece with its reason. `refuse`: the build stops there, for an app that must not need Bun. |
+| `processes?` | `number` | Rust runtime: how many processes of a program beside the server run: Bun, with the code that stays JavaScript. Default 1. A call goes to the one with the fewest at work. Each has the modules of the app, and what they keep, for itself. |
 | `cors?` | `CorsOptions \| false` | Cross-origin access for browsers on other origins. Off unless set. |
 
 #### `Budgets`
@@ -3822,7 +3823,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `plugins` | `readonly Plugin[]` | `plugins`, checked (each one's `validate` has run), without the built-ins (`fyrqo/plugins`). |
 | `oldKeys?` | `readonly OldKeyUse[]` | Config keys a built-in plugin replaces, still set (RFC 0031 §1): `fyrqo doctor` lists them. |
 | `idempotency?` | `{ ttl?: number; }` | Optional default for a route that declares idempotency. |
-| `backend` | `{ runtime: Runtime; routes: SpecRouteLists \| undefined; crate: string; javascript: 'beside' \| 'refuse'; cors: CorsOptions \| false; }` |  |
+| `backend` | `{ runtime: Runtime; routes: SpecRouteLists \| undefined; crate: string; javascript: 'beside' \| 'refuse'; processes: number; cors: CorsOptions \| false; }` |  |
 | `server` | `ServerOptions` |  |
 | `typescript` | `TypeScriptOptions` |  |
 | `create?` | `CreateOptions` |  |

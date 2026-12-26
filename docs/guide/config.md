@@ -61,6 +61,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `backend.routes.exclude` | `string \| object[]` | — | The routes under these paths are left out, after `include`. |
 | `backend.crate` | `string` | `"server"` | Rust runtime: the app's server crate directory. |
 | `backend.javascript` | `"beside" \| "refuse"` | `"beside"` | Rust runtime: what happens to code that can't be compiled, such as a call of an npm package. `beside`: it stays JavaScript, which Bun runs beside the server, and the build lists it. `refuse`: the build stops there. |
+| `backend.processes` | `number` | `1` | Rust runtime: how many processes of a program beside the server run: Bun, with the code that stays JavaScript. A call goes to the one with the fewest at work. Each has the modules of the app, and what they keep, for itself, and takes memory of its own. |
 | `backend.cors` | `object \| false` | — | Cross-origin access for browsers on other origins. Off unless set. Now the `cors()` plugin (`fyrqo/plugins`); works until 1.0. |
 | `backend.cors.origins` | `string[]` | — | Allowed origins, e.g. `["https://app.example.com"]`, or `["*"]` for any (never with credentials). |
 | `backend.cors.credentials` | `boolean` | `false` | Allow cookies and auth headers. |

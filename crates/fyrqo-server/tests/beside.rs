@@ -313,6 +313,51 @@ async fn when_bun_ends_its_calls_fail_and_it_starts_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn of_several_processes_each_has_its_own_calls() {
+    let files = Files::new("several", UNITS);
+    let three = app(files.beside()).beside_processes(3).build().unwrap();
+    let server = fyrqo_server::serve(Arc::new(three), options(serde_json::json!({})), Vec::new()).await.unwrap();
+    // One at a time: the first does it all.
+    let first = pid(&server).await;
+    for _ in 0..20 {
+        assert_eq!(pid(&server).await, first);
+    }
+    // A process that has a call is chosen after those that have none, also when nobody waits for that call any more.
+    let given_up = call(&server, "a.ts#later", vec![Value::Null, Value::from(2000)]);
+    assert!(tokio::time::timeout(Duration::from_millis(20), given_up).await.is_err());
+    let second = pid(&server).await;
+    let on_second = tokio::spawn(call(&server, "a.ts#later", vec![Value::from(2), Value::from(800)]));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let third = pid(&server).await;
+    assert!(first != second && second != third && third != first);
+
+    // One ends: only its own call fails, and the others take the next ones at once.
+    let crashed = call(&server, "a.ts#crash", vec![]).await;
+    assert!(crashed.is_err() && !runs(&third));
+    let calls = (0..200_i64).map(|i| tokio::spawn(call(&server, "a.ts#later", vec![Value::from(i), Value::from(5)])));
+    for (i, done) in futures_util::future::join_all(calls.collect::<Vec<_>>()).await.into_iter().enumerate() {
+        assert_eq!(done.unwrap().unwrap().to_number(), i as f64);
+    }
+    assert_eq!(get(&server, "/_fyrqo/ready").await.0, 200);
+    assert_eq!(on_second.await.unwrap().unwrap().to_number(), 2.0);
+
+    // It is back: with a call each on the first two, the next goes to another process.
+    until("three again", async || {
+        let busy = [first.as_str(), second.as_str()]
+            .map(|_| tokio::spawn(call(&server, "a.ts#later", vec![Value::Null, Value::from(100)])));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let now = pid(&server).await;
+        futures_util::future::join_all(busy).await;
+        now != first && now != second
+    })
+    .await;
+    // None is left of any.
+    let last = pid(&server).await;
+    server.stop().await;
+    assert!(!runs(&first) && !runs(&second) && !runs(&last));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_stop_waits_for_the_last_request_and_ends_bun() {
     let files = Files::new("stop", UNITS);
     let server = started(&files).await;

@@ -368,6 +368,7 @@ struct Inner {
     ready: Option<JobFn>,
     /// The file with the JavaScript that runs beside the app (RFC 0046 §4).
     beside: Option<String>,
+    beside_processes: Option<usize>,
     /// `onStart` / `onStop` of the plugins and `src/hooks.ts`, and their start.
     life: Arc<crate::plugin::Lifecycle>,
     life_started: starting::Starting,
@@ -417,6 +418,7 @@ pub struct AppBuilder {
     on_stop: Option<JobFn>,
     ready: Option<JobFn>,
     beside: Option<String>,
+    beside_processes: Option<usize>,
 }
 
 /// Wraps a typed loader/action into a [`LoadFn`].
@@ -791,6 +793,11 @@ impl AppBuilder {
         self.beside = Some(file.into());
         self
     }
+    /// `backend.processes`: how many processes run the file of [`beside`](Self::beside).
+    pub fn beside_processes(mut self, count: usize) -> Self {
+        self.beside_processes = Some(count);
+        self
+    }
     /// A plugin (RFC 0031), after the ones added before it: its `before` runs after theirs, its `after` before.
     pub fn plugin(mut self, p: Arc<dyn crate::plugin::Plugin>) -> Self {
         self.plugins.push(p);
@@ -1093,6 +1100,7 @@ impl AppBuilder {
                 max_entries: max,
                 ready: self.ready,
                 beside: self.beside,
+                beside_processes: self.beside_processes,
                 life: Arc::new(crate::plugin::Lifecycle::new(self.plugins.clone(), self.on_start, self.on_stop)),
                 plugins: self.plugins,
                 life_started: starting::Starting::default(),
@@ -1567,6 +1575,10 @@ impl App {
     /// The file with the app's JavaScript, if some of its code did not compile to Rust ([`AppBuilder::beside`]).
     pub fn beside(&self) -> Option<&str> {
         self.inner.beside.as_deref()
+    }
+    /// How many processes run it, when the app says so ([`AppBuilder::beside_processes`]).
+    pub fn beside_processes(&self) -> Option<usize> {
+        self.inner.beside_processes
     }
 
     /// Whether the app has a `ready` hook, which readiness checks ask.

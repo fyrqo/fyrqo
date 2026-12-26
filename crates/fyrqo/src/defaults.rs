@@ -19,6 +19,7 @@ pub const APPLE_TOUCH_ICON_SIZE: u64 = 180;
 pub const APPLE_TOUCH_PADDING: u64 = 0;
 pub const ASSETS_PREFIX: &str = "/_fyrqo/";
 pub const BACKEND_JAVASCRIPT: &str = "beside";
+pub const BACKEND_PROCESSES: u64 = 1;
 pub const BACKGROUND_MAX_TASKS: u64 = 1_024;
 pub const BEFORE_PAINT_MAX_BYTES: u64 = 4_096;
 pub const BESIDE_ERROR_NAMES: u64 = 1_000;

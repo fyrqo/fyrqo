@@ -10,7 +10,7 @@ afterEach(() => {
 })
 
 /** Compiles an app of these files in `src`. What stays is given as `file label: code`. */
-async function compile(files: Record<string, string>, beside = true) {
+async function compile(files: Record<string, string>, beside = true, besideProcesses?: number) {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-beside-'))
   roots.push(root)
   for (const [path, source] of Object.entries(files)) {
@@ -18,7 +18,7 @@ async function compile(files: Record<string, string>, beside = true) {
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, source)
   }
-  const app = await compileRustApp({ root, srcDir: join(root, 'src'), beside })
+  const app = await compileRustApp({ root, srcDir: join(root, 'src'), beside, besideProcesses })
   const units = [...(app.staying?.units ?? [])]
   const staying = units.flatMap(([file, units]) =>
     units.map((u) => `${file.slice(root.length + 5)} ${u.label}: ${u.code}`),
@@ -38,6 +38,13 @@ const handler = async (body: string, top = '') =>
   ).staying.map((line) => line.slice(ROUTE.length + 1))
 const MARKED = "import { marked } from 'marked'"
 
+test('the program knows how many processes run it', async () => {
+  const files = { [ROUTE]: `${SERVER}${MARKED}\nexport const GET = async () => json(marked('a'))` }
+  expect((await compile(files, true, 3)).code).toContain(
+    '.beside("beside.js").beside_processes(3);',
+  )
+})
+
 describe('an expression stays by itself', () => {
   test('a call of a package, with the values it uses', async () => {
     const { code, units } = await compile({
@@ -53,7 +60,7 @@ describe('an expression stays by itself', () => {
       },
     ])
     expect(code).toContain(`fyrqo::beside::call("src/${ROUTE}#0", vec![`)
-    expect(code).toContain('.beside("beside.js")')
+    expect(code).toContain('.beside("beside.js");')
   })
 
   test.each([

@@ -310,6 +310,7 @@ async function writeCrate(
     : ''
   const options: RustAppOptions = {
     beside: staysBeside(config),
+    besideProcesses: config.backend.processes,
     endpoints: rustApiFiles(config, crates),
     validators,
     idempotencyTtl: config.idempotency?.ttl,
@@ -412,6 +413,7 @@ export async function checkPortable(
     const crates = findCrates(config.root, config.backend.crate, rustTarget(config))
     const options: RustAppOptions = {
       beside: staysBeside(config),
+      besideProcesses: config.backend.processes,
       root: config.root,
       srcDir: config.srcDir,
       ...conventions(config),

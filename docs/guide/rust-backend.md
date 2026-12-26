@@ -565,6 +565,20 @@ Bun has to be on the machine that runs the server: `bun` on the `PATH`, or `FYRQ
 as before. `backend: { javascript: 'refuse' }` stops the build instead of keeping JavaScript. That is always so for
 desktop and mobile apps, Cloudflare Workers and Windows, where no Bun can run beside the program.
 
+One Bun process runs all of it. When that one is busy the whole time, `backend: { processes: 2 }` in `fyrqo.config.ts`
+starts a second.
+
+Two processes do twice the work of one when the functions compute, and about half as much again when they are short.
+Each takes 25 MB when it starts and 40 to 65 MB under load, and what the modules of the app need comes on top. So one is
+the default, and a server with little to do gains nothing from a second.
+
+A call goes to the process that has the fewest at work. One that ends takes only its own calls with it, and the others
+go on, so the 503 below comes only when none runs.
+
+Each process loads the modules of the app for itself. What they keep in a variable (a cache, a counter, a pool of
+connections) is there once for each process, as with several [workers](/docs/deployment#capacity) of the TypeScript
+server. Keep what all of them need in `ctx.kv` or `ctx.db`.
+
 Until Bun answers again after it ended, what needs it is answered with a 503, and `/_fyrqo/ready` says no. A request that
 was at work then ends with a 500. It is never sent a second time.
 

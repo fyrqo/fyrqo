@@ -306,6 +306,12 @@ export interface BackendOptions {
    * build stops there, for an app that must not need Bun.
    */
   javascript?: 'beside' | 'refuse'
+  /**
+   * Rust runtime: how many processes of a program beside the server run: Bun, with the code that stays JavaScript.
+   * Default 1. A call goes to the one with the fewest at work. Each has the modules of the app, and what they keep,
+   * for itself.
+   */
+  processes?: number
   /** Cross-origin access for browsers on other origins. Off unless set. */
   cors?: CorsOptions | false
 }
@@ -931,6 +937,7 @@ export interface ResolvedConfig {
     routes: SpecRouteLists | undefined
     crate: string
     javascript: 'beside' | 'refuse'
+    processes: number
     cors: CorsOptions | false
   }
   server: ServerOptions
@@ -1730,6 +1737,7 @@ async function resolveConfig(
       routes,
       crate: config.backend?.crate ?? d.RUST_CRATE,
       javascript: config.backend?.javascript ?? d.BACKEND_JAVASCRIPT,
+      processes: config.backend?.processes ?? d.BACKEND_PROCESSES,
       cors,
     },
     ...serviceResources(config, root, workDir, assetsPrefix, overrides, service),

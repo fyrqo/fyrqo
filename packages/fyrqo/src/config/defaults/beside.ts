@@ -18,5 +18,7 @@ export const BESIDE_WINDOW = 256 * 1024
 
 /** What a Rust build does with code it can't compile: `beside` keeps it JavaScript, `refuse` stops the build. */
 export const BACKEND_JAVASCRIPT = 'beside' as const
+/** How many processes of a program beside the Rust server run, such as Bun with that JavaScript. */
+export const BACKEND_PROCESSES = 1
 /** Where the Dockerfile of `rustAdapter()` takes Bun from, for an app with code that stays JavaScript beside its Rust server. */
 export const BUN_DOCKER_IMAGE = 'oven/bun:1'
