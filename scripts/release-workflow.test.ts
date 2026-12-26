@@ -192,7 +192,7 @@ describe('the scripts', () => {
       'fyrqo@0.23.0/fyrqo-0.23.0.tgz': 'fyrqo@0.23.0',
       'create-fyrqo@0.11.9/create-fyrqo-0.11.9.tgz': 'create-fyrqo@0.11.9',
     }
-    /** `there`: what npm has, the integrity by `name@version`. */
+    /** `there`: what npm has, the integrity by `name@version`. It shows what it is sent from the next question on. */
     const publish = (
       { dir, sums }: { dir: string; sums: string },
       packages: string[],
@@ -200,9 +200,13 @@ describe('the scripts', () => {
       dryRun = false,
     ) => {
       const known = Object.entries(there).map(([id, sri]) => `'view ${id} '*) echo ${sri} ;;`)
-      const npm = `case "$*" in ${known.join(' ')} view*) exit 1 ;; esac`
+      const npm = `case "$*" in ${known.join(' ')}
+        view*) cat "${dir}/sent-$2" 2> /dev/null || exit 1 ;;
+        *--dry-run=false) id=$(basename "$(dirname "$2")")
+          echo "sha512-$(openssl dgst -sha512 -binary "$2" | base64 -w0)" > "${dir}/sent-$id" ;;
+      esac`
       const env = { PACKAGES: JSON.stringify(packages), SUMS: sums, DRY_RUN: String(dryRun) }
-      const { code, out, calls } = runStep(step, dir, { npm }, env)
+      const { code, out, calls } = runStep(step, dir, { npm, sleep: '' }, env)
       return { code, out, sent: calls.filter((c) => c.startsWith('npm publish')) }
     }
     const names = ['fyrqo@0.23.0', 'create-fyrqo@0.11.9']
@@ -260,6 +264,29 @@ describe('the scripts', () => {
       expect(never.waits * 30).toBeGreaterThan(300)
       // Any other failure ends the job at once.
       expect(again('code E403', mine)).toEqual({ code: 1, sent: 0, waits: 0 })
+    })
+
+    test('and the next only when npm shows the one before, which it installs', () => {
+      const files = artifact(both)
+      const file = join(files.dir, 'release/fyrqo@0.23.0/fyrqo-0.23.0.tgz')
+      const mine = `sha512-${hash('sha512', file, 'base64')}`
+      /** npm takes both, and shows fyrqo as `shown` from the fourth question on. */
+      const sent = (shown: string) => {
+        const count = join(files.dir, 'asked')
+        writeFileSync(count, '')
+        const npm = `case "$*" in
+          'view fyrqo@'*) echo >> "${count}"; [ "$(wc -l < "${count}")" -gt 3 ] && echo "${shown}" ;;
+          view*) exit 1 ;;
+        esac`
+        const env = { PACKAGES: JSON.stringify(names), SUMS: files.sums, DRY_RUN: 'false' }
+        const { code, calls } = runStep(step, files.dir, { npm, sleep: '' }, env)
+        const order = calls.filter((c) => /^(sleep|npm publish)/.test(c))
+        return { code, order: order.map((c) => /^sleep|(create-)?fyrqo(?=@)/.exec(c)?.[0]) }
+      }
+      const waits = ['sleep', 'sleep', 'sleep']
+      expect(sent(mine)).toEqual({ code: 0, order: ['fyrqo', ...waits, 'create-fyrqo'] })
+      expect(sent('sha512-other')).toEqual({ code: 1, order: ['fyrqo', ...waits] })
+      expect(sent('').order).not.toContain('create-fyrqo')
     })
 
     test('and nothing at all when a file is not the one that was checked', () => {

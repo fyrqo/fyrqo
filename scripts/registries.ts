@@ -14,27 +14,35 @@ const REPOSITORY = process.env.GITHUB_REPOSITORY ?? 'fyrqo/fyrqo'
 /** This repository in GitHub's REST API. */
 const GITHUB = `${process.env.GITHUB_API_URL ?? 'https://api.github.com'}/repos/${REPOSITORY}`
 
-/** A JSON answer; `undefined` for a 404. Asked again when the server fails or cannot be reached. */
-async function ask(url: string, headers: Record<string, string> = {}): Promise<unknown> {
+/**
+ * What `read` takes from an answer; `undefined` for a 404. Asked again when the server fails, cannot be reached or
+ * breaks off.
+ */
+export async function answerOf<T>(
+  url: string,
+  headers: Record<string, string>,
+  read: (answer: Response) => Promise<T>,
+  timeout = TIMEOUT,
+): Promise<T | undefined> {
   let problem = ''
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     await Bun.sleep(attempt * PAUSE)
-    const request = {
-      headers: { accept: 'application/json', ...headers },
-      signal: AbortSignal.timeout(TIMEOUT),
+    try {
+      const answer = await fetch(url, { headers, signal: AbortSignal.timeout(timeout) })
+      if (answer.ok) return await read(answer)
+      if (answer.status === 404) return undefined
+      problem = `status ${answer.status}`
+      if (answer.status < 500 && answer.status !== 429) break
+    } catch (error) {
+      problem = String(error)
     }
-    const answer = await fetch(url, request).catch(String)
-    if (typeof answer === 'string') {
-      problem = answer
-      continue
-    }
-    if (answer.ok) return answer.json()
-    if (answer.status === 404) return undefined
-    problem = `status ${answer.status}`
-    if (answer.status < 500 && answer.status !== 429) break
   }
   throw new Error(`${url}: ${problem}`)
 }
+
+/** A JSON answer; `undefined` for a 404. */
+const ask = (url: string, headers: Record<string, string> = {}): Promise<unknown> =>
+  answerOf(url, { accept: 'application/json', ...headers }, (answer) => answer.json())
 
 /** The headers of a request to GitHub. */
 const github = (): Record<string, string> => ({
