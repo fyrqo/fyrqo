@@ -306,6 +306,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     })
     // What was found since may be what the code that failed has to know.
     if (!beside?.changed) held.release()
+    if (!beside?.changed) beside?.settle([...modules.values()], compiled.join('\n'))
   } while (beside?.changed)
   parts.push(...compiled)
   const staying = beside?.result([...modules.values()], compiled.join('\n'))

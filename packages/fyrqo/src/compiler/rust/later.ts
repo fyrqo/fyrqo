@@ -47,18 +47,6 @@ export function browserOnly(node: AnyNode, parent: AnyNode): boolean {
   return parent.type === 'VariableDeclarator' || /^(effect|onMount|onCleanup)$/.test(called ?? '')
 }
 
-/** The names that `node` reads or calls. */
-export function namesIn(node: AnyNode): Set<string> {
-  const names = new Set<string>()
-  const visit = (at: AnyNode): void => {
-    if (at.type === 'Identifier') names.add(nameOf(at) ?? '')
-    for (const [key, child] of Object.entries(at))
-      if (key !== 'parent') for (const n of [child].flat()) if (isNode(n)) visit(n)
-  }
-  visit(node)
-  return names
-}
-
 /** The nodes from the block of `statements` down to `inner`. */
 function pathTo(inner: AnyNode, statements: readonly AnyNode[]): AnyNode[] {
   const [first] = statements

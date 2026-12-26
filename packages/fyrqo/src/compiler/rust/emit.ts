@@ -60,7 +60,7 @@ import {
 import { growing } from './growing.ts'
 import { pageLocale } from './i18n.ts'
 import { isFresh, isPlain, knownOf } from './known.ts'
-import { browserOnly, changesLater, namesIn } from './later.ts'
+import { browserOnly, changesLater } from './later.ts'
 import { keeping, keptIn } from './loop-reads.ts'
 import {
   BINDING_RESULTS,
@@ -78,7 +78,7 @@ import {
   withContextFields,
 } from './members.ts'
 import { ident, isLocalized, keptOf, variable } from './names.ts'
-import { isFn, LOOPS, literal } from './nodes.ts'
+import { isFn, LOOPS, literal, namesIn } from './nodes.ts'
 import { chainOf, specialIn } from './outline.ts'
 import { jsx } from './pages.ts'
 import { type Source, warnOfPassed } from './passed.ts'
@@ -148,6 +148,8 @@ export type Binding =
       boxed?: string
       source?: Source
       stays?: true
+      /** The parameters that one that stays changes: it gets a copy of each. */
+      changes?: ReadonlySet<number>
     }
   | { kind: 'builtin'; name: string }
   | { kind: 'rust'; path: string /** `#[fyrqo::export]` JSON wrapper. */; wrapper?: string }
@@ -166,7 +168,7 @@ export type Binding =
   | { kind: 'npm'; source: string; whole?: true }
   | { kind: 'enum' }
   /** A constant that stays JavaScript beside the program (`beside.ts`). */
-  | { kind: 'stays'; name: string; why?: PortableError }
+  | { kind: 'stays'; name: string; why?: PortableError; shared?: Refusal }
   | { kind: 'state'; rust: string; init: string }
   /** `preference()` from `fyrqo/store`: its `.value` is the reader's, read while rendering. */
   | { kind: 'preference'; name: string }
@@ -294,6 +296,8 @@ export interface EmitContext {
   tsOnly?: string[] | undefined
   /** The call of an expression that Rust refuses, where it can stay JavaScript beside the program. */
   beside?: Stay | undefined
+  /** Under which name code reads `value` again after `call` gave it to JavaScript beside the program. */
+  again?: (call: Node, value: Node, scope: Scope) => string | undefined
 }
 
 /** The name of the method that `e` calls, `forEach` of `list.forEach(…)`. */
@@ -359,13 +363,13 @@ export class Emitter {
     readonly fn: FnState,
   ) {}
 
+  changesLater(name: string, made: Node): boolean {
+    return changesLater(name, made, this.body ?? [])
+  }
+
   /** An emitter for work that runs apart from the function, such as what `ctx.defer` takes. */
   task(): Emitter {
     return new Emitter(this.ctx, { async: true, ret: [{ kind: 'fn' }], island: false })
-  }
-
-  changesLater(name: string, made: Node): boolean {
-    return changesLater(name, made, this.body ?? [])
   }
 
   fail(node: Node, refusal: Refusal): never {
@@ -687,7 +691,7 @@ export class Emitter {
         return this.fail(e, foreign(name, b))
       case 'stays':
         if (b.why) throw b.why
-        return this.fail(e, BESIDE.constant(name))
+        return this.fail(e, b.shared ?? BESIDE.constant(name))
       case 'collection':
         return leaf(collectionValue(this, e, scope) ?? '')
       case 'closure':
@@ -836,6 +840,8 @@ export class Emitter {
       const special = fn.stays && specialIn(this, arg, scope)
       if (special)
         this.fail(arg, BESIDE.passed(this.sourceOf(special, 'it'), unwrapTs(e.callee).name))
+      if (fn.changes?.has(i) && this.ctx.again?.(e, arg, scope))
+        this.fail(arg, BESIDE.shared(this.sourceOf(arg, 'it'), unwrapTs(e.callee).name, 'is given'))
     }
     while (args.length < fn.params) args.push({ op: 'undefined' })
     const waits = fn.async || fn.stays === true
@@ -1046,7 +1052,7 @@ export class Emitter {
         const all = b?.kind === 'collection'
         if (!all && !(b?.kind === 'value' && b.mutable)) continue
         if (changesLater(read, f, this.body ?? [], browserOnly))
-          this.fail(e, all ? COLLECTIONS.later(read) : CONTEXT.deferChanges(read))
+          this.fail(e, all ? COLLECTIONS.later(read) : CONTEXT.deferChanges(read, true))
       }
       return this.fnBodyValue(f, scope)
     }

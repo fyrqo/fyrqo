@@ -98,12 +98,12 @@ Not compiled:
 | `Array` | `const a = Array(n)` | `Array()` is not portable: `n` items are `[...'.'.repeat(n)].map((_, i) => …)`, and a copy of a list is `[...xs]`. |
 | `Array.from` | `const a = Array.from({ length: n })` | `Array.from()` is not portable: `n` items are `[...'.'.repeat(n)].map((_, i) => …)`, and a copy of a list is `[...xs]`. |
 | `Intl` | `const f = new Intl.NumberFormat('en')` | `new Intl.NumberFormat()` is not portable: `number()` and `date()` of `fyrqo/fmt` give the same text on both runtimes. |
-| `Map` | `const m = new Map()` | `new Map()` is not portable: use an object, `o[key]`. |
+| `Map` | `const m = [new Map()]` | `new Map()` is not portable: use an object, `o[key]`. |
 | `Object.assign` | `const a = Object.assign({}, o)` | `Object.assign()` is not portable: write `{ ...a, ...b }`. |
 | `Object.freeze` | `const a = Object.freeze(o)` | `Object.freeze()` is not portable: leave it out, as portable code never changes an object (`as const` tells the type checker). |
 | `Object.fromEntries` | `const a = Object.fromEntries(pairs)` | `Object.fromEntries()` is not portable: write `pairs.reduce((o, [key, value]) => ({ ...o, [key]: value }), {})`. |
 | `Object.hasOwn` | `const a = Object.hasOwn(o, 'a')` | `Object.hasOwn()` is not portable: ask for the value, `o[key] !== undefined`, or for the key, `Object.keys(o).includes(key)`. |
-| `Set` | `const s = new Set(xs)` | `new Set()` is not portable: use a list, `xs.includes(x)`. |
+| `Set` | `const s = [new Set(xs)]` | `new Set()` is not portable: use a list, `xs.includes(x)`. |
 | `URL` | `const u = new URL('https://example.com')` | `new URL()` is not portable: read `ctx.url`, or pass the address on as text. |
 | `crypto` | `const id = crypto.randomUUID()` | `crypto` is not defined in portable code: make it in a `rust:` function. |
 | `delete` | `delete o.a` | `delete` is not portable: make an object without the field, `const { field, ...rest } = o`. |
@@ -120,6 +120,7 @@ Compiled:
 
 | What | Example |
 | --- | --- |
+| `Map` and `Set` in the function that makes them |  |
 | `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce` and `flatMap` | `const a = xs.filter((x) => x > 1).map((x) => x * 2)` |
 | `slice`, `concat`, `includes`, `indexOf` and `join` of lists | `const a = xs.concat(4).slice(1).join(', ')` |
 | `.reverse()` of a list made in place | `const a = [...xs].reverse()` |
@@ -136,6 +137,12 @@ Not compiled:
 
 | What | Example | What the build says |
 | --- | --- | --- |
+| A `Map` or a `Set` that leaves the function it is made in | `const seen = new Set(xs); return json({ seen })` | `seen` is a `Set`, which only the function that makes it can use: it can't be passed on, returned or kept elsewhere. Give a copy of what is in it: `[...seen]`. |
+| Other methods of a `Map` or a `Set` | `const seen = new Set(xs); seen.forEach((x) => load(x))` | `.forEach` of a `Set` is not portable. Use `for (const … of …)`. |
+| A `Map` or a `Set` as the result of `set()` or `add()` | `const seen = new Set(xs); const same = seen.add(1)` | `.add()` gives the `Set` itself, which can't be used here. Call it as a statement of its own. |
+| Changing a `Map` or a `Set` while a loop goes over it |  | `seen` changes while this loop goes over it. Go over a copy: `for (const … of [...seen])`. |
+| A `Map` or a `Set` in `ctx.defer()`, or in a `computed()` when it changes after that |  | `seen` is used by code that runs later. Take what that needs out of it before: `const all = [...seen]`. |
+| Changing a `Map` or a `Set` in JSX |  | `seen` changes inside of JSX. Do that before the JSX. |
 | Other methods of strings, lists and numbers | `const a = text.normalize()` | `.normalize()` is not portable. |
 | `.then()`, `.catch()` and `.finally()` | `const a = twice(n).then((x) => x)` | `.then()` is not portable: `await` the call, and go on with its value. |
 | `toString(radix)` | `const a = n.toString(16)` | `toString(radix)` is not portable: format the number in a `rust:` function. |

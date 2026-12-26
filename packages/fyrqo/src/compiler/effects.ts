@@ -18,6 +18,7 @@ import {
 } from './code-files.ts'
 import {
   addAll,
+  addFrom,
   type Certainty,
   type Code,
   given,
@@ -46,6 +47,9 @@ export const IMPORTED = 'import'
 /** What a check changes, `if (!secret) throw …`: whether the rest runs at all. */
 export const STOP = 'throw'
 
+/** How the names of Fyrqo's own values start: `ctx`, `json`. */
+export const FRAMEWORK = '\0fyrqo'
+
 const words = (text: string): Names => new Set(text.split(' '))
 /** Methods that change the list, map or set they are called on. */
 const CHANGING = words(
@@ -64,6 +68,13 @@ export const COPYING = words(
 /** Methods that only read. They call what they are given, and that is followed. */
 export const READING = words(
   'forEach some every find findIndex findLast findLastIndex reduce reduceRight includes indexOf at get has join then catch finally toString',
+)
+/** Methods of a text, a number, a date and a pattern: they give a new value. An object of a package may have others. */
+const OF_PLAIN = words(
+  'charAt charCodeAt codePointAt endsWith localeCompare match matchAll normalize padEnd padStart repeat replace replaceAll search split startsWith substring substr toLowerCase toUpperCase toLocaleLowerCase toLocaleUpperCase trim trimEnd trimStart ' +
+    'toFixed toPrecision toLocaleString toLocaleDateString toLocaleTimeString toISOString toJSON valueOf ' +
+    'getTime getFullYear getMonth getDate getDay getHours getMinutes getSeconds getMilliseconds getTimezoneOffset ' +
+    'getUTCFullYear getUTCMonth getUTCDate getUTCDay getUTCHours getUTCMinutes getUTCSeconds getUTCMilliseconds test exec format formatToParts',
 )
 const CLASS = /^Class(Expression|Declaration)$/
 /** How far calls are followed: in all, and one inside the other. The rest may change all that it reaches. */
@@ -94,6 +105,12 @@ interface Call {
   standard: string | undefined
 }
 
+/** Whether a value comes from a package, by the names of what it is and is made of. */
+const ofPackage = ({ is, from }: Value): boolean =>
+  [...is, ...from].some((thing) => thing.startsWith('\0'))
+/** Whether no name leads to a value, or it is a function: what a method of a text is given. */
+const isUnnamed = ({ is, from, items, runs }: Value): boolean =>
+  runs.length > 0 || (is.size === 0 && from.size === 0 && (!items || isUnnamed(items)))
 const members = (node: AnyNode): AnyNode[] => asNodes(asNode(node.body)?.body)
 const newRun = (how: Certainty, unused = false): Run => ({
   how,
@@ -124,7 +141,14 @@ export class Effects {
   private left = MOST_CALLS
   private without: readonly AnyNode[] = []
 
-  constructor(private readonly names: CodeNames) {}
+  constructor(
+    private readonly names: CodeNames,
+    /**
+     * What the type of a declared name tells of its value. With it, the question is which data changes, and a method of
+     * a text changes none. Without it, the question is whether code may be left out, and types say nothing.
+     */
+    private readonly typed?: (value: Value, name: AnyNode, file: CodeFile) => Value,
+  ) {}
 
   /**
    * What running `part` of `file` may change, where the rest of the file or another file can see it. `unused`: nobody
@@ -144,6 +168,21 @@ export class Effects {
     if (node.type !== 'VariableDeclarator') this.evaluate(node, at)
     else if (asNode(node.init)) this.declare(node, at, unused)
     return thingsOf(file, at.run.changed)
+  }
+
+  /** What a call of the function `fn` of `file` with `args` may change: keys of `CodeNames`, and names in `args`. */
+  calledWith(file: CodeFile, fn: AnyNode, how: Certainty, args: readonly Value[]): Names {
+    const run = newRun(how)
+    for (const code of this.fn(fn, outer(file)).runs)
+      this.enter(code, args, NOTHING, NOTHING, newRun(how), run)
+    return run.changed
+  }
+
+  /** What an expression inside of a function may change. `locals`: the names of that function. */
+  runWith(file: CodeFile, node: AnyNode, how: Certainty, locals: Map<string, Value>): Names {
+    const run = newRun(how)
+    this.evaluate(node, outer(file, { values: locals, up: undefined, run }, run))
+    return run.changed
   }
 
   /** What loading a module may change outside it. */
@@ -373,10 +412,11 @@ export class Effects {
   }
 
   /** Gives a name, a property or a pattern of them its value. `own`: a declaration of the scope. */
-  private give(target: unknown, value: Value, at: Place, own = false): void {
+  private give(target: unknown, given: Value, at: Place, own = false): void {
     const node = asNode(target)
     const t = node && unwrapTs(node)
     if (!t) return
+    const value = own && t.typeAnnotation && this.typed ? this.typed(given, t, at.file) : given
     const name = nameOf(t)
     if (name && own) at.scope?.values.set(name, value === NOTHING ? { ...NOTHING } : value)
     else if (name) this.rebind(name, value, at)
@@ -541,12 +581,20 @@ export class Effects {
     const closes = ofObject && CLOSING.has(method)
     if (CHANGING.has(method)) this.change(receiver, run)
     if (ofObject && (WRITING.has(method) || (closes && unused))) this.change(first, run)
-    const list = CHANGING.has(method) || COPYING.has(method) || READING.has(method)
+    const plain =
+      this.typed !== undefined &&
+      OF_PLAIN.has(method) &&
+      !ofPackage(receiver) &&
+      args.every(isUnnamed)
+    const list = plain || CHANGING.has(method) || COPYING.has(method) || READING.has(method)
     // What a function of Fyrqo gives back is all it does: an adapter, a plugin.
-    const ours = [...target.is].some((thing) => thing.startsWith('\0fyrqo'))
+    const known = this.typed ? [...target.is, ...receiver.is] : [...target.is]
+    const ours = known.some((thing) => thing.startsWith(FRAMEWORK))
     const may = unused ? run.how !== 'certain' : run.how === 'possible' && !ours
     const acts = !standard && !list && may
     if (acts) for (const thing of this.touch(call)) run.changed.add(thing)
+    // An item that `todos.find(…)` gave is one of `todos` still.
+    if (acts && this.typed) for (const value of args) addFrom(value, run.changed)
     // It may call them again later, when something they read has changed.
     if (acts || target.follows)
       for (const code of args.flatMap((v) => v.runs)) this.reads(code, run.changed)
@@ -566,6 +614,7 @@ export class Effects {
     if (/^(Object|Array|Map|Set|Reflect|Iterator)$/.test(standard ?? ''))
       return holding([standard === 'Object' && method === 'keys' ? PLAIN : item])
     if (standard || method === '') return NOTHING
+    if (plain) return PLAIN
     if (CHANGING.has(method)) return receiver
     if (/^(map|flatMap)$/.test(method) && gives) return holding([gives])
     if (COPYING.has(method)) return holding([inside(receiver)])
