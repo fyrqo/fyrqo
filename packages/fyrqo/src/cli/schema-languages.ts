@@ -1,7 +1,7 @@
 /** The options of the languages besides TypeScript: `rust` and `duoryn`. */
 import type { Spec } from '#config'
 import * as d from '#config/all-defaults'
-import { bool, num, str } from './schema-fields.ts'
+import { bool, str } from './schema-fields.ts'
 
 export const rustSpec: Spec = {
   type: 'object',

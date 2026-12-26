@@ -45,7 +45,7 @@ import { buildNumber, hideMaps, integrityOf, islandLoader, reuseFiles } from './
 import { syncClients } from './clients.ts'
 import { compressedSizes } from './compressed-size.ts'
 import { type ResolvedConfig, underAssets } from './config.ts'
-import { type CrateInfo, findCrates, rustTarget, workerClientGuard } from './crates.ts'
+import { findCrates, rustTarget, workerClientGuard } from './crates.ts'
 import { buildStyles, type Styles, type StylesInput } from './css-build.ts'
 import type { PageStyles } from './css-missing.ts'
 import {
