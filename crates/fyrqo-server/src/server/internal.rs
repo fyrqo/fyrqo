@@ -53,6 +53,8 @@ impl Server {
             return "starting";
         }
         match self.init.status() {
+            // What needs it is answered with a 503.
+            "ready" if self.beside.as_ref().is_some_and(|beside| !beside.runs()) => "no javascript",
             // The jobs of this server wait, and what a request sends is lost.
             "ready" if self.app.jobs().is_some_and(|jobs| jobs.queue_away()) => "no queue",
             status => status,

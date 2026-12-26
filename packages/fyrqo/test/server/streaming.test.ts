@@ -158,9 +158,12 @@ describe('renderToStream', () => {
       html(`<li>slow ${await later(p.id, 2)}</li>`)
     const Rows = (p: { ids: number[] }): unknown =>
       c(For<number, never>, { each: p.ids, children: (id) => c(Row, { id }) as never })
-    const Late = async (): Promise<unknown> => c(Rows, { ids: await later([1, 2], 5) })
+    /** When the data of a part arrives. The shell of a stream has to be there first, on a busy machine too. */
+    let arrives: Promise<unknown> = Promise.resolve()
+    const data = (): Promise<number[]> => arrives.then(() => [1, 2])
+    const Late = async (): Promise<unknown> => c(Rows, { ids: await data() })
     const ids = (show: (ids: number[]) => unknown): unknown =>
-      c(Await<number[]>, { value: later([1, 2], 5), children: (v) => show(v) as never })
+      c(Await<number[]>, { value: data(), children: (v) => show(v) as never })
 
     const parts: Record<string, [part: () => unknown, shown: string]> = {
       'the rows of an <Await>': [() => ids((v) => c(Rows, { ids: v })), '<li>1</li><li>2</li>'],
@@ -174,7 +177,10 @@ describe('renderToStream', () => {
     for (const [name, [part, shown]] of Object.entries(parts))
       test(name, async () => {
         const page = (): unknown => join(part(), c(Side, {}), later('!', 1))
+        arrives = later(undefined, 5)
         expect(await renderToStringAsync(page, rctx())).toBe(`${shown}side!`)
+        const gate = Promise.withResolvers<void>()
+        arrives = gate.promise
         const region = {
           fallback: '…',
           get children() {
@@ -185,6 +191,7 @@ describe('renderToStream', () => {
           () => join(c(Suspense, region), c(Side, {}), later('?', 1)),
           rctx(),
         )
+        gate.resolve()
         expect(stream.shell).toBe('<fyrqo-suspense id="fq1">…</fyrqo-suspense>side?')
         expect((await collect(stream.chunks)).join('')).toContain(`>${shown}side!</template>`)
       })

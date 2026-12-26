@@ -16,6 +16,7 @@ export const AREAS = {
     defaults: 'defaults.ts',
     'defaults-addresses': 'defaults/addresses.ts',
     'defaults-assets': 'defaults/assets.ts',
+    'defaults-beside': 'defaults/beside.ts',
     'defaults-hosts': 'defaults/hosts.ts',
     'defaults-i18n': 'defaults/i18n.ts',
     'defaults-jobs': 'defaults/jobs.ts',
@@ -119,6 +120,8 @@ export const AREAS = {
     node: 'hosts/node.ts',
     deno: 'hosts/deno.ts',
     listen: 'listen.ts',
+    // What the build's `beside.js` runs in Bun, next to a Rust server.
+    beside: 'beside.ts',
     // How a proxy's headers are read, for a host whose function reads them itself (AWS Lambda).
     proxy: 'proxy.ts',
     types: 'types.ts',
@@ -150,6 +153,8 @@ export const AREAS = {
     endpoints: 'endpoints.ts',
     host: 'host.ts',
     origin: 'origin.ts',
+    // The Bun a command gives the compiled program it starts, for the app's JavaScript beside it.
+    'own-bun': 'own-bun.ts',
     paths: 'paths.ts',
     report: 'report.ts',
     rules: 'rules.ts',

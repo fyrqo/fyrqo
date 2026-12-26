@@ -99,7 +99,7 @@ expectTypeOf<VercelAdapterOptions>().toEqualTypeOf<{
   isr?: { origin: string; pages: Record<string, number>; runtime?: `nodejs${number}.x` }
 }>()
 expectTypeOf<RustAdapterOptions>().toEqualTypeOf<{
-  docker?: false | { image?: string; port?: number; user?: string }
+  docker?: false | { image?: string; port?: number; user?: string; bun?: string }
 }>()
 expectTypeOf<RustContext>().toExtend<{ outDir: string; log: (message: string) => void }>()
 expectTypeOf<StaticAdapterOptions>().toExtend<{
@@ -152,7 +152,13 @@ expectTypeOf(notWritten).toEqualTypeOf<
 >()
 // The Rust adapter's Dockerfile.
 expectTypeOf(dockerfile).toEqualTypeOf<
-  (binary: string, image: string, port: number, user?: string) => string
+  (
+    binary: string,
+    image: string,
+    port: number,
+    user?: string,
+    beside?: { packages: boolean; bun: string },
+  ) => string
 >()
 
 // The helpers adapters share.

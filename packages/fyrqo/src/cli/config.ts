@@ -123,6 +123,8 @@ export interface AdapterContext {
    */
   rust?: {
     binary: string
+    /** Bun runs a part of the app beside the binary (`beside.js` next to it). */
+    beside?: boolean
     /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */
     appRs?: string
     /**
@@ -289,6 +291,12 @@ export interface BackendOptions {
   routes?: RouteLists
   /** Rust runtime: the app's server crate directory. Default `server`. */
   crate?: string
+  /**
+   * Rust runtime: what happens to code that can't be compiled, such as a call of an npm package. `beside` (default): it
+   * stays JavaScript, which Bun runs beside the server, and the build lists each piece with its reason. `refuse`: the
+   * build stops there, for an app that must not need Bun.
+   */
+  javascript?: 'beside' | 'refuse'
   /** Cross-origin access for browsers on other origins. Off unless set. */
   cors?: CorsOptions | false
 }
@@ -911,6 +919,7 @@ export interface ResolvedConfig {
     runtime: Runtime
     routes: SpecRouteLists | undefined
     crate: string
+    javascript: 'beside' | 'refuse'
     cors: CorsOptions | false
   }
   server: ServerOptions
@@ -1704,7 +1713,13 @@ async function resolveConfig(
     plugins,
     ...(idempotency ? { idempotency } : {}),
     ...(oldKeys.length > 0 ? { oldKeys } : {}),
-    backend: { runtime, routes, crate: config.backend?.crate ?? d.RUST_CRATE, cors },
+    backend: {
+      runtime,
+      routes,
+      crate: config.backend?.crate ?? d.RUST_CRATE,
+      javascript: config.backend?.javascript ?? d.BACKEND_JAVASCRIPT,
+      cors,
+    },
     ...serviceResources(config, root, workDir, assetsPrefix, overrides, service),
     typescript: config.typescript ?? {},
     ...(config.create ? { create: config.create } : {}),

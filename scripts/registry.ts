@@ -882,7 +882,7 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
         '-p',
         'fyrqo-server',
         '--features',
-        'fetch,tls',
+        'fetch,tls,beside',
         '--all-targets',
         '--',
         '-D',
@@ -895,6 +895,14 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
       kind: 'step',
       job: 'rust',
       cmd: ['cargo', 'test', '-p', 'fyrqo-server', '--features', 'fetch,tls', '--test', 'outbound'],
+      roots: ['crate:fyrqo-server'],
+    }
+  // JavaScript beside the server (RFC 0046), with a real Bun.
+  if (crateList.some((c) => c.name === 'fyrqo-server'))
+    out['beside-test'] = {
+      kind: 'step',
+      job: 'rust',
+      cmd: ['cargo', 'test', '-p', 'fyrqo-server', '--features', 'beside', '--test', 'beside'],
       roots: ['crate:fyrqo-server'],
     }
   // The test kit's hooks (`loadApp(root, { runtime: 'rust' })`), which no other unit compiles.

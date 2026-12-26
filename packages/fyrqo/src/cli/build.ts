@@ -331,7 +331,7 @@ export interface BuildResult {
 }
 
 /** The files that the outputs of a build hold code of (absolute paths), without what was read and then dropped. */
-const bundledFiles = (metafile: BuildMetafile | undefined): string[] => {
+export const bundledFiles = (metafile: BuildMetafile | undefined): string[] => {
   const files = Object.values(metafile?.outputs ?? {}).flatMap(({ inputs }) =>
     Object.entries(inputs).flatMap(([file, { bytesInOutput }]) => (bytesInOutput ? [file] : [])),
   )
@@ -350,7 +350,7 @@ function refuse(clientDir: string, message: string): never {
 /** The full diagnostic belongs in the local terminal only. */
 export class BoundaryError extends Error {}
 
-function fail(label: string, logs: readonly BuildProblem[], root: string): never {
+export function fail(label: string, logs: readonly BuildProblem[], root: string): never {
   throw new Error(`${label} failed:\n${buildErrors(logs, root)}`)
 }
 

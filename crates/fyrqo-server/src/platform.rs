@@ -27,6 +27,8 @@ pub struct ServerPlatform {
     pub outbound: Arc<crate::outbound::Client>,
     /// Whether the server writes its log as JSON.
     pub json_log: bool,
+    /// The JavaScript that runs beside the app, when it has some.
+    pub(crate) beside: Option<Arc<crate::beside::Beside>>,
 }
 
 impl ServerPlatform {
@@ -47,6 +49,7 @@ impl ServerPlatform {
             gone: None,
             outbound,
             json_log: false,
+            beside: None,
         }
     }
 }
@@ -84,6 +87,12 @@ impl Platform for ServerPlatform {
         request: fyrqo::fetch::Request,
     ) -> BoxFuture<'static, Result<fyrqo::fetch::Exchange, String>> {
         self.outbound.send_public(request)
+    }
+    fn beside(&self, id: &'static str, request: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<Vec<u8>>> {
+        match &self.beside {
+            Some(beside) => beside.call(id, request),
+            None => fyrqo::beside::none(id),
+        }
     }
     fn timer(&self, ms: u64, task: BoxFuture<'static, ()>) -> Option<fyrqo::platform::Cancel> {
         // Detached, not in `tasks`: a shutdown doesn't wait for the next refresh, it ends with the runtime.

@@ -58,6 +58,7 @@ export const CLASSES: Record<string, DefaultClass> = {
     "Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it.",
   ),
   // Set where they are used
+  BUN_DOCKER_IMAGE: option('`rust({ docker: { bun } })`'),
   RUST_DOCKER_IMAGE: option('`rust({ docker: { image } })`'),
   RUST_DOCKER_USER: option('`rust({ docker: { user } })`'),
   CLOUDFLARE_TARGET: option('`cloudflare({ target })`'),
@@ -515,6 +516,17 @@ export const CLASSES: Record<string, DefaultClass> = {
   JOB_OVERLAP: option('`job({ overlap })`'),
   JOBS_FAILED_LIST: option('`ctx.jobs.failed(limit)`'),
   ENV_JOBS: fixed(ENV_NAME),
+  ENV_BUN: fixed(ENV_NAME),
+  BESIDE_SOCKET_ENV: fixed('Between a Rust server and the Bun it starts, which ship together.'),
+  BESIDE_START_TIMEOUT: fixed(
+    'Ends the start of a Rust server whose JavaScript never gets ready. Loading modules takes less than a second.',
+  ),
+  BESIDE_ERROR_NAMES: fixed(
+    'Bounds what names made up at run time can take. The errors of an app and its packages have far fewer.',
+  ),
+  BESIDE_FRAME_BYTES: fixed(
+    'Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body.',
+  ),
   JOBS_LEASE_MARGIN: fixed(
     "Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job.",
   ),

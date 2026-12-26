@@ -370,7 +370,8 @@ export const __fr = render
   } finally {
     delete g.__leak
   }
-})
+  // It mounts thousands of islands, which takes a busy machine longer than a test usually may.
+}, 60_000)
 
 test('idle work from a previous connection cannot claim a new interaction-only island', async () => {
   const { island, timers } = connect(' data-s="idle"><button>Run</button>')

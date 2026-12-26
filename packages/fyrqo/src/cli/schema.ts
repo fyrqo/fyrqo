@@ -171,6 +171,12 @@ export const configSpec: Spec = {
         },
         routes: routeListsSpec,
         crate: str("Rust runtime: the app's server crate directory.", d.RUST_CRATE),
+        javascript: {
+          type: 'enum',
+          values: ['beside', 'refuse'],
+          doc: "Rust runtime: what happens to code that can't be compiled, such as a call of an npm package. `beside`: it stays JavaScript, which Bun runs beside the server, and the build lists it. `refuse`: the build stops there.",
+          default: d.BACKEND_JAVASCRIPT,
+        },
         cors: {
           type: 'union',
           of: [cors, { type: 'enum', values: [false] }],

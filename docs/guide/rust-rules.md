@@ -11,8 +11,9 @@ order: 4
 page lists its rules. The compiler takes its messages from the same list, and a test compiles the example of every rule,
 so the page says what the version you read about does.
 
-What compiles gives the same result as on the TypeScript runtime. What does not compile stops the build, with the file,
-the line and the text you find here. The code of an [island](/docs/rust-backend#islands) that only the browser runs
+What compiles gives the same result as on the TypeScript runtime. What does not compile
+[stays JavaScript beside the server](/docs/rust-backend#npm-packages) where it can, and the build lists it. Where it
+can't, the build stops with the file, the line and the text you find here. The code of an [island](/docs/rust-backend#islands) that only the browser runs
 follows none of these rules.
 
 To check an app without a Rust build, set [`portable: true`](/docs/rust-backend#portable-ts).

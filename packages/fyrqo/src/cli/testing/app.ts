@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ownBun } from '#adapters/utils/own-bun'
 import { TEST_KEY_ENV, TEST_START_TIMEOUT } from '#config/defaults'
 import { base64url } from '#config/text'
 import { serveStatic } from '#serve'
@@ -166,7 +167,7 @@ async function startRust(
   // The hooks answer this key only: made for this run, known to this process.
   const key = base64url(crypto.getRandomValues(new Uint8Array(32)))
   const proc = Bun.spawn([binary, '--port', '0', '--host', '127.0.0.1'], {
-    env: { ...process.env, FYRQO_DIST: outDir, [TEST_KEY_ENV]: key },
+    env: { ...process.env, ...ownBun(), FYRQO_DIST: outDir, [TEST_KEY_ENV]: key },
     stdout: 'pipe',
     stderr: 'inherit',
   })

@@ -12,6 +12,7 @@ import { type Origin, onlyReads } from './reads.ts'
 export interface ConsoleEmitter {
   ctx: EmitContext
   expr(node: Node, scope: Scope): string
+  inRust(node: Node, scope: Scope): string
 }
 
 /** The methods that write a line, and where. The others (`time`, `count`, `group`, `table`) write nothing. */
@@ -30,17 +31,20 @@ export function logged(
   scope: Scope,
   origin: (name: string) => Origin,
 ): string {
-  const list = (elements: Node[]): string =>
-    em.expr({ ...e, type: 'ArrayExpression', elements }, scope)
+  const list = (elements: Node[]): Node => ({ ...e, type: 'ArrayExpression', elements })
   /** The argument, or its code as a text when only that is left to write. */
   const readable = (arg: Node): Node => {
     const value = unwrapTs(arg.type === 'SpreadElement' ? arg.argument : arg)
     try {
-      em.expr(value, scope)
+      em.inRust(value, scope)
       return arg
     } catch (error) {
-      const reads = /Function/.test(value.type) || onlyReads(value, origin)
-      if (!(error instanceof PortableError) || !reads) throw error
+      if (!(error instanceof PortableError)) throw error
+      // It does more than give a value for the log: then it runs, as JavaScript, or stops the build.
+      if (!/Function/.test(value.type) && !onlyReads(value, origin)) {
+        em.expr(value, scope)
+        return arg
+      }
       em.ctx.tsOnly?.push(
         `${error.message.split('\n')[0]} The log of the Rust server has the code of this argument in place of its value.`,
       )
@@ -50,9 +54,9 @@ export function logged(
   }
   let values: string
   try {
-    values = list(e.arguments)
+    values = em.inRust(list(e.arguments), scope)
   } catch {
-    values = list(e.arguments.map(readable))
+    values = em.expr(list(e.arguments.map(readable)), scope)
   }
   const writer = WRITERS.get(unwrapTs(e.callee).property.name)
   return writer ? `fyrqo::console::${writer}(&${values});` : `let _ = ${values};`

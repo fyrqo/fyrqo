@@ -256,6 +256,7 @@ test('the heap and CPU profilers, TLS and the HTTP client are in the Rust binary
   expect(serverFeatures({}, 'fyrqo::fetch::fetch_public(&u, &i, &s).await?;')).toEqual(['fetch'])
   expect(serverFeatures({}, 'fyrqo::fetch::fetch_for(&ctx, &u, &i).await?')).toEqual(['fetch'])
   expect(serverFeatures({}, 'fyrqo::fetch::text(&r)')).toEqual([])
+  expect(serverFeatures({}, 'fyrqo::App::builder().beside("beside.js")')).toEqual(['beside'])
   const server = (toml: string) => toml.split('\n').find((l) => l.startsWith('fyrqo-server ='))
   expect(server(cargoToml('app', '/c'))).toBe('fyrqo-server = { path = "/c/fyrqo-server" }')
   expect(server(cargoToml('app', '/c', [], ['memory-profile']))).toBe(

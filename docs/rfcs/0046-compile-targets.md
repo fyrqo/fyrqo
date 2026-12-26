@@ -65,10 +65,11 @@ target that learns something needs its translation, one changed state and nothin
 
 On a server or in a container it stays JavaScript. The unit is the smallest one that keeps the result the same:
 
-1. **A function**, when its arguments and its result are plain data and the code that calls it can wait for the answer.
+1. **An expression**, `marked(post.body)`, in code that can wait for it. The values that it uses are passed.
+2. **A function**, when its arguments and its result are plain data and the code that calls it can wait for the answer.
    The program calls it over a local socket.
-2. **Otherwise the function that calls it**, by the same rule, and so on upwards.
-3. **At the top, the route.** A route whose loader, action, endpoint or page holds such code is answered by the
+3. **Otherwise the function that calls it**, by the same rule, and so on upwards.
+4. **At the top, the route.** A route whose loader, action, endpoint or page holds such code is answered by the
    JavaScript server that Fyrqo already builds for the app. The program passes the request on.
 
 The app looks the same from outside in each case. Every value is checked when it crosses: one that is not plain data is an
@@ -92,6 +93,11 @@ Three things need care, and an app that would behave differently is refused with
   passed on.
 
 An island whose HTML the target can't make is sent without it, as today.
+
+**The first version** has units 1 to 3. Until the rest is built, the build stops, with the reason, at a handler that would
+have to stay as a whole (unit 4), at code there that needs the request or a store, and at state that both sides would keep.
+An answer is checked to be plain data, and not yet against the declared type: as on the TypeScript runtime, a type that
+says something else than the function gives is not noticed.
 
 ### 5. npm packages
 

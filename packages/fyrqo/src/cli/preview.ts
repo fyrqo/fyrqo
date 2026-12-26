@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { ownBun } from '#adapters/utils/own-bun'
 import { staticFolder } from '#adapters/utils/paths'
 import { PREVIEW_HOST } from '#config/defaults'
 import { pageAt } from '#i18n/resolve'
@@ -197,6 +198,7 @@ function previewRust(config: ResolvedConfig, wanted: number, attempts: number, h
       env: {
         ...process.env,
         ...bindingsFor(config.env, process.env),
+        ...ownBun(),
         FYRQO_DIST: config.outDir,
         FYRQO_PREVIEW_PORT_ATTEMPTS: String(attempts),
       },

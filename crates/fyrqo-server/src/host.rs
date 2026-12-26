@@ -312,12 +312,13 @@ async fn wind_down(srv: &Server, jobs: &crate::jobs::Jobs, timeout: Duration, de
     stop_app(srv, deadline).await;
 }
 
-/// The app's `onStop` (RFC 0031 §5), then the last of the telemetry, both by `deadline`: a collector that is away never
-/// takes the time the app needs.
+/// The app's `onStop` (RFC 0031 §5), then the end of its JavaScript and the last of the telemetry, all by `deadline`: a
+/// collector that is away never takes the time the app needs.
 async fn stop_app(srv: &Server, deadline: tokio::time::Instant) {
     if tokio::time::timeout_at(deadline, srv.on_stop()).await.is_err() {
         eprintln!("[fyrqo] shutdown timeout: onStop did not finish in time");
     }
+    srv.stop_beside(deadline).await;
     srv.stop_telemetry(deadline.saturating_duration_since(tokio::time::Instant::now())).await;
 }
 

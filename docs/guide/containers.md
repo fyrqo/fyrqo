@@ -152,6 +152,16 @@ ENTRYPOINT ["/app/server/app"]
 `rustAdapter({ docker: { image, port, user } })` changes the base image, the port and the user;
 `docker: false` writes no Dockerfile.
 
+An app with code that [stays JavaScript](/docs/rust-backend#npm-packages) needs Bun in its image. The Dockerfile then
+copies it from `oven/bun:1` (`docker: { bun }` names another image), and `node_modules/` when a package can't be part of
+`beside.js`. In a Dockerfile of your own, add:
+
+```dockerfile
+COPY --from=oven/bun:1 /usr/local/bin/bun /usr/local/bin/bun
+```
+
+Bun makes the image about 160 MB larger. An app whose server code all compiles gets none.
+
 The binary links against the C library of the machine that built it. A binary built on a newer system than the
 image fails at start with `GLIBC_… not found`. Debian 12, the image above, has glibc 2.36. To be safe, build inside
 the same Debian release:

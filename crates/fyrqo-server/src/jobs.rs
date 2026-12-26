@@ -97,6 +97,7 @@ impl Server {
     /// The platform of work that is no request (the jobs' runs): the server's `env`, its background tasks.
     pub fn platform(&self) -> Arc<dyn fyrqo::Platform> {
         // The same platform as other work outside a request, so a job's `fetch` keeps `server.fetch`'s limits.
-        Arc::new(ServerPlatform::background(self.env.clone(), self.tasks.clone(), self.outbound.clone()))
+        let platform = ServerPlatform::background(self.env.clone(), self.tasks.clone(), self.outbound.clone());
+        Arc::new(ServerPlatform { beside: self.beside.clone(), ..platform })
     }
 }

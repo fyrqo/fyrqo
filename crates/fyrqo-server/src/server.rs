@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 use tokio_util::task::TaskTracker;
 
 mod check;
@@ -110,6 +111,8 @@ pub struct Server {
     pub(crate) telemetry: Option<Arc<Telemetry>>,
     /// Where the app's `init` stands.
     init: init::Init,
+    /// The JavaScript of the app that runs beside it.
+    pub(crate) beside: Option<Arc<crate::beside::Beside>>,
     /// `onStart` (RFC 0031 §5) is running: readiness says `starting`, and requests wait for `life_done`.
     life_starting: AtomicBool,
     life_done: tokio::sync::Notify,
@@ -178,6 +181,12 @@ impl Drop for Unsent {
 /// A variable from the server's `env` bindings or the process, when set and not empty.
 fn setting(options: &ServeOptions, name: &str) -> Option<String> {
     options.env.get(name).cloned().or_else(|| std::env::var(name).ok()).filter(|v| !v.is_empty())
+}
+
+/// The JavaScript in `file`, which starts with the server.
+fn beside_of(file: &str, options: &ServeOptions) -> Arc<crate::beside::Beside> {
+    let pause = Duration::from_millis(options.restart_delay.unwrap_or(d::WORKER_RESTART_DELAY));
+    crate::beside::Beside::new(file, setting(options, d::ENV_BUN), pause)
 }
 
 /// Writes the line of each request to stdout: as text, or as JSON.
@@ -251,6 +260,7 @@ impl Server {
             }
         });
         let init = init::Init::new(app.has_init());
+        let beside = app.beside().map(|file| beside_of(file, &options));
         let as_text = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
             .map(|o| o.get("format").and_then(|v| v.as_str()) == Some("text"));
         let json_log = as_text == Some(false);
@@ -300,6 +310,7 @@ impl Server {
             capacity: crate::capacity::Capacity::from_options(&options).map(Arc::new),
             telemetry: telemetry.map(Arc::new),
             init,
+            beside,
             life_starting: AtomicBool::new(false),
             life_done: tokio::sync::Notify::new(),
             outbound: Arc::new(crate::outbound::Client::new(options.fetch.as_ref())),
@@ -329,7 +340,7 @@ impl Server {
         self
     }
 
-    /// Runs the app's `onStart` (RFC 0031 §5): servers await it once every listener is open, and readiness says
+    /// Starts the JavaScript beside the app, if it has some, and runs its `onStart` (RFC 0031 §5): servers await it once every listener is open, and readiness says
     /// `starting` meanwhile; an `Err` stops the start.
     ///
     /// The app's one start is made now, with the server's `env`: a request the listeners take before the returned
@@ -339,7 +350,13 @@ impl Server {
         self.life_starting.store(true, Ordering::SeqCst);
         let started = self.app.on_start(&self.env);
         async move {
-            let started = started.await;
+            let started = match &self.beside {
+                Some(beside) => match beside.start().await {
+                    Ok(()) => started.await,
+                    failed => failed,
+                },
+                None => started.await,
+            };
             self.life_starting.store(false, Ordering::SeqCst);
             self.life_done.notify_waiters();
             started
@@ -362,10 +379,19 @@ impl Server {
         self.app.on_stop(&self.env).await;
     }
 
+    /// Ends the JavaScript beside the app: after `onStop`, which may call it. It has half of the time until `deadline`:
+    /// a Bun that computes without an end takes nothing from what comes after it.
+    pub(crate) async fn stop_beside(&self, deadline: tokio::time::Instant) {
+        if let Some(beside) = &self.beside {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            beside.stop(deadline - left / 2).await;
+        }
+    }
+
     /// The platform of work outside a request: `init`, and what a request's platform starts from.
     fn background(&self) -> ServerPlatform {
         let platform = ServerPlatform::background(self.env.clone(), self.tasks.clone(), self.outbound.clone());
-        ServerPlatform { json_log: self.json_log, ..platform }
+        ServerPlatform { json_log: self.json_log, beside: self.beside.clone(), ..platform }
     }
 
     pub fn draining(&self) -> bool {

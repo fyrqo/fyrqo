@@ -1,0 +1,20 @@
+/**
+ * Defaults of the JavaScript that runs in Bun beside a Rust server (RFC 0046 §4). Imported directly
+ * (`#config/defaults-beside`), not re-exported.
+ */
+
+/** The variable that names the Bun binary to run; `bun` of the `PATH` without it. */
+export const ENV_BUN = 'FYRQO_BUN'
+/** The variable the server tells Bun its socket in. */
+export const BESIDE_SOCKET_ENV = 'FYRQO_BESIDE_SOCKET'
+/** Milliseconds Bun has to load the app's JavaScript and connect. A server whose Bun takes longer does not start. */
+export const BESIDE_START_TIMEOUT = 30_000
+/** Bytes the arguments of one call take at most, and its result. */
+export const BESIDE_FRAME_BYTES = 32 * 1024 * 1024
+/** Names of errors from JavaScript that a Rust server keeps. An error with one more is an `Error`. */
+export const BESIDE_ERROR_NAMES = 1000
+
+/** What a Rust build does with code it can't compile: `beside` keeps it JavaScript, `refuse` stops the build. */
+export const BACKEND_JAVASCRIPT = 'beside' as const
+/** Where the Dockerfile of `rustAdapter()` takes Bun from, for an app with code that stays JavaScript beside its Rust server. */
+export const BUN_DOCKER_IMAGE = 'oven/bun:1'
