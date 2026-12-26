@@ -177,7 +177,7 @@ The build knows what the server's form has, and stops for a function that you im
 
 ## Calls at the same time
 
-**A program** answers one call at a time in each of its processes. There is one process at first, a further one when all are busy, and only one again after half a minute without work. `duoryn.processes` sets the most there can be. Without it, it is the number of processors less the tenth that the server leaves free, shared between the [workers](/docs/deployment#capacity) of the server. Up to 1,000 calls wait for a free process, and the next one is an error.
+**A program** answers one call at a time in each of its processes. There is one process at first, a further one when all are busy, and only one again after half a minute without work. `duoryn.processes` sets the most there can be in the whole server. Without it, it is the number of processors less the tenth that the server leaves free. The [workers](/docs/deployment#capacity) of the server share them, and each has at least one. Up to 1,000 calls wait for a free process, and the next one is an error.
 
 A call may take 30 seconds. After that its process ends and the call fails with an error that names the setting. `duoryn.timeLimit` changes it, in milliseconds. With `false` the server waits as long as a call takes, and a program ends one by itself after a day. A call that failed because its process ended is never made again by itself, because the function may have written something already.
 

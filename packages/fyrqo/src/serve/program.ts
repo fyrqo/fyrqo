@@ -29,7 +29,7 @@ export interface ProgramOptions {
   language: string
   /** The key of its settings in the config: `duoryn`. */
   settings: string
-  /** The most processes of it. Without: the processors, less the part that the server leaves free. */
+  /** The most processes of it, in the whole server. Without: the processors, less the part that the server leaves free. */
   processes?: number | undefined
   /** Milliseconds a call may take, 0 for the longest time that a program can watch itself: a day. */
   timeLimit: number
@@ -74,11 +74,13 @@ interface Lane extends Started {
   since: number
 }
 
-/** The processors for programs of one worker of this server, whole and at least one. */
-function processors(): number {
-  const all = availableCpu(Math.max(1, availableParallelism())) * (1 - SERVER_RESERVE)
-  const workers = Number(process.env[ENV_WORKERS]) || 1
-  return Math.max(1, Math.floor(all / workers))
+/**
+ * How many processes this worker of the server may start: its share of `processes` or, without that, of the processors
+ * less the part that the server leaves free. At least one.
+ */
+function share(processes: number | undefined): number {
+  const all = processes ?? availableCpu(Math.max(1, availableParallelism())) * (1 - SERVER_RESERVE)
+  return Math.max(1, Math.floor(all / (Number(process.env[ENV_WORKERS]) || 1)))
 }
 
 /** Starts the program, which connects to the socket at `path`. */
@@ -129,7 +131,7 @@ export class Program {
   private sweep: ReturnType<typeof setTimeout> | undefined
 
   constructor(private readonly options: ProgramOptions) {
-    this.most = options.processes ?? processors()
+    this.most = share(options.processes)
     this.idle = options.idle ?? DUORYN_IDLE
     this.limit = options.timeLimit || DUORYN_LONGEST
   }

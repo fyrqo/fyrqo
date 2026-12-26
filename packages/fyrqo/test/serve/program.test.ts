@@ -6,6 +6,7 @@ import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ENV_WORKERS } from '#config/defaults'
 import { DUORYN_QUEUE } from '#config/defaults-duoryn'
 import { Program, type ProgramOptions } from '#serve/program'
 
@@ -111,6 +112,20 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
     await call(none, 'pid')
     await until(() => none.pids.length === 0)
     expect(await call(none, 'echo', 2)).toEqual([2])
+  })
+
+  test('has its part of the limit of the whole server, and at least one process', async () => {
+    const most = async (name: string, value: string, processes?: number): Promise<number> => {
+      const before = process.env[name]
+      process.env[name] = value
+      const program = start({ processes })
+      if (before === undefined) delete process.env[name]
+      else process.env[name] = before
+      const pids = Array.from({ length: 12 }, () => call(program, 'slow', 60))
+      return new Set(await Promise.all(pids)).size
+    }
+    expect(await most(ENV_WORKERS, '2', 6)).toBe(3)
+    expect(await most(ENV_WORKERS, '8', 6)).toBe(1)
   })
 
   test('that stops takes only its own call with it, and the call is not made again', async () => {

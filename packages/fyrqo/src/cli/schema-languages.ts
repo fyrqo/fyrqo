@@ -39,7 +39,7 @@ export const duorynSpec: Spec = {
       type: 'number',
       integer: true,
       min: 1,
-      doc: 'The most processes that run the functions beside a server, where Duoryn is a program of its own. Each has one call at a time: one starts with the first call, more when all are busy. Default: the processors, less the tenth that the server leaves free.',
+      doc: 'The most processes that run the functions beside a server, where Duoryn is a program of its own. The workers of the server share them. Each has one call at a time: one starts with the first call, more when all are busy. Default: the processors, less the tenth that the server leaves free.',
     },
     timeLimit: {
       type: 'union',
