@@ -14,8 +14,8 @@ use std::sync::Arc;
 mod checked;
 mod crossing;
 mod deep;
+mod items;
 mod json;
-mod letters;
 mod module;
 mod part;
 mod text;
@@ -24,8 +24,8 @@ pub use checked::{Fault, fields_of, kind, object};
 pub(crate) use crossing::{arguments, assert_plain};
 pub(crate) use deep::each_leaf;
 pub use deep::{List, Object};
+pub use items::Items;
 pub use json::{from_json, from_json_with, json_parse, parse};
-pub use letters::Letters;
 pub use module::{Constant, Localized, Module};
 pub use part::Str;
 pub use text::Text;
@@ -135,6 +135,7 @@ impl Value {
         serde_json::from_value(json)
     }
 
+    #[inline]
     pub fn is_nullish(&self) -> bool {
         matches!(self, Value::Undefined | Value::Null)
     }
@@ -258,7 +259,7 @@ impl Value {
         match (self, key) {
             // The common read, `items[i]`, without the text of the number.
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            (Value::Array(items), Value::Number(n)) if letters::is_position(*n) => {
+            (Value::Array(items), Value::Number(n)) if items::is_position(*n) => {
                 items.get(*n as usize).cloned().unwrap_or_default()
             }
             _ => self.index_any(key),
@@ -603,6 +604,17 @@ fn add_any(a: &Value, b: &Value) -> Value {
         Value::str(s)
     } else {
         Value::Number(a.to_number() + b.to_number())
+    }
+}
+/// `a += b` of JavaScript, in the place that has `a`: a loop that adds numbers makes no new value for each.
+impl std::ops::AddAssign<&Value> for Value {
+    #[inline]
+    fn add_assign(&mut self, b: &Value) {
+        if let (Value::Number(a), Value::Number(b)) = (&mut *self, b) {
+            *a += b;
+        } else {
+            *self = add_any(self, b);
+        }
     }
 }
 /// `x++` where `x` may hold text: the number it reads as, and `by`.

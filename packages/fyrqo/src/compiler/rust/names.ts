@@ -5,6 +5,7 @@
 
 import type { Place } from '../targets/form.ts'
 import type { Node, Scope } from './emit.ts'
+import type { Kept } from './loop-reads.ts'
 import { namesIn } from './nodes.ts'
 
 /**
@@ -67,10 +68,10 @@ export const isLocalized = (place: Place): boolean =>
 export const isBorrowed = (place: Place): boolean =>
   place.is === 'text' || (place.is === 'constant' && place.kept === 'shared')
 
-/** What a loop knows of the text that is held by `name`: see `letters.ts`. */
-export function lettersOf(name: string, scope: Scope): string | undefined {
-  const b = scope.get(`\0letters:${name}`)
-  return b?.kind === 'letters' && b.of === scope.get(name) ? b.variable : undefined
+/** The variable for what a loop has found out about the value that `name` holds: see `loop-reads.ts`. */
+export function keptOf(as: Kept, name: string, scope: Scope): string | undefined {
+  const b = scope.get(`\0${as}:${name}`)
+  return b?.kind === 'kept' && b.of === scope.get(name) ? b.variable : undefined
 }
 
 /** Clones the locals a closure body uses, so the closure can own them. */
@@ -83,8 +84,6 @@ export function captures(nodes: (Node | null | undefined)[], scope: Scope): stri
     // Module constants and image imports are calls, not locals: nothing to capture.
     const local = b?.kind === 'value' ? localOf(b.at) : undefined
     if (local !== undefined) taken.push(local)
-    const letters = lettersOf(name, scope)
-    if (letters !== undefined) taken.push(letters)
     if (b?.kind === 'signal' || b?.kind === 'accessor' || b?.kind === 'store')
       taken.push(b.variable)
     // The context may have two names.

@@ -117,25 +117,62 @@ describe('a variable that holds nothing but numbers is one in Rust', () => {
   })
 })
 
-test('what a loop finds out about a text is kept beside it, as long as the text stays', () => {
-  const kept = (body: string): number => rustOf(body).match(/Letters::default\(\)/g)?.length ?? 0
-  const code = rustOf("for (let i = 0; i < text.length; i++) if (text[i] === ',') act(1)")
-  expect(code).toMatch(
-    /let (__letters\d) = .*v_text\.read_length\(&\1\)\?.*v_text\.read_letter\(&\1, /s,
-  )
-  // One for all loops inside of each other.
-  expect(kept('while (n) { while (text[n]) { act(text.length) } }')).toBe(1)
-  for (const other of [
-    'while (n) { act(text[0]) }',
-    'let t = text; while (t.length) { t = t.slice(1) }',
-    'for (const x of xs) act(text[x])',
-    'while (n) { const t = xs.a; if (t.length) break }',
-  ])
-    expect([other, kept(other)]).toEqual([other, 0])
-  // Another value in each turn has its own in each turn.
-  expect(rustOf('while (n) { const t = act(1); while (t.length) { act(1) } }')).toMatch(
-    /while .*let v_t: .*Letters::default\(\)/s,
-  )
+describe('what a loop finds out about a value is kept beside it', () => {
+  const kept = (body: string): string[] =>
+    [...rustOf(body).matchAll(/Items::of\(&v_(\w+)\)|= v_(\w+)\.to_number\(\);/g)].map(
+      ([, items, number]) => (items ? `${items}[]` : `${number}`),
+    )
+
+  test('a list or a text that it reads by position', () => {
+    const code = rustOf("for (let i = 0; i < text.length; i++) if (text[i] === ',') act(xs[i])")
+    expect(code).toMatch(
+      /let (__items\d) = fyrqo::js::Items::of\(&v_text\);.*while \(v_i < \1\.count\(\)\?\).*if \1\.is\(v_i, ","\)\?/s,
+    )
+    expect(code).toMatch(/f_act\(__items\d\.at\(v_i, &mut fyrqo::Value::Undefined\)\?\.clone\(\)\)/)
+    // One for all loops inside of each other.
+    expect(kept('while (n) { while (text[n]) { act(text.length) } }')).toEqual(['text[]'])
+    // Another value in each turn has its own in each turn.
+    expect(rustOf('while (n) { const t = act(1); while (t.length) { act(1) } }')).toMatch(
+      /while .*let v_t: .*Items::of\(&v_t\)/s,
+    )
+  })
+
+  test('the number of what it calculates with', () => {
+    expect(rustOf('for (let i = 0; i < n; i++) act(i)')).toMatch(
+      /let (__number\d): f64 = v_n\.to_number\(\);.*while \(v_i < \1\)/s,
+    )
+    // As text, or as `true`, it is what it was.
+    expect(rustOf('for (let i = 0; i < n; i++) { act(n + i); if (n) act(n === i) }')).toMatch(
+      /js::add\(&v_n.*if v_n\.clone\(\)\.truthy\(\).*strict_eq\(&v_n, /s,
+    )
+    // Two texts are compared as such.
+    expect(rustOf('while (n < text) act(1)')).toContain('while fyrqo::js::lt(&v_n, &v_text)')
+  })
+
+  test('only of one that it neither changes nor hands to code that runs later', () => {
+    for (const body of [
+      'while (n) { act(text[0]) }',
+      'let t = text; while (t.length) { t = t.slice(1) }',
+      'for (const x of xs) act(text[x])',
+      'while (n) { const t = xs.a; if (t.length) break }',
+      'let i = 0; let t = n; while (i < t) { t = text; i++ }',
+    ])
+      expect([body, kept(body)]).toEqual([body, []])
+    expect(
+      loader(
+        'const t = ctx.params.a; for (let i = 0; i < t.length; i++) ctx.defer(async () => { await load(t[i]) }); return 1',
+      ),
+    ).not.toContain('Items::of')
+  })
+
+  test('a sum is added to where it is', () => {
+    expect(rustOf('let s = 0; for (let i = 0; i < 9; i++) s += xs[i] ?? 0')).toMatch(
+      /v_s \+= __items\d\.at\(v_i, &mut fyrqo::Value::Undefined\)\?\.or\(&fyrqo::Value::Number\(0\.0\)\);/,
+    )
+    expect(rustOf('let s = n; s += s; for (const x of xs) s += x')).toMatch(
+      /v_s \+= &v_s\.clone\(\);.*v_s \+= &v_x;/s,
+    )
+  })
 })
 
 describe('a function that runs later sees what JavaScript shows it', () => {

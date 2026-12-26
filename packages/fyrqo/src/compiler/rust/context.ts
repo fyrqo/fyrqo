@@ -7,7 +7,7 @@ import { unwrapTs } from '../ast.ts'
 import type { Refusal } from '../targets/rule.ts'
 import type { EmitContext, FnState, Node, Receiver, Scope } from './emit.ts'
 import { CTX_OPAQUE } from './members.ts'
-import { lettersOf, localOf } from './names.ts'
+import { localOf } from './names.ts'
 import { receiver, rustStr } from './print.ts'
 import { CONTEXT, notPortableBinding } from './rules/context.ts'
 
@@ -217,7 +217,7 @@ export function deferCall(em: ContextEmitter, e: Node, c: string, scope: Scope):
       // An expression has its value now, and a function reads the variable when it runs.
       if (b?.kind === 'value' && b.mutable && fnArg && em.changesLater(name, arg))
         em.fail(arg, CONTEXT.deferChanges(name))
-      if (b?.kind === 'value') return [localOf(b.at), lettersOf(name, scope)]
+      if (b?.kind === 'value') return [localOf(b.at)]
       return b?.kind === 'ctx' || b?.kind === 'store' ? [b.variable] : []
     })
     .filter((r, i, all) => r !== undefined && all.indexOf(r) === i && r !== c)

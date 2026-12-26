@@ -107,7 +107,7 @@ test('an assignment goes to a variable, a text that grows or the `let` of a modu
   const set = (place: Place, operator?: Assignment): string =>
     block([{ op: 'set', place, operator, value: x, at: 0 }])
   expect(set(user)).toBe('v_user = x;')
-  expect(set(user, '+')).toBe('v_user = fyrqo::js::add(&v_user, &x);')
+  expect(set(user, '+')).toBe('v_user += &x;')
   expect(set(user, '??')).toBe('if v_user.is_nullish() { v_user = x; }')
   expect(set({ is: 'text', name: 'v_csv' }, '+')).toBe('v_csv.push(&x);')
   const shared: Place = { is: 'module', name: 'st_n', start: 'n_start' }

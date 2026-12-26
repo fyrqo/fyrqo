@@ -60,7 +60,7 @@ import { growing } from './growing.ts'
 import { pageLocale } from './i18n.ts'
 import { isFresh, isPlain, knownOf } from './known.ts'
 import { changesLater } from './later.ts'
-import { lettersIn } from './letters.ts'
+import { keeping, keptIn } from './loop-reads.ts'
 import {
   BINDING_RESULTS,
   contextMember,
@@ -76,7 +76,7 @@ import {
   unwrapChain,
   withContextFields,
 } from './members.ts'
-import { ident, isLocalized, lettersOf, variable } from './names.ts'
+import { ident, isLocalized, keptOf, variable } from './names.ts'
 import { isFn, LOOPS, literal } from './nodes.ts'
 import { chainOf, specialIn } from './outline.ts'
 import { jsx } from './pages.ts'
@@ -174,8 +174,8 @@ export type Binding =
   | { kind: 'store'; variable: string; shape: StoreShape }
   /** Inside a store's computeds, getters and actions: one of its own names, over its slots (`__s`). */
   | { kind: 'storeLocal'; member: StoreMember }
-  /** Not of the app: a variable for what a loop finds out about the text that `of` holds (`letters.ts`). */
-  | { kind: 'letters'; variable: string; of: Binding }
+  /** Not of the app: a variable for what a loop finds out about the value that `of` holds (`loop-reads.ts`). */
+  | { kind: 'kept'; variable: string; of: Binding }
   | { kind: 'type' }
 
 export class Scope {
@@ -466,13 +466,14 @@ export class Emitter {
     const e = unwrapTs(node)
     const known = knownOf(e, scope)
     const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
-    return { value: b?.kind === 'value' ? this.named(e, b) : this.value(node, scope), known }
+    return { value: b?.kind === 'value' ? this.named(e, b, scope) : this.value(node, scope), known }
   }
 
   /** The value that the name `e` holds. */
-  private named(e: Node, b: Extract<Binding, { kind: 'value' }>): Value {
+  private named(e: Node, b: Extract<Binding, { kind: 'value' }>, scope: Scope): Value {
     if (isLocalized(b.at)) pageLocale(this, e, e.name)
-    return { op: 'name', place: b.at, changes: b.mutable === true, at: e.start }
+    const counted = keptOf('number', e.name, scope)
+    return { op: 'name', place: b.at, changes: b.mutable === true, counted, at: e.start }
   }
 
   /** What the code says at `node`, for the message of an error: `user.name`. */
@@ -666,7 +667,7 @@ export class Emitter {
     }
     switch (b.kind) {
       case 'value': {
-        const value = this.named(e, b)
+        const value = this.named(e, b, scope)
         return isPartial(b.shape) ? this.fail(e, VALUES.notCopied(name)) : value
       }
       case 'signal':
@@ -751,8 +752,8 @@ export class Emitter {
     if (why !== undefined) this.fail(e, why)
   }
 
-  private letters(of: Node, scope: Scope): string | undefined {
-    return of.type === 'Identifier' ? lettersOf(of.name, scope) : undefined
+  private items(of: Node, scope: Scope): string | undefined {
+    return of.type === 'Identifier' ? keptOf('items', of.name, scope) : undefined
   }
 
   private member(e: Node, scope: Scope): Value {
@@ -791,15 +792,15 @@ export class Emitter {
       const why = inherited(prop)
       if (why) this.fail(e.property, why)
       const { value, known } = this.link(obj, e.optional, scope, e)
-      const letters = prop === 'length' ? this.letters(obj, scope) : undefined
-      return { op: 'field', of: value, known, name: prop, letters, at: e.property.start }
+      const items = prop === 'length' ? this.items(obj, scope) : undefined
+      return { op: 'field', of: value, known, name: prop, items, at: e.property.start }
     }
     const why = inherited(memberName(e) ?? '')
     if (why) this.fail(e.property, why)
     const { value, known } = this.link(obj, e.optional, scope, e)
     const index = this.value(e.property, scope)
-    const letters = this.letters(obj, scope)
-    return { op: 'item', of: value, known, index, letters, at: e.property.start }
+    const items = this.items(obj, scope)
+    return { op: 'item', of: value, known, index, items, at: e.property.start }
   }
 
   private args(e: Node, scope: Scope): Value[] {
@@ -1671,13 +1672,13 @@ export class Emitter {
     const loop: Breakable = { label: undefined, loop: true, name, updates }
     if (s.type === 'ForOfStatement') return this.forOf(s, loop, scope)
     if (this.ctx.typed) return this.counts(s, loop, scope)
-    const read = lettersIn(s, scope)
-    if (read.length === 0) return this.counts(s, loop, scope)
+    const kept = keptIn(s, scope)
+    if (kept.length === 0) return this.counts(s, loop, scope)
     const inner = scope.child()
-    const keeps = read.map(({ name, of }): Step => {
-      const variable = this.uid('__letters')
-      inner.set(`\0letters:${name}`, { kind: 'letters', variable, of })
-      return { op: 'keep', name: variable, value: leaf('fyrqo::js::Letters::default()') }
+    const keeps = kept.map(({ name, as, of }): Step => {
+      const variable = this.uid(`__${as}`)
+      inner.set(`\0${as}:${name}`, { kind: 'kept', variable, of })
+      return { op: 'rust', code: keeping(as, variable, of.at) }
     })
     return { op: 'block', steps: [...keeps, this.counts(s, loop, inner)] }
   }
