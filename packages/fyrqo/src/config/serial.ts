@@ -12,6 +12,7 @@
  * is one of them is written as that number alone. Nodes are numbered depth first, parts in order (an object's in
  * `Object.keys` order, a map's key before its value), and equal strings, numbers, booleans and `null`s share one.
  */
+import { setField } from './field.ts'
 import { isPlainObject } from './guards.ts'
 
 declare const __FYRQO_BROWSER__: true | undefined
@@ -110,7 +111,7 @@ export function serialize(value: unknown, exact?: boolean): unknown[] | number {
     }
     if (isPlainObject(v)) {
       const out: Record<string, number> = {}
-      for (const key of Object.keys(v)) out[key] = index(v[key], at(where, `.${key}`))
+      for (const key of Object.keys(v)) setField(out, key, index(v[key], at(where, `.${key}`)))
       return out
     }
     if (typeof __FYRQO_BROWSER__ === 'undefined' && exact)
@@ -161,14 +162,7 @@ export function deserialize(form: unknown): unknown {
     if (n === null || typeof n !== 'object') return keep(i, n)
     if (!Array.isArray(n)) {
       const out = keep<Record<string, unknown>>(i, {})
-      // Defined, not assigned: a `__proto__` key is a field, never the object's prototype.
-      for (const [k, j] of Object.entries(n))
-        Object.defineProperty(out, k, {
-          value: at(j),
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        })
+      for (const [k, j] of Object.entries(n)) setField(out, k, at(j))
       return out
     }
     const [tag, ...rest] = n

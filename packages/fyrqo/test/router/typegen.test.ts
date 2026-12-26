@@ -52,6 +52,10 @@ describe('patternParams', () => {
       '/books/[[edition]]': [{ name: 'edition', kind: 'optional' }],
       '/books': [],
       '/record/[id]': [{ name: 'id', kind: 'required' }],
+      '/names/[__proto__]/[toString]': [
+        { name: '__proto__', kind: 'required' },
+        { name: 'toString', kind: 'required' },
+      ],
     })
   })
 })
