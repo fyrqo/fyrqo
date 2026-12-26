@@ -15,6 +15,7 @@ import {
   connect,
   webTransport,
 } from '../../src/realtime/index.ts'
+import { leavePage } from '../store/as-server.ts'
 
 const chat = channel({
   client: { say: s.string() },
@@ -26,7 +27,9 @@ type Chat = typeof chat
 const real = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket }
 /** What was opened from here on, by URL. */
 let opened: string[] = []
+let back = () => {}
 beforeEach(() => {
+  back = leavePage()
   opened = []
   globalThis.fetch = Object.assign(
     (input: string | URL | Request, init?: RequestInit) => {
@@ -42,7 +45,10 @@ beforeEach(() => {
     }
   }
 })
-afterEach(() => Object.assign(globalThis, real))
+afterEach(() => {
+  Object.assign(globalThis, real)
+  back()
+})
 
 /** All an island does with a connection, and what it can see of it. */
 function use(c: Connection<Chat>): string {

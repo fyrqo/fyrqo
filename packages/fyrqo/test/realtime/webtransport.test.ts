@@ -1,5 +1,4 @@
 import { afterEach, expect, jest, test } from 'bun:test'
-import { getEventListeners } from 'node:events'
 import { REALTIME_CLOSE_TIMEOUT } from '#config/defaults'
 import { s } from '#openapi'
 import { createHandler } from '#server'
@@ -324,18 +323,28 @@ test('what was sent just before close() arrives, and only then the session ends'
   expect(log.slice(4).sort()).toEqual(['closed', 'left'])
 })
 
+/** Knows how many functions listen, also where a browser test before has replaced the runtime's own class. */
+class Counted extends EventTarget {
+  readonly heard = new Set<EventListenerOrEventListenerObject>()
+
+  override addEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: AddEventListenerOptions | boolean,
+  ): void {
+    super.addEventListener(type, listener, options)
+    if (!listener) return
+    this.heard.add(listener)
+    const over = typeof options === 'object' ? options.signal : undefined
+    over?.addEventListener('abort', () => this.heard.delete(listener))
+  }
+}
+
 /** A browser's page, as far as the client looks at it. The app's own functions hear of its end, too. */
 function browserPage() {
   const { document: before, addEventListener } = globalThis
-  const [window, document] = [
-    new EventTarget(),
-    Object.assign(new EventTarget(), { hidden: false }),
-  ]
+  const [window, document] = [new Counted(), Object.assign(new Counted(), { hidden: false })]
   Object.assign(globalThis, { document, addEventListener: window.addEventListener.bind(window) })
-  const counted = [
-    [window, 'pagehide'],
-    [document, 'visibilitychange'],
-  ] as const
   return {
     window,
     document,
@@ -346,7 +355,7 @@ function browserPage() {
       document.hidden = true
       document.dispatchEvent(new Event('visibilitychange'))
     },
-    listeners: () => counted.map(([target, type]) => getEventListeners(target, type).length),
+    listeners: () => [window.heard.size, document.heard.size],
     [Symbol.dispose]: () => void Object.assign(globalThis, { document: before, addEventListener }),
   }
 }

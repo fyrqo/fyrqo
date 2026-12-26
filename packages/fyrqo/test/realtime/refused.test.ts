@@ -13,6 +13,7 @@ import {
   type State,
 } from '../../src/realtime/index.ts'
 import { SocketShim } from '../../src/serve/websocket.ts'
+import { leavePage } from '../store/as-server.ts'
 
 const chat = channel({
   client: { say: s.string(), fail: s.string() },
@@ -68,9 +69,12 @@ function serve() {
   })
 }
 
-const real = { document: globalThis.document, fetch: globalThis.fetch }
+const real = { fetch: globalThis.fetch }
+/** A refused connection asks again when the page changes: none of these is to hear of the pages of another test. */
+let back = () => {}
 
 beforeEach(() => {
+  back = leavePage()
   signedIn = false
   opened = []
   said = []
@@ -80,6 +84,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   Object.assign(globalThis, real)
+  back()
   await server.stop(true)
   resetChannels()
 })
