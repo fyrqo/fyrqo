@@ -568,9 +568,14 @@ desktop and mobile apps, Cloudflare Workers and Windows, where no Bun can run be
 One Bun process runs all of it. When that one is busy the whole time, `backend: { processes: 2 }` in `fyrqo.config.ts`
 starts a second.
 
-Two processes do twice the work of one when the functions compute, and about half as much again when they are short.
-Each takes 25 MB when it starts and 40 to 65 MB under load, and what the modules of the app need comes on top. So one is
-the default, and a server with little to do gains nothing from a second.
+One is the default: a server with little to do gains nothing from a second, and each takes memory of its own. This is
+`examples/rust-app` on a machine with 12 cores, which it shared with the clients that asked, 64 at once:
+
+| Processes | A short function | One that computes for 1 ms | Memory of the Bun processes after that |
+| --- | --- | --- | --- |
+| 1 | 19,400 requests/s | 1,060 requests/s | 43 MB |
+| 2 | 28,000 requests/s | 2,100 requests/s | 83 MB |
+| 4 | 30,000 requests/s | 4,100 requests/s | 166 MB |
 
 A call goes to the process that has the fewest at work. One that ends takes only its own calls with it, and the others
 go on, so the 503 below comes only when none runs.

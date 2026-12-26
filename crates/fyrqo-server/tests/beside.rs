@@ -2,6 +2,8 @@
 //! side ends. `packages/fyrqo/test/serve/beside.test.ts` has what the JavaScript side does by itself.
 #![cfg(all(unix, feature = "beside"))]
 
+#[path = "beside/load.rs"]
+mod load;
 #[path = "beside/routes.rs"]
 mod routes;
 
@@ -134,6 +136,20 @@ async fn until(what: &str, mut so: impl AsyncFnMut() -> bool) {
         assert!(Instant::now() < limit, "not {what} in 20 s");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+}
+
+/// Runs `test` on workers and a thread of its own: workers that spin run no timer, and only another thread can tell.
+fn in_time<F: Future<Output = ()>>(limit: Duration, test: impl FnOnce() -> F + Send + 'static) {
+    let (done, ended) = std::sync::mpsc::channel();
+    let running = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().unwrap();
+        runtime.block_on(test());
+        let _ = done.send(());
+    });
+    if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = ended.recv_timeout(limit) {
+        panic!("the server hangs");
+    }
+    running.join().unwrap();
 }
 
 /// What tells two values apart: `undefined`, `NaN` and `-0` have forms of their own.
