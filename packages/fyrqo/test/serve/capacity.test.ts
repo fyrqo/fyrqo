@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cgroupPaths, cpuAllowance } from '#config'
 import { parseArgs, withDeployArgs } from '../../src/serve/args.ts'
-import { Capacity } from '../../src/serve/capacity.ts'
+import { Capacity, type CpuClocks, watchCpu } from '../../src/serve/capacity.ts'
 import { createServer } from '../../src/serve/server.ts'
 import {
   parseWorkers,
@@ -134,6 +134,98 @@ describe('admission (RFC 0026)', () => {
     c.adjust(1 / 16, 0.3, 1500)
     c.adjust(1 / 16, 0.3, 0)
     expect([c.limit, c.admit()]).toEqual([Number.POSITIVE_INFINITY, true])
+  })
+
+  test('quick requests, over the target one at a time: the server rests as long as the share asks for', async () => {
+    const c = new Capacity(0.1, 100)
+    expect(c.admit()).toBe(true)
+    c.release()
+    // All of its time at a target of 90%: a rest comes first, and who waited runs after it, in turn.
+    c.adjust(1)
+    const [first, second] = [c.admit(), c.admit()]
+    expect([first, second].every((admitted) => admitted instanceof Promise)).toBe(true)
+    expect(await first).toBe(true)
+    c.release()
+    expect(await second).toBe(true)
+    c.release()
+    // The next rest comes after nine milliseconds of work: until then nobody waits.
+    expect(c.admit()).toBe(true)
+    c.release()
+    // Half as much to do: it rests no more.
+    c.adjust(0.45)
+    await Bun.sleep(20)
+    expect(c.admit()).toBe(true)
+  })
+
+  test('the part of the time in which requests start follows the share, and keeps to the target', async () => {
+    const c = new Capacity(0.5, 100)
+    c.adjust(1)
+    let [rested, waits] = [0, 0]
+    const from = performance.now()
+    while (performance.now() - from < 200) {
+      const admitted = c.admit()
+      if (admitted !== true) {
+        const t = performance.now()
+        expect(await admitted).toBe(true)
+        rested += performance.now() - t
+        waits++
+      }
+      c.release()
+    }
+    // Half of the time, in many short rests. A machine that is busy with others makes them longer, and the time after.
+    expect(waits).toBeGreaterThan(3)
+    expect(rested / (performance.now() - from)).toBeGreaterThan(0.3)
+    expect(rested / (performance.now() - from)).toBeLessThan(0.7)
+  })
+
+  test('a rest refuses nobody: without a place in the queue a request runs at once', () => {
+    const c = new Capacity(0.1, 1)
+    c.adjust(1)
+    expect(c.admit()).toBeInstanceOf(Promise)
+    expect(c.admit()).toBe(true)
+    // The limit still refuses.
+    c.setLimit(1)
+    expect(c.admit()).toBe(false)
+  })
+
+  test('requests that take turns are held back by the limit, without rests', () => {
+    const c = new Capacity(0.1, 100)
+    for (let i = 0; i < 10; i++) c.admit()
+    c.adjust(1)
+    expect(c.limit).toBe(9)
+    c.release()
+    c.release()
+    expect(c.admit()).toBe(true)
+  })
+
+  test('the share is that of all workers, or its own when no answer comes', async () => {
+    /** What a worker that uses all of its cores does when the others say `sum`. */
+    const rests = async (sum: number | undefined): Promise<boolean> => {
+      let used = 0
+      const cpu = (): number => {
+        used += 1_000_000
+        return used
+      }
+      const c = new Capacity(0.1, 10)
+      const told: number[] = []
+      const workers: CpuClocks['workers'] = {
+        count: 4,
+        used: async (share) => {
+          told.push(share)
+          return sum
+        },
+      }
+      const stop = watchCpu(c, { process: cpu, cores: 1, thread: () => 0, workers }, 5)
+      await until(() => told.length > 0)
+      stop()
+      await Bun.sleep(0)
+      expect(told[0]).toBeGreaterThan(1)
+      return c.admit() !== true
+    }
+    // Four workers: the others leave more than the reserve, then as good as nothing.
+    expect(await rests(2.5)).toBe(false)
+    expect(await rests(3.9)).toBe(true)
+    expect(await rests(undefined)).toBe(true)
   })
 
   test('the server: a full queue answers 503 with Retry-After, counted; health and metrics at once', async () => {

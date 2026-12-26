@@ -6,6 +6,7 @@
  */
 import { WORKER_TELL_TIMEOUT } from '#config/defaults-hosts'
 import { isRecord } from '#config/guards'
+import type { ShareSum } from './capacity.ts'
 import { type Counts, readCounts, Tally } from './counts.ts'
 import type { WorkerLine } from './types.ts'
 
@@ -17,6 +18,8 @@ type Message =
   | { fyrqo: 'reply'; n: number; text: string }
   /** What a worker has counted, before it ends. */
   | { fyrqo: 'counted'; text: string }
+  /** The share of its cores a worker has used lately; back comes the sum of what all have said (`server.reserve`). */
+  | { fyrqo: 'share'; share: number }
 
 /** The topic of the servers themselves, beside those of their app: the main process answers it with the sum. */
 const COUNTS = 'counts'
@@ -24,6 +27,7 @@ const COUNTS = 'counts'
 function isMessage(m: unknown): m is Message {
   if (!isRecord(m)) return false
   if (m.fyrqo === 'join') return true
+  if (m.fyrqo === 'share') return typeof m.share === 'number'
   if (typeof m.text !== 'string') return false
   if (m.fyrqo === 'counted') return true
   if (typeof m.n !== 'number') return false
@@ -49,6 +53,7 @@ export function workerRelay<P>(send: (to: P, message: Message) => void): {
   const peers = new Set<P>()
   const open = new Map<number, Open<P>>()
   const tally = new Tally<P>()
+  const shares = new Map<P, number>()
   let count = 0
   // What one that has ended still says was added up already.
   const counted = (peer: P, text: string): void => {
@@ -61,6 +66,12 @@ export function workerRelay<P>(send: (to: P, message: Message) => void): {
     receive(from, message) {
       if (!isMessage(message)) return
       if (message.fyrqo === 'join') return void peers.add(from)
+      if (message.fyrqo === 'share') {
+        shares.set(from, message.share)
+        let share = 0
+        for (const one of shares.values()) share += one
+        return send(from, { fyrqo: 'share', share })
+      }
       if (message.fyrqo === 'reply') {
         const call = open.get(message.n)
         if (!call) return
@@ -94,6 +105,7 @@ export function workerRelay<P>(send: (to: P, message: Message) => void): {
     },
     gone(peer) {
       peers.delete(peer)
+      shares.delete(peer)
       tally.gone(peer)
       for (const call of [...open.values()]) answered(call, peer)
     },
@@ -108,6 +120,8 @@ export interface ServerLine {
   counted(own: Counts): Promise<Counts | undefined>
   /** The last counts of this one, which ends now. */
   ended(own: Counts): void
+  /** Says what share of its cores this one uses; gives the sum of all, `undefined` without an answer until the next. */
+  used: ShareSum
 }
 
 /** A worker's end: the app's line to the other workers, and where what comes for it goes in (`receive`). */
@@ -117,6 +131,7 @@ export function workerLine(
   const waiting = new Map<number, (text: string) => void>()
   let handler: ((topic: string, text: string) => unknown) | undefined
   let counts: (() => Counts | Promise<Counts>) | undefined
+  let summed: ((all?: number) => void) | undefined
   let count = 0
   const call = (
     topic: string,
@@ -162,9 +177,18 @@ export function workerLine(
       const all = await call(COUNTS, JSON.stringify(own), false, WORKER_TELL_TIMEOUT * 2)
       return all ? readCounts(all) : undefined
     },
+    used(share) {
+      summed?.()
+      return new Promise((resolve) => {
+        summed = resolve
+        send({ fyrqo: 'share', share })
+      })
+    },
     ended: (own) => send({ fyrqo: 'counted', text: JSON.stringify(own) }),
     receive(message) {
-      if (!isMessage(message) || message.fyrqo === 'join' || message.fyrqo === 'counted') return
+      if (!isMessage(message)) return
+      if (message.fyrqo === 'share') return summed?.(message.share)
+      if (message.fyrqo === 'join' || message.fyrqo === 'counted') return
       const { n } = message
       if (message.fyrqo === 'reply') {
         const end = waiting.get(n)
