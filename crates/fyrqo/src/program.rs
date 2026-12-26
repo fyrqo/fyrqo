@@ -2,8 +2,10 @@
 //! made by `packages/fyrqo/src/cli/duo-program.ts`, and a JavaScript server calls it with
 //! `packages/fyrqo/src/serve/program.ts`: a call gives the same result and the same errors on both.
 
-use crate::js::{json_parse, number_to_string, thrown};
+use crate::js::{as_it_is, json_parse, number_to_string, thrown};
+use crate::wasm::Library;
 use crate::{Error, Result, Value, defaults as d};
+use std::time::Duration;
 
 /// The program of an app, as the build gives it ([`AppBuilder::program`](crate::AppBuilder::program)).
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +37,8 @@ pub struct Function {
     pub name: &'static str,
     /// How many arguments it takes. JavaScript gives a callback more than that: those are left out.
     pub takes: usize,
+    /// Where it is when it is a part of the server itself. Else it is in the app's [`Program`].
+    pub library: Option<Library>,
 }
 
 impl Function {
@@ -42,6 +46,24 @@ impl Function {
     #[must_use]
     pub fn stopped(&self, message: String, ended: String) -> Error {
         Error::Thrown { name: self.error, message, cause: Some(ended) }
+    }
+
+    /// The error of a call that took longer than `limit`, which `settings` (`duoryn`) says.
+    #[must_use]
+    pub fn late(&self, limit: Duration, settings: &str) -> Error {
+        let limit = limit.as_millis();
+        crate::other(format!("{} did not end within {limit} ms, and was stopped (`{settings}.timeLimit`)", self.name))
+    }
+
+    /// The error of a call that does not even wait, with `most` at the same time.
+    #[must_use]
+    pub fn full(&self, most: usize, settings: &str) -> Error {
+        crate::other(format!(
+            "{}: {} calls of {} functions wait already, with at most {most} at the same time (`{settings}.processes`)",
+            self.name,
+            d::DUORYN_QUEUE,
+            self.language
+        ))
     }
 }
 
@@ -55,7 +77,11 @@ const OK: u8 = b'=';
 /// and a `RangeError` for one that is too large and for a result with a number that JavaScript would round.
 pub async fn call(function: Function, args: &[Value]) -> Result<Value> {
     let Some(platform) = crate::platform::current() else { return Err(no_program(&function)) };
-    let answer = platform.program(function, request(&function, args)?).await?;
+    let request = request(&function, args)?;
+    let answer = match function.library {
+        Some(library) => crate::wasm::call(platform, function, library, request).await?,
+        None => platform.program(function, request).await?,
+    };
     let unread = || crate::other(format!("{}: the answer can't be read", function.name));
     let (&how, json) = answer.split_first().ok_or_else(unread)?;
     let json = std::str::from_utf8(json).map_err(|_| unread())?;
@@ -65,6 +91,15 @@ pub async fn call(function: Function, args: &[Value]) -> Result<Value> {
     }
     exact(json)?;
     json_parse(json)
+}
+
+/// What a function said before it stopped, without the lines that are not the app's (`own`).
+#[doc(hidden)]
+#[must_use]
+pub fn why(said: &str, own: impl Fn(&str) -> bool) -> Option<String> {
+    let said = said.lines().filter(|line| own(line)).collect::<Vec<_>>().join("\n");
+    let said = said.trim_end();
+    (!said.is_empty()).then(|| said.to_string())
 }
 
 /// What a host without programs says of a call ([`Platform::program`](crate::Platform::program)).
@@ -102,12 +137,15 @@ fn exact(json: &str) -> Result<()> {
         let from = at;
         at += 1;
         if byte == b'"' {
-            while let Some(&byte) = bytes.get(at) {
-                at += if byte == b'\\' { 2 } else { 1 };
-                if byte == b'"' {
-                    break;
+            loop {
+                at += as_it_is(&bytes[at.min(bytes.len())..]);
+                match bytes.get(at) {
+                    Some(b'\\') => at += 2,
+                    Some(b'"') | None => break,
+                    Some(_) => at += 1,
                 }
             }
+            at += 1;
         } else if byte == b'-' || byte.is_ascii_digit() {
             while bytes.get(at).is_some_and(|b| b.is_ascii_digit() || b".eE+-".contains(b)) {
                 at += 1;
@@ -150,8 +188,14 @@ fn digits(text: &str) -> String {
 mod tests {
     use super::*;
 
-    const ECHO: Function =
-        Function { language: "Duoryn", error: "DuorynError", unit: "lib/a.echo", name: "echo", takes: 3 };
+    const ECHO: Function = Function {
+        language: "Duoryn",
+        error: "DuorynError",
+        unit: "lib/a.echo",
+        name: "echo",
+        takes: 3,
+        library: None,
+    };
 
     #[test]
     fn a_call_has_one_line_for_each_argument() {

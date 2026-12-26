@@ -113,6 +113,18 @@ pub trait Platform: MaybeSend + MaybeSync {
         let _ = request;
         Box::pin(async move { Err(crate::program::no_program(&function)) })
     }
+    /// Runs `work`, which holds its thread, where it keeps no request waiting: at most `most` at once, or as many as the
+    /// host has processors for. It resolves when the work has begun or waits for its turn, and gives that number back when
+    /// too many wait. A host without threads does it at once (the default).
+    fn apart(
+        &self,
+        most: Option<usize>,
+        work: Box<dyn FnOnce() + Send>,
+    ) -> BoxFuture<'static, std::result::Result<(), usize>> {
+        let _ = most;
+        work();
+        Box::pin(async { Ok(()) })
+    }
     /// Resolves when the visitor of this request has left and the request goes on without them: what
     /// `ctx.request.signal` says. Never (the default) on hosts that drop the request with its visitor.
     fn gone(&self) -> BoxFuture<'static, ()> {

@@ -174,6 +174,7 @@ pub const DUORYN_LISTENS: &str = "fyrqo listens on ";
 pub const DUORYN_LONGEST: u64 = 86_400_000;
 pub const DUORYN_MAIN: &str = "fyrqo-main";
 pub const DUORYN_MARK: &str = "\u{0001}\n";
+pub const DUORYN_MOMENT: u64 = 1;
 pub const DUORYN_MOST_WORKERS: u64 = 512;
 pub const DUORYN_PATIENCE: u64 = 5_000;
 pub const DUORYN_PRIORITY: u64 = 5;

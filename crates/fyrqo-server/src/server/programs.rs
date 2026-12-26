@@ -10,9 +10,7 @@ use std::time::Duration;
 /// the server and each process of the JavaScript have processes of that program, so they share its limit: where the app
 /// does not say one, the processors that the server does not leave free.
 pub(super) fn beside_of(app: &dyn Fetch, options: &ServeOptions) -> (Option<Arc<Beside>>, Option<Arc<Turns>>) {
-    let free = 1.0 - options.reserve.unwrap_or(d::SERVER_RESERVE);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::cast_sign_loss)]
-    let most = ((crate::capacity::cores() as f64 * free) as usize).max(1);
+    let most = crate::capacity::unreserved(options.reserve);
     let processes = app.beside_processes().unwrap_or(usize::try_from(d::BACKEND_PROCESSES).unwrap_or(1)).max(1);
     let program = app.program();
     let pools = processes + usize::from(program.is_some());

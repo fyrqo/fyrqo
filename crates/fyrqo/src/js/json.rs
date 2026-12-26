@@ -1,9 +1,9 @@
-//! `JSON.parse`, straight into a [`Value`].
+//! `JSON.parse`, straight into a [`Value`], and how the texts and numbers of `JSON.stringify` are written.
 
 use super::{Object, Value, thrown};
 use serde::de::{DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
 use serde_json::error::Category;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
 /// Reads one value, and itself again for each one inside: as deep as the thread's stack takes it.
@@ -118,9 +118,111 @@ pub fn json_parse(text: &str) -> crate::Result<Value> {
     })
 }
 
+/// Where the first byte of `text` is that JSON writes in another way in a string: a quote, a backslash or a control
+/// character. Its length when there is none. It looks at eight bytes at once.
+pub(crate) fn as_it_is(text: &[u8]) -> usize {
+    const ONES: u64 = u64::from_ne_bytes([1; 8]);
+    const HIGH: u64 = ONES << 7;
+    // The lowest bit that this sets is right: a wrong one stands only above it.
+    let zero = |word: u64| word.wrapping_sub(ONES) & !word & HIGH;
+    let (words, rest) = text.as_chunks::<8>();
+    for (i, word) in words.iter().enumerate() {
+        let word = u64::from_le_bytes(*word);
+        let control = word.wrapping_sub(ONES * 0x20) & !word & HIGH;
+        let found = control | zero(word ^ (ONES * u64::from(b'"'))) | zero(word ^ (ONES * u64::from(b'\\')));
+        if found != 0 {
+            return i * 8 + found.trailing_zeros() as usize / 8;
+        }
+    }
+    let special = |byte: &u8| *byte < 0x20 || *byte == b'"' || *byte == b'\\';
+    text.len() - rest.len() + rest.iter().position(special).unwrap_or(rest.len())
+}
+
+/// A string as `JSON.stringify` writes it.
+pub(crate) fn write_json_string(out: &mut String, mut s: &str) {
+    out.reserve(s.len() + 2);
+    out.push('"');
+    loop {
+        // What stops it has one byte, so both cuts are between two characters.
+        let (same, rest) = s.split_at(as_it_is(s.as_bytes()));
+        out.push_str(same);
+        let Some(&byte) = rest.as_bytes().first() else { break };
+        match byte {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            8 => out.push_str("\\b"),
+            12 => out.push_str("\\f"),
+            _ => {
+                let _ = write!(out, "\\u{byte:04x}");
+            }
+        }
+        s = &rest[1..];
+    }
+    out.push('"');
+}
+
+/// A finite number as JavaScript writes it, without a text of its own in between.
+pub(crate) fn write_number(out: &mut String, n: f64) {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::cast_sign_loss)]
+    let small = n as u32;
+    if f64::from(small) != n {
+        out.push_str(ryu_js::Buffer::new().format(n));
+        return;
+    }
+    // Most are small whole ones. `-0` is `0` here, as in JavaScript.
+    let (mut digits, mut at, mut left) = ([0; 10], 10, small);
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (left % 10) as u8;
+        left /= 10;
+        if left == 0 {
+            break;
+        }
+    }
+    out.extend(digits[at..].iter().map(|&digit| char::from(digit)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_is_written_as_letter_by_letter() {
+        let letter = |c: char| match c {
+            '"' => "\\\"".to_string(),
+            '\\' => "\\\\".to_string(),
+            '\n' => "\\n".to_string(),
+            '\r' => "\\r".to_string(),
+            '\t' => "\\t".to_string(),
+            '\u{8}' => "\\b".to_string(),
+            '\u{c}' => "\\f".to_string(),
+            c if c < ' ' => format!("\\u{:04x}", c as u32),
+            c => c.to_string(),
+        };
+        // Each special letter, and those that differ from one by a bit, at every place of a word.
+        let odd = (0..0x24).chain([0x5b, 0x5c, 0x5d, 0x7f, 0x80, 0xa2, 0xdc, 0x2028, 0x1_f389]);
+        for c in odd.filter_map(char::from_u32) {
+            for before in 0..18 {
+                let text = format!("{}{c}{c}é\"{}", "a".repeat(before), "z".repeat(before / 2));
+                let mut out = String::new();
+                write_json_string(&mut out, &text);
+                assert_eq!(out, format!("\"{}\"", text.chars().map(letter).collect::<String>()), "{text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_number_is_written_as_javascript_does() {
+        let whole = [0.0, -0.0, 1.0, 9.0, 10.0, 99.0, 100.0, 4_294_967_295.0, 4_294_967_296.0, -1.0, 1e21];
+        for n in whole.into_iter().chain([0.5, -2.5, 1e-7, 5e-324, f64::MAX, 9_007_199_254_740_991.0]) {
+            let mut out = String::new();
+            write_number(&mut out, n);
+            assert_eq!(out, crate::js::number_to_string(n));
+        }
+    }
 
     #[test]
     fn reads_what_json_has() {
