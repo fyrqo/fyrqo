@@ -1,8 +1,10 @@
-import type { PageProps } from 'fyrqo'
+import type { HeadData, PageProps } from 'fyrqo'
 import { marked } from 'marked'
 import { render, titleOf } from '../../lib/notes.ts'
 
 const NOTES = ['# First\nwith **bold**', '# Second\n- a\n- b']
+
+export const head: HeadData = { title: 'Notes' }
 
 export function loader() {
   return { count: NOTES.length }

@@ -101,6 +101,9 @@ const OWN = Object.entries(defaults).flatMap(([name, value]) =>
   name.endsWith('_PATH') && typeof value === 'string' && /^\/[^{]*$/.test(value) ? [value] : [],
 )
 
+/** Those that tell about all requests before. Asked beside others, one may or may not know of them yet. */
+const COUNTING: string[] = [defaults.METRICS_PATH, defaults.PROFILE_PATH]
+
 const HTML = { accept: 'text/html' }
 const GET: Ask = { name: 'GET', method: 'GET', headers: HTML }
 const READS: Ask[] = [
@@ -695,7 +698,9 @@ export async function compareAnswers(
   )
   const known = new Set([...routes.map((r) => r.address), ...OWN, ...channels])
   const forms = new Map<string, Ask[]>()
-  let pages = [...known].filter((address) => !comparison.isFile(address))
+  let pages = [...known].filter(
+    (address) => !comparison.isFile(address) && !COUNTING.includes(address),
+  )
   for (let depth = 0; depth <= DEPTH && pages.length; depth++) {
     const next = new Set<string>()
     await inLanes(pages, async (address) => {
@@ -708,6 +713,10 @@ export async function compareAnswers(
   }
   await comparison.files()
   await inLanes([...forms.keys()], (address) => comparison.readSignedIn(place(address)))
+  for (const address of COUNTING) {
+    await comparison.read(place(address))
+    await comparison.readSignedIn(place(address))
+  }
   for (const { route, address } of routes)
     await comparison.write(place(address), await writes(route, described, forms.get(address) ?? []))
   return { found: comparison.found, asked: comparison.asked }
