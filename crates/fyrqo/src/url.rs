@@ -121,10 +121,12 @@ fn rewritten(target: &str) -> bool {
     })
 }
 
-/// `target` with the escapes the URL parser gives it. The host has no part in them.
+/// `target` with the escapes the URL parser gives it. The host has no part in them. Its dot segments are resolved
+/// before: the `url` crate takes `a:` in any path for the drive of a file, and `/a:/..` leads it to `/a:/`.
 fn escaped(target: &str) -> Option<String> {
-    let slash = if target.starts_with('/') { "" } else { "/" };
-    let url = url::Url::parse(&format!("http://h{slash}{target}")).ok()?;
+    let (path, rest) = target.split_at(target.find(['?', '#']).unwrap_or(target.len()));
+    let path = normalize(&path.replace('\\', "/"));
+    let url = url::Url::parse(&format!("http://h{path}{rest}")).ok()?;
     Some(url[url::Position::BeforePath..url::Position::AfterQuery].to_string())
 }
 
@@ -341,6 +343,9 @@ mod tests {
             ("/p?q=a^b{c}`d\\e|f", "/p", "?q=a^b{c}`d\\e|f"),
             ("/a%zz%2fb;c=1~d", "/a%zz%2fb;c=1~d", ""),
             ("/ü/../b?", "/b", ""),
+            ("/x/a:\\..", "/x/", ""),
+            ("/ü/a:/../b", "/%C3%BC/b", ""),
+            ("/a|\\%2e%2e\\b?q=\\..", "/b", "?q=\\.."),
             ("ü", "/%C3%BC", ""),
         ] {
             let u = Url::new("http", "h.dev", target);

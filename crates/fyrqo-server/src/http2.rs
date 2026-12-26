@@ -1,5 +1,6 @@
 //! The answers of an HTTP/2 connection. One whose client takes nothing of it ends alone: the other answers of the
-//! connection go on. (A client that reads nothing at all loses its connection: `listeners::Taken`.)
+//! connection go on. (A client that reads nothing at all loses its connection: `listeners::Taken`.) And what an answer
+//! had before it broke goes out first, over HTTP/1.1 as well.
 
 use crate::connections::AtWork;
 use crate::idle::Open;
@@ -60,6 +61,8 @@ pub(crate) struct Sent {
     body: Body,
     /// What is left of the body's last chunk.
     rest: Bytes,
+    /// Why the body broke, while what came before it goes out.
+    broke: Option<BoxError>,
     pieces: bool,
     /// The connection is not idle until the client has room for the last piece.
     _stream: Option<Open>,
@@ -68,7 +71,8 @@ pub(crate) struct Sent {
 
 impl Sent {
     pub(crate) fn new(body: Body, version: http::Version, stream: Option<Open>, busy: AtWork) -> Sent {
-        Sent { body, rest: Bytes::new(), pieces: version == http::Version::HTTP_2, _stream: stream, _busy: busy }
+        let pieces = version == http::Version::HTTP_2;
+        Sent { body, rest: Bytes::new(), broke: None, pieces, _stream: stream, _busy: busy }
     }
 }
 
@@ -77,8 +81,17 @@ impl http_body::Body for Sent {
     type Error = BoxError;
 
     fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
+        if let Some(broke) = self.broke.take() {
+            return Poll::Ready(Some(Err(broke)));
+        }
         if self.rest.is_empty() {
             let next = Pin::new(&mut self.body).poll_frame(cx);
+            // With an error hyper drops what it has not written, the head of the answer too. It writes when it has to wait.
+            if let Poll::Ready(Some(Err(broke))) = next {
+                self.broke = Some(broke);
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
             if !self.pieces {
                 return next;
             }
@@ -94,7 +107,7 @@ impl http_body::Body for Sent {
     }
 
     fn is_end_stream(&self) -> bool {
-        self.rest.is_empty() && self.body.is_end_stream()
+        self.rest.is_empty() && self.broke.is_none() && self.body.is_end_stream()
     }
 
     /// Asked for before the first piece: the length that the answer says.
