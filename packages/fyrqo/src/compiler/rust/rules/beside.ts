@@ -19,8 +19,12 @@ export const BESIDE = {
   ),
   shared: refusedElsewhere(
     'state that the program and the JavaScript beside it would both keep',
-    (name: string, by: string) =>
-      `\`${name}\` is used by compiled code and by \`${by}\`, which stays JavaScript: each would have its own copy. Pass its value to \`${by}\`, or keep it in a store such as \`ctx.kv\`.`,
+    (name: string, by: string, how: 'uses' | 'changes' | 'is given' = 'uses') =>
+      ({
+        uses: `\`${name}\` is used by compiled code and by \`${by}\`, which stays JavaScript: each would have its own copy. Pass its value to \`${by}\`, or keep it in a store such as \`ctx.kv\`.`,
+        changes: `\`${by}\` stays JavaScript and changes \`${name}\`, so \`${name}\` stays there with the code that reads it. Keep it in a store such as \`ctx.kv\` or in the database: each process has its own copy anyway.`,
+        'is given': `\`${by}\` stays JavaScript and changes \`${name}\`, of which it gets a copy. Let it give back what it makes: \`${name} = ${by}(${name})\`.`,
+      })[how],
   ),
   together: refusedElsewhere(
     'loaders that change the same part of a request at the same time, when one stays JavaScript',
