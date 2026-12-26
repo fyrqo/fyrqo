@@ -98,7 +98,7 @@ export interface RustApp {
   prerenderSkipped: string[]
   /**
    * What of the app runs on the TypeScript runtime only (`cdn` in src/hooks.ts, a codec with no Rust half, an argument
-   * of `console.log` that is not portable), for a warning.
+   * of `console.log` that is not portable, a package that changes what a component gives it), for a warning.
    */
   tsOnly: string[]
   /** Each `any` that the app's compiled code writes, with its place and what to write instead, for a warning. */
@@ -107,6 +107,8 @@ export interface RustApp {
   staying?: Staying
   /** The modules of the other language's program whose functions the Rust code calls: `duo:lib/prices`. */
   called: string[]
+  /** Those whose functions are compiled into the server. */
+  inside: string[]
 }
 
 /** The JavaScript beside the program, in the folder of its binary. */
@@ -306,10 +308,13 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     })
     // What was found since may be what the code that failed has to know.
     if (!beside?.changed) held.release()
+    if (!beside?.changed) beside?.settle([...modules.values()], compiled.join('\n'))
   } while (beside?.changed)
   parts.push(...compiled)
   const staying = beside?.result([...modules.values()], compiled.join('\n'))
   const called = programs?.used(compiled.join('\n')) ?? []
+  const inside = programs?.inside(compiled.join('\n')) ?? []
+  parts.push(...((await programs?.libraries(inside)) ?? []))
 
   const mod = (file: string): ModuleScan => modules.get(file) as ModuleScan
   // The loaders of a page and its layouts run at the same time.
@@ -672,9 +677,11 @@ ${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${registratio
         : []),
       ...(listed ? codecWarnings(listed, rustCodecs) : []),
       ...tsOnly,
+      ...(beside?.warnings ?? []),
     ],
     untyped,
     ...(staying ? { staying } : {}),
     called,
+    inside,
   }
 }

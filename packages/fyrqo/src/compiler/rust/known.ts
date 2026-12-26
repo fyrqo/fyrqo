@@ -109,6 +109,10 @@ export function knownOf(node: Node, scope: Scope): Known | undefined {
   }
 }
 
+/** Whether a value is known to be a text, a number or `true`: nobody who gets it can change it. */
+export const isFixed = (node: Node, scope: Scope): boolean =>
+  /^(text|number|boolean)$/.test(knownOf(node, scope) ?? '')
+
 /** Whether an array is made where it is written, so that nothing else holds it. */
 export function isFresh(node: Node, scope: Scope): boolean {
   const e = unwrapTs(node)

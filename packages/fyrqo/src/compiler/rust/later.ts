@@ -19,6 +19,25 @@ function changedBy(node: AnyNode): string[] {
     : []
 }
 
+const isFunction = (node: AnyNode | undefined): boolean =>
+  node !== undefined && /Function/.test(unwrapTs(node).type)
+
+/**
+ * Whether the server has no part in `node` when it renders a component: what an event handler does, an effect, and a
+ * function with a name, which portable code can't call there.
+ */
+export function browserOnly(node: AnyNode, parent: AnyNode): boolean {
+  if (node.type === 'JSXAttribute') {
+    const name = asNode(node.name)
+    // `onClick`, and `on:click`.
+    return /^on([A-Z]|$)/.test(String((asNode(name?.namespace) ?? name)?.name))
+  }
+  if (node.type === 'FunctionDeclaration') return true
+  if (!isFunction(node)) return false
+  const called = parent.type === 'CallExpression' ? nameOf(parent.callee) : undefined
+  return parent.type === 'VariableDeclarator' || /^(effect|onMount|onCleanup)$/.test(called ?? '')
+}
+
 /** The nodes from the block of `statements` down to `inner`. */
 function pathTo(inner: AnyNode, statements: readonly AnyNode[]): AnyNode[] {
   const [first] = statements
@@ -36,9 +55,14 @@ function pathTo(inner: AnyNode, statements: readonly AnyNode[]): AnyNode[] {
 
 /**
  * Whether the variable `name` may get another value after the function `made`, or by it. `statements`: those of the
- * function around it. A parameter of that never changes.
+ * function around it. A parameter of that never changes. `skips`: what does not run at all.
  */
-export function changesLater(name: string, made: AnyNode, statements: readonly AnyNode[]): boolean {
+export function changesLater(
+  name: string,
+  made: AnyNode,
+  statements: readonly AnyNode[],
+  skips: (node: AnyNode, parent: AnyNode) => boolean = () => false,
+): boolean {
   const path = pathTo(made, statements)
   const declared = path.map((n) => n !== made && scopeNames(n).includes(name)).lastIndexOf(true)
   const home = path[declared]
@@ -55,7 +79,8 @@ export function changesLater(name: string, made: AnyNode, statements: readonly A
     return (
       changes(node) ||
       Object.entries(node).some(
-        ([key, child]) => key !== 'parent' && [child].flat().some((n) => isNode(n) && visit(n)),
+        ([key, child]) =>
+          key !== 'parent' && [child].flat().some((n) => isNode(n) && !skips(n, node) && visit(n)),
       )
     )
   }

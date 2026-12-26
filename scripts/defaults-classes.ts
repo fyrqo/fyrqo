@@ -542,6 +542,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_QUEUE: fixed(
     'Bounds memory only: more calls that wait mean that `duoryn.processes` is too low or the functions too slow.',
   ),
+  DUORYN_MOMENT: fixed(
+    'Ten times what a thread takes to begin such a call, so little is lost by one that begins again, and other requests of the thread wait for no more than that.',
+  ),
   DUORYN_AHEAD: fixed(
     'Past 16 calls on the way to one process, the wait between two of them is too small a part of a call to win more.',
   ),

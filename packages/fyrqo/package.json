@@ -306,6 +306,10 @@
       "types": "./dist/compiler/rust/exports.d.ts",
       "default": "./src/compiler/rust/exports.ts"
     },
+    "#compiler/wasm": {
+      "types": "./dist/compiler/wasm/index.d.ts",
+      "default": "./src/compiler/wasm/index.ts"
+    },
     "#compiler/*": {
       "types": "./dist/compiler/*.d.ts",
       "default": "./src/compiler/*.ts"

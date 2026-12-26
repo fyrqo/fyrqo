@@ -343,9 +343,17 @@ export const GET = async (ctx) => shout(ctx.request, await total(3, 2))
 
   test('leaves the functions to JavaScript where Duoryn has no native form', async () => {
     const other = rust().replace('linux-x64', 'macos-arm64')
-    expect(
-      await programOf(await load(createApp({ ...files, 'fyrqo.config.ts': other }))),
-    ).toBeUndefined()
+    const config = await load(createApp({ ...files, 'fyrqo.config.ts': other }))
+    const program = await programOf(config)
+    // The compiler of these tests writes no library that could be a part of the server.
+    const found = await program?.options.functions('duo:lib/own', join(config.srcDir, 'x.ts'))
+    expect(found?.get('total')?.at).toBe('none')
+    const { root, srcDir } = config
+    const options = { root, srcDir, beside: true, program: program?.options }
+    const app = await compileRustApp(options)
+    expect(app.called).toEqual([])
+    expect(app.staying?.units.size).toBeGreaterThan(0)
+    expect(await program?.build(app.called, join(config.outDir, 'server'))).toEqual([])
   })
 
   test('is what `portable` asks about on every machine', async () => {

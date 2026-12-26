@@ -40,10 +40,10 @@ The host decides the form:
 
 | Host | JavaScript | Rust | Duoryn |
 | --- | --- | --- | --- |
-| Browser, Cloudflare | runs there | `.wasm` | `.wasm`, for functions that only calculate |
+| Browser, Cloudflare | runs there | `.wasm` | `.wasm`, or in a Rust Worker, for functions that only calculate |
 | Server or container, `ts` | Bun, Node, Deno | `.node` | a program of its own |
 | Server or container, `rust` or `duoryn` | Bun beside the program, when some is left | native | native, Linux x86-64 |
-| Desktop, mobile | the web view, no server JavaScript | native | `.wasm` |
+| Desktop, mobile | the web view, no server JavaScript | native | in the Rust program, for functions that only calculate |
 
 A target and a host that don't fit stop the build, with the ones that do.
 
@@ -55,7 +55,8 @@ the systems that it has a native form for. The build, the choice, the line that 
 the tables of the guide read the entry and know no language by name. A further language is one more entry and its
 part of the compiler. It is no interface for others.
 
-The forms are: in the process of the server (`.node`, or compiled in), a program of its own beside the server, WebAssembly in
+The forms are: in the process of the server (`.node`, or compiled in), WebAssembly written as Rust source and compiled into the
+server, a program of its own beside the server, WebAssembly in
 the JavaScript that calls it, and WebAssembly in the JavaScript beside a Rust server. The first one that the host, the
 system and the building machine have is taken. An entry says whether it was tried: a real build ran on such a system and
 gave the right results. A form that was not tried is taken only when there is no other.
@@ -68,6 +69,23 @@ system of the host when that has only one, else of the machine that builds. A ho
 (Cloudflare, Vercel, static pages, the browser) refuses the setting. Fyrqo compiles for another system with the
 tools that are installed, and installs none. A build for another system is not started on the building machine: no
 preview, and no pages made by the program.
+
+#### Inside a compiled server
+
+A Rust program can't link a Duoryn library, but Duoryn compiles one to WebAssembly, and WebAssembly is small enough to be
+written as Rust source: one Rust function for each of its functions, with the same locals, blocks and numbers
+(`packages/fyrqo/src/compiler/wasm`). The Rust compiler optimizes it with the rest of the program, for every system it
+has. An engine in the program would need megabytes and a compiler at run time, or be many times slower as an interpreter.
+A module with an instruction that the translation doesn't know gets one of the other forms.
+
+The code has no `unsafe` of its own. Each access to the memory is checked against its size, each turn of a loop counts
+towards a look at the clock, and each function asks for room on the stack. A mistake is an error value that goes up through
+the calls. So a function can end its own call and nothing else, and the server can stop it at any time. What it asks the
+system for is answered by the server (`crates/fyrqo/src/wasm/host.rs`): the clock, random bytes, memory and its output.
+
+A call begins on the thread of its request, since most are over before another thread would have them. After a millisecond
+it is stopped and begins again on a thread for long calls. That is allowed because it can't have changed anything outside of
+its memory. For the same reason a function that needs more than that, such as a file, has the program below.
 
 #### A program beside the server
 

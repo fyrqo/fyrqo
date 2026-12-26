@@ -492,6 +492,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     ...(beside
       ? {
           beside: (em, node, at, why, unused) => beside.expression(em, node, at, scan, why, unused),
+          again: (call, value, at) => beside.again(scan, call, value, at),
         }
       : {}),
   }

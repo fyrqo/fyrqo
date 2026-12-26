@@ -19,7 +19,7 @@ thread_local! {
 
 /// About where the stack pointer is.
 #[inline(always)]
-fn here() -> usize {
+pub(crate) fn here() -> usize {
     let mark = std::mem::MaybeUninit::<u8>::uninit();
     mark.as_ptr().addr()
 }
@@ -37,6 +37,12 @@ pub fn check() -> Result<(), Fault> {
 #[inline]
 pub(crate) fn room() -> bool {
     here() > LIMIT.get() || room_at_first()
+}
+
+/// The address that the stack of this thread may not grow down to, for code that asks itself.
+pub(crate) fn lowest() -> usize {
+    room();
+    LIMIT.get()
 }
 
 /// Asks the system for the limit, once for each thread.

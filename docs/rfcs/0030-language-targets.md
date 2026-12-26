@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-22
 - Author(s): axxra
-- Status: accepted for future milestones by the maintainer on 2026-12-22
+- Status: implemented (2026-12-27, experimental; accepted by the maintainer on 2026-12-22). [RFC 0046](0046-compile-targets.md) has the design of the target
 
 ## Decision
 

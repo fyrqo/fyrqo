@@ -79,6 +79,8 @@ pub mod types;
 pub mod url;
 mod visitor;
 #[doc(hidden)]
+pub mod wasm;
+#[doc(hidden)]
 pub mod wasm_call;
 pub mod webhooks;
 
