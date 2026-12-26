@@ -1414,6 +1414,34 @@ fn a_body_is_decoded_as_fetch_decodes_it() {
 }
 
 #[test]
+fn a_body_that_is_no_form_is_a_400() {
+    // As `await ctx.request.formData()` of the TypeScript server (packages/fyrqo/test/server/own-answers.test.ts).
+    let a = App::builder()
+        .api(Method::POST, "/api/form", |ctx| async move { Ok(json(&ctx.form_data().await?.get("a").to_json_value())) })
+        .build()
+        .unwrap();
+    let post = |kind: &str, body: &str| {
+        let (status, _, out) = send(&a, req("POST", "/api/form", &[("content-type", kind)], body));
+        (status, out)
+    };
+    let form = "application/x-www-form-urlencoded";
+    assert_eq!(post(form, "a=1"), (200, "\"1\"".into()));
+    assert_eq!(post("Application/X-WWW-Form-Urlencoded; charset=UTF-8", "a=1"), (200, "\"1\"".into()));
+    assert_eq!(post(form, ""), (200, "null".into()));
+    for (kind, body, says) in [
+        ("text/plain", "a=1", "Expected a form"),
+        ("", "a=1", "Expected a form"),
+        ("application/json", "{}", "Expected a form"),
+        ("multipart/form-data", "--x", "Invalid multipart form"),
+        ("multipart/form-data; boundary=x", "--x\r\nzz", "Invalid multipart form"),
+    ] {
+        let (status, out) = post(kind, body);
+        assert_eq!(status, 400, "{kind}");
+        assert!(out.contains(says), "{kind}: {out}");
+    }
+}
+
+#[test]
 fn a_posted_form_keeps_its_files() {
     // What compiled TS does with `const form = await ctx.request.formData()`.
     let a = App::builder()

@@ -185,8 +185,8 @@ select a known local path from an allowlist. Passing an unchecked `next` value c
 visitor to another origin, including when the value starts with `//`.
 
 Typed forms return a `400` for a missing multipart boundary or a truncated body, including
-when a schema accepts text fields only. If an action reads the native `request.formData()`
-itself, handle parsing errors before processing the fields.
+when a schema accepts text fields only. So do `request.json()` and `request.formData()` in your own
+code, for a body that is not JSON or not a form: you need no `try` around them.
 
 | Helper (`fyrqo/server`) | What it does |
 | --- | --- |

@@ -96,7 +96,7 @@ import {
   unrouted,
 } from './route-handler.ts'
 import { type Found, routeFinder } from './routing.ts'
-import { jsonInput, limitBody, routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
+import { bodyInput, limitBody, routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
 import { keepInner } from './rust-request.ts'
 import { securityCode } from './security.ts'
 import { noSession, sessionsCode } from './session.ts'
@@ -563,7 +563,7 @@ export function createAppHandler(app: App): Handler {
         if (!limited) throw refusal(headers, 413, 'Payload Too Large', { connection: 'close' })
         ctx.request = limited
       }
-      jsonInput(ctx.request)
+      bodyInput(ctx.request)
       // The plugins (RFC 0031) enter here, after what refuses a request on its headers alone (429, 401, the CSRF
       // 403, 413): a refused request runs nothing of theirs. Their rules are the route rules' own levels.
       const entering = app.plugins?.enter(ctx, own)

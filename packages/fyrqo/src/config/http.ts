@@ -14,12 +14,13 @@ export const isCookieName = (name: string): boolean => COOKIE_NAME.test(name)
  * path first); a value that is not valid percent-encoding is kept as it is.
  */
 export function parseCookies(header: string | null | undefined): Record<string, string> {
-  const out: Record<string, string> = {}
+  // Without a prototype: `toString` is no cookie, and one may be named `__proto__`.
+  const out: Record<string, string> = Object.create(null)
   for (const pair of (header ?? '').split(';')) {
     const at = pair.indexOf('=')
     if (at < 1) continue
     const name = pair.slice(0, at).trim()
-    if (!isCookieName(name) || Object.hasOwn(out, name)) continue
+    if (!isCookieName(name) || name in out) continue
     let value = pair.slice(at + 1).trim()
     if (value.startsWith('"') && value.endsWith('"') && value.length > 1) value = value.slice(1, -1)
     try {
@@ -33,8 +34,7 @@ export function parseCookies(header: string | null | undefined): Record<string, 
 
 /** One cookie of a `Cookie` header, by the rules of `parseCookies`. */
 export function readCookie(header: string | null | undefined, name: string): string | undefined {
-  const cookies = parseCookies(header)
-  return Object.hasOwn(cookies, name) ? cookies[name] : undefined
+  return parseCookies(header)[name]
 }
 
 /** RFC 9110 §13.1.2: whether `If-None-Match` matches an ETag (weak comparison, as for GET and HEAD). */

@@ -651,7 +651,13 @@ impl Ctx {
     /// of the body: the form holds what the body limit let in, once. A broken multipart body is a 400.
     pub async fn form_data(&self) -> Result<Value> {
         let Some(boundary) = self.header("content-type").and_then(crate::multipart::boundary) else {
-            return Ok(crate::js::form_value(self.form().await?));
+            // As the TypeScript server: a form says that it is one. `form()` above also takes one that does not.
+            return match crate::http_rules::media_type(self.header("content-type")).as_str() {
+                "application/x-www-form-urlencoded" | "multipart/form-data" => {
+                    Ok(crate::js::form_value(self.form().await?))
+                }
+                _ => Err(crate::error(400, "Expected a form")),
+            };
         };
         let body = self.bytes().await?;
         let parts =

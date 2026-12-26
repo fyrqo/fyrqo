@@ -11,7 +11,7 @@ import type { BuiltinCode } from './builtins.ts'
 import { fromThrown, type PageContext } from './pages.ts'
 import type { HttpError } from './responses.ts'
 import { applyLimits, limitsOf, unrouted } from './route-handler.ts'
-import { jsonInput, limitBody, type RulesOf } from './rules.ts'
+import { bodyInput, limitBody, type RulesOf } from './rules.ts'
 
 /**
  * Whether plugins may refuse a request: they run for routes only, so one to another address was not let in. A Rust half
@@ -44,7 +44,7 @@ function rulesFirst(
       if (!limited) return false
       ctx.request = limited
     }
-    jsonInput(ctx.request)
+    bodyInput(ctx.request)
     at.request = ctx.request
     return own.timeout === undefined ? {} : { timeout: own.timeout }
   }
