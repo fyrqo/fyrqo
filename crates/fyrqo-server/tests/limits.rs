@@ -6,6 +6,7 @@ use fyrqo::{Body, Platform, Request, Response};
 use fyrqo_server::{FetchFn, ServeOptions, Server};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Semaphore;
 
 fn get(path: &str) -> Request {
@@ -173,4 +174,32 @@ async fn no_limit_is_no_capacity_and_a_limit_holds_beside_the_reserve() {
     assert!(waits.await.is_some());
     c.set_limit(50);
     assert_eq!(c.limit(), 10);
+}
+
+/// The client gets what an answer had before it broke, also when all of it was there at once, and sees that it is not
+/// whole.
+#[tokio::test]
+async fn what_an_answer_had_before_it_broke_goes_out() {
+    let app = FetchFn(|request: Request, _: Arc<dyn Platform>| async move {
+        let broke = Err("the database is away".into());
+        let pieces = match request.uri().path() {
+            "/half" => vec![Ok(Bytes::from_static(b"one,")), Ok(Bytes::from_static(b"two,")), broke],
+            _ => vec![broke],
+        };
+        http::Response::new(Body::stream(futures_util::stream::iter(pieces)))
+    });
+    let options = ServeOptions::from_json(r#"{ "shutdown": { "signals": false } }"#).unwrap();
+    let local = ["--port", "0", "--host", "127.0.0.1"].map(String::from).to_vec();
+    let server = fyrqo_server::serve(Arc::new(app), options, local).await.unwrap();
+    for (path, body) in [("/half", "4\r\none,\r\n4\r\ntwo,\r\n"), ("/none", "")] {
+        let mut socket = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+        socket.write_all(format!("GET {path} HTTP/1.1\r\nhost: x\r\n\r\n").as_bytes()).await.unwrap();
+        let mut got = Vec::new();
+        let _ = socket.read_to_end(&mut got).await;
+        let got = String::from_utf8(got).unwrap();
+        let (head, rest) = got.split_once("\r\n\r\n").unwrap_or_default();
+        assert!(head.starts_with("HTTP/1.1 200 OK"), "{path}: {got:?}");
+        assert_eq!(rest, body, "{path}");
+    }
+    server.stop().await;
 }
