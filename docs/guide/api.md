@@ -3463,6 +3463,7 @@ Runtime: CLI flag, then environment variable, then config, then default.
 ```ts
 function resolveBackend(backend: BackendOptions | undefined, overrides?: ConfigOverrides): {
     runtime: Runtime;
+    system?: System;
 }
 ```
 
@@ -3528,6 +3529,7 @@ function underAssets(assetsPrefix: string, url: string): string
 | `ServerOptions` | The production server (`@fyrqo/serve` on Bun, Node and Deno; `fyrqo-server` in Rust). |
 | `ServiceConfig` | A named app. |
 | `ServiceOptions` | A service's start file (`defineService({ … })`). |
+| `System` |  |
 
 #### `Adapter`
 
@@ -3536,6 +3538,7 @@ function underAssets(assetsPrefix: string, url: string): string
 | `name` | `string` |  |
 | `serverTarget?` | `'node' \| 'bun' \| 'browser'` | Bundler target for the server build. Default `node` (also runs on Bun and Deno). |
 | `runtimes?` | `Runtime[]` | Runtimes this adapter can deploy. Default `['ts']`. |
+| `system?` | `System` | The system the host runs, when it is always the same one. |
 | `build` | `(ctx: AdapterContext) => Promise<void>` |  |
 | `serverOnly?` | `readonly string[]` | Files of the host, relative to `srcDir`, that run only on the server (Cloudflare: the Worker's own module, with its bindings and secrets). A browser bundle that imports one fails the build. |
 | `types?` | `(ctx: AdapterToolContext) => Promise<void>` | `fyrqo sync` and `fyrqo dev`: write the host's declarations into `.fyrqo/types` (Cloudflare: `Platform` from the bindings). |
@@ -3615,6 +3618,7 @@ What `types` and `devPlatform` receive.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `runtime?` | `Runtime` | `ts` (default) or `rust`. Chosen at build time; `--runtime` / `FYRQO_RUNTIME` override it. |
+| `system?` | `System` | The system the server runs on, when it is not the one of the machine that builds: `linux-x64`, `linux-arm64`, the same with `-musl` (Alpine), `macos-x64`, `macos-arm64`, `windows-x64` or `windows-arm64`. `--system` overrides it. It decides how the functions in `.duo` files and the Rust code are built. |
 | `routes?` | `RouteLists` | Which routes this build serves: `include` first (none: every route), then `exclude`. A path is a base (`/api` is `/api` and everything under it), `*` one segment, `{ path, exact: true }` that path alone. A route left out is not built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at deploy time. |
 | `crate?` | `string` | Rust runtime: the app's server crate directory. Default `server`. |
 | `javascript?` | `'beside' \| 'refuse'` | Rust runtime: what happens to code that can't be compiled, such as a call of an npm package. `beside` (default): it stays JavaScript, which Bun runs beside the server, and the build lists each piece with its reason. `refuse`: the build stops there, for an app that must not need Bun. |
@@ -3647,6 +3651,7 @@ Overrides from the command line; they win over the environment and the config fi
 | --- | --- | --- |
 | `resources?` | `Resources` |  |
 | `runtime?` | `string \| undefined` |  |
+| `system?` | `string \| undefined` | `--system`. |
 | `hosts?` | `string[] \| undefined` | `--allow-host`: names besides `dev.hosts`. |
 | `routes?` | `RouteLists \| undefined` | `fyrqo build --include / --exclude`: besides `backend.routes`. |
 
@@ -3682,6 +3687,8 @@ The functions in an app's own `.duo` files (RFC 0046).
 | Member | Type | What it is |
 | --- | --- | --- |
 | `compiler?` | `string` | The Duoryn compiler, its portable edition: a path from the root. A `.mjs` runs with Bun. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. |
+| `processes?` | `number` | The most processes that run the functions beside a server, where Duoryn is a program of its own. Each has one call at a time. One starts with the first call, and more when all are busy. Default: the processors, less the tenth that the server leaves free (`server.reserve`). |
+| `timeLimit?` | `number \| false` | Milliseconds one call may take there. Then its process is ended and the call fails. `false`: no limit. Default 30000. WebAssembly runs in the server's own thread, where nothing can stop a call. |
 
 #### `FyrqoConfig`
 
@@ -3823,7 +3830,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `plugins` | `readonly Plugin[]` | `plugins`, checked (each one's `validate` has run), without the built-ins (`fyrqo/plugins`). |
 | `oldKeys?` | `readonly OldKeyUse[]` | Config keys a built-in plugin replaces, still set (RFC 0031 §1): `fyrqo doctor` lists them. |
 | `idempotency?` | `{ ttl?: number; }` | Optional default for a route that declares idempotency. |
-| `backend` | `{ runtime: Runtime; routes: SpecRouteLists \| undefined; crate: string; javascript: 'beside' \| 'refuse'; processes: number; cors: CorsOptions \| false; }` |  |
+| `backend` | `{ runtime: Runtime; /** The system the server was asked to be built for. */ system?: System; routes: SpecRouteLists \| undefined; crate: string; javascript: 'beside' \| 'refuse'; processes: number; cors: CorsOptions \| false; }` |  |
 | `server` | `ServerOptions` |  |
 | `typescript` | `TypeScriptOptions` |  |
 | `create?` | `CreateOptions` |  |
@@ -3984,6 +3991,7 @@ A named app. Inherits the root options and can run directly from the shared sour
 | `host?` | `string` | The production server's interface. `--host` and `HOST` win at deploy time. |
 | `tls?` | `ServerOptions['tls']` | HTTPS, as `server.tls` takes it. |
 | `runtime?` | `Runtime` | `ts` or `rust`. `--runtime` and `FYRQO_RUNTIME` win. |
+| `system?` | `System` | The system it runs on, as `backend.system`. `--system` wins. |
 | `routes?` | `RouteLists` | Which of its routes the service serves, as `backend.routes`; `--include` / `--exclude` narrow it at deploy time. |
 | `hosts?` | `string[]` | `fyrqo dev` on one port: requests whose `Host` is one of these go to this service, whatever their path. |
 | `isolation?` | `Isolation` | This service's isolation check, over the config's `isolation`. |
@@ -9190,6 +9198,7 @@ to its own `dist/<name>/netlify/functions`.
 function netlifyAdapter(): {
     name: string;
     serverTarget: 'node';
+    system: 'linux-x64';
     build: (ctx: AdapterContext) => Promise<void>;
 }
 ```

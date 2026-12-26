@@ -2,9 +2,11 @@
  * A small stand-in for Duoryn's compiler, which CI does not have: the same commands, output files and form of errors.
  * Each `fn name(a: Int, b: Int) -> Int` of a file adds its two numbers in a real WebAssembly module, and the number in
  * `// plus 3` of the file or of one that it uses. `BAD` in a file is a mistake there. A sum below zero stops the call.
+ * A build without `--library` writes a program: a script that connects to the server's socket and answers the calls of
+ * the files that the `duoryn.toml` beside the generated main names, as `cli/duo-program.ts` has them.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 
 const args = process.argv.slice(2)
 if (args[0] === '--version') {
@@ -30,8 +32,67 @@ const read = (file) => {
   return used.reduce((sum, at) => sum + read(at), Number(/\/\/ plus (\d+)/.exec(text)?.[1] ?? 0))
 }
 
+const functionsOf = (file) => [
+  ...readFileSync(file, 'utf8').matchAll(
+    /^fn (\w+)\((\w+): Int, (\w+): Int\) -> Int(?: uses ([\w, ]+))?/gm,
+  ),
+]
+
+if (args[0] === 'doc') {
+  const functions = functionsOf(entry).map(([, name, a, b, uses]) => ({
+    name,
+    parameters: [{ name: a }, { name: b }],
+    result: 'Int',
+    effects: uses ? uses.trim().split(', ') : [],
+  }))
+  console.log(JSON.stringify({ ok: true, functions }))
+  process.exit(0)
+}
+
+if (args[0] === 'build' && !args.includes('--library')) {
+  const folder = dirname(resolve(entry))
+  const main = readFileSync(entry, 'utf8')
+  const units = {}
+  const toml = readFileSync(join(folder, 'duoryn.toml'), 'utf8')
+  for (const [, alias, path] of toml.matchAll(/^(m\d+) = \{ path = "([^"]+)"/gm)) {
+    const file = join(folder, path)
+    for (const [, unit] of main.matchAll(new RegExp(`"([^"]+)" \\{ return \\w+\\(${alias}\\.`, 'g')))
+      units[unit] = { plus: read(file), file: basename(file) }
+  }
+  writeFileSync(
+    out,
+    `#!${process.execPath}
+const units = ${JSON.stringify(units)}
+const frame = (text) => {
+  const body = Buffer.from(text)
+  const head = Buffer.alloc(8)
+  head.writeUInt32LE(body.length, 0)
+  return Buffer.concat([head, body])
+}
+let read = Buffer.alloc(0)
+const socket = require('node:net').connect(process.env.FYRQO_BESIDE_SOCKET, () => socket.write(frame('')))
+socket.on('data', (chunk) => {
+  read = Buffer.concat([read, chunk])
+  while (read.length >= 8 && read.length >= 8 + read.readUInt32LE(0)) {
+    const [unit, a, b] = read.toString('utf8', 8, 8 + read.readUInt32LE(0)).split('\\n')
+    read = read.subarray(8 + read.readUInt32LE(0))
+    const sum = Number(a) + Number(b) + units[unit].plus
+    if (sum < 0) {
+      console.error(units[unit].file + ':1: a sum below zero\\n  called from fyrqo-main.duo:7')
+      process.exit(1)
+    }
+    socket.write(frame('=' + sum))
+  }
+})
+socket.on('close', () => process.exit(0))
+`,
+  )
+  chmodSync(out, 0o755)
+  process.exit(0)
+}
+
 const plus = read(entry)
-const functions = [...readFileSync(entry, 'utf8').matchAll(/^fn (\w+)\((\w+): Int, (\w+): Int\) -> Int/gm)]
+const functions = functionsOf(entry)
 if (functions.length === 0) fail(`${entry}:1:1  E113  this library has no function that others can call`)
 // The native edition knows no `--library`: it writes a program.
 if (process.env.STAND_IN_NATIVE) {

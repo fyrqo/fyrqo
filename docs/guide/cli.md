@@ -60,6 +60,7 @@ loading project configuration. Arguments after `--` do not request help.
 | Option | What it does |
 | --- | --- |
 | `--runtime <ts\|rust>` | Build for this runtime (env `FYRQO_RUNTIME`; default `backend.runtime`) |
+| `--system <name>` | Build for a server on this [system](/docs/deployment#build-for-another-system), such as `linux-arm64` (default `backend.system`, else this machine) |
 | `--include <paths>` | Serve only the routes under these comma-separated paths. `fyrqo build` leaves the others out of the build; `dev`, `preview`, `start`, `routes` and the built server [narrow what is served](/docs/api-mode#narrow-a-deployment) (env `FYRQO_ROUTES_INCLUDE`) |
 | `--exclude <paths>` | Leave out the routes under these paths, in the same places (env `FYRQO_ROUTES_EXCLUDE`) |
 | `--service <name>`, `--all` | Select named apps for `dev`, `build` and `preview`. Use `--service` for a single app in translation commands |

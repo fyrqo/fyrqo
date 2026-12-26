@@ -2,7 +2,9 @@
  * Rust source as the build reads it, without compiling it: what is code, what a text, a character or a comment only
  * shows, and what Fyrqo's attributes (`#[fyrqo::export]`, `#[fyrqo::api(…)]`, …) stand on.
  */
+
 import { leadingAttrs, matching, NOT_BUILT, splitTop } from './data-types.ts'
+import type { System } from './languages/systems.ts'
 
 /** Fyrqo's attributes, as `crates/fyrqo-macros` has them, each with what it stands on. */
 export const RUST_MARKS = {
@@ -102,7 +104,7 @@ function read(source: string) {
 }
 
 /** Where the app's crates run: on a system like this computer's, or as WebAssembly. */
-export type RustTarget = 'host' | 'wasm'
+export type RustTarget = 'host' | 'wasm' | System
 
 /** What cargo calls the second one. */
 export const WASM_TARGET = 'wasm32-unknown-unknown'
@@ -121,18 +123,22 @@ const HOST_ARCH = new Map([
   ['x64', 'x86_64'],
   ['arm64', 'aarch64'],
 ])
-/** What `cfg` says of each target. */
-const TARGETS: Record<RustTarget, ReadonlyMap<string, string>> = {
-  host: new Map([
-    ['target_os', HOST_OS.get(process.platform) ?? process.platform],
-    ['target_arch', HOST_ARCH.get(process.arch) ?? process.arch],
-    ['target_family', process.platform === 'win32' ? 'windows' : 'unix'],
-  ]),
-  wasm: new Map([
-    ['target_os', 'unknown'],
-    ['target_arch', 'wasm32'],
-    ['target_family', 'wasm'],
-  ]),
+const WASM_CFG = new Map([
+  ['target_os', 'unknown'],
+  ['target_arch', 'wasm32'],
+  ['target_family', 'wasm'],
+])
+
+/** What `cfg` knows of a target. A system is the server's, when it is not this machine's. */
+function cfgOf(target: RustTarget): ReadonlyMap<string, string> {
+  if (target === 'wasm') return WASM_CFG
+  const [os, arch] = target === 'host' ? [process.platform, process.arch] : target.split('-')
+  return new Map([
+    ['target_os', HOST_OS.get(os ?? '') ?? os ?? ''],
+    ['target_arch', HOST_ARCH.get(arch ?? '') ?? arch ?? ''],
+    ['target_family', os === 'win32' || os === 'windows' ? 'windows' : 'unix'],
+    ...(target.endsWith('-musl') ? [['target_env', 'musl'] as const] : []),
+  ])
 }
 
 /** Whether a `cfg` condition holds in a build. None: that is up to something else, such as the crate's build script. */
@@ -142,7 +148,7 @@ export function holds(condition: string, build: RustBuildOf = {}): boolean | und
   if (name === 'true' || name === 'false') return name === 'true'
   if (name === 'test') return false
   if (name === 'feature') return build.features?.has(textOf(value) ?? '')
-  const target = build.target && TARGETS[build.target]
+  const target = build.target && cfgOf(build.target)
   if (name === 'unix' || name === 'windows') return target && target.get('target_family') === name
   if (target?.has(name)) return target.get(name) === textOf(value)
   const parts = splitTop(list).map((part) => holds(part, build))

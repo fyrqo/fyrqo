@@ -150,6 +150,7 @@ export async function run(argv: string[], enter: (root: string) => void = () => 
     // A build holds what the lists serve. Everywhere else they narrow what is served, as on a built server.
     ...(command === 'build' ? { routes: deployLists(include, exclude) } : {}),
     runtime: flag(args, '--runtime'),
+    system: flag(args, '--system'),
     hosts: flag(args, '--allow-host')?.split(','),
     ...(['dev', 'build', 'preview', 'start', 'resources', 'deploy', 'config'].includes(
       command ?? '',

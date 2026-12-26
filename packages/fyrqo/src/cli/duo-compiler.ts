@@ -3,6 +3,7 @@
  * calls it, and its types). An output is kept in the work folder until a file it is made of changes.
  */
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -10,6 +11,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { codeFrame } from '#compiler/rust'
@@ -20,6 +22,18 @@ import type { ResolvedConfig } from './config.ts'
 
 export type DuoConfig = Pick<ResolvedConfig, 'root' | 'srcDir' | 'workDir' | 'duoryn'>
 
+const cacheOf = ({ workDir }: DuoConfig): string => join(workDir, 'cache', 'duo')
+
+/** A function of a `.duo` file, as a program that calls it has to know it. */
+export interface DuoNeeds {
+  name: string
+  parameters: string[]
+  /** `none`: it gives nothing. `result`: it can give back an error. */
+  gives: 'none' | 'value' | 'result'
+  /** The permissions that it has, such as `files`: its own and those of all that it calls. */
+  needs: string[]
+}
+
 /** What the compiler made of one `.duo` file. */
 export interface DuoOutput {
   /** The file's path from `srcDir`, without `.duo`: `lib/prices`. */
@@ -29,12 +43,14 @@ export interface DuoOutput {
   /** The WebAssembly module, a file in the work folder. */
   wasm: string
   types: string
+  /** What the functions of the file are, and what they need. */
+  functions: DuoNeeds[]
   /** All files it is made of: the `.duo` files, and the settings of packages. Absolute. */
   sources: string[]
 }
 
 /** A part of the cache's key: another number makes everything anew. */
-const FORMAT = 1
+const FORMAT = 2
 
 /** A `.duo` file that can't be compiled. */
 export class DuoError extends Error {
@@ -84,7 +100,7 @@ async function run(
   file: string,
   args: string[],
   root: string,
-): Promise<{ ok: boolean; said: string }> {
+): Promise<{ ok: boolean; said: string; out: string }> {
   // The portable edition is JavaScript: this Bun runs it.
   const command = /\.[cm]?js$/.test(file) ? [process.execPath, file] : [file]
   try {
@@ -100,7 +116,7 @@ async function run(
       new Response(child.stderr).text(),
       child.exited,
     ])
-    return { ok: status === 0, said: `${err}\n${out}`.trim() }
+    return { ok: status === 0, said: `${err}\n${out}`.trim(), out }
   } catch (error) {
     throw new NoDuoryn(
       `The Duoryn compiler ${file} could not start: ${error instanceof Error ? error.message : error}`,
@@ -194,54 +210,94 @@ function mistake(root: string, entry: string, said: string): DuoError {
 const used = new Set<string>()
 let runs = 0
 
+/**
+ * The folder in the cache with what `make` wrote for `parts`: it runs only when none has the same. `slug`: what the
+ * folder is called for; the older ones with this name go.
+ */
+async function cached(
+  config: DuoConfig,
+  slug: string,
+  parts: unknown,
+  make: (compiler: string, dir: string) => Promise<void>,
+): Promise<string> {
+  const compiler = compilerFile(config)
+  const version = await versionOf(compiler, config.root)
+  const key = Bun.SHA256.hash(JSON.stringify([FORMAT, version, parts]), 'hex').slice(0, 16)
+  const cache = cacheOf(config)
+  const dir = join(cache, `${slug}-${key}`)
+  used.add(dir)
+  if (existsSync(dir)) return dir
+  // As deep as `dir`, and its paths to the app's files are the same.
+  const made = `${dir}.${process.pid}.${++runs}`
+  mkdirSync(made, { recursive: true })
+  try {
+    await make(compiler, made)
+    try {
+      renameSync(made, dir)
+    } catch (error) {
+      // Another build was faster, with the same output.
+      if (!existsSync(dir)) throw error
+    }
+  } finally {
+    rmSync(made, { recursive: true, force: true })
+  }
+  for (const old of readdirSync(cache))
+    if (
+      old.length === basename(dir).length &&
+      old.startsWith(`${slug}-`) &&
+      !used.has(join(cache, old))
+    )
+      rmSync(join(cache, old), { recursive: true, force: true })
+  return dir
+}
+
+/** Files as a part of a key: their paths from the app's folder, and their text. */
+const textsOf = (root: string, sources: ReadonlyMap<string, string>): unknown[] =>
+  [...sources].map(([path, text]) => [relative(root, path), text])
+
 /** What the compiler makes of `file` (absolute), from the cache when nothing it is made of has changed. */
 export async function compileDuo(config: DuoConfig, file: string): Promise<DuoOutput> {
-  const { root, srcDir, workDir } = config
-  const compiler = compilerFile(config)
-  const version = await versionOf(compiler, root)
+  const { root, srcDir } = config
+  // Before the files are read: that there is no compiler is the first thing to say.
+  compilerFile(config)
   const sources = duoSources(file)
   const name = relative(srcDir, file)
     .replaceAll('\\', '/')
     .replace(/\.duo$/, '')
-  const parts = [...sources].map(([path, text]) => [relative(root, path), text])
-  const key = Bun.SHA256.hash(JSON.stringify([FORMAT, version, name, parts]), 'hex').slice(0, 16)
-  const cache = join(workDir, 'cache', 'duo')
-  const slug = duoSlug(name)
-  const dir = join(cache, `${slug}-${key}`)
-  used.add(dir)
-  if (!existsSync(dir)) {
-    const made = `${dir}.${process.pid}.${++runs}`
-    mkdirSync(made, { recursive: true })
-    try {
-      await build(config, compiler, file, made)
-      try {
-        renameSync(made, dir)
-      } catch (error) {
-        // Another build was faster, with the same output.
-        if (!existsSync(dir)) throw error
-      }
-    } finally {
-      rmSync(made, { recursive: true, force: true })
-    }
-    for (const old of readdirSync(cache))
-      if (
-        old.length === basename(dir).length &&
-        old.startsWith(`${slug}-`) &&
-        !used.has(join(cache, old))
-      )
-        rmSync(join(cache, old), { recursive: true, force: true })
-  }
+  const dir = await cached(
+    config,
+    duoSlug(name),
+    [name, textsOf(root, sources)],
+    (compiler, made) => build(config, compiler, file, made),
+  )
   return {
     name,
     js: readFileSync(join(dir, 'library.js'), 'utf8'),
     wasm: join(dir, 'library.wasm'),
     types: readFileSync(join(dir, 'library.d.ts'), 'utf8'),
+    functions: functionsOf(JSON.parse(readFileSync(join(dir, 'library.json'), 'utf8'))),
     sources: [...sources.keys()],
   }
 }
 
 /** A name for files: `lib-prices` of `lib/prices`. */
 export const duoSlug = (name: string): string => name.replace(/[^\w.-]+/g, '-')
+
+const texts = (list: unknown): string[] =>
+  Array.isArray(list) ? list.filter((item) => typeof item === 'string') : []
+
+/** Reads what `duoryn doc --json` says. */
+function functionsOf(doc: unknown): DuoNeeds[] {
+  const listed: unknown[] = isRecord(doc) && Array.isArray(doc.functions) ? doc.functions : []
+  return listed.filter(isRecord).map(({ name, parameters, result, effects }) => ({
+    name: String(name),
+    parameters: Array.isArray(parameters)
+      ? texts(parameters.map((p) => isRecord(p) && p.name))
+      : [],
+    gives: typeof result !== 'string' ? 'none' : result.startsWith('Result<') ? 'result' : 'value',
+    needs: texts(effects),
+  }))
+}
 
 async function build(config: DuoConfig, compiler: string, file: string, dir: string) {
   const { root } = config
@@ -253,4 +309,32 @@ async function build(config: DuoConfig, compiler: string, file: string, dir: str
     throw new NoDuoryn(
       `${compiler} makes no WebAssembly: it is Duoryn's native edition, or an old one. ${HOW} or in ${ENV_DUORYN}.`,
     )
+  const doc = await run(compiler, ['doc', relative(root, file), '--json'], root)
+  if (!doc.ok) throw mistake(root, file, doc.said)
+  writeFileSync(join(dir, 'library.json'), doc.out)
+}
+
+/**
+ * A program of the generated `files`, whose main is `main`, for the system that the compiler makes programs for.
+ * `sources`: the app's files in it. `name`: whose program it is, so that a build leaves those of a dev server. Returns its
+ * path in the cache.
+ */
+export async function compileDuoProgram(
+  config: DuoConfig,
+  name: string,
+  files: (from: string) => Record<string, string>,
+  main: string,
+  sources: ReadonlyMap<string, string>,
+): Promise<string> {
+  const { root } = config
+  const parts = [files(join(cacheOf(config), 'program')), textsOf(root, sources)]
+  // No `.duo` file has an `@` in its folder's name.
+  const dir = await cached(config, `@${duoSlug(name)}`, parts, async (compiler, made) => {
+    for (const [name, text] of Object.entries(files(made))) writeFileSync(join(made, name), text)
+    const [from, to] = [join(made, main), join(made, 'program')].map((path) => relative(root, path))
+    const { ok, said } = await run(compiler, ['build', from ?? '', '-o', to ?? ''], root)
+    if (!ok) throw mistake(root, join(made, main), said)
+    chmodSync(join(made, 'program'), 0o755)
+  })
+  return join(dir, 'program')
 }

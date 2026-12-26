@@ -1,12 +1,14 @@
 import type { Spec } from '#config'
 import * as d from '#config/all-defaults'
 import { SCHEMAS, TYPE_SOURCES } from './create-options.ts'
+import { SYSTEMS } from './languages/systems.ts'
 import { resourceSpec } from './resource-options.ts'
 import { RUNTIMES } from './runtimes.ts'
 import { apiOptions } from './schema-api.ts'
 import { appSpec, cors, navigation, routeRules } from './schema-app.ts'
 import { bool, num, str, whole } from './schema-fields.ts'
 import { i18nOptions } from './schema-i18n.ts'
+import { duorynSpec, rustSpec } from './schema-languages.ts'
 import { cssOptions, mediaOptions } from './schema-media.ts'
 import { envSpec, routeListsSpec, serverSpec, tlsSpec } from './schema-server.ts'
 
@@ -168,6 +170,11 @@ export const configSpec: Spec = {
           values: RUNTIMES,
           doc: 'Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it.',
           default: d.RUNTIME,
+        },
+        system: {
+          type: 'enum',
+          values: SYSTEMS,
+          doc: 'The system the server runs on, when the build runs on another one. It decides how `.duo` files and Rust code are built. `--system` overrides it. Linux without `-musl` has glibc.',
         },
         routes: routeListsSpec,
         crate: str("Rust runtime: the app's server crate directory.", d.RUST_CRATE),
@@ -403,39 +410,8 @@ export const configSpec: Spec = {
         maxPayloadBytes: num('The largest payload, as JSON, in bytes.', d.JOBS_MAX_PAYLOAD_BYTES),
       },
     },
-    rust: {
-      type: 'object',
-      doc: 'Building the Rust runtime (`--runtime rust`).',
-      keys: {
-        targetDir: str(
-          'Cargo target dir, shared by projects so crates compile once.',
-          d.RUST_TARGET_DIR,
-        ),
-        jobs: {
-          type: 'number',
-          doc: 'Parallel compile jobs. Default: half the CPU cores (keeps memory use low).',
-        },
-        release: bool('Optimized build (`cargo build --release`).', d.RUST_RELEASE),
-        binary: str('Name of the server binary written to `dist/server`.', d.RUST_BINARY),
-        genDir: str(
-          'Where the generated crate is written, relative to the root. Default: `rust` in `workDir`.',
-        ),
-        fyrqo: {
-          type: 'string',
-          doc: 'Path to a local checkout of the `fyrqo` crates (instead of crates.io). Found automatically inside the Fyrqo repo.',
-        },
-      },
-    },
-    duoryn: {
-      type: 'object',
-      doc: 'Functions in `.duo` files, called with `import { total } from "duo:lib/prices"` (experimental).',
-      keys: {
-        compiler: {
-          type: 'string',
-          doc: `The Duoryn compiler, its portable edition: a path from the root. Without it: \`${d.ENV_DUORYN}\`, then \`duoryn\` on the PATH. Fyrqo never downloads it.`,
-        },
-      },
-    },
+    rust: rustSpec,
+    duoryn: duorynSpec,
     typescript: {
       type: 'object',
       doc: 'TypeScript checks.',
@@ -719,6 +695,11 @@ export const configSpec: Spec = {
             type: 'enum',
             values: RUNTIMES,
             doc: 'The runtime this service is built for. `--runtime` and `FYRQO_RUNTIME` win.',
+          },
+          system: {
+            type: 'enum',
+            values: SYSTEMS,
+            doc: 'The system this service runs on, as `backend.system`. `--system` wins.',
           },
           routes: {
             ...routeListsSpec,

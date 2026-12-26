@@ -43,6 +43,25 @@ With several [services](/docs/services#deploying) each one has its own output fo
 
 An API build containing only endpoints and no HTML error pages skips the browser router, islands and app CSS. Layout rules still apply. Files in `public/` are copied as usual.
 
+## Build for another system
+
+The build makes native code for the machine it runs on: the Rust server, the addon with your [Rust functions](/docs/rust-backend#calling-rust-from-ts) and the program with your [Duoryn functions](/docs/duoryn). For a server on another system, name it beside `runtime`, or with `--system`, which wins:
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({ backend: { system: 'linux-arm64' } })
+```
+
+The names are `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`, `windows-x64` and `windows-arm64`. `linux-x64-musl` and `linux-arm64-musl` are Linux with musl as its C library, such as Alpine; the plain names have glibc, such as Debian. With [several services](/docs/services), each can have its own `system`.
+
+- **Rust code** needs what cargo needs for that system on your machine: the target (`rustup target add aarch64-unknown-linux-gnu`), a linker and a C compiler. Fyrqo installs none of them. Without them the build stops and says so. The simple way is to build in the container image, on the system that it is for.
+- **Duoryn functions** become WebAssembly where Duoryn has no program for the system.
+- **npm packages with a native part** are those of the machine that builds. Build on the system of the server when you have some.
+- `fyrqo preview` can't start such a build, and a Rust build makes no pages ahead of time. The server makes them when they are asked for.
+
+Cloudflare, Vercel and static hosting have no system to choose. Netlify runs `linux-x64`.
+
 ## Environment variables
 
 Set the server's variables on the host: they win over any `.env` file. Public variables (`FYRQO_PUBLIC_…`) are written into the code by `fyrqo build`, so changing them needs a new build. The variables that your list of `plugins` reads must be set for the build and for the server: [the server makes the list again](/docs/plugins#the-list-on-the-server).

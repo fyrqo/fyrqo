@@ -527,6 +527,16 @@ export const CLASSES: Record<string, DefaultClass> = {
   BESIDE_FRAME_BYTES: fixed(
     'Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body.',
   ),
+  DUORYN_LONGEST: fixed('The longest time that Duoryn itself can limit a process to.'),
+  DUORYN_START_TIMEOUT: fixed(
+    'A Duoryn program starts within a few milliseconds: one that takes this long never will.',
+  ),
+  DUORYN_IDLE: fixed(
+    'A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice.',
+  ),
+  DUORYN_QUEUE: fixed(
+    'Bounds memory only: more calls that wait mean that `duoryn.processes` is too low or the functions too slow.',
+  ),
   BESIDE_WINDOW: fixed(
     'Bounds what a stream of a JavaScript route holds for a slow visitor. Four pieces of 64 KiB, so a fast one does not wait.',
   ),

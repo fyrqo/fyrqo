@@ -31,6 +31,7 @@ import {
   routeLists,
   type ServerOnlyConfig,
   type ServerOptions,
+  type System,
   underAssets,
 } from 'fyrqo/config'
 import { s } from 'fyrqo/openapi'
@@ -122,7 +123,10 @@ defineConfig({ css: { split: 'routes' } })
 // Runtime and the backend.
 expectTypeOf<Runtime>().toEqualTypeOf<'ts' | 'rust'>()
 expectTypeOf<BackendOptions['runtime']>().toEqualTypeOf<Runtime | undefined>()
-expectTypeOf(resolveBackend).returns.toEqualTypeOf<{ runtime: Runtime }>()
+expectTypeOf(resolveBackend).returns.toEqualTypeOf<{ runtime: Runtime; system?: System }>()
+expectTypeOf<System>().toExtend<string>()
+expectTypeOf<BackendOptions['system']>().toEqualTypeOf<System | undefined>()
+expectTypeOf<ConfigOverrides['system']>().toEqualTypeOf<string | undefined>()
 expectTypeOf(resolveBackend).parameter(1).toEqualTypeOf<ConfigOverrides | undefined>()
 expectTypeOf<ConfigOverrides['runtime']>().toEqualTypeOf<string | undefined>()
 defineConfig({

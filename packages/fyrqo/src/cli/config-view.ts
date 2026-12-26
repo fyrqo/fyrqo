@@ -109,6 +109,7 @@ async function settingsOf(root: string, name: string | undefined, overrides: Con
       source: overrides.runtime ? 'CLI' : 'environment',
       value: config.backend.runtime,
     }
+  if (overrides.system) origins['backend.system'] = { source: 'CLI', value: config.backend.system }
   if (origins['resources.workers']) origins['server.workers'] = origins['resources.workers']
   if (origins['resources.usage'] && config.resources?.usage !== 'inherit')
     origins['server.reserve'] = origins['resources.usage']

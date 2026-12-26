@@ -445,6 +445,7 @@ A named app. Inherits the root options and can run directly from the shared sour
 | `host?` | `string` | The production server's interface. `--host` and `HOST` win at deploy time. |
 | `tls?` | `ServerOptions['tls']` | HTTPS, as `server.tls` takes it. |
 | `runtime?` | `Runtime` | `ts` or `rust`. `--runtime` and `FYRQO_RUNTIME` win. |
+| `system?` | `System` | The system it runs on, as `backend.system`. `--system` wins. |
 | `routes?` | `RouteLists` | Which of its routes the service serves, as `backend.routes`; `--include` / `--exclude` narrow it at deploy time. |
 | `hosts?` | `string[]` | `fyrqo dev` on one port: requests whose `Host` is one of these go to this service, whatever their path. |
 | `isolation?` | `Isolation` | This service's isolation check, over the config's `isolation`. |

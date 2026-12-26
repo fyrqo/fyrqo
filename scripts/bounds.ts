@@ -40,6 +40,9 @@ export const BOUNDS: Record<string, Bound> = {
   'crates/fyrqo/src/store.rs:WARNED': keys(
     'Development only: the `app` stores warned about once, by id (as `store/store.ts:warned`).',
   ),
+  'serve/program.ts:programs': keys(
+    'One entry per program a build made: one for a server, and one per version of a `.duo` file in development.',
+  ),
   'config/selection.ts:compiled': keys(
     'One regex per path pattern the config and the app write (headers, rateLimit, route lists, a store’s routes); never a request’s path.',
   ),

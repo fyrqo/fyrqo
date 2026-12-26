@@ -24,6 +24,8 @@ const ALLOWED: Record<string, string> = {
     "the request bodies of the Node server import node:http2's codes, to end a stream that sends for nothing",
   'packages/fyrqo/src/serve/hosts/listeners.ts':
     'the Node server (`node:http`, `node:http2`, `node:net`; Bun too for client certificates and PROXY headers)',
+  'packages/fyrqo/src/serve/program.ts':
+    "a local socket for the program with the app's Duoryn functions, in a folder that only this user can open",
   // Run time, opt-in
   'packages/fyrqo/src/serve/server.ts':
     'the OTLP exporter posts to the collector `server.telemetry` names (off unless set)',

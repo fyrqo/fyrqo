@@ -45,16 +45,7 @@ import { buildNumber, hideMaps, integrityOf, islandLoader, reuseFiles } from './
 import { syncClients } from './clients.ts'
 import { compressedSizes } from './compressed-size.ts'
 import { type ResolvedConfig, underAssets } from './config.ts'
-import {
-  type CrateInfo,
-  findCrates,
-  type RustLoader,
-  rustClientGuard,
-  rustImportPlugin,
-  rustTarget,
-  WASM_FILE,
-  workerClientGuard,
-} from './crates.ts'
+import { type CrateInfo, findCrates, rustTarget, workerClientGuard } from './crates.ts'
 import { buildStyles, type Styles, type StylesInput } from './css-build.ts'
 import type { PageStyles } from './css-missing.ts'
 import {
@@ -70,7 +61,6 @@ import {
 import { browserDeclarations, declarations } from './declarations.ts'
 import { affectedPages, type DevModules } from './dev-modules.ts'
 import type { DevPackages } from './dev-packages.ts'
-import { DuoFiles } from './duo.ts'
 import { browserElements } from './element-imports.ts'
 import { writeElementTypes } from './element-types.ts'
 import { elementEntries } from './elements.ts'
@@ -119,6 +109,8 @@ import {
 } from './inventory.ts'
 import { entryJobs, queueNames } from './job-apps.ts'
 import { jobFiles, writeJobsManifest } from './jobs-build.ts'
+import { openLanguages } from './languages/build.ts'
+import type { Language } from './languages/matrix.ts'
 import { loadingPages, type RenderLoading } from './loading-pages.ts'
 import { cssCoverage, type LoadingReport } from './loading-report.ts'
 import { moduleFiles, servedChannels } from './modules.ts'
@@ -146,8 +138,6 @@ import {
 } from './reactive-modules.ts'
 import { areaSpecifier } from './resolve.ts'
 import { isNative } from './runtimes.ts'
-import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
-import { ADDON_FILE } from './rust-addon.ts'
 import { rustApiFiles } from './rust-api.ts'
 import { loadServer } from './server-error.ts'
 import { bundleServerPackages, type ServerPackages } from './server-packages.ts'
@@ -163,60 +153,6 @@ import {
   serverlessJobsNotes,
   serverlessNote,
 } from './workers.ts'
-
-/**
- * `rust:` imports in the TS server bundle: the dev addon, a release addon next to the
- * bundle (Bun, Node, Deno), or Wasm on edge targets. The Rust runtime links crates directly.
- */
-async function prepareRust(
-  config: ResolvedConfig,
-  serverDir: string,
-  options: BuildOptions,
-  crates: CrateInfo[],
-): Promise<{ crates: CrateInfo[]; loader: RustLoader }> {
-  if (!crates.some((c) => c.exports.length > 0))
-    return { crates, loader: { kind: 'stub', reason: 'No #[fyrqo::export] functions found.' } }
-  // What any build has: the types are the same whatever this one is for.
-  writeRustTypes(config.workDir, findCrates(config.root, config.backend.crate))
-  // loadApp runs the TS handler directly, even for a project deployed as a Rust binary.
-  // It has no dev watcher to compile the bindings before the first request.
-  if (options.inProcess) {
-    const file = await buildAddon(config, crates, join(serverDir, ADDON_FILE), { release: false })
-    return { crates, loader: { kind: 'addon', file } }
-  }
-  if (options.dev)
-    return {
-      crates,
-      loader: options.addon
-        ? { kind: 'addon', file: options.addon }
-        : { kind: 'stub', reason: 'The Rust addon failed to build; see the dev server output.' },
-    }
-  // The Rust runtime links the crates; the TS bundle (used for checks) loads an addon only if
-  // one is supplied through FYRQO_ADDON.
-  // On an edge target the deployed server is the Rust Worker; the TS bundle there can't load
-  // a Node addon at all.
-  if (config.backend.runtime === 'rust')
-    return {
-      crates,
-      loader:
-        config.adapter?.serverTarget === 'browser'
-          ? {
-              kind: 'stub',
-              reason: 'The Rust runtime links the crates; this TS bundle is not deployed.',
-            }
-          : { kind: 'addon' },
-    }
-  if (config.adapter?.serverTarget === 'browser') {
-    const out = join(serverDir, WASM_FILE)
-    const glue = await buildWasm(config, crates, out, (m) => console.log(`  ${m}`))
-    return { crates, loader: { kind: 'wasm', file: `./${WASM_FILE}`, ...(glue ? { glue } : {}) } }
-  }
-  await buildAddon(config, crates, join(serverDir, ADDON_FILE), {
-    release: config.rust.release,
-    log: (m) => console.log(`  ${m}`),
-  })
-  return { crates, loader: { kind: 'addon' } }
-}
 
 const here = import.meta.dir
 
@@ -282,6 +218,8 @@ export interface BuildOptions {
   inProcess?: boolean
   /** Dev: the Node-API addon already built for `rust:` imports (absolute path). */
   addon?: string
+  /** The languages whose functions the app can call. Default: all that Fyrqo has. */
+  languages?: readonly Language[]
   /** Dev: the image pipeline, kept across rebuilds (it serves `/_fyrqo/img/`, or `img/` in `assetsPrefix`, on demand). */
   images?: ImagePipeline
   /** The environment the build reads variables from. Default: `process.env`. */
@@ -812,17 +750,23 @@ export async function build(
     routeScan.routes.filter((r) => r.endpoint).map((r) => r.pattern),
   )
   if (versionCheck) console.warn(`  [fyrqo] ${versionCheck}`)
-  const rustLoader = await prepareRust(config, serverDir, options, crates)
   const host = serverHost(config, dev || options.inProcess === true)
-  const duo = new DuoFiles(config)
-  const local = dev || options.inProcess === true
-  const edge = config.adapter?.serverTarget === 'browser'
+  const languages = await openLanguages(
+    {
+      config,
+      serverDir,
+      runs: options.inProcess ? 'test' : dev ? 'dev' : undefined,
+      crates,
+      addon: options.addon,
+    },
+    options.languages,
+  )
   const browserOnly = browserElements(config.root)
   const serverConfig: BuildConfig = {
     entrypoints: [entry],
     outdir: serverDir,
     naming: 'app.js',
-    target: options.inProcess && rustLoader.loader.kind === 'addon' ? 'bun' : host.target,
+    target: languages.target ?? host.target,
     ...(host.conditions ? { conditions: host.conditions } : {}),
     // Dev: error stacks point at your source files. The server's maps are never served.
     sourcemap: dev ? 'inline' : config.sourcemap === false ? 'none' : 'linked',
@@ -839,8 +783,7 @@ export async function build(
       testKitGuard(config.root),
       frameworkResolver(config.root),
       images.plugin(),
-      rustImportPlugin(rustLoader.crates, rustLoader.loader),
-      duo.plugin({ kind: local ? 'local' : edge ? 'module' : 'file' }),
+      ...languages.server,
       fyrqoPlugin({
         ...(dev && options.transforms ? { transform: options.transforms.begin('ssr') } : {}),
         mode: 'ssr',
@@ -887,7 +830,7 @@ export async function build(
     for (const key of Object.keys(metafile?.inputs ?? {}).map(inputFile))
       if (!key.includes(':') || isAbsolute(key)) {
         const path = resolve(key)
-        for (const file of [path, ...duo.sources(path)]) {
+        for (const file of [path, ...languages.sources(path)]) {
           inputs.add(file)
           browser?.add(file)
         }
@@ -1002,8 +945,7 @@ export async function build(
         ...(elements ? [elements.plugin] : []),
         frameworkResolver(config.root, router),
         images.plugin(),
-        rustClientGuard(),
-        duo.plugin({ kind: 'browser', address: files.address }),
+        ...languages.browser(files.address),
         workerClientGuard(
           (config.adapter?.serverOnly ?? []).map((f) => join(config.srcDir, f)),
           config.root,
@@ -1123,7 +1065,10 @@ export async function build(
     }
   }
 
-  duo.writeTypes()
+  const unfit = languages.problem()
+  if (unfit) refuse(clientDir, unfit)
+  languages.written()
+  if (!dev && !options.inProcess) for (const line of languages.lines()) console.log(`  ${line}`)
 
   // 3. Island loader, inlined into pages that use islands.
   const loader = islands.size

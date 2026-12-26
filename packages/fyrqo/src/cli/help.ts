@@ -56,6 +56,7 @@ Options:
   --jobs <mode>        Built server: run the jobs next to HTTP (on), not at all (off) or alone (only; env FYRQO_JOBS)
   --build-jobs <n>     Bound the image and Rust build pools
   --runtime <ts|rust>  Backend runtime (default: config \`backend.runtime\`, env FYRQO_RUNTIME, else ts)
+  --system <name>      What the server runs on, when it is not this machine's system: linux-x64, linux-arm64-musl … (config \`backend.system\`)
   --include <paths>    Serve only the routes under these comma-separated paths (env FYRQO_ROUTES_INCLUDE)
   --exclude <paths>    Leave out the routes under these paths (env FYRQO_ROUTES_EXCLUDE)
   --host <address>     Bind dev or preview to a specific interface (default: loopback)

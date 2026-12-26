@@ -45,11 +45,13 @@ const withPackages = (code: string): string =>
 export function netlifyAdapter(): {
   name: string
   serverTarget: 'node'
+  system: 'linux-x64'
   build: (ctx: AdapterContext) => Promise<void>
 } {
   return {
     name: 'fyrqo/adapters/netlify',
     serverTarget: 'node',
+    system: 'linux-x64',
     async build(ctx) {
       const internal = join(ctx.root, '.netlify', 'functions-internal')
       const inRoot = hostRoot(ctx, 'NETLIFY', '.netlify/functions-internal') === ctx.root

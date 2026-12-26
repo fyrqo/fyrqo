@@ -56,6 +56,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `plugins` | `any` | — | Built-ins from `fyrqo/plugins` and custom plugins (`definePlugin()`). Custom hooks wrap layouts and routes in list order. |
 | `backend` | `object` | — | Which runtime serves the app, and which routes. |
 | `backend.runtime` | `"ts" \| "rust"` | `"ts"` | Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it. |
+| `backend.system` | `"linux-x64" \| "linux-arm64" \| "linux-x64-musl" \| "linux-arm64-musl" \| "macos-x64" \| "macos-arm64" \| "windows-x64" \| "windows-arm64"` | — | The system the server runs on, when the build runs on another one. It decides how `.duo` files and Rust code are built. `--system` overrides it. Linux without `-musl` has glibc. |
 | `backend.routes` | `object` | — | Which routes this build serves. None set: every route. A route left out is not built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at deploy time. |
 | `backend.routes.include` | `string \| object[]` | — | Only the routes under these paths: `/api` is `/api` and everything under it; `*` is one segment. |
 | `backend.routes.exclude` | `string \| object[]` | — | The routes under these paths are left out, after `include`. |
@@ -387,6 +388,8 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `rust.fyrqo` | `string` | — | Path to a local checkout of the `fyrqo` crates (instead of crates.io). Found automatically inside the Fyrqo repo. |
 | `duoryn` | `object` | — | Functions in `.duo` files, called with `import { total } from "duo:lib/prices"` (experimental). |
 | `duoryn.compiler` | `string` | — | The Duoryn compiler, its portable edition: a path from the root. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. Fyrqo never downloads it. |
+| `duoryn.processes` | `number` | — | The most processes that run the functions beside a server, where Duoryn is a program of its own. Each has one call at a time: one starts with the first call, more when all are busy. Default: the processors, less the tenth that the server leaves free. |
+| `duoryn.timeLimit` | `number \| false` | `30000` | Milliseconds one call may take there. Then its process is ended, and the call fails. `false`: no limit. WebAssembly runs in the thread of its caller, where nothing can stop a call. |
 | `typescript` | `object` | — | TypeScript checks. |
 | `typescript.tsconfig` | `string` | `"tsconfig.json"` | The tsconfig to check. |
 | `typescript.strict` | `boolean` | `true` | Require a strict tsconfig. |
@@ -890,6 +893,10 @@ These can't be changed, and this is why.
 | `BESIDE_START_TIMEOUT` | `30000` | Ends the start of a Rust server whose JavaScript never gets ready. Loading modules takes less than a second. |
 | `BESIDE_ERROR_NAMES` | `1000` | Bounds what names made up at run time can take. The errors of an app and its packages have far fewer. |
 | `BESIDE_FRAME_BYTES` | `33554432` | Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body. |
+| `DUORYN_LONGEST` | `86400000` | The longest time that Duoryn itself can limit a process to. |
+| `DUORYN_START_TIMEOUT` | `10000` | A Duoryn program starts within a few milliseconds: one that takes this long never will. |
+| `DUORYN_IDLE` | `30000` | A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice. |
+| `DUORYN_QUEUE` | `1000` | Bounds memory only: more calls that wait mean that `duoryn.processes` is too low or the functions too slow. |
 | `BESIDE_WINDOW` | `262144` | Bounds what a stream of a JavaScript route holds for a slow visitor. Four pieces of 64 KiB, so a fast one does not wait. |
 | `JOBS_LEASE_MARGIN` | `30000` | Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job. |
 | `JOBS_QUEUE_TIMEOUT` | `10000` | How long one statement of the queue may take: under the margin of a job's lease, so a claimed job starts while its lease covers its `timeout`. A driver with a limit of its own fails sooner. |

@@ -57,6 +57,72 @@ export const GET = async () => {
 import { at } from 'duo:lib/prices'
 export const GET = async () => json(await at([1], 7))
 `,
+  // Another folder, with a module of the same name and a package of its own.
+  'src/routes/api/(forms)/x y/tax.duo': 'fn half(n: Int) -> Int { return n / 2 }\n',
+  'src/routes/api/(forms)/x y/duoryn.toml':
+    '[dependencies]\nround = "../../../../../packages/round"\n',
+  'packages/round/src/lib.duo': 'fn up(n: Int) -> Int { return n + 1 }\n',
+  'src/routes/api/(forms)/x y/forms.duo': `use tax
+use round
+
+enum Paid { Cash, Card(number: Text, digits: List<Int>) }
+record Line { name: Text, cents: Int as "price", note: Option<Text>, tags: List<Text> = [], paid: Paid = Paid.Cash }
+record Node { name: Text, inner: List<Node> }
+
+fn same(line: Line) -> Line { return line }
+fn lines(n: Int) -> List<Line> {
+    var all = emptyList<Line>()
+    for i in 0..n { all.push(Line { name: "é 𝄞 \\"" + intText(i) + "\\"\\n", cents: tax.half(round.up(i)), note: None, paid: Paid.Card("4", [i]) }) }
+    return all
+}
+fn tree(node: Node) -> Int {
+    var n = 1
+    for one in node.inner { n += tree(one) }
+    return n
+}
+fn sums(by: Map<Text, Float>, times: Float) -> Map<Text, Float> {
+    var all = by
+    for key in by.keys() { all[key] = by.get(key).getOr(0.0) * times }
+    return all
+}
+fn maybe(n: Option<Int>) -> Option<Int> { match n { Some(v) { return Some(v + 1) } None { return None } } }
+fn nothing(b: Bool) { if b { return } }
+fn none() -> Float { return 1.5 }
+fn large(n: Int) -> Int { return n * 9007199254740993 }
+fn text(n: Int) -> Text { return intText(n * 9007199254740993) }
+fn over(n: Int) -> Int { return n * 9223372036854775807 }
+fn shared(n: Int) -> Int { return n / (n - n) }
+fn fails(why: Text) -> Result<Int> { return Err(why) }
+fn deep(n: Int) -> Int { if n == 0 { return [0, 1][2] } return deep(n - 1) }
+fn many(a: Int, b: Int, c: Text, d: Bool, e: Float, f: List<Text>) -> Text { return intText(a + b) + c + (if d { "y" } else { "n" }) + floatText(e) + f.join("|") }
+`,
+  'src/routes/api/forms/+server.ts': `import * as forms from 'duo:routes/api/(forms)/x y/forms'
+const CALLS: [keyof typeof forms, ...unknown[]][] = [
+  ['same', { name: 'a', price: 1 }],
+  ['same', { name: '\\u0000 "\\\\ é', price: -1, note: 'n', tags: ['x', ''], paid: { type: 'Card', number: '1', digits: [] }, more: 1 }],
+  ['same', { name: 1 }], ['same', { name: 'a', price: 1.5 }], ['same', { name: 'a', price: 1, paid: 'Cash' }], ['same', null], ['same'],
+  ['lines', 0], ['lines', 3], ['lines', 5000],
+  ['tree', { name: 'a', inner: [{ name: 'b', inner: [] }, { name: 'c', inner: [{ name: 'd', inner: [] }] }] }],
+  ['sums', { b: 1, a: 0.1, '': -0 }, 3], ['sums', {}, 1], ['sums', { a: 1e308 }, 10], ['sums', { a: 1 }, 'x'],
+  ['maybe', 1], ['maybe', null], ['maybe'], ['maybe', 'x'],
+  ['nothing', true], ['nothing', 1], ['none'], ['none', 1, 2],
+  ['large', 1], ['text', 1], ['over', 2], ['shared', 1], ['fails', 'a "b"\\n\\n'], ['fails', ''], ['deep', 3], ['deep', 5000000],
+  ['many', 1, 2, 'c', true, 0.5, ['a', 'b']], ['many', 1, 2, 'c', true, 0.5],
+]
+export const GET = async () => {
+  const all: unknown[] = []
+  for (const [name, ...args] of CALLS) {
+    try {
+      const value = await Reflect.apply(forms[name], undefined, args)
+      all.push([name, value === undefined ? 'undefined' : value])
+    } catch (e) {
+      const { name: kind, message, failed } = e as forms.DuorynError
+      all.push([name, kind, message, failed])
+    }
+  }
+  return Response.json(all)
+}
+`,
   'src/routes/+page.tsx': `import { Cart } from '../components/Cart.tsx'
 export default function Home() { return <Cart /> }
 `,
@@ -160,6 +226,49 @@ for (const [name, config, command] of [
     },
     60_000,
   )
+
+/** An adapter that Fyrqo does not know: Bun runs its output as it runs its own, and the functions are WebAssembly. */
+const WASM = `import { bunAdapter } from 'fyrqo/adapters/bun'
+export default { adapter: { ...bunAdapter(), name: 'own' } }\n`
+
+test.skipIf(!compiler)(
+  'every form gives the same results and the same errors, on every runtime',
+  async () => {
+    const answers = new Map<string, unknown[]>()
+    for (const [name, config, command] of [
+      ['WebAssembly', WASM, [process.execPath, 'index.js']],
+      ['bun', 'export default {}', [process.execPath, 'index.js']],
+      ['node', adapter('node'), node && [node, 'node/index.js']],
+      ['deno', adapter('deno'), deno && [deno, 'run', '-A', '--unstable-net', 'deno/server.js']],
+    ] as const) {
+      if (!command) continue
+      const dist = output(`forms-${name}`, config)
+      const programs = [...new Bun.Glob('**/fyrqo-duoryn').scanSync({ cwd: dist })]
+      // Elsewhere all of them are WebAssembly, and have to agree just the same.
+      const native =
+        name !== 'WebAssembly' && process.platform === 'linux' && process.arch === 'x64'
+      expect(programs.length > 0).toBe(native)
+      const server = await start(name, dist, [...command])
+      try {
+        const all: unknown[] = await (await fetch(`${server.origin}/api/forms`)).json()
+        answers.set(name, all)
+      } finally {
+        server.proc.kill()
+      }
+    }
+    const [first = [], ...others] = answers.values()
+    expect(first).toHaveLength(33)
+    const text = (one: unknown): string => {
+      const line = JSON.stringify(one)
+      // How deep a function can call itself, and the words for it, are those of the machine it runs on.
+      return line.startsWith('["deep"')
+        ? line.replace(/"(?:Maximum call|[^"]+stack over)[^"]*"/, '"deep"')
+        : line
+    }
+    for (const other of others) expect(other.map(text)).toEqual(first.map(text))
+  },
+  120_000,
+)
 
 for (const [name, more, text] of [
   ['allows', ", csp: { 'script-src': [\"'self'\", \"'wasm-unsafe-eval'\"] }", '1001/190'],

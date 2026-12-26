@@ -17,6 +17,7 @@ export const VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--host',
   '--allow-host',
   '--runtime',
+  '--system',
   '--include',
   '--exclude',
   '--cf-env',
@@ -34,8 +35,8 @@ export const VALUE_FLAGS: ReadonlySet<string> = new Set([
 const LISTS = ['--include', '--exclude']
 const APPS = ['--service', '--all']
 const SERVED = ['--port', '--host', ...LISTS, ...APPS, ...resourceFlags]
-const LOCAL = [...SERVED, '--strict-port', '--runtime', '--cf-env', '--parallel']
-const SETTINGS = ['--json', '--runtime', ...APPS, ...resourceFlags]
+const LOCAL = [...SERVED, '--strict-port', '--runtime', '--system', '--cf-env', '--parallel']
+const SETTINGS = ['--json', '--runtime', '--system', ...APPS, ...resourceFlags]
 const COVERAGE = [
   '--service',
   '--json',
@@ -57,6 +58,7 @@ const OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
     'build',
     [
       '--runtime',
+      '--system',
       '--cf-env',
       '--parallel',
       '--sbom',

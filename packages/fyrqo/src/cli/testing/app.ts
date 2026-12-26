@@ -104,8 +104,11 @@ export async function loadApp(
   )
   const outDir = mkdtempSync(join(tmpdir(), 'fyrqo-test-'))
   const { data } = loaded.app
+  // The app runs here, whatever system it is deployed on.
+  const { system: _, ...backend } = loaded.backend
   const config: ResolvedConfig = {
     ...loaded,
+    backend,
     outDir,
     // In the app's folder, wherever the tests are started.
     ...(data ? { app: { ...loaded.app, data: dataIn(loaded.root, data) } } : {}),
