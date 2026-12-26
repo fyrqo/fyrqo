@@ -481,14 +481,26 @@ export function writeRustTypes(workDir: string, crates: CrateInfo[]): void {
   writeFiles(join(workDir, 'types'), { 'rust.d.ts': rustDts(crates) })
 }
 
+/** Leaves the C library out of what is made for musl. */
+const DYNAMIC = ['-C', 'target-feature=-crt-static']
+
 /**
  * What cargo needs in its environment to make an addon for a system, also on that system itself: Rust puts the C
- * library into everything it makes for musl, and a library that Node loads has to use the one of Node.
+ * library into everything it makes for musl, and a library that Node loads has to use the one of Node. `env`: what is
+ * set already. Cargo takes the flags of one source only, so ours join those of the first that is there, even an empty
+ * one. Those for a target also join the ones for it in `.cargo/config.toml`.
  */
-export const addonEnv = (system: System | undefined): Record<string, string> =>
-  system?.endsWith('-musl')
-    ? { [`CARGO_TARGET_${envName(TRIPLES[system])}_RUSTFLAGS`]: '-C target-feature=-crt-static' }
-    : {}
+export function addonEnv(
+  system: System | undefined,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Record<string, string> {
+  if (!system?.endsWith('-musl')) return {}
+  const forTarget = `CARGO_TARGET_${envName(TRIPLES[system])}_RUSTFLAGS`
+  const name =
+    ['CARGO_ENCODED_RUSTFLAGS', 'RUSTFLAGS'].find((one) => env[one] !== undefined) ?? forTarget
+  const between = name === 'CARGO_ENCODED_RUSTFLAGS' ? '\x1f' : ' '
+  return { [name]: [...(env[name] ? [env[name]] : []), ...DYNAMIC].join(between) }
+}
 
 /**
  * Builds the Node-API addon for the app's `#[fyrqo::export]` functions and copies it to `out`

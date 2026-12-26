@@ -252,12 +252,37 @@ describe('the system', () => {
     expect(systemOf('freebsd', 'x64')).toBeUndefined()
   })
 
-  test('with musl gets an addon that uses the C library of Node, on any machine', () => {
-    expect(addonEnv('linux-arm64-musl')).toEqual({
-      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: '-C target-feature=-crt-static',
+  describe('with musl gets an addon that uses the C library of Node', () => {
+    const FLAG = '-C target-feature=-crt-static'
+    const FOR_TARGET = 'CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS'
+    const env = (set: Record<string, string>) => addonEnv('linux-arm64-musl', set)
+
+    test('and no other system does', () => {
+      expect(env({})).toEqual({ [FOR_TARGET]: FLAG })
+      expect(addonEnv('linux-arm64', { RUSTFLAGS: '-g' })).toEqual({})
+      expect(addonEnv(undefined, {})).toEqual({})
     })
-    expect(addonEnv('linux-x64')).toEqual({})
-    expect(addonEnv(undefined)).toEqual({})
+
+    test('beside the flags that are set for the target', () => {
+      expect(env({ [FOR_TARGET]: '-C strip=symbols' })).toEqual({
+        [FOR_TARGET]: `-C strip=symbols ${FLAG}`,
+      })
+    })
+
+    test('beside RUSTFLAGS, which cargo reads in place of those for the target', () => {
+      expect(env({ RUSTFLAGS: '-g', [FOR_TARGET]: '-O' })).toEqual({ RUSTFLAGS: `-g ${FLAG}` })
+      expect(env({ RUSTFLAGS: '' })).toEqual({ RUSTFLAGS: FLAG })
+    })
+
+    test('beside CARGO_ENCODED_RUSTFLAGS, which cargo reads in place of all others', () => {
+      const encoded = '--cfg\x1fa b'
+      expect(env({ CARGO_ENCODED_RUSTFLAGS: encoded, RUSTFLAGS: '-g' })).toEqual({
+        CARGO_ENCODED_RUSTFLAGS: `${encoded}\x1f-C\x1ftarget-feature=-crt-static`,
+      })
+      expect(env({ CARGO_ENCODED_RUSTFLAGS: '' })).toEqual({
+        CARGO_ENCODED_RUSTFLAGS: '-C\x1ftarget-feature=-crt-static',
+      })
+    })
   })
 
   test('is what the config says, then the host, then this machine', () => {

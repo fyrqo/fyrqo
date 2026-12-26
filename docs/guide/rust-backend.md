@@ -742,3 +742,10 @@ FYRQO_WORK_DIR = { value = "node_modules/.fyrqo", relative = true }
 ## Build options
 
 `rust.jobs` (default: half the CPU cores) keeps memory low; `rust.targetDir` shares compiled crates between projects. Projects and services can build at the same time: each writes and takes files of its own there. See [Configuration](/docs/config).
+
+On Alpine and other systems with musl, Fyrqo compiles `rust:` functions for a Bun, Node or Deno server with `-C target-feature=-crt-static`, because a library that these load has to use their C library. It adds the flag to yours: to `RUSTFLAGS`, or to those of your target in `.cargo/config.toml`. Cargo ignores `build.rustflags` once a target has flags, so put yours under the target there:
+
+```toml title=".cargo/config.toml"
+[target.x86_64-unknown-linux-musl]
+rustflags = ["-C", "link-arg=-Wl,-z,now"]
+```
