@@ -83,6 +83,7 @@ self.onmessage = (event: MessageEvent<number[]>) =>
 - **Any other file**, such as a `.wasm` module or a picture, is copied as it is. The
   [strict policy](/docs/security#content-security-policy) lets WebAssembly run once `script-src` has
   `'wasm-unsafe-eval'`.
+- Functions of [`.duo` files](/docs/duoryn) become a `.wasm` file by themselves.
 - Packages may do the same: the WebAssembly module or the worker of a package you import is in the build too.
 - Write the path as plain text. The build cannot see one that is put together at run time. Put such files in `public/`
   and use their address: `fetch('/models/' + name)`.
@@ -95,7 +96,7 @@ A module is server-only when one of these is true:
 
 | Rule | Example |
 | --- | --- |
-| Its file name ends in `.server.ts` or `.server.tsx` | `src/lib/db.server.ts` |
+| Its file name ends in `.server.ts`, `.server.tsx` or `.server.duo` | `src/lib/db.server.ts` |
 | It is in the server-only folder, `src/server/` | `src/server/mail.ts` |
 | It imports the marker `'fyrqo/server-only'` | A shared package, or a file you can't rename |
 | It is one of Fyrqo's server entry points | `fyrqo/server`, `fyrqo/openapi`, `fyrqo/adapters/*` |

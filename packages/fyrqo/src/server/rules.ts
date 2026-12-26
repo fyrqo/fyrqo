@@ -146,28 +146,41 @@ export function routeHeaderRules(
   return [...rules, { path: '/*', set, remove }]
 }
 
-/** Turn native request JSON syntax failures into client errors without catching an app's own SyntaxError. */
-export function jsonInput(request: Request): void {
-  if (
-    request.method === 'GET' ||
-    request.method === 'HEAD' ||
-    !/^application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i.test(
-      request.headers.get('content-type') ?? '',
-    ) ||
-    !Object.isExtensible(request)
-  )
-    return
-  const parse = request.json
-  Object.defineProperty(request, 'json', {
+/** What a visitor sent that is no form, whatever its type says. */
+const noForm = (request: Request): string =>
+  /^multipart\/form-data\s*(?:;|$)/i.test(request.headers.get('content-type') ?? '')
+    ? 'Invalid multipart form'
+    : 'Expected a form'
+
+/**
+ * A body that `request.json()` or `request.formData()` can't read is the visitor's mistake, a 400, and not one of the
+ * app. An error of the app's own code stays what it is, and so does a second read of a body.
+ */
+export function bodyInput(request: Request): void {
+  if (request.method === 'GET' || request.method === 'HEAD' || !Object.isExtensible(request)) return
+  const { json, formData } = request
+  const own = (value: (this: Request) => Promise<unknown>): PropertyDescriptor => ({
     configurable: true,
     writable: true,
-    async value(this: Request): Promise<unknown> {
+    value,
+  })
+  Object.defineProperties(request, {
+    json: own(async function () {
       try {
-        return await parse.call(this)
+        return await json.call(this)
       } catch (e) {
         if (e instanceof SyntaxError) throw error(400, 'Invalid JSON')
         throw e
       }
-    },
+    }),
+    formData: own(async function () {
+      const read = this.bodyUsed
+      try {
+        return await formData.call(this)
+      } catch (e) {
+        if (e instanceof TypeError && !read && !this.signal.aborted) throw error(400, noForm(this))
+        throw e
+      }
+    }),
   })
 }

@@ -104,6 +104,7 @@
       "#config/defaults-addresses": ["./packages/fyrqo/src/config/defaults/addresses.ts"],
       "#config/defaults-assets": ["./packages/fyrqo/src/config/defaults/assets.ts"],
       "#config/defaults-beside": ["./packages/fyrqo/src/config/defaults/beside.ts"],
+      "#config/defaults-duoryn": ["./packages/fyrqo/src/config/defaults/duoryn.ts"],
       "#config/defaults-hosts": ["./packages/fyrqo/src/config/defaults/hosts.ts"],
       "#config/defaults-i18n": ["./packages/fyrqo/src/config/defaults/i18n.ts"],
       "#config/defaults-jobs": ["./packages/fyrqo/src/config/defaults/jobs.ts"],

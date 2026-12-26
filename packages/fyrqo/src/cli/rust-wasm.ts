@@ -69,6 +69,15 @@ export function host() {
   return glue
 }
 
+/** `compile()` of a generated module that imports a `.wasm` file as `mod`. */
+export const COMPILE_IMPORTED = `/** Edge hosts import a .wasm file as a WebAssembly.Module; Bun gives its path. */
+async function compile() {
+  if (mod instanceof WebAssembly.Module) return mod
+  const fs = ['node', 'fs/promises'].join(':')
+  return WebAssembly.compile(await (await import(fs)).readFile(String(mod)))
+}
+`
+
 /** The module that calls the functions. `file`: how it imports the Wasm module. `glue`: from `wasmHost`. */
 export const wasmLoader = (
   file: string,
@@ -79,13 +88,7 @@ const enc = new TextEncoder()
 const dec = new TextDecoder()
 let compiled
 let live
-/** Edge hosts import a .wasm file as a WebAssembly.Module; Bun gives its path. */
-async function compile() {
-  if (mod instanceof WebAssembly.Module) return mod
-  const fs = ['node', 'fs/promises'].join(':')
-  return WebAssembly.compile(await (await import(fs)).readFile(String(mod)))
-}
-function start(module) {
+${COMPILE_IMPORTED}function start(module) {
   const imports = host()
   const { exports } = new WebAssembly.Instance(module, imports)
   imports['./index_bg.js']?.__wbg_set_wasm(exports)

@@ -90,13 +90,19 @@ export function notJson(value: unknown, how: Crossing, level = 0): string | unde
 /**
  * The arguments of a call of the Rust function `name`, which takes `count`. JavaScript gives a callback more than that
  * (`list.map(slug)`): those are not looked at, as Rust doesn't read them.
+ * `to`: the language, for the message.
  */
-export function rustArgs(name: string, args: unknown[], count = args.length): unknown[] {
+export function rustArgs(
+  name: string,
+  args: unknown[],
+  count = args.length,
+  to = 'Rust',
+): unknown[] {
   for (let i = 0; i < Math.min(count, args.length); i++) {
     const why = notJson(args[i], 'json')
     if (why)
       throw new TypeError(
-        `${name}: argument ${i + 1} ${why} and cannot go to Rust: pass plain data`,
+        `${name}: argument ${i + 1} ${why} and cannot go to ${to}: pass plain data`,
       )
   }
   return args

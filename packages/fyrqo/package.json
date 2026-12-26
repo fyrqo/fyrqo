@@ -321,6 +321,10 @@
       "types": "./dist/config/defaults/beside.d.ts",
       "default": "./src/config/defaults/beside.ts"
     },
+    "#config/defaults-duoryn": {
+      "types": "./dist/config/defaults/duoryn.d.ts",
+      "default": "./src/config/defaults/duoryn.ts"
+    },
     "#config/defaults-hosts": {
       "types": "./dist/config/defaults/hosts.d.ts",
       "default": "./src/config/defaults/hosts.ts"

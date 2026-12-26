@@ -13,6 +13,7 @@ import {
   type CssOptions,
   checkAdapter,
   type DevPlatform,
+  type DuorynOptions,
   defineConfig,
   type FyrqoConfig,
   type I18nConfig,
@@ -72,6 +73,8 @@ expectTypeOf<FyrqoConfig['adapter']>().toEqualTypeOf<Adapter | undefined>()
 expectTypeOf<FyrqoConfig['backend']>().toEqualTypeOf<BackendOptions | undefined>()
 expectTypeOf<FyrqoConfig['server']>().toEqualTypeOf<ServerOptions | undefined>()
 expectTypeOf<FyrqoConfig['rust']>().toEqualTypeOf<RustOptions | undefined>()
+expectTypeOf<FyrqoConfig['duoryn']>().toEqualTypeOf<DuorynOptions | undefined>()
+expectTypeOf<DuorynOptions['compiler']>().toEqualTypeOf<string | undefined>()
 expectTypeOf<FyrqoConfig['api']>().toEqualTypeOf<ApiConfig | undefined>()
 expectTypeOf<FyrqoConfig['i18n']>().toEqualTypeOf<I18nConfig | undefined>()
 expectTypeOf<FyrqoConfig['routes']>().toEqualTypeOf<RoutesConfig | undefined>()

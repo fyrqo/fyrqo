@@ -12,8 +12,8 @@ const MARKER = join(here, 'server-only.ts')
 const SERVER_ENTRIES = new Set([join(here, 'server.ts'), join(here, 'openapi.ts')])
 const ADAPTERS = join(here, '..', 'adapters') + sep
 
-/** `x.server.ts` and `x.server.tsx`. */
-const SERVER_FILE = /\.server\.tsx?$/
+/** `x.server.ts`, `x.server.tsx` and `x.server.duo`. */
+const SERVER_FILE = /\.server\.(?:tsx?|duo)$/
 /** `node:fs`, `bun:sqlite`, `bun`: what only a server runtime has. */
 const BUILT_IN = /^(?:node:|bun(?::|$))/
 

@@ -50,6 +50,7 @@ const NOT_SECRET = new Set([
   d.ENV_ROUTES_EXCLUDE,
   d.ENV_RUNTIME,
   d.ENV_STAGE,
+  d.ENV_DUORYN,
   d.ENV_PORT,
   d.ENV_HOST,
 ])

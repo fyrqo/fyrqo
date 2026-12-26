@@ -146,6 +146,47 @@ describe('an error of an API', () => {
     }
   })
 
+  test('says so too without a type, and of a body that is no form', async () => {
+    const reads = app([
+      route('/api/json', {
+        endpoint: { POST: async (ctx) => json(await ctx.request.json()) },
+      }),
+      route('/api/form', {
+        endpoint: { POST: async (ctx) => json((await ctx.request.formData()).get('a')) },
+      }),
+      route('/api/twice', {
+        endpoint: {
+          POST: async (ctx) => {
+            await ctx.request.text()
+            return json((await ctx.request.formData()).get('a'))
+          },
+        },
+      }),
+    ])
+    const form = 'application/x-www-form-urlencoded'
+    const cases: [string, string, string, number, string?][] = [
+      ['/api/json', 'text/plain', '{', 400, 'Invalid JSON'],
+      ['/api/json', '', '{', 400, 'Invalid JSON'],
+      ['/api/json', 'text/plain', '1', 200],
+      ['/api/form', form, 'a=1', 200],
+      ['/api/form', form, '', 200],
+      ['/api/form', 'text/plain', 'a=1', 400, 'Expected a form'],
+      ['/api/form', '', 'a=1', 400, 'Expected a form'],
+      ['/api/form', 'application/json', '{}', 400, 'Expected a form'],
+      ['/api/form', 'multipart/form-data', '--x', 400, 'Invalid multipart form'],
+      ['/api/form', 'multipart/form-data; boundary=x', '--x\r\nzz', 400, 'Invalid multipart form'],
+    ]
+    for (const [path, type, body, status, says] of cases) {
+      const res = await reads(path, 'POST', { 'content-type': type }, body)
+      expect([path, type, res.status]).toEqual([path, type, status])
+      if (says) expect(await res.json()).toEqual(problem(400, 'Bad Request', says))
+    }
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    // A mistake of the app stays one.
+    expect((await reads('/api/twice', 'POST', { 'content-type': form }, 'a=1')).status).toBe(500)
+    log.mockRestore()
+  })
+
   test('is the error page for a visitor who opens the address, as long as the app has pages', async () => {
     const res = await ask('/api/orders', 'GET', HTML)
     expect([res.status, res.headers.get('content-type')]).toEqual([404, PAGE])

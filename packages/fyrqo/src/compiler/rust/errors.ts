@@ -6,6 +6,18 @@ export function position(source: string, start: number): { line: number; column:
   return { line: before.split('\n').length, column: start - before.lastIndexOf('\n') }
 }
 
+/** The line with a mistake between its neighbours, and a mark below the column. Both count from 1. */
+export function codeFrame(source: string, line: number, column: number): string {
+  const lines = source.split('\n')
+  return [line - 1, line, line + 1]
+    .filter((n) => n >= 1 && n <= lines.length)
+    .map(
+      (n) =>
+        `${n === line ? '>' : ' '} ${String(n).padStart(4)} | ${lines[n - 1]}${n === line ? `\n       | ${' '.repeat(Math.max(0, column - 1))}^` : ''}`,
+    )
+    .join('\n')
+}
+
 /** A construct the Rust build can't translate, with a code frame pointing at it. */
 export class PortableError extends Error {
   override name = 'PortableError'
@@ -25,15 +37,7 @@ export class PortableError extends Error {
     private readonly start: number,
   ) {
     const { line, column } = position(source, start)
-    const lines = source.split('\n')
-    const frame = [line - 1, line, line + 1]
-      .filter((n) => n >= 1 && n <= lines.length)
-      .map(
-        (n) =>
-          `${n === line ? '>' : ' '} ${String(n).padStart(4)} | ${lines[n - 1]}${n === line ? `\n       | ${' '.repeat(Math.max(0, column - 1))}^` : ''}`,
-      )
-      .join('\n')
-    super(`${file}:${line}:${column}: ${refusal.text}\n${frame}`)
+    super(`${file}:${line}:${column}: ${refusal.text}\n${codeFrame(source, line, column)}`)
     this.rule = refusal.rule
     this.reason = refusal.text
     this.file = file

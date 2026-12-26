@@ -122,6 +122,14 @@ export const LANGUAGE = {
     ),
     (name: string, source: string) => `\`${name}\` comes from "${source}". ${NPM}`,
   ),
+  duoryn: refused(
+    'functions of `.duo` files',
+    inModule(
+      "import { total } from 'duo:lib/prices'\nexport const sum = (cents: number[]) => total(cents)",
+    ),
+    (name: string, source: string) =>
+      `\`${name}\` is a Duoryn function, of "${source}". A Rust server can't call it itself: JavaScript beside the server does, or set \`portable: false\` (TS runtime only).`,
+  ),
   wholeModule: refused(
     '`import * as name` of a file',
     inModule("import * as prices from './prices.ts'\nexport const all = () => prices"),
@@ -399,6 +407,7 @@ export function foreign(name: string, from: { source: string; whole?: true }): R
   if (whole && /^(\.|\/|rust:|@?fyrqo\/)/.test(source)) return LANGUAGE.wholeModule(name, source)
   if (hasInstead(source))
     return lacking(source, `\`${name}\` of "${source}" is not portable`, LANGUAGE.global)
+  if (source.startsWith('duo:')) return LANGUAGE.duoryn(name, source)
   // No package has such a name.
   return /^([#~$]|@\/)/.test(source) ? LANGUAGE.alias(name, source) : LANGUAGE.npm(name, source)
 }

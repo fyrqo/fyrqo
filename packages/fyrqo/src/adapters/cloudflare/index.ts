@@ -375,7 +375,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         sayHeaderLimit(out, (m) => ctx.log(`cloudflare: ${m}`))
         writeFileSync(
           join(out, '.assetsignore'),
-          '_worker.js\n_routes.json\n_headers\nfyrqo-addon.wasm\nwrangler.json\n',
+          '_worker.js\n_routes.json\n_headers\nfyrqo-*.wasm\nwrangler.json\n',
         )
         writeFileSync(
           join(out, '_routes.json'),

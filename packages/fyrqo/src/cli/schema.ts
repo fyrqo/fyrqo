@@ -421,6 +421,16 @@ export const configSpec: Spec = {
         },
       },
     },
+    duoryn: {
+      type: 'object',
+      doc: 'Functions in `.duo` files, called with `import { total } from "duo:lib/prices"` (experimental).',
+      keys: {
+        compiler: {
+          type: 'string',
+          doc: `The Duoryn compiler, its portable edition: a path from the root. Without it: \`${d.ENV_DUORYN}\`, then \`duoryn\` on the PATH. Fyrqo never downloads it.`,
+        },
+      },
+    },
     typescript: {
       type: 'object',
       doc: 'TypeScript checks.',
