@@ -350,7 +350,7 @@ export async function serveOn(app: AppLike, opts: Deployed, behind = false): Pro
     memory: bunMemory,
     watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? bunProfiler : undefined,
-    cpu: cpuClocks(opts, role.cores),
+    cpu: cpuClocks(opts, role.cores, others && { count: role.count, used: others.used }),
     worker: others,
   })
   const streams = new EventStreams()

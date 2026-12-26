@@ -125,7 +125,8 @@ export function supervise(
     alive.add(worker)
     places.set(worker, place)
     worker.on('message', (m: unknown) => {
-      if (m !== LISTENING) return relay.receive(worker, m)
+      // Its last messages can come after its end: it uses nothing any more.
+      if (m !== LISTENING) return alive.has(worker) ? relay.receive(worker, m) : undefined
       served = true
       if (up.add(worker).size === count) ready()
     })
