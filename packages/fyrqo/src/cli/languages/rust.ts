@@ -1,7 +1,7 @@
 /** Rust: functions of the app's own crates, and the system a Rust server is compiled for. */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Language, OnHost, OnSystem } from './matrix.ts'
+import type { Language, OnHost } from './matrix.ts'
 import type { System } from './systems.ts'
 
 /** What Rust calls each system. */
@@ -27,7 +27,6 @@ function hasTarget(triple: string): boolean {
 const ADDON: OnHost = { forms: ['in process'], tried: true }
 const ADDON_UNTRIED: OnHost = { forms: ['in process'], tried: false }
 const WASM: OnHost = { forms: ['wasm'], tried: true }
-const UNTRIED: OnSystem = { tried: false }
 
 export const rust: Language = {
   name: 'Rust',
@@ -51,8 +50,8 @@ export const rust: Language = {
   systems: {
     'linux-x64': { tried: true },
     'linux-arm64': { tried: true },
-    'linux-x64-musl': UNTRIED,
-    'linux-arm64-musl': UNTRIED,
+    'linux-x64-musl': { tried: true },
+    'linux-arm64-musl': { tried: true },
     'macos-x64': { tried: true },
     'macos-arm64': { tried: true },
     'windows-x64': { tried: true },

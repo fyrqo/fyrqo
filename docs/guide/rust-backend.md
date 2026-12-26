@@ -458,8 +458,8 @@ By host, and by the [system of the server](/docs/deployment#build-for-another-sy
 | --- | --- |
 | `linux-x64` | Yes |
 | `linux-arm64` | Yes |
-| `linux-x64-musl` | Not tried yet |
-| `linux-arm64-musl` | Not tried yet |
+| `linux-x64-musl` | Yes |
+| `linux-arm64-musl` | Yes |
 | `macos-x64` | Yes |
 | `macos-arm64` | Yes |
 | `windows-x64` | Yes |
