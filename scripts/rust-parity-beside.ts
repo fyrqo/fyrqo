@@ -84,6 +84,15 @@ export const besideCases: Case[] = [
     { path: '/desk', method: 'POST', headers: form, body },
     { path: '/desk', method: 'POST', headers: { ...form, 'x-fyrqo-nav': '1' }, body },
   ]),
+  // A list of a module that the page and an endpoint share. The endpoint, a hook and the action change it in place.
+  { path: '/api/shelf', status: 200 },
+  { path: '/shelf', headers: html },
+  { path: '/api/shelf', status: 201, method: 'POST', headers: json, body: '{"title":"Ulysses"}' },
+  { path: '/api/shelf', status: 200 },
+  { path: '/shelf', method: 'POST', headers: form, body: 'id=2' },
+  { path: '/shelf', headers: { ...html, 'x-fyrqo-nav': '1' } },
+  { path: '/shelf', headers: html },
+  { path: '/api/shelf', status: 200 },
   // From another site a form is refused before anything runs.
   {
     path: '/desk',
