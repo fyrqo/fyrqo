@@ -52,6 +52,12 @@ async function until(is: () => boolean): Promise<void> {
   expect(is()).toBe(true)
 }
 
+/**
+ * For the tests that need what a program wrote to standard error. The test runner of Bun 1.4 loses that in about one of
+ * a hundred runs: the system has it, and nobody fetches it. A server on Bun 1.4 has it each time, and so has Bun 1.5.
+ */
+const MAY_LOSE = { retry: Bun.semver.satisfies(Bun.version, '<1.5.0') ? 3 : 0 }
+
 describe.skipIf(process.platform === 'win32')('a program', () => {
   test('starts with the first call, and answers the next ones with the same process', async () => {
     const program = start()
@@ -107,27 +113,31 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
     expect(await most(BESIDE_SHARE_ENV, '1/3')).toBe(1)
   })
 
-  test('that stops takes only its own call with it, and the call is not made again', async () => {
-    const program = start({ processes: 2 })
-    const [stopped, slow] = await Promise.allSettled([
-      call(program, 'stop'),
-      call(program, 'slow', 50),
-    ])
-    expect(slow.status).toBe('fulfilled')
-    expect(stopped).toMatchObject({
-      status: 'rejected',
-      reason: {
-        name: 'DuorynError',
+  test(
+    'that stops takes only its own call with it, and the call is not made again',
+    async () => {
+      const program = start({ processes: 2 })
+      const [stopped, slow] = await Promise.allSettled([
+        call(program, 'stop'),
+        call(program, 'slow', 50),
+      ])
+      expect(slow.status).toBe('fulfilled')
+      expect(stopped).toMatchObject({
+        status: 'rejected',
+        reason: {
+          name: 'DuorynError',
+          failed: true,
+          message: 'app.duo:3: list index 7 outside range\n  called from app.duo:9',
+        },
+      })
+      await expect(call(program, 'quit')).rejects.toMatchObject({
+        message: 'quit ended its process with the status 3',
         failed: true,
-        message: 'app.duo:3: list index 7 outside range\n  called from app.duo:9',
-      },
-    })
-    await expect(call(program, 'quit')).rejects.toMatchObject({
-      message: 'quit ended its process with the status 3',
-      failed: true,
-    })
-    expect(await call(program, 'echo', 1)).toEqual([1])
-  })
+      })
+      expect(await call(program, 'echo', 1)).toEqual([1])
+    },
+    MAY_LOSE,
+  )
 
   test('gives the reason of an error, and refuses a number that JavaScript would round', async () => {
     const program = start()
@@ -188,40 +198,54 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
     await until(() => early.pids.length === 0)
   })
 
-  test('writes to standard error for the one that wrote it, not for the next that stops', async () => {
-    const log = spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      const program = start({ processes: 1 })
-      await call(program, 'warn')
-      await expect(call(program, 'stop')).rejects.toThrow(/^app\.duo:3/)
-      expect(log.mock.calls.flat()).toEqual(['careful'])
-    } finally {
-      log.mockRestore()
-    }
-  })
+  test(
+    'writes to standard error for the one that wrote it, not for the next that stops',
+    async () => {
+      const log = spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const program = start({ processes: 1 })
+        await call(program, 'warn')
+        await expect(call(program, 'stop')).rejects.toThrow(/^app\.duo:3/)
+        expect(log.mock.calls.flat()).toEqual(['careful'])
+      } finally {
+        log.mockRestore()
+      }
+    },
+    MAY_LOSE,
+  )
 
-  test('that writes a lot shows it all, and the reason of its stop is the end of it', async () => {
-    const log = spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      const program = start({ processes: 1 })
-      const error: unknown = await call(program, 'flood', 40_000).catch((e: unknown) => e)
-      const { message } = error instanceof Error ? error : new Error('no error')
-      expect(message).toEndWith('\napp.duo:3: list index 7 outside range\n  called from app.duo:9')
-      expect(message.length).toBeLessThanOrEqual(DUORYN_SAID)
-      const all = [...log.mock.calls.flat(), message].join('\n').split('\n')
-      expect(all.slice(0, -2)).toEqual(Array.from({ length: 40_000 }, (_, i) => `line ${i}`))
-    } finally {
-      log.mockRestore()
-    }
-  })
+  test(
+    'that writes a lot shows it all, and the reason of its stop is the end of it',
+    async () => {
+      const log = spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const program = start({ processes: 1 })
+        const error: unknown = await call(program, 'flood', 40_000).catch((e: unknown) => e)
+        const { message } = error instanceof Error ? error : new Error('no error')
+        expect(message).toEndWith(
+          '\napp.duo:3: list index 7 outside range\n  called from app.duo:9',
+        )
+        expect(message.length).toBeLessThanOrEqual(DUORYN_SAID)
+        const all = [...log.mock.calls.flat(), message].join('\n').split('\n')
+        expect(all.slice(0, -2)).toEqual(Array.from({ length: 40_000 }, (_, i) => `line ${i}`))
+      } finally {
+        log.mockRestore()
+      }
+    },
+    MAY_LOSE,
+  )
 
-  test('that leaves one of its own behind is over all the same', async () => {
-    const program = start({ processes: 1 })
-    const begun = Date.now()
-    await expect(call(program, 'leave')).rejects.toThrow(/^app\.duo:3/)
-    expect(await call(program, 'echo', 1)).toEqual([1])
-    expect(Date.now() - begun).toBeLessThan(4000)
-  })
+  test(
+    'that leaves one of its own behind is over all the same',
+    async () => {
+      const program = start({ processes: 1 })
+      const begun = Date.now()
+      await expect(call(program, 'leave')).rejects.toThrow(/^app\.duo:3/)
+      expect(await call(program, 'echo', 1)).toEqual([1])
+      expect(Date.now() - begun).toBeLessThan(4000)
+    },
+    MAY_LOSE,
+  )
 
   test('that never ends to write is stopped at its time', async () => {
     let shown = 0
@@ -238,22 +262,26 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
     }
   })
 
-  test('that cannot start says why, and the next call tries again', async () => {
-    const missing = start({ file: join(dir, 'none') })
-    await expect(call(missing, 'pid')).rejects.toThrow(
-      "The program with the app's Duoryn functions did not start:",
-    )
-    const broken = join(dir, 'broken')
-    writeFileSync(broken, '#!/bin/sh\necho "no memory" >&2\nexit 1\n')
-    chmodSync(broken, 0o755)
-    const program = start({ file: broken })
-    await expect(call(program, 'pid')).rejects.toThrow('did not start: no memory')
-    // For another processor: Bun throws, and Node has an event.
-    writeFileSync(broken, Buffer.from('7f454c46020101000000000000000000', 'hex'))
-    await expect(call(program, 'pid')).rejects.toThrow(/did not start: .*ENOEXEC/)
-    writeFileSync(broken, SCRIPT)
-    expect(await call(program, 'echo', 3)).toEqual([3])
-  })
+  test(
+    'that cannot start says why, and the next call tries again',
+    async () => {
+      const missing = start({ file: join(dir, 'none') })
+      await expect(call(missing, 'pid')).rejects.toThrow(
+        "The program with the app's Duoryn functions did not start:",
+      )
+      const broken = join(dir, 'broken')
+      writeFileSync(broken, '#!/bin/sh\necho "no memory" >&2\nexit 1\n')
+      chmodSync(broken, 0o755)
+      const program = start({ file: broken })
+      await expect(call(program, 'pid')).rejects.toThrow('did not start: no memory')
+      // For another processor: Bun throws, and Node has an event.
+      writeFileSync(broken, Buffer.from('7f454c46020101000000000000000000', 'hex'))
+      await expect(call(program, 'pid')).rejects.toThrow(/did not start: .*ENOEXEC/)
+      writeFileSync(broken, SCRIPT)
+      expect(await call(program, 'echo', 3)).toEqual([3])
+    },
+    MAY_LOSE,
+  )
 
   test('leaves no socket behind, and does not keep the server alive', async () => {
     const sockets = join(dir, 'tmp')
