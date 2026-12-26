@@ -211,9 +211,20 @@ export function routeAvailability(app: App) {
     )
   }
   const anyLists = built !== undefined || fromProcess !== undefined
+  const plain = new Map(
+    app.routes.map(({ pattern }) => [
+      pattern,
+      !anyLists || servedByAll([built, fromProcess], pattern),
+    ]),
+  )
   /** True if this deployment serves `path`. */
   const isServed = (path: string, platform: unknown): boolean => {
     const deployed = listsFor(platform)
+    // The addresses of the routes themselves, for the lists that stay.
+    if (deployed === fromProcess) {
+      const known = plain.get(path)
+      if (known !== undefined) return known
+    }
     return (!anyLists && deployed === undefined) || servedByAll([built, deployed], path)
   }
   /** Whether a page is served at all: when the lists leave none, every error is JSON. */

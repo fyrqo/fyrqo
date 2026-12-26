@@ -114,7 +114,16 @@ export function createMatcher(routes: readonly RouteDef[]): (pathname: string) =
     route: c.route,
     params: paramsOf(c, m),
   })
+  // The first that has this very address and no param: most requests are for one, and no pattern goes before it.
+  const plain = new Map<string, RouteDef>()
+  for (const c of compiled) {
+    const address = staticPath(c.route.pattern)
+    if (c.keys.length === 0 && c.regex.test(address) && !plain.has(address))
+      plain.set(address, c.route)
+  }
   return (pathname) => {
+    const route = plain.get(pathname)
+    if (route) return { route, params: {} }
     for (const [at, c] of compiled.entries()) {
       const m = c.regex.exec(pathname)
       if (!m) continue

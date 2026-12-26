@@ -306,7 +306,7 @@ export function refusal(
 
 /** Copies headers set during the request (cookies, etc.) onto a response thrown or returned early. */
 export function withHeaders(response: Response, headers: Headers): Response {
-  if ([...headers].length === 0) return response
+  if (headers.keys().next().done) return response
   if (isUpgrade(response)) {
     try {
       for (const [k, v] of headers)

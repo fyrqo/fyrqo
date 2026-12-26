@@ -69,8 +69,8 @@ export function sequence(...hooks: Before[]): (ctx: HookRequestContext) => Promi
  * what the hooks return). The one place the framework states what its hooks will have added.
  */
 export function requestLocals(seed?: Record<string, unknown>): RouteLocals
-export function requestLocals(seed: Record<string, unknown> = {}): Record<string, unknown> {
-  return { ...seed }
+export function requestLocals(seed?: Record<string, unknown>): Record<string, unknown> {
+  return seed ? { ...seed } : {}
 }
 
 /**

@@ -144,7 +144,9 @@ export function createAppHandler(app: App): Handler {
   const dev = app.options?.dev ?? false
   const cors = app.options?.cors || null
   // Without rules from the build (an app made by hand), no headers: security headers are sent only when asked for.
-  const headerRules = app.options?.headers ?? []
+  const headerRules = (app.options?.headers ?? []).filter(
+    (rule) => Object.keys(rule.set ?? {}).length > 0 || (rule.remove ?? []).length > 0,
+  )
   /** Whether browsers make pages of this app ahead: the answer to a change lets those go. */
   const ahead = pagesAhead(app.options ?? {}) && app.routes.some((r) => r.page)
   const code = builtinCode(app)
