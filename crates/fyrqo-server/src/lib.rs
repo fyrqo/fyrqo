@@ -38,6 +38,7 @@ pub mod file_store;
 pub mod files;
 #[cfg(feature = "tls")]
 pub mod h3;
+mod header_timer;
 pub mod host;
 mod http2;
 mod idle;

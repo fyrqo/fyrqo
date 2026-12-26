@@ -113,10 +113,15 @@ pub fn other(message: impl Into<String>) -> Error {
 
 /// Runs code of the app, `what` it is. When it panics, while it makes its future or while the future runs, it fails like
 /// code that throws on the TypeScript runtime: for its own caller alone.
-pub(crate) async fn unless_panic<T>(what: &str, run: impl Future<Output = Result<T>>) -> Result<T> {
-    AssertUnwindSafe(run).catch_unwind().await.unwrap_or_else(|panic| {
-        let text = panic.downcast_ref::<String>().map(String::as_str);
-        let why = text.or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("no message");
-        Err(other(format!("{what} panicked: {why}")))
+///
+/// Not an `async fn`, which would keep `run` twice: as its argument and as what it waits for. Every request is made of
+/// such futures, one in the other, and each would double the memory to allocate and copy.
+pub(crate) fn unless_panic<T>(what: &str, run: impl Future<Output = Result<T>>) -> impl Future<Output = Result<T>> {
+    AssertUnwindSafe(run).catch_unwind().map(move |ran| {
+        ran.unwrap_or_else(|panic| {
+            let text = panic.downcast_ref::<String>().map(String::as_str);
+            let why = text.or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("no message");
+            Err(other(format!("{what} panicked: {why}")))
+        })
     })
 }

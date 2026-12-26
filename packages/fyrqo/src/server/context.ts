@@ -52,7 +52,11 @@ export function requestContext(of: ContextParts): HookContext {
     audit: of.audit,
     defer: of.defer,
     setHeader: headerSetter(of.headers),
-    ...of.stores,
+    kv: of.stores.kv,
+    db: of.stores.db,
+    files: of.stores.files,
+    kvs: of.stores.kvs,
+    dbs: of.stores.dbs,
     channels: of.channels,
     locale: of.locale as Locale,
     get cookies() {

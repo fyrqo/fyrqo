@@ -279,8 +279,9 @@ export function endpointAnswer(
   operation: Operation | undefined | null,
   versionHeader: string | undefined,
 ): Response {
-  if (operation === null) return response
-  const missing = lifecycleOf(operation).filter(([k]) => !response.headers.has(k))
+  if (operation === null || (!operation && !versionHeader)) return response
+  const own = lifecycleOf(operation)
+  const missing = own.length > 0 ? own.filter(([k]) => !response.headers.has(k)) : own
   const out = missing.length
     ? editHeaders(response, (h) => {
         for (const [k, v] of missing) h.set(k, v)
@@ -306,7 +307,7 @@ export function refusal(
 
 /** Copies headers set during the request (cookies, etc.) onto a response thrown or returned early. */
 export function withHeaders(response: Response, headers: Headers): Response {
-  if ([...headers].length === 0) return response
+  if (headers.keys().next().done) return response
   if (isUpgrade(response)) {
     try {
       for (const [k, v] of headers)

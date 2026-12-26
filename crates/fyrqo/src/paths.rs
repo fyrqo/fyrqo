@@ -114,6 +114,10 @@ fn as_file(path: &str) -> Option<String> {
 /// True if `path` is the pattern's path or under it; with `exact`, that path alone. However the two are escaped; and
 /// what an app may read as a file's path (`as_file`) is under `/files/a` too: `/files//a`.
 pub fn path_matches(pattern: &str, path: &str, exact: bool) -> bool {
+    // Every path: what the config's own header rules are written for.
+    if pattern == "/*" && !exact {
+        return true;
+    }
     let asked = readable(path);
     reads(pattern, &asked, exact) || as_file(&asked).is_some_and(|file| reads(pattern, &file, exact))
 }
@@ -204,13 +208,13 @@ pub fn trailing_slash(path: &str, mode: &str) -> Option<Slash> {
     }
     // A path, never a URL: `//evil.example/a/` must not become a protocol-relative `Location`, so leading slashes
     // (and backslashes) collapse to one.
-    let bare = format!("/{}", path.trim_start_matches(['/', '\\']).trim_end_matches('/'));
+    let bare = || format!("/{}", path.trim_start_matches(['/', '\\']).trim_end_matches('/'));
     if path.ends_with('/') {
-        return Some(if mode == "never" { Slash::Redirect(bare) } else { Slash::Path(bare) });
+        return Some(if mode == "never" { Slash::Redirect(bare()) } else { Slash::Path(bare()) });
     }
     let file = path.rsplit('/').next().is_some_and(|last| last.contains('.'));
     (mode == "always" && !file && !path.starts_with(crate::defaults::CHANNEL_PREFIX))
-        .then(|| Slash::Redirect(format!("{bare}/")))
+        .then(|| Slash::Redirect(format!("{}/", bare())))
 }
 
 /// A link to a page as it is answered without a redirect: with `always`, `/about?q=1` → `/about/?q=1`. `href` is
@@ -304,6 +308,14 @@ pub fn built_address(file: &str) -> String {
 /// The app's `trailingSlash`, or the default.
 pub fn slash_mode(mode: Option<crate::spec::TrailingSlash>) -> &'static str {
     mode.map_or(crate::defaults::TRAILING_SLASH, crate::spec::TrailingSlash::as_str)
+}
+
+/// What this deployment serves of the app: `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` as `env` has them.
+pub fn deployed(env: &dyn Fn(&str) -> Option<String>) -> Option<crate::spec::RouteLists> {
+    use crate::defaults as d;
+    let list = |name: &str| env(name).map(|v| rules_of(&v)).filter(|v| !v.is_empty());
+    let (include, exclude) = (list(d::ENV_ROUTES_INCLUDE), list(d::ENV_ROUTES_EXCLUDE));
+    (include.is_some() || exclude.is_some()).then_some(crate::spec::RouteLists { include, exclude })
 }
 
 #[cfg(test)]

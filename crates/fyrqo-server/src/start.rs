@@ -1,6 +1,7 @@
 //! The `main` of a compiled Fyrqo app: reads the build's JSON files, then serves the app or
 //! prerenders its static pages (`app prerender`).
 
+use crate::platform::Host;
 use crate::{ServeOptions, ServerPlatform, serve};
 use fyrqo::defaults::PRERENDER_ORIGIN;
 use fyrqo::{AppBuilder, AppOptions, ClientManifest, Platform};
@@ -168,7 +169,7 @@ async fn at_build<T>(
     app: &fyrqo::App,
     render: impl AsyncFnOnce(Arc<dyn Platform>) -> std::io::Result<T>,
 ) -> std::io::Result<T> {
-    let platform = ServerPlatform::background(
+    let host = Host::new(
         Arc::new(HashMap::new()),
         tokio_util::task::TaskTracker::new(),
         Arc::new(crate::outbound::Client::new(None)),
@@ -186,7 +187,8 @@ async fn at_build<T>(
     if let Some(beside) = &beside {
         beside.start().await.map_err(std::io::Error::other)?;
     }
-    let done = render(Arc::new(ServerPlatform { beside: beside.clone(), program: program.clone(), ..platform })).await;
+    let host = Host { beside: beside.clone(), program: program.clone(), ..host };
+    let done = render(Arc::new(ServerPlatform::of(Arc::new(host)))).await;
     let deadline = tokio::time::Instant::now() + Duration::from_millis(fyrqo::defaults::SHUTDOWN_TIMEOUT);
     if let Some(beside) = beside {
         beside.stop(deadline).await;
