@@ -670,8 +670,11 @@ impl Ctx {
     /// As a JS object, for compiled TS (`{ params, url, locals, ... }`).
     pub fn to_value(&self) -> Value {
         // What the plugins derived first: a key of the context's own is never one of theirs (`derive` refuses it).
-        let derived: Vec<(String, Value)> =
-            self.derived.lock().map(|d| d.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+        let derived: Vec<(String, Value)> = self
+            .derived
+            .lock()
+            .map(|d| d.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
+            .unwrap_or_default();
         Value::object(
             derived.into_iter().chain(
                 [

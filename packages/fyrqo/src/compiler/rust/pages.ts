@@ -23,7 +23,7 @@ import { knownOf } from './known.ts'
 import { FAILED, THROWN } from './members.ts'
 import { captures, ident, variable } from './names.ts'
 import { isFn, literal } from './nodes.ts'
-import { rust, rustStr, taking } from './print.ts'
+import { fixedKey, rust, rustStr, taking } from './print.ts'
 import { COMPONENTS } from './rules/context.ts'
 
 /** What this module needs of the emitter. */
@@ -234,7 +234,7 @@ export function propsOf(
   const groups: string[] = []
   let entries: string[] = []
   const flush = (): void => {
-    if (entries.length) groups.push(`fyrqo::Value::object(vec![${entries.join(', ')}])`)
+    if (entries.length) groups.push(`fyrqo::Value::fields(vec![${entries.join(', ')}])`)
     entries = []
   }
   for (const attr of node.openingElement.attributes as Node[]) {
@@ -257,17 +257,17 @@ export function propsOf(
       else if (/^on[A-Z:]/.test(name) && isCallback(expr, { scope, file: em.ctx.file })) continue
       else value = em.expr(expr, scope)
     }
-    entries.push(`(${rustStr(name)}.to_string(), ${value})`)
+    entries.push(`(${fixedKey(name)}, ${value})`)
   }
   const kids = children(node.children)
   if (kids.length > 0) {
     const values = kids.map((k) => childValue(em, k, scope))
     entries.push(
-      `("children".to_string(), ${values.length === 1 ? values[0] : `fyrqo::Value::array(vec![${values.join(', ')}])`})`,
+      `(${fixedKey('children')}, ${values.length === 1 ? values[0] : `fyrqo::Value::array(vec![${values.join(', ')}])`})`,
     )
   }
   flush()
-  if (groups.length === 0) return 'fyrqo::Value::object(Vec::<(String, fyrqo::Value)>::new())'
+  if (groups.length === 0) return 'fyrqo::Value::fields(vec![])'
   const spread = node.openingElement.attributes.some((a: Node) => a.type === 'JSXSpreadAttribute')
   if (groups.length === 1) return spread ? `fyrqo::js::props(${groups[0]})` : (groups[0] as string)
   return `fyrqo::js::merge(vec![${groups.join(', ')}])`

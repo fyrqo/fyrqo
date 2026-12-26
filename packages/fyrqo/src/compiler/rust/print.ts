@@ -196,19 +196,21 @@ function array(items: readonly Item[]): string {
  */
 export const iterable = (value: string): string => `fyrqo::js::iterable(&${value})?`
 
+/** The name of a field that is written in the code: no object needs a copy of it. */
+export const fixedKey = (name: string): string => `fyrqo::js::Key::fixed(${rustStr(name)})`
+
 const entry = ({ name, value }: Field): string => {
-  const key =
-    typeof name === 'string' ? `${rustStr(name)}.to_string()` : `${rust(name)}.to_js_string()`
+  const key = typeof name === 'string' ? fixedKey(name) : `${rust(name)}.to_js_string().into()`
   return `(${key}, ${rust(value)})`
 }
 
 function object(parts: readonly RecordPart[]): string {
   const [first, ...others] = parts
-  if (!first) return `${V}::object(Vec::<(String, ${V})>::new())`
+  if (!first) return `${V}::fields(vec![])`
   const groups = parts.map((part) =>
     'spread' in part
       ? rust(part.spread)
-      : `${V}::object(vec![${part.fields.map(entry).join(', ')}])`,
+      : `${V}::fields(vec![${part.fields.map(entry).join(', ')}])`,
   )
   // `{ ...a }` is another object than `a`, and one whatever `a` is.
   const written = others.length === 0 && 'fields' in first
