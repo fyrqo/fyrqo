@@ -31,7 +31,11 @@ pub struct ServerPlatform {
     pub(crate) beside: Option<Arc<crate::beside::Beside>>,
     /// The program with the app's functions of another language.
     pub(crate) program: Option<Arc<crate::beside::Turns>>,
+    /// What `env` says of the routes to serve, once a request has asked.
+    pub(crate) routes: Arc<DeployedRoutes>,
 }
+
+pub(crate) type DeployedRoutes = std::sync::OnceLock<Option<Arc<fyrqo::spec::RouteLists>>>;
 
 impl ServerPlatform {
     /// A platform for work outside a request (`init`, prerendering): the server's `env`, no client address or ids.
@@ -53,6 +57,7 @@ impl ServerPlatform {
             json_log: false,
             beside: None,
             program: None,
+            routes: Arc::default(),
         }
     }
 }
@@ -63,6 +68,10 @@ impl Platform for ServerPlatform {
     }
     fn env(&self, name: &str) -> Option<String> {
         self.env.get(name).cloned().or_else(|| std::env::var(name).ok())
+    }
+    fn deployed_routes(&self) -> Option<Arc<fyrqo::spec::RouteLists>> {
+        let read = || fyrqo::paths::deployed(&|name| self.env(name)).map(Arc::new);
+        self.routes.get_or_init(read).clone()
     }
     fn wait_until(&self, task: BoxFuture<'static, ()>) {
         self.tasks.spawn(inherit(task));

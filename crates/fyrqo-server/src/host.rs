@@ -120,6 +120,10 @@ fn broken(e: hyper::Error) -> fyrqo::body::BoxError {
 }
 
 fn incoming_body(body: Incoming, request_timeout: Duration) -> Body {
+    // Most requests have none.
+    if hyper::body::Body::is_end_stream(&body) {
+        return Body::Empty;
+    }
     let deadline = tokio::time::Instant::now() + request_timeout;
     let stream = http_body_util::BodyStream::new(body).filter_map(|frame| async move {
         match frame {

@@ -112,6 +112,17 @@ impl Ctx {
     }
 
     pub fn new(parts: http::request::Parts, url: Url, body: Body, platform: Arc<dyn Platform>) -> Ctx {
+        Ctx::in_locale(parts, url, body, platform, crate::defaults::LANG.to_string())
+    }
+
+    /// A request in `locale`: the app's language, before the request's own is known.
+    pub(crate) fn in_locale(
+        parts: http::request::Parts,
+        url: Url,
+        body: Body,
+        platform: Arc<dyn Platform>,
+        locale: String,
+    ) -> Ctx {
         Ctx {
             method: parts.method,
             url,
@@ -144,7 +155,7 @@ impl Ctx {
             job: None,
             input: std::sync::OnceLock::new(),
             search: std::sync::OnceLock::new(),
-            locale: crate::defaults::LANG.to_string(),
+            locale,
             resolution: None,
             session: None,
             stores: Arc::default(),
@@ -165,13 +176,17 @@ impl Ctx {
         self.crossing.as_ref().map(|crossing| crossing.call(call())).is_some()
     }
 
-    /// `f`, its time added to `phase` when the request is timed; with no timing, `f` alone, no clock read.
-    pub(crate) async fn timed<T>(&self, phase: crate::timing::Phase, f: impl std::future::Future<Output = T>) -> T {
-        let Some(timing) = self.observed.as_ref().and_then(|o| o.timing.as_ref()) else { return f.await };
-        let since = self.platform.now_ms();
-        let out = f.await;
-        timing.add(phase, self.platform.now_ms() - since);
-        out
+    /// `f`, its time from here on added to `phase` when the request is timed; with no timing, `f` alone, no clock read.
+    /// No `async fn`, as `unless_panic` says.
+    pub(crate) fn timed<T>(&self, phase: crate::timing::Phase, f: impl Future<Output = T>) -> impl Future<Output = T> {
+        let timing = self.observed.as_ref().and_then(|o| o.timing.as_ref());
+        let since = timing.map(|timing| (timing, self.platform.now_ms()));
+        f.map(move |out| {
+            if let Some((timing, since)) = since {
+                timing.add(phase, self.platform.now_ms() - since);
+            }
+            out
+        })
     }
 
     /// The validated input of a `route()` endpoint (`{ params, query, body }`), for compiled TypeScript.

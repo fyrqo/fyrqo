@@ -109,6 +109,15 @@ pub(super) fn channel_id(name: &str) -> Arc<str> {
 }
 
 impl Ctx {
+    /// [`Ctx::routed`] of a request that nothing else has: itself, not a copy.
+    pub(crate) fn into_routed(mut self: Arc<Ctx>, params: Params, route_id: Option<Arc<str>>) -> Arc<Ctx> {
+        let Some(own) = Arc::get_mut(&mut self) else { return self.routed(params, route_id) };
+        own.params = params;
+        own.route_id = route_id;
+        own.ahead = Mutex::default();
+        self
+    }
+
     /// The same request past routing: the route's params and `ctx.route.id`.
     pub(crate) fn routed(&self, params: Params, route_id: Option<Arc<str>>) -> Arc<Ctx> {
         Arc::new(Ctx {
