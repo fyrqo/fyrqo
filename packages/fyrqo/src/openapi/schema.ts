@@ -3,6 +3,7 @@
  * implements Standard Schema v1. Validation runs on the JSON Schema itself (`validate.ts`),
  * with the same algorithm and messages as the Rust runtime.
  */
+import { setField } from '#config/field'
 import type { StandardSchemaV1 } from '#config/standard-schema'
 import { fileRules } from './upload.ts'
 import { type Issue, validate } from './validate.ts'
@@ -339,7 +340,7 @@ export class ObjectSchema<S extends Shape> extends Schema<ObjectType<S>> {
     const properties: JsonSchema = {}
     const required: string[] = []
     for (const [k, v] of Object.entries(this.shape)) {
-      properties[k] = emit(v)
+      setField(properties, k, emit(v))
       if (!v.isOptional) required.push(k)
     }
     const out: JsonSchema = { type: 'object', properties }

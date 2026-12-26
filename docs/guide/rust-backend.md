@@ -554,6 +554,22 @@ What stays is found in this order:
 4. The whole handler: one method of an endpoint, a loader or an action. That is so when it gives `ctx.request` to a
    package, answers with a package's `Response`, uses `for await`, or keeps what a package gives in a variable.
 
+A piece that stays gets a copy of what it is given. Where that could change a result, more code stays with it:
+
+- A list or an object of a module that code in Bun changes in place (`todos.push(todo)`, `todos[0].done = true`), also
+  through another name, a function or a package that it is given to, stays there with the code that reads it. Keep such
+  data in `ctx.kv` or `ctx.db`: each process has its own copy anyway, and a restart empties it.
+- A list or an object that the code around the piece reads again: in `const html = render(post); return { post, html }`
+  the package `render` could have changed `post`. Give it a text, `render(post.text)`, and only that call stays.
+
+A component is always Rust, so it can't stay there with the value. When it gives a package a list or an object that it,
+or the page around it, reads again, the build prints a warning with the place and the value. A package that only reads
+it is fine. With one that changes it, the request ends with a `500`, and never with an old value on the page: give it the
+text it needs, or a copy, `render(structuredClone(post))`.
+
+Where the compiler can't tell, it takes the value for changed. The types you write help it: with `text: string` in
+`Post` it knows that `post.text` can't be changed.
+
 A handler that stays is an ordinary one. Here a package answers all of `/api/auth/…` by itself:
 
 ```ts title="src/routes/api/auth/[...all]/+server.ts"

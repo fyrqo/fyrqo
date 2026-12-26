@@ -9,6 +9,7 @@
  * Lengths have 4 bytes, and all numbers are little endian.
  */
 import { BESIDE_FRAME_BYTES } from '#config/defaults-beside'
+import { setField } from '#config/field'
 import { isPlainObject } from '#config/guards'
 
 const UNDEFINED = 0
@@ -347,16 +348,7 @@ export class Reader {
     const object: Record<string, unknown> = {}
     for (let left = this.length(); left > 0; left--) {
       const key = this.text()
-      const value = this.value()
-      // Assigned, it would be the object's prototype.
-      if (key === '__proto__')
-        Object.defineProperty(object, key, {
-          value,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        })
-      else object[key] = value
+      setField(object, key, this.value())
     }
     return object
   }

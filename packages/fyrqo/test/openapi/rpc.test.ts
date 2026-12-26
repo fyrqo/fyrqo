@@ -58,6 +58,17 @@ test('the portable descriptor preserves names, tags and constraints', () => {
       }),
     ),
   ).toThrow()
+  // The name of a field in Protobuf begins with a letter.
+  expect(() =>
+    unaryRpc(
+      contract({
+        method: 'POST',
+        path: spec.path,
+        body: s.object({ ['__proto__']: s.object({ a: s.string() }) }),
+        responses: { 200: schema },
+      }),
+    ),
+  ).toThrow('Invalid RPC field __proto__')
 })
 
 test('Connect accepts packed arrays and skips new fields, output matches Rust byte for byte', async () => {

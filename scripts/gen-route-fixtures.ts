@@ -34,6 +34,7 @@ export const patterns = [
   '/books/[[edition]]',
   '/books',
   '/record/[id]',
+  '/names/[__proto__]/[toString]',
 ]
 
 export const paths = [
@@ -68,6 +69,7 @@ export const paths = [
   '/books/2',
   '/record/north%2Fsouth',
   '/blog/%E0%A4%A',
+  '/names/a%20b/c',
 ]
 
 export function cases() {

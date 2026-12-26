@@ -26,6 +26,16 @@
       "encoded": "[{\"1\":1,\"2\":2,\"b\":3},3,2,1]"
     },
     {
+      "name": "a field with a name that JavaScript gives a meaning",
+      "json": {
+        "a": 1,
+        "__proto__": {
+          "toString": 1
+        }
+      },
+      "encoded": "[{\"a\":1,\"__proto__\":2},1,{\"toString\":1}]"
+    },
+    {
       "name": "a string alone",
       "json": "hello",
       "encoded": "[\"hello\"]"
