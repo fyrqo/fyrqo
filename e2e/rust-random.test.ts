@@ -92,6 +92,17 @@ export const POST = route(
   async (_ctx, { body, query }) => json({ body, query }),
 )
 `,
+  'src/routes/api/names/+server.ts': `import { route, s } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+export const POST = route(
+  { body: s.object({ ['__proto__']: s.number().max(9), toString: s.string().optional() }) },
+  async (_ctx, { body }) => json({ body }),
+)
+export const PUT = route(
+  { body: s.object({ ['__proto__']: s.number().max(9), toString: s.string().optional() }).strict() },
+  async (_ctx, { body }) => json({ body }),
+)
+`,
 }
 
 interface Server extends LocalServer<Subprocess> {
@@ -99,6 +110,8 @@ interface Server extends LocalServer<Subprocess> {
   readonly errors: string[]
 }
 let servers: Server[] = []
+/** Every one that was started, also when the other could not be built. */
+const started: Subprocess[] = []
 
 /** Builds the app with `build`, and starts it with `command`. */
 async function serve(build: string[], ...command: string[]): Promise<Server> {
@@ -108,11 +121,12 @@ async function serve(build: string[], ...command: string[]): Promise<Server> {
   const said = await Promise.all([built.stdout, built.stderr].map((s) => new Response(s).text()))
   expect(await built.exited, said.join('')).toBe(0)
   const errors: string[] = []
-  const started = await startLocal(
+  const server = await startLocal(
     command.join(' '),
     (port) => {
       const env = { ...process.env, NODE_ENV: 'production', PORT: String(port) }
       const proc = Bun.spawn(command, { cwd, env, stdout: 'ignore', stderr: 'pipe' })
+      started.push(proc)
       void (async () => {
         for await (const text of proc.stderr.pipeThrough(new TextDecoderStream())) errors.push(text)
       })()
@@ -120,7 +134,7 @@ async function serve(build: string[], ...command: string[]): Promise<Server> {
     },
     '/',
   )
-  return { ...started, errors }
+  return { ...server, errors }
 }
 
 beforeAll(async () => {
@@ -131,7 +145,7 @@ beforeAll(async () => {
     ])
 }, 900_000)
 afterAll(async () => {
-  for (const { proc } of servers) {
+  for (const proc of started) {
     proc.kill()
     await proc.exited
   }
@@ -454,6 +468,28 @@ for (const [what, requests] of Object.entries(REQUESTS))
     },
     600_000,
   )
+
+test.skipIf(!cargo)('a field with a name that JavaScript gives a meaning is a field', async () => {
+  const answers = (method: string, body: string) =>
+    Promise.all(
+      servers.map(async ({ port }) => {
+        const request = { ...post('/api/names', 'application/json', body), method }
+        const answer = read(await send(port, request))
+        return [answer.status, answer.body]
+      }),
+    )
+  for (const method of ['POST', 'PUT']) {
+    const right = '{"__proto__":9,"toString":"a"}'
+    const passed = ['200', `{"body":${right}}`]
+    expect(await answers(method, right)).toEqual([passed, passed])
+    for (const wrong of ['{"__proto__":"text"}', '{"__proto__":10}', '{"toString":"a"}']) {
+      const [typescript, rust] = await answers(method, wrong)
+      expect(typescript?.[0], wrong).toBe('400')
+      expect(typescript?.[1], wrong).toContain('/body/__proto__')
+      expect(rust, wrong).toEqual(typescript)
+    }
+  }
+})
 
 test.skipIf(!cargo)('and neither has stopped or logged an error of its own', async () => {
   for (const { proc, port, errors } of servers) {

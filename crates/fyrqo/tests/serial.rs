@@ -42,7 +42,7 @@ fn writes_the_fixtures_bytes() {
         assert_eq!(stringify(&value).unwrap(), encoded, "{name}");
         checked += 1;
     }
-    assert_eq!(checked, 11);
+    assert_eq!(checked, 12);
 }
 
 /// A `session` store's copy is read back (RFC 0016): every fixture a `Value` can hold reads to the value it was
@@ -64,5 +64,5 @@ fn reads_the_fixtures_back() {
             refused += 1;
         }
     }
-    assert_eq!((read, refused), (11, 6));
+    assert_eq!((read, refused), (12, 6));
 }
