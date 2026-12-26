@@ -3,8 +3,8 @@
  * of a module the scan reads by its shape: a `runtime()` pair's Rust path, a job's `run`.
  */
 
+import { PortableError } from '../targets/errors.ts'
 import { type Node, unwrapTs } from './emit.ts'
-import { PortableError } from './errors.ts'
 import { isFnNode } from './options.ts'
 import { MODULES } from './rules/modules.ts'
 

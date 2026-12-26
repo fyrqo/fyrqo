@@ -15,6 +15,7 @@ import { nodeAdapter } from '../../src/adapters/node/index.ts'
 import { type BuildResult, build } from '../../src/cli/build.ts'
 import { loadConfig } from '../../src/cli/config.ts'
 import { devApp } from '../../src/cli/dev.ts'
+import { usedOutputs } from '../../src/cli/duo.ts'
 import { compileDuo, duoSources } from '../../src/cli/duo-compiler.ts'
 import { duoModule, syncDuoTypes } from '../../src/cli/duo-types.ts'
 import { loadApp } from '../../src/cli/testing/app.ts'
@@ -52,6 +53,22 @@ async function ask({ serverEntry }: BuildResult, a: number): Promise<[number, st
   const response: Response = await handler(total(a))
   return [response.status, await response.text()]
 }
+
+test('the files next to a bundle are those it has code for, also with the paths of Windows', () => {
+  const outputs = new Map([
+    ['C:\\app\\src\\lib\\sum.duo', 'sum'],
+    ['C:\\app\\src\\lib\\tax.duo', 'tax'],
+    ['C:\\app\\src\\lib\\old.duo', 'old'],
+  ])
+  const key = (name: string): string => `fyrqo-duo:C:/app/src/lib/${name}.duo?fyrqo-duo`
+  const inputs = {
+    [key('sum')]: { bytesInOutput: 9 },
+    [key('old')]: { bytesInOutput: 0 },
+    'C:/app/src/lib/tax.duo': { bytesInOutput: 9 },
+  }
+  const output = { bytes: 9, inputs, imports: [], exports: [] }
+  expect(usedOutputs(outputs, { outputs: { 'app.js': output } })).toEqual(['sum'])
+})
 
 describe('the compiler', () => {
   test('runs once for the same files, and again when one that is used changes', async () => {

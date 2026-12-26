@@ -296,6 +296,16 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   const staying = beside?.result([...modules.values()], compiled.join('\n'))
 
   const mod = (file: string): ModuleScan => modules.get(file) as ModuleScan
+  // The loaders of a page and its layouts run at the same time.
+  for (const { page, layouts } of beside ? scan.routes : [])
+    if (page)
+      beside?.checkTogether(
+        [...layouts, page].flatMap((file) => {
+          const scan = mod(file)
+          const name = scan.exports.get('loader')
+          return name === undefined ? [] : [{ scan, name }]
+        }),
+      )
   const exportFn = (m: ModuleScan, name: string): string | undefined => {
     const local = m.exports.get(name)
     const d = local ? m.locals.get(local) : undefined

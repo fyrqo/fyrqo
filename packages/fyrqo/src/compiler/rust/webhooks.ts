@@ -25,7 +25,7 @@ function ctxField(node: Node, field: string, scope: Scope): string | undefined {
   if (e.type !== 'MemberExpression' || e.computed || e.property.name !== field) return undefined
   const root = unwrapTs(e.object)
   const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
-  return b?.kind === 'ctx' ? b.rust : undefined
+  return b?.kind === 'ctx' ? b.variable : undefined
 }
 
 /** `{ tolerance, store }`: the tolerance as a value, and the store's Rust name. */

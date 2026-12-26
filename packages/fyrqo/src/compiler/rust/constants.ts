@@ -6,14 +6,17 @@
  */
 
 import { isNode, unwrapTs } from '../ast.ts'
+import { PortableError } from '../targets/errors.ts'
+import type { Kept } from '../targets/form.ts'
 import { type Binding, type EmitContext, Emitter, type Node, rustStr, Scope } from './emit.ts'
-import { PortableError } from './errors.ts'
 import { knownOf } from './known.ts'
+import { OWN, rustName } from './names.ts'
 import { MODULES } from './rules/modules.ts'
 import { dataJson } from './tables.ts'
 
 const VALUE = 'fyrqo::Value'
-const safe = (name: string): string => name.replace(/\$/g, '_d')
+/** A `let` of a module, beside the function that starts it. */
+const stateName = (name: string): string => rustName(name, OWN.start)
 
 /** A translated data initializer needs the request's locale, including through an import. */
 function isLocalized(value: unknown): boolean {
@@ -61,6 +64,13 @@ type Keep =
   /** Made by `load()`. */
   | 'loaded'
 
+const HELD: Readonly<Record<Keep, Kept>> = {
+  inline: 'copied',
+  data: 'shared',
+  localized: 'localized',
+  loaded: 'shared',
+}
+
 function keep(init: Node | null | undefined): Keep {
   if (!init) return 'inline'
   if (isLocalized(init)) return 'localized'
@@ -75,14 +85,13 @@ export function constantBinding(
   name: string,
   init: Node | null | undefined,
 ): Binding {
-  const path = `super::${module}::k_${safe(name)}`
+  const path = `super::${module}::k_${rustName(name)}`
   const kept = keep(init)
-  if (kept === 'localized') return { kind: 'value', rust: `${path}(&r)?`, localized: true }
-  const known = init && kept !== 'loaded' ? knownOf(init, new Scope()) : undefined
+  const known =
+    init && (kept === 'inline' || kept === 'data') ? knownOf(init, new Scope()) : undefined
   return {
     kind: 'value',
-    rust: `${path}()?`,
-    ...(kept === 'inline' ? {} : { shared: true }),
+    at: { is: 'constant', path, kept: HELD[kept] },
     ...(known ? { known } : {}),
   }
 }
@@ -101,7 +110,7 @@ export function fileConstant(
   const key: string = spec.imported?.name ?? spec.imported?.value ?? 'default'
   const isObject = typeof file === 'object' && file !== null
   const value: unknown = key === 'default' ? file : isObject ? Reflect.get(file, key) : undefined
-  const [fn, cell] = [`file_${safe(spec.local.name)}`, `FILE_${safe(spec.local.name)}`]
+  const [fn, cell] = [`file_${rustName(spec.local.name)}`, `FILE_${rustName(spec.local.name)}`]
   const code =
     value === undefined
       ? `${VALUE}::Undefined`
@@ -111,7 +120,10 @@ export function fileConstant(
       `pub static ${cell}: fyrqo::js::Constant = fyrqo::js::Constant::new();`,
       `pub fn ${fn}() -> fyrqo::Result<&'static ${VALUE}> { Ok(${cell}.data(|| ${code})) }`,
     ],
-    binding: { kind: 'value', rust: `super::${module.rust}::${fn}()?`, shared: true },
+    binding: {
+      kind: 'value',
+      at: { is: 'constant', path: `super::${module.rust}::${fn}`, kept: 'shared' },
+    },
   }
 }
 
@@ -121,8 +133,8 @@ export function stateBinding(module: string, name: string, init: Node | null | u
   const loaded = !!init && !isData(init)
   return {
     kind: 'state',
-    rust: loaded ? `${path}s_${safe(name)}()?` : `${path}S_${safe(name)}`,
-    init: `${path}s_${safe(name)}_init`,
+    rust: loaded ? `${path}s_${stateName(name)}()?` : `${path}S_${stateName(name)}`,
+    init: `${path}s_${stateName(name)}${OWN.start.text}`,
   }
 }
 
@@ -147,7 +159,7 @@ export class TopLevel {
 
   /** `const name = init`. */
   constant(name: string, init: Node | null | undefined): string[] {
-    const [fn, cell] = [`k_${safe(name)}`, `K_${safe(name)}`]
+    const [fn, cell] = [`k_${rustName(name)}`, `K_${rustName(name)}`]
     const kept = keep(init)
     const value = this.value(init, kept === 'localized')
     const one = `pub static ${cell}: fyrqo::js::Constant = fyrqo::js::Constant::new();`
@@ -171,14 +183,15 @@ export class TopLevel {
 
   /** `let name = init`. */
   state(name: string, init: Node | null | undefined): string[] {
-    const [fn, cell] = [`s_${safe(name)}`, `S_${safe(name)}`]
+    const [fn, cell] = [`s_${stateName(name)}`, `S_${stateName(name)}`]
     const value = this.value(init)
     const kept = `pub static ${cell}: fyrqo::js::State = fyrqo::js::State::new();`
-    if (!init || isData(init)) return [kept, `pub fn ${fn}_init() -> ${VALUE} { ${value} }`]
+    if (!init || isData(init))
+      return [kept, `pub fn ${fn}${OWN.start.text}() -> ${VALUE} { ${value} }`]
     this.steps.push(`${cell}.start(${value});`)
     return [
       kept,
-      `pub fn ${fn}_init() -> ${VALUE} { ${VALUE}::Undefined }`,
+      `pub fn ${fn}${OWN.start.text}() -> ${VALUE} { ${VALUE}::Undefined }`,
       `pub fn ${fn}() -> fyrqo::Result<&'static fyrqo::js::State> { load()?; Ok(&${cell}) }`,
     ]
   }

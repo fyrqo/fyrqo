@@ -17,9 +17,13 @@ const NUMBER: u8 = 4;
 const TEXT: u8 = 5;
 const LIST: u8 = 6;
 const OBJECT: u8 = 7;
+/// Only with a request: a file of a validated form, from Rust.
+const FILE: u8 = 8;
+/// Only from a route: data that is still to come, by its number.
+const PROMISE: u8 = 9;
 
 /// Why a value can't cross.
-enum Refused {
+pub(super) enum Refused {
     /// What it has that is no plain data, and where.
     Kind(&'static str, String),
     Deep,
@@ -31,7 +35,7 @@ enum Refused {
 /// # Errors
 /// For an argument that is not plain data, or nested deeper than the stack goes, and for more than fits a frame.
 pub(super) fn request(id: &str, args: &[Value]) -> Result<Vec<u8>> {
-    let mut out = Writer(Vec::with_capacity(64));
+    let mut out = Writer::default();
     let write = |out: &mut Writer, i: usize, arg: &Value| {
         out.value(arg, &Path::Root).map_err(|why| {
             let (kind, text) = match why {
@@ -42,7 +46,7 @@ pub(super) fn request(id: &str, args: &[Value]) -> Result<Vec<u8>> {
                     ("TypeError", text)
                 }
                 Refused::Deep => ("RangeError", format!("a value that is nested too deep as argument {}", i + 1)),
-                Refused::Large => ("RangeError", format!("more than {} MiB", BESIDE_FRAME_BYTES >> 20)),
+                Refused::Large => ("RangeError", too_large()),
             };
             crate::Error::from(Fault::new(kind, format!("{} was given {text}", super::name(id))))
         })
@@ -57,12 +61,18 @@ pub(super) fn request(id: &str, args: &[Value]) -> Result<Vec<u8>> {
     Ok(out.0)
 }
 
-struct Writer(Vec<u8>);
+pub(super) fn too_large() -> String {
+    format!("more than {} MiB", BESIDE_FRAME_BYTES >> 20)
+}
+
+/// The bytes, and whether files may be among them.
+#[derive(Default)]
+pub(super) struct Writer(pub(super) Vec<u8>, pub(super) bool);
 
 impl Writer {
     /// A length that [`Writer::within`] has seen, so it fits.
     #[allow(clippy::cast_possible_truncation)]
-    fn length(&mut self, length: usize) {
+    pub(super) fn length(&mut self, length: usize) {
         self.0.extend_from_slice(&(length as u32).to_le_bytes());
     }
 
@@ -71,10 +81,27 @@ impl Writer {
         if self.0.len().saturating_add(more) > limit() { Err(Refused::Large) } else { Ok(()) }
     }
 
-    fn text(&mut self, text: &str) -> Result<(), Refused> {
+    pub(super) fn text(&mut self, text: &str) -> Result<(), Refused> {
         self.within(4 + text.len())?;
         self.length(text.len());
         self.0.extend_from_slice(text.as_bytes());
+        Ok(())
+    }
+
+    /// A value at the top. One that is refused leaves nothing behind.
+    pub(super) fn whole(&mut self, v: &Value) -> Result<(), Refused> {
+        let start = self.0.len();
+        self.value(v, &Path::Root).inspect_err(|_| self.0.truncate(start))
+    }
+
+    fn file(&mut self, file: &crate::js::File) -> Result<(), Refused> {
+        self.0.push(FILE);
+        self.text(&file.name)?;
+        self.text(&file.content_type)?;
+        self.within(12 + file.bytes.len())?;
+        self.0.extend_from_slice(&file.last_modified.to_le_bytes());
+        self.length(file.bytes.len());
+        self.0.extend_from_slice(&file.bytes);
         Ok(())
     }
 
@@ -116,6 +143,7 @@ impl Writer {
             }
             Value::Html(_) | Value::Children(_) => return refused("a rendered element"),
             Value::Promise(_) => return refused("a Promise"),
+            Value::File(file) if self.1 => self.file(file)?,
             Value::File(_) => return refused("a File"),
             Value::Response(_) => return refused("a Response"),
             Value::Error(e) if e.is_response() => return refused("a Response"),
@@ -137,34 +165,50 @@ pub(super) enum Unread {
 }
 
 /// Reads what the JavaScript has written.
-pub(super) struct Reader<'a>(&'a [u8]);
+pub(super) struct Reader<'a> {
+    left: &'a [u8],
+    /// Makes the value of data that is still to come, where a route may give some.
+    later: Option<Later<'a>>,
+}
+
+/// Gives the value for the promise with this number.
+type Later<'a> = &'a mut dyn FnMut(u32) -> Value;
 
 impl<'a> Reader<'a> {
     pub(super) fn new(bytes: &'a [u8]) -> Reader<'a> {
-        Reader(bytes)
+        Reader { left: bytes, later: None }
+    }
+
+    pub(super) fn with_later(bytes: &'a [u8], later: Later<'a>) -> Reader<'a> {
+        Reader { left: bytes, later: Some(later) }
+    }
+
+    /// All that is left.
+    pub(super) fn rest(self) -> &'a [u8] {
+        self.left
     }
 
     /// The one value that all of the bytes are.
     pub(super) fn whole(mut self) -> Result<Value, Unread> {
         let value = self.value()?;
-        if self.0.is_empty() { Ok(value) } else { Err(Unread::Broken) }
+        if self.left.is_empty() { Ok(value) } else { Err(Unread::Broken) }
     }
 
     fn take(&mut self, size: usize) -> Result<&'a [u8], Unread> {
-        let (taken, rest) = self.0.split_at_checked(size).ok_or(Unread::Broken)?;
-        self.0 = rest;
+        let (taken, rest) = self.left.split_at_checked(size).ok_or(Unread::Broken)?;
+        self.left = rest;
         Ok(taken)
     }
 
-    fn bytes<const N: usize>(&mut self) -> Result<[u8; N], Unread> {
+    pub(super) fn bytes<const N: usize>(&mut self) -> Result<[u8; N], Unread> {
         self.take(N)?.try_into().map_err(|_| Unread::Broken)
     }
 
-    fn length(&mut self) -> Result<usize, Unread> {
+    pub(super) fn length(&mut self) -> Result<usize, Unread> {
         usize::try_from(u32::from_le_bytes(self.bytes()?)).map_err(|_| Unread::Broken)
     }
 
-    fn text(&mut self) -> Result<&'a str, Unread> {
+    pub(super) fn text(&mut self) -> Result<&'a str, Unread> {
         let size = self.length()?;
         std::str::from_utf8(self.take(size)?).map_err(|_| Unread::Broken)
     }
@@ -174,7 +218,7 @@ impl<'a> Reader<'a> {
     fn inside(&mut self) -> Result<usize, Unread> {
         crate::stack::check().map_err(|_| Unread::Deep)?;
         let count = self.length()?;
-        if count <= self.0.len() { Ok(count) } else { Err(Unread::Broken) }
+        if count <= self.left.len() { Ok(count) } else { Err(Unread::Broken) }
     }
 
     fn value(&mut self) -> Result<Value, Unread> {
@@ -203,6 +247,10 @@ impl<'a> Reader<'a> {
                     object.insert(key.to_owned(), self.value()?);
                 }
                 Value::Object(Arc::new(object))
+            }
+            PROMISE => {
+                let number = u32::from_le_bytes(self.bytes()?);
+                self.later.as_mut().ok_or(Unread::Broken)?(number)
             }
             _ => return Err(Unread::Broken),
         })

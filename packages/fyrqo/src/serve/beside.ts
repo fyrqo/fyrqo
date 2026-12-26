@@ -7,19 +7,40 @@ import process from 'node:process'
 import { BESIDE_FRAME_BYTES, BESIDE_SOCKET_ENV } from '#config/defaults-beside'
 import { logError } from '#config/log'
 import { HttpError, isAnswer } from '#router/answers'
-import { HALF, HEAD, kindOf, Reader, Refused, TOO_DEEP, Writer } from './beside-values.ts'
+import {
+  HALF,
+  HEAD,
+  isThenable,
+  kindOf,
+  Reader,
+  Refused,
+  TOO_DEEP,
+  Writer,
+} from './beside-values.ts'
 
 /** The app's functions by the names the build gave them: `src/lib/slug.ts#slug`, or `src/routes/+page.tsx#0`. */
 export type Units = Record<string, (...args: unknown[]) => unknown>
 
+/** Where the frames of answers are written, and `send`, which says that there is one. */
+export interface Answers {
+  readonly out: Writer
+  send: () => void
+}
+
+/** Runs the handlers of routes (`besideRoutes`): takes each frame that has the number of one. */
+export type RouteCalls = (answers: Answers) => (call: number, payload: Buffer) => void
+
+/** The bit that the number of a route's call has. */
+const ROUTE = 0x80000000
+
 /** What the first byte of an answer says of the rest. The numbers are those of `crates/fyrqo/src/beside.rs`. */
-const VALUE = 0
+export const VALUE = 0
 /** `error()`, `notFound()` or `redirect()`, returned. */
 const RETURNED = 1
 /** The same, thrown. */
-const THROWN = 2
+export const THROWN = 2
 /** Any other error: its name and message. */
-const FAILED = 3
+export const FAILED = 3
 
 /** Signals that a terminal or a service manager sends to every process: the server ends this one after its last request. */
 const SERVER_ONLY = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const
@@ -28,7 +49,7 @@ const SERVER_ONLY = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const
  * `src/lib/slug.ts#slug` as errors name it: `slug()`. An expression has a number there, which says nothing: its file
  * does.
  */
-function nameOf(id: string): string {
+export function nameOf(id: string): string {
   const at = id.indexOf('#')
   const name = id.slice(at + 1)
   return /^\d*$/.test(name) ? `the JavaScript of ${id.slice(0, at)}` : `${name}()`
@@ -40,7 +61,7 @@ const LONGEST_WHY = 1000
 const HALVES = new RegExp(HALF, 'gu')
 
 /** What `read` gives as text, or `or` where it throws or gives none. */
-function textOr(read: () => unknown, or: string): string {
+export function textOr(read: () => unknown, or: string): string {
   try {
     return String(read()).replace(HALVES, '\ufffd')
   } catch {
@@ -199,15 +220,6 @@ export class Beside {
   }
 }
 
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'then' in value &&
-    typeof value.then === 'function'
-  )
-}
-
 /** Cuts what the socket brings into frames, and gives `each` the call and the payload of every one. */
 export function frames(each: (call: number, payload: Buffer) => void): (chunk: Buffer) => void {
   const head = Buffer.alloc(HEAD)
@@ -258,7 +270,7 @@ async function endWithServer(): Promise<void> {
  * Runs `units` for the Rust server that started this process, until that server ends. The build's `beside.js` calls it
  * once every module is loaded: the server takes requests from then on.
  */
-export async function serveBeside(units: Units): Promise<void> {
+export async function serveBeside(units: Units, routes?: RouteCalls): Promise<void> {
   const unix = process.env[BESIDE_SOCKET_ENV]
   if (!unix)
     throw new Error(
@@ -282,13 +294,17 @@ export async function serveBeside(units: Units): Promise<void> {
     sent = 0
     out.clear()
   }
-  const beside = new Beside(units, () => {
+  const send = (): void => {
     if (waiting) return
     waiting = true
     // The answers of one turn go together.
     queueMicrotask(flush)
-  })
-  const receive = frames((number, payload) => beside.call(number, payload))
+  }
+  const beside = new Beside(units, send)
+  const route = routes?.({ out: beside.out, send })
+  const receive = frames((number, payload) =>
+    route && number >= ROUTE ? route(number, payload) : beside.call(number, payload),
+  )
   const socket = await Bun.connect({
     unix,
     socket: {

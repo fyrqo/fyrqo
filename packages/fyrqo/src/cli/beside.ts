@@ -5,8 +5,8 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import type { BunPlugin } from 'bun'
-import { builtInEnv } from '#compiler'
-import { BESIDE_FILE, PortableError, type RustApp, UNITS } from '#compiler/rust'
+import { builtInEnv, OUTBOUND_IMPORT, OUTBOUND_MODULE, readsGlobalFetch } from '#compiler'
+import { BESIDE_FILE, PortableError, ROUTES, type RustApp, UNITS } from '#compiler/rust'
 import { bundledFiles, fail, frameworkResolver } from './build.ts'
 import type { ResolvedConfig } from './config.ts'
 import { DuoFiles } from './duo.ts'
@@ -73,13 +73,44 @@ const appModules = ({ sources }: Staying): BunPlugin => ({
   name: 'fyrqo:beside',
   setup(build) {
     build.onLoad({ filter: /\.tsx?$/ }, ({ path }) => {
-      const contents = sources.get(path)
-      return contents === undefined
-        ? undefined
-        : { contents, loader: path.endsWith('x') ? 'tsx' : 'ts' }
+      const source = sources.get(path)
+      if (source === undefined) return undefined
+      const contents = readsGlobalFetch(path, source) ? source + OUTBOUND_IMPORT : source
+      return { contents, loader: path.endsWith('x') ? 'tsx' : 'ts' }
     })
   },
 })
+
+/** The module that Bun starts with: every piece of the app that stays, and what calls it. */
+function entryOf(config: ResolvedConfig, { units, load, sources }: Staying): string {
+  const lines: string[] = []
+  const pieces: string[] = []
+  const routes: string[] = []
+  for (const [i, file] of load.entries()) {
+    const own = units.get(file) ?? []
+    const names = [
+      ...(own.some((u) => !u.route) ? [[UNITS, `u${i}`, pieces] as const] : []),
+      ...(own.some((u) => u.route) ? [[ROUTES, `r${i}`, routes] as const] : []),
+    ]
+    const from = JSON.stringify(file)
+    for (const [, as, list] of names) list.push(`...${as}`)
+    const imported = names.map(([name, as]) => `${name} as ${as}`).join(', ')
+    lines.push(imported ? `import { ${imported} } from ${from}` : `import ${from}`)
+  }
+  if (routes.length > 0) lines.unshift(`import '@fyrqo/serve/beside-first'`)
+  lines.push(`import { serveBeside } from '@fyrqo/serve/beside'`)
+  if (routes.length > 0) lines.push(`import { besideRoutes } from '@fyrqo/serve/beside-route'`)
+  const limits = config.server.fetch
+  // The app's `fetch` has the limits that it has in the program.
+  if (limits && [...sources].some(([file, source]) => readsGlobalFetch(file, source)))
+    lines.push(
+      `import { configureFetch } from '${OUTBOUND_MODULE}'`,
+      `configureFetch(${JSON.stringify(limits)})`,
+    )
+  const passed = routes.length > 0 ? `, besideRoutes({ ${routes.join(', ')} })` : ''
+  lines.push(`await serveBeside({ ${pieces.join(', ')} }${passed})`)
+  return `${lines.join('\n')}\n`
+}
 
 /**
  * Writes `beside.js` next to the binary, or removes that of an earlier build. Returns the files that are in it, for the
@@ -98,16 +129,7 @@ export async function buildBeside(
   const entry = join(dir, 'beside-entry.js')
   mkdirSync(dir, { recursive: true })
   mkdirSync(serverDir, { recursive: true })
-  const load = staying.load.map((file, i) =>
-    staying.units.has(file)
-      ? `import { ${UNITS} as u${i} } from ${JSON.stringify(file)}`
-      : `import ${JSON.stringify(file)}`,
-  )
-  const all = staying.load.flatMap((file, i) => (staying.units.has(file) ? [`...u${i}`] : []))
-  writeFileSync(
-    entry,
-    `${load.join('\n')}\nimport { serveBeside } from '@fyrqo/serve/beside'\nawait serveBeside({ ${all.join(', ')} })\n`,
-  )
+  writeFileSync(entry, entryOf(config, staying))
   const { server, packages } = await bundleServerPackages(
     {
       entrypoints: [entry],

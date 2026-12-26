@@ -8,6 +8,6 @@ Changes (API): an endpoint such as those under `/api/…` answers with a `400` i
 
 Changes (API): the answer to JSON that can't be read says `Invalid JSON`, where the TypeScript server said `Something went wrong`.
 
-Changes (Rust): a body is read as a form only when its Content-Type is one of a form, URL-encoded or multipart, as on the TypeScript server. With another one, or none, the answer is a 400.
+Changes (Rust): an endpoint such as those under `/api/…` that reads a form answers with a `400` when the Content-Type of the body is not one of a form (URL-encoded or multipart), or when there is none, as on the TypeScript server. The Rust server read such a body as a form.
 
 **What to do:** clients that send a form to a Rust server without a Content-Type have to name it. Browsers and `fetch` with a `FormData` or `URLSearchParams` do.

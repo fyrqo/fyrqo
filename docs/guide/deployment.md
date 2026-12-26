@@ -303,8 +303,8 @@ metrics and profile endpoints answer at once, so an orchestrator still sees a li
 waits: the check is one comparison.
 
 On a machine with more cores than workers the process never comes near 90%, however busy a worker is. So the server
-measures its workers too. When they have no time left and answer nobody for more than a tenth of a second, requests wait
-in the same queue and start one after the other (on Rust one for each worker). A health check, or an answer of the
+measures its workers too. When they answer nobody for more than a tenth of a second, because they have too much to do
+or because other programs use the same cores, requests wait in the same queue and start one after the other (on Rust one for each worker). A health check, or an answer of the
 database that has come meanwhile, goes before the next one. When that is not enough, fewer requests run at once.
 
 **Its 503.** When the queue is full, a request gets `503` with `Retry-After: 1` (`server.retryAfter`) and

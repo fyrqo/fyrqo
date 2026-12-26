@@ -10,13 +10,15 @@ import { isStyle } from './top-level.ts'
 
 /** The export of a module that holds its units, by their ids. */
 export const UNITS = '__fyrqo_beside'
+/** The export that holds its routes. */
+export const ROUTES = '__fyrqo_beside_routes'
 
 export interface Kept {
   /** The declarations that the JavaScript uses, by module. */
   names: ReadonlyMap<ModuleScan, ReadonlySet<string>>
   /** The statements at the top level that run there. */
   statements: ReadonlyMap<ModuleScan, readonly AnyNode[]>
-  units: ReadonlyMap<ModuleScan, readonly { id: string; code: string }[]>
+  units: ReadonlyMap<ModuleScan, readonly { id: string; code: string; route?: true }[]>
 }
 
 const blank = (text: string): string => text.replace(/[^\n]/g, ' ')
@@ -97,7 +99,18 @@ export function besideSource(
   for (const { start, end, text: to } of edits.sort((a, b) => b.start - a.start))
     text = text.slice(0, start) + (to || blank(text.slice(start, end))) + text.slice(end)
   const units = kept.units.get(scan) ?? []
-  if (units.length === 0) return text
-  const list = units.map(({ id, code }) => `${JSON.stringify(id)}: ${code}`)
-  return `${text}\nexport const ${UNITS} = { ${list.join(', ')} }\n`
+  const listed = (name: string, all: typeof units): string =>
+    all.length === 0
+      ? ''
+      : `\nexport const ${name} = { ${all.map(({ id, code }) => `${JSON.stringify(id)}: ${code}`).join(', ')} }`
+  const added =
+    listed(
+      UNITS,
+      units.filter((u) => !u.route),
+    ) +
+    listed(
+      ROUTES,
+      units.filter((u) => u.route),
+    )
+  return added ? `${text}${added}\n` : text
 }

@@ -10,7 +10,7 @@ import {
   type Refusal,
   refused,
 } from '../../targets/rule.ts'
-import { NPM } from './language.ts'
+import { NPM } from '../../targets/rules/language.ts'
 
 /** What each binding kind is called in messages. */
 export const KIND_NAMES: Record<string, string> = {
@@ -137,7 +137,7 @@ export const CONTEXT = {
     ),
     (name: string) => `\`${name}\` takes the \`ctx\` first.`,
   ),
-  needsContext: mistake(
+  needsContext: refused(
     'code that needs the request where there is none',
     inModule(
       "import { revalidatePath } from 'fyrqo/server'\nexport const f = async () => await revalidatePath('/')",

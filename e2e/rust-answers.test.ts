@@ -351,6 +351,36 @@ export async function loader(ctx: RequestContext) {
 }
 export default ({ data }) => <main title={'\\u2068' + data.name + '\\u2069'}><Buttons start={3} /></main>
 `,
+  // Names that differ in letters which Rust does not have, or in what the compiler puts behind a name.
+  'src/stores/named.ts': `import { signal } from 'fyrqo'
+import { defineStore } from 'fyrqo/store'
+export const $s = defineStore('dollar', () => { const $a = signal(1); const _da = signal(2); return { $a, _da, get a$() { return $a.value }, get a_d() { return _da.value } } })
+export const _ds = defineStore('plain', () => { const y__setup = () => 3; return { y__setup } })
+export const _ds__l_y = defineStore('part', () => { const n = signal(4); return { n } })
+`,
+  'src/components/Named.tsx': `import { signal } from 'fyrqo'
+export function Named(props) { const $n = signal(props.$n); const _dn = signal(props._dn); return <button type="button" onClick={() => $n.value++}>{$n.value}-{_dn.value}</button> }
+export function Named__body(props) { const n = signal(props.n); return <button type="button" onClick={() => n.value++}>body {n.value}</button> }
+`,
+  'src/routes/named/+page.tsx': `import { useStore } from 'fyrqo/store'
+import { Named, Named__body } from '../../components/Named.tsx'
+import { $s, _ds, _ds__l_y } from '../../stores/named.ts'
+let turn = 5
+let turn_init = [6].map((n) => n)
+const Row$ = (props) => <li>{props.of}</li>
+const Row_d = (props) => <li>row {props.of}</li>
+export const loader = () => ({ $n: 1, _dn: 2, turns: [turn, ...turn_init] })
+export default ({ data }) => {
+  const $d = useStore($s)
+  const _dd = useStore(_ds)
+  const part = useStore(_ds__l_y)
+  return <main>
+    <p>{$d.$a.value} {$d._da.value} {$d.a$} {$d.a_d} {_dd.y__setup()} {part.n.value}</p>
+    <Named $n={data.$n} _dn={data._dn} /><Named__body n={7} />
+    <ul>{data.turns.map(($t, _dt) => [<Row$ of={$t} />, <Row_d of={_dt} />])}</ul>
+  </main>
+}
+`,
   // Promises that a page shows, alone and in lists. The later ones are ready first.
   'src/load.ts': `import { sleep } from 'fyrqo/server'
 export async function load(id: number) { await sleep(30 - 5 * id); return 'n' + id }
@@ -560,6 +590,15 @@ test.skipIf(!cargo)(
     expect(await ask('/api/shared/ada')).toEqual([200, '["hello ada","native"]'])
   },
 )
+
+test.skipIf(!cargo)('names that Rust would take for one are apart', async () => {
+  const main = await both('/named', async (origin) => {
+    const html = await (await fetch(`${origin}/named`)).text()
+    return /<main>.*<\/main>/.exec(html)?.[0]
+  })
+  const text = main?.replace(/<!--.*?-->|<[^>]*>/g, ' ').replace(/\s+/g, ' ')
+  expect(text).toBe(' 1 2 1 2 3 4 1 - 2 body 7 5 row 0 6 row 1 ')
+})
 
 test.skipIf(!cargo)('a `catch` sees the text, and no status', async () => {
   const caught = { name: 'Error', message: 'db.internal has no row 5', status: 'none' }

@@ -44,12 +44,15 @@ export function sendersBy(make: (name: string) => ChannelSender): object {
 }
 
 /** A channel nothing can be sent to: each call throws, and says why. */
-function noSender(name: string, why: string): ChannelSender {
+export function noSender(name: string, why: string): ChannelSender {
   const fail = (): never => {
     throw new Error(`[fyrqo] ctx.channels.${name}: ${why}`)
   }
   return { to: fail, broadcast: fail }
 }
+
+/** What a call says of a name that no channel here has. */
+export const NOT_SERVED = 'this server does not serve that channel'
 
 /** `ctx.channels` of an app without channels: a call says so. */
 export const noChannels: ServerChannels = sendersBy((name) =>
@@ -76,7 +79,7 @@ export function channelSenders(o: SendersOptions): (platform: unknown) => Server
   return (platform) =>
     sendersBy((name) => {
       const mod = Object.hasOwn(o.channels, name) ? o.channels[name] : undefined
-      if (!mod) return noSender(name, 'this server does not serve that channel')
+      if (!mod) return noSender(name, NOT_SERVED)
       if (o.host && !o.pubsub())
         return noSender(
           name,

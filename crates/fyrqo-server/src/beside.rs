@@ -3,7 +3,8 @@
 //! is the other end.
 //!
 //! A frame is its length and the number of its call (4 bytes each, little endian), then the payload, which the crate
-//! `fyrqo` writes and reads. Bun's first frame, of call 0, says that it is ready.
+//! `fyrqo` writes and reads. Bun's first frame, of call 0, says that it is ready. A call has one frame each way; the one
+//! of a whole route has many, and a number with the highest bit.
 
 use fyrqo::defaults as d;
 use fyrqo::{BoxFuture, Error};
@@ -18,6 +19,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 mod process;
+mod routes;
 use process::Process;
 
 /// The calls that wait to be written. More of them wait before this queue, each in its own request.
@@ -61,6 +63,8 @@ struct Open {
     last: u32,
     /// `None`: nobody waits for this answer any more. It still comes, so its number stays taken.
     waiting: HashMap<u32, Option<oneshot::Sender<Vec<u8>>>>,
+    /// The routes at work. A number is free again once both sides are done with it.
+    routes: routes::Open,
     /// The process has ended.
     over: bool,
 }
@@ -76,10 +80,11 @@ impl Calls {
         if open.over {
             return None;
         }
-        // 0 is Bun's own.
-        let mut call = open.last.wrapping_add(1).max(1);
+        // 0 is Bun's own, and the highest bit is for routes.
+        let after = |call: u32| (call.wrapping_add(1) & !routes::ROUTE).max(1);
+        let mut call = after(open.last);
         while open.waiting.contains_key(&call) {
-            call = call.wrapping_add(1).max(1);
+            call = after(call);
         }
         open.last = call;
         let (sender, answer) = oneshot::channel();
@@ -88,6 +93,10 @@ impl Calls {
     }
 
     fn answer(&self, call: u32, payload: Vec<u8>) {
+        if call & routes::ROUTE != 0 {
+            self.open().routes.frame(call, payload);
+            return;
+        }
         let sender = self.open().waiting.remove(&call);
         if let Some(Some(sender)) = sender {
             let _ = sender.send(payload);
@@ -99,6 +108,7 @@ impl Calls {
         let mut open = self.open();
         open.over = true;
         open.waiting.clear();
+        open.routes.end();
     }
 }
 

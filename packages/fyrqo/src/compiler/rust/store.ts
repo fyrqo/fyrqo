@@ -95,8 +95,8 @@ function reactive(em: StoreEmitter, node: Node, scope: Scope): string | undefine
   const b = bound(e.object, scope)
   if (b?.kind !== 'store') return undefined
   const m = memberOf(em, b, e.property)
-  if (m.kind === 'signal') return `${b.rust}.get(${m.slot})`
-  if (m.kind === 'computed') return `${b.rust}.read(|__s| ${m.fn}(__s))?`
+  if (m.kind === 'signal') return `${b.variable}.get(${m.slot})`
+  if (m.kind === 'computed') return `${b.variable}.read(|__s| ${m.fn}(__s))?`
   return em.fail(e.property, STORES.noValue(e.property.name, b.shape.id))
 }
 
@@ -114,10 +114,10 @@ export function storeMember(em: StoreEmitter, e: Node, scope: Scope): string | u
   const b = bound(e.object, scope)
   if (!b) return undefined
   if (b.kind === 'storeLocal') return em.fail(e, STORES.readValue())
-  if (prop === '$id') return `fyrqo::Value::str(${b.rust}.id())`
+  if (prop === '$id') return `fyrqo::Value::str(${b.variable}.id())`
   const m = memberOf(em, b, e.property)
-  if (m.kind === 'getter') return `${b.rust}.read(|__s| ${m.fn}(__s))?`
-  if (m.kind === 'const') return `${b.rust}.get(${m.slot})`
+  if (m.kind === 'getter') return `${b.variable}.read(|__s| ${m.fn}(__s))?`
+  if (m.kind === 'const') return `${b.variable}.get(${m.slot})`
   if (m.kind === 'action') return em.fail(e, STORES.actionValue(prop))
   return em.fail(e, STORES.signalValue(prop, b.shape.id))
 }
@@ -175,11 +175,11 @@ export function storeCall(em: StoreEmitter, e: Node, scope: Scope): string | und
   switch (method) {
     case '$snapshot':
       values(0)
-      return `${b.rust}.snapshot()`
+      return `${b.variable}.snapshot()`
     case '$patch':
-      return `{ ${b.rust}.patch(&${values(1)[0] ?? U}); ${U} }`
+      return `{ ${b.variable}.patch(&${values(1)[0] ?? U}); ${U} }`
     case '$reset':
-      return `{ ${b.rust}.reset(&${values(1)[0] ?? U}); ${U} }`
+      return `{ ${b.variable}.reset(&${values(1)[0] ?? U}); ${U} }`
   }
   const m = memberOf(em, b, callee.property)
   if (m.kind !== 'action') return em.fail(callee.property, STORES.notAction(method, b.shape.id))
@@ -187,7 +187,7 @@ export function storeCall(em: StoreEmitter, e: Node, scope: Scope): string | und
   const given = values(Number.POSITIVE_INFINITY)
   const names = given.map((_, i) => `__a${i}`)
   const lets = given.map((code, i) => `let ${names[i]} = ${code};`).join(' ')
-  return `{ ${lets} ${b.rust}.write(move |__s| ${action(m, '__s', names)})? }`
+  return `{ ${lets} ${b.variable}.write(move |__s| ${action(m, '__s', names)})? }`
 }
 
 /** The slot `x.value` writes, and where: inside the store (`__s`) or on an instance; undefined when not a store. */
@@ -210,7 +210,7 @@ function target(
   if (b?.kind !== 'store') return undefined
   const m = memberOf(em, b, field.property)
   if (m.kind !== 'signal') em.fail(t, STORES.notSignal(field.property.name, b.shape.id))
-  return { slot: m.slot, on: b.rust }
+  return { slot: m.slot, on: b.variable }
 }
 
 /** `x.value = v`, `x.value += v`, `x.value++` on a store's signal: the statement, or undefined. */

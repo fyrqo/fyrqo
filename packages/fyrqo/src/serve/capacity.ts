@@ -106,12 +106,13 @@ export class Capacity {
    * One measurement: `share` is the part of its cores the server used since the last one (0 to 1). Above the
    * target, the limit becomes what was running scaled down to the target; below it, it grows back the same way,
    * and it goes when nothing waits. `thread` is the part of one core that the answering thread used, and `late` how
-   * many milliseconds after its time the measurement came: a busy thread that is late starts requests one after the
-   * other. When it is late all the same, they are too much for it once they run, and half as many may.
+   * many milliseconds after its time the measurement came: a thread that is late starts requests one after the other,
+   * whatever `thread` says. When it is late all the same, they are too much for it once they run, and half as many may.
    */
   adjust(share: number, thread = 0, late = 0): void {
-    const busy = thread > this.target
-    const slow = busy && late > CAPACITY_LATE
+    // Late says it by itself: beside other programs a thread that never rests has less than its core.
+    const slow = late > CAPACITY_LATE
+    const busy = slow || thread > this.target
     if (share > this.target || (slow && this.#slow)) {
       const base = Math.min(this.#limit, Math.max(1, this.#running))
       const part = Math.min(this.target / share, slow ? 0.5 : 1)

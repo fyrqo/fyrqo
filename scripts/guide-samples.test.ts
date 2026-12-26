@@ -79,7 +79,8 @@ test.each([
     'code that is not portable',
     'jobs',
     'String(lastInsertRowid)',
-    'structuredClone(String(lastInsertRowid))',
+    // The transaction keeps the handler in Rust, so it can't stay JavaScript as a whole.
+    'await ctx.db.transaction(async () => structuredClone(String(lastInsertRowid)))',
     /src\/routes\/api\/orders\/\+server\.ts:\d+/,
   ],
   [

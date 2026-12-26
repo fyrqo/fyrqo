@@ -3,9 +3,10 @@
  * exports again. Such a module (`src/lib/index.ts`) holds no code of its own for them: who imports `a` from it gets
  * the declaration in `./a.ts`.
  */
+
+import { PortableError } from '../targets/errors.ts'
 import type { Refusal } from '../targets/rule.ts'
 import type { Node } from './emit.ts'
-import { PortableError } from './errors.ts'
 import type { EmitOptions, ModuleScan } from './module.ts'
 import { MODULES } from './rules/modules.ts'
 

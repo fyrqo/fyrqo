@@ -1,0 +1,281 @@
+/** The Duoryn that functions of the app become. `e2e/duoryn-parity.test.ts` runs it. */
+import { expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
+import {
+  type DuorynModule,
+  duorynModules,
+  questionsOf,
+  writeDuoryn,
+} from '../../src/compiler/duoryn/module.ts'
+import { DUORYN_RULES } from '../../src/compiler/duoryn/rules.ts'
+import { askTypes } from '../../src/compiler/targets/checker.ts'
+import { type Type, typeText } from '../../src/compiler/targets/types.ts'
+import { EDGE_NAMES, EDGES } from './duoryn-edges.ts'
+import { CALLS, EXAMPLES } from './duoryn-examples.ts'
+
+const root = resolve(import.meta.dir, '../..')
+
+/** The modules of these files, which the compiler is asked about at once. */
+async function modules(sources: readonly string[]): Promise<DuorynModule[]> {
+  const files = new Map(sources.map((source, i) => [join(root, `example-${i}.ts`), source]))
+  return [...(await duorynModules(root, files)).values()]
+}
+
+async function moduleOf(source: string): Promise<DuorynModule> {
+  const [module] = await modules([source])
+  if (!module) throw new Error('The compiler gave nothing.')
+  return module
+}
+
+/** The function `name` of the module, without the others. */
+const functionIn = ({ code = '' }: DuorynModule, name: string): string =>
+  code
+    .split('\n\n')
+    .find((part) => new RegExp(`^(private )?fn f_${name}\\(`).test(part))
+    ?.trimEnd() ?? ''
+
+const why = ({ stays }: DuorynModule): Record<string, string> =>
+  Object.fromEntries([...stays].map(([name, { line, reason }]) => [name, `${line}: ${reason}`]))
+
+const lines = (...code: string[]): string => code.join('\n')
+
+test('a function over a list of records', async () => {
+  const module = await moduleOf(`
+export interface Line { cents: number; quantity: number; note?: string }
+export function total(lines: Line[], coupon: string | null): number {
+  let sum = 0
+  for (const line of lines) sum += line.cents * line.quantity
+  if (coupon === 'HALF') return Math.floor(sum / 2)
+  return sum
+}`)
+  expect(module.code).toBe(
+    lines(
+      'record R_Line { f_cents: Float as "cents", f_quantity: Float as "quantity", f_note: Option<Text> as "note" }',
+      '',
+      'fn f_total(_lines: List<R_Line>, _coupon: Option<Text>) -> Float {',
+      '    var _sum = 0.0',
+      '    for _line in _lines {',
+      '        _sum = (_sum + (_line.f_cents * _line.f_quantity))',
+      '    }',
+      '    if (_coupon == Some("HALF")) {',
+      '        return floor((_sum / 2.0))',
+      '    }',
+      '    return _sum',
+      '}',
+      '',
+    ),
+  )
+})
+
+test('callbacks, defaults, missing values and text', async () => {
+  const module = await moduleOf(`
+export const evens = (xs: number[]) => xs.filter((x) => x > 1).map((x) => ({ x }))
+export const at = (xs: string[], i = 0) => xs[i] ?? 'none'
+export const greet = (name?: string) => \`Hello \${name?.trim() ?? 'you'}\`
+export const places = (xs: string[]) => xs.map((x, i) => \`\${i}\${x}\`)`)
+  expect(functionIn(module, 'evens')).toContain(
+    'return _xs.filter(_x => (_x > 1.0)).map(_x_2 => R_fields { f_x: _x_2 })',
+  )
+  expect(functionIn(module, 'at')).toBe(
+    lines(
+      'fn f_at(_xs: List<Text>, _p1: Option<Float>) -> Text {',
+      '    let _part = (match _p1 { Some(_some) { _some } None { 0.0 } })',
+      '    return (match js_at(_xs, _part) { Some(_some_2) { _some_2 } None { "none" } })',
+      '}',
+    ),
+  )
+  expect(functionIn(module, 'greet')).toContain('Some(js_trim(_some))')
+  // Duoryn's `map` has no position, so this one is a loop.
+  expect(functionIn(module, 'places')).toContain('_i = (_i + 1.0)')
+  expect(module.code).not.toContain('js_fixed')
+})
+
+test('what is thrown leaves each function that calls it', async () => {
+  const module = await moduleOf(`
+import { error, notFound } from 'fyrqo/server'
+function need(n: number) { if (n < 0) throw new Error('below'); return n }
+const half = (n: number) => need(n) / 2
+export const both = (n: number) => half(n) + 1
+export const gone = (): number => { throw notFound() }
+export const denied = (n: number) => { if (n > 1) throw error(403, \`no \${n}\`); return n }`)
+  expect(functionIn(module, 'need')).toBe(
+    lines(
+      'private fn f_need(_n: Float) -> Result<Float> {',
+      '    if (_n < 0.0) {',
+      '        return Err("below")',
+      '    }',
+      '    return Ok(_n)',
+      '}',
+    ),
+  )
+  expect(functionIn(module, 'both')).toContain('return Ok(((f_half(_n)?) + 1.0))')
+  expect(functionIn(module, 'gone')).toContain(String.raw`return Err(("\u0001404 " + "Not found"))`)
+  expect(functionIn(module, 'denied')).toContain(String.raw`"\u0001403 "`)
+  expect([...module.functions].map(([name, f]) => `${name} ${f.throws}`)).toEqual([
+    'both true',
+    'gone true',
+    'denied true',
+  ])
+})
+
+test('what the caller has to know of a function', async () => {
+  const module = await moduleOf(`
+interface Item { name: string; note?: string }
+function first(items: Item[], or: Item | null): Item | null { return items[0] ?? or }
+export { first as head }
+export default function count(n = 1): void { if (n > 2) throw new Error('many') }`)
+  const told = [...module.functions].map(([name, { name: code, params, gives, throws }]) => {
+    const text = (type: Type): string => typeText(type)
+    return [name, code, params.map(text), text(gives), throws]
+  })
+  expect(told).toEqual([
+    ['head', 'f_first', ['Item[]', 'Item | null'], 'Item | null', false],
+    ['default', 'f_count', ['number | undefined'], 'undefined', true],
+  ])
+})
+
+test('names that mean something in Duoryn, and texts that it wants escaped', async () => {
+  const module = await moduleOf(`
+export function match(fn: number, record: string, ümlaut: string, $a: number) {
+  const type = \`\${fn}\\u202e\${record}\\ufeff\`
+  { const type = $a; if (type > 1) return ümlaut }
+  return type
+}`)
+  expect(module.code).toContain(
+    'fn f_match(_fn: Float, _record: Text, _ufc_mlaut: Text, _v_0da: Float)',
+  )
+  expect(module.code).toContain(String.raw`"\u202e"`)
+  expect(module.code).toContain('let _type_2 = _v_0da')
+})
+
+test('a function stays JavaScript with what it calls, and the others do not', async () => {
+  const module = await moduleOf(`
+import { rate } from './rates.ts'
+const LIMIT = 3 % 2
+const odd = (n: number) => n % 2 === 1
+export const a = (n: number) => (odd(n) ? 1 : 2)
+export const b = (n: number) => a(n) + 1
+export const c = (n: number) => n + 1
+export const d = (n: number) => n + LIMIT
+export const e = (n: number) => rate(n)
+export const f = async (n: number) => n`)
+  expect([...module.functions.keys()]).toEqual(['c'])
+  expect(module.code).toBe('fn f_c(_n: Float) -> Float {\n    return (_n + 1.0)\n}\n')
+  expect(why(module)).toMatchObject({
+    a: '5: `odd` stays JavaScript, so what uses it does too.',
+    b: '6: `a` stays JavaScript, so what uses it does too.',
+    d: '8: `LIMIT` stays JavaScript, so what uses it does too.',
+    f: '10: An async function waits for something, and a function in Duoryn only calculates.',
+    odd: '4: Duoryn has no `%` for numbers with decimals.',
+  })
+  // Where the file is not there, TypeScript has said so already.
+  expect(why(module).e).toStartWith('9: ')
+})
+
+test('a test of a variable that a callback changes is not believed', async () => {
+  const change = 'const n = xs.map((x) => { v = null; return x }).length'
+  const module = await moduleOf(`
+export function a(xs: string[]): string { let v: string | null = 'a'; ${change}; return v.trim() + n }
+export function b(xs: string[]): string { let v: string | null = 'a'; ${change}; return \`\${v} \${n}\` }`)
+  expect(why(module)).toEqual({
+    a: '2: This may be missing (string | null): test it first, or give another value with `??`.',
+  })
+  expect(functionIn(module, 'b')).toContain('None { "null" }')
+})
+
+test('all that is compared with Duoryn, where a compiler is, has a form in it', async () => {
+  const [examples, edges] = await modules([EXAMPLES, EDGES])
+  expect(examples && why(examples)).toEqual({})
+  expect([...(examples?.functions.keys() ?? [])].sort()).toEqual(Object.keys(CALLS).sort())
+  expect(edges && why(edges)).toEqual({})
+  expect(edges?.functions.size).toBe(EDGE_NAMES.numbers.length + EDGE_NAMES.texts.length)
+})
+
+const REFUSED: readonly (readonly [string, string])[] = [
+  // JavaScript adds numbers here when the callback has run.
+  [
+    'export function f(n: number) { let v: string | null = "a"; const m = [n].map((x) => { v = null; return x }); return v + n + m.length }',
+    'This may be missing (string | null)',
+  ],
+  // The place of `a` depends on whether it was there.
+  [
+    'interface P { a?: number; b: number }\nexport const f = (p: P): P => ({ ...p, a: 1 })',
+    'Whether `a` is left out',
+  ],
+  [
+    'interface P { x: number; y: number }\nexport const f = (a: number): P => ({ y: a, x: a })',
+    'An object in Duoryn has its fields in the order of its type, which JSON shows: write them as `{ x, y }`.',
+  ],
+  [
+    'export const f = (xs: (string | null)[]) => xs.find((x) => x !== "a") ?? "b"',
+    'This may be `null` or `undefined`',
+  ],
+  ['export const f = (xs: (string | null)[]) => xs[0]', 'This may be `null` or `undefined`'],
+  [
+    'export const f = (t: string) => t.replaceAll("a", "$&")',
+    '`.replaceAll()` takes two written texts',
+  ],
+  ['export const f = (t: string) => t.repeat(1.5)', '`.repeat()` takes a written whole number'],
+  ['export const f = (t: string) => t.split("a", 2)', 'The second argument of `.split()`'],
+  ['export const f = (t: string | null) => t! + "a"', '`!` tells TypeScript a type'],
+  ['// @ts-nocheck\nexport const f = (n: number) => n.nope', '`@ts-nocheck` hides'],
+  [
+    'export const f = (n: number) => { while (n > 1) n--; return n }',
+    'Duoryn has no form for this: `while`.',
+  ],
+]
+
+test('what would differ from JavaScript is refused', async () => {
+  const all = await modules(REFUSED.map(([code]) => code))
+  for (const [i, [code, reason]] of REFUSED.entries()) {
+    const error = all[i]?.stays.get('f')
+    expect(error?.reason ?? `not refused: ${code}`).toStartWith(reason)
+  }
+})
+
+test('a `case` that runs on, in an app whose TypeScript allows it', async () => {
+  const file = join(root, 'example.ts')
+  const source = `export function f(n: number): string {
+  let t = ''
+  switch (n) { case 1: t += 'a'; case 2: t += 'b' }
+  return t
+}`
+  const types = (await askTypes(root, new Map([[file, questionsOf(file, source)]]))).get(file)
+  if (!types) throw new Error('The checker gave nothing.')
+  const module = writeDuoryn(file, source, { ...types, errors: [] })
+  expect(why(module)).toEqual({
+    f: '3: End each `case` that does something with one `break` or `return`.',
+  })
+})
+
+test('a file that does not parse', async () => {
+  await expect(modules(['export const a = (n: number) => {'])).rejects.toThrow('example-0.ts:1:')
+})
+
+test('every rule has an example, which it refuses at its line', async () => {
+  const rules = DUORYN_RULES.flatMap((rule) =>
+    rule.example ? [{ rule, code: rule.example.code }] : [],
+  )
+  const all = await modules(rules.map(({ code }) => code))
+  expect(all.length).toBeGreaterThan(30)
+  for (const [i, { rule, code }] of rules.entries()) {
+    const errors = [...(all[i]?.stays.values() ?? [])]
+    const error = errors.find((e) => e.rule === rule)
+    expect(error?.rule.about ?? `not refused: ${code}`).toBe(rule.about)
+    expect(error?.message).toStartWith(`${join(root, `example-${i}.ts`)}:`)
+    expect(all[i]?.functions.size).toBe(0)
+  }
+})
+
+test('nothing else of the compiler loads the type checker', () => {
+  const src = join(root, 'src')
+  const loads = [...new Bun.Glob('**/*.{ts,tsx}').scanSync(src)].filter(
+    (file) =>
+      !file.replaceAll('\\', '/').startsWith('compiler/duoryn/') &&
+      /from '[^']*(\/duoryn\/[^']*|\/checker\.ts)'/.test(readFileSync(join(src, file), 'utf8')),
+  )
+  expect(loads.map((file) => relative(src, join(src, file)))).toEqual([])
+  const manifest: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  expect(manifest).not.toHaveProperty('dependencies.typescript')
+})

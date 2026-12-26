@@ -3,7 +3,15 @@
 //! The host carries the bytes ([`Platform::beside`](crate::Platform::beside)); the other side is
 //! `packages/fyrqo/src/serve/beside.ts`.
 
+mod head;
+mod route;
+mod state;
 mod values;
+
+#[doc(hidden)]
+pub use route::none as no_route;
+pub use route::{Carrier, Feed, Frames, Line, endpoint, load};
+pub(crate) use route::{OnceSent, Sent};
 
 use crate::js::Fault;
 use crate::{Error, Result, Value, answers};

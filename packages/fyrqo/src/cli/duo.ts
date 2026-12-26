@@ -5,7 +5,7 @@
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import type { BunPlugin } from 'bun'
+import type { BuildMetafile, BunPlugin } from 'bun'
 import { scriptJson } from '#config/text'
 import { display } from './boundary.ts'
 import { compileDuo, type DuoConfig, type DuoOutput, duoSlug } from './duo-compiler.ts'
@@ -82,6 +82,22 @@ export async function open() {
 }
 `
 
+/** The files that a bundle has code for. `outputs`: by path. On Windows Bun writes `/` where the paths have `\\`. */
+export function usedOutputs<T>(
+  outputs: ReadonlyMap<string, T>,
+  metafile: Pick<BuildMetafile, 'outputs'> | undefined,
+): T[] {
+  const slashes = (path: string): string => path.replaceAll('\\', '/')
+  const used = new Set(
+    Object.values(metafile?.outputs ?? {}).flatMap(({ inputs }) =>
+      Object.entries(inputs)
+        .filter(([key, { bytesInOutput }]) => key.startsWith(`${LIBRARY}:`) && bytesInOutput > 0)
+        .map(([key]) => slashes(fileOf(key.slice(LIBRARY.length + 1)))),
+    ),
+  )
+  return [...outputs].flatMap(([file, made]) => (used.has(slashes(file)) ? [made] : []))
+}
+
 /** The `.duo` files of one build. */
 export class DuoFiles {
   /** What the compiler made of each file that the build has read. */
@@ -152,14 +168,7 @@ export class DuoFiles {
         if ((host.kind !== 'module' && host.kind !== 'file') || !outdir) return
         // Next to the bundle go the modules that it has code for.
         build.onEnd(({ metafile }) => {
-          const inputs = Object.values(metafile?.outputs ?? {}).flatMap((o) =>
-            Object.entries(o.inputs),
-          )
-          for (const [key, { bytesInOutput }] of inputs) {
-            const made =
-              key.startsWith(`${LIBRARY}:`) &&
-              this.outputs.get(fileOf(key.slice(LIBRARY.length + 1)))
-            if (!made || !bytesInOutput) continue
+          for (const made of usedOutputs(this.outputs, metafile)) {
             mkdirSync(outdir, { recursive: true })
             copyFileSync(made.wasm, join(outdir, fileName(made)))
           }

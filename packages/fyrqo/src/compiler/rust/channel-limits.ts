@@ -2,8 +2,8 @@
 
 import type { RateLimit } from '#router/rules'
 import { unwrapTs } from '../ast.ts'
+import { PortableError } from '../targets/errors.ts'
 import type { Node } from './emit.ts'
-import { PortableError } from './errors.ts'
 import type { ModuleScan } from './module.ts'
 import { literalOf } from './options.ts'
 import { MODULES } from './rules/modules.ts'

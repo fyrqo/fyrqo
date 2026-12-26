@@ -517,37 +517,56 @@ What stays is found in this order:
 2. The function that it is in, when that function can't wait, or keeps an object of the package in a variable
    (`const stripe = new Stripe(key)`). A constant like that at the top of a file stays with the functions that use it.
 3. The functions that call such a function without waiting for it.
+4. The whole handler: one method of an endpoint, a loader or an action. That is so when it gives `ctx.request` to a
+   package, answers with a package's `Response`, uses `for await`, or keeps what a package gives in a variable.
 
-A loader, an action or an endpoint can't stay as a whole. Put the part that keeps a package's object into a function of
-its own:
+A handler that stays is an ordinary one. Here a package answers all of `/api/auth/…` by itself:
 
-```ts title="src/lib/payments.ts"
-import Stripe from 'stripe'
+```ts title="src/routes/api/auth/[...all]/+server.ts"
+import { createAuth } from '@acme/auth'
+import type { RequestContext } from 'fyrqo/server'
 
-const stripe = new Stripe(process.env.STRIPE_KEY ?? '')
+const auth = createAuth({ secret: process.env.AUTH_SECRET ?? '' })
 
-export async function priceOf(id: string): Promise<{ amount: number | null }> {
-  const price = await stripe.prices.retrieve(id)
-  return { amount: price.unit_amount }
-}
+export const GET = (ctx: RequestContext) => auth.handler(ctx.request)
+export const POST = (ctx: RequestContext) => auth.handler(ctx.request)
 ```
+
+The Rust server does all that is around it, once: it finds the route, runs hooks, guards and `after`, checks limits and
+the input of `route()`, compresses and logs. Only the handler runs in Bun, with the same `ctx`. Bodies go piece by piece
+in both directions, and `ctx.request.signal` is aborted when the visitor leaves. A page's HTML is still made by Rust when
+its loader stays. State stays in one place: `ctx.kv`, `ctx.db`, `ctx.session`, `ctx.jobs` and `ctx.channels` ask the Rust
+server. Each question takes a moment, so ask for a list rather than for each entry.
+
+A connection that a package opens itself (`new Pool(…)`) belongs to the JavaScript alone.
 
 The build stops, with the reason, where the app would behave differently:
 
 - a module's `let`, or a constant that holds the time or a random value, which both sides use: each would have its own.
   Keep it in `ctx.kv`, or on one side
-- code that needs the request there (`locale()`, a cookie, a store). Pass on its value
-- a value of Fyrqo's own that a package or such a function gets whole: `ctx.url`, a caught error, a `fetch` response, a
-  form. Pass on what it needs of it: `ctx.url.href`, `error.message`, `await response.text()`
+- code outside of a handler that needs the request (`locale()`, a cookie). Pass on its value
+- hooks, guards, channels, jobs and a page's own function: they can call what stays, and can't stay themselves
+- in a handler that would have to stay: `ctx.db.transaction` (use `ctx.db.batch`), `useStore`, `t()` and `fyrqo/fmt`, and
+  a function of a crate (`rust:`). They work in the Rust server only
+- loaders of one page of which one stays, when one changes `ctx.locals`, the session or a cookie that the other uses. They
+  run at the same time, and the one in Bun has these as they were when it began
+- a value of Fyrqo's own that a smaller piece gets whole: `ctx.url`, a caught error, a `fetch` response, a form. Pass on
+  what it needs of it: `ctx.url.href`, `error.message`, `await response.text()`
 - a function that uses `this`, `arguments` or `...rest`
-- `e instanceof StripeError`: the other side gets plain data, which is of no class. Ask in a function that keeps the
-  package's object, or read `e.name`
+- `e instanceof StripeError` in code that is compiled: it gets plain data, which is of no class. Ask in a function that
+  keeps the package's object, or read `e.name`
 - a function given to a package that reads a variable of yours which gets another value later
+
+These end the request with an error that names the value: something in `ctx.locals` that is no plain data, when a handler
+in Bun reads it or puts it there, and the bytes of a file in `ctx.files` there, of which it gets the text.
 
 Bun has to be on the machine that runs the server: `bun` on the `PATH`, or `FYRQO_BUN` with the path of the binary.
 [`rustAdapter()`](/docs/containers#rust) puts it into the image. An app without such code needs none, and is one program
 as before. `backend: { javascript: 'refuse' }` stops the build instead of keeping JavaScript. That is always so for
 desktop and mobile apps, Cloudflare Workers and Windows, where no Bun can run beside the program.
+
+Until Bun answers again after it ended, what needs it is answered with a 503, and `/_fyrqo/ready` says no. A request that
+was at work then ends with a 500. It is never sent a second time.
 
 A call takes longer than one of a compiled function. Give a piece all of its work at once: one call with a list is
 faster than one for each entry. Where speed counts, use a crate:

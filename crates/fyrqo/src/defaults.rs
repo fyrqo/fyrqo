@@ -25,6 +25,7 @@ pub const BESIDE_ERROR_NAMES: u64 = 1_000;
 pub const BESIDE_FRAME_BYTES: u64 = 33_554_432;
 pub const BESIDE_SOCKET_ENV: &str = "FYRQO_BESIDE_SOCKET";
 pub const BESIDE_START_TIMEOUT: u64 = 30_000;
+pub const BESIDE_WINDOW: u64 = 262_144;
 pub const BODY_LIMIT: u64 = 10_485_760;
 pub const BODY_READ_PAUSE: u64 = 1_000;
 pub const BROTLI_QUALITY: u64 = 5;

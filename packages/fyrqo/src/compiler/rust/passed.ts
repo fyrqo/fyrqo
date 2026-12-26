@@ -5,9 +5,10 @@
  */
 import { type AnyNode, asNodes, isNode, unwrapTs, walk } from '../ast.ts'
 import { scopeNames } from '../routes.ts'
+import { PortableError } from '../targets/errors.ts'
 import { type EmitContext, type Node, Scope } from './emit.ts'
-import { PortableError } from './errors.ts'
 import { memberName, refusal, type Shape, shapeAt, unwrapChain } from './members.ts'
+import { variable } from './names.ts'
 
 /** A function of the app, and where it stands. */
 export interface Source {
@@ -40,7 +41,7 @@ export function warnOfPassed(of: Source, at: number, shape: Shape, ctx: EmitCont
   if (pattern?.type !== 'Identifier') return
   const name: string = pattern.name
   const scope = new Scope()
-  scope.set(name, { kind: 'value', rust: '', shape })
+  scope.set(name, { kind: 'value', at: variable(name), shape })
   const look = (node: AnyNode): boolean => {
     // Another value of the same name.
     if (scopeNames(node).includes(name)) return false

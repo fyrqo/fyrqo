@@ -79,7 +79,7 @@ function signal(em: FetchEmitter, node: Node, scope: Scope): Signal {
     const root = request ? unwrapTs(of.object) : of
     const ctx = root.type === 'Identifier' ? scope.get(root.name) : undefined
     // The Rust host drops a job, and its calls with it, when its time is up: nothing to pass.
-    if (ctx?.kind === 'ctx') return request ? { ctx: ctx.rust } : { ms: U }
+    if (ctx?.kind === 'ctx') return request ? { ctx: ctx.variable } : { ms: U }
   }
   if (e.type === 'CallExpression') {
     const callee = unwrapTs(e.callee)

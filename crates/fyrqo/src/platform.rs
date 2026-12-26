@@ -95,6 +95,12 @@ pub trait Platform: MaybeSend + MaybeSync {
         let _ = request;
         crate::beside::none(id)
     }
+    /// Begins a call of a handler that is JavaScript, with its first frame: what [`crate::beside::endpoint`] and
+    /// [`crate::beside::load`] go on with. A host that runs no JavaScript says so (the default).
+    fn beside_route(&self, id: &'static str, request: Vec<u8>) -> BoxFuture<'static, Result<crate::beside::Line>> {
+        let _ = (id, request);
+        crate::beside::no_route()
+    }
     /// Resolves when the visitor of this request has left and the request goes on without them: what
     /// `ctx.request.signal` says. Never (the default) on hosts that drop the request with its visitor.
     fn gone(&self) -> BoxFuture<'static, ()> {
@@ -127,6 +133,10 @@ pub trait Platform: MaybeSend + MaybeSync {
     }
     /// The request's trace id, when the host traces requests (`fyrqo-server`'s `telemetry`).
     fn trace_id(&self) -> Option<String> {
+        None
+    }
+    /// All of that trace: what a handler in JavaScript passes on to other services.
+    fn trace(&self) -> Option<Arc<crate::trace::TraceContext>> {
         None
     }
     /// Whether the host finishes WebSocket upgrades (a 101 carrying `realtime::WsUpgrade`).

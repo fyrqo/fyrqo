@@ -448,7 +448,7 @@ impl Server {
         let req_headers = request.headers().clone();
         let trace = self.telemetry.as_ref().map(|t| {
             let header = request.headers().get("traceparent").and_then(|v| v.to_str().ok());
-            crate::trace::trace_for(header, t.sample)
+            Arc::new(crate::trace::trace_for(header, t.sample))
         });
         let span_start = crate::otlp::now_nanos();
         let span_facts = trace.as_ref().map(|_| {
@@ -466,8 +466,7 @@ impl Server {
         // The route is asked for only where it is used: nothing extra on a response nobody counts or logs.
         let route_used = self.metrics.is_some() || self.telemetry.is_some() || self.logs.is_some() || slow.is_some();
         let observe = fyrqo::timing::Observe { route: route_used, timing: timed || slow.is_some() };
-        let (mut response, id, ip, path) =
-            self.handle(request, conn, trace.as_ref().map(|t| t.trace_id.clone()), observe).await;
+        let (mut response, id, ip, path) = self.handle(request, conn, trace.clone(), observe).await;
         let (route, entries) = crate::observe::told(&mut response);
         if let (Some(t), Some(tr), Some((scheme, host, agent))) = (&self.telemetry, &trace, span_facts)
             && response.status() != http::StatusCode::SWITCHING_PROTOCOLS
@@ -490,7 +489,7 @@ impl Server {
                 attributes.push(("user_agent.original", serde_json::json!(a)));
             }
             t.exporter.record(crate::otlp::ServerSpan {
-                trace: tr.clone(),
+                trace: fyrqo::trace::TraceContext::clone(tr),
                 // OpenTelemetry's HTTP conventions: `{method} {route}` when a route matched.
                 name: if route.is_empty() { method.to_string() } else { format!("{method} {route}") },
                 start: span_start,
@@ -559,11 +558,12 @@ impl Server {
             return response;
         }
         let unsent = Unsent::new(&self.sending);
-        response.map(|body| match body {
-            Body::Stream(chunks) => Body::stream(chunks.inspect(move |_| {
-                let _ = &unsent;
-            })),
-            body => body,
+        response.map(|body| {
+            body.through(|chunks| {
+                chunks.inspect(move |_| {
+                    let _ = &unsent;
+                })
+            })
         })
     }
 
@@ -581,7 +581,7 @@ impl Server {
         &self,
         request: Request,
         conn: Conn,
-        trace_id: Option<String>,
+        trace: Option<Arc<fyrqo::trace::TraceContext>>,
         observe: fyrqo::timing::Observe,
     ) -> (Response, Option<String>, Option<String>, String) {
         let (mut parts, body) = request.into_parts();
@@ -742,7 +742,7 @@ impl Server {
         let platform: Arc<dyn Platform> = Arc::new(ServerPlatform {
             client: ip.clone(),
             request_id: id.clone(),
-            trace_id,
+            trace,
             observe,
             peer: conn.peer,
             gone,

@@ -116,9 +116,24 @@ describe('admission (RFC 0026)', () => {
       return c.limit
     })
     expect(limits).toEqual([Number.POSITIVE_INFINITY, 32, 16, 8, 4, 4])
-    // Late with time to spare: something else had kept it, such as the garbage collector.
-    c.adjust(1 / 16, 0.5, 1500)
+    // In time again, with time to spare.
+    c.adjust(1 / 16, 0.5, 0)
     expect(c.limit).toBe(Number.POSITIVE_INFINITY)
+  })
+
+  test('a late loop is busy whatever part of its core it got: other programs may have the rest', () => {
+    const c = new Capacity(0.1, 100)
+    c.adjust(1 / 16, 0.3, 1500)
+    const waits = [c.admit(), c.admit()]
+    expect(waits.every((admitted) => admitted instanceof Promise)).toBe(true)
+    expect(c.waiting).toBe(2)
+  })
+
+  test('one pause, such as the garbage collector’s, is over with the next measurement', () => {
+    const c = new Capacity(0.1, 100)
+    c.adjust(1 / 16, 0.3, 1500)
+    c.adjust(1 / 16, 0.3, 0)
+    expect([c.limit, c.admit()]).toEqual([Number.POSITIVE_INFINITY, true])
   })
 
   test('the server: a full queue answers 503 with Retry-After, counted; health and metrics at once', async () => {

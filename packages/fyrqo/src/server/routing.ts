@@ -7,8 +7,9 @@ import { versionedPath } from '#config/api'
 import { CHANNEL_PREFIX } from '#config/defaults'
 import { createMatcher, type Params, type RouteDef, type RouteInfo } from '#router'
 import type { App, HookContext } from './app-types.ts'
+import { NO_ROUTE } from './context.ts'
 import type { I18nRuntime } from './i18n.ts'
-import { channelInfo, decodedOr, NO_ROUTE, routeInfo } from './route-handler.ts'
+import { channelInfo, decodedOr, routeInfo } from './route-handler.ts'
 
 type Resolution = ReturnType<I18nRuntime['resolveLocale']>
 

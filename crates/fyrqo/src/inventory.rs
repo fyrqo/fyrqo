@@ -372,7 +372,7 @@ pub fn watch(monitor: &Arc<Monitor>, path: &str, response: Response, platform: A
     let (parts, body) = response.into_parts();
     let (m, path) = (monitor.clone(), path.to_string());
     let body = match body {
-        Body::Stream(s) => {
+        streamed @ Body::Stream(_) => {
             let done: Done = Box::new(move |bytes: Vec<u8>| {
                 let p = platform.clone();
                 let task = Box::pin(async move {
@@ -380,7 +380,7 @@ pub fn watch(monitor: &Arc<Monitor>, path: &str, response: Response, platform: A
                 });
                 crate::platform::background(&platform, task);
             });
-            Body::stream(Tee { inner: s, seen: Vec::new(), done: Some(done) })
+            streamed.through(|inner| Tee { inner, seen: Vec::new(), done: Some(done) })
         }
         other => {
             let text = match &other {

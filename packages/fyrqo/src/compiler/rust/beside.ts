@@ -4,11 +4,23 @@
  *
  * What stays is as little as gives the same result: an expression (`marked(text)`), else the function it is in, else the
  * function that calls that one. A constant that Rust can't make (`new Stripe(key)`) stays with the code that uses it.
+ * An endpoint's method, a loader or an action that is not made of such pieces stays as a whole, with its request:
+ * `auth.handler(ctx.request)`.
  */
 import { type AnyNode, asNode, unwrapTs } from '../ast.ts'
 import { usedNames, walkCode } from '../module-parts.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { EXIT } from './answers.ts'
+import {
+  codeOf,
+  FRAMEWORK,
+  hasJsx,
+  meet,
+  missing,
+  takesTransaction,
+  type Use,
+  useOf,
+} from './beside-reach.ts'
 import { besideSource } from './beside-source.ts'
 import { type Binding, type Emitter, type Node, rustStr, type Scope } from './emit.ts'
 import { PortableError, position } from './errors.ts'
@@ -27,15 +39,9 @@ export interface Unit {
   line: number
   /** Why it stays. */
   reason: string
+  /** It answers a request, or loads for one. */
+  route?: true
 }
-
-/** What the JavaScript may use of Fyrqo: what needs no request and no running server. */
-const WITHOUT_REQUEST: ReadonlyMap<string, readonly string[]> = new Map([
-  ['fyrqo/server', ['error', 'notFound', 'redirect', 'sleep']],
-])
-const FRAMEWORK = /^(@?fyrqo(\/|$)|rust:)/
-/** A path of the app that names no module (an image, a file that isn't there), or an alias, which may name one. */
-const UNKNOWN = /^([./#~$]|@\/)/
 
 /** What gives another value each time, so two processes don't have the same. */
 const CHANGING = /\b(Date|crypto|performance)\b|\bMath\s*\.\s*random\b/
@@ -46,37 +52,20 @@ export const NOTES = {
     "It can't stay JavaScript beside the program either: a function with `this`, `arguments` or `...rest` is not called from there.",
   either: (why: string): string => `It can't stay JavaScript beside the program either: ${why}`,
   hint: (why: string): string => `It can't stay JavaScript as it is: ${why}.`,
+  whole: (name: string, why: string): string =>
+    `\`${name}\` can't stay JavaScript beside the program as a whole: ${why}`,
   handler:
     'Put this into a function of its own that takes and gives plain data: such a function can stay JavaScript beside the program.',
+  transaction:
+    'a transaction holds the connection of the program, which JavaScript beside it has not. Use `ctx.db.batch`, or do it in code that compiles.',
 }
 
-/** Why the JavaScript can't use what a name stands for, or `undefined` where it can. */
-function missing(from: Exported): string | undefined {
-  if (from.module) {
-    const decl = from.module.locals.get(from.local)
-    const code = decl && (decl.fn ?? decl.init)
-    return code && hasJsx(code)
-      ? `\`${from.local}\` makes HTML. Let it give the data, and make the HTML where it is used.`
-      : undefined
-  }
-  const { source, imported } = from
-  const name = `\`${imported}\` of "${source}"`
-  if (FRAMEWORK.test(source))
-    return source === 'fyrqo/schema' || WITHOUT_REQUEST.get(source)?.includes(imported)
-      ? undefined
-      : `${name} needs the request or the server. Pass on what it gives.`
-  return UNKNOWN.test(source) && !/^\..*\.json$/.test(source)
-    ? `${name} is no module that it can load.`
-    : undefined
-}
-
-function hasJsx(code: Node): boolean {
-  let found = false
-  walkCode(code, (node) => {
-    if (/^JSX(Element|Fragment)$/.test(node.type)) found = true
-    return found ? false : undefined
-  })
-  return found
+/** A handler of a route: what of it stays. */
+interface Route {
+  scan: ModuleScan
+  decl: Decl
+  unit: Unit
+  uses: string[]
 }
 
 /** What stays JavaScript of an app, by the files of its modules. */
@@ -110,6 +99,10 @@ export class Beside {
   >()
   /** Why the code of an error can't be taken out. */
   private readonly hints = new WeakMap<PortableError, string>()
+  /** The handlers that stay as a whole. */
+  private readonly routes = new Map<string, Route>()
+  /** What neither compiles nor stays by itself, but can be part of a route that stays. */
+  private readonly unusable = new Map<string, PortableError>()
   /** Something was found that other modules have to know. */
   changed = false
 
@@ -122,6 +115,7 @@ export class Beside {
     this.statements.clear()
     this.used.clear()
     this.taken.clear()
+    this.routes.clear()
   }
 
   /** What stops the build at `error`, with why the code can't stay JavaScript as it is, and what to do. */
@@ -146,25 +140,80 @@ export class Beside {
     this.changed = true
   }
 
+  /** Why nothing but a route that stays can use a declaration. */
+  unfit(scan: ModuleScan, name: string): PortableError | undefined {
+    return this.unusable.get(keyOf(scan, name))
+  }
+
+  /** Leaves a declaration that can't stay by itself to the routes that stay. The build stops if none uses it. */
+  leave(scan: ModuleScan, decl: Decl, why: PortableError): void {
+    if (why.rule.mistake) throw why
+    this.unusable.set(keyOf(scan, decl.name), why)
+    this.changed = true
+  }
+
+  /**
+   * The body of a handler: what `emit` makes, or a call of the JavaScript with the request, where Rust refuses
+   * something in it that no smaller piece takes, or where it keeps what a package gives in a variable.
+   */
+  route(scan: ModuleScan, decl: Decl, kind: 'endpoint' | 'load', emit: () => string): string {
+    let code: string | undefined
+    let why: PortableError | undefined
+    try {
+      code = emit()
+      why = this.kept(scan, decl)
+      if (!why || this.keepsState(scan, decl)) return code
+    } catch (error) {
+      if (!(error instanceof PortableError) || error.rule.mistake) throw error
+      why = error
+    }
+    const { fn } = decl
+    if (!fn) throw why
+    const label = exportOf(scan, decl)
+    const itself = isItself(decl)
+    const uses = itself ? [decl.name] : [...usedNames(fn)]
+    const without = standsAlone(fn) ? this.without(scan, uses, fn) : NOTES.alone
+    if (without !== undefined) {
+      if (code !== undefined) return code
+      throw why.noted ? why : why.and(NOTES.whole(label, without))
+    }
+    const id = `${scan.id}#${decl.name}`
+    const { line } = position(scan.source, decl.node.start)
+    const own = itself ? decl.name : scan.source.slice(fn.start, fn.end)
+    const unit: Unit = { id, code: own, label, line, reason: why.reason, route: true }
+    this.routes.set(keyOf(scan, decl.name), { scan, decl, unit, uses })
+    return `fyrqo::beside::${kind}(${rustStr(id)}, ctx).await`
+  }
+
   /**
    * Lets a function stay whole that keeps what a package gives in a variable: `const price = await stripe.prices…`. It
    * is often an object with methods, which only the JavaScript can hold. State of the module stays in the program.
    */
   holds(scan: ModuleScan, decl: Decl): boolean {
-    if (decl.kind !== 'fn' || !decl.fn || !standsAlone(decl.fn)) return false
-    let why: PortableError | undefined
-    walkCode(decl.fn, (node) => {
-      const value = heldIn(node)
-      const taken = value && this.taken.get(value.start)
-      if (taken?.scan === scan) why ??= taken.why
-      return undefined
-    })
-    if (!why || this.without(scan, [decl.name])) return false
-    const own = this.reached(scan, [decl.name]).filter(ofApp)
-    if (own.some(({ module, local }) => this.isShared(module, module.locals.get(local))))
-      return false
+    if (decl.kind !== 'fn' || !standsAlone(decl.fn)) return false
+    const why = this.kept(scan, decl)
+    if (!why || this.without(scan, [decl.name]) || this.keepsState(scan, decl)) return false
     this.keep(scan, decl, why)
     return true
+  }
+
+  /** Why the first thing that a function keeps in a variable stays JavaScript, or `undefined` when none does. */
+  private kept(scan: ModuleScan, decl: Decl): PortableError | undefined {
+    let why: PortableError | undefined
+    if (decl.fn)
+      walkCode(decl.fn, (node) => {
+        const value = heldIn(node)
+        const taken = value && this.taken.get(value.start)
+        if (taken?.scan === scan) why ??= taken.why
+        return undefined
+      })
+    return why
+  }
+
+  /** Whether code uses state of the module, which belongs to the program. */
+  private keepsState(scan: ModuleScan, decl: Decl): boolean {
+    const own = this.reached(scan, [decl.name]).filter(ofApp)
+    return own.some(({ module, local }) => this.isShared(module, module.locals.get(local)))
   }
 
   /** The call of an expression that stays, or `undefined` where it can't. */
@@ -178,6 +227,8 @@ export class Beside {
   ): string | undefined {
     if (why.rule.mistake || !em.fn.async || em.fn.island || em.fn.store) return undefined
     const found = outline(em, node, scope, (name) => this.origin(scan, name), unused)
+    if (typeof found !== 'string' && found.uses.some((name) => this.isUnfit(scan, name)))
+      return undefined
     const without = typeof found === 'string' ? found : this.without(scan, found.uses)
     if (typeof found === 'string' || without) {
       if (without) this.hints.set(why, without)
@@ -210,17 +261,27 @@ export class Beside {
     return true
   }
 
-  private without(scan: ModuleScan, names: Iterable<string>): string | undefined {
-    for (const from of this.reached(scan, names)) {
-      const why = missing(from)
+  private isUnfit(scan: ModuleScan, name: string): boolean {
+    const from = this.origin(scan, name)
+    return !!from?.module && this.unfit(from.module, from.local) !== undefined
+  }
+
+  /** What code with these names needs and the JavaScript has not. `route`: the handler that it is, with its request. */
+  private without(scan: ModuleScan, names: Iterable<string>, route?: Node): string | undefined {
+    const reached = this.reached(scan, names)
+    for (const from of reached) {
+      const why = missing(from, route !== undefined)
       if (why) return why
     }
-    return undefined
+    if (!route) return undefined
+    const all = [route, ...reached.filter(ofApp).map((from) => codeOf(from.module, from.local))]
+    return all.some((code) => code && takesTransaction(code)) ? NOTES.transaction : undefined
   }
 
   /** What the JavaScript is made of, or `undefined` where nothing stays. `compiled`: the program. */
   result(modules: readonly ModuleScan[], compiled: string): Staying | undefined {
     const units = this.units(modules, compiled)
+    this.checkUnusable()
     const [first] = [...this.statements.values()].flat()
     // A package that nothing uses on the server needs no JavaScript there: the statement is what stops the build.
     if (units.size === 0) {
@@ -252,7 +313,7 @@ export class Beside {
     const calls = [...units].flatMap(([scan, list]) =>
       list.map((unit) => ({
         scan,
-        uses: this.used.get(unit.id) ?? [unit.code],
+        uses: this.usesOf(scan, unit),
         by: unit.label,
       })),
     )
@@ -264,6 +325,58 @@ export class Beside {
       })),
     )
     return [...calls, ...loads]
+  }
+
+  /** Stops the build at code that Rust refuses, unless only routes use it that stay. */
+  private checkUnusable(): void {
+    if (this.unusable.size === 0) return
+    const used = new Set(
+      [...this.routes.values()].flatMap(({ scan, uses }) =>
+        this.reached(scan, uses)
+          .filter(ofApp)
+          .map((from) => keyOf(from.module, from.local)),
+      ),
+    )
+    for (const [key, why] of this.unusable) if (!used.has(key)) throw why
+  }
+
+  /**
+   * Stops the build where the loaders of a route work on the same part of its request at once, and one of them has a copy
+   * of it: a loader that stays gets `ctx.locals`, the session and the cookies as they are when it begins.
+   */
+  checkTogether(loaders: readonly { scan: ModuleScan; name: string }[]): void {
+    const stays = (l: (typeof loaders)[number]): boolean => this.routes.has(keyOf(l.scan, l.name))
+    if (loaders.length < 2 || !loaders.some(stays)) return
+    const all = loaders.map((l) => ({ ...l, stays: stays(l), use: this.useOf(l.scan, l.name) }))
+    for (const a of all.filter((l) => l.stays))
+      for (const b of all) {
+        const shared = a === b ? undefined : meet(a.use, b.use)
+        const decl = shared && a.scan.locals.get(a.name)
+        if (!decl) continue
+        const refusal = BESIDE.together(shared, b.scan.id)
+        throw new PortableError(refusal, a.scan.file, a.scan.source, decl.node.start)
+      }
+  }
+
+  private useOf(scan: ModuleScan, name: string): Use {
+    const all: Use = { reads: new Set(), writes: new Set() }
+    for (const { module, local } of this.reached(scan, [name]).filter(ofApp)) {
+      const code = codeOf(module, local)
+      if (!code) continue
+      const use = useOf(code, (name) => {
+        const from = this.origin(module, name)
+        // A client that is made here is the package's too: `const auth = betterAuth(…)`.
+        return !!from && (!from.module || this.why(from.module, from.local) !== undefined)
+      })
+      for (const read of use.reads) all.reads.add(read)
+      for (const write of use.writes) all.writes.add(write)
+    }
+    return all
+  }
+
+  private usesOf(scan: ModuleScan, { id, code, route }: Unit): readonly string[] {
+    if (!route) return this.used.get(id) ?? [code]
+    return this.routes.get(keyOf(scan, id.slice(id.lastIndexOf('#') + 1)))?.uses ?? []
   }
 
   /** The units of each module that has some. An attempt that was given up left some that the program never calls. */
@@ -279,9 +392,11 @@ export class Beside {
           line: position(scan.source, decl.node.start).line,
           reason: why.reason,
         }))
-      const all = [...whole, ...(this.expressions.get(scan) ?? [])].filter(({ id }) =>
+      const called = [...whole, ...(this.expressions.get(scan) ?? [])].filter(({ id }) =>
         compiled.includes(`${CALL}(${rustStr(id)},`),
       )
+      const routes = [...this.routes.values()].filter((r) => r.scan === scan).map((r) => r.unit)
+      const all = [...routes, ...called]
       if (all.length > 0) out.set(scan, all)
     }
     return out
@@ -308,8 +423,7 @@ export class Beside {
       if (seen.has(key)) continue
       seen.add(key)
       out.push(from)
-      const decl = from.module?.locals.get(from.local)
-      const code = decl && (decl.fn ?? decl.init)
+      const code = from.module && codeOf(from.module, from.local)
       if (from.module && code)
         for (const name of usedNames(code)) waiting.push({ scan: from.module, name })
     }
@@ -336,6 +450,7 @@ export class Beside {
       if (both) throw this.sharedError(both)
       const code = decl.fn ?? decl.init
       if (!code || seen.has(decl) || this.why(scan, decl.name)) continue
+      if (this.routes.has(keyOf(scan, decl.name)) || this.unfit(scan, decl.name)) continue
       seen.add(decl)
       for (const name of usedNames(code)) {
         const from = this.origin(scan, name)
@@ -390,8 +505,17 @@ function standsAlone(fn: Node | undefined): boolean {
   return alone
 }
 
+/** Whether a function is what its name stands for, not the handler in `route(spec, handler)`. */
+function isItself({ node, fn }: Decl): boolean {
+  const init = node.type === 'VariableDeclarator' ? asNode(node.init) : undefined
+  return !init || unwrapTs(init) === fn
+}
+
+const exportOf = (scan: ModuleScan, decl: Decl): string =>
+  [...scan.exports].find(([, local]) => local === decl.name)?.[0] ?? decl.name
+
 /** What code calls a function that stays as. */
-export const stayingBinding = (scan: ModuleScan, d: Decl): Binding => ({
+const stayingBinding = (scan: ModuleScan, d: Decl): Binding => ({
   kind: 'fn',
   path: `super::${scan.rust}::${declRust(d)}`,
   async: !!d.async,
@@ -399,9 +523,17 @@ export const stayingBinding = (scan: ModuleScan, d: Decl): Binding => ({
   stays: true,
 })
 
+/** What a declaration is that is not compiled, or `undefined` for one that is. */
+export function bindingBeside(scan: ModuleScan, d: Decl, beside: Beside): Binding | undefined {
+  const why = beside.unfit(scan, d.name)
+  if (why) return { kind: 'stays', name: d.name, why }
+  if (!beside.why(scan, d.name)) return undefined
+  return d.kind === 'fn' ? stayingBinding(scan, d) : { kind: 'stays', name: d.name }
+}
+
 /** The Rust function in place of one that stays: it asks the JavaScript. A constant has none. */
-export function stayingFn(scan: ModuleScan, d: Decl): string[] {
-  if (d.kind !== 'fn') return []
+export function stayingFn(scan: ModuleScan, d: Decl, beside?: Beside): string[] {
+  if (d.kind !== 'fn' || beside?.unfit(scan, d.name)) return []
   const names = Array.from({ length: d.params ?? 0 }, (_, i) => `p${i}`)
   const params = names.map((name) => `${name}: fyrqo::Value`).join(', ')
   const call = `${CALL}(${rustStr(`${scan.id}#${d.name}`)}, vec![${names.join(', ')}])`
@@ -423,7 +555,13 @@ export function orStays(
     return beside?.holds(scan, d) ? stayingFn(scan, d) : code
   } catch (error) {
     if (!beside || !(error instanceof PortableError)) throw error
-    beside.keep(scan, d, error)
+    try {
+      beside.keep(scan, d, error)
+    } catch (why) {
+      if (!(why instanceof PortableError)) throw why
+      beside.leave(scan, d, why)
+      return []
+    }
     return stayingFn(scan, d)
   }
 }

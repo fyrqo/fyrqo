@@ -17,3 +17,35 @@ impl State {
         }
     }
 }
+
+/// The session for the JavaScript beside this server, whose `ctx.session` does the same to its copy of it
+/// (`crate::beside`).
+impl State {
+    /// `{ id, isNew, data, signedIn, alone }`; `alone`: it came without an owner, so nobody knows the others. Telling it
+    /// is no use of it.
+    pub(crate) fn told(&mut self) -> crate::js::Value {
+        use crate::js::Value as Js;
+        Js::object([
+            ("id", Js::str(self.id())),
+            ("isNew", Js::Bool(self.is_new)),
+            ("data", Js::from(Value::Object(self.data.clone()))),
+            #[allow(clippy::cast_precision_loss)]
+            ("signedIn", self.regenerated.map_or(Js::Undefined, |at| Js::Number(at as f64))),
+            ("alone", Js::Bool(self.last.is_none() && !self.is_new)),
+        ])
+    }
+
+    /// A value that was changed in place: that alone does not keep the session.
+    pub(crate) fn put(&mut self, key: &str, value: Value) {
+        if let Some(kept) = self.data.get_mut(key) {
+            *kept = value;
+        }
+    }
+
+    /// The id that a session has after `destroy()`, which the JavaScript has drawn.
+    pub(crate) fn named(&mut self, id: String) {
+        if self.destroyed && self.id.is_empty() {
+            self.id = id;
+        }
+    }
+}

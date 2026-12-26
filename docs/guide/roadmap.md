@@ -99,7 +99,7 @@ For production deployments, see [named services](/docs/services) and the
 | [0043 Portable request validation, channel membership and job recovery](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0043-portable-request-and-channel-safety.md) | Authorize room membership, validate portable requests and bound job recovery. | 1 of 1 |
 | [0044 Runtime and loading controls](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0044-runtime-and-loading-controls.md) | Set runtime and network boundaries, trace dependency chains and control shared module hints. | 2 of 2 |
 | [0045 What a server can end, limit and check](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0045-what-a-server-can-end-limit-and-check.md) | End sessions and live connections from the server, limit channels and servers, and check addresses, readiness and jobs. | 9 of 9 |
-| [0046 Compile targets, their rules, and the JavaScript that stays](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0046-compile-targets.md) | One list of rules for each compile target, a check of npm packages, and JavaScript that runs beside a compiled program. | 4 of 8 |
+| [0046 Compile targets, their rules, and the JavaScript that stays](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0046-compile-targets.md) | One list of rules for each compile target, a check of npm packages, and JavaScript that runs beside a compiled program. | 5 of 8 |
 
 ### Every feature
 
@@ -372,7 +372,7 @@ For production deployments, see [named services](/docs/services) and the
 - ✅ One list of what compiles to Rust, read by the compiler, its messages, the guide and the tests ([4287955](https://github.com/fyrqo/fyrqo/commit/42879551), 2026-12-26)
 - ✅ `fyrqo packages`: which npm packages of an app compile to its target ([c8664ab](https://github.com/fyrqo/fyrqo/commit/c8664ab4), 2026-12-26)
 - ✅ JavaScript beside a Rust program for the expressions and functions that do not compile ([2401c1f](https://github.com/fyrqo/fyrqo/commit/2401c1fb), 2026-12-26)
-- Whole routes that stay JavaScript beside a Rust program
+- ✅ Whole routes that stay JavaScript beside a Rust program ([5bd6d75](https://github.com/fyrqo/fyrqo/commit/5bd6d755), 2026-12-26)
 - ✅ Call functions of `.duo` files from TypeScript ([c9cc893](https://github.com/fyrqo/fyrqo/commit/c9cc8935), 2026-12-26)
 - One typed form between TypeScript and each target language
 - Compile TypeScript functions to Duoryn

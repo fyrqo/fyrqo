@@ -13,13 +13,32 @@ type ChunkStream = Pin<Box<dyn Stream<Item = Result<Bytes, BoxError>> + Send>>;
 #[cfg(target_arch = "wasm32")]
 type ChunkStream = Pin<Box<dyn Stream<Item = Result<Bytes, BoxError>>>>;
 
+/// The chunks of a [`Body::Stream`], and how many bytes are still to come, where that is known.
+pub struct Chunks {
+    chunks: ChunkStream,
+    left: Option<u64>,
+}
+
+impl Stream for Chunks {
+    type Item = Result<Bytes, BoxError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let next = self.chunks.as_mut().poll_next(cx);
+        if let (Poll::Ready(Some(Ok(chunk))), Some(left)) = (&next, &mut self.left) {
+            *left = left.saturating_sub(chunk.len() as u64);
+        }
+        next
+    }
+}
+
 /// A body (the `BodyInit` of a WinterTC `Response`).
 #[derive(Default)]
 pub enum Body {
     #[default]
     Empty,
     Full(Bytes),
-    Stream(ChunkStream),
+    /// Made with [`Body::stream`] or [`Body::sized`].
+    Stream(Chunks),
     /// A buffered payload followed by HTTP/2 trailers, as used by unary gRPC.
     Trailers(Box<(Bytes, http::HeaderMap)>),
 }
@@ -62,7 +81,31 @@ impl Body {
     where
         S: Stream<Item = Result<Bytes, BoxError>> + MaybeSend + 'static,
     {
-        Body::Stream(Box::pin(s))
+        Body::Stream(Chunks { chunks: Box::pin(s), left: None })
+    }
+
+    /// A stream of `size` bytes: a server says that length before it sends them. One that gives another number of bytes
+    /// breaks off.
+    pub fn sized<S>(size: u64, s: S) -> Body
+    where
+        S: Stream<Item = Result<Bytes, BoxError>> + MaybeSend + 'static,
+    {
+        Body::Stream(Chunks { chunks: Box::pin(s), left: Some(size) })
+    }
+
+    /// The body with its stream inside another one that gives the same bytes, so its length stays known.
+    #[doc(hidden)]
+    pub fn through<S>(self, wrap: impl FnOnce(Chunks) -> S) -> Body
+    where
+        S: Stream<Item = Result<Bytes, BoxError>> + MaybeSend + 'static,
+    {
+        match self {
+            Body::Stream(chunks) => {
+                let left = chunks.left;
+                Body::Stream(Chunks { chunks: Box::pin(wrap(chunks)), left })
+            }
+            whole => whole,
+        }
     }
 
     /// The whole body, read to the end. `limit`: fail past this many bytes.
@@ -177,7 +220,7 @@ impl http_body::Body for Body {
                 *this = Body::Empty;
                 Poll::Ready(Some(Ok(http_body::Frame::trailers(trailers))))
             }
-            Body::Stream(s) => s.as_mut().poll_next(cx).map(|o| o.map(|r| r.map(http_body::Frame::data))),
+            Body::Stream(s) => Pin::new(s).poll_next(cx).map(|o| o.map(|r| r.map(http_body::Frame::data))),
         }
     }
 
@@ -193,7 +236,8 @@ impl http_body::Body for Body {
         match self {
             Body::Empty => http_body::SizeHint::with_exact(0),
             Body::Full(b) => http_body::SizeHint::with_exact(b.len() as u64),
-            Body::Stream(_) | Body::Trailers(_) => http_body::SizeHint::default(),
+            Body::Stream(s) => s.left.map_or_else(http_body::SizeHint::default, http_body::SizeHint::with_exact),
+            Body::Trailers(_) => http_body::SizeHint::default(),
         }
     }
 }

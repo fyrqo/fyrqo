@@ -16,8 +16,6 @@ import {
   type Cookies,
   contextStores,
   type HookRequestContext,
-  hostPlatform,
-  type Locale,
   type RequestContext,
   requestLocals,
   runAfter,
@@ -35,8 +33,9 @@ import type { App, Handler, HookContext } from './app-types.ts'
 import { waitUntil } from './cache.ts'
 import { cdnCode, withCdnTags } from './cdn.ts'
 import { checkCodecs, requestCodecs } from './codecs.ts'
+import { requestContext } from './context.ts'
 import { type Operation, operationOf, unauthorized } from './contract.ts'
-import { cookieNamed, createCookies, headerSetter } from './cookies.ts'
+import { cookieNamed, createCookies } from './cookies.ts'
 import { corsCode } from './cors.ts'
 import { clientGone, goneResponse } from './disconnect.ts'
 import { pagesAhead } from './document.ts'
@@ -49,7 +48,7 @@ import { appChannels, appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
 import { fromThrown, renderPage } from './pages.ts'
-import { field, platformEnv, platformTls, watchBody } from './platform.ts'
+import { field, platformEnv, watchBody } from './platform.ts'
 import { rateLimitCode } from './rate-limit.ts'
 import {
   clientAddress,
@@ -88,7 +87,6 @@ import {
   hooksOf,
   layoutAfter,
   limitsOf,
-  NO_ROUTE,
   reportChanges,
   routeInfo,
   routeOfRequest,
@@ -342,41 +340,29 @@ export function createAppHandler(app: App): Handler {
         )
       : undefined
     const loaded = reading instanceof Promise ? await reading : reading
-    const base: HookContext = {
+    const base: HookContext = requestContext({
       request,
       url,
-      get path() {
-        return loc?.path ?? base.url.pathname
-      },
-      // Whatever the host passed (or nothing); its shape is the generated `Platform`.
-      platform: hostPlatform(platform),
-      tls: platformTls(platform),
+      path: () => loc?.path ?? base.url.pathname,
+      platform,
       locals,
-      route: NO_ROUTE,
       audit,
       defer,
-      setHeader: headerSetter(headers),
-      ...contextStores(data),
+      headers,
+      stores: contextStores(data),
       channels: channelsFor(platform),
       // A configured locale (resolution only returns those), or the app's `lang`.
-      locale: (loc?.locale ?? app.options?.lang ?? LANG) as Locale,
-      get cookies() {
+      locale: loc?.locale ?? app.options?.lang ?? LANG,
+      cookies: () => {
         jar ??= createCookies(request, headers, () => {
           fromCookie = true
         })
         return jar
       },
-      // Read when used: a request that never touches its session makes none.
-      get session() {
-        return loaded ? loaded.session : noSession
-      },
-      get requestId() {
-        return idOf()
-      },
-      get jobs() {
-        return jobs ? jobs.client(platform, idOf()) : noJobs
-      },
-    }
+      session: () => (loaded ? loaded.session : noSession),
+      requestId: idOf,
+      jobs: () => (jobs ? jobs.client(platform, idOf()) : noJobs),
+    })
     // Set, not spread in: no object made per request for a CSP that is off.
     if (nonce) base.nonce = nonce
     keepInner(base, headers, loaded)

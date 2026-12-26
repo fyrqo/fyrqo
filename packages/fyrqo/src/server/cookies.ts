@@ -43,22 +43,28 @@ export function cookieNamed(header: string | null, name: string): string | undef
 
 /** `ctx.setHeader` over the headers of an answer. `Set-Cookie` holds one cookie, so each is added to those before it. */
 export const headerSetter =
-  (headers: Headers) =>
+  (headers: Pick<Headers, 'append' | 'set'>) =>
   (name: string, value: string): void =>
     name.toLowerCase() === 'set-cookie' ? headers.append(name, value) : headers.set(name, value)
 
 /**
  * `ctx.cookies` over a request's `Cookie` header, appending `Set-Cookie` to `headers`. `found` is told when a cookie is
- * read that is there.
+ * read that is there. `set`: the `Set-Cookie` values that the answer has already.
  */
 export function createCookies(
   request: Request,
-  headers: Headers,
+  headers: Pick<Headers, 'append'>,
   found: () => void = () => {},
+  set: readonly string[] = [],
 ): Cookies {
   let jar: Record<string, string> | undefined
   const read = (): Record<string, string> => {
-    jar ??= parseCookies(request.headers.get('cookie'))
+    if (jar) return jar
+    jar = parseCookies(request.headers.get('cookie'))
+    for (const line of set) {
+      if (/;\s*max-age=0\s*(?:;|$)/i.test(line)) delete jar[line.slice(0, line.indexOf('='))]
+      else Object.assign(jar, parseCookies(line.split(';', 1)[0] ?? ''))
+    }
     return jar
   }
   return {

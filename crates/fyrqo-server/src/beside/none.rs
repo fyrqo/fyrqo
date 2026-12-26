@@ -28,5 +28,8 @@ impl Beside {
     pub fn call(&self, _id: &'static str, _payload: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<Vec<u8>>> {
         Box::pin(async { Err(fyrqo::error::other(NOT_HERE)) })
     }
+    pub fn route(&self, _payload: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<fyrqo::beside::Line>> {
+        Box::pin(async { Err(fyrqo::error::other(NOT_HERE)) })
+    }
     pub async fn stop(&self, _deadline: Instant) {}
 }

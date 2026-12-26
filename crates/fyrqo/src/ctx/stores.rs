@@ -20,6 +20,13 @@ impl Ctx {
             })
         })
     }
+    /// The calls of `ctx.kv` and `ctx.db`, for the JavaScript beside the program.
+    pub(crate) fn kv_calls(&self) -> Result<crate::data::KvCalls<'_>> {
+        Ok(crate::data::KvCalls(self.kv_store()?.as_ref()))
+    }
+    pub(crate) fn db_calls(&self) -> Result<crate::data::DbCalls<'_>> {
+        Ok(crate::data::DbCalls(self.database()?.as_ref()))
+    }
     /// `await ctx.kv.get(key)`: the value, or `null`.
     pub async fn kv_get(&self, key: &Value) -> Result<Value> {
         crate::data::KvCalls(self.kv_store()?.as_ref()).get(key).await
