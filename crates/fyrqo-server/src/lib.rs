@@ -24,9 +24,9 @@ macro_rules! eprintln {
 }
 
 pub mod args;
-#[cfg(unix)]
+#[cfg(all(unix, feature = "beside"))]
 mod beside;
-#[cfg(not(unix))]
+#[cfg(not(all(unix, feature = "beside")))]
 #[path = "beside/none.rs"]
 mod beside;
 pub mod capacity;

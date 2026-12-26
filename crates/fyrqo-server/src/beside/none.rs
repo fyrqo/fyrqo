@@ -1,4 +1,5 @@
-//! In place of `beside` where there are no Unix sockets: an app with JavaScript beside it does not start.
+//! In place of `beside` where there are no Unix sockets, and without its feature: an app with JavaScript beside it does
+//! not start.
 
 use fyrqo::BoxFuture;
 use std::sync::Arc;
@@ -9,6 +10,9 @@ pub(crate) enum Beside {
     None,
 }
 
+#[cfg(unix)]
+const NOT_HERE: &str = "[fyrqo] Some code of this app is JavaScript, and this server was built without the feature `beside`. `fyrqo build` turns it on.";
+#[cfg(not(unix))]
 const NOT_HERE: &str = "[fyrqo] Some code of this app is JavaScript, which runs in Bun beside the server on Linux and macOS only. Run the app there, or set `backend.runtime` to `ts`.";
 
 impl Beside {

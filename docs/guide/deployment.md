@@ -707,7 +707,7 @@ not counted. Two ways of writing are yours to guard:
 | Path | Answers | Use it as |
 | --- | --- | --- |
 | `/_fyrqo/health` (`health.path`) | 200 `{"status":"ok"}` while the process serves, 503 `{"status":"draining"}` once shutdown began | the liveness check |
-| `/_fyrqo/ready` (`health.readyPath`) | 503 `{"status":"starting"}` until `init` in `src/hooks.ts` has finished, then 200 `{"status":"ready"}`; 503 `{"status":"failed"}` from an `init` that threw until a later try works, 503 `{"status":"no queue"}` while the queue of the app's [jobs](/docs/jobs#retries-and-dead-letters) does not answer, 503 `{"status":"check failed"}` while [`ready`](#your-own-check-ready) fails, and 503 while draining | the readiness check |
+| `/_fyrqo/ready` (`health.readyPath`) | 503 `{"status":"starting"}` until `init` in `src/hooks.ts` has finished, then 200 `{"status":"ready"}`; 503 `{"status":"failed"}` from an `init` that threw until a later try works, 503 `{"status":"no queue"}` while the queue of the app's [jobs](/docs/jobs#retries-and-dead-letters) does not answer, 503 `{"status":"no javascript"}` while the Bun beside a Rust server [starts again](/docs/rust-backend#npm-packages), 503 `{"status":"check failed"}` while [`ready`](#your-own-check-ready) fails, and 503 while draining | the readiness check |
 
 `init` is in [Middleware](/docs/middleware#before-the-first-request-init). In Kubernetes:
 

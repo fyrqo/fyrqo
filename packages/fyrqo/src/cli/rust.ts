@@ -19,7 +19,13 @@ import { gzipSync } from 'node:zlib'
 import { hostBundle } from '#adapters/utils/host'
 import type { RenderReport } from '#adapters/utils/report'
 import { inlineEnvSource, localize } from '#compiler'
-import { compileRustApp, PortableError, type RustApp, type RustAppOptions } from '#compiler/rust'
+import {
+  BESIDE_FILE,
+  compileRustApp,
+  PortableError,
+  type RustApp,
+  type RustAppOptions,
+} from '#compiler/rust'
 import { ENV_WORK_DIR } from '#config/defaults'
 import { CLOUDFLARE_WORKER_MAX_GZIP, ENV_RUST_FOUND } from '#config/defaults-hosts'
 import { record } from '#config/guards'
@@ -101,7 +107,8 @@ function runtimeFeatures(config: ResolvedConfig, code: string): BuiltinFeatures 
  * `fyrqo-server`'s cargo features for this app, each only when the app asks for it: `memory-profile` (dhat as the
  * allocator) for heap profiles (`server.profile: { heap: true }`), `cpu-profile` (pprof's sampling profiler) for CPU
  * profiles (`server.profile: { cpu: true }`), `tls` (rustls, QUIC: a larger binary and a longer build) for
- * `server.tls`, and `fetch` (the HTTP client) for an app whose compiled code calls `fetch`.
+ * `server.tls`, `fetch` (the HTTP client) for an app whose compiled code calls `fetch`, and `beside` for one with code
+ * that stays JavaScript.
  */
 export function serverFeatures(server: { profile?: unknown; tls?: unknown }, code = ''): string[] {
   const p = server.profile
@@ -115,6 +122,7 @@ export function serverFeatures(server: { profile?: unknown; tls?: unknown }, cod
     ...(cpu ? ['cpu-profile'] : []),
     ...(tls ? ['tls'] : []),
     ...(calls ? ['fetch'] : []),
+    ...(code.includes(`.beside("${BESIDE_FILE}")`) ? ['beside'] : []),
   ]
 }
 

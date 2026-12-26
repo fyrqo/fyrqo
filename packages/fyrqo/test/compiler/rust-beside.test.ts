@@ -130,7 +130,9 @@ describe('a function stays whole', () => {
     )
     expect(staying).toEqual(['lib/a.ts f(): f'])
     expect(code).toMatch(/super::m_src_lib_a::f_f\([^;]*\)\.await\?/)
-    expect(code).toContain('Ok(fyrqo::beside::call("src/lib/a.ts#f", vec![p0]).await?)')
+    expect(code).toContain(
+      'fyrqo::answers::given(fyrqo::beside::call("src/lib/a.ts#f", vec![p0]).await?)',
+    )
   })
 
   test('with an object of a package in it', async () => {

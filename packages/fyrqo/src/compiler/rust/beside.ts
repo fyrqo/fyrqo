@@ -406,7 +406,8 @@ export function stayingFn(scan: ModuleScan, d: Decl): string[] {
   const params = names.map((name) => `${name}: fyrqo::Value`).join(', ')
   const call = `${CALL}(${rustStr(`${scan.id}#${d.name}`)}, vec![${names.join(', ')}])`
   return [
-    `pub async fn ${declRust(d)}(${params}) -> fyrqo::Result<fyrqo::Value, ${EXIT}> { Ok(${call}.await?) }`,
+    // An `error()` or `notFound()` that it returns ends the function that calls it, as one of a compiled function does.
+    `pub async fn ${declRust(d)}(${params}) -> fyrqo::Result<fyrqo::Value, ${EXIT}> { fyrqo::answers::given(${call}.await?) }`,
   ]
 }
 

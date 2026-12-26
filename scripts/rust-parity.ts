@@ -121,6 +121,9 @@ const rustAppCases: Case[] = [
   { path: '/api/javascript?line=3', status: 200 },
   { path: '/api/javascript?line=9', status: 404 },
   { path: '/api/javascript?line=x', status: 400 },
+  { path: '/api/javascript?or=1', status: 200 },
+  { path: '/api/javascript?or=7', status: 404 },
+  { path: '/api/javascript?or=x', status: 404 },
   {
     path: '/api/javascript',
     status: 200,

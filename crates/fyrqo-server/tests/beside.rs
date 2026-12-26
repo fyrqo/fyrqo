@@ -1,6 +1,6 @@
 //! JavaScript beside the server (RFC 0046 §4), with a real Bun: what crosses, and what becomes of the calls when either
 //! side ends. `packages/fyrqo/test/serve/beside.test.ts` has what the JavaScript side does by itself.
-#![cfg(unix)]
+#![cfg(all(unix, feature = "beside"))]
 
 use fyrqo::answers::{Exit, given};
 use fyrqo::app::{EndpointModule, handler_fn};

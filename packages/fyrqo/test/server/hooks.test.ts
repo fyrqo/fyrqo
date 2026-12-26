@@ -505,6 +505,9 @@ describe('init and onStart on a host that starts with its first request (Workers
     async (name) => {
       const { seen, hook } = flaky(2)
       const log = spyOn(console, 'error').mockImplementation(() => {})
+      // Work that an earlier test left behind may log meanwhile.
+      const told = (): number =>
+        log.mock.calls.filter((line) => line.map(String).join(' ').includes('no orders yet')).length
       try {
         const h = app({ hooks: { [name]: hook } })
         // Requests that wait for the same run share its end.
@@ -513,13 +516,12 @@ describe('init and onStart on a host that starts with its first request (Workers
           first.map(() => [503, '5']),
         )
         expect(await first[0]?.json()).toMatchObject({ status: 503, detail: 'Service Unavailable' })
-        expect([seen.runs, log.mock.calls.length]).toEqual([1, 1])
-        expect(log.mock.calls.flat().map(String).join(' ')).toContain('no orders yet')
+        expect([seen.runs, told()]).toEqual([1, 1])
         expect((await visit(h)).status).toBe(503)
-        expect([seen.runs, log.mock.calls.length]).toEqual([2, 2])
+        expect([seen.runs, told()]).toEqual([2, 2])
         expect((await visit(h)).status).toBe(200)
         expect((await visit(h)).status).toBe(200)
-        expect([seen.runs, log.mock.calls.length]).toEqual([3, 2])
+        expect([seen.runs, told()]).toEqual([3, 2])
       } finally {
         log.mockRestore()
       }
