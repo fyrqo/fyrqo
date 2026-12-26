@@ -60,6 +60,7 @@ pub fn object(
     issues: &mut Issues,
     strings: bool,
     fields: &[Field],
+    needs: &[&str],
     strict: bool,
     extra: Option<Check>,
 ) -> Value {
@@ -75,6 +76,11 @@ pub fn object(
                 out.insert(key.to_owned(), Value::from(v));
             }
         } else if required {
+            error(issues, &Path::Key(path, key), "Required");
+        }
+    }
+    for &key in needs {
+        if !issues.full() && !obj.contains_key(key) {
             error(issues, &Path::Key(path, key), "Required");
         }
     }

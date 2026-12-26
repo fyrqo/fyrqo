@@ -128,7 +128,8 @@ export const POST = route({ body: Note }, async (ctx, { body }) => {
   set `portable: false` for a TS-only app. It also fails on a [rule it does not check](#portable-validation).
 - **Production builds** compile the selected service's operation schemas into server functions for JavaScript
   or Rust. Identical rules share code. This also works with private API docs. A rule links only to its exact
-  schema. Development, dynamic schemas and unmatched operations use the same rules through the interpreter.
+  schema. Development, dynamic schemas, unmatched operations and schemas that contain themselves use the same
+  rules through the interpreter.
   Library validators keep their own transforms on TypeScript. No code is evaluated from a request.
   Schema conversions for `parse()` and channels are cached on first use.
 
