@@ -3,7 +3,13 @@ import type { Language, OnHost, OnSystem } from './matrix.ts'
 import type { System } from './systems.ts'
 
 /** Machines on which its compiler has made programs that were tried on the system they are for. */
-const COMPILES_ON: ReadonlySet<System> = new Set<System>(['linux-x64', 'linux-x64-musl'])
+const COMPILES_ON: ReadonlySet<System> = new Set<System>([
+  'linux-x64',
+  'linux-x64-musl',
+  'linux-arm64',
+  'macos-x64',
+  'macos-arm64',
+])
 
 const none = (system: string): OnSystem => ({ none: `Duoryn has no native form for ${system}` })
 const PROGRAM: OnHost = { forms: ['program', 'wasm'], tried: true }

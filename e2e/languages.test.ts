@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { compileDuo } from '../packages/fyrqo/src/cli/duo-compiler.ts'
 import { buildDuoProgram, unitName } from '../packages/fyrqo/src/cli/duo-program.ts'
+import { rust } from '../packages/fyrqo/src/cli/languages/rust.ts'
 import { thisSystem } from '../packages/fyrqo/src/cli/languages/systems.ts'
 import { CRATE_VERSION, cargoBin } from '../packages/fyrqo/src/cli/rust.ts'
 import { Program } from '../packages/fyrqo/src/serve/program.ts'
@@ -92,12 +93,17 @@ pub fn total(cents: Vec<i64>) -> fyrqo::Result<i64> {
 }
 
 /** Builds the app and moves its output away from the project. Returns the folder, and the lines about the functions. */
-function output(name: string, languages: readonly string[], adapter: string, more: string[] = []) {
+function output(
+  name: string,
+  app: Record<string, string>,
+  adapter: string,
+  more: string[] = [],
+): { dist: string; lines: string[]; said: string } {
   const config = `${adapter ? `import { ${adapter}Adapter } from 'fyrqo/adapters/${adapter === 'awsLambda' ? 'aws-lambda' : adapter}'\n` : ''}export default {
   ${adapter ? `adapter: ${adapter}Adapter(),` : ''}
   rust: { targetDir: ${JSON.stringify(join(work, 'target'))} },
 }\n`
-  const root = linkFyrqo(create({ ...files(languages), 'fyrqo.config.ts': config }))
+  const root = linkFyrqo(create({ ...app, 'fyrqo.config.ts': config }))
   const built = Bun.spawnSync(
     [process.execPath, 'node_modules/fyrqo/bin/fyrqo.ts', 'build', ...more],
     { cwd: root, stdout: 'pipe', stderr: 'pipe' },
@@ -110,16 +116,15 @@ function output(name: string, languages: readonly string[], adapter: string, mor
     cpSync(join(root, '.netlify'), join(dist, '.netlify'), { recursive: true })
   const lines = said.split('\n').filter((line) => /^\s*(?:rust:|lib\/)\S+: /.test(line))
   console.log(`${name} on ${system}: ${lines.map((line) => line.trim()).join(', ')}`)
-  return { dist, lines }
+  return { dist, lines, said }
 }
 
 const node = Bun.which('node')
 const deno = Bun.which('deno')
 const both = [...(duoryn ? ['duo'] : []), ...(cargo ? ['rust'] : [])]
 
-/** Asks each language's route of a server. */
-async function asked(dist: string, command: string[], languages: readonly string[]) {
-  const server = await startLocal(
+const serve = (dist: string, command: string[]) =>
+  startLocal(
     command[0] ?? '',
     (port) =>
       Bun.spawn(command, {
@@ -130,6 +135,10 @@ async function asked(dist: string, command: string[], languages: readonly string
       }),
     '/',
   )
+
+/** Asks each language's route of a server. */
+async function asked(dist: string, command: string[], languages: readonly string[]) {
+  const server = await serve(dist, command)
   try {
     for (const language of languages) {
       const answer = await fetch(`${server.origin}/api/${language}`)
@@ -155,7 +164,7 @@ describe.skipIf(both.length === 0)('functions of other languages', () => {
     test.skipIf(!command)(
       `answer on ${name}`,
       async () => {
-        const { dist, lines } = output(name, both, adapter)
+        const { dist, lines } = output(name, files(both), adapter)
         expect(lines).toHaveLength(both.length)
         await asked(dist, [...(command ?? [])], both)
       },
@@ -182,7 +191,7 @@ const ask = async (path) => (await handler(new Request('http://x.dev' + path), {
     test.skipIf(!node || system !== 'linux-x64')(
       `answer in a function of ${name}`,
       () => {
-        const { dist } = output(name, both, adapter)
+        const { dist } = output(name, files(both), adapter)
         const code = `${call}\nfor (const path of ${JSON.stringify(both)}) console.log(await ask('/api/' + path))\nprocess.exit(0)`
         const run = Bun.spawnSync([node ?? '', '--input-type=module', '-e', code], { cwd: dist })
         expect(run.stdout.toString().trim().split('\n'), run.stderr.toString()).toEqual(
@@ -196,13 +205,73 @@ const ask = async (path) => (await handler(new Request('http://x.dev' + path), {
     'answer in a Rust server',
     async () => {
       const languages = both.filter((language) => language === 'rust' || !windows)
-      const { dist } = output('rust', languages, '', ['--runtime', 'rust'])
+      const { dist } = output('rust', files(languages), '', ['--runtime', 'rust'])
       const app = join(dist, 'server', windows ? 'app.exe' : 'app')
       await asked(dist, [app], languages)
     },
     2_400_000,
   )
 })
+
+/** A server with musl also starts where the C library is another one. */
+const FOREIGN = 'linux-x64-musl'
+const PAGES = {
+  ...files(['rust']),
+  'src/routes/made/+page.tsx': `import { total } from 'rust:app-server'
+export const prerender = true
+export const loader = async () => ({ sum: await total([1250, 399]) })
+export default function Made({ data }: { data: { sum: number } }) { return <p>net {data.sum}</p> }
+`,
+  'src/routes/tea/[kind]/+page.tsx': `import type { PageProps } from 'fyrqo/server'
+export const prerender = { entries: () => [{ kind: 'green' }] }
+export default function Tea({ params }: PageProps) { return <p>{params.kind} tea</p> }
+`,
+  'src/routes/kept/+page.tsx': `export const prerender = true
+export const revalidate = 3600
+export default function Kept() { return <p>kept</p> }
+`,
+  'src/routes/plans.json/+server.ts': `import { json } from 'fyrqo/server'
+export const prerender = true
+export const GET = () => json([{ name: 'small', price: 5 }])
+`,
+}
+
+test.skipIf(system !== 'linux-x64' || !cargo || rust.lacks(FOREIGN, system) !== undefined)(
+  'a Rust server for another system makes the prerendered pages at each request',
+  async () => {
+    const answers: string[][] = []
+    for (const more of [[], ['--system', FOREIGN]]) {
+      const { dist, said } = output(`pages${more.length}`, PAGES, '', [
+        '--runtime',
+        'rust',
+        ...more,
+      ])
+      const made = existsSync(join(dist, 'client/made.html'))
+      expect(made).toBe(more.length === 0)
+      if (!made)
+        expect(said).toContain(
+          `the server is for ${FOREIGN} and can't be started here. Made at each request, not now: /kept, /made, /plans.json, /tea/[kind]`,
+        )
+      const server = await serve(dist, [join(dist, 'server/app')])
+      try {
+        const all: string[] = []
+        for (const path of ['/made', '/tea/green', '/kept', '/plans.json']) {
+          const answer = await fetch(server.origin + path)
+          const text = await answer.text()
+          const type = answer.headers.get('content-type')
+          all.push(`${path} ${answer.status} ${type} ${/<p>.*?<\/p>|^\[.*/.exec(text)?.[0]}`)
+        }
+        answers.push(all)
+      } finally {
+        server.proc.kill()
+        await server.proc.exited
+      }
+    }
+    expect(answers[0]?.join('\n')).toContain('/made 200 text/html')
+    expect(answers[1]).toEqual(answers[0] ?? [])
+  },
+  2_400_000,
+)
 
 describe('a program for linux-x64', () => {
   const out = process.env.FYRQO_PROGRAMS_OUT

@@ -457,11 +457,11 @@ By host, and by the [system of the server](/docs/deployment#build-for-another-sy
 | System of the server | Native form |
 | --- | --- |
 | `linux-x64` | Yes |
-| `linux-arm64` | Not tried yet |
+| `linux-arm64` | Yes |
 | `linux-x64-musl` | Not tried yet |
 | `linux-arm64-musl` | Not tried yet |
-| `macos-x64` | Not tried yet |
-| `macos-arm64` | Not tried yet |
+| `macos-x64` | Yes |
+| `macos-arm64` | Yes |
 | `windows-x64` | Not tried yet |
 | `windows-arm64` | Not tried yet |
 
