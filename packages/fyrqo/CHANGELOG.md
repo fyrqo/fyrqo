@@ -1,5 +1,37 @@
 # fyrqo
 
+## 0.28.0
+
+### Minor Changes
+
+- f69c52d: Experimental: call functions of your app's own [Duoryn](https://www.duoryn.com) files from TypeScript. `import { total } from 'duo:lib/prices'` calls `total` of `src/lib/prices.duo`, which the build compiles to WebAssembly: in server code on Bun, Node, Deno, Cloudflare and Vercel's Edge runtime, in islands, in `fyrqo dev`, in `loadApp`, and in the JavaScript beside a Rust server. `fyrqo sync` writes the types. The compiler is yours to install: name it with `duoryn.compiler`, `FYRQO_DUORYN` or the `PATH`. Apps without a `duo:` import are built as before. See the new guide page, "Duoryn functions".
+- 5fa312c: Rust builds: an endpoint's method, a loader or an action that can't be compiled stays JavaScript as a whole, in Bun beside the server. So a route may give `ctx.request` to a package (`auth.handler(ctx.request)`), answer with a package's `Response`, use `for await`, or keep a package's object. Before, the build stopped there. Hooks, guards, limits, error pages and the page's HTML are still Rust. `ctx.kv`, `ctx.db`, the session, jobs and channels are asked of the Rust server, so nothing is kept twice. The guide lists what still stops the build.
+  
+  New in Rust: `Body::sized(size, stream)` is a stream whose length is known.
+  
+  Changes (Rust): the build goes on for an endpoint's method, a loader or an action that it can't compile, where it stopped before: they stay JavaScript, and Bun runs beside the server. The build lists each one with its line and reason. With `backend: { javascript: 'refuse' }` the build stops as before.
+  
+  Changes (Rust): the chunks in `Body::Stream` have a type of their own, `Chunks`, which knows the length of the body.
+  
+  **What to do:** Rust code that makes one as `Body::Stream(Box::pin(stream))` writes `Body::stream(stream)`.
+
+### Patch Changes
+
+- c5c72a6: `ctx.cookies.get('toString')`, and other names that every JavaScript object has, give `undefined` when the request has no such cookie. A cookie named `__proto__` can be read.
+- bd5e74c: An app with `duo:` functions that is built on Windows has their WebAssembly beside the server. It was missing there, and the first call failed.
+- 3803292: A TypeScript server that shares its core with other programs answers health checks in time while it has more requests than it can serve. It took itself for idle there, because it got less than its core, and a health check waited for every request that had come before it, for seconds.
+- 62b0931: Two names of an app no longer become one in a Rust build. `$n` and `_dn` had the same name there, so `$n - _dn` gave 0 without a word. The same held for `é` written in two ways, and `cargo build` failed for a `let` named `x_init` beside a `let` named `x`. A name with a letter that Rust does not have compiles too.
+- 62b0931: A Rust build of an app with a name such as `größe` compiles when the page uses it inside `<Suspense>` or another boundary, or the server in `ctx.defer()`. Before, `cargo build` failed with an error about a moved value.
+- c5c72a6: A body that `ctx.request.json()` or `ctx.request.formData()` can't read is always a 400. The TypeScript server answered with a 500, and logged an error, when unreadable JSON came without a JSON `Content-Type`, or when a body was no form. The Rust server read a body as a form when its `Content-Type` was another one; it now says `Expected a form` too.
+  
+  Changes (API): an endpoint such as those under `/api/…` answers with a `400` instead of a `500` when it reads a body as JSON or as a form and the body is neither. Nothing is logged for it any more.
+  
+  Changes (API): the answer to JSON that can't be read says `Invalid JSON`, where the TypeScript server said `Something went wrong`.
+  
+  Changes (Rust): an endpoint such as those under `/api/…` that reads a form answers with a `400` when the Content-Type of the body is not one of a form (URL-encoded or multipart), or when there is none, as on the TypeScript server. The Rust server read such a body as a form.
+  
+  **What to do:** clients that send a form to a Rust server without a Content-Type have to name it. Browsers and `fetch` with a `FormData` or `URLSearchParams` do.
+
 ## 0.27.0
 
 ### Minor Changes
