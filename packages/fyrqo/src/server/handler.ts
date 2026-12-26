@@ -9,6 +9,7 @@ import {
 import { wantsNonce } from '#config/headers'
 import { BROKEN_ANSWER, logError } from '#config/log'
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
+import { observeOf } from '#config/timing'
 import { createData, createPubSub, createQueue, deferredKv } from '#data'
 import { channelSenders } from '#realtime/senders'
 import { closeChannels } from '#realtime/server'
@@ -501,96 +502,93 @@ export function createAppHandler(app: App): Handler {
       negotiated ? varyOn(response, 'Accept') : response
     const failed = async (e: unknown, letIn: Access | undefined): Promise<Response> =>
       keyed(await fromThrown(pages, e, ctx, headers, route, letIn))
-    const answered = async (): Promise<Response> => {
-      if (leaf?.search !== undefined) {
-        const parsed = await typedSearch(app, route, leaf.search, url.searchParams)
-        if ('response' in parsed) return withHeaders(parsed.response, headers)
-        ctx.search = parsed.value
-      }
-      // A page at a URL without its locale: to the reader's locale's URL.
-      if (
-        wantsPage &&
-        loc?.notFound &&
-        i18n?.o.pages &&
-        (loc.path !== url.pathname || !i18n.o.routing.startsWith('prefix'))
-      )
-        return await elsewhere(notFound(), base, headers, routePath)
-      if (wantsPage && loc?.redirect) {
-        const to = new Response(null, {
-          status: loc.status ?? 302,
-          headers: { location: loc.redirect, 'cache-control': 'no-store' },
-        })
-        if (loc.vary) for (const v of loc.vary) to.headers.append('vary', v)
-        return to
-      }
-      if (!read && !route.endpoint && (request.method !== 'POST' || !route.page?.action))
-        throw refusal(headers, 405, 'Method Not Allowed', {
-          allow: route.page?.action ? 'GET, HEAD, POST' : 'GET, HEAD',
-        })
-      const limits = limitsOf(app, code, own, routePath, versioned)
-      if (limits.length > 0) {
-        const refused = await applyLimits(code, limits, ctx, route.id, headers)
-        if (refused) throw refused
-      }
-      // A missing credential is a 401 before the guards and hooks that would verify it, and before `bodyLimit`:
-      // the check reads headers only, a body without `Content-Length` is not read for a client that may not call
-      // the operation, and that client learns nothing of its limits (as Fastify, whose auth runs in `onRequest`,
-      // before the body is parsed and its limit checked).
-      const denied = operation && unauthorized(apiOptions, operation, ctx)
-      if (denied) return withHeaders(denied, headers)
-      // A form posted to an endpoint from another site (CSRF; JSON can't be sent cross-site without CORS) next: it
-      // carries the visitor's cookies, so it passes the 401 when the scheme is a cookie. Like the 401 it reads
-      // headers only, so it is refused before its body is read and before any guard or hook of the app runs.
-      if (csrf && route.endpoint && !wantsPage && isForm(request) && crossSite(ctx, trusted)) {
-        ctx.audit('csrf.refused', { path: ctx.url.pathname })
-        throw refusal(headers, 403, 'Cross-site form submission')
-      }
-      // `bodyLimit`: a body over it is refused before anything of the app reads it.
-      if (own.bodyLimit !== undefined) {
-        const limited = await limitBody(ctx.request, own.bodyLimit)
-        if (!limited) throw refusal(headers, 413, 'Payload Too Large', { connection: 'close' })
-        ctx.request = limited
-      }
-      bodyInput(ctx.request)
-      // The plugins (RFC 0031) enter here, after what refuses a request on its headers alone (429, 401, the CSRF
-      // 403, 413): a refused request runs nothing of theirs. Their rules are the route rules' own levels.
-      const entering = app.plugins?.enter(ctx, own)
-      const entered = entering && (await entering)
-      if (entered) return withHeaders(entered, headers)
-      const checks = checksOf(app, route.ruleLayouts ?? route.layouts, leaf)
-      if (checks.some((check) => 'guard' in check)) guarded.add(request)
-      access = { checks, asked: 0, passed: 0 }
-      const asking = ask(route, ctx, access, dev)
-      const early = asking && (await asking)
-      if (early) return withHeaders(early, headers)
-      // Somebody may be refused here: what lets this request in is not asked by a cache in front of the app.
-      const gated = asking !== undefined
-      const once = (run: () => Promise<Response>) =>
-        runOnce(retry, ctx, route.id, leaf?.idempotent, run)
-      if (route.endpoint && !wantsPage) {
-        // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
-        const endpoint = route.endpoint
-        withCodecs(ctx)
-        // An endpoint `api.version` picked is answered for this request alone: the cache keys on the URL.
-        const fromCache =
-          versioned === undefined
-            ? cachedRoute(route, ctx, headers, endpoint, own, gated)
-            : undefined
-        if (fromCache) return await cached.serve(fromCache, ctx, headers)
-        const res = await once(() => checkedAnswer(app, route, endpoint, ctx, headers, own.cache))
-        return withHeaders(res, headers)
-      }
-      const fromCache = cachedRoute(route, ctx, headers, undefined, own, gated)
-      if (fromCache) return await cached.serve(fromCache, ctx, headers)
-      const page = route.page
-      if (!page) throw refusal(headers, 405, 'Method Not Allowed')
-      return once(() =>
-        renderPage(pages, page, route.layouts, ctx, headers, route.loading, own.cache),
-      )
-    }
     const routed = async (): Promise<Response> => {
       try {
-        return keyed(await answered())
+        if (leaf?.search !== undefined) {
+          const parsed = await typedSearch(app, route, leaf.search, url.searchParams)
+          if ('response' in parsed) return withHeaders(parsed.response, headers)
+          ctx.search = parsed.value
+        }
+        // A page at a URL without its locale: to the reader's locale's URL.
+        if (
+          wantsPage &&
+          loc?.notFound &&
+          i18n?.o.pages &&
+          (loc.path !== url.pathname || !i18n.o.routing.startsWith('prefix'))
+        )
+          return await elsewhere(notFound(), base, headers, routePath)
+        if (wantsPage && loc?.redirect) {
+          const to = new Response(null, {
+            status: loc.status ?? 302,
+            headers: { location: loc.redirect, 'cache-control': 'no-store' },
+          })
+          if (loc.vary) for (const v of loc.vary) to.headers.append('vary', v)
+          return to
+        }
+        if (!read && !route.endpoint && (request.method !== 'POST' || !route.page?.action))
+          throw refusal(headers, 405, 'Method Not Allowed', {
+            allow: route.page?.action ? 'GET, HEAD, POST' : 'GET, HEAD',
+          })
+        const limits = limitsOf(app, code, own, routePath, versioned)
+        if (limits.length > 0) {
+          const refused = await applyLimits(code, limits, ctx, route.id, headers)
+          if (refused) throw refused
+        }
+        // A missing credential is a 401 before the guards and hooks that would verify it, and before `bodyLimit`:
+        // the check reads headers only, a body without `Content-Length` is not read for a client that may not call
+        // the operation, and that client learns nothing of its limits (as Fastify, whose auth runs in `onRequest`,
+        // before the body is parsed and its limit checked).
+        const denied = operation && unauthorized(apiOptions, operation, ctx)
+        if (denied) return withHeaders(denied, headers)
+        // A form posted to an endpoint from another site (CSRF; JSON can't be sent cross-site without CORS) next: it
+        // carries the visitor's cookies, so it passes the 401 when the scheme is a cookie. Like the 401 it reads
+        // headers only, so it is refused before its body is read and before any guard or hook of the app runs.
+        if (csrf && route.endpoint && !wantsPage && isForm(request) && crossSite(ctx, trusted)) {
+          ctx.audit('csrf.refused', { path: ctx.url.pathname })
+          throw refusal(headers, 403, 'Cross-site form submission')
+        }
+        // `bodyLimit`: a body over it is refused before anything of the app reads it.
+        if (own.bodyLimit !== undefined) {
+          const limited = await limitBody(ctx.request, own.bodyLimit)
+          if (!limited) throw refusal(headers, 413, 'Payload Too Large', { connection: 'close' })
+          ctx.request = limited
+        }
+        bodyInput(ctx.request)
+        // The plugins (RFC 0031) enter here, after what refuses a request on its headers alone (429, 401, the CSRF
+        // 403, 413): a refused request runs nothing of theirs. Their rules are the route rules' own levels.
+        const entering = app.plugins?.enter(ctx, own)
+        const entered = entering && (await entering)
+        if (entered) return withHeaders(entered, headers)
+        const checks = checksOf(app, route.ruleLayouts ?? route.layouts, leaf)
+        if (checks.some((check) => 'guard' in check)) guarded.add(request)
+        access = { checks, asked: 0, passed: 0 }
+        const asking = ask(route, ctx, access, dev)
+        const early = asking && (await asking)
+        if (early) return withHeaders(early, headers)
+        // Somebody may be refused here: what lets this request in is not asked by a cache in front of the app.
+        const gated = asking !== undefined
+        const setting = leaf?.idempotent
+        const once = (run: () => Promise<Response>) => runOnce(retry, ctx, route.id, setting, run)
+        if (route.endpoint && !wantsPage) {
+          // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
+          const endpoint = route.endpoint
+          withCodecs(ctx)
+          // An endpoint `api.version` picked is answered for this request alone: the cache keys on the URL.
+          const fromCache =
+            versioned === undefined
+              ? cachedRoute(route, ctx, headers, endpoint, own, gated)
+              : undefined
+          if (fromCache) return await cached.serve(fromCache, ctx, headers)
+          const run = () => checkedAnswer(app, route, endpoint, ctx, headers, own.cache)
+          return withHeaders(await (setting ? once(run) : run()), headers)
+        }
+        const fromCache = cachedRoute(route, ctx, headers, undefined, own, gated)
+        if (fromCache) return await cached.serve(fromCache, ctx, headers)
+        const page = route.page
+        if (!page) throw refusal(headers, 405, 'Method Not Allowed')
+        return await once(() =>
+          renderPage(pages, page, route.layouts, ctx, headers, route.loading, own.cache),
+        )
       } catch (e) {
         return failed(e, access)
       }
@@ -599,13 +597,15 @@ export function createAppHandler(app: App): Handler {
     // endpoint's answer: its operation's `Deprecation`, `Sunset` and `Vary` on the version header. The time is up, so
     // nothing more is asked for the error page: a request still at its checks was not let in.
     const response = endpointAnswer(
-      own.timeout === undefined
-        ? await routed()
-        : await within(routed(), own.timeout, () => {
-            const letIn = access && admitted(access) ? access : undefined
-            came = () => letIn
-            return failed(error(504, 'Gateway Timeout'), letIn)
-          }),
+      keyed(
+        own.timeout === undefined
+          ? await routed()
+          : await within(routed(), own.timeout, () => {
+              const letIn = access && admitted(access) ? access : undefined
+              came = () => letIn
+              return failed(error(504, 'Gateway Timeout'), letIn)
+            }),
+      ),
       operation,
       apiOptions?.version?.header,
     )
@@ -656,7 +656,12 @@ export function createAppHandler(app: App): Handler {
     const target = route?.endpoint && Reflect.get(route.endpoint, asked) ? asked : 'page'
     return rulesFor(route, target, path, found?.versioned).cors || undefined
   }
-  const respond: Handler = async (request, platform) => {
+  // Not async: a request that asks for none of what `respondTo` looks at has one layer less.
+  const respond: Handler = (request, platform) =>
+    (init && !init.done) || dev || request.method === 'OPTIONS' || observeOf(platform)
+      ? respondTo(request, platform)
+      : answer(request, platform)
+  const respondTo = async (request: Request, platform: unknown): Promise<Response> => {
     // On hosts that never call `init` first (Workers, functions), the first request runs it.
     const refused = init && !init.done && (await init.refusal(envOf(platform), platform))
     if (refused) return refused

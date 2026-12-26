@@ -244,6 +244,8 @@ export function serverWith(
       ? redactNames(logs?.redact)
       : null
   const slow = profile?.slow
+  /** Whether anything asks how long a request took. */
+  const clocked = metrics !== null || profile !== null || logs !== null
   const writeSlow =
     internals.slow ?? ((e: SlowEntry) => writeLine(JSON.stringify({ slow: e }), 'stderr'))
   // The route is asked for only where it is used: nothing extra on a response nobody counts or logs.
@@ -359,7 +361,7 @@ export function serverWith(
     jobs = app.jobs.start({
       env,
       host,
-      waitUntil: (p: Promise<unknown>) => ctxFor().waitUntil(p),
+      waitUntil: (p: Promise<unknown>) => waitUntil(p),
       timer,
       writeLine,
       jobRan: jobMetrics && ((job, result, ms) => jobMetrics.ran(job, result, ms)),
@@ -390,27 +392,28 @@ export function serverWith(
       settle()
     })
 
-  const ctxFor = (upgradeWebSocket?: UpgradeWebSocket): ExecutionContext => ({
-    ...(upgradeWebSocket ? { upgradeWebSocket } : {}),
-    waitUntil(promise) {
-      const p = Promise.resolve(promise)
-        .catch((e) => logError(log, 'a waitUntil task failed', e))
-        .finally(() => {
-          tasks.delete(p)
-          settle()
-        })
-      tasks.add(p)
-    },
-    passThroughOnException() {},
-  })
+  const waitUntil = (promise: Promise<unknown>): void => {
+    const p = Promise.resolve(promise)
+      .catch((e) => logError(log, 'a waitUntil task failed', e))
+      .finally(() => {
+        tasks.delete(p)
+        settle()
+      })
+    tasks.add(p)
+  }
+  const passThroughOnException = (): void => {}
+  const ctxFor = (upgradeWebSocket?: UpgradeWebSocket): ExecutionContext =>
+    upgradeWebSocket
+      ? { upgradeWebSocket, waitUntil, passThroughOnException }
+      : { waitUntil, passThroughOnException }
 
   async function handle(
     request: Request,
+    url: URL,
     connection: Connection | undefined,
     trace: TraceContext | undefined,
     observe: Observe | undefined,
   ): Promise<{ response: Response; id: string | undefined; ip: string | undefined }> {
-    const url = new URL(request.url)
     const upgrade = connection?.upgradeWebSocket
     const refusal = methodRefusal(request.method)
     let ip = connection?.remoteAddress
@@ -545,11 +548,11 @@ export function serverWith(
     if (init.state !== 'ready' && !(await init.ready()))
       return withHeaders(busy(START_RETRY_AFTER), [], true)
     const ctx = ctxFor(upgrade)
+    // Written out: a spread copies its fields one by one, for every request.
     const platform: Platform = {
-      ...(upgrade ? { upgradeWebSocket: upgrade } : {}),
       env,
       ctx,
-      waitUntil: (p) => ctx.waitUntil(p),
+      waitUntil,
       timer,
       clientAddress: ip,
       requestId: id,
@@ -557,9 +560,11 @@ export function serverWith(
       host,
       observe,
       watchBody: internals.watchBody,
-      ...log,
-      ...(peer ? { tls: { peer } } : {}),
+      writeLine: log.writeLine,
+      jsonLog: log.jsonLog,
     }
+    if (upgrade) platform.upgradeWebSocket = upgrade
+    if (peer) platform.tls = { peer }
     let response: Response
     try {
       response = await handler(request, platform)
@@ -629,7 +634,7 @@ export function serverWith(
       unwatch?.()
     },
     async fetch(request, connection) {
-      const started = performance.now()
+      const started = clocked ? performance.now() : 0
       const trace =
         import.meta.fyrqoHostTelemetry !== false && exporter
           ? traceFor(request.headers.get('traceparent'), sample)
@@ -638,7 +643,8 @@ export function serverWith(
       inflight++
       try {
         // Hosts build the URL from `Host`; one that is not a host leaves no URL to serve.
-        if (!URL.canParse(request.url))
+        const url = parsed(request.url)
+        if (!url)
           return new Response('Bad Request: invalid Host header', {
             status: 400,
             headers: { 'content-type': 'text/plain; charset=utf-8' },
@@ -649,7 +655,11 @@ export function serverWith(
           wantsRoute || timed
             ? { route: wantsRoute, timing: timed || slow !== undefined }
             : undefined
-        const { response: answered, id, ip } = await handle(request, connection, trace, observe)
+        const {
+          response: answered,
+          id,
+          ip,
+        } = await handle(request, url, connection, trace, observe)
         // An upgraded WebSocket: the host binding finishes the handshake with this object.
         if (isUpgraded(answered)) return answered
         const { response: raw, route, entries } = told(answered)
@@ -677,7 +687,7 @@ export function serverWith(
         const last = draining || connection?.over === true
         if (id || last)
           response = withHeaders(response, id && idHeader ? [[idHeader, id]] : [], last)
-        const ms = performance.now() - started
+        const ms = clocked ? performance.now() - started : 0
         if (import.meta.fyrqoHostProfile !== false && timed)
           response = withServerTiming(response, entries, ms)
         if (import.meta.fyrqoHostTelemetry !== false && exporter && trace) {
@@ -734,6 +744,15 @@ export function serverWith(
         settle()
       }
     },
+  }
+}
+
+/** The address of a request, unless its `Host` is none. */
+function parsed(address: string): URL | undefined {
+  try {
+    return new URL(address)
+  } catch {
+    return undefined
   }
 }
 

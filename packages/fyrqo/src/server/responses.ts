@@ -279,7 +279,7 @@ export function endpointAnswer(
   operation: Operation | undefined | null,
   versionHeader: string | undefined,
 ): Response {
-  if (operation === null) return response
+  if (operation === null || (!operation && !versionHeader)) return response
   const missing = lifecycleOf(operation).filter(([k]) => !response.headers.has(k))
   const out = missing.length
     ? editHeaders(response, (h) => {
