@@ -76,6 +76,8 @@ export function endpointOf(
 ): { fn: Fn; inputs: Input[] } {
   const em = new Emitter(ctx, { async: true, ret: [{ kind: 'own' }], island: false })
   const inner = scope.child()
+  // What a name of `({ params }) => …` stands for is read from this one.
+  inner.set('\0ctx', { kind: 'ctx', variable: 'ctx' })
   const [context, input, more] = fn.params
   if (context) bindContext(context, inner, refuse)
   if (more || (input && input.type !== 'ObjectPattern'))

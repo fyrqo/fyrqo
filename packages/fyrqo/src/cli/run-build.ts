@@ -76,7 +76,7 @@ function builtService(dir: string, name: string): Built {
   const runtime = typeof facts.runtime === 'string' ? facts.runtime : 'ts'
   if (!RUNTIMES.some((known) => known === runtime))
     throw new Error(
-      `[fyrqo] The service "${name}" was built for the runtime "${runtime}", which this version of Fyrqo does not know (it runs ${RUNTIMES.join(' and ')}). Build it again with \`fyrqo build ${name}\`, or start it with the version of Fyrqo that built it.`,
+      `[fyrqo] The service "${name}" was built for the runtime "${runtime}", which this version of Fyrqo does not know (it runs ${RUNTIMES.join(', ')}). Build it again with \`fyrqo build ${name}\`, or start it with the version of Fyrqo that built it.`,
     )
   return {
     runtime,

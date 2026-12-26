@@ -148,11 +148,13 @@ class App {
     })
     const [first] = wanted
     if (!first) return { code: '', endpoints: [] }
-    for (;;) {
-      const errors = wanted.flatMap(({ unit, name }) => unit.stays.get(name) ?? [])
-      if (errors.length) return errors
+    // Each round finds more that has no form, until all of it is known: whoever reads the reasons wants them at once.
+    for (let known = -1; ; ) {
       const text = new ModuleText(this, first.unit).server(wanted)
-      if (text) return text
+      const errors = wanted.flatMap(({ unit, name }) => unit.stays.get(name) ?? [])
+      if (text && !errors.length) return text
+      if (errors.length && errors.length === known) return errors
+      known = errors.length
     }
   }
 
@@ -264,7 +266,7 @@ class ModuleText {
     let whole = true
     for (const { unit, method, name } of wanted) {
       const known = unit.known.get(name)
-      if (!known) return undefined
+      if (!known || unit.stays.has(name)) continue
       whole =
         unit.attempt(name, () => {
           const inputs = (known.inputs ?? []).map(({ part, at }, i) => ({

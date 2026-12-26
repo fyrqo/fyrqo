@@ -237,6 +237,55 @@ fn queryFirst(name: Text) -> Option<Text> uses net {
     match queryPairs(requestQuery()).find(pair => pair[0] == name) { Some(pair) { return Some(pair[1]) } None { return None } }
 }
 
+// Addresses
+
+/// An escape of the address as the router compares it: `a` for `%61`, else in capitals.
+private fn normalized(text: Text) -> Text {
+    if !text.contains("%") { return text }
+    let data = text.asBytes()
+    var out = ""
+    var from = 0
+    var at = 0
+    while at < data.len {
+        let c = if data[at] == 37 && at + 3 <= data.len { hex(bytes(2, 48) + data.slice(at + 1, at + 3), 0) } else { -1 }
+        if c < 0 { at += 1 continue }
+        let plain = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95 || c == 126
+        out += text.slice(from, at) + (if plain { lossyText(bytes(1, c)) } else { text.slice(at, at + 3).upper() })
+        at += 3
+        from = at
+    }
+    return out + text.slice(from)
+}
+
+/// The path of an address as `new URL()` has it, without `.` and `..`.
+fn webPath(raw: Text) -> Text {
+    let path = normalized(raw).replace("\\", "/")
+    if !path.contains("/.") { return path }
+    var out = emptyList<Text>()
+    let all = path.split("/")
+    for i in 1..all.len {
+        let last = i == all.len - 1
+        match all[i] {
+            "." { if last { out.push("") } }
+            ".." {
+                if out.len > 0 { out = out.slice(0, out.len - 1) }
+                if last { out.push("") }
+            }
+            else { out.push(all[i]) }
+        }
+    }
+    return "/" + out.join("/")
+}
+
+/// Where a path with a slash at its end leads: to the one without it, and never to another host (`//host/`).
+fn withoutSlash(path: Text) -> Option<Text> {
+    if path.len < 2 || !path.endsWith("/") { return None }
+    var to = path
+    while to.len > 1 && to.endsWith("/") { to = to.slice(0, to.len - 1) }
+    while to.startsWith("//") { to = to.slice(1) }
+    return Some(to)
+}
+
 // Routes
 
 /// A part of a route's pattern: `users`, `[id]`, `[[lang]]` or `[...path]`.

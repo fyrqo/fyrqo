@@ -10,7 +10,7 @@ export const AREAS = {
   'api-docs': {},
   cli: {},
   // `rust-exports`: the names the CLI and the compiler give the functions of a crate.
-  compiler: { rust: 'rust/index.ts', 'rust-exports': 'rust/exports.ts' },
+  compiler: { rust: 'rust/index.ts', 'rust-exports': 'rust/exports.ts', duoryn: 'duoryn/build.ts' },
   config: {
     api: 'api.ts',
     defaults: 'defaults.ts',

@@ -1,5 +1,5 @@
 /** The checks of `route()` schemas in Duoryn, made from the same description as those in JavaScript and Rust. */
-import { text } from '#compiler/duoryn/build'
+import { text } from '#compiler/duoryn'
 import type { CheckNode, Limit } from './validator-code.ts'
 
 const texts = (all: readonly string[]): string =>

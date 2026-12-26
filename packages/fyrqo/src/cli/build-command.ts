@@ -17,7 +17,6 @@ import { type BuildResult, build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { type MissingStyles, missingStylesNotes, pageStyleCheck } from './css-missing.ts'
-import { buildDuoServer } from './duo-server.ts'
 import { tauriIcons } from './icons.ts'
 import { saidSchedules } from './job-apps.ts'
 import { foreignPages } from './languages/hosts.ts'
@@ -166,7 +165,7 @@ async function buildInto(
   started: number,
 ): Promise<BuildResult> {
   const config = { ...app, outDir: output.dir }
-  const { root } = config
+  const { root, og } = config
   const log = (m: string): void => console.log(`  ${output.final(m)}`)
   const warn = (m: string): void => console.warn(`  ${output.final(m)}`)
   const mode = options.report ?? BUILD_REPORT
@@ -176,10 +175,7 @@ async function buildInto(
   const report = buildReport(mode, log, result.routeSizes, loading)
   for (const use of result.hookIslands) log(hookNote(use))
   checkBudgets(config, result, log, mode === 'files')
-  if (config.backend.runtime === 'duoryn') {
-    await buildDuoryn(config, result, log)
-    return result
-  }
+  if (config.backend.runtime === 'duoryn') return buildDuoryn(config, result, log)
   const rust = config.backend.runtime === 'rust'
   const adapter =
     config.adapter ??
@@ -198,7 +194,6 @@ async function buildInto(
   report.routes(routes, config.app.rules, isStatic)
   for (const note of [storeObjectNote(config.app.cache), refusedPolicies(root, result)])
     if (note) warn(note)
-  const { og } = config
   const styleCheck =
     config.css.missing && result.pageStyles && pageStyleCheck(result.pageStyles, clientDir)
   const rendering = styleCheck ? styleCheck.beside(report) : report
@@ -286,9 +281,10 @@ async function buildInto(
 /** The trial of a server in Duoryn: the app's endpoints as one program, `server/app` in the output. */
 async function buildDuoryn(
   config: ResolvedConfig,
-  { serverEntry }: BuildResult,
+  result: BuildResult,
   log: (m: string) => void,
-): Promise<void> {
+): Promise<BuildResult> {
+  const { serverEntry } = result
   const { routes } = await builtApp(serverEntry)
   const others = [
     ...routes.filter(({ page }) => page).map(({ pattern }) => `the page ${pattern}`),
@@ -307,6 +303,8 @@ async function buildDuoryn(
   const operations: unknown = JSON.parse(
     readFileSync(join(dirname(serverEntry), 'operations.json'), 'utf8'),
   )
+  // It loads the type checker, which no other build has.
+  const { buildDuoServer } = await import('./duo-server.ts')
   const program = await buildDuoServer(
     config,
     routes.map(({ id, pattern }) => ({ pattern, file: join(config.routesDir, id, '+server.ts') })),
@@ -318,6 +316,7 @@ async function buildDuoryn(
   log(
     `server in Duoryn → ${relative(config.root, to)} (${size} KB, ${Math.round(performance.now() - started)} ms)`,
   )
+  return result
 }
 
 /** Writes the bill of materials. */

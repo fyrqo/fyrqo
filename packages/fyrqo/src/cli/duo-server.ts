@@ -10,16 +10,20 @@ import {
   duorynServer,
   ENDPOINT_NEEDS,
   type Endpoint,
+  FLAG,
+  listOf,
+  NUMBER,
   PLAIN,
   type ServerText,
+  TEXT,
+  type Type,
   text,
-} from '#compiler/duoryn/build'
-import { FLAG, listOf, NUMBER, TEXT, type Type } from '#compiler/targets/types'
+} from '#compiler/duoryn'
 import { BODY_LIMIT, ENV_WORKERS, REQUEST_TIMEOUT } from '#config/defaults'
 import { SCHEMA_MAX_ISSUES } from '#config/defaults-schema'
 import { isRecord } from '#config/guards'
 import { STATUS_TITLES, statusTitle } from '#config/http'
-import { fields, mayList, onlyList } from '#openapi/fields'
+import { fields, mayList, onlyList } from '#openapi/portable'
 import { byPrecedence } from '#router/match'
 import {
   compileDuo,
@@ -100,7 +104,7 @@ const jsType = (type: Type): string =>
         : 'Text'
 
 /** A route's pattern as the parts that `server.duo` matches, and the names of its parameters. */
-function partsOf(pattern: string): { parts: string; names: string[] } {
+export function partsOf(pattern: string): { parts: string; names: string[] } {
   const names: string[] = []
   const parts = pattern
     .split('/')
@@ -109,8 +113,6 @@ function partsOf(pattern: string): { parts: string; names: string[] } {
       const [, maybe, rest, one] =
         /^(?:\[\[(\w+)\]\]|\[\.\.\.(\w+)\]|\[(\w+)\])$/.exec(segment) ?? []
       const name = maybe ?? rest ?? one
-      if (!name && /[[\]]/.test(segment))
-        throw new Error(`The route ${pattern} has a part that this trial does not compile.`)
       if (name) names.push(name)
       return maybe
         ? 'Part.Maybe'
@@ -127,7 +129,7 @@ const listText = (all: readonly string[]): string =>
   all.length ? `[${all.map(text).join(', ')}]` : 'emptyList<Text>()'
 
 /** The call that makes `searchParams` what the schema of a query checks. */
-function queryCall(schema: Json): string {
+export function queryCall(schema: Json): string {
   const plan = fields(schema)
   const listing = (name: string, key: string): string =>
     `Listing { name: ${text(name)}, may: ${mayList(plan, key)}, only: ${onlyList(plan, key)} }`
@@ -257,11 +259,13 @@ fn answer(request: Request) -> Response uses ${uses} {
     if bodyTooLarge() { return refused(413, "Payload Too Large") }
     let target = requestTarget()
     let end = target.indexOf("?")
-    var path = target.slice(0, end)
-    if path.len > 1 && path.endsWith("/") {
-        while path.len > 1 && path.endsWith("/") { path = path.slice(0, path.len - 1) }
-        responseHeader("location", path + target.slice(end))
-        return Response { status: 308, contentType: "", body: "" }
+    let path = webPath(target.slice(0, end))
+    match withoutSlash(path) {
+        Some(to) {
+            responseHeader("location", to + target.slice(end))
+            return Response { status: 308, contentType: "", body: "" }
+        }
+        None { }
     }
     match matchPath(ROUTES, path) {
         Err(_reason) { return refused(400, title(400)) }

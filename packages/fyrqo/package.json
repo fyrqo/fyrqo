@@ -294,6 +294,10 @@
       "types": "./dist/compiler/index.d.ts",
       "default": "./src/compiler/index.ts"
     },
+    "#compiler/duoryn": {
+      "types": "./dist/compiler/duoryn/build.d.ts",
+      "default": "./src/compiler/duoryn/build.ts"
+    },
     "#compiler/rust": {
       "types": "./dist/compiler/rust/index.d.ts",
       "default": "./src/compiler/rust/index.ts"

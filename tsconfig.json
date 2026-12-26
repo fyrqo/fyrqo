@@ -97,6 +97,7 @@
       "#api-docs": ["./packages/fyrqo/src/api-docs/index.ts"],
       "#api-docs/*": ["./packages/fyrqo/src/api-docs/*.ts"],
       "#compiler": ["./packages/fyrqo/src/compiler/index.ts"],
+      "#compiler/duoryn": ["./packages/fyrqo/src/compiler/duoryn/build.ts"],
       "#compiler/rust": ["./packages/fyrqo/src/compiler/rust/index.ts"],
       "#compiler/rust-exports": ["./packages/fyrqo/src/compiler/rust/exports.ts"],
       "#compiler/*": ["./packages/fyrqo/src/compiler/*.ts"],
