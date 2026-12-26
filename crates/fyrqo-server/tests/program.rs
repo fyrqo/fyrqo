@@ -191,6 +191,41 @@ async fn one_that_takes_too_long_is_stopped() {
 }
 
 #[tokio::test]
+async fn the_time_of_a_call_begins_when_a_process_has_it() {
+    let folder = Folder::new("turn", &script());
+    let server = serve(Program { processes: Some(1), time_limit: 1000, ..folder.program() }).await.unwrap();
+    let started = Instant::now();
+    let calls = [("slow", vec![700.into()]), ("slow", vec![700.into()]), ("forever", vec![])];
+    let mut calls: Vec<_> = calls.into_iter().map(|(unit, args)| tokio::spawn(call(&server, unit, args))).collect();
+    let forever = calls.pop().unwrap();
+    for call in calls {
+        call.await.unwrap().unwrap();
+    }
+    let late = forever.await.unwrap().unwrap_err();
+    assert_eq!(late, "forever did not end within 1000 ms, and was stopped (`duoryn.timeLimit`)");
+    let took = started.elapsed();
+    assert!(took >= Duration::from_millis(2400) && took < Duration::from_millis(3400), "{took:?}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_call_whose_request_is_gone_before_its_turn_is_not_made() {
+    let folder = Folder::new("gone", &script());
+    let server = serve(Program { processes: Some(1), ..folder.program() }).await.unwrap();
+    let process = pid(&server).await;
+    let busy = tokio::spawn(call(&server, "slow", vec![300.into()]));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let gone = tokio::spawn(call(&server, "quit", vec![]));
+    let next = tokio::spawn(call(&server, "pid", vec![]));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    gone.abort();
+    busy.await.unwrap().unwrap();
+    // It would have ended the process.
+    assert_eq!(whole(&next.await.unwrap().unwrap()), process);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn calls_that_wait_have_a_limit_and_those_whose_request_is_gone_do_not_count() {
     let folder = Folder::new("queue", &script());
     let server = serve(Program { processes: Some(1), ..folder.program() }).await.unwrap();
