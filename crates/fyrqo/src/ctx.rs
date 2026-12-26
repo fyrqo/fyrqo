@@ -16,6 +16,11 @@ mod stores;
 pub struct Ctx {
     pub method: Method,
     pub url: Url,
+    /// The address as the visitor sent it, where the path of `url` is written another way: what `ctx.request.url` says
+    /// in the JavaScript beside a server.
+    pub(crate) asked: Option<Arc<str>>,
+    /// Whether the answer has left the app, for the JavaScript beside a server.
+    pub(crate) sent: Option<crate::beside::Sent>,
     pub headers: HeaderMap,
     pub params: Params,
     /// `ctx.route.id`: the matched route's id (`/blog/[slug]`), a channel connection's path, `None` where no route
@@ -110,6 +115,8 @@ impl Ctx {
         Ctx {
             method: parts.method,
             url,
+            asked: None,
+            sent: None,
             headers: parts.headers,
             params: Params::new(),
             route_id: None,

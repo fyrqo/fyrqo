@@ -4,7 +4,7 @@
  * each is checked to be a store before it is handed out as that type.
  */
 import { hasMethods } from '#config/guards'
-import { checksOnAccess, type Data } from '#data'
+import { checksOnAccess } from '#data'
 import type { AppDatabase, AppDbs, AppFiles, AppKv, AppKvs } from './types.ts'
 
 const isKv = (v: unknown): v is AppKv => hasMethods(v, 'get', 'set', 'delete')
@@ -29,7 +29,9 @@ export interface ContextStores {
 }
 
 /** The app's stores for a context (a driver made on first use is made now). */
-export function contextStores(data: Data): ContextStores {
+export function contextStores(
+  data: { readonly [K in keyof ContextStores]: unknown },
+): ContextStores {
   const { kv, db, files, kvs, dbs } = data
   if (isKv(kv) && isDb(db) && isFiles(files) && isKvs(kvs) && isDbs(dbs))
     return { kv, db, files, kvs, dbs }

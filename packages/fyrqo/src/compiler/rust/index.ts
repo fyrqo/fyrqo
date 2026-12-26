@@ -1,7 +1,7 @@
 export { codeFrame, PortableError } from '../targets/errors.ts'
 export type { RustApp, RustAppOptions } from './app.ts'
 export { BESIDE_FILE, compileRustApp } from './app.ts'
-export { UNITS } from './beside-source.ts'
+export { ROUTES, UNITS } from './beside-source.ts'
 export type { RustDriver } from './drivers.ts'
 export { rustStr } from './emit.ts'
 export type { ModuleKind, ModuleScan } from './module.ts'

@@ -203,11 +203,150 @@ test('a statement gives nothing back, so what the package gives may be anything'
   ])
 })
 
+describe('a handler stays as a whole, with its request', () => {
+  const one = async (code: string, path = ROUTE) => {
+    const { staying, code: rust } = await compile({ [path]: `${SERVER}${code}` })
+    return { staying: staying.map((line) => line.slice(path.length + 1)), rust }
+  }
+
+  test.each([
+    [
+      'the request goes to a package',
+      "import { auth } from 'auth'\nexport const GET = (ctx) => auth.handler(ctx.request)",
+    ],
+    [
+      'a package gives the answer',
+      "import { sse } from 'sse'\nexport const GET = async (ctx) => { const out = sse(ctx.params.a); return out.toResponse() }",
+    ],
+    [
+      'it waits for each of several values',
+      "import { rows } from 'pkg'\nexport const GET = async () => { const all = []; for await (const r of rows()) all.push(r); return json(all) }",
+    ],
+    [
+      'it keeps an object of a package',
+      "import Stripe from 'stripe'\nexport const GET = async () => { const c = new Stripe('k'); return json(await c.a()) }",
+    ],
+    [
+      'it links to a route, which needs no request',
+      "import { href } from 'fyrqo'\nimport { pay } from 'pay'\nexport const GET = async (ctx) => { const p = await pay(ctx.request); return redirect(href('/a', p.at)) }",
+    ],
+    [
+      'it makes a Response',
+      'export const GET = async (ctx) => new Response(new ReadableStream({ start(c) { c.close() } }))',
+    ],
+  ])('%s', async (_, code) => {
+    const { staying, rust } = await one(code)
+    expect(staying).toEqual(['GET: GET'])
+    expect(rust).toContain(`fyrqo::beside::endpoint("src/${ROUTE}#GET", ctx).await`)
+    expect(rust).not.toContain('fyrqo::beside::call')
+  })
+
+  test('the others of its file are compiled', async () => {
+    const { staying, rust } = await one(
+      "import { auth } from 'auth'\nexport const GET = async (ctx) => json({ id: ctx.params.id })\nexport async function POST(ctx) { return auth.handler(ctx.request) }",
+    )
+    expect(staying).toEqual(['POST: POST'])
+    expect(rust.match(/fyrqo::beside::/g)).toHaveLength(1)
+  })
+
+  test('`route()`: the program checks the input, and its handler stays', async () => {
+    const { staying, rust } = await one(
+      "import { route, s } from 'fyrqo/openapi'\nimport { pay } from 'pay'\nconst seen = (ctx) => {}\nexport const POST = route({ body: s.object({ n: s.number() }), before: [seen] }, async (ctx, { body }) => { const paid = await pay(ctx.request, body.n); return json(paid.id) })",
+    )
+    expect(staying).toEqual([
+      'POST: async (ctx, { body }) => { const paid = await pay(ctx.request, body.n); return json(paid.id) }',
+    ])
+    expect(rust).toContain('fyrqo::app::with_hooks(')
+  })
+
+  test('a loader and an action, while the page is compiled', async () => {
+    const page = 'routes/+page.tsx'
+    const { staying, rust } = await one(
+      "import { db } from 'orm'\nexport async function loader(ctx) { const q = db.select(ctx.request); return q.rows }\nexport async function action(ctx) { const f = await db.save(ctx.request); return { ok: f.ok } }\nexport default function Page({ data }) { return <p>{data.length}</p> }",
+      page,
+    )
+    expect(staying).toEqual(['loader: loader', 'action: action'])
+    expect(rust).toContain(`fyrqo::beside::load("src/${page}#loader", ctx).await`)
+    expect(rust).toContain(`fyrqo::beside::load("src/${page}#action", ctx).await`)
+  })
+
+  test('with a helper that does not stay by itself', async () => {
+    const files = (use: string) => ({
+      'lib/a.ts': `import { revalidateTag } from 'fyrqo/server'\nimport { save } from 'pkg'\nexport async function put(ctx) {\n  await save(ctx.request)\n  await revalidateTag('a')\n}`,
+      [ROUTE]: `${SERVER}import { put } from '../../../lib/a.ts'\nexport const POST = async (ctx) => { ${use}; return json(1) }`,
+    })
+    const { staying, source } = await compile(files('await put(ctx)'))
+    expect(staying).toEqual([`${ROUTE} POST: POST`])
+    expect(source('lib/a.ts').join('\n')).toContain('export async function put')
+    // Used by nobody it is what it was: code that can't be compiled.
+    await expect(compile(files(''))).rejects.toThrow('`revalidateTag` of "fyrqo/server" needs')
+  })
+
+  test('not what a hook or a guard does', async () => {
+    const files = (code: string) => ({
+      'routes/+page.tsx': `import { auth } from 'auth'\n${code}\nexport default function Page() { return <p /> }`,
+    })
+    const guard = 'export async function guard(ctx) { await auth.check(ctx.request) }'
+    await expect(compile(files(guard))).rejects.toThrow('ctx.request')
+  })
+
+  test('not with what only the program has', async () => {
+    const stops = (code: string, message: string) => expect(one(code)).rejects.toThrow(message)
+    await stops(
+      "import { pay } from 'pay'\nexport const POST = async (ctx) => { await ctx.db.transaction(async (tx) => pay(tx)); return json(1) }",
+      "`POST` can't stay JavaScript beside the program as a whole: a transaction holds",
+    )
+    await stops(
+      "import { pay } from 'pay'\nimport { useStore } from 'fyrqo/store'\nexport const POST = async (ctx) => { useStore(1); return pay(ctx.request) }",
+      '`useStore` of "fyrqo/store" works in the program only',
+    )
+    await stops(
+      "import { pay } from 'pay'\nlet n = 0\nexport const GET = async () => json(n)\nexport const POST = async (ctx) => { n += 1; return pay(ctx.request) }",
+      '`n` is used by compiled code and by `POST`',
+    )
+  })
+
+  describe('beside other loaders of its page', () => {
+    const files = (layout: string, page: string) => ({
+      'routes/+layout.tsx': `${layout}\nexport default function Layout({ children }) { return <main>{children}</main> }`,
+      'routes/+page.tsx': `import { find } from 'pkg'\nexport async function loader(ctx) { const found = await find(ctx.request); ${page} }\nexport default function Page() { return <p /> }`,
+    })
+    const loader = (body: string) => `export async function loader(ctx) { ${body} }`
+
+    test.each([
+      [loader('return { a: ctx.locals.user }'), 'return { b: ctx.locals.user.name.trim() }'],
+      [loader("ctx.locals.theme = 'a'; return {}"), 'return { b: found.id }'],
+      [loader("return { a: ctx.session.get('a') }"), "return { b: ctx.session.get('b') }"],
+      ['', "ctx.session.set('a', 1); return { a: ctx.session.get('a') }"],
+    ])('%s with %s', async (layout, page) => {
+      expect((await compile(files(layout, page))).staying).toEqual([
+        'routes/+page.tsx loader: loader',
+      ])
+    })
+
+    test.each([
+      [loader("ctx.locals.theme = 'a'; return {}"), 'return { b: ctx.locals.theme }', 'locals'],
+      [loader('return { a: ctx.locals.list }'), 'ctx.locals.list.push(1); return {}', 'locals'],
+      [loader("ctx.session.set('a', 1); return {}"), "return ctx.session.get('a')", 'session'],
+      [loader("return { a: ctx.cookies.get('a') }"), "ctx.cookies.set('a', '1')", 'cookies'],
+      [loader('return { a: ctx.locals.user }'), 'await find(ctx); return {}', 'locals'],
+    ])('stops the build: %s with %s', (layout, page, what) =>
+      expect(compile(files(layout, page))).rejects.toThrow(
+        `has its own copy of \`ctx.${what}\` while it runs`,
+      ),
+    )
+  })
+})
+
 describe('the build still stops', () => {
   const stops = (files: Record<string, string>, message: string) =>
     expect(compile(files)).rejects.toThrow(message)
   const get = (body: string, top = '') => ({
     [ROUTE]: `${SERVER}${top}\nexport const GET = async (ctx) => { ${body} }`,
+  })
+  /** The same in a hook, which runs in the program and does not stay as a whole. */
+  const hook = (body: string, top = '') => ({
+    [ROUTE]: `${SERVER}${top}\nasync function check(ctx) { ${body} }\nexport const before = [check]\nexport const GET = async () => json(1)`,
   })
 
   test('without the option, as before', async () => {
@@ -215,40 +354,40 @@ describe('the build still stops', () => {
     await expect(compile(files, false)).rejects.toThrow('`marked` comes from "marked"')
   })
 
-  test('for a handler that holds an object of a package', () =>
+  test('for a hook that holds an object of a package', () =>
     stops(
-      get("const c = new Stripe('k'); return json(await c.a())", "import Stripe from 'stripe'"),
+      hook("const c = new Stripe('k'); return json(await c.a())", "import Stripe from 'stripe'"),
       'new Stripe()',
     ))
 
   test('for a change of a value of the program', async () => {
-    await stops(get('const xs = [1]; xs.push(2); return json(xs)'), '`.push()`')
+    await stops(hook('const xs = [1]; xs.push(2); return json(xs)'), '`.push()`')
     await stops(
-      get('let n = 1; return json(marked(() => { n = 2 }))', MARKED),
+      hook('let n = 1; return json(marked(() => { n = 2 }))', MARKED),
       '`marked` comes from',
     )
-    await stops(get('const o = {}; Object.assign(o, { a: 1 }); return json(o)'), 'Object.assign')
+    await stops(hook('const o = {}; Object.assign(o, { a: 1 }); return json(o)'), 'Object.assign')
     // Its own words say why: the function may read the variable after it changed.
     const later = 'let n = 1; const f = marked(() => n); n = 2; return json(f)'
-    await stops(get(later, MARKED), 'a function in it reads `n`, which gets other values')
+    await stops(hook(later, MARKED), 'a function in it reads `n`, which gets other values')
   })
 
   test('for a value of Fyrqo that is no plain data', async () => {
     const said = (value: string) => `\`${value}\` is no plain data, so pass on what you need of it`
-    await stops(get('return json(marked(ctx.url))', MARKED), said('ctx.url'))
-    await stops(get('return json(marked({ a: [ctx.url] }))', MARKED), said('ctx.url'))
+    await stops(hook('return json(marked(ctx.url))', MARKED), said('ctx.url'))
+    await stops(hook('return json(marked({ a: [ctx.url] }))', MARKED), said('ctx.url'))
     const caught = (what: string) =>
-      get(`try { await marked(1) } catch (e) { return json(${what}) } return json(1)`, MARKED)
+      hook(`try { await marked(1) } catch (e) { return { locals: { a: ${what} } } }`, MARKED)
     await stops(caught('marked(e)'), said('e'))
     await stops(caught('e.code'), '`code` of a caught error is not portable')
     const answer = "const r = await fetch('https://a.b'); return json(marked(r))"
-    await stops(get(answer, MARKED), said('r'))
+    await stops(hook(answer, MARKED), said('r'))
     const form = 'const f = await ctx.request.formData(); return json(marked(f))'
-    await stops(get(form, MARKED), said('f'))
+    await stops(hook(form, MARKED), said('f'))
     // A function of the app that stays gets plain data too.
     const own = (value: string) => ({
       'lib/a.ts': `${MARKED}\nexport const html = (t: string) => marked(t)`,
-      [ROUTE]: `${SERVER}import { html } from '../../../lib/a.ts'\nexport const GET = async (ctx) => json(html(${value}))`,
+      [ROUTE]: `${SERVER}import { html } from '../../../lib/a.ts'\nasync function check(ctx) { return json(html(${value})) }\nexport const before = [check]\nexport const GET = async () => json(1)`,
     })
     await stops(own('ctx.url'), "`ctx.url` is a value of Fyrqo's own")
     expect((await compile(own('ctx.url.href'))).staying).toEqual(['lib/a.ts html(): html'])
@@ -256,8 +395,8 @@ describe('the build still stops', () => {
 
   test('for the class of a value: a copy has none', () =>
     stops(
-      get(
-        'try { return json(await s.a()) } catch (e) { return json(e instanceof Stripe.Failed) }',
+      hook(
+        'try { await s.a() } catch (e) { return { locals: { a: e instanceof Stripe.Failed } } }',
         "import Stripe from 'stripe'\nconst s = new Stripe('k')",
       ),
       'it asks for the class of a value',

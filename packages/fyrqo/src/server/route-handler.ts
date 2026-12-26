@@ -20,7 +20,6 @@ import {
   type LayoutModule,
   type RequestContext,
   type RouteDef,
-  type RouteInfo,
   runBefore,
   withPluginValues,
 } from '#router'
@@ -31,6 +30,8 @@ import { rateLimiter } from './app-options.ts'
 import type { App, HookContext, SearchParser } from './app-types.ts'
 import type { BuiltinCode } from './builtins.ts'
 import { waitUntil } from './cache.ts'
+import { NO_ROUTE } from './context.ts'
+import { isResponse, noResponse } from './endpoint-answer.ts'
 import { ANY_ROUTE, type ReportTarget } from './inventory.ts'
 import { timed } from './observe.ts'
 import { fromThrown, type PageContext } from './pages.ts'
@@ -42,7 +43,6 @@ import type { securityCode } from './security.ts'
 const ENDPOINT_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
 
 /** The context of a request no route matched (an error page for it): no params, `ctx.route.id` is `null`. */
-export const NO_ROUTE: RouteInfo = Object.freeze({ id: null })
 export const unrouted = (base: HookContext): RequestContext =>
   withPluginValues({ ...base, params: {}, search: {}, route: NO_ROUTE })
 
@@ -246,20 +246,8 @@ async function callEndpoint(fn: EndpointHandler, ctx: RequestContext): Promise<R
   // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
   const codecs = codecsOf(ctx)
   if (codecs) return codecs.respond(out)
-  throw new TypeError(
-    `${ctx.request.method} ${ctx.route.id} returned ${named(out)}, not a Response. For data, return json(data).`,
-  )
+  throw noResponse(ctx, out)
 }
-
-const named = (value: unknown): string => {
-  if (value == null) return 'nothing'
-  if (Array.isArray(value)) return 'an array'
-  return typeof value === 'object' ? 'an object' : `a ${typeof value}`
-}
-
-/** Whether a handler returned a `Response`: the host's own, or that of a package with another `fetch`. */
-const isResponse = (value: unknown): value is Response =>
-  value instanceof Response || Object.prototype.toString.call(value) === '[object Response]'
 
 /** A channel connection's `before` hooks: the answer of one that refused it, else `undefined`. */
 async function channelHooks(

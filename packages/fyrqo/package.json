@@ -26,7 +26,8 @@
     "./bin/**",
     "./src/cli/**",
     "./src/dom/loader.ts",
-    "./src/dom/loader-router.ts"
+    "./src/dom/loader-router.ts",
+    "./src/serve/beside-first.ts"
   ],
   "repository": {
     "type": "git",

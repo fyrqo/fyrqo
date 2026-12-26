@@ -13,6 +13,8 @@ export const BESIDE_START_TIMEOUT = 30_000
 export const BESIDE_FRAME_BYTES = 32 * 1024 * 1024
 /** Names of errors from JavaScript that a Rust server keeps. An error with one more is an `Error`. */
 export const BESIDE_ERROR_NAMES = 1000
+/** Bytes of a response's body that a route in JavaScript sends before the visitor has read some of them. */
+export const BESIDE_WINDOW = 256 * 1024
 
 /** What a Rust build does with code it can't compile: `beside` keeps it JavaScript, `refuse` stops the build. */
 export const BACKEND_JAVASCRIPT = 'beside' as const

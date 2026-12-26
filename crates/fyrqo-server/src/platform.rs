@@ -15,8 +15,8 @@ pub struct ServerPlatform {
     pub client: Option<String>,
     /// This request's id (`requestId`), when the server makes them.
     pub request_id: Option<String>,
-    /// The request's trace id, with `telemetry` on.
-    pub trace_id: Option<String>,
+    /// The request's trace, with `telemetry` on.
+    pub trace: Option<Arc<fyrqo::trace::TraceContext>>,
     /// What the server wants told of this request (the matched route, the phases).
     pub observe: fyrqo::timing::Observe,
     /// A mutual-TLS connection's verified client certificate (`ctx.tls.peer`).
@@ -43,7 +43,7 @@ impl ServerPlatform {
             tasks,
             client: None,
             request_id: None,
-            trace_id: None,
+            trace: None,
             observe: fyrqo::timing::Observe::default(),
             peer: None,
             gone: None,
@@ -94,6 +94,17 @@ impl Platform for ServerPlatform {
             None => fyrqo::beside::none(id),
         }
     }
+    fn beside_route(
+        &self,
+        id: &'static str,
+        request: Vec<u8>,
+    ) -> BoxFuture<'static, fyrqo::Result<fyrqo::beside::Line>> {
+        let _ = id;
+        match &self.beside {
+            Some(beside) => beside.route(request),
+            None => fyrqo::beside::no_route(),
+        }
+    }
     fn timer(&self, ms: u64, task: BoxFuture<'static, ()>) -> Option<fyrqo::platform::Cancel> {
         // Detached, not in `tasks`: a shutdown doesn't wait for the next refresh, it ends with the runtime.
         let task = inherit(task);
@@ -119,7 +130,10 @@ impl Platform for ServerPlatform {
         self.peer.clone()
     }
     fn trace_id(&self) -> Option<String> {
-        self.trace_id.clone()
+        self.trace.as_ref().map(|trace| trace.trace_id.clone())
+    }
+    fn trace(&self) -> Option<Arc<fyrqo::trace::TraceContext>> {
+        self.trace.clone()
     }
     fn can_upgrade(&self) -> bool {
         true

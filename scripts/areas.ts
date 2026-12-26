@@ -123,6 +123,8 @@ export const AREAS = {
     listen: 'listen.ts',
     // What the build's `beside.js` runs in Bun, next to a Rust server.
     beside: 'beside.ts',
+    // Its part for whole routes, which only an app that has some bundles.
+    'beside-route': 'beside-route.ts',
     // How a proxy's headers are read, for a host whose function reads them itself (AWS Lambda).
     proxy: 'proxy.ts',
     types: 'types.ts',
@@ -131,8 +133,14 @@ export const AREAS = {
     runtime: 'runtime.ts',
     // `cache`: which `Cache-Control` forbids a shared copy (Vercel's prerender function).
     cache: 'cache.ts',
+    // What a route in JavaScript beside a Rust server is run with: the server's own parts.
+    context: 'context.ts',
     cookies: 'cookies.ts',
+    disconnect: 'disconnect.ts',
+    'endpoint-answer': 'endpoint-answer.ts',
+    rules: 'rules.ts',
     session: 'session.ts',
+    'session-owner': 'session-owner.ts',
     // `fyrqo/plugins`: the built-in plugins, made by the config (RFC 0031 §1).
     'builtin-plugins': 'builtin-plugins.ts',
   },

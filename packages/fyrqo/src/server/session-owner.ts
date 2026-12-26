@@ -138,6 +138,14 @@ export function ownersOf(kv: () => Marks, options: OwnersOptions): Owners {
   return owners
 }
 
+/** The stores of a program that ends sessions itself, by their `ctx.kv`: how it is asked. */
+const programs = new WeakMap<object, (owner: string) => Promise<unknown>>()
+
+/** Has `endSessions` ask `end` for contexts with this `ctx.kv`: a route beside a Rust server. */
+export function endsWith(kv: object, end: (owner: string) => Promise<unknown>): void {
+  programs.set(kv, end)
+}
+
 /**
  * Ends all sessions of `owner`, as `regenerate({ owner })` named them, on every device: their next request has none. It
  * works wherever there is a `ctx.kv`: in an action, a webhook, a job. `ctx.session.regenerate({ others: 'end' })` keeps
@@ -149,6 +157,11 @@ export async function endSessions(
 ): Promise<void> {
   const whose = checked(owner)
   const { kv } = ctx
+  const program = programs.get(kv)
+  if (program) {
+    await program(whose)
+    return
+  }
   const home = [...homes].find((owners) => owners.in(kv))
   // A `ctx.kv` of no app here (a test's): kept for the longest that a session of this process can live.
   const maxAge = Math.max(SESSION_MAX_AGE, ...[...homes].map((owners) => owners.maxAge))
@@ -228,5 +241,5 @@ export class Claim {
   }
 }
 
-const NO_OWNER =
+export const NO_OWNER =
   '[fyrqo] ctx.session: this session has no owner, so nobody knows the others. Name the owner at the sign-in: `await ctx.session.regenerate({ owner: user.id })`.'

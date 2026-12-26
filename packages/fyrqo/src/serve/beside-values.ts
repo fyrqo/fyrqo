@@ -19,6 +19,10 @@ const NUMBER = 4
 const TEXT = 5
 const LIST = 6
 const OBJECT = 7
+/** Only with a request: a file of a validated form, from Rust. */
+const FILE = 8
+/** Only from a route: data that is still to come, by its number. */
+const PROMISE = 9
 
 /** The bytes before the payload of a frame: its length and the number of the call. */
 export const HEAD = 8
@@ -57,6 +61,15 @@ export function kindOf(value: unknown): string {
   return named((typeof made === 'function' && made.name) || 'object of a class')
 }
 
+export function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'then' in value &&
+    typeof value.then === 'function'
+  )
+}
+
 /** Writes frames and values, one behind the other. */
 export class Writer {
   bytes: Buffer = Buffer.allocUnsafeSlow(ROOM)
@@ -66,6 +79,8 @@ export class Writer {
   /** The lists and objects around the value that is written now, and the way to it. */
   readonly #open = new Set<object>()
   #path: (string | number)[] = []
+  /** Gives a promise its number, where data may hold some. */
+  later: ((promise: PromiseLike<unknown>) => number) | undefined
 
   /** Begins the frame of an answer to `call`: its length, which `end` fills in, and the call. */
   begin(call: number): void {
@@ -119,6 +134,18 @@ export class Writer {
   length(value: number): void {
     this.room(4)
     this.at = this.bytes.writeUInt32LE(value, this.at)
+  }
+
+  text(value: string): void {
+    this.#text(value)
+  }
+
+  /** Bytes as they are. */
+  raw(bytes: Uint8Array): void {
+    this.#within(bytes.length)
+    this.room(bytes.length)
+    this.bytes.set(bytes, this.at)
+    this.at += bytes.length
   }
 
   #refuse(what: string): never {
@@ -178,8 +205,13 @@ export class Writer {
 
   #inside(value: object): void {
     if (this.#open.has(value)) this.#refuse('an object that is inside itself')
-    this.#open.add(value)
     this.#within(5)
+    if (this.later && isThenable(value)) {
+      this.byte(PROMISE)
+      this.length(this.later(value))
+      return
+    }
+    this.#open.add(value)
     if (Array.isArray(value)) this.#list(value)
     else if (isPlainObject(value)) this.#object(value)
     else this.#refuse(kindOf(value))
@@ -242,6 +274,22 @@ export class Reader {
     return length
   }
 
+  byte(): number {
+    return this.#bytes[this.at++] ?? 0
+  }
+
+  /** All that is left, in memory of its own: that of the socket is used again. */
+  rest(): Buffer<ArrayBuffer> {
+    return this.#take(this.#bytes.length - this.at)
+  }
+
+  #take(size: number): Buffer<ArrayBuffer> {
+    const taken = Buffer.allocUnsafeSlow(size)
+    this.#bytes.copy(taken, 0, this.at, this.at + size)
+    this.at += size
+    return taken
+  }
+
   text(): string {
     const from = this.at + 4
     const to = from + this.length()
@@ -271,9 +319,19 @@ export class Reader {
         return this.#list()
       case OBJECT:
         return this.#object()
+      case FILE:
+        return this.#file()
       default:
         throw new Error(`[fyrqo] ${what} begins no value`)
     }
+  }
+
+  #file(): File {
+    const name = this.text()
+    const type = this.text()
+    const lastModified = this.#bytes.readDoubleLE(this.at)
+    this.at += 8
+    return new File([this.#take(this.length())], name, { type, lastModified })
   }
 
   #list(): unknown[] {

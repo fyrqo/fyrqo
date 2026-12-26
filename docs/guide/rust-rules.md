@@ -269,6 +269,7 @@ Not compiled:
 | `ctx.signal` other than for a `fetch` | `const { signal } = ctx` | `ctx.signal` is portable as the `signal` of a `fetch`: the Rust runtime ends a run that is out of time where it waits. |
 | The request in `head` |  | `head` has no `cookies` on the Rust runtime: return what it needs from the loader, and read it from `data`. |
 | A Worker's binding in `env` of a hook |  | `env.CACHE` (Workers KV) is not portable: on the Rust runtime `env` holds vars and secrets. Use the stores `onStart` and `onStop` get, or a `rust:` function. |
+| Code that needs the request where there is none |  | This needs the request context (`ctx`). |
 | The rest of the context in one variable | `const { url, ...rest } = ctx` | Name each member you take from the context. |
 | Other members of a connection | `export function open(conn) { const a = [conn.socket] }` | `conn.socket` is not part of the portable connection API. |
 | Other methods of a connection | `export function open(conn) { conn.ping() }` | `conn.ping()` is not part of the portable connection API. |

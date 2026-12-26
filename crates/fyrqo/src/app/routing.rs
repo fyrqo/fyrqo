@@ -114,6 +114,8 @@ impl Ctx {
         Arc::new(Ctx {
             method: self.method.clone(),
             url: self.url.clone(),
+            asked: self.asked.clone(),
+            sent: self.sent.clone(),
             headers: self.headers.clone(),
             params,
             route_id,

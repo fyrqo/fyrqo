@@ -5,7 +5,7 @@
  */
 
 /** Whether `error` is the abort of `request`'s signal because its client went away. */
-export function clientGone(error: unknown, request: Request): boolean {
+export function clientGone(error: unknown, request: Pick<Request, 'signal'>): boolean {
   const signal = request.signal
   if (!signal.aborted) return false
   if (error === signal.reason) return true

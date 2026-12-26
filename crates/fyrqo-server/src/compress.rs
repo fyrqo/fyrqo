@@ -412,11 +412,9 @@ impl Encoder {
     }
 }
 
-type Chunks = std::pin::Pin<Box<dyn futures_util::Stream<Item = Result<Bytes, fyrqo::body::BoxError>> + Send>>;
-
 /// Compresses a stream chunk by chunk, flushing each one so the browser gets it right away.
 pub fn stream_compress(
-    source: Chunks,
+    source: fyrqo::body::Chunks,
     enc: Encoding,
     level: u32,
 ) -> impl futures_util::Stream<Item = Result<Bytes, fyrqo::body::BoxError>> + Send {

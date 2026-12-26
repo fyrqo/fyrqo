@@ -15,7 +15,7 @@ import { nameOf } from '../routes.ts'
 import { Held, PortableError } from '../targets/errors.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { LANGUAGE } from '../targets/rules/language.ts'
-import { type Beside, orStays, stayingBinding, stayingFn } from './beside.ts'
+import { type Beside, bindingBeside, orStays, stayingFn } from './beside.ts'
 import { isCodecLiteral } from './codecs.ts'
 import { constantBinding, fileConstant, stateBinding, TopLevel } from './constants.ts'
 import {
@@ -499,8 +499,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     (d.kind === 'component' || (d.kind === 'fn' && !!d.async)) &&
     callsItself(m, d.name, options.resolve)
   const bind = (m: ModuleScan, d: Decl): Binding => {
-    if (beside?.why(m, d.name))
-      return d.kind === 'fn' ? stayingBinding(m, d) : { kind: 'stays', name: d.name }
+    const beyond = beside && bindingBeside(m, d, beside)
+    if (beyond) return beyond
     const b = bindingFor(m, d)
     return (b.kind === 'fn' || b.kind === 'component') && boxed(m, d)
       ? { ...b, boxed: `super::${m.rust}::${boxedName(declRust(d))}` }
@@ -645,8 +645,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         out.push(...emitStore(store, ctx, scope))
         continue
       }
-      if (beside?.why(scan, d.name)) {
-        out.push(...stayingFn(scan, d))
+      if (beside && bindingBeside(scan, d, beside)) {
+        out.push(...stayingFn(scan, d, beside))
         continue
       }
       if (d.kind === 'const' || d.kind === 'state') {
@@ -749,13 +749,15 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         out.push(
           `pub async fn ${made}(ctx: std::sync::Arc<fyrqo::Ctx>, payload: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { load()?; ${handler(ctx, fn, scope, 'job')} }`,
         )
-      } else if (routeFn) {
+      } else if (routeFn || endpoint) {
+        const emit = () => handler(ctx, fn, scope, endpoint ? 'response' : 'data')
+        // What a guard decides holds for the whole request: it runs in the program.
+        const body =
+          beside && exported !== 'guard'
+            ? beside.route(scan, d, endpoint ? 'endpoint' : 'load', emit)
+            : emit()
         out.push(
-          `pub async fn ${made}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::Value> { load()?; ${handler(ctx, fn, scope, 'data')} }`,
-        )
-      } else if (endpoint) {
-        out.push(
-          `pub async fn ${made}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::Response> { load()?; ${handler(ctx, fn, scope, 'response')} }`,
+          `pub async fn ${made}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::${endpoint ? 'Response' : 'Value'}> { load()?; ${body} }`,
         )
       } else if (hook) {
         out.push(

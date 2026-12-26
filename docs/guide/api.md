@@ -7725,7 +7725,9 @@ function compilePattern(pattern: string): {
 The app's stores for a context (a driver made on first use is made now).
 
 ```ts
-function contextStores(data: Data): ContextStores
+function contextStores(data: {
+    readonly [K in keyof ContextStores]: unknown;
+}): ContextStores
 ```
 
 #### `createMatcher`

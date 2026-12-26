@@ -13,6 +13,7 @@ import {
 import type { ClientManifest } from '../packages/fyrqo/src/spec/types.ts'
 import { compareOwners } from './parity-owners.ts'
 import { apiCases, builtinCases, type Case, headersToCompare, json } from './rust-parity-api.ts'
+import { besideCases } from './rust-parity-beside.ts'
 import { channelScripts, socketEnd, socketFrames } from './rust-parity-channel.ts'
 
 const dir = resolve(process.argv[2] ?? 'examples/basic')
@@ -52,6 +53,9 @@ if (crates.some((c) => c.exports.length > 0)) {
 
 // The session keys both runtimes read (`app.session` in examples/basic): a cookie one seals, the other opens.
 process.env.SESSION_SECRET ??= 'parity-session-key-0123456789abcdef'
+// Bun leaves the type of a text out of a response's headers, which the standard and the native server have.
+const { noteResponses } = await import('../packages/fyrqo/src/serve/beside-response.ts')
+noteResponses()
 const { handler } = (await import(join(dist, 'server', 'entry.js'))) as {
   handler: (r: Request, platform?: unknown) => Promise<Response>
 }
@@ -131,6 +135,7 @@ const rustAppCases: Case[] = [
     headers: json,
     body: JSON.stringify({ text: '# Ünï 🎉\n\n<b>a</b> & "b"\u2028\u0000end' }),
   },
+  ...besideCases,
   // The tenant plugin (RFC 0031): `ctx.tenant` from a header, its rule (`required`, and `null` off), its `after`.
   { path: '/api/tenant' },
   { path: '/api/tenant', headers: { 'x-tenant-id': 'acme' } },
@@ -475,6 +480,8 @@ if (basic) await serverTiming()
 if (basic) failed += await compareOutbound(handler, origin, upstream.url)
 if (translated) await i18nOnly()
 if (dir.endsWith(join('examples', 'rust-app'))) {
+  const { compareBeside } = await import('./parity-beside.ts')
+  failed += await compareBeside(handler, origin)
   const { compareOperations } = await import('./parity-operations.ts')
   failed += await compareOperations(handler, askRust)
   failed += await compareOwners(

@@ -1623,18 +1623,23 @@ impl App {
     /// one in its handlers, in the work it leaves behind and in the body it streams.
     pub async fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> Response {
         crate::platform::adopt(&platform);
-        let work = std::pin::pin!(self.answer(request, platform.clone()));
+        let sent = self.inner.beside.is_some().then(crate::beside::Sent::default);
+        let work = std::pin::pin!(self.answer(request, platform.clone(), sent.clone()));
+        // Dropped with this future as well, before the work in it: a body that is dropped then was the visitor's.
+        let _sent = crate::beside::OnceSent(sent);
         let response = crate::platform::scope(platform.clone(), work).await;
         // Whoever made the answer: Workers throw at a body with such a status, and a server would send it.
         let bodiless = crate::response::null_body_status(response.status());
-        response.map(|body| match body {
-            _ if bodiless => Body::Empty,
-            Body::Stream(chunks) => Body::stream(crate::platform::scope(platform, chunks)),
-            whole => whole,
-        })
+        let scoped = |chunks| crate::platform::scope(platform, chunks);
+        response.map(|body| if bodiless { Body::Empty } else { body.through(scoped) })
     }
 
-    async fn answer(&self, request: Request, platform: Arc<dyn Platform>) -> Response {
+    async fn answer(
+        &self,
+        request: Request,
+        platform: Arc<dyn Platform>,
+        sent: Option<crate::beside::Sent>,
+    ) -> Response {
         // Hosts that never called `start` or `init` (Workers, tests) run them with the first request, and again with
         // the next one after a failure.
         let (life, init) = (&self.inner.life_started, &self.inner.started);
@@ -1679,11 +1684,15 @@ impl App {
         // apply), and routes see the path without its slash.
         let nav_origin = parts.headers.contains_key(d::NAV_HEADER).then(|| url.origin());
         let slash = slash_redirect(&mut url, crate::paths::slash_mode(inner.options.trailing_slash));
+        let asked = (target.split('?').next() != Some(url.pathname.as_str()))
+            .then(|| Arc::from(Url::new(&scheme, &host, &target).href()));
         let method = parts.method.clone();
         let req_headers = parts.headers.clone();
         #[cfg(feature = "security-headers")]
         let host = platform.clone();
         let mut ctx = Ctx::new(parts, url, body, platform);
+        ctx.asked = asked;
+        ctx.sent = sent;
         // What the server in front asked to be told, or in dev `Server-Timing`: nothing made otherwise.
         let observed =
             crate::timing::Observed::new(ctx.platform.observe(), inner.dev(), || ctx.platform.now_ms()).map(Arc::new);
@@ -2408,12 +2417,10 @@ impl Inner {
     /// server closes the connection without a word to the app.
     fn watched(self: &Arc<Self>, response: Response, ctx: &Arc<Ctx>) -> Response {
         let (app, ctx, status) = (self.clone(), ctx.clone(), response.status().as_u16());
-        response.map(|body| match body {
-            Body::Stream(chunks) => Body::stream(chunks.inspect_err(move |e| {
-                app.report(&e.to_string(), &ctx, "stream", status, "an answer broke off half-way");
-            })),
-            whole => whole,
-        })
+        let told = move |e: &crate::body::BoxError| {
+            app.report(&e.to_string(), &ctx, "stream", status, "an answer broke off half-way");
+        };
+        response.map(|body| body.through(|chunks| chunks.inspect_err(told)))
     }
 
     /// An endpoint's handler for `method`, after its `route()` input is validated; with its `cache` when the

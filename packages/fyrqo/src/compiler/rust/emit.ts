@@ -148,7 +148,7 @@ export type Binding =
   | { kind: 'npm'; source: string; whole?: true }
   | { kind: 'enum' }
   /** A constant that stays JavaScript beside the program (`beside.ts`). */
-  | { kind: 'stays'; name: string }
+  | { kind: 'stays'; name: string; why?: PortableError }
   | { kind: 'state'; rust: string; init: string }
   /** `preference()` from `fyrqo/store`: its `.value` is the reader's, read while rendering. */
   | { kind: 'preference'; name: string }
@@ -615,6 +615,7 @@ export class Emitter {
       case 'npm':
         return this.fail(e, foreign(name, b))
       case 'stays':
+        if (b.why) throw b.why
         return this.fail(e, BESIDE.constant(name))
       case 'closure':
         return this.fail(e, LANGUAGE.functionName(name))
@@ -785,6 +786,7 @@ export class Emitter {
       if (b?.kind === 'component') this.fail(e, COMPONENTS.call())
       if (b?.kind === 'resolve') this.fail(e, CONTEXT.resolveAwait())
       if (b?.kind === 'npm') this.fail(e, foreign(name, b))
+      if (b?.kind === 'stays' && b.why) throw b.why
       if (b) this.fail(e, LANGUAGE.calledHere(name))
       return this.globalCall(name, e, scope)
     }

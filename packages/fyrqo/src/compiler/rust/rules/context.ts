@@ -137,7 +137,7 @@ export const CONTEXT = {
     ),
     (name: string) => `\`${name}\` takes the \`ctx\` first.`,
   ),
-  needsContext: mistake(
+  needsContext: refused(
     'code that needs the request where there is none',
     inModule(
       "import { revalidatePath } from 'fyrqo/server'\nexport const f = async () => await revalidatePath('/')",

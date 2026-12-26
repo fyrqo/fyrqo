@@ -69,8 +69,8 @@ On a server or in a container it stays JavaScript. The unit is the smallest one 
 2. **A function**, when its arguments and its result are plain data and the code that calls it can wait for the answer.
    The program calls it over a local socket.
 3. **Otherwise the function that calls it**, by the same rule, and so on upwards.
-4. **At the top, the route.** A route whose loader, action, endpoint or page holds such code is answered by the
-   JavaScript server that Fyrqo already builds for the app. The program passes the request on.
+4. **At the top, the handler.** One method of an endpoint, a loader or an action that holds such code runs in the
+   JavaScript beside the program, which passes the request on.
 
 The app looks the same from outside in each case. Every value is checked when it crosses: one that is not plain data is an
 error that names it, never a changed value. A function that declares its result type in plain types has its answer
@@ -94,10 +94,23 @@ Three things need care, and an app that would behave differently is refused with
 
 An island whose HTML the target can't make is sent without it, as today.
 
-**The first version** has units 1 to 3. Until the rest is built, the build stops, with the reason, at a handler that would
-have to stay as a whole (unit 4), at code there that needs the request or a store, and at state that both sides would keep.
-An answer is checked to be plain data, and not yet against the declared type: as on the TypeScript runtime, a type that
-says something else than the function gives is not noticed.
+**The first version** had units 1 to 3. An answer is checked to be plain data, and not yet against the declared type: as
+on the TypeScript runtime, a type that says something else than the function gives is not noticed.
+
+**Unit 4 is a handler**, not all of a route: one method of an endpoint, a loader or an action. It is the smallest unit
+that gets the request, and the one that can be exact. The program does everything around it as for a compiled one, so
+hooks, guards, limits, conditional requests, error pages and logs have one implementation. Passing the request on to the
+whole JavaScript server would run the hooks again, or that server would have to be told to leave them out.
+
+- The request and what hooks have put into it cross as one frame, bodies follow piece by piece, and either side asks for
+  more when it has read what it got. The context there is the TypeScript runtime's own, on stores that ask the program.
+- The session, `ctx.locals` and cookies are copies. What the handler does to them is told to the program in order, before
+  its answer. Loaders of one page run at once, so the build stops where one that stays and another one use the same of
+  these and one changes it.
+- A database that both sides could open is asked for through the program too (`ctx.db`): one pool, one place for its
+  limits, and SQLite in memory is one database. A transaction would hold a connection for a process that can end in the
+  middle of it, so it is refused. A client that a package makes itself is in the JavaScript alone.
+- A page's own function, hooks, guards, channels and jobs do not stay as a whole. They call pieces that do.
 
 ### 5. npm packages
 

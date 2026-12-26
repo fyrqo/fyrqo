@@ -2,6 +2,9 @@
 //! side ends. `packages/fyrqo/test/serve/beside.test.ts` has what the JavaScript side does by itself.
 #![cfg(all(unix, feature = "beside"))]
 
+#[path = "beside/routes.rs"]
+mod routes;
+
 use fyrqo::answers::{Exit, given};
 use fyrqo::app::{EndpointModule, handler_fn};
 use fyrqo::{App, AppBuilder, Error, Route, Value};
@@ -40,7 +43,7 @@ impl Files {
         std::fs::create_dir_all(&dir).unwrap();
         let src = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/fyrqo/src");
         let imports = format!(
-            "import {{ serveBeside }} from '{src}/serve/beside.ts'\nimport {{ error, notFound, redirect }} from '{src}/server/responses.ts'\n"
+            "import '{src}/serve/beside-first.ts'\nimport {{ serveBeside }} from '{src}/serve/beside.ts'\nimport {{ besideRoutes }} from '{src}/serve/beside-route.ts'\nimport {{ error, notFound, redirect }} from '{src}/server/responses.ts'\n"
         );
         std::fs::write(dir.join("beside.js"), imports + code).unwrap();
         Files(dir)

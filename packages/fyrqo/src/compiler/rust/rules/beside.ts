@@ -22,4 +22,9 @@ export const BESIDE = {
     (name: string, by: string) =>
       `\`${name}\` is used by compiled code and by \`${by}\`, which stays JavaScript: each would have its own copy. Pass its value to \`${by}\`, or keep it in a store such as \`ctx.kv\`.`,
   ),
+  together: refusedElsewhere(
+    'loaders that change the same part of a request at the same time, when one stays JavaScript',
+    (what: string, other: string) =>
+      `This loader stays JavaScript and has its own copy of \`ctx.${what}\` while it runs. The loader of ${other} runs at the same time, and one of them changes it. Do it in a \`before\` hook, or in one loader.`,
+  ),
 } as const

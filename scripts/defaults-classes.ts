@@ -527,6 +527,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   BESIDE_FRAME_BYTES: fixed(
     'Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body.',
   ),
+  BESIDE_WINDOW: fixed(
+    'Bounds what a stream of a JavaScript route holds for a slow visitor. Four pieces of 64 KiB, so a fast one does not wait.',
+  ),
   JOBS_LEASE_MARGIN: fixed(
     "Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job.",
   ),

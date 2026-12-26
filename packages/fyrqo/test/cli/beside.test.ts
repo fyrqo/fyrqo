@@ -9,6 +9,7 @@ import { besideNotes, buildBeside, staysBeside } from '../../src/cli/beside.ts'
 import { loadConfig } from '../../src/cli/config.ts'
 import { checkPortable } from '../../src/cli/rust.ts'
 import { compileRustApp } from '../../src/compiler/rust/index.ts'
+import { CALL, writeHead } from '../serve/beside-program.ts'
 
 const roots: string[] = []
 afterAll(() => {
@@ -49,27 +50,21 @@ function bytesOf(value: unknown): Buffer {
   return Buffer.from(out.bytes.subarray(HEAD, out.at))
 }
 
-/** Runs a built `beside.js` as the Rust server does, and gives what each call answers. */
-async function run(file: string, calls: [id: string, ...args: unknown[]][]): Promise<unknown[]> {
+/** Runs a built `beside.js` as the Rust server does: sends the frames, and gives the first `count` that come back. */
+async function talk(file: string, sent: Buffer[], count: number): Promise<Buffer[]> {
   const unix = join(dirname(file), 'test.sock')
   const { promise, resolve } = Promise.withResolvers<void>()
-  const answers: unknown[] = []
+  const answers: Buffer[] = []
   const receive = frames((_, payload) => {
-    // The first frame says that it is ready. An answer begins with how it went: 0 for a value.
-    if (payload.length)
-      answers.push(payload[0] ? 'failed' : new Reader(payload.subarray(1)).value())
-    if (answers.length === calls.length) resolve()
+    // The first frame says that it is ready.
+    if (payload.length && answers.length < count) answers.push(Buffer.from(payload))
+    if (answers.length === count) resolve()
   })
   const server = Bun.listen({
     unix,
     socket: {
       open(socket) {
-        for (const [i, [id, ...args]] of calls.entries()) {
-          const name = Buffer.from(id)
-          const values = args.map(bytesOf)
-          const call = Buffer.concat([count(name.length), name, count(args.length), ...values])
-          socket.write(Buffer.concat([count(call.length), count(i + 1), call]))
-        }
+        for (const frame of sent) socket.write(frame)
       },
       data: (_, chunk) => receive(chunk),
     },
@@ -89,6 +84,27 @@ async function run(file: string, calls: [id: string, ...args: unknown[]][]): Pro
     proc.kill()
     server.stop(true)
   }
+}
+
+/** The first frame of a request for /api/x, whose handler stays. */
+function asking(method: string): Buffer {
+  const out = new Writer()
+  out.begin(CALL)
+  writeHead(out, `src/routes/api/x/+server.ts#${method}`, { url: 'http://acme.test/api/x' })
+  out.end()
+  return Buffer.from(out.bytes.subarray(0, out.at))
+}
+
+/** What each call answers. An answer begins with how it went: 0 for a value. */
+async function run(file: string, calls: [id: string, ...args: unknown[]][]): Promise<unknown[]> {
+  const sent = calls.map(([id, ...args], i) => {
+    const name = Buffer.from(id)
+    const values = args.map(bytesOf)
+    const call = Buffer.concat([count(name.length), name, count(args.length), ...values])
+    return Buffer.concat([count(call.length), count(i + 1), call])
+  })
+  const answers = await talk(file, sent, calls.length)
+  return answers.map((a) => (a[0] ? 'failed' : new Reader(a.subarray(1)).value()))
 }
 
 const PAGE = `import { setMark, shout } from 'shout'
@@ -131,6 +147,30 @@ describe('the JavaScript beside a Rust server', () => {
     expect(existsSync(file)).toBe(false)
   })
 
+  test('has the handlers that stay as a whole', async () => {
+    const config = await app({
+      'node_modules/shout/index.js':
+        'exports.answer = async (request) => new Response(new URL(request.url).pathname + "!", { headers: { "x-by": "shout" } })',
+      'src/routes/api/x/+server.ts': `import { answer } from 'shout'
+export const GET = (ctx) => answer(ctx.request)
+export const POST = () => new Response('compiled')
+`,
+    })
+    const { root, srcDir } = config
+    const { staying } = await compileRustApp({ root, srcDir, beside: true })
+    const [first, ...pieces] = besideNotes(root, staying)
+    expect(first).toStartWith('1 piece of code')
+    expect(pieces).toEqual([expect.stringContaining('src/routes/api/x/+server.ts:2 GET: ')])
+    await buildBeside(config, staying, () => {})
+
+    const file = join(config.outDir, 'server', 'beside.js')
+    const [answer = Buffer.alloc(0)] = await talk(file, [asking('GET')], 1)
+    // An answer (0) that is a response (4).
+    expect([...answer.subarray(0, 2)]).toEqual([0, 4])
+    for (const part of ['x-by', 'shout', 'text/plain;charset=UTF-8', '/api/x!'])
+      expect(answer.toString()).toContain(part)
+  })
+
   test('calls the functions of `.duo` files', async () => {
     const compiler = JSON.stringify(join(import.meta.dir, 'fixtures/duoryn.mjs'))
     const page =
@@ -150,6 +190,33 @@ describe('the JavaScript beside a Rust server', () => {
     await buildBeside(config, staying, () => {})
     const [unit] = [...(staying?.units.values() ?? [])].flat()
     expect(await run(join(config.outDir, 'server/beside.js'), [[unit?.id ?? '', 3]])).toEqual([5])
+  })
+
+  test('has the handlers that call the functions of `.duo` files', async () => {
+    const compiler = JSON.stringify(join(import.meta.dir, 'fixtures/duoryn.mjs'))
+    const config = await app(
+      {
+        'node_modules/shout/index.js':
+          'exports.answer = async (request, n) => new Response(new URL(request.url).pathname + n)',
+        'src/routes/api/x/+server.ts': `import { total } from 'duo:prices'
+import { answer } from 'shout'
+export const GET = async (ctx) => answer(ctx.request, await total(3, 2))
+`,
+        'src/prices.duo': 'fn total(a: Int, b: Int) -> Int { return a + b }',
+      },
+      `export default { duoryn: { compiler: ${compiler} } }`,
+    )
+    const { root, srcDir } = config
+    const { staying } = await compileRustApp({ root, srcDir, beside: true })
+    expect(besideNotes(root, staying)).toEqual([
+      expect.stringContaining('1 piece of code'),
+      expect.stringContaining('src/routes/api/x/+server.ts:3 GET: '),
+    ])
+    await buildBeside(config, staying, () => {})
+    const file = join(config.outDir, 'server', 'beside.js')
+    const [answer = Buffer.alloc(0)] = await talk(file, [asking('GET')], 1)
+    expect([...answer.subarray(0, 2)]).toEqual([0, 4])
+    expect(answer.toString()).toEndWith('/api/x5')
   })
 
   test('has no place in every build, and the build says why', async () => {
