@@ -1,5 +1,35 @@
 # fyrqo
 
+## 0.29.0
+
+### Minor Changes
+
+- 6d72f37: Name the system the server runs on when the build runs on another one: `backend: { system: 'linux-arm64' }`, `system` of a named app, or `fyrqo build --system linux-arm64`. It decides how the Rust server, `rust:` functions and `.duo` files are built. Rust compiles for another system with the target, linker and C compiler that you have installed; without them the build says what is missing. An adapter can say the system of its host (`system`). Without the setting nothing changes. A build with `rust:` functions now prints a line that says how they run.
+- 3c66269: A Rust server calls the functions of `.duo` files itself, in the program beside it, where Duoryn has a native form (`linux-x64`). An app whose other code compiles to Rust needs no Bun on the server for them any more. In `catch`, `failed` of a `DuorynError` compiles too. In an app's own crates, `Error::failed()` says the same. The server and the JavaScript beside it share the limit of `duoryn.processes`, and each process of them has at least one.
+  
+  Changes (Rust): on `linux-x64`, a Rust server has one file `fyrqo-duoryn` next to it in place of WebAssembly in the JavaScript beside it, and starts one process of it with itself. If that file is missing or is not made for the system, the server does not start, and says why.
+  
+  **What to do:** copy the output folder with its file permissions, because the server has to start that file. The server needs a temporary folder that it can write to.
+- a04e635: Experimental: the functions of `.duo` files run in a program beside the server where Duoryn has a native form: on Linux with an x86-64 processor (`linux-x64`, also Alpine), for Bun, Node and Deno. The server starts it with the first call, talks to it over a local socket and ends it with itself. Its functions may use files, the network and databases, and run at the same time as the server and each other. `duoryn.processes` sets how many processes there are at most in the whole server, `duoryn.timeLimit` how long a call may take (30 seconds without it). Everywhere else, and in islands, the functions run as WebAssembly as before, with the same results. The build picks the form and prints it for each file, such as `lib/prices.duo: program (linux-x64)`. It stops for a function that needs what the server's form has not, and names the function and what it needs.
+  
+  Changes (Languages): on `linux-x64` with Bun, Node and Deno, the build writes one file `fyrqo-duoryn` next to the server's code, and no `.wasm` files for the server.
+  
+  **What to do:** copy the output folder with its file permissions, because the server has to start that file. The server needs a temporary folder that it can write to. Deno with single permissions needs `--allow-run` and `--allow-write` too.
+  
+  Changes (Languages): on `linux-x64` with Bun, Node and Deno, a call no longer holds up the server's own thread. One that takes longer than `duoryn.timeLimit` fails with an error that names the setting, where an endless loop stopped the server before. A mistake in a function still fails its call with a `DuorynError` whose `failed` is `true`. It now ends the process it ran in, and the calls in other processes go on.
+  
+  **What to do:** set `duoryn.timeLimit` when a call may take longer than 30 seconds.
+- 6b51e1a: `backend: { processes: 2 }` runs the JavaScript beside a Rust server in more than one Bun process. A call goes to the one with the fewest at work, and one that ends takes only its own calls with it. Each has the modules of the app, and what they keep, for itself.
+
+### Patch Changes
+
+- 5d8c09a: The Rust server resolves `..` after a path segment such as `a:` in an address that also has a character the URL parser rewrites, as the JavaScript server does: `/files/a:\..` is `/files/`. It kept the segment, so the path that the app saw, or was redirected to, had it at its end.
+- eb0d22b: A call of a Duoryn function that stops after it has started another program fails at once, with its reason, on a JavaScript server as on the Rust server. It failed only at `duoryn.timeLimit`, and with one process the calls after it waited until that other program ended.
+- bd86eba: `fyrqo/test/dom`: a request with a form, a file or a `Blob` as its body reaches the app in a test that also has a DOM. The DOM's own `FormData`, `File` and `Blob` replaced those of Bun there, and Bun sent `[object Object]` or `[object Blob]`. A form of the page and its file inputs work as before.
+- 59564b3: `rust:` functions build in the official Rust image for Alpine. The build of the addon failed there, because Rust puts musl's C library into everything it makes, which a library that Node loads can't have.
+- a304648: `fyrqo/test/dom`: a WebSocket that a test opens to a server it has started is no longer refused as one of another site. The DOM's own `WebSocket` replaced that of Bun and named `http://localhost` as its origin. It is Bun's now, as `fetch` was already.
+- ba10339: The Rust server sends what an answer had before its stream broke. When both came at the same moment, the visitor got an empty connection, without the status and the part that was ready. The visitor still sees that the answer is not whole, and `handleError` is told as before.
+
 ## 0.28.0
 
 ### Minor Changes
