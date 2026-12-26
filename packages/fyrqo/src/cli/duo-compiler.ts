@@ -1,0 +1,256 @@
+/**
+ * Duoryn's compiler: where it is, and what it makes of a `.duo` file for JavaScript (a WebAssembly module, the code that
+ * calls it, and its types). An output is kept in the work folder until a file it is made of changes.
+ */
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
+import { basename, dirname, join, relative, resolve } from 'node:path'
+import { codeFrame } from '#compiler/rust'
+import { ENV_DUORYN } from '#config/defaults-duoryn'
+import { isRecord } from '#config/guards'
+import { display } from './boundary.ts'
+import type { ResolvedConfig } from './config.ts'
+
+export type DuoConfig = Pick<ResolvedConfig, 'root' | 'srcDir' | 'workDir' | 'duoryn'>
+
+/** What the compiler made of one `.duo` file. */
+export interface DuoOutput {
+  /** The file's path from `srcDir`, without `.duo`: `lib/prices`. */
+  name: string
+  /** The code that calls the module: `export default load(module)`. */
+  js: string
+  /** The WebAssembly module, a file in the work folder. */
+  wasm: string
+  types: string
+  /** All files it is made of: the `.duo` files, and the settings of packages. Absolute. */
+  sources: string[]
+}
+
+/** A part of the cache's key: another number makes everything anew. */
+const FORMAT = 1
+
+/** A `.duo` file that can't be compiled. */
+export class DuoError extends Error {
+  override name = 'DuoError'
+  constructor(
+    message: string,
+    /** The compiler's code for the mistake, such as `E206`. */
+    readonly code?: string,
+  ) {
+    super(message)
+  }
+}
+
+/** There is no compiler to run. */
+export class NoDuoryn extends Error {
+  override name = 'NoDuoryn'
+}
+
+const HOW =
+  "Get the portable edition, one `.mjs` file, from https://www.duoryn.com/get-started, and name it in fyrqo.config.ts, `duoryn: { compiler: 'tools/duoryn.mjs' }`"
+
+const isFile = (path: string): boolean =>
+  statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
+
+/** The compiler's file: `duoryn.compiler`, then `FYRQO_DUORYN`, then `duoryn` on the PATH. */
+function compilerFile({ root, duoryn }: DuoConfig): string {
+  const named = [
+    ['`duoryn.compiler`', duoryn?.compiler],
+    [ENV_DUORYN, process.env[ENV_DUORYN]],
+  ] as const
+  for (const [by, path] of named) {
+    if (!path) continue
+    const file = resolve(root, path)
+    if (!isFile(file))
+      throw new NoDuoryn(`There is no Duoryn compiler at ${path}, which ${by} names.`)
+    return file
+  }
+  const found = Bun.which('duoryn')
+  if (found) return found
+  throw new NoDuoryn(
+    `\`.duo\` files need the Duoryn compiler, and there is none. ${HOW} or in ${ENV_DUORYN}.`,
+  )
+}
+
+/** Runs the compiler in the app's folder. */
+async function run(
+  file: string,
+  args: string[],
+  root: string,
+): Promise<{ ok: boolean; said: string }> {
+  // The portable edition is JavaScript: this Bun runs it.
+  const command = /\.[cm]?js$/.test(file) ? [process.execPath, file] : [file]
+  try {
+    const child = Bun.spawn([...command, ...args], {
+      cwd: root,
+      env: process.env,
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    const [out, err, status] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    return { ok: status === 0, said: `${err}\n${out}`.trim() }
+  } catch (error) {
+    throw new NoDuoryn(
+      `The Duoryn compiler ${file} could not start: ${error instanceof Error ? error.message : error}`,
+    )
+  }
+}
+
+/** The version of each compiler this process asked, by its file as it was then. */
+const versions = new Map<string, Promise<string>>()
+
+function versionOf(file: string, root: string): Promise<string> {
+  const { mtimeMs, size } = statSync(file)
+  const key = `${file}:${mtimeMs}:${size}`
+  const known = versions.get(key)
+  if (known) return known
+  const asked = run(file, ['--version'], root).then(({ ok, said }) => {
+    if (ok) return said
+    versions.delete(key)
+    throw new NoDuoryn(`${file} is no Duoryn compiler that runs here: ${said}`)
+  })
+  versions.set(key, asked)
+  return asked
+}
+
+/** The packages that `duoryn.toml` in `dir` names, with their places. */
+function packagesIn(dir: string): { file: string; places: Map<string, string> } | undefined {
+  const file = join(dir, 'duoryn.toml')
+  if (!isFile(file)) return undefined
+  const places = new Map<string, string>()
+  let toml: unknown
+  try {
+    toml = Bun.TOML.parse(readFileSync(file, 'utf8'))
+  } catch {
+    // The compiler says what is wrong with it.
+  }
+  const listed = isRecord(toml) && isRecord(toml.dependencies) ? toml.dependencies : {}
+  for (const [name, of] of Object.entries(listed)) {
+    const path = isRecord(of) ? of.path : of
+    if (typeof path === 'string') places.set(name, resolve(dir, path))
+  }
+  return { file, places }
+}
+
+/**
+ * The files that `entry` is made of, with their text. It is read without the compiler, whose portable edition does not
+ * list them: a file more than it uses (a `use` in a comment) only makes the output anew once too often.
+ */
+export function duoSources(entry: string): Map<string, string> {
+  const found = new Map<string, string>()
+  const waiting = [entry]
+  const add = (file: string): void => {
+    if (!found.has(file)) found.set(file, readFileSync(file, 'utf8'))
+  }
+  const lock = join(dirname(entry), 'duoryn.lock')
+  if (isFile(lock)) add(lock)
+  for (const file of waiting) {
+    if (found.has(file)) continue
+    add(file)
+    const dir = dirname(file)
+    const settings = [packagesIn(dir), packagesIn(dirname(dir))].filter((s) => s !== undefined)
+    for (const { file: toml } of settings) add(toml)
+    for (const [, name = ''] of (found.get(file) ?? '').matchAll(/\buse\s+([\w./-]+)/g)) {
+      const places = [join(dir, name), join(dirname(entry), name)]
+      for (const { places: packages } of settings) {
+        const at = packages.get(name)
+        if (at) places.push(at, join(at, 'src/lib'))
+      }
+      for (const place of places)
+        for (const path of [place, `${place}.duo`])
+          if (path.endsWith('.duo') && isFile(path)) waiting.push(path)
+    }
+  }
+  return found
+}
+
+/** `src/lib/prices.duo:4:7  E206  type mismatch: …`: how the compiler says it. */
+const MISTAKE = /^(.+?):(\d+):(\d+)\s+(E\d+)\s+(.+)$/m
+
+function mistake(root: string, entry: string, said: string): DuoError {
+  const [, path, line, column, code, text = ''] = MISTAKE.exec(said) ?? []
+  if (!path) return new DuoError(`${display(root, entry)}: Duoryn can't compile this file: ${said}`)
+  const file = resolve(root, path)
+  const [at, from] = [Number(line), Number(column)]
+  const frame = isFile(file) ? `\n${codeFrame(readFileSync(file, 'utf8'), at, from)}` : ''
+  // A path of this machine says nothing more than the one from the app's folder.
+  const reason = text.replaceAll(`${root}/`, '')
+  return new DuoError(`${display(root, file)}:${at}:${from}: ${reason} (${code})${frame}`, code)
+}
+
+/** The outputs this process has given out: a dev server may still load an older one. */
+const used = new Set<string>()
+let runs = 0
+
+/** What the compiler makes of `file` (absolute), from the cache when nothing it is made of has changed. */
+export async function compileDuo(config: DuoConfig, file: string): Promise<DuoOutput> {
+  const { root, srcDir, workDir } = config
+  const compiler = compilerFile(config)
+  const version = await versionOf(compiler, root)
+  const sources = duoSources(file)
+  const name = relative(srcDir, file)
+    .replaceAll('\\', '/')
+    .replace(/\.duo$/, '')
+  const parts = [...sources].map(([path, text]) => [relative(root, path), text])
+  const key = Bun.SHA256.hash(JSON.stringify([FORMAT, version, name, parts]), 'hex').slice(0, 16)
+  const cache = join(workDir, 'cache', 'duo')
+  const slug = duoSlug(name)
+  const dir = join(cache, `${slug}-${key}`)
+  used.add(dir)
+  if (!existsSync(dir)) {
+    const made = `${dir}.${process.pid}.${++runs}`
+    mkdirSync(made, { recursive: true })
+    try {
+      await build(config, compiler, file, made)
+      try {
+        renameSync(made, dir)
+      } catch (error) {
+        // Another build was faster, with the same output.
+        if (!existsSync(dir)) throw error
+      }
+    } finally {
+      rmSync(made, { recursive: true, force: true })
+    }
+    for (const old of readdirSync(cache))
+      if (
+        old.length === basename(dir).length &&
+        old.startsWith(`${slug}-`) &&
+        !used.has(join(cache, old))
+      )
+        rmSync(join(cache, old), { recursive: true, force: true })
+  }
+  return {
+    name,
+    js: readFileSync(join(dir, 'library.js'), 'utf8'),
+    wasm: join(dir, 'library.wasm'),
+    types: readFileSync(join(dir, 'library.d.ts'), 'utf8'),
+    sources: [...sources.keys()],
+  }
+}
+
+/** A name for files: `lib-prices` of `lib/prices`. */
+export const duoSlug = (name: string): string => name.replace(/[^\w.-]+/g, '-')
+
+async function build(config: DuoConfig, compiler: string, file: string, dir: string) {
+  const { root } = config
+  // From the app's folder, so that no path of this machine is in an error, or in the module.
+  const args = [relative(root, file), '--library', '-o', relative(root, join(dir, 'library.js'))]
+  const { ok, said } = await run(compiler, ['build', ...args], root)
+  if (!ok) throw mistake(root, file, said)
+  if (['js', 'wasm', 'd.ts'].some((end) => !isFile(join(dir, `library.${end}`))))
+    throw new NoDuoryn(
+      `${compiler} makes no WebAssembly: it is Duoryn's native edition, or an old one. ${HOW} or in ${ENV_DUORYN}.`,
+    )
+}

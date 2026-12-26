@@ -70,6 +70,7 @@ import {
 import { browserDeclarations, declarations } from './declarations.ts'
 import { affectedPages, type DevModules } from './dev-modules.ts'
 import type { DevPackages } from './dev-packages.ts'
+import { DuoFiles } from './duo.ts'
 import { browserElements } from './element-imports.ts'
 import { writeElementTypes } from './element-types.ts'
 import { elementEntries } from './elements.ts'
@@ -813,6 +814,9 @@ export async function build(
   if (versionCheck) console.warn(`  [fyrqo] ${versionCheck}`)
   const rustLoader = await prepareRust(config, serverDir, options, crates)
   const host = serverHost(config, dev || options.inProcess === true)
+  const duo = new DuoFiles(config)
+  const local = dev || options.inProcess === true
+  const edge = config.adapter?.serverTarget === 'browser'
   const browserOnly = browserElements(config.root)
   const serverConfig: BuildConfig = {
     entrypoints: [entry],
@@ -836,6 +840,7 @@ export async function build(
       frameworkResolver(config.root),
       images.plugin(),
       rustImportPlugin(rustLoader.crates, rustLoader.loader),
+      duo.plugin({ kind: local ? 'local' : edge ? 'module' : 'file' }),
       fyrqoPlugin({
         ...(dev && options.transforms ? { transform: options.transforms.begin('ssr') } : {}),
         mode: 'ssr',
@@ -882,8 +887,10 @@ export async function build(
     for (const key of Object.keys(metafile?.inputs ?? {}).map(inputFile))
       if (!key.includes(':') || isAbsolute(key)) {
         const path = resolve(key)
-        inputs.add(path)
-        browser?.add(path)
+        for (const file of [path, ...duo.sources(path)]) {
+          inputs.add(file)
+          browser?.add(file)
+        }
       }
   }
   read(server.metafile)
@@ -996,6 +1003,7 @@ export async function build(
         frameworkResolver(config.root, router),
         images.plugin(),
         rustClientGuard(),
+        duo.plugin({ kind: 'browser', address: files.address }),
         workerClientGuard(
           (config.adapter?.serverOnly ?? []).map((f) => join(config.srcDir, f)),
           config.root,
@@ -1114,6 +1122,8 @@ export async function build(
         }
     }
   }
+
+  duo.writeTypes()
 
   // 3. Island loader, inlined into pages that use islands.
   const loader = islands.size

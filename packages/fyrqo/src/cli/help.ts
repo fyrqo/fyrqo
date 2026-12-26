@@ -33,7 +33,7 @@ Commands:
   mcp       Serve the installed guide and project tools over stdio
   doctor    Check the project's setup (versions, config, generated types, secrets in git) and say how to fix it
   info      Versions and effective targets for a bug report (--json for tools)
-  sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, locales, adapter bindings,
+  sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: and duo: imports, locales, adapter bindings,
             clients: fetches each client's OpenAPI document and keeps a copy, which builds read)
             --workspace emits shared contract types then syncs each app in package.json workspaces
   api verify <url> --contracts <package-or-file>  Check a deployed API against local contracts

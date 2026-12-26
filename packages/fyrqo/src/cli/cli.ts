@@ -24,6 +24,7 @@ import { findCrates } from './crates.ts'
 import { EXTRAS } from './create-options.ts'
 import { dev } from './dev.ts'
 import { doctor, info, projectInfo } from './doctor.ts'
+import { syncDuo } from './duo-types.ts'
 import { writeElementTypes } from './element-types.ts'
 import { appEnv, type CommandEnv, envNote, ownEnv, startEnv, writeEnvTypes } from './env.ts'
 import { HELP } from './help.ts'
@@ -357,6 +358,9 @@ export async function run(argv: string[], enter: (root: string) => void = () => 
         `  ${shown('types', 'rust.d.ts')}: ${n} Rust function${n === 1 ? '' : 's'} from ${crates.length} crate${crates.length === 1 ? '' : 's'}`,
       )
     }
+    const duo = await syncDuo(config, services, (m) => console.warn(`  ${m}`))
+    if (duo > 0)
+      console.log(`  ${shown('types', 'duo.d.ts')}: ${duo} Duoryn module${duo === 1 ? '' : 's'}`)
     if (config.i18n) {
       // `ctx.locale` and `Locale`: the configured locales.
       mkdirSync(join(config.workDir, 'types'), { recursive: true })

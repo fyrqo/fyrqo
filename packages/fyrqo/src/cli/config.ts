@@ -263,6 +263,15 @@ export interface CssOptions {
   minify?: boolean
 }
 
+/** The functions in an app's own `.duo` files (RFC 0046). */
+export interface DuorynOptions {
+  /**
+   * The Duoryn compiler, its portable edition: a path from the root. A `.mjs` runs with Bun. Without it:
+   * `FYRQO_DUORYN`, then `duoryn` on the PATH.
+   */
+  compiler?: string
+}
+
 /** Building the Rust runtime. */
 export interface RustOptions {
   /** Cargo target dir, shared by projects so crates compile once. Default `~/.cache/fyrqo/cargo-target`. */
@@ -364,6 +373,8 @@ export interface FyrqoConfig {
   deps?: { map?: Record<string, DepEquivalent> }
   /** Building the Rust runtime (`--runtime rust`). */
   rust?: RustOptions
+  /** Functions in `.duo` files, called with `import { total } from 'duo:lib/prices'` (experimental). */
+  duoryn?: DuorynOptions
   /** `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). */
   data?: DataConfig
   /**
@@ -933,6 +944,7 @@ export interface ResolvedConfig {
   clients: Record<string, Required<ClientConfig>>
   rustDrivers?: readonly RustDriver[]
   rust: Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string }
+  duoryn?: DuorynOptions
   app: Omit<AppOptions, 'dev'>
   /** `app.beforePaint`: the modules, as written (paths resolve from the root), and the size limit. */
   beforePaint: { modules: string[]; maxBytes: number }
@@ -1730,6 +1742,7 @@ async function resolveConfig(
     clients: resolveClients(root, config.clients),
     ...(config.elements ? { elements: elementDefinitions(config.elements) } : {}),
     ...(rustDrivers ? { rustDrivers } : {}),
+    ...(config.duoryn ? { duoryn: config.duoryn } : {}),
     app: {
       ...app,
       ...(routes ? { routes } : {}),

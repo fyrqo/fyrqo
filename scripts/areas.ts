@@ -17,6 +17,7 @@ export const AREAS = {
     'defaults-addresses': 'defaults/addresses.ts',
     'defaults-assets': 'defaults/assets.ts',
     'defaults-beside': 'defaults/beside.ts',
+    'defaults-duoryn': 'defaults/duoryn.ts',
     'defaults-hosts': 'defaults/hosts.ts',
     'defaults-i18n': 'defaults/i18n.ts',
     'defaults-jobs': 'defaults/jobs.ts',

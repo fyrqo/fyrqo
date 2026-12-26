@@ -157,6 +157,7 @@ pub const DEV_PORT: u64 = 3_977;
 pub const DEV_SERVICE_PORTS: bool = false;
 pub const ELEMENT_WHEN: &str = "visible";
 pub const ENV_BUN: &str = "FYRQO_BUN";
+pub const ENV_DUORYN: &str = "FYRQO_DUORYN";
 pub const ENV_HOST: &str = "HOST";
 pub const ENV_JOBS: &str = "FYRQO_JOBS";
 pub const ENV_PORT: &str = "PORT";

@@ -384,6 +384,8 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `rust.binary` | `string` | `"app"` | Name of the server binary written to `dist/server`. |
 | `rust.genDir` | `string` | — | Where the generated crate is written, relative to the root. Default: `rust` in `workDir`. |
 | `rust.fyrqo` | `string` | — | Path to a local checkout of the `fyrqo` crates (instead of crates.io). Found automatically inside the Fyrqo repo. |
+| `duoryn` | `object` | — | Functions in `.duo` files, called with `import { total } from "duo:lib/prices"` (experimental). |
+| `duoryn.compiler` | `string` | — | The Duoryn compiler, its portable edition: a path from the root. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. Fyrqo never downloads it. |
 | `typescript` | `object` | — | TypeScript checks. |
 | `typescript.tsconfig` | `string` | `"tsconfig.json"` | The tsconfig to check. |
 | `typescript.strict` | `boolean` | `true` | Require a strict tsconfig. |

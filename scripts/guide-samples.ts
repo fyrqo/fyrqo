@@ -7,7 +7,8 @@
  *   (`// src/hooks.ts`). `fyrqo sync`, `fyrqo build` and the type check of the starter must pass there. When a page
  *   shows a path twice, a second app has the second version, and a sample holds when it holds in one of them.
  * - **commands** (`sh`, `bash`): the shell can read them, and their scripts, subcommands and flags exist.
- * - **data** (`json`, `yaml`, `toml`, …): it parses. With a path it is a file of the page's app too.
+ * - **data** (`json`, `yaml`, `toml`, …): it parses. With a path it is a file of the page's app too. Duoryn's compiler
+ *   is not in CI: the page's app has a stand-in, which knows the types of the page's file.
  * - **Rust**: files of the app's crate, or excerpts. `scripts/guide-rust.ts` compiles them.
  * - **output** (`text`, `http`, or no language): what a program prints or sends, or a drawing. Nothing to check.
  *
@@ -82,6 +83,7 @@ const KINDS: Record<string, Kind> = {
   css: 'data',
   html: 'data',
   po: 'data',
+  duoryn: 'data',
   rust: 'rust',
   http: 'output',
   text: 'output',

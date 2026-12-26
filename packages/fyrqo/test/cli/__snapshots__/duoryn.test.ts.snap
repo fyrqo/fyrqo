@@ -1,0 +1,29 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`the types are those of the compiler, with promises and the comments of the file 1`] = `
+"declare module 'duo:lib/prices' {
+  /** An order. */
+  export interface Order {
+    cents: number[];
+    percent: number;
+  }
+  export interface OrderInput {
+    cents: number[];
+    percent?: number;
+  }
+  export type Kind = { kind: "Small" } | { kind: "Big"; value: number };
+  /** What a function throws: the reason of its \`Err\`. With \`failed\` it stopped at a mistake, such as an index outside of a list. */
+  export interface DuorynError extends Error { readonly name: 'DuorynError'; readonly failed: boolean }
+  /**
+   * Adds up an order.
+   * It ends *\\/ here.
+   *
+   * \`fn total(order: Order) -> Result<Int>\`
+   */
+  export function total(order: OrderInput): Promise<number>
+  /** \`fn delete(function: Int) -> Kind\` */
+  function delete_(function_: number): Promise<Kind>
+  export { delete_ as delete }
+}
+"
+`;

@@ -9,6 +9,7 @@ import { builtInEnv } from '#compiler'
 import { BESIDE_FILE, PortableError, type RustApp, UNITS } from '#compiler/rust'
 import { bundledFiles, fail, frameworkResolver } from './build.ts'
 import type { ResolvedConfig } from './config.ts'
+import { DuoFiles } from './duo.ts'
 import { isNative } from './runtimes.ts'
 import { bundleServerPackages, packageNotes } from './server-packages.ts'
 
@@ -118,7 +119,11 @@ export async function buildBeside(
       sourcemap: config.sourcemap === false ? 'none' : 'linked',
       metafile: true,
       define: builtInEnv(false),
-      plugins: [frameworkResolver(config.root), appModules(staying)],
+      plugins: [
+        frameworkResolver(config.root),
+        new DuoFiles(config).plugin({ kind: 'file' }),
+        appModules(staying),
+      ],
       throw: false,
     },
     // The packages are for Bun, whatever serves the app.

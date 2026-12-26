@@ -3514,6 +3514,7 @@ function underAssets(assetsPrefix: string, url: string): string
 | `ConfigOverrides` | Overrides from the command line; they win over the environment and the config file. |
 | `CssOptions` | How the stylesheets are written. |
 | `DevPlatform` | A running dev platform (see `Adapter.devPlatform`). |
+| `DuorynOptions` | The functions in an app's own `.duo` files (RFC 0046). |
 | `FyrqoConfig` |  |
 | `I18nConfig` | `i18n` in `fyrqo.config.ts` (RFC 0007 §10). |
 | `Isolation` | What the isolation check does when a service imports another service's runtime code. |
@@ -3673,6 +3674,14 @@ A running dev platform (see `Adapter.devPlatform`).
 | `dispose` | `() => Promise<void>` | Stops it; awaited on exit and when it is replaced. |
 | `routes?` | `Record<string, (request: Request) => Promise<Response>>` | Dev-only endpoints, answered before static files and the app (`/_fyrqo/dev/scheduled`). |
 
+#### `DuorynOptions`
+
+The functions in an app's own `.duo` files (RFC 0046).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `compiler?` | `string` | The Duoryn compiler, its portable edition: a path from the root. A `.mjs` runs with Bun. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. |
+
 #### `FyrqoConfig`
 
 | Member | Type | What it is |
@@ -3691,6 +3700,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `clients?` | `Record<string, ClientConfig>` | Other services' APIs, by name, from their OpenAPI documents (RFC 0019 §4): `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, so `createClient<Clients['billing']>()` is typed. Default: none. |
 | `deps?` | `{ map?: Record<string, DepEquivalent>; }` | `fyrqo add`: npm packages and their Rust equivalents (adds to or overrides the built-in map). |
 | `rust?` | `RustOptions` | Building the Rust runtime (`--runtime rust`). |
+| `duoryn?` | `DuorynOptions` | Functions in `.duo` files, called with `import { total } from 'duo:lib/prices'` (experimental). |
 | `data?` | `DataConfig` | `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). |
 | `jobs?` | `JobsOptions & { dir?: string; }` | Background jobs and schedules (`src/jobs/<name>.ts`, RFC 0023): their folder (`dir`, in `srcDir`), the queue driver (`memory`, `database` on `ctx.db`, `cloudflare-queues`) and its bounds. |
 | `realtime?` | `{ heartbeat?: number; maxMessageBytes?: number; /** Bytes one connection may have waiting, each way, before it is closed. Default 1 MiB. */ maxQueuedBytes?: number; transports?: ('websocket' \| 'sse' \| 'webtransport')[]; }` | Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. |
@@ -3823,6 +3833,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `clients` | `Record<string, Required<ClientConfig>>` | `clients`, each with its `cache` file (absolute). |
 | `rustDrivers?` | `readonly RustDriver[]` |  |
 | `rust` | `Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string; }` |  |
+| `duoryn?` | `DuorynOptions` |  |
 | `app` | `Omit<AppOptions, 'dev'>` |  |
 | `beforePaint` | `{ modules: string[]; maxBytes: number; }` | `app.beforePaint`: the modules, as written (paths resolve from the root), and the size limit. |
 | `headers` | `HeadersConfig` |  |

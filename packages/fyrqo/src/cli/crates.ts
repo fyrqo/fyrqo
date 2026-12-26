@@ -416,7 +416,7 @@ function signatureTypes(c: CrateInfo) {
 }
 
 /** Whether a module can declare something by this name. `delete` is a word of the language: it can only export it. */
-const declares = (name: string): boolean =>
+export const declares = (name: string): boolean =>
   parseSync('name.ts', `const ${name} = 0`, { sourceType: 'module' }).errors.length === 0
 
 /** `.fyrqo/types/rust.d.ts`: one `declare module 'rust:<crate>'` per crate. */

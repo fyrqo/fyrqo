@@ -131,6 +131,27 @@ describe('the JavaScript beside a Rust server', () => {
     expect(existsSync(file)).toBe(false)
   })
 
+  test('calls the functions of `.duo` files', async () => {
+    const compiler = JSON.stringify(join(import.meta.dir, 'fixtures/duoryn.mjs'))
+    const page =
+      "import { total } from 'duo:prices'\nexport const page = async (n: number) => total(n, 2)"
+    const config = await app(
+      {
+        'src/lib/page.ts': page,
+        'src/prices.duo': 'fn total(a: Int, b: Int) -> Int { return a + b }',
+      },
+      `export default { duoryn: { compiler: ${compiler} } }`,
+    )
+    const { root, srcDir } = config
+    const { staying } = await compileRustApp({ root, srcDir, beside: true })
+    expect(besideNotes(root, staying)[1]).toContain(
+      '`total` is a Duoryn function, of "duo:prices".',
+    )
+    await buildBeside(config, staying, () => {})
+    const [unit] = [...(staying?.units.values() ?? [])].flat()
+    expect(await run(join(config.outDir, 'server/beside.js'), [[unit?.id ?? '', 3]])).toEqual([5])
+  })
+
   test('has no place in every build, and the build says why', async () => {
     const files = { 'src/lib/page.ts': PAGE, 'src/lib/text.ts': TEXT }
     const refuse = await app(files, "export default { backend: { javascript: 'refuse' } }")

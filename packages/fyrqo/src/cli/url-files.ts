@@ -135,7 +135,7 @@ export class UrlFiles {
       }
       const address = SCRIPT.test(file)
         ? this.#script({ file, classic }, module)
-        : this.#file(file, module)
+        : this.address(file, module)
       out += code.slice(at, start)
       out += address === undefined ? 'import.meta.url' : JSON.stringify(address + suffix)
       at = end
@@ -174,7 +174,8 @@ export class UrlFiles {
     return this.#bundles.get(key) ?? pending(key)
   }
 
-  #file(file: string, module: string): string {
+  /** The address in the browser of a file that `module` names. The build copies it when the code has the address. */
+  address = (file: string, module: string): string => {
     const hash = Bun.hash(readFileSync(file)).toString(36)
     const address = `/${this.#options.assetDir}/a-${hash}${extname(file).toLowerCase()}`
     this.#files.set(address, { file, module })

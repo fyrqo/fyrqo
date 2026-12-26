@@ -1441,7 +1441,9 @@
       "rfc": "0046",
       "id": "duoryn-functions",
       "feature": "Call functions of `.duo` files from TypeScript",
-      "status": "todo"
+      "status": "done",
+      "commit": "c9cc8935",
+      "date": "2026-12-26"
     },
     {
       "rfc": "0046",
