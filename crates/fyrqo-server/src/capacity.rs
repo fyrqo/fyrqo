@@ -90,6 +90,12 @@ pub fn worker_threads(options: &ServeOptions, args: &Args) -> usize {
     }
 }
 
+/// The processors that the server does not leave free (`server.reserve`): at least one.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::cast_sign_loss)]
+pub(crate) fn unreserved(reserve: Option<f64>) -> usize {
+    ((cores() as f64 * (1.0 - reserve.unwrap_or(d::SERVER_RESERVE))) as usize).max(1)
+}
+
 /// The stack of a thread that runs an app's code: functions that call themselves go about as deep as in JavaScript.
 /// The system gives a thread the memory it really uses.
 const STACK_BYTES: usize = 8 * 1024 * 1024;

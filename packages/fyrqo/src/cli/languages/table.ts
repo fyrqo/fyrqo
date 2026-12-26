@@ -4,6 +4,7 @@ import { SYSTEMS, type System } from './systems.ts'
 
 const CELLS: Record<Form, string> = {
   'in process': 'in the process of the server',
+  inside: 'compiled into the server',
   program: 'a program beside the server',
   wasm: 'WebAssembly',
   beside: 'WebAssembly in the JavaScript beside the server',

@@ -136,14 +136,14 @@ The calls, the types, the results and the errors are the same in both. `fyrqo de
 | Bun | A program beside the server, else WebAssembly |
 | Node | A program beside the server, else WebAssembly |
 | Deno | A program beside the server, else WebAssembly |
-| Rust server | A program beside the server, else WebAssembly in the JavaScript beside the server. Not for `windows-x64` and `windows-arm64`: On Windows no JavaScript runs beside a Rust server. It would take a named pipe in place of the local socket, on both sides |
+| Rust server | Compiled into the server, else a program beside the server, else WebAssembly in the JavaScript beside the server (the other two for a function that needs files, a network connection or an environment variable). Not for `windows-x64` and `windows-arm64`: On Windows no JavaScript runs beside a Rust server. It would take a named pipe in place of the local socket, on both sides |
 | Netlify | WebAssembly |
 | AWS Lambda | WebAssembly |
 | Cloudflare | WebAssembly |
-| Rust Worker on Cloudflare | No: A Rust Worker has no JavaScript beside the program that could run WebAssembly. |
+| Rust Worker on Cloudflare | Compiled into the server |
 | Vercel | WebAssembly |
 | Static pages | WebAssembly (while the pages are made) |
-| Tauri app with its server code in Rust | No: A Tauri app has no JavaScript beside the program that could run WebAssembly. |
+| Tauri app with its server code in Rust | Compiled into the server |
 | Host of another adapter | WebAssembly (not tried yet) |
 | Edge host of another adapter | WebAssembly (not tried yet) |
 | Browser | WebAssembly |

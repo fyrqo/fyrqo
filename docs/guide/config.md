@@ -901,6 +901,7 @@ These can't be changed, and this is why.
 | `DUORYN_START_TIMEOUT` | `10000` | A Duoryn program starts within a few milliseconds: one that takes this long never will. |
 | `DUORYN_IDLE` | `30000` | A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice. |
 | `DUORYN_QUEUE` | `1000` | Bounds memory only: more calls that wait mean that `duoryn.processes` is too low or the functions too slow. |
+| `DUORYN_MOMENT` | `1` | Ten times what a thread takes to begin such a call, so little is lost by one that begins again, and other requests of the thread wait for no more than that. |
 | `DUORYN_AHEAD` | `16` | Past 16 calls on the way to one process, the wait between two of them is too small a part of a call to win more. |
 | `DUORYN_AHEAD_TIME` | `2` | Short calls alone win by it: a longer one is worth the way there and back, and holds up those behind it. |
 | `DUORYN_AHEAD_BYTES` | `8192` | Sixteen such calls fit into the buffer of a local socket, so that writing them never waits for the program. |

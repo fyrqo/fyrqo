@@ -107,6 +107,8 @@ export interface RustApp {
   staying?: Staying
   /** The modules of the other language's program whose functions the Rust code calls: `duo:lib/prices`. */
   called: string[]
+  /** Those whose functions are compiled into the server. */
+  inside: string[]
 }
 
 /** The JavaScript beside the program, in the folder of its binary. */
@@ -310,6 +312,8 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   parts.push(...compiled)
   const staying = beside?.result([...modules.values()], compiled.join('\n'))
   const called = programs?.used(compiled.join('\n')) ?? []
+  const inside = programs?.inside(compiled.join('\n')) ?? []
+  parts.push(...((await programs?.libraries(inside)) ?? []))
 
   const mod = (file: string): ModuleScan => modules.get(file) as ModuleScan
   // The loaders of a page and its layouts run at the same time.
@@ -676,5 +680,6 @@ ${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${registratio
     untyped,
     ...(staying ? { staying } : {}),
     called,
+    inside,
   }
 }

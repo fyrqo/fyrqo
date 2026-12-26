@@ -38,13 +38,24 @@ pub struct Host {
     pub(crate) beside: Option<Arc<crate::beside::Beside>>,
     /// The program with the app's functions of another language.
     pub(crate) program: Option<Arc<crate::beside::Turns>>,
+    /// The threads for work that holds one.
+    pub(crate) apart: Arc<crate::apart::Apart>,
     /// What `env` says of the routes to serve, once a request has asked.
     pub(crate) routes: Arc<std::sync::OnceLock<Option<Arc<fyrqo::spec::RouteLists>>>>,
 }
 
 impl Host {
     pub fn new(env: Arc<HashMap<String, String>>, tasks: TaskTracker, outbound: Arc<crate::outbound::Client>) -> Host {
-        Host { env, tasks, outbound, json_log: false, beside: None, program: None, routes: Arc::default() }
+        Host {
+            env,
+            tasks,
+            outbound,
+            json_log: false,
+            beside: None,
+            program: None,
+            apart: Arc::default(),
+            routes: Arc::default(),
+        }
     }
 }
 
@@ -136,6 +147,10 @@ impl Platform for ServerPlatform {
             Some(program) => program.call(function, request),
             None => Box::pin(async move { Err(fyrqo::program::no_program(&function)) }),
         }
+    }
+    fn apart(&self, most: Option<usize>, work: Box<dyn FnOnce() + Send>) -> BoxFuture<'static, Result<(), usize>> {
+        let apart = self.host.apart.clone();
+        Box::pin(async move { apart.run(most, work).await })
     }
     fn timer(&self, ms: u64, task: BoxFuture<'static, ()>) -> Option<fyrqo::platform::Cancel> {
         // Detached, not in `tasks`: a shutdown doesn't wait for the next refresh, it ends with the runtime.
