@@ -63,28 +63,40 @@ if (args[0] === 'build' && !args.includes('--library')) {
     out,
     `#!${process.execPath}
 const units = ${JSON.stringify(units)}
-const frame = (text) => {
+const frame = (call, text) => {
   const body = Buffer.from(text)
   const head = Buffer.alloc(8)
   head.writeUInt32LE(body.length, 0)
+  head.writeUInt32LE(call, 4)
   return Buffer.concat([head, body])
 }
 let read = Buffer.alloc(0)
-const socket = require('node:net').connect(process.env.FYRQO_BESIDE_SOCKET, () => socket.write(frame('')))
-socket.on('data', (chunk) => {
+const { connect } = require('node:net')
+const path = process.env.FYRQO_BESIDE_SOCKET
+const answers = connect(path, () => {
+  answers.write(frame(0, ''))
+  connect(path).on('data', calls).on('close', () => process.exit(0))
+})
+function calls(chunk) {
   read = Buffer.concat([read, chunk])
   while (read.length >= 8 && read.length >= 8 + read.readUInt32LE(0)) {
-    const [unit, a, b] = read.toString('utf8', 8, 8 + read.readUInt32LE(0)).split('\\n')
-    read = read.subarray(8 + read.readUInt32LE(0))
+    const end = 8 + read.readUInt32LE(0)
+    const call = read.readUInt32LE(4)
+    const [unit, a, b] = read.toString('utf8', 8, end).split('\\n')
+    read = read.subarray(end)
+    // Calls that are taken back: none is left here, as each takes no time.
+    if (!unit) {
+      answers.write(frame(call, ''))
+      continue
+    }
     const sum = Number(a) + Number(b) + units[unit].plus
     if (sum < 0) {
       console.error(units[unit].file + ':1: a sum below zero\\n  called from fyrqo-main.duo:7')
       process.exit(1)
     }
-    socket.write(frame('=' + sum))
+    answers.write(frame(call, '=' + sum))
   }
-})
-socket.on('close', () => process.exit(0))
+}
 `,
   )
   chmodSync(out, 0o755)

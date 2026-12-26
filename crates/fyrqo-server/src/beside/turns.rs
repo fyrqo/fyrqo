@@ -1,17 +1,30 @@
-//! A program that has one call at a time (RFC 0046), such as the functions of an app's `.duo` files: a call has a process
-//! for itself, and one that stops or takes too long takes nothing with it but that. When all are busy another one starts,
-//! up to a limit, and a call waits for its turn. `packages/fyrqo/src/serve/program.ts` does the same for JavaScript.
+//! A program that has one call at a time (RFC 0046), such as the functions of an app's `.duo` files: a call that stops or
+//! takes too long takes nothing with it but its own process. When all are busy another one starts, up to a limit.
+//! `packages/fyrqo/src/serve/program.ts` does the same for JavaScript.
+//!
+//! While all processes are busy, calls that take a moment are sent before the ones ahead of them are answered: a process
+//! then goes from one to the next without a wait. It works in the order of the calls, so when it stops, the first one
+//! without an answer is the one it had, and those behind it have not begun: another process gets them.
+//!
+//! Another process also gets them when the one ahead takes long. Nobody waits for the program there, which can't answer:
+//! the server writes that it takes them back, and looks for an answer after that. The program writes an answer, and reads
+//! after that whether something was taken back, before it begins a call. So one of the two sees what the other one wrote:
+//! when the server finds no answer of the first call, the program will not begin the next one.
 
 use super::process::Program;
-use super::runner::{Answer, Frame, Last, Line, Runner};
+use super::runner::{Frame, Last, Line, Runner, TAKE_BACK};
+use bytes::Bytes;
 use futures_util::future::join_all;
 use fyrqo::program::Function;
 use fyrqo::{BoxFuture, Error, defaults as d};
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
+
+const PATIENCE: Duration = Duration::from_millis(d::DUORYN_AHEAD_PATIENCE);
+const AHEAD_TIME: Duration = Duration::from_millis(d::DUORYN_AHEAD_TIME);
 
 /// The processes of one program, and who has them.
 pub(crate) struct Turns {
@@ -24,45 +37,190 @@ pub(crate) struct Turns {
 
 #[derive(Default)]
 struct State {
-    /// The processes without work, and since when. The one that worked last is at the end, and gets the next call.
-    free: Vec<(Line, Instant)>,
+    /// What each runner's process has, while that runs.
+    lanes: Vec<Option<Work>>,
     /// The calls that wait, the first one first.
     waiting: VecDeque<Call>,
+    /// How long a call of each function took lately, the way there and back included.
+    costs: HashMap<&'static str, Duration>,
+    /// The number of the last call.
+    last: u64,
     /// One starts now. One at a time: short calls are over before a second one would be there.
     starting: bool,
     /// Somebody looks after those without work.
     resting: bool,
+    /// Somebody looks after calls that are behind another one.
+    watching: bool,
     stopped: bool,
 }
 
-/// A call that has no process yet. It has all that is sent, so that the process gets it from whoever finds it free: nobody
-/// has to wake up first while it has nothing to do.
+/// A process, and the calls it was sent and has not answered. It works on the first one.
+struct Work {
+    line: Line,
+    calls: VecDeque<Call>,
+    /// The number of the first one, as the program sends it back.
+    number: u32,
+    /// What they take together.
+    load: Duration,
+    /// Since when it has been at the first one, or has had none.
+    since: Instant,
+    /// They were taken back, and it has not said yet that it knows. Until then it gets no other.
+    held: bool,
+    /// It was told to end, and gets nothing more.
+    ending: bool,
+}
+
+/// A call. It has all that is sent, so that the process gets it from whoever finds it free: nobody has to wake up first
+/// while that has nothing to do.
 struct Call {
-    payload: Vec<u8>,
-    to: Answer,
-    at: Arc<At>,
+    id: u64,
+    unit: &'static str,
+    payload: Bytes,
+    cost: Duration,
+    to: oneshot::Sender<Result<Vec<u8>, Failed>>,
+    /// Its time was over, and its caller knows.
+    late: bool,
 }
 
-/// Where a call is.
-#[derive(Default)]
-struct At {
-    /// The process that has it, and since when.
-    line: OnceLock<(Line, Instant)>,
-    /// Why no process can have it.
-    refused: OnceLock<String>,
+/// Why a call has no answer.
+enum Failed {
+    /// Its process ended while it had it.
+    Stopped(Last),
+    /// It was behind the call that its process ended in, and may have run.
+    Unknown,
+    /// No process can be started.
+    NoStart(String),
 }
 
-/// A process for one call. Dropped, the next call has it.
-pub(super) struct Turn {
-    turns: Arc<Turns>,
-    way: Option<Line>,
+/// The calls of one process, for the task that carries them.
+pub(super) struct Lane {
+    turns: Weak<Turns>,
+    /// Which of the runners has it.
+    at: usize,
 }
 
-impl Drop for Turn {
-    fn drop(&mut self) {
-        if let Some(way) = self.way.take() {
-            self.turns.next(way);
+impl Lane {
+    pub fn answered(&self, number: u32, payload: Vec<u8>) {
+        if let Some(turns) = self.turns.upgrade() {
+            turns.answered(self.at, number, payload);
         }
+    }
+
+    /// Whether its calls were taken back, and the program has not said that it knows.
+    pub fn is_held(&self) -> bool {
+        let turns = self.turns.upgrade();
+        turns.is_some_and(|turns| turns.state().lanes[self.at].as_ref().is_some_and(|work| work.held))
+    }
+
+    /// What is behind the first call has not begun, and will not.
+    pub fn not_begun(&self) {
+        if let Some(turns) = self.turns.upgrade() {
+            turns.not_begun(self.at);
+        }
+    }
+
+    /// The process is gone. `all`: every answer that it sent was read.
+    pub fn ended(&self, last: Last, all: bool) {
+        if let Some(turns) = self.turns.upgrade() {
+            turns.ended(self.at, last, all);
+        }
+    }
+}
+
+impl Work {
+    fn takes_calls(&self) -> bool {
+        !self.held && !self.ending && self.line.is_open()
+    }
+
+    /// Whether a short call can go behind those that it has.
+    fn has_room(&self, call: &Call) -> bool {
+        self.takes_calls()
+            && (self.calls.len() as u64) < d::DUORYN_AHEAD
+            && self.load.saturating_add(call.cost) <= AHEAD_TIME
+            && call.payload.len() as u64 <= d::DUORYN_AHEAD_BYTES
+    }
+
+    /// Sends it a call. Gives that back when its process has ended.
+    fn send(&mut self, call: Call) -> Result<(), Call> {
+        #[allow(clippy::cast_possible_truncation)]
+        let number = self.number.wrapping_add(self.calls.len() as u32);
+        if self.line.frames.try_send(Frame { call: number, payload: call.payload.clone() }).is_err() {
+            self.ending = true;
+            return Err(call);
+        }
+        if self.calls.is_empty() {
+            self.since = Instant::now();
+        }
+        self.load = self.load.saturating_add(call.cost);
+        self.calls.push_back(call);
+        Ok(())
+    }
+}
+
+impl State {
+    fn cost(&self, unit: &'static str) -> Duration {
+        self.costs.get(unit).copied().unwrap_or(Duration::MAX)
+    }
+
+    /// Whether there can be no more processes than run now.
+    fn is_full(&self) -> bool {
+        self.lanes.iter().all(Option::is_some)
+    }
+
+    /// The process for a call that comes now: the one without work that had some last, or while all are busy the one
+    /// that has the least, if `call` is short.
+    fn place(&mut self, call: &Call) -> Option<&mut Work> {
+        let behind = self.waiting.is_empty() && self.is_full();
+        let lanes = || self.lanes.iter().enumerate().filter_map(|(at, work)| Some((at, work.as_ref()?)));
+        let free = lanes().filter(|(_, work)| work.calls.is_empty() && work.takes_calls());
+        let at = free.max_by_key(|(_, work)| work.since).or_else(|| {
+            let room = lanes().filter(|(_, work)| behind && work.has_room(call));
+            room.min_by_key(|(_, work)| work.load)
+        })?;
+        let at = at.0;
+        self.lanes[at].as_mut()
+    }
+
+    /// Gives a process the next call, when it has none, and short ones behind it.
+    fn fill(&mut self, at: usize) {
+        let full = self.is_full();
+        while let Some(mut call) = self.waiting.pop_front() {
+            // One whose request is gone is not made.
+            if call.to.is_closed() {
+                continue;
+            }
+            // What it took lately can be known by now.
+            call.cost = self.cost(call.unit);
+            let work = self.lanes[at].as_mut();
+            let Some(work) = work
+                .filter(|work| if work.calls.is_empty() { work.takes_calls() } else { full && work.has_room(&call) })
+            else {
+                self.waiting.push_front(call);
+                return;
+            };
+            if let Err(call) = work.send(call) {
+                self.waiting.push_front(call);
+                return;
+            }
+        }
+    }
+
+    /// Other processes get these calls, which have not begun.
+    fn again(&mut self, calls: VecDeque<Call>) {
+        for call in calls.into_iter().rev().filter(|call| !call.late) {
+            self.waiting.push_front(call);
+        }
+        for at in 0..self.lanes.len() {
+            self.fill(at);
+        }
+    }
+
+    fn has_free(&self) -> bool {
+        self.lanes.iter().flatten().filter(|work| work.calls.is_empty() && !work.ending).count() > 1
+    }
+
+    fn has_behind(&self) -> bool {
+        self.lanes.iter().flatten().any(|work| work.calls.len() > 1 && !work.held && !work.ending)
     }
 }
 
@@ -83,13 +241,16 @@ impl Turns {
             one_call: true,
         });
         let limit = if program.time_limit == 0 { d::DUORYN_LONGEST } else { program.time_limit };
-        // Nobody starts one again but a call, so there is no pause.
-        let runner = |_| Runner::new(of.clone(), Duration::ZERO, false);
-        Arc::new(Turns {
-            program: *program,
-            runners: (0..processes.max(1)).map(runner).collect(),
-            limit: Duration::from_millis(limit),
-            state: Mutex::default(),
+        let processes = processes.max(1);
+        Arc::new_cyclic(|turns| {
+            // Nobody starts one again but a call, so there is no pause.
+            let runner = |at| Runner::new(of.clone(), Duration::ZERO, false, Some(Lane { turns: turns.clone(), at }));
+            Turns {
+                program: *program,
+                runners: (0..processes).map(runner).collect(),
+                limit: Duration::from_millis(limit),
+                state: Mutex::new(State { lanes: (0..processes).map(|_| None).collect(), ..State::default() }),
+            }
         })
     }
 
@@ -107,173 +268,276 @@ impl Turns {
         let started = runner.start().await;
         self.state().starting = false;
         started?;
-        tokio::spawn(self.clone().runs(runner.clone()));
+        self.runs(0);
         Ok(())
     }
 
-    /// Calls `function`, once a process is free. The call is never sent twice.
+    /// Calls `function`, once a process is free. The call never runs twice.
     pub fn call(self: &Arc<Self>, function: Function, payload: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<Vec<u8>>> {
         let turns = self.clone();
         Box::pin(async move {
             let (to, mut answer) = oneshot::channel();
-            let at = Arc::new(At::default());
-            turns.begin(function.name, Call { payload, to, at: at.clone() })?;
+            let id = turns.begin(function, payload.into(), to)?;
             let mut until = Instant::now() + turns.limit;
             // Without its caller the call goes on: the program itself ends one that takes too long.
             loop {
                 match tokio::time::timeout_at(until, &mut answer).await {
-                    Ok(Ok(answer)) => return Ok(answer),
-                    Ok(Err(_)) => return Err(turns.unanswered(function, &at)),
+                    Ok(Ok(Ok(answer))) => return Ok(answer),
+                    Ok(Ok(Err(failed))) => return Err(turns.failed(function, failed)),
+                    Ok(Err(_)) => return Err(turns.over()),
                     Err(_) => {}
                 }
-                // Its time began when a process got it, and nobody told it here.
-                let now = Instant::now();
-                let Some((line, since)) = at.line.get() else {
-                    until = now + turns.limit;
+                // Its time began when a process came to it, and nobody told it here.
+                if let Some(later) = turns.late(id) {
+                    until = later;
                     continue;
-                };
-                until = *since + turns.limit;
-                if until <= now {
-                    line.kill.cancel();
-                    return Err(fyrqo::error::other(format!(
-                        "{} did not end within {} ms, and was stopped (`{}.timeLimit`)",
-                        function.name,
-                        turns.limit.as_millis(),
-                        turns.program.settings
-                    )));
                 }
+                return Err(fyrqo::error::other(format!(
+                    "{} did not end within {} ms, and was stopped (`{}.timeLimit`)",
+                    function.name,
+                    turns.limit.as_millis(),
+                    turns.program.settings
+                )));
             }
         })
     }
 
-    /// The error of a call whose process ended first, or that got none.
-    fn unanswered(&self, function: Function, at: &At) -> Error {
-        if let Some((line, _)) = at.line.get() {
-            let last = line.calls.open().last.take().unwrap_or_default();
-            let ended = last.status.map_or_else(|| "no status".into(), |status| status.to_string());
-            return function.stopped(why(function.name, last), ended);
+    fn failed(&self, function: Function, failed: Failed) -> Error {
+        match failed {
+            Failed::Stopped(last) => {
+                let ended = last.status.map_or_else(|| "no status".into(), |status| status.to_string());
+                function.stopped(why(function.name, last), ended)
+            }
+            Failed::Unknown => function.stopped(
+                format!(
+                    "{} was sent to a process that has ended. It may have run, and is not called again",
+                    function.name
+                ),
+                "no status".into(),
+            ),
+            Failed::NoStart(why) => fyrqo::error::other(why),
         }
-        at.refused.get().map_or_else(|| self.over(), |why| fyrqo::error::other(why.clone()))
     }
 
-    /// Gives a call for the function `name` to a process without work, or to the next that has done its work.
-    fn begin(self: &Arc<Self>, name: &str, mut call: Call) -> fyrqo::Result<()> {
-        loop {
-            let way = {
-                let mut state = self.state();
-                if state.stopped {
-                    return Err(self.over());
+    /// Looks at the time of a call: when to look again, or `None` when it is over and its process is stopped.
+    fn late(&self, id: u64) -> Option<Instant> {
+        let mut state = self.state();
+        let now = Instant::now();
+        let has_it = |work: &&mut Work| work.calls.front().is_some_and(|call| call.id == id);
+        let Some(work) = state.lanes.iter_mut().flatten().find(has_it) else { return Some(now + self.limit) };
+        let until = work.since + self.limit;
+        if until > now {
+            return Some(until);
+        }
+        work.ending = true;
+        work.line.kill.cancel();
+        let call = work.calls.front_mut()?;
+        call.late = true;
+        let unit = call.unit;
+        state.costs.insert(unit, self.limit);
+        None
+    }
+
+    /// Gives a call to a process without work, or to the next that has done its work. Returns its number.
+    fn begin(
+        self: &Arc<Self>,
+        function: Function,
+        payload: Bytes,
+        to: oneshot::Sender<Result<Vec<u8>, Failed>>,
+    ) -> fyrqo::Result<u64> {
+        let mut state = self.state();
+        if state.stopped {
+            return Err(self.over());
+        }
+        state.last += 1;
+        let id = state.last;
+        let mut call = Call { id, unit: function.unit, payload, cost: state.cost(function.unit), to, late: false };
+        while let Some(work) = state.place(&call) {
+            let behind = !work.calls.is_empty();
+            match work.send(call) {
+                Ok(()) => {
+                    if behind {
+                        self.watches(&mut state);
+                    }
+                    return Ok(id);
                 }
-                let free = std::iter::from_fn(|| state.free.pop()).map(|(way, _)| way).find(Line::is_open);
-                let Some(way) = free else {
-                    let most = usize::try_from(d::DUORYN_QUEUE).unwrap_or(usize::MAX);
-                    if state.waiting.len() >= most {
-                        // Those whose request is gone don't wait any more.
-                        state.waiting.retain(|call| !call.to.is_closed());
-                    }
-                    if state.waiting.len() >= most {
-                        return Err(fyrqo::error::other(format!(
-                            "{name}: {most} calls of {} functions wait already, with at most {} at the same time (`{}.processes`)",
-                            self.program.language,
-                            self.runners.len(),
-                            self.program.settings
-                        )));
-                    }
-                    state.waiting.push_back(call);
-                    break;
-                };
-                way
-            };
-            // One that ended before it was sent this call is not free again.
-            match self.send(way, call) {
-                Ok(()) => return Ok(()),
+                // One that has ended is not chosen again.
                 Err(back) => call = back,
             }
         }
-        self.grow();
-        Ok(())
+        let most = usize::try_from(d::DUORYN_QUEUE).unwrap_or(usize::MAX);
+        if state.waiting.len() >= most {
+            // Those whose request is gone don't wait any more.
+            state.waiting.retain(|call| !call.to.is_closed());
+        }
+        if state.waiting.len() >= most {
+            return Err(fyrqo::error::other(format!(
+                "{}: {most} calls of {} functions wait already, with at most {} at the same time (`{}.processes`)",
+                function.name,
+                self.program.language,
+                self.runners.len(),
+                self.program.settings
+            )));
+        }
+        state.waiting.push_back(call);
+        self.grow(&mut state);
+        Ok(id)
     }
 
-    /// Sends a call to a process that has none. Gives it back when the process has ended.
-    fn send(self: &Arc<Self>, way: Line, call: Call) -> Result<(), Call> {
-        let Call { payload, to, at } = call;
-        let Ok(place) = way.frames.try_reserve() else { return Err(Call { payload, to, at }) };
-        let turn = Turn { turns: self.clone(), way: Some(way.clone()) };
-        match way.calls.take(way.takes_one(Some(turn)), to) {
-            Ok(call) => {
-                let _ = at.line.set((way.clone(), Instant::now()));
-                place.send(Frame { call, payload });
-                Ok(())
+    fn answered(self: &Arc<Self>, at: usize, number: u32, payload: Vec<u8>) {
+        let mut state = self.state();
+        let State { lanes, costs, .. } = &mut *state;
+        let Some(work) = lanes[at].as_mut() else { return };
+        let now = Instant::now();
+        if number == TAKE_BACK && payload.is_empty() {
+            work.held = false;
+            if work.ending {
+                return;
             }
-            Err(to) => Err(Call { payload, to, at }),
+            // Also the first one, if it is without an answer now.
+            work.load = Duration::ZERO;
+            work.since = now;
+            let calls = std::mem::take(&mut work.calls);
+            state.again(calls);
+            self.after(&mut state);
+            return;
         }
+        if number != work.number {
+            return;
+        }
+        let Some(call) = work.calls.pop_front() else { return };
+        work.number = number.wrapping_add(1);
+        work.load = if work.calls.is_empty() { Duration::ZERO } else { work.load.saturating_sub(call.cost) };
+        let took = now - work.since;
+        work.since = now;
+        costs.entry(call.unit).and_modify(|cost| *cost = (*cost * 7 + took) / 8).or_insert(took);
+        state.fill(at);
+        self.after(&mut state);
+        drop(state);
+        // Whoever waits for it goes on once its process has the next call: the one after this may be for it again.
+        let _ = call.to.send(Ok(payload));
     }
 
-    /// Gives a process that has nothing to do the next call.
-    fn next(self: &Arc<Self>, way: Line) {
-        if way.is_open() {
-            let call = {
-                let mut state = self.state();
-                // One whose request is gone is not made.
-                let call = std::iter::from_fn(|| state.waiting.pop_front()).find(|call| !call.to.is_closed());
-                let Some(call) = call else {
-                    state.free.push((way, Instant::now()));
-                    let rests = state.free.len() > 1 && !std::mem::replace(&mut state.resting, true);
-                    drop(state);
-                    if rests {
-                        tokio::spawn(self.clone().rest());
-                    }
-                    return;
-                };
-                call
-            };
-            let Err(back) = self.send(way, call) else { return };
-            self.state().waiting.push_front(back);
+    /// What is behind the first call of a process goes to others.
+    fn not_begun(self: &Arc<Self>, at: usize) {
+        let mut state = self.state();
+        let Some(work) = state.lanes[at].as_mut().filter(|work| work.held && !work.calls.is_empty()) else { return };
+        let behind = work.calls.split_off(1);
+        state.again(behind);
+        self.after(&mut state);
+    }
+
+    /// After calls have gone to processes: more of these, or somebody who looks after them.
+    fn after(self: &Arc<Self>, state: &mut State) {
+        self.grow(state);
+        self.watches(state);
+        if state.has_free() && !std::mem::replace(&mut state.resting, true) {
+            tokio::spawn(self.clone().rest());
         }
-        self.grow();
     }
 
     /// Starts a process when calls wait and there is room for one.
-    fn grow(self: &Arc<Self>) {
-        let runner = {
-            let mut state = self.state();
-            if state.starting || state.stopped || state.waiting.is_empty() {
-                return;
-            }
-            let Some(runner) = self.runners.iter().find(|runner| runner.line().is_none()) else { return };
-            state.starting = true;
-            runner.clone()
-        };
+    fn grow(self: &Arc<Self>, state: &mut State) {
+        if state.starting || state.stopped || state.waiting.is_empty() {
+            return;
+        }
+        let Some(at) = state.lanes.iter().position(Option::is_none) else { return };
+        state.starting = true;
         let turns = self.clone();
         tokio::spawn(async move {
-            let started = runner.start().await;
+            let started = turns.runners[at].start().await;
             turns.state().starting = false;
             match started {
-                Ok(()) => turns.runs(runner).await,
-                Err(why) => turns.failed(&why),
+                Ok(()) => turns.runs(at),
+                Err(why) => turns.no_start(&why),
             }
         });
     }
 
-    /// Gives calls to a process that is ready, and its place to another one when it has ended.
-    async fn runs(self: Arc<Self>, runner: Arc<Runner>) {
-        if let Some(line) = runner.line() {
-            let closed = line.closed.clone();
-            self.next(line);
-            self.grow();
-            closed.cancelled().await;
+    /// Gives calls to a process that is ready.
+    fn runs(self: &Arc<Self>, at: usize) {
+        let line = self.runners[at].line();
+        let mut state = self.state();
+        // One that has ended by now has said so already, or does it after this.
+        if let Some(line) = line.filter(|line| !line.closed.is_cancelled()) {
+            state.lanes[at] = Some(Work {
+                line,
+                calls: VecDeque::new(),
+                number: 1,
+                load: Duration::ZERO,
+                since: Instant::now(),
+                held: false,
+                ending: false,
+            });
+            state.fill(at);
         }
-        self.grow();
+        self.after(&mut state);
+    }
+
+    /// A process is gone, and its place is free. The call it had fails, and is not made again: it may have written
+    /// something. Those behind it have not begun, unless answers can be missing here.
+    fn ended(self: &Arc<Self>, at: usize, last: Last, all: bool) {
+        let mut state = self.state();
+        let Some(mut work) = state.lanes[at].take() else { return };
+        let first = work.calls.pop_front();
+        let mut unknown = VecDeque::new();
+        if state.stopped {
+            // Their callers hear that the program was ended.
+            work.calls.clear();
+        } else if all {
+            state.again(work.calls);
+        } else {
+            unknown = work.calls;
+        }
+        self.after(&mut state);
+        drop(state);
+        for call in unknown {
+            let _ = call.to.send(Err(Failed::Unknown));
+        }
+        if let Some(call) = first.filter(|call| !call.late) {
+            // Without a caller this shows what the program said.
+            let _ = call.to.send(Err(Failed::Stopped(last)));
+        }
     }
 
     /// No other process can be started. Those that run can still take what waits.
-    fn failed(&self, why: &str) {
-        if self.runners.iter().any(|runner| runner.line().is_some()) {
+    fn no_start(&self, why: &str) {
+        let mut state = self.state();
+        if state.lanes.iter().any(Option::is_some) {
             return;
         }
-        let waiting = std::mem::take(&mut self.state().waiting);
-        for call in waiting {
-            let _ = call.at.refused.set(why.trim_start_matches("[fyrqo] ").to_string());
+        for call in std::mem::take(&mut state.waiting) {
+            let _ = call.to.send(Err(Failed::NoStart(why.trim_start_matches("[fyrqo] ").to_string())));
+        }
+    }
+
+    fn watches(self: &Arc<Self>, state: &mut State) {
+        if state.has_behind() && !std::mem::replace(&mut state.watching, true) {
+            tokio::spawn(self.clone().watch());
+        }
+    }
+
+    /// Takes back what is behind a call that takes long.
+    async fn watch(self: Arc<Self>) {
+        loop {
+            tokio::time::sleep(PATIENCE).await;
+            let mut state = self.state();
+            if !state.has_behind() {
+                state.watching = false;
+                return;
+            }
+            let State { lanes, costs, .. } = &mut *state;
+            for work in lanes.iter_mut().flatten() {
+                let took = work.since.elapsed();
+                if work.calls.len() < 2 || work.held || work.ending || took < PATIENCE {
+                    continue;
+                }
+                // None goes behind the next calls of that function for a while.
+                if let Some(first) = work.calls.front() {
+                    costs.insert(first.unit, took);
+                }
+                work.held = work.line.frames.try_send(Frame { call: TAKE_BACK, payload: Bytes::new() }).is_ok();
+            }
         }
     }
 
@@ -283,12 +547,16 @@ impl Turns {
         loop {
             tokio::time::sleep(idle).await;
             let mut state = self.state();
-            let most = state.free.len().saturating_sub(1);
-            let old = state.free.iter().take(most).take_while(|(_, since)| since.elapsed() >= idle).count();
-            for (way, _) in state.free.drain(..old) {
-                way.rest.cancel();
+            let is_free = |work: &&mut Work| work.calls.is_empty() && !work.ending;
+            let mut free: Vec<&mut Work> = state.lanes.iter_mut().flatten().filter(is_free).collect();
+            free.sort_by_key(|work| work.since);
+            // The one that had work last stays.
+            free.pop();
+            for work in free.into_iter().filter(|work| work.since.elapsed() >= idle) {
+                work.ending = true;
+                work.line.rest.cancel();
             }
-            if state.free.len() <= 1 {
+            if !state.has_free() {
                 state.resting = false;
                 return;
             }
@@ -297,12 +565,12 @@ impl Turns {
 
     /// Ends every process: once no request is left that could call it, and by `deadline` whatever it does.
     pub async fn stop(&self, deadline: Instant) {
-        let (waiting, free) = {
+        let waiting = {
             let mut state = self.state();
             state.stopped = true;
-            (std::mem::take(&mut state.waiting), std::mem::take(&mut state.free))
+            std::mem::take(&mut state.waiting)
         };
-        drop((waiting, free));
+        drop(waiting);
         join_all(self.runners.iter().map(|runner| runner.stop(deadline))).await;
     }
 

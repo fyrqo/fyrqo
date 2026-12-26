@@ -42,6 +42,9 @@ export const THROWN = 2
 /** Any other error: its name and message, and `failed` when it has that. */
 export const FAILED = 3
 
+/** Answers of one turn go together, up to this many bytes. */
+const AT_ONCE = 256 * 1024
+
 /** Signals that a terminal or a service manager sends to every process: the server ends this one after its last request. */
 const SERVER_ONLY = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const
 
@@ -301,16 +304,26 @@ export async function serveBeside(units: Units, routes?: RouteCalls): Promise<vo
 
   let sent = 0
   let waiting = false
+  /** The socket takes no more now. */
+  let full = false
   const flush = (): void => {
     waiting = false
     const { out } = beside
     if (sent < out.at) sent += Math.max(0, socket.write(out.bytes.subarray(sent, out.at)))
     // The rest goes with `drain`.
-    if (sent < out.at) return
+    full = sent < out.at
+    if (full) {
+      if (sent < out.at - sent) return
+      // A server that always has more to send would never come to the end of it.
+      out.drop(sent)
+    } else out.clear()
     sent = 0
-    out.clear()
   }
   const send = (): void => {
+    if (!full && beside.out.at >= AT_ONCE) {
+      flush()
+      return
+    }
     if (waiting) return
     waiting = true
     // The answers of one turn go together.

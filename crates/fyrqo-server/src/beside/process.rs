@@ -11,6 +11,7 @@ use tokio::io::AsyncReadExt;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 /// What runs beside the server.
 pub(super) struct Program {
@@ -38,8 +39,11 @@ pub(super) struct Program {
 /// One that is ready. Dropped, it is killed.
 pub(super) struct Process {
     child: Child,
-    /// The way for the calls, until somebody takes it.
+    /// The way for the calls and the answers, until somebody takes it.
     pub stream: Option<UnixStream>,
+    /// The way for the calls of a program that has one call at a time: `stream` brings its answers and nothing else. A
+    /// JavaScript server needs it so (`serve/program.ts`), and the program is the same.
+    pub calls: Option<UnixStream>,
     /// What a program with one call at a time writes to standard error.
     pub said: Option<Said>,
     /// Its standard input, which nothing is written to: it closes when this process ends, however it ends, and
@@ -71,14 +75,15 @@ impl Process {
         let (child, _starter) = spawn(command).await.map_err(|e| {
             format!("[fyrqo] {}, and `{}` can't be started: {e}. {}", program.why, program.command, program.help)
         })?;
-        let mut process = Process { child, stream: None, said: None, input: None, _starter };
+        let mut process = Process { child, stream: None, calls: None, said: None, input: None, _starter };
         process.input = process.child.stdin.take();
         process.said = process.child.stderr.take().map(Said::of);
         let ready = async {
             let (mut stream, _) = listener.accept().await?;
+            let calls = if program.one_call { Some(listener.accept().await?.0) } else { None };
             // The first frame: nothing for nobody.
             stream.read_u64_le().await?;
-            std::io::Result::Ok(stream)
+            std::io::Result::Ok((stream, calls))
         };
         let ready = tokio::select! {
             ready = tokio::time::timeout(program.limit, ready) => ready,
@@ -88,7 +93,7 @@ impl Process {
             }
         };
         match ready {
-            Ok(Ok(stream)) => process.stream = Some(stream),
+            Ok(Ok((stream, calls))) => (process.stream, process.calls) = (Some(stream), calls),
             Ok(Err(_)) => {
                 process.tell().await;
                 let ended = process.ended(super::runner::LAST_WORDS).await;
@@ -128,10 +133,16 @@ impl Process {
         let _ = self.child.kill().await;
     }
 
-    /// Lets it end by itself: its socket is closed, and now its input.
-    pub async fn end(mut self) {
+    /// Lets it end by itself, until `now`: its socket is closed, and now its input.
+    pub async fn end(mut self, now: &CancellationToken) {
         self.input = None;
-        let _ = self.child.wait().await;
+        let late = tokio::select! {
+            _ = self.child.wait() => false,
+            () = now.cancelled() => true,
+        };
+        if late {
+            self.kill().await;
+        }
     }
 }
 

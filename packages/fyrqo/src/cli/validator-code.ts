@@ -6,7 +6,7 @@ import { isRecord, record } from '#config/guards'
 import { holdsList } from '#openapi/portable'
 
 type Json = Record<string, unknown>
-type Field = {
+export type Field = {
   name: string
   required: boolean
   fallback?: string | undefined
@@ -14,8 +14,8 @@ type Field = {
   list: boolean
   check: string
 }
-type Limit = { op: string; value: number; message: string }
-interface Node {
+export type Limit = { op: string; value: number; message: string }
+export interface CheckNode {
   name: string
   types: string[]
   file: Json | undefined
@@ -46,8 +46,8 @@ function limits(s: Json, unit: string, keys: string[]): Limit[] {
 }
 
 /** Each distinct subtree has one body, including named schemas used by multiple routes. */
-function node(name: string, s: Json, visit: (s: Json) => string): Node {
-  const choices: Node['choices'] = []
+function node(name: string, s: Json, visit: (s: Json) => string): CheckNode {
+  const choices: CheckNode['choices'] = []
   if (Object.hasOwn(s, 'const'))
     choices.push({ values: [quote(s.const)], message: `Expected ${quote(s.const)}` })
   if (Array.isArray(s.enum)) {
@@ -92,7 +92,7 @@ function node(name: string, s: Json, visit: (s: Json) => string): Node {
 const literal = (json: string): string =>
   json.includes('__proto__') ? `JSON.parse(${quote(json)})` : json
 
-function js(n: Node): string {
+function js(n: CheckNode): string {
   if (n.file)
     return `function ${n.name}(x,p,e){return h.checkFile(${quote(n.file)},x,p,e,${n.types.includes('null')})}`
   const out = [
@@ -172,7 +172,7 @@ function js(n: Node): string {
   return `${out.join('')}return v}`
 }
 
-function rust(n: Node): string {
+function rust(n: CheckNode): string {
   const out = [`fn ${n.name}(x:&Value,p:&h::Path,e:&mut h::Issues,t:bool)->Value{`]
   if (n.file) {
     const max = n.file.maxBytes
@@ -258,12 +258,12 @@ function compiled(s: unknown): boolean {
   )
 }
 
-/** Produce the entry registration from the actual operation schemas of the selected service, but those to `skip`. */
-export function validatorCode(
+/** Writes a check for each of the distinct schemas in `operations`, but those to `skip`. `roots`: the name by schema. */
+export function checksOf(
   operations: Json,
-  target: 'js' | 'rust',
+  write: (node: CheckNode) => string,
   skip: (schema: Json) => boolean = () => false,
-): string {
+): { emitted: string[]; roots: Map<string, string> } {
   const nodes = new Map<string, string>()
   const roots = new Map<string, string>()
   const emitted: string[] = []
@@ -273,8 +273,7 @@ export function validatorCode(
     if (known) return known
     const name = `v${nodes.size}`
     nodes.set(key, name)
-    const n = node(name, schema, visit)
-    emitted.push(target === 'rust' ? rust(n) : js(n))
+    emitted.push(write(node(name, schema, visit)))
     return name
   }
   for (const op of Object.values(operations)) {
@@ -289,6 +288,16 @@ export function validatorCode(
       roots.set(quote(raw), visit(raw))
     }
   }
+  return { emitted, roots }
+}
+
+/** Produce the entry registration from the actual operation schemas of the selected service, but those to `skip`. */
+export function validatorCode(
+  operations: Json,
+  target: 'js' | 'rust',
+  skip: (schema: Json) => boolean = () => false,
+): string {
+  const { emitted, roots } = checksOf(operations, target === 'rust' ? rust : js, skip)
   if (!roots.size) return ''
   const code = emitted.join('\n')
   if (target === 'js')

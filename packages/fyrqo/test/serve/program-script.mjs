@@ -3,13 +3,19 @@
  * each unit gives the bytes of the answer, from the JSON of its arguments. The tests put the path of Bun before it.
  */
 import { spawn } from 'node:child_process'
-import { writeSync } from 'node:fs'
+import { appendFileSync, writeSync } from 'node:fs'
 import { connect } from 'node:net'
 
 const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 const say = (text) => writeSync(2, text)
 const units = {
   pid: () => `=${process.pid}`,
+  /** Its number goes to a file, so that a test can count how often it ran. */
+  note(args) {
+    appendFileSync(JSON.parse(args[0]), `${args[1]}\n`)
+    if (args[2] !== '0') wait(Number(args[2]))
+    return `=${args[1]}`
+  },
   echo: (args) => `=[${args.join(',')}]`,
   raw: (args) => JSON.parse(args[0]),
   slow(args) {
@@ -50,18 +56,40 @@ const frame = (call, text) => {
   head.writeUInt32LE(call, 4)
   return Buffer.concat([head, body])
 }
+/** The server takes back what has not begun, and is told so. */
+const taken = frame(0xffff_ffff, '')
 let read = Buffer.alloc(0)
-const socket = connect(process.env.FYRQO_BESIDE_SOCKET, () => socket.write(frame(0, '')))
-socket.on('data', (chunk) => {
-  read = Buffer.concat([read, chunk])
-  while (read.length >= 8 && read.length >= 8 + read.readUInt32LE(0)) {
-    const end = 8 + read.readUInt32LE(0)
-    const call = read.readUInt32LE(4)
-    const [unit, ...args] = read.toString('utf8', 8, end).split('\n')
-    read = read.subarray(end)
-    const text = units[unit](args)
-    if (unit === 'warn') say('\u0001\n')
-    socket.write(frame(call, text))
+let working = false
+
+/** One call after the other. What has come in the meantime is read between two of them. */
+function work() {
+  working = read.length >= 8 && read.length >= 8 + read.readUInt32LE(0)
+  if (!working) return
+  if (read.subarray(-8).equals(taken)) {
+    read = Buffer.alloc(0)
+    working = false
+    answers.write(taken)
+    return
   }
+  const end = 8 + read.readUInt32LE(0)
+  const call = read.readUInt32LE(4)
+  const [unit, ...args] = read.toString('utf8', 8, end).split('\n')
+  read = read.subarray(end)
+  const text = units[unit](args)
+  if (unit === 'warn') say('\u0001\n')
+  answers.write(frame(call, text))
+  // The sockets are looked at between these two, whichever comes first in a turn of the loop.
+  if (read.length) setImmediate(() => setImmediate(work))
+  else working = false
+}
+
+const path = process.env.FYRQO_BESIDE_SOCKET
+const answers = connect(path, () => {
+  answers.write(frame(0, ''))
+  const calls = connect(path)
+  calls.on('data', (chunk) => {
+    read = Buffer.concat([read, chunk])
+    if (!working) work()
+  })
+  calls.on('close', () => process.exit(0))
 })
-socket.on('close', () => process.exit(0))

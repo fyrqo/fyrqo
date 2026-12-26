@@ -121,7 +121,7 @@ defineConfig({
 defineConfig({ css: { split: 'routes' } })
 
 // Runtime and the backend.
-expectTypeOf<Runtime>().toEqualTypeOf<'ts' | 'rust'>()
+expectTypeOf<Runtime>().toEqualTypeOf<'ts' | 'rust' | 'duoryn'>()
 expectTypeOf<BackendOptions['runtime']>().toEqualTypeOf<Runtime | undefined>()
 expectTypeOf(resolveBackend).returns.toEqualTypeOf<{ runtime: Runtime; system?: System }>()
 expectTypeOf<System>().toExtend<string>()
@@ -146,7 +146,7 @@ export const adapter: Adapter = { name: 'mine', build: async () => {} }
 // @ts-expect-error an adapter builds
 export const noBuild: Adapter = { name: 'mine' }
 expectTypeOf<Adapter['build']>().toEqualTypeOf<(ctx: AdapterContext) => Promise<void>>()
-expectTypeOf<Adapter['runtimes']>().toEqualTypeOf<Runtime[] | undefined>()
+expectTypeOf<Adapter['runtimes']>().toEqualTypeOf<Exclude<Runtime, 'duoryn'>[] | undefined>()
 expectTypeOf<Adapter['serverTarget']>().toEqualTypeOf<'node' | 'bun' | 'browser' | undefined>()
 expectTypeOf<AdapterContext>().toExtend<{
   root: string

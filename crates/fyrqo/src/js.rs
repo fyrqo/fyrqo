@@ -311,7 +311,7 @@ impl Value {
         if matches!(self, Value::Undefined) {
             return None;
         }
-        let mut out = String::new();
+        let mut out = String::with_capacity(128);
         write_json(&mut out, self, 0);
         Some(out)
     }

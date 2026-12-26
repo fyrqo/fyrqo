@@ -51,12 +51,12 @@ export function trailingSlash(
   path: string,
   mode: TrailingSlash,
 ): { redirect: string } | { path: string } | null {
-  if (path === '/') return null
+  if (path === '/' || (mode !== 'always' && !path.endsWith('/'))) return null
   // A path, never a URL: `//evil.example/a/` must not become a protocol-relative `Location`, so leading slashes
   // (and backslashes) collapse to one.
   const bare = `/${path.replace(/^[/\\]+/, '').replace(/\/+$/, '')}`
   if (path.endsWith('/')) return mode === 'never' ? { redirect: bare } : { path: bare }
-  if (mode !== 'always' || path.startsWith(CHANNEL_PREFIX) || /\.[^/]*$/.test(path)) return null
+  if (path.startsWith(CHANNEL_PREFIX) || /\.[^/]*$/.test(path)) return null
   return { redirect: `${bare}/` }
 }
 

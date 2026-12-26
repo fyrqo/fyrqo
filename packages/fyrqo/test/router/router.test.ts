@@ -15,6 +15,17 @@ import { importPath, scanRoutes } from '../../src/router/scan.ts'
 const def = (pattern: string): RouteDef => ({ id: pattern, pattern, layouts: [] })
 
 describe('matching', () => {
+  test('an address that a route has as it is leads where its pattern does', () => {
+    const parts = ['a', 'b', 'über', 'x.y', '[id]', '[[lang]]', '[...rest]']
+    const patterns = ['/', ...parts.flatMap((p) => [`/${p}`, ...parts.map((q) => `/${p}/${q}`)])]
+    // In both orders, and with one of them twice: a slash at the end goes by the patterns alone.
+    for (const list of [patterns, [...patterns].reverse(), ['/a', '/a', '/[id]', '/[[lang]]/a']]) {
+      const match = createMatcher(list.map(def))
+      for (const path of ['/a', '/b', '/%C3%BCber', '/x.y', '/xxy', '/a/b', '/b/%C3%BCber', '/a/c'])
+        expect([path, match(path)]).toEqual([path, match(`${path}/`)])
+    }
+  })
+
   test('prefers static over param over rest', () => {
     const match = createMatcher([
       def('/blog/[...rest]'),

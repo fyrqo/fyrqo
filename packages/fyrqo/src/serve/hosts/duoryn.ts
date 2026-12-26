@@ -1,0 +1,207 @@
+/**
+ * A server in Duoryn, with the app's JavaScript beside it (RFC 0046). This process starts both and looks after them: the
+ * compiled program has the public port and answers its own routes, and one Bun process or several answer the others, each
+ * on a socket in a folder that only this user can open. What stops in the JavaScript stops no route of the program.
+ */
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import cluster from 'node:cluster'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import process from 'node:process'
+import {
+  ENV_HOST,
+  ENV_PORT,
+  ENV_ROUTES_EXCLUDE,
+  ENV_ROUTES_INCLUDE,
+  SERVER_RESERVE,
+} from '#config/defaults'
+import {
+  DUORYN_ALL_BEHIND,
+  DUORYN_BEHIND,
+  DUORYN_BEHIND_COUNT,
+  DUORYN_LISTENS,
+  DUORYN_PRIORITY,
+  DUORYN_SOCKET_ENV,
+} from '#config/defaults-duoryn'
+import { type Deployed, withDeployArgs } from '../args.ts'
+import { type Address, addressText } from '../listen.ts'
+import { type Running, shutdownTimeout } from '../shutdown.ts'
+import type { AppLike, ServeOptions } from '../types.ts'
+import { restartDelay } from '../workers.ts'
+import { serveBun, serveOn } from './bun.ts'
+import { type InFront, plan, supervise } from './cluster.ts'
+
+/** The one address of the program. It throws for what a server in Duoryn can't do yet. */
+function publicAddress(opts: Deployed): Address {
+  const not = (what: string, instead: string): Error =>
+    new Error(`[fyrqo] A server in Duoryn has no ${what} yet: ${instead}.`)
+  const proxy = 'let a proxy in front do it, or build with `--runtime ts`'
+  if (opts.tls) throw not('`server.tls`', proxy)
+  if (opts.proxyProtocol) throw not('`server.proxyProtocol`', proxy)
+  const [address, second] = opts.addresses
+  if (!address || second) throw not('second address', 'give it one in `server.listen`')
+  if (address.kind === 'unix') return address
+  const host = address.host === 'localhost' ? '127.0.0.1' : address.host
+  if (host.includes(':'))
+    throw not('IPv6 address', `use \`0.0.0.0\` or an IPv4 address for ${host}`)
+  return { ...address, host }
+}
+
+/**
+ * Whether this start serves only some routes (`--include`, `--exclude`). The program has all of the build, so it leaves
+ * the choice to the JavaScript.
+ */
+const listed = ({ env }: Deployed): boolean =>
+  [ENV_ROUTES_INCLUDE, ENV_ROUTES_EXCLUDE].some((name) => env?.[name] || process.env[name])
+
+/**
+ * What starts the program so that all its processes have a lower priority. It can't measure what it uses, so that is
+ * what `server.reserve` is here: whatever else the machine has to do goes first.
+ */
+function givesWay({ reserve = SERVER_RESERVE }: Deployed): string[] {
+  const nice = reserve > 0 && tool('nice')
+  return nice ? [nice, '-n', String(DUORYN_PRIORITY)] : []
+}
+
+/**
+ * What starts the program so that it ends when this process is killed: nobody would start it again or stop it, and it
+ * would keep the port. Not every system has a `setpriv` that can do that.
+ */
+function endsWithThis(): string[] {
+  const setpriv = tool('setpriv')
+  if (!setpriv) return []
+  const ends = [setpriv, '--pdeathsig', 'TERM']
+  return spawnSync(setpriv, [...ends.slice(1), setpriv, '--version']).status === 0 ? ends : []
+}
+
+/** A program that most systems have. */
+const tool = (name: string): string | undefined =>
+  ['/usr/bin', '/bin'].map((dir) => join(dir, name)).find((file) => existsSync(file))
+
+/** The program with the public port. */
+class Program implements InFront {
+  private child: ChildProcess | undefined
+  private stopping = false
+  private later: ReturnType<typeof setTimeout> | undefined
+  /** The folder of the sockets: `mkdtemp` makes it for this user alone. */
+  private readonly folder = mkdtempSync(join(tmpdir(), 'fyrqo-'))
+
+  constructor(
+    private readonly file: string,
+    private readonly count: number,
+    private address: Address,
+    private readonly opts: Deployed,
+  ) {}
+
+  env(place: number): Record<string, string> {
+    return { [DUORYN_SOCKET_ENV]: join(this.folder, String(place)) }
+  }
+
+  /** Starts it and gives its port, 0 for a socket. */
+  start(): Promise<number> {
+    const { address } = this
+    const tcp = address.kind === 'tcp'
+    const [command, ...args] = [...endsWithThis(), ...givesWay(this.opts), this.file]
+    const child = spawn(command, args, {
+      env: {
+        ...process.env,
+        [ENV_PORT]: tcp ? String(address.port) : '0',
+        [ENV_HOST]: tcp ? address.host : addressText(address),
+        [DUORYN_BEHIND]: this.folder,
+        [DUORYN_BEHIND_COUNT]: String(this.count),
+        [DUORYN_ALL_BEHIND]: listed(this.opts) ? '1' : '',
+      },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+    this.child = child
+    return new Promise((resolve, reject) => {
+      let up = false
+      let said = ''
+      child.stdout.on('data', (data: Buffer) => {
+        if (up) return void process.stdout.write(data)
+        said += data
+        const end = said.indexOf('\n')
+        if (end < 0 || !said.startsWith(DUORYN_LISTENS)) return
+        up = true
+        const port = Number(said.slice(DUORYN_LISTENS.length, end))
+        // One that starts again has the port of the one before.
+        if (tcp) this.address = { ...address, port }
+        if (end + 1 < said.length) process.stdout.write(said.slice(end + 1))
+        resolve(port)
+      })
+      const ended = (how: string): void => {
+        if (this.child !== child) return
+        this.child = undefined
+        if (up && !this.stopping) this.again(how)
+        if (!up)
+          reject(new Error(`[fyrqo] The server in Duoryn stopped (${how}) before it listened`))
+      }
+      child.once('error', (error) => ended(error.message))
+      child.once('exit', (code, signal) => ended(String(signal ?? code)))
+    })
+  }
+
+  private again(how: string): void {
+    console.error(`[fyrqo] the server in Duoryn stopped (${how}): starting another`)
+    this.later = setTimeout(() => {
+      this.start().catch((error: unknown) => {
+        if (!this.stopping) this.again(error instanceof Error ? error.message : String(error))
+      })
+    }, restartDelay(this.opts))
+  }
+
+  stop(): Promise<void> {
+    this.stopping = true
+    clearTimeout(this.later)
+    const { child } = this
+    if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
+    return new Promise((resolve) => {
+      const late = setTimeout(() => child.kill('SIGKILL'), shutdownTimeout(this.opts))
+      child.once('exit', () => {
+        clearTimeout(late)
+        resolve()
+      })
+      child.kill('SIGTERM')
+    })
+  }
+
+  kill(): void {
+    this.child?.kill('SIGKILL')
+  }
+
+  done = (): void => rmSync(this.folder, { recursive: true, force: true })
+}
+
+/** Runs the compiled server `file` with `app` beside it. */
+export async function serveDuoryn(
+  app: AppLike,
+  options: ServeOptions,
+  argv: readonly string[],
+  file: string,
+): Promise<Running> {
+  const opts = withDeployArgs(options, argv)
+  const path = process.env[DUORYN_SOCKET_ENV]
+  if (cluster.isWorker && path)
+    return serveOn(app, { ...opts, addresses: [{ kind: 'unix', path }] }, true)
+  if (opts.jobs === 'only') return serveBun(app, options, argv)
+  const address = publicAddress(opts)
+  if (listed(opts))
+    console.warn(
+      '[fyrqo] The JavaScript answers all routes, as this start has a list of those to serve: with `backend.routes` in the config the build leaves the others out, and Duoryn answers its own.',
+    )
+  // Each process has a socket of its own, so any number of them can share the work, whatever the port is.
+  const { count } = plan({ ...opts, addresses: [], port: 1 }, null)
+  const program = new Program(file, count, address, opts)
+  const { running, ready } = supervise(count, opts, program)
+  try {
+    await ready
+    const port = await program.start()
+    const url = new URL(running.url)
+    url.port = String(port)
+    return { ...running, url, port }
+  } catch (error) {
+    await running.stop()
+    throw error
+  }
+}

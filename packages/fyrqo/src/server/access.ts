@@ -42,6 +42,8 @@ interface Asks {
   readonly before?: readonly Before[]
 }
 
+const NONE: readonly Check[] = []
+
 /**
  * What is asked on the way through these layouts to a page or endpoint (`leaf`), from the outside in: the app's `before`
  * hooks, then each layout's guard and its hooks, then those of the leaf. So each finds on `ctx.locals` what the hooks
@@ -52,6 +54,7 @@ export function checksOf(
   layouts: readonly LayoutModule[],
   leaf: Asks | undefined,
 ): readonly Check[] {
+  if (!app.hooks?.before && layouts.length === 0 && !leaf?.guard && !leaf?.before) return NONE
   const checks: Check[] = []
   const add = (guard: Guard | undefined, before: readonly Before[] | undefined): void => {
     if (guard) checks.push({ guard })

@@ -61,7 +61,7 @@ impl Beside {
     /// `processes` (`backend.processes`) of `program`.
     fn of(program: Program, pause: Duration, processes: usize) -> Arc<Beside> {
         let program = Arc::new(program);
-        let runner = |_| Runner::new(program.clone(), pause, processes > 1);
+        let runner = |_| Runner::new(program.clone(), pause, processes > 1, None);
         Arc::new(Beside { runners: (0..processes.max(1)).map(runner).collect(), name: program.name })
     }
 
@@ -86,7 +86,7 @@ impl Beside {
     fn line(&self) -> fyrqo::Result<(Line, AtWork)> {
         let open = self.runners.iter().filter_map(|runner| runner.line()).filter(Line::is_open);
         let line = open.min_by_key(Line::at_work).ok_or_else(away)?;
-        let at_work = line.takes_one(None);
+        let at_work = line.takes_one();
         Ok((line, at_work))
     }
 
@@ -99,7 +99,7 @@ impl Beside {
                 // A process that ended before it was sent this call is not chosen again.
                 let Ok(place) = line.frames.reserve().await else { continue };
                 let Some((call, mut waiting)) = line.calls.begin(at_work) else { continue };
-                place.send(Frame { call, payload });
+                place.send(Frame { call, payload: payload.into() });
                 return waiting.answer().await.ok_or_else(|| {
                     fyrqo::error::other(format!("{id}: {} ended before it answered this call", beside.name))
                 });

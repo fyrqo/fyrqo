@@ -29,6 +29,12 @@ pub fn process_env() -> impl Iterator<Item = (String, Value)> {
 pub trait Platform: MaybeSend + MaybeSync {
     /// An environment variable or platform binding (`FYRQO_ROUTES_INCLUDE`, a Cloudflare var...).
     fn env(&self, name: &str) -> Option<String>;
+    /// What this deployment serves of the app (`FYRQO_ROUTES_INCLUDE`, `FYRQO_ROUTES_EXCLUDE`): asked for by every
+    /// request. A host whose environment stays as it is reads it once.
+    #[doc(hidden)]
+    fn deployed_routes(&self) -> Option<Arc<crate::spec::RouteLists>> {
+        crate::paths::deployed(&|name| self.env(name)).map(Arc::new)
+    }
     /// `platform.env.NAME` in compiled code: the variable's text, the data of a Worker's JSON var, or `undefined`.
     fn env_var(&self, name: &str) -> Value {
         Value::from(self.env(name))

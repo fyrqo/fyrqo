@@ -38,8 +38,8 @@ const text = fc.string({ unit: 'grapheme', maxLength: 20 })
 const cookieName = fc.stringMatching(/^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,12}$/)
 
 describe('cookies', () => {
-  test('a value comes back as it was set, whatever else the browser sends', () => {
-    fc.assert(
+  test('a value comes back as it was set, whatever else the browser sends', async () => {
+    await fc.assert(
       fc.property(cookieName, text, made(';', '=', '"', '%', ' '), (name, value, other) => {
         const [pair = ''] = serializeCookie(name, value).split(';')
         expect(cookieNamed(pair, name)).toBe(value)
@@ -50,7 +50,7 @@ describe('cookies', () => {
     )
   })
 
-  test('a name without a cookie has no value', () => {
+  test('a name without a cookie has no value', async () => {
     const names = fc.constantFrom(
       'toString',
       'constructor',
@@ -58,15 +58,15 @@ describe('cookies', () => {
       'hasOwnProperty',
       'valueOf',
     )
-    fc.assert(
+    await fc.assert(
       fc.property(names, (name) => {
         expect(cookieNamed(`other=${name}`, name)).toBeUndefined()
       }),
     )
   })
 
-  test('any header gives names that are names and texts as values', () => {
-    fc.assert(
+  test('any header gives names that are names and texts as values', async () => {
+    await fc.assert(
       fc.property(made(';', '=', '"', '%', '%E0', '__proto__', 'a', ' ', '\t'), (header) => {
         for (const [name, value] of Object.entries(parseCookies(header))) {
           expect(isCookieName(name)).toBe(true)
@@ -119,8 +119,8 @@ describe('text in a page', () => {
     )
   })
 
-  test('data in a script cannot end it, and reads back the same', () => {
-    fc.assert(
+  test('data in a script cannot end it, and reads back the same', async () => {
+    await fc.assert(
       fc.property(fc.jsonValue(), html, (value, nasty) => {
         const code = scriptJson({ value, nasty })
         expect(code).not.toMatch(/<\/|<!--|<script|[\u2028\u2029]/i)
@@ -157,8 +157,8 @@ describe('addresses', () => {
     '*',
   )
 
-  test('a path has one normal form, which decodes to the same text', () => {
-    fc.assert(
+  test('a path has one normal form, which decodes to the same text', async () => {
+    await fc.assert(
       fc.property(path, (p) => {
         let decoded: string
         try {
@@ -175,11 +175,11 @@ describe('addresses', () => {
     )
   })
 
-  test('a rule for a folder holds for each spelling of a path in it', () => {
+  test('a rule for a folder holds for each spelling of a path in it', async () => {
     /** The same text with some of its characters escaped. */
     const spelled = (s: string, which: readonly boolean[]): string =>
       [...s].map((c, i) => (which[i] ? `%${c.charCodeAt(0).toString(16)}` : c)).join('')
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(fc.boolean(), { maxLength: 9 }), path, (which, rest) => {
         const below = rest.replace(/^[^/]*/, '').replace(/\.\./g, '')
         expect(pathMatches('/admin', `/${spelled('admin', which)}${below}`)).toBe(true)
@@ -188,12 +188,12 @@ describe('addresses', () => {
     )
   })
 
-  test('a param comes back as it was put into the address', () => {
+  test('a param comes back as it was put into the address', async () => {
     const match = createMatcher(
       ['/blog/[slug]', '/docs/[...path]'].map((pattern) => ({ id: pattern, pattern, layouts: [] })),
     )
     const value = text.filter((s) => s !== '')
-    fc.assert(
+    await fc.assert(
       fc.property(
         value,
         fc.array(
@@ -214,8 +214,8 @@ describe('addresses', () => {
 })
 
 describe('headers', () => {
-  test('a range is inside the file, or there is none', () => {
-    fc.assert(
+  test('a range is inside the file, or there is none', async () => {
+    await fc.assert(
       fc.property(
         made('bytes=', '-', '0', '1', '99', ',', ' ', '9'.repeat(30)),
         fc.nat(200),
@@ -232,9 +232,9 @@ describe('headers', () => {
     )
   })
 
-  test('the type that is chosen is one that was offered and not refused', () => {
+  test('the type that is chosen is one that was offered and not refused', async () => {
     const offered = ['application/json', 'text/html', 'image/avif']
-    fc.assert(
+    await fc.assert(
       fc.property(
         made(...offered, 'text/*', '*/*', ';q=', '0', '0.5', '1', ',', ';', ' '),
         (accept) => {
@@ -248,9 +248,9 @@ describe('headers', () => {
     )
   })
 
-  test('a tag matches itself in any list', () => {
+  test('a tag matches itself in any list', async () => {
     const tag = fc.stringMatching(/^[!#-+\--~]{1,16}$/).map((s) => `"${s}"`)
-    fc.assert(
+    await fc.assert(
       fc.property(tag, fc.array(tag, { maxLength: 4 }), fc.boolean(), (own, others, weak) => {
         const list = [...others, weak ? `W/${own}` : own].join(', ')
         expect(noneMatch(list, own)).toBe(true)
@@ -260,8 +260,8 @@ describe('headers', () => {
     )
   })
 
-  test('a trace that is taken over has ids of the right form', () => {
-    fc.assert(
+  test('a trace that is taken over has ids of the right form', async () => {
+    await fc.assert(
       fc.property(
         made('00', '-', 'a'.repeat(32), 'b'.repeat(16), '01', '0'.repeat(32), 'ff'),
         (header) => {
@@ -275,14 +275,14 @@ describe('headers', () => {
     )
   })
 
-  test('what a client adds in front does not move the address a trusted proxy gave', () => {
+  test('what a client adds in front does not move the address a trusted proxy gave', async () => {
     const forged = fc.array(
       made('1.2.3.4', '"', '[', ']', ':', 'for=', ';', ' ').map((s) =>
         s.replace(/[^\x20-\x7e]/g, ''),
       ),
       { maxLength: 4 },
     )
-    fc.assert(
+    await fc.assert(
       fc.property(forged, (own) => {
         const headers = new Headers({ 'x-forwarded-for': [...own, '203.0.113.7'].join(',') })
         expect(readForwarded(headers, 1).for.at(-1)).toBe('203.0.113.7')
@@ -293,8 +293,8 @@ describe('headers', () => {
 })
 
 describe('bytes and frames', () => {
-  test('base64url reads back what it wrote', () => {
-    fc.assert(
+  test('base64url reads back what it wrote', async () => {
+    await fc.assert(
       fc.property(fc.uint8Array({ maxLength: 200 }), (bytes) => {
         const written = base64url(bytes)
         expect(written).toMatch(/^[\w-]*$/)
@@ -304,7 +304,7 @@ describe('bytes and frames', () => {
     )
   })
 
-  test('a frame of a client is one of the three, or none', () => {
+  test('a frame of a client is one of the three, or none', async () => {
     const near = fc.record(
       {
         t: fc.constantFrom('ping', 'emit', 'rpc', 'x'),
@@ -315,7 +315,7 @@ describe('bytes and frames', () => {
       },
       { requiredKeys: [] },
     )
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.oneof(
           near.map((v) => JSON.stringify(v)),
@@ -335,8 +335,8 @@ describe('bytes and frames', () => {
     )
   })
 
-  test('a relayed frame reads back the same, and other text is none', () => {
-    fc.assert(
+  test('a relayed frame reads back the same, and other text is none', async () => {
+    await fc.assert(
       fc.property(fc.string(), fc.option(fc.string()), fc.string(), (i, r, m) => {
         expect(decodeRelay(encodeRelay({ i, r, m }))).toEqual({ i, r, m })
         expect(decodeRelay(m)).toBeUndefined()
@@ -345,7 +345,7 @@ describe('bytes and frames', () => {
     )
   })
 
-  test('the header of a proxy never throws, and is not longer than what came', () => {
+  test('the header of a proxy never throws, and is not longer than what came', async () => {
     const start = fc.constantFrom(
       [...new TextEncoder().encode('PROXY TCP4 1.2.3.4 5.6.7.8 1 2\r\n')],
       [...new TextEncoder().encode('PROXY ')],
@@ -353,7 +353,7 @@ describe('bytes and frames', () => {
       [13, 10, 13, 10, 0, 13, 10, 81, 85, 73, 84, 10],
       [],
     )
-    fc.assert(
+    await fc.assert(
       fc.property(start, fc.uint8Array({ maxLength: 60 }), fc.nat(60), (head, rest, cut) => {
         const bytes = Uint8Array.from([...head, ...rest]).subarray(0, cut + 1)
         const header = parseProxyHeader(bytes)
@@ -365,8 +365,8 @@ describe('bytes and frames', () => {
     )
   })
 
-  test('an element of a certificate ends inside its bytes, or is refused', () => {
-    fc.assert(
+  test('an element of a certificate ends inside its bytes, or is refused', async () => {
+    await fc.assert(
       fc.property(fc.uint8Array({ maxLength: 60 }), (bytes) => {
         let element: ReturnType<typeof read>
         try {

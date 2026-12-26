@@ -33,7 +33,7 @@ import { waitUntil } from './cache.ts'
 import { NO_ROUTE } from './context.ts'
 import { isResponse, noResponse } from './endpoint-answer.ts'
 import { ANY_ROUTE, type ReportTarget } from './inventory.ts'
-import { timed } from './observe.ts'
+import { observed, timed } from './observe.ts'
 import { fromThrown, type PageContext } from './pages.ts'
 import { platformEnv } from './platform.ts'
 import { clientAddress, crossSite, sessionId } from './request-context.ts'
@@ -225,7 +225,7 @@ async function answerEndpoint(
 }
 
 /** An endpoint's answer, checked against the schema it declares when the app checks responses (in dev, say). */
-export async function checkedAnswer(
+export function checkedAnswer(
   app: App,
   route: RouteDef,
   mod: EndpointModule,
@@ -233,15 +233,19 @@ export async function checkedAnswer(
   set: Headers,
   cache: string | undefined,
 ): Promise<Response> {
-  const response = await answerEndpoint(route, mod, ctx, set, cache)
-  const method = ctx.request.method
-  return app.checkResponse && method !== 'HEAD'
-    ? app.checkResponse(Reflect.get(mod, method), `${method} ${route.pattern}`, response)
-    : response
+  const answer = answerEndpoint(route, mod, ctx, set, cache)
+  const { method } = ctx.request
+  const check = method === 'HEAD' ? undefined : app.checkResponse
+  if (!check) return answer
+  return answer.then((response) =>
+    check(Reflect.get(mod, method), `${method} ${route.pattern}`, response),
+  )
 }
 
 async function callEndpoint(fn: EndpointHandler, ctx: RequestContext): Promise<Response> {
-  const out: unknown = unlessError(await timed(ctx.request, 'handler', async () => fn(ctx)))
+  const out: unknown = unlessError(
+    await (observed(ctx.request) ? timed(ctx.request, 'handler', async () => fn(ctx)) : fn(ctx)),
+  )
   if (isResponse(out)) return answerFor(out, ctx.request)
   // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
   const codecs = codecsOf(ctx)

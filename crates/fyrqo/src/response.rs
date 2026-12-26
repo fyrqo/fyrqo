@@ -7,12 +7,10 @@ use http::{HeaderName, HeaderValue, StatusCode, header};
 #[derive(Clone, Copy, Debug)]
 pub struct Buffered;
 
-fn build(status: u16, content_type: &str, body: String) -> Response {
+fn build(status: u16, content_type: &'static str, body: String) -> Response {
     let mut r = http::Response::new(Body::from(body));
     *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    if let Ok(v) = HeaderValue::from_str(content_type) {
-        r.headers_mut().insert(header::CONTENT_TYPE, v);
-    }
+    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     r.extensions_mut().insert(Buffered);
     r
 }
