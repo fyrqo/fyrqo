@@ -283,10 +283,12 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
     MAY_LOSE,
   )
 
-  /** Notes the calls that run. Makes the function known as a short one first. */
+  /** Notes the calls that run. Before: both processes are there, and the function is known as a short one. */
   async function notes(program: Program, name: string) {
     const path = join(dir, name)
     const note = (id: number, ms = 0) => call(program, 'note', path, id, ms)
+    await Promise.all([call(program, 'slow', 150), call(program, 'slow', 150)])
+    expect(program.pids).toHaveLength(2)
     for (let id = -60; id < 0; id += 2) await Promise.all([note(id), note(id + 1)])
     const ran = () =>
       readFileSync(path, 'utf8')

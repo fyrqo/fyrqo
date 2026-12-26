@@ -258,9 +258,12 @@ async fn note(server: &Running, path: &str, id: i64, ms: i32) -> Result<i64, Str
     call(server, "note", args).await.map(|id| whole(&id))
 }
 
-/// Makes the function known as a short one, for a test that has a file for it.
+/// A file for a test. After this both processes are there, and the function is known as a short one.
 async fn notes(folder: &Folder, server: &Running) -> String {
     let path = folder.0.join("notes").to_string_lossy().into_owned();
+    let slow = || call(server, "slow", vec![150.into()]);
+    let (one, other) = tokio::join!(slow(), slow());
+    assert_ne!(whole(&one.unwrap()), whole(&other.unwrap()));
     for id in 1..=30 {
         let both = tokio::join!(note(server, &path, -id, 0), note(server, &path, -id, 0));
         assert_eq!(both, (Ok(-id), Ok(-id)));

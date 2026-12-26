@@ -78,7 +78,8 @@ function work() {
   const text = units[unit](args)
   if (unit === 'warn') say('\u0001\n')
   answers.write(frame(call, text))
-  if (read.length) setImmediate(work)
+  // The sockets are looked at between these two, whichever comes first in a turn of the loop.
+  if (read.length) setImmediate(() => setImmediate(work))
   else working = false
 }
 
