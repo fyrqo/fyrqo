@@ -126,13 +126,20 @@ pub fn path_of(path: &str) -> Cow<'_, str> {
     }
 }
 
-/// Whether the URL parser writes a byte of this path and query another way (an escape, or `\` as `/`). It looks at every
-/// byte rather than stop at the first: the compiler then compares many at once, and every request comes here.
+/// The bytes of a path and query that the URL parser writes another way: an escape, or `\` as `/`.
+const REWRITTEN: [bool; 256] = {
+    let mut all = [true; 256];
+    let mut byte = b'!';
+    while byte <= b'~' {
+        all[byte as usize] = matches!(byte, b'"' | b'\'' | b'<' | b'>' | b'\\' | b'^' | b'`' | b'{' | b'}');
+        byte += 1;
+    }
+    all
+};
+
+/// Whether the URL parser writes a byte of this path and query another way. Every request comes here.
 fn rewritten(target: &str) -> bool {
-    target.bytes().fold(false, |found, byte| {
-        let special = b"\"'<>\\^`{}".iter().fold(false, |any, special| any | (byte == *special));
-        found | special | !byte.is_ascii_graphic()
-    })
+    target.bytes().any(|byte| REWRITTEN[usize::from(byte)])
 }
 
 /// `target` with the escapes the URL parser gives it. The host has no part in them. Its dot segments are resolved

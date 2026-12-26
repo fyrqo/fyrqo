@@ -1164,7 +1164,10 @@ fn channel_rules(trusted: &[String]) -> crate::spec::RouteRules {
 
 const ENDPOINT_METHODS: [&str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
-fn header_str<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
+/// The client router's requests have it.
+const NAV: HeaderName = HeaderName::from_static(d::NAV_HEADER);
+
+fn header_str(h: &HeaderMap, name: impl http::header::AsHeaderName) -> Option<&str> {
     h.get(name).and_then(|v| v.to_str().ok())
 }
 
@@ -1175,7 +1178,7 @@ fn set_header(h: &mut HeaderMap, name: &str, value: &str) {
 }
 
 fn wants_html(h: &HeaderMap) -> bool {
-    header_str(h, "accept").unwrap_or("").contains("text/html")
+    header_str(h, header::ACCEPT).unwrap_or("").contains("text/html")
 }
 
 fn is_form(method: &Method, h: &HeaderMap) -> bool {
@@ -1703,7 +1706,7 @@ impl App {
         }
         let target = parts.uri.path_and_query().map_or("/", |p| p.as_str());
         let authority = parts.uri.authority().map(http::uri::Authority::as_str);
-        let host = authority.or_else(|| header_str(&parts.headers, "host")).unwrap_or("localhost");
+        let host = authority.or_else(|| header_str(&parts.headers, header::HOST)).unwrap_or("localhost");
         let mut url = Url::new(parts.uri.scheme_str().unwrap_or("http"), host, target);
         if url.pathname.contains('%') {
             url.pathname = crate::paths::normalized_path(&url.pathname);
@@ -1713,7 +1716,7 @@ impl App {
         }
         // `app.trailingSlash`: the 308 is answered where the page would be (header rules and the session's cookie
         // apply), and routes see the path without its slash.
-        let nav_origin = parts.headers.contains_key(d::NAV_HEADER).then(|| url.origin());
+        let nav_origin = parts.headers.contains_key(NAV).then(|| url.origin());
         let slash = slash_redirect(&mut url, crate::paths::slash_mode(inner.options.trailing_slash));
         let asked = (target.split('?').next() != Some(url.pathname.as_str()))
             .then(|| Arc::from(Url::new(&url.protocol, &url.host, target).href()));
@@ -1997,13 +2000,13 @@ impl Inner {
             && r.extensions().get::<Buffered>().is_some()
             && r.status() == StatusCode::OK
             && !r.headers().contains_key(header::ETAG)
-            && !header_str(r.headers(), "cache-control").is_some_and(|c| c.contains("no-store"));
+            && !header_str(r.headers(), header::CACHE_CONTROL).is_some_and(|c| c.contains("no-store"));
         if tagged
             && let Body::Full(bytes) = r.body()
             && let Some(tag_value) = crate::builtins::etag_of(bytes)
         {
             set_header(r.headers_mut(), "etag", &tag_value);
-            if none_match(header_str(req, "if-none-match"), &tag_value) {
+            if none_match(header_str(req, header::IF_NONE_MATCH), &tag_value) {
                 r.headers_mut().remove(header::CONTENT_LENGTH);
                 *r.status_mut() = StatusCode::NOT_MODIFIED;
                 *r.body_mut() = Body::Empty;
@@ -3265,7 +3268,7 @@ fn answers(route: &Route, method: &str) -> bool {
 /// The headers of a request that its answer is finished with, once the app has the request: all of them for the client
 /// router, whose redirects ask for more, else those of a copy that is still good and of CORS.
 fn kept_headers(all: &HeaderMap) -> HeaderMap {
-    if all.contains_key(d::NAV_HEADER) {
+    if all.contains_key(NAV) {
         return all.clone();
     }
     let mut kept = HeaderMap::new();
