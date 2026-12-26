@@ -143,8 +143,15 @@ export type Value =
   | { op: 'isError'; value: Value; at: number }
   /** A list in the order of its `keys`, the first of them first. Without any, its comparison is no order of numbers. */
   | { op: 'sort'; of: Value; keys: readonly SortedBy[] | undefined; at: number }
+  /** What a request says, for a target with types: `ctx.params.id`, `ctx.url.searchParams.get('q')`. */
+  | { op: 'request'; part: RequestPart; name: string; at: number }
+  /** `json(value, { status })`, what an endpoint answers. For a target with types. */
+  | { op: 'answer'; value: Value; status: Value | undefined; at: number }
   /** Code that has no operation here yet: the Rust of it. */
   | { op: 'rust'; code: string }
+
+/** The parts of a request. `path` and `method` have no name. */
+export type RequestPart = 'param' | 'query' | 'header' | 'path' | 'method'
 
 /** A call of a function of the app. An answer that it gives, such as `notFound()`, ends the caller. */
 export interface Call {

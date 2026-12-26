@@ -3537,7 +3537,7 @@ function underAssets(assetsPrefix: string, url: string): string
 | --- | --- | --- |
 | `name` | `string` |  |
 | `serverTarget?` | `'node' \| 'bun' \| 'browser'` | Bundler target for the server build. Default `node` (also runs on Bun and Deno). |
-| `runtimes?` | `Runtime[]` | Runtimes this adapter can deploy. Default `['ts']`. |
+| `runtimes?` | `DeployedRuntime[]` | Runtimes this adapter can deploy. Default `['ts']`. |
 | `system?` | `System` | The system the host runs, when it is always the same one. |
 | `build` | `(ctx: AdapterContext) => Promise<void>` |  |
 | `serverOnly?` | `readonly string[]` | Files of the host, relative to `srcDir`, that run only on the server (Cloudflare: the Worker's own module, with its bindings and secrets). A browser bundle that imports one fails the build. |
@@ -3568,7 +3568,7 @@ What a deployment adapter receives after `fyrqo build`.
 | `service?` | `{ name: string; dir: string; ownAdapter: boolean; }` | With `services`: the one this build is for (its name and its start file's folder), and whether the adapter is its own or the project's. What an adapter calls the app on the host carries the name. |
 | `claim?` | `(what: string, hint: string) => void` | With `services`: takes a name or a folder of the host; stops the build when another service of the run has it. |
 | `previews?` | `(dir: string, paths: string[]) => Promise<void>` | With `og` in the config: draws the link preview images of these prerendered pages (URL paths) in `dir` and adds their tags. An adapter that prerenders pages itself calls it on its output. |
-| `backend?` | `{ runtime: Runtime; }` | The resolved backend: which runtime this build targets. |
+| `backend?` | `{ runtime: DeployedRuntime; }` | The resolved backend: which runtime this build targets. |
 | `rust?` | `{ binary: string; /** Bun runs a part of the app beside the binary (`beside.js` next to it). */ beside?: boolean; /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */ appRs?: string; /** * Builds the Cloudflare Rust Worker into `out/_worker.js/`; `options.user` is `src/worker.ts` * (bundled next to the Wasm), `options.channels` adds `FyrqoChannels`. Returns what it exports. */ worker?: (out: string, options?: { user?: { file: string; module: string; classes: string[]; handlers: string[]; }; channels?: boolean; /** The jobs' crons Fyrqo added, the app's other ones, and the jobs queue the Worker consumes (`src/jobs`). */ jobs?: { crons: string[]; others?: string[]; queue?: string; }; /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */ maxGzip?: number; }) => Promise<{ worker: string; wasm: string; bytes: number; /** Durable Object classes the Worker exports. */ classes: string[]; /** `scheduled` / `queue`, when the Rust crate defines them. */ handlers: string[]; }>; }` | `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`). |
 | `log` | `(message: string) => void` |  |
 

@@ -55,7 +55,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `adapter` | `any` | — | Deployment adapter. Default: `fyrqo/adapters/bun`. |
 | `plugins` | `any` | — | Built-ins from `fyrqo/plugins` and custom plugins (`definePlugin()`). Custom hooks wrap layouts and routes in list order. |
 | `backend` | `object` | — | Which runtime serves the app, and which routes. |
-| `backend.runtime` | `"ts" \| "rust"` | `"ts"` | Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it. |
+| `backend.runtime` | `"ts" \| "rust" \| "duoryn"` | `"ts"` | Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it. |
 | `backend.system` | `"linux-x64" \| "linux-arm64" \| "linux-x64-musl" \| "linux-arm64-musl" \| "macos-x64" \| "macos-arm64" \| "windows-x64" \| "windows-arm64"` | — | The system the server runs on, when the build runs on another one. It decides how `.duo` files and Rust code are built. `--system` overrides it. Linux without `-musl` has glibc. |
 | `backend.routes` | `object` | — | Which routes this build serves. None set: every route. A route left out is not built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at deploy time. |
 | `backend.routes.include` | `string \| object[]` | — | Only the routes under these paths: `/api` is `/api` and everything under it; `*` is one segment. |

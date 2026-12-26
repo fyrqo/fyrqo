@@ -2,11 +2,12 @@
  * `fyrqo build`: one app, or with `services` (RFC 0031 §3) each service into `dist/<name>/` (`fyrqo build billing`
  * builds one), each deployable alone with its adapter.
  */
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { builtEndpoints, endpointRules } from '#adapters/utils/endpoints'
 import { BUILD_REPORT, CACHE_IMMUTABLE, SBOM_FILE } from '#config/defaults'
 import { SERVICE_DOCUMENT_FILE, SERVICE_FILE } from '#config/defaults-services'
+import { isRecord } from '#config/guards'
 import { localizedRules } from '#i18n/static'
 import type { RouteDef } from '#router'
 import { buildRules } from '#router/rules'
@@ -16,6 +17,7 @@ import { type BuildResult, build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { type MissingStyles, missingStylesNotes, pageStyleCheck } from './css-missing.ts'
+import { buildDuoServer } from './duo-server.ts'
 import { tauriIcons } from './icons.ts'
 import { saidSchedules } from './job-apps.ts'
 import { foreignPages } from './languages/hosts.ts'
@@ -174,6 +176,10 @@ async function buildInto(
   const report = buildReport(mode, log, result.routeSizes, loading)
   for (const use of result.hookIslands) log(hookNote(use))
   checkBudgets(config, result, log, mode === 'files')
+  if (config.backend.runtime === 'duoryn') {
+    await buildDuoryn(config, result, log)
+    return result
+  }
   const rust = config.backend.runtime === 'rust'
   const adapter =
     config.adapter ??
@@ -275,6 +281,43 @@ async function buildInto(
   if (config.sbom || options.sbom) writeSbom(config, options.version, result, native, log)
   writeService(config, schedules)
   return result
+}
+
+/** The trial of a server in Duoryn: the app's endpoints as one program, `server/app` in the output. */
+async function buildDuoryn(
+  config: ResolvedConfig,
+  { serverEntry }: BuildResult,
+  log: (m: string) => void,
+): Promise<void> {
+  const { routes } = await builtApp(serverEntry)
+  const others = [
+    ...routes.filter(({ page }) => page).map(({ pattern }) => `the page ${pattern}`),
+    ...['hooks', 'plugins', 'jobs']
+      .filter((name) => existsSync(join(config.srcDir, `${name}.ts`)))
+      .map((name) => `${name}.ts`),
+    ...(['i18n', 'session', 'cors', 'rules'] as const)
+      .filter((name) => Reflect.get(config.app, name))
+      .map((name) => `the option ${name}`),
+  ]
+  if (others.length)
+    throw new Error(
+      `[fyrqo] The trial of \`runtime: 'duoryn'\` has JSON endpoints alone. This app has ${others.join(', ')}.`,
+    )
+  const started = performance.now()
+  const operations: unknown = JSON.parse(
+    readFileSync(join(dirname(serverEntry), 'operations.json'), 'utf8'),
+  )
+  const program = await buildDuoServer(
+    config,
+    routes.map(({ id, pattern }) => ({ pattern, file: join(config.routesDir, id, '+server.ts') })),
+    isRecord(operations) ? operations : {},
+  )
+  const to = join(dirname(serverEntry), 'app')
+  copyFileSync(program, to)
+  const size = (statSync(to).size / 1024).toFixed(0)
+  log(
+    `server in Duoryn → ${relative(config.root, to)} (${size} KB, ${Math.round(performance.now() - started)} ms)`,
+  )
 }
 
 /** Writes the bill of materials. */

@@ -147,11 +147,11 @@ export function listed(schema: unknown, value: unknown, root: Schema): unknown {
 }
 
 /** Whether a field may hold a list, beside other things. */
-const mayList = (plan: Fields, key: string): boolean =>
+export const mayList = (plan: Fields, key: string): boolean =>
   schemasOf(plan, key).some((s) => takes(s, 'array', plan.root) === true)
 
 /** Whether a field holds nothing but a list, so that one value is a list of one. */
-function onlyList(plan: Fields, key: string): boolean {
+export function onlyList(plan: Fields, key: string): boolean {
   const all = schemasOf(plan, key)
   return all.length > 0 && all.every((s) => holdsList(s, plan.root))
 }

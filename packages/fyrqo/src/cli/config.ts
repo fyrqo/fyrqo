@@ -70,7 +70,9 @@ import type { TypeScriptOptions } from './sources.ts'
 export type { System } from './languages/systems.ts'
 export type { Isolation, ServiceConfig, ServiceOptions } from './service-types.ts'
 
-export type Runtime = 'ts' | 'rust'
+export type Runtime = 'ts' | 'rust' | 'duoryn'
+/** The runtimes that adapters deploy and plugins see: a trial builds without either. */
+type DeployedRuntime = Exclude<Runtime, 'duoryn'>
 
 /** What a deployment adapter receives after `fyrqo build`. */
 export interface AdapterContext {
@@ -119,7 +121,7 @@ export interface AdapterContext {
    */
   previews?: (dir: string, paths: string[]) => Promise<void>
   /** The resolved backend: which runtime this build targets. */
-  backend?: { runtime: Runtime }
+  backend?: { runtime: DeployedRuntime }
   /**
    * `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same
    * app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`).
@@ -173,7 +175,7 @@ export interface Adapter {
   /** Bundler target for the server build. Default `node` (also runs on Bun and Deno). */
   serverTarget?: 'node' | 'bun' | 'browser'
   /** Runtimes this adapter can deploy. Default `['ts']`. */
-  runtimes?: Runtime[]
+  runtimes?: DeployedRuntime[]
   /** The system the host runs, when it is always the same one. */
   system?: System
   build: (ctx: AdapterContext) => Promise<void>
@@ -1110,7 +1112,7 @@ export function routeLists(lists: RouteLists | undefined): SpecRouteLists | unde
 
 /** Fails clearly when the adapter cannot deploy the chosen runtime. */
 export function checkAdapter(adapter: Adapter | undefined, runtime: Runtime): void {
-  const supported = adapter?.runtimes ?? ['ts']
+  const supported: readonly Runtime[] = adapter?.runtimes ?? ['ts']
   if (adapter && !supported.includes(runtime))
     throw new Error(
       `[fyrqo] ${adapter.name} cannot deploy the ${runtime} runtime (it supports: ${supported.join(', ')}). ` +
