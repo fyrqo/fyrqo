@@ -5,7 +5,16 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { type ChildProcess, spawn } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { createConnection } from 'node:net'
 import { getPriority, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -36,6 +45,13 @@ export default defineConfig({
 })\n`,
   // As the starters have it: the build writes the types of the routes there.
   'tsconfig.json': JSON.stringify({ ...JSON.parse(TSCONFIG), include: ['src', '.fyrqo/types'] }),
+  'public/robots.txt': 'User-agent: *\n',
+  'public/empty.css': '',
+  'public/deep/pic.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
+  'public/deep/a b.txt': 'a space',
+  'public/plain': 'no ending',
+  'public/old.html': '<h1>Old</h1>',
+  'public/large.mp4': 'z'.repeat(3_000_000),
   'src/routes/+page.tsx': 'export default () => <h1>Shop</h1>\n',
   // Compiled.
   'src/routes/api/hello/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ hello: 'world' })\n`,
@@ -198,6 +214,9 @@ function programOf({ child }: Server): number {
   return Number(found)
 }
 
+/** The files of the app in a build. */
+const shipped = (runtime: string): string => join(work, runtime, 'client')
+
 describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () => {
   let duo: Server
   let bun: Server
@@ -213,6 +232,9 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
       })
       if (!run.success) throw new Error(`${run.stdout}${run.stderr}`)
       cpSync(join(root, 'dist'), join(work, runtime), { recursive: true })
+      // The same date in both, as it is a part of the answer.
+      for (const name of readdirSync(shipped(runtime), { recursive: true, encoding: 'utf8' }))
+        utimesSync(join(shipped(runtime), name), 1_790_000_000, 1_790_000_000.123)
       built = String(run.stdout)
     }
     ;[duo, bun] = await Promise.all([start('duoryn'), start('ts')])
@@ -295,11 +317,79 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
     ['/api/large', post('b'.repeat(3_000_000), { 'content-type': 'application/octet-stream' })],
     ['/api/parts'],
     ['/_fyrqo/health'],
+    ['/robots.txt'],
+    ['/robots.txt?v=1'],
+    ['/robots.txt', { method: 'HEAD' }],
+    ['/robots.txt', { method: 'POST' }],
+    ['/robots.txt/'],
+    ['//robots.txt'],
+    ['/deep/../robots.txt'],
+    ['/r%6Fbots.txt'],
+    ['/empty.css'],
+    ['/deep/pic.svg', { headers: { accept: 'text/html' } }],
+    ['/deep/a%20b.txt'],
+    ['/deep/none.svg'],
+    ['/deep'],
+    ['/plain'],
+    ['/old'],
+    ['/old.html'],
+    ['/large.mp4'],
+    ['/large.mp4', { method: 'HEAD' }],
+    ['/large.mp4', { headers: { range: 'bytes=5-9' } }],
+    ['/large.mp4', { headers: { range: 'bytes=9999999-' } }],
+    ['/robots.txt', { headers: { 'if-none-match': '*' } }],
+    ['/robots.txt', { headers: { 'if-none-match': '"other", W/"no"' } }],
+    ['/robots.txt', { headers: { 'if-modified-since': 'Fri, 01 Jan 2100 00:00:00 GMT' } }],
+    ['/robots.txt', { headers: { 'if-modified-since': 'Fri, 01 Jan 1999 00:00:00 GMT' } }],
   ]
   for (const [path, init] of cases)
     test(`${init?.method ?? 'GET'} ${path} ${JSON.stringify(init?.headers ?? {})} ${String(init?.body ?? '').slice(0, 20)}`, async () => {
       expect(await ask(duo, path, init)).toEqual(await ask(bun, path, init))
     })
+
+  test('files come from the program, also while the JavaScript is away', async () => {
+    const server = await start('duoryn')
+    const { pid } = await (await fetch(`${server.url}/api/who`)).json()
+    process.kill(pid, 'SIGSTOP')
+    try {
+      const answer = await fetch(`${server.url}/robots.txt`)
+      expect(await answer.text()).toBe('User-agent: *\n')
+      const date = answer.headers.get('last-modified') ?? ''
+      const same = await fetch(`${server.url}/robots.txt`, {
+        headers: { 'if-modified-since': date },
+      })
+      expect([same.status, await same.text(), same.headers.get('last-modified')]).toEqual([
+        304,
+        '',
+        date,
+      ])
+    } finally {
+      process.kill(pid, 'SIGCONT')
+    }
+  }, 20_000)
+
+  test('a file that changes, goes or comes while the server runs is as on Bun', async () => {
+    const seen: unknown[] = []
+    for (const [server, runtime] of [
+      [duo, 'duoryn'],
+      [bun, 'ts'],
+    ] as const) {
+      const changes = join(shipped(runtime), 'deep/pic.svg')
+      const before = readFileSync(changes)
+      const old = (await ask(server, '/deep/pic.svg')).headers
+      writeFileSync(changes, '<svg>new</svg>')
+      utimesSync(changes, 1_700_000_000, 1_700_000_000)
+      const next = await ask(server, '/deep/pic.svg')
+      expect(next.headers).not.toEqual(old)
+      rmSync(changes)
+      const gone = await ask(server, '/deep/pic.svg')
+      writeFileSync(join(shipped(runtime), 'later.txt'), 'later')
+      utimesSync(join(shipped(runtime), 'later.txt'), 1_700_000_000, 1_700_000_000)
+      seen.push([next, gone, await ask(server, '/later.txt')])
+      writeFileSync(changes, before)
+    }
+    expect(seen[0]).toEqual(seen[1])
+  })
 
   test('the JavaScript knows who asks, and nobody else can say it', async () => {
     const answer = await fetch(`${duo.url}/api/who`, {
@@ -521,7 +611,7 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
     const app = create({
       ...FILES,
       'fyrqo.config.ts': `import { defineConfig } from 'fyrqo/config'
-export default defineConfig({ server: { listen: ['unix:${path}'] } })\n`,
+export default defineConfig({ server: { listen: ['unix:${path}'], static: { etag: true } } })\n`,
     })
     linkFyrqo(app, { typescript: true })
     const answers: unknown[] = []
@@ -532,7 +622,7 @@ export default defineConfig({ server: { listen: ['unix:${path}'] } })\n`,
       expect(run.success, String(run.stderr)).toBe(true)
       // The second start finds the socket of one that was killed.
       for (const signal of ['SIGKILL', 'SIGTERM'] as const) {
-        const env = {
+        const env: Record<string, string | undefined> = {
           ...process.env,
           FYRQO_WORKERS: '1',
           TMPDIR: work,
@@ -557,7 +647,28 @@ export default defineConfig({ server: { listen: ['unix:${path}'] } })\n`,
           `${runtime} answers on the socket: ${said}`,
         )
         const { ip } = JSON.parse((await get('/api/who'))[1])
-        answers.push([await get('/api/hello'), await get('/'), await get('/nothing'), ip])
+        // The start of a tag is the size, the rest the date of the build.
+        const file = await fetch('http://localhost/robots.txt', { unix: path })
+        const tag = file.headers.get('etag') ?? ''
+        expect(tag).toMatch(/^W\/"e-[a-z\d]{8}"$/)
+        const known = async (tags: string): Promise<number> =>
+          (
+            await fetch('http://localhost/robots.txt', {
+              unix: path,
+              headers: {
+                'if-none-match': tags,
+                'if-modified-since': 'Fri, 01 Jan 2100 00:00:00 GMT',
+              },
+            })
+          ).status
+        const tags = [tag, tag.slice(2), `"x" , ${tag}`, '*', '"x"', tag.slice(3, -1)]
+        answers.push([
+          await get('/api/hello'),
+          await get('/'),
+          await get('/nothing'),
+          ip,
+          await Promise.all(tags.map(known)),
+        ])
         child.kill(signal)
         await ended(child)
       }

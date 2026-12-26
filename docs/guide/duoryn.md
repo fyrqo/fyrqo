@@ -205,7 +205,7 @@ export default defineConfig({
 The build says what goes where, and why:
 
 ```text
-Duoryn answers GET /api/hello, POST /api/orders
+Duoryn answers GET /api/hello, POST /api/orders, and sends the files of the app
 JavaScript answers
   /: a page
   /api/guarded: it exports `guard`
@@ -214,7 +214,9 @@ JavaScript answers
 
 Start it as every build: `bun dist/index.js`, `fyrqo start` or `fyrqo preview`. That process starts the program and the JavaScript, starts again what stops, and ends both with itself.
 
-**What the program can answer itself.** An endpoint in `+server.ts` whose code and input checks have a form in Duoryn, functions from `.duo` files included. It stays JavaScript when more belongs to the route: a page at the same address, a `guard`, `before` or `after`, a cache, a rate limit. Some things hold for every request, and then the JavaScript answers all routes: `src/hooks.ts`, `src/plugins.ts`, and options such as `i18n`, `cors` or a header rule for some paths only. The build names them, and says that `--runtime ts` is faster for such an app. In an app with pages, a request that asks for HTML goes to the JavaScript too, because an error is a page there.
+**What the program can answer itself.** An endpoint in `+server.ts` whose code and input checks have a form in Duoryn, functions from `.duo` files included. It stays JavaScript when more belongs to the route: a page at the same address, a `guard`, `before` or `after`, a cache, a rate limit. Some things hold for every request, and then the JavaScript answers all routes: `src/hooks.ts`, `src/plugins.ts`, and options such as `i18n`, `cors` or a header rule for some paths only. The build names them, and says that `--runtime ts` answers such routes faster. In an app with pages, a request that asks for HTML goes to the JavaScript too, because an error is a page there.
+
+**Files.** The program also sends the app's files itself: scripts, styles, images, and what is in `public/`. It does so in every app, whatever holds for its routes, because no code of the app runs for a file. They have the headers that the JavaScript would send, from `server.static`, `security` and `headers` in the config. Left to the JavaScript are prerendered pages, a part of a file (`Range`), addresses with an escape such as `%20`, and files that came after the start. With an option of the server that looks at every answer, such as `server.compression`, it sends them all.
 
 **How fast it is.** Requests per second of the same app with both servers, and the time that the slowest 1% took:
 

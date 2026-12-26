@@ -58,6 +58,9 @@ export const DUORYN_BEHIND = 'FYRQO_BEHIND'
 export const DUORYN_BEHIND_COUNT = 'FYRQO_BEHIND_COUNT'
 /** Set: the JavaScript answers all routes, as the server was started with a list of those to serve. */
 export const DUORYN_ALL_BEHIND = 'FYRQO_BEHIND_ALL'
+/** The folder with the app's files, which the program sends itself, and the name of the table that says which. */
+export const DUORYN_FILES = 'FYRQO_FILES'
+export const DUORYN_FILE_TABLE = 'files'
 /** Which of the sockets a process with the JavaScript listens on. */
 export const DUORYN_SOCKET_ENV = 'FYRQO_BEHIND_SOCKET'
 /** The header with the address of who asks, from the server in front. No visitor can send it: it is not passed on. */

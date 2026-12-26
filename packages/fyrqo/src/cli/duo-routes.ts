@@ -126,8 +126,8 @@ function sameHeaders({ headers: rules = [] }: AppOptions): [string, string][] | 
   )
 }
 
-/** What of the app runs around every request, or changes every answer. */
-function aroundAll(config: ResolvedConfig, app: BuiltRoutes): string[] {
+/** What of the app runs around every request that is no file's, or changes every answer to one. */
+function aroundApp(config: ResolvedConfig, app: BuiltRoutes): string[] {
   const files = ['hooks', 'plugins']
     .map((name) => join(config.srcDir, `${name}.ts`))
     .filter((file) => existsSync(file))
@@ -138,9 +138,12 @@ function aroundAll(config: ResolvedConfig, app: BuiltRoutes): string[] {
   if (api?.defaultSecurity) options.push('api.defaultSecurity')
   if (config.api.validateResponses) options.push('api.validateResponses')
   if (!sameHeaders(rest)) options.push('headers')
-  const server = others(app.serveOptions, OF_PROCESS).map((name) => `server.${name}`)
-  return [...files, ...[...options, ...server].map(code)]
+  return [...files, ...options.map(code)]
 }
+
+/** What of the server does something with every request or answer, files included. */
+const aroundServer = (app: BuiltRoutes): string[] =>
+  others(app.serveOptions, OF_PROCESS).map((name) => code(`server.${name}`))
 
 /** Why the endpoint of `route` needs more than its own code. */
 function needs(route: RouteDef): string | undefined {
@@ -164,8 +167,16 @@ function needs(route: RouteDef): string | undefined {
 export function duoRoutes(
   config: ResolvedConfig,
   app: BuiltRoutes,
-): { around: string[]; may: ServedRoute[]; stays: Stay[]; headers: [string, string][] } {
-  const around = aroundAll(config, app)
+): {
+  around: string[]
+  may: ServedRoute[]
+  stays: Stay[]
+  headers: [string, string][]
+  /** The program can send the app's files itself. */
+  files: boolean
+} {
+  const server = aroundServer(app)
+  const around = [...aroundApp(config, app), ...server]
   const may: ServedRoute[] = []
   const stays: Stay[] = []
   for (const route of app.routes) {
@@ -181,6 +192,7 @@ export function duoRoutes(
     may: around.length ? [] : may,
     stays,
     headers: sameHeaders(app.options ?? {}) ?? [],
+    files: server.length === 0,
   }
 }
 

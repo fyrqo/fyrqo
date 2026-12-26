@@ -25,6 +25,8 @@ import {
   DUORYN_ALL_BEHIND,
   DUORYN_BEHIND,
   DUORYN_BEHIND_COUNT,
+  DUORYN_FILE_TABLE,
+  DUORYN_FILES,
   DUORYN_KEPT,
   DUORYN_LISTENS,
   DUORYN_PATIENCE,
@@ -211,6 +213,8 @@ export interface MainParts {
   /** Milliseconds for one answer. */
   readonly timeout: number
   readonly workers: number
+  /** It sends the app's files itself. */
+  readonly files: boolean
   /** The app has pages, so who asks for HTML gets an error as a page: from the JavaScript. */
   readonly paged: boolean
   /** Browsers may have made pages of this app ahead: an answer to a change lets go of them. */
@@ -265,8 +269,8 @@ export function serverMain(
   { code, endpoints }: Pick<ServerText, 'code' | 'endpoints'>,
   parts: MainParts,
 ): string {
-  const { patterns, routes, operations, duo, bodyLimit, timeout, workers, paged } = parts
-  const uses = [...new Set(['clock', 'connect', 'console', 'env', 'net', ...duo.needs])]
+  const { patterns, routes, operations, duo, bodyLimit, timeout, workers, paged, files } = parts
+  const uses = [...new Set(['clock', 'connect', 'console', 'env', 'files', 'net', ...duo.needs])]
     .sort()
     .join(', ')
   const { emitted, roots } = checksOf(operations, duorynCheck)
@@ -298,6 +302,7 @@ use http
 use web
 use server
 use pass
+use files
 ${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
 
 ${code.replaceAll(ENDPOINT_NEEDS, uses)}
@@ -306,7 +311,7 @@ ${[...duo.code, ...emitted, ...runners].join('\n\n')}
 private const ROUTES: List<List<Part>> = [${matched.map((p) => p.parts).join(', ')}]
 private const NAMES: List<List<Text>> = [${matched.map((p) => listText(p.names)).join(', ')}]
 private const PATTERNS: List<Text> = ${listText(sorted.map((pattern) => pattern.slice(1)))}
-
+${files ? `private const FILES: FileTable uses env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}")\n` : ''}
 private fn title(status: Int) -> Text { return match status { ${titles.join(' ')} else { "Error" } } }
 
 private fn refused(status: Int, detail: Text) -> Response uses net {
@@ -326,7 +331,7 @@ ${helpers(parts, uses)}
 
 fn answer(request: Request) -> Response uses ${uses} {
     if bodyTooLarge() { return failure(413, title(413), "Request body is larger than ${bodyLimit} bytes") }
-    let path = webPath(requestTarget().slice(0, requestTarget().indexOf("?")))
+${files ? '    match sentFile(FILES, request, requestTarget().slice(0, requestTarget().indexOf("?"))) { Some(response) { return response } None { } }\n' : ''}    let path = webPath(requestTarget().slice(0, requestTarget().indexOf("?")))
     // Another form of an address, and a form that a page has sent, are the app's to look at.
 ${paged ? '    // An endpoint runs once, so who has to answer its error is known before.\n    if requestHeader("accept").contains("text/html") { return beside(request) }\n' : ''}    if environment("${DUORYN_ALL_BEHIND}").getOr("") != "" || withoutSlash(path).isSome() || (request.body.len > 0 && isForm(request.method)) { return beside(request) }
     match matchPath(ROUTES, path) {
@@ -424,6 +429,7 @@ export async function buildDuoServer(
       'main.duo': main,
       'server.duo': runtime,
       'pass.duo': part('pass.duo'),
+      'files.duo': part('files.duo'),
       'duoryn.toml': `[dependencies]\n${files
         .map((file, i) => {
           const uses = [...new Set(file.functions.flatMap((fn) => fn.needs))].sort()

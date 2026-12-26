@@ -52,7 +52,7 @@ export async function buildDuoryn(
   const started = performance.now()
   const dir = dirname(serverEntry)
   const app: BuiltRoutes = await import(`${serverEntry}?duoryn=${Date.now()}`)
-  const { around, may, stays, headers } = duoRoutes(config, app)
+  const { around, may, stays, headers, files } = duoRoutes(config, app)
   const { limits } = config.server
   const workers = Math.min(config.duoryn?.workers ?? DUORYN_WORKERS, DUORYN_MOST_WORKERS)
   const paged = app.routes.some(({ page }) => page)
@@ -63,6 +63,7 @@ export async function buildDuoryn(
     routes: may,
     operations: operationSchemas(app.routes),
     set: headers,
+    files,
     headers: headerNames(readFileSync(join(dir, 'app.js'), 'utf8')),
     bodyLimit: Math.min(limits?.bodyBytes ?? BODY_LIMIT, DUORYN_BODY_LIMIT),
     timeout: limits?.requestTimeout ?? REQUEST_TIMEOUT,
@@ -75,14 +76,15 @@ export async function buildDuoryn(
   const size = (statSync(to).size / 1024).toFixed(0)
   const ms = Math.round(performance.now() - started)
   log(`server in Duoryn → ${relative(config.root, to)} (${size} KB, ${ms} ms)`)
-  log(`Duoryn answers ${server.answers.join(', ') || 'no route itself'}`)
+  const itself = files ? ', and sends the files of the app' : ''
+  log(`Duoryn answers ${server.answers.join(', ') || 'no route itself'}${itself}`)
   if (existsSync(config.channelsDir))
     log(
       `The program passes no WebSocket on, so channels go over SSE. Each open stream keeps one of its ${workers} processes busy (\`duoryn.workers\`)`,
     )
   if (around.length)
     log(
-      `JavaScript answers all routes, as this holds for every request: ${around.join(', ')}. The server in Duoryn only passes them on, so \`--runtime ts\` is faster here`,
+      `JavaScript answers all routes, as this holds for every request: ${around.join(', ')}. The server in Duoryn only passes them on, so \`--runtime ts\` answers them faster`,
     )
   else {
     const all = [...stays, ...server.stays]
