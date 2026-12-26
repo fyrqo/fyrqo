@@ -27,6 +27,7 @@ import {
   holding,
   inside,
   join,
+  listing,
   type Names,
   NONE,
   NOTHING,
@@ -176,6 +177,14 @@ export class Effects {
     for (const code of this.fn(fn, outer(file)).runs)
       this.enter(code, args, NOTHING, NOTHING, newRun(how), run)
     return run.changed
+  }
+
+  /** What a call of `fn` gives. */
+  givenBy(file: CodeFile, fn: AnyNode, args: readonly Value[]): Value {
+    const run = newRun('possible')
+    return this.fn(fn, outer(file))
+      .runs.map((code) => this.enter(code, args, NOTHING, NOTHING, newRun('possible'), run))
+      .reduce(join, NOTHING)
   }
 
   /** What an expression inside of a function may change. `locals`: the names of that function. */
@@ -337,7 +346,7 @@ export class Effects {
         return all.map((e, i) => of(e, unused || i < all.length - 1)).at(-1) ?? NOTHING
       }
       case 'ArrayExpression':
-        return holding(asNodes(node.elements).map((e) => of(e, unused)))
+        return listing(asNodes(node.elements).map((e) => of(e, unused)))
       case 'ObjectExpression':
         return this.object(node, at, unused)
       case 'ExpressionStatement': {
@@ -482,7 +491,8 @@ export class Effects {
     if (name === 'length' || name === 'size') return PLAIN
     const own = name === undefined ? undefined : this.property(value, name)
     if (own === PLAIN || (own && value.shape.some((c) => !c.node && !c.properties))) return own
-    return own ? join(inside(value), own) : inside(value)
+    if (!own) return inside(value)
+    return { ...join(inside(value), own), ...(own.list ? { list: true } : {}) }
   }
 
   /** The property `name` where the code shows it: in the object, the class or its base, the exports of a file. */
@@ -587,6 +597,8 @@ export class Effects {
       !ofPackage(receiver) &&
       args.every(isUnnamed)
     const list = plain || CHANGING.has(method) || COPYING.has(method) || READING.has(method)
+    if (CHANGING.has(method) && receiver.list && this.typed)
+      for (const value of args) hold(receiver, value)
     // What a function of Fyrqo gives back is all it does: an adapter, a plugin.
     const known = this.typed ? [...target.is, ...receiver.is] : [...target.is]
     const ours = known.some((thing) => thing.startsWith(FRAMEWORK))
@@ -595,6 +607,13 @@ export class Effects {
     if (acts) for (const thing of this.touch(call)) run.changed.add(thing)
     // An item that `todos.find(…)` gave is one of `todos` still.
     if (acts && this.typed) for (const value of args) addFrom(value, run.changed)
+    // `cache.set('a', post)`: only a list, a map or a set is known to leave what it is given as it is.
+    if (this.typed && list && !plain && !standard && !ours && run.how === 'possible')
+      if (!receiver.list && receiver !== PLAIN)
+        for (const value of args) {
+          addAll(value, run.changed)
+          addFrom(value, run.changed)
+        }
     // It may call them again later, when something they read has changed.
     if (acts || target.follows)
       for (const code of args.flatMap((v) => v.runs)) this.reads(code, run.changed)
@@ -612,12 +631,12 @@ export class Effects {
       return method === 'freeze' && isPlain(first) ? PLAIN : first
     if (standard === 'Promise') return first
     if (/^(Object|Array|Map|Set|Reflect|Iterator)$/.test(standard ?? ''))
-      return holding([standard === 'Object' && method === 'keys' ? PLAIN : item])
+      return listing([standard === 'Object' && method === 'keys' ? PLAIN : item])
     if (standard || method === '') return NOTHING
     if (plain) return PLAIN
     if (CHANGING.has(method)) return receiver
-    if (/^(map|flatMap)$/.test(method) && gives) return holding([gives])
-    if (COPYING.has(method)) return holding([inside(receiver)])
+    if (/^(map|flatMap)$/.test(method) && gives) return listing([gives])
+    if (COPYING.has(method)) return listing([inside(receiver)])
     if (fold) return gives ? join(gives, second) : second
     return givenBack(join(receiver, inside(receiver)))
   }

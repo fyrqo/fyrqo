@@ -228,3 +228,95 @@ export const GET = async (ctx) => json([LABELS.get('a'), ADMINS.has(ctx.params.i
     ])
   expect(await app("ADMINS.add('b')")).toContain('ADMINS.has(ctx.params.id)')
 })
+
+describe('a method with the name of one that lists have', () => {
+  const PACK = "import { cache, Lru, pay } from 'pay'\n"
+  /** What stays when `use` gets `p`, which the handler shows after that. */
+  const stays = async (use: string, top = '') => {
+    const source = `${SERVER}${PACK}${top}\nexport const POST = async (ctx) => { const p = await ctx.request.json(); ${use}; return json(p) }`
+    return (await compile({ [API]: source })).labels
+  }
+
+  test.each([
+    "cache.set('a', p)",
+    'cache.add(p)',
+    'cache.get(p)',
+    'const own = []; own.push(p); own[0].x = pay(1)',
+    "const own = new Map(); own.set('a', p); own.get('a').x = pay(1)",
+  ])('%s may change what it is given', async (use) => {
+    expect(await stays(use)).toEqual(['POST'])
+    const keep = `const keep = async (p) => { ${use} }`
+    expect(await stays('await keep(p)', keep)).toEqual(['POST', 'keep()'])
+  })
+
+  test('one of a package that the module made', async () => {
+    const top = 'const lru = new Lru()\nconst keep = async (p) => { lru.set(p.id, p) }'
+    expect(await stays('await keep(p)', top)).toEqual(['POST', 'keep()'])
+  })
+
+  test.each([
+    ['a list', 'p: { tags: string[]; id: string }', 'p.tags.includes(p.id)'],
+    ['a set', 'p: { seen: Set<string> }', 'p.seen.has(p)'],
+    ['a list made here', 'p', '[1].includes(p)'],
+  ])('%s changes nothing it is asked for', async (_, param, asks) => {
+    const keep = `const keep = async (${param}) => { for await (const x of pay()) console.log(x); return ${asks} }`
+    expect(await stays('await keep(p)', keep)).toEqual(['keep()'])
+  })
+})
+
+describe('a component, which can only be compiled', () => {
+  const PAGE = 'routes/+page.tsx'
+  const LOADER = 'export const loader = async () => ({ post: { tags: [] } })'
+  const card = (use: string, props = '{ post }', top = '') =>
+    compile({
+      [PAGE]: `${PAY}${top}\n${LOADER}\nasync function Card(${props}) { ${use} }\nexport default ({ data }) => <main><Card post={data.post} />{data.post.a}</main>`,
+    })
+
+  test.each([
+    'return <p>{await pay(post)}</p>',
+    'const h = await pay(post.tags); return <p>{h}{post.tags.length}</p>',
+    'const p = await load(); const h = await pay(p); return <p>{h}{p.a}</p>',
+  ])('the build stops when a package may change what is shown again: %s', async (use) => {
+    const load = 'const load = async () => ({ a: [1] })'
+    await expect(card(use, '{ post }', load)).rejects.toThrow(
+      /is used again after this.*say so with a copy: `structuredClone\((post|p)\)`/,
+    )
+  })
+
+  test('and when a function of the app changes it', async () => {
+    const put = 'async function put(p) { p.a = 2; return pay(1) }'
+    await expect(
+      card('const h = await put(post); return <p>{h}{post.a}</p>', '{ post }', put),
+    ).rejects.toThrow(/`put` stays JavaScript and changes `post`/)
+  })
+
+  test.each([
+    ['a copy', 'return <p>{await pay(structuredClone(post))}</p>', '{ post }'],
+    ['a text', 'return <p>{await pay(post.title)}</p>', '{ post }: { post: { title: string } }'],
+    ['its own value', 'const p = await load(); return <p>{await pay(p)}</p>', '{ post }'],
+  ])('%s goes there', async (_, use, props) => {
+    const { labels } = await card(use, props, 'const load = async () => ({ a: [1] })')
+    expect(labels).toHaveLength(1)
+  })
+
+  describe('the data of a page', () => {
+    const page = (data: string) =>
+      compile({
+        [PAGE]: `${PAY}const ROWS = [{ a: 1 }]\nconst all = () => ({ rows: ROWS.filter((r) => r.a) })\nexport const loader = async (ctx) => (${data})\nexport default async function Page({ data }) { return <p>{await pay(data.rows)}</p> }`,
+      })
+
+    test.each(["{ rows: await ctx.db.query('a') }", '{ rows: ctx.params.id }', '{ rows: [1] }'])(
+      '%s is its own',
+      async (data) => {
+        expect((await page(data)).labels).toEqual(['await pay(data.rows)'])
+      },
+    )
+
+    test.each(['{ rows: ROWS }', 'all()', '{ rows: ctx.locals.rows }'])(
+      '%s is there for others too',
+      async (data) => {
+        await expect(page(data)).rejects.toThrow('`data` is used again after this')
+      },
+    )
+  })
+})
