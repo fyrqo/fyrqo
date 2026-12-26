@@ -27,8 +27,12 @@ const PROMISE = 9
 /** The bytes before the payload of a frame: its length and the number of the call. */
 export const HEAD = 8
 
-/** What the buffer of a writer has at first, and again after a large frame. */
+/** What the buffer of a writer has at first, and again when it needed no more for a while. */
 const ROOM = 64 * 1024
+/** A larger buffer is not kept. */
+const MOST_KEPT = 4 * 1024 * 1024
+/** So many times in a row a kept buffer may be too large. */
+const SPARE = 100
 /** Texts up to this length are copied here when they are ASCII: a call out of JavaScript costs more. */
 const SHORT = 24
 
@@ -76,6 +80,8 @@ export class Writer {
   /** Where the next byte goes. */
   at = 0
   #start = 0
+  /** How many times in a row most of `bytes` was not needed. */
+  #spare = 0
   /** The lists and objects around the value that is written now, and the way to it. */
   readonly #open = new Set<object>()
   #path: (string | number)[] = []
@@ -122,8 +128,20 @@ export class Writer {
 
   /** Forgets what was written: it is sent. */
   clear(): void {
+    const { length } = this.bytes
+    // Room that was needed is needed again soon: made anew each time, it is garbage faster than it is collected.
+    this.#spare = this.at * 4 < length ? this.#spare + 1 : 0
     this.at = 0
-    if (this.bytes.length > 16 * ROOM) this.bytes = Buffer.allocUnsafeSlow(ROOM)
+    if (length > MOST_KEPT || (length > 16 * ROOM && this.#spare > SPARE)) {
+      this.bytes = Buffer.allocUnsafeSlow(ROOM)
+      this.#spare = 0
+    }
+  }
+
+  /** Forgets the first `size` bytes, between two frames: those are sent. */
+  drop(size: number): void {
+    this.bytes.copyWithin(0, size, this.at)
+    this.at -= size
   }
 
   byte(value: number): void {
