@@ -70,6 +70,9 @@ export class Reads {
     if (path) return this.ofRequest(path) ? [] : [path]
     // `load(id)`: the function itself is no value.
     const callee = node.type === 'CallExpression' ? asNode(node.callee) : undefined
+    // A copy, with copies of all that is in it.
+    if (callee && nameOf(callee) === 'structuredClone' && !this.scope.get('structuredClone'))
+      return []
     const parts = callee && nameOf(callee) ? asNodes(node.arguments) : codeIn(node)
     return parts.flatMap((child) => this.paths(child, without))
   }

@@ -59,6 +59,8 @@ export const NOTES = {
   hint: (why: string): string => `It can't stay JavaScript as it is: ${why}.`,
   again: (name: string): string =>
     `\`${name}\` is used again after this, and would not have what this changes in it`,
+  copy: (name: string): string =>
+    `Where this changes nothing in it, say so with a copy: \`structuredClone(${name})\`.`,
   whole: (name: string, why: string): string =>
     `\`${name}\` can't stay JavaScript beside the program as a whole: ${why}`,
   handler:
@@ -113,6 +115,8 @@ export class Beside {
   >()
   /** Why the code of an error can't be taken out. */
   private readonly hints = new WeakMap<PortableError, string>()
+  /** What to write in a component, which can't stay JavaScript with the value that it reads again. */
+  private readonly copies = new WeakMap<PortableError, string>()
   /** The handlers that stay as a whole. */
   private readonly routes = new Map<string, Route>()
   /** What neither compiles nor stays by itself, but can be part of a route that stays. */
@@ -142,6 +146,8 @@ export class Beside {
   stop(error: PortableError): PortableError {
     if (error.rule.mistake || error.noted) return error
     const hint = this.hints.get(error)?.replace(/\.$/, '')
+    const copy = this.copies.get(error)
+    if (hint && copy) return error.and(`${NOTES.hint(hint)} ${copy}`)
     return error.and(hint ? `${NOTES.hint(hint)} ${NOTES.handler}` : NOTES.handler)
   }
 
@@ -165,9 +171,13 @@ export class Beside {
     const at = [...scan.locals.values()].find(
       ({ node }) => node.start <= call.start && call.end <= node.end,
     )
-    // A component is always compiled: there is no way to leave it to the JavaScript.
-    if (!at?.fn || at.kind === 'component') return undefined
-    const called = scan.kind === 'module' || ![...scan.exports.values()].includes(at.name)
+    if (!at?.fn) return undefined
+    // The props of a component are of the page, which may show them again. Those of a page are its own.
+    const called =
+      scan.kind === 'module' ||
+      ![...scan.exports.values()].includes(at.name) ||
+      (at.kind === 'component' &&
+        (scan.exports.get('default') !== at.name || this.changes.reaches(scan, at.fn)))
     const constant = (name: string): Constant | undefined => {
       const from = this.origin(scan, name)
       const decl = from?.module?.locals.get(from.local)
@@ -278,13 +288,14 @@ export class Beside {
       if (without) this.hints.set(why, without)
       return undefined
     }
-    const own = [...usedNames(node)].filter((name) => !scope.topLevel(name))
+    const own = [...usedNames(node)].filter((name) => scope.get(name) && !scope.topLevel(name))
     const changed = this.changes.locals(scan, node, own)
     for (const given of found.given) {
       if (![...usedNames(given)].some((name) => changed.has(name))) continue
       const again = this.again(scan, node, given, scope)
       if (again === undefined) continue
       this.hints.set(why, NOTES.again(again))
+      if (em.fn.render) this.copies.set(why, NOTES.copy(again))
       return undefined
     }
     const units = this.expressions.get(scan) ?? []
