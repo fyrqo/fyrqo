@@ -133,6 +133,7 @@ export class Program {
     for (let i = 0; i < count; i++) payload += `\n${JSON.stringify(args[i]) ?? 'null'}`
     return new Promise((done, fail) => {
       const job = { name, payload, done, fail }
+      if (this.closed) return fail(this.over())
       const lane = this.free.pop()
       if (lane) return this.send(lane, job)
       if (this.waiting.length >= DUORYN_QUEUE) {
@@ -148,10 +149,11 @@ export class Program {
     })
   }
 
-  /** Ends the processes. A call that is on its way fails. */
+  /** Ends the processes. The calls that are on their way or wait fail, and so does a later one. */
   close(): void {
     this.closed = true
     clearTimeout(this.sweep)
+    for (const job of this.waiting.splice(0)) job.fail(this.over())
     for (const { child } of this.lanes) child.kill('SIGKILL')
   }
 
@@ -162,6 +164,7 @@ export class Program {
     this.start().then(
       (lane) => {
         this.starting = false
+        if (this.closed) lane.child.kill('SIGKILL')
         this.next(lane)
         this.grow()
       },
@@ -305,6 +308,10 @@ export class Program {
     } catch (error) {
       job.fail(error instanceof Error ? error : new Error(String(error)))
     }
+  }
+
+  private over(): Error {
+    return new Error(`The program with the app's ${this.options.language} functions was ended`)
   }
 
   private error(message: string, failed: boolean): ProgramError {

@@ -178,6 +178,22 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
     )
   })
 
+  test('that is ended fails each call: the one it has, the one that waits and a later one', async () => {
+    const program = start({ processes: 1 })
+    await call(program, 'pid')
+    const both = Promise.allSettled([call(program, 'forever'), call(program, 'echo', 1)])
+    program.close()
+    expect((await both).map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+    await expect(call(program, 'echo', 1)).rejects.toThrow('was ended')
+    await until(() => program.pids.length === 0)
+    // Also when it ends before its first process is there.
+    const early = start()
+    const first = call(early, 'echo', 1)
+    early.close()
+    await expect(first).rejects.toThrow('was ended')
+    await until(() => early.pids.length === 0)
+  })
+
   test('writes to standard error for the one that wrote it, not for the next that stops', async () => {
     const log = spyOn(console, 'error').mockImplementation(() => {})
     try {
