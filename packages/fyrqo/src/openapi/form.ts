@@ -4,6 +4,7 @@
  * `form` set to the values and the field errors, typed from the schema, without JavaScript. The Rust runtime builds
  * the same `form` (`fyrqo::schema::form_state`).
  */
+import { setField } from '#config/field'
 import { isRecord } from '#config/guards'
 import type { Issue } from './validate.ts'
 
@@ -81,11 +82,6 @@ export type AnswersJson<T> = true extends (
 const isText = (v: unknown): v is string | string[] =>
   typeof v === 'string' || (Array.isArray(v) && v.every((x) => typeof x === 'string'))
 
-/** A key set as an own property, also `__proto__` (assignment would set the prototype). */
-function define<T>(into: Record<string, T>, key: string, value: T): void {
-  Object.defineProperty(into, key, { value, enumerable: true, writable: true, configurable: true })
-}
-
 /**
  * The field an issue under `/body/` is about: the longest name sent that its path starts with (Fyrqo's validator
  * writes names as they are, `/body/a/b` for a field `a/b`), else its first segment as a JSON Pointer (a library's
@@ -108,12 +104,12 @@ export function formState(
 ): Omit<FormInvalid<unknown>, 'values'> & { values: Record<string, string | string[]> } {
   const values: Record<string, string | string[]> = {}
   const sent = isRecord(raw) ? Object.keys(raw) : []
-  if (isRecord(raw)) for (const [k, v] of Object.entries(raw)) if (isText(v)) define(values, k, v)
+  if (isRecord(raw)) for (const [k, v] of Object.entries(raw)) if (isText(v)) setField(values, k, v)
   const errors: Record<string, string> = {}
   for (const issue of issues) {
     if (!issue.path.startsWith('/body/')) continue
     const key = fieldOf(issue.path.slice(6), sent)
-    if (!Object.hasOwn(errors, key)) define(errors, key, issue.message)
+    if (!Object.hasOwn(errors, key)) setField(errors, key, issue.message)
   }
   return { values, errors, issues }
 }

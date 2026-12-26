@@ -76,6 +76,34 @@ test('compiled functions match interpreter values and ordered diagnostics with d
   expect(rust).toMatch(/\("ids",false,None,\|x,p,e,t\|v\d+\(&h::listed\(x,t\),p,e,t\)\)/)
 })
 
+test('a constant with a field `__proto__` is compared as JSON has it, compiled and interpreted', async () => {
+  const constant = JSON.parse('{"__proto__":[0],"a":1}')
+  const one = { const: constant }
+  const some = { type: 'array', items: { enum: ['x', constant] } }
+  const code = validatorCode({ a: { body: one }, b: { body: some } }, 'js')
+  const file = join(create({}), 'constant.js')
+  writeFileSync(file, `export const bind = (app) => {${code}}`)
+  const { bind }: { bind: (app: { bindValidators: typeof bindValidators }) => void } = await import(
+    file
+  )
+  const answers = () =>
+    ['{"a":1}', '{"__proto__":[1],"a":1}', '{"__proto__":[0],"a":1}'].map((text) => [
+      validate(one, JSON.parse(text), '', false).issues.length,
+      validate(some, [JSON.parse(text)], '', false).issues.length,
+    ])
+  const expected = [
+    [1, 1],
+    [1, 1],
+    [0, 0],
+  ]
+  bindValidators(() => new Map())
+  expect(answers()).toEqual(expected)
+  bind({ bindValidators })
+  expect(answers()).toEqual(expected)
+  // Any other constant stands in the code as it did.
+  expect(validatorCode({ a: { body: { const: { a: 1 } } } }, 'js')).toContain('![{"a":1}].some(')
+})
+
 test('a branch of a union is read up to its first issue, compiled and interpreted', async () => {
   const root = create({})
   const list = (type: string) => ({ type: 'array', items: { type } })

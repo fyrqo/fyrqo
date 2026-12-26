@@ -88,6 +88,10 @@ function node(name: string, s: Json, visit: (s: Json) => string): CheckNode {
   }
 }
 
+/** JSON as an expression. In a literal `__proto__` would name the prototype; in JSON it is a field. */
+const literal = (json: string): string =>
+  json.includes('__proto__') ? `JSON.parse(${quote(json)})` : json
+
 function js(n: CheckNode): string {
   if (n.file)
     return `function ${n.name}(x,p,e){return h.checkFile(${quote(n.file)},x,p,e,${n.types.includes('null')})}`
@@ -102,7 +106,7 @@ function js(n: CheckNode): string {
       `Expected ${n.types.join(' or ')}`,
     )
   for (const c of n.choices)
-    fail(`!${quote(c.values.map((x) => JSON.parse(x)))}.some(x=>h.same(x,v))`, c.message)
+    fail(`!${literal(`[${c.values.join(',')}]`)}.some(x=>h.same(x,v))`, c.message)
   if (n.union) {
     for (const sub of n.union)
       out.push(`{const err=h.probe(),a=${sub}(x,p,err,t);if(err.length<h.limit)return a}`)
