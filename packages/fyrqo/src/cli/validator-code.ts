@@ -189,12 +189,18 @@ function rust(name: string, n: CheckNode): string {
     out.push('}')
   }
   if (n.object && (!n.types.length || n.types.includes('object'))) {
+    const others =
+      n.extra === undefined
+        ? 'h::Others::Kept'
+        : n.extra
+          ? `h::Others::Checked(${n.extra})`
+          : 'h::Others::Refused'
     const fields = n.fields.map(
       (f) =>
         `(${rustStr(f.name)},${f.required},${f.fallback === undefined ? 'None' : `Some(${rustStr(f.fallback)})`},${f.list ? `|x,p,e,t|${f.check}(&h::listed(x,t),p,e,t)` : f.check})`,
     )
     out.push(
-      `if let Value::Object(obj)=&v{return h::object(obj,p,e,t,&[${fields.join(',')}],&[${n.needs.map(rustStr).join(',')}],${n.extra === false},${n.extra ? `Some(${n.extra})` : 'None'});}`,
+      `if let Value::Object(obj)=&v{return h::object(obj,p,e,t,&[${fields.join(',')}],&[${n.needs.map(rustStr).join(',')}],${others});}`,
     )
   }
   return `${out.join('')}v}`

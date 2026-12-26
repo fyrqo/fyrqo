@@ -11,6 +11,12 @@ use std::sync::Arc;
 
 pub type Check = fn(&Value, &Path, &mut Issues, bool) -> Value;
 pub type Rules = &'static [(&'static str, Check)];
+/// What becomes of the fields that a schema does not name.
+pub enum Others {
+    Kept,
+    Refused,
+    Checked(Check),
+}
 type Field = (&'static str, bool, Option<&'static str>, Check);
 
 pub fn error(issues: &mut Issues, path: &Path, message: &str) {
@@ -61,8 +67,7 @@ pub fn object(
     strings: bool,
     fields: &[Field],
     needs: &[&str],
-    strict: bool,
-    extra: Option<Check>,
+    others: Others,
 ) -> Value {
     let mut out = Object::new();
     for &(key, required, default, check) in fields {
@@ -91,12 +96,14 @@ pub fn object(
         if out.contains_key(key) || matches!(value, Value::Undefined) {
             continue;
         }
-        if strict {
-            error(issues, &Path::Key(path, key), "Unknown property");
-        } else if let Some(check) = extra {
-            out.insert(key.clone(), check(value, &Path::Key(path, key), issues, strings));
-        } else {
-            out.insert(key.clone(), value.clone());
+        match others {
+            Others::Refused => error(issues, &Path::Key(path, key), "Unknown property"),
+            Others::Checked(check) => {
+                out.insert(key.clone(), check(value, &Path::Key(path, key), issues, strings));
+            }
+            Others::Kept => {
+                out.insert(key.clone(), value.clone());
+            }
         }
     }
     Value::Object(Arc::new(out))
