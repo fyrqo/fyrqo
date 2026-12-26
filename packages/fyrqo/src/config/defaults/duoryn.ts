@@ -14,6 +14,11 @@ export const DUORYN_START_TIMEOUT = 10_000
 export const DUORYN_IDLE = 30_000
 /** Calls that wait for a free Duoryn program at most, in one process of the server. */
 export const DUORYN_QUEUE = 1000
+/**
+ * Milliseconds that a call of a function inside a compiled server may take on the thread of its request. One that takes
+ * longer is stopped, and begins again on a thread for such.
+ */
+export const DUORYN_MOMENT = 1
 /** Calls that one Duoryn program has at most while all are busy: the one it works on, and short ones behind it. */
 export const DUORYN_AHEAD = 16
 /** Milliseconds that these calls take together at most, by what the last ones of the same functions took. */

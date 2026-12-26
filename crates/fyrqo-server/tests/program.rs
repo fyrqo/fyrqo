@@ -63,7 +63,8 @@ fn call(
     unit: &'static str,
     args: Vec<Value>,
 ) -> impl Future<Output = Result<Value, String>> + Send + 'static {
-    let function = Function { language: "Duoryn", error: "DuorynError", unit, name: unit, takes: args.len() };
+    let function =
+        Function { language: "Duoryn", error: "DuorynError", unit, name: unit, takes: args.len(), library: None };
     let run = async move { fyrqo::program::call(function, &args).await };
     let run = fyrqo::platform::scope(server.server.platform(), Box::pin(run));
     async move { run.await.map_err(|error| error.to_string()) }
@@ -344,7 +345,8 @@ async fn it_ends_with_the_server_whatever_it_does() {
     assert!(started.elapsed() < Duration::from_secs(5));
     let lives = std::process::Command::new("kill").args(["-0", &process.to_string()]).output().unwrap();
     assert!(!lives.status.success());
-    let function = Function { language: "Duoryn", error: "DuorynError", unit: "pid", name: "pid", takes: 0 };
+    let function =
+        Function { language: "Duoryn", error: "DuorynError", unit: "pid", name: "pid", takes: 0, library: None };
     let after = fyrqo::platform::scope(platform, Box::pin(async move { fyrqo::program::call(function, &[]).await }));
     let error = after.await.unwrap_err().to_string();
     assert_eq!(error, "The program with the app's Duoryn functions was ended");

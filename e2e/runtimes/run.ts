@@ -17,11 +17,12 @@ import type { RustWorkerOptions } from '../../packages/fyrqo/src/cli/rust.ts'
 import { pathRules } from '../../packages/fyrqo/src/router/rules.ts'
 import { quotaScript } from '../../scripts/rust-parity-channel.ts'
 
+import { ensureTools, tools, wranglerDev } from './tools.ts'
+
 const root = join(import.meta.dir, '..', '..')
 const example = join(root, 'examples', 'basic')
 /** The Cloudflare fixture: every binding Wrangler simulates, from portable code (RFC 0003). */
 const fixture = join(root, 'examples', 'cloudflare')
-const tools = join(root, '.fyrqo', 'runtimes')
 const here = import.meta.dir
 
 /**
@@ -55,15 +56,6 @@ const adapterOptions = (
   name: string,
   config = join(here, 'wrangler.jsonc'),
 ): Record<string, unknown> | undefined => (name === 'cloudflare' ? { config } : undefined)
-
-/** `wrangler dev` for a build: its generated config, under Node when installed (else Bun). */
-function wranglerDev(out: string, port: number): string[] {
-  const config = join(out, 'cloudflare', 'wrangler.json')
-  const args = ['dev', '-c', config, '--port', String(port)]
-  return Bun.which('node')
-    ? [join(tools, 'node_modules', '.bin', 'wrangler'), ...args]
-    : [process.execPath, join(tools, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), ...args]
-}
 
 /** The last line each adapter printed: its output, and the command that runs it. */
 const printed = new Map<string, string>()
@@ -129,22 +121,6 @@ async function buildRustWith(name: string): Promise<string> {
     log,
   })
   return outDir
-}
-
-function ensureTools(): void {
-  if (
-    existsSync(join(tools, 'node_modules', 'wrangler')) &&
-    existsSync(join(tools, 'node_modules', 'edge-runtime'))
-  )
-    return
-  mkdirSync(tools, { recursive: true })
-  writeFileSync(join(tools, 'package.json'), '{"private":true,"type":"module"}')
-  const r = Bun.spawnSync(['bun', 'add', 'wrangler@4', 'edge-runtime@4'], {
-    cwd: tools,
-    stdout: 'ignore',
-    stderr: 'inherit',
-  })
-  if (r.exitCode !== 0) throw new Error('Installing wrangler and edge-runtime failed')
 }
 
 async function waitFor(url: string, proc: Subprocess): Promise<void> {

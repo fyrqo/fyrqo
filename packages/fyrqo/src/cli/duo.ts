@@ -68,7 +68,7 @@ const IN_WASM = ['console', 'clock', 'random', 'workspace']
 const NOT_IN_PROGRAM = ['input', 'args']
 
 /** What a function needs that a form has not: `files, which WebAssembly has not`. */
-function lacking({ needs }: DuoNeeds, form: DuoForm): string | undefined {
+export function lacking({ needs }: DuoNeeds, form: DuoForm): string | undefined {
   const missing = needs.filter((need) =>
     form === 'wasm' ? !IN_WASM.includes(need) : NOT_IN_PROGRAM.includes(need),
   )
@@ -282,6 +282,13 @@ export class DuoFiles {
     const made = await compileDuo(this.config, file)
     this.outputs.set(file, made)
     return made
+  }
+
+  /** What `read` has made of the file `name`. */
+  made(name: string): DuoOutput {
+    const found = this.outputs.get(this.resolve(name, ''))
+    if (!found) throw new Error(`${name}.duo was not compiled`)
+    return found
   }
 
   /**

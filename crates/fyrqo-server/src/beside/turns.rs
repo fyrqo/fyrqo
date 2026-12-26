@@ -292,12 +292,7 @@ impl Turns {
                     until = later;
                     continue;
                 }
-                return Err(fyrqo::error::other(format!(
-                    "{} did not end within {} ms, and was stopped (`{}.timeLimit`)",
-                    function.name,
-                    turns.limit.as_millis(),
-                    turns.program.settings
-                )));
+                return Err(function.late(turns.limit, turns.program.settings));
             }
         })
     }
@@ -371,13 +366,7 @@ impl Turns {
             state.waiting.retain(|call| !call.to.is_closed());
         }
         if state.waiting.len() >= most {
-            return Err(fyrqo::error::other(format!(
-                "{}: {most} calls of {} functions wait already, with at most {} at the same time (`{}.processes`)",
-                function.name,
-                self.program.language,
-                self.runners.len(),
-                self.program.settings
-            )));
+            return Err(function.full(self.runners.len(), self.program.settings));
         }
         state.waiting.push_back(call);
         self.grow(&mut state);
@@ -583,10 +572,9 @@ impl Turns {
 fn why(name: &str, mut last: Last) -> String {
     let (said, status) = (std::mem::take(&mut last.said), last.status);
     // The part of it that the build wrote is nothing the app knows.
-    let own = |line: &&str| !line.strip_prefix("  called from ").is_some_and(|at| at.starts_with(d::DUORYN_MAIN));
-    let said = said.lines().filter(own).collect::<Vec<_>>().join("\n");
-    if !said.trim_end().is_empty() {
-        return said.trim_end().to_string();
+    let own = |line: &str| !line.strip_prefix("  called from ").is_some_and(|at| at.starts_with(d::DUORYN_MAIN));
+    if let Some(said) = fyrqo::program::why(&said, own) {
+        return said;
     }
     match status {
         Some(status) => match status.code() {

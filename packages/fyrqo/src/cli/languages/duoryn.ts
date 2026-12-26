@@ -17,7 +17,7 @@ const none = (system: string): OnSystem => ({ none: `Duoryn has no native form f
 const PROGRAM: OnHost = { forms: ['program', 'wasm'], tried: true }
 const WASM: OnHost = { forms: ['wasm'], tried: true }
 const WASM_UNTRIED: OnHost = { forms: ['wasm'], tried: false }
-const NO_JAVASCRIPT = 'has no JavaScript beside the program that could run WebAssembly'
+const INSIDE: OnHost = { forms: ['inside'], tried: true }
 const NOT_ON_WINDOWS =
   'On Windows no JavaScript runs beside a Rust server. It would take a named pipe in place of the local socket, on both sides'
 
@@ -29,17 +29,18 @@ export const duoryn: Language = {
     node: PROGRAM,
     deno: PROGRAM,
     rust: {
-      forms: ['program', 'beside'],
+      forms: ['inside', 'program', 'beside'],
       tried: true,
+      note: 'the other two for a function that needs files, a network connection or an environment variable',
       except: { 'windows-x64': NOT_ON_WINDOWS, 'windows-arm64': NOT_ON_WINDOWS },
     },
     netlify: WASM,
     lambda: WASM,
     cloudflare: WASM,
-    'cloudflare-rust': { none: `A Rust Worker ${NO_JAVASCRIPT}` },
+    'cloudflare-rust': INSIDE,
     vercel: WASM,
     static: { ...WASM, note: 'while the pages are made' },
-    tauri: { none: `A Tauri app ${NO_JAVASCRIPT}` },
+    tauri: INSIDE,
     other: WASM_UNTRIED,
     edge: WASM_UNTRIED,
     browser: WASM,
@@ -60,5 +61,6 @@ export const duoryn: Language = {
     return `its program is not tried yet when ${machine ?? 'another system'} compiles it`
   },
   open: async (use) => (await import('../duo.ts')).openDuoryn(use),
-  program: async (config) => (await import('../duo-server-program.ts')).duorynProgram(config),
+  program: async (config, forms) =>
+    (await import('../duo-server-program.ts')).duorynProgram(config, forms),
 }

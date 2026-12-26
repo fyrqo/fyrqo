@@ -8,7 +8,7 @@
 //! back (RFC 0016), which either runtime wrote: what a `Value` can't hold (a date, a map, a hole, a cycle) is an
 //! error, and the store starts from its defaults, as the TS runtime does with a copy it can't read.
 
-use crate::js::{Object, Value, number_to_string, own_properties, write_json_string};
+use crate::js::{Object, Value, own_properties, write_json_string, write_number};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -127,7 +127,7 @@ impl Writer {
         match v {
             Value::Null => out.push_str("null"),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            Value::Number(n) => out.push_str(&number_to_string(*n)),
+            Value::Number(n) => write_number(&mut out, *n),
             Value::String(s) => write_json_string(&mut out, s),
             Value::Array(items) => {
                 out.push('[');

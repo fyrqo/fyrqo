@@ -116,6 +116,7 @@ pub struct Server {
     pub(crate) beside: Option<Arc<crate::beside::Beside>>,
     /// The program with its functions of another language.
     pub(crate) program: Option<Arc<crate::beside::Turns>>,
+    apart: Arc<crate::apart::Apart>,
     /// `onStart` (RFC 0031 §5) is running: readiness says `starting`, and requests wait for `life_done`.
     life_starting: AtomicBool,
     life_done: tokio::sync::Notify,
@@ -206,6 +207,17 @@ fn too_large(limit: u64) -> Response {
     r
 }
 
+/// The names whose values a log does not show, in lower case: ours, and those of the app.
+fn redacted(options: &ServeOptions) -> Vec<String> {
+    let mut redact: Vec<String> = d::LOG_REDACT.iter().map(|n| n.to_ascii_lowercase()).collect();
+    if let Some(extra) = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
+        .and_then(|o| o.get("redact").and_then(|v| v.as_array()).cloned())
+    {
+        redact.extend(extra.iter().filter_map(|v| v.as_str()).map(str::to_lowercase));
+    }
+    redact
+}
+
 impl Server {
     pub fn new(app: Arc<dyn Fetch>, options: ServeOptions) -> Server {
         let id_header = match options.request_id.as_ref().filter(|_| cfg!(feature = "request-id")) {
@@ -268,12 +280,7 @@ impl Server {
             .and(app.jobs())
             .map(|jobs| JobMetrics::new(jobs, move |what, why| crate::observe::log_failure(json_log, what, why)));
         let ready_check = health.filter(|_| app.has_ready()).map(|o| internal::ready_check(&o, json_log));
-        let mut redact: Vec<String> = d::LOG_REDACT.iter().map(|n| n.to_ascii_lowercase()).collect();
-        if let Some(extra) = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
-            .and_then(|o| o.get("redact").and_then(|v| v.as_array()).cloned())
-        {
-            redact.extend(extra.iter().filter_map(|v| v.as_str()).map(str::to_lowercase));
-        }
+        let redact = redacted(&options);
         let logs = as_text.map(log_writer);
         #[cfg(not(feature = "compression"))]
         if options.compression().is_some() {
@@ -311,6 +318,7 @@ impl Server {
             init,
             beside,
             program,
+            apart: Arc::new(crate::apart::Apart::new(options.reserve)),
             life_starting: AtomicBool::new(false),
             life_done: tokio::sync::Notify::new(),
             outbound: Arc::new(crate::outbound::Client::new(options.fetch.as_ref())),
@@ -407,6 +415,7 @@ impl Server {
             json_log: self.json_log,
             beside: self.beside.clone(),
             program: self.program.clone(),
+            apart: self.apart.clone(),
             ..crate::platform::Host::new(self.env.clone(), self.tasks.clone(), self.outbound.clone())
         };
         self.hosts.get_or_init(|| fyrqo::near::Near::new(host())).get()

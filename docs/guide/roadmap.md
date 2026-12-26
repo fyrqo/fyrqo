@@ -83,7 +83,7 @@ For production deployments, see [named services](/docs/services) and the
 | [0027 Custom elements: defined when a page has them, typed in JSX](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0027-custom-elements.md) | Custom elements: their definitions load only on the pages that have them, and their attributes and events are typed in JSX | 1 of 1 |
 | [0028 The API framework and its transports](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0028-api-framework-and-transports.md) | Fyrqo's own API framework, inside the one fyrqo package, with route lists choosing what each deployment serves, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect | 8 of 8 |
 | [0029 Profiling and maintainability](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0029-profiling-and-maintainability.md) | Server-Timing and CPU profiles on both runtimes, per-unit time and memory trends with flaky-test detection in the preflight, and ratchets on file length, function length and duplicated code | 6 of 6 |
-| [0030 Server language targets](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0030-language-targets.md) | Future server targets after TypeScript and Rust. Desktop and mobile stay on Tauri. | 0 of 1 |
+| [0030 Server language targets](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0030-language-targets.md) | Future server targets after TypeScript and Rust. Desktop and mobile stay on Tauri. | 1 of 1 |
 | [0031 Plugins, services and the server](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0031-plugins-services-and-the-server.md) | every server capability as an opt-in plugin on one public API (Fyrqo's own included), services with their own start file, port and host, self-signed and mutual TLS, an admin port, lifecycle hooks, body codecs, and an API reference page with groups, lifecycle dates, versions and live environments | 15 of 15 |
 | [0032 Island loading events](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0032-island-lifecycle.md) | Optional loading states on each island with a typed event and a snapshot for late observers | 1 of 1 |
 | [0033 Reusable layout stylesheets](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0033-layout-css.md) | Share layout styles across pages with different CSS while preserving import order | 1 of 1 |
@@ -99,7 +99,7 @@ For production deployments, see [named services](/docs/services) and the
 | [0043 Portable request validation, channel membership and job recovery](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0043-portable-request-and-channel-safety.md) | Authorize room membership, validate portable requests and bound job recovery. | 1 of 1 |
 | [0044 Runtime and loading controls](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0044-runtime-and-loading-controls.md) | Set runtime and network boundaries, trace dependency chains and control shared module hints. | 2 of 2 |
 | [0045 What a server can end, limit and check](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0045-what-a-server-can-end-limit-and-check.md) | End sessions and live connections from the server, limit channels and servers, and check addresses, readiness and jobs. | 9 of 9 |
-| [0046 Compile targets, their rules, and the JavaScript that stays](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0046-compile-targets.md) | One list of rules for each compile target, a check of npm packages, and JavaScript that runs beside a compiled program. | 6 of 8 |
+| [0046 Compile targets, their rules, and the JavaScript that stays](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0046-compile-targets.md) | One list of rules for each compile target, a check of npm packages, and JavaScript that runs beside a compiled program. | 7 of 8 |
 
 ### Every feature
 
@@ -267,7 +267,7 @@ For production deployments, see [named services](/docs/services) and the
 
 #### RFC 0030: Server language targets
 
-- Duoryn server target (future milestone)
+- ✅ Duoryn server target ([134f0da](https://github.com/fyrqo/fyrqo/commit/134f0da9), 2026-12-27)
 
 #### RFC 0031: Plugins, services and the server
 
@@ -375,7 +375,7 @@ For production deployments, see [named services](/docs/services) and the
 - ✅ Whole routes that stay JavaScript beside a Rust program ([5fa312c](https://github.com/fyrqo/fyrqo/commit/5fa312ca), 2026-12-26)
 - ✅ Call functions of `.duo` files from TypeScript ([f69c52d](https://github.com/fyrqo/fyrqo/commit/f69c52d9), 2026-12-26)
 - ✅ One typed form between TypeScript and each target language ([62b0931](https://github.com/fyrqo/fyrqo/commit/62b0931c), 2026-12-26)
-- Compile TypeScript functions to Duoryn
+- ✅ Compile TypeScript functions to Duoryn ([134f0da](https://github.com/fyrqo/fyrqo/commit/134f0da9), 2026-12-27)
 - Compile the npm packages that pass the check
 
 <!-- tracker:end -->
@@ -397,7 +397,6 @@ support period for each stable major starting with 1.0.
 
 These items stay on the roadmap until the maintainer restarts them.
 
-- Duoryn server target
 - Browser extensions, including Manifest V3 popups, options, side panels and content scripts
 - Additional Tauri desktop, Android and iOS build automation. Existing [Tauri apps](/docs/apps) remain supported.
 - VS Code tooling and its signals and stores panel

@@ -8,7 +8,6 @@
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::cmp::Ordering;
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 mod checked;
@@ -25,6 +24,7 @@ pub(crate) use crossing::{arguments, assert_plain};
 pub(crate) use deep::each_leaf;
 pub use deep::{List, Object};
 pub use items::Items;
+pub(crate) use json::{as_it_is, write_json_string, write_number};
 pub use json::{from_json, from_json_with, json_parse, parse};
 pub use module::{Constant, Localized, Module};
 pub use part::Str;
@@ -350,12 +350,13 @@ impl Value {
                 .unwrap_or(serde_json::Value::Null),
             Value::String(s) | Value::Html(s) => serde_json::Value::String(s.to_string()),
             Value::Array(a) => serde_json::Value::Array(a.iter().map(Value::tree).collect()),
-            Value::Object(o) => serde_json::Value::Object(
-                own_properties(o)
-                    .filter(|(_, v)| !matches!(v, Value::Undefined))
-                    .map(|(k, v)| (k.clone(), v.tree()))
-                    .collect(),
-            ),
+            Value::Object(o) => {
+                // At its full size from the start.
+                let mut map = serde_json::Map::with_capacity(o.len());
+                let there = own_properties(o).filter(|(_, v)| !matches!(v, Value::Undefined));
+                map.extend(there.map(|(k, v)| (k.clone(), v.tree())));
+                serde_json::Value::Object(map)
+            }
             // A File has no enumerable property of its own: `{}`, as `JSON.stringify(file)` gives.
             Value::Promise(_) | Value::File(_) | Value::Response(_) => {
                 serde_json::Value::Object(serde_json::Map::new())
@@ -498,27 +499,6 @@ pub fn string_to_number(s: &str) -> f64 {
     t.parse::<f64>().unwrap_or(f64::NAN)
 }
 
-/// A string as `JSON.stringify` writes it.
-pub(crate) fn write_json_string(out: &mut String, s: &str) {
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
 fn write_json(out: &mut String, v: &Value, depth: usize) {
     match v {
         Value::Array(_) | Value::Object(_) if depth == deep::DEEP => deep::write_json_of(out, v),
@@ -526,7 +506,7 @@ fn write_json(out: &mut String, v: &Value, depth: usize) {
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) => {
             if n.is_finite() {
-                out.push_str(&number_to_string(*n));
+                write_number(out, *n);
             } else {
                 out.push_str("null");
             }

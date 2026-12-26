@@ -50,7 +50,7 @@ import { browserElements } from './element-imports.ts'
 import { type BuildEnv, publicEnv } from './env.ts'
 import { extract, localizeOptions } from './i18n/index.ts'
 import { describeImage } from './images/index.ts'
-import { chosen, programOf, type ServerProgram } from './languages/build.ts'
+import { type ChosenProgram, chosen, programOf } from './languages/build.ts'
 import { foreignSystem, placeOf } from './languages/hosts.ts'
 import { rust, TRIPLES } from './languages/rust.ts'
 import { isWindows, type System, thisSystem } from './languages/systems.ts'
@@ -327,7 +327,7 @@ async function writeCrate(
   env: BuildEnv,
   features: readonly string[],
   crates: CrateInfo[],
-  program?: ServerProgram | undefined,
+  program?: ChosenProgram | undefined,
 ): Promise<{ dir: string; app: RustApp }> {
   const bindings = cloudflareBindings(config.workDir)
   // The plugins' Rust halves; one without a half is a warning that names it (RFC 0031 §1).
@@ -358,6 +358,7 @@ async function writeCrate(
   }
   const app = await orAlone(config, () => compileRustApp(options))
   logNotes(config.root, app, log)
+  for (const line of program?.lines(app.inside) ?? []) log(line)
   const dir = config.rust.genDir
   mkdirSync(join(dir, 'src'), { recursive: true })
   writeFileSync(
