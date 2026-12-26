@@ -463,6 +463,10 @@
       "types": "./dist/serve/hosts/deno.d.ts",
       "default": "./src/serve/hosts/deno.ts"
     },
+    "#serve/duoryn": {
+      "types": "./dist/serve/hosts/duoryn.d.ts",
+      "default": "./src/serve/hosts/duoryn.ts"
+    },
     "#serve/node": {
       "types": "./dist/serve/hosts/node.d.ts",
       "default": "./src/serve/hosts/node.ts"

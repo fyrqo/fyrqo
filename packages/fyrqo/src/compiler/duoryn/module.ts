@@ -138,23 +138,30 @@ class App {
     return DUORYN.staysJavaScript(name, unit === from ? '' : where)
   }
 
-  /** All endpoints of the files `sources` as one text, or why some of them have none. */
-  server(sources: readonly Source[]): ServerText | PortableError[] {
-    const wanted = sources.flatMap((source) => {
+  /** The endpoints of those files among `sources` whose endpoints all have a form, and why the others have none. */
+  server(sources: readonly Source[]): ServerText {
+    const all = sources.flatMap((source) => {
       const unit = this.units[this.bySource.get(source) ?? -1]
       return unit
         ? [...endpointsOf(source.scan)].map(([method, { name }]) => ({ unit, method, name }))
         : []
     })
-    const [first] = wanted
-    if (!first) return { code: '', endpoints: [] }
+    const errorsOf = (wanted: readonly Wanted[]): PortableError[] =>
+      wanted.flatMap(({ unit, name }) => unit.stays.get(name) ?? [])
+    let wanted = all
     // Each round finds more that has no form, until all of it is known: whoever reads the reasons wants them at once.
     for (let known = -1; ; ) {
-      const text = new ModuleText(this, first.unit).server(wanted)
-      const errors = wanted.flatMap(({ unit, name }) => unit.stays.get(name) ?? [])
-      if (text && !errors.length) return text
-      if (errors.length && errors.length === known) return errors
-      known = errors.length
+      const [first] = wanted
+      const text = first && new ModuleText(this, first.unit).server(wanted)
+      const errors = errorsOf(wanted)
+      if (!errors.length && (text || !first))
+        return { ...(text ?? { code: '', endpoints: [] }), stays: errorsOf(all) }
+      if (errors.length && errors.length === known) {
+        // A file goes as a whole: its endpoints may share what it holds.
+        const files = new Set(errors.map(({ file }) => file))
+        wanted = wanted.filter(({ unit }) => !files.has(unit.source.file))
+        known = -1
+      } else known = errors.length
     }
   }
 
@@ -197,6 +204,8 @@ export interface Endpoint {
 export interface ServerText {
   readonly code: string
   readonly endpoints: readonly Endpoint[]
+  /** Why the endpoints of the other files have no form. */
+  readonly stays: readonly PortableError[]
 }
 
 /** One try at the text of a module. */
@@ -259,7 +268,7 @@ class ModuleText {
   }
 
   /** The endpoints `wanted` with all that they need, and with what takes their checked input. */
-  server(wanted: readonly Wanted[]): ServerText | undefined {
+  server(wanted: readonly Wanted[]): Omit<ServerText, 'stays'> | undefined {
     const takers = new Takers(this.around(this.unit))
     const endpoints: Endpoint[] = []
     const open = new Set<string>()
@@ -398,12 +407,12 @@ export interface DuoCallable extends DuoFunction {
   readonly exported: string
 }
 
-/** The endpoints of the route `files` of the app at `root`, with their text, or why some have no Duoryn form. */
+/** The endpoints of the route `files` of the app at `root`, given with their text, that have a Duoryn form. */
 export async function duorynServer(
   root: string,
   files: ReadonlyMap<string, string>,
   callable: readonly DuoCallable[],
-): Promise<ServerText | PortableError[]> {
+): Promise<ServerText> {
   const all = new Files(root, files)
   const wanted = [...files].map(([file, text]) => all.read(file, text))
   const sources = all.sources()

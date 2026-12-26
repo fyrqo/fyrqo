@@ -41,8 +41,8 @@ test('an endpoint reads its request, calls a .duo function, throws and answers',
 import { primes } from 'duo:lib/primes'
 export async function POST() { return json({ n: (await primes(9)) + 0 }) }`,
   ])
-  if (Array.isArray(made)) throw made[0]
-  const { code, endpoints } = made
+  const { code, endpoints, stays } = made
+  expect(stays).toEqual([])
   expect(endpoints.map(({ method, name, inputs }) => ({ method, name, inputs }))).toEqual([
     { method: 'GET', name: 'f_GET', inputs: [] },
     { method: 'POST', name: 'f_POST', inputs: [] },
@@ -65,8 +65,17 @@ test('what has no form is said, with its place', async () => {
     'export const GET = (ctx: Ctx) => json({ at: ctx.request.url })',
   ]
   const made = await compile(wrong)
-  const errors = Array.isArray(made) ? made : []
-  expect(errors.map((e) => e.message.match(/api\/(\d)/)?.[1])).toEqual(
+  expect(made.endpoints).toEqual([])
+  expect(made.stays.map((e) => e.message.match(/api\/(\d)/)?.[1])).toEqual(
     wrong.map((_, i) => String(i)),
   )
+}, 30_000)
+
+test('a file with one endpoint that has no form stays JavaScript as a whole, and the others do not', async () => {
+  const { endpoints, stays } = await compile([
+    "export const GET = () => json({ at: 1 })\nexport const POST = () => new Response('a')",
+    'export const GET = () => json({ at: 2 })',
+  ])
+  expect(endpoints.map(({ file }) => file.match(/api\/(\d)/)?.[1])).toEqual(['1'])
+  expect(stays.map(({ file }) => file.match(/api\/(\d)/)?.[1])).toEqual(['0'])
 }, 30_000)

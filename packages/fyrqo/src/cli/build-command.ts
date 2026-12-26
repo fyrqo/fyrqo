@@ -15,7 +15,7 @@ import type { I18nOptions, RulesByPath } from '#spec'
 import { sharedInConfig } from './addresses.ts'
 import { type BuildResult, build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
-import type { ConfigOverrides, ResolvedConfig } from './config.ts'
+import type { Adapter, ConfigOverrides, ResolvedConfig } from './config.ts'
 import { type MissingStyles, missingStylesNotes, pageStyleCheck } from './css-missing.ts'
 import { tauriIcons } from './icons.ts'
 import { saidSchedules } from './job-apps.ts'
@@ -156,6 +156,19 @@ function sayMissing(
   for (const note of notes) warn(note)
 }
 
+/** What builds a server in Duoryn. It fails where none runs, before anything is built. */
+async function inDuoryn(config: ResolvedConfig) {
+  const build = await import('./duo-build.ts')
+  build.checkDuorynServer(config)
+  return build
+}
+
+/** The adapter of a build whose config names none. */
+const ownAdapter = async (rust: boolean): Promise<Adapter> =>
+  rust
+    ? (await import('#adapters/rust')).rustAdapter()
+    : (await import('#adapters/bun')).bunAdapter()
+
 /** Every step of a build, with `output` as the output folder. */
 async function buildInto(
   output: Output,
@@ -171,17 +184,13 @@ async function buildInto(
   const mode = options.report ?? BUILD_REPORT
   const progress = (phase: string) =>
     log(`[${Math.round(performance.now() - started)} ms] ${phase}…`)
+  const duoryn = config.backend.runtime === 'duoryn' ? await inDuoryn(config) : undefined
   const { result, loading } = await compile(config, mode, progress, log)
   const report = buildReport(mode, log, result.routeSizes, loading)
   for (const use of result.hookIslands) log(hookNote(use))
   checkBudgets(config, result, log, mode === 'files')
-  if (config.backend.runtime === 'duoryn') return buildDuoryn(config, result, log)
   const rust = config.backend.runtime === 'rust'
-  const adapter =
-    config.adapter ??
-    (rust
-      ? (await import('#adapters/rust')).rustAdapter()
-      : (await import('#adapters/bun')).bunAdapter())
+  const adapter = config.adapter ?? duoryn?.duorynAdapter() ?? (await ownAdapter(rust))
   const isStatic = adapter.name === 'fyrqo/adapters/static'
   const { serverEntry, clientDir } = result
   const schedules = await saidSchedules(config)
@@ -228,6 +237,10 @@ async function buildInto(
   // Before the adapter, which can write outside the output folder (`.vercel/output`). A static site gets its pages there.
   if (!isStatic) checkPages()
   const icon = config.icon
+  if (duoryn) {
+    progress('compiling the server in Duoryn')
+    await duoryn.buildDuoryn(config, serverEntry, log)
+  }
   progress(`packaging with ${adapter.name}`)
   await adapter.build({
     ...(isStatic ? { report: rendering, ...(og?.site ? { ogSite: og.site } : {}) } : {}),
@@ -262,7 +275,7 @@ async function buildInto(
     },
     ...(icon ? { icons: { tauri: (dir: string) => tauriIcons(icon, dir, root) } } : {}),
     ...(previews ? { previews } : {}),
-    backend: { runtime: config.backend.runtime },
+    backend: { runtime: rust ? 'rust' : 'ts' },
     images: {
       loader: config.images.loader,
       widths: config.images.widths,
@@ -275,47 +288,6 @@ async function buildInto(
   if (mode === 'files') writeReport(config, loading, log)
   if (config.sbom || options.sbom) writeSbom(config, options.version, result, native, log)
   writeService(config, schedules)
-  return result
-}
-
-/** The trial of a server in Duoryn: the app's endpoints as one program, `server/app` in the output. */
-async function buildDuoryn(
-  config: ResolvedConfig,
-  result: BuildResult,
-  log: (m: string) => void,
-): Promise<BuildResult> {
-  const { serverEntry } = result
-  const { routes } = await builtApp(serverEntry)
-  const others = [
-    ...routes.filter(({ page }) => page).map(({ pattern }) => `the page ${pattern}`),
-    ...['hooks', 'plugins', 'jobs']
-      .filter((name) => existsSync(join(config.srcDir, `${name}.ts`)))
-      .map((name) => `${name}.ts`),
-    ...(['i18n', 'session', 'cors', 'rules'] as const)
-      .filter((name) => Reflect.get(config.app, name))
-      .map((name) => `the option ${name}`),
-  ]
-  if (others.length)
-    throw new Error(
-      `[fyrqo] The trial of \`runtime: 'duoryn'\` has JSON endpoints alone. This app has ${others.join(', ')}.`,
-    )
-  const started = performance.now()
-  const operations: unknown = JSON.parse(
-    readFileSync(join(dirname(serverEntry), 'operations.json'), 'utf8'),
-  )
-  // It loads the type checker, which no other build has.
-  const { buildDuoServer } = await import('./duo-server.ts')
-  const program = await buildDuoServer(
-    config,
-    routes.map(({ id, pattern }) => ({ pattern, file: join(config.routesDir, id, '+server.ts') })),
-    isRecord(operations) ? operations : {},
-  )
-  const to = join(dirname(serverEntry), 'app')
-  copyFileSync(program, to)
-  const size = (statSync(to).size / 1024).toFixed(0)
-  log(
-    `server in Duoryn → ${relative(config.root, to)} (${size} KB, ${Math.round(performance.now() - started)} ms)`,
-  )
   return result
 }
 

@@ -118,6 +118,7 @@ export const AREAS = {
   // every host (a Workers app would type-check Node's modules). `listen`: the addresses in them, for the same reason.
   serve: {
     bun: 'hosts/bun.ts',
+    duoryn: 'hosts/duoryn.ts',
     node: 'hosts/node.ts',
     deno: 'hosts/deno.ts',
     listen: 'listen.ts',
@@ -139,6 +140,8 @@ export const AREAS = {
     context: 'context.ts',
     cookies: 'cookies.ts',
     disconnect: 'disconnect.ts',
+    // Whether browsers make pages ahead, for a server in another language.
+    document: 'document.ts',
     'endpoint-answer': 'endpoint-answer.ts',
     rules: 'rules.ts',
     session: 'session.ts',
@@ -166,6 +169,8 @@ export const AREAS = {
     origin: 'origin.ts',
     // The Bun a command gives the compiled program it starts, for the app's JavaScript beside it.
     'own-bun': 'own-bun.ts',
+    // The entry of a build that Bun starts: the Bun adapter's, and that of a server in Duoryn.
+    bun: 'bun.ts',
     paths: 'paths.ts',
     report: 'report.ts',
     rules: 'rules.ts',

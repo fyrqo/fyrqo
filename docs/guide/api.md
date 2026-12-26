@@ -3345,7 +3345,7 @@ What `cache()` takes: `app.cache` (the response cache of routes with `revalidate
 #### `start`
 
 Launches the built service `name` (`dist/<name>/`, from `fyrqo build`) in this process: the TypeScript server with
-its `serveOptions`, or its Rust binary. Its port, host and TLS are the config's; `argv` and `PORT` / `HOST` win.
+its `serveOptions`, or its server in Rust or Duoryn. Its port, host and TLS are the config's; `argv` and `PORT` / `HOST` win.
 A second service needs an address of its own: `argv: ['--port', '4000']`, or a `port` in the config.
 
 ```ts
@@ -3687,6 +3687,7 @@ The functions in an app's own `.duo` files (RFC 0046).
 | Member | Type | What it is |
 | --- | --- | --- |
 | `compiler?` | `string` | The Duoryn compiler, its portable edition: a path from the root. A `.mjs` runs with Bun. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. |
+| `workers?` | `number` | Processes of a server in Duoryn (`runtime: 'duoryn'`), 1 to 512. Each answers one request at a time, also one that waits for the JavaScript beside it. Default 256: they are small. |
 | `processes?` | `number` | The most processes that run the functions beside a server, where Duoryn is a program of its own. Each has one call at a time. One starts with the first call, and more when all are busy. Default: the processors, less the tenth that the server leaves free (`server.reserve`). |
 | `timeLimit?` | `number \| false` | Milliseconds one call may take there. Then its process is ended and the call fails. `false`: no limit but the day after which a program ends a call by itself. Default 30000. WebAssembly runs in the server's own thread, where nothing can stop a call. |
 

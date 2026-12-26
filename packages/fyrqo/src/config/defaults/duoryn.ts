@@ -23,3 +23,31 @@ export const DUORYN_SAID = 65_536
 export const DUORYN_MARK = '\u0001\n'
 /** The generated part of a Duoryn program, which calls the functions. */
 export const DUORYN_MAIN = 'fyrqo-main'
+
+/** `duoryn.workers`: processes of a server in Duoryn. Each answers one request at a time, so many of them may wait. */
+export const DUORYN_WORKERS = 256
+/** The most that Duoryn starts. */
+export const DUORYN_MOST_WORKERS = 512
+/** The server's program in `dist/server`. */
+export const DUORYN_PROGRAM = 'app'
+/** One worker in so many stays free for what the server answers itself, when the JavaScript beside it is slow. */
+export const DUORYN_KEPT = 8
+/** Seconds a request may take at most, which is the longest that Duoryn knows: also a stream ends then. */
+export const DUORYN_SERVER_SECONDS = 3600
+/** Milliseconds more than the JavaScript has for its answer: its own error comes first. */
+export const DUORYN_PATIENCE = 5000
+/** The largest request body that Duoryn takes. */
+export const DUORYN_BODY_LIMIT = 256 * 1024 * 1024
+/** The folder with the sockets of the JavaScript beside a server in Duoryn, and how many there are. */
+export const DUORYN_BEHIND = 'FYRQO_BEHIND'
+export const DUORYN_BEHIND_COUNT = 'FYRQO_BEHIND_COUNT'
+/** Set: the JavaScript answers all routes, as the server was started with a list of those to serve. */
+export const DUORYN_ALL_BEHIND = 'FYRQO_BEHIND_ALL'
+/** Which of the sockets a process with the JavaScript listens on. */
+export const DUORYN_SOCKET_ENV = 'FYRQO_BEHIND_SOCKET'
+/** The header with the address of who asks, from the server in front. No visitor can send it: it is not passed on. */
+export const PEER_HEADER = 'x-fyrqo-peer'
+/** What a server in Duoryn writes once it listens, before its port. */
+export const DUORYN_LISTENS = 'fyrqo listens on '
+/** The priority of the program while `server.reserve` is on, as `nice` counts it: 0 is the usual one, 19 the last. */
+export const DUORYN_PRIORITY = 5

@@ -74,6 +74,18 @@ export function listening(): void {
   if (cluster.isWorker) process.send?.(LISTENING)
 }
 
+/** A program that has the public port, with the workers behind it (RFC 0046). */
+export interface InFront {
+  /** What the worker in this place gets in its environment. One that starts again has the place of the one before. */
+  env(place: number): Record<string, string>
+  /** Ends it before the workers end, which it may still ask. */
+  stop(): Promise<void>
+  /** Ends it at once. */
+  kill(): void
+  /** All workers have ended. */
+  done(): void
+}
+
 /**
  * Starts `count` copies of this program as workers sharing the port (`node:cluster`: the same script, with
  * `FYRQO_WORKERS` set), starts another when one dies, and stops them together on a signal or `stop()`.
@@ -82,6 +94,7 @@ export function listening(): void {
 export function supervise(
   count: number,
   opts: ServeOptions & { port: number; host: string },
+  front?: InFront,
 ): { running: Running; ready: Promise<void> } {
   /** The one stop, once it has begun. */
   let stopped: Promise<void> | undefined
@@ -97,16 +110,20 @@ export function supervise(
     failed = reject
   })
   const end = (): void => {
+    front?.kill()
     for (const w of alive) w.process.kill('SIGKILL')
   }
   let allGone = (): void => {}
   const relay = workerRelay<Worker>((worker, m) => worker.send(m, () => {}))
-  const fork = (): void => {
+  const places = new Map<Worker, number>()
+  const fork = (place: number): void => {
     const worker = cluster.fork({
+      ...front?.env(place),
       [ENV_WORKERS]: String(count),
       [ENV_SUPERVISOR]: String(process.pid),
     })
     alive.add(worker)
+    places.set(worker, place)
     worker.on('message', (m: unknown) => {
       if (m !== LISTENING) return relay.receive(worker, m)
       served = true
@@ -119,7 +136,7 @@ export function supervise(
     })
   }
   /** A worker ended that nobody asked to: another in its place, or the end of a start that cannot succeed. */
-  const lost = ({ process: { pid } }: Worker, how: string | number): void => {
+  const lost = (worker: Worker, how: string | number): void => {
     if (stopped) return
     if (!served) {
       // One that can't start (a port in use, an error at start) would only fail again.
@@ -130,9 +147,11 @@ export function supervise(
       void stop()
       return
     }
-    console.error(`[fyrqo] worker ${pid} stopped (${how}): starting another`)
+    console.error(`[fyrqo] worker ${worker.process.pid} stopped (${how}): starting another`)
+    const place = places.get(worker) ?? 0
+    places.delete(worker)
     setTimeout(() => {
-      if (!stopped) fork()
+      if (!stopped) fork(place)
     }, restartDelay(opts))
   }
   const gone = (worker: Worker, how: string | number): void => {
@@ -148,8 +167,8 @@ export function supervise(
     } else lost(worker, how)
   }
   cluster.on('exit', (worker, code, signal) => gone(worker, signal ?? code))
-  const stop = (): Promise<void> => {
-    stopped ??= new Promise<void>((resolve) => {
+  const endWorkers = (): Promise<void> =>
+    new Promise<void>((resolve) => {
       if (alive.size === 0) return resolve()
       // Each worker drains as one server does; past its timeout, and a second, what is left is ended.
       const late = setTimeout(end, shutdownTimeout(opts) + 1000)
@@ -164,6 +183,8 @@ export function supervise(
         else w.process.kill('SIGTERM')
       }
     })
+  const stop = (): Promise<void> => {
+    stopped ??= front ? front.stop().then(endWorkers).finally(front.done) : endWorkers()
     return stopped
   }
   const shown = opts.host === '0.0.0.0' || opts.host === '::' ? 'localhost' : opts.host
@@ -174,6 +195,6 @@ export function supervise(
   }
   // Before there is a worker: from then on a signal ends them all, with the code of any other stop.
   onSignals(opts, stop, { end })
-  for (let i = 0; i < count; i++) fork()
+  for (let i = 0; i < count; i++) fork(i)
   return { running, ready: started }
 }

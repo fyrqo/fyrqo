@@ -140,6 +140,7 @@
       "#serve": ["./packages/fyrqo/src/serve/index.ts"],
       "#serve/bun": ["./packages/fyrqo/src/serve/hosts/bun.ts"],
       "#serve/deno": ["./packages/fyrqo/src/serve/hosts/deno.ts"],
+      "#serve/duoryn": ["./packages/fyrqo/src/serve/hosts/duoryn.ts"],
       "#serve/node": ["./packages/fyrqo/src/serve/hosts/node.ts"],
       "#serve/*": ["./packages/fyrqo/src/serve/*.ts"],
       "#server": ["./packages/fyrqo/src/server/index.ts"],

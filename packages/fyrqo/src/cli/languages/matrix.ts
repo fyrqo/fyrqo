@@ -136,6 +136,10 @@ function missing(
   return language.lacks(system, machine)
 }
 
+/** Why a server in this language can't run in a place, or `undefined` when it can: it takes a native form there. */
+export const leads = (language: Language, place: Place): string | undefined =>
+  missing(language, place, true)
+
 /** The form of a language for a place. It throws `NoForm` with the reason when there is none. */
 export function choose(language: Language, place: Place): Choice {
   const { host, system } = place

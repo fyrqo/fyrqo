@@ -278,6 +278,11 @@ export interface DuorynOptions {
    */
   compiler?: string
   /**
+   * Processes of a server in Duoryn (`runtime: 'duoryn'`), 1 to 512. Each answers one request at a time, also one that
+   * waits for the JavaScript beside it. Default 256: they are small.
+   */
+  workers?: number
+  /**
    * The most processes that run the functions beside a server, where Duoryn is a program of its own. Each has one call
    * at a time. One starts with the first call, and more when all are busy. Default: the processors, less the tenth that
    * the server leaves free (`server.reserve`).
@@ -1110,15 +1115,21 @@ export function routeLists(lists: RouteLists | undefined): SpecRouteLists | unde
   }
 }
 
+/** What to do about an adapter that is not for the chosen runtime. */
+const ADAPTERS_FOR: Record<Runtime, string> = {
+  ts: 'Pick an adapter for the TS runtime.',
+  rust: 'Use fyrqo/adapters/rust, fyrqo/adapters/cloudflare or fyrqo/adapters/static.',
+  duoryn:
+    'A server in Duoryn needs none: leave out `adapter`. On this host the TS runtime runs, and the functions in `.duo` files with it.',
+}
+
 /** Fails clearly when the adapter cannot deploy the chosen runtime. */
 export function checkAdapter(adapter: Adapter | undefined, runtime: Runtime): void {
   const supported: readonly Runtime[] = adapter?.runtimes ?? ['ts']
   if (adapter && !supported.includes(runtime))
     throw new Error(
       `[fyrqo] ${adapter.name} cannot deploy the ${runtime} runtime (it supports: ${supported.join(', ')}). ` +
-        (runtime === 'rust'
-          ? 'Use fyrqo/adapters/rust, fyrqo/adapters/cloudflare or fyrqo/adapters/static.'
-          : 'Pick an adapter for the TS runtime.'),
+        ADAPTERS_FOR[runtime],
     )
 }
 
