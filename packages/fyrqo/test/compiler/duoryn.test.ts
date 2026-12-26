@@ -216,6 +216,10 @@ const REFUSED: readonly (readonly [string, string])[] = [
     'export function f(n: number) { let v: string | null = "a"; const m = [n].map((x) => { v = null; return x }); return v + n + m.length }',
     'This may be missing (string | null)',
   ],
+  [
+    'export function f(xs: number[]) { let v: string | null = "a"; xs.forEach(() => { v = null }); return v + 1 + xs.length }',
+    'This may be missing (string | null)',
+  ],
   // The place of `a` depends on whether it was there.
   [
     'interface P { a?: number; b: number }\nexport const f = (p: P): P => ({ ...p, a: 1 })',
