@@ -16,6 +16,25 @@ describe('test DOM globals', () => {
     expect(await new Response(new Blob(['bytes'])).text()).toBe('bytes')
   })
 
+  test('a WebSocket names no page as its origin: a server of the test would refuse it', async () => {
+    const origins: (string | null)[] = []
+    await using server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch(request, srv) {
+        origins.push(request.headers.get('origin'))
+        return srv.upgrade(request) ? undefined : new Response('no', { status: 400 })
+      },
+      websocket: { message() {} },
+    })
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/`)
+    await new Promise((done) => {
+      ws.onopen = done
+    })
+    ws.close()
+    expect(origins).toEqual([null])
+  })
+
   test('FormData built from a form reads its fields and the submitter', async () => {
     document.body.innerHTML =
       '<form><input name="q" value="signals"><button name="sort" value="new">Go</button></form>'

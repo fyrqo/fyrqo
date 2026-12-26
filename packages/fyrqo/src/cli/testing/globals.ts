@@ -1,6 +1,7 @@
 /**
  * The globals of a test process with a DOM. The classes that a request and its answer are made of stay the runtime's:
  * server code runs in the same process, and a `Request` of Bun has no use for the form or the file of another library.
+ * So does `WebSocket`: the DOM's names its page as the origin, and a server that the test has started refuses that.
  */
 
 /** What stays the runtime's. */
@@ -16,6 +17,7 @@ const NETWORK = [
   'ReadableStream',
   'WritableStream',
   'TransformStream',
+  'WebSocket',
   'Blob',
   'File',
 ] as const
