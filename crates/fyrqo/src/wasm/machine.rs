@@ -338,3 +338,85 @@ impl Machine {
         Some(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const UNIT: usize = 4096;
+    static NOTHING: Code = Code::new(&[(1024, b"data")], |_, _| Ok(()));
+
+    fn machine() -> Machine {
+        let clock = Clock::new(0.0);
+        Machine::new(&NOTHING, Terms { clock, limit: Duration::from_secs(1), alone: true })
+    }
+
+    #[allow(clippy::cast_possible_wrap)]
+    fn back(m: &mut Machine, from: usize, size: usize) -> Option<()> {
+        m.unmap(from as i64, size as i64)
+    }
+
+    #[test]
+    fn memory_that_came_back_is_given_again_and_is_empty() {
+        let mut m = machine();
+        let all: Vec<usize> = (0..4).map(|_| m.map(10_000).unwrap()).collect();
+        assert_eq!(all, [0, 3, 6, 9].map(|units| HEAP + units * UNIT));
+        m.store::<i64>(i32::try_from(all[1]).unwrap(), 0, -1).unwrap();
+        // In every order, so that a part joins the one before it, the one after it, both and none.
+        for i in [1, 3, 0, 2] {
+            back(&mut m, all[i], 10_000).unwrap();
+        }
+        assert_eq!(m.free, [(HEAP, CEILING)]);
+        assert_eq!(m.map(12 * 4096), Some(HEAP));
+        assert_eq!(m.load::<i64>(i32::try_from(all[1]).unwrap(), 0).unwrap(), 0);
+    }
+
+    #[test]
+    fn memory_that_a_program_does_not_have_is_not_taken_back() {
+        let mut m = machine();
+        let from = m.map(3 * 4096).unwrap();
+        for (from, size) in [
+            (from - UNIT, UNIT),
+            (from + 1, UNIT),
+            (from, 0),
+            (from, CEILING),
+            (from + 2 * UNIT, 2 * UNIT + CEILING / 2),
+            (usize::MAX >> 1, UNIT),
+        ] {
+            assert_eq!(back(&mut m, from, size), None, "{from} {size}");
+        }
+        assert_eq!(m.unmap(-1, -1), None);
+        back(&mut m, from + UNIT, UNIT).unwrap();
+        assert_eq!(back(&mut m, from + UNIT, UNIT), None);
+        assert_eq!(back(&mut m, from, 3 * UNIT), None);
+    }
+
+    #[test]
+    fn a_program_gets_no_more_than_a_call_can_have() {
+        let mut m = machine();
+        for size in [0, -1, i64::MIN, i64::MAX, 1 << 40] {
+            assert_eq!(m.map(size), None, "{size}");
+        }
+        assert_eq!(m.map(i64::try_from(CEILING).unwrap()), None);
+        assert_eq!(m.size(), HEAP);
+    }
+
+    #[test]
+    fn nothing_outside_of_the_memory_is_read_or_written() {
+        let mut m = machine();
+        let end = i32::try_from(HEAP).unwrap();
+        assert!(m.load::<i64>(end - 8, 0).is_ok());
+        for (at, offset) in
+            [(end - 7, 0), (end, 0), (end - 8, 1), (-1, 0), (-1, usize::try_from(u32::MAX).unwrap()), (0, HEAP)]
+        {
+            assert!(m.load::<i64>(at, offset).is_err(), "{at} {offset}");
+            assert!(m.store::<i64>(at, offset, 1).is_err(), "{at} {offset}");
+        }
+        assert!(m.copy(0, end - 4, 5).is_err());
+        assert!(m.copy(end - 4, 0, 5).is_err());
+        assert!(m.copy(0, 0, -1).is_err());
+        assert!(m.fill(end - 4, 1, 5).is_err());
+        m.copy(1026, 1024, 4).unwrap();
+        assert_eq!(&m.memory[1024..1030], b"dadata");
+    }
+}

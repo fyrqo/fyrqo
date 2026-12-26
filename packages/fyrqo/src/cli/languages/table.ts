@@ -19,12 +19,17 @@ const rowOf = (name: string): string => upper(name.replace(/^(?:an?|the) /, ''))
 const more = ({ tried, note }: { tried: boolean; note?: string }): string =>
   [...(note ? [note] : []), ...(tried ? [] : ['not tried yet'])].join('; ')
 
-/** The systems on which a host can't run the functions, those with the same reason together. */
-function not(except: Partial<Record<System, string>>): string {
+/** The systems on which a host can't run the functions, those with the same reason together. `inside`: that form it can. */
+function not(except: Partial<Record<System, string>>, inside: boolean): string {
   const of = new Map<string, string[]>()
   for (const [system, reason] of Object.entries(except))
     of.set(reason, [...(of.get(reason) ?? []), `\`${system}\``])
-  return [...of].map(([reason, all]) => `. Not for ${all.join(' and ')}: ${reason}`).join('')
+  return [...of]
+    .map(
+      ([reason, all]) =>
+        `. ${inside ? 'Only the first one on' : 'Not for'} ${all.join(' and ')}: ${reason}`,
+    )
+    .join('')
 }
 
 /** The table by host, and the one by system. */
@@ -35,7 +40,7 @@ export function languageTables({ hosts, systems }: Language): string {
     if ('none' in on) return `| ${rowOf(HOSTS[host])} | ${no(on.none)} |`
     const forms = on.forms.map((form) => CELLS[form]).join(', else ')
     const behind = more(on)
-    const except = not(on.except ?? {})
+    const except = not(on.except ?? {}, on.forms[0] === 'inside')
     return `| ${rowOf(HOSTS[host])} | ${upper(forms)}${behind ? ` (${behind})` : ''}${except} |`
   })
   const bySystem = SYSTEMS.map((system) => {
