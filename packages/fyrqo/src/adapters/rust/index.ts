@@ -1,11 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
-import {
-  BUN_DOCKER_IMAGE,
-  RUST_DOCKER_IMAGE,
-  RUST_DOCKER_USER,
-  SERVER_PORT,
-} from '#config/defaults'
+import { RUST_DOCKER_IMAGE, RUST_DOCKER_USER, SERVER_PORT } from '#config/defaults'
+import { BUN_DOCKER_IMAGE } from '#config/defaults-beside'
 
 export interface RustAdapterOptions {
   /**
