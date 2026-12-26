@@ -269,10 +269,14 @@ jobs:
             mine="sha512-$(openssl dgst -sha512 -binary "$release/$archive" | base64 -w0)"
             theirs=$(integrity "$id")
             if [ -z "$theirs" ]; then
-              npm publish "$release/$archive" --ignore-scripts --provenance --access public --dry-run="$DRY_RUN" 2>&1 |
-                tee "$RUNNER_TEMP/npm.log" && continue
-              # Refused because npm has it. An attempt before this one sent it: npm may take five minutes to show it.
-              grep -q 'cannot publish over' "$RUNNER_TEMP/npm.log" || exit 1
+              if npm publish "$release/$archive" --ignore-scripts --provenance --access public --dry-run="$DRY_RUN" 2>&1 |
+                tee "$RUNNER_TEMP/npm.log"; then
+                # The next one installs this one: it is sent when npm shows this one, which may take five minutes.
+                if [ "$DRY_RUN" = true ] || [ "$id" = "${packages##*$'\n'}" ]; then continue; fi
+              else
+                # Refused because npm has it: an attempt before this one sent it.
+                grep -q 'cannot publish over' "$RUNNER_TEMP/npm.log" || exit 1
+              fi
               for _ in $(seq 12); do
                 sleep 30
                 theirs=$(integrity "$id")
