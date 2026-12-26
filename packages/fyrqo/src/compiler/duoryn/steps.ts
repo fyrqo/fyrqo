@@ -59,7 +59,7 @@ export function ends(steps: readonly Step[]): boolean {
       case 'next':
         return true
       case 'while':
-        return step.test.op === 'boolean' && step.test.value && !stops(step.steps, step.label)
+        return step.test.op === 'boolean' && step.test.value && !stops(step, step.label)
       case 'try':
         return ends(step.steps) && step.caught !== undefined && ends(step.caught.steps)
       case 'block':
@@ -81,8 +81,8 @@ export function ends(steps: readonly Step[]): boolean {
 }
 
 /** Whether a `break` in `steps` ends the loop with this label. */
-function stops(steps: unknown, label: string): boolean {
-  if (typeof steps !== 'object' || steps === null) return false
+function stops(steps: unknown, label: string | undefined): boolean {
+  if (label === undefined || typeof steps !== 'object' || steps === null) return false
   if (Reflect.get(steps, 'op') === 'stop' && Reflect.get(steps, 'label') === label) return true
   return Object.values(steps).some((step) => stops(step, label))
 }
@@ -130,6 +130,7 @@ function statement(p: Printer, step: Step): string[] {
       return p.thrown(failure(p, step.error))
     case 'try':
       return attempt(p, step)
+    case 'exit':
     case 'rust':
       return p.refuse(DUORYN.unfinished())
   }
@@ -144,7 +145,7 @@ function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
   const item = p.fresh(nameIn(takes, helpers.item, 'item'))
   const index =
     helpers.index === undefined ? undefined : p.fresh(nameIn(takes, helpers.index, 'at'))
-  const loop: Loop = { label: step.label }
+  const loop: Loop = { label: step.label, callback: helpers.index !== undefined }
   const lines = p.scoped(() => {
     const type = over.type.is === 'list' ? over.type.of : NEVER
     p.hold(helpers.item, { code: item, type, ...originOf(over) })
@@ -162,12 +163,14 @@ function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
 }
 
 function repeat(p: Printer, step: Extract<Step, { op: 'while' }>): string[] {
-  const loop: Loop = { label: step.label }
+  const update = (): string[] => p.scoped(() => statements(p, step.update))
+  const loop: Loop = { label: step.label, update }
   return p.within(loop, () => {
     const before = p.leaves
     const test = p.test(step.test)
     const leaves = p.leaves > before
-    const lines = p.scoped(() => statements(p, step.steps))
+    const turn = p.scoped(() => statements(p, step.steps))
+    const lines = ends(step.steps) ? turn : [...turn, ...update()]
     // What leaves the test has to stand in the loop.
     const code = leaves
       ? `while true ${braces([`if !${test} { break }`, ...lines])}`
@@ -189,8 +192,11 @@ function leave(p: Printer, out: Out): string[] {
     if (at < 0) at = tried.outs.push(out) - 1
     return [`${tried.exit} = ${at + 1}`, 'break']
   }
-  if (inner?.label !== out.label) return p.refuse(DUORYN.callbackReturn())
-  return [out.op === 'stop' ? 'break' : 'continue']
+  if (inner?.label !== out.label) {
+    const { callback } = p.loops.find(({ label }) => label === out.label) ?? {}
+    return p.refuse(callback ? DUORYN.callbackReturn() : DUORYN.outerLoop())
+  }
+  return out.op === 'stop' ? ['break'] : [...(inner.update?.() ?? []), 'continue']
 }
 
 function returned(p: Printer, { value, ending }: Extract<Step, { op: 'return' }>): string[] {
@@ -430,6 +436,7 @@ function returns(step: Step, label: string): boolean {
     case 'block':
     case 'group':
     case 'loop':
+    case 'while':
       return step.steps.some((s) => returns(s, label))
     case 'if':
       return [...step.then, ...(step.otherwise ?? [])].some((s) => returns(s, label))

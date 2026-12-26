@@ -245,8 +245,8 @@ export function match(fn: number, record: string, ümlaut: string, $a: number) {
 test('a function stays JavaScript with what it calls, and the others do not', async () => {
   const module = await moduleOf(`
 import { rate } from './rates.ts'
-const LIMIT = 3 % 2
-const odd = (n: number) => n % 2 === 1
+const LIMIT = 3 ** 2
+const odd = (n: number) => n ** 2 === 1
 export const a = (n: number) => (odd(n) ? 1 : 2)
 export const b = (n: number) => a(n) + 1
 export const c = (n: number) => n + 1
@@ -260,7 +260,7 @@ export const f = async (n: number) => n`)
     b: '6: `a` stays JavaScript, so what uses it does too.',
     d: '8: `LIMIT` stays JavaScript, so what uses it does too.',
     f: '10: An async function waits for something, and a function in Duoryn only calculates.',
-    odd: '4: Duoryn has no `%` for numbers with decimals.',
+    odd: '4: Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
   })
   // Where the file is not there, TypeScript has said so already.
   expect(why(module).e).toStartWith('9: ')
@@ -318,8 +318,16 @@ const REFUSED: readonly (readonly [string, string])[] = [
   ['export const f = (t: string | null) => t! + "a"', '`!` tells TypeScript a type'],
   ['// @ts-nocheck\nexport const f = (n: number) => n.nope', '`@ts-nocheck` hides'],
   [
-    'export const f = (n: number) => { for (let i = 0; i < n; i++) {} return n }',
-    'Duoryn has no form for this: `for (;;)`.',
+    'export const f = (o: { a: number }) => { for (const key in o) return key; return "" }',
+    'Duoryn has no form for this: `for … in`.',
+  ],
+  [
+    'export const f = (xs: number[]) => { let n = 0; all: for (const x of xs) for (const y of xs) { if (y > x) continue all; n++ } return n }',
+    'Write the inner loop as a function',
+  ],
+  [
+    'export const f = (n: number) => { var a = n; { var a = 2 } return a }',
+    'Duoryn has no form for this: a `var` in a block',
   ],
   // An order only when both sides read the same of one item each, and nothing in it can throw.
   ...[

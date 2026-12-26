@@ -901,6 +901,11 @@ These can't be changed, and this is why.
 | `DUORYN_START_TIMEOUT` | `10000` | A Duoryn program starts within a few milliseconds: one that takes this long never will. |
 | `DUORYN_IDLE` | `30000` | A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice. |
 | `DUORYN_QUEUE` | `1000` | Bounds memory only: more calls that wait mean that `duoryn.processes` is too low or the functions too slow. |
+| `DUORYN_AHEAD` | `16` | Past 16 calls on the way to one process, the wait between two of them is too small a part of a call to win more. |
+| `DUORYN_AHEAD_TIME` | `2` | Short calls alone win by it: a longer one is worth the way there and back, and holds up those behind it. |
+| `DUORYN_AHEAD_BYTES` | `8192` | Sixteen such calls fit into the buffer of a local socket, so that writing them never waits for the program. |
+| `DUORYN_AHEAD_PATIENCE` | `20` | Ten times what the calls of a process should take together. Those behind a slower one go to another process then. |
+| `DUORYN_TAKE_BACK` | `4294967295` | Between a server and the Duoryn program it starts, which one build writes. |
 | `DUORYN_SAID` | `65536` | Bounds memory only. What is longer is shown all the same, and the reason of a stop is a few lines. |
 | `DUORYN_MARK` | `"\u0001\n"` | Between a server and the Duoryn program it starts, which one build writes. |
 | `DUORYN_MAIN` | `"fyrqo-main"` | Names a file of the generated program. No app has a file of that name. |

@@ -9,8 +9,8 @@ import type {
   Failure,
   Field,
   Item,
-  MathOperator,
   On,
+  Place,
   Reason,
   RecordPart,
   Step,
@@ -22,6 +22,7 @@ import { EXIT } from './answers.ts'
 import { builtin } from './builtins.ts'
 import { rustMethod } from './methods.ts'
 import { isBorrowed, reading } from './names.ts'
+import { counted, hasCounter, MATH, setNumber, truth, V } from './numbers.ts'
 
 /** The marks that turn the direction of the text after them. `rustc` refuses them in a literal, as they can hide code. */
 const TURNS = /[\u202a-\u202e\u2066-\u2069]/
@@ -43,7 +44,7 @@ export function rustStr(s: string): string {
 }
 
 /** A Rust float literal for a JS number. */
-function rustNum(n: number): string {
+export function rustNum(n: number): string {
   if (Number.isNaN(n)) return 'f64::NAN'
   if (n === Number.POSITIVE_INFINITY) return 'f64::INFINITY'
   if (n === Number.NEGATIVE_INFINITY) return 'f64::NEG_INFINITY'
@@ -55,19 +56,7 @@ function rustNum(n: number): string {
     : `${s}.0`
 }
 
-const V = 'fyrqo::Value'
-
-/** The functions of the runtime that calculate as JavaScript does. */
-const MATH: Readonly<Record<MathOperator, string>> = {
-  '+': 'add',
-  '-': 'sub',
-  '*': 'mul',
-  '/': 'div',
-  '%': 'rem',
-  '**': 'math::pow',
-}
-
-const COMPARISONS: Readonly<Record<Comparison, string>> = {
+export const COMPARISONS: Readonly<Record<Comparison, string>> = {
   '===': 'fyrqo::js::strict_eq',
   '!==': '!fyrqo::js::strict_eq',
   '==': 'fyrqo::js::loose_eq',
@@ -79,6 +68,9 @@ const COMPARISONS: Readonly<Record<Comparison, string>> = {
 }
 
 const list = (values: readonly Value[]): string => values.map(rust).join(', ')
+
+/** Where what is read is a value of the reader's own, made for it. */
+const MADE: ReadonlySet<Place['is']> = new Set(['module', 'number'])
 
 type Of<Op extends Value['op']> = Extract<Value, { op: Op }>
 
@@ -100,22 +92,25 @@ export function rust(value: Value): string {
     case 'template':
       return `fyrqo::js::template(&[${value.texts.map(rustStr).join(', ')}], &[${list(value.values)}])`
     case 'math':
+      if (hasCounter(value)) return `${V}::Number(${counted(value)})`
       return `fyrqo::js::${MATH[value.operator]}(&${rust(value.left)}, &${rust(value.right)})`
     case 'compare':
+      if (hasCounter(value)) return `${V}::Bool(${truth(value)})`
       return `${V}::Bool(${COMPARISONS[value.operator]}(&${rust(value.left)}, &${rust(value.right)}))`
     case 'unary':
+      if (value.operator === '-' && hasCounter(value)) return `${V}::Number(${counted(value)})`
       return unary(value.operator, rust(value.value))
     case 'logical':
       return logical(value)
     case 'choice':
-      return `if ${rust(value.test)}.truthy() { ${rust(value.then)} } else { ${rust(value.otherwise)} }`
+      if (hasCounter(value)) return `${V}::Number(${counted(value)})`
+      return `if ${truth(value.test)} { ${rust(value.then)} } else { ${rust(value.otherwise)} }`
     case 'list':
       return array(value.items)
     case 'record':
       return object(value.parts)
     case 'name':
-      // What is read of a module's `let` is a copy.
-      return `${reading(value.place)}${value.place.is === 'module' ? '' : '.clone()'}`
+      return `${reading(value.place)}${MADE.has(value.place.is) ? '' : '.clone()'}`
     case 'helper':
       return value.last ? value.name : `${value.name}.clone()`
     case 'position':
@@ -125,6 +120,7 @@ export function rust(value: Value): string {
     case 'item': {
       const { code } = receiver(value.of)
       const key = rust(value.index)
+      if (value.letters) return `${code}.read_letter(&${value.letters}, &${key})?`
       return value.known ? `${code}.index(&${key})` : `${code}.read_at(&${key})?`
     }
     case 'chain':
@@ -247,8 +243,9 @@ export function receiver(value: Value): Receiver {
 }
 
 /** `value.name`. A value that may be missing is checked: `null` has no members, and reading one throws. */
-function field({ of, known, name }: Of<'field'>): string {
+function field({ of, known, name, letters }: Of<'field'>): string {
   const on = receiver(of)
+  if (letters) return `${on.code}.read_length(&${letters})?`
   // `searchParams` of a URL has no equivalent as a value: it throws, where `undefined` would hide it.
   if (name === 'searchParams') return `fyrqo::url::search_params_of(${borrow(on)})?`
   if (!known) return `${on.code}.read(${rustStr(name)})?`
@@ -378,6 +375,7 @@ function returned(value: string, ending: Ending): string {
 
 /** `place = value`, `place += value` and the like. */
 function set({ place, operator, value }: Extract<Step, { op: 'set' }>): string {
+  if (place.is === 'number') return setNumber(place, operator, value)
   const v = rust(value)
   if (place.is === 'text') return `${place.name}.push(&${v});`
   if (place.is === 'module')
@@ -436,10 +434,26 @@ function attempt(of: Extract<Step, { op: 'try' }>): string {
     ? `let ${t} = match ${t} { Err(${EXIT}::Thrown(${err})) => { ${taking(of.caught.takes)} ${completion(of.caught.steps)} } done => done };`
     : ''
   const last = of.finally ? block(of.finally) : ''
+  const { exit } = of
+  const ways = exit?.ways.map((way, i) => `${i + 1} => { ${step(way)} }`).join(' ')
+  const ended = exit ? `match ${exit.name} { ${ways} _ => {} }` : '{}'
   // A response is a `Result` already: an error it holds is caught by no `try` around.
   const answered = of.ending.from === 'try' ? 'return Ok(Some(__v));' : 'return __v;'
   const done = of.response ? answered : returned('__v', of.ending)
-  return `let ${t} = ${completion(of.steps)}; ${handle} ${last} match ${t} { Ok(Some(__v)) => { ${done} } Ok(None) => {} Err(${err}) => { return Err(${err}.into()); } }`
+  return `${exit ? `let mut ${exit.name} = 0;` : ''}let ${t} = ${completion(of.steps)}; ${handle} ${last} match ${t} { Ok(Some(__v)) => { ${done} } Ok(None) => ${ended} Err(${err}) => { return Err(${err}.into()); } }`
+}
+
+const labelled = (label: string | undefined): string => (label === undefined ? '' : `'${label}: `)
+
+/** A turn of the loop with this label, which a `continue` leaves for what runs after it. */
+const turnOf = (label: string): string => `${label}_turn`
+
+/** `while (test) { … }`, with what runs after each turn. */
+function repeat({ label, test, steps, update }: Extract<Step, { op: 'while' }>): string {
+  const endless = test.op === 'boolean' && test.value
+  const turn = label !== undefined && update.length > 0 ? labelled(turnOf(label)) : ''
+  const body = update.length > 0 ? `${turn}{ ${block(steps)} } ${block(update)}` : block(steps)
+  return `${labelled(label)}${endless ? 'loop' : `while ${truth(test)}`} { ${body} }`
 }
 
 /** A statement. */
@@ -448,8 +462,10 @@ function step(of: Step): string {
     case 'rust':
       return of.code
     case 'let':
-      return of.place.is === 'text'
-        ? `let mut ${of.place.name} = fyrqo::js::Text::new(&${rust(of.value)});`
+      if (of.place.is === 'text')
+        return `let mut ${of.place.name} = fyrqo::js::Text::new(&${rust(of.value)});`
+      return of.place.is === 'number'
+        ? `let ${of.changes ? 'mut ' : ''}${of.place.name}: f64 = ${counted(of.value)};`
         : `let ${of.changes ? 'mut ' : ''}${of.place.name}: ${V} = ${rust(of.value)};`
     case 'keep':
       return `let ${of.name} = ${rust(of.value)};${of.value.op === 'default' ? ' ' : ''}`
@@ -461,22 +477,26 @@ function step(of: Step): string {
       return `let _ = ${rust(of.value)};`
     case 'if': {
       const otherwise = of.otherwise ? ` else { ${block(of.otherwise)} }` : ''
-      return `if ${rust(of.test)}.truthy() { ${block(of.then)} }${otherwise}`
+      return `if ${truth(of.test)} { ${block(of.then)} }${otherwise}`
     }
     case 'block':
       return `{ ${block(of.steps)} }`
     case 'loop': {
       const { list: arr, item } = of.helpers
-      return `{ let ${arr} = ${iterable(rust(of.over))}; for ${item} in ${arr}.items().iter() { ${taking(of.takes)} { ${block(of.steps)} } } }`
+      return `{ let ${arr} = ${iterable(rust(of.over))}; ${labelled(of.label)}for ${item} in ${arr}.items().iter() { ${taking(of.takes)} { ${block(of.steps)} } } }`
     }
     case 'switch':
       return select(of)
     case 'leave':
       return `break '${of.label};`
     case 'while':
+      return repeat(of)
+    case 'exit':
+      return `${of.name} = ${of.way}; return Ok(None);`
     case 'stop':
+      return `break '${of.label};`
     case 'next':
-      throw new Error(`The walk refuses \`${of.op}\` for Rust.`)
+      return of.updates ? `break '${turnOf(of.label)};` : `continue '${of.label};`
     case 'return':
       return returned(rust(of.value), of.ending)
     case 'throw': {

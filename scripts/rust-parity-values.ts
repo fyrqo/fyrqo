@@ -1,15 +1,16 @@
 /**
  * Compares what portable TypeScript gives in JavaScript and compiled to Rust: every method the Rust build knows, on
- * every kind of value, and random programs (`parity-programs.ts`). Both sides run the same source, which also writes
+ * every kind of value, and random programs (`parity-programs.ts`, `parity-loops.ts`). Both sides run the same source, which also writes
  * down its own answers, so nothing here knows how a value looks on either side.
  *
- * Run: bun scripts/rust-parity-values.ts [--seed 1] [--programs 200] [--values 40]
+ * Run: bun scripts/rust-parity-values.ts [--seed 1] [--programs 200] [--loops 100] [--values 40]
  */
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { emitModule, scanModule } from '../packages/fyrqo/src/compiler/rust/index.ts'
+import { Loops } from './parity-loops.ts'
 import { methodCalls, Programs } from './parity-programs.ts'
 
 const ROOT = resolve(import.meta.dir, '..')
@@ -21,6 +22,7 @@ const { values: flags } = parseArgs({
   options: {
     seed: { type: 'string', default: '1' },
     programs: { type: 'string', default: '200' },
+    loops: { type: 'string', default: '100' },
     values: { type: 'string', default: '40' },
   },
 })
@@ -77,9 +79,24 @@ const NAMED = [
   "const { a: $p = 1, b: _dp = 2 } = { b: 3 }; try { throw new Error('x') } catch ($e) { const _de = 'y'; return [$p, _dp, $e.message, _de] }",
 ]
 
+/** Loops as apps write them. */
+const LOOPS = [
+  "let n = 0; for (let i = 0; i < d.s.length; i++) if (d.s[i] === ',' || d.t[i] === d.s[i]) n++; return n",
+  "const t = d.s + '😀é' + d.t; let out = ''; for (let i = t.length - 1; i >= 0; i--) out += t[i] + i; return [out.length, t.length]",
+  'let sum = 0; for (let i = 0; i < d.xs.length; i++) sum += d.xs[i]; return sum',
+  'const n = Math.abs(d.i) + 20; let all = []; for (let a = 2; a <= n; a++) { let is = true; for (let b = 2; b * b <= a; b++) { if (a % b === 0) { is = false; break } } if (is) all = [...all, a] } return all',
+  'let a = 48; let b = Math.abs(d.i) * 6 + 18; while (b) { const rest = a % b; a = b; b = rest } return a',
+  'let k = 0; let at = -1; do { k++; if (k === 2) continue; at = d.xs.indexOf(d.ys[k]) } while (at < 0 && k < 5); return [k, at]',
+  'let tries = 0; for (;;) { try { tries++; if (tries < 3) throw new Error(String(tries)); break } catch (e) { if (d.yes) continue; return e.message } finally { tries += 10 } } return tries',
+  'let t = 0; row: for (let y = 0; y < 5; y++) { for (let x = 0; x < 5; x++) { if (x * y === d.i) continue row; if (x + y > 6) break row; t += x } t += 100 } return t',
+  'let left = 3; const all = d.xs.map((x) => { while (left > 0) { left--; if (left % 2) return [x, left] } return x }); return [all, left]',
+]
+
 const programs = new Programs(Number(flags.seed))
-const bodies = [...methodCalls(), ...NAMED]
+const bodies = [...methodCalls(), ...NAMED, ...LOOPS]
 for (let i = 0; i < Number(flags.programs); i++) bodies.push(programs.program())
+const loops = new Loops(Number(flags.seed))
+for (let i = 0; i < Number(flags.loops); i++) bodies.push(loops.program())
 const given = Array.from({ length: Number(flags.values) }, () => programs.value())
 /** Only a program that awaits is `async`: a function that may wait for a thousand others takes rustc gigabytes. */
 const waits = (body: string): boolean => /\bawait\b/.test(body)

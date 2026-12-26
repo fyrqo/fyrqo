@@ -377,7 +377,7 @@ class Program {
       case 0:
       case 1:
       case 2:
-        return `(${one()} ${this.pick(['+', '-', '*', '/'])} ${one()})`
+        return `(${one()} ${this.pick(['+', '-', '*', '/', '%'])} ${one()})`
       case 3:
         return `-(${one()})`
       case 4:
@@ -562,7 +562,7 @@ class Program {
     return `${start} if (${test}) { ${inside} } else { ${this.inside(depth - 1, gives)} }`
   }
 
-  /** A `while` that ends, whatever is in it. */
+  /** A loop that ends, whatever is in it. */
   private repeated(depth: number, gives: T | undefined): string {
     const count = this.name()
     const body = this.having([{ name: count, type: 'number', changes: false }], () =>
@@ -570,7 +570,15 @@ class Program {
     )
     const most = this.pick(['1', '3', '7'])
     const more = this.chance(0.5) ? ` && ${this.of('boolean', depth - 1)}` : ''
-    return this.chance(0.7)
+    const kind = this.random()
+    if (kind < 0.4) {
+      const by = this.pick([`${count}++`, `${count} += 2`, `${count}++, ${count} += 0`])
+      const inner = kind < 0.1 ? `{ ${count}++; ${body} }` : `{ ${body} }`
+      return `for (let ${count} = 0; ${count} < ${most}${more}; ${by}) ${inner}`
+    }
+    if (kind < 0.5)
+      return `let ${count} = 0; do { ${count}++; ${body} } while (${count} < ${most}${more});`
+    return kind < 0.8
       ? `let ${count} = 0; while (${count} < ${most}${more}) { ${count}++; ${body} }`
       : `let ${count} = 0; while (true) { ${count} += 1; if (${count} > ${most}) break; ${body} }`
   }

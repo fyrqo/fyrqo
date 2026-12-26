@@ -102,7 +102,11 @@ export interface Tried {
 export interface Loop {
   /** Its label in the form, when it is one of the code. */
   readonly label?: string | undefined
+  /** It is a `forEach`, a turn of which a `return` ends. */
+  readonly callback?: boolean
   readonly tried?: Tried
+  /** What runs before its next turn. */
+  readonly update?: () => string[]
   /** An error in it goes to a `try` around it, which a check after the loop goes on with. */
   passes?: Tried
 }

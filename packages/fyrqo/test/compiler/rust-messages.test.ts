@@ -76,30 +76,9 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
     ['`structuredClone()` is not portable: ', 'return json(structuredClone(o))', 'return json(o)'],
     ['`delete`', 'delete o.a; return json(o)', 'const { a, ...rest } = o; return json(rest)'],
     [
-      '`for (;;)`',
-      'let sum = 0; for (let i = 0; i < n; i++) sum += i; return json(sum)',
-      "let sum = 0; for (const i of [...'.'.repeat(n)].map((_, i) => i)) sum += i; return json(sum)",
-    ],
-    [
       '`for … in`',
       'for (const key in o) return json(key)',
       'for (const key of Object.keys(o)) return json(key)',
-    ],
-    [
-      '`while`',
-      'let i = 0; while (i < n) i++; return json(i)',
-      'return json(up(0, n))',
-      'const up = (i: number, n: number): number => (i < n ? up(i + 1, n) : i)',
-    ],
-    [
-      '`continue`',
-      'let sum = 0; for (const x of xs) { if (x === 1) continue; sum += x } return json(sum)',
-      'let sum = 0; for (const x of xs.filter((x) => x !== 1)) sum += x; return json(sum)',
-    ],
-    [
-      '`break`',
-      'let found; for (const x of xs) { found = x; break } return json(found)',
-      'return json(xs.find((x) => x > 0))',
     ],
     [
       'needs an inline arrow function: `xs.filter((x) => …)`',

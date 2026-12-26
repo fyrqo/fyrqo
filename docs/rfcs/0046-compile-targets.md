@@ -76,8 +76,15 @@ the socket and the frames of [section 4](#4-what-happens-to-refused-code). It is
 server imports and a generated main. A Rust server calls it from its compiled code, so that no Bun runs for it. One process has one call at a time: a stop, an endless loop or a leak is the end of that
 process and of that call only. The server starts one process with the first call, more when all are busy up to
 `duoryn.processes`, and ends those that have had no work for a while. A call has `duoryn.timeLimit` milliseconds, and the
-program sets itself a slightly longer limit, so it does not outlive a server that was killed. A call that was sent is never
-sent again, because a function may have written something.
+program sets itself a slightly longer limit, so it does not outlive a server that was killed. A call that has
+begun is never made again, because a function may have written something.
+
+While all processes are busy, short calls go to a process before it has answered the ones ahead of them. It works in their
+order. So when it ends, the first one without an answer is the one it had, and those behind it go to another process. They
+also do when the one ahead takes long, without a word from the program, which can't give one then: the server writes that it
+takes them back and looks for an answer after that, and the program writes an answer and reads after that, before it begins
+a call. One of the two sees what the other wrote. The answers have a connection of their own, because a JavaScript runtime
+closes one that it can't write to, together with what had arrived there.
 
 ### 3. The rules of a target
 
