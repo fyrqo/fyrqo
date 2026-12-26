@@ -246,10 +246,18 @@ impl Runner {
 
     /// Ends it: once no request is left that could call it, and by `deadline` whatever it does.
     pub async fn stop(&self, deadline: Instant) {
+        let line = self.line();
         self.stop.cancel();
         let keeper = self.keeper.lock().unwrap_or_else(PoisonError::into_inner).take();
         let Some(mut keeper) = keeper else { return };
         if tokio::time::timeout_at(deadline, &mut keeper).await.is_err() {
+            // Whoever waits for the stop finds no process any more.
+            if let Some(line) = line {
+                line.kill.cancel();
+                if tokio::time::timeout(LAST_WORDS, &mut keeper).await.is_ok() {
+                    return;
+                }
+            }
             // The process goes with the task that holds it.
             keeper.abort();
             let _ = keeper.await;
@@ -342,7 +350,7 @@ impl Runner {
         if stops {
             self.close(None);
             let said = process.said.take();
-            process.end().await;
+            process.end(&line.kill).await;
             if let Some(said) = said {
                 eprint!("{}", said.rest().await);
             }
