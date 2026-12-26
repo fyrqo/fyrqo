@@ -47,7 +47,11 @@ export interface Serving {
 function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() }): typeof out {
   if (typeof form !== 'object' || form === null) return out
   const op = 'op' in form ? form.op : undefined
-  if (op === 'throw') out.throws = true
+  // A header or an address can hold a character that no answer may have.
+  const checked = op === 'answer' && ('as' in form ? form.as === 'redirect' : false)
+  const headers =
+    op === 'answer' && 'headers' in form && Array.isArray(form.headers) ? form.headers : []
+  if (op === 'throw' || checked || headers.length) out.throws = true
   if (op === 'call' && 'to' in form) out.calls.add(String(form.to))
   // An error in a `try` goes no further than its `catch`.
   const parts =

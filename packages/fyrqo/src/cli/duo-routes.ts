@@ -115,15 +115,13 @@ const others = (of: unknown, known: ReadonlySet<string>): string[] =>
 
 const code = (name: string): string => `\`${name}\``
 
-/** The headers that all answers get from the config, or `undefined` where they differ from one to another. */
-function sameHeaders({ headers: rules = [] }: AppOptions): [string, string][] | undefined {
+/** The headers that all answers get from the config, or may not have (`null`), or `undefined` where they differ from one to another. */
+function sameHeaders({ headers: rules = [] }: AppOptions): [string, string | null][] | undefined {
   const some = rules.filter(({ set, remove }) => Object.keys(set ?? {}).length || remove?.length)
   if (some.some(({ path }) => path !== '/*' && path !== '/') || wantsNonce(some)) return undefined
   const all = resolveHeaders(some, '/')
   if (OWN_HEADERS.some((name) => all.has(name))) return undefined
-  return [...all].flatMap(([name, value]): [string, string][] =>
-    value === null ? [] : [[name, value]],
-  )
+  return [...all]
 }
 
 /** What of the app runs around every request that is no file's, or changes every answer to one. */
@@ -171,7 +169,7 @@ export function duoRoutes(
   around: string[]
   may: ServedRoute[]
   stays: Stay[]
-  headers: [string, string][]
+  headers: [string, string | null][]
   /** The program can send the app's files itself. */
   files: boolean
 } {

@@ -65,7 +65,37 @@ export const POST = route(
   { body: s.object({ name: s.string().min(2), count: s.integer() }) },
   (_ctx, { body }) => json({ name: body.name, twice: body.count * 2 }),
 )\n`,
-  // More exact than \`[id]\`, and not compiled: it reads a header list.
+  'src/routes/api/text/+server.ts': `import { type EndpointHandler, redirect } from 'fyrqo/server'
+export const GET: EndpointHandler = ({ url }) => {
+  const to = url.searchParams.get('to')
+  if (to !== null) return redirect(to, 307)
+  if (url.searchParams.get('away') !== null) throw redirect('/é/☕?a=ü%20')
+  return new Response(\`a;b \${url.searchParams.get('q') ?? 'é'}\`, {
+    status: 202,
+    headers: { 'Content-Type': 'text/csv', 'Cache-Control': 'no-store', 'x-shop': 'mine' },
+  })
+}
+export const POST: EndpointHandler = () => new Response('plain ☕')
+export const PUT: EndpointHandler = () => new Response(null)
+export const DELETE: EndpointHandler = () => new Response(null, { status: 204, headers: { 'x-a': '' } })\n`,
+  'src/routes/api/jar/+server.ts': `${SERVER}export const GET: EndpointHandler = ({ cookies, url }) =>
+  json(
+    { a: cookies.get('a'), long: cookies.get('long-name') ?? 'none' },
+    { headers: { 'x-say': url.searchParams.get('say') ?? '', vary: 'Cookie' } },
+  )\n`,
+  'src/routes/api/jar/late/+server.ts': `import { type EndpointHandler, error, json } from 'fyrqo/server'
+export const GET: EndpointHandler = ({ cookies, url }) => {
+  const way = url.searchParams.get('way')
+  if (way === 'before') return json(1)
+  const found = ['x', 'y'].map((name) => name + (cookies.get('a') ?? '-'))
+  if (way === 'error') throw error(404, 'none')
+  if (way === 'broken') throw new Error('broken')
+  if (way === 'away') return new Response(null, { status: 302, headers: { location: '/' } })
+  if (way === 'page') return json(found, { headers: { 'cache-control': ' no-cache ' } })
+  return json(found, { headers: { 'cache-control': 'max-age=60' } })
+}
+export const POST: EndpointHandler = ({ cookies }) => json(cookies.get('a') ?? null)\n`,
+  // More exact than `[id]`, and not compiled: it reads a header list.
   'src/routes/api/users/me/+server.ts': `${SERVER}export const GET: EndpointHandler = ({ request }) =>
   json(Object.fromEntries([...request.headers].filter(([name]) => !['host', 'connection'].includes(name))))\n`,
   'src/routes/api/guarded/+server.ts': `${SERVER}export const guard = ({ request }) => request.headers.get('x-key') === 'open'
@@ -248,7 +278,21 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
   })
 
   test('the build says which routes are compiled, and why the others are not', () => {
-    expect(built).toContain('Duoryn answers GET /api/hello, POST /api/order, GET /api/users/[id]')
+    const answers = /Duoryn answers (.*), and sends the files of the app/
+      .exec(built)?.[1]
+      ?.split(', ')
+    expect(answers?.sort()).toEqual([
+      'DELETE /api/text',
+      'GET /api/hello',
+      'GET /api/jar',
+      'GET /api/jar/late',
+      'GET /api/text',
+      'GET /api/users/[id]',
+      'POST /api/jar/late',
+      'POST /api/order',
+      'POST /api/text',
+      'PUT /api/text',
+    ])
     expect(built).toContain('/api/guarded: it exports `guard`')
     expect(built).toContain('/: a page')
     expect(built).toMatch(/\/api\/users\/me: line \d+: /)
@@ -317,6 +361,43 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
     ['/api/large', post('b'.repeat(3_000_000), { 'content-type': 'application/octet-stream' })],
     ['/api/parts'],
     ['/_fyrqo/health'],
+    ['/api/text'],
+    ['/api/text?q=%E2%98%95'],
+    ['/api/text', { method: 'HEAD' }],
+    ['/api/text', post('')],
+    ['/api/text', { ...post(''), method: 'PUT' }],
+    ['/api/text', { ...post(''), method: 'DELETE' }],
+    ['/api/text', { ...post(''), method: 'PATCH' }],
+    ...[
+      '/a',
+      '/%C3%A9 é"<☕>',
+      'https://other.example/?a=b',
+      '//x',
+      '',
+      '%0Aset-cookie:%20a=1',
+    ].map((to): [string] => [`/api/text?to=${to.startsWith('%0A') ? to : encodeURIComponent(to)}`]),
+    ['/api/text?away=1'],
+    ['/api/jar'],
+    ...['a=1', 'b=1'].flatMap((cookie) => [
+      ...['before', 'error', 'broken', 'away', 'page', 'own'].map((way): [string, RequestInit] => [
+        `/api/jar/late?way=${way}`,
+        { headers: { cookie } },
+      ]),
+      ['/api/jar/late', { method: 'POST', headers: { cookie } }] satisfies [string, RequestInit],
+    ]),
+    ...[
+      'a=1',
+      'b=2; a=3; a=4',
+      ' a = "5" ;long-name=x%20y%zz',
+      'a=%C3%A9; long-name=%E2%98%95',
+      '=1; a; long-name="',
+      'aa=1; a="',
+      'a==1=; long-name=',
+      'A=1',
+    ].map((cookie): [string, RequestInit] => ['/api/jar', { headers: { cookie } }]),
+    ...['é', 'a%09b', '%20a%20', 'a%0Ab', '%0Aa%0D', '%E2%98%95'].map((say): [string] => [
+      `/api/jar?say=${say}`,
+    ]),
     ['/robots.txt'],
     ['/robots.txt?v=1'],
     ['/robots.txt', { method: 'HEAD' }],
@@ -611,7 +692,10 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
     const app = create({
       ...FILES,
       'fyrqo.config.ts': `import { defineConfig } from 'fyrqo/config'
-export default defineConfig({ server: { listen: ['unix:${path}'], static: { etag: true } } })\n`,
+export default defineConfig({
+  server: { listen: ['unix:${path}'], static: { etag: true } },
+  headers: { '/*': { 'cache-control': 'max-age=9', 'x-shop': null } },
+})\n`,
     })
     linkFyrqo(app, { typescript: true })
     const answers: unknown[] = []
@@ -662,7 +746,20 @@ export default defineConfig({ server: { listen: ['unix:${path}'], static: { etag
             })
           ).status
         const tags = [tag, tag.slice(2), `"x" , ${tag}`, '*', '"x"', tag.slice(3, -1)]
+        // What a rule of the config says counts where the endpoint says nothing, and what it takes away is away.
+        const headed = async (at: string): Promise<unknown[]> => {
+          const { headers, status } = await fetch(`http://localhost${at}`, {
+            unix: path,
+            headers: { cookie: 'a=1' },
+            redirect: 'manual',
+          })
+          return [at, status, headers.get('cache-control'), headers.get('x-shop')]
+        }
+        const ways = ['before', 'error', 'away', 'page', 'own'].map(
+          (way) => `/api/jar/late?way=${way}`,
+        )
         answers.push([
+          await Promise.all([...ways, '/api/jar', '/api/text'].map(headed)),
           await get('/api/hello'),
           await get('/'),
           await get('/nothing'),

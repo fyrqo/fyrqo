@@ -83,7 +83,7 @@ import { jsx } from './pages.ts'
 import { type Source, warnOfPassed } from './passed.ts'
 import { block, failure, rust, rustStr } from './print.ts'
 import { callsGiven, PROMISE_METHODS, shownIn } from './promises.ts'
-import { answerOf, requestCall, requestPart } from './request.ts'
+import { answerOf, requestCall, requestPart, responseValue } from './request.ts'
 import { answers, responseOf } from './responses.ts'
 import { BESIDE } from './rules/beside.ts'
 import { COMPONENTS, CONTEXT } from './rules/context.ts'
@@ -618,6 +618,8 @@ export class Emitter {
       case 'NewExpression': {
         const error = this.failureOf(e, scope)
         if (error) return { op: 'error', error, at: e.start }
+        const response = this.ctx.typed && responseValue(this, e, scope)
+        if (response) return response
         if (e.callee.type === 'Identifier' && e.callee.name === 'Date') this.fail(e, VALUES.date())
         const made = `\`new ${this.sourceOf(e.callee, '…')}()\` is not portable`
         const of = e.callee.name ?? unwrapTs(e.callee).object?.name

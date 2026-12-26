@@ -468,7 +468,8 @@ test('a file that does not parse', async () => {
 
 test('every rule has an example, which it refuses at its line', async () => {
   const rules = DUORYN_RULES.flatMap((rule) =>
-    rule.example ? [{ rule, code: rule.example.code }] : [],
+    // `duoryn-endpoint.test.ts` has those of endpoints.
+    rule.example && rule.example.in !== 'endpoint' ? [{ rule, code: rule.example.code }] : [],
   )
   const all = await modules(rules.map(({ code }) => code))
   expect(all.length).toBeGreaterThan(30)

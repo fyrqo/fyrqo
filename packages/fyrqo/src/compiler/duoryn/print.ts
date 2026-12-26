@@ -149,6 +149,8 @@ export class Printer {
   leaves = 0
   /** How many of its parts can throw, however they do it. */
   risks = 0
+  /** The variable that says whether a cookie was found, in an endpoint that asks for one. */
+  sent: string | undefined
   /** The loops around what is written, innermost last. */
   readonly loops: Loop[] = []
   /** Where the code that is being written is, for what has no place of its own. */
@@ -350,7 +352,8 @@ export class Printer {
     const isNothing = gives.is === 'nothing' || gives.is === 'never'
     const code = value ? this.value(value, gives) : { code: NOTHING, type: nothing('undefined') }
     if (!own(code)) this.around.shares()
-    const given = isNothing ? this.nothing(code) : this.fit(code, gives)
+    const fits = isNothing ? this.nothing(code) : this.fit(code, gives)
+    const given = this.sent && gives.is === 'answer' ? `madeFor(${fits}, ${this.sent})` : fits
     return `return ${this.throws ? `Ok(${given})` : given}`
   }
 
@@ -372,7 +375,7 @@ export class Printer {
       return [`${tried.error} = Some(${text})`, 'break']
     }
     if (!this.throws) this.refuse(DUORYN.thrownConstant())
-    return [`return Err(${text})`]
+    return [`return Err(${this.sent ? `thrownFor(${text}, ${this.sent})` : text})`]
   }
 
   /** Whether an error here goes to a `catch`. */
@@ -382,7 +385,7 @@ export class Printer {
 
   /** What `code` gives, a call that may give an error in its place. */
   risky(code: string): string {
-    if (!this.tries) {
+    if (!this.tries && !this.sent) {
       if (!this.throws) this.refuse(DUORYN.thrownConstant())
       this.risks++
       return `(${code}?)`
@@ -423,7 +426,7 @@ export function typeCode(around: Around, type: Type): string {
     case 'maybe':
       return `Option<${typeCode(around, type.of)}>`
     case 'answer':
-      return 'Response'
+      return 'Answer'
     case 'record': {
       const known = around.records.find((r) => same(r.type, type))
       if (known) return known.name
@@ -471,6 +474,13 @@ export const paramTypes = (fn: Fn, params: readonly Type[]): Type[] =>
     return hasDefault(fn.body.takes, name) ? maybe(type, 'undefined') : type
   })
 
+/** Whether something in the form asks for a cookie. */
+function readsCookie(form: unknown): boolean {
+  if (typeof form !== 'object' || form === null) return false
+  if (Reflect.get(form, 'op') === 'request' && Reflect.get(form, 'part') === 'cookie') return true
+  return Object.values(form).some(readsCookie)
+}
+
 /** A function of the app. */
 export function functionCode(around: Around, fn: Fn, called: Called, isPrivate: boolean): string {
   const mixed: Mixed = { made: new Set(), own: new Set() }
@@ -501,7 +511,8 @@ function functionOnce(
   if (called.endpoint) params.unshift(`${REQUEST}: Asked`)
   const result = throws ? `Result<${p.typed(gives)}>` : p.typed(gives)
   const { takes, does } = fn.body
-  const lines = statements(p, takes)
+  if (called.endpoint && readsCookie(fn.body)) p.sent = p.fresh('sent')
+  const lines = [...(p.sent ? [`var ${p.sent} = false`] : []), ...statements(p, takes)]
   if ('gives' in does) lines.push(p.returned(does.gives))
   else {
     lines.push(...statements(p, does.steps))

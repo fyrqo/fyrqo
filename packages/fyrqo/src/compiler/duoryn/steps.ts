@@ -126,8 +126,10 @@ function statement(p: Printer, step: Step): string[] {
       return p.refuse(DUORYN.switchFalls())
     case 'return':
       return returned(p, step)
-    case 'throw':
-      return p.thrown(failure(p, step.error))
+    case 'throw': {
+      const answer = p.loops.length ? undefined : redirected(p, step.error, step.at)
+      return answer ? [p.returned(answer)] : p.thrown(failure(p, step.error))
+    }
     case 'try':
       return attempt(p, step)
     case 'exit':
@@ -199,7 +201,16 @@ function leave(p: Printer, out: Out): string[] {
   return out.op === 'stop' ? ['break'] : [...(inner.update?.() ?? []), 'continue']
 }
 
+/** `redirect(to, status)` where an endpoint returns it, or throws it and nothing catches it. */
+function redirected(p: Printer, error: Failure, at: number): Value | undefined {
+  if (error.is !== 'redirect' || p.gives?.is !== 'answer') return undefined
+  const { to: value, status } = error
+  return { op: 'answer', as: 'redirect', value, status, headers: [], at }
+}
+
 function returned(p: Printer, { value, ending }: Extract<Step, { op: 'return' }>): string[] {
+  const answer = value?.op === 'error' ? redirected(p, value.error, value.at) : undefined
+  if (answer) return [p.returned(answer)]
   // An endpoint may answer with an error that it does not throw. A `try` around it does not get that one.
   if (value?.op === 'error' && p.gives?.is === 'answer')
     return p.tries ? p.refuse(DUORYN.errorValue()) : p.thrown(failure(p, value.error))

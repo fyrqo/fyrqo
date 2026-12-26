@@ -216,6 +216,8 @@ Start it as every build: `bun dist/index.js`, `fyrqo start` or `fyrqo preview`. 
 
 **What the program can answer itself.** An endpoint in `+server.ts` whose code and input checks have a form in Duoryn, functions from `.duo` files included. It stays JavaScript when more belongs to the route: a page at the same address, a `guard`, `before` or `after`, a cache, a rate limit. Some things hold for every request, and then the JavaScript answers all routes: `src/hooks.ts`, `src/plugins.ts`, and options such as `i18n`, `cors` or a header rule for some paths only. The build names them, and says that `--runtime ts` answers such routes faster. In an app with pages, a request that asks for HTML goes to the JavaScript too, because an error is a page there.
 
+An answer is `json()`, `new Response()` with a text or without a body, `redirect()`, or an error that is thrown. Its status, and the names of its headers, stand in the code as numbers and names: `{ status: 201, headers: { 'cache-control': 'no-store' } }`. Of the request it reads parameters, the query, single headers, the checked body, and single cookies with `cookies.get('theme')`. Setting a cookie, the session and `ctx.setHeader` stay JavaScript for now.
+
 **Files.** The program also sends the app's files itself: scripts, styles, images, and what is in `public/`. It does so in every app, whatever holds for its routes, because no code of the app runs for a file. They have the headers that the JavaScript would send, from `server.static`, `security` and `headers` in the config. Left to the JavaScript are prerendered pages, a part of a file (`Range`), addresses with an escape such as `%20`, and files that came after the start. With an option of the server that looks at every answer, such as `server.compression`, it sends them all.
 
 **How fast it is.** Requests per second of the same app with both servers, and the time that the slowest 1% took:
@@ -243,6 +245,7 @@ A route that is passed on takes about 0.02 ms more of a processor. That is a lot
 - The JavaScript gets the headers that are common and those whose names are in your code. One that is only named in data, or put together while the app runs, is missing.
 - The headers of one answer take up to 8 KB, a request body up to 256 MB.
 - A compiled endpoint past `server.limits.requestTimeout` gives a 500, not a 504.
+- A header whose value has a control character is an error, where Bun sends it as it is and the client refuses the answer.
 - Logs, metrics and traces have only the requests that the JavaScript answers.
 
 ## When it is worth it

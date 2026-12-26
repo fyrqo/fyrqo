@@ -55,7 +55,7 @@ describe('the routes that a server in Duoryn may answer', () => {
     const all = [{ path: '/*', set: { 'X-A': '1' } }]
     expect((await said({ options: { headers: all } })).headers).toEqual([['x-a', '1']])
     const removed = [...all, { path: '/', remove: ['x-a'] }]
-    expect((await said({ options: { headers: removed } })).headers).toEqual([])
+    expect((await said({ options: { headers: removed } })).headers).toEqual([['x-a', null]])
     for (const rule of [
       { path: '/a', set: { 'x-a': '1' } },
       { path: '/*', set: { 'cache-control': 'no-store' } },
