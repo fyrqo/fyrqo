@@ -44,6 +44,22 @@ describe('the line between workers', () => {
     expect(took).toEqual(['1 path /news', '2 path /news'])
   })
 
+  test('what each uses is added up; one that has ended uses nothing', async () => {
+    let silent = -1
+    const { lines, relay } = workers(3, (to) => to !== silent)
+    expect(await line(lines, 0).used(0.5)).toBe(0.5)
+    expect(await line(lines, 1).used(0.25)).toBe(0.75)
+    expect(await line(lines, 0).used(1)).toBe(1.25)
+    relay.gone(0)
+    expect(await line(lines, 1).used(0.25)).toBe(0.25)
+    // Without an answer, the question is over with the next one.
+    silent = 1
+    const unanswered = line(lines, 1).used(0.25)
+    silent = -1
+    expect(await line(lines, 1).used(0.5)).toBe(0.5)
+    expect(await unanswered).toBeUndefined()
+  })
+
   test('one alone has nobody to tell or to ask', async () => {
     const { lines } = workers(1)
     line(lines, 0).hear(() => 'mine')
