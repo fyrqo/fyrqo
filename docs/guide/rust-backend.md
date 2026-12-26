@@ -462,8 +462,8 @@ By host, and by the [system of the server](/docs/deployment#build-for-another-sy
 | `linux-arm64-musl` | Not tried yet |
 | `macos-x64` | Yes |
 | `macos-arm64` | Yes |
-| `windows-x64` | Not tried yet |
-| `windows-arm64` | Not tried yet |
+| `windows-x64` | Yes |
+| `windows-arm64` | Yes |
 
 <!-- languages:end -->
 

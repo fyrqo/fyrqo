@@ -282,8 +282,8 @@ export interface DuorynOptions {
    */
   processes?: number
   /**
-   * Milliseconds one call may take there. Then its process is ended and the call fails. `false`: no limit. Default
-   * 30000. WebAssembly runs in the server's own thread, where nothing can stop a call.
+   * Milliseconds one call may take there. Then its process is ended and the call fails. `false`: no limit but the
+   * day after which a program ends a call by itself. Default 30000. WebAssembly runs in the server's own thread, where nothing can stop a call.
    */
   timeLimit?: number | false
 }

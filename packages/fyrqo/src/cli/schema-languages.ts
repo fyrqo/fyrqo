@@ -47,7 +47,7 @@ export const duorynSpec: Spec = {
         { type: 'number', integer: true, min: 1 },
         { type: 'enum', values: [false] },
       ],
-      doc: 'Milliseconds one call may take there. Then its process is ended, and the call fails. `false`: no limit. WebAssembly runs in the thread of its caller, where nothing can stop a call.',
+      doc: 'Milliseconds one call may take there. Then its process is ended, and the call fails. `false`: no limit but the day after which a program ends a call by itself. WebAssembly runs in the thread of its caller, where nothing can stop a call.',
       default: d.DUORYN_TIME_LIMIT,
     },
   },

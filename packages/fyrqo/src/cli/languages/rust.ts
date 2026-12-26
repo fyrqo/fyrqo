@@ -55,8 +55,8 @@ export const rust: Language = {
     'linux-arm64-musl': UNTRIED,
     'macos-x64': { tried: true },
     'macos-arm64': { tried: true },
-    'windows-x64': UNTRIED,
-    'windows-arm64': UNTRIED,
+    'windows-x64': { tried: true },
+    'windows-arm64': { tried: true },
   },
   lacks: (system, machine) => {
     if (!system || system === machine || hasTarget(TRIPLES[system])) return undefined
