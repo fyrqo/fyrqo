@@ -311,7 +311,7 @@ const REQUESTS: Readonly<Record<string, fc.Arbitrary<Sent>>> = {
       get(`/api/echo/${id || 'a'}${query}`, ['cookie', cookie], ['x-t', header]),
     ),
   'the rest of a path': fc
-    .array(fc.oneof(SEGMENT, one('', '.', '..', 'keep', '%2e%2e', 'Keep', 'kee%70')), {
+    .array(fc.oneof(SEGMENT, one('', '.', '..', 'keep', '%2e%2e', 'Keep', 'kee%70', 'a:', '\\')), {
       maxLength: 4,
     })
     .map((all) => get(`/api/rest/${all.join('/')}`)),
