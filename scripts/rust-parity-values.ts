@@ -81,6 +81,10 @@ const NAMED = [
 
 /** Loops as apps write them. */
 const LOOPS = [
+  "const t = d.s + d.t; let n = 0; for (let i = 0; i < t.length; i++) if (t[i] === ',' || t[i] !== t[0]) n++; return n",
+  "const t = '😀' + d.s; let all = []; for (let i = -1; i <= t.length; i += 0.5) all = [...all, t[i] === undefined, t[i] === 'a']; return all",
+  'const xs = d.xs; const n = d.a; let sum = 0; for (let i = 0; i < xs.length; i++) sum += xs[i] ?? 0; for (let i = 0; i < n; i++) { if (i > 9) break; sum += i * n } return sum',
+  'const xs = d.a; let sum = 0; try { for (let i = 0; i < 3; i++) sum += xs[i] } catch (e) { return e.name } return sum',
   "let n = 0; for (let i = 0; i < d.s.length; i++) if (d.s[i] === ',' || d.t[i] === d.s[i]) n++; return n",
   "const t = d.s + '😀é' + d.t; let out = ''; for (let i = t.length - 1; i >= 0; i--) out += t[i] + i; return [out.length, t.length]",
   'let sum = 0; for (let i = 0; i < d.xs.length; i++) sum += d.xs[i]; return sum',
