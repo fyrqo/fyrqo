@@ -155,6 +155,8 @@ export function rust(value: Value): string {
       return `fyrqo::answers::caught(${value.name})`
     case 'isError':
     case 'sort':
+    case 'request':
+    case 'answer':
       throw new Error(`The walk refuses \`${value.op}\` for Rust.`)
   }
 }

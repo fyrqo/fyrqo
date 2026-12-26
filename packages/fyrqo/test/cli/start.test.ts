@@ -171,7 +171,7 @@ describe('several apps, each on an address of its own', () => {
       'dist/web/server/entry.js': 'throw new Error("started")\n',
     })
     const says =
-      '[fyrqo] The service "web" was built for the runtime "cobol", which this version of Fyrqo does not know (it runs ts and rust). Build it again with `fyrqo build web`, or start it with the version of Fyrqo that built it.'
+      '[fyrqo] The service "web" was built for the runtime "cobol", which this version of Fyrqo does not know (it runs ts, rust, duoryn). Build it again with `fyrqo build web`, or start it with the version of Fyrqo that built it.'
     await expect(start('web', { dist: join(root, 'dist') })).rejects.toThrow(says)
     const command = startApps(root, ['web'])
     expect(await command.exited).toBe(1)

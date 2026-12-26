@@ -10,6 +10,8 @@ export type Type =
   | { readonly is: 'list'; readonly of: Type }
   | { readonly is: 'maybe'; readonly of: Type; readonly empty: Empty }
   | RecordType
+  /** What an endpoint answers. */
+  | { readonly is: 'answer' }
   /** No value at all: the item of `[]`, and what a function gives that always throws. */
   | { readonly is: 'never' }
   /** A type that no target has. `what` it is, for the message. */
@@ -26,6 +28,7 @@ export interface RecordType {
 export const TEXT: Type = { is: 'text' }
 export const NUMBER: Type = { is: 'number' }
 export const FLAG: Type = { is: 'flag' }
+export const ANSWER: Type = { is: 'answer' }
 export const NEVER: Type = { is: 'never' }
 export const unclear = (what: string): Type => ({ is: 'unclear', what })
 export const listOf = (of: Type): Type => ({ is: 'list', of })

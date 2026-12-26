@@ -35,4 +35,4 @@ jobs:
           set -euo pipefail
           compiler="$(bun scripts/duoryn-compiler.ts --latest)"
           echo "FYRQO_DUORYN=$compiler" >> "$GITHUB_ENV"
-      - run: bun test e2e/duoryn.test.ts --timeout 600000
+      - run: bun test e2e/duoryn.test.ts e2e/duoryn-server.test.ts e2e/duoryn-main.test.ts --timeout 600000

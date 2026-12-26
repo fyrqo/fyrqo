@@ -1,0 +1,7 @@
+/** Duoryn for the parts of the build: a server of compiled endpoints. */
+
+export { FLAG, listOf, NUMBER, TEXT, type Type } from '../targets/types.ts'
+export { ANSWER, PLAIN } from './errors.ts'
+export { type DuoCallable, duorynServer, type Endpoint, type ServerText } from './module.ts'
+export { text } from './names.ts'
+export { ENDPOINT_NEEDS } from './print.ts'

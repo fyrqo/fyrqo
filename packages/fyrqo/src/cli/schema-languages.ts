@@ -35,6 +35,13 @@ export const duorynSpec: Spec = {
       type: 'string',
       doc: `The Duoryn compiler, its portable edition: a path from the root. Without it: \`${d.ENV_DUORYN}\`, then \`duoryn\` on the PATH. Fyrqo never downloads it.`,
     },
+    workers: {
+      type: 'number',
+      integer: true,
+      min: 1,
+      doc: 'Processes of a server in Duoryn (`runtime: "duoryn"`), 512 at most. Each answers one request at a time, also one that waits for the JavaScript beside it.',
+      default: d.DUORYN_WORKERS,
+    },
     processes: {
       type: 'number',
       integer: true,
