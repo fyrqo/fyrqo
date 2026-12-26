@@ -1,5 +1,6 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { DUORYN, newestOf, sumOf } from './duoryn-compiler.ts'
+import { answerOf } from './registries.ts'
 
 const sum = 'a'.repeat(64)
 
@@ -27,4 +28,18 @@ test('the newest release is the first that is public and has a version', () => {
   ).toBe('1.1.0')
   expect(() => newestOf([])).toThrow('no release')
   expect(() => newestOf({ message: 'rate limit' })).toThrow('no release')
+})
+
+test('a download is asked for again when the network fails or breaks off', async () => {
+  const broken = new ReadableStream({ start: (c) => c.error(new Error('connection reset')) })
+  const asked = spyOn(globalThis, 'fetch')
+    .mockRejectedValueOnce(new TypeError('getaddrinfo ENOTFOUND github.com'))
+    .mockResolvedValueOnce(new Response(broken))
+    .mockResolvedValueOnce(new Response('compiler'))
+  try {
+    expect(await answerOf('https://example.com/x.mjs', {}, (r) => r.text())).toBe('compiler')
+    expect(asked).toHaveBeenCalledTimes(3)
+  } finally {
+    asked.mockRestore()
+  }
 })

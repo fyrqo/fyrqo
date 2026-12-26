@@ -11,6 +11,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, rename } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { answerOf } from './registries.ts'
 
 export const DUORYN = {
   version: '0.9.0',
@@ -40,25 +41,26 @@ export function newestOf(releases: unknown): string {
   throw new Error('GitHub lists no release of Duoryn')
 }
 
-async function get(url: string): Promise<Response> {
+async function get<T>(url: string, read: (answer: Response) => Promise<T>): Promise<T> {
   const token = process.env.GITHUB_TOKEN
-  const headers = new Headers({ 'user-agent': 'fyrqo-duoryn-check' })
   // The API alone needs it, for its rate limit.
-  if (token && url.startsWith('https://api.github.com/')) {
-    headers.set('authorization', `Bearer ${token}`)
+  const api = token && url.startsWith('https://api.github.com/')
+  const headers = {
+    'user-agent': 'fyrqo-duoryn-check',
+    ...(api ? { authorization: `Bearer ${token}` } : {}),
   }
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(60_000) })
-  if (!response.ok) throw new Error(`${url} answered ${response.status}`)
-  return response
+  const answer = await answerOf(url, headers, read, 60_000)
+  if (answer === undefined) throw new Error(`${url} is not there`)
+  return answer
 }
 
 /** The release to take: the pinned one, or the newest. */
 async function wanted(latest: boolean): Promise<typeof DUORYN> {
   if (!latest) return DUORYN
-  const list = await get(`https://api.github.com/repos/${RELEASES}?per_page=10`)
-  const version = newestOf(await list.json())
-  const sums = await get(download(version, 'SHA256SUMS'))
-  return { version, sha256: sumOf(await sums.text(), fileOf(version)) }
+  const list = await get(`https://api.github.com/repos/${RELEASES}?per_page=10`, (r) => r.json())
+  const version = newestOf(list)
+  const sums = await get(download(version, 'SHA256SUMS'), (r) => r.text())
+  return { version, sha256: sumOf(sums, fileOf(version)) }
 }
 
 /** Fetches a compiler unless it is there, and gives its path. A file with another checksum is never used. */
@@ -68,7 +70,7 @@ async function compiler({ version, sha256 }: typeof DUORYN): Promise<string> {
   const matches = (bytes: ArrayBuffer): boolean =>
     new Bun.CryptoHasher('sha256').update(bytes).digest('hex') === sha256
   if (existsSync(file) && matches(await Bun.file(file).arrayBuffer())) return file
-  const bytes = await (await get(download(version, fileOf(version)))).arrayBuffer()
+  const bytes = await get(download(version, fileOf(version)), (r) => r.arrayBuffer())
   if (!matches(bytes)) throw new Error(`${fileOf(version)} has another checksum than ${sha256}`)
   await mkdir(dir, { recursive: true })
   await Bun.write(`${file}.${process.pid}`, bytes)
