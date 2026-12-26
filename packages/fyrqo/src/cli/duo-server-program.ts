@@ -1,17 +1,43 @@
-/** The functions of `.duo` files for a Rust server, which calls their program itself (RFC 0046). */
-import { rmSync } from 'node:fs'
+/** The functions of `.duo` files for a Rust server, which has them in itself or calls their program (RFC 0046). */
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { NotTranslated, wasmToRust } from '#compiler/wasm'
 import { DUORYN_ERROR } from '#config/defaults-duoryn'
 import type { ResolvedConfig } from './config.ts'
-import { DuoFiles, limitOf, PROGRAM_FILE } from './duo.ts'
+import { DuoFiles, lacking, limitOf, PROGRAM_FILE } from './duo.ts'
+import type { DuoNeeds, DuoOutput } from './duo-compiler.ts'
 import { unitName } from './duo-program.ts'
-import type { ServerProgram } from './languages/build.ts'
+import type { ProgramForms, ServerProgram } from './languages/build.ts'
 
 const SCHEME = 'duo:'
 
-export function duorynProgram(config: ResolvedConfig): ServerProgram {
+/**
+ * How the compiler's own JavaScript opens a library: how many lines its source has, where those behind them are of the
+ * compiler itself. With `true` it needs a large memory at a fixed place, which only a program of its own has.
+ */
+const OPENED = /\bopen\(module, false, (\d+), /
+
+/** A library as Rust, or `undefined` when only a program of its own can run it. */
+function asRust({ js, wasm }: DuoOutput): { code: string; lines: number } | undefined {
+  const lines = OPENED.exec(js)?.[1]
+  if (!lines) return undefined
+  try {
+    return { code: wasmToRust(readFileSync(wasm)), lines: Number(lines) }
+  } catch (error) {
+    if (error instanceof NotTranslated) return undefined
+    throw error
+  }
+}
+
+export function duorynProgram(config: ResolvedConfig, forms: ProgramForms): ServerProgram {
   const duo = new DuoFiles(config, 'program')
   const { processes, timeLimit } = config.duoryn ?? {}
+  const libraries = new Map<string, ReturnType<typeof asRust>>()
+  const isInside = (fn: DuoNeeds, made: DuoOutput): boolean => {
+    if (!forms.inside || lacking(fn, 'wasm')) return false
+    if (!libraries.has(made.name)) libraries.set(made.name, asRust(made))
+    return libraries.get(made.name) !== undefined
+  }
   return {
     options: {
       scheme: SCHEME,
@@ -24,11 +50,24 @@ export function duorynProgram(config: ResolvedConfig): ServerProgram {
       functions: async (source, from) => {
         const made = await duo.read(source.slice(SCHEME.length), from)
         return new Map(
-          made.functions.map((fn) => [
-            fn.name,
-            { unit: unitName(made.name, fn.name), takes: fn.parameters.length },
-          ]),
+          made.functions.map((fn) => {
+            const inside = isInside(fn, made)
+            return [
+              fn.name,
+              {
+                unit: inside ? fn.name : unitName(made.name, fn.name),
+                takes: fn.parameters.length,
+                at: inside ? 'inside' : forms.program ? undefined : 'none',
+              },
+            ]
+          }),
         )
+      },
+      library: async (source) => {
+        const { name } = duo.made(source.slice(SCHEME.length))
+        const library = libraries.get(name)
+        if (!library) throw new Error(`[fyrqo] ${name}.duo is no part of the server`)
+        return library
       },
     },
     plugin: () => duo.plugin({ kind: 'program', at: 'compiled' }),

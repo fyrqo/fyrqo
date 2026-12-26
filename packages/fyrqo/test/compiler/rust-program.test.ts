@@ -53,7 +53,7 @@ describe('a function of the program beside the server', () => {
   test('is called by the Rust code itself', async () => {
     const { code, called, read, staying } = await compile(CALL)
     expect(code).toContain(
-      'fyrqo::program::call(fyrqo::program::Function { language: "Duoryn", error: "DuorynError", unit: "lib/prices.total", name: "total", takes: 1 }, &[',
+      'fyrqo::program::call(fyrqo::program::Function { language: "Duoryn", error: "DuorynError", unit: "lib/prices.total", name: "total", takes: 1, library: None }, &[',
     )
     expect(code).toContain(
       '.program(fyrqo::program::Program { file: "fyrqo-duoryn", language: "Duoryn", settings: "duoryn", processes: None, shared: false, time_limit: 30000 })',
@@ -61,6 +61,42 @@ describe('a function of the program beside the server', () => {
     expect(called).toEqual(['duo:lib/prices'])
     expect(read).toEqual(['duo:lib/prices src/routes/api/+server.ts'])
     expect(staying).toBeUndefined()
+  })
+
+  test('that is in the server itself has its library there, and no program', async () => {
+    const asked: string[] = []
+    const { code, called, inside } = await compile(CALL, {
+      processes: 3,
+      functions: async () => new Map([['total', { unit: 'total', takes: 1, at: 'inside' }]]),
+      library: async (source) => {
+        asked.push(source)
+        return { code: 'pub static CODE: () = ();', lines: 12 }
+      },
+    })
+    expect(code).toContain(
+      'unit: "total", name: "total", takes: 1, library: Some(super::duo_lib_prices_0::LIBRARY) }, &[',
+    )
+    expect(code).toContain('pub mod duo_lib_prices_0 {\npub static CODE: () = ();')
+    expect(code).toContain(
+      'lines: 12, settings: "duoryn", processes: Some(3), time_limit: 30000 };',
+    )
+    expect(code).not.toContain('.program(')
+    expect([called, inside, asked]).toEqual([[], ['duo:lib/prices'], ['duo:lib/prices']])
+  })
+
+  test('that has no form here is JavaScript, and nobody makes a library of it', async () => {
+    const { code, inside, staying } = await compile(
+      CALL,
+      {
+        functions: async () =>
+          new Map([['total', { unit: 'lib/prices.total', takes: 1, at: 'none' }]]),
+        library: () => Promise.reject(new Error('not asked for')),
+      },
+      true,
+    )
+    expect(inside).toEqual([])
+    expect(staying?.units.size).toBe(1)
+    expect(code).not.toContain('fyrqo::program::')
   })
 
   test('has the settings of the app', async () => {

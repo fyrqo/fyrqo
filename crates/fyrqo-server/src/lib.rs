@@ -23,6 +23,7 @@ macro_rules! eprintln {
     ($($line:tt)*) => { fyrqo::log::err(format_args!($($line)*)) };
 }
 
+mod apart;
 pub mod args;
 #[cfg(all(unix, feature = "beside"))]
 mod beside;

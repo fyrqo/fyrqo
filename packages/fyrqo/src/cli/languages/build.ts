@@ -4,12 +4,13 @@ import type { ProgramOptions } from '#compiler/rust'
 import type { ResolvedConfig } from '../config.ts'
 import type { CrateInfo } from '../crates.ts'
 import { isNative } from '../runtimes.ts'
-import { hostOf, placeOf } from './hosts.ts'
+import { placeOf } from './hosts.ts'
 import { LANGUAGES } from './index.ts'
 import {
   type Choice,
   choiceLine,
   choose,
+  type Form,
   HOSTS,
   type Language,
   NoForm,
@@ -49,7 +50,15 @@ export interface LanguageBuild {
   lines?: () => string[]
 }
 
-/** A language's program beside a compiled server. */
+/** Where a compiled server can have a language's functions. */
+export interface ProgramForms {
+  /** In the server itself. */
+  inside: boolean
+  /** In a program beside it, which has what only a program of its own can have. */
+  program: boolean
+}
+
+/** A language's functions in a compiled server, and its program beside that. */
 export interface ServerProgram {
   /** What the compiler has to know of it. */
   options: ProgramOptions
@@ -66,6 +75,8 @@ export interface ServerProgram {
 export interface ChosenProgram extends ServerProgram {
   /** Writes it, and says how each file runs. */
   build: (called: readonly string[], dir: string) => Promise<string[]>
+  /** The lines that say it of files which are in the server itself. */
+  lines: (inside: readonly string[]) => string[]
 }
 
 /**
@@ -80,23 +91,35 @@ export async function programOf(
   const language = languages.find(({ program }) => program)
   if (!language?.program) return undefined
   const compiled = isNative(config.backend.runtime)
-  if (compiled && hostOf(config) !== 'rust') return undefined
-  let choice: Choice | undefined
-  try {
-    choice = compiled ? choose(language, placeOf(config)) : undefined
-  } catch (error) {
-    // The compiler says it of the code that calls one.
-    if (error instanceof NoForm) return undefined
-    throw error
-  }
-  if (choice && choice.form !== 'program') return undefined
-  const program = await language.program(config)
+  // The compiler says of the code that calls one that it has no form.
+  const best = compiled ? formOf(language, config) : undefined
+  const inside = best?.form === 'inside'
+  const choice = inside ? formOf(language, config, 'inside') : best
+  const beside = !compiled || choice?.form === 'program'
+  if (!inside && !beside) return undefined
+  const program = await language.program(config, { inside, program: beside })
   return {
     ...program,
     build: async (called, dir) => {
-      const files = await program.write(called, dir, HOSTS.rust)
+      const files = beside ? await program.write(called, dir, HOSTS.rust) : []
       return choice ? files.map((file) => choiceLine(file, choice)) : []
     },
+    lines: (sources) =>
+      sources.map((source) =>
+        choiceLine(`${source.slice(language.scheme.length)}.${language.scheme.slice(0, -1)}`, {
+          form: 'inside',
+        }),
+      ),
+  }
+}
+
+/** What `choose` says, or `undefined` where the language has no form. */
+function formOf(language: Language, config: ResolvedConfig, without?: Form): Choice | undefined {
+  try {
+    return choose(language, placeOf(config), without)
+  } catch (error) {
+    if (error instanceof NoForm) return undefined
+    throw error
   }
 }
 

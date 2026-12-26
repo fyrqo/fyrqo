@@ -980,8 +980,10 @@
     {
       "rfc": "0030",
       "id": "server-duoryn",
-      "feature": "Duoryn server target (future milestone)",
-      "status": "todo"
+      "feature": "Duoryn server target",
+      "status": "done",
+      "commit": "134f0da9",
+      "date": "2026-12-27"
     },
     {
       "rfc": "0031",
@@ -1459,7 +1461,9 @@
       "rfc": "0046",
       "id": "duoryn-typescript",
       "feature": "Compile TypeScript functions to Duoryn",
-      "status": "todo"
+      "status": "done",
+      "commit": "134f0da9",
+      "date": "2026-12-27"
     },
     {
       "rfc": "0046",

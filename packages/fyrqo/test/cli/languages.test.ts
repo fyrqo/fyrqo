@@ -216,16 +216,26 @@ describe('the languages of Fyrqo', () => {
   test('Duoryn is a program on Linux x86-64 where a server can start one', () => {
     const all = forms(duoryn)
     const of = (form: string) => Object.keys(all).filter((place) => all[place] === form)
-    expect(of('program')).toEqual([
-      'bun linux-x64',
-      'node linux-x64',
-      'deno linux-x64',
-      'rust linux-x64',
-    ])
-    // There JavaScript beside the server calls them.
-    expect(of('beside')).toEqual(['rust macos-arm64'])
-    expect(of('none')).toContain('rust windows-x64')
+    expect(of('program')).toEqual(['bun linux-x64', 'node linux-x64', 'deno linux-x64'])
     expect(all['node macos-arm64']).toBe('wasm')
+  })
+
+  test('Duoryn is a part of every program in Rust, on every system', () => {
+    for (const [place, form] of Object.entries(forms(duoryn))) {
+      const [host = ''] = place.split(' ')
+      const inRust = ['rust', 'cloudflare-rust', 'tauri'].includes(host)
+      expect([place, form === 'inside']).toEqual([place, inRust])
+    }
+  })
+
+  test('a function that needs more than that has the next form, or none with the reason', () => {
+    const next = (host: Host, system: System) =>
+      choose(duoryn, { host, system, machine: system }, 'inside').form
+    expect(next('rust', 'linux-x64')).toBe('program')
+    // There JavaScript beside the server calls it.
+    expect(next('rust', 'macos-arm64')).toBe('beside')
+    expect(() => next('rust', 'windows-x64')).toThrow(/On Windows no JavaScript runs beside/)
+    expect(() => next('tauri', 'linux-x64')).toThrow(/Tauri app.* has no other form for it/)
   })
 
   test('every host and system has an entry, and those without a form say why', () => {

@@ -5,13 +5,15 @@
  */
 
 import type { ResolvedConfig } from '../config.ts'
-import type { LanguageBuild, LanguageUse, ServerProgram } from './build.ts'
+import type { LanguageBuild, LanguageUse, ProgramForms, ServerProgram } from './build.ts'
 import type { System } from './systems.ts'
 
 /** How a function of another language runs. */
 export type Form =
   /** A part of the server's own process: an addon of a JavaScript runtime, or compiled into the program. */
   | 'in process'
+  /** Rust source, made of its WebAssembly, that is compiled into the server's program. */
+  | 'inside'
   /** A program of its own that the server starts, and calls over a local socket. */
   | 'program'
   /** WebAssembly, in the JavaScript that calls it. */
@@ -22,6 +24,7 @@ export type Form =
 /** Forms that are made for one system. The others run on each. */
 const NATIVE: Record<Form, boolean> = {
   'in process': true,
+  inside: false,
   program: true,
   wasm: false,
   beside: false,
@@ -70,7 +73,7 @@ export type OnHost =
   | (Known & {
       /** The forms it can have, the best one first. */
       forms: readonly [Form, ...Form[]]
-      /** Systems where the host can't run it, with the reason. */
+      /** Systems where the host can't run it, with the reason. What is a part of the server runs there too. */
       except?: Partial<Record<System, string>>
     })
   | { none: string }
@@ -94,7 +97,7 @@ export interface Language {
   /** Its part of a build. Loaded only there: it brings the compiler's side. */
   open: (use: LanguageUse) => Promise<LanguageBuild>
   /** Its program for a compiled server, which calls the functions itself. Loaded only there. */
-  program?: (config: ResolvedConfig) => Promise<ServerProgram>
+  program?: (config: ResolvedConfig, forms: ProgramForms) => Promise<ServerProgram>
 }
 
 /** What a build is for. */
@@ -140,21 +143,26 @@ function missing(
 export const leads = (language: Language, place: Place): string | undefined =>
   missing(language, place, true)
 
-/** The form of a language for a place. It throws `NoForm` with the reason when there is none. */
-export function choose(language: Language, place: Place): Choice {
+/**
+ * The form of a language for a place. It throws `NoForm` with the reason when there is none. `without`: a form that can't
+ * be used, because a function needs more than it has.
+ */
+export function choose(language: Language, place: Place, without?: Form): Choice {
   const { host, system } = place
   const on = language.hosts[host]
   if ('none' in on) throw new NoForm(on.none)
   const not = system && on.except?.[system]
-  if (not) throw new NoForm(not)
+  const forms = on.forms.filter((form) => form !== without)
+  if (forms.length === 0) throw new NoForm(`${HOSTS[host]} has no other form for it`)
   let why: string | undefined
-  for (const [i, form] of on.forms.entries()) {
-    const reason = NATIVE[form] ? missing(language, place, i === on.forms.length - 1) : undefined
+  for (const [i, form] of forms.entries()) {
+    if (not && form !== 'inside') throw new NoForm(not)
+    const reason = NATIVE[form] ? missing(language, place, i === forms.length - 1) : undefined
     if (!reason) return { form, ...(NATIVE[form] ? { system } : {}), ...(why ? { why } : {}) }
     why ??= reason
   }
   if (place.assumed && system !== place.machine) {
-    const here = choose(language, { host, system: place.machine, machine: place.machine })
+    const here = choose(language, { host, system: place.machine, machine: place.machine }, without)
     return { ...here, ...(why ? { why } : {}) }
   }
   throw new NoForm(
@@ -164,6 +172,7 @@ export function choose(language: Language, place: Place): Choice {
 
 const SAID: Record<Form, string> = {
   'in process': 'in the process of the server',
+  inside: 'compiled into the server',
   program: 'program',
   wasm: 'WebAssembly',
   beside: 'WebAssembly beside the server',
