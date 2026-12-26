@@ -172,10 +172,39 @@ export const DUORYN = {
     ),
     () => 'End each `case` that does something with one `break` or `return`.',
   ),
-  tryCatch: refused(
-    '`try`',
-    fn('n: number', "try { if (n > 1) throw new Error('a') } catch { return 0 } return n"),
-    () => 'Duoryn has no exceptions to catch yet.',
+  finally: refused(
+    '`finally`',
+    fn('n: number', 'let a = n; try { a = f(a) } finally { a = 0 } return a'),
+    () => 'Write what `finally` does at the end of `try` and at the end of `catch`.',
+  ),
+  triedRecursion: refused(
+    'a recursion inside of `try`',
+    inModule(
+      'const sum = (n: number): number => (n < 1 ? 0 : n + sum(n - 1))\nexport const f = (n: number) => { try { return sum(n) } catch { return 0 } }',
+    ),
+    () =>
+      'JavaScript gives `catch` an error when a recursion goes too deep, and Duoryn ends the whole call: call it outside of `try`.',
+  ),
+  sortOrder: refused(
+    'a `sort` without a comparison of numbers',
+    fn('xs: number[]', 'return [...xs].sort((a, b) => (a > b ? 1 : -1))'),
+    () =>
+      'Sort by numbers of the items, `(a, b) => a.price - b.price || b.id - a.id`. Without a comparison JavaScript orders by the UTF-16 units of texts, and what it makes of one that is no order depends on the engine.',
+  ),
+  outsideFields: refused(
+    'the fields of an object from outside, as JSON or as a list',
+    fn('a: { x: number }', 'return JSON.stringify(a)'),
+    () =>
+      'JavaScript may pass an object with more fields than its type has, or in another order, and this shows them. Write the fields out: `{ id: item.id }`.',
+  ),
+  looseFields: refused(
+    'the list of fields of which one may be left out',
+    fn(
+      'n: number',
+      'const a: { x?: number } = n > 1 ? { x: n } : {}; return Object.keys(a).length',
+    ),
+    (name: string) =>
+      `Whether \`${name}\` is left out or \`undefined\` decides what this gives, and Duoryn has one missing value for both.`,
   ),
   errorValue: refused(
     'an error as a value',

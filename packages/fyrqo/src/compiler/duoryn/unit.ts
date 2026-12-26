@@ -26,21 +26,33 @@ export interface Known {
   readonly fn: Fn
   readonly params: readonly Type[]
   readonly gives: Type
-  /** The functions that it calls, of any file. */
+  /** The functions that it calls where no `try` is around, of any file. */
   readonly calls: ReadonlySet<string>
+  /** All functions that it calls. */
+  readonly uses: ReadonlySet<string>
   throws: boolean
 }
 
-/** Whether the form has a statement or a value of this kind. */
-function has(form: unknown, op: string): boolean {
-  if (typeof form !== 'object' || form === null) return false
-  if ('op' in form && form.op === op) return true
-  return Object.values(form).some((part) => has(part, op))
+/** What may let an error out of the form: its own `throw`s, and the functions that it calls. */
+function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() }): typeof out {
+  if (typeof form !== 'object' || form === null) return out
+  const op = 'op' in form ? form.op : undefined
+  if (op === 'throw') out.throws = true
+  if (op === 'call' && 'to' in form) out.calls.add(String(form.to))
+  // An error in a `try` goes no further than its `catch`.
+  const parts =
+    op === 'try' && 'caught' in form && form.caught ? [form.caught] : Object.values(form)
+  for (const part of parts) risksOf(part, out)
+  return out
 }
 
-const isConst = (type: unknown): boolean => {
-  const name = asNode(type)?.typeName
-  return nameOf(name) === 'const'
+/**
+ * Whether `node as …` tells TypeScript nothing that the compiler would have to believe: `as const`, and `e as Error`, as
+ * a value has no Duoryn form where TypeScript does not know its type, but for what `catch` gives.
+ */
+const isSafe = ({ expression, typeAnnotation }: Node): boolean => {
+  const name = nameOf(asNode(typeAnnotation)?.typeName)
+  return name === 'const' || (name === 'Error' && asNode(expression)?.type === 'Identifier')
 }
 
 /** The functions and constants of one file, walked. */
@@ -103,7 +115,7 @@ export class Unit {
       source: this.source.text,
       uses: new Set(),
       readStates: [],
-      written: true,
+      typed: true,
     }
   }
 
@@ -137,7 +149,7 @@ export class Unit {
   /** What no function and no constant can have, whatever it does. */
   private check(node: Node): void {
     each(node, (part) => {
-      const assertion = part.type === 'TSAsExpression' && !isConst(part.typeAnnotation)
+      const assertion = part.type === 'TSAsExpression' && !isSafe(part)
       if (!assertion && !/^TS(NonNullExpression|TypeAssertion)$/.test(part.type)) return
       const inner = asNode(part.expression)
       const text = this.source.text.slice(inner?.end ?? part.start, part.end).trim()
@@ -163,7 +175,7 @@ export class Unit {
     const fn = this.walked(() => functionOf(ctx, this.scope(), node, name, false, undefined))
     if (fn.params.length > 16) this.refuse(DUORYN.manyParams(), at)
     const params = paramTypes(fn, signature.params)
-    return { fn, params, gives: signature.gives, calls: ctx.uses, throws: has(fn, 'throw') }
+    return { fn, params, gives: signature.gives, uses: ctx.uses, ...risksOf(fn) }
   }
 
   private constant({ at, node }: Item): { value: Value; type: Type } {

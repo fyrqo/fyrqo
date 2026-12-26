@@ -26,6 +26,13 @@ import { condition, written } from './values.ts'
 export interface Code {
   readonly code: string
   readonly type: Type
+  /**
+   * Every object in it was made by the compiled code, and so has the fields of its type and no others, in their order.
+   * One from outside may have more, which JSON would show.
+   */
+  readonly made?: boolean
+  /** What `catch` gave: the text of the error. */
+  readonly error?: true
 }
 
 /** A function of the module, for those that call it. */
@@ -52,6 +59,8 @@ export interface Around {
   readonly records: RecordName[]
   refuse(refusal: Refusal, at: number): never
   called(to: string, at: number): Called
+  /** Whether a call of `to` from here may be part of a recursion. */
+  recurses(to: string): boolean
   constant(path: string, at: number): Code
 }
 
@@ -62,13 +71,41 @@ export const NOTHING = 'true'
 export const unread = (code: string): string[] =>
   /^(\w+|emptyList<\w+>\(\))$/.test(code) ? [] : [`let _ = ${code}`]
 
+/** A `break` or a `continue` of the form. */
+export type Out = Extract<Step, { op: 'stop' | 'next' }>
+
+/** A `try`, whose statements run in a loop that they leave with an error. */
+export interface Tried {
+  /** The variable for the text of the error. */
+  readonly error: string
+  /** The variable for the number of the way out in `outs`. */
+  readonly exit: string
+  /** Where the statements go when they leave a loop around the `try`. */
+  readonly outs: Out[]
+  thrown: boolean
+}
+
+/** A loop of the Duoryn that is being written. */
+export interface Loop {
+  /** Its label in the form, when it is one of the code. */
+  readonly label?: string | undefined
+  readonly tried?: Tried
+  /** An error in it goes to a `try` around it, which a check after the loop goes on with. */
+  passes?: Tried
+}
+
+/** Whether a loop counts its items: `forEach` does, whose callback is its body. */
+const hasIndex = (helpers: unknown): boolean =>
+  typeof helpers === 'object' && helpers !== null && Reflect.get(helpers, 'index') !== undefined
+
 /** The variables that the form gives another value inside of a callback. */
 function changedInside(form: unknown, inside = false, out = new Set<string>()): Set<string> {
   if (typeof form !== 'object' || form === null) return out
   const op: unknown = Reflect.get(form, 'op')
   const place: unknown = op === 'set' && inside ? Reflect.get(form, 'place') : undefined
   if (typeof place === 'object' && place !== null) out.add(String(Reflect.get(place, 'name')))
-  for (const part of Object.values(form)) changedInside(part, inside || op === 'each', out)
+  const calls = op === 'each' || (op === 'loop' && hasIndex(Reflect.get(form, 'helpers')))
+  for (const part of Object.values(form)) changedInside(part, inside || calls, out)
   return out
 }
 
@@ -85,8 +122,12 @@ export class Printer {
   private readonly changed: ReadonlySet<string>
   /** The same by their name in Duoryn: TypeScript goes on believing what the code tested before the callback ran. */
   private readonly unsure = new Set<string>()
-  /** How many errors leave the function in what is written so far. */
+  /** How many errors in what is written so far leave it with a `return` or a `break`. */
   leaves = 0
+  /** How many of its parts can throw, however they do it. */
+  risks = 0
+  /** The loops around what is written, innermost last. */
+  readonly loops: Loop[] = []
   /** Where the code that is being written is, for what has no place of its own. */
   here: number
 
@@ -139,9 +180,9 @@ export class Printer {
   }
 
   /** The variable `name` of the form gets one in Duoryn. */
-  declare(name: string, type: Type): string {
+  declare(name: string, type: Type, made = false): string {
     const code = this.fresh(name)
-    this.hold(name, { code, type })
+    this.hold(name, { code, type, made })
     if (this.changed.has(name)) this.unsure.add(code)
     return code
   }
@@ -240,13 +281,14 @@ export class Printer {
    * What a name or a field holds here, as TypeScript knows what the code has tested before. `changes`: what holds it may
    * get another value in a callback, which TypeScript does not see.
    */
-  narrowed({ code, type }: Code, at: number, changes: boolean): Code {
-    if (changes && this.unsure.has(code)) return { code, type }
+  narrowed(from: Code, at: number, changes: boolean): Code {
+    const { code, type } = from
+    if (changes && this.unsure.has(code)) return from
     const here = this.around.types.at(at)
-    if (type.is !== 'maybe' || !here || /^(never|unclear)$/.test(here.is)) return { code, type }
+    if (type.is !== 'maybe' || !here || /^(never|unclear)$/.test(here.is)) return from
     const empty = missing(here)
-    if (!empty) return { code: this.js('js_sure', code), type: type.of }
-    return changes ? { code, type } : { code, type: { ...type, empty } }
+    if (!empty) return { ...from, code: this.js('js_sure', code), type: type.of }
+    return changes ? from : { ...from, type: { ...type, empty } }
   }
 
   /** A `return` of the function. */
@@ -264,11 +306,46 @@ export class Printer {
     return code
   }
 
-  /** The error `text` leaves the function. */
-  thrown(text: string): string {
-    if (!this.throws) this.refuse(DUORYN.thrownConstant())
+  /** The error `text` leaves the function, or the `try` around it. */
+  thrown(text: string): string[] {
+    this.risks++
     this.leaves++
-    return `return Err(${text})`
+    const at = this.loops.map(({ tried }) => tried !== undefined).lastIndexOf(true)
+    const tried = this.loops[at]?.tried
+    if (tried) {
+      tried.thrown = true
+      for (const loop of this.loops.slice(at + 1)) loop.passes = tried
+      return [`${tried.error} = Some(${text})`, 'break']
+    }
+    if (!this.throws) this.refuse(DUORYN.thrownConstant())
+    return [`return Err(${text})`]
+  }
+
+  /** Whether an error here goes to a `catch`. */
+  get tries(): boolean {
+    return this.loops.some(({ tried }) => tried)
+  }
+
+  /** What `code` gives, a call that may give an error in its place. */
+  risky(code: string): string {
+    if (!this.tries) {
+      if (!this.throws) this.refuse(DUORYN.thrownConstant())
+      this.risks++
+      return `(${code}?)`
+    }
+    const [value, reason] = [this.fresh('value'), this.fresh('reason')]
+    const other = this.thrown(reason).join('; ')
+    return `(match ${code} { Ok(${value}) { ${value} } Err(${reason}) { ${other} } })`
+  }
+
+  /** Runs `write` for what stands in `loop`. */
+  within<T>(loop: Loop, write: () => T): T {
+    this.loops.push(loop)
+    try {
+      return write()
+    } finally {
+      this.loops.pop()
+    }
   }
 }
 

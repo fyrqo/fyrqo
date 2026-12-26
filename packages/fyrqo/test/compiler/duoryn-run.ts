@@ -6,16 +6,16 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { readError } from '../../src/compiler/duoryn/errors.ts'
 import { type DuorynModule, duorynModules } from '../../src/compiler/duoryn/module.ts'
 import type { Called } from '../../src/compiler/duoryn/print.ts'
-import { ANSWER } from '../../src/compiler/duoryn/steps.ts'
 import type { Type } from '../../src/compiler/targets/types.ts'
 import { isRecord } from '../../src/config/guards.ts'
 
 export const COMPILER = process.env.FYRQO_DUORYN
 
 /** What a call came to: the text of its value as JSON has it, or its error. */
-export type Outcome = { value: string } | { error: string } | { stopped: string }
+export type Outcome = { value: string } | { error: string; status?: string } | { stopped: string }
 
 type Call = (...args: readonly unknown[]) => unknown
 
@@ -88,7 +88,7 @@ export function runScript(
     if (!(error instanceof Error)) return { stopped: String(error) }
     if (error instanceof TypeError || error instanceof RangeError) return { stopped: error.message }
     const status: unknown = Reflect.get(error, 'status')
-    return { error: status === undefined ? error.message : `${ANSWER}${status} ${error.message}` }
+    return { error: error.message, ...(status === undefined ? {} : { status: String(status) }) }
   }
 }
 
@@ -98,9 +98,12 @@ export function runDuoryn(call: Call, args: readonly unknown[]): Outcome {
     return { value: json(call(...args)) }
   } catch (error) {
     if (!(error instanceof Error)) throw error
-    return Reflect.get(error, 'failed') === false
-      ? { error: error.message }
-      : { stopped: error.message }
+    const thrown = readError(error.message, Reflect.get(error, 'failed') !== false)
+    if (thrown.is === 'stopped') return { stopped: thrown.message }
+    return {
+      error: thrown.message,
+      ...(thrown.is === 'answer' ? { status: String(thrown.status) } : {}),
+    }
   }
 }
 

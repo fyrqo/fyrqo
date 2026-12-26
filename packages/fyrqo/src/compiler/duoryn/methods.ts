@@ -140,9 +140,9 @@ function onList(given: Given, of: Type): Code {
     case 'join':
       return { code: joinedText(given, of), type: TEXT }
     case 'slice':
-      return { code: sliced(given), type }
+      return { ...on, code: sliced(given) }
     case 'reverse':
-      return { code: `${code}.reversed()`, type }
+      return { ...on, code: `${code}.reversed()` }
     case 'concat': {
       const others = args.map((arg) => {
         const value = p.value(arg, arg.op === 'list' ? type : of)

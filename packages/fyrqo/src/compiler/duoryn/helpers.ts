@@ -118,6 +118,15 @@ const HELPERS = {
     return if _at == _xs.len { -1.0 } else { toFloat(_at) }
 }`,
   },
+  /** The message of a caught error, which has a mark before it and maybe a status (`errors.ts`). */
+  js_message: {
+    code: `private fn js_message(_t: Text) -> Text { return _t.slice(if _t.startsWith("\\u0001") { _t.indexOf(" ") + 1 } else { 1 }, _t.len) }`,
+  },
+  /** A number in JSON. */
+  js_json: {
+    code: `private fn js_json(_x: Float) -> Text { return if _x - _x == 0.0 { js_number(_x) } else { "null" } }`,
+    needs: ['js_number'],
+  },
   /** `xs.includes(x)` finds what is no number, which equals nothing. */
   js_has: {
     code: `private fn js_has(_xs: List<Float>, _x: Float) -> Bool { return _xs.any(_y => _y == _x || (_y != _y && _x != _x)) }`,

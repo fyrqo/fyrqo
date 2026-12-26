@@ -2,10 +2,10 @@
 
 import type { Step } from '../targets/form.ts'
 import { FLAG, listOf, maybe, missing, NUMBER, type Type } from '../targets/types.ts'
-import type { Code, Printer } from './print.ts'
+import type { Code, Loop, Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
-import { braces, nameIn, statements } from './steps.ts'
-import { iterated, type Of, there } from './values.ts'
+import { braces, nameIn, passed, statements } from './steps.ts'
+import { iterated, made, type Of, there } from './values.ts'
 
 /** The type of the parameter that holds the helper `name`, as TypeScript has it. */
 function paramType(p: Printer, takes: readonly Step[], name: string): Type | undefined {
@@ -25,8 +25,10 @@ interface Callback {
   readonly index: string | undefined
   readonly takes: readonly string[]
   readonly gives: Code
-  /** An error in it leaves the function, which a function behind `=>` can't do. */
+  /** An error in it leaves the function or a `try`, which a function behind `=>` can't do. */
   readonly leaves: boolean
+  /** The loop that it runs in when it is one. */
+  readonly loop: Loop
 }
 
 /** `on.map((item) => …)` and the like. */
@@ -42,12 +44,13 @@ export function each(p: Printer, value: Of<'each'>, want: Type | undefined): Cod
     name: p.fresh(nameIn(takes, helpers.total ?? '', 'total')),
     type: paramType(p, takes, helpers.total ?? '') ?? first.type,
   }
-  const callback = p.scoped((): Callback => {
+  const loop: Loop = {}
+  const written = (): Callback => {
     const [item, index] = [
       p.fresh(nameIn(takes, helpers.item, 'item')),
       p.fresh(nameIn(takes, helpers.index, 'at')),
     ]
-    p.hold(helpers.item, { code: item, type: type.of })
+    p.hold(helpers.item, { code: item, type: type.of, made: made(list) })
     p.hold(helpers.index, { code: index, type: NUMBER })
     if (total && helpers.total) p.hold(helpers.total, { code: total.name, type: total.type })
     const before = p.leaves
@@ -63,16 +66,20 @@ export function each(p: Printer, value: Of<'each'>, want: Type | undefined): Cod
       takes: lines,
       gives: code,
       leaves: p.leaves > before,
+      loop,
     }
-  })
+  }
+  const callback = p.scoped(() => p.within(loop, written))
   p.here = at
   if (first && total) {
     const { name } = total
     const starts = [`var ${name} = ${p.fit(first, total.type)}`]
     const sets = `${name} = ${p.fit(callback.gives, total.type)}`
-    return { code: loop(p, callback, starts, [sets], name), type: total.type }
+    return { code: run(p, callback, starts, [sets], name), type: total.type }
   }
-  return short(p, way, callback) ?? long(p, way, callback)
+  const code = short(p, way, callback) ?? long(p, way, callback)
+  const out = way === 'map' || way === 'flatMap' ? callback.gives : list
+  return { ...code, made: made(out) }
 }
 
 const SHORT: Readonly<Record<string, string>> = { every: 'all', filter: 'filter', some: 'any' }
@@ -98,7 +105,7 @@ function long(p: Printer, way: string, callback: Callback): Code {
   const { of, item, gives } = callback
   const out = p.fresh('out')
   const made = (start: string, body: string, type: Type): Code => ({
-    code: loop(p, callback, [`var ${out} = ${start}`], [body], out),
+    code: run(p, callback, [`var ${out} = ${start}`], [body], out),
     type,
   })
   /** The first item that decides. */
@@ -122,7 +129,7 @@ function long(p: Printer, way: string, callback: Callback): Code {
     case 'findIndex': {
       const index = callback.index ?? p.fresh('at')
       const { code } = {
-        code: loop(
+        code: run(
           p,
           { ...callback, index },
           [`var ${out} = (-1.0)`],
@@ -145,9 +152,9 @@ function long(p: Printer, way: string, callback: Callback): Code {
 }
 
 /** Runs `body` for each item after `starts`, and gives `out`. */
-function loop(
+function run(
   p: Printer,
-  { list, item, index, takes }: Callback,
+  { list, item, index, takes, loop }: Callback,
   starts: readonly string[],
   body: readonly string[],
   out: string,
@@ -160,6 +167,7 @@ function loop(
       ...starts,
       ...(index ? [`var ${index} = 0.0`] : []),
       `for ${item} in ${all} ${braces([...takes, ...body, ...counts])}`,
+      ...passed(loop),
     ],
     out,
   )

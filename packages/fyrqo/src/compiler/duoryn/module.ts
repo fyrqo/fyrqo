@@ -40,6 +40,7 @@ type Typed = readonly [Source, Types]
 class App {
   private readonly units: Unit[] = []
   private readonly bySource = new Map<Source, number>()
+  private readonly recursive = new Map<string, boolean>()
 
   constructor(
     private readonly root: string,
@@ -102,6 +103,18 @@ class App {
     return to?.unit.stays.has(to.name) ? undefined : to?.unit.known.get(to.name)
   }
 
+  /** Whether the function at `path` calls itself, or one that does, through any others. */
+  recurses(path: string, around: readonly string[] = []): boolean {
+    const known = this.recursive.get(path)
+    if (known !== undefined) return known
+    if (around.includes(path)) return true
+    const inside = [...around, path]
+    const does = [...(this.knownOf(path)?.uses ?? [])].some((to) => this.recurses(to, inside))
+    // Inside of a circle, the answer for the others is not known before all of it was seen.
+    if (does || around.length === 0) this.recursive.set(path, does)
+    return does
+  }
+
   /** What to say in `from` of `path`, which stays JavaScript. */
   stays(from: Unit, path: string): ReturnType<typeof DUORYN.staysJavaScript> {
     const { unit = from, name = path } = this.at(path) ?? {}
@@ -154,7 +167,7 @@ class ModuleText {
       const known = this.app.knownOf(path)
       if (!to || !known) continue
       const ok = to.unit.attempt(to.name, () =>
-        this.code.push(functionCode(this.around(to.unit), known.fn, called, !open.has(path))),
+        this.code.push(functionCode(this.around(to.unit, path), known.fn, called, !open.has(path))),
       )
       whole = this.constants() && ok && whole
     }
@@ -171,8 +184,8 @@ class ModuleText {
     }
   }
 
-  /** What the functions of `unit` have around them in this module. */
-  private around(unit: Unit): Around {
+  /** What a function or a constant of `unit` has around it in this module. `self`: the path of the function. */
+  private around(unit: Unit, self?: string): Around {
     const { taken, helpers, records, functions, held } = this
     return {
       types: unit.types,
@@ -180,6 +193,8 @@ class ModuleText {
       helpers,
       records,
       refuse: (refusal, at) => unit.refuse(refusal, at),
+      recurses: (path) =>
+        this.app.recurses(path) || (self !== undefined && this.app.recurses(self)),
       called: (path, at) => {
         const [to, known] = [this.app.at(path), this.app.knownOf(path)]
         if (!to || !known) return unit.refuse(this.app.stays(unit, path), at)
@@ -198,7 +213,7 @@ class ModuleText {
           return unit.refuse(this.app.stays(unit, path), at)
         const name = held.get(path) ?? named('c_', to.name, taken)
         held.set(path, name)
-        return { code: name, type: known.type }
+        return { code: name, type: known.type, made: true }
       },
     }
   }

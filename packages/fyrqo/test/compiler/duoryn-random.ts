@@ -36,7 +36,9 @@ interface Box { item: Item; other: Item | null; sizes: number[]; label?: string 
 const LIMIT = 2.5 * 4
 const WORDS = ['a', 'é', '🎉 x', '']
 const BASE: Item = { id: 7, name: 'base', tags: ['t', 'u'], ok: true }
+const SIZES = Object.freeze({ small: 1.5, big: 40, none: 0 })
 const clip = (n: number): number => (n > LIMIT ? LIMIT : n)
+const rank = (n: number): number => (n === n ? n : 0)
 function shown(item: Item | null): string { return item ? \`\${item.name}#\${item.id}\` : 'none' }
 function need(n: number): number { if (n < 0) throw new Error(\`below \${n}\`); return n }
 function ask(name: string, items: Item[]): Item {
@@ -125,12 +127,17 @@ const TEXTS = [
   `'"q"'`,
 ]
 
+/** What leaves a loop. */
+const LOOP = ['break;', 'continue;']
+
 /** An object literal where a statement could stand gets parentheses. */
 const alone = (code: string): string => (code.startsWith('{') ? `(${code})` : code)
 
 class Program {
   private n = 0
   private vars: Variable[] = []
+  /** What may leave the loop or the turn around a statement. */
+  private outs: readonly string[] = []
   constructor(private readonly random: () => number) {}
 
   private int(below: number): number {
@@ -167,6 +174,15 @@ class Program {
     this.vars = [...before, ...vars]
     const code = write()
     this.vars = before
+    return code
+  }
+
+  /** Runs `write` for code that `outs` may leave. */
+  private leaving(outs: readonly string[], write: () => string): string {
+    const before = this.outs
+    this.outs = outs
+    const code = write()
+    this.outs = before
     return code
   }
 
@@ -240,7 +256,7 @@ class Program {
     const vars: Variable[] = [{ name: item, type: of, changes: false }]
     const counted = this.chance(0.3)
     if (counted) vars.push({ name: index, type: 'number', changes: false })
-    const body = this.having(vars, () => this.body(gives, depth - 1))
+    const body = this.having(vars, () => this.leaving([], () => this.body(gives, depth - 1)))
     return `${this.list(of, depth - 1)}.${way}((${item}${counted ? `, ${index}` : ''}) => ${body})`
   }
 
@@ -270,7 +286,7 @@ class Program {
       if (known.length && this.chance(0.4)) items.push(`...${this.pick(known)}`)
       return `[${items.join(', ')}]`
     }
-    const kind = this.int(of === 'string' ? 8 : 6)
+    const kind = this.int(of === 'string' ? 10 : of === 'number' ? 9 : 7)
     switch (kind) {
       case 0:
         return this.callback(of, 'filter', depth)
@@ -287,10 +303,48 @@ class Program {
           list: of,
         })
       case 6:
-        return `${this.of('string', depth - 1)}.split(${this.pick(["','", "' '", "'a'", "', '"])})`
+        return this.sorted(of, depth)
+      case 7:
+        return of === 'number' ? 'Object.values(SIZES)' : `[...${this.of('string', depth - 1)}]`
+      case 8:
+        return of === 'number' ? this.sorted(of, depth) : 'Object.keys(SIZES)'
       default:
-        return `[...${this.of('string', depth - 1)}]`
+        return `${this.of('string', depth - 1)}.split(${this.pick(["','", "' '", "'a'", "', '"])})`
     }
+  }
+
+  /** Without numbers that are none: what a `sort` by those gives depends on the engine. */
+  private sorted(of: T, depth: number): string {
+    const by: Partial<Record<string, readonly string[]>> = {
+      number: ['rank(#)', 'rank(# * 2 - 1)', 'Math.abs(rank(#))', 'rank(#) > 1 ? 1 : 0'],
+      string: ["#.split('a').length", "(# === 'a' ? 1 : 0)"],
+      Item: ['rank(#.id)', '#.tags.length', '(#.ok ? 0 : 1)', '(#.note ? 1 : -0)'],
+    }
+    const keys = by[written(of)]
+    if (!keys) return `[...${this.list(of, depth - 1)}].reverse()`
+    const key = (): string => {
+      const code = `(${this.pick(keys)})`
+      const sides = [code.replaceAll('#', 'a'), code.replaceAll('#', 'b')]
+      return (this.chance(0.5) ? sides : sides.reverse()).join(' - ')
+    }
+    return `[...${this.list(of, depth - 1)}].sort((a, b) => ${this.chance(0.4) ? `${key()} || ${key()}` : key()})`
+  }
+
+  /** JSON of values whose fields the compiler knows. */
+  private json(depth: number): string {
+    const some = (): string => {
+      const type = this.pick(SCALARS)
+      const more: readonly T[] = [
+        type,
+        { list: type },
+        { maybe: type, empty: 'null' },
+        { maybe: type, empty: 'undefined' },
+      ]
+      return this.of(this.pick(more), depth)
+    }
+    if (this.chance(0.4)) return `JSON.stringify(${this.of({ list: this.pick(SCALARS) }, depth)})`
+    const inside = this.chance(0.4) ? `, c: [{ d: ${some()} }]` : ''
+    return `JSON.stringify({ a: ${some()}, 'b"': ${some()}${inside} })`
   }
 
   private record(type: 'Item' | 'Box', depth: number): string {
@@ -362,9 +416,11 @@ class Program {
   private string(depth: number): string {
     if (depth < 1) return this.pick(TEXTS)
     const one = () => this.of('string', depth - 1)
-    switch (this.int(14)) {
+    switch (this.int(15)) {
       case 0:
         return `(${one()} + ${this.any(depth - 1)})`
+      case 13:
+        return this.json(depth - 1)
       case 1:
       case 2:
         return `\`${this.pick(['', 'a ', 'é'])}\${${this.any(depth - 1)}}${this.pick(['', '-', '"'])}\${${this.any(depth - 1)}}\``
@@ -451,7 +507,9 @@ class Program {
 
   private statement(depth: number, gives: T | undefined): string {
     const changing = this.vars.filter((v) => v.changes)
-    const kind = this.int(12)
+    if (this.outs.length && this.chance(0.12))
+      return `if (${this.of('boolean', depth)}) ${this.pick(this.outs)}`
+    const kind = this.int(depth > 0 ? 16 : 12)
     if (kind < 4 || (kind < 7 && changing.length === 0)) {
       const type = this.type()
       const name = this.name()
@@ -479,9 +537,13 @@ class Program {
           ? this.of('string', depth - 1)
           : this.list(type, depth - 1)
       const body = this.having([{ name: item, type, changes: false }], () =>
-        this.inside(depth - 1, gives),
+        this.leaving(LOOP, () => this.inside(depth - 1, gives)),
       )
       return `for (const ${item} of ${over}) { ${body} }`
+    }
+    if (kind > 11 && depth > 0) {
+      if (kind === 12) return this.repeated(depth, gives)
+      return kind === 13 ? this.turns(depth) : this.tried(depth, gives)
     }
     if (kind === 8 && depth > 0) return this.choose(depth, gives)
     if (kind === 9) return this.pattern(depth)
@@ -498,6 +560,54 @@ class Program {
       this.inside(depth - 1, gives),
     )
     return `${start} if (${test}) { ${inside} } else { ${this.inside(depth - 1, gives)} }`
+  }
+
+  /** A `while` that ends, whatever is in it. */
+  private repeated(depth: number, gives: T | undefined): string {
+    const count = this.name()
+    const body = this.having([{ name: count, type: 'number', changes: false }], () =>
+      this.leaving(LOOP, () => this.inside(depth - 1, gives)),
+    )
+    const most = this.pick(['1', '3', '7'])
+    const more = this.chance(0.5) ? ` && ${this.of('boolean', depth - 1)}` : ''
+    return this.chance(0.7)
+      ? `let ${count} = 0; while (${count} < ${most}${more}) { ${count}++; ${body} }`
+      : `let ${count} = 0; while (true) { ${count} += 1; if (${count} > ${most}) break; ${body} }`
+  }
+
+  private turns(depth: number): string {
+    const [item, index] = [this.name(), this.name()]
+    const type = this.pick(['number', 'string', 'Item'] as const)
+    const vars: Variable[] = [
+      { name: item, type, changes: false },
+      { name: index, type: 'number', changes: false },
+    ]
+    const body = this.having(vars, () =>
+      this.leaving(['return;'], () => this.inside(depth - 1, undefined)),
+    )
+    return `${this.list(type, depth - 1)}.forEach((${item}, ${index}) => { ${body} });`
+  }
+
+  private tried(depth: number, gives: T | undefined): string {
+    const risk = this.pick([
+      `need(${this.of('number', depth - 1)});`,
+      `ask(${this.of('string', 0)}, ${this.list('Item', depth - 1)});`,
+      `if (${this.of('boolean', depth - 1)}) throw ${this.pick(["new Error('own')", "error(418, 'tea')", 'notFound()'])};`,
+      '',
+    ])
+    const inside = this.having([], () => {
+      const first = this.statements(this.int(2), depth - 1, gives)
+      return `${first} ${risk} ${this.statements(this.int(2), depth - 1, gives)}`
+    })
+    const text = this.vars.find((v) => v.changes && v.type === 'string')?.name
+    const says = text
+      ? this.pick([
+          `${text} += e instanceof Error ? e.message : String(e);`,
+          `${text} = (e as Error).message;`,
+        ])
+      : ''
+    const again = this.chance(0.15) ? `if (${this.of('boolean', depth - 1)}) throw e;` : ''
+    return `try { ${inside} } catch (e) { ${says} ${again} ${this.inside(depth - 1, gives)} }`
   }
 
   private choose(depth: number, gives: T | undefined): string {
