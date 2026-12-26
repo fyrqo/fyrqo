@@ -43,10 +43,11 @@ const loopClock: CpuClock = () => performance.eventLoopUtilization().active * 10
 export function cpuClocks(
   options: Pick<ServeOptions, 'reserve'>,
   cores: number,
+  workers?: CpuClocks['workers'],
 ): CpuClocks | undefined {
   if ((options.reserve ?? SERVER_RESERVE) <= 0) return undefined
   const all = clock('cpuUsage')
-  if (all) return { process: all, cores, thread: clock('threadCpuUsage') ?? loopClock }
+  if (all) return { process: all, cores, thread: clock('threadCpuUsage') ?? loopClock, workers }
   console.warn("[fyrqo] this host can't read the process's CPU time: server.reserve is off")
   return undefined
 }

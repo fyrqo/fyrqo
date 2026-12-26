@@ -317,10 +317,17 @@ between threads only when it is started with `--unstable-net`: without it one th
 server with SSE channels uses one process on `'auto'`. Explicit counts still apply. For multiple
 workers use [WebSocket-only channels or sticky upstreams](/docs/realtime).
 
-**The reserve.** Once a second (`server.reserveInterval`) the server measures the CPU its process used. While that is above `1 - reserve`
+**The reserve.** Once a second (`server.reserveInterval`) the server measures the CPU that it used, all its workers together. While that is above `1 - reserve`
 (90%), a new request waits in the queue; running ones go on, and the queue moves as they finish. Health, readiness,
 metrics and profile endpoints answer at once, so an orchestrator still sees a live server. Below the limit nothing
 waits: the check is one comparison.
+
+A TypeScript worker finishes quick requests one after the other, so there is never a second one to hold back. To keep the
+reserve with them, it rests for a millisecond or a few after every ten or so, and what comes meanwhile waits in the queue. The
+server's own health check gets its turn then. Under full load this costs about a tenth of the requests, on Bun with thousands
+of connections up to 15%. What another program gains depends on it: measured beside Bun, one that wants a third of a
+processor finished its work a fifth to a quarter sooner, one that needs very little hardly sooner, and one that never rests
+not at all.
 
 On a machine with more cores than workers the process never comes near 90%, however busy a worker is. So the server
 measures its workers too. When they answer nobody for more than a tenth of a second, because they have too much to do
