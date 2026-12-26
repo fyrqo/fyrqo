@@ -18,6 +18,7 @@ import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { type MissingStyles, missingStylesNotes, pageStyleCheck } from './css-missing.ts'
 import { tauriIcons } from './icons.ts'
 import { saidSchedules } from './job-apps.ts'
+import { foreignPages } from './languages/hosts.ts'
 import { LoadingReport } from './loading-report.ts'
 import { generatePreviews } from './og.ts'
 import { type Output, removeSingleBuild, stageOutput } from './output.ts'
@@ -201,7 +202,9 @@ async function buildInto(
     ? native.prerendered
     : isStatic
       ? []
-      : await prerenderPages(serverEntry, clientDir, log, undefined, rendering, og?.site)
+      : await prerenderPages(serverEntry, clientDir, log, undefined, rendering, og?.site).catch(
+          foreignPages(config),
+        )
   const previews = og
     ? async (dir: string, paths: string[]) => {
         progress('generating link previews')

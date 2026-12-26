@@ -44,6 +44,22 @@ test.skipIf(!COMPILER)('every operator and method, where languages differ', asyn
   expect(outcomes.length).toBe(cases.length)
 })
 
+test.skipIf(!COMPILER)('a sort by what is no number keeps every item', async () => {
+  // JavaScript leaves the order to the engine then, so only what is in the list can be compared.
+  const source = `const by = (n: number): number => (n / 3 === Math.floor(n / 3) ? 0 / 0 : n)
+export const f = (xs: number[]) => {
+  const all = [...xs].sort((a, b) => by(a) - by(b) || by(b * 2) - by(a * 2))
+  return [...all].sort((a, b) => a - b)
+}`
+  const random = randomOf(11)
+  const list = (length: number) => Array.from({ length }, () => Math.floor(random() * 40) - 20)
+  const calls = [0, 1, 2, 3, 10, 33, 100, 1000, 5000].flatMap((n) => [[list(n)], [list(n)]])
+  const { module, outcomes, differences } = await compare('sort', source, [{ name: 'f', calls }])
+  expect(differences).toEqual([])
+  expect(module.functions.size).toBe(1)
+  expect(outcomes.filter((o) => 'value' in o).length).toBe(calls.length)
+})
+
 test.skipIf(!COMPILER)('random functions with random values', async () => {
   const { source, cases } = randomFile(20261226, 60, 10)
   const { module, differences } = await compare('random', source, cases)

@@ -18,6 +18,7 @@ import {
 } from '../targets/types.ts'
 import type { HelperName } from './helpers.ts'
 import { named } from './names.ts'
+import { made, own } from './origin.ts'
 import { DUORYN } from './rules.ts'
 import { ends, indent, nameIn, statements } from './steps.ts'
 import { condition, written } from './values.ts'
@@ -26,6 +27,15 @@ import { condition, written } from './values.ts'
 export interface Code {
   readonly code: string
   readonly type: Type
+  /**
+   * Every object in it was made by the compiled code, and so has the fields of its type and no others, in their order.
+   * One from outside may have more, which JSON would show.
+   */
+  readonly made?: boolean
+  /** Nobody else has the value or anything in it: no parameter and no constant holds it. */
+  readonly own?: boolean
+  /** What `catch` gave: the text of the error. */
+  readonly error?: true
 }
 
 /** A function of the module, for those that call it. */
@@ -35,6 +45,14 @@ export interface Called {
   readonly gives: Type
   /** It gives a `Result`, whose error is what it throws. */
   readonly throws: boolean
+  /** What it gives is always made for the caller, and nothing that it was given or that it keeps. */
+  readonly own: boolean
+}
+
+/** A record of the module, by the type that it stands for. */
+export interface RecordName {
+  readonly type: RecordType
+  readonly name: string
 }
 
 /** What a function has around it. */
@@ -43,9 +61,13 @@ export interface Around {
   /** Names that are taken outside of functions. */
   readonly taken: Set<string>
   readonly helpers: Set<HelperName>
-  readonly records: { type: RecordType; name: string }[]
+  readonly records: RecordName[]
   refuse(refusal: Refusal, at: number): never
   called(to: string, at: number): Called
+  /** Whether a call of `to` from here may be part of a recursion. */
+  recurses(to: string): boolean
+  /** The function gives something that it does not have for itself. */
+  shares(): void
   constant(path: string, at: number): Code
 }
 
@@ -56,14 +78,48 @@ export const NOTHING = 'true'
 export const unread = (code: string): string[] =>
   /^(\w+|emptyList<\w+>\(\))$/.test(code) ? [] : [`let _ = ${code}`]
 
+/** A `break` or a `continue` of the form. */
+export type Out = Extract<Step, { op: 'stop' | 'next' }>
+
+/** A `try`, whose statements run in a loop that they leave with an error. */
+export interface Tried {
+  /** The variable for the text of the error. */
+  readonly error: string
+  /** The variable for the number of the way out in `outs`. */
+  readonly exit: string
+  /** Where the statements go when they leave a loop around the `try`. */
+  readonly outs: Out[]
+  thrown: boolean
+}
+
+/** A loop of the Duoryn that is being written. */
+export interface Loop {
+  /** Its label in the form, when it is one of the code. */
+  readonly label?: string | undefined
+  readonly tried?: Tried
+  /** An error in it goes to a `try` around it, which a check after the loop goes on with. */
+  passes?: Tried
+}
+
+/** Whether a loop counts its items: `forEach` does, whose callback is its body. */
+const hasIndex = (helpers: unknown): boolean =>
+  typeof helpers === 'object' && helpers !== null && Reflect.get(helpers, 'index') !== undefined
+
 /** The variables that the form gives another value inside of a callback. */
 function changedInside(form: unknown, inside = false, out = new Set<string>()): Set<string> {
   if (typeof form !== 'object' || form === null) return out
   const op: unknown = Reflect.get(form, 'op')
   const place: unknown = op === 'set' && inside ? Reflect.get(form, 'place') : undefined
   if (typeof place === 'object' && place !== null) out.add(String(Reflect.get(place, 'name')))
-  for (const part of Object.values(form)) changedInside(part, inside || op === 'each', out)
+  const calls = op === 'each' || (op === 'loop' && hasIndex(Reflect.get(form, 'helpers')))
+  for (const part of Object.values(form)) changedInside(part, inside || calls, out)
   return out
+}
+
+/** Variables that hold something that was not `made` here, or that is not `own`. */
+interface Mixed {
+  readonly made: Set<string>
+  readonly own: Set<string>
 }
 
 /** Writes one function, or the value of one constant. */
@@ -79,8 +135,12 @@ export class Printer {
   private readonly changed: ReadonlySet<string>
   /** The same by their name in Duoryn: TypeScript goes on believing what the code tested before the callback ran. */
   private readonly unsure = new Set<string>()
-  /** How many errors leave the function in what is written so far. */
+  /** How many errors in what is written so far leave it with a `return` or a `break`. */
   leaves = 0
+  /** How many of its parts can throw, however they do it. */
+  risks = 0
+  /** The loops around what is written, innermost last. */
+  readonly loops: Loop[] = []
   /** Where the code that is being written is, for what has no place of its own. */
   here: number
 
@@ -91,6 +151,8 @@ export class Printer {
     readonly throws: boolean,
     at: number,
     form: unknown,
+    /** The variables that get a value from outside somewhere, which may be behind the place that is written. */
+    readonly mixed: Mixed = { made: new Set(), own: new Set() },
   ) {
     this.here = at
     this.changed = changedInside(form)
@@ -133,11 +195,23 @@ export class Printer {
   }
 
   /** The variable `name` of the form gets one in Duoryn. */
-  declare(name: string, type: Type): string {
+  declare(name: string, type: Type, value?: Code): string {
     const code = this.fresh(name)
-    this.hold(name, { code, type })
+    if (value) this.sets(name, value)
+    this.hold(name, this.variable(name, code, type))
     if (this.changed.has(name)) this.unsure.add(code)
     return code
+  }
+
+  /** What the variable `name` of the form holds, whichever of its values that is. */
+  variable(name: string, code: string, type: Type): Code {
+    return { code, type, made: !this.mixed.made.has(name), own: !this.mixed.own.has(name) }
+  }
+
+  /** Notes that the variable `name` of the form holds `code` from here on. */
+  sets(name: string, code: Code): void {
+    if (!made(code)) this.mixed.made.add(name)
+    if (!own(code)) this.mixed.own.add(name)
   }
 
   /** The Duoryn of a type, once it is sure that there is one. */
@@ -234,13 +308,14 @@ export class Printer {
    * What a name or a field holds here, as TypeScript knows what the code has tested before. `changes`: what holds it may
    * get another value in a callback, which TypeScript does not see.
    */
-  narrowed({ code, type }: Code, at: number, changes: boolean): Code {
-    if (changes && this.unsure.has(code)) return { code, type }
+  narrowed(from: Code, at: number, changes: boolean): Code {
+    const { code, type } = from
+    if (changes && this.unsure.has(code)) return from
     const here = this.around.types.at(at)
-    if (type.is !== 'maybe' || !here || /^(never|unclear)$/.test(here.is)) return { code, type }
+    if (type.is !== 'maybe' || !here || /^(never|unclear)$/.test(here.is)) return from
     const empty = missing(here)
-    if (!empty) return { code: this.js('js_sure', code), type: type.of }
-    return changes ? { code, type } : { code, type: { ...type, empty } }
+    if (!empty) return { ...from, code: this.js('js_sure', code), type: type.of }
+    return changes ? from : { ...from, type: { ...type, empty } }
   }
 
   /** A `return` of the function. */
@@ -248,6 +323,7 @@ export class Printer {
     const gives = this.gives ?? this.refuse(DUORYN.unfinished())
     const isNothing = gives.is === 'nothing' || gives.is === 'never'
     const code = value ? this.value(value, gives) : { code: NOTHING, type: nothing('undefined') }
+    if (!own(code)) this.around.shares()
     const given = isNothing ? this.nothing(code) : this.fit(code, gives)
     return `return ${this.throws ? `Ok(${given})` : given}`
   }
@@ -258,11 +334,46 @@ export class Printer {
     return code
   }
 
-  /** The error `text` leaves the function. */
-  thrown(text: string): string {
-    if (!this.throws) this.refuse(DUORYN.thrownConstant())
+  /** The error `text` leaves the function, or the `try` around it. */
+  thrown(text: string): string[] {
+    this.risks++
     this.leaves++
-    return `return Err(${text})`
+    const at = this.loops.map(({ tried }) => tried !== undefined).lastIndexOf(true)
+    const tried = this.loops[at]?.tried
+    if (tried) {
+      tried.thrown = true
+      for (const loop of this.loops.slice(at + 1)) loop.passes = tried
+      return [`${tried.error} = Some(${text})`, 'break']
+    }
+    if (!this.throws) this.refuse(DUORYN.thrownConstant())
+    return [`return Err(${text})`]
+  }
+
+  /** Whether an error here goes to a `catch`. */
+  get tries(): boolean {
+    return this.loops.some(({ tried }) => tried)
+  }
+
+  /** What `code` gives, a call that may give an error in its place. */
+  risky(code: string): string {
+    if (!this.tries) {
+      if (!this.throws) this.refuse(DUORYN.thrownConstant())
+      this.risks++
+      return `(${code}?)`
+    }
+    const [value, reason] = [this.fresh('value'), this.fresh('reason')]
+    const other = this.thrown(reason).join('; ')
+    return `(match ${code} { Ok(${value}) { ${value} } Err(${reason}) { ${other} } })`
+  }
+
+  /** Runs `write` for what stands in `loop`. */
+  within<T>(loop: Loop, write: () => T): T {
+    this.loops.push(loop)
+    try {
+      return write()
+    } finally {
+      this.loops.pop()
+    }
   }
 }
 
@@ -334,8 +445,24 @@ export const paramTypes = (fn: Fn, params: readonly Type[]): Type[] =>
 
 /** A function of the app. */
 export function functionCode(around: Around, fn: Fn, called: Called, isPrivate: boolean): string {
+  const mixed: Mixed = { made: new Set(), own: new Set() }
+  for (;;) {
+    const before = mixed.made.size + mixed.own.size
+    const code = functionOnce(around, fn, called, isPrivate, mixed)
+    // A loop may read a variable before the place that sets it, so what was learned there counts from the start.
+    if (mixed.made.size + mixed.own.size === before) return code
+  }
+}
+
+function functionOnce(
+  around: Around,
+  fn: Fn,
+  called: Called,
+  isPrivate: boolean,
+  mixed: Mixed,
+): string {
   const { gives, throws } = called
-  const p = new Printer(around, gives, throws, fn.at, fn)
+  const p = new Printer(around, gives, throws, fn.at, fn, mixed)
   if (missing(gives) === 'either') p.refuse(DUORYN.whichMissing())
   const params = fn.params.map((name, i) => {
     const type = called.params[i] ?? NEVER

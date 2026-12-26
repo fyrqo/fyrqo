@@ -50,8 +50,12 @@ import { browserElements } from './element-imports.ts'
 import { type BuildEnv, publicEnv } from './env.ts'
 import { extract, localizeOptions } from './i18n/index.ts'
 import { describeImage } from './images/index.ts'
+import { chosen } from './languages/build.ts'
+import { foreignSystem, placeOf } from './languages/hosts.ts'
+import { rust, TRIPLES } from './languages/rust.ts'
+import { isWindows, type System, thisSystem } from './languages/systems.ts'
 import { rustPlugins } from './plugins.ts'
-import { prerenderPages } from './prerender.ts'
+import { leaveOut, prerenderPages } from './prerender.ts'
 import { reactiveModules } from './reactive-modules.ts'
 import { rustApiFiles } from './rust-api.ts'
 import { RustHalfError } from './rust-plugins.ts'
@@ -176,23 +180,38 @@ export const cargoEnv = (config: ResolvedConfig, dir: string): Record<string, st
 })
 const FOUND_FILE = 'found.txt'
 
+/** A target as cargo's environment variables name it. */
+const envName = (triple: string): string => triple.replaceAll('-', '_').toUpperCase()
+
 /** Compiles the crate in `dir`, which links the app's. Every build of the app goes through here. */
 async function cargoBuild(
   config: ResolvedConfig,
   crates: readonly CrateInfo[],
   dir: string,
-  options: { release: boolean; target: RustTarget; label?: string },
+  options: { release: boolean; target: RustTarget; label?: string; env?: Record<string, string> },
 ): Promise<void> {
   const { release, target, label } = options
   const manifest = join(dir, 'Cargo.toml')
   const args = ['build', '--manifest-path', manifest, '-j', String(config.rust.jobs)]
   if (release) args.push('--release')
   if (target === 'wasm') args.push('--target', WASM_TARGET)
+  else if (target !== 'host') args.push('--target', TRIPLES[target])
   const dirs = crateDirs(config.root, config.backend.crate, target)
   writeFiles(dir, { [FOUND_FILE]: foundList(dirs, crates) })
   const what = `cargo build${label ? ` (${label})` : ''}`
-  await run([cargoBin(), ...args], cargoEnv(config, dir), what)
+  try {
+    await run([cargoBin(), ...args], { ...cargoEnv(config, dir), ...options.env }, what)
+  } catch (error) {
+    if (target === 'host' || target === 'wasm' || !(error instanceof Error)) throw error
+    throw new Error(
+      `${error.message}\nFor ${target} it needs a linker and a C compiler for ${TRIPLES[target]} on this machine. Without them, build on ${target}, for example while the container image is made.`,
+    )
+  }
 }
+
+/** Where cargo writes: a build for another system has a folder of its own. */
+const cargoOut = (targetDir: string, system: System | undefined): string =>
+  system ? join(targetDir, TRIPLES[system]) : targetDir
 
 /**
  * The Cloudflare bindings `fyrqo sync` recorded (`.fyrqo/cloudflare/bindings.json`, name → kind),
@@ -310,6 +329,7 @@ async function writeCrate(
     : ''
   const options: RustAppOptions = {
     beside: staysBeside(config),
+    besideProcesses: config.backend.processes,
     endpoints: rustApiFiles(config, crates),
     validators,
     idempotencyTtl: config.idempotency?.ttl,
@@ -336,7 +356,7 @@ async function writeCrate(
       cargoBinary(config),
       localCrates(config.rust.fyrqo),
       // The code may be a Worker's too. This crate is the native server.
-      findCrates(config.root, config.backend.crate, 'host'),
+      findCrates(config.root, config.backend.crate, foreignSystem(config) ?? 'host'),
       [...serverFeatures(config.server, app.code), ...features],
       runtimeFeatures(config, app.code),
     ),
@@ -356,27 +376,41 @@ export async function buildRust(
   features: readonly string[] = [],
   report?: RenderReport,
 ): Promise<RustBuild> {
+  // Says what is missing here for another system, before anything is compiled.
+  chosen(rust, placeOf(config))
+  const system = foreignSystem(config)
   const crates = findCrates(config.root, config.backend.crate, rustTarget(config))
+  if (system) {
+    const [entry, client] = [
+      join(config.outDir, 'server', 'entry.js'),
+      join(config.outDir, 'client'),
+    ]
+    const left = await leaveOut(entry, client, { system, og: config.og !== undefined })
+    if (left.length)
+      log(
+        `rust: the server is for ${system} and can't be started here. Made at each request, not now: ${left.join(', ')}`,
+      )
+  }
   const { dir, app } = await writeCrate(config, log, process.env, features, crates)
   // Before cargo, which takes longer to say that something is wrong. The binary renders pages with it below.
   const beside = await buildBeside(config, app.staying, (message) => log(`rust: ${message}`))
   const { targetDir, jobs, release, binary } = config.rust
   log(`rust: cargo build${release ? ' --release' : ''} (${jobs} jobs)`)
-  await cargoBuild(config, crates, dir, { release, target: 'host' })
-  const exe = process.platform === 'win32' ? `${binary}.exe` : binary
+  await cargoBuild(config, crates, dir, { release, target: system ?? 'host' })
+  const ending = isWindows(system ?? thisSystem()) ? '.exe' : ''
   const built = join(
-    targetDir,
+    cargoOut(targetDir, system),
     release ? 'release' : 'debug',
-    cargoBinary(config) + (process.platform === 'win32' ? '.exe' : ''),
+    cargoBinary(config) + ending,
   )
-  const out = join(config.outDir, 'server', exe)
+  const out = join(config.outDir, 'server', binary + ending)
   mkdirSync(dirname(out), { recursive: true })
   copyFileSync(built, out)
   chmodSync(out, 0o755)
   // The same pages as the TS build (`entries()` included), from the TS bundle's route list;
   // adapter-static renders every page itself.
   const prerendered =
-    config.adapter?.name === 'fyrqo/adapters/static'
+    system || config.adapter?.name === 'fyrqo/adapters/static'
       ? []
       : await prerenderPages(
           join(config.outDir, 'server', 'entry.js'),
@@ -412,6 +446,7 @@ export async function checkPortable(
     const crates = findCrates(config.root, config.backend.crate, rustTarget(config))
     const options: RustAppOptions = {
       beside: staysBeside(config),
+      besideProcesses: config.backend.processes,
       root: config.root,
       srcDir: config.srcDir,
       ...conventions(config),
@@ -446,6 +481,27 @@ export function writeRustTypes(workDir: string, crates: CrateInfo[]): void {
   writeFiles(join(workDir, 'types'), { 'rust.d.ts': rustDts(crates) })
 }
 
+/** Leaves the C library out of what is made for musl. */
+const DYNAMIC = ['-C', 'target-feature=-crt-static']
+
+/**
+ * What cargo needs in its environment to make an addon for a system, also on that system itself: Rust puts the C
+ * library into everything it makes for musl, and a library that Node loads has to use the one of Node. `env`: what is
+ * set already. Cargo takes the flags of one source only, so ours join those of the first that is there, even an empty
+ * one. Those for a target also join the ones for it in `.cargo/config.toml`.
+ */
+export function addonEnv(
+  system: System | undefined,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Record<string, string> {
+  if (!system?.endsWith('-musl')) return {}
+  const forTarget = `CARGO_TARGET_${envName(TRIPLES[system])}_RUSTFLAGS`
+  const name =
+    ['CARGO_ENCODED_RUSTFLAGS', 'RUSTFLAGS'].find((one) => env[one] !== undefined) ?? forTarget
+  const between = name === 'CARGO_ENCODED_RUSTFLAGS' ? '\x1f' : ' '
+  return { [name]: [...(env[name] ? [env[name]] : []), ...DYNAMIC].join(between) }
+}
+
 /**
  * Builds the Node-API addon for the app's `#[fyrqo::export]` functions and copies it to `out`
  * (dev uses a fresh name per build, so the new addon is loaded rather than the cached one).
@@ -454,7 +510,7 @@ export async function buildAddon(
   config: ResolvedConfig,
   crates: CrateInfo[],
   out: string,
-  options: { release: boolean; log?: (m: string) => void },
+  options: { release: boolean; system?: System | undefined; log?: (m: string) => void },
 ): Promise<string> {
   const dir = join(config.workDir, 'addon')
   const name = crateName('fyrqo-addon', dir)
@@ -462,13 +518,15 @@ export async function buildAddon(
   const { targetDir } = config.rust
   const n = crates.reduce((a, c) => a + c.exports.length, 0)
   options.log?.(`rust: building the addon (${n} exported function${n === 1 ? '' : 's'})`)
+  const system = options.system === thisSystem() ? undefined : options.system
   await cargoBuild(config, crates, dir, {
     release: options.release,
-    target: 'host',
+    target: system ?? 'host',
     label: 'addon',
+    env: addonEnv(options.system ?? thisSystem()),
   })
   mkdirSync(dirname(out), { recursive: true })
-  copyFileSync(cdylibFile(targetDir, name, options.release), out)
+  copyFileSync(cdylibFile(cargoOut(targetDir, system), name, options.release, system), out)
   return out
 }
 

@@ -47,6 +47,38 @@ The host decides the form:
 
 A target and a host that don't fit stop the build, with the ones that do.
 
+#### One table
+
+Where the functions of a language run is written in one place, `packages/fyrqo/src/cli/languages`. Each language has one
+entry: what its imports begin with, its forms on each host (the best one first) or the reason why there is none, and
+the systems that it has a native form for. The build, the choice, the line that names it, the error for a misfit and
+the tables of the guide read the entry and know no language by name. A further language is one more entry and its
+part of the compiler. It is no interface for others.
+
+The forms are: in the process of the server (`.node`, or compiled in), a program of its own beside the server, WebAssembly in
+the JavaScript that calls it, and WebAssembly in the JavaScript beside a Rust server. The first one that the host, the
+system and the building machine have is taken. An entry says whether it was tried: a real build ran on such a system and
+gave the right results. A form that was not tried is taken only when there is no other.
+
+#### The system
+
+`backend.system`, `system` of a named service, or `--system`, which wins, names what the server runs on: `linux-x64`,
+`linux-arm64`, both with `-musl`, `macos-x64`, `macos-arm64`, `windows-x64` and `windows-arm64`. Without it, it is the
+system of the host when that has only one, else of the machine that builds. A host without a system to choose
+(Cloudflare, Vercel, static pages, the browser) refuses the setting. Fyrqo compiles for another system with the
+tools that are installed, and installs none. A build for another system is not started on the building machine: no
+preview, and no pages made by the program.
+
+#### A program beside the server
+
+Duoryn's native programs can't be loaded into another process, so its functions run in a program that the server starts, with
+the socket and the frames of [section 4](#4-what-happens-to-refused-code). It is made of all `.duo` files that the
+server imports and a generated main. One process has one call at a time: a stop, an endless loop or a leak is the end of that
+process and of that call only. The server starts one process with the first call, more when all are busy up to
+`duoryn.processes`, and ends those that have had no work for a while. A call has `duoryn.timeLimit` milliseconds, and the
+program sets itself a slightly longer limit, so it does not outlive a server that was killed. A call that was sent is never
+sent again, because a function may have written something.
+
 ### 3. The rules of a target
 
 A target has one list. A rule has an id, what it is about, an example, and its state:

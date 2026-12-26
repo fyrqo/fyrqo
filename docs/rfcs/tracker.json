@@ -126,7 +126,7 @@
       "id": "dev-memory",
       "feature": "fyrqo dev memory stays flat across rebuilds (soak test)",
       "status": "done",
-      "commit": "e6a81a5",
+      "commit": "c0d7bcb7",
       "date": "2026-12-17"
     },
     {
@@ -1428,7 +1428,7 @@
       "id": "javascript-beside",
       "feature": "JavaScript beside a Rust program for the expressions and functions that do not compile",
       "status": "done",
-      "commit": "2401c1fb",
+      "commit": "0cc189f7",
       "date": "2026-12-26"
     },
     {
@@ -1436,7 +1436,7 @@
       "id": "javascript-routes",
       "feature": "Whole routes that stay JavaScript beside a Rust program",
       "status": "done",
-      "commit": "5bd6d755",
+      "commit": "5fa312ca",
       "date": "2026-12-26"
     },
     {
@@ -1444,14 +1444,16 @@
       "id": "duoryn-functions",
       "feature": "Call functions of `.duo` files from TypeScript",
       "status": "done",
-      "commit": "c9cc8935",
+      "commit": "f69c52d9",
       "date": "2026-12-26"
     },
     {
       "rfc": "0046",
       "id": "typed-middle-form",
       "feature": "One typed form between TypeScript and each target language",
-      "status": "todo"
+      "status": "done",
+      "commit": "62b0931c",
+      "date": "2026-12-26"
     },
     {
       "rfc": "0046",

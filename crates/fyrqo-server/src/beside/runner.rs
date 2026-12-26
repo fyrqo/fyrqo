@@ -1,0 +1,332 @@
+//! One process beside the server: its calls, and the task that starts it again when it ends.
+
+use super::process::{Process, Program};
+use super::routes;
+use fyrqo::defaults as d;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+/// The calls that wait to be written. More of them wait before this queue, each in its own request.
+const QUEUE: usize = 256;
+/// Frames up to this size are written together.
+const TOGETHER: usize = 64 * 1024;
+/// How long a process whose socket is closed has to end by itself: then the log says how it ended.
+pub(super) const LAST_WORDS: Duration = Duration::from_secs(1);
+
+/// One process of a program, which is started again when it ends.
+pub(super) struct Runner {
+    program: Arc<Program>,
+    /// `server.restartDelay`: the first pause before it is started again.
+    pause: Duration,
+    /// Whether there are more, which go on when this one ends.
+    others: bool,
+    /// The way to the running process; `None` before it is ready, and after it ended.
+    line: RwLock<Option<Line>>,
+    stop: CancellationToken,
+    /// Looks after the process.
+    keeper: Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+/// The way to one process.
+#[derive(Clone)]
+pub(super) struct Line {
+    pub frames: mpsc::Sender<Frame>,
+    pub calls: Arc<Calls>,
+    /// How many calls are at work there: each has a clone of its own ([`AtWork`]).
+    at_work: Arc<AtomicUsize>,
+}
+
+/// Counts a call for its process, from the moment that it was chosen.
+pub(super) struct AtWork(Arc<AtomicUsize>);
+
+impl Drop for AtWork {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Relaxed);
+    }
+}
+
+impl Line {
+    pub fn at_work(&self) -> usize {
+        self.at_work.load(Relaxed)
+    }
+
+    pub fn takes_one(&self) -> AtWork {
+        self.at_work.fetch_add(1, Relaxed);
+        AtWork(self.at_work.clone())
+    }
+
+    /// Whether its process still takes calls.
+    pub fn is_open(&self) -> bool {
+        !self.frames.is_closed()
+    }
+}
+
+pub(super) struct Frame {
+    pub call: u32,
+    pub payload: Vec<u8>,
+}
+
+/// The calls that one process has not answered.
+#[derive(Default)]
+pub(super) struct Calls(Mutex<Open>);
+
+#[derive(Default)]
+pub(super) struct Open {
+    last: u32,
+    waiting: HashMap<u32, Unanswered>,
+    /// The routes at work. A number is free again once both sides are done with it.
+    pub routes: routes::Open,
+    /// The process has ended.
+    over: bool,
+}
+
+/// A call that its process has not answered.
+struct Unanswered {
+    /// `None`: nobody waits for it any more. It still comes, so its number stays taken.
+    to: Option<oneshot::Sender<Vec<u8>>>,
+    at_work: AtWork,
+}
+
+impl Open {
+    /// `None` once the process has ended.
+    pub fn begin_route(&mut self) -> Option<(u32, fyrqo::beside::Frames)> {
+        (!self.over).then(|| self.routes.begin())
+    }
+}
+
+impl Calls {
+    pub fn open(&self) -> MutexGuard<'_, Open> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A number for a new call, and its answer. `None` once the process has ended.
+    pub fn begin(self: &Arc<Self>, at_work: AtWork) -> Option<(u32, Waiting)> {
+        let mut open = self.open();
+        if open.over {
+            return None;
+        }
+        // 0 is the process's own, and the highest bit is for routes.
+        let after = |call: u32| (call.wrapping_add(1) & !routes::ROUTE).max(1);
+        let mut call = after(open.last);
+        while open.waiting.contains_key(&call) {
+            call = after(call);
+        }
+        open.last = call;
+        let (sender, answer) = oneshot::channel();
+        open.waiting.insert(call, Unanswered { to: Some(sender), at_work });
+        Some((call, Waiting { calls: self.clone(), call, answer }))
+    }
+
+    fn answer(&self, call: u32, payload: Vec<u8>) {
+        if call & routes::ROUTE != 0 {
+            self.open().routes.frame(call, payload);
+            return;
+        }
+        let waiting = self.open().waiting.remove(&call);
+        let Some(Unanswered { to, at_work }) = waiting else { return };
+        // Before the answer: the next call of who waits for it may be this process's again.
+        drop(at_work);
+        if let Some(sender) = to {
+            let _ = sender.send(payload);
+        }
+    }
+
+    /// Every call that waits fails, and no other begins.
+    fn end(&self) {
+        let mut open = self.open();
+        open.over = true;
+        open.waiting.clear();
+        open.routes.end();
+    }
+}
+
+/// A call on its way. Dropped before its answer is there, nobody waits for that any more.
+pub(super) struct Waiting {
+    calls: Arc<Calls>,
+    call: u32,
+    answer: oneshot::Receiver<Vec<u8>>,
+}
+
+impl Waiting {
+    /// `None` when the process ended first.
+    pub async fn answer(&mut self) -> Option<Vec<u8>> {
+        (&mut self.answer).await.ok()
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        if let Some(waiting) = self.calls.open().waiting.get_mut(&self.call) {
+            waiting.to = None;
+        }
+    }
+}
+
+impl Runner {
+    pub fn new(program: Arc<Program>, pause: Duration, others: bool) -> Arc<Runner> {
+        Arc::new(Runner {
+            program,
+            pause: pause.max(Duration::from_millis(1)),
+            others,
+            line: RwLock::new(None),
+            stop: CancellationToken::new(),
+            keeper: Mutex::new(None),
+        })
+    }
+
+    /// Starts the process and waits until it is ready. From then on it is started again when it ends.
+    ///
+    /// # Errors
+    /// Why it does not run, and what to do.
+    pub async fn start(self: &Arc<Self>) -> Result<(), String> {
+        let process = Process::start(&self.program).await?;
+        let frames = self.open();
+        let keeper = tokio::spawn(self.clone().keep(process, frames));
+        *self.keeper.lock().unwrap_or_else(PoisonError::into_inner) = Some(keeper);
+        Ok(())
+    }
+
+    /// The way to the process, while it runs.
+    pub fn line(&self) -> Option<Line> {
+        self.line.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Ends it: once no request is left that could call it, and by `deadline` whatever it does.
+    pub async fn stop(&self, deadline: Instant) {
+        self.stop.cancel();
+        let keeper = self.keeper.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let Some(mut keeper) = keeper else { return };
+        if tokio::time::timeout_at(deadline, &mut keeper).await.is_err() {
+            // The process goes with the task that holds it.
+            keeper.abort();
+            let _ = keeper.await;
+        }
+    }
+
+    /// Opens the way for calls. What they send comes out of what this returns.
+    fn open(&self) -> mpsc::Receiver<Frame> {
+        let (frames, sent) = mpsc::channel(QUEUE);
+        let line = Line { frames, calls: Arc::default(), at_work: Arc::default() };
+        *self.line.write().unwrap_or_else(PoisonError::into_inner) = Some(line);
+        sent
+    }
+
+    /// Closes it: calls get a 503 from here on, and those that wait for an answer an error.
+    fn close(&self) {
+        let line = self.line.write().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(line) = line {
+            line.calls.end();
+        }
+    }
+
+    /// Looks after the process until the server stops.
+    async fn keep(self: Arc<Self>, mut process: Process, mut frames: mpsc::Receiver<Frame>) {
+        let longest = Duration::from_millis(d::INIT_RETRY_MAX).max(self.pause);
+        let Program { name, runs, .. } = *self.program;
+        let mut pause = self.pause;
+        loop {
+            let since = Instant::now();
+            let Some(ended) = self.serve(process, frames).await else { return };
+            // One that ran for a while did not fail at its start.
+            if since.elapsed() >= longest {
+                pause = self.pause;
+            }
+            let meanwhile =
+                if self.others { "the others take its calls" } else { "what needs it is answered with a 503" };
+            let mut why = format!("{name}, which runs {runs}, ended ({ended})");
+            process = loop {
+                eprintln!("[fyrqo] {why}. It starts again in {} s; until then, {meanwhile}", pause.as_secs_f64());
+                let again = async {
+                    tokio::time::sleep(pause).await;
+                    Process::start(&self.program).await
+                };
+                let started = tokio::select! {
+                    () = self.stop.cancelled() => return,
+                    started = again => started,
+                };
+                pause = (2 * pause).min(longest);
+                match started {
+                    Ok(process) => break process,
+                    Err(e) => why = e.trim_start_matches("[fyrqo] ").trim_end_matches('.').to_string(),
+                }
+            };
+            frames = self.open();
+            eprintln!("[fyrqo] {name} runs {runs} again");
+        }
+    }
+
+    /// Carries calls and answers until the process ends: how it did. `None` when the server stops, once it has ended.
+    async fn serve(&self, mut process: Process, frames: mpsc::Receiver<Frame>) -> Option<String> {
+        let calls = self.line().map(|line| line.calls);
+        let (read, write) = process.stream.take()?.into_split();
+        let answers = async {
+            if let Some(calls) = &calls {
+                read_answers(read, calls, self.program.name).await;
+            }
+        };
+        let sending = async {
+            // When it can't be written to, it has ended, and its last answers may still be there to read.
+            let _keep = write_calls(write, frames).await;
+            std::future::pending::<()>().await;
+        };
+        let stops = tokio::select! {
+            () = answers => false,
+            () = sending => false,
+            () = self.stop.cancelled() => true,
+        };
+        self.close();
+        if stops {
+            process.end().await;
+            return None;
+        }
+        Some(process.ended(LAST_WORDS).await)
+    }
+}
+
+/// Hands each answer to who waits for it, until the socket ends.
+async fn read_answers(read: OwnedReadHalf, calls: &Calls, name: &str) {
+    let mut read = BufReader::with_capacity(TOGETHER, read);
+    while let Ok(size) = read.read_u32_le().await {
+        let Ok(call) = read.read_u32_le().await else { return };
+        if u64::from(size) > d::BESIDE_FRAME_BYTES {
+            eprintln!("[fyrqo] {name} sent an answer of {size} bytes, over the limit of {}", d::BESIDE_FRAME_BYTES);
+            return;
+        }
+        let mut payload = vec![0; size as usize];
+        if read.read_exact(&mut payload).await.is_err() {
+            return;
+        }
+        calls.answer(call, payload);
+    }
+}
+
+/// Writes the calls as they come, those that wait together, until the socket ends. Gives the socket back.
+async fn write_calls(mut write: OwnedWriteHalf, mut frames: mpsc::Receiver<Frame>) -> OwnedWriteHalf {
+    let mut out = Vec::with_capacity(TOGETHER);
+    while let Some(frame) = frames.recv().await {
+        let mut next = Some(frame);
+        while let Some(Frame { call, payload }) = next.take() {
+            // `fyrqo` writes no more than a frame takes.
+            #[allow(clippy::cast_possible_truncation)]
+            out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            out.extend_from_slice(&call.to_le_bytes());
+            out.extend_from_slice(&payload);
+            if out.len() < TOGETHER {
+                next = frames.try_recv().ok();
+            }
+        }
+        if write.write_all(&out).await.is_err() {
+            break;
+        }
+        out.clear();
+        out.shrink_to(TOGETHER);
+    }
+    write
+}

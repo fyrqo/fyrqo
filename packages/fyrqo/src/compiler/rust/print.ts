@@ -153,6 +153,9 @@ export function rust(value: Value): string {
       return `fyrqo::answers::caught(${failure(value.error)})`
     case 'caught':
       return `fyrqo::answers::caught(${value.name})`
+    case 'isError':
+    case 'sort':
+      throw new Error(`The walk refuses \`${value.op}\` for Rust.`)
   }
 }
 
@@ -468,6 +471,10 @@ function step(of: Step): string {
       return select(of)
     case 'leave':
       return `break '${of.label};`
+    case 'while':
+    case 'stop':
+    case 'next':
+      throw new Error(`The walk refuses \`${of.op}\` for Rust.`)
     case 'return':
       return returned(rust(of.value), of.ending)
     case 'throw': {

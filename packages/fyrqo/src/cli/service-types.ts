@@ -6,6 +6,7 @@ import type { RouteLists } from '#config/paths'
 import type { Plugin } from '#server'
 import type { JobsOptions } from '#spec'
 import type { FyrqoConfig, I18nConfig, RoutesConfig, Runtime, ServerOptions } from './config.ts'
+import type { System } from './languages/systems.ts'
 
 /** What the isolation check does when a service imports another service's runtime code. */
 export type Isolation = 'error' | 'warn' | 'off'
@@ -64,6 +65,8 @@ export interface ServiceConfig
   tls?: ServerOptions['tls']
   /** `ts` or `rust`. `--runtime` and `FYRQO_RUNTIME` win. */
   runtime?: Runtime
+  /** The system it runs on, as `backend.system`. `--system` wins. */
+  system?: System
   /** Which of its routes the service serves, as `backend.routes`; `--include` / `--exclude` narrow it at deploy time. */
   routes?: RouteLists
   /** `fyrqo dev` on one port: requests whose `Host` is one of these go to this service, whatever their path. */

@@ -6,21 +6,28 @@ import {
   join,
   missing,
   NEVER,
+  NUMBER,
   nothing,
   same,
   type Type,
   typeText,
+  unclear,
 } from '../targets/types.ts'
+import { ANSWER, PLAIN } from './errors.ts'
 import { text } from './names.ts'
-import { type Code, NOTHING, type Printer, sameNames } from './print.ts'
+import { originOf } from './origin.ts'
+import {
+  type Code,
+  type Loop,
+  NOTHING,
+  type Out,
+  type Printer,
+  sameNames,
+  type Tried,
+  unread,
+} from './print.ts'
 import { DUORYN } from './rules.ts'
 import { asText, equals, iterated, math, type Of, truth } from './values.ts'
-
-/**
- * How the text of an error begins that `error(status, text)` and `notFound(text)` make. The status and a blank follow,
- * and then the text. Any other error is one of `new Error(text)`.
- */
-export const ANSWER = '\u0001'
 
 /** One more level to the right. No text has a line break in the code. */
 export const indent = (code: string): string => code.replace(/^(?=.)/gm, '    ')
@@ -48,7 +55,13 @@ export function ends(steps: readonly Step[]): boolean {
     switch (step.op) {
       case 'return':
       case 'throw':
+      case 'stop':
+      case 'next':
         return true
+      case 'while':
+        return step.test.op === 'boolean' && step.test.value && !stops(step.steps, step.label)
+      case 'try':
+        return ends(step.steps) && step.caught !== undefined && ends(step.caught.steps)
       case 'block':
       case 'group':
         return ends(step.steps)
@@ -67,16 +80,23 @@ export function ends(steps: readonly Step[]): boolean {
   })
 }
 
+/** Whether a `break` in `steps` ends the loop with this label. */
+function stops(steps: unknown, label: string): boolean {
+  if (typeof steps !== 'object' || steps === null) return false
+  if (Reflect.get(steps, 'op') === 'stop' && Reflect.get(steps, 'label') === label) return true
+  return Object.values(steps).some((step) => stops(step, label))
+}
+
 function statement(p: Printer, step: Step): string[] {
   if ('at' in step) p.here = step.at
   switch (step.op) {
     case 'let':
       return declared(p, step)
     case 'keep': {
-      const { code, type } = p.value(step.value)
+      const value = p.value(step.value)
       const name = p.fresh('part')
-      p.hold(step.name, { code: name, type })
-      return [`let ${name} = ${code}`]
+      p.hold(step.name, { ...value, code: name })
+      return [`let ${name} = ${value.code}`]
     }
     case 'group':
       return statements(p, step.steps)
@@ -93,30 +113,123 @@ function statement(p: Printer, step: Step): string[] {
       const otherwise = step.otherwise?.length ? ` else ${block(p, step.otherwise)}` : ''
       return [`if ${test} ${then}${otherwise}`]
     }
-    case 'loop': {
-      const over = iterated(p, p.value(step.over))
-      const of = over.type.is === 'list' ? over.type.of : NEVER
-      const item = p.fresh(nameIn(step.takes, step.helpers.item, 'item'))
-      const lines = p.scoped(() => {
-        p.hold(step.helpers.item, { code: item, type: of })
-        return [...statements(p, step.takes), ...statements(p, step.steps)]
-      })
-      return [`for ${item} in ${over.code} ${braces(lines)}`]
-    }
+    case 'loop':
+      return loopOver(p, step)
+    case 'while':
+      return repeat(p, step)
+    case 'stop':
+    case 'next':
+      return leave(p, step)
     case 'switch':
       return select(p, step)
     case 'leave':
       return p.refuse(DUORYN.switchFalls())
     case 'return':
-      if (step.ending.from === 'body') p.refuse(DUORYN.callbackReturn())
-      return [p.returned(step.value)]
+      return returned(p, step)
     case 'throw':
-      return [p.thrown(failure(p, step.error))]
+      return p.thrown(failure(p, step.error))
     case 'try':
-      return p.refuse(DUORYN.tryCatch())
+      return attempt(p, step)
     case 'rust':
       return p.refuse(DUORYN.unfinished())
   }
+}
+
+/* ------------------------------------------------------------ loops */
+
+/** `for (const item of list)`, and `list.forEach((item, index) => …)`. */
+function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
+  const { takes, helpers } = step
+  const over = iterated(p, p.value(step.over))
+  const item = p.fresh(nameIn(takes, helpers.item, 'item'))
+  const index =
+    helpers.index === undefined ? undefined : p.fresh(nameIn(takes, helpers.index, 'at'))
+  const loop: Loop = { label: step.label }
+  const lines = p.scoped(() => {
+    const type = over.type.is === 'list' ? over.type.of : NEVER
+    p.hold(helpers.item, { code: item, type, ...originOf(over) })
+    if (helpers.index && index) p.hold(helpers.index, { code: index, type: NUMBER })
+    return p.within(loop, () => [...statements(p, takes), ...statements(p, step.steps)])
+  })
+  const counts = index !== undefined && p.read.has(helpers.index ?? '')
+  // The turn is counted at its begin, as a `return` may end it anywhere.
+  const all = counts ? [`${index} = (${index} + 1.0)`, ...lines] : lines
+  return [
+    ...(counts ? [`var ${index} = (-1.0)`] : []),
+    `for ${item} in ${over.code} ${braces(all)}`,
+    ...passed(loop),
+  ]
+}
+
+function repeat(p: Printer, step: Extract<Step, { op: 'while' }>): string[] {
+  const loop: Loop = { label: step.label }
+  return p.within(loop, () => {
+    const before = p.leaves
+    const test = p.test(step.test)
+    const leaves = p.leaves > before
+    const lines = p.scoped(() => statements(p, step.steps))
+    // What leaves the test has to stand in the loop.
+    const code = leaves
+      ? `while true ${braces([`if !${test} { break }`, ...lines])}`
+      : `while ${test} ${braces(lines)}`
+    return [code, ...passed(loop)]
+  })
+}
+
+/** What follows a loop that an error may have ended: the loop or the `try` around it ends as well. */
+export const passed = ({ passes }: Loop): string[] =>
+  passes ? [`if ${passes.error}.isSome() { break }`] : []
+
+/** `break` or `continue`, which may stand in a `try` inside of its loop. */
+function leave(p: Printer, out: Out): string[] {
+  const inner = p.loops.at(-1)
+  const tried = inner?.tried
+  if (tried) {
+    let at = tried.outs.findIndex(({ op, label }) => op === out.op && label === out.label)
+    if (at < 0) at = tried.outs.push(out) - 1
+    return [`${tried.exit} = ${at + 1}`, 'break']
+  }
+  if (inner?.label !== out.label) return p.refuse(DUORYN.callbackReturn())
+  return [out.op === 'stop' ? 'break' : 'continue']
+}
+
+function returned(p: Printer, { value, ending }: Extract<Step, { op: 'return' }>): string[] {
+  if (ending.from !== 'body') return [p.returned(value)]
+  // The callback of `forEach`, whose value nobody takes.
+  if (!p.loops.some(({ label }) => label === ending.label)) p.refuse(DUORYN.callbackReturn())
+  const before = value.op === 'undefined' ? [] : unread(p.value(value).code)
+  return [...before, ...leave(p, { op: 'next', label: ending.label })]
+}
+
+/** `try` and `catch`: a loop that runs once, which an error ends. */
+function attempt(p: Printer, step: Extract<Step, { op: 'try' }>): string[] {
+  const { caught } = step
+  if (!caught || step.finally) return p.refuse(DUORYN.finally())
+  const tried: Tried = { error: p.fresh('error'), exit: p.fresh('exit'), outs: [], thrown: false }
+  const { leaves, risks } = p
+  const lines = p.scoped(() => p.within({ tried }, () => statements(p, step.steps)))
+  p.leaves = leaves
+  p.risks = risks
+  const always = ends(step.steps)
+  if (!tried.thrown && tried.outs.length === 0)
+    return always && !ends(caught.steps) ? [`if true ${braces(lines)}`] : lines
+  const handled = p.scoped(() => {
+    const code = p.js('js_sure', tried.error)
+    p.hold(step.helpers.error, { code, type: unclear('an error'), error: true })
+    return [...statements(p, caught.takes), ...statements(p, caught.steps)]
+  })
+  const after = !tried.thrown
+    ? []
+    : always
+      ? handled
+      : [`if ${tried.error}.isSome() ${braces(handled)}`]
+  return [
+    ...(tried.thrown ? [`var ${tried.error} = None<Text>()`] : []),
+    ...(tried.outs.length ? [`var ${tried.exit} = 0`] : []),
+    `while true ${braces([...lines, ...(always ? [] : ['break'])])}`,
+    ...tried.outs.map((out, i) => `if ${tried.exit} == ${i + 1} ${braces(leave(p, out))}`),
+    ...after,
+  ]
 }
 
 /** What a variable without a value holds until it gets one. TypeScript sees to it that nothing reads it before. */
@@ -146,13 +259,17 @@ function declared(
   { place, changes, value, at }: Extract<Step, { op: 'let' }>,
 ): string[] {
   const says = p.around.types.at(at) ?? p.refuse(DUORYN.unfinished(), at)
-  p.typed(says, at)
+  if (value.op !== 'caught') p.typed(says, at)
   const word = changes ? 'var' : 'let'
   if (value.op === 'undefined' && !missing(says)) {
     const code = unset(p, says)
     return [`${word} ${p.declare(place.name, says)} = ${code}`]
   }
   const code = p.value(value, says)
+  if (code.error) {
+    p.hold(place.name, code)
+    return []
+  }
   const held = value.op === 'helper' || value.op === 'position'
   if (held && !changes && same(code.type, says)) {
     p.hold(place.name, code)
@@ -160,7 +277,7 @@ function declared(
   }
   const type = inferred(says, code.type) ? code.type : says
   const fitted = p.fit(code, type)
-  return [`${word} ${p.declare(place.name, type)} = ${fitted}`]
+  return [`${word} ${p.declare(place.name, type, code)} = ${fitted}`]
 }
 
 /** Whether nobody wrote the type `says`, whose fields TypeScript then has in an order of its own. */
@@ -171,16 +288,21 @@ function set(p: Printer, { place, operator, value, at }: Extract<Step, { op: 'se
   if (place.is === 'module' || place.is === 'constant') return p.refuse(DUORYN.state(), at)
   const held = p.held(place.name)
   const assign = (code: string): string => `${held.code} = ${code}`
+  const given = (): string => {
+    const code = p.value(value, held.type)
+    p.sets(place.name, code)
+    return assign(p.fit(code, held.type))
+  }
   switch (operator) {
     case undefined:
-      return [assign(p.as(value, held.type))]
+      return [given()]
     case '??':
       if (!missing(held.type)) return []
-      return [`if ${held.code}.isNone() ${braces([assign(p.as(value, held.type))])}`]
+      return [`if ${held.code}.isNone() ${braces([given()])}`]
     case '||':
-      return [`if !${truth(p, held)} ${braces([assign(p.as(value, held.type))])}`]
+      return [`if !${truth(p, held)} ${braces([given()])}`]
     case '&&':
-      return [`if ${truth(p, held)} ${braces([assign(p.as(value, held.type))])}`]
+      return [`if ${truth(p, held)} ${braces([given()])}`]
     default: {
       const now = p.narrowed(held, at, true)
       // `++` counts, and TypeScript lets it do that with numbers alone.
@@ -249,7 +371,7 @@ function select(
 function failure(p: Printer, error: Failure): string {
   switch (error.is) {
     case 'error':
-      return reason(p, error.text)
+      return `(${text(PLAIN)} + ${reason(p, error.text)})`
     case 'missing':
       return `(${text(`${ANSWER}404 `)} + ${reason(p, error.text)})`
     case 'answer': {
@@ -259,6 +381,10 @@ function failure(p: Printer, error: Failure): string {
       const status = error.status && p.value(error.status)
       if (status?.type.is !== 'number') return p.refuse(DUORYN.thrown())
       return `(${text(ANSWER)} + ${asText(p, status)} + " " + ${reason(p, error.text)})`
+    }
+    case 'value': {
+      const again = p.value(error.value)
+      return again.error ? again.code : p.refuse(DUORYN.thrown())
     }
     default:
       return p.refuse(DUORYN.thrown())
@@ -289,7 +415,8 @@ export function bodyValue(p: Printer, { label, steps }: Of<'body'>, want?: Type)
   const tail = p.scoped(() => tailOf(p, label, steps, want))
   const type = typesOf(p, tail)
   const lines = tailCode(p, tail, type)
-  return { code: p.block(lines.slice(0, -1), lines.at(-1) ?? NOTHING), type }
+  const code = p.block(lines.slice(0, -1), lines.at(-1) ?? NOTHING)
+  return { code, type, ...originOf(...given(tail)) }
 }
 
 /** Whether a `return` in the step gives the value of the body. */
@@ -346,6 +473,12 @@ function typesOf(p: Printer, { end }: Tail): Type {
   if ('code' in end) return end.type
   const [yes, no] = [typesOf(p, end.yes), typesOf(p, end.no)]
   return join(yes, no) ?? p.refuse(DUORYN.mixedValue(typeText(yes), typeText(no)))
+}
+
+/** Each value that the body may give. */
+function given({ end }: Tail): Code[] {
+  if (end === 'left') return []
+  return 'code' in end ? [end] : [...given(end.yes), ...given(end.no)]
 }
 
 /** Whether every way leaves the function. */

@@ -10,6 +10,8 @@ import type { AppOptions } from '#spec'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
 import { bindingsFor, requiredServerEnv } from './env.ts'
 import { runCloudflareModules } from './host-modules.ts'
+import { foreignSystem } from './languages/hosts.ts'
+import { thisSystem } from './languages/systems.ts'
 import { candidate, listen, listenAsync, movedNote, portAttempts } from './listen.ts'
 import { runApps } from './services.ts'
 import { onEachSignal } from './signals.ts'
@@ -102,6 +104,11 @@ export async function preview(
     })
     return
   }
+  const system = foreignSystem(config)
+  if (system)
+    throw new Error(
+      `[fyrqo] This build is for ${system}, and this machine is ${thisSystem() ?? 'another one'}: it can't be started here. \`fyrqo build\` without \`--system\` makes one that can.`,
+    )
   const preferred = port ?? config.service?.port
   const wanted = preferred === undefined ? candidate(config.port, 1) : candidate(preferred, 0)
   const label = service ? `fyrqo preview ${service}` : 'fyrqo preview'

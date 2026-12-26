@@ -6,16 +6,16 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { readError } from '../../src/compiler/duoryn/errors.ts'
 import { type DuorynModule, duorynModules } from '../../src/compiler/duoryn/module.ts'
 import type { Called } from '../../src/compiler/duoryn/print.ts'
-import { ANSWER } from '../../src/compiler/duoryn/steps.ts'
 import type { Type } from '../../src/compiler/targets/types.ts'
 import { isRecord } from '../../src/config/guards.ts'
 
 export const COMPILER = process.env.FYRQO_DUORYN
 
 /** What a call came to: the text of its value as JSON has it, or its error. */
-export type Outcome = { value: string } | { error: string } | { stopped: string }
+export type Outcome = { value: string } | { error: string; status?: string } | { stopped: string }
 
 type Call = (...args: readonly unknown[]) => unknown
 
@@ -75,6 +75,24 @@ function asDuoryn(value: unknown, type: Type): unknown {
 
 const json = (value: unknown): string => JSON.stringify(value) ?? 'undefined'
 
+/** The objects and lists in a value. */
+function objectsIn(value: unknown, out = new Set<unknown>()): Set<unknown> {
+  if (typeof value !== 'object' || value === null || out.has(value)) return out
+  out.add(value)
+  for (const item of Object.values(value)) objectsIn(item, out)
+  return out
+}
+
+/** Whether the function gives something that it was given, or the same thing twice. */
+function givesBack(module: unknown, name: string, args: readonly unknown[]): boolean {
+  try {
+    const known = objectsIn([args, callIn(module, name)(...args)])
+    return [...objectsIn(callIn(module, name)(...args))].some((object) => known.has(object))
+  } catch {
+    return false
+  }
+}
+
 /** What the TypeScript function gives. */
 export function runScript(
   module: unknown,
@@ -88,7 +106,7 @@ export function runScript(
     if (!(error instanceof Error)) return { stopped: String(error) }
     if (error instanceof TypeError || error instanceof RangeError) return { stopped: error.message }
     const status: unknown = Reflect.get(error, 'status')
-    return { error: status === undefined ? error.message : `${ANSWER}${status} ${error.message}` }
+    return { error: error.message, ...(status === undefined ? {} : { status: String(status) }) }
   }
 }
 
@@ -98,9 +116,12 @@ export function runDuoryn(call: Call, args: readonly unknown[]): Outcome {
     return { value: json(call(...args)) }
   } catch (error) {
     if (!(error instanceof Error)) throw error
-    return Reflect.get(error, 'failed') === false
-      ? { error: error.message }
-      : { stopped: error.message }
+    const thrown = readError(error.message, Reflect.get(error, 'failed') !== false)
+    if (thrown.is === 'stopped') return { stopped: thrown.message }
+    return {
+      error: thrown.message,
+      ...(thrown.is === 'answer' ? { status: String(thrown.status) } : {}),
+    }
   }
 }
 
@@ -115,23 +136,29 @@ const SERVER = join(import.meta.dir, '../../src/server/responses.ts')
 
 /**
  * Compiles `source` as a file of the app at `root` and calls its functions here and in Duoryn. `folder`: for what is
- * built. A call that JavaScript itself stops, with a `TypeError`, has to stop in Duoryn as well.
+ * built. `more`: other files of the app, by their name. A call that JavaScript itself stops, with a `TypeError`, has to stop in Duoryn as well.
  */
 export async function compared(
   root: string,
   folder: string,
   source: string,
   cases: readonly { name: string; calls: readonly (readonly unknown[])[] }[],
+  more: Readonly<Record<string, string>> = {},
 ): Promise<{ module: DuorynModule; outcomes: Outcome[]; differences: Difference[] }> {
   const file = join(root, 'app.ts')
-  const module = (await duorynModules(root, new Map([[file, source]]))).get(file)
+  const others = Object.entries(more).map(([name, text]) => [join(root, name), text] as const)
+  const files = new Map([[file, source], ...others])
+  // All of them, also those that JavaScript could tell from its own by the object that they give back.
+  const module = (await duorynModules(root, files, [], 'duoryn')).get(file)
   if (!module) throw new Error('The compiler gave nothing.')
   const outcomes: Outcome[] = []
   const differences: Difference[] = []
+  const forScript = (await duorynModules(root, files)).get(file)
   if (module.code === undefined) return { module, outcomes, differences }
   const functions = await build(join(folder, 'built'), module.code)
-  const script = join(folder, 'script.ts')
-  writeFileSync(script, source.replace("'fyrqo/server'", JSON.stringify(SERVER)))
+  const script = join(folder, 'app.ts')
+  for (const [name, text] of Object.entries({ ...more, 'app.ts': source }))
+    writeFileSync(join(folder, name), text.replace("'fyrqo/server'", JSON.stringify(SERVER)))
   const own: unknown = await import(pathToFileURL(script).href)
   for (const { name, calls } of cases) {
     const called = module.functions.get(name)
@@ -142,6 +169,8 @@ export async function compared(
       const there = runDuoryn(call, args.map(given))
       outcomes.push(here)
       const alike = 'stopped' in here ? 'stopped' in there : json(here) === json(there)
+      const copied = forScript?.functions.has(name) && givesBack(own, name, args)
+      if (copied) differences.push({ name, args, script: here, duoryn: { stopped: 'a copy' } })
       if (!alike) differences.push({ name, args, script: here, duoryn: there })
     }
   }

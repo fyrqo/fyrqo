@@ -14,7 +14,7 @@ import { builtEndpoints } from '#adapters/utils/endpoints'
 import { createClient } from '#openapi/client'
 import { createServer } from '#serve'
 import type { Handler } from '#server'
-import { prerenderPages } from '../../src/cli/prerender.ts'
+import { leaveOut, prerenderPages } from '../../src/cli/prerender.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'fyrqo-prerender-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -409,4 +409,36 @@ test('TS and native renderers request trailing slashes without changing output f
     expect(readFileSync(join(client, 'titles/a.html'), 'utf8')).toEndWith('/titles/a/')
     expect(readFileSync(join(client, 'feed.json'), 'utf8')).toEndWith('/feed.json')
   }
+})
+
+describe('for a server that can not be started here', () => {
+  const ROUTES = `[
+    { id: '/', pattern: '/', layouts: [], page: {} },
+    { id: '/about', pattern: '/about', layouts: [], page: { prerender: true } },
+    { id: '/form', pattern: '/form', layouts: [], page: { prerender: true, action: () => {} } },
+    { id: '/blog/[slug]', pattern: '/blog/[slug]', layouts: [], page: { prerender: { entries: () => { throw new Error('asked') } } } },
+    { id: '/plans', pattern: '/plans', layouts: [], page: { prerender: true, revalidate: 60 }, endpoint: { GET: () => {}, prerender: true } },
+  ]`
+  const ask = (routes: string, options: string, og = false) => {
+    const dir = mkdtempSync(join(root, 'foreign-'))
+    return leaveOut(entry(dir, routes, options), dir, { system: 'linux-arm64', og })
+  }
+
+  test('the routes that it renders at each request are named, and nothing of them runs', async () => {
+    expect(await ask(ROUTES, '{}')).toEqual(['/about', '/blog/[slug]', '/plans'])
+    expect(await ask("[{ id: '/', pattern: '/', layouts: [], page: {} }]", '{}', true)).toEqual([])
+  })
+
+  test('what no server makes of the pages stops the build', async () => {
+    const site = "{ i18n: { locales: ['en'], routing: 'prefix', site: 'https://x.dev' } }"
+    await expect(ask(ROUTES, site, true)).rejects.toThrow(
+      "The server is for linux-arm64 and can't be started here, so its pages with `prerender` can't be made now, and the preview images of `og` and the sitemap of `i18n.site` would be missing. Build on linux-arm64",
+    )
+    // The app has its own.
+    const dir = mkdtempSync(join(root, 'foreign-'))
+    writeFileSync(join(dir, 'sitemap.xml'), '')
+    expect(
+      await leaveOut(entry(dir, ROUTES, site), dir, { system: 'linux-arm64', og: false }),
+    ).toHaveLength(3)
+  })
 })

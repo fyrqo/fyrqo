@@ -6,16 +6,16 @@ import { HOST_FEATURES } from '#serve/types'
 import { type EdgeHost, hostBundle } from './host.ts'
 import { finishMap, serverMap } from './source-map.ts'
 
-/** What `rust:` and `duo:` imports load next to the server bundle (`cli/crates.ts`, `cli/duo.ts`). */
-const OWN_FILES = /^fyrqo-(?:addon\.(?:wasm|node)|duo-.+\.wasm)$/
+/** What the languages of `cli/languages` put next to the server bundle: an addon, a program, WebAssembly. */
+const OWN_FILES = /^fyrqo-(?!.*\.(?:js|json|map)$)/
 
 /** What a server bundle runs on. */
 type Target = 'node' | 'browser' | 'bun' | EdgeHost
 
-/** The native files a server bundle loads from its own folder: a Worker has only those of Rust and Duoryn. */
+/** The native files a server bundle loads from its own folder: a Worker has only those of Fyrqo. */
 function nativeFiles(dir: string, target: Target): string[] {
   const wanted = target === 'node' || target === 'bun' ? /\.(?:node|wasm)$/ : OWN_FILES
-  return readdirSync(dir).filter((file) => wanted.test(file))
+  return readdirSync(dir).filter((file) => wanted.test(file) || OWN_FILES.test(file))
 }
 
 /**

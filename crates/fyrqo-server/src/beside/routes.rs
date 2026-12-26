@@ -1,10 +1,11 @@
 //! Calls of a whole route: many frames each way (`fyrqo::beside::endpoint` and `load` say what is in them).
 
-use super::{Beside, Calls, Frame, Line, away};
+use super::Beside;
+use super::runner::{AtWork, Calls, Frame};
 use fyrqo::BoxFuture;
 use fyrqo::beside::{Carrier, Feed, Frames};
 use std::collections::HashMap;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 
 /// The bit that the number of a route's call has.
@@ -18,7 +19,7 @@ pub(super) struct Open {
 }
 
 impl Open {
-    fn begin(&mut self) -> (u32, Frames) {
+    pub(super) fn begin(&mut self) -> (u32, Frames) {
         let mut call = self.last.wrapping_add(1) | ROUTE;
         while self.frames.contains_key(&call) {
             call = call.wrapping_add(1) | ROUTE;
@@ -46,6 +47,7 @@ struct Way {
     call: u32,
     calls: Arc<Calls>,
     frames: mpsc::Sender<Frame>,
+    _at_work: AtWork,
 }
 
 impl Carrier for Way {
@@ -66,21 +68,17 @@ impl Drop for Way {
 
 impl Beside {
     /// Begins the call of a route with its first frame. It is never sent twice.
-    pub fn route(&self, payload: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<fyrqo::beside::Line>> {
-        let line = self.line.read().unwrap_or_else(PoisonError::into_inner).clone();
+    pub fn route(self: &Arc<Self>, payload: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<fyrqo::beside::Line>> {
+        let beside = self.clone();
         Box::pin(async move {
-            let Line { frames, calls } = line.ok_or_else(away)?;
-            let place = frames.reserve().await.map_err(|_| away())?;
-            let (call, answers) = {
-                let mut open = calls.open();
-                if open.over {
-                    return Err(away());
-                }
-                open.routes.begin()
-            };
-            place.send(Frame { call, payload });
-            let to = Arc::new(Way { call, calls, frames: frames.clone() });
-            Ok(fyrqo::beside::Line { to, frames: answers })
+            loop {
+                let (line, at_work) = beside.line()?;
+                let Ok(place) = line.frames.reserve().await else { continue };
+                let Some((call, frames)) = line.calls.open().begin_route() else { continue };
+                place.send(Frame { call, payload });
+                let to = Way { call, calls: line.calls.clone(), frames: line.frames.clone(), _at_work: at_work };
+                return Ok(fyrqo::beside::Line { to: Arc::new(to), frames });
+            }
         })
     }
 }

@@ -117,6 +117,43 @@ test('drivers in src/hooks.ts: the built app uses them', async () => {
   expect(await res.json()).toEqual({ rows: [{ sql: 'SELECT 1', home: 'string' }], dialect: 'echo' })
 })
 
+test('forms and files reach the app as in a browser, also with a DOM', async () => {
+  const app = testClient(await loadApp(import.meta.dir))
+  const send = async (body: BodyInit) =>
+    (await app.fetch('/api/upload', { method: 'POST', body })).json()
+  const form = new FormData()
+  form.append('name', 'Ada')
+  form.append('file', new File(['one'], 'a.txt'))
+  expect(await send(form)).toEqual({ name: 'Ada', file: 'one' })
+  expect(await send(new Blob(['two']))).toEqual({ text: 'two' })
+  expect(await send(new Blob(['three']).stream())).toEqual({ text: 'three' })
+  // A form of the page gives its fields, and the button that sends it.
+  document.body.innerHTML = '<form><input name="name" value="Bo"><button name="file" value="none">x</button></form>'
+  const [page, button] = [document.querySelector('form'), document.querySelector('button')]
+  if (!page) throw new Error('no form')
+  expect(await send(new FormData(page, button))).toEqual({ name: 'Bo', file: null })
+  expect(new FormData(page, button).get('file')).toBe('none')
+})
+
+test('a file input and a reader take the files of a test', async () => {
+  const input = document.createElement('input')
+  Object.assign(input, { type: 'file', name: 'file' })
+  const form = document.createElement('form')
+  form.append(input)
+  const none = new FormData(form).get('file')
+  expect(none instanceof File && none.size).toBe(0)
+  const chosen = new DataTransfer()
+  chosen.items.add(new File(['one'], 'a.txt', { type: 'text/plain' }))
+  input.files = chosen.files
+  const app = testClient(await loadApp(import.meta.dir))
+  const sent = await app.fetch('/api/upload', { method: 'POST', body: new FormData(form) })
+  expect(await sent.json()).toEqual({ name: null, file: 'one' })
+  const reader = new FileReader()
+  const read = new Promise((done) => reader.addEventListener('load', () => done(reader.result)))
+  reader.readAsDataURL(new File(['one'], 'a.txt', { type: 'image/png' }))
+  expect(await read).toBe(`data:image/png;base64,${btoa('one')}`)
+})
+
 test('clock and mockFetch', async () => {
   const start = Date.now()
   clock.advance('2h')

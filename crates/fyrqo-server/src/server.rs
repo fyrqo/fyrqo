@@ -183,10 +183,11 @@ fn setting(options: &ServeOptions, name: &str) -> Option<String> {
     options.env.get(name).cloned().or_else(|| std::env::var(name).ok()).filter(|v| !v.is_empty())
 }
 
-/// The JavaScript in `file`, which starts with the server.
-fn beside_of(file: &str, options: &ServeOptions) -> Arc<crate::beside::Beside> {
+/// The JavaScript of the app, which starts with the server.
+fn beside_of(app: &dyn Fetch, options: &ServeOptions) -> Option<Arc<crate::beside::Beside>> {
     let pause = Duration::from_millis(options.restart_delay.unwrap_or(d::WORKER_RESTART_DELAY));
-    crate::beside::Beside::new(file, setting(options, d::ENV_BUN), pause)
+    let processes = app.beside_processes().unwrap_or(usize::try_from(d::BACKEND_PROCESSES).unwrap_or(1));
+    Some(crate::beside::Beside::new(app.beside()?, setting(options, d::ENV_BUN), pause, processes))
 }
 
 /// Writes the line of each request to stdout: as text, or as JSON.
@@ -260,7 +261,7 @@ impl Server {
             }
         });
         let init = init::Init::new(app.has_init());
-        let beside = app.beside().map(|file| beside_of(file, &options));
+        let beside = beside_of(&*app, &options);
         let as_text = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
             .map(|o| o.get("format").and_then(|v| v.as_str()) == Some("text"));
         let json_log = as_text == Some(false);

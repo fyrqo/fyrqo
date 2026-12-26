@@ -123,6 +123,8 @@ export const AREAS = {
     listen: 'listen.ts',
     // What the build's `beside.js` runs in Bun, next to a Rust server.
     beside: 'beside.ts',
+    // The program with the app's functions in another language, which a JavaScript server starts and calls.
+    program: 'program.ts',
     // Its part for whole routes, which only an app that has some bundles.
     'beside-route': 'beside-route.ts',
     // How a proxy's headers are read, for a host whose function reads them itself (AWS Lambda).

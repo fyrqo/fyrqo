@@ -13,7 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { compareAnswers, FOLLOWS, headersToCompare } from './compare-answers.ts'
+import { compareAnswers, FOLLOWS, headersToCompare, withoutLeftOut } from './compare-answers.ts'
 import { author, compareSides, lasting, reasonIn, report } from './compare-release.ts'
 import { type Change, changesIn, type Difference, groups } from './release-changes.ts'
 
@@ -323,4 +323,13 @@ test('the check passes once every difference is told', () => {
   const { ok, text } = report(found, told(...Object.values(TELL)), '1.2.3')
   expect(ok).toBe(true)
   expect(text).toEndWith('A changeset tells every difference.')
+})
+
+test('a large answer without a space is read in time that goes with its length', () => {
+  expect(withoutLeftOut("open('shop-0abc123def4.pages')")).toBe("open('shop-<hash>.pages')")
+  // As /api/desk-files of examples/rust-app sends it: this took minutes, for each request.
+  const large = `"${'0123456789abcdef'.repeat(100_000)}`
+  const from = performance.now()
+  expect(withoutLeftOut(large)).toBe(large)
+  expect(performance.now() - from).toBeLessThan(5000)
 })

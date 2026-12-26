@@ -1,7 +1,8 @@
 name: Platforms
 
 # The examples built on macOS and Windows, after a merge to main: what differs there (paths, line endings) changes
-# rarely. Their own workflow, not a CI job: their runners are the scarce ones (a job waits a quarter of an hour for
+# rarely. And Rust and Duoryn functions on every system that a server can be built for: the table in
+# packages/fyrqo/src/cli/languages says `tried` only of those whose job here was green. Their own workflow, not a CI job: their runners are the scarce ones (a job waits a quarter of an hour for
 # one, then is cancelled), and Release publishes only when the CI run of its commit succeeded.
 on:
   push:
@@ -35,3 +36,112 @@ jobs:
         working-directory: examples/basic
       - run: bun run build
         working-directory: examples/blog
+
+  languages:
+    name: Functions on ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux-x64, os: ubuntu-latest }
+          - { system: linux-arm64, os: ubuntu-24.04-arm }
+          - { system: macos-x64, os: macos-15-intel }
+          - { system: macos-arm64, os: macos-latest }
+          - { system: windows-x64, os: windows-latest }
+          - { system: windows-arm64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      FYRQO_SYSTEM_IS: ${{ matrix.system }}
+      FYRQO_PROGRAMS_OUT: programs
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      # For the Rust server that is built here for another system.
+      - if: matrix.system == 'linux-x64'
+        run: |
+          set -euo pipefail
+          sudo apt-get install --yes musl-tools
+          rustup target add x86_64-unknown-linux-musl
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - run: bun install --frozen-lockfile
+      - name: Fetch the Duoryn compiler
+        run: |
+          set -euo pipefail
+          compiler="$(bun scripts/duoryn-compiler.ts)"
+          echo "FYRQO_DUORYN=$compiler" >> "$GITHUB_ENV"
+      - run: bun test e2e/languages.test.ts --timeout 600000
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: program-${{ matrix.system }}
+          path: programs
+          if-no-files-found: error
+          retention-days: 1
+
+  alpine:
+    name: Functions on ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux-x64-musl, os: ubuntu-latest }
+          - { system: linux-arm64-musl, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      # Not a job in a container: on arm64 GitHub's actions do not run in Alpine.
+      - name: Build and call them in Alpine
+        env:
+          IMAGE: rust@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 # 1-alpine
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          set -euo pipefail
+          compiler="$(bun scripts/duoryn-compiler.ts)"
+          docker run --rm -v "$PWD:/app" -v "$compiler:/duoryn.mjs:ro" -w /app \
+            -e FYRQO_DUORYN=/duoryn.mjs -e FYRQO_SYSTEM_IS="$SYSTEM" -e BUN="$(bun --version)" "$IMAGE" sh -euc '
+              apk add --no-cache musl-dev nodejs npm
+              npm install --global --allow-scripts=bun "bun@$BUN"
+              bun install --frozen-lockfile
+              bun test e2e/languages.test.ts --timeout 600000'
+
+  programs:
+    name: Programs that other systems compiled
+    needs: languages
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FYRQO_PROGRAMS_IN: programs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: program-*
+          path: programs
+      - run: bun test e2e/languages.test.ts --test-name-pattern "a program for linux-x64"

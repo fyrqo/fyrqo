@@ -4,26 +4,24 @@
  * not here.
  */
 
-import { parseSync } from 'oxc-parser'
-import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
-import { type Binding, type EmitContext, Emitter, type Node, Scope } from '../rust/emit.ts'
-import { functionOf } from '../rust/functions.ts'
-import { askTypes, type Questions, type Types } from '../targets/checker.ts'
-import { PortableError } from '../targets/errors.ts'
-import type { Fn, Value } from '../targets/form.ts'
-import type { Refusal } from '../targets/rule.ts'
-import type { Type } from '../targets/types.ts'
+import { relative, sep } from 'node:path'
+import { askTypes, type Types } from '../targets/checker.ts'
+import type { PortableError } from '../targets/errors.ts'
+import { mayChange } from './changes.ts'
 import { type HelperName, helperCode } from './helpers.ts'
+import { Files, type Found, isFound, linkOf, type Source } from './links.ts'
 import { named } from './names.ts'
 import {
   type Around,
   type Called,
   constantCode,
   functionCode,
-  paramTypes,
+  type RecordName,
   recordCode,
 } from './print.ts'
-import { DUORYN, shared } from './rules.ts'
+import { DUORYN } from './rules.ts'
+import { questionsOf } from './scan.ts'
+import { type Known, Unit } from './unit.ts'
 
 /** The functions of a file in Duoryn. */
 export interface DuorynModule {
@@ -35,391 +33,225 @@ export interface DuorynModule {
   readonly stays: ReadonlyMap<string, PortableError>
 }
 
-/** A function or a constant at the top of the file. */
-interface Item {
-  readonly name: string
-  /** Where its name is, which the checker is asked about. */
-  readonly at: number
-  readonly node: Node
-}
+/** Who calls the functions that a file exports. Compiled code never sees which of two alike objects it has. */
+export type Callers = 'javascript' | 'duoryn'
 
-interface Scan {
-  readonly functions: Map<string, Item>
-  readonly constants: Map<string, Item>
-  /** What the file exports, by the name in it. */
-  readonly exports: Map<string, string>
-  /** What comes from other files. */
-  readonly imports: Set<string>
-  /** What `fyrqo/server` gives. */
-  readonly answers: Set<string>
-  readonly lets: Set<string>
-  /** Classes and enums, and constants made by a pattern. */
-  readonly others: Set<string>
-}
+/** A file with the types of its names. */
+type Typed = readonly [Source, Types]
 
-const FUNCTIONS = /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/
-
-const nameOf = (v: unknown): string => {
-  const node = asNode(v)
-  return typeof node?.name === 'string' ? node.name : String(node?.value)
-}
-
-class Scanner implements Scan {
-  readonly functions = new Map<string, Item>()
-  readonly constants = new Map<string, Item>()
-  readonly exports = new Map<string, string>()
-  readonly imports = new Set<string>()
-  readonly answers = new Set<string>()
-  readonly lets = new Set<string>()
-  readonly others = new Set<string>()
-
-  statement(node: AnyNode): void {
-    switch (node.type) {
-      case 'ImportDeclaration':
-        if (node.importKind !== 'type') this.imported(node)
-        return
-      case 'ExportNamedDeclaration':
-        this.exported(node)
-        return
-      case 'ExportDefaultDeclaration': {
-        const of = asNode(node.declaration)
-        if (!of) return
-        if (of.type === 'Identifier') this.exports.set(nameOf(of), 'default')
-        else for (const name of this.declared(of, 'default')) this.exports.set(name, 'default')
-        return
-      }
-      default:
-        this.declared(node)
-    }
-  }
-
-  private imported(node: AnyNode): void {
-    const server = asNode(node.source)?.value === 'fyrqo/server'
-    for (const spec of asNodes(node.specifiers)) {
-      if (spec.importKind === 'type') continue
-      const local = nameOf(spec.local)
-      const answer = server && /^(error|notFound)$/.test(nameOf(spec.imported))
-      if (answer && local === nameOf(spec.imported)) this.answers.add(local)
-      else this.imports.add(local)
-    }
-  }
-
-  private exported(node: AnyNode): void {
-    if (node.source || node.exportKind === 'type') return
-    const of = asNode(node.declaration)
-    if (of) for (const name of this.declared(of)) this.exports.set(name, name)
-    for (const spec of asNodes(node.specifiers))
-      this.exports.set(nameOf(spec.local), nameOf(spec.exported))
-  }
-
-  /** Notes what a declaration makes, and gives the names. `or`: the name of a function without one. */
-  private declared(node: AnyNode, or?: string): string[] {
-    if (node.declare === true) return []
-    if (FUNCTIONS.test(node.type)) {
-      const id = asNode(node.id)
-      const name = id ? nameOf(id) : or
-      if (name === undefined) return []
-      this.functions.set(name, { name, at: id?.start ?? node.start, node })
-      return [name]
-    }
-    if (node.type === 'VariableDeclaration')
-      return asNodes(node.declarations).flatMap((d) => this.variable(d, node.kind))
-    if (node.type === 'ClassDeclaration' || node.type === 'TSEnumDeclaration')
-      this.others.add(nameOf(node.id))
-    return []
-  }
-
-  private variable(node: AnyNode, kind: unknown): string[] {
-    const id = asNode(node.id)
-    if (id?.type !== 'Identifier') {
-      each(id, (part) => {
-        if (part.type === 'Identifier') this.others.add(nameOf(part))
-      })
-      return []
-    }
-    const name = nameOf(id)
-    const init = asNode(node.init)
-    if (kind !== 'const' || !init) {
-      this.lets.add(name)
-      return [name]
-    }
-    const value = unwrapTs(init)
-    const isFunction = FUNCTIONS.test(value.type)
-    const to = isFunction ? this.functions : this.constants
-    to.set(name, { name, at: id.start, node: isFunction ? value : init })
-    return [name]
-  }
-}
-
-/** Calls `visit` for each node in `node`. */
-function each(node: unknown, visit: (node: AnyNode) => void): void {
-  if (Array.isArray(node)) for (const one of node) each(one, visit)
-  if (!isNode(node)) return
-  visit(node)
-  for (const [key, part] of Object.entries(node)) if (key !== 'parent') each(part, visit)
-}
-
-const parse = (file: string, source: string) =>
-  parseSync(file, source, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts' })
-
-function scan(file: string, source: string): Scanner {
-  const scanner = new Scanner()
-  const { program, errors } = parse(file, source)
-  const wrong = errors.find(({ severity }) => severity === 'Error')
-  if (wrong)
-    throw new PortableError(DUORYN.syntax(wrong.message), file, source, wrong.labels[0]?.start ?? 0)
-  for (const node of program.body) if (isNode(node)) scanner.statement(node)
-  return scanner
-}
-
-/** What the checker has to say before the functions of the file can be written. */
-export function questionsOf(file: string, source: string): Questions {
-  const { functions, constants } = scan(file, source)
-  const names = new Set<number>()
-  for (const { at, node } of [...functions.values(), ...constants.values()]) {
-    names.add(at)
-    each(node, (part) => {
-      if (part.type === 'Identifier') names.add(part.start)
-    })
-  }
-  return { source, names: [...names], functions: [...functions.values()].map(({ at }) => at) }
-}
-
-/** A function of the file, as it is before anyone knows whether what it calls has a Duoryn form. */
-interface Known {
-  readonly fn: Fn
-  readonly params: readonly Type[]
-  readonly gives: Type
-  /** The functions that it calls. */
-  readonly calls: ReadonlySet<string>
-  throws: boolean
-}
-
-/** Whether the form has a statement or a value of this kind. */
-function has(form: unknown, op: string): boolean {
-  if (typeof form !== 'object' || form === null) return false
-  if ('op' in form && form.op === op) return true
-  return Object.values(form).some((part) => has(part, op))
-}
-
-const isConst = (type: unknown): boolean => {
-  const name = asNode(type)?.typeName
-  return nameOf(name) === 'const'
-}
-
-class Writer {
-  private readonly known = new Map<string, Known>()
-  private readonly values = new Map<string, { value: Value; type: Type }>()
-  readonly stays = new Map<string, PortableError>()
+/** The files of an app, each of which becomes a module of its own with what it uses of the others. */
+class App {
+  private readonly units: Unit[] = []
+  private readonly bySource = new Map<Source, number>()
+  private readonly recursive = new Map<string, boolean>()
+  /** The functions that may give what is not theirs alone, with the place where they do. */
+  readonly shared = new Map<string, number>()
 
   constructor(
-    private readonly file: string,
-    private readonly source: string,
-    private readonly scan: Scan,
-    private readonly types: Types,
+    private readonly root: string,
+    sources: readonly Typed[],
+    /** Files that are only looked at for what they change. */
+    private readonly others: readonly Typed[],
+    /** Who calls the functions that a file exports. */
+    readonly callers: Callers,
   ) {
-    const { functions, constants } = scan
-    for (const item of functions.values())
-      this.attempt(item.name, () => this.known.set(item.name, this.walk(item)))
-    for (const item of constants.values())
-      this.attempt(item.name, () => this.values.set(item.name, this.constant(item)))
+    for (const [source] of sources) this.bySource.set(source, this.bySource.size)
+    const pathOf = ({ in: source, name }: Found): string => `${this.bySource.get(source)} ${name}`
+    for (const [source, types] of sources) this.units.push(new Unit(source, types, pathOf))
+    for (const unit of this.units) this.fixed(unit)
     // A function throws when it calls one that does.
+    const all = this.units.flatMap((unit) => [...unit.known.values()])
     for (let more = true; more; ) {
       more = false
-      for (const known of this.known.values()) {
-        if (known.throws || ![...known.calls].some((to) => this.known.get(to)?.throws)) continue
+      for (const known of all) {
+        if (known.throws || ![...known.calls].some((to) => this.knownOf(to)?.throws)) continue
         known.throws = true
         more = true
       }
     }
   }
 
-  private refuse(refusal: Refusal, at: number): never {
-    throw new PortableError(refusal, this.file, this.source, at)
-  }
-
-  /** Notes why `name` stays JavaScript when `run` finds a reason. */
-  private attempt(name: string, run: () => void): boolean {
-    try {
-      run()
-      return true
-    } catch (error) {
-      if (!(error instanceof PortableError)) throw error
-      this.stays.set(name, error)
-      return false
+  /** Leaves out the constants of `unit` whose value may be another one later. */
+  private fixed(unit: Unit): void {
+    for (const [name, { type }] of unit.values) {
+      const item = unit.source.scan.constants.get(name)
+      if (!item) continue
+      const own = this.units.map(({ source, types }): Typed => [source, types])
+      for (const [source, types] of [...own, ...this.others]) {
+        const change = source.changes.places.find((place) => {
+          const link = place.name === undefined ? undefined : linkOf(source, place.name)
+          const isIt = link
+            ? isFound(link) && link.in === unit.source && link.name === name
+            : source === unit.source && place.name === name
+          return mayChange(place, types, type, isIt)
+        })
+        if (!change) continue
+        const line = source.text.slice(0, change.at).split('\n').length
+        const where = source === unit.source ? `in line ${line}` : this.placed(source, line)
+        unit.attempt(name, () => unit.refuse(DUORYN.changed(name, where), item.at))
+        break
+      }
     }
   }
 
-  /** Runs `walk`, whose rules are those of all targets, and says what they mean for this one. */
-  private walked<T>(walk: () => T): T {
-    try {
-      return walk()
-    } catch (error) {
-      if (!(error instanceof PortableError)) throw error
-      const at = error.start
-      const name = /^[\w$]+/.exec(this.source.slice(at))?.[0] ?? ''
-      if (this.scan.imports.has(name)) return this.refuse(DUORYN.imported(name), at)
-      return this.refuse(shared({ rule: error.rule, text: error.reason }), at)
-    }
+  private placed({ file }: Source, line: number | undefined): string {
+    return `${relative(this.root, file).split(sep).join('/')}${line ? `, line ${line}` : ''}`
   }
 
-  private context(): EmitContext {
-    return {
-      file: this.file,
-      source: this.source,
-      uses: new Set(),
-      readStates: [],
-      written: true,
-    }
+  /** The file and the name that a path stands for. */
+  at(path: string): { unit: Unit; name: string } | undefined {
+    const [, index, name = ''] = /^(\d+) (.*)$/s.exec(path) ?? []
+    const unit = this.units[Number(index)]
+    return unit && { unit, name }
   }
 
-  private scope(): Scope {
-    const scope = new Scope()
-    const { functions, constants, imports, answers, lets, others } = this.scan
-    const bind = (names: Iterable<string>, binding: (name: string) => Binding): void => {
-      for (const name of names) scope.set(name, binding(name))
-    }
-    bind(imports, (name) => ({ kind: 'npm', source: name }))
-    bind(answers, (name) => ({ kind: 'builtin', name }))
-    bind(others, (name) => ({ kind: 'stays', name }))
-    bind(lets, (name) => ({ kind: 'state', rust: name, init: name }))
-    bind(constants.keys(), (name) => ({
-      kind: 'value',
-      at: { is: 'constant', path: name, kept: 'copied' },
-    }))
-    for (const { name, node } of functions.values()) {
-      const params: unknown[] = Array.isArray(node.params) ? node.params : []
-      scope.set(name, { kind: 'fn', path: name, async: node.async === true, params: params.length })
-    }
-    return scope
+  knownOf(path: string): Known | undefined {
+    const to = this.at(path)
+    return to?.unit.stays.has(to.name) ? undefined : to?.unit.known.get(to.name)
   }
 
-  /** What no function and no constant can have, whatever it does. */
-  private check(node: Node): void {
-    each(node, (part) => {
-      const assertion = part.type === 'TSAsExpression' && !isConst(part.typeAnnotation)
-      if (!assertion && !/^TS(NonNullExpression|TypeAssertion)$/.test(part.type)) return
-      const inner = asNode(part.expression)
-      const text = this.source.slice(inner?.end ?? part.start, part.end).trim()
-      this.refuse(DUORYN.assertion(text), part.start)
-    })
-    const quiet = /@ts-(ignore|expect-error)\b/.exec(this.source.slice(node.start, node.end))
-    if (quiet) this.refuse(DUORYN.silenced(quiet[0]), node.start + quiet.index)
-    const whole = this.source.indexOf('@ts-nocheck')
-    if (whole >= 0) this.refuse(DUORYN.silenced('@ts-nocheck'), whole)
-    const wrong = this.types.errors.find((e) => e.start >= node.start && e.start < node.end)
-    if (wrong) this.refuse(DUORYN.typeError(wrong.text), wrong.start)
+  /** Whether the function at `path` calls itself, or one that does, through any others. */
+  recurses(path: string, around: readonly string[] = []): boolean {
+    const known = this.recursive.get(path)
+    if (known !== undefined) return known
+    if (around.includes(path)) return true
+    const inside = [...around, path]
+    const does = [...(this.knownOf(path)?.uses ?? [])].some((to) => this.recurses(to, inside))
+    // Inside of a circle, the answer for the others is not known before all of it was seen.
+    if (does || around.length === 0) this.recursive.set(path, does)
+    return does
   }
 
-  private walk({ name, at, node }: Item): Known {
-    if (node.async === true || node.generator === true)
-      this.refuse(DUORYN.asyncFunction(), node.start)
-    if (at === node.start) this.refuse(DUORYN.unnamed(), at)
-    const signature = this.types.signature(at)
-    if (node.typeParameters || signature?.generic) this.refuse(DUORYN.generic(), at)
-    this.check(node)
-    if (!signature) return this.refuse(DUORYN.type('a function with several forms'), at)
-    const ctx = this.context()
-    const fn = this.walked(() => functionOf(ctx, this.scope(), node, name, false, undefined))
-    if (fn.params.length > 16) this.refuse(DUORYN.manyParams(), at)
-    const params = paramTypes(fn, signature.params)
-    return { fn, params, gives: signature.gives, calls: ctx.uses, throws: has(fn, 'throw') }
+  /** What to say in `from` of `path`, which stays JavaScript. */
+  stays(from: Unit, path: string): ReturnType<typeof DUORYN.staysJavaScript> {
+    const { unit = from, name = path } = this.at(path) ?? {}
+    const where = this.placed(unit.source, unit.stays.get(name)?.line)
+    return DUORYN.staysJavaScript(name, unit === from ? '' : where)
   }
 
-  private constant({ at, node }: Item): { value: Value; type: Type } {
-    this.check(node)
-    const type = this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at)
-    const value = this.walked(() =>
-      new Emitter(this.context(), { async: false, ret: [{ kind: 'own' }], island: false }).value(
-        node,
-        this.scope(),
-      ),
-    )
-    return { value, type }
-  }
-
-  /** The module, once nothing in it calls what stays JavaScript. */
-  write(): Pick<DuorynModule, 'code' | 'functions'> {
+  module(source: Source): DuorynModule {
+    const unit = this.units[this.bySource.get(source) ?? -1]
+    if (!unit) throw new Error(`${source.file} was not read.`)
     for (;;) {
-      const module = this.tried()
-      if (module) return module
+      const text = new ModuleText(this, unit).write()
+      // Without a text one more function turned out to stay JavaScript.
+      if (!text) continue
+      const stays = new Map(unit.stays)
+      // JavaScript only calls what the file exports.
+      for (const name of new Set(source.scan.exports.values())) {
+        const at = this.shared.get(unit.path(name))
+        if (at === undefined || this.callers === 'duoryn' || stays.has(name)) continue
+        stays.set(name, unit.error(DUORYN.givenBack(), at))
+      }
+      return { ...text, stays }
+    }
+  }
+}
+
+/** One try at the text of a module. */
+class ModuleText {
+  private readonly taken = new Set<string>()
+  private readonly functions = new Map<string, Called>()
+  /** The constants that something reads, by their path, with their name. */
+  private readonly held = new Map<string, string>()
+  private readonly written = new Set<string>()
+  private readonly helpers = new Set<HelperName>()
+  private readonly records: RecordName[] = []
+  private readonly code: string[] = []
+
+  constructor(
+    private readonly app: App,
+    private readonly unit: Unit,
+  ) {}
+
+  write(): Pick<DuorynModule, 'code' | 'functions'> | undefined {
+    const { exports, functions: all } = this.unit.source.scan
+    const locals = new Set(exports.values())
+    const paths = new Map(
+      [...all.keys()]
+        .filter((name) => locals.has(name) && !this.unit.stays.has(name))
+        .map((name) => [name, this.unit.path(name)] as const)
+        .filter(([, path]) => this.app.callers === 'duoryn' || !this.app.shared.has(path)),
+    )
+    const own = this.around(this.unit)
+    for (const path of paths.values()) own.called(path, 0)
+    const open = new Set(paths.values())
+    const { size } = this.app.shared
+    let whole = true
+    // What a function calls and reads joins these while they are written.
+    for (const [path, called] of this.functions) {
+      const to = this.app.at(path)
+      const known = this.app.knownOf(path)
+      if (!to || !known) continue
+      const ok = to.unit.attempt(to.name, () =>
+        this.code.push(functionCode(this.around(to.unit, path), known.fn, called, !open.has(path))),
+      )
+      whole = this.constants() && ok && whole
+    }
+    // What a function gives counts for those that call it, which may stand before it.
+    if (!whole || this.app.shared.size > size) return undefined
+    const parts = [...recordCode(own), ...helperCode(this.helpers), ...this.code]
+    return {
+      code: this.functions.size === 0 ? undefined : `${parts.join('\n\n')}\n`,
+      functions: new Map(
+        [...exports].flatMap(([name, local]) => {
+          const called = this.functions.get(paths.get(local) ?? '')
+          return called ? [[name, called]] : []
+        }),
+      ),
     }
   }
 
-  /** `undefined` when one more function turned out to stay JavaScript. */
-  private tried(): Pick<DuorynModule, 'code' | 'functions'> | undefined {
-    const { exports, functions: all } = this.scan
-    const taken = new Set<string>()
-    const functions = new Map<string, Called>()
-    const held = new Map<string, string>()
-    const written = new Set<string>()
-    const helpers = new Set<HelperName>()
-    const around: Around = {
-      types: this.types,
+  /** What a function or a constant of `unit` has around it in this module. `self`: the path of the function. */
+  private around(unit: Unit, self?: string): Around {
+    const { taken, helpers, records, functions, held } = this
+    return {
+      types: unit.types,
       taken,
       helpers,
-      records: [],
-      refuse: (refusal, at) => this.refuse(refusal, at),
-      called: (to, at) => {
-        const known = this.known.get(to)
-        if (!known || this.stays.has(to)) return this.refuse(DUORYN.staysJavaScript(to), at)
-        let called = functions.get(to)
+      records,
+      refuse: (refusal, at) => unit.refuse(refusal, at),
+      recurses: (path) =>
+        this.app.recurses(path) || (self !== undefined && this.app.recurses(self)),
+      shares: () => {
+        const at = self === undefined ? undefined : this.app.knownOf(self)?.fn.at
+        if (self !== undefined && at !== undefined) this.app.shared.set(self, at)
+      },
+      called: (path, at) => {
+        const [to, known] = [this.app.at(path), this.app.knownOf(path)]
+        if (!to || !known) return unit.refuse(this.app.stays(unit, path), at)
+        let called = functions.get(path)
         if (!called) {
           const { params, gives, throws } = known
-          called = { name: named('f_', to, taken), params, gives, throws }
-          functions.set(to, called)
+          const own = !this.app.shared.has(path)
+          called = { name: named('f_', to.name, taken), params, gives, throws, own }
+          functions.set(path, called)
         }
         return called
       },
       constant: (path, at) => {
-        const known = this.values.get(path)
-        if (!known || this.stays.has(path)) return this.refuse(DUORYN.staysJavaScript(path), at)
-        const name = held.get(path) ?? named('c_', path, taken)
+        const to = this.app.at(path)
+        const known = to?.unit.values.get(to.name)
+        if (!to || !known || to.unit.stays.has(to.name))
+          return unit.refuse(this.app.stays(unit, path), at)
+        const name = held.get(path) ?? named('c_', to.name, taken)
         held.set(path, name)
-        return { code: name, type: known.type }
+        return { code: name, type: known.type, made: true }
       },
     }
-    const roots = [...all.keys()].filter((name) => exports.has(name) && !this.stays.has(name))
-    for (const name of roots) around.called(name, 0)
-    const code: string[] = []
-    let whole = true
-    // What a function calls and reads joins these while they are written.
-    for (const [name, called] of functions) {
-      const known = this.known.get(name)
-      if (!known) continue
-      const ok = this.attempt(name, () =>
-        code.push(functionCode(around, known.fn, called, !exports.has(name))),
-      )
-      whole = this.constants(around, held, written, code) && ok && whole
-    }
-    if (!whole) return undefined
-    const parts = [...recordCode(around), ...helperCode(helpers), ...code]
-    return {
-      code: functions.size === 0 ? undefined : `${parts.join('\n\n')}\n`,
-      functions: new Map(roots.flatMap((name) => this.entry(name, functions))),
-    }
-  }
-
-  private entry(name: string, functions: ReadonlyMap<string, Called>): [string, Called][] {
-    const called = functions.get(name)
-    return called ? [[this.scan.exports.get(name) ?? name, called]] : []
   }
 
   /** Writes the constants that were read since the last time. */
-  private constants(
-    around: Around,
-    held: ReadonlyMap<string, string>,
-    written: Set<string>,
-    code: string[],
-  ): boolean {
+  private constants(): boolean {
     let whole = true
-    for (const [path, name] of held) {
-      const known = this.values.get(path)
-      const at = this.scan.constants.get(path)?.at
-      if (!known || at === undefined || written.has(name)) continue
-      written.add(name)
-      const ok = this.attempt(path, () =>
-        code.push(constantCode(around, name, known.value, known.type, at)),
+    for (const [path, name] of this.held) {
+      const to = this.app.at(path)
+      const known = to?.unit.values.get(to.name)
+      const at = to?.unit.source.scan.constants.get(to.name)?.at
+      if (!to || !known || at === undefined || this.written.has(name)) continue
+      this.written.add(name)
+      const ok = to.unit.attempt(to.name, () =>
+        this.code.push(constantCode(this.around(to.unit), name, known.value, known.type, at)),
       )
       whole &&= ok
     }
@@ -427,24 +259,47 @@ class Writer {
   }
 }
 
-/** The module of a file whose types are known. */
-export function writeDuoryn(file: string, source: string, types: Types): DuorynModule {
-  const writer = new Writer(file, source, scan(file, source), types)
-  const module = writer.write()
-  return { ...module, stays: writer.stays }
+/** The modules of the files `wanted`. `sources`: these and all files that they load. */
+export function writeDuoryn(
+  root: string,
+  sources: readonly Typed[],
+  wanted: readonly Source[],
+  others: readonly Typed[] = [],
+  callers: Callers = 'javascript',
+): Map<string, DuorynModule> {
+  const app = new App(root, sources, others, callers)
+  return new Map(wanted.map((source) => [source.file, app.module(source)]))
 }
 
-/** The modules of the app at `root` made of its `files`, which are given by their absolute path with their text. */
+/** The types in a file that TypeScript has not read. */
+const UNKNOWN: Types = { at: () => undefined, signature: () => undefined, errors: [] }
+
+/**
+ * The modules of the app at `root` made of its `files`, which are given by their absolute path with their text. The
+ * files that they import are read as well. Each module has all in it that its functions need. `others`: the rest of the
+ * app's code, which may change a constant that a function reads. `callers`: who calls what a file exports, as JavaScript sees
+ * whether it gets an object that it gave.
+ */
 export async function duorynModules(
   root: string,
   files: ReadonlyMap<string, string>,
+  others: readonly string[] = [],
+  callers: Callers = 'javascript',
 ): Promise<ReadonlyMap<string, DuorynModule>> {
-  const questions = new Map([...files].map(([file, source]) => [file, questionsOf(file, source)]))
-  const types = await askTypes(root, questions)
-  return new Map(
-    [...files].flatMap(([file, source]) => {
-      const known = types.get(file)
-      return known ? [[file, writeDuoryn(file, source, known)]] : []
-    }),
+  const all = new Files(root, files)
+  const wanted = [...files].map(([file, text]) => all.read(file, text))
+  const looked = others.flatMap((file) => all.look(file) ?? [])
+  const sources = all.sources()
+  const typed = looked.filter(({ file }) => /tsx?$/.test(file))
+  const types = await askTypes(
+    root,
+    new Map([
+      ...sources.map((of) => [of.file, questionsOf(of.text, of.scan, of.changes.names)] as const),
+      ...typed.map(
+        (of) => [of.file, { source: of.text, names: of.changes.names, functions: [] }] as const,
+      ),
+    ]),
   )
+  const withTypes = (source: Source): Typed => [source, types.get(source.file) ?? UNKNOWN]
+  return writeDuoryn(root, sources.map(withTypes), wanted, looked.map(withTypes), callers)
 }

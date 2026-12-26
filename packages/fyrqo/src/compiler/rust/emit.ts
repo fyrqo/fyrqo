@@ -75,6 +75,7 @@ import { BESIDE } from './rules/beside.ts'
 import { COMPONENTS, CONTEXT } from './rules/context.ts'
 import { FETCH } from './rules/fetch.ts'
 import { STORES } from './rules/stores.ts'
+import { sortKeys } from './sorting.ts'
 import { stateTransform } from './state.ts'
 import {
   type StoreMember,
@@ -263,19 +264,38 @@ export interface EmitContext {
   codecs?: boolean
   /** The object types the module declares, for the fields that hold a posted form. */
   types?: ObjectTypes
-  /** A long literal is written out as a short one is, for a target that has to know what is in it. */
-  written?: true
+  /**
+   * For a target that has a type for every value. A long literal is written out, so that it knows what is in it, and
+   * what Rust has no form for is walked as well: `while`, `forEach`, `sort`, what `catch` gives.
+   */
+  typed?: true
   /** What only the TypeScript runtime does as the code has it, for the build's warnings. Filled in. */
   tsOnly?: string[] | undefined
   /** The call of an expression that Rust refuses, where it can stay JavaScript beside the program. */
   beside?: Stay | undefined
 }
 
+/** The name of the method that `e` calls, `forEach` of `list.forEach(…)`. */
+const calledMethod = (e: Node): unknown => {
+  const callee = unwrapTs(e.callee)
+  return callee.type === 'MemberExpression' && !callee.computed ? callee.property.name : undefined
+}
+
+/** `e instanceof Error`, with the `Error` of JavaScript. */
+const isErrorTest = (e: Node, scope: Scope): boolean =>
+  e.operator === 'instanceof' && e.right.name === 'Error' && !scope.get('Error')
+
+/** What a `break` leaves. A `continue` only goes to a loop. */
+interface Breakable {
+  label: string
+  loop: boolean
+}
+
 /** Compiles expressions and statements of one function. */
 export class Emitter {
   private n = 0
-  /** The labels a `break` leaves: a switch's, or `null` where a `break` can't reach one. */
-  private breaks: (string | null)[] = []
+  /** What a `break` leaves, innermost last: a `switch` or a loop, or `null` where a `break` can't reach one. */
+  private breaks: (Breakable | null)[] = []
   /** The optional chains being emitted, innermost last: a `?.` that finds nullish leaves its chain with `undefined`. */
   private chains: { label: string; used: boolean }[] = []
   /** The calls of `error()`, `notFound()` and `redirect()` whose answer is not lost: see `keep`. */
@@ -809,6 +829,7 @@ export class Emitter {
       )
         return this.isoDate(obj, e, scope)
       if (isMethod(method)) return this.methodCall(e, callee, method, scope)
+      if (this.ctx.typed && method === 'sort') return this.sort(e, callee, scope)
       if (method === 'get') return leaf(formGet(this, e, callee, scope))
       const instead = PROMISE_METHODS.get(method)
       if (instead) this.waits(obj)
@@ -874,6 +895,11 @@ export class Emitter {
     if (global === 'Math.random') this.fail(e, VALUES.random())
     if (obj === 'Date' || obj === 'performance') this.fail(e, VALUES.dateMethod(global))
     if (obj === 'console') return leaf(`{ ${logged(this, e, scope, originIn(scope))} ${U} }`)
+    if (this.ctx.typed && global === 'Object.freeze') {
+      const [first, more] = this.args(e, scope)
+      // Nobody else has a literal, so nobody sees that it is frozen: what portable code makes never changes.
+      if (!more && (first?.op === 'record' || first?.op === 'list')) return first
+    }
     if (hasInstead(global))
       this.fail(e, lacking(global, `\`${global}()\` is not portable`, LANGUAGE.global))
     return undefined
@@ -986,6 +1012,8 @@ export class Emitter {
   }
 
   private binary(e: Node, scope: Scope): Value {
+    if (this.ctx.typed && isErrorTest(e, scope))
+      return { op: 'isError', value: this.value(e.left, scope), at: e.start }
     if (e.operator === 'in' || e.operator === 'instanceof')
       this.fail(
         e,
@@ -1031,7 +1059,7 @@ export class Emitter {
 
   /** A long literal, which goes into the program as data. `undefined` for any other. */
   private table(e: Node, scope: Scope): string | undefined {
-    if (this.ctx.written) return undefined
+    if (this.ctx.typed) return undefined
     const table = tableOf(e, (part) => this.constant(part, scope))
     if (!table) return undefined
     const json = rustStr(table.json)
@@ -1137,12 +1165,18 @@ export class Emitter {
     return `let ${rust} = ${used.code};`
   }
 
+  /** The callback that the method `name` is called with. */
+  private inPlace(e: Node, name: string): Node {
+    const cb = unwrapTs(e.arguments[0])
+    if (!cb || !isFn(cb)) return this.fail(e, VALUES.callbackForm(name))
+    if (cb.async) this.fail(cb, VALUES.asyncCallback())
+    return cb
+  }
+
   /** `list.map((item, index) => …)`. A callback is no value: what calls it runs its body in a loop. */
   private each(e: Node, callee: Node, way: Way, scope: Scope): Value {
     // `thisArg` means nothing to an arrow function; refuse it rather than drop it.
-    const cb = unwrapTs(e.arguments[0])
-    if (!cb || !isFn(cb)) this.fail(e, VALUES.callbackForm(way))
-    if (cb.async) this.fail(cb, VALUES.asyncCallback())
+    const cb = this.inPlace(e, way)
     const list = this.uid('__arr')
     const out = this.uid('__out')
     const index = this.uid('__i')
@@ -1317,7 +1351,12 @@ export class Emitter {
 
   /** Emits code a `break` can't leave (a loop body, a closure): it fails there instead. */
   private unbreakable<T>(emit: () => T): T {
-    this.breaks.push(null)
+    return this.looped(undefined, emit)
+  }
+
+  /** Emits the body of a loop, which a `break` leaves when the target has a `label` for it. */
+  private looped<T>(label: string | undefined, emit: () => T): T {
+    this.breaks.push(label === undefined ? null : { label, loop: true })
     try {
       return emit()
     } finally {
@@ -1361,6 +1400,8 @@ export class Emitter {
     const response = this.returnsResponse()
     const helpers = { result: this.uid('__try'), error: this.uid('__err') }
     const inside = (stmts: Node[], at: Scope, last: boolean): Step[] => {
+      // Statements like any others: what leaves them leaves what is around them.
+      if (this.ctx.typed) return this.steps(stmts, at)
       this.fn.ret.push({ kind: 'try', response, last })
       try {
         // The block is a closure: a `break` inside can't leave an enclosing switch.
@@ -1500,11 +1541,13 @@ export class Emitter {
         const item = this.uid('__it')
         const decl = s.left.type === 'VariableDeclaration' ? s.left.declarations[0].id : s.left
         const takes = this.bind(decl, held(item), inner)
-        const helpers = { list: this.uid('__arr'), item }
-        const steps = this.unbreakable(() => this.inner(s.body, inner))
+        const helpers = { list: this.uid('__arr'), item, index: undefined }
+        const label = this.ctx.typed && this.uid('__loop')
+        const steps = this.looped(label, () => this.inner(s.body, inner))
         this.checkIterable(s.right, scope)
         return {
           op: 'loop',
+          label,
           over: this.value(s.right, scope),
           helpers,
           takes,
@@ -1526,9 +1569,23 @@ export class Emitter {
       case 'TryStatement':
         return this.tryStmt(s, scope)
       case 'BreakStatement': {
-        const label = this.breaks.at(-1)
-        if (s.label || !label) return this.fail(s, LANGUAGE.breakLoop())
-        return { op: 'leave', label }
+        const out = this.breaks.at(-1)
+        if (s.label || !out) return this.fail(s, LANGUAGE.breakLoop())
+        return { op: out.loop ? 'stop' : 'leave', label: out.label }
+      }
+      case 'WhileStatement': {
+        if (!this.ctx.typed) return this.fail(s, lacks(s.type))
+        const label = this.uid('__loop')
+        const test = this.value(s.test, scope)
+        const steps = this.looped(label, () => this.inner(s.body, scope))
+        return { op: 'while', label, test, steps, at: s.start }
+      }
+      case 'ContinueStatement': {
+        // One in a `switch` goes on with the loop around it.
+        const around = this.breaks.slice(this.breaks.lastIndexOf(null) + 1)
+        const loop = around.reverse().find((b) => b?.loop)
+        if (s.label || !loop) return this.fail(s, lacks(s.type))
+        return { op: 'next', label: loop.label }
       }
       default:
         return this.fail(s, lacks(s.type))
@@ -1575,7 +1632,7 @@ export class Emitter {
     const cases: Node[] = s.cases
     const tests = cases.map((c) => (c.test ? this.value(c.test, scope) : undefined))
     const value = this.value(s.discriminant, scope)
-    this.breaks.push(helpers.label)
+    this.breaks.push({ label: helpers.label, loop: false })
     try {
       const bodies = cases.map((c, i) => ({
         test: tests[i],
@@ -1608,6 +1665,48 @@ export class Emitter {
       : { is: 'value', value: this.value(arg, scope) }
   }
 
+  /** `list.forEach((item, index) => …)`, a loop whose turn a `return` ends. */
+  private forEach(e: Node, scope: Scope): Step {
+    const cb = this.inPlace(e, 'forEach')
+    this.arity(e, 1, '.forEach()')
+    const label = this.uid('__loop')
+    const [item, index] = [this.uid('__item'), this.uid('__i')]
+    const over = this.value(unwrapTs(e.callee).object, scope)
+    const inner = scope.child()
+    const [ofItem, ofIndex]: Node[] = cb.params
+    const takes = [
+      ...this.bind(ofItem, held(item), inner),
+      ...this.bind(ofIndex, { op: 'position', name: index }, inner, { known: 'number' }),
+    ]
+    this.fn.ret.push({ kind: 'label', label, shown: false })
+    try {
+      const block = cb.body.type === 'BlockStatement' || cb.body.type === 'FunctionBody'
+      const steps = this.unbreakable(() =>
+        block ? this.steps(cb.body.body, inner.child()) : [this.exprStmt(cb.body, inner)],
+      )
+      const helpers = { list: this.uid('__arr'), item, index }
+      return { op: 'loop', label, over, helpers, takes, steps, at: e.start }
+    } finally {
+      this.fn.ret.pop()
+    }
+  }
+
+  /** `[...list].sort((a, b) => a.price - b.price)`. */
+  private sort(e: Node, callee: Node, scope: Scope): Value {
+    if (!isFresh(callee.object, scope)) this.fail(callee.property, VALUES.changesArray('sort'))
+    const keys = e.arguments.length === 0 ? undefined : sortKeys(this.inPlace(e, 'sort'))
+    return {
+      op: 'sort',
+      of: this.value(callee.object, scope),
+      keys: keys?.map(({ param, of, descending }) => {
+        const [item, inner] = [this.uid('__item'), scope.child()]
+        const takes = this.bind(param, held(item), inner)
+        return { item, takes, value: this.value(of, inner), descending }
+      }),
+      at: e.start,
+    }
+  }
+
   private exprStmt(e0: Node, scope: Scope): Step {
     const e = unwrapTs(withContextFields(e0, scope))
     switch (e.type) {
@@ -1619,7 +1718,9 @@ export class Emitter {
         this.unused = e
         return { op: 'do', value: this.value(e, scope) }
       case 'CallExpression':
-        return this.callStmt(e, scope)
+        return this.ctx.typed && calledMethod(e) === 'forEach'
+          ? this.forEach(e, scope)
+          : this.callStmt(e, scope)
       case 'UnaryExpression':
         if (e.operator === 'delete') return { op: 'do', value: this.unary(e, scope) }
         if (e.operator === 'void') return this.exprStmt(e.argument, scope)

@@ -199,10 +199,13 @@ function applyLocale(config: FyrqoConfig, service: ResolvedService, i18n: Servic
   }
 }
 
-function checkAliases({ port, host, tls, runtime, routes, backend, server }: ServiceConfig) {
+function checkAliases(named: ServiceConfig) {
+  const { port, host, tls, runtime, system, routes, backend, server } = named
   if (routes && backend?.routes) throw new Error('Set routes or backend.routes once per named app')
   if (runtime !== undefined && backend?.runtime !== undefined)
     throw new Error('Set runtime or backend.runtime once per named app')
+  if (system !== undefined && backend?.system !== undefined)
+    throw new Error('Set system or backend.system once per named app')
   for (const [key, value] of Object.entries({ port, host, tls })) {
     if (value !== undefined && server && Object.hasOwn(server, key))
       throw new Error(`Set ${key} or server.${key} once per named app`)
@@ -229,6 +232,7 @@ export function serviceConfig(
     host,
     tls,
     runtime,
+    system,
     routes: filter,
     i18n,
     ...named
@@ -238,7 +242,11 @@ export function serviceConfig(
   checkAliases(entry)
   const first = overlay(base, { ...start, routes: typed })
   const local = overlay(named, {
-    backend: { ...(runtime ? { runtime } : {}), ...(filter ? { routes: filter } : {}) },
+    backend: {
+      ...(runtime ? { runtime } : {}),
+      ...(system ? { system } : {}),
+      ...(filter ? { routes: filter } : {}),
+    },
     server: {
       ...(port === undefined ? {} : { port }),
       ...(host === undefined ? {} : { host }),

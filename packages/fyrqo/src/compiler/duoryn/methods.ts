@@ -3,6 +3,7 @@
 import type { Value } from '../targets/form.ts'
 import { FLAG, listOf, missing, NUMBER, TEXT, type Type, typeText } from '../targets/types.ts'
 import { text } from './names.ts'
+import { itemsOf } from './origin.ts'
 import type { Code, Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { asText, joined, type Of, there } from './values.ts'
@@ -66,7 +67,7 @@ function onText(given: Given): Code {
     case 'split':
       if (!written(args[0]))
         argument(given, '`.split()` takes a written text here, which is not empty.')
-      return { code: `${code}.split(${part(given)})`, type: listOf(TEXT) }
+      return { code: `${code}.split(${part(given)})`, type: listOf(TEXT), own: true }
     case 'replaceAll':
       return { code: replaced(given), type: TEXT }
     case 'repeat':
@@ -140,9 +141,9 @@ function onList(given: Given, of: Type): Code {
     case 'join':
       return { code: joinedText(given, of), type: TEXT }
     case 'slice':
-      return { code: sliced(given), type }
+      return { code: sliced(given), type, ...itemsOf(on) }
     case 'reverse':
-      return { code: `${code}.reversed()`, type }
+      return { code: `${code}.reversed()`, type, ...itemsOf(on) }
     case 'concat': {
       const others = args.map((arg) => {
         const value = p.value(arg, arg.op === 'list' ? type : of)

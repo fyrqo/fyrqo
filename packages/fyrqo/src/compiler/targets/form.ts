@@ -139,6 +139,10 @@ export type Value =
   | { op: 'error'; error: Failure; at: number }
   /** What a `catch` gets of the error in the helper `name`. */
   | { op: 'caught'; name: string }
+  /** `value instanceof Error` */
+  | { op: 'isError'; value: Value; at: number }
+  /** A list in the order of its `keys`, the first of them first. Without any, its comparison is no order of numbers. */
+  | { op: 'sort'; of: Value; keys: readonly SortedBy[] | undefined; at: number }
   /** Code that has no operation here yet: the Rust of it. */
   | { op: 'rust'; code: string }
 
@@ -168,6 +172,14 @@ export interface EachHelpers {
   item: string
   /** What `reduce` has so far. */
   total: string | undefined
+}
+
+/** A number of each item that a list is sorted by. `takes`: gives the callback's parameter its value, from `item`. */
+export interface SortedBy {
+  item: string
+  takes: readonly Step[]
+  value: Value
+  descending: boolean
 }
 
 /** An item of a list. `spread`: `...value`, all that `value` gives when it is iterated. */
@@ -257,15 +269,22 @@ export type Step =
       otherwise: readonly Step[] | undefined
     }
   | { op: 'block'; steps: readonly Step[] }
-  /** `for (const item of over)`. `takes` gives the pattern its values, from the helper `item`. */
+  /**
+   * `for (const item of over)`. `takes` gives the pattern its values, from the helper `item`. `label`: for a `stop` and a
+   * `next`, when the target has them. `index`: of `over.forEach((item, index) => …)`, a `return` of which ends the turn.
+   */
   | {
       op: 'loop'
+      label: string | undefined
       over: Value
-      helpers: { list: string; item: string }
+      helpers: { list: string; item: string; index: string | undefined }
       takes: readonly Step[]
       steps: readonly Step[]
       at: number
     }
+  | { op: 'while'; label: string; test: Value; steps: readonly Step[]; at: number }
+  /** `break` and `continue` of the loop with this label. */
+  | { op: 'stop' | 'next'; label: string }
   /** The tests run in order. From the case that fits, or the one without a test, the steps run on until a `leave`. */
   | {
       op: 'switch'

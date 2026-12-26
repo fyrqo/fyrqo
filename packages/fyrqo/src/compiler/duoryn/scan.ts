@@ -1,0 +1,205 @@
+/** What stands at the top of a TypeScript file: its functions and constants, and what it takes from other files. */
+
+import { type Program, parseSync } from 'oxc-parser'
+import { type AnyNode, asNode, asNodes, isNode, unwrapTs } from '../ast.ts'
+import type { Node } from '../rust/emit.ts'
+import type { Questions } from '../targets/checker.ts'
+import { PortableError } from '../targets/errors.ts'
+import { DUORYN } from './rules.ts'
+
+/** A function or a constant at the top of the file. */
+export interface Item {
+  readonly name: string
+  /** Where its name is, which the checker is asked about. */
+  readonly at: number
+  readonly node: Node
+}
+
+/** What a file takes from another one: the name `imported` of `source`, or all of it. */
+export interface Taken {
+  readonly source: string
+  /** `undefined`: `import * as all`, `export * from`. */
+  readonly imported: string | undefined
+}
+
+export interface Scan {
+  /** The syntax of the whole file. */
+  readonly program: Program
+  readonly functions: Map<string, Item>
+  readonly constants: Map<string, Item>
+  /** The names in the file of what it exports, by the name outside. */
+  readonly exports: Map<string, string>
+  /** What comes from other files, by the name in this one. */
+  readonly imports: Map<string, Taken>
+  /** What it exports of other files, by the name outside. */
+  readonly passed: Map<string, Taken>
+  /** The files that it exports all of. */
+  readonly all: string[]
+  /** What `fyrqo/server` gives. */
+  readonly answers: Set<string>
+  readonly lets: Set<string>
+  /** Classes and enums, constants made by a pattern, and a default export that is no function. */
+  readonly others: Set<string>
+}
+
+const FUNCTIONS = /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/
+
+export const nameOf = (v: unknown): string => {
+  const node = asNode(v)
+  return typeof node?.name === 'string' ? node.name : String(node?.value)
+}
+
+class Scanner implements Scan {
+  readonly functions = new Map<string, Item>()
+  constructor(readonly program: Program) {
+    for (const node of program.body) if (isNode(node)) this.statement(node)
+  }
+
+  readonly constants = new Map<string, Item>()
+  readonly exports = new Map<string, string>()
+  readonly imports = new Map<string, Taken>()
+  readonly passed = new Map<string, Taken>()
+  readonly all: string[] = []
+  readonly answers = new Set<string>()
+  readonly lets = new Set<string>()
+  readonly others = new Set<string>()
+
+  private statement(node: AnyNode): void {
+    switch (node.type) {
+      case 'ImportDeclaration':
+        if (node.importKind !== 'type') this.imported(node)
+        return
+      case 'ExportNamedDeclaration':
+        this.exported(node)
+        return
+      case 'ExportDefaultDeclaration': {
+        const of = asNode(node.declaration)
+        if (!of) return
+        if (of.type === 'Identifier') this.exports.set('default', nameOf(of))
+        else {
+          const [name = 'default'] = this.declared(of, 'default')
+          if (!this.functions.has(name)) this.others.add(name)
+          this.exports.set('default', name)
+        }
+        return
+      }
+      case 'ExportAllDeclaration':
+        if (node.exportKind !== 'type') this.everything(node)
+        return
+      default:
+        this.declared(node)
+    }
+  }
+
+  private imported(node: AnyNode): void {
+    const source = String(asNode(node.source)?.value)
+    for (const spec of asNodes(node.specifiers)) {
+      if (spec.importKind === 'type') continue
+      const local = nameOf(spec.local)
+      const imported =
+        spec.type === 'ImportNamespaceSpecifier'
+          ? undefined
+          : spec.type === 'ImportDefaultSpecifier'
+            ? 'default'
+            : nameOf(spec.imported)
+      const answer = source === 'fyrqo/server' && /^(error|notFound)$/.test(imported ?? '')
+      if (answer && local === imported) this.answers.add(local)
+      else this.imports.set(local, { source, imported })
+    }
+  }
+
+  private exported(node: AnyNode): void {
+    if (node.exportKind === 'type') return
+    const from = asNode(node.source)
+    const of = asNode(node.declaration)
+    if (of) for (const name of this.declared(of)) this.exports.set(name, name)
+    for (const spec of asNodes(node.specifiers)) {
+      if (spec.exportKind === 'type') continue
+      const [local, name] = [nameOf(spec.local), nameOf(spec.exported)]
+      if (from) this.passed.set(name, { source: String(from.value), imported: local })
+      else this.exports.set(name, local)
+    }
+  }
+
+  private everything(node: AnyNode): void {
+    const source = String(asNode(node.source)?.value)
+    const as = asNode(node.exported)
+    if (as) this.passed.set(nameOf(as), { source, imported: undefined })
+    else this.all.push(source)
+  }
+
+  /** Notes what a declaration makes, and gives the names. `or`: the name of a function without one. */
+  private declared(node: AnyNode, or?: string): string[] {
+    if (node.declare === true) return []
+    if (FUNCTIONS.test(node.type)) {
+      const id = asNode(node.id)
+      const name = id ? nameOf(id) : or
+      if (name === undefined) return []
+      this.functions.set(name, { name, at: id?.start ?? node.start, node })
+      return [name]
+    }
+    if (node.type === 'VariableDeclaration')
+      return asNodes(node.declarations).flatMap((d) => this.variable(d, node.kind))
+    if (node.type !== 'ClassDeclaration' && node.type !== 'TSEnumDeclaration') return []
+    const name = node.id ? nameOf(node.id) : (or ?? '')
+    this.others.add(name)
+    return [name]
+  }
+
+  private variable(node: AnyNode, kind: unknown): string[] {
+    const id = asNode(node.id)
+    if (id?.type !== 'Identifier') {
+      const names: string[] = []
+      each(id, (part) => {
+        if (part.type === 'Identifier') names.push(nameOf(part))
+      })
+      for (const one of names) this.others.add(one)
+      return names
+    }
+    const name = nameOf(id)
+    const init = asNode(node.init)
+    if (kind !== 'const' || !init) {
+      this.lets.add(name)
+      return [name]
+    }
+    const value = unwrapTs(init)
+    const isFunction = FUNCTIONS.test(value.type)
+    const to = isFunction ? this.functions : this.constants
+    to.set(name, { name, at: id.start, node: isFunction ? value : init })
+    return [name]
+  }
+}
+
+/** Calls `visit` for each node in `node`. */
+export function each(node: unknown, visit: (node: AnyNode) => void): void {
+  if (Array.isArray(node)) for (const one of node) each(one, visit)
+  if (!isNode(node)) return
+  visit(node)
+  for (const [key, part] of Object.entries(node)) if (key !== 'parent') each(part, visit)
+}
+
+/** The syntax of a file, and what stands at the top of it. */
+export function scan(file: string, source: string): Scan {
+  const lang = /\.[cm]?ts$/.test(file) ? 'ts' : file.endsWith('.tsx') ? 'tsx' : 'jsx'
+  const { program, errors } = parseSync(file, source, { lang })
+  const wrong = errors.find(({ severity }) => severity === 'Error')
+  if (wrong)
+    throw new PortableError(DUORYN.syntax(wrong.message), file, source, wrong.labels[0]?.start ?? 0)
+  return new Scanner(program)
+}
+
+/** What the checker has to say before the functions of the file can be written. */
+export function questionsOf(
+  source: string,
+  { functions, constants }: Scan,
+  more: readonly number[] = [],
+): Questions {
+  const names = new Set(more)
+  for (const { at, node } of [...functions.values(), ...constants.values()]) {
+    names.add(at)
+    each(node, (part) => {
+      if (part.type === 'Identifier') names.add(part.start)
+    })
+  }
+  return { source, names: [...names], functions: [...functions.values()].map(({ at }) => at) }
+}

@@ -1,4 +1,5 @@
 import { browserCompile } from './compile.ts'
+import { withDom } from './globals.ts'
 
 /**
  * `fyrqo/test/dom`: preload it (`bunfig.toml`: `[test] preload = ["fyrqo/test/dom"]`) to render components in
@@ -20,23 +21,8 @@ export async function registerDom(root = process.cwd()): Promise<void> {
       : undefined
   if (!reg || (typeof reg !== 'object' && typeof reg !== 'function'))
     throw new Error('[fyrqo/test] happy-dom has no GlobalRegistrator')
-  // The runtime's own network classes stay: server code in the same test run uses them.
-  const keep = [
-    'Request',
-    'Response',
-    'Headers',
-    'fetch',
-    'URL',
-    'URLSearchParams',
-    'AbortController',
-    'AbortSignal',
-    'ReadableStream',
-  ]
-  const native: [string, unknown][] = keep.map((k) => [k, Reflect.get(globalThis, k)])
-  if (!Reflect.get(reg, 'isRegistered')) {
-    const register: unknown = Reflect.get(reg, 'register')
-    if (typeof register === 'function') register.call(reg, { url: 'http://localhost/' })
-  }
-  for (const [k, v] of native) Reflect.set(globalThis, k, v)
+  const register: unknown = Reflect.get(reg, 'register')
+  if (!Reflect.get(reg, 'isRegistered') && typeof register === 'function')
+    withDom(() => register.call(reg, { url: 'http://localhost/' }))
   Bun.plugin(browserCompile(root))
 }

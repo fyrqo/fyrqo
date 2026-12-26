@@ -2,28 +2,32 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
+import { ANSWER, PLAIN, readError } from '../../src/compiler/duoryn/errors.ts'
+import { Files } from '../../src/compiler/duoryn/links.ts'
 import {
+  type Callers,
   type DuorynModule,
   duorynModules,
-  questionsOf,
   writeDuoryn,
 } from '../../src/compiler/duoryn/module.ts'
 import { DUORYN_RULES } from '../../src/compiler/duoryn/rules.ts'
+import { questionsOf } from '../../src/compiler/duoryn/scan.ts'
 import { askTypes } from '../../src/compiler/targets/checker.ts'
 import { type Type, typeText } from '../../src/compiler/targets/types.ts'
+import { wrongStatus } from '../../src/router/answers.ts'
 import { EDGE_NAMES, EDGES } from './duoryn-edges.ts'
 import { CALLS, EXAMPLES } from './duoryn-examples.ts'
 
 const root = resolve(import.meta.dir, '../..')
 
 /** The modules of these files, which the compiler is asked about at once. */
-async function modules(sources: readonly string[]): Promise<DuorynModule[]> {
+async function modules(sources: readonly string[], callers?: Callers): Promise<DuorynModule[]> {
   const files = new Map(sources.map((source, i) => [join(root, `example-${i}.ts`), source]))
-  return [...(await duorynModules(root, files)).values()]
+  return [...(await duorynModules(root, files, [], callers)).values()]
 }
 
-async function moduleOf(source: string): Promise<DuorynModule> {
-  const [module] = await modules([source])
+async function moduleOf(source: string, callers?: Callers): Promise<DuorynModule> {
+  const [module] = await modules([source], callers)
   if (!module) throw new Error('The compiler gave nothing.')
   return module
 }
@@ -103,7 +107,7 @@ export const denied = (n: number) => { if (n > 1) throw error(403, \`no \${n}\`)
     lines(
       'private fn f_need(_n: Float) -> Result<Float> {',
       '    if (_n < 0.0) {',
-      '        return Err("below")',
+      String.raw`        return Err(("\u0002" + "below"))`,
       '    }',
       '    return Ok(_n)',
       '}',
@@ -119,12 +123,101 @@ export const denied = (n: number) => { if (n > 1) throw error(403, \`no \${n}\`)
   ])
 })
 
+test('no text of an error can make another one of it', () => {
+  const read = (text: string) => readError(text, false)
+  for (const text of ['', '400 a', `${ANSWER}400 a`, `${PLAIN}a`, ANSWER, ' ']) {
+    expect(read(PLAIN + text)).toEqual({ is: 'error', message: text })
+    expect(read(`${ANSWER}404 ${text}`)).toEqual({ is: 'answer', status: 404, message: text })
+    // Duoryn ended the function itself: whatever it says, it is no answer.
+    expect(readError(text, true)).toEqual({ is: 'stopped', message: text })
+  }
+  for (const text of ['', 'a', '400 a', '1 2', ANSWER, `${ANSWER}400`])
+    expect(read(text)).toEqual({ is: 'error', message: text })
+  // The number that the code gave, which is then no status of a response in JavaScript either.
+  for (const status of [99, 600, -1, 1e21, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const thrown = read(`${ANSWER}${status} a`)
+    expect(thrown).toEqual({ is: 'answer', status, message: 'a' })
+    if (thrown.is === 'answer') expect(wrongStatus(thrown)).toBeInstanceOf(RangeError)
+  }
+  expect(read(`${ANSWER}200.5 a`)).toEqual({ is: 'answer', status: 200.5, message: 'a' })
+})
+
+/** Functions that JavaScript gets something of its own back from, and others that always make what they give. */
+const GIVES_BACK = [
+  'xs',
+  'xs[0]',
+  '[xs[0]]',
+  '[...xs]',
+  'xs.filter((x) => x.n > 1)',
+  'xs.find((x) => x.n > 1)',
+  'xs.map((x) => ({ x }))',
+  'xs.map((x) => { if (x.n > 1) return x; return { n: 1, tags: [] } })',
+  'xs.flatMap((x) => [x])',
+  'xs.map((x) => x.tags)',
+  'xs.map((x) => ({ ...x }))',
+  'xs.reduce((a, x) => (x.n > 1 ? x : a), { n: 1, tags: [] as string[] })',
+  '{ all: xs.slice(1) }',
+  'xs.length > 1 ? xs[1] : null',
+  'xs[1] ?? { n: 1, tags: [] }',
+  'BASE',
+  'BASE.tags',
+  'through(xs)',
+  'through(xs)[0]',
+  '[...xs].sort((a, b) => a.n - b.n)',
+  '(() => 1) && xs',
+]
+const MAKES = [
+  'xs.length',
+  'xs.map((x) => x.n)',
+  'xs.map((x) => ({ n: x.n, tags: [...x.tags] }))',
+  'xs.flatMap((x) => x.tags)',
+  'xs[0]?.tags.slice(1)',
+  '[...BASE.tags].reverse()',
+  "BASE.tags.filter((t) => t !== 'a')",
+  "'a,b'.split(',')",
+  'fresh(xs)',
+  '{ n: BASE.n, all: [[1]] }',
+]
+
+test('JavaScript gets no copy of what it gave, and Duoryn may', async () => {
+  const file = (code: string): string => `interface T { n: number; tags: string[] }
+const BASE: T = { n: 1, tags: ['a'] }
+const through = (xs: T[]) => xs
+const fresh = (xs: T[]) => through(xs).map((x) => x.n)
+export function f(xs: T[]) { ${code} }
+export const g = (xs: T[]) => String(f(xs) === null)`
+  const statements = [
+    'let a: T[] = []; for (const x of xs) a = [...a, x]; return a',
+    'let a: T[] = []; let b: T[] = []; for (const x of xs) { b = a; a = xs; if (x.n > 1) return b } return []',
+    'let a: T | null = null; xs.forEach((x) => { a = x }); return [a]',
+    'const { tags } = BASE; return tags',
+    'const [first] = xs; return first',
+  ]
+  const codes = [...GIVES_BACK.map((code) => `return ${code}`), ...statements]
+  const back = await modules(codes.map(file))
+  for (const [i, code] of codes.entries()) {
+    expect([code, back[i]?.functions.has('f')]).toEqual([code, false])
+    expect(back[i]?.stays.get('f')?.line).toBe(5)
+  }
+  const makes = [
+    ...MAKES.map((code) => `return ${code}`),
+    'let a: number[] = []; for (const x of xs) a = [...a, x.n]; return a',
+  ]
+  const own = await modules(makes.map(file))
+  for (const [i, code] of makes.entries()) expect([code, own[i] && why(own[i])]).toEqual([code, {}])
+  const inside = await moduleOf(file('return xs'), 'duoryn')
+  expect([...inside.functions.keys()]).toEqual(['f', 'g'])
+})
+
 test('what the caller has to know of a function', async () => {
-  const module = await moduleOf(`
+  const module = await moduleOf(
+    `
 interface Item { name: string; note?: string }
 function first(items: Item[], or: Item | null): Item | null { return items[0] ?? or }
 export { first as head }
-export default function count(n = 1): void { if (n > 2) throw new Error('many') }`)
+export default function count(n = 1): void { if (n > 2) throw new Error('many') }`,
+    'duoryn',
+  )
   const told = [...module.functions].map(([name, { name: code, params, gives, throws }]) => {
     const text = (type: Type): string => typeText(type)
     return [name, code, params.map(text), text(gives), throws]
@@ -185,7 +278,7 @@ export function b(xs: string[]): string { let v: string | null = 'a'; ${change};
 })
 
 test('all that is compared with Duoryn, where a compiler is, has a form in it', async () => {
-  const [examples, edges] = await modules([EXAMPLES, EDGES])
+  const [examples, edges] = await modules([EXAMPLES, EDGES], 'duoryn')
   expect(examples && why(examples)).toEqual({})
   expect([...(examples?.functions.keys() ?? [])].sort()).toEqual(Object.keys(CALLS).sort())
   expect(edges && why(edges)).toEqual({})
@@ -196,6 +289,10 @@ const REFUSED: readonly (readonly [string, string])[] = [
   // JavaScript adds numbers here when the callback has run.
   [
     'export function f(n: number) { let v: string | null = "a"; const m = [n].map((x) => { v = null; return x }); return v + n + m.length }',
+    'This may be missing (string | null)',
+  ],
+  [
+    'export function f(xs: number[]) { let v: string | null = "a"; xs.forEach(() => { v = null }); return v + 1 + xs.length }',
     'This may be missing (string | null)',
   ],
   // The place of `a` depends on whether it was there.
@@ -221,10 +318,117 @@ const REFUSED: readonly (readonly [string, string])[] = [
   ['export const f = (t: string | null) => t! + "a"', '`!` tells TypeScript a type'],
   ['// @ts-nocheck\nexport const f = (n: number) => n.nope', '`@ts-nocheck` hides'],
   [
-    'export const f = (n: number) => { while (n > 1) n--; return n }',
-    'Duoryn has no form for this: `while`.',
+    'export const f = (n: number) => { for (let i = 0; i < n; i++) {} return n }',
+    'Duoryn has no form for this: `for (;;)`.',
+  ],
+  // An order only when both sides read the same of one item each, and nothing in it can throw.
+  ...[
+    'a.x - b.y',
+    'a.x - a.y',
+    'a.x - a.x',
+    'a.x + b.y - (b.x + a.y)',
+    'b.x < a.x ? 1 : -1',
+    'need(a.x) - need(b.x)',
+    'a.x - b.x || 1',
+  ].map(
+    (by) =>
+      [
+        `const need = (n: number) => { if (n > 1) throw new Error('a'); return n }\nexport const f = (all: { x: number; y: number }[]) => [...all].sort((a, b) => ${by}).length`,
+        'Sort by numbers of the items',
+      ] as const,
+  ),
+  ['export const f = (xs: string[]) => [...xs].sort().join()', 'Sort by numbers of the items'],
+  [
+    'export const f = (xs: number[]) => xs.sort((a, b) => a - b).length',
+    'Duoryn has no form for this: `.reverse()` of a list that has a name.',
+  ],
+  // What an object from outside has besides the fields of its type would show.
+  ...['p', '[p]', '{ all: [p] }', '{ ...p }', 'p.x > 1 ? p : { x: 1 }', 'own(p)'].map(
+    (value) =>
+      [
+        `const own = (p: { x: number }) => p\nexport const f = (p: { x: number }) => JSON.stringify(${value})`,
+        'JavaScript may pass an object with more fields',
+      ] as const,
+  ),
+  // The `return` ends the turn of `forEach`, from inside of another loop.
+  [
+    'export const f = (xs: number[]) => { let n = 0; xs.forEach((x) => { for (const y of xs) { if (y > x) return; n++ } }); return n }',
+    'Let the callback end in one `if` and `else`',
+  ],
+  [
+    `export const f = (n: number) => { try { if (n > 1) throw new Error('a') } catch (e) { return e instanceof Error ? e.name : '' } return '' }`,
+    'An error is no value in Duoryn',
+  ],
+  // A recursion that goes too deep: its error is one that `catch` gets in JavaScript.
+  [
+    'const g = (n: number): number => { if (n < 0) throw new Error("a"); return n }\nexport const f = (n: number): number => { try { g(n) } catch { return 0 } return n > 9 ? 1 : f(n + 1) }',
+    'JavaScript gives `catch` an error when a recursion goes too deep',
   ],
 ]
+
+test('an error goes to the `try` around it, out of every loop between', async () => {
+  const module = await moduleOf(`
+const need = (n: number): number => { if (n < 0) throw new Error('below'); return n }
+export function f(xs: number[]): string {
+  let t = ''
+  for (const x of xs) {
+    try {
+      if (x === 1) continue
+      for (const y of xs) t += need(y - x)
+    } catch (e) {
+      t += e instanceof Error ? e.message : String(e)
+    }
+  }
+  return t
+}
+export function g(xs: { n: number }[]): string {
+  let i = 0
+  while (i < 9) i++
+  return JSON.stringify([...xs].sort((a, b) => b.n - a.n).map((x) => ({ n: x.n, i })))
+}`)
+  // Only a function that lets an error out gives a `Result`.
+  expect(module.functions.get('f')?.throws).toBe(false)
+  expect(functionIn(module, 'f')).toBe(
+    lines(
+      'fn f_f(_xs: List<Float>) -> Text {',
+      '    var _t = ""',
+      '    for _x in _xs {',
+      '        var _error = None<Text>()',
+      '        var _exit = 0',
+      '        while true {',
+      '            if (_x == 1.0) {',
+      '                _exit = 1',
+      '                break',
+      '            }',
+      '            for _y in _xs {',
+      '                _t = (_t + js_number((match f_need((_y - _x)) { Ok(_value) { _value } Err(_reason) { _error = Some(_reason); break } })))',
+      '            }',
+      '            if _error.isSome() { break }',
+      '            break',
+      '        }',
+      '        if _exit == 1 {',
+      '            continue',
+      '        }',
+      '        if _error.isSome() {',
+      '            _t = (_t + js_message(js_sure(_error)))',
+      '        }',
+      '    }',
+      '    return _t',
+      '}',
+    ),
+  )
+  expect(functionIn(module, 'g')).toBe(
+    lines(
+      'fn f_g(_xs: List<R_fields>) -> Text {',
+      '    var _i = 0.0',
+      '    while (_i < 9.0) {',
+      '        _i = (_i + 1.0)',
+      '    }',
+      String.raw`    return ("[" + _xs.sortedBy(_b => ((-_b.f_n) + 0.0)).map(_x => R_fields_2 { f_n: _x.f_n, f_i: _i }).map(_item => (match 0 { else { let _all = _item; ("{" + [("\"n\":" + js_json(_all.f_n)), ("\"i\":" + js_json(_all.f_i))].join(",") + "}") } })).join(",") + "]")`,
+      '}',
+    ),
+  )
+})
 
 test('what would differ from JavaScript is refused', async () => {
   const all = await modules(REFUSED.map(([code]) => code))
@@ -241,10 +445,11 @@ test('a `case` that runs on, in an app whose TypeScript allows it', async () => 
   switch (n) { case 1: t += 'a'; case 2: t += 'b' }
   return t
 }`
-  const types = (await askTypes(root, new Map([[file, questionsOf(file, source)]]))).get(file)
+  const read = new Files(root, new Map()).read(file, source)
+  const types = (await askTypes(root, new Map([[file, questionsOf(source, read.scan)]]))).get(file)
   if (!types) throw new Error('The checker gave nothing.')
-  const module = writeDuoryn(file, source, { ...types, errors: [] })
-  expect(why(module)).toEqual({
+  const module = writeDuoryn(root, [[read, { ...types, errors: [] }]], [read]).get(file)
+  expect(module && why(module)).toEqual({
     f: '3: End each `case` that does something with one `break` or `return`.',
   })
 })

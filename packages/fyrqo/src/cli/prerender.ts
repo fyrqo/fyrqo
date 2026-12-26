@@ -55,6 +55,46 @@ export async function prerenderList(
   paths?: readonly RulesByPath[],
 ): Promise<PrerenderPage[]> {
   const pages: PrerenderPage[] = []
+  for (const { pattern, value, endpoint, seed, action } of prerenderRoutes(routes, paths)) {
+    if (action) {
+      log(
+        `prerender: ${pattern} has an \`action\` (form posts need the server), so it isn't prerendered`,
+      )
+      continue
+    }
+    const at = (path: string): PrerenderPage => ({
+      path,
+      route: pattern,
+      ...(endpoint ? { endpoint } : {}),
+      ...(seed ? { seed } : {}),
+    })
+    const entries = prerenderEntries(value)
+    if (!pattern.includes('[')) pages.push(at(pattern))
+    else if (entries) for (const p of await entries()) pages.push(at(buildPath(pattern, p)))
+    else
+      log(
+        `prerender: ${pattern} is dynamic and names no params (\`prerender = { entries }\`): it renders on its first request`,
+      )
+  }
+  return pages
+}
+
+/** A page or GET endpoint whose rules say `prerender`. */
+interface PrerenderRoute {
+  pattern: string
+  /** What the module exports as `prerender`. */
+  value: Parameters<typeof prerenderEntries>[0]
+  endpoint: boolean
+  /** It has `revalidate`. */
+  seed: boolean
+  /** A page that takes form posts, which only the server can answer. */
+  action: boolean
+}
+
+function* prerenderRoutes(
+  routes: readonly RouteDef[],
+  paths?: readonly RulesByPath[],
+): Generator<PrerenderRoute> {
   for (const route of routes) {
     const leaves = [
       { mod: route.page, endpoint: false, target: 'page' },
@@ -63,28 +103,40 @@ export async function prerenderList(
     for (const { mod, endpoint, target } of leaves) {
       const rules = mod ? buildRules(route, target, paths) : undefined
       if (!mod || !rules?.prerender) continue
-      if (!endpoint && route.page?.action) {
-        log(
-          `prerender: ${route.pattern} has an \`action\` (form posts need the server), so it isn't prerendered`,
-        )
-        continue
+      yield {
+        pattern: route.pattern,
+        value: mod.prerender,
+        endpoint,
+        seed: rules.revalidate !== undefined,
+        action: !endpoint && !!route.page?.action,
       }
-      const at = (path: string): PrerenderPage => ({
-        path,
-        route: route.pattern,
-        ...(endpoint ? { endpoint } : {}),
-        ...(rules.revalidate === undefined ? {} : { seed: true }),
-      })
-      const entries = prerenderEntries(mod.prerender)
-      if (!route.pattern.includes('[')) pages.push(at(route.pattern))
-      else if (entries) for (const p of await entries()) pages.push(at(buildPath(route.pattern, p)))
-      else
-        log(
-          `prerender: ${route.pattern} is dynamic and names no params (\`prerender = { entries }\`): it renders on its first request`,
-        )
     }
   }
-  return pages
+}
+
+/**
+ * For a Rust server that can't be started here: the routes with `prerender`, which it renders at each request instead.
+ * What is made of the finished pages, the sitemap and the preview images, no server makes: an app with them stops here.
+ */
+export async function leaveOut(
+  serverEntry: string,
+  clientDir: string,
+  { system, og }: { system: string; og: boolean },
+): Promise<string[]> {
+  const { routes, options }: ServerEntry = await import(freshModule(serverEntry))
+  const found = [...prerenderRoutes(routes, options?.rules)].filter(({ action }) => !action)
+  const { i18n } = options ?? {}
+  const lost = [
+    ...(og ? ['the preview images of `og`'] : []),
+    ...(i18n?.site && i18n.routing !== 'none' && !existsSync(join(clientDir, 'sitemap.xml'))
+      ? ['the sitemap of `i18n.site`']
+      : []),
+  ]
+  if (lost.length && found.some(({ endpoint }) => !endpoint))
+    throw new Error(
+      `The server is for ${system} and can't be started here, so its pages with \`prerender\` can't be made now, and ${lost.join(' and ')} would be missing. Build on ${system}, for example while its container image is made.`,
+    )
+  return [...new Set(found.map(({ pattern }) => pattern))]
 }
 
 /** The Rust build's binary: it renders the pages instead of the TS handler. */

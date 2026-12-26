@@ -1,7 +1,7 @@
 //! Handlers that stay JavaScript as a whole, asked over a socket. `scripts/parity-beside.ts` compares what they answer
 //! with the TypeScript server.
 
-use super::{Files, get, kill, options, pid, until};
+use super::{Files, get, in_time, kill, options, pid, until};
 use fyrqo::app::{EndpointModule, after_fn, handler_fn};
 use fyrqo::{App, Route, Value};
 use fyrqo_server::Running;
@@ -313,33 +313,23 @@ async fn a_handler_gets_the_whole_trace() {
 /// when the JavaScript has closed it.
 #[test]
 fn visitors_that_leave_at_any_moment_hold_nothing() {
-    // Workers that spin run no timer: only another thread can tell.
-    let (done, ended) = std::sync::mpsc::channel();
-    let running = std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().unwrap();
-        runtime.block_on(async {
-            let site = Arc::new(Site::plain("leaving").await);
-            let visitors = (0..64_u64).map(|n| tokio::spawn(visitor(site.clone(), n)));
-            let calls = futures_util::future::join_all((0..64).map(|n| tokio::spawn(caller(site.clone(), n))));
-            let answers: usize = futures_util::future::join_all(visitors).await.into_iter().map(|n| n.unwrap()).sum();
-            assert!(answers > 500, "{answers} answers");
-            let dropped: usize = calls.await.into_iter().map(|n| n.unwrap()).sum();
-            assert!(dropped > 500, "{dropped} dropped");
-            assert_eq!(get(&site.server, "/shared").await.0, 200);
-            assert_eq!(site.post("/text", "still here".into()).await, (200, "still here".into()));
-            let stopping = Instant::now();
-            Arc::into_inner(site).unwrap().server.stop().await;
-            assert!(stopping.elapsed() < Duration::from_secs(3), "{:?}", stopping.elapsed());
-        });
-        let _ = done.send(());
+    in_time(Duration::from_secs(60), async || {
+        let site = Arc::new(Site::plain("leaving").await);
+        let visitors = (0..64_u64).map(|n| tokio::spawn(visitor(site.clone(), n)));
+        let calls = futures_util::future::join_all((0..64).map(|n| tokio::spawn(caller(site.clone(), n))));
+        let answers: usize = futures_util::future::join_all(visitors).await.into_iter().map(|n| n.unwrap()).sum();
+        assert!(answers > 500, "{answers} answers");
+        let dropped: usize = calls.await.into_iter().map(|n| n.unwrap()).sum();
+        assert!(dropped > 500, "{dropped} dropped");
+        assert_eq!(get(&site.server, "/shared").await.0, 200);
+        assert_eq!(site.post("/text", "still here".into()).await, (200, "still here".into()));
+        let stopping = Instant::now();
+        Arc::into_inner(site).unwrap().server.stop().await;
+        assert!(stopping.elapsed() < Duration::from_secs(3), "{:?}", stopping.elapsed());
     });
-    if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = ended.recv_timeout(Duration::from_secs(60)) {
-        panic!("the server hangs");
-    }
-    running.join().unwrap();
 }
 
-fn random(seed: &mut u64, below: u64) -> u64 {
+pub(super) fn random(seed: &mut u64, below: u64) -> u64 {
     *seed ^= *seed << 13;
     *seed ^= *seed >> 7;
     *seed ^= *seed << 17;

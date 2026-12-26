@@ -39,6 +39,8 @@ export { fileTranslationStore } from './i18n/file-store.ts'
 
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
+import { checkSystem } from './languages/hosts.ts'
+import { SYSTEMS, type System } from './languages/systems.ts'
 import { type DataConfig, resolveData } from './native-data.ts'
 import type { OgOptions } from './og.ts'
 import { withBuildLists } from './options.ts'
@@ -65,6 +67,7 @@ import {
 } from './services.ts'
 import type { TypeScriptOptions } from './sources.ts'
 
+export type { System } from './languages/systems.ts'
 export type { Isolation, ServiceConfig, ServiceOptions } from './service-types.ts'
 
 export type Runtime = 'ts' | 'rust'
@@ -171,6 +174,8 @@ export interface Adapter {
   serverTarget?: 'node' | 'bun' | 'browser'
   /** Runtimes this adapter can deploy. Default `['ts']`. */
   runtimes?: Runtime[]
+  /** The system the host runs, when it is always the same one. */
+  system?: System
   build: (ctx: AdapterContext) => Promise<void>
   /**
    * Files of the host, relative to `srcDir`, that run only on the server (Cloudflare: the Worker's own module,
@@ -270,6 +275,17 @@ export interface DuorynOptions {
    * `FYRQO_DUORYN`, then `duoryn` on the PATH.
    */
   compiler?: string
+  /**
+   * The most processes that run the functions beside a server, where Duoryn is a program of its own. Each has one call
+   * at a time. One starts with the first call, and more when all are busy. Default: the processors, less the tenth that
+   * the server leaves free (`server.reserve`).
+   */
+  processes?: number
+  /**
+   * Milliseconds one call may take there. Then its process is ended and the call fails. `false`: no limit but the
+   * day after which a program ends a call by itself. Default 30000. WebAssembly runs in the server's own thread, where nothing can stop a call.
+   */
+  timeLimit?: number | false
 }
 
 /** Building the Rust runtime. */
@@ -292,6 +308,12 @@ export interface BackendOptions {
   /** `ts` (default) or `rust`. Chosen at build time; `--runtime` / `FYRQO_RUNTIME` override it. */
   runtime?: Runtime
   /**
+   * The system the server runs on, when it is not the one of the machine that builds: `linux-x64`, `linux-arm64`, the
+   * same with `-musl` (Alpine), `macos-x64`, `macos-arm64`, `windows-x64` or `windows-arm64`. `--system` overrides it.
+   * It decides how the functions in `.duo` files and the Rust code are built.
+   */
+  system?: System
+  /**
    * Which routes this build serves: `include` first (none: every route), then `exclude`. A path is a base (`/api` is
    * `/api` and everything under it), `*` one segment, `{ path, exact: true }` that path alone. A route left out is not
    * built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at
@@ -306,6 +328,12 @@ export interface BackendOptions {
    * build stops there, for an app that must not need Bun.
    */
   javascript?: 'beside' | 'refuse'
+  /**
+   * Rust runtime: how many processes of a program beside the server run: Bun, with the code that stays JavaScript.
+   * Default 1. A call goes to the one with the fewest at work. Each has the modules of the app, and what they keep,
+   * for itself.
+   */
+  processes?: number
   /** Cross-origin access for browsers on other origins. Off unless set. */
   cors?: CorsOptions | false
 }
@@ -928,9 +956,12 @@ export interface ResolvedConfig {
   idempotency?: { ttl?: number }
   backend: {
     runtime: Runtime
+    /** The system the server was asked to be built for. */
+    system?: System
     routes: SpecRouteLists | undefined
     crate: string
     javascript: 'beside' | 'refuse'
+    processes: number
     cors: CorsOptions | false
   }
   server: ServerOptions
@@ -1002,6 +1033,8 @@ export interface ResolvedConfig {
 export interface ConfigOverrides {
   resources?: Resources
   runtime?: string | undefined
+  /** `--system`. */
+  system?: string | undefined
   /** `--allow-host`: names besides `dev.hosts`. */
   hosts?: string[] | undefined
   /** `fyrqo build --include / --exclude`: besides `backend.routes`. */
@@ -1039,13 +1072,30 @@ function pick<T extends string>(
 export function resolveBackend(
   backend: BackendOptions | undefined,
   overrides: ConfigOverrides = {},
-): { runtime: Runtime } {
+): { runtime: Runtime; system?: System } {
   const runtime =
     pick<Runtime>('--runtime', overrides.runtime, RUNTIMES) ??
     pick<Runtime>(d.ENV_RUNTIME, readEnv(d.ENV_RUNTIME), RUNTIMES) ??
     backend?.runtime ??
     d.RUNTIME
-  return { runtime }
+  const system = pick<System>('--system', overrides.system, SYSTEMS) ?? backend?.system
+  return { runtime, ...(system ? { system } : {}) }
+}
+
+/** What only a Rust server has. */
+const rustBackend = (backend: BackendOptions | undefined) => ({
+  crate: backend?.crate ?? d.RUST_CRATE,
+  javascript: backend?.javascript ?? d.BACKEND_JAVASCRIPT,
+  processes: backend?.processes ?? d.BACKEND_PROCESSES,
+})
+
+/** Fails when the adapter has not this runtime, or a system of its own. */
+function checkTarget(
+  adapter: Adapter | undefined,
+  target: ReturnType<typeof resolveBackend>,
+): void {
+  checkAdapter(adapter, target.runtime)
+  checkSystem(adapter, target)
 }
 
 /** `backend.routes` as the runtimes read it: each path an object, `exact` spelled out. */
@@ -1694,10 +1744,11 @@ async function resolveConfig(
   service?: string,
 ): Promise<ResolvedConfig> {
   const { config, plugins, oldKeys, idempotency } = resolvePlugins(input, root)
-  const { runtime } = resolveBackend(config.backend, overrides)
+  const target = resolveBackend(config.backend, overrides)
+  const { runtime } = target
   const routes = routeLists(withBuildLists(config.backend?.routes, overrides.routes))
   const workspace = Object.keys(input.services ?? {}).length > 0
-  if (!workspace) checkAdapter(config.adapter, runtime)
+  if (!workspace) checkTarget(config.adapter, target)
   if (!workspace && isNative(runtime) && config.portable === false)
     throw new Error(
       '[fyrqo] `portable: false` apps run on the TS runtime only. Set `portable: true` (and fix what the check reports) to build for Rust.',
@@ -1726,10 +1777,9 @@ async function resolveConfig(
     ...(idempotency ? { idempotency } : {}),
     ...(oldKeys.length > 0 ? { oldKeys } : {}),
     backend: {
-      runtime,
+      ...target,
       routes,
-      crate: config.backend?.crate ?? d.RUST_CRATE,
-      javascript: config.backend?.javascript ?? d.BACKEND_JAVASCRIPT,
+      ...rustBackend(config.backend),
       cors,
     },
     ...serviceResources(config, root, workDir, assetsPrefix, overrides, service),

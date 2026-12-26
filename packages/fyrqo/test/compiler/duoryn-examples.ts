@@ -103,6 +103,43 @@ export function sparse(xs: (number | null)[]): number { return xs.filter((x) => 
 export function longText(n: number): string { let s = ''; for (const c of 'abc') { s += c.repeat(2) + n } return s }
 export function quoted() { return { 'a-b': 1, 'ü': 2 } }
 export function counted(xs: number[]): string { let last: number | null = null; const n = xs.map((x) => { last = x; return x }).length; return \`\${last ?? 'none'} \${n}\` }
+interface Thing { id: number; name: string; note?: string; tags: string[]; ok: boolean }
+const PRICES = Object.freeze({ small: 3, big: 9.5 })
+const MIXED = { a: 'x', c: [1, NaN], d: { e: true } }
+const above = (n: number): number => { if (n < 0) throw new Error(\`below \${n}\`); if (n > 90) throw notFound(); return n }
+export function steps(n: number): number { let i = 0; let sum = 0; while (true) { i++; if (i > n) break; if (i === 3) continue; sum += i } return sum }
+export function square(n: number): number { let i = 0; while (true) { i++; if (i * i > n) return i } }
+export function passing(xs: number[]): number[] { let out: number[] = []; let i = 0; while (i < xs.length) { const x = xs[i] ?? 0; i++; switch (x) { case 1: continue; case 2: break; default: out = [...out, x] } if (x === 7) break } return out }
+export function turns(xs: number[]): string { let t = ''; xs.forEach((x, i) => { if (x < 0) return; if (x === 5) { t += 'five'; return } t += \`\${i}:\${x},\` }); return t }
+export function lastOk(xs: Thing[]): string | null { let last: string | null = null; xs.forEach((x) => { if (x.ok) last = x.name }); return last }
+export function added(xs: number[]): number { let n = 0; xs.forEach((x) => { n += above(x) }); return n }
+export function byParts(xs: Thing[]): Thing[] { return [...xs].sort((a, b) => a.name.split('a').length - b.name.split('a').length || b.id - a.id) }
+export function down(xs: number[]): number[] { return xs.map((x) => x).sort((x, y) => { return y - x }) }
+export function message(n: number): string { try { return String(above(n)) } catch (e) { return e instanceof Error ? e.message : String(e) } }
+export function attempts(xs: number[]): string { let t = ''; for (const x of xs) { try { if (x === 1) continue; if (x === 2) break; for (const y of xs) { if (y === 77) throw error(418, \`tea \${x}\`); if (y > 60) break } t += above(x); if (x === 3) return \`\${t}!\` } catch (e) { t += \`[\${(e as Error).message}]\`; if (t !== '' && x === 91) throw e } } return t }
+export function nestedTry(xs: number[]): number { let n = 0; try { n = xs.map((x) => above(x) + 1).reduce((a, b) => a + b, 0); n = xs.filter((x) => above(x) > 2).length + n } catch { n = n - 1 } return n }
+export function tryInTry(n: number): number { try { try { if (n > 2) throw new Error('in'); return above(n) } catch (e) { if (n > 5) throw e; return above(-n) } } catch { return -99 } }
+export function tryWhile(n: number): number { let i = n; try { while (above(i) > 0) { i = i - 7 } } catch (e) { return i } return 1000 }
+export function jsonOf(n: number, t: string, xs: (number | null)[], f: boolean): string { return JSON.stringify({ n, t, xs, f, 'a "b"': [t, 'é🎉\\n'], deep: { t: [{ n }] } }) }
+export function jsonText(t: string): string { return JSON.stringify(t) + JSON.stringify(MIXED) }
+export function jsonList(xs: Thing[]): string { const all = xs.map((x) => ({ id: x.id, note: x.note })); return JSON.stringify(all) }
+export function fieldLists(): string { return \`\${Object.keys(PRICES).join()} \${Object.values(PRICES).join()}\` }
+const three = (a: number, b: number, c: number): number => a * 100 + b * 10 + c
+export function orRead(a: string, xs: string[]): string { let v = a; const r = v || xs.map((x) => { v = x; return v }).join(); return r + '/' + v }
+export function orReadAfter(a: string, xs: string[]): string { let v = a; const r = (v || 'e') + xs.map((x) => { v = x + v; return v }).join() + (v || 'n'); return r }
+export function nullRead(a: string | null, xs: string[]): string { let v: string | null = a; const r = v ?? xs.map((x) => { v = x; return x }).join(); return \`\${r}/\${v ?? 'none'}\` }
+export function andRead(a: number, xs: number[]): number[] { let v = a; const r = v && xs.map((x) => { v += x; return v }).reduce((s, x) => s + x, 0); return [r, v] }
+export function sumRead(a: number, xs: number[]): number[] { let v = a; const r = v + xs.map((x) => { v = v * 2 + x; return v }).length + v; const t = v - xs.filter((x) => { v = x; return true }).length; return [r, t, v] }
+export function askRead(a: number, xs: number[]): string { let v = a; const r = v === xs.map((x) => { v = x; return x }).length; return \`\${v}\${xs.map((x) => { v++; return v }).join('')}\${v}\${r}\` }
+export function partsRead(a: number, xs: number[]): { p: number; q: number[]; r: number } { let v = a; return { p: v, q: xs.map((x) => { v += x; return v }), r: v } }
+export function argsRead(a: number, xs: number[]): number { let v = a; return three(v, xs.map((x) => { v += x; return v }).length, v) }
+export function forGiven(xs: number[]): number[] { let l = xs; let n = 0; for (const x of l) { l = l.slice(1).concat(x, x); n += x; if (l.length > 9) l = [] } return [n, l.length] }
+export function eachGiven(xs: number[]): number[] { let l = xs; let n = 0; l.forEach((x, i) => { l = [...l, x]; n += i }); const m = l.map((x) => { l = []; return x }); return [n, l.length, m.length] }
+export function whileGiven(xs: number[]): number { let l = xs; let n = 0; while (l.length > 0) { n = n * 2 + (l[0] ?? 0); l = l.slice(1) } return n }
+export function ties(xs: number[]): string { return xs.map((x) => \`\${x.toFixed()} \${x.toFixed(1)} \${x.toFixed(2)}\`).join('|') }
+export function told(kind: number, status: number, text: string): string { if (kind === 1) throw new Error(text); if (kind === 2) throw error(status === 0 ? 1 / status : status, text); if (kind === 3) throw notFound(text); return text }
+export function retold(kind: number, status: number, text: string): string { try { return told(kind, status, text) } catch (e) { if (status === 0) throw e; return (e as Error).message } }
+export function looseJson(a: string | undefined, b: number | undefined): string { return JSON.stringify({ a, c: [{ b, d: JSON.stringify({ b }) }] }) + JSON.stringify({ a }) }
 `
 
 const line = (name: string, cents: number, quantity: number, note?: string) => ({
@@ -120,6 +157,67 @@ const TREE = {
   ],
 }
 const LINKED = { value: 1, kids: [], next: { value: 2, kids: [{ value: 3.25, kids: [] }] } }
+
+const thing = (id: number, name: string, ok: boolean, note?: string) => ({
+  id,
+  name,
+  ...(note === undefined ? {} : { note }),
+  tags: [],
+  ok,
+})
+const THINGS = [
+  thing(1, 'b', true),
+  thing(2, 'aba', false, 'n'),
+  thing(3, 'c', true),
+  thing(4, 'xa', true, ''),
+  thing(5, 'ca', false),
+]
+const SOME = [
+  [],
+  [1, 2, 3],
+  [5, -1, 7, 1, 2],
+  [0, -0, 9, 60, 3],
+  [91, 4],
+  [4, 91, 5],
+  [6, 77, 3],
+  [3],
+  [8, -4, 3, 1],
+].map((xs) => [xs])
+const READS = [
+  ['', ['a', 'b']],
+  ['x', ['a']],
+  ['', []],
+]
+const COUNTS = [
+  [0, [1, 2]],
+  [3, [1, 2, 5]],
+  [1, []],
+]
+/** Halves, of which some are halves in their digits alone. */
+export const TIES = [
+  0.5, 1.5, 2.5, -0.5, -1.5, -2.5, 1.005, 1.045, 8.345, 0.05, 0.25, 0.35, 1e20, 1e21, 0, -0, -1e-7,
+  1e-7,
+]
+/** Texts that a visitor could send to make another error of one: with a mark, with digits, with both. */
+const FORGED = [
+  '',
+  '400 a',
+  ' ',
+  '\u0001',
+  '\u0001400 a',
+  '\u0002',
+  '\u0002b',
+  '\u0001\u0002 c',
+  '\u0001 ',
+  'é 🎉',
+]
+const ERRORS = [1, 2, 3].flatMap((kind) =>
+  [0, 404, 99, 600, 200.5, -1, 1e21].flatMap((status) =>
+    FORGED.map((text) => [kind, status, text]),
+  ),
+)
+/** Each character that JSON may write in another way, and many that it does not. */
+const ODD = Array.from({ length: 0x300 }, (_, i) => String.fromCharCode(i)).join('')
 
 /** The arguments of each call, by the name of the function. */
 export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = {
@@ -269,4 +367,41 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
     [1, []],
   ],
   listLength: [[[]], [['a']]],
+  steps: [[0], [2], [6]],
+  square: [[0], [9], [50]],
+  passing: SOME,
+  turns: SOME,
+  lastOk: [[THINGS], [[]]],
+  added: SOME,
+  byParts: [[THINGS], [[]]],
+  down: SOME,
+  message: [[1], [-1], [95]],
+  attempts: SOME,
+  nestedTry: SOME,
+  tryInTry: [[0], [1], [-1], [3], [6]],
+  tryWhile: [[0], [20], [21], [99]],
+  jsonOf: [[1, 'a"\\', [1, null, -0, 1e21], true]],
+  jsonText: [[ODD], ['\u2028\ufeff\uffff🎉']],
+  jsonList: [[THINGS]],
+  fieldLists: [[]],
+  orRead: READS,
+  orReadAfter: READS,
+  nullRead: [...READS, [null, ['a', 'b']], [null, []]],
+  andRead: COUNTS,
+  sumRead: COUNTS,
+  askRead: COUNTS,
+  partsRead: COUNTS,
+  argsRead: COUNTS,
+  forGiven: SOME,
+  eachGiven: SOME,
+  whileGiven: SOME,
+  ties: [[TIES]],
+  told: ERRORS,
+  looseJson: [
+    ['x', 1],
+    [undefined, 0],
+    ['', undefined],
+    [undefined, undefined],
+  ],
+  retold: ERRORS,
 }

@@ -1,0 +1,170 @@
+/** What a name of another file of the app is: `import { rate } from './rates.ts'`, also through `export … from`. */
+
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { dirname, resolve, sep } from 'node:path'
+import { PortableError } from '../targets/errors.ts'
+import type { Refusal } from '../targets/rule.ts'
+import { Changes } from './changes.ts'
+import { DUORYN } from './rules.ts'
+import { type Scan, scan, type Taken } from './scan.ts'
+
+/** A file of the app, read. */
+export interface Source {
+  readonly file: string
+  readonly text: string
+  readonly scan: Scan
+  readonly changes: Changes
+  /** The files that its imports load. */
+  readonly loads: Map<string, Source | Refusal>
+}
+
+/** A name at the top of a file. */
+export interface Found {
+  readonly in: Source
+  readonly name: string
+}
+
+export const isFound = (link: Found | Refusal): link is Found => 'in' in link
+
+const PACKAGE = /[\\/]node_modules[\\/]/
+
+/** The ends of a file's name that an import may leave out. */
+const ENDS = ['', '.tsx', '.ts', '/index.tsx', '/index.ts']
+
+const CODE = /\.[cm]?[jt]sx?$/
+
+function sourceOf(file: string, text: string): Source {
+  const read = scan(file, text)
+  return {
+    file,
+    text,
+    scan: read,
+    changes: new Changes(read.program, read),
+    loads: new Map(),
+  }
+}
+
+/** Reads files, and the ones that they import. */
+export class Files {
+  private readonly known = new Map<string, Source | Refusal>()
+
+  /** The folder of the app, also by the name that a link to it stands for. */
+  private readonly roots: readonly string[]
+
+  constructor(
+    root: string,
+    /** The text of the files that is compiled, which may be another one than on the disk. */
+    private readonly given: ReadonlyMap<string, string>,
+  ) {
+    const real = existsSync(root) ? realpathSync(root) : root
+    this.roots = [root, real].map((folder) => `${resolve(folder)}${sep}`)
+  }
+
+  /** The file, which is one that the build compiles. Its mistakes are the caller's to hear of. */
+  read(file: string, text: string): Source {
+    // An import of another file may have led here.
+    const before = this.known.get(file)
+    if (before && 'scan' in before) return before
+    const source = sourceOf(file, text)
+    this.known.set(file, source)
+    const { imports, passed, all } = source.scan
+    const from = [...imports.values(), ...passed.values()].map((taken) => taken.source)
+    for (const spec of new Set([...from, ...all])) source.loads.set(spec, this.load(file, spec))
+    return source
+  }
+
+  /** Reads a file of the app for what it changes. `undefined`: it was read already, or is no code. */
+  look(file: string): Source | undefined {
+    if (this.known.has(file) || !CODE.test(file) || file.endsWith('.d.ts')) return undefined
+    const text = this.given.get(file) ?? readFileSync(file, 'utf8')
+    const source = sourceOf(file, text)
+    for (const { name = '' } of source.changes.places) {
+      const taken = source.scan.imports.get(name)
+      if (taken) source.loads.set(taken.source, this.load(file, taken.source))
+    }
+    return source
+  }
+
+  /** All files that were read. */
+  sources(): Source[] {
+    return [...this.known.values()].filter((known) => 'scan' in known)
+  }
+
+  private load(from: string, spec: string): Source | Refusal {
+    const file = this.fileOf(from, spec)
+    if (!file || !this.roots.some((root) => file.startsWith(root)) || PACKAGE.test(file))
+      return DUORYN.fromPackage(spec)
+    const known = this.known.get(file)
+    if (known) return known
+    if (!/\.tsx?$/.test(file) || file.endsWith('.d.ts')) return DUORYN.fromOther(spec)
+    try {
+      return this.read(file, this.given.get(file) ?? readFileSync(file, 'utf8'))
+    } catch (error) {
+      if (!(error instanceof PortableError)) throw error
+      const wrong = DUORYN.fromBroken(spec, error.reason)
+      this.known.set(file, wrong)
+      return wrong
+    }
+  }
+
+  /** The file that an import loads: the one that the bundler takes, or else one that is only given. */
+  private fileOf(from: string, spec: string): string | undefined {
+    try {
+      return Bun.resolveSync(spec, dirname(from))
+    } catch {
+      const base = resolve(dirname(from), spec)
+      return spec.startsWith('.')
+        ? ENDS.map((end) => base + end).find((file) => this.given.has(file))
+        : undefined
+    }
+  }
+}
+
+/** What `taken` names in `from`. */
+function follow(
+  from: Source,
+  { source, imported }: Taken,
+  seen: ReadonlySet<string>,
+): Found | Refusal {
+  if (imported === undefined) return DUORYN.wholeFile(source)
+  const to = from.loads.get(source)
+  if (!to) return DUORYN.fromPackage(source)
+  if (!('scan' in to)) return to
+  return exportOf(to, imported, source, seen)
+}
+
+/** The export `name` of `of`, which an import calls `source`. */
+function exportOf(
+  of: Source,
+  name: string,
+  source: string,
+  before: ReadonlySet<string>,
+): Found | Refusal {
+  const { exports, imports, passed, all } = of.scan
+  const key = `${of.file}\n${name}`
+  // Two files that export all of each other.
+  if (before.has(key)) return DUORYN.noExport(name, source)
+  const seen = new Set([...before, key])
+  const local = exports.get(name)
+  if (local !== undefined) {
+    const again = imports.get(local)
+    return again ? follow(of, again, seen) : { in: of, name: local }
+  }
+  const named = passed.get(name)
+  if (named) return follow(of, named, seen)
+  if (name === 'default') return DUORYN.noExport(name, source)
+  const found = all
+    .map((from) => follow(of, { source: from, imported: name }, seen))
+    .filter(isFound)
+  const [first] = found
+  // Two different ones are none, as in JavaScript.
+  return first && found.every((one) => one.in === first.in && one.name === first.name)
+    ? first
+    : DUORYN.noExport(name, source)
+}
+
+/** What the name `local` of a file is, which it imports. */
+export const linkOf = (of: Source, local: string): Found | Refusal | undefined => {
+  const taken = of.scan.imports.get(local)
+  return taken && follow(of, taken, new Set())
+}

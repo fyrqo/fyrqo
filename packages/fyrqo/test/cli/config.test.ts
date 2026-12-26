@@ -78,6 +78,7 @@ describe('loadConfig', () => {
       routes,
       crate: 'server',
       javascript: 'beside',
+      processes: 1,
       cors: { origins: ['https://a.dev'] },
     })
     expect(c.app.routes).toEqual(routes)

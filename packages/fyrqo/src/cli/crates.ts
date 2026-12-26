@@ -6,6 +6,7 @@
  * - the Rust runtime calls them directly (compiled TS links the crate).
  * Arguments and results are JSON (serde), so the calls behave the same everywhere.
  */
+
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BunPlugin } from 'bun'
@@ -29,6 +30,8 @@ import {
   serdeItems,
   splitTop,
 } from './data-types.ts'
+import { foreignSystem } from './languages/hosts.ts'
+import { isWindows, type System, thisSystem } from './languages/systems.ts'
 import { ADDON_DEPENDENCIES, ADDON_LIB, addonLoader } from './rust-addon.ts'
 import { type RustHalf, type RustHalfSource, readRustHalves, rustHalves } from './rust-plugins.ts'
 import { wantsRequest } from './rust-results.ts'
@@ -358,7 +361,7 @@ function scan(from: AppCrate, target?: RustTarget): CrateInfo | undefined {
 export function rustTarget(
   config: Pick<ResolvedConfig, 'adapter' | 'backend'>,
 ): RustTarget | undefined {
-  if (config.adapter?.serverTarget !== 'browser') return 'host'
+  if (config.adapter?.serverTarget !== 'browser') return foreignSystem(config) ?? 'host'
   return config.backend.runtime === 'rust' ? undefined : 'wasm'
 }
 
@@ -740,20 +743,6 @@ export function rustImportPlugin(crates: CrateInfo[], loader: RustLoader): BunPl
   }
 }
 
-/** Browser bundles can't call Rust functions (they run on the server). */
-export function rustClientGuard(): BunPlugin {
-  return {
-    name: 'fyrqo:rust-client',
-    setup(build) {
-      build.onResolve({ filter: /^rust:/ }, (args) => {
-        throw new Error(
-          `${args.importer}: \`${args.path}\` runs on the server; islands can't import it. Call it in a loader and pass the result as props.`,
-        )
-      })
-    },
-  }
-}
-
 /**
  * Browser bundles can't import a file the host runs only on the server (an adapter's `serverOnly`; Cloudflare's
  * `src/worker.ts`, with its queue, cron and Durable Object code): it has the host's bindings and secrets.
@@ -782,13 +771,17 @@ export function workerClientGuard(files: readonly string[], root: string): BunPl
 }
 
 /** The output file cargo writes for a cdylib named `name`. */
-export function cdylibFile(targetDir: string, name: string, release: boolean): string {
+export function cdylibFile(
+  targetDir: string,
+  name: string,
+  release: boolean,
+  system: System | undefined = thisSystem(),
+): string {
   const lib = name.replace(/-/g, '_')
-  const file =
-    process.platform === 'win32'
-      ? `${lib}.dll`
-      : process.platform === 'darwin'
-        ? `lib${lib}.dylib`
-        : `lib${lib}.so`
+  const file = isWindows(system)
+    ? `${lib}.dll`
+    : system?.startsWith('macos-')
+      ? `lib${lib}.dylib`
+      : `lib${lib}.so`
   return join(targetDir, release ? 'release' : 'debug', file)
 }

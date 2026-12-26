@@ -1,0 +1,197 @@
+/** The functions and constants of one file on their way to Duoryn: walked, checked, and why the others stay JavaScript. */
+
+import { asNode } from '../ast.ts'
+import { type Binding, type EmitContext, Emitter, type Node, Scope } from '../rust/emit.ts'
+import { functionOf } from '../rust/functions.ts'
+import type { Types } from '../targets/checker.ts'
+import { PortableError } from '../targets/errors.ts'
+import type { Fn, Value } from '../targets/form.ts'
+import type { Refusal } from '../targets/rule.ts'
+import type { Type } from '../targets/types.ts'
+import { type Found, isFound, linkOf, type Source } from './links.ts'
+import { paramTypes } from './print.ts'
+import { DUORYN, shared } from './rules.ts'
+import { each, type Item, nameOf, type Scan } from './scan.ts'
+
+/** The names at the top of a file that it does not import. */
+const topNames = ({ functions, constants, lets, others }: Scan): string[] => [
+  ...functions.keys(),
+  ...constants.keys(),
+  ...lets,
+  ...others,
+]
+
+/** A function of the file, as it is before anyone knows whether what it calls has a Duoryn form. */
+export interface Known {
+  readonly fn: Fn
+  readonly params: readonly Type[]
+  readonly gives: Type
+  /** The functions that it calls where no `try` is around, of any file. */
+  readonly calls: ReadonlySet<string>
+  /** All functions that it calls. */
+  readonly uses: ReadonlySet<string>
+  throws: boolean
+}
+
+/** What may let an error out of the form: its own `throw`s, and the functions that it calls. */
+function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() }): typeof out {
+  if (typeof form !== 'object' || form === null) return out
+  const op = 'op' in form ? form.op : undefined
+  if (op === 'throw') out.throws = true
+  if (op === 'call' && 'to' in form) out.calls.add(String(form.to))
+  // An error in a `try` goes no further than its `catch`.
+  const parts =
+    op === 'try' && 'caught' in form && form.caught ? [form.caught] : Object.values(form)
+  for (const part of parts) risksOf(part, out)
+  return out
+}
+
+/**
+ * Whether `node as …` tells TypeScript nothing that the compiler would have to believe: `as const`, and `e as Error`, as
+ * a value has no Duoryn form where TypeScript does not know its type, but for what `catch` gives.
+ */
+const isSafe = ({ expression, typeAnnotation }: Node): boolean => {
+  const name = nameOf(asNode(typeAnnotation)?.typeName)
+  return name === 'const' || (name === 'Error' && asNode(expression)?.type === 'Identifier')
+}
+
+/** The functions and constants of one file, walked. */
+export class Unit {
+  readonly known = new Map<string, Known>()
+  readonly values = new Map<string, { value: Value; type: Type }>()
+  readonly stays = new Map<string, PortableError>()
+
+  constructor(
+    readonly source: Source,
+    readonly types: Types,
+    /** The one name that a function or a constant of any file has in the form. */
+    private readonly pathOf: (found: Found) => string,
+  ) {
+    const { functions, constants } = source.scan
+    for (const item of functions.values())
+      this.attempt(item.name, () => this.known.set(item.name, this.walk(item)))
+    for (const item of constants.values())
+      this.attempt(item.name, () => this.values.set(item.name, this.constant(item)))
+  }
+
+  /** The one name that `name` of this file has in the form. */
+  path(name: string): string {
+    return this.pathOf({ in: this.source, name })
+  }
+
+  refuse(refusal: Refusal, at: number): never {
+    throw this.error(refusal, at)
+  }
+
+  /** Why code of this file has no form. */
+  error(refusal: Refusal, at: number): PortableError {
+    return new PortableError(refusal, this.source.file, this.source.text, at)
+  }
+
+  /** Notes why `name` stays JavaScript when `run` finds a reason. */
+  attempt(name: string, run: () => void): boolean {
+    try {
+      run()
+      return true
+    } catch (error) {
+      if (!(error instanceof PortableError)) throw error
+      this.stays.set(name, error)
+      return false
+    }
+  }
+
+  /** Runs `walk`, whose rules are those of all targets, and says what they mean for this one. */
+  private walked<T>(walk: () => T): T {
+    try {
+      return walk()
+    } catch (error) {
+      if (!(error instanceof PortableError)) throw error
+      const at = error.start
+      const name = /^[$\p{ID_Continue}]+/u.exec(this.source.text.slice(at))?.[0] ?? ''
+      const link = linkOf(this.source, name)
+      if (link && !isFound(link)) return this.refuse(link, at)
+      return this.refuse(shared({ rule: error.rule, text: error.reason }), at)
+    }
+  }
+
+  private context(): EmitContext {
+    return {
+      file: this.source.file,
+      source: this.source.text,
+      uses: new Set(),
+      readStates: [],
+      typed: true,
+    }
+  }
+
+  private scope(): Scope {
+    const scope = new Scope()
+    const { imports, answers } = this.source.scan
+    for (const name of answers) scope.set(name, { kind: 'builtin', name })
+    for (const name of topNames(this.source.scan))
+      scope.set(name, this.binding({ in: this.source, name }))
+    for (const name of imports.keys()) {
+      const link = linkOf(this.source, name)
+      scope.set(name, link && isFound(link) ? this.binding(link) : { kind: 'npm', source: name })
+    }
+    return scope
+  }
+
+  /** What a name of this file or another one is to the walk. */
+  private binding(found: Found): Binding {
+    const { name } = found
+    const { functions, constants, lets } = found.in.scan
+    const path = this.pathOf(found)
+    const fn = functions.get(name)
+    if (fn) {
+      const params: unknown[] = Array.isArray(fn.node.params) ? fn.node.params : []
+      return { kind: 'fn', path, async: fn.node.async === true, params: params.length }
+    }
+    if (constants.has(name)) return { kind: 'value', at: { is: 'constant', path, kept: 'copied' } }
+    return lets.has(name) ? { kind: 'state', rust: path, init: path } : { kind: 'stays', name }
+  }
+
+  /** What no function and no constant can have, whatever it does. */
+  private check(node: Node): void {
+    each(node, (part) => {
+      const assertion = part.type === 'TSAsExpression' && !isSafe(part)
+      if (!assertion && !/^TS(NonNullExpression|TypeAssertion)$/.test(part.type)) return
+      const inner = asNode(part.expression)
+      const text = this.source.text.slice(inner?.end ?? part.start, part.end).trim()
+      this.refuse(DUORYN.assertion(text), part.start)
+    })
+    const quiet = /@ts-(ignore|expect-error)\b/.exec(this.source.text.slice(node.start, node.end))
+    if (quiet) this.refuse(DUORYN.silenced(quiet[0]), node.start + quiet.index)
+    const whole = this.source.text.indexOf('@ts-nocheck')
+    if (whole >= 0) this.refuse(DUORYN.silenced('@ts-nocheck'), whole)
+    const wrong = this.types.errors.find((e) => e.start >= node.start && e.start < node.end)
+    if (wrong) this.refuse(DUORYN.typeError(wrong.text), wrong.start)
+  }
+
+  private walk({ name, at, node }: Item): Known {
+    if (node.async === true || node.generator === true)
+      this.refuse(DUORYN.asyncFunction(), node.start)
+    if (at === node.start) this.refuse(DUORYN.unnamed(), at)
+    const signature = this.types.signature(at)
+    if (node.typeParameters || signature?.generic) this.refuse(DUORYN.generic(), at)
+    this.check(node)
+    if (!signature) return this.refuse(DUORYN.type('a function with several forms'), at)
+    const ctx = this.context()
+    const fn = this.walked(() => functionOf(ctx, this.scope(), node, name, false, undefined))
+    if (fn.params.length > 16) this.refuse(DUORYN.manyParams(), at)
+    const params = paramTypes(fn, signature.params)
+    return { fn, params, gives: signature.gives, uses: ctx.uses, ...risksOf(fn) }
+  }
+
+  private constant({ at, node }: Item): { value: Value; type: Type } {
+    this.check(node)
+    const type = this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at)
+    const value = this.walked(() =>
+      new Emitter(this.context(), { async: false, ret: [{ kind: 'own' }], island: false }).value(
+        node,
+        this.scope(),
+      ),
+    )
+    return { value, type }
+  }
+}

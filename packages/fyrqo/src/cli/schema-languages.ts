@@ -1,0 +1,54 @@
+/** The options of the languages besides TypeScript: `rust` and `duoryn`. */
+import type { Spec } from '#config'
+import * as d from '#config/all-defaults'
+import { bool, str } from './schema-fields.ts'
+
+export const rustSpec: Spec = {
+  type: 'object',
+  doc: 'Building the Rust runtime (`--runtime rust`).',
+  keys: {
+    targetDir: str(
+      'Cargo target dir, shared by projects so crates compile once.',
+      d.RUST_TARGET_DIR,
+    ),
+    jobs: {
+      type: 'number',
+      doc: 'Parallel compile jobs. Default: half the CPU cores (keeps memory use low).',
+    },
+    release: bool('Optimized build (`cargo build --release`).', d.RUST_RELEASE),
+    binary: str('Name of the server binary written to `dist/server`.', d.RUST_BINARY),
+    genDir: str(
+      'Where the generated crate is written, relative to the root. Default: `rust` in `workDir`.',
+    ),
+    fyrqo: {
+      type: 'string',
+      doc: 'Path to a local checkout of the `fyrqo` crates (instead of crates.io). Found automatically inside the Fyrqo repo.',
+    },
+  },
+}
+
+export const duorynSpec: Spec = {
+  type: 'object',
+  doc: 'Functions in `.duo` files, called with `import { total } from "duo:lib/prices"` (experimental).',
+  keys: {
+    compiler: {
+      type: 'string',
+      doc: `The Duoryn compiler, its portable edition: a path from the root. Without it: \`${d.ENV_DUORYN}\`, then \`duoryn\` on the PATH. Fyrqo never downloads it.`,
+    },
+    processes: {
+      type: 'number',
+      integer: true,
+      min: 1,
+      doc: 'The most processes that run the functions beside a server, where Duoryn is a program of its own. The workers of the server share them. Each has one call at a time: one starts with the first call, more when all are busy. Default: the processors, less the tenth that the server leaves free.',
+    },
+    timeLimit: {
+      type: 'union',
+      of: [
+        { type: 'number', integer: true, min: 1 },
+        { type: 'enum', values: [false] },
+      ],
+      doc: 'Milliseconds one call may take there. Then its process is ended, and the call fails. `false`: no limit but the day after which a program ends a call by itself. WebAssembly runs in the thread of its caller, where nothing can stop a call.',
+      default: d.DUORYN_TIME_LIMIT,
+    },
+  },
+}
