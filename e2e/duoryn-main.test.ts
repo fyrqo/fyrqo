@@ -63,6 +63,16 @@ export const GET = () => json({ in: true })\n`,
 }\n`,
   'src/routes/api/large/+server.ts': `export const GET = () => new Response('a'.repeat(6_000_000))
 export const POST = async ({ request }) => new Response(String((await request.arrayBuffer()).byteLength))\n`,
+  'src/routes/api/upload/+server.ts': `${SERVER}export const POST = async ({ request }) => {
+  const form = await request.formData()
+  const files = form.getAll('files')
+  const hash = async (file) =>
+    Buffer.from(await crypto.subtle.digest('SHA-256', await file.arrayBuffer())).toString('hex')
+  return json({
+    note: form.get('note'),
+    files: await Promise.all(files.map(async (f) => [f.name, f.type, f.size, await hash(f)])),
+  })
+}\n`,
   'src/routes/api/parts/+server.ts': `export const GET = ({ url }) => {
   const { signal } = new AbortController()
   let timer
@@ -320,6 +330,22 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
     expect(all.filter((ok) => !ok)).toEqual([])
   })
 
+  test('files of a form arrive as they were sent', async () => {
+    const bytes = new Uint8Array(1_500_000).map((_, i) => (i * 7919) >> 3)
+    const form = new FormData()
+    form.set('note', 'über ☕')
+    form.append('files', new File([bytes], 'a “photo”.bin', { type: 'image/png' }))
+    form.append('files', new File([], 'empty.txt', { type: 'text/plain' }))
+    const send = { method: 'POST', body: form }
+    const answer = await ask(duo, '/api/upload', send)
+    expect(answer.status).toBe(200)
+    expect(answer).toEqual(await ask(bun, '/api/upload', send))
+    const { note, files } = JSON.parse(answer.body)
+    expect(note).toBe('über ☕')
+    expect(files.map(([, , size]: [string, string, number]) => size)).toEqual([bytes.length, 0])
+    expect(files[0][3]).toBe(new Bun.CryptoHasher('sha256').update(bytes).digest('hex'))
+  })
+
   test('a visitor who leaves ends the work beside the server too', async () => {
     const leaves = fetch(`${duo.url}/api/slow?long`, { signal: AbortSignal.timeout(200) })
     await expect(leaves).rejects.toThrow()
@@ -468,6 +494,78 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
     expect(getPriority(program)).toBe(5)
     expect(getPriority(Number(worker))).toBe(5)
   })
+
+  test('port 0 is a free one, which the start names, also after the program stopped', async () => {
+    const child = spawn(process.execPath, [join(work, 'duoryn', 'index.js')], {
+      env: { ...process.env, PORT: '0', HOST: '127.0.0.1', FYRQO_WORKERS: '1', TMPDIR: work },
+    })
+    servers.push(child)
+    let said = ''
+    for (const from of [child.stdout, child.stderr]) from.on('data', (data) => (said += data))
+    const port = (): string | undefined => /127\.0\.0\.1:([1-9]\d*)/.exec(said)?.[1]
+    await until(() => port() !== undefined, 'the port is named')
+    const url = `http://127.0.0.1:${port()}`
+    expect(await (await fetch(`${url}/api/hello`)).json()).toEqual({ hello: 'world' })
+    process.kill(programOf({ ...duo, child }), 'SIGKILL')
+    await until(() => said.includes('the server in Duoryn stopped'), 'the stop is told')
+    const again = (): Promise<boolean> =>
+      fetch(`${url}/api/hello`).then(
+        (r) => r.ok,
+        () => false,
+      )
+    await until(again, 'it answers on the same port')
+  }, 20_000)
+
+  test('it listens on a local socket, as Bun does, and takes the place of one left behind', async () => {
+    const path = join(work, 'shop.sock')
+    const app = create({
+      ...FILES,
+      'fyrqo.config.ts': `import { defineConfig } from 'fyrqo/config'
+export default defineConfig({ server: { listen: ['unix:${path}'] } })\n`,
+    })
+    linkFyrqo(app, { typescript: true })
+    const answers: unknown[] = []
+    for (const runtime of ['ts', 'duoryn']) {
+      const run = Bun.spawnSync([process.execPath, cli, 'build', '--runtime', runtime], {
+        cwd: app,
+      })
+      expect(run.success, String(run.stderr)).toBe(true)
+      // The second start finds the socket of one that was killed.
+      for (const signal of ['SIGKILL', 'SIGTERM'] as const) {
+        const env = {
+          ...process.env,
+          FYRQO_WORKERS: '1',
+          TMPDIR: work,
+          SEEN: join(work, 'unix.txt'),
+        }
+        // They would replace the address.
+        const { PORT: _port, HOST: _host, ...without } = env
+        const child = spawn(process.execPath, [join(app, 'dist', 'index.js')], { env: without })
+        servers.push(child)
+        let said = ''
+        for (const from of [child.stdout, child.stderr]) from.on('data', (data) => (said += data))
+        const get = async (at: string): Promise<[number, string]> => {
+          const answer = await fetch(`http://localhost${at}`, { unix: path })
+          return [answer.status, await answer.text()]
+        }
+        await until(
+          () =>
+            get('/api/hello').then(
+              ([status]) => status === 200,
+              () => false,
+            ),
+          `${runtime} answers on the socket: ${said}`,
+        )
+        const { ip } = JSON.parse((await get('/api/who'))[1])
+        answers.push([await get('/api/hello'), await get('/'), await get('/nothing'), ip])
+        child.kill(signal)
+        await ended(child)
+      }
+      // Nothing is left to connect to.
+      await expect(fetch('http://localhost/api/hello', { unix: path })).rejects.toThrow()
+    }
+    for (const answer of answers) expect(answer).toEqual(answers[0])
+  }, 60_000)
 
   test('a port that is taken stops the start, and says so', async () => {
     const port = new URL(duo.url).port
