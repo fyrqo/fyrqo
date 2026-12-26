@@ -28,12 +28,21 @@ export interface ContextStores {
   dbs: AppDbs
 }
 
+/** The stores that the last context of an app got, looked at already. */
+const checked = new WeakMap<object, ContextStores>()
+
 /** The app's stores for a context (a driver made on first use is made now). */
 export function contextStores(
   data: { readonly [K in keyof ContextStores]: unknown },
 ): ContextStores {
   const { kv, db, files, kvs, dbs } = data
-  if (isKv(kv) && isDb(db) && isFiles(files) && isKvs(kvs) && isDbs(dbs))
-    return { kv, db, files, kvs, dbs }
+  const last = checked.get(data)
+  if (last && last.kv === kv && last.db === db && last.files === files)
+    if (last.kvs === kvs && last.dbs === dbs) return last
+  if (isKv(kv) && isDb(db) && isFiles(files) && isKvs(kvs) && isDbs(dbs)) {
+    const stores = { kv, db, files, kvs, dbs }
+    checked.set(data, stores)
+    return stores
+  }
   throw new TypeError('[fyrqo] a data store lost its methods')
 }

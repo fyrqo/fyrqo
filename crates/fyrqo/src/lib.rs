@@ -49,6 +49,8 @@ pub mod inventory;
 pub mod jobs;
 pub mod js;
 pub mod multipart;
+#[doc(hidden)]
+pub mod near;
 pub mod options;
 pub mod paths;
 pub mod platform;
@@ -83,7 +85,7 @@ pub mod webhooks;
 pub use app::{App, AppBuilder, Boundary, EndpointModule, Fallback, LayoutModule, Next, PageModule, Route};
 pub use body::Body;
 pub use cache::Revalidate;
-pub use ctx::Ctx;
+pub use ctx::{Ctx, Services};
 pub use error::{Error, Result, error, not_found, other, redirect};
 #[doc(hidden)]
 pub use fyrqo_macros::bindings as __bindings;

@@ -8,6 +8,7 @@ use fyrqo::defaults as d;
 use fyrqo::paths::PageFile;
 use fyrqo::{Body, Response};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -106,6 +107,8 @@ fn page_path(file: &str, index: Option<&str>) -> String {
 #[derive(Default)]
 pub(crate) struct Names {
     names: HashSet<String>,
+    /// The names of its pages without their ending: `/about` for `/about.html`.
+    pages: HashSet<String>,
     /// Where a name may come later (the challenge of a certificate), and folders that this does not look into: a link,
     /// and one that cannot be read.
     open: Vec<String>,
@@ -113,7 +116,7 @@ pub(crate) struct Names {
 
 impl Names {
     pub fn read(dir: &Path) -> Names {
-        let mut all = Names { names: HashSet::new(), open: vec!["/.well-known/".into()] };
+        let mut all = Names { open: vec!["/.well-known/".into()], ..Names::default() };
         all.walk(dir, "/");
         all
     }
@@ -138,8 +141,16 @@ impl Names {
             if !kind.is_ok_and(|kind| kind.is_file()) {
                 self.open.push(format!("{name}/"));
             }
+            if let Some(page) = name.strip_suffix(".html") {
+                self.pages.insert(page.to_string());
+            }
             self.names.insert(name);
         }
+    }
+
+    /// Whether the folder can hold a file for this address: one of its name, or its page.
+    fn answers(&self, address: &str) -> bool {
+        self.pages.contains(address) || self.has(address)
     }
 
     /// Whether the folder can hold a file of this name (`/about.html`).
@@ -198,7 +209,11 @@ pub(crate) async fn serve_file(
     if method != Method::GET && method != Method::HEAD {
         return None;
     }
-    let mut pathname = fyrqo::router::decode_uri_component(path).ok()?;
+    let mut pathname = if path.contains('%') {
+        Cow::Owned(fyrqo::router::decode_uri_component(path).ok()?)
+    } else {
+        Cow::Borrowed(path)
+    };
     if pathname.contains("//") || pathname.contains('\0') || pathname.contains('\\') {
         return None;
     }
@@ -209,7 +224,7 @@ pub(crate) async fn serve_file(
     let slashed = match &slash {
         Some(fyrqo::paths::Slash::Redirect(_)) if pathname.ends_with('/') => return None,
         Some(fyrqo::paths::Slash::Path(p)) => {
-            pathname = p.clone();
+            pathname = Cow::Owned(p.clone());
             true
         }
         _ => false,
@@ -218,17 +233,21 @@ pub(crate) async fn serve_file(
     if !options.dotfiles.unwrap_or(d::STATIC_DOTFILES) && hidden(&pathname) {
         return None;
     }
-    let index = index_file(options);
     // A name with an ending is a file's: the disk says whether it is there now.
     let ending = !extension(&pathname).is_empty();
     let held = held.filter(|_| !ending);
+    // Most requests are none of the folder's: they end here, with nothing made for them.
+    if pathname != "/" && !path.contains('%') && held.is_some_and(|names| !names.answers(&pathname)) {
+        return None;
+    }
+    let index = index_file(options);
     let pretty = !ending && options.html_extension.unwrap_or(d::STATIC_HTML_EXTENSION);
-    let mut candidates: Vec<String> = match (pathname.as_str(), pretty, slashed) {
+    let mut candidates: Vec<String> = match (pathname.as_ref(), pretty, slashed) {
         ("/", ..) => index.iter().map(|i| format!("/{i}")).collect(),
         (_, false, true) => Vec::new(),
-        (_, false, false) => vec![pathname.clone()],
+        (_, false, false) => vec![pathname.to_string()],
         (_, true, true) => vec![format!("{pathname}.html")],
-        (_, true, false) => vec![format!("{pathname}.html"), pathname.clone()],
+        (_, true, false) => vec![format!("{pathname}.html"), pathname.to_string()],
     };
     // The address as the app reads it. The build keeps some characters escaped in a file name (`/a%3Ab` →
     // `a%3Ab.html`): that file comes before one with the character itself.
@@ -272,13 +291,7 @@ pub(crate) async fn serve_file(
         // `always`: a page asked for without its slash goes to the URL with it (files stay where they are), the path
         // as the request wrote it (still encoded).
         if add_slash && is_page {
-            let mut r = http::Response::new(Body::Empty);
-            *r.status_mut() = StatusCode::PERMANENT_REDIRECT;
-            let to = format!("{}/{search}", fyrqo::url::local_path(path));
-            if let Ok(v) = HeaderValue::from_str(&to) {
-                r.headers_mut().insert(http::header::LOCATION, v);
-            }
-            return Some(r);
+            return Some(with_slash(path, search));
         }
         // A page's file in the reader's language, beside its own (`about.es.html`). One the build did not write is the
         // app's to render.
@@ -303,6 +316,17 @@ pub(crate) async fn serve_file(
         return Some(response);
     }
     None
+}
+
+/// Leads to `path` with a slash at its end.
+fn with_slash(path: &str, search: &str) -> Response {
+    let mut r = http::Response::new(Body::Empty);
+    *r.status_mut() = StatusCode::PERMANENT_REDIRECT;
+    let to = format!("{}/{search}", fyrqo::url::local_path(path));
+    if let Ok(v) = HeaderValue::from_str(&to) {
+        r.headers_mut().insert(http::header::LOCATION, v);
+    }
+    r
 }
 
 /// What is known of a file besides itself: the reader's language it is in, and the headers of the answer of a

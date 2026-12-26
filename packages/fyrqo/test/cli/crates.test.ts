@@ -224,6 +224,13 @@ test('local fyrqo crates are patched in for the app crates that ask crates.io', 
   )
 })
 
+test('a release build optimizes the app and its crates as one program', async () => {
+  const { cargoToml } = await import('../../src/cli/rust.ts')
+  expect(cargoToml('app', undefined)).toContain(
+    '\n[profile.release]\nlto = true\ncodegen-units = 1\n\n[workspace]\n',
+  )
+})
+
 test('the heap and CPU profilers, TLS and the HTTP client are in the Rust binary only when the app asks for them', async () => {
   const { CRATE_VERSION, cargoToml, serverFeatures } = await import('../../src/cli/rust.ts')
   for (const profile of [

@@ -11,6 +11,7 @@ use tokio::io::AsyncReadExt;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 /// What runs beside the server.
 pub(super) struct Program {
@@ -128,10 +129,16 @@ impl Process {
         let _ = self.child.kill().await;
     }
 
-    /// Lets it end by itself: its socket is closed, and now its input.
-    pub async fn end(mut self) {
+    /// Lets it end by itself, until `now`: its socket is closed, and now its input.
+    pub async fn end(mut self, now: &CancellationToken) {
         self.input = None;
-        let _ = self.child.wait().await;
+        let late = tokio::select! {
+            _ = self.child.wait() => false,
+            () = now.cancelled() => true,
+        };
+        if late {
+            self.kill().await;
+        }
     }
 }
 

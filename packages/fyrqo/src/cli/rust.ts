@@ -160,6 +160,11 @@ path = "src/main.rs"
 fyrqo = ${builtins ? withFeatures(dep('fyrqo'), builtins.fyrqo, false) : dep('fyrqo')}
 fyrqo-server = ${builtins ? withFeatures(dep('fyrqo-server'), ['sqlite', ...builtins.server, ...features], false) : withFeatures(dep('fyrqo-server'), features)}
 ${crateDeps(user)}
+# One optimization over the whole program: faster and smaller, for a longer build.
+[profile.release]
+lto = true
+codegen-units = 1
+
 [workspace]
 ${patchSection(dep('fyrqo'), user.length)}`
 }
