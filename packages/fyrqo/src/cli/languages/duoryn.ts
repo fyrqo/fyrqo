@@ -9,6 +9,8 @@ const COMPILES_ON: ReadonlySet<System> = new Set<System>([
   'linux-arm64',
   'macos-x64',
   'macos-arm64',
+  'windows-x64',
+  'windows-arm64',
 ])
 
 const none = (system: string): OnSystem => ({ none: `Duoryn has no native form for ${system}` })
