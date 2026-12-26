@@ -128,6 +128,20 @@ fn any_value(r: &mut Random, depth: usize, room: &mut usize) -> Json {
     if r.below(3) == 0 { r.some(less).into() } else { json!({ "a": less(r), "b": less(r), "z": less(r) }) }
 }
 
+/// As in `packages/fyrqo/test/openapi/recursion.test.ts`.
+#[test]
+fn a_constant_is_compared_64_levels_deep() {
+    let issues = |levels: usize, inner: &str| {
+        let text = format!("{}{inner}{}", "[".repeat(levels), "]".repeat(levels));
+        let value = fyrqo::js::json_parse(&text).unwrap();
+        validate(&json!({ "const": value.to_json_value() }), &value, "", false).1.len()
+    };
+    assert_eq!(
+        [issues(63, "[]"), issues(64, "1"), issues(64, "[]"), issues(64, "{}"), issues(65, "1")],
+        [0, 0, 1, 1, 1]
+    );
+}
+
 #[test]
 fn a_deep_value_is_checked_in_the_time_of_its_size() {
     for seed in 1..80 {

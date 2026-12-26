@@ -119,10 +119,9 @@ fn plural(n: f64, word: &str) -> String {
 
 fn same(a: &Json, b: &Value) -> bool {
     fn eq(a: &Json, b: &Value, depth: u64) -> bool {
-        if depth > crate::defaults::SCHEMA_MAX_DEPTH {
-            return false;
-        }
         match (a, b) {
+            // No deeper, as in JavaScript: two empty lists there are not the same either.
+            (Json::Array(_) | Json::Object(_), _) if depth >= crate::defaults::SCHEMA_MAX_DEPTH => false,
             (Json::Null, Value::Null) => true,
             (Json::Bool(x), Value::Bool(y)) => x == y,
             (Json::String(x), Value::String(y)) => x.as_str() == y.as_ref(),
