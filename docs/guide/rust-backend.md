@@ -563,9 +563,9 @@ A piece that stays gets a copy of what it is given. Where that could change a re
   the package `render` could have changed `post`. Give it a text, `render(post.text)`, and only that call stays.
 
 A component is always Rust, so it can't stay there with the value. When it gives a package a list or an object that it,
-or the page around it, reads again, the build stops at that call and names the value. Give the package the text it
-needs, or a copy, `render(structuredClone(post))`. A page may give away what its own loader made for it, unless that is
-an object of a module or of `ctx.locals`.
+or the page around it, reads again, the build prints a warning with the place and the value. A package that only reads
+it is fine. With one that changes it, the request ends with a `500`, and never with an old value on the page: give it the
+text it needs, or a copy, `render(structuredClone(post))`.
 
 Where the compiler can't tell, it takes the value for changed. The types you write help it: with `text: string` in
 `Post` it knows that `post.text` can't be changed.

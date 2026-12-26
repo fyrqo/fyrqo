@@ -59,8 +59,8 @@ export const NOTES = {
   hint: (why: string): string => `It can't stay JavaScript as it is: ${why}.`,
   again: (name: string): string =>
     `\`${name}\` is used again after this, and would not have what this changes in it`,
-  copy: (name: string): string =>
-    `Where this changes nothing in it, say so with a copy: \`structuredClone(${name})\`.`,
+  copy: (code: string, name: string): string =>
+    `\`${code}\` runs in JavaScript beside the program and gets a copy of \`${name}\`, which is used again after this. Should it change something in it, the request fails. Give it the text it needs, or a copy of its own: \`structuredClone(${name})\`.`,
   whole: (name: string, why: string): string =>
     `\`${name}\` can't stay JavaScript beside the program as a whole: ${why}`,
   handler:
@@ -94,6 +94,8 @@ export interface Staying {
 }
 
 const CALL = 'fyrqo::beside::call'
+/** How much of a call a warning shows. */
+const LONGEST_SHOWN = 60
 
 const ofApp = (from: Exported): from is Extract<Exported, { module: ModuleScan }> =>
   from.module !== undefined
@@ -115,8 +117,8 @@ export class Beside {
   >()
   /** Why the code of an error can't be taken out. */
   private readonly hints = new WeakMap<PortableError, string>()
-  /** What to write in a component, which can't stay JavaScript with the value that it reads again. */
-  private readonly copies = new WeakMap<PortableError, string>()
+  /** Where a component gives away what is read again. It can't stay JavaScript with it, so the build says so. */
+  readonly warnings = new Set<string>()
   /** The handlers that stay as a whole. */
   private readonly routes = new Map<string, Route>()
   /** What neither compiles nor stays by itself, but can be part of a route that stays. */
@@ -140,14 +142,13 @@ export class Beside {
     this.nodes.clear()
     this.taken.clear()
     this.routes.clear()
+    this.warnings.clear()
   }
 
   /** What stops the build at `error`, with why the code can't stay JavaScript as it is, and what to do. */
   stop(error: PortableError): PortableError {
     if (error.rule.mistake || error.noted) return error
     const hint = this.hints.get(error)?.replace(/\.$/, '')
-    const copy = this.copies.get(error)
-    if (hint && copy) return error.and(`${NOTES.hint(hint)} ${copy}`)
     return error.and(hint ? `${NOTES.hint(hint)} ${NOTES.handler}` : NOTES.handler)
   }
 
@@ -166,7 +167,11 @@ export class Beside {
     this.changed = true
   }
 
-  /** Under which name code that is compiled still reads `value` after `call` gave it to the JavaScript. */
+  /**
+   * Under which name code that is compiled still reads `value` after `call` gave it to the JavaScript. A component is
+   * always compiled, and most of what it calls changes nothing: there it is a warning. The JavaScript compares what it
+   * was given after each call, and answers with an error when that is another.
+   */
   again(scan: ModuleScan, call: AnyNode, value: AnyNode, scope: Scope): string | undefined {
     const at = [...scan.locals.values()].find(
       ({ node }) => node.start <= call.start && call.end <= node.end,
@@ -186,7 +191,13 @@ export class Beside {
       return { type: typeOf(asNode(decl.node.id)), init: asNode(decl.node.init), objects }
     }
     const reads = new Reads(at.fn, objectTypes(scan.program), scope, called, constant)
-    return reads.again(value, call)
+    const again = reads.again(value, call)
+    if (again === undefined || at.kind !== 'component') return again
+    const { line, column } = position(scan.source, call.start)
+    const code = scan.source.slice(call.start, call.end).replace(/\s+/g, ' ')
+    const shown = code.length > LONGEST_SHOWN ? `${code.slice(0, LONGEST_SHOWN)}…` : code
+    this.warnings.add(`${scan.file}:${line}:${column}: ${NOTES.copy(shown, again)}`)
+    return undefined
   }
 
   /** The parameters that a function which stays changes. */
@@ -295,7 +306,6 @@ export class Beside {
       const again = this.again(scan, node, given, scope)
       if (again === undefined) continue
       this.hints.set(why, NOTES.again(again))
-      if (em.fn.render) this.copies.set(why, NOTES.copy(again))
       return undefined
     }
     const units = this.expressions.get(scan) ?? []

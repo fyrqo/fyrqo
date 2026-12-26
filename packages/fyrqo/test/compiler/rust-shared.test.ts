@@ -20,7 +20,7 @@ async function compile(files: Record<string, string>) {
   }
   const app = await compileRustApp({ root, srcDir: join(root, 'src'), beside: true })
   const units = [...(app.staying?.units.values() ?? [])].flat()
-  return { labels: units.map((u) => u.label).sort(), units }
+  return { labels: units.map((u) => u.label).sort(), units, warnings: app.tsOnly }
 }
 
 const API = 'routes/api/a/+server.ts'
@@ -253,21 +253,29 @@ describe('a component, which can only be compiled', () => {
     })
 
   test.each([
-    'return <p>{await pay(post)}</p>',
-    'const h = await pay(post.tags); return <p>{h}{post.tags.length}</p>',
-    'const p = await load(); const h = await pay(p); return <p>{h}{p.a}</p>',
-  ])('the build stops when a package may change what is shown again: %s', async (use) => {
+    ['return <p>{await pay(post)}</p>', 'post'],
+    ['const h = await pay(post.tags); return <p>{h}{post.tags.length}</p>', 'post'],
+    ['const p = await load(); const h = await pay(p); return <p>{h}{p.a}</p>', 'p'],
+  ])('a package may change what is shown again: %s builds with a warning', async (use, name) => {
     const load = 'const load = async () => ({ a: [1] })'
-    await expect(card(use, '{ post }', load)).rejects.toThrow(
-      /is used again after this.*say so with a copy: `structuredClone\((post|p)\)`/,
-    )
+    const { labels, warnings } = await card(use, '{ post }', load)
+    expect(labels).toHaveLength(1)
+    expect(warnings).toEqual([
+      expect.stringMatching(
+        new RegExp(`page\\.tsx:4:\\d+: .*pay\\(.*structuredClone\\(${name}\\)\`\\.$`),
+      ),
+    ])
   })
 
-  test('and when a function of the app changes it', async () => {
+  test('and so does a function of the app that changes it', async () => {
     const put = 'async function put(p) { p.a = 2; return pay(1) }'
-    await expect(
-      card('const h = await put(post); return <p>{h}{post.a}</p>', '{ post }', put),
-    ).rejects.toThrow(/`put` stays JavaScript and changes `post`/)
+    const { labels, warnings } = await card(
+      'const h = await put(post); return <p>{h}{post.a}</p>',
+      '{ post }',
+      put,
+    )
+    expect(labels).toEqual(['put()'])
+    expect(warnings).toEqual([expect.stringContaining('`put(post)` runs in JavaScript')])
   })
 
   test.each([
@@ -275,8 +283,9 @@ describe('a component, which can only be compiled', () => {
     ['a text', 'return <p>{await pay(post.title)}</p>', '{ post }: { post: { title: string } }'],
     ['its own value', 'const p = await load(); return <p>{await pay(p)}</p>', '{ post }'],
   ])('%s goes there', async (_, use, props) => {
-    const { labels } = await card(use, props, 'const load = async () => ({ a: [1] })')
+    const { labels, warnings } = await card(use, props, 'const load = async () => ({ a: [1] })')
     expect(labels).toHaveLength(1)
+    expect(warnings).toEqual([])
   })
 
   describe('the data of a page', () => {
@@ -288,14 +297,18 @@ describe('a component, which can only be compiled', () => {
     test.each(["{ rows: await ctx.db.query('a') }", '{ rows: ctx.params.id }', '{ rows: [1] }'])(
       '%s is its own',
       async (data) => {
-        expect((await page(data)).labels).toEqual(['await pay(data.rows)'])
+        const { labels, warnings } = await page(data)
+        expect(labels).toEqual(['await pay(data.rows)'])
+        expect(warnings).toEqual([])
       },
     )
 
     test.each(['{ rows: ROWS }', 'all()', '{ rows: ctx.locals.rows }'])(
       '%s is there for others too',
       async (data) => {
-        await expect(page(data)).rejects.toThrow('`data` is used again after this')
+        expect((await page(data)).warnings).toEqual([
+          expect.stringContaining('a copy of `data`, which is used again after this'),
+        ])
       },
     )
   })
