@@ -5,7 +5,7 @@
 use crate::profile::Profile;
 use fyrqo::Response;
 use fyrqo::defaults as d;
-use http::{HeaderMap, HeaderValue, header};
+use http::{HeaderMap, HeaderName, HeaderValue, header};
 use serde::ser::SerializeMap;
 
 /// Whether this request gets `Server-Timing`: `profile` on, and the request carries its token (in `dev`, none set).
@@ -19,11 +19,13 @@ pub fn timing_allowed(profile: Option<&Profile>, headers: &HeaderMap) -> bool {
 /// The route (`""` when none matched) and the phases (`""` when not measured) on `response`, removed from it: the
 /// client never sees either header.
 pub fn told(response: &mut Response) -> (String, String) {
+    const ROUTE: HeaderName = HeaderName::from_static(d::ROUTE_HEADER);
+    const TIMING: HeaderName = HeaderName::from_static(d::TIMING_HEADER);
     let headers = response.headers_mut();
     let mut take =
-        |name: &str| headers.remove(name).and_then(|v| v.to_str().ok().map(str::to_string)).unwrap_or_default();
-    let route = take(d::ROUTE_HEADER);
-    (route, take(d::TIMING_HEADER))
+        |name: HeaderName| headers.remove(name).and_then(|v| v.to_str().ok().map(str::to_string)).unwrap_or_default();
+    let route = take(ROUTE);
+    (route, take(TIMING))
 }
 
 /// Adds `Server-Timing`: the app's phases and the server's `total` (appended to the app's own entries).

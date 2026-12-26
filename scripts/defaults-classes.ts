@@ -542,11 +542,51 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_QUEUE: fixed(
     'Bounds memory only: more calls that wait mean that `duoryn.processes` is too low or the functions too slow.',
   ),
+  DUORYN_AHEAD: fixed(
+    'Past 16 calls on the way to one process, the wait between two of them is too small a part of a call to win more.',
+  ),
+  DUORYN_AHEAD_TIME: fixed(
+    'Short calls alone win by it: a longer one is worth the way there and back, and holds up those behind it.',
+  ),
+  DUORYN_AHEAD_BYTES: fixed(
+    'Sixteen such calls fit into the buffer of a local socket, so that writing them never waits for the program.',
+  ),
+  DUORYN_AHEAD_PATIENCE: fixed(
+    'Ten times what the calls of a process should take together. Those behind a slower one go to another process then.',
+  ),
+  DUORYN_TAKE_BACK: fixed(
+    'Between a server and the Duoryn program it starts, which one build writes.',
+  ),
   DUORYN_SAID: fixed(
     'Bounds memory only. What is longer is shown all the same, and the reason of a stop is a few lines.',
   ),
   DUORYN_MARK: fixed('Between a server and the Duoryn program it starts, which one build writes.'),
   DUORYN_MAIN: fixed('Names a file of the generated program. No app has a file of that name.'),
+  DUORYN_MOST_WORKERS: fixed('More than these Duoryn does not start.'),
+  DUORYN_BODY_LIMIT: fixed(
+    'More than this Duoryn does not take. `server.limits.bodyBytes` sets less.',
+  ),
+  DUORYN_SERVER_SECONDS: fixed(
+    'More than this Duoryn does not know. An endpoint has `server.limits.requestTimeout`.',
+  ),
+  DUORYN_PATIENCE: fixed(
+    "Added to `server.limits.requestTimeout`, so that the JavaScript's own error comes before that of the program.",
+  ),
+  DUORYN_KEPT: fixed(
+    'A share of `duoryn.workers`, which is the choice: enough of them answer compiled routes while the JavaScript is slow.',
+  ),
+  DUORYN_PRIORITY: fixed(
+    'What `server.reserve` is for a program that can not measure itself. Far enough from 0 that other work goes first.',
+  ),
+  DUORYN_PROGRAM: fixed('Names a file of the build, which its own entry starts.'),
+  DUORYN_BEHIND: fixed(
+    'Between the entry of a build and the program it starts, which one build writes.',
+  ),
+  DUORYN_BEHIND_COUNT: fixed('As `DUORYN_BEHIND`.'),
+  DUORYN_ALL_BEHIND: fixed('As `DUORYN_BEHIND`.'),
+  DUORYN_SOCKET_ENV: fixed('As `DUORYN_BEHIND`, for the processes with the JavaScript.'),
+  DUORYN_LISTENS: fixed('As `DUORYN_BEHIND`: the first line of the program.'),
+  PEER_HEADER: fixed('Between the program and the JavaScript beside it. No visitor can send it.'),
   BESIDE_WINDOW: fixed(
     'Bounds what a stream of a JavaScript route holds for a slow visitor. Four pieces of 64 KiB, so a fast one does not wait.',
   ),

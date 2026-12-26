@@ -94,22 +94,23 @@ pub fn apply_nonce(headers: &mut HeaderMap, nonce: &str) {
 /// sets it, or `None` when the last rule to name it removes it (`resolveHeaders` in TS).
 pub fn resolve_headers<'a>(rules: &[HeaderRule], path: impl Into<RequestPath<'a>>) -> Vec<(String, Option<String>)> {
     let path = path.into();
-    resolve_where(rules, |rule| path.under(rule))
+    let said = resolve_where(rules, |rule| path.under(rule));
+    said.into_iter().map(|(name, value)| (name.to_ascii_lowercase(), value.map(str::to_string))).collect()
 }
 
+/// What rules say of a header: its name as one of them writes it, and the value, or `None` where it is removed.
+type Said<'a> = (&'a str, Option<&'a str>);
+
 /// `resolve_headers` with the rules whose path `counts`.
-fn resolve_where(rules: &[HeaderRule], counts: impl Fn(&str) -> bool) -> Vec<(String, Option<String>)> {
-    let mut out: Vec<(String, Option<String>)> = Vec::new();
-    let mut put = |name: String, value: Option<String>| match out.iter_mut().find(|(n, _)| *n == name) {
-        Some(entry) => entry.1 = value,
-        None => out.push((name, value)),
-    };
+fn resolve_where(rules: &[HeaderRule], counts: impl Fn(&str) -> bool) -> Vec<Said<'_>> {
+    let mut out: Vec<Said<'_>> = Vec::new();
     for rule in rules.iter().filter(|r| counts(&r.path)) {
-        for (name, value) in &rule.set {
-            put(name.to_ascii_lowercase(), Some(value.clone()));
-        }
-        for name in &rule.remove {
-            put(name.to_ascii_lowercase(), None);
+        let set = rule.set.iter().map(|(name, value)| (name.as_str(), Some(value.as_str())));
+        for (name, value) in set.chain(rule.remove.iter().map(|name| (name.as_str(), None))) {
+            match out.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
+                Some(entry) => entry.1 = value,
+                None => out.push((name, value)),
+            }
         }
     }
     out
@@ -123,7 +124,8 @@ pub fn apply_header_rules<'a>(
     rules: &[HeaderRule],
     defaults: &[&str],
 ) {
-    apply(headers, resolve_headers(rules, path), defaults);
+    let path = path.into();
+    apply(headers, resolve_where(rules, |rule| path.under(rule)), defaults);
 }
 
 /// `apply_header_rules` for a file that goes by several names (as it is called, its address, its route's path).
@@ -133,7 +135,7 @@ pub fn apply_file_rules(headers: &mut HeaderMap, names: &[&str], rules: &[Header
     apply(headers, resolved, defaults);
 }
 
-fn apply(headers: &mut HeaderMap, resolved: Vec<(String, Option<String>)>, defaults: &[&str]) {
+fn apply(headers: &mut HeaderMap, resolved: Vec<Said<'_>>, defaults: &[&str]) {
     for (name, value) in resolved {
         let Ok(key) = HeaderName::from_bytes(name.as_bytes()) else { continue };
         match value {
@@ -141,8 +143,8 @@ fn apply(headers: &mut HeaderMap, resolved: Vec<(String, Option<String>)>, defau
                 headers.remove(&key);
             }
             Some(v) => {
-                if (!headers.contains_key(&key) || defaults.contains(&name.as_str()))
-                    && let Some(v) = header_value(&v)
+                if (!headers.contains_key(&key) || defaults.contains(&key.as_str()))
+                    && let Some(v) = header_value(v)
                 {
                     headers.insert(key, v);
                 }

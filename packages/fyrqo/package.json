@@ -294,6 +294,10 @@
       "types": "./dist/compiler/index.d.ts",
       "default": "./src/compiler/index.ts"
     },
+    "#compiler/duoryn": {
+      "types": "./dist/compiler/duoryn/build.d.ts",
+      "default": "./src/compiler/duoryn/build.ts"
+    },
     "#compiler/rust": {
       "types": "./dist/compiler/rust/index.d.ts",
       "default": "./src/compiler/rust/index.ts"
@@ -458,6 +462,10 @@
     "#serve/deno": {
       "types": "./dist/serve/hosts/deno.d.ts",
       "default": "./src/serve/hosts/deno.ts"
+    },
+    "#serve/duoryn": {
+      "types": "./dist/serve/hosts/duoryn.d.ts",
+      "default": "./src/serve/hosts/duoryn.ts"
     },
     "#serve/node": {
       "types": "./dist/serve/hosts/node.d.ts",

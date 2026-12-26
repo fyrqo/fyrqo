@@ -4,7 +4,7 @@
  */
 import { relative } from 'node:path'
 import { BESIDE_FRAME_BYTES, BESIDE_SOCKET_ENV } from '#config/defaults-beside'
-import { DUORYN_LONGEST, DUORYN_MAIN, DUORYN_MARK } from '#config/defaults-duoryn'
+import { DUORYN_LONGEST, DUORYN_MAIN, DUORYN_MARK, DUORYN_TAKE_BACK } from '#config/defaults-duoryn'
 import {
   compileDuoProgram,
   type DuoConfig,
@@ -114,15 +114,34 @@ private fn frame(call: Int, text: Text) -> Bytes {
     return bytes(8).putNumber(0, 4, text.len).putNumber(4, 4, call) + text.asBytes()
 }
 
-private fn serve(id: Int) -> Result<Bool> uses ${[...new Set([...OWN, ...needs])].sort().join(', ')} {
+private fn serve(answers: Int, id: Int) -> Result<Bool> uses ${[...new Set([...OWN, ...needs])].sort().join(', ')} {
     // An empty frame says that the program is there.
-    sendData(id, bytes(8), 5000)?
+    sendData(answers, bytes(8), 5000)?
     var read = bytes(0)
+    let taken = bytes(4) + bytes(4).putNumber(0, 4, ${DUORYN_TAKE_BACK})
     while true {
-        while read.len < 8 || read.len < 8 + read.numberAt(0, 4) {
-            let more = receiveData(id, 1048576, 3600000)?
-            if more.len == 0 { return Ok(true) }
-            read += more
+        // All that is there by now, after the last answer has been sent: the server can have taken back what waits here.
+        var waits = read.len > 0
+        while true {
+            let whole = read.len >= 8 && read.len >= 8 + read.numberAt(0, 4)
+            if whole && !waits { break }
+            match receiveData(id, 1048576, if whole { 0 } else { 3600000 }) {
+                Ok(more) {
+                    if more.len == 0 { return Ok(true) }
+                    read += more
+                    waits = more.len == 1048576
+                }
+                Err(reason) {
+                    if !whole { return Err(reason) }
+                    waits = false
+                }
+            }
+        }
+        // It is the last thing that the server sends until it has this answer.
+        if read.slice(read.len - 8, read.len) == taken {
+            read = bytes(0)
+            sendData(answers, taken, 3600000)?
+            continue
         }
         let end = 8 + read.numberAt(0, 4)
         let number = read.numberAt(4, 4)
@@ -134,16 +153,18 @@ private fn serve(id: Int) -> Result<Bool> uses ${[...new Set([...OWN, ...needs])
         let text = answer(line)
         timeLimit(0)
         ended(line[0])
-        sendData(id, frame(number, text), 3600000)?
+        sendData(answers, frame(number, text), 3600000)?
     }
     return Ok(true)
 }
 
 fn main() uses ${[...new Set([...OWN, ...needs])].sort().join(', ')} {
     let path = environment("${BESIDE_SOCKET_ENV}")?
-    let id = openConnection(bytes(1, 1) + bytes(1) + path + bytes(1), false, "", 5000)?
+    let to = bytes(1, 1) + bytes(1) + path + bytes(1)
+    let answers = openConnection(to, false, "", 5000)?
+    let calls = openConnection(to, false, "", 5000)?
     // The server is gone, or has no more work: the program ends.
-    match serve(id) { Ok(_done) { } Err(_reason) { } }
+    match serve(answers, calls) { Ok(_done) { } Err(_reason) { } }
 }
 `
 }

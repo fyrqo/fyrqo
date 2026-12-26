@@ -32,6 +32,7 @@ import {
   sameNames,
   unread,
 } from './print.ts'
+import { answered, requested } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { bodyValue, nameIn, statements } from './steps.ts'
 
@@ -116,6 +117,10 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
       return sort(p, value)
     case 'error':
       return p.refuse(DUORYN.errorValue())
+    case 'request':
+      return requested(p, value)
+    case 'answer':
+      return answered(p, value)
     case 'rust':
       return p.refuse(DUORYN.unfinished())
   }

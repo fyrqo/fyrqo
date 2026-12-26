@@ -235,14 +235,16 @@ impl Capacity {
             self.running.fetch_add(1, Ordering::SeqCst);
             return Some(Permit(self));
         }
-        let (rx, slow) = {
+        // Who comes behind others waits as they do. Without any, a free slot is taken without the lock.
+        if self.queued.load(Ordering::SeqCst) == 0 && self.start_at_once() {
+            return Some(Permit(self));
+        }
+        let rx = {
             let mut q = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
-            let free = self.running.load(Ordering::SeqCst) < self.limit.load(Ordering::SeqCst);
-            let slow = self.slow.load(Ordering::SeqCst);
-            if free && !slow {
-                self.running.fetch_add(1, Ordering::SeqCst);
+            if self.start_at_once() {
                 return Some(Permit(self));
             }
+            let free = self.running.load(Ordering::SeqCst) < self.limit.load(Ordering::SeqCst);
             // Who has left keeps nobody out of the queue. All of them go at once, so that few requests look through it.
             if q.len() >= self.queue && self.left.swap(0, Ordering::SeqCst) > 0 {
                 q.retain(|tx| !tx.is_closed());
@@ -254,12 +256,11 @@ impl Capacity {
             let (tx, rx) = oneshot::channel();
             q.push_back(tx);
             self.queued.store(q.len(), Ordering::SeqCst);
-            (rx, slow)
+            // One that ended meanwhile may have seen an empty queue, and woken nobody.
+            self.let_in(&mut q, false);
+            rx
         };
         let mut waiting = Waiting { capacity: self, rx, heard: false };
-        if slow {
-            self.wake();
-        }
         let slowly = (&mut waiting.rx).await;
         waiting.heard = true;
         let slowly = slowly.ok()?;
@@ -274,10 +275,27 @@ impl Capacity {
         Some(permit)
     }
 
+    /// Takes a free slot, unless requests start slowly.
+    fn start_at_once(&self) -> bool {
+        !self.slow.load(Ordering::SeqCst) && self.take(self.limit.load(Ordering::SeqCst))
+    }
+
+    /// Takes a slot while fewer than `limit` run. In one step, as it is taken with the lock and without.
+    fn take(&self, limit: usize) -> bool {
+        let mut running = self.running.load(Ordering::SeqCst);
+        while running < limit {
+            match self.running.compare_exchange_weak(running, running + 1, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return true,
+                Err(now) => running = now,
+            }
+        }
+        false
+    }
+
     fn release(&self) {
         self.running.fetch_sub(1, Ordering::SeqCst);
-        // Taken under the lock whenever anything may wait, so a request queued as this one ends is let in.
-        if self.limit.load(Ordering::SeqCst) != usize::MAX || self.queued.load(Ordering::SeqCst) > 0 {
+        // One that queues as this one ends says so before it looks at those running: it sees this, or is seen here.
+        if self.queued.load(Ordering::SeqCst) > 0 {
             self.wake_after(true);
         }
     }
@@ -352,7 +370,10 @@ impl Capacity {
 
     /// `ended`: a request has, which counts for the part of the limit.
     fn wake_after(&self, ended: bool) {
-        let mut q = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        self.let_in(&mut self.waiting.lock().unwrap_or_else(PoisonError::into_inner), ended);
+    }
+
+    fn let_in(&self, q: &mut VecDeque<oneshot::Sender<bool>>, ended: bool) {
         let slow = self.slow.load(Ordering::SeqCst);
         let mut limit = self.limit.load(Ordering::SeqCst);
         if ended && !q.is_empty() {
@@ -360,11 +381,11 @@ impl Capacity {
             limit = limit.saturating_add(owed / WHOLE);
             self.owed.store(owed % WHOLE, Ordering::SeqCst);
         }
-        while self.running.load(Ordering::SeqCst) < limit
+        while !q.is_empty()
             && !(slow && self.starting.load(Ordering::SeqCst) >= self.workers.load(Ordering::SeqCst))
+            && self.take(limit)
         {
             let Some(tx) = q.pop_front() else { break };
-            self.running.fetch_add(1, Ordering::SeqCst);
             self.starting.fetch_add(usize::from(slow), Ordering::SeqCst);
             // The client left while it waited.
             if tx.send(slow).is_err() {
@@ -514,6 +535,55 @@ mod tests {
         // Each fourth one that ends.
         assert_eq!(two, 50);
         drop(running);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn on_many_threads_no_more_run_than_may_and_nobody_is_forgotten() {
+        for most in [1, 3] {
+            let c = Arc::new(Capacity::new(0.0, 1000).with_most(most));
+            let (now, seen) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+            let visitors = (0..16).map(|_| {
+                let (c, now, seen) = (c.clone(), now.clone(), seen.clone());
+                tokio::spawn(async move {
+                    for turn in 0..2000 {
+                        let permit = c.admit().await.unwrap();
+                        seen.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        if turn % 7 == 0 {
+                            tokio::task::yield_now().await;
+                        }
+                        now.fetch_sub(1, Ordering::SeqCst);
+                        drop(permit);
+                    }
+                })
+            });
+            let all = futures_util::future::join_all(visitors.collect::<Vec<_>>());
+            let ended = tokio::time::timeout(Duration::from_secs(30), all).await.expect("somebody waits for ever");
+            assert!(ended.iter().all(Result::is_ok));
+            assert!(seen.load(Ordering::SeqCst) <= most);
+            assert_eq!((c.running(), c.waiting()), (0, 0));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn one_that_queues_as_the_last_one_ends_is_let_in() {
+        let c = Arc::new(Capacity::new(0.0, 10).with_most(1));
+        for round in 0..20_000 {
+            let held = c.admit().await.unwrap();
+            let (other, ready) = (c.clone(), Arc::new(AtomicBool::new(false)));
+            let begun = ready.clone();
+            let next = tokio::spawn(async move {
+                begun.store(true, Ordering::SeqCst);
+                other.admit().await.is_some()
+            });
+            while !ready.load(Ordering::SeqCst) {
+                std::hint::spin_loop();
+            }
+            // Each round ends at another moment of the other's start.
+            (0..round % 64).for_each(|_| std::hint::spin_loop());
+            drop(held);
+            let let_in = tokio::time::timeout(Duration::from_secs(10), next).await;
+            assert!(let_in.expect("it waits for ever").unwrap(), "round {round}");
+        }
     }
 
     /// Ends the tasks that a start leaves behind.

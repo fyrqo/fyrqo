@@ -83,6 +83,7 @@ import { jsx } from './pages.ts'
 import { type Source, warnOfPassed } from './passed.ts'
 import { block, failure, rust, rustStr } from './print.ts'
 import { callsGiven, PROMISE_METHODS, shownIn } from './promises.ts'
+import { answerOf, requestCall, requestPart } from './request.ts'
 import { answers, responseOf } from './responses.ts'
 import { BESIDE } from './rules/beside.ts'
 import { COMPONENTS, CONTEXT } from './rules/context.ts'
@@ -761,6 +762,8 @@ export class Emitter {
   }
 
   private member(e: Node, scope: Scope): Value {
+    const part = this.ctx.typed && requestPart(e, scope)
+    if (part) return part
     const stored = storeMember(this, e, scope)
     if (stored !== undefined) return leaf(stored)
     notAsObject(this, e.object, scope)
@@ -848,6 +851,8 @@ export class Emitter {
     // `f?.()` asks whether `f` is a function: every one portable code can call exists, and a method of a value
     // that is not a string or an array has no Rust equivalent to look for.
     if (e.optional === true) this.fail(e, LANGUAGE.optionalCall())
+    const part = this.ctx.typed && requestCall(e, scope)
+    if (part) return part
     const stored = storeCall(this, e, scope)
     if (stored !== undefined) return leaf(stored)
     // Plain function calls.
@@ -1058,7 +1063,7 @@ export class Emitter {
           ? this.answer(e, name, scope)
           : this.fail(e, CONTEXT.answerValue(name, this.fn.store ? '' : ' or returned'))
       case 'json':
-        return this.fail(e, CONTEXT.jsonValue())
+        return this.ctx.typed ? answerOf(this, e, scope) : this.fail(e, CONTEXT.jsonValue())
       case 'useStore':
         return this.fail(e, STORES.keep())
       case 'defineStore':
@@ -1216,6 +1221,8 @@ export class Emitter {
     if (b?.kind === 'fn' || b?.kind === 'rust' || b?.kind === 'program')
       return this.call(arg, scope)
     if (b?.kind === 'builtin' && b.name === 'sleep') return this.builtinCall('sleep', arg, scope)
+    // Nothing else of a target with types is a promise.
+    if (this.ctx.typed) return this.value(arg, scope)
     // A deferred value (or any value): wait for it.
     return leaf(`fyrqo::js::settle(${this.expr(arg, scope)}).await?`)
   }

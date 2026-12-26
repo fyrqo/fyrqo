@@ -10,8 +10,8 @@ use tokio_util::task::TaskTracker;
 
 /// The platform `fyrqo-server` gives apps: process env plus `env` bindings, tokio tasks.
 pub struct ServerPlatform {
-    pub env: Arc<HashMap<String, String>>,
-    pub tasks: TaskTracker,
+    /// What is the same for all requests of the server.
+    pub host: Arc<Host>,
     pub client: Option<String>,
     /// This request's id (`requestId`), when the server makes them.
     pub request_id: Option<String>,
@@ -23,6 +23,13 @@ pub struct ServerPlatform {
     pub peer: Option<Arc<fyrqo::spec::TlsPeer>>,
     /// Cancelled when the visitor of a request that goes on without them has left (`ctx.request.signal`).
     pub gone: Option<CancellationToken>,
+}
+
+/// The server's side of [`ServerPlatform`].
+#[derive(Clone)]
+pub struct Host {
+    pub env: Arc<HashMap<String, String>>,
+    pub tasks: TaskTracker,
     /// The process's HTTP client, behind `fetch` in compiled TS (RFC 0025): one for every request.
     pub outbound: Arc<crate::outbound::Client>,
     /// Whether the server writes its log as JSON.
@@ -31,6 +38,14 @@ pub struct ServerPlatform {
     pub(crate) beside: Option<Arc<crate::beside::Beside>>,
     /// The program with the app's functions of another language.
     pub(crate) program: Option<Arc<crate::beside::Turns>>,
+    /// What `env` says of the routes to serve, once a request has asked.
+    pub(crate) routes: Arc<std::sync::OnceLock<Option<Arc<fyrqo::spec::RouteLists>>>>,
+}
+
+impl Host {
+    pub fn new(env: Arc<HashMap<String, String>>, tasks: TaskTracker, outbound: Arc<crate::outbound::Client>) -> Host {
+        Host { env, tasks, outbound, json_log: false, beside: None, program: None, routes: Arc::default() }
+    }
 }
 
 impl ServerPlatform {
@@ -40,32 +55,36 @@ impl ServerPlatform {
         tasks: TaskTracker,
         outbound: Arc<crate::outbound::Client>,
     ) -> Self {
+        ServerPlatform::of(Arc::new(Host::new(env, tasks, outbound)))
+    }
+
+    /// [`ServerPlatform::background`] on `host`.
+    pub fn of(host: Arc<Host>) -> Self {
         ServerPlatform {
-            env,
-            tasks,
+            host,
             client: None,
             request_id: None,
             trace: None,
             observe: fyrqo::timing::Observe::default(),
             peer: None,
             gone: None,
-            outbound,
-            json_log: false,
-            beside: None,
-            program: None,
         }
     }
 }
 
 impl Platform for ServerPlatform {
     fn json_log(&self) -> bool {
-        self.json_log
+        self.host.json_log
     }
     fn env(&self, name: &str) -> Option<String> {
-        self.env.get(name).cloned().or_else(|| std::env::var(name).ok())
+        self.host.env.get(name).cloned().or_else(|| std::env::var(name).ok())
+    }
+    fn deployed_routes(&self) -> Option<Arc<fyrqo::spec::RouteLists>> {
+        let read = || fyrqo::paths::deployed(&|name| self.env(name)).map(Arc::new);
+        self.host.routes.get_or_init(read).clone()
     }
     fn wait_until(&self, task: BoxFuture<'static, ()>) {
-        self.tasks.spawn(inherit(task));
+        self.host.tasks.spawn(inherit(task));
     }
     fn now_ms(&self) -> f64 {
         let now = std::time::SystemTime::now()
@@ -83,16 +102,16 @@ impl Platform for ServerPlatform {
         crate::lookout::block(quick, call);
     }
     fn fetch(&self, request: fyrqo::fetch::Request) -> BoxFuture<'static, Result<fyrqo::fetch::Exchange, String>> {
-        self.outbound.send(request)
+        self.host.outbound.send(request)
     }
     fn fetch_public(
         &self,
         request: fyrqo::fetch::Request,
     ) -> BoxFuture<'static, Result<fyrqo::fetch::Exchange, String>> {
-        self.outbound.send_public(request)
+        self.host.outbound.send_public(request)
     }
     fn beside(&self, id: &'static str, request: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<Vec<u8>>> {
-        match &self.beside {
+        match &self.host.beside {
             Some(beside) => beside.call(id, request),
             None => fyrqo::beside::none(id),
         }
@@ -103,7 +122,7 @@ impl Platform for ServerPlatform {
         request: Vec<u8>,
     ) -> BoxFuture<'static, fyrqo::Result<fyrqo::beside::Line>> {
         let _ = id;
-        match &self.beside {
+        match &self.host.beside {
             Some(beside) => beside.route(request),
             None => fyrqo::beside::no_route(),
         }
@@ -113,7 +132,7 @@ impl Platform for ServerPlatform {
         function: fyrqo::program::Function,
         request: Vec<u8>,
     ) -> BoxFuture<'static, fyrqo::Result<Vec<u8>>> {
-        match &self.program {
+        match &self.host.program {
             Some(program) => program.call(function, request),
             None => Box::pin(async move { Err(fyrqo::program::no_program(&function)) }),
         }

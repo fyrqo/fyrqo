@@ -69,7 +69,7 @@ function enabledFeatures(config: ResolvedConfig) {
 
 /** The adapter the app is built with: the config's, else the one of its runtime. */
 const adapterName = ({ adapter, backend }: ResolvedConfig): string =>
-  adapter?.name ?? (backend.runtime === 'rust' ? 'fyrqo/adapters/rust' : 'fyrqo/adapters/bun')
+  adapter?.name ?? `fyrqo/adapters/${backend.runtime === 'ts' ? 'bun' : backend.runtime}`
 
 /** Only dependency coordinates and output paths are safe to include in a bug report. */
 function inventory(config: ResolvedConfig) {

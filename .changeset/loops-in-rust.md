@@ -6,6 +6,6 @@
 
 The compiler to Duoryn takes `%` too.
 
-Changes (Rust): a function with a `var` in a block that has the name of another variable of the function stays JavaScript. The Rust server took them for two variables. With `backend.javascript: 'refuse'` the build stops there.
+Changes (Rust): a function given to `ctx.defer()` that reads a variable which changes after that stays JavaScript, and so does a `var` in a block with the name of another variable of the function. The Rust server used the value from before the change. With `backend.javascript: 'refuse'` the build stops there and says what to write.
 
-**What to do:** nothing in most apps. To have such code in Rust, leave out the second `var`.
+**What to do:** nothing in most apps. To have such code in Rust, give the function a copy, `const now = n`, and leave out the second `var`.

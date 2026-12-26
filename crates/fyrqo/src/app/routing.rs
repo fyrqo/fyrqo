@@ -109,6 +109,15 @@ pub(super) fn channel_id(name: &str) -> Arc<str> {
 }
 
 impl Ctx {
+    /// [`Ctx::routed`] of a request that nothing else has: itself, not a copy.
+    pub(crate) fn into_routed(mut self: Arc<Ctx>, params: Params, route_id: Option<Arc<str>>) -> Arc<Ctx> {
+        let Some(own) = Arc::get_mut(&mut self) else { return self.routed(params, route_id) };
+        own.params = params;
+        own.route_id = route_id;
+        own.ahead = Mutex::default();
+        self
+    }
+
     /// The same request past routing: the route's params and `ctx.route.id`.
     pub(crate) fn routed(&self, params: Params, route_id: Option<Arc<str>>) -> Arc<Ctx> {
         Arc::new(Ctx {
@@ -116,6 +125,7 @@ impl Ctx {
             url: self.url.clone(),
             asked: self.asked.clone(),
             sent: self.sent.clone(),
+            services: self.services.clone(),
             headers: self.headers.clone(),
             params,
             route_id,
@@ -123,7 +133,6 @@ impl Ctx {
             body: Mutex::new(self.body.lock().ok().and_then(|mut b| b.take())),
             ahead: Mutex::default(),
             answered_by: self.answered_by.clone(),
-            cdn: self.cdn.clone(),
             locals: Mutex::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()),
             derived: Mutex::new(self.derived.lock().map(|l| l.clone()).unwrap_or_default()),
             plugins_entered: Mutex::new(Vec::new()),
@@ -131,15 +140,6 @@ impl Ctx {
             extensions: Mutex::new(self.extensions.lock().map(|e| e.clone()).unwrap_or_default()),
             out_headers: self.out_headers.clone(),
             own: self.own.clone(),
-            store: self.store.clone(),
-            regenerating: self.regenerating.clone(),
-            cache_index: self.cache_index.clone(),
-            kv: self.kv.clone(),
-            db: self.db.clone(),
-            files: self.files.clone(),
-            named: self.named.clone(),
-            jobs: self.jobs.clone(),
-            channels: self.channels.clone(),
             job: self.job.clone(),
             input: self.input.clone(),
             search: self.search.clone(),
@@ -150,9 +150,6 @@ impl Ctx {
             session_error: self.session_error.clone(),
             nonce: self.nonce.clone(),
             request_id: self.request_id.clone(),
-            audit_sink: self.audit_sink.clone(),
-            on_error: self.on_error.clone(),
-            defer_max: self.defer_max,
             observed: self.observed.clone(),
             codecs: self.codecs.clone(),
             crossing: None,

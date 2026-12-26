@@ -1,6 +1,7 @@
 //! The request URL, as `new URL(request.url)` gives it.
 
 use crate::js::{Value, thrown};
+use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 
@@ -29,7 +30,11 @@ impl Url {
             None => (target, None),
         };
         let path = path.split('#').next().unwrap_or("/");
-        let protocol = format!("{}:", scheme.trim_end_matches(':').to_ascii_lowercase());
+        let protocol = match scheme {
+            "http" => "http:".to_string(),
+            "https" => "https:".to_string(),
+            other => format!("{}:", other.trim_end_matches(':').to_ascii_lowercase()),
+        };
         let host = match protocol.as_str() {
             "http:" => host.strip_suffix(":80"),
             "https:" => host.strip_suffix(":443"),
@@ -39,7 +44,7 @@ impl Url {
         Url {
             protocol,
             host: host.to_ascii_lowercase(),
-            pathname: normalize(path),
+            pathname: normalize(path).into_owned(),
             search: query.filter(|q| !q.is_empty()).map_or_else(String::new, |q| format!("?{q}")),
             bare_query: query == Some(""),
         }
@@ -109,23 +114,40 @@ impl Url {
 
 /// The path of a request's target as `new URL()` gives it: `/./a` is `/a`.
 pub fn pathname(path: &str) -> String {
-    normalize(rewritten(path).then(|| escaped(path)).flatten().as_deref().unwrap_or(path))
+    path_of(path).into_owned()
 }
 
-/// Whether the URL parser writes a byte of this path and query another way (an escape, or `\` as `/`). It looks at every
-/// byte rather than stop at the first: the compiler then compares many at once, and every request comes here.
+/// [`pathname`], borrowed where the target has it already.
+#[doc(hidden)]
+pub fn path_of(path: &str) -> Cow<'_, str> {
+    match rewritten(path).then(|| escaped(path)).flatten() {
+        Some(escaped) => Cow::Owned(normalize(&escaped).into_owned()),
+        None => normalize(path),
+    }
+}
+
+/// The bytes of a path and query that the URL parser writes another way: an escape, or `\` as `/`.
+const REWRITTEN: [bool; 256] = {
+    let mut all = [true; 256];
+    let mut byte = b'!';
+    while byte <= b'~' {
+        all[byte as usize] = matches!(byte, b'"' | b'\'' | b'<' | b'>' | b'\\' | b'^' | b'`' | b'{' | b'}');
+        byte += 1;
+    }
+    all
+};
+
+/// Whether the URL parser writes a byte of this path and query another way. Every request comes here.
 fn rewritten(target: &str) -> bool {
-    target.bytes().fold(false, |found, byte| {
-        let special = b"\"'<>\\^`{}".iter().fold(false, |any, special| any | (byte == *special));
-        found | special | !byte.is_ascii_graphic()
-    })
+    target.bytes().any(|byte| REWRITTEN[usize::from(byte)])
 }
 
 /// `target` with the escapes the URL parser gives it. The host has no part in them. Its dot segments are resolved
 /// before: the `url` crate takes `a:` in any path for the drive of a file, and `/a:/..` leads it to `/a:/`.
 fn escaped(target: &str) -> Option<String> {
     let (path, rest) = target.split_at(target.find(['?', '#']).unwrap_or(target.len()));
-    let path = normalize(&path.replace('\\', "/"));
+    let slashed = path.replace('\\', "/");
+    let path = normalize(&slashed);
     let url = url::Url::parse(&format!("http://h{path}{rest}")).ok()?;
     Some(url[url::Position::BeforePath..url::Position::AfterQuery].to_string())
 }
@@ -194,8 +216,8 @@ fn form_decode(s: &str) -> String {
 }
 
 /// Resolves `.` and `..` segments (also percent-encoded ones), like the URL parser.
-fn normalize(path: &str) -> String {
-    let path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
+fn normalize(path: &str) -> Cow<'_, str> {
+    let path = if path.starts_with('/') { Cow::Borrowed(path) } else { Cow::Owned(format!("/{path}")) };
     if !path.contains('.') && !path.contains("%2e") && !path.contains("%2E") {
         return path;
     }
@@ -217,7 +239,7 @@ fn normalize(path: &str) -> String {
             out.push("");
         }
     }
-    format!("/{}", out.join("/"))
+    Cow::Owned(format!("/{}", out.join("/")))
 }
 
 /// `URLSearchParams` serialization of pairs.
