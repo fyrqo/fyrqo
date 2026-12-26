@@ -415,7 +415,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run e2e:runtimes
       # Also in the browser job, which has no Deno and no wasm-bindgen.
-      - run: bun test e2e/native-package.test.ts e2e/guide-hosts.test.ts e2e/rust-functions.test.ts e2e/rust-answers.test.ts e2e/rust-endpoints.test.ts --timeout 600000
+      - run: bun test e2e/native-package.test.ts e2e/guide-hosts.test.ts e2e/rust-functions.test.ts e2e/rust-answers.test.ts e2e/rust-random.test.ts e2e/rust-endpoints.test.ts --timeout 600000
 
   rust:
     name: Rust crates (fmt, clippy, test, wasm32)
