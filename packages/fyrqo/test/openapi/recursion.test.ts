@@ -133,3 +133,18 @@ describe('random schemas', () => {
     expect(verdicts.size).toBe(2)
   })
 })
+
+// As in `crates/fyrqo/tests/schemas.rs`.
+test('a constant is compared 64 levels deep', () => {
+  const issues = (levels: number, inner: string) => {
+    const value: unknown = JSON.parse('['.repeat(levels) + inner + ']'.repeat(levels))
+    return validate({ const: value }, structuredClone(value), '', false).issues.length
+  }
+  expect([
+    issues(63, '[]'),
+    issues(64, '1'),
+    issues(64, '[]'),
+    issues(64, '{}'),
+    issues(65, '1'),
+  ]).toEqual([0, 0, 1, 1, 1])
+})

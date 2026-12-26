@@ -1,3 +1,4 @@
+import { setField } from '#config/field'
 import type { Params, RouteDef } from './types.ts'
 
 export { fileFor } from '#config/paths'
@@ -93,7 +94,8 @@ function paramsOf(c: Pick<Compiled, 'keys' | 'optional'>, m: RegExpExecArray): P
   c.keys.forEach((key, i) => {
     const value = m[i + 1]
     // A missing optional segment is left out; a missing rest param is ''.
-    if (value !== undefined || !c.optional.has(key)) params[key] = decodeURIComponent(value ?? '')
+    if (value !== undefined || !c.optional.has(key))
+      setField(params, key, decodeURIComponent(value ?? ''))
   })
   return params
 }
