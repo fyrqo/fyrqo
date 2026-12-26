@@ -48,6 +48,10 @@ what the machine has. While that share is above `1 - reserve`:
 - health and readiness paths are answered at once, so an orchestrator still sees a live server;
 - when the queue is full, the request is refused with `503` and `Retry-After`, and counted (a metric, RFC 0018).
 
+A TypeScript worker runs quick requests one after the other, so a limit on those that run does not hold them back. It
+rests between them instead, for the part of the time that the measured share asks for. Its processes tell each other
+through the supervisor what they use, and compare the sum: one with more to do than the others may use what they leave.
+
 Below the limit, nothing waits: the check is one atomic read per request. The limit applies to work the server
 starts; it can't stop another process on the machine from using the rest.
 
