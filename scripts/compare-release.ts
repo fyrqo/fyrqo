@@ -45,6 +45,7 @@ import {
   groups,
   HOW_TO_TELL,
   names,
+  tellers,
   upgrading,
   versionsIn,
 } from './release-changes.ts'
@@ -588,7 +589,7 @@ export function report(
   changes: Change[],
   version: string,
 ): { ok: boolean; text: string } {
-  const teller = new Map(found.map((d) => [d, changes.find((c) => names(c, d))]))
+  const teller = tellers(found, changes)
   const lines = changes.flatMap((change) => {
     const told = groups(found.filter((d) => teller.get(d) === change))
     return told.length ? [`✓ ${change.what}`, ...told.map(({ all }) => `    ${where(all)}`)] : []

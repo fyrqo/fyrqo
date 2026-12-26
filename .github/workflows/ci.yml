@@ -353,14 +353,18 @@ jobs:
       - *keep_passes
 
   # The same on the other hosts, for a release: in the run that Release starts on the branch of its pull request, and
-  # not again in the pull request's own.
+  # not again in the pull request's own. A pull request that changes the Rust side has the Rust server's part too: what
+  # nobody has told is found before the merge, not by the release.
   last-release-hosts:
     name: Apps of the last release on ${{ matrix.host }}
-    if: github.ref == 'refs/heads/changeset-release/main'
+    needs: changes
+    if: >-
+      github.ref == 'refs/heads/changeset-release/main' ||
+      (github.event_name == 'pull_request' && github.head_ref != 'changeset-release/main' && needs.changes.outputs.rust == 'true')
     strategy:
       fail-fast: false
       matrix:
-        host: [node, deno, rust, cloudflare]
+        host: ${{ fromJSON(github.event_name == 'pull_request' && '["rust"]' || '["node", "deno", "rust", "cloudflare"]') }}
     runs-on: ubuntu-latest
     env:
       COMPARED_ON: ${{ matrix.host }}

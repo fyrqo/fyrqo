@@ -5,7 +5,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { END, START, withUpgrades } from './gen-upgrading.ts'
-import { changesIn, changesSince, type Difference, names, upgrading } from './release-changes.ts'
+import {
+  type Change,
+  changesIn,
+  changesSince,
+  type Difference,
+  names,
+  tellers,
+  upgrading,
+} from './release-changes.ts'
 
 const FILES = `---
 'fyrqo': patch
@@ -165,6 +173,28 @@ test('how much more an app loads tells of every app that loads less than that', 
     names({ area: '', what, todo: '' }, more(size)),
   )
   expect(told).toEqual(['0', '0.9', '1.2'])
+})
+
+test('who tells that an answer became an error tells the rest of that answer', () => {
+  const at = (address: string, part: string, old: string, now: string): Difference => ({
+    ...{ app: 'examples/shop', request: 'POST', address, part, old, new: now },
+  })
+  const found = [
+    at('/api/order', 'vary', 'origin', 'accept'),
+    at('/api/order', 'status', '200', '400'),
+    at('/api/order', 'body', 'done', 'Expected a form'),
+    at('/api/stock', 'vary', 'origin', 'accept'),
+    // Still a success: its header is a change of its own.
+    at('/api/cart', 'status', '200', '201'),
+    at('/api/cart', 'vary', 'origin', 'accept'),
+  ]
+  const tell = (what: string): Change => ({ area: 'API', what, todo: '' })
+  const changes = [tell('`/api/order` answers `400`'), tell('`/api/cart` answers `201`')]
+  const told = tellers(found, changes)
+  expect(found.map((d) => told.get(d))).toEqual([
+    ...[changes[0], changes[0], changes[0]],
+    ...[undefined, changes[1], undefined],
+  ])
 })
 
 test('the upgrading text goes by area, and begins with what an app has to do there', () => {

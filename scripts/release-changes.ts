@@ -152,6 +152,29 @@ export function names(change: Change, d: Difference): boolean {
   )
 }
 
+const isError = (status: string): boolean => Number(status) >= 400
+
+/**
+ * The change that tells each difference. An answer that became an error, or is none any more, is another answer: who
+ * tells its status tells its headers and its body too.
+ */
+export function tellers(found: Difference[], changes: Change[]): Map<Difference, Change> {
+  const answerOf = (d: Difference): string => JSON.stringify([d.app, d.request, d.address])
+  const by = new Map<Difference, Change>()
+  const answers = new Map<string, Change>()
+  for (const d of found) {
+    const change = changes.find((c) => names(c, d))
+    if (!change) continue
+    by.set(d, change)
+    if (d.part === 'status' && isError(d.old) !== isError(d.new)) answers.set(answerOf(d), change)
+  }
+  for (const d of found) {
+    const change = by.get(d) ?? answers.get(answerOf(d))
+    if (change) by.set(d, change)
+  }
+  return by
+}
+
 /** The same difference wherever it was found. */
 export interface Group {
   first: Difference
