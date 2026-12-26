@@ -14,6 +14,10 @@ export const DUORYN_START_TIMEOUT = 10_000
 export const DUORYN_IDLE = 30_000
 /** Calls that wait for a free Duoryn program at most, in one process of the server. */
 export const DUORYN_QUEUE = 1000
+/** Calls that one Duoryn program has at most while all are busy: the one it works on, and short ones behind it. */
+export const DUORYN_AHEAD = 16
+/** Milliseconds that these calls take together at most, by what the last ones of the same functions took. */
+export const DUORYN_AHEAD_TIME = 2
 /**
  * How much a server keeps at most of what one Duoryn program writes to standard error during a call: bytes on Rust, the
  * length of a string in JavaScript. The older part is shown at once, the newest can say why the program stopped.
