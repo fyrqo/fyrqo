@@ -19,7 +19,6 @@ const CLASS = 'Classes are not portable: use plain objects and functions.'
 const RANGE = "`[...'.'.repeat(n)].map((_, i) => …)`"
 const HAS_KEY =
   'ask for the value, `o[key] !== undefined`, or for the key, `Object.keys(o).includes(key)`'
-const LOOP = 'loop over a list with `for (const x of xs)`, or write a function that calls itself'
 const LIST = `\`n\` items are ${RANGE}, and a copy of a list is \`[...xs]\``
 
 /** What portable code lacks, by its name in JavaScript or its kind of statement, and what to write instead. */
@@ -73,27 +72,15 @@ const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Objec
         'const a = structuredClone(o)',
       ],
       [
-        'ContinueStatement',
-        'put the rest of the loop into an `if`, or `filter` the list first',
-        'for (const x of xs) { if (x) continue }',
-      ],
-      ['DoWhileStatement', LOOP, 'do { n } while (n < 3)'],
-      [
         'ForInStatement',
         'loop over the keys, `for (const key of Object.keys(o))`',
         'for (const key in o) {}',
-      ],
-      [
-        'ForStatement',
-        `loop over a list with \`for (const x of xs)\`; the numbers below \`n\` are ${RANGE}`,
-        'for (let i = 0; i < n; i++) {}',
       ],
       [
         'ImportExpression',
         'import the module at the top of the file',
         "const m = await import('./m.ts')",
       ],
-      ['WhileStatement', LOOP, 'while (n < 3) {}'],
     ] as const
   ).map(([what, instead, example]) => [
     what,
@@ -104,12 +91,8 @@ const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Objec
 /** Statements and expressions as the code has them, where the name of their kind does not say it. */
 function written(type: string): string {
   const names: Readonly<Record<string, string>> = {
-    ContinueStatement: 'continue',
-    DoWhileStatement: 'do … while',
     ForInStatement: 'for … in',
-    ForStatement: 'for (;;)',
     ImportExpression: 'import()',
-    WhileStatement: 'while',
   }
   return Object.hasOwn(names, type) ? (names[type] ?? type) : type
 }
@@ -315,12 +298,6 @@ export const LANGUAGE = {
     'for await (const x of xs) {}',
     () => '`for await` is not portable.',
   ),
-  breakLoop: refused(
-    '`break` in a loop',
-    'for (const x of xs) { break }',
-    () =>
-      '`break` is only portable inside `switch`. Leave a loop with the `return` of a function, or look for the item with `xs.find((x) => …)`.',
-  ),
   throwValue: refused(
     'throwing something else than an error',
     'throw text',
@@ -328,6 +305,12 @@ export const LANGUAGE = {
       'Throw an error in portable code: `throw new Error(message)`, or `error(status, message)`.',
   ),
   constValue: internal('`const` without a value', () => 'const needs a value.'),
+  varAgain: refused(
+    'a `var` in a block, of a name that the function has already',
+    'var a = 1; { var a = 2 }',
+    (name: string) =>
+      `This \`var ${name}\` is the one above, not a new variable: leave out its \`var\`.`,
+  ),
   updateConst: mistake(
     'updating what is not a `let`',
     'const a = 1; a++',
