@@ -3,12 +3,12 @@
 //! up to a limit, and a call waits for its turn. `packages/fyrqo/src/serve/program.ts` does the same for JavaScript.
 
 use super::process::Program;
-use super::runner::{Frame, Last, Line, Runner};
+use super::runner::{Answer, Frame, Last, Line, Runner};
 use futures_util::future::join_all;
 use fyrqo::program::Function;
 use fyrqo::{BoxFuture, Error, defaults as d};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -27,12 +27,29 @@ struct State {
     /// The processes without work, and since when. The one that worked last is at the end, and gets the next call.
     free: Vec<(Line, Instant)>,
     /// The calls that wait, the first one first.
-    waiting: VecDeque<oneshot::Sender<fyrqo::Result<Turn>>>,
+    waiting: VecDeque<Call>,
     /// One starts now. One at a time: short calls are over before a second one would be there.
     starting: bool,
     /// Somebody looks after those without work.
     resting: bool,
     stopped: bool,
+}
+
+/// A call that has no process yet. It has all that is sent, so that the process gets it from whoever finds it free: nobody
+/// has to wake up first while it has nothing to do.
+struct Call {
+    payload: Vec<u8>,
+    to: Answer,
+    at: Arc<At>,
+}
+
+/// Where a call is.
+#[derive(Default)]
+struct At {
+    /// The process that has it, and since when.
+    line: OnceLock<(Line, Instant)>,
+    /// Why no process can have it.
+    refused: OnceLock<String>,
 }
 
 /// A process for one call. Dropped, the next call has it.
@@ -98,74 +115,108 @@ impl Turns {
     pub fn call(self: &Arc<Self>, function: Function, payload: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<Vec<u8>>> {
         let turns = self.clone();
         Box::pin(async move {
+            let (to, mut answer) = oneshot::channel();
+            let at = Arc::new(At::default());
+            turns.begin(function.name, Call { payload, to, at: at.clone() })?;
+            let mut until = Instant::now() + turns.limit;
+            // Without its caller the call goes on: the program itself ends one that takes too long.
             loop {
-                let turn = turns.turn(function.name).await?;
-                let Some(line) = turn.way.clone() else { continue };
-                // One that ended before it was sent this call is not free again.
-                let Ok(place) = line.frames.reserve().await else { continue };
-                let Some((call, mut waiting)) = line.calls.begin(line.takes_one(Some(turn))) else { continue };
-                place.send(Frame { call, payload });
-                // Without its caller the call goes on: the program itself ends one that takes too long.
-                return match tokio::time::timeout(turns.limit, waiting.answer()).await {
-                    Ok(Some(answer)) => Ok(answer),
-                    Ok(None) => {
-                        let last = line.calls.open().last.take().unwrap_or_default();
-                        let ended = last.status.map_or_else(|| "no status".into(), |status| status.to_string());
-                        Err(function.stopped(why(function.name, last), ended))
-                    }
-                    Err(_) => {
-                        line.kill.cancel();
-                        Err(fyrqo::error::other(format!(
-                            "{} did not end within {} ms, and was stopped (`{}.timeLimit`)",
-                            function.name,
-                            turns.limit.as_millis(),
-                            turns.program.settings
-                        )))
-                    }
+                match tokio::time::timeout_at(until, &mut answer).await {
+                    Ok(Ok(answer)) => return Ok(answer),
+                    Ok(Err(_)) => return Err(turns.unanswered(function, &at)),
+                    Err(_) => {}
+                }
+                // Its time began when a process got it, and nobody told it here.
+                let now = Instant::now();
+                let Some((line, since)) = at.line.get() else {
+                    until = now + turns.limit;
+                    continue;
                 };
+                until = *since + turns.limit;
+                if until <= now {
+                    line.kill.cancel();
+                    return Err(fyrqo::error::other(format!(
+                        "{} did not end within {} ms, and was stopped (`{}.timeLimit`)",
+                        function.name,
+                        turns.limit.as_millis(),
+                        turns.program.settings
+                    )));
+                }
             }
         })
     }
 
-    /// A process for the function `name`: one without work, or the next that has done its work.
-    async fn turn(self: &Arc<Self>, name: &str) -> fyrqo::Result<Turn> {
-        let turn = {
-            let mut state = self.state();
-            if state.stopped {
-                return Err(self.over());
-            }
-            while let Some((way, _)) = state.free.pop() {
-                if way.is_open() {
-                    return Ok(Turn { turns: self.clone(), way: Some(way) });
+    /// The error of a call whose process ended first, or that got none.
+    fn unanswered(&self, function: Function, at: &At) -> Error {
+        if let Some((line, _)) = at.line.get() {
+            let last = line.calls.open().last.take().unwrap_or_default();
+            let ended = last.status.map_or_else(|| "no status".into(), |status| status.to_string());
+            return function.stopped(why(function.name, last), ended);
+        }
+        at.refused.get().map_or_else(|| self.over(), |why| fyrqo::error::other(why.clone()))
+    }
+
+    /// Gives a call for the function `name` to a process without work, or to the next that has done its work.
+    fn begin(self: &Arc<Self>, name: &str, mut call: Call) -> fyrqo::Result<()> {
+        loop {
+            let way = {
+                let mut state = self.state();
+                if state.stopped {
+                    return Err(self.over());
                 }
+                let free = std::iter::from_fn(|| state.free.pop()).map(|(way, _)| way).find(Line::is_open);
+                let Some(way) = free else {
+                    let most = usize::try_from(d::DUORYN_QUEUE).unwrap_or(usize::MAX);
+                    if state.waiting.len() >= most {
+                        // Those whose request is gone don't wait any more.
+                        state.waiting.retain(|call| !call.to.is_closed());
+                    }
+                    if state.waiting.len() >= most {
+                        return Err(fyrqo::error::other(format!(
+                            "{name}: {most} calls of {} functions wait already, with at most {} at the same time (`{}.processes`)",
+                            self.program.language,
+                            self.runners.len(),
+                            self.program.settings
+                        )));
+                    }
+                    state.waiting.push_back(call);
+                    break;
+                };
+                way
+            };
+            // One that ended before it was sent this call is not free again.
+            match self.send(way, call) {
+                Ok(()) => return Ok(()),
+                Err(back) => call = back,
             }
-            let most = usize::try_from(d::DUORYN_QUEUE).unwrap_or(usize::MAX);
-            if state.waiting.len() >= most {
-                // Those whose request is gone don't wait any more.
-                state.waiting.retain(|call| !call.is_closed());
-            }
-            if state.waiting.len() >= most {
-                return Err(fyrqo::error::other(format!(
-                    "{name}: {most} calls of {} functions wait already, with at most {} at the same time (`{}.processes`)",
-                    self.program.language,
-                    self.runners.len(),
-                    self.program.settings
-                )));
-            }
-            let (call, turn) = oneshot::channel();
-            state.waiting.push_back(call);
-            turn
-        };
+        }
         self.grow();
-        turn.await.unwrap_or_else(|_| Err(self.over()))
+        Ok(())
+    }
+
+    /// Sends a call to a process that has none. Gives it back when the process has ended.
+    fn send(self: &Arc<Self>, way: Line, call: Call) -> Result<(), Call> {
+        let Call { payload, to, at } = call;
+        let Ok(place) = way.frames.try_reserve() else { return Err(Call { payload, to, at }) };
+        let turn = Turn { turns: self.clone(), way: Some(way.clone()) };
+        match way.calls.take(way.takes_one(Some(turn)), to) {
+            Ok(call) => {
+                let _ = at.line.set((way.clone(), Instant::now()));
+                place.send(Frame { call, payload });
+                Ok(())
+            }
+            Err(to) => Err(Call { payload, to, at }),
+        }
     }
 
     /// Gives a process that has nothing to do the next call.
-    fn next(self: &Arc<Self>, mut way: Line) {
-        while way.is_open() {
+    fn next(self: &Arc<Self>, way: Line) {
+        if way.is_open() {
             let call = {
                 let mut state = self.state();
-                let Some(call) = state.waiting.pop_front() else {
+                // One whose request is gone is not made.
+                let call = std::iter::from_fn(|| state.waiting.pop_front()).find(|call| !call.to.is_closed());
+                let Some(call) = call else {
                     state.free.push((way, Instant::now()));
                     let rests = state.free.len() > 1 && !std::mem::replace(&mut state.resting, true);
                     drop(state);
@@ -176,12 +227,8 @@ impl Turns {
                 };
                 call
             };
-            // One whose request is gone gives it back.
-            let Err(Ok(mut turn)) = call.send(Ok(Turn { turns: self.clone(), way: Some(way) })) else { return };
-            match turn.way.take() {
-                Some(back) => way = back,
-                None => return,
-            }
+            let Err(back) = self.send(way, call) else { return };
+            self.state().waiting.push_front(back);
         }
         self.grow();
     }
@@ -226,7 +273,7 @@ impl Turns {
         }
         let waiting = std::mem::take(&mut self.state().waiting);
         for call in waiting {
-            let _ = call.send(Err(fyrqo::error::other(why.trim_start_matches("[fyrqo] "))));
+            let _ = call.at.refused.set(why.trim_start_matches("[fyrqo] ").to_string());
         }
     }
 
