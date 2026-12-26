@@ -11,7 +11,12 @@ import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { ENV_WORKERS, SERVER_RESERVE } from '#config/defaults'
-import { BESIDE_FRAME_BYTES, BESIDE_SHARE_ENV, BESIDE_SOCKET_ENV } from '#config/defaults-beside'
+import {
+  BESIDE_FRAME_BYTES,
+  BESIDE_LAST_WORDS,
+  BESIDE_SHARE_ENV,
+  BESIDE_SOCKET_ENV,
+} from '#config/defaults-beside'
 import {
   DUORYN_IDLE,
   DUORYN_LONGEST,
@@ -97,6 +102,23 @@ function run(file: string, path: string) {
   } catch (error) {
     return error instanceof Error ? error : new Error(String(error))
   }
+}
+
+type Ends = (code: number | null, signal: string | null) => void
+
+/**
+ * Calls `ends` for a process whose socket or itself is gone, when its `close` does not come soon: that waits for each
+ * process that has its standard error, also for one that a function has started.
+ */
+function lastWords(child: ChildProcess, ends: Ends): void {
+  const late = setTimeout(() => {
+    const { exitCode, signalCode } = child
+    child.kill('SIGKILL')
+    child.stderr?.destroy()
+    ends(exitCode, signalCode)
+  }, BESIDE_LAST_WORDS)
+  child.once('close', () => clearTimeout(late))
+  unref(late)
 }
 
 const digits = (text: string): string =>
@@ -216,6 +238,10 @@ export class Program {
         started?.child.kill('SIGKILL')
         fail(new Error(`The program with the app's ${language} functions did not start: ${why}`))
       }
+      const ends = (code: number | null, signal: string | null): void => {
+        if (lane && this.lanes.has(lane)) this.ended(lane, code, signal)
+        else failed(started?.said.kept.trim() || `it ended with ${signal ?? `the status ${code}`}`)
+      }
       const timer = setTimeout(
         () => failed(`it did not connect within ${DUORYN_START_TIMEOUT} ms`),
         DUORYN_START_TIMEOUT,
@@ -226,6 +252,7 @@ export class Program {
         const own: Lane = Object.assign(started, { socket, since: 0 })
         lane = own
         socket.on('error', () => {})
+        socket.on('close', () => lastWords(own.child, ends))
         unref(socket)
         socket.on(
           'data',
@@ -249,10 +276,8 @@ export class Program {
         started = own
         child.on('error', (error) => failed(error.message))
         child.stderr.setEncoding('utf8').on('data', (text: string) => own.said.add(text))
-        child.on('close', (code, signal) => {
-          if (lane && this.lanes.has(lane)) this.ended(lane, code, signal)
-          else failed(own.said.kept.trim() || `it ended with ${signal ?? `the status ${code}`}`)
-        })
+        child.on('exit', () => lastWords(child, ends))
+        child.on('close', ends)
         unref(child)
         unref(child.stderr)
       })
@@ -344,7 +369,11 @@ export class Program {
         .filter((line) => !CALLED_FROM_MAIN.test(line))
         .join('\n')
         .trimEnd()
-      const end = signal ? `was ended by ${signal}` : `ended its process with the status ${code}`
+      const status =
+        code === null
+          ? 'closed its connection to the server'
+          : `ended its process with the status ${code}`
+      const end = signal ? `was ended by ${signal}` : status
       lane.job.fail(this.error(said || `${lane.job.name} ${end}`, true))
     } else lane.said.end()
     this.grow()

@@ -135,6 +135,11 @@ async fn one_that_stops_takes_only_its_own_call_with_it() {
     // What an earlier call has written is not why a later one stops.
     call(&server, "warn", vec![]).await.unwrap();
     assert!(call(&server, "stop", vec![]).await.unwrap_err().starts_with("DuorynError: app.duo:3"));
+    // One that leaves a process of its own behind, which has its standard error for longer.
+    let begun = Instant::now();
+    assert!(call(&server, "leave", vec![]).await.unwrap_err().starts_with("DuorynError: app.duo:3"));
+    assert_eq!(json(call(&server, "echo", vec![1.into()]).await), "[1]");
+    assert!(begun.elapsed() < Duration::from_secs(4), "{:?}", begun.elapsed());
     // One that somebody else ends while it has no work: the next call has another one.
     let idle = pid(&server).await;
     std::process::Command::new("kill").args(["-9", &idle.to_string()]).status().unwrap();
