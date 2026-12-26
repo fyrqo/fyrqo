@@ -126,8 +126,8 @@ pub struct Server {
     json_log: bool,
     /// Where slow-request lines go (`profile.slow`): stderr by default.
     slow_log: crate::observe::SlowWriter,
-    /// What the environment says of the routes to serve.
-    routes: Arc<crate::platform::DeployedRoutes>,
+    /// What the platform of each request has of this server, made with the first one.
+    hosts: std::sync::OnceLock<fyrqo::near::Near<crate::platform::Host>>,
     /// Query parameters whose values the access log never writes, lowercased.
     redact: Vec<String>,
     draining: AtomicBool,
@@ -317,7 +317,7 @@ impl Server {
             logs,
             json_log,
             slow_log: crate::observe::stderr_writer(),
-            routes: Arc::default(),
+            hosts: std::sync::OnceLock::new(),
             redact,
             options,
             draining: AtomicBool::new(false),
@@ -399,14 +399,17 @@ impl Server {
 
     /// The platform of work outside a request: `init`, and what a request's platform starts from.
     fn background(&self) -> ServerPlatform {
-        let platform = ServerPlatform::background(self.env.clone(), self.tasks.clone(), self.outbound.clone());
-        ServerPlatform {
+        ServerPlatform::of(self.host().clone())
+    }
+
+    pub(crate) fn host(&self) -> &Arc<crate::platform::Host> {
+        let host = || crate::platform::Host {
             json_log: self.json_log,
             beside: self.beside.clone(),
             program: self.program.clone(),
-            routes: self.routes.clone(),
-            ..platform
-        }
+            ..crate::platform::Host::new(self.env.clone(), self.tasks.clone(), self.outbound.clone())
+        };
+        self.hosts.get_or_init(|| fyrqo::near::Near::new(host())).get()
     }
 
     pub fn draining(&self) -> bool {

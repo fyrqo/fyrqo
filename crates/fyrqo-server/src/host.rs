@@ -10,13 +10,11 @@ use futures_util::{FutureExt, StreamExt};
 use fyrqo::defaults as d;
 use fyrqo::{Body, BoxFuture};
 use hyper::body::Incoming;
-use hyper::rt::Timer;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -371,34 +369,11 @@ struct Endpoint {
     admin: bool,
 }
 
-// Hyper creates a new sleep for each HTTP/1 header block. A timer belongs to one connection,
-// so another client never inherits the shorter deadline of an already-used socket.
-#[derive(Debug)]
-struct HeaderTimer {
-    reused: AtomicBool,
-    keep_alive: Duration,
-}
-
-impl Timer for HeaderTimer {
-    fn sleep(&self, duration: Duration) -> std::pin::Pin<Box<dyn hyper::rt::Sleep>> {
-        TokioTimer::new().sleep(duration)
-    }
-    fn sleep_until(&self, deadline: std::time::Instant) -> std::pin::Pin<Box<dyn hyper::rt::Sleep>> {
-        // A silent client and half of a request take the same place: both have the time between two requests.
-        let until = if self.reused.swap(true, Ordering::Relaxed) {
-            std::time::Instant::now() + self.keep_alive
-        } else {
-            deadline
-        };
-        TokioTimer::new().sleep_until(until)
-    }
-}
-
 fn builder(limits: Limits) -> Builder<Streams> {
     let mut builder = Builder::new(Streams(limits.request_timeout));
     builder
         .http1()
-        .timer(HeaderTimer { reused: AtomicBool::new(false), keep_alive: limits.keep_alive })
+        .timer(crate::header_timer::HeaderTimer::new(limits.keep_alive))
         .header_read_timeout(limits.headers_timeout);
     builder.http2().timer(TokioTimer::new()).keep_alive_interval(limits.keep_alive);
     builder
@@ -698,16 +673,16 @@ fn service(
     Error = Infallible,
     Future = impl std::future::Future<Output = Result<http::Response<Sent>, Infallible>> + Send,
 > + Clone {
-    let runs = crate::visitor::runs();
+    // The connection's own, so that a request writes to no counter that other processors write to (`fyrqo::near`).
+    let own = Arc::new((srv, secure, crate::visitor::runs()));
     hyper::service::service_fn(move |mut req: hyper::Request<Incoming>| {
-        let srv = srv.clone();
-        let secure = secure.clone();
+        let own = own.clone();
         let mut busy = limit.as_ref().map(|(held, _)| held.begin());
         let leaving = limit.as_ref().map(|(_, leaving)| leaving.clone());
         let conn = Conn { over: busy.as_ref().is_some_and(|b| b.over), ..conn.clone() };
-        let runs = runs.clone();
         let stream = streams.open(req.version());
         async move {
+            let (srv, secure, runs) = &*own;
             let on_upgrade = hyper::upgrade::on(&mut req);
             let key = req.headers().get("sec-websocket-key").cloned();
             let (mut parts, body) = req.into_parts();
@@ -716,8 +691,8 @@ fn service(
             }
             let version = parts.version;
             let request = http::Request::from_parts(parts, incoming_body(body, request_timeout));
-            let mut response = srv.answer(request, conn, &runs).await;
-            if let Some(Some(alt)) = &secure {
+            let mut response = srv.answer(request, conn, runs).await;
+            if let Some(Some(alt)) = secure {
                 response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
             }
             let response = crate::ws::finish_upgrade(response, key, on_upgrade, &srv.sockets, &mut busy);

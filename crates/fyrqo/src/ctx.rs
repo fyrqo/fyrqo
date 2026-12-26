@@ -21,6 +21,8 @@ pub struct Ctx {
     pub(crate) asked: Option<Arc<str>>,
     /// Whether the answer has left the app, for the JavaScript beside a server.
     pub(crate) sent: Option<crate::beside::Sent>,
+    /// What the app gives each of its requests: `ctx.kv`, `ctx.db`…, read as the request's own.
+    pub(crate) services: Arc<Services>,
     pub headers: HeaderMap,
     pub params: Params,
     /// `ctx.route.id`: the matched route's id (`/blog/[slug]`), a channel connection's path, `None` where no route
@@ -32,8 +34,6 @@ pub struct Ctx {
     pub(crate) ahead: Mutex<Option<crate::app::Found>>,
     /// What answers this request, once routed: its rules (RFC 0019 §7). Shared by the copies made past routing.
     pub(crate) answered_by: Arc<std::sync::OnceLock<crate::app::AnsweredBy>>,
-    /// `app.cdn`: where `revalidate_tag` purges the CDN's copies too.
-    pub(crate) cdn: Option<Arc<crate::spec::CdnOptions>>,
     /// Values hooks put here for loaders (`ctx.locals.user`).
     pub locals: Mutex<Object>,
     /// What the plugins' `derive` put on the context (`ctx.tenant`, RFC 0031): read with [`Ctx::derived`].
@@ -49,24 +49,6 @@ pub struct Ctx {
     /// The answer is the visitor's own: the app read a cookie they sent (`ctx.cookies.get`), or a guard that may know
     /// them decides. Shared by the copies made past routing.
     pub(crate) own: Arc<std::sync::atomic::AtomicBool>,
-    /// The page cache, for `revalidatePath()` in endpoints and actions.
-    pub store: Option<Arc<dyn crate::cache::CacheStore>>,
-    /// The app's renders on their way into `store`: `revalidate_path` takes the page's out.
-    pub(crate) regenerating: Option<crate::app::Regenerating>,
-    /// The app's tags of cached keys and its build's copies: what `revalidate_path` and `revalidate_tag` drop.
-    pub(crate) cache_index: Option<crate::cache::Index>,
-    /// `ctx.kv`.
-    pub kv: Option<Arc<dyn crate::data::KvStore>>,
-    /// `ctx.db`.
-    pub db: Option<Arc<dyn crate::data::Database>>,
-    /// `ctx.files`.
-    pub files: Option<Arc<dyn crate::data::FileStore>>,
-    /// `ctx.kvs` and `ctx.dbs`: the named stores.
-    pub named: Arc<crate::data::Named>,
-    /// `ctx.jobs` (`src/jobs`).
-    pub jobs: Option<Arc<crate::jobs::Jobs>>,
-    /// `ctx.channels` (`src/channels`).
-    pub channels: Option<crate::realtime::Channels>,
     /// `ctx.job`: in a job's run, which job and which attempt.
     pub job: Option<crate::jobs::JobInfo>,
     /// Validated `route()` input: `{ params, query, body }`.
@@ -88,12 +70,6 @@ pub struct Ctx {
     /// This request's id (`ctx.requestId`), drawn when first read: most requests are never logged or reported. Shared
     /// by the copies made past routing, so they all read the same one.
     pub(crate) request_id: Arc<std::sync::OnceLock<Box<str>>>,
-    /// `audit` from hooks: where `ctx.audit` events go; without it, one JSON line on stdout.
-    pub(crate) audit_sink: Option<crate::app::AuditFn>,
-    /// `handleError` from hooks: where a failure of deferred work (`ctx.defer`) is reported.
-    pub(crate) on_error: Option<crate::jobs::JobFn>,
-    /// `app.deferMaxTasks`: deferred tasks running at once per instance; past it, `defer` awaits its task.
-    pub(crate) defer_max: usize,
     /// What this request tells the server in front (its route, its phases), when asked or in dev. Shared by the copies
     /// made past routing.
     pub(crate) observed: Option<Arc<crate::timing::Observed>>,
@@ -102,6 +78,77 @@ pub struct Ctx {
     pub(crate) codecs: std::sync::OnceLock<crate::codec::Codecs>,
     /// The request is the TypeScript server's, and this is what crossed of it for a Rust endpoint.
     pub(crate) crossing: Option<Box<crate::endpoint::Crossing>>,
+}
+
+/// The app's stores and hooks, as each request has them.
+#[derive(Clone)]
+pub struct Services {
+    /// `app.cdn`: where `revalidate_tag` purges the CDN's copies too.
+    pub(crate) cdn: Option<Arc<crate::spec::CdnOptions>>,
+    /// The page cache, for `revalidatePath()` in endpoints and actions.
+    pub store: Option<Arc<dyn crate::cache::CacheStore>>,
+    /// The app's renders on their way into `store`: `revalidate_path` takes the page's out.
+    pub(crate) regenerating: Option<crate::app::Regenerating>,
+    /// The app's tags of cached keys and its build's copies: what `revalidate_path` and `revalidate_tag` drop.
+    pub(crate) cache_index: Option<crate::cache::Index>,
+    /// `ctx.kv`.
+    pub kv: Option<Arc<dyn crate::data::KvStore>>,
+    /// `ctx.db`.
+    pub db: Option<Arc<dyn crate::data::Database>>,
+    /// `ctx.files`.
+    pub files: Option<Arc<dyn crate::data::FileStore>>,
+    /// `ctx.kvs` and `ctx.dbs`: the named stores.
+    pub named: Arc<crate::data::Named>,
+    /// `ctx.jobs` (`src/jobs`).
+    pub jobs: Option<Arc<crate::jobs::Jobs>>,
+    /// `ctx.channels` (`src/channels`).
+    pub channels: Option<crate::realtime::Channels>,
+    /// `audit` from hooks: where `ctx.audit` events go; without it, one JSON line on stdout.
+    pub(crate) audit_sink: Option<crate::app::AuditFn>,
+    /// `handleError` from hooks: where a failure of deferred work (`ctx.defer`) is reported.
+    pub(crate) on_error: Option<crate::jobs::JobFn>,
+    /// `app.deferMaxTasks`: deferred tasks running at once per instance; past it, `defer` awaits its task.
+    pub(crate) defer_max: usize,
+}
+
+impl Default for Services {
+    fn default() -> Services {
+        Services {
+            cdn: None,
+            store: None,
+            regenerating: None,
+            cache_index: None,
+            kv: None,
+            db: None,
+            files: None,
+            named: Arc::default(),
+            jobs: None,
+            channels: None,
+            audit_sink: None,
+            on_error: None,
+            defer_max: usize::try_from(crate::defaults::BACKGROUND_MAX_TASKS).unwrap_or(usize::MAX),
+        }
+    }
+}
+
+/// The services of a request that no app has: none.
+fn services() -> Arc<Services> {
+    static NONE: std::sync::LazyLock<crate::near::Near<Services>> =
+        std::sync::LazyLock::new(|| crate::near::Near::new(Services::default()));
+    NONE.get().clone()
+}
+
+impl std::ops::Deref for Ctx {
+    type Target = Services;
+    fn deref(&self) -> &Services {
+        &self.services
+    }
+}
+
+impl std::ops::DerefMut for Ctx {
+    fn deref_mut(&mut self) -> &mut Services {
+        Arc::make_mut(&mut self.services)
+    }
 }
 
 impl Ctx {
@@ -128,6 +175,7 @@ impl Ctx {
             url,
             asked: None,
             sent: None,
+            services: services(),
             headers: parts.headers,
             params: Params::new(),
             route_id: None,
@@ -135,7 +183,6 @@ impl Ctx {
             body: Mutex::new(Some(body)),
             ahead: Mutex::default(),
             answered_by: Arc::default(),
-            cdn: None,
             locals: Mutex::new(Object::new()),
             derived: Mutex::new(Object::new()),
             plugins_entered: Mutex::new(Vec::new()),
@@ -143,15 +190,6 @@ impl Ctx {
             extensions: Mutex::new(parts.extensions),
             out_headers: Arc::default(),
             own: Arc::default(),
-            store: None,
-            regenerating: None,
-            cache_index: None,
-            kv: None,
-            db: None,
-            files: None,
-            named: Arc::default(),
-            jobs: None,
-            channels: None,
             job: None,
             input: std::sync::OnceLock::new(),
             search: std::sync::OnceLock::new(),
@@ -162,9 +200,6 @@ impl Ctx {
             session_error: None,
             nonce: None,
             request_id: Arc::default(),
-            audit_sink: None,
-            on_error: None,
-            defer_max: usize::try_from(crate::defaults::BACKGROUND_MAX_TASKS).unwrap_or(usize::MAX),
             observed: None,
             codecs: std::sync::OnceLock::new(),
             crossing: None,

@@ -294,6 +294,8 @@ impl HeadData {
 }
 
 struct Inner {
+    /// What each request has of the app, made with the first one.
+    services: std::sync::OnceLock<crate::near::Near<crate::ctx::Services>>,
     /// Whether browsers make pages of this app ahead: the answer to a change lets those go.
     pages_ahead: bool,
     replay: crate::idempotency::Replay,
@@ -1071,6 +1073,7 @@ impl AppBuilder {
                 hooks: self.hooks,
                 before: self.before,
                 after: self.after,
+                services: std::sync::OnceLock::new(),
                 on_error: self.on_error,
                 audit: self.audit,
                 init: self.init,
@@ -1685,7 +1688,7 @@ impl App {
             r.headers_mut().insert(http::header::RETRY_AFTER, d::START_RETRY_AFTER.into());
             return r;
         }
-        let inner = self.inner.clone();
+        let inner = &self.inner;
         let (mut parts, body) = request.into_parts();
         crate::http_rules::one_line_each(&mut parts.headers);
         // A preflight gets its path's CORS, and the route's for the method it asks about.
@@ -1746,21 +1749,7 @@ impl App {
             }
             None => {}
         }
-        ctx.store = Some(inner.store.clone());
-        ctx.regenerating = Some(inner.regenerating.clone());
-        ctx.cache_index = Some(inner.index.clone());
-        ctx.kv = Some(inner.kv.clone());
-        ctx.db = inner.db.clone();
-        ctx.files = inner.files.clone();
-        ctx.named = inner.named.clone();
-        ctx.jobs = inner.jobs.clone();
-        ctx.channels = inner.channels.clone();
-        ctx.audit_sink = inner.audit.clone();
-        ctx.on_error = inner.on_error.clone();
-        if let Some(max) = inner.options.defer_max_tasks {
-            ctx.defer_max = usize::try_from(max).unwrap_or(usize::MAX);
-        }
-        ctx.cdn = inner.cdn.clone();
+        ctx.services = inner.services.get_or_init(|| crate::near::Near::new(inner.services())).get().clone();
         let answered_by = ctx.answered_by.clone();
         let own = ctx.own.clone();
         // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
@@ -1858,11 +1847,11 @@ impl App {
             response.extensions().get::<crate::headers::Defaulted>().map(|d| d.0.clone()).unwrap_or_default();
         // The route's rules: its headers after the config's, its CDN tags, its CORS (else the path's).
         let answered = answered_by.get();
-        let own = answered.map(|a| a.rules.clone());
+        let own = answered.map(|a| &*a.rules);
         if let Some(cdn) = inner.cdn.as_deref().filter(|_| method == Method::GET || method == Method::HEAD) {
-            response = ruled::with_cdn_tags(response, cdn, own.as_deref());
+            response = ruled::with_cdn_tags(response, cdn, own);
         }
-        let rules = ruled::route_header_rules(rules, own.as_deref());
+        let rules = ruled::route_header_rules(rules, own);
         let paths = RequestPath { asked: &path, versioned: answered.and_then(|a| a.versioned.as_deref()) };
         crate::headers::apply_header_rules(response.headers_mut(), paths, &rules, &defaulted);
         if personal {
@@ -1882,10 +1871,16 @@ impl App {
         if let Some(m) = &inner.monitor {
             response = crate::inventory::watch(m, &path, response, host);
         }
-        let own = own.unwrap_or_else(|| {
-            let canonical = crate::paths::canonical_path(&path, crate::paths::slash_mode(inner.options.trailing_slash));
-            Arc::new(inner.rules_at(None, true, "", canonical.as_str().into()))
-        });
+        let made;
+        let own = match own {
+            Some(own) => own,
+            None => {
+                let mode = crate::paths::slash_mode(inner.options.trailing_slash);
+                let canonical = crate::paths::canonical_path(&path, mode);
+                made = inner.rules_at(None, true, "", canonical.as_str().into());
+                &made
+            }
+        };
         let mut response = match own.cors.as_ref().and_then(crate::spec::Toggle::on) {
             Some(c) => with_cors(&req_headers, response, c),
             None => response,
@@ -1937,6 +1932,29 @@ impl App {
 impl Inner {
     fn dev(&self) -> bool {
         self.options.dev
+    }
+
+    /// What each request has of the app.
+    fn services(&self) -> crate::ctx::Services {
+        let none = crate::ctx::Services::default();
+        crate::ctx::Services {
+            cdn: self.cdn.clone(),
+            store: Some(self.store.clone()),
+            regenerating: Some(self.regenerating.clone()),
+            cache_index: Some(self.index.clone()),
+            kv: Some(self.kv.clone()),
+            db: self.db.clone(),
+            files: self.files.clone(),
+            named: self.named.clone(),
+            jobs: self.jobs.clone(),
+            channels: self.channels.clone(),
+            audit_sink: self.audit.clone(),
+            on_error: self.on_error.clone(),
+            defer_max: self
+                .options
+                .defer_max_tasks
+                .map_or(none.defer_max, |max| usize::try_from(max).unwrap_or(usize::MAX)),
+        }
     }
 
     /// The answer to a request that failed outside its route: in the hook, or with its session.
@@ -2083,7 +2101,7 @@ impl Inner {
         // A panic of the app's code gets the error page, and `handleError` hears of it, as of what TypeScript throws.
         let served = {
             let serving = std::pin::pin!(unless_panic("the route", self.serve_route(&route, &ctx)));
-            self.within_timeout(&rules, &ctx, serving).await
+            self.within_timeout(rules, &ctx, serving).await
         };
         let response = match served {
             Ok(r) => keyed(r),
@@ -2194,7 +2212,7 @@ impl Inner {
         if entered.is_empty() {
             return Ok(response);
         }
-        let values = crate::plugin::rule_values(&self.plugins, &self.rules_of(route, ctx));
+        let values = crate::plugin::rule_values(&self.plugins, self.rules_of(route, ctx));
         crate::plugin::leave(&self.plugins, &values, ctx, &entered, response).await
     }
 
@@ -2316,7 +2334,7 @@ impl Inner {
             format!("{}:{who}", route.id)
         };
         // Rate limits first: a refused request runs nothing of the app.
-        if let Some(limited) = self.rate_limited(&self.limits_of(ctx, &rules), &route.id, ctx).await? {
+        if let Some(limited) = self.rate_limited(&self.limits_of(ctx, rules), &route.id, ctx).await? {
             if let Ok(mut h) = ctx.out_headers.lock() {
                 crate::builtins::append(&mut h, &limited);
             }
@@ -2341,10 +2359,10 @@ impl Inner {
             ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
             return Err(ctx.refusal(403, "Cross-site form submission", &[]));
         }
-        if Self::over_body_limit(&rules, ctx) {
+        if Self::over_body_limit(rules, ctx) {
             return Err(ctx.too_large());
         }
-        let entered = self.enter_plugins(&rules, ctx).await?;
+        let entered = self.enter_plugins(rules, ctx).await?;
         if let Some(r) = entered.answer {
             return Ok(r);
         }
@@ -2363,7 +2381,7 @@ impl Inner {
             if endpoint.handlers.contains_key(method) {
                 // An endpoint `api.version` picked is answered for this request alone: the cache keys on the URL.
                 let by_url = ctx.paths().versioned.is_none();
-                if by_url && let Some(cached) = self.cached_route(route, ctx, &rules, true, gated) {
+                if by_url && let Some(cached) = self.cached_route(route, ctx, rules, true, gated) {
                     return Box::pin(self.from_cache(cached)).await;
                 }
                 // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
@@ -2384,7 +2402,7 @@ impl Inner {
             return Err(ctx.refusal(405, "Method Not Allowed", &[("allow", &allow.join(", "))]));
         }
         if route.page.is_some() {
-            if let Some(cached) = self.cached_route(route, ctx, &rules, false, gated) {
+            if let Some(cached) = self.cached_route(route, ctx, rules, false, gated) {
                 return Box::pin(self.from_cache(cached)).await;
             }
             if let (Some(ttl), Some(kv)) = (idempotent, &ctx.kv) {

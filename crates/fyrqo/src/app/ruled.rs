@@ -167,12 +167,12 @@ impl Inner {
     }
 
     /// The rules of this routed request, kept on it (its copies share them) for its body and its answer.
-    pub(super) fn rules_of(&self, route: &Route, ctx: &Ctx) -> Arc<RouteRules> {
+    pub(super) fn rules_of<'a>(&self, route: &Route, ctx: &'a Ctx) -> &'a RouteRules {
         self.answer_by(route, ctx, None)
     }
 
     /// The same, for a request that `route` answers at `versioned` when `api.version` picked it.
-    pub(super) fn answer_by(&self, route: &Route, ctx: &Ctx, versioned: Option<String>) -> Arc<RouteRules> {
+    pub(super) fn answer_by<'a>(&self, route: &Route, ctx: &'a Ctx, versioned: Option<String>) -> &'a RouteRules {
         let by = ctx.answered_by.get_or_init(|| {
             let page = wants_page(route, ctx) || route.endpoint.is_none();
             let method = super::asked_method(ctx);
@@ -182,7 +182,7 @@ impl Inner {
             let rules = same.map_or_else(make, |rules| rules.get_or_init(make).clone());
             AnsweredBy { rules, versioned }
         });
-        by.rules.clone()
+        &by.rules
     }
 
     /// The CORS a preflight gets: its path's, and the route's for the method it asks about. Under `api.version`, the
