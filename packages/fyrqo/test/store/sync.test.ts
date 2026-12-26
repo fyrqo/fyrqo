@@ -15,6 +15,7 @@ import {
   type WorkerStores,
   workerStores,
 } from '../../src/store/sync.ts'
+import { asServer } from './as-server.ts'
 
 const flags = defineStore(
   'flags',
@@ -56,15 +57,11 @@ function server(name: string, broker: PubSub | undefined, near?: WorkerStores) {
   }
   return <T extends object>(def: StoreDefinition<T>, key?: string) => {
     const before: unknown = Reflect.get(globalThis, STORES_KEY)
-    // On the server: a browser test file run before this one may have left a `document`.
-    const doc = Object.getOwnPropertyDescriptor(globalThis, 'document')
-    if (doc) Reflect.deleteProperty(globalThis, 'document')
     Reflect.set(globalThis, STORES_KEY, registry)
     try {
-      return useStore(def, key === undefined ? {} : { key })
+      return asServer(() => useStore(def, key === undefined ? {} : { key }))
     } finally {
       Reflect.set(globalThis, STORES_KEY, before)
-      if (doc) Reflect.defineProperty(globalThis, 'document', doc)
     }
   }
 }
