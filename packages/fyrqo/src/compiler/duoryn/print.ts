@@ -18,6 +18,7 @@ import {
 } from '../targets/types.ts'
 import type { HelperName } from './helpers.ts'
 import { named } from './names.ts'
+import { made, own } from './origin.ts'
 import { DUORYN } from './rules.ts'
 import { ends, indent, nameIn, statements } from './steps.ts'
 import { condition, written } from './values.ts'
@@ -31,6 +32,8 @@ export interface Code {
    * One from outside may have more, which JSON would show.
    */
   readonly made?: boolean
+  /** Nobody else has the value or anything in it: no parameter and no constant holds it. */
+  readonly own?: boolean
   /** What `catch` gave: the text of the error. */
   readonly error?: true
 }
@@ -42,6 +45,8 @@ export interface Called {
   readonly gives: Type
   /** It gives a `Result`, whose error is what it throws. */
   readonly throws: boolean
+  /** What it gives is always made for the caller, and nothing that it was given or that it keeps. */
+  readonly own: boolean
 }
 
 /** A record of the module, by the type that it stands for. */
@@ -61,6 +66,8 @@ export interface Around {
   called(to: string, at: number): Called
   /** Whether a call of `to` from here may be part of a recursion. */
   recurses(to: string): boolean
+  /** The function gives something that it does not have for itself. */
+  shares(): void
   constant(path: string, at: number): Code
 }
 
@@ -109,6 +116,12 @@ function changedInside(form: unknown, inside = false, out = new Set<string>()): 
   return out
 }
 
+/** Variables that hold something that was not `made` here, or that is not `own`. */
+interface Mixed {
+  readonly made: Set<string>
+  readonly own: Set<string>
+}
+
 /** Writes one function, or the value of one constant. */
 export class Printer {
   /** The variables in scope, by their name in the form, and the helper variables. */
@@ -138,6 +151,8 @@ export class Printer {
     readonly throws: boolean,
     at: number,
     form: unknown,
+    /** The variables that get a value from outside somewhere, which may be behind the place that is written. */
+    readonly mixed: Mixed = { made: new Set(), own: new Set() },
   ) {
     this.here = at
     this.changed = changedInside(form)
@@ -180,11 +195,23 @@ export class Printer {
   }
 
   /** The variable `name` of the form gets one in Duoryn. */
-  declare(name: string, type: Type, made = false): string {
+  declare(name: string, type: Type, value?: Code): string {
     const code = this.fresh(name)
-    this.hold(name, { code, type, made })
+    if (value) this.sets(name, value)
+    this.hold(name, this.variable(name, code, type))
     if (this.changed.has(name)) this.unsure.add(code)
     return code
+  }
+
+  /** What the variable `name` of the form holds, whichever of its values that is. */
+  variable(name: string, code: string, type: Type): Code {
+    return { code, type, made: !this.mixed.made.has(name), own: !this.mixed.own.has(name) }
+  }
+
+  /** Notes that the variable `name` of the form holds `code` from here on. */
+  sets(name: string, code: Code): void {
+    if (!made(code)) this.mixed.made.add(name)
+    if (!own(code)) this.mixed.own.add(name)
   }
 
   /** The Duoryn of a type, once it is sure that there is one. */
@@ -296,6 +323,7 @@ export class Printer {
     const gives = this.gives ?? this.refuse(DUORYN.unfinished())
     const isNothing = gives.is === 'nothing' || gives.is === 'never'
     const code = value ? this.value(value, gives) : { code: NOTHING, type: nothing('undefined') }
+    if (!own(code)) this.around.shares()
     const given = isNothing ? this.nothing(code) : this.fit(code, gives)
     return `return ${this.throws ? `Ok(${given})` : given}`
   }
@@ -417,8 +445,24 @@ export const paramTypes = (fn: Fn, params: readonly Type[]): Type[] =>
 
 /** A function of the app. */
 export function functionCode(around: Around, fn: Fn, called: Called, isPrivate: boolean): string {
+  const mixed: Mixed = { made: new Set(), own: new Set() }
+  for (;;) {
+    const before = mixed.made.size + mixed.own.size
+    const code = functionOnce(around, fn, called, isPrivate, mixed)
+    // A loop may read a variable before the place that sets it, so what was learned there counts from the start.
+    if (mixed.made.size + mixed.own.size === before) return code
+  }
+}
+
+function functionOnce(
+  around: Around,
+  fn: Fn,
+  called: Called,
+  isPrivate: boolean,
+  mixed: Mixed,
+): string {
   const { gives, throws } = called
-  const p = new Printer(around, gives, throws, fn.at, fn)
+  const p = new Printer(around, gives, throws, fn.at, fn, mixed)
   if (missing(gives) === 'either') p.refuse(DUORYN.whichMissing())
   const params = fn.params.map((name, i) => {
     const type = called.params[i] ?? NEVER

@@ -33,6 +33,9 @@ export interface DuorynModule {
   readonly stays: ReadonlyMap<string, PortableError>
 }
 
+/** Who calls the functions that a file exports. Compiled code never sees which of two alike objects it has. */
+export type Callers = 'javascript' | 'duoryn'
+
 /** A file with the types of its names. */
 type Typed = readonly [Source, Types]
 
@@ -41,12 +44,16 @@ class App {
   private readonly units: Unit[] = []
   private readonly bySource = new Map<Source, number>()
   private readonly recursive = new Map<string, boolean>()
+  /** The functions that may give what is not theirs alone, with the place where they do. */
+  readonly shared = new Map<string, number>()
 
   constructor(
     private readonly root: string,
     sources: readonly Typed[],
     /** Files that are only looked at for what they change. */
     private readonly others: readonly Typed[],
+    /** Who calls the functions that a file exports. */
+    readonly callers: Callers,
   ) {
     for (const [source] of sources) this.bySource.set(source, this.bySource.size)
     const pathOf = ({ in: source, name }: Found): string => `${this.bySource.get(source)} ${name}`
@@ -128,7 +135,15 @@ class App {
     for (;;) {
       const text = new ModuleText(this, unit).write()
       // Without a text one more function turned out to stay JavaScript.
-      if (text) return { ...text, stays: unit.stays }
+      if (!text) continue
+      const stays = new Map(unit.stays)
+      // JavaScript only calls what the file exports.
+      for (const name of new Set(source.scan.exports.values())) {
+        const at = this.shared.get(unit.path(name))
+        if (at === undefined || this.callers === 'duoryn' || stays.has(name)) continue
+        stays.set(name, unit.error(DUORYN.givenBack(), at))
+      }
+      return { ...text, stays }
     }
   }
 }
@@ -155,11 +170,13 @@ class ModuleText {
     const paths = new Map(
       [...all.keys()]
         .filter((name) => locals.has(name) && !this.unit.stays.has(name))
-        .map((name) => [name, this.unit.path(name)]),
+        .map((name) => [name, this.unit.path(name)] as const)
+        .filter(([, path]) => this.app.callers === 'duoryn' || !this.app.shared.has(path)),
     )
     const own = this.around(this.unit)
     for (const path of paths.values()) own.called(path, 0)
     const open = new Set(paths.values())
+    const { size } = this.app.shared
     let whole = true
     // What a function calls and reads joins these while they are written.
     for (const [path, called] of this.functions) {
@@ -171,7 +188,8 @@ class ModuleText {
       )
       whole = this.constants() && ok && whole
     }
-    if (!whole) return undefined
+    // What a function gives counts for those that call it, which may stand before it.
+    if (!whole || this.app.shared.size > size) return undefined
     const parts = [...recordCode(own), ...helperCode(this.helpers), ...this.code]
     return {
       code: this.functions.size === 0 ? undefined : `${parts.join('\n\n')}\n`,
@@ -195,13 +213,18 @@ class ModuleText {
       refuse: (refusal, at) => unit.refuse(refusal, at),
       recurses: (path) =>
         this.app.recurses(path) || (self !== undefined && this.app.recurses(self)),
+      shares: () => {
+        const at = self === undefined ? undefined : this.app.knownOf(self)?.fn.at
+        if (self !== undefined && at !== undefined) this.app.shared.set(self, at)
+      },
       called: (path, at) => {
         const [to, known] = [this.app.at(path), this.app.knownOf(path)]
         if (!to || !known) return unit.refuse(this.app.stays(unit, path), at)
         let called = functions.get(path)
         if (!called) {
           const { params, gives, throws } = known
-          called = { name: named('f_', to.name, taken), params, gives, throws }
+          const own = !this.app.shared.has(path)
+          called = { name: named('f_', to.name, taken), params, gives, throws, own }
           functions.set(path, called)
         }
         return called
@@ -242,8 +265,9 @@ export function writeDuoryn(
   sources: readonly Typed[],
   wanted: readonly Source[],
   others: readonly Typed[] = [],
+  callers: Callers = 'javascript',
 ): Map<string, DuorynModule> {
-  const app = new App(root, sources, others)
+  const app = new App(root, sources, others, callers)
   return new Map(wanted.map((source) => [source.file, app.module(source)]))
 }
 
@@ -253,12 +277,14 @@ const UNKNOWN: Types = { at: () => undefined, signature: () => undefined, errors
 /**
  * The modules of the app at `root` made of its `files`, which are given by their absolute path with their text. The
  * files that they import are read as well. Each module has all in it that its functions need. `others`: the rest of the
- * app's code, which may change a constant that a function reads.
+ * app's code, which may change a constant that a function reads. `callers`: who calls what a file exports, as JavaScript sees
+ * whether it gets an object that it gave.
  */
 export async function duorynModules(
   root: string,
   files: ReadonlyMap<string, string>,
   others: readonly string[] = [],
+  callers: Callers = 'javascript',
 ): Promise<ReadonlyMap<string, DuorynModule>> {
   const all = new Files(root, files)
   const wanted = [...files].map(([file, text]) => all.read(file, text))
@@ -275,5 +301,5 @@ export async function duorynModules(
     ]),
   )
   const withTypes = (source: Source): Typed => [source, types.get(source.file) ?? UNKNOWN]
-  return writeDuoryn(root, sources.map(withTypes), wanted, looked.map(withTypes))
+  return writeDuoryn(root, sources.map(withTypes), wanted, looked.map(withTypes), callers)
 }

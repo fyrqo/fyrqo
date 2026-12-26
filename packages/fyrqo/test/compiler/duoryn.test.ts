@@ -4,7 +4,12 @@ import { readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { ANSWER, PLAIN, readError } from '../../src/compiler/duoryn/errors.ts'
 import { Files } from '../../src/compiler/duoryn/links.ts'
-import { type DuorynModule, duorynModules, writeDuoryn } from '../../src/compiler/duoryn/module.ts'
+import {
+  type Callers,
+  type DuorynModule,
+  duorynModules,
+  writeDuoryn,
+} from '../../src/compiler/duoryn/module.ts'
 import { DUORYN_RULES } from '../../src/compiler/duoryn/rules.ts'
 import { questionsOf } from '../../src/compiler/duoryn/scan.ts'
 import { askTypes } from '../../src/compiler/targets/checker.ts'
@@ -16,13 +21,13 @@ import { CALLS, EXAMPLES } from './duoryn-examples.ts'
 const root = resolve(import.meta.dir, '../..')
 
 /** The modules of these files, which the compiler is asked about at once. */
-async function modules(sources: readonly string[]): Promise<DuorynModule[]> {
+async function modules(sources: readonly string[], callers?: Callers): Promise<DuorynModule[]> {
   const files = new Map(sources.map((source, i) => [join(root, `example-${i}.ts`), source]))
-  return [...(await duorynModules(root, files)).values()]
+  return [...(await duorynModules(root, files, [], callers)).values()]
 }
 
-async function moduleOf(source: string): Promise<DuorynModule> {
-  const [module] = await modules([source])
+async function moduleOf(source: string, callers?: Callers): Promise<DuorynModule> {
+  const [module] = await modules([source], callers)
   if (!module) throw new Error('The compiler gave nothing.')
   return module
 }
@@ -137,12 +142,82 @@ test('no text of an error can make another one of it', () => {
   expect(read(`${ANSWER}200.5 a`)).toEqual({ is: 'answer', status: 200.5, message: 'a' })
 })
 
+/** Functions that JavaScript gets something of its own back from, and others that always make what they give. */
+const GIVES_BACK = [
+  'xs',
+  'xs[0]',
+  '[xs[0]]',
+  '[...xs]',
+  'xs.filter((x) => x.n > 1)',
+  'xs.find((x) => x.n > 1)',
+  'xs.map((x) => ({ x }))',
+  'xs.map((x) => { if (x.n > 1) return x; return { n: 1, tags: [] } })',
+  'xs.flatMap((x) => [x])',
+  'xs.map((x) => x.tags)',
+  'xs.map((x) => ({ ...x }))',
+  'xs.reduce((a, x) => (x.n > 1 ? x : a), { n: 1, tags: [] as string[] })',
+  '{ all: xs.slice(1) }',
+  'xs.length > 1 ? xs[1] : null',
+  'xs[1] ?? { n: 1, tags: [] }',
+  'BASE',
+  'BASE.tags',
+  'through(xs)',
+  'through(xs)[0]',
+  '[...xs].sort((a, b) => a.n - b.n)',
+  '(() => 1) && xs',
+]
+const MAKES = [
+  'xs.length',
+  'xs.map((x) => x.n)',
+  'xs.map((x) => ({ n: x.n, tags: [...x.tags] }))',
+  'xs.flatMap((x) => x.tags)',
+  'xs[0]?.tags.slice(1)',
+  '[...BASE.tags].reverse()',
+  "BASE.tags.filter((t) => t !== 'a')",
+  "'a,b'.split(',')",
+  'fresh(xs)',
+  '{ n: BASE.n, all: [[1]] }',
+]
+
+test('JavaScript gets no copy of what it gave, and Duoryn may', async () => {
+  const file = (code: string): string => `interface T { n: number; tags: string[] }
+const BASE: T = { n: 1, tags: ['a'] }
+const through = (xs: T[]) => xs
+const fresh = (xs: T[]) => through(xs).map((x) => x.n)
+export function f(xs: T[]) { ${code} }
+export const g = (xs: T[]) => String(f(xs) === null)`
+  const statements = [
+    'let a: T[] = []; for (const x of xs) a = [...a, x]; return a',
+    'let a: T[] = []; let b: T[] = []; for (const x of xs) { b = a; a = xs; if (x.n > 1) return b } return []',
+    'let a: T | null = null; xs.forEach((x) => { a = x }); return [a]',
+    'const { tags } = BASE; return tags',
+    'const [first] = xs; return first',
+  ]
+  const codes = [...GIVES_BACK.map((code) => `return ${code}`), ...statements]
+  const back = await modules(codes.map(file))
+  for (const [i, code] of codes.entries()) {
+    expect([code, back[i]?.functions.has('f')]).toEqual([code, false])
+    expect(back[i]?.stays.get('f')?.line).toBe(5)
+  }
+  const makes = [
+    ...MAKES.map((code) => `return ${code}`),
+    'let a: number[] = []; for (const x of xs) a = [...a, x.n]; return a',
+  ]
+  const own = await modules(makes.map(file))
+  for (const [i, code] of makes.entries()) expect([code, own[i] && why(own[i])]).toEqual([code, {}])
+  const inside = await moduleOf(file('return xs'), 'duoryn')
+  expect([...inside.functions.keys()]).toEqual(['f', 'g'])
+})
+
 test('what the caller has to know of a function', async () => {
-  const module = await moduleOf(`
+  const module = await moduleOf(
+    `
 interface Item { name: string; note?: string }
 function first(items: Item[], or: Item | null): Item | null { return items[0] ?? or }
 export { first as head }
-export default function count(n = 1): void { if (n > 2) throw new Error('many') }`)
+export default function count(n = 1): void { if (n > 2) throw new Error('many') }`,
+    'duoryn',
+  )
   const told = [...module.functions].map(([name, { name: code, params, gives, throws }]) => {
     const text = (type: Type): string => typeText(type)
     return [name, code, params.map(text), text(gives), throws]
@@ -203,7 +278,7 @@ export function b(xs: string[]): string { let v: string | null = 'a'; ${change};
 })
 
 test('all that is compared with Duoryn, where a compiler is, has a form in it', async () => {
-  const [examples, edges] = await modules([EXAMPLES, EDGES])
+  const [examples, edges] = await modules([EXAMPLES, EDGES], 'duoryn')
   expect(examples && why(examples)).toEqual({})
   expect([...(examples?.functions.keys() ?? [])].sort()).toEqual(Object.keys(CALLS).sort())
   expect(edges && why(edges)).toEqual({})

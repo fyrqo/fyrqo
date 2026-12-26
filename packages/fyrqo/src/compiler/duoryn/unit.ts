@@ -80,7 +80,12 @@ export class Unit {
   }
 
   refuse(refusal: Refusal, at: number): never {
-    throw new PortableError(refusal, this.source.file, this.source.text, at)
+    throw this.error(refusal, at)
+  }
+
+  /** Why code of this file has no form. */
+  error(refusal: Refusal, at: number): PortableError {
+    return new PortableError(refusal, this.source.file, this.source.text, at)
   }
 
   /** Notes why `name` stays JavaScript when `run` finds a reason. */

@@ -75,6 +75,24 @@ function asDuoryn(value: unknown, type: Type): unknown {
 
 const json = (value: unknown): string => JSON.stringify(value) ?? 'undefined'
 
+/** The objects and lists in a value. */
+function objectsIn(value: unknown, out = new Set<unknown>()): Set<unknown> {
+  if (typeof value !== 'object' || value === null || out.has(value)) return out
+  out.add(value)
+  for (const item of Object.values(value)) objectsIn(item, out)
+  return out
+}
+
+/** Whether the function gives something that it was given, or the same thing twice. */
+function givesBack(module: unknown, name: string, args: readonly unknown[]): boolean {
+  try {
+    const known = objectsIn([args, callIn(module, name)(...args)])
+    return [...objectsIn(callIn(module, name)(...args))].some((object) => known.has(object))
+  } catch {
+    return false
+  }
+}
+
 /** What the TypeScript function gives. */
 export function runScript(
   module: unknown,
@@ -129,10 +147,13 @@ export async function compared(
 ): Promise<{ module: DuorynModule; outcomes: Outcome[]; differences: Difference[] }> {
   const file = join(root, 'app.ts')
   const others = Object.entries(more).map(([name, text]) => [join(root, name), text] as const)
-  const module = (await duorynModules(root, new Map([[file, source], ...others]))).get(file)
+  const files = new Map([[file, source], ...others])
+  // All of them, also those that JavaScript could tell from its own by the object that they give back.
+  const module = (await duorynModules(root, files, [], 'duoryn')).get(file)
   if (!module) throw new Error('The compiler gave nothing.')
   const outcomes: Outcome[] = []
   const differences: Difference[] = []
+  const forScript = (await duorynModules(root, files)).get(file)
   if (module.code === undefined) return { module, outcomes, differences }
   const functions = await build(join(folder, 'built'), module.code)
   const script = join(folder, 'app.ts')
@@ -148,6 +169,8 @@ export async function compared(
       const there = runDuoryn(call, args.map(given))
       outcomes.push(here)
       const alike = 'stopped' in here ? 'stopped' in there : json(here) === json(there)
+      const copied = forScript?.functions.has(name) && givesBack(own, name, args)
+      if (copied) differences.push({ name, args, script: here, duoryn: { stopped: 'a copy' } })
       if (!alike) differences.push({ name, args, script: here, duoryn: there })
     }
   }

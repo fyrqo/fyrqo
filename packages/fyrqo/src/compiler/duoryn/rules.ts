@@ -189,7 +189,7 @@ export const DUORYN = {
     'a `sort` without a comparison of numbers',
     fn('xs: number[]', 'return [...xs].sort((a, b) => (a > b ? 1 : -1))'),
     () =>
-      'Sort by numbers of the items, `(a, b) => a.price - b.price || b.id - a.id`. Without a comparison JavaScript orders by the UTF-16 units of texts, and what it makes of one that is no order depends on the engine.',
+      'Sort by numbers of the items, `(a, b) => a.price - b.price || b.id - a.id`. Without a comparison JavaScript orders by the UTF-16 units of texts, and what it makes of one that is no order depends on the engine. So does the place of an item whose number is `NaN`, which Duoryn may put elsewhere.',
   ),
   outsideFields: refused(
     'the fields of an object from outside, as JSON or as a list',
@@ -262,6 +262,12 @@ export const DUORYN = {
     ),
     (name: string, where: string) =>
       `\`${name}\` may be changed ${where}, and a constant in Duoryn keeps the value that it began with. Change a copy there: \`[...items]\`, \`{ ...fields }\`.`,
+  ),
+  givenBack: refused(
+    'an object or a list that the function was given, as its result',
+    fn('xs: number[]', 'return xs'),
+    () =>
+      'This may give back an object or a list that something else has as well. JavaScript passes the same one and Duoryn a copy, which `===` and a later change show. Other compiled functions can call it. Give a new one: `[...items]`, `{ ...item }`.',
   ),
   state: refused(
     'a `let` of a module',

@@ -2,9 +2,9 @@
 
 import { listOf, missing, NEVER, type RecordType, TEXT, type Type } from '../targets/types.ts'
 import { text } from './names.ts'
+import { made, originOf } from './origin.ts'
 import { type Code, fieldName, type Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
-import { made } from './values.ts'
 
 /** An object whose fields are those of its type. */
 function known(p: Printer, code: Code): RecordType {
@@ -20,7 +20,11 @@ export function keysOf(p: Printer, code: Code): Code {
     return text(name)
   })
   const type = listOf(TEXT)
-  return { code: p.after(code.code, names.length ? `[${names.join(', ')}]` : p.empty(TEXT)), type }
+  return {
+    code: p.after(code.code, names.length ? `[${names.join(', ')}]` : p.empty(TEXT)),
+    type,
+    own: true,
+  }
 }
 
 /** `Object.values(value)` */
@@ -35,7 +39,11 @@ export function valuesOf(p: Printer, code: Code): Code {
     p.fit({ code: `${all}.${fieldName(name)}`, type: own }, of),
   )
   if (items.length === 0) return { code: p.after(code.code, p.empty(of)), type }
-  return { code: p.block([`let ${all} = ${code.code}`], `[${items.join(', ')}]`), type, made: true }
+  return {
+    code: p.block([`let ${all} = ${code.code}`], `[${items.join(', ')}]`),
+    type,
+    ...originOf(code),
+  }
 }
 
 /** `JSON.stringify(value)` */

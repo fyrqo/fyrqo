@@ -15,6 +15,7 @@ import {
 } from '../targets/types.ts'
 import { ANSWER, PLAIN } from './errors.ts'
 import { text } from './names.ts'
+import { originOf } from './origin.ts'
 import {
   type Code,
   type Loop,
@@ -26,7 +27,7 @@ import {
   unread,
 } from './print.ts'
 import { DUORYN } from './rules.ts'
-import { asText, equals, iterated, made, math, type Of, truth } from './values.ts'
+import { asText, equals, iterated, math, type Of, truth } from './values.ts'
 
 /** One more level to the right. No text has a line break in the code. */
 export const indent = (code: string): string => code.replace(/^(?=.)/gm, '    ')
@@ -92,10 +93,10 @@ function statement(p: Printer, step: Step): string[] {
     case 'let':
       return declared(p, step)
     case 'keep': {
-      const { code, type } = p.value(step.value)
+      const value = p.value(step.value)
       const name = p.fresh('part')
-      p.hold(step.name, { code: name, type })
-      return [`let ${name} = ${code}`]
+      p.hold(step.name, { ...value, code: name })
+      return [`let ${name} = ${value.code}`]
     }
     case 'group':
       return statements(p, step.steps)
@@ -146,7 +147,7 @@ function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
   const loop: Loop = { label: step.label }
   const lines = p.scoped(() => {
     const type = over.type.is === 'list' ? over.type.of : NEVER
-    p.hold(helpers.item, { code: item, type, made: over.made ?? false })
+    p.hold(helpers.item, { code: item, type, ...originOf(over) })
     if (helpers.index && index) p.hold(helpers.index, { code: index, type: NUMBER })
     return p.within(loop, () => [...statements(p, takes), ...statements(p, step.steps)])
   })
@@ -276,7 +277,7 @@ function declared(
   }
   const type = inferred(says, code.type) ? code.type : says
   const fitted = p.fit(code, type)
-  return [`${word} ${p.declare(place.name, type, !changes && made(code))} = ${fitted}`]
+  return [`${word} ${p.declare(place.name, type, code)} = ${fitted}`]
 }
 
 /** Whether nobody wrote the type `says`, whose fields TypeScript then has in an order of its own. */
@@ -287,16 +288,21 @@ function set(p: Printer, { place, operator, value, at }: Extract<Step, { op: 'se
   if (place.is === 'module' || place.is === 'constant') return p.refuse(DUORYN.state(), at)
   const held = p.held(place.name)
   const assign = (code: string): string => `${held.code} = ${code}`
+  const given = (): string => {
+    const code = p.value(value, held.type)
+    p.sets(place.name, code)
+    return assign(p.fit(code, held.type))
+  }
   switch (operator) {
     case undefined:
-      return [assign(p.as(value, held.type))]
+      return [given()]
     case '??':
       if (!missing(held.type)) return []
-      return [`if ${held.code}.isNone() ${braces([assign(p.as(value, held.type))])}`]
+      return [`if ${held.code}.isNone() ${braces([given()])}`]
     case '||':
-      return [`if !${truth(p, held)} ${braces([assign(p.as(value, held.type))])}`]
+      return [`if !${truth(p, held)} ${braces([given()])}`]
     case '&&':
-      return [`if ${truth(p, held)} ${braces([assign(p.as(value, held.type))])}`]
+      return [`if ${truth(p, held)} ${braces([given()])}`]
     default: {
       const now = p.narrowed(held, at, true)
       // `++` counts, and TypeScript lets it do that with numbers alone.
@@ -409,7 +415,8 @@ export function bodyValue(p: Printer, { label, steps }: Of<'body'>, want?: Type)
   const tail = p.scoped(() => tailOf(p, label, steps, want))
   const type = typesOf(p, tail)
   const lines = tailCode(p, tail, type)
-  return { code: p.block(lines.slice(0, -1), lines.at(-1) ?? NOTHING), type }
+  const code = p.block(lines.slice(0, -1), lines.at(-1) ?? NOTHING)
+  return { code, type, ...originOf(...given(tail)) }
 }
 
 /** Whether a `return` in the step gives the value of the body. */
@@ -466,6 +473,12 @@ function typesOf(p: Printer, { end }: Tail): Type {
   if ('code' in end) return end.type
   const [yes, no] = [typesOf(p, end.yes), typesOf(p, end.no)]
   return join(yes, no) ?? p.refuse(DUORYN.mixedValue(typeText(yes), typeText(no)))
+}
+
+/** Each value that the body may give. */
+function given({ end }: Tail): Code[] {
+  if (end === 'left') return []
+  return 'code' in end ? [end] : [...given(end.yes), ...given(end.no)]
 }
 
 /** Whether every way leaves the function. */

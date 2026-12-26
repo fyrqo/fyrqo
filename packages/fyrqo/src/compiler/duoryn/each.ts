@@ -2,10 +2,11 @@
 
 import type { Step } from '../targets/form.ts'
 import { FLAG, listOf, maybe, missing, NUMBER, type Type } from '../targets/types.ts'
+import { itemsOf, originOf } from './origin.ts'
 import type { Code, Loop, Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { braces, nameIn, passed, statements } from './steps.ts'
-import { iterated, made, type Of, there } from './values.ts'
+import { iterated, type Of, there } from './values.ts'
 
 /** The type of the parameter that holds the helper `name`, as TypeScript has it. */
 function paramType(p: Printer, takes: readonly Step[], name: string): Type | undefined {
@@ -50,9 +51,10 @@ export function each(p: Printer, value: Of<'each'>, want: Type | undefined): Cod
       p.fresh(nameIn(takes, helpers.item, 'item')),
       p.fresh(nameIn(takes, helpers.index, 'at')),
     ]
-    p.hold(helpers.item, { code: item, type: type.of, made: made(list) })
+    p.hold(helpers.item, { code: item, type: type.of, ...originOf(list) })
     p.hold(helpers.index, { code: index, type: NUMBER })
-    if (total && helpers.total) p.hold(helpers.total, { code: total.name, type: total.type })
+    if (total && helpers.total)
+      p.hold(helpers.total, p.variable(helpers.total, total.name, total.type))
     const before = p.leaves
     const lines = statements(p, takes)
     const wanted = way === 'map' && want?.is === 'list' ? want.of : total?.type
@@ -75,11 +77,15 @@ export function each(p: Printer, value: Of<'each'>, want: Type | undefined): Cod
     const { name } = total
     const starts = [`var ${name} = ${p.fit(first, total.type)}`]
     const sets = `${name} = ${p.fit(callback.gives, total.type)}`
-    return { code: run(p, callback, starts, [sets], name), type: total.type }
+    p.sets(helpers.total ?? '', first)
+    p.sets(helpers.total ?? '', callback.gives)
+    const code = run(p, callback, starts, [sets], name)
+    return p.variable(helpers.total ?? '', code, total.type)
   }
   const code = short(p, way, callback) ?? long(p, way, callback)
-  const out = way === 'map' || way === 'flatMap' ? callback.gives : list
-  return { ...code, made: made(out) }
+  if (way === 'map') return { ...code, ...originOf(callback.gives) }
+  if (way === 'flatMap') return { ...code, ...itemsOf(callback.gives) }
+  return { ...code, ...(way === 'filter' ? itemsOf(list) : originOf(list)) }
 }
 
 const SHORT: Readonly<Record<string, string>> = { every: 'all', filter: 'filter', some: 'any' }
