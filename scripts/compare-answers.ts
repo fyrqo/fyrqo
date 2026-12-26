@@ -165,7 +165,8 @@ const LEFT_OUT: { why: string; text: RegExp; by: (text: string) => string }[] = 
   },
   {
     why: "the version of a service worker's caches: made of the names of built files, which are compared themselves",
-    text: /(?<=["'`][\w-]*)[0-9a-z]{9,13}(?=\.(?:pages|files|personal)?["'`])/g,
+    // The name before it has an end: without one, a text with no spaces takes time by the square of its length.
+    text: /(?<=["'`][\w-]{0,64})[0-9a-z]{9,13}(?=\.(?:pages|files|personal)?["'`])/g,
     by: () => '<hash>',
   },
   {
@@ -184,6 +185,10 @@ const LEFT_OUT: { why: string; text: RegExp; by: (text: string) => string }[] = 
     by: () => '"fyrqo-<hash>"',
   },
 ]
+
+/** A text without what is left out. */
+export const withoutLeftOut = (text: string): string =>
+  LEFT_OUT.reduce((rest, { text: pattern, by }) => rest.replace(pattern, by), text)
 
 /** Header values that follow from the body or the clock. That the header is there, and its form, still count. */
 export const FOLLOWS: Record<string, (value: string, headers: Answer['headers']) => string> = {
@@ -255,7 +260,7 @@ class Built {
     const plain = (this.hashes ? text.replace(this.hashes, '<hash>') : text).replace(TIME, (time) =>
       timeless(time, moments),
     )
-    return LEFT_OUT.reduce((rest, { text: pattern, by }) => rest.replace(pattern, by), plain)
+    return withoutLeftOut(plain)
   }
 
   header(name: string, answer: Answer): string {

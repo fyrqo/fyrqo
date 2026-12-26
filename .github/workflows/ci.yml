@@ -313,6 +313,7 @@ jobs:
   last-release:
     name: Apps of the last release
     needs: changes
+    timeout-minutes: 45
     if: needs.changes.outputs.ts == 'true' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     env:
@@ -358,6 +359,7 @@ jobs:
   last-release-hosts:
     name: Apps of the last release on ${{ matrix.host }}
     needs: changes
+    timeout-minutes: 45
     if: >-
       github.ref == 'refs/heads/changeset-release/main' ||
       (github.event_name == 'pull_request' && github.head_ref != 'changeset-release/main' && needs.changes.outputs.rust == 'true')
