@@ -426,6 +426,35 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
     }
   }, 30_000)
 
+  test('slow JavaScript holds up no compiled route, and what is too much is refused', async () => {
+    const server = await start('duoryn')
+    // More than the 256 processes of the program, over connections of their own.
+    const port = Number(new URL(server.url).port)
+    const all = Array.from({ length: 400 }, () => {
+      const socket = createConnection(port, '127.0.0.1')
+      socket.write('GET /api/slow HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n')
+      return new Promise<string>((done, failed) => {
+        let got = ''
+        socket.on('data', (data) => (got += data))
+        socket.on('close', () => done(got))
+        socket.on('error', failed)
+      })
+    })
+    await Bun.sleep(300)
+    const from = performance.now()
+    for (let i = 0; i < 50; i++)
+      expect((await fetch(`${server.url}/api/hello`, { keepalive: false })).status).toBe(200)
+    // Long before the slow ones have their answer, which takes 900 ms.
+    expect(performance.now() - from).toBeLessThan(500)
+    const answers = await Promise.all(all)
+    const refused = answers.filter((text) => text.startsWith('HTTP/1.1 503'))
+    expect(refused.length).toBeGreaterThan(100)
+    for (const text of refused) expect(text.toLowerCase()).toContain('retry-after: 1')
+    expect(answers.filter((text) => text.endsWith('late')).length).toBe(400 - refused.length)
+    // And then it goes on as before.
+    expect((await fetch(`${server.url}/api/who`)).status).toBe(200)
+  }, 20_000)
+
   test('a server that is killed keeps no port', async () => {
     const server = await start('duoryn')
     const program = programOf(server)
