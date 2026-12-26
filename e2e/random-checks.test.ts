@@ -12,6 +12,7 @@ import type { Subprocess } from 'bun'
 import * as fc from 'fast-check'
 import { cargoBin } from '../packages/fyrqo/src/cli/rust.ts'
 import { validatorCode } from '../packages/fyrqo/src/cli/validator-code.ts'
+import { SCHEMA_MAX_DEPTH } from '../packages/fyrqo/src/config/defaults/schema.ts'
 import { schemaRules } from '../packages/fyrqo/src/openapi/rules.ts'
 import { bindValidators, validate } from '../packages/fyrqo/src/openapi/validate.ts'
 import { createMatcher } from '../packages/fyrqo/src/router/match.ts'
@@ -152,6 +153,30 @@ const SCHEMA: fc.Arbitrary<Schema> = fc
   .filter((root): root is Schema => typeof root === 'object' && root !== null)
   // A build stops at any other.
   .filter((root) => schemaRules(root).problems.length === 0)
+
+/** A value about as deep as a check looks, and a schema that goes all the way with it. */
+const DEEP: fc.Arbitrary<{ schema: Schema; value: string }> = fc
+  .tuple(
+    fc.integer({ min: SCHEMA_MAX_DEPTH - 2, max: SCHEMA_MAX_DEPTH + 3 }),
+    fc.array(fc.boolean(), { minLength: 1, maxLength: 3 }),
+    fc.oneof(LEAF, one('[]', '{}')),
+    fc.nat(5),
+  )
+  .map(([depth, lists, leaf, form]) => {
+    let value = leaf
+    for (let i = 0; i < depth; i++)
+      value = lists[i % lists.length] ? `[${value}]` : `{"a":${value}}`
+    const inside = { items: { $ref: '#' }, properties: { a: { $ref: '#' } } }
+    const forms: Schema[] = [
+      { const: parsed(value) },
+      { enum: ['a', parsed(value)] },
+      inside,
+      { anyOf: [{ type: 'number' }, inside] },
+      { oneOf: [{ type: 'number' }, inside] },
+      { ...inside, not: { type: 'number' } },
+    ]
+    return { schema: forms[form] ?? inside, value }
+  })
 
 /** One without `$ref`, `allOf`, `oneOf` and `not`, for which a build prints a check. */
 const isPrinted = (schema: Schema): boolean => validatorCode({ one: { body: schema } }, 'js') !== ''
@@ -318,6 +343,16 @@ describe.skipIf(!cargo)('TypeScript and Rust read alike', () => {
         expect(answer).toEqual(typescript(schema, value, strings))
       }),
       { numRuns: RUNS * 4 },
+    )
+  }, 600_000)
+
+  test('a value that is about as deep as a check looks', async () => {
+    await fc.assert(
+      fc.asyncProperty(DEEP, async ({ schema, value }) => {
+        const answer = await rust({ schema, value, strings: false })
+        expect(answer).toEqual(typescript(schema, value, false))
+      }),
+      { numRuns: RUNS },
     )
   }, 600_000)
 
