@@ -1,14 +1,21 @@
 //! Lists and texts that a loop reads item by item: `for (let i = 0; i < text.length; i++) if (text[i] === ',') n++`.
 
-use super::{Fault, Value};
-use std::sync::{Arc, LazyLock, OnceLock};
+use super::{Constant, Fault, Value};
+use std::sync::{Arc, OnceLock};
 
 /// What a read of an item that is not there gives.
-static NOTHING: Value = Value::Undefined;
+const NOTHING: &Value = &Value::Undefined;
 
-/// The texts of one ASCII letter: a loop over a text makes none of its own.
-static ASCII: LazyLock<[Value; 128]> =
-    LazyLock::new(|| std::array::from_fn(|i| Value::str(String::from(i as u8 as char))));
+/// The text of one ASCII letter: a loop over a text makes none of its own.
+#[inline]
+fn letter(byte: u8) -> &'static Value {
+    static ASCII: Constant = Constant::new();
+    let all = ASCII.data(|| Value::array((0..128_u8).map(|i| Value::str(String::from(char::from(i)))).collect()));
+    match all {
+        Value::Array(all) => all.get(usize::from(byte)).unwrap_or(NOTHING),
+        _ => NOTHING,
+    }
+}
 
 /// A value that a loop reads and does not change. What it is, is found out once, before the loop. A read then lends the
 /// item of a list, where a copy would be made and dropped each time.
@@ -86,9 +93,9 @@ impl<'a> Items<'a> {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn at<'r>(&'r self, at: f64, made: &'r mut Value) -> Result<&'r Value, Fault> {
         match &self.kind {
-            Kind::List(items) if is_position(at) => Ok(items.get(at as usize).unwrap_or(&NOTHING)),
+            Kind::List(items) if is_position(at) => Ok(items.get(at as usize).unwrap_or(NOTHING)),
             Kind::Text(text, found) if is_position(at) && units(text, found).is_none() => {
-                Ok(text.as_bytes().get(at as usize).map_or(&NOTHING, |byte| &ASCII[usize::from(*byte)]))
+                Ok(text.as_bytes().get(at as usize).map_or(NOTHING, |byte| letter(*byte)))
             }
             _ => self.make(at, made),
         }
