@@ -5,15 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { type ChildProcess, spawn } from 'node:child_process'
-import {
-  cpSync,
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-} from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { getPriority, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -204,11 +196,7 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
 
   beforeAll(async () => {
     root = create(FILES)
-    linkFyrqo(root)
-    symlinkSync(
-      resolve(import.meta.dir, '../node_modules/typescript'),
-      join(root, 'node_modules/typescript'),
-    )
+    linkFyrqo(root, { typescript: true })
     for (const runtime of ['ts', 'duoryn']) {
       const run = Bun.spawnSync([process.execPath, cli, 'build', '--runtime', runtime], {
         cwd: root,
