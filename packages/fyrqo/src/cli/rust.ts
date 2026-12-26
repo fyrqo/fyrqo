@@ -55,7 +55,7 @@ import { foreignSystem, placeOf } from './languages/hosts.ts'
 import { rust, TRIPLES } from './languages/rust.ts'
 import { isWindows, type System, thisSystem } from './languages/systems.ts'
 import { rustPlugins } from './plugins.ts'
-import { prerenderPages } from './prerender.ts'
+import { leaveOut, prerenderPages } from './prerender.ts'
 import { reactiveModules } from './reactive-modules.ts'
 import { rustApiFiles } from './rust-api.ts'
 import { RustHalfError } from './rust-plugins.ts'
@@ -380,6 +380,17 @@ export async function buildRust(
   chosen(rust, placeOf(config))
   const system = foreignSystem(config)
   const crates = findCrates(config.root, config.backend.crate, rustTarget(config))
+  if (system) {
+    const [entry, client] = [
+      join(config.outDir, 'server', 'entry.js'),
+      join(config.outDir, 'client'),
+    ]
+    const left = await leaveOut(entry, client, { system, og: config.og !== undefined })
+    if (left.length)
+      log(
+        `rust: the server is for ${system} and can't be started here. Made at each request, not now: ${left.join(', ')}`,
+      )
+  }
   const { dir, app } = await writeCrate(config, log, process.env, features, crates)
   // Before cargo, which takes longer to say that something is wrong. The binary renders pages with it below.
   const beside = await buildBeside(config, app.staying, (message) => log(`rust: ${message}`))
@@ -398,10 +409,6 @@ export async function buildRust(
   chmodSync(out, 0o755)
   // The same pages as the TS build (`entries()` included), from the TS bundle's route list;
   // adapter-static renders every page itself.
-  if (system)
-    log(
-      `rust: the server is for ${system} and can't be started here: its pages with \`prerender\` are not made now, but at each request`,
-    )
   const prerendered =
     system || config.adapter?.name === 'fyrqo/adapters/static'
       ? []

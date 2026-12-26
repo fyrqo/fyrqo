@@ -5,7 +5,13 @@ import { join } from 'node:path'
 import type { BunPlugin } from 'bun'
 import { build } from '../../src/cli/build.ts'
 import { type Adapter, loadConfig } from '../../src/cli/config.ts'
-import { checkSystem, foreignSystem, hostOf, placeOf } from '../../src/cli/languages/hosts.ts'
+import {
+  checkSystem,
+  foreignPages,
+  foreignSystem,
+  hostOf,
+  placeOf,
+} from '../../src/cli/languages/hosts.ts'
 import { LANGUAGES } from '../../src/cli/languages/index.ts'
 import {
   choiceLine,
@@ -293,6 +299,15 @@ describe('the system', () => {
     await expect(loadConfig(root, 'production', { system: 'linux' })).rejects.toThrow(
       '[fyrqo] Invalid --system "linux": expected linux-x64 or linux-arm64',
     )
+  })
+
+  test('that this machine is not is named when a page can not be made here', () => {
+    const error = new Error('Prerendering /made returned 500')
+    const system = thisSystem() === 'linux-arm64' ? 'linux-x64' : 'linux-arm64'
+    expect(foreignPages({ backend: { runtime: 'ts', system } }).bind(null, error)).toThrow(
+      `Prerendering /made returned 500. The server is for ${system}: a page that needs`,
+    )
+    expect(foreignPages({ backend: { runtime: 'ts' } }).bind(null, error)).toThrow(error)
   })
 
   test('decides the host, also for an adapter that is not one of Fyrqo', () => {

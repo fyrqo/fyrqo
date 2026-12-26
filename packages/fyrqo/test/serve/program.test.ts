@@ -216,6 +216,9 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
     chmodSync(broken, 0o755)
     const program = start({ file: broken })
     await expect(call(program, 'pid')).rejects.toThrow('did not start: no memory')
+    // For another processor: Bun throws, and Node has an event.
+    writeFileSync(broken, Buffer.from('7f454c46020101000000000000000000', 'hex'))
+    await expect(call(program, 'pid')).rejects.toThrow(/did not start: .*ENOEXEC/)
     writeFileSync(broken, SCRIPT)
     expect(await call(program, 'echo', 3)).toEqual([3])
   })

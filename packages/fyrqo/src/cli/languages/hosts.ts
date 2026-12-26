@@ -59,6 +59,18 @@ export function placeOf(config: Built, machine: System | undefined = thisSystem(
   return { host, machine, system: system ?? machine, ...(system && !said ? { assumed: true } : {}) }
 }
 
+/** For the error of a page while it is made: this machine can't run what was compiled for another system. */
+export const foreignPages =
+  (config: Built) =>
+  (error: unknown): never => {
+    const system = foreignSystem(config)
+    if (!system || !(error instanceof Error)) throw error
+    throw new Error(
+      `${error.message}. The server is for ${system}: a page that needs what is compiled for it can't be made on this machine. Build on ${system}, for example while its container image is made, or leave out \`prerender\` there.`,
+      { cause: error },
+    )
+  }
+
 /** The system a build was asked for when a program for it can't be started on this machine. */
 export function foreignSystem({ backend: { system } }: Built): System | undefined {
   return system && system !== thisSystem() ? system : undefined

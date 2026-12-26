@@ -81,6 +81,18 @@ function processors(): number {
   return Math.max(1, Math.floor(all / workers))
 }
 
+/** Starts the program, which connects to the socket at `path`. */
+function run(file: string, path: string) {
+  try {
+    return spawn(file, [], {
+      env: { ...process.env, [BESIDE_SOCKET_ENV]: path },
+      stdio: ['ignore', 'inherit', 'pipe'],
+    })
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error))
+  }
+}
+
 const digits = (text: string): string =>
   text
     .replace(/e.*/i, '')
@@ -221,10 +233,12 @@ export class Program {
         )
       })
       server.listen(path, () => {
-        const child = spawn(file, [], {
-          env: { ...process.env, [BESIDE_SOCKET_ENV]: path },
-          stdio: ['ignore', 'inherit', 'pipe'],
-        })
+        const child = run(file, path)
+        // Bun throws where Node has an event: a program that is for another processor.
+        if (child instanceof Error) {
+          failed(child.message)
+          return
+        }
         const own: Started = { child, said: '' }
         started = own
         child.on('error', (error) => failed(error.message))
