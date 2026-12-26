@@ -15,11 +15,15 @@ const tooLarge = (limit: number): Response => {
   return refused
 }
 
+const never = (): undefined => undefined
+
 /** The 413 for a body whose declared size is over the limit; else the request, its body counted where none is declared. */
 export function limitBody(request: Request, limit: number): LimitedBody | Response {
+  // These have no body to read, on any host (Fetch): most requests need no look at it.
+  if (request.method === 'GET' || request.method === 'HEAD') return { request, refused: never }
   const declared = request.headers.get('content-length')
   if (declared !== null && Number(declared) > limit) return tooLarge(limit)
-  if (declared !== null || !request.body) return { request, refused: () => undefined }
+  if (declared !== null || !request.body) return { request, refused: never }
   let exceeded = false
   let seen = 0
   // A pull-based wrapper, not pipeThrough: a pipe left running after the error rejects

@@ -280,7 +280,8 @@ export function endpointAnswer(
   versionHeader: string | undefined,
 ): Response {
   if (operation === null || (!operation && !versionHeader)) return response
-  const missing = lifecycleOf(operation).filter(([k]) => !response.headers.has(k))
+  const own = lifecycleOf(operation)
+  const missing = own.length > 0 ? own.filter(([k]) => !response.headers.has(k)) : own
   const out = missing.length
     ? editHeaders(response, (h) => {
         for (const [k, v] of missing) h.set(k, v)
