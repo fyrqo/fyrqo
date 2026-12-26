@@ -1,6 +1,8 @@
-import type { PageProps } from 'fyrqo'
+import type { HeadData, PageProps } from 'fyrqo'
 import type { RequestContext } from 'fyrqo/server'
 import { books } from '../../lib/shelf.ts'
+
+export const head: HeadData = { title: 'Shelf' }
 
 export const loader = async () => ({ books })
 
