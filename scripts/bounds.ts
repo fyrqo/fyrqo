@@ -28,6 +28,9 @@ export const BOUNDS: Record<string, Bound> = {
   'crates/fyrqo/src/schema.rs:PATTERNS': limit('SCHEMA_PATTERN_CACHE'),
   'crates/fyrqo/src/webhooks.rs:SEEN': limit('WEBHOOK_REPLAY_MAX_ENTRIES'),
   'crates/fyrqo/src/inventory.rs:REPORTED': limit('SECURITY_REPORT_MAX_ENTRIES'),
+  'crates/fyrqo/src/wasm/host.rs:MACHINES': keys(
+    'One for each `.duo` file on a thread that called it, of at most 16 MB: a call takes it out and puts it back.',
+  ),
   'crates/fyrqo-server/src/turns.rs:TURNS': emptied(
     'The files of `ctx.kv`, `ctx.db` and `ctx.files` that are open or written now; the next new one drops the others.',
   ),

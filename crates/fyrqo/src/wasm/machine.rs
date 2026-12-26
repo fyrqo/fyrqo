@@ -235,11 +235,22 @@ impl Machine {
         if self.terms.clock.elapsed() < self.terms.limit { Ok(()) } else { Err(Box::new(Stop::Long)) }
     }
 
+    /// The places of `size` bytes from the address `at` and `offset` on. Where a place has 32 bits, those of an address past
+    /// 4 GB don't fit, and must not begin again at 0.
+    #[inline(always)]
+    fn places(at: i32, offset: usize, size: usize) -> std::ops::Range<usize> {
+        let at = at.cast_unsigned() as usize;
+        if cfg!(target_pointer_width = "64") {
+            at + offset..at + offset + size
+        } else {
+            at.saturating_add(offset)..at.saturating_add(offset).saturating_add(size)
+        }
+    }
+
     /// The part of the memory from the address `at` and `offset` on.
     #[inline(always)]
     pub(super) fn part(&self, at: i32, offset: usize, size: usize) -> Answer<&[u8]> {
-        let from = at.cast_unsigned() as usize + offset;
-        match self.memory.get(from..from + size) {
+        match self.memory.get(Self::places(at, offset, size)) {
             Some(part) => Ok(part),
             None => failed(OUTSIDE),
         }
@@ -247,8 +258,7 @@ impl Machine {
 
     #[inline(always)]
     pub(super) fn part_mut(&mut self, at: i32, offset: usize, size: usize) -> Answer<&mut [u8]> {
-        let from = at.cast_unsigned() as usize + offset;
-        match self.memory.get_mut(from..from + size) {
+        match self.memory.get_mut(Self::places(at, offset, size)) {
             Some(part) => Ok(part),
             None => failed(OUTSIDE),
         }
