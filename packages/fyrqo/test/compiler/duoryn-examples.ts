@@ -139,6 +139,7 @@ export function whileGiven(xs: number[]): number { let l = xs; let n = 0; while 
 export function ties(xs: number[]): string { return xs.map((x) => \`\${x.toFixed()} \${x.toFixed(1)} \${x.toFixed(2)}\`).join('|') }
 export function told(kind: number, status: number, text: string): string { if (kind === 1) throw new Error(text); if (kind === 2) throw error(status === 0 ? 1 / status : status, text); if (kind === 3) throw notFound(text); return text }
 export function retold(kind: number, status: number, text: string): string { try { return told(kind, status, text) } catch (e) { if (status === 0) throw e; return (e as Error).message } }
+export function looseJson(a: string | undefined, b: number | undefined): string { return JSON.stringify({ a, c: [{ b, d: JSON.stringify({ b }) }] }) + JSON.stringify({ a }) }
 `
 
 const line = (name: string, cents: number, quantity: number, note?: string) => ({
@@ -396,5 +397,11 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
   whileGiven: SOME,
   ties: [[TIES]],
   told: ERRORS,
+  looseJson: [
+    ['x', 1],
+    [undefined, 0],
+    ['', undefined],
+    [undefined, undefined],
+  ],
   retold: ERRORS,
 }

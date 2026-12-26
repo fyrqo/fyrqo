@@ -90,7 +90,8 @@ function jsonRecord(p: Printer, code: Code, type: RecordType, around: readonly T
     return of.is === 'nothing' ? '""' : p.match(own, shown, '""')
   })
   const loose = [...type.fields.values()].some((of) => missing(of) === 'undefined')
-  const there = loose ? '.filter(_part => _part != "")' : ''
+  const part = p.fresh('part')
+  const there = loose ? `.filter(${part} => ${part} != "")` : ''
   const list = parts.length ? `[${parts.join(', ')}]${there}.join(",")` : '""'
   return p.block([`let ${all} = ${code.code}`], `("{" + ${list} + "}")`)
 }
