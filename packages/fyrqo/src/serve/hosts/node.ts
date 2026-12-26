@@ -581,7 +581,7 @@ export async function serveNode(
     memory: nodeMemory,
     watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
-    cpu: cpuClocks(opts, role.cores),
+    cpu: cpuClocks(opts, role.cores, others && { count: role.count, used: others.used }),
     worker: others,
   })
   const answers = new Answers()

@@ -25,6 +25,7 @@ import {
 import { SYSTEMS, type System, systemOf, thisSystem } from '../../src/cli/languages/systems.ts'
 import { languageTables } from '../../src/cli/languages/table.ts'
 import { addonEnv } from '../../src/cli/rust.ts'
+import { scriptJson } from '../../src/config/text.ts'
 import { island, PAGE, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -63,7 +64,7 @@ const shout: Language = {
           files.add(path)
           const text = readFileSync(path, 'utf8').trim().toUpperCase()
           return {
-            contents: `export const say = async () => ${JSON.stringify(text)}`,
+            contents: `export const say = async () => ${scriptJson(text)}`,
             loader: 'js',
           }
         })

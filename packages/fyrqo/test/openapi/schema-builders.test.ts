@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { route } from '../../src/openapi/route.ts'
 import { s } from '../../src/openapi/schema.ts'
+import { validate } from '../../src/openapi/validate.ts'
 import { createHandler } from '../../src/server/handler.ts'
 
 test('every builder emits its JSON Schema keyword', () => {
@@ -126,4 +127,23 @@ test('a "__proto__" key in the input is an ordinary key, never the result\'s pro
   // Kept as data where unknown keys are kept, as the Rust runtime does.
   expect(Object.hasOwn(out, '__proto__')).toBe(true)
   expect(() => user.strict().parse(body)).toThrow()
+})
+
+test('a field named `__proto__` is a field like any other in a schema', () => {
+  const shape = { ['__proto__']: s.number().max(9), a: s.string().optional() }
+  const open = s.object(shape)
+  expect(Object.keys(Object(open.toJsonSchema().properties))).toEqual(['__proto__', 'a'])
+  for (const schema of [open, open.strict()]) {
+    const issues = (value: unknown) => validate(schema.toJsonSchema(), value, '', false).issues
+    expect(issues(JSON.parse('{"__proto__":"text"}'))).toHaveLength(1)
+    expect(issues(JSON.parse('{"__proto__":10}'))).toHaveLength(1)
+    expect(issues({})).toHaveLength(1)
+    const right = JSON.parse('{"__proto__":9,"a":"x"}')
+    expect(Object.entries(schema.parse(right))).toEqual([
+      ['__proto__', 9],
+      ['a', 'x'],
+    ])
+  }
+  const filled = s.object({ ['__proto__']: s.number().default(3) }).parse({})
+  expect(Object.entries(filled)).toEqual([['__proto__', 3]])
 })

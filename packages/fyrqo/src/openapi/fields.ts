@@ -1,4 +1,5 @@
 import { SCHEMA_MAX_DEPTH } from '#config/defaults-schema'
+import { setField } from '#config/field'
 import { isRecord, record } from '#config/guards'
 import { referenced } from './rules.ts'
 import type { Issue } from './validate.ts'
@@ -222,11 +223,6 @@ export function formField(out: Schema, plan: Fields, key: string, value: unknown
     if (field && !mayList(plan, key)) return false
     next = [existing, value]
   } else if (onlyList(plan, key)) next = [value]
-  Object.defineProperty(out, key, {
-    value: next,
-    enumerable: true,
-    configurable: true,
-    writable: true,
-  })
+  setField(out, key, next)
   return true
 }
