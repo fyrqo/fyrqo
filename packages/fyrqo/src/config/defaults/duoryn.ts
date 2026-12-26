@@ -18,6 +18,12 @@ export const DUORYN_QUEUE = 1000
 export const DUORYN_AHEAD = 16
 /** Milliseconds that these calls take together at most, by what the last ones of the same functions took. */
 export const DUORYN_AHEAD_TIME = 2
+/** Bytes of a call that is sent behind another one at most. All of them fit into the buffer of the socket. */
+export const DUORYN_AHEAD_BYTES = 8192
+/** Milliseconds after which a call that takes that long loses those behind it to other processes. */
+export const DUORYN_AHEAD_PATIENCE = 20
+/** The number of an empty frame that takes back the calls a Duoryn program has not begun, and of its answer to that. */
+export const DUORYN_TAKE_BACK = 0xffff_ffff
 /**
  * How much a server keeps at most of what one Duoryn program writes to standard error during a call: bytes on Rust, the
  * length of a string in JavaScript. The older part is shown at once, the newest can say why the program stopped.

@@ -7,6 +7,14 @@
  * While all processes are busy, calls that take a moment are sent before the ones ahead of them are answered: a process
  * then goes from one to the next without a wait. It works in the order of the calls, so when it stops, the first one
  * without an answer is the one it had, and those behind it have not begun: another process gets them.
+ *
+ * The answers come over a connection of their own: a write that finds no process closes its connection at once, and with it
+ * would go what a process had answered before it ended.
+ *
+ * Another process also gets them when the one ahead takes long. Nobody waits for the program there, which can't answer:
+ * the server writes that it takes them back, and reads after that. The program writes an answer, and reads after that
+ * whether something was taken back, before it begins a call. So one of the two sees what the other one wrote: when the
+ * server finds no answer of the first call, the program will not begin the next one.
  */
 import { type ChildProcess, spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -23,12 +31,15 @@ import {
 } from '#config/defaults-beside'
 import {
   DUORYN_AHEAD,
+  DUORYN_AHEAD_BYTES,
+  DUORYN_AHEAD_PATIENCE,
   DUORYN_AHEAD_TIME,
   DUORYN_IDLE,
   DUORYN_LONGEST,
   DUORYN_MAIN,
   DUORYN_QUEUE,
   DUORYN_START_TIMEOUT,
+  DUORYN_TAKE_BACK,
 } from '#config/defaults-duoryn'
 import { frames } from './beside.ts'
 import { HEAD } from './beside-values.ts'
@@ -85,7 +96,10 @@ interface Started {
 
 /** One process of the program. */
 interface Lane extends Started {
+  /** Brings the answers. */
   socket: Socket
+  /** Takes the calls. */
+  calls: Socket
   /** The calls it was sent and has not answered. It works on the first one. */
   jobs: Job[]
   /** The number of the first one, as the program sends it back. */
@@ -96,9 +110,11 @@ interface Lane extends Started {
   out: Buffer[]
   /** It was told to end, and gets nothing more. */
   ending?: boolean
+  /** Its calls were taken back, and it has not said yet that it knows. Until then it gets no other. */
+  held?: boolean
   /** How its process ended. */
   exit?: { code: number | null; signal: string | null }
-  /** Its socket is closed: `all` when what it had sent was read before, to the last answer. */
+  /** No answer comes any more: `all` when what it had sent was read before, to the last answer. */
   read?: 'all' | 'some'
   /** The end of the call's time. Of all that belongs to a process, only this keeps ours alive. */
   timer?: ReturnType<typeof setTimeout> | undefined
@@ -183,6 +199,7 @@ export class Program {
   private starting = false
   private closed = false
   private sweep: ReturnType<typeof setTimeout> | undefined
+  private watch: ReturnType<typeof setTimeout> | undefined
 
   constructor(private readonly options: ProgramOptions) {
     this.most = share(options.processes)
@@ -232,6 +249,7 @@ export class Program {
   close(): void {
     this.closed = true
     clearTimeout(this.sweep)
+    clearTimeout(this.watch)
     for (const job of this.waiting.splice(0)) job.fail(this.over())
     for (const { child } of this.lanes) child.kill('SIGKILL')
   }
@@ -272,6 +290,7 @@ export class Program {
     return new Promise<Lane>((ready, fail) => {
       const server = createServer()
       let started: Started | undefined
+      let answers: Socket | undefined
       let lane: Lane | undefined
       let settled = false
       const over = (): void => {
@@ -300,8 +319,14 @@ export class Program {
       server.on('error', (error) => failed(error.message))
       server.on('connection', (socket) => {
         if (!started || lane) return void socket.destroy()
+        // The first one is for the answers.
+        if (!answers) {
+          answers = socket.on('error', () => {})
+          return
+        }
         const own: Lane = Object.assign(started, {
-          socket,
+          socket: answers,
+          calls: socket,
           jobs: [],
           number: 1,
           load: 0,
@@ -309,17 +334,15 @@ export class Program {
           since: 0,
         })
         lane = own
-        // A write that finds no process closes the socket at once, with the last answers in it.
-        socket.on('error', (error) => {
-          if (!('syscall' in error) || error.syscall !== 'read') own.read = 'some'
-        })
-        socket.on('close', () => {
+        socket.on('error', () => {})
+        unref(socket)
+        answers.on('close', () => {
           own.read ??= 'all'
           if (own.exit) this.gone(own)
           else lastWords(own.child, ends)
         })
-        unref(socket)
-        socket.on(
+        unref(answers)
+        answers.on(
           'data',
           frames((number, payload) => {
             if (settled) return this.answered(own, number, payload)
@@ -351,14 +374,14 @@ export class Program {
 
   /** Gives a process the next call, when it has none, and short ones behind it. */
   private next(lane: Lane): void {
-    if (!lane.ending)
-      for (let [job] = this.waiting; job; [job] = this.waiting) {
-        // What it took lately can be known by now.
-        job.cost = this.costs.get(job.unit) ?? job.cost
-        if (lane.jobs.length && !(this.lanes.size >= this.most && hasRoom(lane, job))) break
-        this.waiting.shift()
-        this.send(lane, job)
-      }
+    if (lane.ending || lane.held) return
+    for (let [job] = this.waiting; job; [job] = this.waiting) {
+      // What it took lately can be known by now.
+      job.cost = this.costs.get(job.unit) ?? job.cost
+      if (lane.jobs.length && !(this.lanes.size >= this.most && hasRoom(lane, job))) break
+      this.waiting.shift()
+      this.send(lane, job)
+    }
     if (lane.jobs.length) return
     lane.since = performance.now()
     this.free.push(lane)
@@ -368,15 +391,64 @@ export class Program {
   /** Sends a call to a process that has none, or to one that has room for it behind the others. */
   private send(lane: Lane, job: Job): void {
     const { frame } = job
-    frame.writeUInt32LE(lane.number + lane.jobs.length, 4)
+    frame.writeUInt32LE((lane.number + lane.jobs.length) >>> 0, 4)
     lane.load += job.cost
     if (lane.jobs.push(job) === 1) this.begins(lane, job)
+    else this.watches()
     // Those that are sent now go together.
-    if (lane.out.push(frame) > 1) return
-    queueMicrotask(() => {
-      const [first, ...more] = lane.out.splice(0)
-      if (first) lane.socket.write(more.length ? Buffer.concat([first, ...more]) : first)
+    if (lane.out.push(frame) === 1) queueMicrotask(() => flush(lane))
+  }
+
+  /** Looks after calls that are behind another one, while there are some. */
+  private watches(): void {
+    this.watch ??= setTimeout(() => {
+      this.watch = undefined
+      const now = performance.now()
+      let more = false
+      for (const lane of this.lanes) {
+        if (lane.jobs.length < 2 || lane.ending || lane.held) continue
+        if (now - lane.since >= DUORYN_AHEAD_PATIENCE) this.takeBack(lane)
+        else more = true
+      }
+      if (more) this.watches()
+    }, DUORYN_AHEAD_PATIENCE)
+  }
+
+  /** Takes back what is behind the first call of a process. */
+  private takeBack(lane: Lane): void {
+    const [first] = lane.jobs
+    if (!first) return
+    lane.held = true
+    // None goes behind the next calls of that function for a while.
+    this.costs.set(first.unit, performance.now() - lane.since)
+    const frame = Buffer.alloc(HEAD)
+    frame.writeUInt32LE(DUORYN_TAKE_BACK, 4)
+    lane.out.push(frame)
+    flush(lane, (error) => {
+      // An answer that was there before is read by then: a runtime looks at its sockets between two timers.
+      const later = () => {
+        if (!lane.held || lane.jobs[0] !== first || !this.lanes.has(lane)) return
+        this.again(lane.jobs.splice(1))
+      }
+      if (!error) setTimeout(() => setTimeout(later, 2), 2)
     })
+  }
+
+  /** Other processes get these calls, which have not begun. */
+  private again(jobs: Job[]): void {
+    this.waiting.unshift(...jobs.filter((job) => !job.late))
+    for (const lane of [...this.free.splice(0)]) this.next(lane)
+    this.grow()
+  }
+
+  /** A process knows that its calls were taken back, also the first one if it is without an answer now. */
+  private released(lane: Lane): void {
+    lane.held = false
+    if (lane.ending) return
+    clearTimeout(lane.timer)
+    lane.load = 0
+    this.waiting.unshift(...lane.jobs.splice(0))
+    this.next(lane)
   }
 
   /** The process is at `job` from now on. */
@@ -390,6 +462,7 @@ export class Program {
     setImmediate(() => {
       if (lane.jobs[0] !== job) return
       job.late = true
+      this.costs.set(job.unit, this.limit)
       lane.ending = true
       lane.child.kill('SIGKILL')
       job.fail(
@@ -401,11 +474,15 @@ export class Program {
   }
 
   private answered(lane: Lane, number: number, payload: Buffer): void {
+    if (number === DUORYN_TAKE_BACK && !payload.length) {
+      this.released(lane)
+      return
+    }
     const job = lane.jobs[0]
     if (!job || number !== lane.number) return
     clearTimeout(lane.timer)
     lane.jobs.shift()
-    lane.number = number >= LAST_NUMBER ? 1 : number + 1
+    lane.number = (number + 1) >>> 0
     lane.load = lane.jobs.length ? lane.load - job.cost : 0
     const took = performance.now() - lane.since
     const before = this.costs.get(job.unit) ?? took
@@ -436,7 +513,10 @@ export class Program {
 
   /** A process has ended or closed its socket. What it had answered is read first, if that does not take long. */
   private gone(lane: Lane): void {
-    if (lane.read) return this.ended(lane)
+    if (lane.read) {
+      this.ended(lane)
+      return
+    }
     const late = setTimeout(() => {
       lane.read = 'some'
       this.ended(lane)
@@ -455,6 +535,7 @@ export class Program {
     const at = this.free.indexOf(lane)
     if (at >= 0) this.free.splice(at, 1)
     lane.socket.destroy()
+    lane.calls.destroy()
     const [job, ...behind] = lane.jobs.splice(0)
     if (job && !job.late) job.fail(this.error(this.why(lane, job), true))
     else lane.said.end()
@@ -500,7 +581,7 @@ export class Program {
         this.free.shift()
         this.lanes.delete(first)
         // It ends when its socket does.
-        first.socket.end()
+        first.calls.end()
       }
       if (this.lanes.size > kept && this.free.length) this.rest()
     }, this.idle)
@@ -509,11 +590,18 @@ export class Program {
 }
 
 /** Whether a short call can go behind those that a process has. */
-const hasRoom = (lane: Lane, { cost }: Job): boolean =>
-  !lane.ending && lane.jobs.length < DUORYN_AHEAD && lane.load + cost <= DUORYN_AHEAD_TIME
+const hasRoom = (lane: Lane, { cost, frame }: Job): boolean =>
+  !lane.ending &&
+  !lane.held &&
+  lane.jobs.length < DUORYN_AHEAD &&
+  lane.load + cost <= DUORYN_AHEAD_TIME &&
+  frame.length <= DUORYN_AHEAD_BYTES
 
-/** The highest number of a call that is sure to be another one than those that a process has. */
-const LAST_NUMBER = 0x7fff_0000
+/** Writes what is to go to a process. `done` is called once the system has it. */
+function flush(lane: Lane, done?: (error?: Error | null) => void): void {
+  const out = lane.out.splice(0)
+  if (out.length) lane.calls.write(Buffer.concat(out), done)
+}
 
 /** The first byte of an answer that is the function's result. Else it is the reason of its error. */
 const OK = '='.charCodeAt(0)
