@@ -19,6 +19,7 @@ import {
   SCHEMA_PATTERN_CACHE,
 } from '#config/defaults-schema'
 
+import { setField } from '#config/field'
 import { isRecord, record } from '#config/guards'
 import { listed } from './fields.ts'
 import { checkRules, referenced, schemaRules } from './rules.ts'
@@ -384,13 +385,13 @@ function object(
       const schema = record(p)
       if (schema && 'default' in schema) {
         if (!run.fill) continue
-        put(out, k, structuredClone(schema.default))
+        setField(out, k, structuredClone(schema.default))
         run.changes++
       } else if (required.has(k)) issues.push({ path: at, message: 'Required' })
       continue
     }
     const x = run.strings ? listed(p, obj[k], run.root) : obj[k]
-    put(out, k, check(p, x, at, issues, run, depth))
+    setField(out, k, check(p, x, at, issues, run, depth))
   }
   for (const k of required) {
     if (full(issues)) break
@@ -404,18 +405,10 @@ function object(
     if (s.additionalProperties === false)
       issues.push({ path: `${path}/${k}`, message: 'Unknown property' })
     else if (s.additionalProperties && typeof s.additionalProperties === 'object')
-      put(out, k, check(s.additionalProperties, x, `${path}/${k}`, issues, run, depth))
-    else put(out, k, x)
+      setField(out, k, check(s.additionalProperties, x, `${path}/${k}`, issues, run, depth))
+    else setField(out, k, x)
   }
   return out
-}
-
-/**
- * Sets an own property, also for the key `__proto__` (from JSON.parse it is an ordinary key; plain assignment would
- * replace the result's prototype, so the attacker's object would supply values for optional fields).
- */
-function put(out: Record<string, unknown>, key: string, value: unknown): void {
-  Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true })
 }
 
 type Compiled = (value: unknown, path: string, issues: Issues, strings: boolean) => unknown
@@ -428,7 +421,7 @@ const helpers = {
   matches,
   patternOf,
   formats: FORMATS,
-  put,
+  put: setField,
 }
 let lookup: ((schema: Schema, h: typeof helpers) => Compiled | undefined) | undefined
 
