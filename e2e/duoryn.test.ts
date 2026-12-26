@@ -1,7 +1,7 @@
 /**
- * End-to-end: functions of `.duo` files with Duoryn's real compiler, on real hosts and in a real browser. CI has no such
- * compiler: without `FYRQO_DUORYN` (its portable edition, one `.mjs` file) all of it is skipped, and
- * `packages/fyrqo/test/cli/duoryn.test.ts` has the rest with a stand-in.
+ * End-to-end: functions of `.duo` files with Duoryn's real compiler, on real hosts and in a real browser. Without
+ * `FYRQO_DUORYN` (its portable edition, one `.mjs` file) all of it is skipped. `bun scripts/duoryn-compiler.ts` fetches
+ * the one that CI takes; `packages/fyrqo/test/cli/duoryn.test.ts` has the rest with a stand-in.
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { cpSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
