@@ -1,5 +1,5 @@
 /** What a Rust build says of a `Map` or a `Set`. */
-import { type Example, refused } from '../../targets/rule.ts'
+import { type Example, inModule, refused } from '../../targets/rule.ts'
 
 const LIST: Example = {
   in: 'component',
@@ -25,6 +25,12 @@ export const COLLECTIONS = {
     'const seen = new Set(xs); const same = seen.add(1)',
     (method: string) =>
       `\`.${method}()\` gives the ${method === 'set' ? '`Map`' : '`Set`'} itself, which can't be used here. Call it as a statement of its own.`,
+  ),
+  ofModule: refused(
+    'changing a `Map` or a `Set` of a module',
+    inModule('const seen = new Set<string>()\nexport function see(x: string) { seen.add(x) }'),
+    (name: string, is: string) =>
+      `\`${name}\` is a \`${is}\` of the module, which Rust only reads. Keep what changes in \`ctx.kv\` or in the database: each process has its own copy of \`${name}\` anyway.`,
   ),
   whileRead: refused(
     'changing a `Map` or a `Set` while a loop goes over it',

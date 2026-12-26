@@ -178,8 +178,8 @@ export type Binding =
   | { kind: 'store'; variable: string; shape: StoreShape }
   /** Inside a store's computeds, getters and actions: one of its own names, over its slots (`__s`). */
   | { kind: 'storeLocal'; member: StoreMember }
-  /** A `Map` or a `Set` of this function (`collections.ts`). */
-  | { kind: 'collection'; is: 'Map' | 'Set'; variable: string }
+  /** A `Map` or a `Set` of this function (`collections.ts`), or the one of a module with the name `shared`. */
+  | { kind: 'collection'; is: 'Map' | 'Set'; variable: string; shared?: string }
   /** Not of the app: a variable for what a loop finds out about the value that `of` holds (`loop-reads.ts`). */
   | { kind: 'kept'; variable: string; of: Binding }
   | { kind: 'type' }
@@ -1049,7 +1049,7 @@ export class Emitter {
       // Its value is taken here, and JavaScript takes it when somebody reads it.
       for (const read of namesIn(f)) {
         const b = scope.get(read)
-        const all = b?.kind === 'collection'
+        const all = b?.kind === 'collection' && !b.shared
         if (!all && !(b?.kind === 'value' && b.mutable)) continue
         if (changesLater(read, f, this.body ?? [], browserOnly))
           this.fail(e, all ? COLLECTIONS.later(read) : CONTEXT.deferChanges(read, true))

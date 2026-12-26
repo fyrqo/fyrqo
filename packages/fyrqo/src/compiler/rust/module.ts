@@ -371,7 +371,7 @@ export function bindingFor(scan: ModuleScan, d: Decl): Binding {
       return { kind: 'fn', path, async: !!d.async, params, ...(source ? { source } : {}) }
     }
     case 'const':
-      return constantBinding(scan.rust, d.name, d.init)
+      return constantBinding(scan, d.name, d.init)
     case 'state':
       return stateBinding(scan.rust, d.name, d.init)
   }

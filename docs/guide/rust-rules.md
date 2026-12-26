@@ -140,6 +140,7 @@ Not compiled:
 | A `Map` or a `Set` that leaves the function it is made in | `const seen = new Set(xs); return json({ seen })` | `seen` is a `Set`, which only the function that makes it can use: it can't be passed on, returned or kept elsewhere. Give a copy of what is in it: `[...seen]`. |
 | Other methods of a `Map` or a `Set` | `const seen = new Set(xs); seen.forEach((x) => load(x))` | `.forEach` of a `Set` is not portable. Use `for (const … of …)`. |
 | A `Map` or a `Set` as the result of `set()` or `add()` | `const seen = new Set(xs); const same = seen.add(1)` | `.add()` gives the `Set` itself, which can't be used here. Call it as a statement of its own. |
+| Changing a `Map` or a `Set` of a module |  | `seen` is a `Set` of the module, which Rust only reads. Keep what changes in `ctx.kv` or in the database: each process has its own copy of `seen` anyway. |
 | Changing a `Map` or a `Set` while a loop goes over it |  | `seen` changes while this loop goes over it. Go over a copy: `for (const … of [...seen])`. |
 | A `Map` or a `Set` in `ctx.defer()`, or in a `computed()` when it changes after that |  | `seen` is used by code that runs later. Take what that needs out of it before: `const all = [...seen]`. |
 | Changing a `Map` or a `Set` in JSX |  | `seen` changes inside of JSX. Do that before the JSX. |

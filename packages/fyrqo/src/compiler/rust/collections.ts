@@ -1,7 +1,8 @@
 /**
  * `Map` and `Set`: `const seen = new Set(ids); if (seen.has(id)) …`. Unlike lists and objects they change in place, and in
  * JavaScript everybody who holds one sees that. In the Rust build one belongs to the function that makes it and to nobody
- * else (`fyrqo::js::Keyed`), so there is nobody who could. What would hand it on is refused.
+ * else (`fyrqo::js::Keyed`), so there is nobody who could. What would hand it on is refused. One of a module,
+ * `const LABELS = new Map(…)`, is there for all of the app, which only reads it: code that changes it stays JavaScript.
  */
 import { type AnyNode, asNode, isNode, unwrapTs } from '../ast.ts'
 import { nameOf, scopeNames } from '../routes.ts'
@@ -26,15 +27,15 @@ type CollectionEmitter = Pick<
 >
 
 /** `new Map()` or `new Set()`, unless the app has a name of its own for it. */
-function madeBy(node: Node, scope: Scope): Kind | undefined {
+export function madeBy(node: Node, own: { get(name: string): unknown }): Kind | undefined {
   const e = unwrapTs(node)
   if (e.type !== 'NewExpression') return undefined
   const name = nameOf(e.callee)
-  return (name === 'Map' || name === 'Set') && !scope.get(name) ? name : undefined
+  return (name === 'Map' || name === 'Set') && !own.get(name) ? name : undefined
 }
 
 /** The Rust that makes one. */
-function making(em: CollectionEmitter, e: Node, is: Kind, scope: Scope): string {
+export function making(em: CollectionEmitter, e: Node, is: Kind, scope: Scope): string {
   const [from, ...more]: Node[] = unwrapTs(e).arguments
   if (!from) return 'fyrqo::js::Keyed::default()'
   if (more.length > 0 || from.type === 'SpreadElement') em.arity(unwrapTs(e), 1, `new ${is}()`)
@@ -63,9 +64,9 @@ export function declared(
 function collectionAt(em: CollectionEmitter, node: Node, scope: Scope) {
   const e = unwrapTs(node)
   const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
-  if (b?.kind === 'collection') return { is: b.is, code: b.variable, own: false }
+  if (b?.kind === 'collection') return { is: b.is, code: b.variable, own: false, shared: b.shared }
   const is = madeBy(e, scope)
-  return is && { is, code: making(em, e, is, scope), own: true }
+  return is && { is, code: making(em, e, is, scope), own: true, shared: undefined }
 }
 
 /** The list of what is in it, as `method` gives it. */
@@ -89,6 +90,7 @@ export function collectionCall(em: CollectionEmitter, e: Node, scope: Scope): st
   const takes = Object.hasOwn(table, name) ? table[name] : undefined
   if (takes === undefined || (ONLY[name] ?? on.is) !== on.is || (on.own && table === CHANGES))
     return em.fail(callee.property, COLLECTIONS.member(on.is, name))
+  if (on.shared && table === CHANGES) em.fail(e, COLLECTIONS.ofModule(on.shared, on.is))
   if ((name === 'set' || name === 'add') && em.unused !== e) em.fail(e, COLLECTIONS.itself(name))
   em.arity(e, takes, `.${name}()`)
   const given = em.texts(e, scope)

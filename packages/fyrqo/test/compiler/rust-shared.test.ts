@@ -208,3 +208,23 @@ describe('what code gives to JavaScript beside the program', () => {
     expect(await stays('put([1], 2); return json(1)', put)).toEqual(['put()'])
   })
 })
+
+test('a `Map` or a `Set` of a module is in Rust as long as nothing changes it', async () => {
+  const app = async (post: string) =>
+    (
+      await compile({
+        'lib/a.ts': "export const LABELS = new Map([['a', 1]])",
+        [API]: `${SERVER}${PAY}import { LABELS } from '../../../lib/a.ts'
+const ADMINS = new Set(['ann'])
+export const POST = async (ctx) => { ${post}; return json(1) }
+export const GET = async (ctx) => json([LABELS.get('a'), ADMINS.has(ctx.params.id), ADMINS.size, [...LABELS]])`,
+      })
+    ).labels
+  expect(await app('console.log(LABELS.size)')).toEqual([])
+  for (const change of ["LABELS.set('b', 2)", 'LABELS.clear()', 'pay(LABELS)'])
+    expect([change, await app(change)]).toEqual([
+      change,
+      expect.arrayContaining([change, expect.stringContaining('LABELS')]),
+    ])
+  expect(await app("ADMINS.add('b')")).toContain('ADMINS.has(ctx.params.id)')
+})

@@ -50,6 +50,9 @@ const semanticsCases: Case[] = [
   { path: '/api/semantics/loops', status: 200 },
   { path: '/api/semantics/loops?text=a,,,b&up=0', status: 200 },
   { path: '/api/semantics/loops?up=9', status: 503 },
+  { path: '/api/semantics/collections', status: 200 },
+  { path: '/api/semantics/collections?words=b%20a%20b%20%20c%20a%20b', status: 200 },
+  { path: '/collections', headers: { accept: 'text/html' }, status: 200 },
   // A function that never ends is one request's error: the server goes on.
   { path: '/api/semantics/deep?throw' },
   { path: '/api/semantics/deep?later' },
