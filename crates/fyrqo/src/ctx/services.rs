@@ -53,9 +53,10 @@ impl Default for Services {
     }
 }
 
-/// The services of a request that no app has: none.
+/// The services of a request that no app has: none. Each thread has them once.
 pub(super) fn none() -> Arc<Services> {
-    static EMPTY: std::sync::LazyLock<crate::near::Near<Services>> =
-        std::sync::LazyLock::new(|| crate::near::Near::new(Services::default()));
-    EMPTY.get().clone()
+    thread_local! {
+        static EMPTY: Arc<Services> = Arc::default();
+    }
+    EMPTY.with(Arc::clone)
 }
