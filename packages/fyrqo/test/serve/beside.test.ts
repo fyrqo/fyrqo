@@ -337,3 +337,45 @@ describe('an argument that the function changed is an error', () => {
     expect(await call(own, value, [1])).toEqual(['value', 2])
   })
 })
+
+test('the room that answers needed is kept for the next ones, and given back when it is not needed', () => {
+  const out = new Writer()
+  const first = out.bytes
+  const large = new Uint8Array(1_500_000)
+  const send = (bytes: Uint8Array): void => {
+    out.begin(1)
+    out.raw(bytes)
+    out.end()
+    out.clear()
+  }
+  send(large)
+  const kept = out.bytes
+  expect(kept.length).toBeGreaterThan(large.length)
+  for (let i = 0; i < 1000; i++) send(large)
+  expect(out.bytes).toBe(kept)
+  for (let i = 0; i < 90; i++) send(large.subarray(0, 100))
+  expect(out.bytes).toBe(kept)
+  for (let i = 0; i < 90; i++) send(large.subarray(0, 100))
+  expect(out.bytes.length).toBe(first.length)
+  // One that is larger than any that is kept.
+  send(new Uint8Array(5_000_000))
+  expect(out.bytes.length).toBe(first.length)
+})
+
+test('what a slow socket has taken leaves the buffer, and the rest stays as it was', () => {
+  const out = new Writer()
+  out.begin(1)
+  out.text('gone')
+  out.end()
+  const sent = out.at
+  out.begin(2)
+  out.text('stays')
+  out.end()
+  const rest = Buffer.from(out.bytes.subarray(sent, out.at))
+  out.drop(sent)
+  expect(out.bytes.subarray(0, out.at)).toEqual(rest)
+  out.begin(3)
+  out.text('next')
+  out.end()
+  expect(out.bytes.readUInt32LE(rest.length + 4)).toBe(3)
+})

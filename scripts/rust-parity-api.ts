@@ -47,6 +47,9 @@ const semanticsCases: Case[] = [
   { path: '/api/semantics/constants' },
   { path: '/api/semantics/constants' },
   { path: '/api/semantics/exports', status: 200 },
+  { path: '/api/semantics/loops', status: 200 },
+  { path: '/api/semantics/loops?text=a,,,b&up=0', status: 200 },
+  { path: '/api/semantics/loops?up=9', status: 503 },
   // A function that never ends is one request's error: the server goes on.
   { path: '/api/semantics/deep?throw' },
   { path: '/api/semantics/deep?later' },

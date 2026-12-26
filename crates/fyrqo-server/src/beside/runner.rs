@@ -2,14 +2,18 @@
 
 use super::process::{Process, Program};
 use super::routes;
-use super::turns::Turn;
+use super::turns::Lane;
+use bytes::Bytes;
 use fyrqo::defaults as d;
+use socket2::SockRef;
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::process::ExitStatus;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -17,6 +21,9 @@ use tokio_util::sync::CancellationToken;
 
 /// The calls that wait to be written. More of them wait before this queue, each in its own request.
 const QUEUE: usize = 256;
+/// The number of a frame that takes calls back, and of the answer to that.
+#[allow(clippy::cast_possible_truncation)]
+pub(super) const TAKE_BACK: u32 = d::DUORYN_TAKE_BACK as u32;
 /// Frames up to this size are written together.
 const TOGETHER: usize = 64 * 1024;
 /// How long a process whose socket is closed has to end by itself: then the log says how it ended.
@@ -29,6 +36,8 @@ pub(super) struct Runner {
     pause: Duration,
     /// Whether there are more, which go on when this one ends.
     others: bool,
+    /// Who has the calls of a program that has one at a time.
+    lane: Option<Lane>,
     /// The way to the running process; `None` before it is ready, and after it ended.
     line: RwLock<Option<Line>>,
     stop: CancellationToken,
@@ -54,8 +63,6 @@ pub(super) struct Line {
 /// Counts a call for its process, from the moment that it was chosen.
 pub(super) struct AtWork {
     count: Arc<AtomicUsize>,
-    /// Where a process has one call at a time: its turn, which is over with the call.
-    _turn: Option<Turn>,
 }
 
 impl Drop for AtWork {
@@ -69,9 +76,9 @@ impl Line {
         self.at_work.load(Relaxed)
     }
 
-    pub fn takes_one(&self, turn: Option<Turn>) -> AtWork {
+    pub fn takes_one(&self) -> AtWork {
         self.at_work.fetch_add(1, Relaxed);
-        AtWork { count: self.at_work.clone(), _turn: turn }
+        AtWork { count: self.at_work.clone() }
     }
 
     /// Whether its process still takes calls.
@@ -81,11 +88,11 @@ impl Line {
 }
 
 /// Who waits for the answer of a call. It is dropped when the process ends first.
-pub(super) type Answer = oneshot::Sender<Vec<u8>>;
+type Answer = oneshot::Sender<Vec<u8>>;
 
 pub(super) struct Frame {
     pub call: u32,
-    pub payload: Vec<u8>,
+    pub payload: Bytes,
 }
 
 /// The calls that one process has not answered.
@@ -100,8 +107,6 @@ pub(super) struct Open {
     pub routes: routes::Open,
     /// The process has ended.
     over: bool,
-    /// What a program said at its end, for the call that it had.
-    pub last: Option<Last>,
 }
 
 /// The end of a process that has one call at a time.
@@ -143,16 +148,10 @@ impl Calls {
 
     /// A number for a new call, and its answer. `None` once the process has ended.
     pub fn begin(self: &Arc<Self>, at_work: AtWork) -> Option<(u32, Waiting)> {
-        let (sender, answer) = oneshot::channel();
-        let call = self.take(at_work, sender).ok()?;
-        Some((call, Waiting { calls: self.clone(), call, answer }))
-    }
-
-    /// A number for a new call whose answer goes `to` who waits for it. Gives that back once the process has ended.
-    pub fn take(&self, at_work: AtWork, to: Answer) -> Result<u32, Answer> {
+        let (to, answer) = oneshot::channel();
         let mut open = self.open();
         if open.over {
-            return Err(to);
+            return None;
         }
         // 0 is the process's own, and the highest bit is for routes.
         let after = |call: u32| (call.wrapping_add(1) & !routes::ROUTE).max(1);
@@ -162,7 +161,8 @@ impl Calls {
         }
         open.number = call;
         open.waiting.insert(call, Unanswered { to: Some(to), at_work });
-        Ok(call)
+        drop(open);
+        Some((call, Waiting { calls: self.clone(), call, answer }))
     }
 
     fn answer(&self, call: u32, payload: Vec<u8>) {
@@ -180,15 +180,11 @@ impl Calls {
     }
 
     /// Every call that waits fails, and no other begins.
-    fn end(&self, last: Option<Last>) {
+    fn end(&self) {
         let mut open = self.open();
         open.over = true;
-        open.last = last;
         open.routes.end();
-        let waiting = std::mem::take(&mut open.waiting);
-        // Outside the lock: a turn that ends gives its process away.
-        drop(open);
-        drop(waiting);
+        open.waiting.clear();
     }
 }
 
@@ -215,11 +211,12 @@ impl Drop for Waiting {
 }
 
 impl Runner {
-    pub fn new(program: Arc<Program>, pause: Duration, others: bool) -> Arc<Runner> {
+    pub fn new(program: Arc<Program>, pause: Duration, others: bool, lane: Option<Lane>) -> Arc<Runner> {
         Arc::new(Runner {
             program,
             pause: pause.max(Duration::from_millis(1)),
             others,
+            lane,
             line: RwLock::new(None),
             stop: CancellationToken::new(),
             keeper: Mutex::new(None),
@@ -246,10 +243,18 @@ impl Runner {
 
     /// Ends it: once no request is left that could call it, and by `deadline` whatever it does.
     pub async fn stop(&self, deadline: Instant) {
+        let line = self.line();
         self.stop.cancel();
         let keeper = self.keeper.lock().unwrap_or_else(PoisonError::into_inner).take();
         let Some(mut keeper) = keeper else { return };
         if tokio::time::timeout_at(deadline, &mut keeper).await.is_err() {
+            // Whoever waits for the stop finds no process any more.
+            if let Some(line) = line {
+                line.kill.cancel();
+                if tokio::time::timeout(LAST_WORDS, &mut keeper).await.is_ok() {
+                    return;
+                }
+            }
             // The process goes with the task that holds it.
             keeper.abort();
             let _ = keeper.await;
@@ -272,10 +277,10 @@ impl Runner {
     }
 
     /// Closes it: calls get a 503 from here on, and those that wait for an answer an error.
-    fn close(&self, last: Option<Last>) {
+    fn close(&self) {
         let line = self.line.write().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(line) = line {
-            line.calls.end(last);
+            line.calls.end();
             line.closed.cancel();
         }
     }
@@ -321,9 +326,14 @@ impl Runner {
 
     /// Carries calls and answers until the process ends: how it did. `None` when it was to end, once it has.
     async fn serve(&self, mut process: Process, frames: mpsc::Receiver<Frame>) -> Option<String> {
+        if let Some(lane) = &self.lane {
+            self.serve_one(lane, process, frames).await;
+            return Some(String::new());
+        }
         let line = self.line()?;
         let (read, write) = process.stream.take()?.into_split();
-        let answers = read_answers(read, &line.calls, self.program.name);
+        let idle = AtomicBool::default();
+        let answers = read_answers(read, self.program.name, &idle, |call, payload| line.calls.answer(call, payload));
         let sending = async {
             // When it can't be written to, it has ended, and its last answers may still be there to read.
             let _keep = write_calls(write, frames).await;
@@ -336,38 +346,71 @@ impl Runner {
                 process.kill().await;
                 true
             }
-            () = line.rest.cancelled() => true,
             () = self.stop.cancelled() => true,
         };
+        self.close();
         if stops {
-            self.close(None);
-            let said = process.said.take();
-            process.end().await;
-            if let Some(said) = said {
-                eprint!("{}", said.rest().await);
-            }
+            process.end(&line.kill).await;
             return None;
         }
-        if !self.program.one_call {
-            self.close(None);
-            return Some(process.ended(LAST_WORDS).await.map_or_else(|why| why, |status| status.to_string()));
+        Some(process.ended(LAST_WORDS).await.map_or_else(|why| why, |status| status.to_string()))
+    }
+
+    /// The same for a program that has one call at a time. Its calls are told why it ended, and what it said.
+    async fn serve_one(&self, lane: &Lane, mut process: Process, frames: mpsc::Receiver<Frame>) {
+        let (Some(line), Some(stream), Some(calls)) = (self.line(), process.stream.take(), process.calls.take()) else {
+            return;
+        };
+        // Nothing is written there, but the program would see its end.
+        let (read, answers_kept) = stream.into_split();
+        let (calls_kept, write) = calls.into_split();
+        let idle = AtomicBool::default();
+        let mut stops = false;
+        // Whether every answer was read that it has sent.
+        let mut all = true;
+        {
+            let answers = read_answers(read, self.program.name, &idle, |call, payload| lane.answered(call, payload));
+            tokio::pin!(answers);
+            let sending = async {
+                let _keep = write_one(write, frames, answers_kept.as_ref(), &idle, lane).await;
+                std::future::pending::<()>().await;
+            };
+            tokio::select! {
+                () = &mut answers => {}
+                () = sending => {}
+                () = line.kill.cancelled() => {
+                    process.kill().await;
+                    all = tokio::time::timeout(LAST_WORDS, answers).await.is_ok();
+                }
+                () = line.rest.cancelled() => stops = true,
+                () = self.stop.cancelled() => stops = true,
+            }
         }
-        // Its call is told why it stopped.
+        drop((answers_kept, calls_kept));
         let said = process.said.take();
-        let status = process.ended(LAST_WORDS).await.ok();
+        let status = if stops {
+            self.close();
+            process.end(&line.kill).await;
+            None
+        } else {
+            process.ended(LAST_WORDS).await.ok()
+        };
         let said = match said {
             Some(said) => said.rest().await,
             None => String::new(),
         };
-        self.close(Some(Last { said, status }));
-        Some(String::new())
+        self.close();
+        lane.ended(Last { said, status }, all);
     }
 }
 
-/// Hands each answer to who waits for it, until the socket ends.
-async fn read_answers(read: OwnedReadHalf, calls: &Calls, name: &str) {
+/// Hands each answer to `each`, until the socket ends. `idle` holds while no byte of a next one has come.
+async fn read_answers(read: OwnedReadHalf, name: &str, idle: &AtomicBool, each: impl Fn(u32, Vec<u8>)) {
     let mut read = BufReader::with_capacity(TOGETHER, read);
-    while let Ok(size) = read.read_u32_le().await {
+    loop {
+        idle.store(read.buffer().is_empty(), Relaxed);
+        let Ok(size) = read.read_u32_le().await else { return };
+        idle.store(false, Relaxed);
         let Ok(call) = read.read_u32_le().await else { return };
         if u64::from(size) > d::BESIDE_FRAME_BYTES {
             eprintln!("[fyrqo] {name} sent an answer of {size} bytes, over the limit of {}", d::BESIDE_FRAME_BYTES);
@@ -377,8 +420,17 @@ async fn read_answers(read: OwnedReadHalf, calls: &Calls, name: &str) {
         if read.read_exact(&mut payload).await.is_err() {
             return;
         }
-        calls.answer(call, payload);
+        each(call, payload);
     }
+}
+
+/// Puts a frame into `out`.
+fn put(out: &mut Vec<u8>, Frame { call, payload }: &Frame) {
+    // `fyrqo` writes no more than a frame takes.
+    #[allow(clippy::cast_possible_truncation)]
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.extend_from_slice(&call.to_le_bytes());
+    out.extend_from_slice(payload);
 }
 
 /// Writes the calls as they come, those that wait together, until the socket ends. Gives the socket back.
@@ -386,12 +438,8 @@ async fn write_calls(mut write: OwnedWriteHalf, mut frames: mpsc::Receiver<Frame
     let mut out = Vec::with_capacity(TOGETHER);
     while let Some(frame) = frames.recv().await {
         let mut next = Some(frame);
-        while let Some(Frame { call, payload }) = next.take() {
-            // `fyrqo` writes no more than a frame takes.
-            #[allow(clippy::cast_possible_truncation)]
-            out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-            out.extend_from_slice(&call.to_le_bytes());
-            out.extend_from_slice(&payload);
+        while let Some(frame) = next.take() {
+            put(&mut out, &frame);
             if out.len() < TOGETHER {
                 next = frames.try_recv().ok();
             }
@@ -401,6 +449,46 @@ async fn write_calls(mut write: OwnedWriteHalf, mut frames: mpsc::Receiver<Frame
         }
         out.clear();
         out.shrink_to(TOGETHER);
+    }
+    write
+}
+
+/// The same for a program that has one call at a time. When its calls are taken back, this finds out whether it can have
+/// begun the next one: `answers` is the socket with its answers, and `idle` whether all that came from there is read.
+async fn write_one(
+    mut write: OwnedWriteHalf,
+    mut frames: mpsc::Receiver<Frame>,
+    answers: &UnixStream,
+    idle: &AtomicBool,
+    lane: &Lane,
+) -> OwnedWriteHalf {
+    let mut out = Vec::with_capacity(TOGETHER);
+    while let Some(frame) = frames.recv().await {
+        let mut next = Some(frame);
+        let mut back = false;
+        while let Some(frame) = next.take() {
+            put(&mut out, &frame);
+            back = frame.call == TAKE_BACK;
+            if out.len() < TOGETHER {
+                next = frames.try_recv().ok();
+            }
+        }
+        if write.write_all(&out).await.is_err() {
+            break;
+        }
+        out.clear();
+        out.shrink_to(TOGETHER);
+        // An answer that is there now was sent before the program could read this, so it may have begun the next call.
+        // Without one it reads this first. The reader is in this task: it does nothing between these two looks.
+        while back && lane.is_held() {
+            let mut one = [std::mem::MaybeUninit::uninit()];
+            let none = SockRef::from(answers).peek(&mut one).is_err_and(|e| e.kind() == ErrorKind::WouldBlock);
+            if none && idle.load(Relaxed) {
+                lane.not_begun();
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
     }
     write
 }

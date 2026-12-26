@@ -18,6 +18,11 @@ export type Place =
   | { is: 'variable'; name: string }
   /** A text that a loop adds to (`growing.ts`), which a target may keep in a way that grows cheaply. */
   | { is: 'text'; name: string }
+  /**
+   * A variable that holds nothing but numbers (`counting.ts`), which a target may keep as one. `whole`: whole ones that
+   * 64 bits hold, and never `-0`.
+   */
+  | { is: 'number'; name: string; whole: boolean }
   /** A constant of a module, which the function `path` gives. */
   | { is: 'constant'; path: string; kept: Kept }
   /** A `let` of a module, which all requests share. The function `start` gives its first value. */
@@ -85,10 +90,27 @@ export type Value =
   | { op: 'choice'; test: Value; then: Value; otherwise: Value }
   | { op: 'list'; items: readonly Item[]; at: number }
   | { op: 'record'; parts: readonly RecordPart[]; at: number }
-  /** `of.name`. It throws when `of` may be missing, and is. `at`: of the name. */
-  | { op: 'field'; of: Value; known: Known | undefined; name: string; at: number }
-  /** `of[index]`. `at`: of the index. */
-  | { op: 'item'; of: Value; known: Known | undefined; index: Value; at: number }
+  /**
+   * `of.name`. It throws when `of` may be missing, and is. `at`: of the name. `letters`: a variable for what a loop that
+   * reads the length again and again finds out about a text, which is the same one each time.
+   */
+  | {
+      op: 'field'
+      of: Value
+      known: Known | undefined
+      name: string
+      letters?: string | undefined
+      at: number
+    }
+  /** `of[index]`. `at`: of the index. `letters`: as of a field. */
+  | {
+      op: 'item'
+      of: Value
+      known: Known | undefined
+      index: Value
+      letters?: string | undefined
+      at: number
+    }
   /** `a?.b.c` as a whole: `undefined` as soon as a `maybe` in it with its label finds nothing. */
   | { op: 'chain'; label: string; value: Value }
   /** What stands before a `?.`. `name`: a variable for it. */
@@ -143,8 +165,15 @@ export type Value =
   | { op: 'isError'; value: Value; at: number }
   /** A list in the order of its `keys`, the first of them first. Without any, its comparison is no order of numbers. */
   | { op: 'sort'; of: Value; keys: readonly SortedBy[] | undefined; at: number }
+  /** What a request says, for a target with types: `ctx.params.id`, `ctx.url.searchParams.get('q')`. */
+  | { op: 'request'; part: RequestPart; name: string; at: number }
+  /** `json(value, { status })`, what an endpoint answers. For a target with types. */
+  | { op: 'answer'; value: Value; status: Value | undefined; at: number }
   /** Code that has no operation here yet: the Rust of it. */
   | { op: 'rust'; code: string }
+
+/** The parts of a request. `path` and `method` have no name. */
+export type RequestPart = 'param' | 'query' | 'header' | 'path' | 'method'
 
 /** A call of a function of the app. An answer that it gives, such as `notFound()`, ends the caller. */
 export interface Call {
@@ -243,7 +272,7 @@ export type Step =
   /** A new variable. */
   | {
       op: 'let'
-      place: Place & { is: 'variable' | 'text' }
+      place: Place & { is: 'variable' | 'text' | 'number' }
       changes: boolean
       value: Value
       at: number
@@ -271,7 +300,7 @@ export type Step =
   | { op: 'block'; steps: readonly Step[] }
   /**
    * `for (const item of over)`. `takes` gives the pattern its values, from the helper `item`. `label`: for a `stop` and a
-   * `next`, when the target has them. `index`: of `over.forEach((item, index) => …)`, a `return` of which ends the turn.
+   * `next`, when there is one. `index`: of `over.forEach((item, index) => …)`, a `return` of which ends the turn.
    */
   | {
       op: 'loop'
@@ -282,9 +311,17 @@ export type Step =
       steps: readonly Step[]
       at: number
     }
-  | { op: 'while'; label: string; test: Value; steps: readonly Step[]; at: number }
-  /** `break` and `continue` of the loop with this label. */
-  | { op: 'stop' | 'next'; label: string }
+  /** `while`, and `for (;;)` in a block with its variables. `update`: runs after each turn, also one that a `next` ends. */
+  | {
+      op: 'while'
+      label: string | undefined
+      test: Value
+      steps: readonly Step[]
+      update: readonly Step[]
+      at: number
+    }
+  /** `break` and `continue` of the loop with this label. `updates`: the loop has an `update`. */
+  | { op: 'stop' | 'next'; label: string; updates?: boolean }
   /** The tests run in order. From the case that fits, or the one without a test, the steps run on until a `leave`. */
   | {
       op: 'switch'
@@ -295,6 +332,8 @@ export type Step =
     }
   /** Ends the `switch` with this label. */
   | { op: 'leave'; label: string }
+  /** Ends the statements of a `try`, to go on with the way out that has this number, from 1, in its `exit`. */
+  | { op: 'exit'; name: string; way: number }
   | { op: 'return'; value: Value; ending: Ending }
   /** `ending`: of what it is thrown in, callbacks aside. */
   | { op: 'throw'; error: Failure; ending: Ending; at: number }
@@ -306,6 +345,8 @@ export type Step =
       helpers: { result: string; error: string }
       /** Something in it may wait. */
       waits: boolean
+      /** Where a `break` or a `continue` in it goes on after that, for a target whose `try` nothing else leaves. */
+      exit: Exit | undefined
       /** What a `return` in it leaves after that. `response`: with a response. */
       ending: Ending
       response: boolean
@@ -313,6 +354,15 @@ export type Step =
     }
   /** Code that has no operation here yet: the Rust of it. */
   | { op: 'rust'; code: string }
+
+/** What leaves a loop, a turn of it or a `switch`. */
+export type Leave = Extract<Step, { op: 'stop' | 'next' | 'leave' }>
+
+/** The ways out of a `try` other than a `return`. `name`: a variable for the number of the one that was taken, or 0. */
+export interface Exit {
+  name: string
+  ways: readonly Step[]
+}
 
 /** The body of a function. */
 export interface Body {

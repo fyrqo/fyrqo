@@ -27,6 +27,8 @@ Compiled:
 | What | Example |
 | --- | --- |
 | `const`, `let`, `if` and `for…of` | `let sum = 0; for (const x of xs) { if (x > 1) sum += x }` |
+| `for (;;)`, `while` and `do … while` |  |
+| `break` and `continue`, also of an outer loop with a label |  |
 | `switch`, with fall-through and `break` |  |
 | `try`, `catch`, `finally` and `throw new Error()` |  |
 | `async` functions and `await` | `const a = await load()` |
@@ -82,8 +84,8 @@ Not compiled:
 | Rest parameters | `export function sum(...xs: number[]) { return xs.length }` | A rest parameter is not portable: take a list, `(xs: string[])`. |
 | `await` outside an async function | `export const page = await fetch('https://example.com')` | `await` is only portable inside async functions. What a constant of the module would wait for, load in the function that uses it. |
 | `for await` | `for await (const x of xs) {}` | `for await` is not portable. |
-| `break` in a loop | `for (const x of xs) { break }` | `break` is only portable inside `switch`. Leave a loop with the `return` of a function, or look for the item with `xs.find((x) => …)`. |
 | Throwing something else than an error | `throw text` | Throw an error in portable code: `throw new Error(message)`, or `error(status, message)`. |
+| A `var` in a block, of a name that the function has already | `var a = 1; { var a = 2 }` | This `var a` is the one above, not a new variable: leave out its `var`. |
 | A statement that does nothing | `n > 2` | Expression statements without effects are not portable. |
 | Changing an object or a list | `o.a = 2` | Mutating objects is not portable: build a new object (`{ ...obj, key: value }`). |
 | Destructuring into variables that exist | `let a = 0; [a] = xs` | This assignment is not portable. |
@@ -109,12 +111,8 @@ Not compiled:
 | `in` | `const a = 'a' in o` | The `in` operator is not portable: ask for the value, `o[key] !== undefined`, or for the key, `Object.keys(o).includes(key)`. |
 | `instanceof` | `const a = o instanceof Error` | The `instanceof` operator is not portable: what `catch` gives is always an error in portable code: read `(e as Error).message`, or ask for its `name`. |
 | `structuredClone` | `const a = structuredClone(o)` | `structuredClone()` is not portable: leave it out, as portable code never changes an object. |
-| `continue` | `for (const x of xs) { if (x) continue }` | `continue` is not portable: put the rest of the loop into an `if`, or `filter` the list first. |
-| `do … while` | `do { n } while (n < 3)` | `do … while` is not portable: loop over a list with `for (const x of xs)`, or write a function that calls itself. |
 | `for … in` | `for (const key in o) {}` | `for … in` is not portable: loop over the keys, `for (const key of Object.keys(o))`. |
-| `for (;;)` | `for (let i = 0; i < n; i++) {}` | `for (;;)` is not portable: loop over a list with `for (const x of xs)`; the numbers below `n` are `[...'.'.repeat(n)].map((_, i) => …)`. |
 | `import()` | `const m = await import('./m.ts')` | `import()` is not portable: import the module at the top of the file. |
-| `while` | `while (n < 3) {}` | `while` is not portable: loop over a list with `for (const x of xs)`, or write a function that calls itself. |
 
 ## Values and methods
 

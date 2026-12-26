@@ -7,7 +7,7 @@ use crate::spec::{
     HeaderRule, NamedRateLimit, RateLimitKey, RateLimitRule, RouteRules, RuleRevalidate, RulesByPath, Toggle,
 };
 use crate::{Ctx, Platform, Response, Result, Value};
-use http::{HeaderMap, Method};
+use http::HeaderMap;
 use std::sync::Arc;
 
 /// What answers a request, once routed.
@@ -27,6 +27,36 @@ impl Ctx {
     /// `bodyLimit` of the rules that answer this request.
     pub(crate) fn body_limit(&self) -> Option<usize> {
         self.answered_by.get().and_then(|a| a.rules.body_limit).and_then(|n| usize::try_from(n).ok())
+    }
+}
+
+/// A route's rules as its page and its methods have them, for an app whose config has none by path: the same for every
+/// request. A copy of a route starts without: it can get other rules.
+#[derive(Default)]
+pub struct Ruled {
+    rules: [std::sync::OnceLock<Arc<RouteRules>>; 2 + super::ENDPOINT_METHODS.len()],
+    /// The route's name, as every request of it has it.
+    id: std::sync::OnceLock<Arc<str>>,
+}
+
+impl Clone for Ruled {
+    fn clone(&self) -> Ruled {
+        Ruled::default()
+    }
+}
+
+impl Ruled {
+    pub(super) fn id(&self, pattern: &str) -> Arc<str> {
+        self.id.get_or_init(|| Arc::from(pattern)).clone()
+    }
+
+    fn of(&self, page: bool, method: &str) -> Option<&std::sync::OnceLock<Arc<RouteRules>>> {
+        let place = match (page, method) {
+            (true, "POST") => 0,
+            (true, _) => 1,
+            _ => 2 + super::ENDPOINT_METHODS.iter().position(|m| *m == method)?,
+        };
+        self.rules.get(place)
     }
 }
 
@@ -137,20 +167,22 @@ impl Inner {
     }
 
     /// The rules of this routed request, kept on it (its copies share them) for its body and its answer.
-    pub(super) fn rules_of(&self, route: &Route, ctx: &Ctx) -> Arc<RouteRules> {
+    pub(super) fn rules_of<'a>(&self, route: &Route, ctx: &'a Ctx) -> &'a RouteRules {
         self.answer_by(route, ctx, None)
     }
 
     /// The same, for a request that `route` answers at `versioned` when `api.version` picked it.
-    pub(super) fn answer_by(&self, route: &Route, ctx: &Ctx, versioned: Option<String>) -> Arc<RouteRules> {
+    pub(super) fn answer_by<'a>(&self, route: &Route, ctx: &'a Ctx, versioned: Option<String>) -> &'a RouteRules {
         let by = ctx.answered_by.get_or_init(|| {
             let page = wants_page(route, ctx) || route.endpoint.is_none();
-            let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
+            let method = super::asked_method(ctx);
             let path = RequestPath { asked: ctx.path(), versioned: versioned.as_deref() };
-            let rules = Arc::new(self.rules_at(Some(route), page, &method, path));
+            let make = || Arc::new(self.rules_at(Some(route), page, method, path));
+            let same = route.ruled.of(page, method).filter(|_| self.options.rules.as_ref().is_none_or(Vec::is_empty));
+            let rules = same.map_or_else(make, |rules| rules.get_or_init(make).clone());
             AnsweredBy { rules, versioned }
         });
-        by.rules.clone()
+        &by.rules
     }
 
     /// The CORS a preflight gets: its path's, and the route's for the method it asks about. Under `api.version`, the
@@ -187,12 +219,12 @@ impl Inner {
         rules.body_limit.is_some_and(|limit| length().is_some_and(|length| length > limit))
     }
 
-    /// `run`, or the 504 past the route's `timeout`.
+    /// `run`, or the 504 past the route's `timeout`. Pinned by its caller: it is kept once (`unless_panic` says why).
     pub(super) async fn within_timeout(
         &self,
         rules: &RouteRules,
         ctx: &Ctx,
-        run: impl Future<Output = Result<Response>>,
+        run: std::pin::Pin<&mut impl Future<Output = Result<Response>>>,
     ) -> Result<Response> {
         let Some(ms) = rules.timeout else { return run.await };
         match super::race(run, ctx.platform.sleep(ms)).await {

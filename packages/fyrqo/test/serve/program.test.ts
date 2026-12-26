@@ -283,6 +283,58 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
     MAY_LOSE,
   )
 
+  /** Notes the calls that run. Before: both processes are there, and the function is known as a short one. */
+  async function notes(program: Program, name: string) {
+    const path = join(dir, name)
+    const note = (id: number, ms = 0) => call(program, 'note', path, id, ms)
+    await Promise.all([call(program, 'slow', 150), call(program, 'slow', 150)])
+    expect(program.pids).toHaveLength(2)
+    for (let id = -60; id < 0; id += 2) await Promise.all([note(id), note(id + 1)])
+    const ran = () =>
+      readFileSync(path, 'utf8')
+        .split('\n')
+        .filter((id) => id && !id.startsWith('-'))
+        .map(Number)
+        .sort((a, b) => a - b)
+    return { note, ran }
+  }
+
+  test('that takes long has no short calls behind it for long, and none runs twice', async () => {
+    const program = start({ processes: 2 })
+    const { note, ran } = await notes(program, 'long')
+    const ids = Array.from({ length: 40 }, (_, id) => id)
+    const long = note(ids.length, 2000)
+    const from = performance.now()
+    expect(await Promise.all(ids.map((id) => note(id)))).toEqual(ids)
+    expect(performance.now() - from).toBeLessThan(1500)
+    expect(await long).toBe(ids.length)
+    expect(ran()).toEqual([...ids, ids.length])
+    // It takes calls again.
+    expect(await Promise.all([note(100), note(101), note(102)])).toEqual([100, 101, 102])
+  })
+
+  test(
+    'that stops or never ends fails one call, and those behind it run once',
+    async () => {
+      const program = start({ processes: 2, timeLimit: 300 })
+      const { note, ran } = await notes(program, 'once')
+      const stops = 'app.duo:3: list index 7 outside range'
+      let next = 0
+      const caller = async () => {
+        while (next < 3000) {
+          const id = next++
+          if (id % 200 === 50) await expect(call(program, 'stop')).rejects.toThrow(stops)
+          if (id % 1000 === 70)
+            await expect(call(program, 'forever')).rejects.toThrow('did not end within 300 ms')
+          expect(await note(id)).toBe(id)
+        }
+      }
+      await Promise.all(Array.from({ length: 40 }, caller))
+      expect(ran()).toEqual(Array.from({ length: next }, (_, id) => id))
+    },
+    { timeout: 30_000, ...MAY_LOSE },
+  )
+
   test('leaves no socket behind, and does not keep the server alive', async () => {
     const sockets = join(dir, 'tmp')
     const script = join(dir, 'server.ts')

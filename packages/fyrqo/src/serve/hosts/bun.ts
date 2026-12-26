@@ -1,6 +1,7 @@
 import cluster from 'node:cluster'
 import { existsSync } from 'node:fs'
 import { ALT_SVC_MAX_AGE } from '#config/defaults'
+import { PEER_HEADER } from '#config/defaults-duoryn'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { watchBody } from '../failures.ts'
 import type { Files } from '../files.ts'
@@ -152,6 +153,7 @@ function openAll(
   tls: TlsMaterial | undefined,
   worker: boolean,
   streams: EventStreams,
+  behind: boolean,
 ): ReturnType<typeof Bun.serve>[] {
   const opened: ReturnType<typeof Bun.serve>[] = []
   const idle = keepAliveSeconds(opts.limits)
@@ -184,7 +186,10 @@ function openAll(
         let upgraded = false
         let file = false
         limit.begin(request, srv)
-        const remoteAddress = srv.requestIP(request)?.address
+        const remoteAddress = behind
+          ? (request.headers.get(PEER_HEADER) ?? undefined)
+          : srv.requestIP(request)?.address
+        if (behind) request.headers.delete(PEER_HEADER)
         try {
           const response = await server.fetch(request, {
             remoteAddress,
@@ -297,6 +302,14 @@ export async function serveBun(
       console.warn(`[fyrqo] Bun.serve can't read ${needs}: Bun's node:http2 and node:net serve`)
     return serveNode(app, options, argv)
   }
+  return serveOn(app, opts)
+}
+
+/**
+ * Serves on the addresses of `opts` with `Bun.serve`. `behind`: a server of ours in front has the connections of the
+ * visitors, and says who asks.
+ */
+export async function serveOn(app: AppLike, opts: Deployed, behind = false): Promise<Running> {
   // Each Bun process binds a Unix socket's path itself, so a second would take it from the first.
   const unix = opts.addresses.some((a) => a.kind === 'unix')
   // QUIC connection IDs need a stable owner even if the client's source address changes.
@@ -341,7 +354,7 @@ export async function serveBun(
     worker: others,
   })
   const streams = new EventStreams()
-  const servers = openAll(server, opts, tls, worker, streams)
+  const servers = openAll(server, opts, tls, worker, streams, behind)
   const admin = opts.admin ? openAdmin(server, opts.admin, opts, worker) : undefined
   const listeners = [...servers, ...(admin ? [admin] : [])]
   // `onStart` (RFC 0031 §5) once every listener is open; a throw closes them and stops the start.

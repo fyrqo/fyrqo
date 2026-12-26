@@ -497,7 +497,7 @@ type ServiceApi<T> = {
 #### `start`
 
 Launches the built service `name` (`dist/<name>/`, from `fyrqo build`) in this process: the TypeScript server with
-its `serveOptions`, or its Rust binary. Its port, host and TLS are the config's; `argv` and `PORT` / `HOST` win.
+its `serveOptions`, or its server in Rust or Duoryn. Its port, host and TLS are the config's; `argv` and `PORT` / `HOST` win.
 A second service needs an address of its own: `argv: ['--port', '4000']`, or a `port` in the config.
 
 ```ts

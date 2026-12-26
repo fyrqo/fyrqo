@@ -108,6 +108,10 @@ const PRICES = Object.freeze({ small: 3, big: 9.5 })
 const MIXED = { a: 'x', c: [1, NaN], d: { e: true } }
 const above = (n: number): number => { if (n < 0) throw new Error(\`below \${n}\`); if (n > 90) throw notFound(); return n }
 export function steps(n: number): number { let i = 0; let sum = 0; while (true) { i++; if (i > n) break; if (i === 3) continue; sum += i } return sum }
+export function primes(up: number): number { let count = 0; for (let n = 2; n <= up; n++) { let is = true; for (let i = 2; i * i <= n; i++) { if (n % i === 0) { is = false; break } } if (is) count++ } return count }
+export function pairs(xs: number[]): string { let t = ''; for (let i = 0, j = xs.length - 1; i < j; i++, j--) { if (xs[i] === xs[j]) continue; t += \`\${i}\${j} \` } return t }
+export function tried(xs: number[]): string { let t = ''; for (let i = 0; ; i++) { try { if (i === xs.length) break; if (xs[i] === 1) continue; t += above(xs[i] ?? 0) } catch { t += '!' } t += ',' } return t }
+export function halves(all: number): number { let n = all; let k = 0; do { k++; if (k === 2) continue; n = n / 2 } while (n > 1); return k }
 export function square(n: number): number { let i = 0; while (true) { i++; if (i * i > n) return i } }
 export function passing(xs: number[]): number[] { let out: number[] = []; let i = 0; while (i < xs.length) { const x = xs[i] ?? 0; i++; switch (x) { case 1: continue; case 2: break; default: out = [...out, x] } if (x === 7) break } return out }
 export function turns(xs: number[]): string { let t = ''; xs.forEach((x, i) => { if (x < 0) return; if (x === 5) { t += 'five'; return } t += \`\${i}:\${x},\` }); return t }
@@ -368,6 +372,10 @@ export const CALLS: Readonly<Record<string, readonly (readonly unknown[])[]>> = 
   ],
   listLength: [[[]], [['a']]],
   steps: [[0], [2], [6]],
+  primes: [[1], [2], [100]],
+  pairs: SOME,
+  tried: SOME,
+  halves: [[1], [9], [1000]],
   square: [[0], [9], [50]],
   passing: SOME,
   turns: SOME,

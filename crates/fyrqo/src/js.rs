@@ -15,6 +15,7 @@ mod checked;
 mod crossing;
 mod deep;
 mod json;
+mod letters;
 mod module;
 mod part;
 mod text;
@@ -24,6 +25,7 @@ pub(crate) use crossing::{arguments, assert_plain};
 pub(crate) use deep::each_leaf;
 pub use deep::{List, Object};
 pub use json::{from_json, from_json_with, json_parse, parse};
+pub use letters::Letters;
 pub use module::{Constant, Localized, Module};
 pub use part::Str;
 pub use text::Text;
@@ -158,6 +160,7 @@ impl Value {
     }
 
     /// ToBoolean.
+    #[inline]
     pub fn truthy(&self) -> bool {
         match self {
             Value::Undefined | Value::Null => false,
@@ -169,6 +172,7 @@ impl Value {
     }
 
     /// ToNumber.
+    #[inline]
     pub fn to_number(&self) -> f64 {
         match self {
             Value::Undefined => f64::NAN,
@@ -249,24 +253,30 @@ impl Value {
     }
 
     /// `v[i]` with a computed key.
+    #[inline]
     pub fn index(&self, key: &Value) -> Value {
-        match key {
+        match (self, key) {
             // The common read, `items[i]`, without the text of the number.
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            Value::Number(n) if n.fract() == 0.0 && (0.0..4_294_967_295.0).contains(n) && self.is_list() => {
-                self.items().get(*n as usize).cloned().unwrap_or_default()
+            (Value::Array(items), Value::Number(n)) if letters::is_position(*n) => {
+                items.get(*n as usize).cloned().unwrap_or_default()
             }
+            _ => self.index_any(key),
+        }
+    }
+    fn index_any(&self, key: &Value) -> Value {
+        match key {
             Value::Number(n) if n.fract() == 0.0 && *n >= 0.0 => self.get(&number_to_string(*n)),
             other => self.get(&other.to_js_string()),
         }
     }
 
+    #[inline]
     pub fn length(&self) -> Value {
-        self.get("length")
-    }
-
-    fn is_list(&self) -> bool {
-        matches!(self, Value::Array(_))
+        match self {
+            Value::Array(items) => Value::Number(items.len() as f64),
+            _ => self.get("length"),
+        }
     }
 
     /// The array items (empty for anything else).
@@ -298,7 +308,7 @@ impl Value {
         if matches!(self, Value::Undefined) {
             return None;
         }
-        let mut out = String::new();
+        let mut out = String::with_capacity(128);
         write_json(&mut out, self, 0);
         Some(out)
     }
@@ -578,7 +588,14 @@ fn primitive(v: &Value) -> Value {
 }
 
 /// `a + b`.
+#[inline]
 pub fn add(a: &Value, b: &Value) -> Value {
+    if let (Value::Number(a), Value::Number(b)) = (a, b) {
+        return Value::Number(a + b);
+    }
+    add_any(a, b)
+}
+fn add_any(a: &Value, b: &Value) -> Value {
     let (a, b) = (primitive(a), primitive(b));
     if matches!(a, Value::String(_)) || matches!(b, Value::String(_)) {
         let mut s = a.to_js_string();
@@ -589,21 +606,47 @@ pub fn add(a: &Value, b: &Value) -> Value {
     }
 }
 /// `x++` where `x` may hold text: the number it reads as, and `by`.
+#[inline]
 pub fn increment(a: &Value, by: &Value) -> Value {
     Value::Number(a.to_number() + by.to_number())
 }
+#[inline]
 pub fn sub(a: &Value, b: &Value) -> Value {
     Value::Number(a.to_number() - b.to_number())
 }
+#[inline]
 pub fn mul(a: &Value, b: &Value) -> Value {
     Value::Number(a.to_number() * b.to_number())
 }
+#[inline]
 pub fn div(a: &Value, b: &Value) -> Value {
     Value::Number(a.to_number() / b.to_number())
 }
 /// `a % b` (sign of the dividend, like JS).
+#[inline]
 pub fn rem(a: &Value, b: &Value) -> Value {
-    Value::Number(a.to_number() % b.to_number())
+    Value::Number(remainder(a.to_number(), b.to_number()))
+}
+/// `a % b` of two numbers. What Rust does of its own for them takes several times as long as with whole ones.
+#[inline]
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::float_cmp)]
+pub fn remainder(a: f64, b: f64) -> f64 {
+    let (x, y) = (a as i64, b as i64);
+    // Past 2^53 an `i64` holds numbers that an `f64` does not. Below zero there is `-0` to give.
+    if x > 0 && y > 0 && x < 1 << 53 && x as f64 == a && y as f64 == b { (x % y) as f64 } else { a % b }
+}
+/// The same of whole numbers that 64 bits hold, neither of them `-0`: the compiler knows of a variable that counts.
+#[inline]
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+pub fn whole_remainder(a: f64, b: f64) -> f64 {
+    let (a, b) = (a as i64, b as i64);
+    if b == 0 {
+        return f64::NAN;
+    }
+    match a.wrapping_rem(b) {
+        0 if a < 0 => -0.0,
+        rest => rest as f64,
+    }
 }
 pub fn neg(a: &Value) -> Value {
     Value::Number(-a.to_number())
@@ -612,7 +655,14 @@ pub fn not(a: &Value) -> Value {
     Value::Bool(!a.truthy())
 }
 
+/// ToBoolean of a number.
+#[inline]
+pub fn is_true(n: f64) -> bool {
+    n != 0.0 && !n.is_nan()
+}
+
 /// `a === b`.
+#[inline]
 pub fn strict_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Undefined, Value::Undefined) | (Value::Null, Value::Null) => true,
@@ -666,22 +716,33 @@ pub fn loose_eq(a: &Value, b: &Value) -> bool {
 }
 
 /// Abstract relational comparison: strings by UTF-16 code units, otherwise numbers.
+#[inline]
 pub fn compare(a: &Value, b: &Value) -> Option<Ordering> {
+    if let (Value::Number(a), Value::Number(b)) = (a, b) {
+        return a.partial_cmp(b);
+    }
+    compare_any(a, b)
+}
+fn compare_any(a: &Value, b: &Value) -> Option<Ordering> {
     let (a, b) = (primitive(a), primitive(b));
     if let (Value::String(x), Value::String(y)) = (&a, &b) {
         return Some(x.encode_utf16().cmp(y.encode_utf16()));
     }
     a.to_number().partial_cmp(&b.to_number())
 }
+#[inline]
 pub fn lt(a: &Value, b: &Value) -> bool {
     compare(a, b) == Some(Ordering::Less)
 }
+#[inline]
 pub fn gt(a: &Value, b: &Value) -> bool {
     compare(a, b) == Some(Ordering::Greater)
 }
+#[inline]
 pub fn le(a: &Value, b: &Value) -> bool {
     matches!(compare(a, b), Some(Ordering::Less | Ordering::Equal))
 }
+#[inline]
 pub fn ge(a: &Value, b: &Value) -> bool {
     matches!(compare(a, b), Some(Ordering::Greater | Ordering::Equal))
 }
@@ -1178,9 +1239,11 @@ pub mod math {
     }
     /// `a ** b`. Where the C function `pow` says 1, JavaScript says `NaN`: `1 ** NaN`, `1 ** Infinity`.
     pub fn pow(a: &Value, b: &Value) -> Value {
-        let (a, b) = (a.to_number(), b.to_number());
+        Value::Number(power(a.to_number(), b.to_number()))
+    }
+    pub fn power(a: f64, b: f64) -> f64 {
         let none = b.is_nan() || (a.abs() == 1.0 && b.is_infinite());
-        Value::Number(if none { f64::NAN } else { a.powf(b) })
+        if none { f64::NAN } else { a.powf(b) }
     }
     pub fn min(values: &[Value]) -> Value {
         outermost(values, f64::INFINITY, Ordering::Less)

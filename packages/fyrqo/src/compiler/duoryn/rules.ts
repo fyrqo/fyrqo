@@ -121,10 +121,10 @@ export const DUORYN = {
     fn('t: string', 'return parseFloat(t)'),
     (name: string) => `\`${name}\` has no Duoryn form yet.`,
   ),
-  operator: refused(
-    '`%` and `**`',
-    fn('n: number', 'return n % 2'),
-    (operator: string) => `Duoryn has no \`${operator}\` for numbers with decimals.`,
+  power: refused(
+    '`**`',
+    fn('n: number', 'return n ** 2'),
+    () => 'Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
   ),
   numbersOnly: refused(
     'arithmetic with something else than numbers',
@@ -163,6 +163,14 @@ export const DUORYN = {
       'return xs.map((x) => { for (const y of xs) { if (y > x) return y } return x })',
     ),
     () => 'Let the callback end in one `if` and `else` for each value that it gives.',
+  ),
+  outerLoop: refused(
+    '`break` and `continue` of an outer loop, with a label',
+    fn(
+      'xs: number[]',
+      'let n = 0; all: for (const x of xs) { for (const y of xs) { if (y > x) continue all; n++ } } return n',
+    ),
+    () => 'Write the inner loop as a function, and leave it with a `return`.',
   ),
   switchFalls: refused(
     'a `case` that runs on into the next one, or a `break` before its end',
@@ -276,7 +284,7 @@ export const DUORYN = {
   ),
   staysJavaScript: refused(
     'calling a function that stays JavaScript',
-    inModule('const half = (n: number) => n % 2\nexport const f = (n: number) => half(n) + 1'),
+    inModule('const half = (n: number) => n ** 2\nexport const f = (n: number) => half(n) + 1'),
     (name: string, where: string) =>
       `\`${name}\`${where && ` (${where})`} stays JavaScript, so what uses it does too.`,
   ),

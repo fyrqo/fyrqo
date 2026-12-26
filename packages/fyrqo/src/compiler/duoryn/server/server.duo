@@ -1,0 +1,655 @@
+// What a Fyrqo server in Duoryn does around the app's endpoints (RFC 0046): it reads JSON, queries and addresses as
+// JavaScript does. The generated main has the routes, the checks of the schemas and the endpoints.
+use http
+use web
+
+/// A value of JSON whose type nobody knows yet. An object keeps the order of its names, and the last value of each.
+enum Json {
+    Missing
+    Null
+    Flag(value: Bool)
+    Number(value: Float)
+    Word(value: Text)
+    Items(items: List<Json>)
+    Fields(names: List<Text>, values: List<Json>)
+}
+
+/// A value, and where the text goes on.
+private record Read { value: Json, end: Int }
+
+private record ReadText { value: Text, end: Int }
+
+/// Lists and objects inside each other, up to which a body is read.
+private const DEEPEST = 512
+
+private fn blank(data: Bytes, from: Int) -> Int {
+    var at = from
+    while at < data.len && (data[at] == 32 || data[at] == 10 || data[at] == 13 || data[at] == 9) { at += 1 }
+    return at
+}
+
+private fn hex(data: Bytes, from: Int) -> Int {
+    if from + 4 > data.len { return -1 }
+    var all = 0
+    for i in from..from + 4 {
+        let c = data[i]
+        let n = if c >= 48 && c <= 57 { c - 48 } else { if c >= 97 && c <= 102 { c - 87 } else { if c >= 65 && c <= 70 { c - 55 } else { -1 } } }
+        if n < 0 { return -1 }
+        all = all * 16 + n
+    }
+    return all
+}
+
+/// The bytes of a character in UTF-8.
+private fn encoded(code: Int) -> Bytes {
+    if code < 128 { return bytes(1, code) }
+    if code < 2048 { return bytes(1, 192 + code / 64) + bytes(1, 128 + code % 64) }
+    if code < 65536 { return bytes(1, 224 + code / 4096) + bytes(1, 128 + code / 64 % 64) + bytes(1, 128 + code % 64) }
+    return bytes(1, 240 + code / 262144) + bytes(1, 128 + code / 4096 % 64) + bytes(1, 128 + code / 64 % 64) + bytes(1, 128 + code % 64)
+}
+
+/// The text behind the quote at `from - 1`.
+private fn word(data: Bytes, from: Int) -> Result<ReadText> {
+    var out = bytes(0)
+    var start = from
+    var at = from
+    while at < data.len {
+        let c = data[at]
+        if c == 34 {
+            if start == from { return Ok(ReadText { value: tryText(data.slice(from, at))?, end: at + 1 }) }
+            return Ok(ReadText { value: tryText(out + data.slice(start, at))?, end: at + 1 })
+        }
+        if c < 32 { return Err("a control character in a text") }
+        if c != 92 { at += 1 continue }
+        if at + 1 >= data.len { return Err("the text has no end") }
+        out += data.slice(start, at)
+        let e = data[at + 1]
+        at += 2
+        if e == 117 {
+            var code = hex(data, at)
+            if code < 0 { return Err("no character") }
+            at += 4
+            if code >= 55296 && code < 56320 && at + 1 < data.len && data[at] == 92 && data[at + 1] == 117 {
+                let low = hex(data, at + 2)
+                if low >= 56320 && low < 57344 {
+                    code = 65536 + (code - 55296) * 1024 + low - 56320
+                    at += 6
+                }
+            }
+            // Half of a character is no text here.
+            if code >= 55296 && code < 57344 { return Err("half of a character") }
+            out += encoded(code)
+        } else {
+            let one = match e { 34 { 34 } 92 { 92 } 47 { 47 } 98 { 8 } 102 { 12 } 110 { 10 } 114 { 13 } 116 { 9 } else { -1 } }
+            if one < 0 { return Err("no escape") }
+            out += bytes(1, one)
+        }
+        start = at
+    }
+    return Err("the text has no end")
+}
+
+private fn digits(data: Bytes, from: Int) -> Int {
+    var at = from
+    while at < data.len && data[at] >= 48 && data[at] <= 57 { at += 1 }
+    return at
+}
+
+private fn figure(data: Bytes, from: Int) -> Result<Read> {
+    var at = from
+    if data[at] == 45 { at += 1 }
+    let whole = digits(data, at)
+    if whole == at || (data[at] == 48 && whole > at + 1) { return Err("no number") }
+    at = whole
+    if at < data.len && data[at] == 46 {
+        let end = digits(data, at + 1)
+        if end == at + 1 { return Err("no number") }
+        at = end
+    }
+    if at < data.len && (data[at] == 101 || data[at] == 69) {
+        at += 1
+        if at < data.len && (data[at] == 43 || data[at] == 45) { at += 1 }
+        let end = digits(data, at)
+        if end == at { return Err("no number") }
+        at = end
+    }
+    // One that is too large is infinite in JavaScript, which no schema takes.
+    let value = parseFloat(data.slice(from, at).asText()).getOr(1.0 / 0.0)
+    return Ok(Read { value: Json.Number(value), end: at })
+}
+
+private fn known(data: Bytes, from: Int, name: Text, value: Json) -> Result<Read> {
+    let end = from + name.len
+    if end > data.len || data.slice(from, end) != name.asBytes() { return Err("no value") }
+    return Ok(Read { value: value, end: end })
+}
+
+private fn read(data: Bytes, from: Int, depth: Int) -> Result<Read> {
+    let at = blank(data, from)
+    if at >= data.len || depth > DEEPEST { return Err("no value") }
+    let c = data[at]
+    if c == 34 {
+        let text = word(data, at + 1)?
+        return Ok(Read { value: Json.Word(text.value), end: text.end })
+    }
+    if c == 123 { return fields(data, at + 1, depth + 1) }
+    if c == 91 { return items(data, at + 1, depth + 1) }
+    if c == 116 { return known(data, at, "true", Json.Flag(true)) }
+    if c == 102 { return known(data, at, "false", Json.Flag(false)) }
+    if c == 110 { return known(data, at, "null", Json.Null) }
+    return figure(data, at)
+}
+
+private fn items(data: Bytes, from: Int, depth: Int) -> Result<Read> {
+    var out = emptyList<Json>()
+    var at = blank(data, from)
+    if at < data.len && data[at] == 93 { return Ok(Read { value: Json.Items(out), end: at + 1 }) }
+    while true {
+        let one = read(data, at, depth)?
+        out.push(one.value)
+        at = blank(data, one.end)
+        if at >= data.len { return Err("the list has no end") }
+        if data[at] == 93 { return Ok(Read { value: Json.Items(out), end: at + 1 }) }
+        if data[at] != 44 { return Err("no comma") }
+        at += 1
+    }
+    return Err("the list has no end")
+}
+
+private fn fields(data: Bytes, from: Int, depth: Int) -> Result<Read> {
+    var names = emptyList<Text>()
+    var values = emptyList<Json>()
+    var at = blank(data, from)
+    if at < data.len && data[at] == 125 { return Ok(Read { value: Json.Fields(names, values), end: at + 1 }) }
+    while true {
+        at = blank(data, at)
+        if at >= data.len || data[at] != 34 { return Err("no name") }
+        let name = word(data, at + 1)?
+        at = blank(data, name.end)
+        if at >= data.len || data[at] != 58 { return Err("no colon") }
+        let one = read(data, at + 1, depth)?
+        let before = names.indexOf(name.value)
+        if before < names.len { values[before] = one.value } else {
+            names.push(name.value)
+            values.push(one.value)
+        }
+        at = blank(data, one.end)
+        if at >= data.len { return Err("the object has no end") }
+        if data[at] == 125 { return Ok(Read { value: Json.Fields(names, values), end: at + 1 }) }
+        if data[at] != 44 { return Err("no comma") }
+        at += 1
+    }
+    return Err("the object has no end")
+}
+
+/// `JSON.parse`
+fn readJson(data: Bytes) -> Result<Json> {
+    let one = read(data, 0, 0)?
+    if blank(data, one.end) < data.len { return Err("more behind the value") }
+    return Ok(one.value)
+}
+
+fn fieldOf(names: List<Text>, values: List<Json>, name: Text) -> Json {
+    let at = names.indexOf(name)
+    return if at < names.len { values[at] } else { Json.Missing }
+}
+
+// Addresses
+
+/// `%C3%A9` as `é`. Without `strict`, what is no escape stays as it is, and bytes that are no text become `�`.
+private fn unescaped(text: Text, plus: Bool, strict: Bool) -> Result<Text> {
+    if !text.contains("%") && !(plus && text.contains("+")) { return Ok(text) }
+    let data = text.asBytes()
+    var out = bytes(data.len)
+    var size = 0
+    var at = 0
+    while at < data.len {
+        var c = data[at]
+        if c == 37 {
+            let code = if at + 3 <= data.len { hex(bytes(2, 48) + data.slice(at + 1, at + 3), 0) } else { -1 }
+            if code >= 0 { c = code at += 2 } else { if strict { return Err("no escape") } }
+        } else { if plus && c == 43 { c = 32 } }
+        out[size] = c
+        size += 1
+        at += 1
+    }
+    if strict { return tryText(out.take(size)) }
+    return Ok(lossyText(out.take(size)))
+}
+
+/// A part of the address, as `decodeURIComponent` reads it.
+fn pathPart(text: Text) -> Result<Text> { return unescaped(text, false, true) }
+
+/// The names and values of a query, as `URLSearchParams` reads them.
+fn queryPairs(query: Text) -> List<List<Text>> {
+    var out = emptyList<List<Text>>()
+    for part in query.split("&") {
+        if part == "" { continue }
+        let at = part.indexOf("=")
+        let value = if at < part.len { part.slice(at + 1) } else { "" }
+        out.push([unescaped(part.slice(0, at), true, false).getOr(""), unescaped(value, true, false).getOr("")])
+    }
+    return out
+}
+
+/// `searchParams.get(name)`
+fn queryFirst(name: Text) -> Option<Text> uses net {
+    match queryPairs(requestQuery()).find(pair => pair[0] == name) { Some(pair) { return Some(pair[1]) } None { return None } }
+}
+
+// Addresses
+
+/// An escape of the address as the router compares it: `a` for `%61`, else in capitals.
+private fn normalized(text: Text) -> Text {
+    if !text.contains("%") { return text }
+    let data = text.asBytes()
+    var out = ""
+    var from = 0
+    var at = 0
+    while at < data.len {
+        let c = if data[at] == 37 && at + 3 <= data.len { hex(bytes(2, 48) + data.slice(at + 1, at + 3), 0) } else { -1 }
+        if c < 0 { at += 1 continue }
+        let plain = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95 || c == 126
+        out += text.slice(from, at) + (if plain { lossyText(bytes(1, c)) } else { text.slice(at, at + 3).upper() })
+        at += 3
+        from = at
+    }
+    return out + text.slice(from)
+}
+
+/// The path of an address as `new URL()` has it, without `.` and `..`.
+fn webPath(raw: Text) -> Text {
+    let path = normalized(raw).replace("\\", "/")
+    if !path.contains("/.") { return path }
+    var out = emptyList<Text>()
+    let all = path.split("/")
+    for i in 1..all.len {
+        let last = i == all.len - 1
+        match all[i] {
+            "." { if last { out.push("") } }
+            ".." {
+                if out.len > 0 { out = out.slice(0, out.len - 1) }
+                if last { out.push("") }
+            }
+            else { out.push(all[i]) }
+        }
+    }
+    return "/" + out.join("/")
+}
+
+/// Where a path with a slash at its end leads: to the one without it, and never to another host (`//host/`).
+fn withoutSlash(path: Text) -> Option<Text> {
+    if path.len < 2 || !path.endsWith("/") { return None }
+    var to = path
+    while to.len > 1 && to.endsWith("/") { to = to.slice(0, to.len - 1) }
+    while to.startsWith("//") { to = to.slice(1) }
+    return Some(to)
+}
+
+// Routes
+
+/// A part of a route's pattern: `users`, `[id]`, `[[lang]]` or `[...path]`.
+enum Part { Fixed(text: Text) One Maybe Rest }
+
+/// The route that a path belongs to, by its place in the list, and what its parameters have.
+record Found { route: Int, params: List<Option<Text>> }
+
+private fn segmentEnd(path: Text, from: Int) -> Int { return path.indexOf("/", from) }
+
+/// What the parameters have when `path` goes on at `at` as the parts from `i` on say.
+private fn follow(parts: List<Part>, i: Int, path: Text, at: Int) -> Option<List<Option<Text>>> {
+    if i == parts.len {
+        if at == path.len || path.slice(at) == "/" { return Some(emptyList<Option<Text>>()) }
+        return None
+    }
+    let slash = at < path.len && path.asBytes()[at] == 47
+    match parts[i] {
+        Fixed(text) {
+            if !slash || !path.slice(at + 1).startsWith(text) { return None }
+            return follow(parts, i + 1, path, at + 1 + text.len)
+        }
+        One { return if slash { one(parts, i, path, at) } else { None<List<Option<Text>>>() } }
+        Maybe {
+            if slash { match one(parts, i, path, at) { Some(found) { return Some(found) } None { } } }
+            match follow(parts, i + 1, path, at) { Some(more) { return Some([None<Text>()] + more) } None { return None } }
+        }
+        Rest {
+            var end = path.len
+            while slash && end > at {
+                match follow(parts, i + 1, path, end) { Some(more) { return Some([Some(path.slice(at + 1, end))] + more) } None { } }
+                end -= 1
+                while end > at + 1 && path.asBytes()[end] != 47 { end -= 1 }
+            }
+            match follow(parts, i + 1, path, at) { Some(more) { return Some([None<Text>()] + more) } None { return None } }
+        }
+    }
+}
+
+private fn one(parts: List<Part>, i: Int, path: Text, at: Int) -> Option<List<Option<Text>>> {
+    let end = segmentEnd(path, at + 1)
+    if end == at + 1 { return None }
+    match follow(parts, i + 1, path, end) { Some(more) { return Some([Some(path.slice(at + 1, end))] + more) } None { return None } }
+}
+
+private fn kind(part: Part) -> Int { return match part { Fixed(_) { 3 } One { 2 } Maybe { 1 } Rest { 0 } } }
+
+private fn isEmpty(value: Option<Text>) -> Bool { return value.getOr("") == "" }
+
+/// The parts without those that found nothing.
+private fn filledKinds(parts: List<Part>, params: List<Option<Text>>) -> List<Int> {
+    var out = emptyList<Int>()
+    var at = 0
+    for part in parts {
+        let k = kind(part)
+        if k != 3 {
+            at += 1
+            if isEmpty(params[at - 1]) { continue }
+        }
+        out.push(k)
+    }
+    return out
+}
+
+/// The first of the routes that fits. They stand in the order of the router. One that found nothing for a part gives way
+/// to the route without this part.
+fn matchPath(routes: List<List<Part>>, path: Text) -> Result<Option<Found>> {
+    for i in 0..routes.len {
+        match follow(routes[i], 0, path, 0) {
+            None { }
+            Some(params) {
+                if params.any(p => isEmpty(p)) {
+                    let exact = filledKinds(routes[i], params)
+                    for j in i + 1..routes.len {
+                        if routes[j].map(p => kind(p)) != exact { continue }
+                        match follow(routes[j], 0, path, 0) {
+                            Some(others) { if others.all(p => !isEmpty(p)) { return Ok(Some(Found { route: j, params: decoded(routes[j], others)? })) } }
+                            None { }
+                        }
+                    }
+                }
+                return Ok(Some(Found { route: i, params: decoded(routes[i], params)? }))
+            }
+        }
+    }
+    return Ok(None<Found>())
+}
+
+/// The parameters as texts. A `[...path]` that found nothing is an empty one.
+private fn decoded(parts: List<Part>, params: List<Option<Text>>) -> Result<List<Option<Text>>> {
+    var out = emptyList<Option<Text>>()
+    let kinds = parts.map(p => kind(p)).filter(k => k != 3)
+    for i in 0..params.len {
+        match params[i] {
+            Some(text) { out.push(Some(pathPart(text)?)) }
+            None { out.push(if kinds[i] == 0 { Some("") } else { None<Text>() }) }
+        }
+    }
+    return Ok(out)
+}
+
+// Checks of `route()` schemas, which `cli/validator-code.ts` writes (RFC 0021)
+
+/// What is wrong with a value, by its place.
+record Issue { path: Text, message: Text }
+
+/// A value as its schema has it, with defaults and converted texts, and what is wrong with it.
+record Checked { value: Json, issues: List<Issue> }
+
+/// No more issues than this are looked for.
+const MOST_ISSUES = 100
+
+/// The name of a field, its default as JSON, and whether it is required.
+record Field { name: Text, default: Option<Text>, required: Bool }
+
+fn accepts(types: List<Text>, value: Json) -> Bool {
+    return match value {
+        Missing { false }
+        Null { types.contains("null") }
+        Flag(_) { types.contains("boolean") }
+        Number(x) {
+            if x - x != 0.0 { false } else {
+                types.contains("number") || (types.contains("integer") && floor(x) == x && abs(x) <= 9007199254740991.0)
+            }
+        }
+        Word(_) { types.contains("string") }
+        Items(_) { types.contains("array") }
+        Fields(_, _) { types.contains("object") }
+    }
+}
+
+/// A text of an address as the number or the flag that the schema wants.
+fn coerced(types: List<Text>, value: Json) -> Json {
+    match value {
+        Word(text) {
+            if types.contains("string") { return value }
+            if types.contains("number") || types.contains("integer") { match decimal(text) { Some(x) { return Json.Number(x) } None { } } }
+            if types.contains("boolean") && (text == "true" || text == "on" || text == "false") { return Json.Flag(text != "false") }
+            if types.contains("null") && text == "" { return Json.Null }
+            return value
+        }
+        else { return value }
+    }
+}
+
+/// `-?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?`, also with zeros at the start.
+private fn decimal(text: Text) -> Option<Float> {
+    let data = text.asBytes()
+    let start = if data.len > 0 && data[0] == 45 { 1 } else { 0 }
+    let whole = digits(data, start)
+    var at = whole
+    var part = ""
+    if at < data.len && data[at] == 46 {
+        at = digits(data, whole + 1)
+        part = text.slice(whole + 1, at)
+    }
+    if whole == start && part == "" { return None }
+    let power = at
+    if at < data.len && (data[at] == 101 || data[at] == 69) {
+        at += 1
+        if at < data.len && (data[at] == 43 || data[at] == 45) { at += 1 }
+        let end = digits(data, at)
+        if end == at { return None }
+        at = end
+    }
+    if at < data.len { return None }
+    // Without a digit on one side, Duoryn reads no number.
+    let plain = text.slice(0, start) + "0" + text.slice(start, whole) + "." + part + "0" + text.slice(power)
+    return Some(parseFloat(plain).getOr(1.0 / 0.0))
+}
+
+fn sameJson(a: Json, b: Json) -> Bool {
+    match a {
+        Fields(names, values) {
+            match b {
+                Fields(others, more) {
+                    if names.len != others.len { return false }
+                    for i in 0..names.len { if !sameJson(values[i], fieldOf(others, more, names[i])) { return false } }
+                    return true
+                }
+                else { return false }
+            }
+        }
+        Items(items) {
+            match b {
+                Items(others) {
+                    if items.len != others.len { return false }
+                    for i in 0..items.len { if !sameJson(items[i], others[i]) { return false } }
+                    return true
+                }
+                else { return false }
+            }
+        }
+        else { return a == b }
+    }
+}
+
+/// Whether the value is one of these, which are written as JSON.
+fn chosen(values: List<Text>, value: Json) -> Bool {
+    return values.any(text => sameJson(readJson(text.asBytes()).getOr(Json.Missing), value))
+}
+
+/// The value of a field that holds a list: one text of an address is a list of one.
+fn listed(value: Json, texts: Bool) -> Json {
+    return match value { Word(_) { if texts { Json.Items([value]) } else { value } } else { value } }
+}
+
+fn issue(path: Text, message: Text) -> List<Issue> { return [Issue { path: path, message: message }] }
+
+/// The fields of a schema on an object. `check` has the check of each by its place in `fields`, and of all others behind.
+fn checkFields(value: Json, path: Text, found: Int, texts: Bool, fields: List<Field>, strict: Bool, more: Bool, check: fn(Int, Json, Text, Int, Bool) -> Checked) -> Checked {
+    match value {
+        Fields(names, values) {
+            var outNames = emptyList<Text>()
+            var outValues = emptyList<Json>()
+            var issues = emptyList<Issue>()
+            for i in 0..fields.len {
+                if found + issues.len >= MOST_ISSUES { break }
+                let field = fields[i]
+                let at = names.indexOf(field.name)
+                if at < names.len {
+                    let one = check(i, values[at], path + "/" + field.name, found + issues.len, texts)
+                    outNames.push(field.name)
+                    outValues.push(one.value)
+                    issues += one.issues
+                } else {
+                    match field.default {
+                        Some(json) {
+                            outNames.push(field.name)
+                            outValues.push(readJson(json.asBytes()).getOr(Json.Missing))
+                        }
+                        None { if field.required { issues += issue(path + "/" + field.name, "Required") } }
+                    }
+                }
+            }
+            for i in 0..names.len {
+                if found + issues.len >= MOST_ISSUES { break }
+                if fields.any(f => f.name == names[i]) { continue }
+                if strict { issues += issue(path + "/" + names[i], "Unknown property") continue }
+                var kept = values[i]
+                if more {
+                    let one = check(fields.len, kept, path + "/" + names[i], found + issues.len, texts)
+                    kept = one.value
+                    issues += one.issues
+                }
+                outNames.push(names[i])
+                outValues.push(kept)
+            }
+            return Checked { value: Json.Fields(outNames, outValues), issues: issues }
+        }
+        else { return Checked { value: value, issues: emptyList<Issue>() } }
+    }
+}
+
+/// `check` on each item of a list.
+fn checkItems(items: List<Json>, path: Text, found: Int, texts: Bool, check: fn(Json, Text, Int, Bool) -> Checked) -> Checked {
+    var out = emptyList<Json>()
+    var issues = emptyList<Issue>()
+    for i in 0..items.len {
+        if found + issues.len >= MOST_ISSUES { break }
+        let one = check(items[i], path + "/" + intText(i), found + issues.len, texts)
+        out.push(one.value)
+        issues += one.issues
+    }
+    return Checked { value: Json.Items(out), issues: issues }
+}
+
+// Requests and answers
+
+/// What an endpoint is asked. `names`: those of the route's parameters.
+record Asked { path: Text, method: Text, names: List<Text>, params: List<Option<Text>> }
+
+fn askedParam(asked: Asked, name: Text) -> Option<Text> {
+    let at = asked.names.indexOf(name)
+    return if at < asked.names.len { asked.params[at] } else { None<Text>() }
+}
+
+fn askedQuery(name: Text) -> Option<Text> uses net { return queryFirst(name) }
+
+fn askedHeader(name: Text) -> Option<Text> uses net {
+    let all = requestHeaders(name)
+    if all.len == 0 { return None }
+    return Some(all.map(value => latin(value)).join(", "))
+}
+
+/// The bytes of a header as JavaScript reads them, each as one character.
+private fn latin(data: Bytes) -> Text {
+    var plain = true
+    for i in 0..data.len { if data[i] > 127 { plain = false break } }
+    if plain { return lossyText(data) }
+    var out = bytes(0)
+    for i in 0..data.len { out += encoded(data[i]) }
+    return lossyText(out)
+}
+
+/// The parameters as the fields that a schema checks.
+fn paramFields(asked: Asked) -> Json {
+    var names = emptyList<Text>()
+    var values = emptyList<Json>()
+    for i in 0..asked.names.len {
+        match asked.params[i] { Some(text) { names.push(asked.names[i]) values.push(Json.Word(text)) } None { } }
+    }
+    return Json.Fields(names, values)
+}
+
+/// A name that a query's schema has: whether it may be a list, and whether it is nothing else.
+record Listing { name: Text, may: Bool, only: Bool }
+
+/// The query as the fields that a schema checks. `rest`: what others are, or none when the schema does not look at them.
+fn queryFields(query: Text, plan: List<Listing>, rest: Option<Listing>) -> Json {
+    var names = emptyList<Text>()
+    var texts = emptyList<List<Json>>()
+    for pair in queryPairs(query) {
+        if rest.isNone() && !plan.any(l => l.name == pair[0]) { continue }
+        let at = names.indexOf(pair[0])
+        if at < names.len { texts[at].push(Json.Word(pair[1])) } else {
+            names.push(pair[0])
+            texts.push([Json.Word(pair[1])])
+        }
+    }
+    var values = emptyList<Json>()
+    for i in 0..names.len {
+        let own = plan.find(l => l.name == names[i])
+        let of = match own { Some(l) { l } None { rest.getOr(Listing { name: "", may: false, only: false }) } }
+        values.push(if (if texts[i].len > 1 { of.may } else { of.only }) { Json.Items(texts[i]) } else { texts[i][0] })
+    }
+    return Json.Fields(names, values)
+}
+
+/// The body as a schema checks it, or what is wrong with it.
+fn bodyJson(body: Bytes) -> Result<Json> {
+    let data = if body.len >= 3 && body[0] == 239 && body[1] == 187 && body[2] == 191 { body.slice(3) } else { body }
+    if data.len == 0 { return Ok(Json.Missing) }
+    return readJson(match tryText(data) { Ok(text) { text.asBytes() } Err(_wrong) { lossyText(data).asBytes() } })
+}
+
+fn jsonAnswer(status: Int, body: Text) -> Response {
+    return Response { status: status, contentType: "application/json; charset=utf-8", body: body }
+}
+
+private fn problem(status: Int, body: Text) -> Response {
+    return Response { status: status, contentType: "application/problem+json", body: body }
+}
+
+/// `error(status, detail)`
+fn failure(status: Int, title: Text, detail: Text) -> Response {
+    return problem(status, "{\"type\":\"about:blank\",\"title\":" + toJson(title) + ",\"status\":" + intText(status) + ",\"detail\":" + toJson(detail) + ",\"message\":" + toJson(detail) + "}")
+}
+
+/// The answer to an input that is not as its schema says.
+fn invalid(title: Text, detail: Text, issues: List<Issue>) -> Response {
+    let all = issues.map(i => "{\"path\":" + toJson(i.path) + ",\"message\":" + toJson(i.message) + "}").join(",")
+    return problem(400, "{\"type\":\"about:blank\",\"title\":" + toJson(title) + ",\"status\":400,\"detail\":" + toJson(detail) + ",\"errors\":[" + all + "]}")
+}
+
+/// Whether a page of another site can send this body without asking first.
+fn isForm(method: Text) -> Bool uses net {
+    if method == "GET" || method == "HEAD" || method == "OPTIONS" { return false }
+    let kind = requestHeader("content-type").split(";")[0].trim().lower()
+    return ["", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data"].contains(kind)
+}
+
+/// A number of JavaScript for a function of the app's `.duo` files that takes an `Int`.
+fn wholeNumber(value: Float, name: Text) -> Result<Int> {
+    if value - value == 0.0 && floor(value) == value && abs(value) <= 9007199254740991.0 { return Ok(value.toInt()) }
+    return Err("\u0002" + name + ": no whole number")
+}

@@ -19,6 +19,7 @@ import {
 import type { HelperName } from './helpers.ts'
 import { named } from './names.ts'
 import { made, own } from './origin.ts'
+import { REQUEST } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { ends, indent, nameIn, statements } from './steps.ts'
 import { condition, written } from './values.ts'
@@ -47,6 +48,8 @@ export interface Called {
   readonly throws: boolean
   /** What it gives is always made for the caller, and nothing that it was given or that it keeps. */
   readonly own: boolean
+  /** An endpoint, which has the request as its first parameter. */
+  readonly endpoint?: boolean
 }
 
 /** A record of the module, by the type that it stands for. */
@@ -74,6 +77,9 @@ export interface Around {
 /** A value that is always missing is no value in Duoryn: this stands in where one is needed. */
 export const NOTHING = 'true'
 
+/** What an endpoint may do, in place of what the functions that it calls need. The generated main writes it. */
+export const ENDPOINT_NEEDS = '@needs@'
+
 /** A statement that runs code without its value. None for a name, a word such as `true` and an empty list. */
 export const unread = (code: string): string[] =>
   /^(\w+|emptyList<\w+>\(\))$/.test(code) ? [] : [`let _ = ${code}`]
@@ -96,7 +102,11 @@ export interface Tried {
 export interface Loop {
   /** Its label in the form, when it is one of the code. */
   readonly label?: string | undefined
+  /** It is a `forEach`, a turn of which a `return` ends. */
+  readonly callback?: boolean
   readonly tried?: Tried
+  /** What runs before its next turn. */
+  readonly update?: () => string[]
   /** An error in it goes to a `try` around it, which a check after the loop goes on with. */
   passes?: Tried
 }
@@ -259,39 +269,55 @@ export class Printer {
   }
 
   /** `from` as one of the type `to`, where Duoryn has another value for it or another name of its type. */
-  fit({ code, type }: Code, to: Type): string {
+  fit(from: Code, to: Type): string {
+    const { code, type } = from
     if (same(type, to)) return code
     if (type.is === 'never' && to.is !== 'list') return this.after(code, this.never(to))
-    if (to.is === 'maybe') return this.fitMaybe({ code, type }, to, to.of)
+    if (to.is === 'maybe') return this.fitMaybe(from, to, to.of)
     if (missing(type)) this.refuse(DUORYN.mayBeMissing(typeText(type)))
     if (type.is === 'list' && to.is === 'list') {
       if (type.of.is === 'never') return this.after(code, this.empty(to.of))
       const item = this.fresh('item')
-      return `${code}.map(${item} => ${this.fit({ code: item, type: type.of }, to.of)})`
+      return `${code}.map(${item} => ${this.fit({ ...from, code: item, type: type.of }, to.of)})`
     }
-    if (type.is === 'record' && to.is === 'record')
+    if (type.is === 'record' && to.is === 'record') {
+      // Nobody sees the order of one from outside: it has no JSON.
+      if (!made(from) && sameNames(type, to)) return this.reordered(from, type, to)
       this.refuse(
         sameNames(type, to)
           ? DUORYN.fieldOrder(fieldsOf(to))
           : DUORYN.otherType(fieldsOf(type), fieldsOf(to)),
       )
+    }
     if (type.is === 'unclear') this.refuse(DUORYN.type(type.what))
     return this.refuse(DUORYN.mixedValue(typeText(type), typeText(to)))
   }
 
-  private fitMaybe({ code, type }: Code, to: Type, of: Type): string {
+  /** A record with the same fields in the order of `to`. */
+  private reordered(from: Code, type: RecordType, to: RecordType): string {
+    const all = this.fresh('all')
+    const fields = [...to.fields].map(([name, wants]) => {
+      const code = `${all}.${fieldName(name)}`
+      return `${fieldName(name)}: ${this.fit({ ...from, code, type: type.fields.get(name) ?? NEVER }, wants)}`
+    })
+    return this.block([`let ${all} = ${from.code}`], `${this.typed(to)} { ${fields.join(', ')} }`)
+  }
+
+  private fitMaybe(from: Code, to: Type, of: Type): string {
+    const { code, type } = from
     const [has, wants] = [missing(type), missing(to)]
     if (has && has !== wants && wants !== 'either') this.refuse(DUORYN.whichMissing())
     if (type.is === 'nothing') return this.after(code, this.none(to))
-    if (type.is !== 'maybe') return `Some(${this.fit({ code, type }, of)})`
+    if (type.is !== 'maybe') return `Some(${this.fit(from, of)})`
     if (same(type.of, of)) return code
-    return this.match({ code, type }, (value) => `Some(${this.fit(value, of)})`, this.none(to))
+    return this.match(from, (value) => `Some(${this.fit(value, of)})`, this.none(to))
   }
 
   /** `some` of the value in a `maybe`, or `none`. */
-  match({ code, type }: Code, some: (value: Code) => string, none: string): string {
+  match(from: Code, some: (value: Code) => string, none: string): string {
     const name = this.fresh('some')
-    return `(match ${code} { Some(${name}) { ${some({ code: name, type: present(type) })} } None { ${none} } })`
+    const value = { ...from, code: name, type: present(from.type) }
+    return `(match ${from.code} { Some(${name}) { ${some(value)} } None { ${none} } })`
   }
 
   /** The type that has both, for a value that is one or the other. */
@@ -386,7 +412,7 @@ export const sameNames = (a: RecordType, b: RecordType): boolean =>
   a.fields.size === b.fields.size && [...a.fields.keys()].every((name) => b.fields.has(name))
 
 /** The Duoryn of a type that has one. */
-function typeCode(around: Around, type: Type): string {
+export function typeCode(around: Around, type: Type): string {
   switch (type.is) {
     case 'text':
       return 'Text'
@@ -396,6 +422,8 @@ function typeCode(around: Around, type: Type): string {
       return `List<${typeCode(around, type.of)}>`
     case 'maybe':
       return `Option<${typeCode(around, type.of)}>`
+    case 'answer':
+      return 'Response'
     case 'record': {
       const known = around.records.find((r) => same(r.type, type))
       if (known) return known.name
@@ -470,6 +498,7 @@ function functionOnce(
     p.hold(name, { code, type })
     return `${code}: ${p.typed(type)}`
   })
+  if (called.endpoint) params.unshift(`${REQUEST}: Asked`)
   const result = throws ? `Result<${p.typed(gives)}>` : p.typed(gives)
   const { takes, does } = fn.body
   const lines = statements(p, takes)
@@ -484,7 +513,8 @@ function functionOnce(
           : `return ${throws ? `Ok(${p.never(gives)})` : p.never(gives)}`,
       )
   }
-  const head = `${isPrivate ? 'private ' : ''}fn ${called.name}(${params.join(', ')}) -> ${result}`
+  const uses = called.endpoint ? ` uses ${ENDPOINT_NEEDS}` : ''
+  const head = `${isPrivate ? 'private ' : ''}fn ${called.name}(${params.join(', ')}) -> ${result}${uses}`
   return `${head} {\n${lines.map((line) => `${indent(line)}\n`).join('')}}`
 }
 

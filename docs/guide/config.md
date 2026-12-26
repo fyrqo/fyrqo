@@ -55,7 +55,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `adapter` | `any` | — | Deployment adapter. Default: `fyrqo/adapters/bun`. |
 | `plugins` | `any` | — | Built-ins from `fyrqo/plugins` and custom plugins (`definePlugin()`). Custom hooks wrap layouts and routes in list order. |
 | `backend` | `object` | — | Which runtime serves the app, and which routes. |
-| `backend.runtime` | `"ts" \| "rust"` | `"ts"` | Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it. |
+| `backend.runtime` | `"ts" \| "rust" \| "duoryn"` | `"ts"` | Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it. |
 | `backend.system` | `"linux-x64" \| "linux-arm64" \| "linux-x64-musl" \| "linux-arm64-musl" \| "macos-x64" \| "macos-arm64" \| "windows-x64" \| "windows-arm64"` | — | The system the server runs on, when the build runs on another one. It decides how `.duo` files and Rust code are built. `--system` overrides it. Linux without `-musl` has glibc. |
 | `backend.routes` | `object` | — | Which routes this build serves. None set: every route. A route left out is not built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at deploy time. |
 | `backend.routes.include` | `string \| object[]` | — | Only the routes under these paths: `/api` is `/api` and everything under it; `*` is one segment. |
@@ -388,6 +388,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `rust.fyrqo` | `string` | — | Path to a local checkout of the `fyrqo` crates (instead of crates.io). Found automatically inside the Fyrqo repo. |
 | `duoryn` | `object` | — | Functions in `.duo` files, called with `import { total } from "duo:lib/prices"` (experimental). |
 | `duoryn.compiler` | `string` | — | The Duoryn compiler, its portable edition: a path from the root. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. Fyrqo never downloads it. |
+| `duoryn.workers` | `number` | `256` | Processes of a server in Duoryn (`runtime: "duoryn"`), 512 at most. Each answers one request at a time, also one that waits for the JavaScript beside it. |
 | `duoryn.processes` | `number` | — | The most processes that run the functions beside a server, where Duoryn is a program of its own. The workers of the server share them. Each has one call at a time: one starts with the first call, more when all are busy. Default: the processors, less the tenth that the server leaves free. |
 | `duoryn.timeLimit` | `number \| false` | `30000` | Milliseconds one call may take there. Then its process is ended, and the call fails. `false`: no limit but the day after which a program ends a call by itself. WebAssembly runs in the thread of its caller, where nothing can stop a call. |
 | `typescript` | `object` | — | TypeScript checks. |
@@ -900,9 +901,27 @@ These can't be changed, and this is why.
 | `DUORYN_START_TIMEOUT` | `10000` | A Duoryn program starts within a few milliseconds: one that takes this long never will. |
 | `DUORYN_IDLE` | `30000` | A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice. |
 | `DUORYN_QUEUE` | `1000` | Bounds memory only: more calls that wait mean that `duoryn.processes` is too low or the functions too slow. |
+| `DUORYN_AHEAD` | `16` | Past 16 calls on the way to one process, the wait between two of them is too small a part of a call to win more. |
+| `DUORYN_AHEAD_TIME` | `2` | Short calls alone win by it: a longer one is worth the way there and back, and holds up those behind it. |
+| `DUORYN_AHEAD_BYTES` | `8192` | Sixteen such calls fit into the buffer of a local socket, so that writing them never waits for the program. |
+| `DUORYN_AHEAD_PATIENCE` | `20` | Ten times what the calls of a process should take together. Those behind a slower one go to another process then. |
+| `DUORYN_TAKE_BACK` | `4294967295` | Between a server and the Duoryn program it starts, which one build writes. |
 | `DUORYN_SAID` | `65536` | Bounds memory only. What is longer is shown all the same, and the reason of a stop is a few lines. |
 | `DUORYN_MARK` | `"\u0001\n"` | Between a server and the Duoryn program it starts, which one build writes. |
 | `DUORYN_MAIN` | `"fyrqo-main"` | Names a file of the generated program. No app has a file of that name. |
+| `DUORYN_MOST_WORKERS` | `512` | More than these Duoryn does not start. |
+| `DUORYN_BODY_LIMIT` | `268435456` | More than this Duoryn does not take. `server.limits.bodyBytes` sets less. |
+| `DUORYN_SERVER_SECONDS` | `3600` | More than this Duoryn does not know. An endpoint has `server.limits.requestTimeout`. |
+| `DUORYN_PATIENCE` | `5000` | Added to `server.limits.requestTimeout`, so that the JavaScript's own error comes before that of the program. |
+| `DUORYN_KEPT` | `8` | A share of `duoryn.workers`, which is the choice: enough of them answer compiled routes while the JavaScript is slow. |
+| `DUORYN_PRIORITY` | `5` | What `server.reserve` is for a program that can not measure itself. Far enough from 0 that other work goes first. |
+| `DUORYN_PROGRAM` | `"app"` | Names a file of the build, which its own entry starts. |
+| `DUORYN_BEHIND` | `"FYRQO_BEHIND"` | Between the entry of a build and the program it starts, which one build writes. |
+| `DUORYN_BEHIND_COUNT` | `"FYRQO_BEHIND_COUNT"` | As `DUORYN_BEHIND`. |
+| `DUORYN_ALL_BEHIND` | `"FYRQO_BEHIND_ALL"` | As `DUORYN_BEHIND`. |
+| `DUORYN_SOCKET_ENV` | `"FYRQO_BEHIND_SOCKET"` | As `DUORYN_BEHIND`, for the processes with the JavaScript. |
+| `DUORYN_LISTENS` | `"fyrqo listens on "` | As `DUORYN_BEHIND`: the first line of the program. |
+| `PEER_HEADER` | `"x-fyrqo-peer"` | Between the program and the JavaScript beside it. No visitor can send it. |
 | `BESIDE_WINDOW` | `262144` | Bounds what a stream of a JavaScript route holds for a slow visitor. Four pieces of 64 KiB, so a fast one does not wait. |
 | `JOBS_LEASE_MARGIN` | `30000` | Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job. |
 | `JOBS_QUEUE_TIMEOUT` | `10000` | How long one statement of the queue may take: under the margin of a job's lease, so a claimed job starts while its lease covers its `timeout`. A driver with a limit of its own fails sooner. |

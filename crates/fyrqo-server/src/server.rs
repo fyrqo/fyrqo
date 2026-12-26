@@ -14,6 +14,7 @@ use futures_util::{FutureExt, StreamExt};
 use fyrqo::defaults as d;
 use fyrqo::{Body, Platform, Request, Response};
 use http::{HeaderValue, header};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -125,6 +126,8 @@ pub struct Server {
     json_log: bool,
     /// Where slow-request lines go (`profile.slow`): stderr by default.
     slow_log: crate::observe::SlowWriter,
+    /// What the platform of each request has of this server, made with the first one.
+    hosts: std::sync::OnceLock<fyrqo::near::Near<crate::platform::Host>>,
     /// Query parameters whose values the access log never writes, lowercased.
     redact: Vec<String>,
     draining: AtomicBool,
@@ -314,6 +317,7 @@ impl Server {
             logs,
             json_log,
             slow_log: crate::observe::stderr_writer(),
+            hosts: std::sync::OnceLock::new(),
             redact,
             options,
             draining: AtomicBool::new(false),
@@ -395,13 +399,17 @@ impl Server {
 
     /// The platform of work outside a request: `init`, and what a request's platform starts from.
     fn background(&self) -> ServerPlatform {
-        let platform = ServerPlatform::background(self.env.clone(), self.tasks.clone(), self.outbound.clone());
-        ServerPlatform {
+        ServerPlatform::of(self.host().clone())
+    }
+
+    pub(crate) fn host(&self) -> &Arc<crate::platform::Host> {
+        let host = || crate::platform::Host {
             json_log: self.json_log,
             beside: self.beside.clone(),
             program: self.program.clone(),
-            ..platform
-        }
+            ..crate::platform::Host::new(self.env.clone(), self.tasks.clone(), self.outbound.clone())
+        };
+        self.hosts.get_or_init(|| fyrqo::near::Near::new(host())).get()
     }
 
     pub fn draining(&self) -> bool {
@@ -455,7 +463,8 @@ impl Server {
         self.inflight.fetch_add(1, Ordering::SeqCst);
         let _inflight = Inflight(self);
         let method = request.method().clone();
-        let req_headers = request.headers().clone();
+        #[cfg(feature = "compression")]
+        let req_headers = self.compressor.as_ref().map(|_| request.headers().clone());
         let trace = self.telemetry.as_ref().map(|t| {
             let header = request.headers().get("traceparent").and_then(|v| v.to_str().ok());
             Arc::new(crate::trace::trace_for(header, t.sample))
@@ -471,7 +480,7 @@ impl Server {
             )
         });
         // `Server-Timing` for this request; the phases are measured for it, and for every request with `slow`.
-        let timed = crate::observe::timing_allowed(self.profile.as_ref(), &req_headers);
+        let timed = crate::observe::timing_allowed(self.profile.as_ref(), request.headers());
         let slow = self.profile.as_ref().and_then(|p| p.slow);
         // The route is asked for only where it is used: nothing extra on a response nobody counts or logs.
         let route_used = self.metrics.is_some() || self.telemetry.is_some() || self.logs.is_some() || slow.is_some();
@@ -509,8 +518,8 @@ impl Server {
             });
         }
         #[cfg(feature = "compression")]
-        if let Some(c) = &self.compressor {
-            response = c.compress(&method, &req_headers, response).await;
+        if let (Some(c), Some(req_headers)) = (&self.compressor, &req_headers) {
+            response = c.compress(&method, req_headers, response).await;
         }
         if let (Some(id), Some(h)) = (&id, &self.id_header)
             && let (Ok(k), Ok(v)) = (http::HeaderName::try_from(h.as_str()), HeaderValue::from_str(id))
@@ -596,51 +605,46 @@ impl Server {
     ) -> (Response, Option<String>, Option<String>, String) {
         let (mut parts, body) = request.into_parts();
         fyrqo::http_rules::one_line_each(&mut parts.headers);
-        let remote = conn.remote.clone();
-        let mut ip = remote.clone();
-        let mut scheme = parts.uri.scheme_str().unwrap_or("http").to_string();
+        let mut ip = conn.remote;
+        let mut scheme = Cow::Borrowed(if parts.uri.scheme_str() == Some("https") { "https" } else { "http" });
         let mut host = parts
             .uri
             .authority()
-            .map(|a| a.to_string())
-            .or_else(|| parts.headers.get(header::HOST).map(|h| h.to_str().unwrap_or_default().to_string()))
-            .unwrap_or_else(|| "localhost".into());
+            .map(|a| Cow::Owned(a.to_string()))
+            .or_else(|| parts.headers.get(header::HOST).map(|h| Cow::Borrowed(h.to_str().unwrap_or_default())))
+            .unwrap_or(Cow::Borrowed("localhost"));
         if self.trust != Trust::None {
             let standard = self.options.forwarded_headers.as_ref().is_some_and(|mode| mode.as_str() == "forwarded");
             let fwd = trusted_forwarded(&parts.headers, self.trust, standard);
-            ip = client_address(&fwd, remote.as_deref(), self.trust);
+            ip = client_address(&fwd, ip.as_deref(), self.trust);
             if let Some(p) = fwd.proto.filter(|p| p == "http" || p == "https") {
-                scheme = p;
+                scheme = Cow::Owned(p);
             }
             // An entry of `Forwarded` is the proxy's as a whole. `X-Forwarded-Host` passes through one that does not
             // know it.
             let asked = self.options.forwarded_host;
             if let Some(h) = fwd.host.filter(|h| valid_host(h)) {
                 if standard || asked.unwrap_or(fyrqo::defaults::FORWARDED_HOST) {
-                    host = h;
-                } else if asked.is_none() && h != host {
+                    host = Cow::Owned(h);
+                } else if asked.is_none() && host != h {
                     self.told_host.call_once(|| {
                         eprintln!("[fyrqo] X-Forwarded-Host is {h} and Host is {host}: the server goes by Host, as a visitor can send the other one too. Set `server.forwardedHost: true` when your proxy writes it, or `false` to end this message.");
                     });
                 }
             }
         }
-        let path_and_query = parts.uri.path_and_query().map_or("/", |p| p.as_str()).to_string();
         // Built part by part, never parsed from a string: the path always comes from the request
         // line, whatever `Host` or a forwarded host holds.
-        let uri = http::Uri::builder()
-            .scheme(scheme.as_str())
-            .authority(host.as_str())
-            .path_and_query(path_and_query.as_str())
-            .build()
-            .ok()
-            .filter(|_| valid_host(&host));
-        let bad_host = uri.is_none();
-        if let Some(uri) = uri {
-            parts.uri = uri;
-        }
-        let path = fyrqo::url::pathname(parts.uri.path());
-        let log_path = path_and_query.clone();
+        let mut uri = std::mem::take(&mut parts.uri).into_parts();
+        let target = uri.path_and_query.get_or_insert_with(|| http::uri::PathAndQuery::from_static("/"));
+        // For the logs and the metrics.
+        let log_path = if observe.route { target.as_str().to_string() } else { String::new() };
+        uri.scheme = http::uri::Scheme::try_from(scheme.as_ref()).ok();
+        uri.authority = http::uri::Authority::try_from(host.as_ref()).ok().filter(|_| valid_host(&host));
+        let built = uri.authority.is_some().then(|| http::Uri::from_parts(uri).ok()).flatten();
+        let bad_host = built.is_none();
+        parts.uri = built.unwrap_or_default();
+        let path = fyrqo::url::path_of(parts.uri.path());
         let id = self.id_header.as_ref().map(|h| {
             let incoming = if self.trust == Trust::None {
                 None
@@ -699,11 +703,11 @@ impl Server {
         if declared.is_some_and(|n| n > self.limit) {
             return (too_large(self.limit), id, ip, log_path);
         }
-        let exceeded = Arc::new(AtomicBool::new(false));
+        let mut exceeded = None;
         let body = match body {
             Body::Stream(s) => {
                 let limit = self.limit;
-                let flag = exceeded.clone();
+                let flag = exceeded.insert(Arc::new(AtomicBool::new(false))).clone();
                 let mut seen = 0u64;
                 Body::stream(s.map(move |chunk| {
                     let chunk = chunk?;
@@ -766,7 +770,7 @@ impl Server {
                 fyrqo::text("Internal Server Error", 500)
             }
         };
-        if exceeded.load(Ordering::SeqCst) {
+        if exceeded.is_some_and(|e| e.load(Ordering::SeqCst)) {
             return (too_large(self.limit), id, ip, log_path);
         }
         (response, id, ip, log_path)

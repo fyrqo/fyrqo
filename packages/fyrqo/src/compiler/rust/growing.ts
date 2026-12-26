@@ -4,6 +4,7 @@
  * which grows in place, as in a JavaScript engine.
  */
 import { type AnyNode, isNode, unwrapTs } from '../ast.ts'
+import { LOOPS } from './nodes.ts'
 
 /** Code that runs at another time than what is around it, or keeps what it uses. */
 const APART = /Function|^JSX/
@@ -49,8 +50,7 @@ function growsInLoop(name: string, code: readonly unknown[]): boolean {
       }
     }
     if (mentions(taken(node), name)) return false
-    // The only loop that portable code has.
-    const inside = inLoop || node.type === 'ForOfStatement'
+    const inside = inLoop || LOOPS.has(node.type)
     return Object.entries(node).every(([key, child]) => key === 'parent' || fits(child, inside))
   }
   return code.every((n) => fits(n, false)) && grows

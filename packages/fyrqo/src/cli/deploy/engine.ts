@@ -4,7 +4,6 @@ import * as d from '#config/all-defaults'
 import type { ResolvedConfig } from '../config.ts'
 import { jobFiles } from '../jobs-build.ts'
 import type { Deployment, Resources } from '../resource-options.ts'
-import { isNative } from '../runtimes.ts'
 import { ownDrivers } from '../worker-state.ts'
 import { checkRoute, parseRoute, proxyOptions } from './proxy.ts'
 
@@ -79,7 +78,7 @@ export function planFor(config: ResolvedConfig): Plan {
     state,
     isolation: deploy.isolation ?? d.DEPLOY_ISOLATION,
     resources: config.resources ?? {},
-    runtime: isNative(runtime) ? runtime : (config.adapter?.name ?? 'ts'),
+    runtime: runtime === 'ts' ? (config.adapter?.name ?? runtime) : runtime,
     timeout: deploy.readiness?.timeout ?? d.DEPLOY_READINESS,
     successes: deploy.readiness?.successes ?? d.DEPLOY_SUCCESSES,
     drainTimeout: deploy.drainTimeout ?? stopTimeout,

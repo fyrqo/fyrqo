@@ -78,6 +78,27 @@ const HELPERS = {
   js_sign: {
     code: `private fn js_sign(_x: Float) -> Float { return if _x > 0.0 { 1.0 } else { if _x < 0.0 { -1.0 } else { _x } } }`,
   },
+  /**
+   * `a % b`, which Duoryn has for whole numbers alone. Those are nearly all; of the others the largest `_b * 2 ** n` is
+   * taken away until less than `_b` is left. No step of that rounds.
+   */
+  js_remainder: {
+    code: `private fn js_remainder(_a: Float, _b: Float) -> Float {
+    if _a - _a != 0.0 || _b != _b || _b == 0.0 { return 0.0 / 0.0 }
+    let _y = abs(_b)
+    var _x = abs(_a)
+    if _x < _y { return _a }
+    if _x <= 9007199254740991.0 && floor(_x) == _x && floor(_y) == _y {
+        _x = toFloat(_x.toInt() % _y.toInt())
+    }
+    while _x >= _y {
+        var _part = _y
+        while _part + _part <= _x { _part = _part + _part }
+        _x = _x - _part
+    }
+    return if _a < 0.0 { -_x } else { _x }
+}`,
+  },
   /** `Math.max` and `Math.min` tell `-0` from `0`, which Duoryn promises nothing of. */
   js_max: {
     code: `private fn js_max(_a: Float, _b: Float) -> Float { return if _a == 0.0 && _b == 0.0 { _a + _b } else { max(_a, _b) } }`,
