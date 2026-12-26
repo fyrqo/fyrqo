@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { emitModule, scanModule } from '../packages/fyrqo/src/compiler/rust/index.ts'
 import { Loops } from './parity-loops.ts'
-import { methodCalls, Programs } from './parity-programs.ts'
+import { methodCalls, Programs, random } from './parity-programs.ts'
 
 const ROOT = resolve(import.meta.dir, '..')
 /** The programs of one run end within this time, on each side. */
@@ -80,6 +80,62 @@ const NAMED = [
 ]
 
 /** Loops as apps write them. */
+const COLLECTIONS = [
+  'const s = new Set(d.xs); return [s.size, [...s], s.has(d.i), s.has(d.xs[0]), s.delete(d.xs[0]), [...s], s.size]',
+  'const s = new Set(d.s); let out = []; for (const x of s) out = [...out, x]; return [out, [...s.entries()], [...s.keys()], [...s.values()]]',
+  'const m = new Map(); for (const x of d.xs) m.set(x, (m.get(x) ?? 0) + 1); return [[...m], [...m.keys()], [...m.values()], [...m.entries()], m.size]',
+  "const m = new Map(Object.entries(d.o)); m.set('k', d.a); m.delete('x'); m.set('x', 1); let t = ''; for (const [k, v] of m) t += k + v; return [t, m.get('none'), m.has('k')]",
+  'const m = new Map(d.xs.map((x, i) => [x, i])); return [...d.ys, ...d.xs, NaN, -0, 0, null, undefined].map((x) => m.get(x) ?? -1)',
+  'const a = [1]; const o = {}; const m = new Map([[a, 1], [o, 2], [[1], 3], [NaN, 4], [-0, 5]]); return [m.get(a), m.get([1]), m.get(o), m.get({}), m.get(NaN), m.get(0), [...m.keys()].map((k) => (k === 0 ? 1 / k > 0 : 0))]',
+  'try { return [...new Set(d.a)] } catch (e) { return e.name }',
+  'try { return [...new Map(d.a)] } catch (e) { return e.name }',
+  'const m = new Map([[1, 2]]); const n = new Map(m); n.set(1, 3); m.clear(); return [[...m], [...n], new Set(n.keys()).size, new Map(m).size]',
+  'const seen = new Set(); return d.ys.concat(d.xs).filter((x) => { if (seen.has(x)) return false; seen.add(x); return true }).concat(seen.size)',
+  'const m = new Map(); try { m.set(1, 1); if (d.yes) throw new Error(); m.set(2, 2) } catch { m.set(3, 3) } finally { m.delete(1) } return [...m]',
+  'const s = new Set(d.xs); for (const x of [...s]) { s.delete(x); s.add(d.s) } let i = 0; while (i < s.size) i++; return [i, ...s]',
+]
+/** Changes of a `Map` and a `Set` in any order, with keys that are alike in one way or another. */
+function changes(at: number): string {
+  const next = random(at)
+  const pick = (from: readonly string[]): string => from[Math.floor(next() * from.length)] ?? ''
+  const keys = [
+    '0',
+    '-0',
+    "'0'",
+    'NaN',
+    '1',
+    "'1'",
+    'null',
+    'undefined',
+    "''",
+    'true',
+    'd.i',
+    'd.a',
+    'd.xs',
+    'd.s',
+    'd.o',
+  ]
+  const steps = Array.from({ length: 24 }, () => {
+    const key = pick(keys)
+    return pick([
+      ...[
+        `n += 1; m.set(${key}, n)`,
+        `n += 1; m.set(${key}, n)`,
+        `m.delete(${key})`,
+        `out += m.delete(${key})`,
+      ],
+      ...[`s.add(${key})`, `s.delete(${key})`, `out += ' ' + s.has(${key}) + m.has(${key})`],
+      ...[
+        `m.set(${key}, m.get(${pick(keys)}))`,
+        `out += [...m.values()].join()`,
+        `out += s.size + m.size`,
+      ],
+      ...(next() < 0.1 ? ['m.clear()', 's.clear()'] : []),
+    ])
+  })
+  return `const m = new Map(); const s = new Set(); let n = 0; let out = '';\n${steps.join('; ')}\nreturn [out, [...m], [...s], m.size, s.size]`
+}
+
 const LOOPS = [
   "const t = d.s + d.t; let n = 0; for (let i = 0; i < t.length; i++) if (t[i] === ',' || t[i] !== t[0]) n++; return n",
   "const t = '😀' + d.s; let all = []; for (let i = -1; i <= t.length; i += 0.5) all = [...all, t[i] === undefined, t[i] === 'a']; return all",
@@ -97,7 +153,8 @@ const LOOPS = [
 ]
 
 const programs = new Programs(Number(flags.seed))
-const bodies = [...methodCalls(), ...NAMED, ...LOOPS]
+const bodies = [...methodCalls(), ...NAMED, ...LOOPS, ...COLLECTIONS]
+for (let i = 0; i < 60; i++) bodies.push(changes(Number(flags.seed) * 1000 + i))
 for (let i = 0; i < Number(flags.programs); i++) bodies.push(programs.program())
 const loops = new Loops(Number(flags.seed))
 for (let i = 0; i < Number(flags.loops); i++) bodies.push(loops.program())

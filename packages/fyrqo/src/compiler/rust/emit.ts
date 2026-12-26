@@ -39,6 +39,7 @@ import { foreign, hasInstead, LANGUAGE, lacking, lacks } from '../targets/rules/
 import { inherited, notPortableMethod, notWaitedFor, VALUES } from '../targets/rules/values.ts'
 import { ANSWERS, leavingNames, outcomes } from './answers.ts'
 import { envBinding } from './bindings.ts'
+import { collectionCall, collectionMember, collectionValue, declared } from './collections.ts'
 import { connMember } from './connections.ts'
 import { logged } from './console.ts'
 import { ctxIn, ctxMember, ctxName, givenGet } from './context.ts'
@@ -85,6 +86,7 @@ import { block, failure, rust, rustStr } from './print.ts'
 import { callsGiven, PROMISE_METHODS, shownIn } from './promises.ts'
 import { answers, responseOf } from './responses.ts'
 import { BESIDE } from './rules/beside.ts'
+import { COLLECTIONS } from './rules/collections.ts'
 import { COMPONENTS, CONTEXT } from './rules/context.ts'
 import { FETCH } from './rules/fetch.ts'
 import { STORES } from './rules/stores.ts'
@@ -174,6 +176,8 @@ export type Binding =
   | { kind: 'store'; variable: string; shape: StoreShape }
   /** Inside a store's computeds, getters and actions: one of its own names, over its slots (`__s`). */
   | { kind: 'storeLocal'; member: StoreMember }
+  /** A `Map` or a `Set` of this function (`collections.ts`). */
+  | { kind: 'collection'; is: 'Map' | 'Set'; variable: string }
   /** Not of the app: a variable for what a loop finds out about the value that `of` holds (`loop-reads.ts`). */
   | { kind: 'kept'; variable: string; of: Binding }
   | { kind: 'type' }
@@ -333,7 +337,7 @@ export class Emitter {
   /** The calls of `error()`, `notFound()` and `redirect()` whose answer is not lost: see `keep`. */
   private kept = new Set<AnyNode>()
   /** The calls whose iterator goes no further than the loop, the spread or the pattern that reads it. */
-  private iterated = new Set<AnyNode>()
+  iterated = new Set<AnyNode>()
   /** The calls of async functions whose promise something waits for: see `waits`. */
   private waited = new Set<AnyNode>()
   /** The declarators whose text a loop adds to: see `growing.ts`. */
@@ -341,13 +345,13 @@ export class Emitter {
   /** The declarators whose variables hold only numbers: see `counting.ts`. */
   private counted: ReturnType<typeof counting> | undefined
   /** The statements of the function. */
-  private body: Node[] | undefined
+  body: Node[] | undefined
   /** The variables the function returns or throws, read at its first block. */
   private leaving: Set<unknown> | undefined
   /** The parts of chains being emitted: what is refused in one stays with the whole chain, not by itself. */
   private links = new Set<AnyNode>()
   /** The expression of a statement, whose value nobody takes. */
-  private unused: Node | undefined
+  unused: Node | undefined
   /** The function calls one of the app, or renders a component: so it may be on its way to itself. */
   calls = false
   constructor(
@@ -618,6 +622,8 @@ export class Emitter {
       case 'NewExpression': {
         const error = this.failureOf(e, scope)
         if (error) return { op: 'error', error, at: e.start }
+        const all = this.ctx.typed ? undefined : collectionValue(this, e, scope)
+        if (all !== undefined) return leaf(all)
         if (e.callee.type === 'Identifier' && e.callee.name === 'Date') this.fail(e, VALUES.date())
         const made = `\`new ${this.sourceOf(e.callee, '…')}()\` is not portable`
         const of = e.callee.name ?? unwrapTs(e.callee).object?.name
@@ -682,6 +688,8 @@ export class Emitter {
       case 'stays':
         if (b.why) throw b.why
         return this.fail(e, BESIDE.constant(name))
+      case 'collection':
+        return leaf(collectionValue(this, e, scope) ?? '')
       case 'closure':
         return this.fail(e, LANGUAGE.functionName(name))
       case 'field':
@@ -757,7 +765,8 @@ export class Emitter {
   }
 
   private member(e: Node, scope: Scope): Value {
-    const stored = storeMember(this, e, scope)
+    const stored =
+      storeMember(this, e, scope) ?? (this.ctx.typed ? undefined : collectionMember(this, e, scope))
     if (stored !== undefined) return leaf(stored)
     notAsObject(this, e.object, scope)
     this.checkMember(e, scope)
@@ -842,7 +851,8 @@ export class Emitter {
     // `f?.()` asks whether `f` is a function: every one portable code can call exists, and a method of a value
     // that is not a string or an array has no Rust equivalent to look for.
     if (e.optional === true) this.fail(e, LANGUAGE.optionalCall())
-    const stored = storeCall(this, e, scope)
+    const stored =
+      storeCall(this, e, scope) ?? (this.ctx.typed ? undefined : collectionCall(this, e, scope))
     if (stored !== undefined) return leaf(stored)
     // Plain function calls.
     if (callee.type === 'Identifier') {
@@ -1033,8 +1043,10 @@ export class Emitter {
       // Its value is taken here, and JavaScript takes it when somebody reads it.
       for (const read of namesIn(f)) {
         const b = scope.get(read)
-        if (b?.kind === 'value' && b.mutable && changesLater(read, f, this.body ?? [], browserOnly))
-          this.fail(e, CONTEXT.deferChanges(read))
+        const all = b?.kind === 'collection'
+        if (!all && !(b?.kind === 'value' && b.mutable)) continue
+        if (changesLater(read, f, this.body ?? [], browserOnly))
+          this.fail(e, all ? COLLECTIONS.later(read) : CONTEXT.deferChanges(read))
       }
       return this.fnBodyValue(f, scope)
     }
@@ -1171,7 +1183,7 @@ export class Emitter {
    * Stops the build on a value the Rust build knows it cannot iterate. The types are not known here, so
    * the rest is checked when the code runs (`fyrqo::js::iterable` throws, as JavaScript does).
    */
-  private checkIterable(node: Node, scope: Scope): void {
+  checkIterable(node: Node, scope: Scope): void {
     const e = unwrapTs(node)
     // The iterator of `xs.entries()` goes no further than this, also as one side of `xs?.entries() ?? []`.
     this.iterated.add(e)
@@ -1560,7 +1572,9 @@ export class Emitter {
       return this.bind(d.id, { op: 'undefined' }, scope, { mutable: true })
     }
     const init = unwrapTs(withContextFields(d.init, scope))
-    const used = this.storeDecl(d.id, init, scope)
+    const used =
+      this.storeDecl(d.id, init, scope) ??
+      (this.ctx.typed || kind === 'var' ? undefined : declared(this, d.id, init, scope))
     if (used !== undefined) return [{ op: 'rust', code: used }]
     const name: string | undefined = d.id.type === 'Identifier' ? d.id.name : undefined
     if (name !== undefined && isFn(init)) {
