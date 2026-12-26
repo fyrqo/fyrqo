@@ -1,5 +1,16 @@
 # fyrqo
 
+## 0.26.0
+
+### Minor Changes
+
+- c8664ab: New command `fyrqo packages`: checks which npm packages of the app compile to Rust, says why the others stay JavaScript, and writes the result to `fyrqo.packages.json`, a sorted file made to be committed. `--check` fails in CI when it is out of date. This is a report: builds do not use it yet.
+- 5800ffb: Rust builds compile modules that pass on what others export: `export { a } from './a.ts'`, `export * from './a.ts'`, and an imported name exported again, also of `fyrqo` and its areas. Before, an `index.ts` like that stopped the build. Route files, `src/hooks.ts`, channels and jobs still declare their exports themselves.
+
+### Patch Changes
+
+- 4287955: Rust builds: `Array(n)`, `structuredClone()` and `setTimeout()` in compiled code now say what to write instead. Before, the message was about something else. The guide has a new page, "What compiles to Rust", made from the list the compiler itself uses.
+
 ## 0.25.2
 
 ### Patch Changes
