@@ -210,6 +210,17 @@ describe.skipIf(!cargo)('a Rust server', () => {
     expect(await ask('waits?n=60000')).toMatch(/waits did not end within 1500 ms/)
   })
 
+  test('ends a function whose visitor has left, so that others have its place', async () => {
+    const leave = AbortSignal.timeout(100)
+    const left = ['forever', 'forever', 'waits?n=1400'].map((path) =>
+      fetch(`${server.origin}/api/${path}`, { signal: leave }).catch(() => 'left'),
+    )
+    expect(await Promise.all(left)).toEqual(['left', 'left', 'left'])
+    const begun = performance.now()
+    expect(await ask('waits?n=20')).toBe(20)
+    expect(performance.now() - begun).toBeLessThan(800)
+  })
+
   test('shows what a function prints, once, also when the call began twice', async () => {
     await server.proc.kill()
     const lines = (await printed).split('\n').filter((line) => /said|warned/.test(line))

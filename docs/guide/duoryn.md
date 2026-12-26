@@ -194,7 +194,7 @@ export default defineConfig({
 })
 ```
 
-**In a Rust server** a call begins on the thread of its request. Most end within a few microseconds. One that is not done after a millisecond, or that sleeps, is stopped there and begins again on a thread for long calls, while the first thread goes on with other requests. The function has changed nothing outside of itself by then, and what it printed is shown once. A function that took long begins there the next time. `duoryn.processes`, `duoryn.timeLimit` and the 1,000 calls that may wait count for these threads as they do for the program. A Rust Worker has one thread, where a call runs to its end, and Cloudflare's limit for the processor time stops one that takes too long.
+**In a Rust server** a call begins on the thread of its request. Most end within a few microseconds. One that is not done after a millisecond, or that sleeps, is stopped there and begins again on a thread for long calls, while the first thread goes on with other requests. The function has changed nothing outside of itself by then, and what it printed is shown once. A call also ends when its visitor has left or the server stops. A function that took long begins there the next time. `duoryn.processes`, `duoryn.timeLimit` and the 1,000 calls that may wait count for these threads as they do for the program. A Rust Worker has one thread, where a call runs to its end, and Cloudflare's limit for the processor time stops one that takes too long.
 
 **WebAssembly** runs in the thread that calls it. Other requests wait until the result is there, and nothing can stop a function that takes too long.
 

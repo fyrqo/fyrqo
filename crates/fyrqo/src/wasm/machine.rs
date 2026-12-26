@@ -1,6 +1,8 @@
 //! The memory of a call, and what ends it.
 
 use super::Code;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
 const PAGE: usize = 65_536;
@@ -98,13 +100,20 @@ impl Clock {
 }
 
 /// How a call may run.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct Terms {
     pub clock: Clock,
     /// It is stopped after that.
     pub limit: Duration,
-    /// Whether it has its thread for itself, so that it may sleep.
-    pub alone: bool,
+    /// When it has its thread for itself, so that it may sleep: whether nobody waits for it any more.
+    pub alone: Option<Arc<AtomicBool>>,
+}
+
+impl Terms {
+    /// Whether the call has to end.
+    pub fn over(&self) -> bool {
+        self.clock.elapsed() >= self.limit || self.alone.as_ref().is_some_and(|gone| gone.load(Relaxed))
+    }
 }
 
 /// A function that is running, and holds up to so many `VALUES`. In a Worker the engine keeps calls on a stack of its own, which
@@ -232,7 +241,7 @@ impl Machine {
     #[inline(never)]
     fn look(&mut self) -> Answer<()> {
         self.turns = TURNS;
-        if self.terms.clock.elapsed() < self.terms.limit { Ok(()) } else { Err(Box::new(Stop::Long)) }
+        if self.terms.over() { Err(Box::new(Stop::Long)) } else { Ok(()) }
     }
 
     /// The places of `size` bytes from the address `at` and `offset` on. Where a place has 32 bits, those of an address past
@@ -358,7 +367,7 @@ mod tests {
 
     fn machine() -> Machine {
         let clock = Clock::new(0.0);
-        Machine::new(&NOTHING, Terms { clock, limit: Duration::from_secs(1), alone: true })
+        Machine::new(&NOTHING, Terms { clock, limit: Duration::from_secs(1), alone: None })
     }
 
     #[allow(clippy::cast_possible_wrap)]

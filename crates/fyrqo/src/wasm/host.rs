@@ -8,6 +8,7 @@ use crate::{Error, Platform, Result, defaults as d};
 use futures_channel::oneshot;
 use sha2::block_api::{compress256, compress512};
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
@@ -16,6 +17,8 @@ use std::time::Duration;
 const KEPT: usize = 16 * 1024 * 1024;
 /// The stack that a program believes to have.
 const STACK: u64 = 3 * 1024 * 1024;
+/// How long a pause goes on after its visitor has left, or its server was told to stop.
+const NAP: Duration = Duration::from_millis(50);
 /// The most random bytes at once.
 const RANDOM: i64 = 65_536;
 /// From this number on operations are those of ciphers and digests.
@@ -116,15 +119,22 @@ fn sleep(m: &mut Machine, time: i64) -> Answer<i64> {
     if cfg!(target_arch = "wasm32") {
         return failed("a pause needs a server with threads");
     }
-    let left = m.terms.limit.saturating_sub(m.terms.clock.elapsed());
-    if !m.terms.alone || pause >= left {
-        if m.terms.alone {
-            std::thread::sleep(left);
-        }
+    if m.terms.alone.is_none() {
         return Err(Box::new(Stop::Long));
     }
-    std::thread::sleep(pause);
-    Ok(0)
+    let begun = m.terms.clock.elapsed();
+    loop {
+        if m.terms.over() {
+            return Err(Box::new(Stop::Long));
+        }
+        let now = m.terms.clock.elapsed();
+        let left = pause.saturating_sub(now.saturating_sub(begun));
+        if left.is_zero() {
+            return Ok(0);
+        }
+        // In parts, so that it notices when nobody waits any more.
+        std::thread::sleep(left.min(m.terms.limit.saturating_sub(now)).min(NAP));
+    }
 }
 
 /// Digests. They have their arguments in memory, from `at` on.
@@ -222,8 +232,8 @@ enum Done {
 /// What a program writes for an input, or `None` when it stops: for the tests, which have programs of their own.
 #[doc(hidden)]
 pub fn output(code: &'static Code, input: &[u8]) -> Option<Vec<u8>> {
-    let terms = Terms { clock: Clock::new(0.0), limit: Duration::from_secs(60), alone: true };
-    let mut m = Machine::new(code, terms);
+    let terms = Terms { clock: Clock::new(0.0), limit: Duration::from_secs(60), alone: None };
+    let mut m = Machine::new(code, terms.clone());
     m.run(code, terms, input).ok()?;
     Some(m.output)
 }
@@ -235,7 +245,7 @@ fn run(library: Library, function: Function, input: &[u8], terms: Terms) -> Done
         let i = all.iter().position(|(of, _)| std::ptr::eq(*of, code))?;
         Some(all.swap_remove(i).1)
     });
-    let mut m = kept.unwrap_or_else(|| Machine::new(code, terms));
+    let mut m = kept.unwrap_or_else(|| Machine::new(code, terms.clone()));
     let ended = match m.run(code, terms, input).map_err(|stop| *stop) {
         Err(Stop::Long) => return Done::Long,
         // One that has stopped is of no more use: nobody has released what it had.
@@ -305,7 +315,7 @@ pub async fn call(
     let moment = Duration::from_millis(d::DUORYN_MOMENT);
     let name = function.unit;
     if !library.code.is_slow(name) {
-        let terms = Terms { clock: Clock::new(platform.now_ms()), limit: limit.min(moment), alone: false };
+        let terms = Terms { clock: Clock::new(platform.now_ms()), limit: limit.min(moment), alone: None };
         match run(library, function, &input, terms) {
             Done::Long => library.code.now(name, true),
             done => return ended(done, function, library, limit),
@@ -313,9 +323,12 @@ pub async fn call(
     }
     let (to, done) = oneshot::channel();
     let now = platform.now_ms();
+    // Gone with this future: the visitor has left, or the server stops. A thread can't be ended from outside.
+    let gone = Gone::default();
+    let alone = Some(gone.0.clone());
     let work = move || {
         let clock = Clock::new(now);
-        let done = run(library, function, &input, Terms { clock, limit, alone: true });
+        let done = run(library, function, &input, Terms { clock, limit, alone });
         if clock.elapsed() < moment / 2 {
             library.code.now(name, false);
         }
@@ -324,6 +337,16 @@ pub async fn call(
     platform.apart(library.processes, Box::new(work)).await.map_err(|most| function.full(most, library.settings))?;
     let done = done.await.map_err(|_| crate::other(format!("{} was ended with the server", function.name)))?;
     ended(done, function, library, limit)
+}
+
+/// Says that nobody waits for a call any more, when it is dropped.
+#[derive(Default)]
+struct Gone(Arc<AtomicBool>);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        self.0.store(true, Relaxed);
+    }
 }
 
 fn ended(done: Done, function: Function, library: Library, limit: Duration) -> Result<Vec<u8>, Error> {
@@ -336,8 +359,7 @@ fn ended(done: Done, function: Function, library: Library, limit: Duration) -> R
 
 impl Code {
     fn is_slow(&self, name: &str) -> bool {
-        self.any_slow.load(std::sync::atomic::Ordering::Relaxed)
-            && self.slow.lock().unwrap_or_else(PoisonError::into_inner).contains(&name)
+        self.any_slow.load(Relaxed) && self.slow.lock().unwrap_or_else(PoisonError::into_inner).contains(&name)
     }
 
     /// Notes whether a function takes long.
@@ -347,6 +369,6 @@ impl Code {
         if slow {
             all.push(name);
         }
-        self.any_slow.store(!all.is_empty(), std::sync::atomic::Ordering::Relaxed);
+        self.any_slow.store(!all.is_empty(), Relaxed);
     }
 }
