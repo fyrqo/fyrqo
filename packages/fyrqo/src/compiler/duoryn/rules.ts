@@ -121,10 +121,10 @@ export const DUORYN = {
     fn('t: string', 'return parseFloat(t)'),
     (name: string) => `\`${name}\` has no Duoryn form yet.`,
   ),
-  operator: refused(
-    '`%` and `**`',
-    fn('n: number', 'return n % 2'),
-    (operator: string) => `Duoryn has no \`${operator}\` for numbers with decimals.`,
+  power: refused(
+    '`**`',
+    fn('n: number', 'return n ** 2'),
+    () => 'Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
   ),
   numbersOnly: refused(
     'arithmetic with something else than numbers',
@@ -284,7 +284,7 @@ export const DUORYN = {
   ),
   staysJavaScript: refused(
     'calling a function that stays JavaScript',
-    inModule('const half = (n: number) => n % 2\nexport const f = (n: number) => half(n) + 1'),
+    inModule('const half = (n: number) => n ** 2\nexport const f = (n: number) => half(n) + 1'),
     (name: string, where: string) =>
       `\`${name}\`${where && ` (${where})`} stays JavaScript, so what uses it does too.`,
   ),

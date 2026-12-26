@@ -30,7 +30,7 @@ const why = ({ stays }: DuorynModule): Record<string, string> =>
 const RATES = `const base = 2
 export const rate = base * 1.5
 export function half(n: number): number { if (n < 0) throw new Error('below'); return n / 2 }
-export const odd = (n: number) => n % 2 === 1
+export const odd = (n: number) => n ** 2 === 1
 export let hits = 0
 `
 

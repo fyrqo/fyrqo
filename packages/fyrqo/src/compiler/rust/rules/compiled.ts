@@ -30,6 +30,14 @@ export const COMPILED = {
       'let sum = 0; for (const x of xs) { if (x > 1) sum += x }',
     ),
     compiled(
+      '`for (;;)`, `while` and `do … while`',
+      'let sum = 0; for (let i = 0; i < xs.length; i++) sum += xs[i] ?? 0; while (sum > 9) sum /= 2',
+    ),
+    compiled(
+      '`break` and `continue`, also of an outer loop with a label',
+      'let sum = 0; all: for (const x of xs) { for (const y of xs) { if (y > x) continue all; if (y === x) break; sum += y } }',
+    ),
+    compiled(
       '`switch`, with fall-through and `break`',
       "let a = ''; switch (n) { case 1: case 3: a = 'odd'; break; default: a = 'even' }",
     ),

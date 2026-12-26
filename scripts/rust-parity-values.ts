@@ -79,8 +79,21 @@ const NAMED = [
   "const { a: $p = 1, b: _dp = 2 } = { b: 3 }; try { throw new Error('x') } catch ($e) { const _de = 'y'; return [$p, _dp, $e.message, _de] }",
 ]
 
+/** Loops as apps write them. */
+const LOOPS = [
+  "let n = 0; for (let i = 0; i < d.s.length; i++) if (d.s[i] === ',' || d.t[i] === d.s[i]) n++; return n",
+  "const t = d.s + '😀é' + d.t; let out = ''; for (let i = t.length - 1; i >= 0; i--) out += t[i] + i; return [out.length, t.length]",
+  'let sum = 0; for (let i = 0; i < d.xs.length; i++) sum += d.xs[i]; return sum',
+  'const n = Math.abs(d.i) + 20; let all = []; for (let a = 2; a <= n; a++) { let is = true; for (let b = 2; b * b <= a; b++) { if (a % b === 0) { is = false; break } } if (is) all = [...all, a] } return all',
+  'let a = 48; let b = Math.abs(d.i) * 6 + 18; while (b) { const rest = a % b; a = b; b = rest } return a',
+  'let k = 0; let at = -1; do { k++; if (k === 2) continue; at = d.xs.indexOf(d.ys[k]) } while (at < 0 && k < 5); return [k, at]',
+  'let tries = 0; for (;;) { try { tries++; if (tries < 3) throw new Error(String(tries)); break } catch (e) { if (d.yes) continue; return e.message } finally { tries += 10 } } return tries',
+  'let t = 0; row: for (let y = 0; y < 5; y++) { for (let x = 0; x < 5; x++) { if (x * y === d.i) continue row; if (x + y > 6) break row; t += x } t += 100 } return t',
+  'let left = 3; const all = d.xs.map((x) => { while (left > 0) { left--; if (left % 2) return [x, left] } return x }); return [all, left]',
+]
+
 const programs = new Programs(Number(flags.seed))
-const bodies = [...methodCalls(), ...NAMED]
+const bodies = [...methodCalls(), ...NAMED, ...LOOPS]
 for (let i = 0; i < Number(flags.programs); i++) bodies.push(programs.program())
 const loops = new Loops(Number(flags.seed))
 for (let i = 0; i < Number(flags.loops); i++) bodies.push(loops.program())
