@@ -324,8 +324,10 @@ waits: the check is one comparison.
 
 A TypeScript worker finishes quick requests one after the other, so there is never a second one to hold back. To keep the
 reserve with them, it rests for a millisecond or a few after every ten or so, and what comes meanwhile waits in the queue. The
-other programs of the machine and the server's own health check get their turn then. Under full load this costs about a tenth
-of the requests, with thousands of connections a little more. A program that never rests itself gains nothing: the system gives it its part already.
+server's own health check gets its turn then. Under full load this costs about a tenth of the requests, on Bun with thousands
+of connections up to 15%. What another program gains depends on it: measured beside Bun, one that wants a third of a
+processor finished its work a fifth to a quarter sooner, one that needs very little hardly sooner, and one that never rests
+not at all.
 
 On a machine with more cores than workers the process never comes near 90%, however busy a worker is. So the server
 measures its workers too. When they answer nobody for more than a tenth of a second, because they have too much to do
