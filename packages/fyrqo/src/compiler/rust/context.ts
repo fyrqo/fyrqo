@@ -13,6 +13,8 @@ import { CONTEXT, notPortableBinding } from './rules/context.ts'
 
 /** What this module needs of the emitter. */
 export interface ContextEmitter {
+  /** Whether the variable `name` may get another value once the function `made` is made. */
+  changesLater(name: string, made: Node): boolean
   readonly ctx: Pick<EmitContext, 'bindings'>
   readonly fn: Pick<FnState, 'async'>
   fail(node: Node, refusal: Refusal): never
@@ -209,9 +211,12 @@ export function deferCall(em: ContextEmitter, e: Node, c: string, scope: Scope):
   }
   walk(arg)
   const clones = [...names]
-    .map((name) => scope.get(name))
     // Only the handler's own variables: a module constant is a call, read again inside the task.
-    .map((b) => {
+    .map((name) => {
+      const b = scope.get(name)
+      // An expression has its value now, and a function reads the variable when it runs.
+      if (b?.kind === 'value' && b.mutable && fnArg && em.changesLater(name, arg))
+        em.fail(arg, CONTEXT.deferChanges(name))
       if (b?.kind === 'value') return localOf(b.at)
       return b?.kind === 'ctx' || b?.kind === 'store' ? b.variable : undefined
     })

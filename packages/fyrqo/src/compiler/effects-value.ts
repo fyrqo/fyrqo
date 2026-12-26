@@ -127,3 +127,9 @@ export function addAll(value: Value, out: Set<string>, depth = 0): void {
   for (const thing of value.is) out.add(thing)
   if (value.items && depth < 4) addAll(value.items, out, depth + 1)
 }
+
+/** Adds what a value came out of, and what it holds did. */
+export function addFrom(value: Value, out: Set<string>, depth = 0): void {
+  for (const thing of value.from) out.add(thing)
+  if (value.items && depth < 4) addFrom(value.items, out, depth + 1)
+}

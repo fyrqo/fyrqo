@@ -56,6 +56,7 @@ import {
 import { growing } from './growing.ts'
 import { pageLocale } from './i18n.ts'
 import { isFresh, isPlain, knownOf } from './known.ts'
+import { browserOnly, changesLater } from './later.ts'
 import {
   BINDING_RESULTS,
   contextMember,
@@ -72,7 +73,7 @@ import {
   withContextFields,
 } from './members.ts'
 import { ident, isLocalized, variable } from './names.ts'
-import { isFn, literal } from './nodes.ts'
+import { isFn, literal, namesIn } from './nodes.ts'
 import { chainOf, specialIn } from './outline.ts'
 import { jsx } from './pages.ts'
 import { type Source, warnOfPassed } from './passed.ts'
@@ -141,6 +142,8 @@ export type Binding =
       boxed?: string
       source?: Source
       stays?: true
+      /** The parameters that one that stays changes: it gets a copy of each. */
+      changes?: ReadonlySet<number>
     }
   | { kind: 'builtin'; name: string }
   | { kind: 'rust'; path: string /** `#[fyrqo::export]` JSON wrapper. */; wrapper?: string }
@@ -159,7 +162,7 @@ export type Binding =
   | { kind: 'npm'; source: string; whole?: true }
   | { kind: 'enum' }
   /** A constant that stays JavaScript beside the program (`beside.ts`). */
-  | { kind: 'stays'; name: string; why?: PortableError }
+  | { kind: 'stays'; name: string; why?: PortableError; shared?: Refusal }
   | { kind: 'state'; rust: string; init: string }
   /** `preference()` from `fyrqo/store`: its `.value` is the reader's, read while rendering. */
   | { kind: 'preference'; name: string }
@@ -283,6 +286,8 @@ export interface EmitContext {
   tsOnly?: string[] | undefined
   /** The call of an expression that Rust refuses, where it can stay JavaScript beside the program. */
   beside?: Stay | undefined
+  /** Under which name code reads `value` again after `call` gave it to JavaScript beside the program. */
+  again?: (call: Node, value: Node, scope: Scope) => string | undefined
 }
 
 /** The name of the method that `e` calls, `forEach` of `list.forEach(…)`. */
@@ -316,6 +321,8 @@ export class Emitter {
   private waited = new Set<AnyNode>()
   /** The declarators whose text a loop adds to: see `growing.ts`. */
   private grows = new Set<AnyNode>()
+  /** The statements of the function. */
+  private body: Node[] | undefined
   /** The variables the function returns or throws, read at its first block. */
   private leaving: Set<unknown> | undefined
   /** The parts of chains being emitted: what is refused in one stays with the whole chain, not by itself. */
@@ -328,6 +335,10 @@ export class Emitter {
     readonly ctx: EmitContext,
     readonly fn: FnState,
   ) {}
+
+  changesLater(name: string, made: Node): boolean {
+    return changesLater(name, made, this.body ?? [])
+  }
 
   /** An emitter for work that runs apart from the function, such as what `ctx.defer` takes. */
   task(): Emitter {
@@ -650,7 +661,7 @@ export class Emitter {
         return this.fail(e, foreign(name, b))
       case 'stays':
         if (b.why) throw b.why
-        return this.fail(e, BESIDE.constant(name))
+        return this.fail(e, b.shared ?? BESIDE.constant(name))
       case 'closure':
         return this.fail(e, LANGUAGE.functionName(name))
       case 'field':
@@ -790,6 +801,8 @@ export class Emitter {
       const special = fn.stays && specialIn(this, arg, scope)
       if (special)
         this.fail(arg, BESIDE.passed(this.sourceOf(special, 'it'), unwrapTs(e.callee).name))
+      if (fn.changes?.has(i) && this.ctx.again?.(e, arg, scope))
+        this.fail(arg, BESIDE.shared(this.sourceOf(arg, 'it'), unwrapTs(e.callee).name, 'is given'))
     }
     while (args.length < fn.params) args.push({ op: 'undefined' })
     const waits = fn.async || fn.stays === true
@@ -993,6 +1006,12 @@ export class Emitter {
       if (name === 'signal') return this.args(e, scope)[0] ?? { op: 'undefined' }
       const f = unwrapTs(e.arguments[0])
       if (!isFn(f)) this.fail(e, COMPONENTS.computedFunction())
+      // Its value is taken here, and JavaScript takes it when somebody reads it.
+      for (const read of namesIn(f)) {
+        const b = scope.get(read)
+        if (b?.kind === 'value' && b.mutable && changesLater(read, f, this.body ?? [], browserOnly))
+          this.fail(e, CONTEXT.deferChanges(read, true))
+      }
       return this.fnBodyValue(f, scope)
     }
     if (IGNORED_CALLS.has(name))
@@ -1388,6 +1407,7 @@ export class Emitter {
   /** What the statements of a block do. */
   steps(stmts: Node[], scope: Scope): Step[] {
     this.leaving ??= leavingNames(stmts)
+    this.body ??= stmts
     for (const declarator of growing(stmts)) this.grows.add(declarator)
     return stmts.flatMap((s) => this.stmt(s, scope))
   }
