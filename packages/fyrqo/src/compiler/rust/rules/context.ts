@@ -131,7 +131,7 @@ export const CONTEXT = {
     () => 'The function given to `ctx.defer` takes no parameters.',
   ),
   deferChanges: refused(
-    '`ctx.defer()` with a variable that changes after that',
+    '`ctx.defer()` or `computed()` with a variable that changes after that',
     'let a = 1; ctx.defer(async () => { await load(a) }); a = 2',
     (name: string) =>
       `\`${name}\` changes after this function is made, which runs later and would see that. Give it a copy: \`const now = ${name}\`.`,

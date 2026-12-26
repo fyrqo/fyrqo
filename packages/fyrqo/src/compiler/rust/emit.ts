@@ -59,7 +59,7 @@ import {
 import { growing } from './growing.ts'
 import { pageLocale } from './i18n.ts'
 import { isFresh, isPlain, knownOf } from './known.ts'
-import { changesLater } from './later.ts'
+import { browserOnly, changesLater, namesIn } from './later.ts'
 import { keeping, keptIn } from './loop-reads.ts'
 import {
   BINDING_RESULTS,
@@ -1030,6 +1030,12 @@ export class Emitter {
       if (name === 'signal') return this.args(e, scope)[0] ?? { op: 'undefined' }
       const f = unwrapTs(e.arguments[0])
       if (!isFn(f)) this.fail(e, COMPONENTS.computedFunction())
+      // Its value is taken here, and JavaScript takes it when somebody reads it.
+      for (const read of namesIn(f)) {
+        const b = scope.get(read)
+        if (b?.kind === 'value' && b.mutable && changesLater(read, f, this.body ?? [], browserOnly))
+          this.fail(e, CONTEXT.deferChanges(read))
+      }
       return this.fnBodyValue(f, scope)
     }
     if (IGNORED_CALLS.has(name))
