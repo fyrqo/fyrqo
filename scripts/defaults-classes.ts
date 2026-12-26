@@ -519,6 +519,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   ENV_BUN: fixed(ENV_NAME),
   BESIDE_SOCKET_ENV: fixed('Between a Rust server and the Bun it starts, which ship together.'),
   BESIDE_SHARE_ENV: fixed('Between a Rust server and the Bun it starts, which ship together.'),
+  BESIDE_LAST_WORDS: fixed(
+    'The end of a program that is gone already. Only one that has started another one takes that long.',
+  ),
   BESIDE_START_TIMEOUT: fixed(
     'Ends the start of a Rust server whose JavaScript never gets ready. Loading modules takes less than a second.',
   ),

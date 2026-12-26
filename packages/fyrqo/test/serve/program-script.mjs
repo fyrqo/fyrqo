@@ -2,6 +2,7 @@
  * A program of the tests that a server starts and calls (`serve/program.ts`, `crates/fyrqo-server/src/beside/turns.rs`):
  * each unit gives the bytes of the answer, from the JSON of its arguments. The tests put the path of Bun before it.
  */
+import { spawn } from 'node:child_process'
 import { writeSync } from 'node:fs'
 import { connect } from 'node:net'
 
@@ -22,6 +23,11 @@ const units = {
     say('app.duo:3: list index 7 outside range\n')
     say('  called from app.duo:9\n  called from fyrqo-main.duo:4\n')
     process.exit(1)
+  },
+  /** Leaves a process behind that has its standard error. */
+  leave() {
+    spawn('sleep', ['8'], { stdio: ['ignore', 'ignore', 2], detached: true }).unref()
+    units.stop()
   },
   flood(args) {
     for (let i = 0; i < Number(args[0]); i++) say(`line ${i}\n`)

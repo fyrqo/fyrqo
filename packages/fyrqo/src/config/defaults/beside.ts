@@ -14,6 +14,11 @@ export const BESIDE_SOCKET_ENV = 'FYRQO_BESIDE_SOCKET'
 export const BESIDE_SHARE_ENV = 'FYRQO_BESIDE_SHARE'
 /** Milliseconds Bun has to load the app's JavaScript and connect. A server whose Bun takes longer does not start. */
 export const BESIDE_START_TIMEOUT = 30_000
+/**
+ * Milliseconds a program beside the server has from the end of its socket or process until its last words are there. One
+ * that it has started can hold its output open for longer.
+ */
+export const BESIDE_LAST_WORDS = 1000
 /** Bytes the arguments of one call take at most, and its result. */
 export const BESIDE_FRAME_BYTES = 32 * 1024 * 1024
 /** Names of errors from JavaScript that a Rust server keeps. An error with one more is an `Error`. */

@@ -20,7 +20,7 @@ const QUEUE: usize = 256;
 /// Frames up to this size are written together.
 const TOGETHER: usize = 64 * 1024;
 /// How long a process whose socket is closed has to end by itself: then the log says how it ended.
-pub(super) const LAST_WORDS: Duration = Duration::from_secs(1);
+pub(super) const LAST_WORDS: Duration = Duration::from_millis(d::BESIDE_LAST_WORDS);
 
 /// One process of a program.
 pub(super) struct Runner {
