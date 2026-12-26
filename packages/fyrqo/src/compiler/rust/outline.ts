@@ -15,6 +15,8 @@ export interface Outline {
   code: string
   /** The Rust values of its parameters. */
   values: string[]
+  /** What each of them is in the code. */
+  given: AnyNode[]
   /** The names of the module that it uses. */
   uses: string[]
   label: string
@@ -106,6 +108,7 @@ class Impossible extends Error {}
 /** Takes one expression out. */
 class Taking {
   readonly values: string[] = []
+  readonly given: AnyNode[] = []
   readonly uses = new Set<string>()
   waits = false
   /** How many functions of the expression the walk is in. What they read, they may read later. */
@@ -130,6 +133,7 @@ class Taking {
 
   private parameter(at: AnyNode, code: string, key?: string): void {
     const name = `$${this.values.push(code) - 1}`
+    this.given.push(at)
     this.edits.push({ start: at.start, end: at.end, text: key ? `${key}: ${name}` : name })
   }
 
@@ -281,13 +285,14 @@ export function outline(
     if (error instanceof Impossible) return error.message
     throw error
   }
-  const { values, uses, waits } = taking
+  const { values, given, uses, waits } = taking
   const params = values.map((_, i) => `$${i}`).join(', ')
   const label = em.ctx.source.slice(node.start, node.end).replace(/\s+/g, ' ')
   const body = taking.text(node)
   return {
     code: `${waits ? 'async ' : ''}(${params}) => ${unused ? `{ ${body} }` : `(${body})`}`,
     values,
+    given,
     uses: [...uses],
     label: label.length > LABEL_WIDTH ? `${label.slice(0, LABEL_WIDTH - 1)}…` : label,
   }
