@@ -10,16 +10,15 @@ import {
   type Json,
   type Limit,
   list,
+  NONE,
+  NOT_ONE,
+  NOTHING,
   quote,
 } from './validator-nodes.ts'
 
 /** JSON as an expression. In a literal `__proto__` would name the prototype; in JSON it is a field. */
 const literal = (json: string): string =>
   json.includes('__proto__') ? `JSON.parse(${quote(json)})` : json
-
-const NOTHING = 'Value not allowed'
-const NONE = 'Does not match any allowed schema'
-const NOT_ONE = 'Expected exactly one matching schema'
 
 /** The schemas for the same value: each gets what the one before it made of it. */
 function jsOthers(n: CheckNode): string[] {
@@ -206,18 +205,17 @@ function rust(name: string, n: CheckNode): string {
   return `${out.join('')}v}`
 }
 
-/** Produce the entry registration from the actual operation schemas of the selected service, but those to `skip`. */
-export function validatorCode(
+/** Writes a check for each of the distinct schemas in `operations`, but those to `skip`. `roots`: the name by schema. */
+export function checksOf(
   operations: Json,
-  target: 'js' | 'rust',
+  write: (name: string, node: CheckNode) => string,
   skip: (schema: Json) => boolean = () => false,
-): string {
+): { emitted: string[]; roots: Map<string, string> } {
   const roots = new Map<string, string>()
   const emitted: string[] = []
-  const print = target === 'rust' ? rust : js
   const nodes = new CheckNodes((node) => {
     const name = `v${emitted.length}`
-    emitted.push(print(name, node))
+    emitted.push(write(name, node))
     return name
   })
   for (const op of Object.values(operations)) {
@@ -232,6 +230,16 @@ export function validatorCode(
       roots.set(quote(raw), nodes.of(raw))
     }
   }
+  return { emitted, roots }
+}
+
+/** Produce the entry registration from the actual operation schemas of the selected service, but those to `skip`. */
+export function validatorCode(
+  operations: Json,
+  target: 'js' | 'rust',
+  skip: (schema: Json) => boolean = () => false,
+): string {
+  const { emitted, roots } = checksOf(operations, target === 'rust' ? rust : js, skip)
   if (!roots.size) return ''
   const code = emitted.join('\n')
   if (target === 'js')

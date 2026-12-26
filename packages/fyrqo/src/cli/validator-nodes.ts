@@ -49,6 +49,10 @@ export interface CheckNode {
   extra: string | false | undefined
 }
 
+export const NOTHING = 'Value not allowed'
+export const NONE = 'Does not match any allowed schema'
+export const NOT_ONE = 'Expected exactly one matching schema'
+
 export const quote = (value: unknown): string => JSON.stringify(value)
 
 export const list = (v: unknown): string[] =>

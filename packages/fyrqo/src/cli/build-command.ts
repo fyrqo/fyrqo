@@ -2,11 +2,12 @@
  * `fyrqo build`: one app, or with `services` (RFC 0031 §3) each service into `dist/<name>/` (`fyrqo build billing`
  * builds one), each deployable alone with its adapter.
  */
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { builtEndpoints, endpointRules } from '#adapters/utils/endpoints'
 import { BUILD_REPORT, CACHE_IMMUTABLE, SBOM_FILE } from '#config/defaults'
 import { SERVICE_DOCUMENT_FILE, SERVICE_FILE } from '#config/defaults-services'
+import { isRecord } from '#config/guards'
 import { localizedRules } from '#i18n/static'
 import type { RouteDef } from '#router'
 import { buildRules } from '#router/rules'
@@ -14,7 +15,7 @@ import type { I18nOptions, RulesByPath } from '#spec'
 import { sharedInConfig } from './addresses.ts'
 import { type BuildResult, build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
-import type { ConfigOverrides, ResolvedConfig } from './config.ts'
+import type { Adapter, ConfigOverrides, ResolvedConfig } from './config.ts'
 import { type MissingStyles, missingStylesNotes, pageStyleCheck } from './css-missing.ts'
 import { tauriIcons } from './icons.ts'
 import { saidSchedules } from './job-apps.ts'
@@ -155,6 +156,19 @@ function sayMissing(
   for (const note of notes) warn(note)
 }
 
+/** What builds a server in Duoryn. It fails where none runs, before anything is built. */
+async function inDuoryn(config: ResolvedConfig) {
+  const build = await import('./duo-build.ts')
+  build.checkDuorynServer(config)
+  return build
+}
+
+/** The adapter of a build whose config names none. */
+const ownAdapter = async (rust: boolean): Promise<Adapter> =>
+  rust
+    ? (await import('#adapters/rust')).rustAdapter()
+    : (await import('#adapters/bun')).bunAdapter()
+
 /** Every step of a build, with `output` as the output folder. */
 async function buildInto(
   output: Output,
@@ -164,22 +178,19 @@ async function buildInto(
   started: number,
 ): Promise<BuildResult> {
   const config = { ...app, outDir: output.dir }
-  const { root } = config
+  const { root, og } = config
   const log = (m: string): void => console.log(`  ${output.final(m)}`)
   const warn = (m: string): void => console.warn(`  ${output.final(m)}`)
   const mode = options.report ?? BUILD_REPORT
   const progress = (phase: string) =>
     log(`[${Math.round(performance.now() - started)} ms] ${phase}…`)
+  const duoryn = config.backend.runtime === 'duoryn' ? await inDuoryn(config) : undefined
   const { result, loading } = await compile(config, mode, progress, log)
   const report = buildReport(mode, log, result.routeSizes, loading)
   for (const use of result.hookIslands) log(hookNote(use))
   checkBudgets(config, result, log, mode === 'files')
   const rust = config.backend.runtime === 'rust'
-  const adapter =
-    config.adapter ??
-    (rust
-      ? (await import('#adapters/rust')).rustAdapter()
-      : (await import('#adapters/bun')).bunAdapter())
+  const adapter = config.adapter ?? duoryn?.duorynAdapter() ?? (await ownAdapter(rust))
   const isStatic = adapter.name === 'fyrqo/adapters/static'
   const { serverEntry, clientDir } = result
   const schedules = await saidSchedules(config)
@@ -192,7 +203,6 @@ async function buildInto(
   report.routes(routes, config.app.rules, isStatic)
   for (const note of [storeObjectNote(config.app.cache), refusedPolicies(root, result)])
     if (note) warn(note)
-  const { og } = config
   const styleCheck =
     config.css.missing && result.pageStyles && pageStyleCheck(result.pageStyles, clientDir)
   const rendering = styleCheck ? styleCheck.beside(report) : report
@@ -227,6 +237,10 @@ async function buildInto(
   // Before the adapter, which can write outside the output folder (`.vercel/output`). A static site gets its pages there.
   if (!isStatic) checkPages()
   const icon = config.icon
+  if (duoryn) {
+    progress('compiling the server in Duoryn')
+    await duoryn.buildDuoryn(config, serverEntry, log)
+  }
   progress(`packaging with ${adapter.name}`)
   await adapter.build({
     ...(isStatic ? { report: rendering, ...(og?.site ? { ogSite: og.site } : {}) } : {}),
@@ -261,7 +275,7 @@ async function buildInto(
     },
     ...(icon ? { icons: { tauri: (dir: string) => tauriIcons(icon, dir, root) } } : {}),
     ...(previews ? { previews } : {}),
-    backend: { runtime: config.backend.runtime },
+    backend: { runtime: rust ? 'rust' : 'ts' },
     images: {
       loader: config.images.loader,
       widths: config.images.widths,

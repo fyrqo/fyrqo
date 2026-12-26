@@ -1,6 +1,6 @@
 /**
  * Running what `fyrqo build` wrote: `fyrqo start` and `start()` of `fyrqo/serve` (RFC 0031 §3). A build folder is
- * served with the server options its build wrote, on the TypeScript server (Bun, Node or Deno) or its Rust binary.
+ * served with the server options its build wrote, on the TypeScript server (Bun, Node or Deno), its Rust binary or its server in Duoryn.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -76,7 +76,7 @@ function builtService(dir: string, name: string): Built {
   const runtime = typeof facts.runtime === 'string' ? facts.runtime : 'ts'
   if (!RUNTIMES.some((known) => known === runtime))
     throw new Error(
-      `[fyrqo] The service "${name}" was built for the runtime "${runtime}", which this version of Fyrqo does not know (it runs ${RUNTIMES.join(' and ')}). Build it again with \`fyrqo build ${name}\`, or start it with the version of Fyrqo that built it.`,
+      `[fyrqo] The service "${name}" was built for the runtime "${runtime}", which this version of Fyrqo does not know (it runs ${RUNTIMES.join(', ')}). Build it again with \`fyrqo build ${name}\`, or start it with the version of Fyrqo that built it.`,
     )
   return {
     runtime,
@@ -92,6 +92,7 @@ export async function startBuild(
   env: Record<string, string> = {},
 ): Promise<Running> {
   if (built.runtime === 'rust') return startRust(dir, built.binary, argv, env)
+  if (built.runtime === 'duoryn') return startDuoryn(dir, argv, env)
   const entry = join(dir, 'server', 'entry.js')
   if (!existsSync(entry))
     throw new Error(`[fyrqo] No server build in ${dir}: run \`fyrqo build\` first.`)
@@ -123,10 +124,35 @@ async function startRust(
   const file = join(dir, 'server', process.platform === 'win32' ? `${binary}.exe` : binary)
   if (!existsSync(file))
     throw new Error(`[fyrqo] No Rust server in ${dir}: run \`fyrqo build --runtime rust\` first.`)
+  return startProgram(file, [], dir, argv, { ...env, FYRQO_DIST: dir })
+}
+
+/** The server in Duoryn of a build: its entry starts the program, and the processes with the JavaScript. */
+async function startDuoryn(
+  dir: string,
+  argv: readonly string[],
+  env: Record<string, string>,
+): Promise<Running> {
+  const entry = join(dir, 'index.js')
+  if (!existsSync(entry))
+    throw new Error(
+      `[fyrqo] No server in Duoryn in ${dir}: run \`fyrqo build --runtime duoryn\` first.`,
+    )
+  return startProgram(process.versions.bun ? process.execPath : 'bun', [entry], dir, argv, env)
+}
+
+/** Runs a server that is a program of its own, for as long as this process runs. */
+async function startProgram(
+  command: string,
+  before: readonly string[],
+  dir: string,
+  argv: readonly string[],
+  env: Record<string, string>,
+): Promise<Running> {
   const deployed = withDeployArgs(builtOptions(dir), argv)
   const { spawn } = await import('node:child_process')
-  const child = spawn(file, [...argv], {
-    env: { ...process.env, ...env, FYRQO_DIST: dir },
+  const child = spawn(command, [...before, ...argv], {
+    env: { ...process.env, ...env },
     stdio: 'inherit',
   })
   const remove = onEachSignal((signal) => child.kill(signal))
@@ -168,7 +194,7 @@ function listening({ name, dir, argv }: Started): ListeningApp {
 
 /**
  * Launches the built service `name` (`dist/<name>/`, from `fyrqo build`) in this process: the TypeScript server with
- * its `serveOptions`, or its Rust binary. Its port, host and TLS are the config's; `argv` and `PORT` / `HOST` win.
+ * its `serveOptions`, or its server in Rust or Duoryn. Its port, host and TLS are the config's; `argv` and `PORT` / `HOST` win.
  * A second service needs an address of its own: `argv: ['--port', '4000']`, or a `port` in the config.
  */
 export async function start(name: string, options: StartOptions = {}): Promise<Running> {

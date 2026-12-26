@@ -1396,9 +1396,10 @@ export async function build(
   // The dev server already serves public/ directly. Avoid cloning its contents on every save.
   if (!dev)
     copyPublic(config.publicDir, clientDir, config.publicAssets, options.loading?.publicAssets)
+  const { runtime } = config.backend
   await writePluginFiles(config.plugins, clientDir, {
     root: config.root,
-    runtime: config.backend.runtime,
+    runtime: runtime === 'duoryn' ? 'ts' : runtime,
     dev,
   })
   // 10. Images: encoded through the cache (dev encodes each one when it is first requested).

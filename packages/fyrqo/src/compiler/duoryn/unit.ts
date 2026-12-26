@@ -7,7 +7,8 @@ import type { Types } from '../targets/checker.ts'
 import { PortableError } from '../targets/errors.ts'
 import type { Fn, Value } from '../targets/form.ts'
 import type { Refusal } from '../targets/rule.ts'
-import type { Type } from '../targets/types.ts'
+import { ANSWER, type Type } from '../targets/types.ts'
+import { endpointOf, endpointsOf, functionIn, type Input } from './endpoint.ts'
 import { type Found, isFound, linkOf, type Source } from './links.ts'
 import { paramTypes } from './print.ts'
 import { DUORYN, shared } from './rules.ts'
@@ -31,6 +32,15 @@ export interface Known {
   /** All functions that it calls. */
   readonly uses: ReadonlySet<string>
   throws: boolean
+  /** Of an endpoint: the checked inputs that it takes. */
+  readonly inputs?: readonly Input[]
+}
+
+/** What a file is compiled with when a server in Duoryn has its endpoints. */
+export interface Serving {
+  readonly endpoints: boolean
+  /** The path in the form of what a name of a `.duo` file is, and how many parameters it has. */
+  duo(source: string, name: string): { path: string; params: number } | undefined
 }
 
 /** What may let an error out of the form: its own `throw`s, and the functions that it calls. */
@@ -66,12 +76,18 @@ export class Unit {
     readonly types: Types,
     /** The one name that a function or a constant of any file has in the form. */
     private readonly pathOf: (found: Found) => string,
+    private readonly serving?: Serving,
   ) {
     const { functions, constants } = source.scan
+    const endpoints = new Set(serving?.endpoints ? endpointsOf(source.scan).values() : [])
+    for (const item of endpoints)
+      this.attempt(item.name, () => this.known.set(item.name, this.endpoint(item)))
     for (const item of functions.values())
-      this.attempt(item.name, () => this.known.set(item.name, this.walk(item)))
+      if (!endpoints.has(item))
+        this.attempt(item.name, () => this.known.set(item.name, this.walk(item)))
     for (const item of constants.values())
-      this.attempt(item.name, () => this.values.set(item.name, this.constant(item)))
+      if (!endpoints.has(item))
+        this.attempt(item.name, () => this.values.set(item.name, this.constant(item)))
   }
 
   /** The one name that `name` of this file has in the form. */
@@ -130,7 +146,16 @@ export class Unit {
     for (const name of answers) scope.set(name, { kind: 'builtin', name })
     for (const name of topNames(this.source.scan))
       scope.set(name, this.binding({ in: this.source, name }))
-    for (const name of imports.keys()) {
+    for (const [name, { source, imported = '' }] of imports) {
+      const duo = this.serving?.duo(source, imported)
+      if (duo) {
+        scope.set(name, { kind: 'fn', async: true, ...duo })
+        continue
+      }
+      if (this.serving && source === 'fyrqo/server' && imported === 'json') {
+        scope.set(name, { kind: 'builtin', name: imported })
+        continue
+      }
       const link = linkOf(this.source, name)
       scope.set(name, link && isFound(link) ? this.binding(link) : { kind: 'npm', source: name })
     }
@@ -181,6 +206,16 @@ export class Unit {
     if (fn.params.length > 16) this.refuse(DUORYN.manyParams(), at)
     const params = paramTypes(fn, signature.params)
     return { fn, params, gives: signature.gives, uses: ctx.uses, ...risksOf(fn) }
+  }
+
+  private endpoint({ name, node }: Item): Known {
+    const refuse = (refusal: Refusal, at: number): never => this.refuse(refusal, at)
+    const of = functionIn(this.source.scan, node, refuse)
+    this.check(of)
+    const ctx = this.context()
+    const { fn, inputs } = this.walked(() => endpointOf(ctx, this.scope(), of, name, refuse))
+    const params = inputs.map(({ at }) => this.types.at(at) ?? this.refuse(DUORYN.unfinished(), at))
+    return { fn, inputs, params, gives: ANSWER, uses: ctx.uses, ...risksOf(fn), throws: true }
   }
 
   private constant({ at, node }: Item): { value: Value; type: Type } {

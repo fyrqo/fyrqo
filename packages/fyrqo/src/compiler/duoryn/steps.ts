@@ -194,6 +194,9 @@ function leave(p: Printer, out: Out): string[] {
 }
 
 function returned(p: Printer, { value, ending }: Extract<Step, { op: 'return' }>): string[] {
+  // An endpoint may answer with an error that it does not throw. A `try` around it does not get that one.
+  if (value?.op === 'error' && p.gives?.is === 'answer')
+    return p.tries ? p.refuse(DUORYN.errorValue()) : p.thrown(failure(p, value.error))
   if (ending.from !== 'body') return [p.returned(value)]
   // The callback of `forEach`, whose value nobody takes.
   if (!p.loops.some(({ label }) => label === ending.label)) p.refuse(DUORYN.callbackReturn())

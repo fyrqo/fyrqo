@@ -475,10 +475,15 @@ test('every rule has an example, which it refuses at its line', async () => {
 
 test('nothing else of the compiler loads the type checker', () => {
   const src = join(root, 'src')
+  // A server in Duoryn is built by these, which its build alone imports, with `import()`.
+  const own = ['cli/duo-server.ts', 'cli/validator-duoryn.ts']
   const loads = [...new Bun.Glob('**/*.{ts,tsx}').scanSync(src)].filter(
     (file) =>
       !file.replaceAll('\\', '/').startsWith('compiler/duoryn/') &&
-      /from '[^']*(\/duoryn\/[^']*|\/checker\.ts)'/.test(readFileSync(join(src, file), 'utf8')),
+      !own.includes(file.replaceAll('\\', '/')) &&
+      /from '[^']*(\/duoryn\/[^']*|\/checker\.ts|duo-server\.ts)'/.test(
+        readFileSync(join(src, file), 'utf8'),
+      ),
   )
   expect(loads.map((file) => relative(src, join(src, file)))).toEqual([])
   const manifest: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
