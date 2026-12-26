@@ -1,6 +1,8 @@
-import type { PageProps } from 'fyrqo'
+import type { HeadData, PageProps } from 'fyrqo'
 import { error, type RequestContext, redirect } from 'fyrqo/server'
 import { linesOf } from '../../lib/desk.ts'
+
+export const head: HeadData = { title: 'Desk' }
 
 /** JavaScript, for a page that Rust renders. */
 export async function loader(ctx: RequestContext) {
@@ -31,7 +33,9 @@ export default function Desk({ data, form }: PageProps<'/desk'>) {
           <li>{line}</li>
         ))}
       </ul>
-      <input name="text" />
+      <label>
+        Text <input name="text" />
+      </label>
       <output>{form?.saved.join(', ')}</output>
     </form>
   )
