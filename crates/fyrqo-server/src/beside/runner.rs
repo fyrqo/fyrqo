@@ -2,8 +2,10 @@
 
 use super::process::{Process, Program};
 use super::routes;
+use super::turns::Turn;
 use fyrqo::defaults as d;
 use std::collections::HashMap;
+use std::process::ExitStatus;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
@@ -20,7 +22,7 @@ const TOGETHER: usize = 64 * 1024;
 /// How long a process whose socket is closed has to end by itself: then the log says how it ended.
 pub(super) const LAST_WORDS: Duration = Duration::from_secs(1);
 
-/// One process of a program, which is started again when it ends.
+/// One process of a program.
 pub(super) struct Runner {
     program: Arc<Program>,
     /// `server.restartDelay`: the first pause before it is started again.
@@ -41,14 +43,24 @@ pub(super) struct Line {
     pub calls: Arc<Calls>,
     /// How many calls are at work there: each has a clone of its own ([`AtWork`]).
     at_work: Arc<AtomicUsize>,
+    /// Lets the process end by itself, as nothing needs it.
+    pub rest: CancellationToken,
+    /// Ends it at once, whatever it does.
+    pub kill: CancellationToken,
+    /// Its process is gone, and its place is free.
+    pub closed: CancellationToken,
 }
 
 /// Counts a call for its process, from the moment that it was chosen.
-pub(super) struct AtWork(Arc<AtomicUsize>);
+pub(super) struct AtWork {
+    count: Arc<AtomicUsize>,
+    /// Where a process has one call at a time: its turn, which is over with the call.
+    _turn: Option<Turn>,
+}
 
 impl Drop for AtWork {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Relaxed);
+        self.count.fetch_sub(1, Relaxed);
     }
 }
 
@@ -57,9 +69,9 @@ impl Line {
         self.at_work.load(Relaxed)
     }
 
-    pub fn takes_one(&self) -> AtWork {
+    pub fn takes_one(&self, turn: Option<Turn>) -> AtWork {
         self.at_work.fetch_add(1, Relaxed);
-        AtWork(self.at_work.clone())
+        AtWork { count: self.at_work.clone(), _turn: turn }
     }
 
     /// Whether its process still takes calls.
@@ -79,12 +91,23 @@ pub(super) struct Calls(Mutex<Open>);
 
 #[derive(Default)]
 pub(super) struct Open {
-    last: u32,
+    number: u32,
     waiting: HashMap<u32, Unanswered>,
     /// The routes at work. A number is free again once both sides are done with it.
     pub routes: routes::Open,
     /// The process has ended.
     over: bool,
+    /// What a program said at its end, for the call that it had.
+    pub last: Option<Last>,
+}
+
+/// The end of a process that has one call at a time.
+#[derive(Default)]
+pub(super) struct Last {
+    /// What it wrote to standard error since its last call.
+    pub said: String,
+    /// `None`: it had to be killed.
+    pub status: Option<ExitStatus>,
 }
 
 /// A call that its process has not answered.
@@ -114,11 +137,11 @@ impl Calls {
         }
         // 0 is the process's own, and the highest bit is for routes.
         let after = |call: u32| (call.wrapping_add(1) & !routes::ROUTE).max(1);
-        let mut call = after(open.last);
+        let mut call = after(open.number);
         while open.waiting.contains_key(&call) {
             call = after(call);
         }
-        open.last = call;
+        open.number = call;
         let (sender, answer) = oneshot::channel();
         open.waiting.insert(call, Unanswered { to: Some(sender), at_work });
         Some((call, Waiting { calls: self.clone(), call, answer }))
@@ -139,11 +162,15 @@ impl Calls {
     }
 
     /// Every call that waits fails, and no other begins.
-    fn end(&self) {
+    fn end(&self, last: Option<Last>) {
         let mut open = self.open();
         open.over = true;
-        open.waiting.clear();
+        open.last = last;
         open.routes.end();
+        let waiting = std::mem::take(&mut open.waiting);
+        // Outside the lock: a turn that ends gives its process away.
+        drop(open);
+        drop(waiting);
     }
 }
 
@@ -181,7 +208,8 @@ impl Runner {
         })
     }
 
-    /// Starts the process and waits until it is ready. From then on it is started again when it ends.
+    /// Starts the process and waits until it is ready. From then on it is started again when it ends, unless the
+    /// program has one call at a time: then the next call does it.
     ///
     /// # Errors
     /// Why it does not run, and what to do.
@@ -213,16 +241,24 @@ impl Runner {
     /// Opens the way for calls. What they send comes out of what this returns.
     fn open(&self) -> mpsc::Receiver<Frame> {
         let (frames, sent) = mpsc::channel(QUEUE);
-        let line = Line { frames, calls: Arc::default(), at_work: Arc::default() };
+        let line = Line {
+            frames,
+            calls: Arc::default(),
+            at_work: Arc::default(),
+            rest: CancellationToken::new(),
+            kill: CancellationToken::new(),
+            closed: CancellationToken::new(),
+        };
         *self.line.write().unwrap_or_else(PoisonError::into_inner) = Some(line);
         sent
     }
 
     /// Closes it: calls get a 503 from here on, and those that wait for an answer an error.
-    fn close(&self) {
+    fn close(&self, last: Option<Last>) {
         let line = self.line.write().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(line) = line {
-            line.calls.end();
+            line.calls.end(last);
+            line.closed.cancel();
         }
     }
 
@@ -234,6 +270,9 @@ impl Runner {
         loop {
             let since = Instant::now();
             let Some(ended) = self.serve(process, frames).await else { return };
+            if self.program.one_call {
+                return;
+            }
             // One that ran for a while did not fail at its start.
             if since.elapsed() >= longest {
                 pause = self.pause;
@@ -262,15 +301,11 @@ impl Runner {
         }
     }
 
-    /// Carries calls and answers until the process ends: how it did. `None` when the server stops, once it has ended.
+    /// Carries calls and answers until the process ends: how it did. `None` when it was to end, once it has.
     async fn serve(&self, mut process: Process, frames: mpsc::Receiver<Frame>) -> Option<String> {
-        let calls = self.line().map(|line| line.calls);
+        let line = self.line()?;
         let (read, write) = process.stream.take()?.into_split();
-        let answers = async {
-            if let Some(calls) = &calls {
-                read_answers(read, calls, self.program.name).await;
-            }
-        };
+        let answers = read_answers(read, &line.calls, self.program.name);
         let sending = async {
             // When it can't be written to, it has ended, and its last answers may still be there to read.
             let _keep = write_calls(write, frames).await;
@@ -279,14 +314,31 @@ impl Runner {
         let stops = tokio::select! {
             () = answers => false,
             () = sending => false,
+            () = line.kill.cancelled() => {
+                process.kill().await;
+                true
+            }
+            () = line.rest.cancelled() => true,
             () = self.stop.cancelled() => true,
         };
-        self.close();
         if stops {
+            self.close(None);
             process.end().await;
             return None;
         }
-        Some(process.ended(LAST_WORDS).await)
+        if !self.program.one_call {
+            self.close(None);
+            return Some(process.ended(LAST_WORDS).await.map_or_else(|why| why, |status| status.to_string()));
+        }
+        // Its call is told why it stopped.
+        let said = process.said.take();
+        let status = process.ended(LAST_WORDS).await.ok();
+        let said = match said {
+            Some(said) => said.rest().await,
+            None => String::new(),
+        };
+        self.close(Some(Last { said, status }));
+        Some(String::new())
     }
 }
 

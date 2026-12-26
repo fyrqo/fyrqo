@@ -43,6 +43,7 @@ import {
   routeHooks,
 } from './options.ts'
 import { functionBody, taking } from './print.ts'
+import type { Programs } from './programs.ts'
 import { boxedName, callsItself } from './recursion.ts'
 import { BUILD_FILE, exported, importOf, passedOn, type Reexport } from './reexports.ts'
 import { CONTEXT } from './rules/context.ts'
@@ -416,6 +417,8 @@ export interface EmitOptions {
   tsOnly?: string[]
   /** `#[fyrqo::export]` functions by `crate.name` → wrapper path. */
   rustExports?: Map<string, string>
+  /** The functions of the program beside the server. */
+  programs?: Programs
   /** Cloudflare bindings by name → kind, for `platform.env.X`. */
   bindings?: Record<string, string>
   /**
@@ -516,6 +519,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       if (options.rustExports && !wrapper) fail(MODULES.rustExport(src, imported))
       return { kind: 'rust', path: `${crate}::${imported}`, ...(wrapper ? { wrapper } : {}) }
     }
+    const program = options.programs?.binding(src, imported)
+    if (program) return program === 'missing' ? fail(MODULES.noExport(src, imported)) : program
     const relative = src.startsWith('.') || src.startsWith('/')
     const target = relative || options.packages ? options.resolve(scan, src) : undefined
     if (!target) {

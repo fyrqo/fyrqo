@@ -16,8 +16,10 @@ use tokio::time::Instant;
 mod process;
 mod routes;
 mod runner;
+mod turns;
 use process::Program;
 use runner::{AtWork, Frame, Line, Runner};
+pub(crate) use turns::Turns;
 
 /// A program beside the server, and every process of it.
 pub(crate) struct Beside {
@@ -31,8 +33,9 @@ fn away() -> Error {
 }
 
 impl Beside {
-    /// `file`: as the app names it, next to its program.
-    pub fn new(file: &str, bun: Option<String>, pause: Duration, processes: usize) -> Arc<Beside> {
+    /// `file`: as the app names it, next to its program. `share`: what this JavaScript may start of a program that the
+    /// server calls too ([`d::BESIDE_SHARE_ENV`]).
+    pub fn new(file: &str, bun: Option<String>, pause: Duration, processes: usize, share: String) -> Arc<Beside> {
         let file = crate::start::dist_dir().join("server").join(file);
         Beside::of(
             Program {
@@ -42,10 +45,12 @@ impl Beside {
                 // Bun sees that its input closes only between two turns of its loop. With this flag the system ends it
                 // also while it computes.
                 args: vec!["--no-orphans".into(), file.clone().into()],
+                env: vec![(d::BESIDE_SHARE_ENV, share)],
                 file,
                 limit: Duration::from_millis(d::BESIDE_START_TIMEOUT),
-                why: "Some code of this app is JavaScript, which runs in Bun beside the server",
+                why: "Some code of this app is JavaScript, which runs in Bun beside the server".into(),
                 help: format!("Install Bun where the server runs (https://bun.sh), or set {} to its path.", d::ENV_BUN),
+                one_call: false,
             },
             pause,
             processes,
@@ -80,7 +85,7 @@ impl Beside {
     fn line(&self) -> fyrqo::Result<(Line, AtWork)> {
         let open = self.runners.iter().filter_map(|runner| runner.line()).filter(Line::is_open);
         let line = open.min_by_key(Line::at_work).ok_or_else(away)?;
-        let at_work = line.takes_one();
+        let at_work = line.takes_one(None);
         Ok((line, at_work))
     }
 

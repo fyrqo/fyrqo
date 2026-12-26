@@ -398,6 +398,22 @@ fn an_error_value_reads_as_in_javascript() {
 }
 
 #[test]
+fn the_error_of_a_duoryn_function_says_whether_it_stopped() {
+    let error = |cause: Option<String>| Error::Thrown { name: "DuorynError", message: "no price".into(), cause };
+    assert_eq!(error(None).failed(), Some(false));
+    assert_eq!(error(Some("exit status: 1".into())).failed(), Some(true));
+    for other in [denied(), fyrqo::other("x"), Error::Thrown { name: "Error", message: "x".into(), cause: None }] {
+        assert_eq!(other.failed(), None);
+        assert!(caught(other).get("failed").is_nullish());
+    }
+    let stopped = caught(error(Some("exit status: 1".into())));
+    assert_eq!(stopped.to_json().unwrap(), r#"{"failed":true,"name":"DuorynError"}"#);
+    // Also after it was thrown again.
+    assert_eq!(thrown(&stopped).failed(), Some(true));
+    assert_eq!(thrown(&stopped).failed(), Some(true));
+}
+
+#[test]
 fn an_error_value_is_thrown_again_as_it_was() {
     let v = caught(login());
     for _ in 0..2 {

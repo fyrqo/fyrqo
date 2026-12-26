@@ -1,10 +1,20 @@
 /** What a build does with the languages of `index.ts`: it opens each one, and knows none by name. */
 import type { BunPlugin } from 'bun'
+import type { ProgramOptions } from '#compiler/rust'
 import type { ResolvedConfig } from '../config.ts'
 import type { CrateInfo } from '../crates.ts'
-import { placeOf } from './hosts.ts'
+import { isNative } from '../runtimes.ts'
+import { hostOf, placeOf } from './hosts.ts'
 import { LANGUAGES } from './index.ts'
-import { type Choice, choose, HOSTS, type Language, NoForm, type Place } from './matrix.ts'
+import {
+  type Choice,
+  choiceLine,
+  choose,
+  HOSTS,
+  type Language,
+  NoForm,
+  type Place,
+} from './matrix.ts'
 
 /** The build that a language is opened for. */
 export interface LanguageUse {
@@ -37,6 +47,57 @@ export interface LanguageBuild {
   written?: () => void
   /** The lines that say how each file runs. */
   lines?: () => string[]
+}
+
+/** A language's program beside a compiled server. */
+export interface ServerProgram {
+  /** What the compiler has to know of it. */
+  options: ProgramOptions
+  /** Resolves its imports in the JavaScript that runs beside the server, which calls the same program. */
+  plugin: () => BunPlugin
+  /**
+   * Writes the program to `dir`, the folder of the server, with the modules that the compiled code calls and those of
+   * the JavaScript. `on`: the host, for an error. Returns the names of its files.
+   */
+  write: (called: readonly string[], dir: string, on: string) => Promise<string[]>
+}
+
+/** The program that a compiled server of this build calls, with its form. */
+export interface ChosenProgram extends ServerProgram {
+  /** Writes it, and says how each file runs. */
+  build: (called: readonly string[], dir: string) => Promise<string[]>
+}
+
+/**
+ * The program for the Rust server of a build, or `undefined` where its functions have another form. An app that runs as
+ * TypeScript asks whether all of it compiles: a Rust server calls such a function on every system, by itself or through
+ * the JavaScript beside it.
+ */
+export async function programOf(
+  config: ResolvedConfig,
+  languages: readonly Language[] = LANGUAGES,
+): Promise<ChosenProgram | undefined> {
+  const language = languages.find(({ program }) => program)
+  if (!language?.program) return undefined
+  const compiled = isNative(config.backend.runtime)
+  if (compiled && hostOf(config) !== 'rust') return undefined
+  let choice: Choice | undefined
+  try {
+    choice = compiled ? choose(language, placeOf(config)) : undefined
+  } catch (error) {
+    // The compiler says it of the code that calls one.
+    if (error instanceof NoForm) return undefined
+    throw error
+  }
+  if (choice && choice.form !== 'program') return undefined
+  const program = await language.program(config)
+  return {
+    ...program,
+    build: async (called, dir) => {
+      const files = await program.write(called, dir, HOSTS.rust)
+      return choice ? files.map((file) => choiceLine(file, choice)) : []
+    },
+  }
 }
 
 /** Browser code can't import a language that has no form there. */

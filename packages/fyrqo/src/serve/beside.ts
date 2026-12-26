@@ -39,7 +39,7 @@ export const VALUE = 0
 const RETURNED = 1
 /** The same, thrown. */
 export const THROWN = 2
-/** Any other error: its name and message. */
+/** Any other error: its name and message, and `failed` when it has that. */
 export const FAILED = 3
 
 /** Signals that a terminal or a service manager sends to every process: the server ends this one after its last request. */
@@ -67,6 +67,26 @@ export function textOr(read: () => unknown, or: string): string {
   } catch {
     return or
   }
+}
+
+/** What crosses of an error. */
+interface Said {
+  name: string
+  message: string
+  /** Of a function in another language: whether it stopped. */
+  failed?: boolean
+}
+
+/** What crosses of `error`, which can be anything that code throws. */
+export function saidOf(error: unknown): Said {
+  if (!(error instanceof Error)) return { name: 'Error', message: textOr(() => error, 'an object') }
+  const said = {
+    name: textOr(() => error.name, 'Error'),
+    message: textOr(() => error.message, 'an object'),
+  }
+  // A field of its own: no getter of the app runs.
+  const failed: unknown = Object.getOwnPropertyDescriptor(error, 'failed')?.value
+  return typeof failed === 'boolean' ? { ...said, failed } : said
 }
 
 /** One call: its frame, and what is needed to answer it. */
@@ -144,17 +164,13 @@ export class Beside {
         return
       }
       logError(undefined, `${call.name} failed`, error)
-      const isError = error instanceof Error
-      this.#error(
-        isError ? textOr(() => error.name, 'Error') : 'Error',
-        textOr(() => (isError ? error.message : error), 'an object'),
-      )
+      this.#error(saidOf(error))
     })
   }
 
-  #error(name: string, message: string): void {
+  #error(said: Said): void {
     this.out.byte(FAILED)
-    this.out.whole({ name, message })
+    this.out.whole(said)
   }
 
   #httpAnswer(how: number, answer: Response | HttpError): void {
@@ -175,10 +191,10 @@ export class Beside {
     try {
       const changed = this.#changed(call)
       if (changed > 0)
-        this.#error(
-          'TypeError',
-          `${call.name} changed argument ${changed}: Rust keeps the value as it was`,
-        )
+        this.#error({
+          name: 'TypeError',
+          message: `${call.name} changed argument ${changed}: Rust keeps the value as it was`,
+        })
       else write()
     } catch (e) {
       out.again()
@@ -189,7 +205,7 @@ export class Beside {
           textOr(() => (e instanceof Error ? e.message : e), kindOf(e))
       // It names what the app made up, and has to cross whatever that is.
       const short = textOr(() => why.slice(0, LONGEST_WHY), '')
-      this.#error(refused ? e.kind : 'Error', short)
+      this.#error({ name: refused ? e.kind : 'Error', message: short })
     }
     out.end()
     this.#send()

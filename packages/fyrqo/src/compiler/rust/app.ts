@@ -35,6 +35,7 @@ import {
   moduleKind,
   scanModule,
 } from './module.ts'
+import { type ProgramOptions, Programs } from './programs.ts'
 import { schemaConstants } from './schema-constants.ts'
 import { browserModules } from './top-level.ts'
 import { writtenAny } from './untyped.ts'
@@ -82,6 +83,8 @@ export interface RustAppOptions {
   beside?: boolean
   /** `backend.processes`: how many processes run it. */
   besideProcesses?: number | undefined
+  /** Functions of another language that the server calls in a program beside it. */
+  program?: ProgramOptions | undefined
 }
 
 export interface RustApp {
@@ -102,6 +105,8 @@ export interface RustApp {
   untyped: string[]
   /** What stays JavaScript beside the program. */
   staying?: Staying
+  /** The modules of the other language's program whose functions the Rust code calls: `duo:lib/prices`. */
+  called: string[]
 }
 
 /** The JavaScript beside the program, in the folder of its binary. */
@@ -242,6 +247,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   for (const r of scan.routes)
     for (const file of r.ruleLayouts ?? []) if (!metadata.has(file)) load(file, true)
   nameModules([...modules.values()])
+  const programs = options.program && (await Programs.of(options.program, modules.values()))
 
   /** The `.json` files that modules import. */
   const dataFiles = new Set<string>()
@@ -276,6 +282,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       tsOnly,
       file: readFile,
       ...(rustExports ? { rustExports } : {}),
+      ...(programs ? { programs } : {}),
       ...(options.bindings ? { bindings: options.bindings } : {}),
       ...(listed ? { codecs: true } : {}),
       ...(options.dev ? { dev: true } : {}),
@@ -302,6 +309,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   } while (beside?.changed)
   parts.push(...compiled)
   const staying = beside?.result([...modules.values()], compiled.join('\n'))
+  const called = programs?.used(compiled.join('\n')) ?? []
 
   const mod = (file: string): ModuleScan => modules.get(file) as ModuleScan
   // The loaders of a page and its layouts run at the same time.
@@ -641,7 +649,7 @@ pub const PRERENDER: &[&str] = &[${prerender.map(rustStr).join(', ')}];
 
 /// The app: add the client manifest and options, then \`.build()\`.
 pub fn app() -> fyrqo::AppBuilder {
-  let mut b = fyrqo::App::builder()${options.validators ? '.validators(validators::RULES)' : ''}${staying ? besideCall(options.besideProcesses) : ''};
+  let mut b = fyrqo::App::builder()${options.validators ? '.validators(validators::RULES)' : ''}${staying ? besideCall(options.besideProcesses) : ''}${programs && called.length ? programs.builder(staying?.sources.values() ?? []) : ''};
   let layouts = layouts();
   let boundaries = boundaries(&layouts);
   for r in routes(&layouts, &boundaries) {
@@ -667,5 +675,6 @@ ${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${registratio
     ],
     untyped,
     ...(staying ? { staying } : {}),
+    called,
   }
 }

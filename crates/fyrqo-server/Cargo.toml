@@ -63,7 +63,8 @@ compression = ["dep:brotli", "dep:flate2"]
 ## Mozilla's roots. `fyrqo build` turns it on for an app that calls `fetch`; without it a call fails, saying why.
 ## Decodes gzip, deflate and brotli answers.
 fetch = ["dep:hyper-rustls", "dep:rustls", "dep:webpki-roots", "hyper/client", "hyper-util/client-legacy", "hyper-util/http1", "hyper-util/http2", "dep:brotli", "dep:flate2"]
-## JavaScript of the app in Bun beside the server (RFC 0046 §4). `fyrqo build` turns it on for an app that has some.
+## Programs beside the server (RFC 0046): the app's JavaScript in Bun, and its functions of another language. `fyrqo build`
+## turns it on for an app that has some.
 beside = []
 ## SQLite drivers for `ctx.db` and `ctx.kv` (`data: { db: { driver: 'sqlite' } }`).
 sqlite = ["dep:rusqlite"]

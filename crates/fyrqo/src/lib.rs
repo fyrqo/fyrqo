@@ -53,6 +53,7 @@ pub mod options;
 pub mod paths;
 pub mod platform;
 pub mod plugin;
+pub mod program;
 pub mod pubsub;
 pub mod random;
 #[cfg(feature = "rate-limit")]

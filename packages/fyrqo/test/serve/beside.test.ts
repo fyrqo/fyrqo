@@ -271,7 +271,13 @@ describe('answers', () => {
       ]
       for (const [error, name, message] of thrown)
         expect(await call(() => Promise.reject(error))).toEqual(['failed', { name, message }])
-      expect(log).toHaveBeenCalledTimes(thrown.length)
+      // That of a function in another language says whether it stopped.
+      const stopped = Object.assign(new Error('no price'), { name: 'DuorynError', failed: true })
+      expect(await call(() => Promise.reject(stopped))).toEqual([
+        'failed',
+        { name: 'DuorynError', message: 'no price', failed: true },
+      ])
+      expect(log).toHaveBeenCalledTimes(thrown.length + 1)
       expect(log.mock.calls[0]?.join(' ')).toMatch(
         /^\[fyrqo\] unit\(\) failed: Error: no "slug"\n +at /,
       )

@@ -205,8 +205,12 @@ const ask = async (path) => (await handler(new Request('http://x.dev' + path), {
     'answer in a Rust server',
     async () => {
       const languages = both.filter((language) => language === 'rust' || !windows)
-      const { dist } = output('rust', files(languages), '', ['--runtime', 'rust'])
+      const { dist, lines } = output('rust', files(languages), '', ['--runtime', 'rust'])
       const app = join(dist, 'server', windows ? 'app.exe' : 'app')
+      // Where Duoryn has a native form the server calls the program itself, and no Bun runs.
+      const itself = system === 'linux-x64' || system === 'linux-x64-musl'
+      if (duoryn && itself) expect(lines.join()).toContain(`lib/sum.duo: program (${system})`)
+      expect(existsSync(join(dist, 'server', 'beside.js'))).toBe(duoryn && !itself && !windows)
       await asked(dist, [app], languages)
     },
     2_400_000,

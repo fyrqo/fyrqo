@@ -98,6 +98,6 @@ impl Server {
     pub fn platform(&self) -> Arc<dyn fyrqo::Platform> {
         // The same platform as other work outside a request, so a job's `fetch` keeps `server.fetch`'s limits.
         let platform = ServerPlatform::background(self.env.clone(), self.tasks.clone(), self.outbound.clone());
-        Arc::new(ServerPlatform { beside: self.beside.clone(), ..platform })
+        Arc::new(ServerPlatform { beside: self.beside.clone(), program: self.program.clone(), ..platform })
     }
 }

@@ -25,7 +25,7 @@ mod answered {
     pub const RETURNED: u8 = 1;
     /// The same, thrown.
     pub const THROWN: u8 = 2;
-    /// Any other error: its name and message.
+    /// Any other error: its name and message, and `failed` when it has that.
     pub const FAILED: u8 = 3;
 }
 
@@ -107,12 +107,14 @@ fn response(status: &Value, headers: &[Value]) -> Result<Error> {
     Ok(Error::Response(response))
 }
 
-/// An error of the JavaScript, with its name and message.
+/// An error of the JavaScript, with its name and message, and with `failed` when it comes from a function in another
+/// language.
 fn failed(said: &Value) -> Error {
     let message = said.get("message").to_js_string();
+    let cause = matches!(said.get("failed"), Value::Bool(true)).then(|| "the function stopped".to_string());
     match said.get("name").to_js_string().as_str() {
         "Error" => crate::other(message),
-        name => Error::Thrown { name: names::kept(name), message, cause: None },
+        name => Error::Thrown { name: names::kept(name), message, cause },
     }
 }
 

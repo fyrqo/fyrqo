@@ -215,8 +215,14 @@ describe('the languages of Fyrqo', () => {
   test('Duoryn is a program on Linux x86-64 where a server can start one', () => {
     const all = forms(duoryn)
     const of = (form: string) => Object.keys(all).filter((place) => all[place] === form)
-    expect(of('program')).toEqual(['bun linux-x64', 'node linux-x64', 'deno linux-x64'])
-    expect(of('beside')).toEqual(['rust linux-x64', 'rust macos-arm64'])
+    expect(of('program')).toEqual([
+      'bun linux-x64',
+      'node linux-x64',
+      'deno linux-x64',
+      'rust linux-x64',
+    ])
+    // There JavaScript beside the server calls them.
+    expect(of('beside')).toEqual(['rust macos-arm64'])
     expect(of('none')).toContain('rust windows-x64')
     expect(all['node macos-arm64']).toBe('wasm')
   })

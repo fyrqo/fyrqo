@@ -73,7 +73,7 @@ preview, and no pages made by the program.
 
 Duoryn's native programs can't be loaded into another process, so its functions run in a program that the server starts, with
 the socket and the frames of [section 4](#4-what-happens-to-refused-code). It is made of all `.duo` files that the
-server imports and a generated main. One process has one call at a time: a stop, an endless loop or a leak is the end of that
+server imports and a generated main. A Rust server calls it from its compiled code, so that no Bun runs for it. One process has one call at a time: a stop, an endless loop or a leak is the end of that
 process and of that call only. The server starts one process with the first call, more when all are busy up to
 `duoryn.processes`, and ends those that have had no work for a while. A call has `duoryn.timeLimit` milliseconds, and the
 program sets itself a slightly longer limit, so it does not outlive a server that was killed. A call that was sent is never

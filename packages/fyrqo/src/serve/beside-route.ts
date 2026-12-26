@@ -16,7 +16,16 @@ import { clientGone } from '#server/disconnect'
 import { isResponse, noResponse } from '#server/endpoint-answer'
 import { bodyInput } from '#server/rules'
 import { requestScope, runInRequest } from '#server/runtime'
-import { type Answers, FAILED, nameOf, type RouteCalls, THROWN, textOr, VALUE } from './beside.ts'
+import {
+  type Answers,
+  FAILED,
+  nameOf,
+  type RouteCalls,
+  saidOf,
+  THROWN,
+  textOr,
+  VALUE,
+} from './beside.ts'
 import { contextOf, type Program } from './beside-context.ts'
 import { type Head, readHead } from './beside-head.ts'
 import { madeOf } from './beside-response.ts'
@@ -470,7 +479,7 @@ class Call implements Program {
         this.#failed(send, e instanceof RangeError ? new Refused(TOO_DEEP) : e)
         return
       }
-      this.#error(send, e.kind, `${this.#name} ${did} ${e.message}`)
+      this.#error(send, { name: e.kind, message: `${this.#name} ${did} ${e.message}` })
     }
   }
 
@@ -491,18 +500,13 @@ class Call implements Program {
       return
     }
     this.#log(`${what ? `${what} of ` : ''}${this.#name} failed`, error)
-    const isError = error instanceof Error
-    this.#error(
-      send,
-      isError ? textOr(() => error.name, 'Error') : 'Error',
-      textOr(() => (isError ? error.message : error), 'an object'),
-    )
+    this.#error(send, saidOf(error))
   }
 
-  #error(send: (write: () => void) => void, name: string, message: string): void {
+  #error(send: (write: () => void) => void, said: ReturnType<typeof saidOf>): void {
     send(() => {
       this.#answers.out.byte(FAILED)
-      this.#answers.out.whole({ name, message })
+      this.#answers.out.whole(said)
     })
   }
 
@@ -587,9 +591,7 @@ class Call implements Program {
     } catch (e) {
       if (this.#unwanted) return
       this.#log(`the body of ${this.#name} broke off`, e)
-      const name = e instanceof Error ? textOr(() => e.name, 'Error') : 'Error'
-      const message = textOr(() => (e instanceof Error ? e.message : e), 'an object')
-      this.#send(FROM.BROKEN, () => this.#answers.out.whole({ name, message }))
+      this.#send(FROM.BROKEN, () => this.#answers.out.whole(saidOf(e)))
     }
   }
 
@@ -659,5 +661,6 @@ function errorOf(reader: Reader, how: number = reader.byte()): Error {
   const error = new Error(message)
   const name = field('name')
   if (typeof name === 'string') error.name = name
-  return error
+  const failed = field('failed')
+  return typeof failed === 'boolean' ? Object.assign(error, { failed }) : error
 }

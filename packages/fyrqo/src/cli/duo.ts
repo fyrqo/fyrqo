@@ -37,15 +37,18 @@ export type DuoHost =
   | { kind: 'module' }
   /** The browser fetches it. `address`: takes the file to the browser's, and says where it is. */
   | { kind: 'browser'; address: (file: string, module: string) => string }
-  /** A program that the server starts: one with all files next to the bundle, or one for each file in the cache. */
-  | { kind: 'program'; at: 'bundle' | 'cache' }
+  /**
+   * A program that the server starts: one with all files next to the bundle, or one for each file in the cache.
+   * `compiled`: next to the bundle too, for a compiled server that calls it as well, so `writeProgram` comes later.
+   */
+  | { kind: 'program'; at: 'bundle' | 'cache' | 'compiled' }
 
 /** How the functions of a bundle run. */
 type DuoForm = 'wasm' | 'program'
 const formOf = ({ kind }: DuoHost): DuoForm => (kind === 'program' ? 'program' : 'wasm')
 
 /** The program next to a server's bundle. */
-const PROGRAM_FILE = 'fyrqo-duoryn'
+export const PROGRAM_FILE = 'fyrqo-duoryn'
 
 /** What the permissions of Duoryn stand for, where a form has not all of them. */
 const NEEDS: Record<string, string> = {
@@ -165,7 +168,7 @@ export async function open() {
 }
 
 /** `duoryn.timeLimit` in milliseconds, 0 for none. */
-const limitOf = (limit: number | false = DUORYN_TIME_LIMIT): number => limit || 0
+export const limitOf = (limit: number | false = DUORYN_TIME_LIMIT): number => limit || 0
 
 /** The names that a module imports from another as values, or `undefined` when it can use all. */
 function importedNames(source: string, file: string, from: string): string[] | undefined {
@@ -205,6 +208,8 @@ export class DuoFiles {
   private readonly outputs = new Map<string, DuoOutput>()
   /** Who imports each of them, with the form that it has there: `<form>\0<file>\0<importer>`. */
   private readonly importers = new Set<string>()
+  /** The files that the JavaScript beside a compiled server calls. */
+  private bundled: readonly DuoOutput[] = []
 
   constructor(
     private readonly config: DuoConfig,
@@ -265,8 +270,37 @@ export class DuoFiles {
     return buildDuoProgram(this.config, files, limitOf(this.config.duoryn?.timeLimit), name)
   }
 
+  /** The same next to a server. */
+  private async writeProgram(files: readonly DuoOutput[], dir: string): Promise<void> {
+    copyFileSync(await this.program(files), join(dir, PROGRAM_FILE))
+  }
+
+  /** Compiles the file `name`, which code of the server imports. */
+  async read(name: string, importer: string): Promise<DuoOutput> {
+    const file = this.resolve(name, importer)
+    this.importers.add(['server', file, importer, name].join('\0'))
+    const made = await compileDuo(this.config, file)
+    this.outputs.set(file, made)
+    return made
+  }
+
+  /**
+   * Writes the program of a compiled server to `dir`, with the files `names` and those that the JavaScript beside it
+   * calls. Returns the names of all, or `undefined` when there are none.
+   */
+  async writeCompiled(names: readonly string[], dir: string): Promise<string[]> {
+    const files = [...this.outputs.values()].filter(
+      (made) => names.includes(made.name) || this.bundled.includes(made),
+    )
+    if (files.length) await this.writeProgram(files, dir)
+    return files.map(({ name }) => `${name}.duo`).sort()
+  }
+
   /** The code that says where the program with a file's functions is. */
-  private async programAt(host: { at: 'bundle' | 'cache' }, made: DuoOutput): Promise<string> {
+  private async programAt(
+    host: { at: 'bundle' | 'cache' | 'compiled' },
+    made: DuoOutput,
+  ): Promise<string> {
     if (host.at === 'cache') return scriptJson(await this.program([made], `app/${made.name}`))
     return `(await import('node:url')).fileURLToPath(new URL('./${PROGRAM_FILE}', import.meta.url))`
   }
@@ -311,7 +345,7 @@ export class DuoFiles {
                       made,
                       this.config,
                       await this.programAt(host, made),
-                      host.at === 'bundle',
+                      host.at !== 'cache',
                     )
                   : libraryModule(file, made, host)
             return { contents, loader: 'js' }
@@ -322,14 +356,18 @@ export class DuoFiles {
             path,
             external: true,
           }))
-        const beside = host.kind === 'program' && host.at === 'bundle'
+        const beside = host.kind === 'program' && host.at !== 'cache'
         if ((host.kind !== 'module' && host.kind !== 'file' && !beside) || !outdir) return
         // Next to the bundle go the modules that it has code for.
         build.onEnd(async ({ metafile }) => {
           const used = usedOutputs(this.outputs, metafile)
+          if (host.kind === 'program' && host.at === 'compiled') {
+            this.bundled = used
+            return
+          }
           if (used.length === 0) return
           mkdirSync(outdir, { recursive: true })
-          if (beside) copyFileSync(await this.program(used), join(outdir, PROGRAM_FILE))
+          if (beside) await this.writeProgram(used, outdir)
           else for (const made of used) copyFileSync(made.wasm, join(outdir, fileName(made)))
         })
       },

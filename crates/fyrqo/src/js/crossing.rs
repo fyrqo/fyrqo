@@ -10,13 +10,27 @@ use serde_json::Value as Json;
 /// # Errors
 /// A `TypeError` that names the first argument JSON has no form for.
 pub(crate) fn arguments(name: &str, args: &[Value]) -> crate::Result<Vec<Json>> {
-    let each = |(i, v): (usize, &Value)| {
-        tree(v, 0).map_err(|why| {
-            let message = format!("{name}: argument {} {why} and cannot go to Rust: pass plain data", i + 1);
-            thrown("TypeError", message)
-        })
-    };
-    args.iter().enumerate().map(each).collect()
+    args.iter().enumerate().map(|(i, v)| argument(name, i, v, "Rust")).collect()
+}
+
+/// Only the look at them, for a call that writes the JSON itself. `to`: the language of the function.
+///
+/// # Errors
+/// As those of [`arguments`].
+pub(crate) fn assert_plain(name: &str, args: &[Value], to: &str) -> crate::Result<()> {
+    for (i, v) in args.iter().enumerate() {
+        if !matches!(v, Value::Undefined | Value::Null | Value::Bool(_) | Value::String(_)) {
+            argument(name, i, v, to)?;
+        }
+    }
+    Ok(())
+}
+
+fn argument(name: &str, i: usize, v: &Value, to: &str) -> crate::Result<Json> {
+    tree(v, 0).map_err(|why| {
+        let message = format!("{name}: argument {} {why} and cannot go to {to}: pass plain data", i + 1);
+        thrown("TypeError", message)
+    })
 }
 
 /// `v` as JSON. The look at it is part of the way there, so it costs next to nothing.

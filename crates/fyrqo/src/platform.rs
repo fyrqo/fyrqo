@@ -101,6 +101,12 @@ pub trait Platform: MaybeSend + MaybeSync {
         let _ = (id, request);
         crate::beside::no_route()
     }
+    /// Carries a call of a function that runs in the app's program to it, and the answer back (RFC 0046): `request` is
+    /// what [`crate::program::call`] wrote. A host that runs no program says so (the default).
+    fn program(&self, function: crate::program::Function, request: Vec<u8>) -> BoxFuture<'static, Result<Vec<u8>>> {
+        let _ = request;
+        Box::pin(async move { Err(crate::program::no_program(&function)) })
+    }
     /// Resolves when the visitor of this request has left and the request goes on without them: what
     /// `ctx.request.signal` says. Never (the default) on hosts that drop the request with its visitor.
     fn gone(&self) -> BoxFuture<'static, ()> {

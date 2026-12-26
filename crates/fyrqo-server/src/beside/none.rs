@@ -1,5 +1,5 @@
-//! In place of `beside` where there are no Unix sockets, and without its feature: an app with JavaScript beside it does
-//! not start.
+//! In place of `beside` where there are no Unix sockets, and without its feature: an app with a program beside it does not
+//! start.
 
 use fyrqo::BoxFuture;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ const NOT_HERE: &str = "[fyrqo] Some code of this app is JavaScript, and this se
 const NOT_HERE: &str = "[fyrqo] Some code of this app is JavaScript, which runs in Bun beside the server on Linux and macOS only. Run the app there, or set `backend.runtime` to `ts`.";
 
 impl Beside {
-    pub fn new(_file: &str, _bun: Option<String>, _pause: Duration, _processes: usize) -> Arc<Beside> {
+    pub fn new(_file: &str, _bun: Option<String>, _pause: Duration, _processes: usize, _share: String) -> Arc<Beside> {
         Arc::new(Beside::None)
     }
     pub async fn start(self: &Arc<Self>) -> Result<(), String> {
@@ -30,6 +30,33 @@ impl Beside {
     }
     pub fn route(self: &Arc<Self>, _payload: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<fyrqo::beside::Line>> {
         Box::pin(async { Err(fyrqo::error::other(NOT_HERE)) })
+    }
+    pub async fn stop(&self, _deadline: Instant) {}
+}
+
+/// A program with functions of another language.
+pub(crate) enum Turns {
+    None,
+}
+
+#[cfg(unix)]
+const NO_PROGRAM: &str = "[fyrqo] This app calls functions in a program beside the server, and this server was built without the feature `beside`. `fyrqo build` turns it on.";
+#[cfg(not(unix))]
+const NO_PROGRAM: &str = "[fyrqo] This app calls functions in a program beside the server, which runs on Linux only.";
+
+impl Turns {
+    pub fn new(_program: &fyrqo::program::Program, _processes: usize) -> Arc<Turns> {
+        Arc::new(Turns::None)
+    }
+    pub async fn start(self: &Arc<Self>) -> Result<(), String> {
+        Err(NO_PROGRAM.into())
+    }
+    pub fn call(
+        self: &Arc<Self>,
+        _function: fyrqo::program::Function,
+        _payload: Vec<u8>,
+    ) -> BoxFuture<'static, fyrqo::Result<Vec<u8>>> {
+        Box::pin(async { Err(fyrqo::error::other(NO_PROGRAM)) })
     }
     pub async fn stop(&self, _deadline: Instant) {}
 }

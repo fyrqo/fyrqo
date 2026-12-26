@@ -11,10 +11,12 @@ import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { ENV_WORKERS, SERVER_RESERVE } from '#config/defaults'
-import { BESIDE_FRAME_BYTES, BESIDE_SOCKET_ENV } from '#config/defaults-beside'
+import { BESIDE_FRAME_BYTES, BESIDE_SHARE_ENV, BESIDE_SOCKET_ENV } from '#config/defaults-beside'
 import {
   DUORYN_IDLE,
   DUORYN_LONGEST,
+  DUORYN_MAIN,
+  DUORYN_MARK,
   DUORYN_QUEUE,
   DUORYN_START_TIMEOUT,
 } from '#config/defaults-duoryn'
@@ -75,10 +77,13 @@ interface Lane extends Started {
 }
 
 /**
- * How many processes this worker of the server may start: its share of `processes` or, without that, of the processors
- * less the part that the server leaves free. At least one.
+ * How many processes this one of the server may start: its share of `processes` or, without that, of the processors less
+ * the part that the server leaves free. At least one. The others are the server's workers, or a Rust server and the
+ * other processes with its JavaScript.
  */
 function share(processes: number | undefined): number {
+  const [most, pools] = (process.env[BESIDE_SHARE_ENV] ?? '').split('/').map(Number)
+  if (most && pools) return Math.max(1, Math.floor((processes ?? most) / pools))
   const all = processes ?? availableCpu(Math.max(1, availableParallelism())) * (1 - SERVER_RESERVE)
   return Math.max(1, Math.floor(all / (Number(process.env[ENV_WORKERS]) || 1)))
 }
@@ -246,11 +251,11 @@ export class Program {
         child.on('error', (error) => failed(error.message))
         child.stderr.setEncoding('utf8').on('data', (text: string) => {
           own.said += text
-          const end = own.said.lastIndexOf(PROGRAM_MARK)
+          const end = own.said.lastIndexOf(DUORYN_MARK)
           if (end < 0) return
           // Calls that are over. What follows is of the one that runs, and can be why it stopped.
-          tell(own.said.slice(0, end).replaceAll(PROGRAM_MARK, ''))
-          own.said = own.said.slice(end + PROGRAM_MARK.length)
+          tell(own.said.slice(0, end).replaceAll(DUORYN_MARK, ''))
+          own.said = own.said.slice(end + DUORYN_MARK.length)
         })
         child.on('close', (code, signal) => {
           if (lane && this.lanes.has(lane)) this.ended(lane, code, signal)
@@ -358,7 +363,8 @@ export class Program {
     if (this.sweep) return
     this.sweep = setTimeout(() => {
       this.sweep = undefined
-      const kept = this.options.stays === false ? 0 : 1
+      // Beside a Rust server none: that keeps one itself.
+      const kept = this.options.stays === false || process.env[BESIDE_SHARE_ENV] ? 0 : 1
       const before = Date.now() - this.idle
       while (this.lanes.size > kept) {
         const [first] = this.free
@@ -377,17 +383,12 @@ export class Program {
 /** The first byte of an answer that is the function's result. Else it is the reason of its error. */
 const OK = '='.charCodeAt(0)
 
-/** A line that the program writes to standard error after a call that may have written something there. */
-export const PROGRAM_MARK = '\u0001\n'
-
 /** Shows what functions wrote to standard error. */
 function tell(said: string): void {
   if (said) console.error(said.replace(/\n$/, ''))
 }
 
-/** The generated part of the program, which calls the function. */
-export const PROGRAM_MAIN = 'fyrqo-main'
-const CALLED_FROM_MAIN = new RegExp(`^  called from ${PROGRAM_MAIN}\\.\\w+:\\d+$`)
+const CALLED_FROM_MAIN = new RegExp(`^  called from ${DUORYN_MAIN}\\.\\w+:\\d+$`)
 
 /** Timers, sockets and pipes have it on every runtime, only not in every type. */
 function unref(it: object): void {

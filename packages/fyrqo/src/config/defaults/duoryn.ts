@@ -2,6 +2,8 @@
 
 /** Where the Duoryn compiler is, when `duoryn.compiler` does not say it. */
 export const ENV_DUORYN = 'FYRQO_DUORYN'
+/** What the errors of Duoryn functions are called. */
+export const DUORYN_ERROR = 'DuorynError'
 /** Milliseconds one call of a Duoryn program may take. */
 export const DUORYN_TIME_LIMIT = 30_000
 /** The longest limit a Duoryn program can set for itself: a day. It ends one that nobody waits for any more. */
@@ -12,3 +14,7 @@ export const DUORYN_START_TIMEOUT = 10_000
 export const DUORYN_IDLE = 30_000
 /** Calls that wait for a free Duoryn program at most, in one process of the server. */
 export const DUORYN_QUEUE = 1000
+/** A line that a Duoryn program writes to standard error after a call that may have written something there. */
+export const DUORYN_MARK = '\u0001\n'
+/** The generated part of a Duoryn program, which calls the functions. */
+export const DUORYN_MAIN = 'fyrqo-main'

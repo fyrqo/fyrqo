@@ -51,6 +51,10 @@ pub trait Fetch: Send + Sync + 'static {
     fn beside_processes(&self) -> Option<usize> {
         None
     }
+    /// The program with the app's functions of another language, which the server runs beside itself (RFC 0046).
+    fn program(&self) -> Option<&fyrqo::program::Program> {
+        None
+    }
     /// The app's jobs (`src/jobs`): the server runs them.
     fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
         None
@@ -103,6 +107,9 @@ impl Fetch for fyrqo::App {
     }
     fn beside_processes(&self) -> Option<usize> {
         fyrqo::App::beside_processes(self)
+    }
+    fn program(&self) -> Option<&fyrqo::program::Program> {
+        fyrqo::App::program(self)
     }
     fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
         fyrqo::App::jobs(self).cloned()
