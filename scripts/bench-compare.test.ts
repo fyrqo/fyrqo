@@ -3,6 +3,7 @@ import {
   capacityTable,
   compare,
   comparisonReport,
+  confirmed,
   failed,
   REPORT,
   roundOrder,
@@ -78,6 +79,22 @@ test('a measure is judged by the ratio of its medians over the rounds', () => {
   })
   expect(failed(rows)).toBe(true)
   expect(failed(rows.filter((r) => r.verdict !== 'fails'))).toBe(false)
+})
+
+test('a failure counts when the confirming rounds show it too', () => {
+  const base = [0.034, 0.032, 0.037, 0.034, 0.035, 0.034]
+  const verdict = (head: number[], of = base) =>
+    confirmed({ a: head }, { a: of }, { fail: 0.1 }, 3).map((r) => r.verdict)
+  // Measured on a shared runner, for two builds with the same bytes.
+  expect(verdict([0.039, 0.04, 0.043, 0.033, 0.033, 0.035])).toEqual(['worse'])
+  expect(verdict([0.045, 0.045, 0.045, 0.033, 0.034, 0.036])).toEqual(['worse'])
+  expect(verdict([0.039, 0.04, 0.043, 0.039, 0.04, 0.041])).toEqual(['fails'])
+  expect(confirmed({}, { a: base }, { fail: 0.1 }, 3).map((r) => r.verdict)).toEqual(['missing'])
+})
+
+test('the median of an even number of rounds lies between the two in the middle', () => {
+  const [row] = compare({ a: [1, 2, 4, 9] }, { a: [2, 2] }, suite)
+  expect(row).toMatchObject({ head: 3, base: 2, ratio: 1.5 })
 })
 
 test('a measure only the head has is new; one it no longer has fails', () => {

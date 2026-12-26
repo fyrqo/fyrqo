@@ -6,7 +6,7 @@
  *
  * The base is checked out under `.bench/base` (inside the repo, so its imports find this checkout's packages), and
  * this checkout's benchmark runs against both in turn, round by round, so a busy moment falls on both. A failure is
- * confirmed over as many rounds again before it counts. Each suite says how much worse fails and what is only
+ * confirmed over as many rounds again, and counts when it is there in those too. Each suite says how much worse fails and what is only
  * reported. In CI, the table goes to the job's summary.
  *
  * - `reactivity`: `benchmarks/reactivity.ts` against each runtime. Fails over 15% slower.
@@ -121,7 +121,9 @@ export function roundOrder(i: number): readonly ['head', 'base'] | readonly ['ba
 const median = (values: readonly number[]): number | undefined => {
   if (values.length === 0) return undefined
   const sorted = [...values].sort((a, b) => a - b)
-  return sorted[Math.floor(sorted.length / 2)]
+  const upper = sorted[Math.floor(sorted.length / 2)] ?? 0
+  // Of an even number of values, the middle lies between two.
+  return sorted.length % 2 ? upper : (upper + (sorted[sorted.length / 2 - 1] ?? upper)) / 2
 }
 
 /**
@@ -153,6 +155,26 @@ export function compare(
   })
 }
 
+/**
+ * The verdicts over all rounds, the first `rounds` and those that confirm them. A measure fails when it also fails in the
+ * confirming rounds alone: a regression is there both times, a busy moment of a shared runner is not.
+ */
+export function confirmed(
+  head: Record<string, readonly number[]>,
+  base: Record<string, readonly number[]>,
+  suite: Pick<Suite, 'fail' | 'reportOnly'>,
+  rounds: number,
+): Row[] {
+  const later = (all: Record<string, readonly number[]>): Record<string, readonly number[]> =>
+    Object.fromEntries(Object.entries(all).map(([name, values]) => [name, values.slice(rounds)]))
+  const again = new Map(compare(later(head), later(base), suite).map((r) => [r.name, r.verdict]))
+  return compare(head, base, suite).map((row) =>
+    row.verdict === 'fails' && !['fails', 'missing'].includes(again.get(row.name) ?? 'fails')
+      ? { ...row, verdict: 'worse' }
+      : row,
+  )
+}
+
 /** Whether the comparison fails: a measure worse than its suite allows, or one that is no longer measured. */
 export const failed = (rows: readonly Row[]): boolean =>
   rows.some((r) => r.verdict === 'fails' || r.verdict === 'missing')
@@ -172,7 +194,10 @@ interface Measurements {
 export function comparisonReport(data: Measurements, env: Record<string, string | undefined>) {
   const suite = SUITES[data.suite]
   if (!suite || !Object.hasOwn(SUITES, data.suite)) throw new Error('Unknown benchmark suite')
-  const rows = compare(data.head, data.base, suite)
+  const rows =
+    data.measured > data.rounds
+      ? confirmed(data.head, data.base, suite, data.rounds)
+      : compare(data.head, data.base, suite)
   return {
     format: 1,
     createdAt: new Date().toISOString(),
@@ -298,13 +323,12 @@ if (import.meta.main) {
     await run(0, rounds)
     let measured = rounds
     let rows = compare(head, base, suite)
-    // A failure is confirmed over as many rounds again, the median taken over all of them: a regression fails
-    // both times, a busy moment on a shared runner (one measure 20% off with nothing changed) does not.
+    // A failure is confirmed over as many rounds again.
     if (failed(rows)) {
       console.error('a measure fails: confirming it over more rounds')
       measured = rounds * 2
       await run(rounds, measured)
-      rows = compare(head, base, suite)
+      rows = confirmed(head, base, suite, rounds)
     }
     const out =
       name === 'capacity'
