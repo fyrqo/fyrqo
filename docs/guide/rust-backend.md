@@ -511,7 +511,7 @@ On the Rust runtime `ctx.platform` also tells what the host knows of the visitor
 Server code may call an npm package on the Rust runtime too. The package stays JavaScript, and so does as little of your
 code as gives the same result. The rest of the file is compiled:
 
-```ts title="src/routes/posts/[slug]/+page.tsx"
+```tsx title="src/routes/posts/[slug]/+page.tsx"
 import type { PageProps, RequestContext } from 'fyrqo'
 import { notFound } from 'fyrqo/server'
 import { marked } from 'marked'

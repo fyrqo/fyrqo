@@ -251,6 +251,20 @@ test('every table names each column in its header row (a data cell without a hea
   expect(empty).toEqual([])
 })
 
+/** Languages whose name is not what their files end with. */
+const FENCES: Record<string, string> = {
+  ...{ mjs: 'js', rs: 'rust', yml: 'yaml', duo: 'duoryn', dockerignore: 'text' },
+}
+
+test('a sample with a file name says the language of that file: markup in a `ts` fence is read as an error', () => {
+  const wrong = pages.flatMap((page) =>
+    [...text([page]).matchAll(/^ *```(\w+) [^\n]*?title="[^"\n]*\.(\w+)"/gm)]
+      .filter(([, lang, end = '']) => lang !== (FENCES[end] ?? end))
+      .map(([fence]) => `${page}: ${fence.trim()}`),
+  )
+  expect(wrong).toEqual([])
+})
+
 test('guide examples can be copied without duplicate route exports or incomplete calls', () => {
   const broken: string[] = []
   for (const [, sample = ''] of docs.matchAll(/^ *```ts\b[^\n]*\n([\s\S]*?)^ *```/gm)) {

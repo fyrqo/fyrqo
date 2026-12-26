@@ -340,7 +340,7 @@ store over `ctx.kv`.
 
 A route protects itself with `guard`, next to its loader or handlers:
 
-```ts title="src/routes/admin/+layout.tsx"
+```tsx title="src/routes/admin/+layout.tsx"
 import type { LayoutProps } from 'fyrqo'
 import { type RequestContext, redirect } from 'fyrqo/server'
 
