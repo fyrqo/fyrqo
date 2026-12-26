@@ -98,8 +98,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { system: linux-x64-musl, os: ubuntu-latest }
-          - { system: linux-arm64-musl, os: ubuntu-24.04-arm }
+          - { system: linux-x64-musl, os: ubuntu-latest, bun: bun-linux-x64-musl }
+          - { system: linux-arm64-musl, os: ubuntu-24.04-arm, bun: bun-linux-aarch64-musl }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -114,13 +114,20 @@ jobs:
         env:
           IMAGE: rust@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 # 1-alpine
           SYSTEM: ${{ matrix.system }}
+          MUSL_BUN: ${{ matrix.bun }}
         run: |
           set -euo pipefail
           compiler="$(bun scripts/duoryn-compiler.ts)"
-          docker run --rm -v "$PWD:/app" -v "$compiler:/duoryn.mjs:ro" -w /app \
-            -e FYRQO_DUORYN=/duoryn.mjs -e FYRQO_SYSTEM_IS="$SYSTEM" -e BUN="$(bun --version)" "$IMAGE" sh -euc '
-              apk add --no-cache musl-dev nodejs npm
-              npm install --global --allow-scripts=bun "bun@$BUN"
+          release="https://github.com/oven-sh/bun/releases/download/bun-v$(bun --version)"
+          (
+            cd "$RUNNER_TEMP"
+            curl -fsSL --retry 3 -O "$release/$MUSL_BUN.zip" -O "$release/SHASUMS256.txt"
+            grep -F "  $MUSL_BUN.zip" SHASUMS256.txt | sha256sum --check --strict
+            unzip -q "$MUSL_BUN.zip"
+          )
+          docker run --rm -v "$PWD:/app" -v "$compiler:/duoryn.mjs:ro" -v "$RUNNER_TEMP/$MUSL_BUN/bun:/usr/local/bin/bun:ro" \
+            -w /app -e FYRQO_DUORYN=/duoryn.mjs -e FYRQO_SYSTEM_IS="$SYSTEM" "$IMAGE" sh -euc '
+              apk add --no-cache musl-dev nodejs libstdc++ libgcc
               bun install --frozen-lockfile
               bun test e2e/languages.test.ts --timeout 600000'
 
