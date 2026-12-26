@@ -251,6 +251,83 @@ async fn calls_that_wait_have_a_limit_and_those_whose_request_is_gone_do_not_cou
     server.stop().await;
 }
 
+/// Calls the function that notes in a file which calls ran: `ms` is how long it takes.
+async fn note(server: &Running, path: &str, id: i64, ms: i32) -> Result<i64, String> {
+    #[allow(clippy::cast_precision_loss)]
+    let args = vec![Value::str(path), Value::Number(id as f64), ms.into()];
+    call(server, "note", args).await.map(|id| whole(&id))
+}
+
+/// Makes the function known as a short one, for a test that has a file for it.
+async fn notes(folder: &Folder, server: &Running) -> String {
+    let path = folder.0.join("notes").to_string_lossy().into_owned();
+    for id in 1..=30 {
+        let both = tokio::join!(note(server, &path, -id, 0), note(server, &path, -id, 0));
+        assert_eq!(both, (Ok(-id), Ok(-id)));
+    }
+    path
+}
+
+/// The calls that ran, in order.
+fn ran(path: &str) -> Vec<i64> {
+    let notes = std::fs::read_to_string(path).unwrap();
+    let mut ran: Vec<i64> = notes.lines().map(|id| id.parse().unwrap()).filter(|id| *id >= 0).collect();
+    ran.sort_unstable();
+    ran
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_that_takes_long_has_no_short_calls_behind_it_for_long() {
+    let folder = Folder::new("long", &script());
+    let server = serve(Program { processes: Some(2), ..folder.program() }).await.unwrap();
+    let path = notes(&folder, &server).await;
+    let long = note(&server, &path, 40, 2000);
+    let short = async {
+        let started = Instant::now();
+        for (id, answer) in
+            futures_util::future::join_all((0..40).map(|id| note(&server, &path, id, 0))).await.iter().enumerate()
+        {
+            assert_eq!(*answer, Ok(i64::try_from(id).unwrap()));
+        }
+        let took = started.elapsed();
+        assert!(took < Duration::from_millis(1500), "{took:?}");
+    };
+    let (long, ()) = tokio::join!(long, short);
+    assert_eq!(long, Ok(40));
+    assert_eq!(ran(&path), (0..=40).collect::<Vec<_>>());
+    // It takes calls again.
+    assert_eq!(note(&server, &path, 41, 0).await, Ok(41));
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_that_stops_or_never_ends_fails_one_call_and_those_behind_it_run_once() {
+    let folder = Folder::new("once", &script());
+    let server = serve(Program { processes: Some(2), time_limit: 300, ..folder.program() }).await.unwrap();
+    let path = notes(&folder, &server).await;
+    let next = std::sync::atomic::AtomicI64::new(0);
+    let caller = || async {
+        loop {
+            let id = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if id >= 3000 {
+                return;
+            }
+            if id % 200 == 50 {
+                let stopped = call(&server, "stop", vec![]).await.unwrap_err();
+                assert_eq!(stopped, "DuorynError: app.duo:3: list index 7 outside range\n  called from app.duo:9");
+            }
+            if id % 1000 == 70 {
+                let late = call(&server, "forever", vec![]).await.unwrap_err();
+                assert!(late.contains("did not end within 300 ms"), "{late}");
+            }
+            assert_eq!(note(&server, &path, id, 0).await, Ok(id));
+        }
+    };
+    futures_util::future::join_all((0..40).map(|_| caller())).await;
+    assert_eq!(ran(&path), (0..3000).collect::<Vec<_>>());
+    server.stop().await;
+}
+
 #[tokio::test]
 async fn it_ends_with_the_server_whatever_it_does() {
     let folder = Folder::new("ends", &script());

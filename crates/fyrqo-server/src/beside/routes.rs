@@ -55,7 +55,7 @@ impl Carrier for Way {
         let (call, frames) = (self.call, self.frames.clone());
         Box::pin(async move {
             // It fails when the process has ended, which the call hears of from its frames.
-            let _ = frames.send(Frame { call, payload }).await;
+            let _ = frames.send(Frame { call, payload: payload.into() }).await;
         })
     }
 }
@@ -75,7 +75,7 @@ impl Beside {
                 let (line, at_work) = beside.line()?;
                 let Ok(place) = line.frames.reserve().await else { continue };
                 let Some((call, frames)) = line.calls.open().begin_route() else { continue };
-                place.send(Frame { call, payload });
+                place.send(Frame { call, payload: payload.into() });
                 let to = Way { call, calls: line.calls.clone(), frames: line.frames.clone(), _at_work: at_work };
                 return Ok(fyrqo::beside::Line { to: Arc::new(to), frames });
             }

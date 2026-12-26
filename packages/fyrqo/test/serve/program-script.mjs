@@ -78,7 +78,7 @@ function work() {
   const text = units[unit](args)
   if (unit === 'warn') say('\u0001\n')
   answers.write(frame(call, text))
-  if (read.length) setTimeout(work, 1)
+  if (read.length) setImmediate(work)
   else working = false
 }
 
