@@ -1,15 +1,16 @@
 /**
  * Compares what portable TypeScript gives in JavaScript and compiled to Rust: every method the Rust build knows, on
- * every kind of value, and random programs (`parity-programs.ts`). Both sides run the same source, which also writes
+ * every kind of value, and random programs (`parity-programs.ts`, `parity-loops.ts`). Both sides run the same source, which also writes
  * down its own answers, so nothing here knows how a value looks on either side.
  *
- * Run: bun scripts/rust-parity-values.ts [--seed 1] [--programs 200] [--values 40]
+ * Run: bun scripts/rust-parity-values.ts [--seed 1] [--programs 200] [--loops 100] [--values 40]
  */
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { emitModule, scanModule } from '../packages/fyrqo/src/compiler/rust/index.ts'
+import { Loops } from './parity-loops.ts'
 import { methodCalls, Programs } from './parity-programs.ts'
 
 const ROOT = resolve(import.meta.dir, '..')
@@ -21,6 +22,7 @@ const { values: flags } = parseArgs({
   options: {
     seed: { type: 'string', default: '1' },
     programs: { type: 'string', default: '200' },
+    loops: { type: 'string', default: '100' },
     values: { type: 'string', default: '40' },
   },
 })
@@ -80,6 +82,8 @@ const NAMED = [
 const programs = new Programs(Number(flags.seed))
 const bodies = [...methodCalls(), ...NAMED]
 for (let i = 0; i < Number(flags.programs); i++) bodies.push(programs.program())
+const loops = new Loops(Number(flags.seed))
+for (let i = 0; i < Number(flags.loops); i++) bodies.push(loops.program())
 const given = Array.from({ length: Number(flags.values) }, () => programs.value())
 /** Only a program that awaits is `async`: a function that may wait for a thousand others takes rustc gigabytes. */
 const waits = (body: string): boolean => /\bawait\b/.test(body)

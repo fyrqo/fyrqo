@@ -172,6 +172,7 @@ function name(p: Printer, { place, changes, at }: Of<'name'>): Code {
   switch (place.is) {
     case 'variable':
     case 'text':
+    case 'number':
       return p.narrowed(p.held(place.name), at, changes)
     case 'constant':
       return p.narrowed(p.around.constant(place.path, at), at, false)

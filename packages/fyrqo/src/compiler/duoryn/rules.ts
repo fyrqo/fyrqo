@@ -164,6 +164,14 @@ export const DUORYN = {
     ),
     () => 'Let the callback end in one `if` and `else` for each value that it gives.',
   ),
+  outerLoop: refused(
+    '`break` and `continue` of an outer loop, with a label',
+    fn(
+      'xs: number[]',
+      'let n = 0; all: for (const x of xs) { for (const y of xs) { if (y > x) continue all; n++ } } return n',
+    ),
+    () => 'Write the inner loop as a function, and leave it with a `return`.',
+  ),
   switchFalls: refused(
     'a `case` that runs on into the next one, or a `break` before its end',
     fn(

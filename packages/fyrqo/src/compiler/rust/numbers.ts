@@ -1,0 +1,164 @@
+/** Writes what is calculated with variables that hold nothing but numbers (`counting.ts`) as numbers of Rust. */
+
+import type { Assignment, Comparison, MathOperator, Place, Value } from '../targets/form.ts'
+import { borrow, COMPARISONS, receiver, rust, rustNum } from './print.ts'
+
+export const V = 'fyrqo::Value'
+
+/** The functions of the runtime that calculate as JavaScript does. */
+export const MATH: Readonly<Record<MathOperator, string>> = {
+  '+': 'add',
+  '-': 'sub',
+  '*': 'mul',
+  '/': 'div',
+  '%': 'rem',
+  '**': 'math::pow',
+}
+
+/** Those that Rust calculates with as JavaScript does. */
+const SAME = /^(floor|ceil|trunc|sqrt|abs)$/
+
+/** The functions that give a number of anything. */
+const NUMBERS = /^(Math\..+|Number|(Number\.)?parse(Int|Float)|(Date|performance)\.now)$/
+
+/** The function of `Math` that `value` calls, when it calls one. */
+const mathOf = (value: Value): string | undefined =>
+  value.op === 'builtin' && value.args.length > 0 ? /^Math\.(.+)/.exec(value.name)?.[1] : undefined
+
+/** Whether `value` is worked out from a variable that is a number in Rust. */
+export function hasCounter(value: Value): boolean {
+  switch (value.op) {
+    case 'name':
+      return value.place.is === 'number'
+    case 'math':
+      // A `+` with a side that may be text joins texts.
+      return value.operator === '+'
+        ? isNumber(value.left) && isNumber(value.right) && eitherHas(value)
+        : eitherHas(value)
+    case 'compare':
+      return eitherHas(value)
+    case 'unary':
+      return value.operator === '-' && hasCounter(value.value)
+    case 'choice':
+      return (
+        isNumber(value) &&
+        (testsCounter(value.test) || [value.then, value.otherwise].some(hasCounter))
+      )
+    case 'builtin':
+      return (
+        SAME.test(mathOf(value) ?? '') && value.args.length === 1 && value.args.some(hasCounter)
+      )
+    default:
+      return false
+  }
+}
+
+const eitherHas = ({ left, right }: { left: Value; right: Value }): boolean =>
+  hasCounter(left) || hasCounter(right)
+
+/** Whether `value` is a number whatever happens. */
+function isNumber(value: Value): boolean {
+  switch (value.op) {
+    case 'number':
+    case 'position':
+      return true
+    case 'name':
+      return value.place.is === 'number'
+    case 'math':
+      return value.operator !== '+' || (isNumber(value.left) && isNumber(value.right))
+    case 'unary':
+      return value.operator === '-' || value.operator === '+'
+    case 'choice':
+      return isNumber(value.then) && isNumber(value.otherwise)
+    case 'field':
+      return value.name === 'length' && (value.known === 'list' || value.known === 'text')
+    default:
+      return value.op === 'builtin' && NUMBERS.test(value.name)
+  }
+}
+
+/** The `f64` that JavaScript takes `value` for where it calculates with it. */
+export function counted(value: Value): string {
+  switch (value.op) {
+    case 'number':
+      return rustNum(value.value)
+    case 'math':
+      if (value.operator === '+' && !hasCounter(value)) break
+      return calculated(value.operator, value.left, value.right)
+    case 'unary':
+      if (value.operator === '-') return `(-${counted(value.value)})`
+      break
+    case 'choice':
+      return `(if ${truth(value.test)} { ${counted(value.then)} } else { ${counted(value.otherwise)} })`
+    case 'name':
+      if (value.place.is === 'number') return value.place.name
+      break
+    case 'builtin': {
+      const [of] = value.args
+      if (of && hasCounter(value)) return `f64::${mathOf(value)}(${counted(of)})`
+    }
+  }
+  return `${receiver(value).code}.to_number()`
+}
+
+function calculated(operator: MathOperator, left: Value, right: Value): string {
+  const [a, b] = [counted(left), counted(right)]
+  if (operator === '%')
+    return `fyrqo::js::${isWhole(left) && isWhole(right) ? 'whole_remainder' : 'remainder'}(${a}, ${b})`
+  return operator === '**' ? `fyrqo::js::math::power(${a}, ${b})` : `(${a} ${operator} ${b})`
+}
+
+/** Whether `value` is a whole number that 64 bits hold, and never `-0`. */
+const isWhole = (value: Value): boolean =>
+  value.op === 'number'
+    ? Number.isSafeInteger(value.value) && !Object.is(value.value, -0)
+    : value.op === 'name' && value.place.is === 'number' && value.place.whole
+
+/** How Rust compares two numbers, `NaN` included. */
+const ORDER: Readonly<Record<Comparison, string>> = {
+  '===': '==',
+  '!==': '!=',
+  '==': '==',
+  '!=': '!=',
+  '<': '<',
+  '>': '>',
+  '<=': '<=',
+  '>=': '>=',
+}
+
+/** The `bool` that JavaScript takes `value` for in a test. */
+export function truth(value: Value): string {
+  if (value.op === 'compare' && hasCounter(value)) {
+    const { operator, left, right } = value
+    return isNumber(left) && isNumber(right)
+      ? `(${counted(left)} ${ORDER[operator]} ${counted(right)})`
+      : `${COMPARISONS[operator]}(${borrow(receiver(left))}, ${borrow(receiver(right))})`
+  }
+  if (hasCounter(value)) return `fyrqo::js::is_true(${counted(value)})`
+  if (value.op === 'logical' && value.operator !== '??' && testsCounter(value))
+    return `(${truth(value.left)} ${value.operator} ${truth(value.right)})`
+  if (value.op === 'unary' && value.operator === '!' && testsCounter(value.value))
+    return `!${truth(value.value)}`
+  return `${rust(value)}.truthy()`
+}
+
+/** Whether a test asks for a variable that is a number in Rust. */
+function testsCounter(value: Value): boolean {
+  if (value.op === 'logical')
+    return value.operator !== '??' && (testsCounter(value.left) || testsCounter(value.right))
+  if (value.op === 'unary' && value.operator === '!') return testsCounter(value.value)
+  return hasCounter(value)
+}
+
+/** `i = value`, `i += value` and the like, of such a variable. */
+export function setNumber(
+  place: Place & { is: 'number' },
+  operator: Assignment | undefined,
+  value: Value,
+): string {
+  if (operator === '??' || operator === '||' || operator === '&&')
+    throw new Error(`[fyrqo] \`${operator}=\` does not count.`)
+  if (operator === undefined) return `${place.name} = ${counted(value)};`
+  const now: Value = { op: 'name', place, changes: true, at: 0 }
+  return `${place.name} = ${calculated(operator === '++' ? '+' : operator, now, value)};`
+}

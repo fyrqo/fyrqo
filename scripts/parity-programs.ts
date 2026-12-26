@@ -85,7 +85,7 @@ const STATEMENTS: [code: string, ...declares: Kind[]][] = [
 ]
 
 /** Numbers between 0 and 1, the same ones for the same seed (mulberry32). */
-function random(seed: number): () => number {
+export function random(seed: number): () => number {
   let state = seed
   return () => {
     state = (state + 0x6d2b79f5) | 0

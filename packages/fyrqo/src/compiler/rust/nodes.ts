@@ -3,6 +3,15 @@
 import { unwrapTs } from '../ast.ts'
 import type { Node } from './emit.ts'
 
+/** The loops that run as long as a test holds, most of them to count. */
+export const COUNTING_LOOPS: ReadonlySet<string> = new Set([
+  'DoWhileStatement',
+  'ForStatement',
+  'WhileStatement',
+])
+
+export const LOOPS: ReadonlySet<string> = new Set([...COUNTING_LOOPS, 'ForOfStatement'])
+
 export const isFn = (n: Node): boolean =>
   n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression'
 

@@ -7,7 +7,7 @@ import { unwrapTs } from '../ast.ts'
 import type { Refusal } from '../targets/rule.ts'
 import type { EmitContext, FnState, Node, Receiver, Scope } from './emit.ts'
 import { CTX_OPAQUE } from './members.ts'
-import { localOf } from './names.ts'
+import { lettersOf, localOf } from './names.ts'
 import { receiver, rustStr } from './print.ts'
 import { CONTEXT, notPortableBinding } from './rules/context.ts'
 
@@ -21,6 +21,8 @@ export interface ContextEmitter {
   link(obj: Node, optional: unknown, scope: Scope, at: Node): Receiver
   /** An emitter for work that runs apart from the function. */
   task(): TaskEmitter
+  /** Whether the variable `name` may get another value once the function `made` is made. */
+  changesLater(name: string, made: Node): boolean
 }
 
 interface TaskEmitter {
@@ -209,11 +211,14 @@ export function deferCall(em: ContextEmitter, e: Node, c: string, scope: Scope):
   }
   walk(arg)
   const clones = [...names]
-    .map((name) => scope.get(name))
     // Only the handler's own variables: a module constant is a call, read again inside the task.
-    .map((b) => {
-      if (b?.kind === 'value') return localOf(b.at)
-      return b?.kind === 'ctx' || b?.kind === 'store' ? b.variable : undefined
+    .flatMap((name) => {
+      const b = scope.get(name)
+      // An expression has its value now, and a function reads the variable when it runs.
+      if (b?.kind === 'value' && b.mutable && fnArg && em.changesLater(name, arg))
+        em.fail(arg, CONTEXT.deferChanges(name))
+      if (b?.kind === 'value') return [localOf(b.at), lettersOf(name, scope)]
+      return b?.kind === 'ctx' || b?.kind === 'store' ? [b.variable] : []
     })
     .filter((r, i, all) => r !== undefined && all.indexOf(r) === i && r !== c)
     .map((r) => `let ${r} = ${r}.clone();`)
