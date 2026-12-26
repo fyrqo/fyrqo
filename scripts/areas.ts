@@ -31,6 +31,7 @@ export const AREAS = {
     download: 'download.ts',
     duration: 'duration.ts',
     fs: 'fs.ts',
+    field: 'field.ts',
     guards: 'guards.ts',
     headers: 'headers.ts',
     http: 'http.ts',

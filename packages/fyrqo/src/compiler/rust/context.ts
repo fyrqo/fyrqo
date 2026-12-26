@@ -212,13 +212,13 @@ export function deferCall(em: ContextEmitter, e: Node, c: string, scope: Scope):
   walk(arg)
   const clones = [...names]
     // Only the handler's own variables: a module constant is a call, read again inside the task.
-    .flatMap((name) => {
+    .map((name) => {
       const b = scope.get(name)
       // An expression has its value now, and a function reads the variable when it runs.
       if (b?.kind === 'value' && b.mutable && fnArg && em.changesLater(name, arg))
         em.fail(arg, CONTEXT.deferChanges(name))
-      if (b?.kind === 'value') return [localOf(b.at)]
-      return b?.kind === 'ctx' || b?.kind === 'store' ? [b.variable] : []
+      if (b?.kind === 'value') return localOf(b.at)
+      return b?.kind === 'ctx' || b?.kind === 'store' ? b.variable : undefined
     })
     .filter((r, i, all) => r !== undefined && all.indexOf(r) === i && r !== c)
     .map((r) => `let ${r} = ${r}.clone();`)
