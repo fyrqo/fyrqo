@@ -265,8 +265,8 @@ impl Turns {
 }
 
 /// Why the function `name` stopped: what the program said of it, or how it ended.
-fn why(name: &str, last: Last) -> String {
-    let Last { said, status } = last;
+fn why(name: &str, mut last: Last) -> String {
+    let (said, status) = (std::mem::take(&mut last.said), last.status);
     // The part of it that the build wrote is nothing the app knows.
     let own = |line: &&str| !line.strip_prefix("  called from ").is_some_and(|at| at.starts_with(d::DUORYN_MAIN));
     let said = said.lines().filter(own).collect::<Vec<_>>().join("\n");

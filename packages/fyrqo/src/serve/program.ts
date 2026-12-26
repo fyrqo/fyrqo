@@ -16,13 +16,13 @@ import {
   DUORYN_IDLE,
   DUORYN_LONGEST,
   DUORYN_MAIN,
-  DUORYN_MARK,
   DUORYN_QUEUE,
   DUORYN_START_TIMEOUT,
 } from '#config/defaults-duoryn'
 import { frames } from './beside.ts'
 import { HEAD } from './beside-values.ts'
 import { availableCpu } from './hosts/allowance.ts'
+import { Said } from './said.ts'
 
 export interface ProgramOptions {
   /** Where the program is. */
@@ -62,8 +62,7 @@ interface Job {
 
 interface Started {
   child: ChildProcess
-  /** What its last call wrote on standard error, and has not been shown yet. */
-  said: string
+  said: Said
 }
 
 /** One process of the program. */
@@ -246,20 +245,13 @@ export class Program {
           failed(child.message)
           return
         }
-        const own: Started = { child, said: '' }
+        const own: Started = { child, said: new Said(tell) }
         started = own
         child.on('error', (error) => failed(error.message))
-        child.stderr.setEncoding('utf8').on('data', (text: string) => {
-          own.said += text
-          const end = own.said.lastIndexOf(DUORYN_MARK)
-          if (end < 0) return
-          // Calls that are over. What follows is of the one that runs, and can be why it stopped.
-          tell(own.said.slice(0, end).replaceAll(DUORYN_MARK, ''))
-          own.said = own.said.slice(end + DUORYN_MARK.length)
-        })
+        child.stderr.setEncoding('utf8').on('data', (text: string) => own.said.add(text))
         child.on('close', (code, signal) => {
           if (lane && this.lanes.has(lane)) this.ended(lane, code, signal)
-          else failed(own.said.trim() || `it ended with ${signal ?? `the status ${code}`}`)
+          else failed(own.said.kept.trim() || `it ended with ${signal ?? `the status ${code}`}`)
         })
         unref(child)
         unref(child.stderr)
@@ -347,14 +339,14 @@ export class Program {
     if (at >= 0) this.free.splice(at, 1)
     lane.socket.destroy()
     if (lane.job) {
-      const said = lane.said
+      const said = lane.said.kept
         .split('\n')
         .filter((line) => !CALLED_FROM_MAIN.test(line))
         .join('\n')
         .trimEnd()
       const end = signal ? `was ended by ${signal}` : `ended its process with the status ${code}`
       lane.job.fail(this.error(said || `${lane.job.name} ${end}`, true))
-    } else tell(lane.said)
+    } else lane.said.end()
     this.grow()
   }
 

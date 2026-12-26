@@ -539,6 +539,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_QUEUE: fixed(
     'Bounds memory only: more calls that wait mean that `duoryn.processes` is too low or the functions too slow.',
   ),
+  DUORYN_SAID: fixed(
+    'Bounds memory only. What is longer is shown all the same, and the reason of a stop is a few lines.',
+  ),
   DUORYN_MARK: fixed('Between a server and the Duoryn program it starts, which one build writes.'),
   DUORYN_MAIN: fixed('Names a file of the generated program. No app has a file of that name.'),
   BESIDE_WINDOW: fixed(

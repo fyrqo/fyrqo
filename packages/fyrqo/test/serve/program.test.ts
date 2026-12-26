@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ENV_WORKERS } from '#config/defaults'
 import { BESIDE_SHARE_ENV } from '#config/defaults-beside'
-import { DUORYN_QUEUE } from '#config/defaults-duoryn'
+import { DUORYN_QUEUE, DUORYN_SAID } from '#config/defaults-duoryn'
 import { Program, type ProgramOptions } from '#serve/program'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-program-test-'))
@@ -195,6 +195,36 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
       await call(program, 'warn')
       await expect(call(program, 'stop')).rejects.toThrow(/^app\.duo:3/)
       expect(log.mock.calls.flat()).toEqual(['careful'])
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  test('that writes a lot shows it all, and the reason of its stop is the end of it', async () => {
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const program = start({ processes: 1 })
+      const error: unknown = await call(program, 'flood', 40_000).catch((e: unknown) => e)
+      const { message } = error instanceof Error ? error : new Error('no error')
+      expect(message).toEndWith('\napp.duo:3: list index 7 outside range\n  called from app.duo:9')
+      expect(message.length).toBeLessThanOrEqual(DUORYN_SAID)
+      const all = [...log.mock.calls.flat(), message].join('\n').split('\n')
+      expect(all.slice(0, -2)).toEqual(Array.from({ length: 40_000 }, (_, i) => `line ${i}`))
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  test('that never ends to write is stopped at its time', async () => {
+    let shown = 0
+    const log = spyOn(console, 'error').mockImplementation((text: string) => {
+      shown += text.length
+    })
+    try {
+      const program = start({ processes: 1, timeLimit: 500 })
+      await expect(call(program, 'shout')).rejects.toThrow('shout did not end within 500 ms')
+      expect(await call(program, 'echo', 1)).toEqual([1])
+      expect(shown).toBeGreaterThan(DUORYN_SAID)
     } finally {
       log.mockRestore()
     }

@@ -159,6 +159,21 @@ async fn an_error_has_its_reason_and_no_number_is_rounded() {
 }
 
 #[tokio::test]
+async fn the_reason_of_a_stop_is_the_end_of_all_that_was_written() {
+    let folder = Folder::new("flood", &script());
+    let server = serve(Program { processes: Some(1), time_limit: 1000, ..folder.program() }).await.unwrap();
+    let stopped = call(&server, "flood", vec![40_000.into()]).await.unwrap_err();
+    let reason = "\nline 39999\napp.duo:3: list index 7 outside range\n  called from app.duo:9";
+    assert!(stopped.starts_with("DuorynError: line ") && stopped.ends_with(reason), "{stopped}");
+    assert!(stopped.len() as u64 <= fyrqo::defaults::DUORYN_SAID);
+    // One that never ends to write is stopped at its time, as any other.
+    let endless = call(&server, "shout", vec![]).await.unwrap_err();
+    assert_eq!(endless, "shout did not end within 1000 ms, and was stopped (`duoryn.timeLimit`)");
+    assert_eq!(json(call(&server, "echo", vec![1.into()]).await), "[1]");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn one_that_takes_too_long_is_stopped() {
     let folder = Folder::new("late", &script());
     let program = Program { processes: Some(1), time_limit: 1000, ..folder.program() };

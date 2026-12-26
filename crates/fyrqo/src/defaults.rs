@@ -164,6 +164,7 @@ pub const DUORYN_LONGEST: u64 = 86_400_000;
 pub const DUORYN_MAIN: &str = "fyrqo-main";
 pub const DUORYN_MARK: &str = "\u{0001}\n";
 pub const DUORYN_QUEUE: u64 = 1_000;
+pub const DUORYN_SAID: u64 = 65_536;
 pub const DUORYN_START_TIMEOUT: u64 = 10_000;
 pub const DUORYN_TIME_LIMIT: u64 = 30_000;
 pub const ELEMENT_WHEN: &str = "visible";

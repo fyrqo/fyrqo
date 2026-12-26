@@ -1,17 +1,16 @@
 //! One process of a program beside the server: its start, up to its first word on the socket, and its end.
 
+use super::said::Said;
 use fyrqo::defaults as d;
 use std::ffi::OsString;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::process::{Child, ChildStderr, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::oneshot;
-use tokio::task::JoinHandle;
 
 /// What runs beside the server.
 pub(super) struct Program {
@@ -146,41 +145,6 @@ fn not_ready(program: &Program, how: &str) -> String {
         program.name,
         program.file.display()
     )
-}
-
-/// What a program writes to standard error. After a call that may have written something it writes a mark: what stands
-/// before one is of calls that are over, and is shown. What follows is of the call it has, and can be why it stops.
-pub(super) struct Said {
-    text: Arc<Mutex<Vec<u8>>>,
-    reader: JoinHandle<()>,
-}
-
-impl Said {
-    fn of(mut stderr: ChildStderr) -> Said {
-        let text = Arc::new(Mutex::new(Vec::new()));
-        let to = text.clone();
-        let reader = tokio::spawn(async move {
-            let mut read = Vec::with_capacity(4096);
-            while stderr.read_buf(&mut read).await.is_ok_and(|size| size > 0) {
-                let mut text = to.lock().unwrap_or_else(PoisonError::into_inner);
-                text.append(&mut read);
-                let mark = d::DUORYN_MARK.as_bytes();
-                let Some(at) = text.windows(mark.len()).rposition(|part| part == mark) else { continue };
-                let over: Vec<u8> = text.drain(..at + mark.len()).collect();
-                drop(text);
-                eprint!("{}", String::from_utf8_lossy(&over).replace(d::DUORYN_MARK, ""));
-            }
-        });
-        Said { text, reader }
-    }
-
-    /// What has not been shown, once the program has ended. Another one that it started can hold its standard error open:
-    /// nobody waits long for that.
-    pub async fn rest(self) -> String {
-        let _ = tokio::time::timeout(super::runner::LAST_WORDS, self.reader).await;
-        let text = std::mem::take(&mut *self.text.lock().unwrap_or_else(PoisonError::into_inner));
-        String::from_utf8_lossy(&text).into_owned()
-    }
 }
 
 /// Starts a process from a thread that stays as long as the process: on Linux, a program can end with the thread

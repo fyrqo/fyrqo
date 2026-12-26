@@ -110,6 +110,15 @@ pub(super) struct Last {
     pub status: Option<ExitStatus>,
 }
 
+/// Shows what no call has taken, because it had none or nobody waits for it any more.
+impl Drop for Last {
+    fn drop(&mut self) {
+        if !self.said.is_empty() {
+            eprint!("{}", self.said);
+        }
+    }
+}
+
 /// A call that its process has not answered.
 struct Unanswered {
     /// `None`: nobody waits for it any more. It still comes, so its number stays taken.
@@ -323,7 +332,11 @@ impl Runner {
         };
         if stops {
             self.close(None);
+            let said = process.said.take();
             process.end().await;
+            if let Some(said) = said {
+                eprint!("{}", said.rest().await);
+            }
             return None;
         }
         if !self.program.one_call {

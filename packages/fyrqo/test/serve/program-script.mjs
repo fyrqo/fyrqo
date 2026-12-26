@@ -23,6 +23,13 @@ const units = {
     say('  called from app.duo:9\n  called from fyrqo-main.duo:4\n')
     process.exit(1)
   },
+  flood(args) {
+    for (let i = 0; i < Number(args[0]); i++) say(`line ${i}\n`)
+    units.stop()
+  },
+  shout() {
+    for (;;) say(`${'on and on '.repeat(100)}\n`)
+  },
   quit: () => process.exit(3),
   warn() {
     say('careful\n')
