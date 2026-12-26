@@ -24,12 +24,12 @@ import {
 } from '../../src/cli/languages/matrix.ts'
 import { SYSTEMS, type System, systemOf, thisSystem } from '../../src/cli/languages/systems.ts'
 import { languageTables } from '../../src/cli/languages/table.ts'
+import { addonEnv } from '../../src/cli/rust.ts'
 import { island, PAGE, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
 afterAll(remove)
 
-const none = (): Promise<never> => Promise.reject(new Error('not built here'))
 const everywhere = <K extends string, V>(keys: readonly K[], value: V): Record<K, V> =>
   Object.assign({}, ...keys.map((key) => ({ [key]: value })))
 const hosts = Object.keys(HOSTS).filter((name): name is Host => name in HOSTS)
@@ -250,6 +250,14 @@ describe('the system', () => {
     expect(systemOf('darwin', 'arm64')).toBe('macos-arm64')
     expect(systemOf('win32', 'x64')).toBe('windows-x64')
     expect(systemOf('freebsd', 'x64')).toBeUndefined()
+  })
+
+  test('with musl gets an addon that uses the C library of Node, on any machine', () => {
+    expect(addonEnv('linux-arm64-musl')).toEqual({
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: '-C target-feature=-crt-static',
+    })
+    expect(addonEnv('linux-x64')).toEqual({})
+    expect(addonEnv(undefined)).toEqual({})
   })
 
   test('is what the config says, then the host, then this machine', () => {

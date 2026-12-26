@@ -482,6 +482,15 @@ export function writeRustTypes(workDir: string, crates: CrateInfo[]): void {
 }
 
 /**
+ * What cargo needs in its environment to make an addon for a system, also on that system itself: Rust puts the C
+ * library into everything it makes for musl, and a library that Node loads has to use the one of Node.
+ */
+export const addonEnv = (system: System | undefined): Record<string, string> =>
+  system?.endsWith('-musl')
+    ? { [`CARGO_TARGET_${envName(TRIPLES[system])}_RUSTFLAGS`]: '-C target-feature=-crt-static' }
+    : {}
+
+/**
  * Builds the Node-API addon for the app's `#[fyrqo::export]` functions and copies it to `out`
  * (dev uses a fresh name per build, so the new addon is loaded rather than the cached one).
  */
@@ -502,14 +511,7 @@ export async function buildAddon(
     release: options.release,
     target: system ?? 'host',
     label: 'addon',
-    // The C library goes into a program for musl, but a library that Node loads uses that of Node.
-    ...(system?.endsWith('-musl')
-      ? {
-          env: {
-            [`CARGO_TARGET_${envName(TRIPLES[system])}_RUSTFLAGS`]: '-C target-feature=-crt-static',
-          },
-        }
-      : {}),
+    env: addonEnv(options.system ?? thisSystem()),
   })
   mkdirSync(dirname(out), { recursive: true })
   copyFileSync(cdylibFile(cargoOut(targetDir, system), name, options.release, system), out)
