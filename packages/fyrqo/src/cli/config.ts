@@ -1082,6 +1082,13 @@ export function resolveBackend(
   return { runtime, ...(system ? { system } : {}) }
 }
 
+/** What only a Rust server has. */
+const rustBackend = (backend: BackendOptions | undefined) => ({
+  crate: backend?.crate ?? d.RUST_CRATE,
+  javascript: backend?.javascript ?? d.BACKEND_JAVASCRIPT,
+  processes: backend?.processes ?? d.BACKEND_PROCESSES,
+})
+
 /** Fails when the adapter has not this runtime, or a system of its own. */
 function checkTarget(
   adapter: Adapter | undefined,
@@ -1772,9 +1779,7 @@ async function resolveConfig(
     backend: {
       ...target,
       routes,
-      crate: config.backend?.crate ?? d.RUST_CRATE,
-      javascript: config.backend?.javascript ?? d.BACKEND_JAVASCRIPT,
-      processes: config.backend?.processes ?? d.BACKEND_PROCESSES,
+      ...rustBackend(config.backend),
       cors,
     },
     ...serviceResources(config, root, workDir, assetsPrefix, overrides, service),
