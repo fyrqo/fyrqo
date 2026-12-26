@@ -6,6 +6,7 @@
  */
 
 import { type AnyNode, asNode, unwrapTs } from '../ast.ts'
+import { patternNames } from '../routes.ts'
 import { BUILTINS, CONSTANTS, isBuiltin } from '../targets/builtins.ts'
 import { PortableError } from '../targets/errors.ts'
 import {
@@ -18,6 +19,7 @@ import {
   held,
   type Item,
   type Known,
+  type Leave,
   leaf,
   MATH_OPERATORS,
   type On,
@@ -40,6 +42,7 @@ import { envBinding } from './bindings.ts'
 import { connMember } from './connections.ts'
 import { logged } from './console.ts'
 import { ctxIn, ctxMember, ctxName, givenGet } from './context.ts'
+import { counting } from './counting.ts'
 import { readIsoDate } from './date.ts'
 import { responseMember, responseNames } from './fetch.ts'
 import { formFields, isFormType, type ObjectTypes } from './form-types.ts'
@@ -56,6 +59,8 @@ import {
 import { growing } from './growing.ts'
 import { pageLocale } from './i18n.ts'
 import { isFresh, isPlain, knownOf } from './known.ts'
+import { changesLater } from './later.ts'
+import { lettersIn } from './letters.ts'
 import {
   BINDING_RESULTS,
   contextMember,
@@ -71,8 +76,8 @@ import {
   unwrapChain,
   withContextFields,
 } from './members.ts'
-import { ident, isLocalized, variable } from './names.ts'
-import { isFn, literal } from './nodes.ts'
+import { ident, isLocalized, lettersOf, variable } from './names.ts'
+import { isFn, LOOPS, literal } from './nodes.ts'
 import { chainOf, specialIn } from './outline.ts'
 import { jsx } from './pages.ts'
 import { type Source, warnOfPassed } from './passed.ts'
@@ -169,6 +174,8 @@ export type Binding =
   | { kind: 'store'; variable: string; shape: StoreShape }
   /** Inside a store's computeds, getters and actions: one of its own names, over its slots (`__s`). */
   | { kind: 'storeLocal'; member: StoreMember }
+  /** Not of the app: a variable for what a loop finds out about the text that `of` holds (`letters.ts`). */
+  | { kind: 'letters'; variable: string; of: Binding }
   | { kind: 'type' }
 
 export class Scope {
@@ -295,17 +302,32 @@ const calledMethod = (e: Node): unknown => {
 const isErrorTest = (e: Node, scope: Scope): boolean =>
   e.operator === 'instanceof' && e.right.name === 'Error' && !scope.get('Error')
 
+/** Whether `name` is a variable of the function that a block around `scope` has. */
+const isOuter = (scope: Scope, name: string): boolean =>
+  !scope.vars.has(name) && scope.get(name) !== undefined && !scope.topLevel(name)
+
 /** What a `break` leaves. A `continue` only goes to a loop. */
 interface Breakable {
-  label: string
+  /** A loop has one as soon as something in it needs it. */
+  label: string | undefined
   loop: boolean
+  /** Its label in the code of the app. */
+  name?: string | undefined
+  /** Something runs after each turn of the loop. */
+  updates?: boolean
+}
+
+/** The block of a `try`, a closure in Rust: what leaves it goes on from behind it. */
+interface Tried {
+  exit: string | undefined
+  ways: { to: Breakable; how: Leave }[]
 }
 
 /** Compiles expressions and statements of one function. */
 export class Emitter {
   private n = 0
-  /** What a `break` leaves, innermost last: a `switch` or a loop, or `null` where a `break` can't reach one. */
-  private breaks: (Breakable | null)[] = []
+  /** What a `break` leaves, innermost last: a `switch` or a loop, and each `try` on the way there. */
+  private breaks: (Breakable | Tried)[] = []
   /** The optional chains being emitted, innermost last: a `?.` that finds nullish leaves its chain with `undefined`. */
   private chains: { label: string; used: boolean }[] = []
   /** The calls of `error()`, `notFound()` and `redirect()` whose answer is not lost: see `keep`. */
@@ -316,6 +338,10 @@ export class Emitter {
   private waited = new Set<AnyNode>()
   /** The declarators whose text a loop adds to: see `growing.ts`. */
   private grows = new Set<AnyNode>()
+  /** The declarators whose variables hold only numbers: see `counting.ts`. */
+  private counted: ReturnType<typeof counting> | undefined
+  /** The statements of the function. */
+  private body: Node[] | undefined
   /** The variables the function returns or throws, read at its first block. */
   private leaving: Set<unknown> | undefined
   /** The parts of chains being emitted: what is refused in one stays with the whole chain, not by itself. */
@@ -332,6 +358,10 @@ export class Emitter {
   /** An emitter for work that runs apart from the function, such as what `ctx.defer` takes. */
   task(): Emitter {
     return new Emitter(this.ctx, { async: true, ret: [{ kind: 'fn' }], island: false })
+  }
+
+  changesLater(name: string, made: Node): boolean {
+    return changesLater(name, made, this.body ?? [])
   }
 
   fail(node: Node, refusal: Refusal): never {
@@ -721,6 +751,10 @@ export class Emitter {
     if (why !== undefined) this.fail(e, why)
   }
 
+  private letters(of: Node, scope: Scope): string | undefined {
+    return of.type === 'Identifier' ? lettersOf(of.name, scope) : undefined
+  }
+
   private member(e: Node, scope: Scope): Value {
     const stored = storeMember(this, e, scope)
     if (stored !== undefined) return leaf(stored)
@@ -757,13 +791,15 @@ export class Emitter {
       const why = inherited(prop)
       if (why) this.fail(e.property, why)
       const { value, known } = this.link(obj, e.optional, scope, e)
-      return { op: 'field', of: value, known, name: prop, at: e.property.start }
+      const letters = prop === 'length' ? this.letters(obj, scope) : undefined
+      return { op: 'field', of: value, known, name: prop, letters, at: e.property.start }
     }
     const why = inherited(memberName(e) ?? '')
     if (why) this.fail(e.property, why)
     const { value, known } = this.link(obj, e.optional, scope, e)
     const index = this.value(e.property, scope)
-    return { op: 'item', of: value, known, index, at: e.property.start }
+    const letters = this.letters(obj, scope)
+    return { op: 'item', of: value, known, index, letters, at: e.property.start }
   }
 
   private args(e: Node, scope: Scope): Value[] {
@@ -1206,7 +1242,7 @@ export class Emitter {
       ...this.bind(ofItem, held(item), inner),
       ...this.bind(ofIndex, { op: 'position', name: index }, inner, { known: 'number' }),
     ]
-    const gives = this.unbreakable(() => this.fnBodyValue(cb, inner))
+    const gives = this.fnBodyValue(cb, inner)
     const on = this.methodOn(
       this.link(callee.object, callee.optional, scope, e),
       METHODS[way],
@@ -1365,14 +1401,9 @@ export class Emitter {
 
   /* ------------------------------------------------------------ statements */
 
-  /** Emits code a `break` can't leave (a loop body, a closure): it fails there instead. */
-  private unbreakable<T>(emit: () => T): T {
-    return this.looped(undefined, emit)
-  }
-
-  /** Emits the body of a loop, which a `break` leaves when the target has a `label` for it. */
-  private looped<T>(label: string | undefined, emit: () => T): T {
-    this.breaks.push(label === undefined ? null : { label, loop: true })
+  /** Emits what is inside of a loop, a `switch` or a `try`, for the `break`s in it. */
+  private inside<T>(around: Breakable | Tried, emit: () => T): T {
+    this.breaks.push(around)
     try {
       return emit()
     } finally {
@@ -1387,7 +1418,10 @@ export class Emitter {
 
   /** What the statements of a block do. */
   steps(stmts: Node[], scope: Scope): Step[] {
+    this.body ??= stmts
     this.leaving ??= leavingNames(stmts)
+    // A target with types of its own needs no help to tell a number.
+    if (!this.ctx.typed) this.counted ??= counting(stmts, scope)
     for (const declarator of growing(stmts)) this.grows.add(declarator)
     return stmts.flatMap((s) => this.stmt(s, scope))
   }
@@ -1415,13 +1449,13 @@ export class Emitter {
   private tryStmt(s: Node, scope: Scope): Step {
     const response = this.returnsResponse()
     const helpers = { result: this.uid('__try'), error: this.uid('__err') }
+    const tried: Tried = { exit: undefined, ways: [] }
     const inside = (stmts: Node[], at: Scope, last: boolean): Step[] => {
       // Statements like any others: what leaves them leaves what is around them.
       if (this.ctx.typed) return this.steps(stmts, at)
       this.fn.ret.push({ kind: 'try', response, last })
       try {
-        // The block is a closure: a `break` inside can't leave an enclosing switch.
-        return this.unbreakable(() => this.steps(stmts, at))
+        return this.inside(tried, () => this.steps(stmts, at))
       } finally {
         this.fn.ret.pop()
       }
@@ -1432,13 +1466,16 @@ export class Emitter {
       const takes = this.bind(s.handler.param, thrown, at, THROWN)
       return { takes, steps: inside(s.handler.body.body, at, !s.finalizer) }
     }
+    const caught = s.handler ? handler(scope.child()) : undefined
+    const ways = tried.ways.map(({ to, how }) => this.leaves(to, how))
     return {
       op: 'try',
       steps,
-      caught: s.handler ? handler(scope.child()) : undefined,
+      caught,
       finally: s.finalizer ? this.steps(s.finalizer.body, scope.child()) : undefined,
       helpers,
       waits: this.fn.async,
+      exit: tried.exit === undefined ? undefined : { name: tried.exit, ways },
       ending: this.ending(),
       response,
       at: s.start,
@@ -1470,6 +1507,20 @@ export class Emitter {
     return { op: 'let', place, changes: true, value, at: id.start }
   }
 
+  /** Declares a variable that holds nothing but numbers: see `counting.ts`. */
+  private countedNumber(
+    id: Node,
+    init: Node,
+    scope: Scope,
+    mutable: boolean,
+    whole: boolean,
+  ): Step {
+    const place = { is: 'number', name: ident(id.name), whole } as const
+    const value = this.value(init, scope)
+    scope.set(id.name, { kind: 'value', at: place, mutable, known: 'number' })
+    return { op: 'let', place, changes: mutable, value, at: id.start }
+  }
+
   /** Notes what a declaration's names hold: a posted form, one of its fields, or a `fetch` response. */
   private markHeld(id: Node, init: Node, scope: Scope): void {
     const b = id.type === 'Identifier' ? scope.get(id.name) : undefined
@@ -1488,6 +1539,9 @@ export class Emitter {
     if (s.type !== 'VariableDeclaration') return [this.oneStep(s, scope)]
     const declarations: Node[] = s.declarations
     return declarations.map((d) => {
+      // A `var` in a block is the one that the function has already, where a `let` is another.
+      const again = s.kind === 'var' && patternNames(d.id, []).find((name) => isOuter(scope, name))
+      if (again) this.fail(d, LANGUAGE.varAgain(again))
       const steps = this.declarator(d, s.kind, scope)
       return steps.length === 1 && steps[0] ? steps[0] : { op: 'group', steps }
     })
@@ -1532,6 +1586,8 @@ export class Emitter {
     }
     if (name !== undefined && this.grows.has(d) && knownOf(init, scope) === 'text')
       return [this.growingText(d.id, init, scope)]
+    const counts = this.counted?.get(d)
+    if (counts) return [this.countedNumber(d.id, init, scope, kind !== 'const', counts.whole)]
     if (d.id.type === 'ArrayPattern') this.checkIterable(init, scope)
     this.held(d.id, init)
     return this.declare(d.id, init, scope, kind !== 'const')
@@ -1551,26 +1607,15 @@ export class Emitter {
       }
       case 'BlockStatement':
         return { op: 'block', steps: this.steps(s.body, scope.child()) }
-      case 'ForOfStatement': {
-        if (s.await) this.fail(s, LANGUAGE.forAwait())
-        const inner = scope.child()
-        const item = this.uid('__it')
-        const decl = s.left.type === 'VariableDeclaration' ? s.left.declarations[0].id : s.left
-        const takes = this.bind(decl, held(item), inner)
-        const helpers = { list: this.uid('__arr'), item, index: undefined }
-        const label = this.ctx.typed && this.uid('__loop')
-        const steps = this.looped(label, () => this.inner(s.body, inner))
-        this.checkIterable(s.right, scope)
-        return {
-          op: 'loop',
-          label,
-          over: this.value(s.right, scope),
-          helpers,
-          takes,
-          steps,
-          at: s.start,
-        }
-      }
+      case 'DoWhileStatement':
+      case 'ForOfStatement':
+      case 'ForStatement':
+      case 'WhileStatement':
+        return this.loop(s, scope)
+      case 'LabeledStatement':
+        return LOOPS.has(s.body.type)
+          ? this.loop(s.body, scope, s.label.name)
+          : this.fail(s, lacks(s.type))
       case 'ThrowStatement':
         return this.throwStmt(s, scope)
       case 'FunctionDeclaration':
@@ -1584,28 +1629,117 @@ export class Emitter {
         return this.switchStmt(s, scope)
       case 'TryStatement':
         return this.tryStmt(s, scope)
-      case 'BreakStatement': {
-        const out = this.breaks.at(-1)
-        if (s.label || !out) return this.fail(s, LANGUAGE.breakLoop())
-        return { op: out.loop ? 'stop' : 'leave', label: out.label }
-      }
-      case 'WhileStatement': {
-        if (!this.ctx.typed) return this.fail(s, lacks(s.type))
-        const label = this.uid('__loop')
-        const test = this.value(s.test, scope)
-        const steps = this.looped(label, () => this.inner(s.body, scope))
-        return { op: 'while', label, test, steps, at: s.start }
-      }
-      case 'ContinueStatement': {
-        // One in a `switch` goes on with the loop around it.
-        const around = this.breaks.slice(this.breaks.lastIndexOf(null) + 1)
-        const loop = around.reverse().find((b) => b?.loop)
-        if (s.label || !loop) return this.fail(s, lacks(s.type))
-        return { op: 'next', label: loop.label }
-      }
+      case 'BreakStatement':
+      case 'ContinueStatement':
+        return this.leave(s)
       default:
         return this.fail(s, lacks(s.type))
     }
+  }
+
+  /** `break` and `continue`. */
+  private leave(s: Node): Step {
+    const next = s.type === 'ContinueStatement'
+    // Without a label, a `continue` in a `switch` goes on with the loop around it.
+    const to = [...this.breaks].reverse().find((b): b is Breakable => {
+      if ('ways' in b) return false
+      return s.label ? b.name === s.label.name : b.loop || !next
+    })
+    if (!to) return this.fail(s, lacks(s.type))
+    to.label ??= this.uid('__loop')
+    const { label, updates } = to
+    if (next) return this.leaves(to, { op: 'next', label, ...(updates ? { updates } : {}) })
+    return this.leaves(to, { op: to.loop ? 'stop' : 'leave', label })
+  }
+
+  /** `how` as it is, or a way out of the `try` that is between here and `to`. */
+  private leaves(to: Breakable, how: Leave): Step {
+    const tried = this.breaks
+      .slice(this.breaks.indexOf(to))
+      .reverse()
+      .find((b) => 'ways' in b)
+    if (!tried) return how
+    tried.exit ??= this.uid('__exit')
+    let way = tried.ways.findIndex((w) => w.to === to && w.how.op === how.op)
+    if (way < 0) way = tried.ways.push({ to, how }) - 1
+    return { op: 'exit', name: tried.exit, way: way + 1 }
+  }
+
+  /** A loop, with its label in the code when it has one. */
+  private loop(s: Node, scope: Scope, name?: string): Step {
+    const updates = s.type === 'DoWhileStatement' || !!s.update
+    const loop: Breakable = { label: undefined, loop: true, name, updates }
+    if (s.type === 'ForOfStatement') return this.forOf(s, loop, scope)
+    if (this.ctx.typed) return this.counts(s, loop, scope)
+    const read = lettersIn(s, scope)
+    if (read.length === 0) return this.counts(s, loop, scope)
+    const inner = scope.child()
+    const keeps = read.map(({ name, of }): Step => {
+      const variable = this.uid('__letters')
+      inner.set(`\0letters:${name}`, { kind: 'letters', variable, of })
+      return { op: 'keep', name: variable, value: leaf('fyrqo::js::Letters::default()') }
+    })
+    return { op: 'block', steps: [...keeps, this.counts(s, loop, inner)] }
+  }
+
+  private counts(s: Node, loop: Breakable, scope: Scope): Step {
+    if (s.type === 'ForStatement') return this.forStmt(s, loop, scope)
+    if (s.type === 'WhileStatement')
+      return this.repeat(s, this.value(s.test, scope), loop, scope, () => [])
+    return this.repeat(s, { op: 'boolean', value: true }, loop, scope, () => {
+      // The test runs after each turn, also one that a `continue` ends.
+      const test = this.value(s.test, scope)
+      loop.label ??= this.uid('__loop')
+      const ends: Value = { op: 'unary', operator: '!', value: test, at: s.test.start }
+      const then: Step[] = [{ op: 'stop', label: loop.label }]
+      return [{ op: 'if', test: ends, then, otherwise: undefined }]
+    })
+  }
+
+  private forOf(s: Node, loop: Breakable, scope: Scope): Step {
+    if (s.await) this.fail(s, LANGUAGE.forAwait())
+    const inner = scope.child()
+    const item = this.uid('__it')
+    const decl = s.left.type === 'VariableDeclaration' ? s.left.declarations[0].id : s.left
+    const takes = this.bind(decl, held(item), inner)
+    const helpers = { list: this.uid('__arr'), item, index: undefined }
+    const steps = this.inside(loop, () => this.inner(s.body, inner))
+    this.checkIterable(s.right, scope)
+    const over = this.value(s.right, scope)
+    return { op: 'loop', label: loop.label, over, helpers, takes, steps, at: s.start }
+  }
+
+  /** A loop that runs while `test` holds. `after`: what runs after each turn. */
+  private repeat(s: Node, test: Value, loop: Breakable, scope: Scope, after: () => Step[]): Step {
+    const steps = this.inside(loop, () => this.inner(s.body, scope))
+    const update = after()
+    return { op: 'while', label: loop.label, test, steps, update, at: s.start }
+  }
+
+  /**
+   * `for (let i = 0; i < n; i++)`: a block with the variables and a loop in it. JavaScript gives each turn variables of
+   * its own, which only a function sees that outlives the turn, and such a function gets copies: see `kept.ts`.
+   */
+  private forStmt(s: Node, loop: Breakable, scope: Scope): Step {
+    const inner = scope.child()
+    const declares = s.init?.type === 'VariableDeclaration'
+    // The first turn has copies of the variables already: a function made here goes on with the first ones.
+    const made = declares
+      ? s.init.declarations.find((d: Node) => d.init && isFn(unwrapTs(d.init)))
+      : undefined
+    if (made) this.fail(made, LANGUAGE.functionValue())
+    const init = declares ? this.stmt(s.init, inner) : this.effects(s.init, inner)
+    const test: Value = s.test ? this.value(s.test, inner) : { op: 'boolean', value: true }
+    const turns = this.repeat(s, test, loop, inner, () => this.effects(s.update, inner))
+    return { op: 'block', steps: [...init, turns] }
+  }
+
+  /** The expressions of `i++, j--`, whose values nobody takes. */
+  private effects(e0: Node | null | undefined, scope: Scope): Step[] {
+    if (!e0) return []
+    const e = unwrapTs(e0)
+    if (e.type !== 'SequenceExpression') return [this.exprStmt(e, scope)]
+    return e.expressions.flatMap((one: Node) => this.effects(one, scope))
   }
 
   private returnStmt(s: Node, scope: Scope): Step {
@@ -1697,9 +1831,9 @@ export class Emitter {
     this.fn.ret.push({ kind: 'label', label, shown: false })
     try {
       const block = cb.body.type === 'BlockStatement' || cb.body.type === 'FunctionBody'
-      const steps = this.unbreakable(() =>
-        block ? this.steps(cb.body.body, inner.child()) : [this.exprStmt(cb.body, inner)],
-      )
+      const steps = block
+        ? this.steps(cb.body.body, inner.child())
+        : [this.exprStmt(cb.body, inner)]
       const helpers = { list: this.uid('__arr'), item, index }
       return { op: 'loop', label, over, helpers, takes, steps, at: e.start }
     } finally {

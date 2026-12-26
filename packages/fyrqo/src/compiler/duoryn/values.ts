@@ -172,6 +172,7 @@ function name(p: Printer, { place, changes, at }: Of<'name'>): Code {
   switch (place.is) {
     case 'variable':
     case 'text':
+    case 'number':
       return p.narrowed(p.held(place.name), at, changes)
     case 'constant':
       return p.narrowed(p.around.constant(place.path, at), at, false)
@@ -241,7 +242,9 @@ export function math(p: Printer, operator: MathOperator, left: Code, right: Code
   // With `null` on one side, JavaScript adds numbers unless the other one is a text.
   if (operator === '+' && (left.type.is === 'text' || right.type.is === 'text'))
     return { code: `(${asText(p, left)} + ${asText(p, right)})`, type: TEXT }
-  if (operator === '%' || operator === '**') p.refuse(DUORYN.operator(operator))
+  if (operator === '**') p.refuse(DUORYN.power())
+  if (operator === '%')
+    return { code: p.js('js_remainder', numeric(p, left), numeric(p, right)), type: NUMBER }
   return { code: `(${numeric(p, left)} ${operator} ${numeric(p, right)})`, type: NUMBER }
 }
 

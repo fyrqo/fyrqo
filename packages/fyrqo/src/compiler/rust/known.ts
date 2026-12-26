@@ -130,7 +130,9 @@ export function isPlain(node: Node, scope: Scope): boolean {
       return true
     case 'Identifier': {
       const b = scope.get(e.name)
-      return b === undefined || (b.kind === 'value' && b.at.is === 'variable')
+      return (
+        b === undefined || (b.kind === 'value' && (b.at.is === 'variable' || b.at.is === 'number'))
+      )
     }
     case 'TemplateLiteral':
       return all(e.expressions)

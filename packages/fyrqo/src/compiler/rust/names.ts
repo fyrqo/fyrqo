@@ -47,6 +47,8 @@ export function reading(place: Place): string {
       return place.name
     case 'text':
       return `${place.name}.value()`
+    case 'number':
+      return `fyrqo::Value::Number(${place.name})`
     case 'constant':
       return `${place.path}(${place.kept === 'localized' ? '&r' : ''})?`
     case 'module':
@@ -56,7 +58,7 @@ export function reading(place: Place): string {
 
 /** The local variable, which code that runs apart gets a clone of. What a module has can be read by any code. */
 export const localOf = (place: Place): string | undefined =>
-  place.is === 'variable' || place.is === 'text' ? place.name : undefined
+  place.is === 'constant' || place.is === 'module' ? undefined : place.name
 
 export const isLocalized = (place: Place): boolean =>
   place.is === 'constant' && place.kept === 'localized'
@@ -64,6 +66,12 @@ export const isLocalized = (place: Place): boolean =>
 /** Whether what is read there is borrowed from what holds it. */
 export const isBorrowed = (place: Place): boolean =>
   place.is === 'text' || (place.is === 'constant' && place.kept === 'shared')
+
+/** What a loop knows of the text that is held by `name`: see `letters.ts`. */
+export function lettersOf(name: string, scope: Scope): string | undefined {
+  const b = scope.get(`\0letters:${name}`)
+  return b?.kind === 'letters' && b.of === scope.get(name) ? b.variable : undefined
+}
 
 /** Clones the locals a closure body uses, so the closure can own them. */
 export function captures(nodes: (Node | null | undefined)[], scope: Scope): string {
@@ -75,6 +83,8 @@ export function captures(nodes: (Node | null | undefined)[], scope: Scope): stri
     // Module constants and image imports are calls, not locals: nothing to capture.
     const local = b?.kind === 'value' ? localOf(b.at) : undefined
     if (local !== undefined) taken.push(local)
+    const letters = lettersOf(name, scope)
+    if (letters !== undefined) taken.push(letters)
     if (b?.kind === 'signal' || b?.kind === 'accessor' || b?.kind === 'store')
       taken.push(b.variable)
     // The context may have two names.
