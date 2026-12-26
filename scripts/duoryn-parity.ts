@@ -8,7 +8,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { type Case, randomFile } from '../packages/fyrqo/test/compiler/duoryn-random.ts'
+import { type Case, inFiles, randomFile } from '../packages/fyrqo/test/compiler/duoryn-random.ts'
 import { compared, type Difference } from '../packages/fyrqo/test/compiler/duoryn-run.ts'
 
 const [files = 10, seed = 1, functions = 40] = process.argv.slice(2).map(Number)
@@ -38,11 +38,13 @@ function show(
 
 for (let i = 0; i < files; i++) {
   const from = seed + i
-  const { source, cases } = randomFile(from, functions, 12)
+  const { cases, ...file } = randomFile(from, functions, 12)
+  // Every other program is spread over files.
+  const { source, more } = from % 2 === 0 ? { ...file, more: {} } : inFiles(cases)
   const at = join(folder, String(from))
   mkdirSync(at)
   try {
-    const { module, outcomes, differences } = await compared(root, at, source, cases)
+    const { module, outcomes, differences } = await compared(root, at, source, cases, more)
     totals.functions += cases.length
     totals.ran += module.functions.size
     for (const outcome of outcomes) {
@@ -54,7 +56,8 @@ for (let i = 0; i < files; i++) {
       if (/^f\d+$/.test(name)) why.set(rule.about, (why.get(rule.about) ?? 0) + 1)
     for (const difference of differences.slice(0, 3)) show(difference, cases, from)
   } catch (error) {
-    writeFileSync(join(at, 'source.ts'), source)
+    for (const [name, text] of Object.entries({ ...more, 'app.ts': source }))
+      writeFileSync(join(at, name), text)
     // Duoryn refuses what the compiler wrote.
     totals.rejected++
     console.log(`\nseed ${from}: ${error instanceof Error ? error.message : error}\n${at}`)

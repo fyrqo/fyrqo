@@ -37,13 +37,19 @@ export interface Called {
   readonly throws: boolean
 }
 
+/** A record of the module, by the type that it stands for. */
+export interface RecordName {
+  readonly type: RecordType
+  readonly name: string
+}
+
 /** What a function has around it. */
 export interface Around {
   readonly types: Types
   /** Names that are taken outside of functions. */
   readonly taken: Set<string>
   readonly helpers: Set<HelperName>
-  readonly records: { type: RecordType; name: string }[]
+  readonly records: RecordName[]
   refuse(refusal: Refusal, at: number): never
   called(to: string, at: number): Called
   constant(path: string, at: number): Code

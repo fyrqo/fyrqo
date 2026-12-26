@@ -201,10 +201,38 @@ export const DUORYN = {
     fn('a: { x: number; y: number }', 'const { x, ...rest } = a; return rest.y + x'),
     () => 'Name the fields that you use.',
   ),
-  imported: refused(
-    'names from another file',
-    inModule("import { rate } from './rates.ts'\nexport const f = (n: number) => n * rate"),
-    (name: string) => `\`${name}\` comes from another file, which has no Duoryn form yet.`,
+  fromPackage: refused(
+    'names from a package',
+    inModule("import { rate } from 'rates'\nexport const f = (n: number) => n * rate"),
+    (source: string) =>
+      `This comes from \`${source}\`, which is no TypeScript file of the app: the compiler has no code of it.`,
+  ),
+  fromOther: refused(
+    'names from a file that is not TypeScript',
+    inModule("import data from './package.json'\nexport const f = (n: number) => data.name + n"),
+    (source: string) =>
+      `\`${source}\` is no TypeScript file: write what you use of it as a constant.`,
+  ),
+  wholeFile: refused(
+    'a whole file as a value, `import * as`',
+    inModule("import * as all from './rates.ts'\nexport const f = (n: number) => all.rate(n)"),
+    (source: string) => `Import the names that you use of \`${source}\`.`,
+  ),
+  noExport: internal(
+    'a name that the other file does not export, which TypeScript refuses first',
+    (name: string, source: string) => `\`${source}\` has no export \`${name}\`.`,
+  ),
+  fromBroken: internal(
+    'names from a file that does not parse',
+    (source: string, text: string) => `\`${source}\` has a mistake: ${text}`,
+  ),
+  changed: refused(
+    'a constant with an object or a list that other code changes',
+    inModule(
+      'const seen: number[] = []\nexport const add = (n: number) => seen.push(n)\nexport const f = () => seen.length',
+    ),
+    (name: string, where: string) =>
+      `\`${name}\` may be changed ${where}, and a constant in Duoryn keeps the value that it began with. Change a copy there: \`[...items]\`, \`{ ...fields }\`.`,
   ),
   state: refused(
     'a `let` of a module',
@@ -214,7 +242,8 @@ export const DUORYN = {
   staysJavaScript: refused(
     'calling a function that stays JavaScript',
     inModule('const half = (n: number) => n % 2\nexport const f = (n: number) => half(n) + 1'),
-    (name: string) => `\`${name}\` stays JavaScript, so what uses it does too.`,
+    (name: string, where: string) =>
+      `\`${name}\`${where && ` (${where})`} stays JavaScript, so what uses it does too.`,
   ),
   halfCharacter: refused(
     'half an emoji in a text',

@@ -531,7 +531,7 @@ class Program {
     return code
   }
 
-  function(name: string): { code: string; params: T[] } {
+  function(name: string): Omit<Case, 'name' | 'calls'> & { params: T[] } {
     this.vars = []
     const params = Array.from({ length: 1 + this.int(3) }, () => this.type())
     const vars = params.map((type): Variable => ({ name: this.name(), type, changes: false }))
@@ -542,7 +542,10 @@ class Program {
       vars,
       () => `${this.statements(this.int(4), depth, gives)} ${this.ending(gives, depth)}`,
     )
-    return { code: `export function ${name}(${list}): ${written(gives)} { ${body} }`, params }
+    const code = `export function ${name}(${list}): ${written(gives)} { ${body} }`
+    const names = vars.map((v) => v.name).join(', ')
+    const passes = `export const ${name} = (${list}): ${written(gives)} => other.${name}(${names})`
+    return { code, passes, params }
   }
 
   value(type: T): unknown {
@@ -598,6 +601,8 @@ class Program {
 export interface Case {
   name: string
   code: string
+  /** The same function when it stands in another file. */
+  passes: string
   /** The arguments of each call. */
   calls: unknown[][]
 }
@@ -610,12 +615,51 @@ export function randomFile(
 ): { source: string; cases: Case[] } {
   const program = new Program(randomOf(seed))
   const cases = Array.from({ length: count }, (_, i): Case => {
-    const { code, params } = program.function(`f${i}`)
+    const { params, ...code } = program.function(`f${i}`)
     const values = Array.from({ length: calls }, () => params.map((type) => program.value(type)))
-    return { name: `f${i}`, code, calls: values }
+    return { name: `f${i}`, ...code, calls: values }
   })
   return {
     source: `${HEAD}${OPENED}${MAYBES.join('\n')}\n${cases.map(({ code }) => code).join('\n')}\n`,
     cases,
+  }
+}
+
+/** Every declaration of `code` for other files. */
+const exported = (code: string): string =>
+  code.replace(/^(?=(interface|const|function) )/gm, 'export ')
+
+/** The names of the values in `code` that begin a line. */
+const declared = (code: string): string[] =>
+  [...code.matchAll(/^(?:const|function) (.*)$/gm)].flatMap(([, line = '']) =>
+    [...line.matchAll(/(?:^|, )(\w+)(?=: \w+ =|: \w+\[\] =| = |\()/g)].map(([, name = '']) => name),
+  )
+
+/**
+ * The same functions in several files that import each other: half of them in one of their own, what they share in
+ * another one, and all of that through a file which has nothing but `export … from`.
+ */
+export function inFiles(cases: readonly Case[]): { source: string; more: Record<string, string> } {
+  const limit = 'const LIMIT = 2.5 * 4\n'
+  const shared = `${HEAD.replace(limit, '')}${OPENED}${MAYBES.join('\n')}\n`
+  const names = declared(shared)
+  // `clip` goes by another name on its way, and `LIMIT` comes from the file that imports all others.
+  const taken = names.map((name) => (name === 'clip' ? 'cut as clip' : name)).join(', ')
+  const all = `import { type Box, type Item, ${taken} } from './duo-all.ts'\n`
+  const answers = "import { error, notFound } from 'fyrqo/server'\n"
+  const isOwn = (_: Case, i: number): boolean => i % 2 === 0
+  const away = cases.filter((one, i) => !isOwn(one, i))
+  const others = away.map(({ name }) => `${name} as other_${name}`).join(', ')
+  const own = cases.map((one, i) =>
+    isOwn(one, i) ? one.code : one.passes.replace('other.', 'other_'),
+  )
+  return {
+    source: `${answers}${all}import { ${others} } from './duo-all.ts'\nexport ${limit}${own.join('\n')}\n`,
+    more: {
+      'duo-shared.ts': `import { LIMIT } from './app.ts'\n${exported(shared)}`,
+      'duo-part.ts': `${answers}${all}import { LIMIT } from './app.ts'\n${away.map(({ code }) => code).join('\n')}\n`,
+      'duo-all.ts':
+        "export * from './duo-shared.ts'\nexport { clip as cut } from './duo-shared.ts'\nexport * from './duo-part.ts'\n",
+    },
   }
 }

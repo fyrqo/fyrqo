@@ -2,13 +2,10 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import {
-  type DuorynModule,
-  duorynModules,
-  questionsOf,
-  writeDuoryn,
-} from '../../src/compiler/duoryn/module.ts'
+import { Files } from '../../src/compiler/duoryn/links.ts'
+import { type DuorynModule, duorynModules, writeDuoryn } from '../../src/compiler/duoryn/module.ts'
 import { DUORYN_RULES } from '../../src/compiler/duoryn/rules.ts'
+import { questionsOf } from '../../src/compiler/duoryn/scan.ts'
 import { askTypes } from '../../src/compiler/targets/checker.ts'
 import { type Type, typeText } from '../../src/compiler/targets/types.ts'
 import { EDGE_NAMES, EDGES } from './duoryn-edges.ts'
@@ -241,10 +238,11 @@ test('a `case` that runs on, in an app whose TypeScript allows it', async () => 
   switch (n) { case 1: t += 'a'; case 2: t += 'b' }
   return t
 }`
-  const types = (await askTypes(root, new Map([[file, questionsOf(file, source)]]))).get(file)
+  const read = new Files(root, new Map()).read(file, source)
+  const types = (await askTypes(root, new Map([[file, questionsOf(source, read.scan)]]))).get(file)
   if (!types) throw new Error('The checker gave nothing.')
-  const module = writeDuoryn(file, source, { ...types, errors: [] })
-  expect(why(module)).toEqual({
+  const module = writeDuoryn(root, [[read, { ...types, errors: [] }]], [read]).get(file)
+  expect(module && why(module)).toEqual({
     f: '3: End each `case` that does something with one `break` or `return`.',
   })
 })

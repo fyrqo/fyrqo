@@ -115,23 +115,26 @@ const SERVER = join(import.meta.dir, '../../src/server/responses.ts')
 
 /**
  * Compiles `source` as a file of the app at `root` and calls its functions here and in Duoryn. `folder`: for what is
- * built. A call that JavaScript itself stops, with a `TypeError`, has to stop in Duoryn as well.
+ * built. `more`: other files of the app, by their name. A call that JavaScript itself stops, with a `TypeError`, has to stop in Duoryn as well.
  */
 export async function compared(
   root: string,
   folder: string,
   source: string,
   cases: readonly { name: string; calls: readonly (readonly unknown[])[] }[],
+  more: Readonly<Record<string, string>> = {},
 ): Promise<{ module: DuorynModule; outcomes: Outcome[]; differences: Difference[] }> {
   const file = join(root, 'app.ts')
-  const module = (await duorynModules(root, new Map([[file, source]]))).get(file)
+  const others = Object.entries(more).map(([name, text]) => [join(root, name), text] as const)
+  const module = (await duorynModules(root, new Map([[file, source], ...others]))).get(file)
   if (!module) throw new Error('The compiler gave nothing.')
   const outcomes: Outcome[] = []
   const differences: Difference[] = []
   if (module.code === undefined) return { module, outcomes, differences }
   const functions = await build(join(folder, 'built'), module.code)
-  const script = join(folder, 'script.ts')
-  writeFileSync(script, source.replace("'fyrqo/server'", JSON.stringify(SERVER)))
+  const script = join(folder, 'app.ts')
+  for (const [name, text] of Object.entries({ ...more, 'app.ts': source }))
+    writeFileSync(join(folder, name), text.replace("'fyrqo/server'", JSON.stringify(SERVER)))
   const own: unknown = await import(pathToFileURL(script).href)
   for (const { name, calls } of cases) {
     const called = module.functions.get(name)
