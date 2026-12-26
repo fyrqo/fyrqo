@@ -532,7 +532,7 @@ export default defineConfig({ server: { listen: ['unix:${path}'] } })\n`,
       expect(run.success, String(run.stderr)).toBe(true)
       // The second start finds the socket of one that was killed.
       for (const signal of ['SIGKILL', 'SIGTERM'] as const) {
-        const env = {
+        const env: Record<string, string | undefined> = {
           ...process.env,
           FYRQO_WORKERS: '1',
           TMPDIR: work,

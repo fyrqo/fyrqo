@@ -441,7 +441,7 @@ mod tests {
 
     #[test]
     fn the_last_field_of_a_name_counts_at_the_place_of_the_first() {
-        let twice = vec![("a", 1), ("b", 2), ("a", 3)];
+        let twice = [("a", 1), ("b", 2), ("a", 3)];
         let fields = Fields::from(twice.iter().map(|(key, n)| (Key::fixed(key), Value::from(*n))).collect::<Vec<_>>());
         assert_eq!(of(&fields), [("a".to_string(), 3.0), ("b".to_string(), 2.0)]);
         let many: Vec<_> = (0..40).map(|n| (Key::from(format!("n{}", n % 30)), Value::from(n))).collect();
@@ -456,6 +456,7 @@ mod tests {
         all.insert(Key::fixed("a"), 1);
         all.insert(Key::from("a".to_string()), 2);
         assert_eq!((all.len(), all.get("a")), (1, Some(&2)));
-        assert!(Key::fixed("a") < Key::from("b"));
+        let read = Key::from("b");
+        assert!(Key::fixed("a") < read);
     }
 }
