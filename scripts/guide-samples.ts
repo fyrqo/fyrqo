@@ -296,7 +296,16 @@ function write(app: App): void {
     })
   // Under their real names, tools would take the reader's app in this repository for one of its own.
   renameSync(join(dir, '.env.example'), join(dir, '.env'))
-  if (existsSync(join(dir, 'config.ts'))) renameSync(join(dir, 'config.ts'), join(dir, CONFIG))
+  // Rust that uses this crate is a Worker's: `fyrqo sync` writes its bindings for a page's `worker.config.ts`.
+  const worker = [...files.values()].some(({ text }) => text.includes('fyrqo_worker'))
+  for (const [name, wanted] of [
+    ['config.ts', true],
+    ['worker.config.ts', worker],
+  ] as const) {
+    if (!existsSync(join(dir, name))) continue
+    if (wanted) renameSync(join(dir, name), join(dir, CONFIG))
+    else rmSync(join(dir, name))
+  }
   // Stand-ins for the npm packages the samples import and this repository does not install.
   const packages = join(dir, 'packages')
   if (existsSync(packages)) cpSync(packages, join(dir, 'node_modules'), { recursive: true })

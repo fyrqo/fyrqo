@@ -160,6 +160,8 @@ copies it from `oven/bun:1` (`docker: { bun }` names another image), and `node_m
 COPY --from=oven/bun:1 /usr/local/bin/bun /usr/local/bin/bun
 ```
 
+Bun makes the image about 160 MB larger. An app whose server code all compiles gets none.
+
 The binary links against the C library of the machine that built it. A binary built on a newer system than the
 image fails at start with `GLIBC_… not found`. Debian 12, the image above, has glibc 2.36. To be safe, build inside
 the same Debian release:

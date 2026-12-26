@@ -19,7 +19,7 @@
   },
   "areas": {
     "api-docs": {"about":"the api-docs area of fyrqo (scripts/areas.ts): its source and its tests","modules":2,"files":18},
-    "cli": {"about":"the cli area of fyrqo (scripts/areas.ts): its source and its tests","modules":120,"files":530},
+    "cli": {"about":"the cli area of fyrqo (scripts/areas.ts): its source and its tests","modules":120,"files":531},
     "compiler": {"about":"the compiler area of fyrqo (scripts/areas.ts): its source and its tests","modules":5,"files":119},
     "config": {"about":"the config area of fyrqo (scripts/areas.ts): its source and its tests","modules":4,"files":51},
     "core": {"about":"the core area of fyrqo (scripts/areas.ts): its source and its tests","modules":2,"files":17},
@@ -2491,6 +2491,7 @@
     "packages/fyrqo/test/cli/fixtures/guide-app/pages/rust-backend/server/Cargo.toml": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/pages/rust-backend/server"},
     "packages/fyrqo/test/cli/fixtures/guide-app/pages/rust-backend/src/env.d.ts": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/pages/rust-backend/src","lazy":["packages/fyrqo/package.json","packages/fyrqo/src/router/index.ts"]},
     "packages/fyrqo/test/cli/fixtures/guide-app/pages/rust-backend/src/routes/api/users/[id]/+server.ts": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/pages/rust-backend/src/routes/api/users/[id]","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/server.ts"]},
+    "packages/fyrqo/test/cli/fixtures/guide-app/pages/rust-backend/worker.config.ts": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/pages/rust-backend","imports":["packages/fyrqo/package.json","packages/fyrqo/src/adapters/cloudflare/index.ts","packages/fyrqo/src/cli/config.ts"]},
     "packages/fyrqo/test/cli/fixtures/guide-app/pages/rust-backend/wrangler.jsonc": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/pages/rust-backend"},
     "packages/fyrqo/test/cli/fixtures/guide-app/pages/services/public/dashboard/empty.svg": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/pages/services/public/dashboard"},
     "packages/fyrqo/test/cli/fixtures/guide-app/pages/services/public/favicon.ico": {"module":"packages/fyrqo/test/cli/fixtures/guide-app/pages/services/public"},
