@@ -211,7 +211,7 @@ export function routeAvailability(app: App) {
     )
   }
   const anyLists = built !== undefined || fromProcess !== undefined
-  const plain = new Map(
+  const plain = new Map<string, boolean>(
     app.routes.map(({ pattern }) => [
       pattern,
       !anyLists || servedByAll([built, fromProcess], pattern),
