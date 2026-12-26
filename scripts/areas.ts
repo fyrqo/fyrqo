@@ -153,6 +153,8 @@ export const AREAS = {
     endpoints: 'endpoints.ts',
     host: 'host.ts',
     origin: 'origin.ts',
+    // The Bun a command gives the compiled program it starts, for the app's JavaScript beside it.
+    'own-bun': 'own-bun.ts',
     paths: 'paths.ts',
     report: 'report.ts',
     rules: 'rules.ts',

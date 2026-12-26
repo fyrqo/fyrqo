@@ -59,7 +59,6 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   // Set where they are used
   BUN_DOCKER_IMAGE: option('`rust({ docker: { bun } })`'),
-  BACKEND_JAVASCRIPT: option('`backend.javascript`'),
   RUST_DOCKER_IMAGE: option('`rust({ docker: { image } })`'),
   RUST_DOCKER_USER: option('`rust({ docker: { user } })`'),
   CLOUDFLARE_TARGET: option('`cloudflare({ target })`'),

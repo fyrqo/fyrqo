@@ -20,7 +20,12 @@ import { SSRNode } from '../../src/server/runtime.ts'
 /** A cache is a help, never a condition: whatever its store does, the visitor gets the page. */
 
 const manifest = { islands: {}, loader: '' }
-const never = <T>(): Promise<T> => new Promise<T>(() => {})
+/** What a store that hangs still owes. A test ends it, or its time limit is reported in the middle of a later test. */
+const owed: (() => void)[] = []
+const never = (): Promise<undefined> =>
+  new Promise((done) => {
+    owed.push(() => done(undefined))
+  })
 const state = (r: Response) => r.headers.get('x-fyrqo-cache')
 const text = async (r: Response): Promise<string> =>
   (await r.text()).match(/<p>(.*?)<\/p>/)?.[1] ?? ''
@@ -95,7 +100,9 @@ let logged: ReturnType<typeof spyOn>
 beforeEach(() => {
   logged = spyOn(console, 'error').mockImplementation(() => {})
 })
-afterEach(() => {
+afterEach(async () => {
+  for (const end of owed.splice(0)) end()
+  await Bun.sleep(0)
   logged.mockRestore()
   setSystemTime()
 })

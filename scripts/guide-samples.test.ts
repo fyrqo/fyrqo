@@ -80,7 +80,14 @@ test.each([
     'jobs',
     'String(lastInsertRowid)',
     'structuredClone(String(lastInsertRowid))',
-    /src\/routes\/api\/orders\/\+server\.ts:\d+:\d+: /,
+    /src\/routes\/api\/orders\/\+server\.ts:\d+/,
+  ],
+  [
+    'code that stays JavaScript for another reason than a package',
+    'rust-backend',
+    'await marked.parse(post.excerpt) }',
+    "post.excerpt.replace(/a/, 'b') }",
+    /stays JavaScript: .*replace/,
   ],
   [
     'a command nothing has',

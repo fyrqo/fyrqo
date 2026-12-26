@@ -341,7 +341,16 @@ export async function translate(app: App): Promise<void> {
       const config = await loadConfig(dir)
       // A page shows a plugin before its Rust half, without which the build of an app stops.
       const plugins = config.plugins.map((p) => ({ ...p, rust: p.rust ?? false }))
-      await writeRustCrate({ ...config, plugins }, () => {})
+      // As for a Rust server, where a call of an npm package stays JavaScript. Nothing else of a sample may.
+      const backend = { ...config.backend, runtime: 'rust' as const }
+      const stays: string[] = []
+      await writeRustCrate({ ...config, plugins, backend }, (line) => {
+        if (/^rust: {3}/.test(line) && !/` comes from "/.test(line)) stays.push(line)
+      })
+      for (const line of stays) {
+        const [, path = '', at] = /^rust: {3}(\S+):(\d+) /.exec(line) ?? []
+        refused.push({ path, line: Number(at ?? 0), reason: `stays JavaScript: ${line}` })
+      }
       done = true
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)

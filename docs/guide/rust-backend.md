@@ -478,11 +478,24 @@ Server code may call an npm package on the Rust runtime too. The package stays J
 code as gives the same result. The rest of the file is compiled:
 
 ```ts title="src/routes/posts/[slug]/+page.tsx"
+import type { PageProps, RequestContext } from 'fyrqo'
+import { notFound } from 'fyrqo/server'
 import { marked } from 'marked'
+import { getPost } from '../../../lib/posts.ts'
 
-export async function loader(ctx: PageContext) {
-  const post = await findPost(ctx.params.slug) // compiled
-  return { title: post.title, html: marked.parse(post.body) } // `marked.parse(…)` stays JavaScript
+export const loader = async ({ params }: RequestContext<'/posts/[slug]'>) => {
+  const post = await getPost(params.slug) // compiled
+  if (!post) throw notFound()
+  return { title: post.title, note: await marked.parse(post.excerpt) } // `marked.parse(…)` stays JavaScript
+}
+
+export default function PostPage({ data }: PageProps<'/posts/[slug]'>) {
+  return (
+    <article>
+      <h1>{data.title}</h1>
+      <div innerHTML={data.note} />
+    </article>
+  )
 }
 ```
 
@@ -490,7 +503,7 @@ export async function loader(ctx: PageContext) {
 
 ```txt
 rust: 1 piece of code can't be compiled and stays JavaScript, which Bun runs beside the server:
-rust:   src/routes/posts/[slug]/+page.tsx:5 marked.parse(post.body): `marked` comes from "marked".
+rust:   src/routes/posts/[slug]/+page.tsx:9 await marked.parse(post.excerpt): `marked` comes from "marked".
 ```
 
 The code goes into `dist/server/beside.js`. The server starts it with Bun, waits until it is ready, and starts it again
@@ -500,7 +513,7 @@ that names the piece, never a changed value.
 
 What stays is found in this order:
 
-1. The expression, `marked.parse(post.body)`, in code that can wait for it: an `async` function or a page's HTML.
+1. The expression, `marked.parse(post.excerpt)`, in code that can wait for it: an `async` function or a page's HTML.
 2. The function that it is in, when that function can't wait, or keeps an object of the package in a variable
    (`const stripe = new Stripe(key)`). A constant like that at the top of a file stays with the functions that use it.
 3. The functions that call such a function without waiting for it.

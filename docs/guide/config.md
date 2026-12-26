@@ -631,7 +631,6 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `BUILD_REPORT` | `"routes"` | `fyrqo build --report summary\|routes\|files` |
 | `TEST_START_TIMEOUT` | `30000` | `loadApp(root, { runtime: 'rust', startTimeout })` in `fyrqo/test` |
 | `BUN_DOCKER_IMAGE` | `"oven/bun:1"` | `rust({ docker: { bun } })` |
-| `BACKEND_JAVASCRIPT` | `"beside"` | `backend.javascript` |
 | `RUST_DOCKER_IMAGE` | `"gcr.io/distroless/cc-debian12"` | `rust({ docker: { image } })` |
 | `RUST_DOCKER_USER` | `"65532:65532"` | `rust({ docker: { user } })` |
 | `CLOUDFLARE_TARGET` | `"workers"` | `cloudflare({ target })` |
