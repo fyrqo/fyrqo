@@ -216,6 +216,15 @@ test('`$ref`, `allOf`, `oneOf`, `not` and boolean schemas are printed, and say w
   expect(rust.match(/\bv\d+\),/g)?.length).toBeGreaterThanOrEqual(shapes.length)
 })
 
+test('in Rust a constant text is compared as a text, any other as JSON', () => {
+  const code = (body: Record<string, unknown>) => validatorCode({ a: { body } }, 'rust')
+  expect(code({ const: 'a"b' })).toContain('!h::word(&["a\\"b"],&v)')
+  expect(code({ enum: ['a', 'b'] })).toContain('!h::word(&["a","b"],&v)')
+  expect(code({ enum: ['a', null] })).toContain('!h::choice(')
+  // Half an emoji is no text in Rust.
+  expect(code({ const: '\ud83c' })).toContain('!h::choice(')
+})
+
 test('parts that say the same are one function, whatever they are named', async () => {
   const text = { type: 'string', minLength: 2 }
   const { code, rust } = await printed([

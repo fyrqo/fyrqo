@@ -31,6 +31,10 @@ pub fn pattern(p: &str, text: &str) -> bool {
 pub fn format(name: &str, text: &str) -> bool {
     format_re(name).is_none_or(|f| f.is_match(text))
 }
+/// Whether the value is one of these texts.
+pub fn word(values: &[&str], v: &Value) -> bool {
+    matches!(v, Value::String(s) if values.contains(&&**s))
+}
 pub fn choice(values: &[&str], v: &Value) -> bool {
     if matches!(v, Value::Object(_) | Value::Array(_)) {
         return values.iter().any(|s| serde_json::from_str::<Json>(s).is_ok_and(|j| super::same(&j, v)));

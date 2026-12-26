@@ -156,7 +156,17 @@ function rust(name: string, n: CheckNode): string {
     ...rustOthers(n),
   )
   if (n.types.length) fail(`!h::accepts(${types},&v)`, `Expected ${n.types.join(' or ')}`)
-  for (const c of n.choices) fail(`!h::choice(&[${c.values.map(rustStr).join(',')}],&v)`, c.message)
+  for (const c of n.choices) {
+    // Half an emoji is no text in Rust.
+    const words = c.values
+      .map((json): unknown => JSON.parse(json))
+      .filter((x): x is string => typeof x === 'string' && !/\p{Surrogate}/u.test(x))
+    const values =
+      words.length === c.values.length
+        ? `!h::word(&[${words.map((x) => rustStr(x)).join(',')}],&v)`
+        : `!h::choice(&[${c.values.map((x) => rustStr(x)).join(',')}],&v)`
+    fail(values, c.message)
+  }
   const test = (expr: string, message: string) =>
     out.push(`if ${expr}{h::error(e,p,${rustStr(message)});}`)
   const bounds = (limits: Limit[], expr: string) => {
