@@ -111,10 +111,18 @@ pub fn runtime(options: &ServeOptions, argv: &[String]) -> std::io::Result<tokio
     Ok(runtime)
 }
 
+/// The parts of one request in [`Capacity::part`].
+const WHOLE: usize = 1000;
+
 /// What admits requests: the limit on those running, the ones running, and the ones waiting.
 pub struct Capacity {
     /// Requests that may run at once; `most` while the share is below the target.
     limit: AtomicUsize,
+    /// What the limit has beyond that, in thousandths. Of quick requests, one at once can be too few for the processors
+    /// and two too many: then a part of those that end let in one more.
+    part: AtomicUsize,
+    /// What those that ended have of one more, in thousandths.
+    owed: AtomicUsize,
     /// `server.limits.requests`; `usize::MAX` without.
     most: usize,
     /// The server has done what it could before its stop: nobody waits any more.
@@ -178,6 +186,8 @@ impl Capacity {
     pub fn new(reserve: f64, queue: usize) -> Capacity {
         Capacity {
             limit: AtomicUsize::new(usize::MAX),
+            part: AtomicUsize::new(0),
+            owed: AtomicUsize::new(0),
             most: usize::MAX,
             closed: AtomicBool::new(false),
             running: AtomicUsize::new(0),
@@ -268,7 +278,7 @@ impl Capacity {
         self.running.fetch_sub(1, Ordering::SeqCst);
         // Taken under the lock whenever anything may wait, so a request queued as this one ends is let in.
         if self.limit.load(Ordering::SeqCst) != usize::MAX || self.queued.load(Ordering::SeqCst) > 0 {
-            self.wake();
+            self.wake_after(true);
         }
     }
 
@@ -283,33 +293,52 @@ impl Capacity {
 
     /// Sets the limit by hand (tests, or a host that measures elsewhere).
     pub fn set_limit(&self, limit: usize) {
-        self.limit.store(limit.clamp(1, self.most), Ordering::SeqCst);
+        self.set(limit as f64);
         self.wake();
+    }
+
+    fn set(&self, limit: f64) {
+        let limit = limit.max(1.0);
+        let whole = (limit as usize).min(self.most);
+        let part = if whole == self.most { 0.0 } else { limit.fract() * WHOLE as f64 };
+        self.limit.store(whole, Ordering::SeqCst);
+        self.part.store(part as usize, Ordering::SeqCst);
+    }
+
+    /// The limit with its part; infinite without one.
+    fn exact(&self) -> f64 {
+        match self.limit() {
+            usize::MAX => f64::INFINITY,
+            whole => whole as f64 + self.part.load(Ordering::SeqCst) as f64 / WHOLE as f64,
+        }
     }
 
     /// One measurement: `share` is the part of its cores the process used since the last one (0 to 1). Above the
     /// target, the limit becomes what was running scaled down to the target; below it, it grows back the same way,
     /// and it goes when nothing waits. `workers` is the part of its time that a worker thread was busy, and `late` how
     /// long after its time the measurement came: busy workers that are late start requests slowly. When they are late
-    /// all the same, the requests are too many for them once they run, and half as many may.
+    /// all the same, the requests are too many for them once they run, and half as many may. The limit has a fraction:
+    /// between one request and two are 36% of four processors.
     pub fn adjust(&self, share: f64, workers: f64, late: Duration) {
-        let limit = self.limit();
+        let limit = self.exact();
         let busy = workers > self.target;
         let slow = busy && late > Duration::from_millis(d::CAPACITY_LATE);
+        let waiting = self.waiting() > 0;
         if share > self.target || (slow && self.slow.load(Ordering::SeqCst)) {
-            let base = limit.min(self.running().max(1));
-            let part = (self.target / share).min(if slow { 0.5 } else { 1.0 });
-            self.limit.store(((base as f64 * part).floor() as usize).max(1), Ordering::SeqCst);
-        } else if self.waiting() == 0 && !busy {
+            // Where some wait, the limit is what runs. The count of one moment is too rough for a small one.
+            let running = if waiting { f64::INFINITY } else { self.running().max(1) as f64 };
+            let base = if limit.is_finite() { limit.min(running) } else { self.running().max(1) as f64 };
+            self.set(base * (self.target / share).min(if slow { 0.5 } else { 1.0 }));
+        } else if !waiting && !busy {
             self.limit.store(self.most, Ordering::SeqCst);
+            self.part.store(0, Ordering::SeqCst);
             self.slow.store(false, Ordering::SeqCst);
-        } else if limit != usize::MAX && !busy {
+        } else if limit.is_finite() && !busy {
             // Only `most` keeps them waiting now, not the workers.
-            if limit == self.most {
+            if self.limit() == self.most {
                 self.slow.store(false, Ordering::SeqCst);
             }
-            let grown = (limit as f64 * self.target / share.max(workers).max(0.01)).ceil() as usize;
-            self.limit.store((limit + 1).max(grown).min(self.most), Ordering::SeqCst);
+            self.set(limit * self.target / share.max(workers).max(0.01));
         }
         if slow {
             self.slow.store(true, Ordering::SeqCst);
@@ -318,9 +347,20 @@ impl Capacity {
     }
 
     fn wake(&self) {
+        self.wake_after(false);
+    }
+
+    /// `ended`: a request has, which counts for the part of the limit.
+    fn wake_after(&self, ended: bool) {
         let mut q = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         let slow = self.slow.load(Ordering::SeqCst);
-        while self.running.load(Ordering::SeqCst) < self.limit.load(Ordering::SeqCst)
+        let mut limit = self.limit.load(Ordering::SeqCst);
+        if ended && !q.is_empty() {
+            let owed = self.owed.load(Ordering::SeqCst) + self.part.load(Ordering::SeqCst);
+            limit = limit.saturating_add(owed / WHOLE);
+            self.owed.store(owed % WHOLE, Ordering::SeqCst);
+        }
+        while self.running.load(Ordering::SeqCst) < limit
             && !(slow && self.starting.load(Ordering::SeqCst) >= self.workers.load(Ordering::SeqCst))
         {
             let Some(tx) = q.pop_front() else { break };
@@ -400,6 +440,7 @@ pub fn watch(capacity: &Arc<Capacity>, every: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::FutureExt;
 
     #[tokio::test]
     async fn below_the_limit_nothing_waits_at_it_requests_queue_then_are_refused() {
@@ -430,6 +471,49 @@ mod tests {
         drop(held);
         c.adjust(0.6, 0.6, Duration::ZERO);
         assert_eq!(c.limit(), usize::MAX, "nothing waits");
+    }
+
+    #[tokio::test]
+    async fn quick_requests_come_to_the_target_between_two_whole_numbers() {
+        // As measured on four processors: 62% of them with one request at once, 98% with two.
+        let share = |c: &Capacity| (0.26 + 0.36 * c.exact()).min(0.98);
+        let c = Arc::new(Capacity::new(0.1, 100));
+        c.adjust(0.98, 0.95, Duration::ZERO);
+        assert_eq!(c.limit(), 1);
+        let _held = c.admit().await.unwrap();
+        let _waiting: Vec<_> =
+            (0..20).map(|_| Box::pin(c.admit())).map(|mut w| (w.as_mut().now_or_never().is_none(), w)).collect();
+        for _ in 0..10 {
+            c.adjust(share(&c), share(&c), Duration::ZERO);
+        }
+        assert!((0.89..0.901).contains(&share(&c)), "{} with a limit of {}", share(&c), c.exact());
+    }
+
+    #[tokio::test]
+    async fn a_part_of_those_that_end_let_in_one_more() {
+        let c = Arc::new(Capacity::new(0.1, 1000));
+        c.set(1.0);
+        let mut running = vec![c.admit().await.unwrap()];
+        let mut waiting: VecDeque<_> = (0..400).map(|_| Box::pin(c.admit())).collect();
+        for w in &mut waiting {
+            tokio::task::yield_now().await;
+            assert!(w.as_mut().now_or_never().is_none());
+        }
+        c.set(1.25);
+        let mut two = 0;
+        for _ in 0..200 {
+            // Tokio lets a task look at 128 of them, and then has it wait.
+            tokio::task::yield_now().await;
+            running.remove(0);
+            while c.running() > running.len() {
+                running.push(waiting.pop_front().unwrap().now_or_never().unwrap().unwrap());
+            }
+            two += usize::from(running.len() == 2);
+            assert!((1..=2).contains(&running.len()));
+        }
+        // Each fourth one that ends.
+        assert_eq!(two, 50);
+        drop(running);
     }
 
     /// Ends the tasks that a start leaves behind.

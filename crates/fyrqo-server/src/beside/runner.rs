@@ -80,6 +80,9 @@ impl Line {
     }
 }
 
+/// Who waits for the answer of a call. It is dropped when the process ends first.
+pub(super) type Answer = oneshot::Sender<Vec<u8>>;
+
 pub(super) struct Frame {
     pub call: u32,
     pub payload: Vec<u8>,
@@ -122,7 +125,7 @@ impl Drop for Last {
 /// A call that its process has not answered.
 struct Unanswered {
     /// `None`: nobody waits for it any more. It still comes, so its number stays taken.
-    to: Option<oneshot::Sender<Vec<u8>>>,
+    to: Option<Answer>,
     at_work: AtWork,
 }
 
@@ -140,9 +143,16 @@ impl Calls {
 
     /// A number for a new call, and its answer. `None` once the process has ended.
     pub fn begin(self: &Arc<Self>, at_work: AtWork) -> Option<(u32, Waiting)> {
+        let (sender, answer) = oneshot::channel();
+        let call = self.take(at_work, sender).ok()?;
+        Some((call, Waiting { calls: self.clone(), call, answer }))
+    }
+
+    /// A number for a new call whose answer goes `to` who waits for it. Gives that back once the process has ended.
+    pub fn take(&self, at_work: AtWork, to: Answer) -> Result<u32, Answer> {
         let mut open = self.open();
         if open.over {
-            return None;
+            return Err(to);
         }
         // 0 is the process's own, and the highest bit is for routes.
         let after = |call: u32| (call.wrapping_add(1) & !routes::ROUTE).max(1);
@@ -151,9 +161,8 @@ impl Calls {
             call = after(call);
         }
         open.number = call;
-        let (sender, answer) = oneshot::channel();
-        open.waiting.insert(call, Unanswered { to: Some(sender), at_work });
-        Some((call, Waiting { calls: self.clone(), call, answer }))
+        open.waiting.insert(call, Unanswered { to: Some(to), at_work });
+        Ok(call)
     }
 
     fn answer(&self, call: u32, payload: Vec<u8>) {
