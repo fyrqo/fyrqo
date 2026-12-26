@@ -19,7 +19,7 @@ export interface SessionEmitter {
 function contextOf(node: Node | undefined, scope: Scope): string | undefined {
   const root = node && unwrapTs(node)
   const b = root?.type === 'Identifier' ? scope.get(root.name) : undefined
-  return b?.kind === 'ctx' ? b.rust : undefined
+  return b?.kind === 'ctx' ? b.variable : undefined
 }
 
 /** `await <call>` when it is one of these: its Rust. */

@@ -12,7 +12,9 @@ import { asNode, asNodes } from '../ast.ts'
 import { findIslands, nameDefault } from '../islands.ts'
 import type { ReactiveLookup } from '../reactive-imports.ts'
 import { nameOf } from '../routes.ts'
+import { Held, PortableError } from '../targets/errors.ts'
 import type { Refusal } from '../targets/rule.ts'
+import { LANGUAGE } from '../targets/rules/language.ts'
 import { type Beside, orStays, stayingBinding, stayingFn } from './beside.ts'
 import { isCodecLiteral } from './codecs.ts'
 import { constantBinding, fileConstant, stateBinding, TopLevel } from './constants.ts'
@@ -20,18 +22,17 @@ import {
   type Binding,
   type EmitContext,
   Emitter,
-  ident,
   type Node,
   rustStr,
   Scope,
   unwrapTs,
 } from './emit.ts'
-import { Held, PortableError } from './errors.ts'
 import { objectTypes } from './form-types.ts'
-import { boxedFn, fnBody, plainFn } from './functions.ts'
+import { bodyOf, boxedFn, param, plainFn } from './functions.ts'
 import { handler } from './handler.ts'
 import { jobRun, type ModuleKind, moduleKind, runtimePair, rustModName } from './kind.ts'
 import { given, propsOf, type Shape } from './members.ts'
+import { OWN, rustName } from './names.ts'
 import {
   describesApi,
   type HookRef,
@@ -41,10 +42,10 @@ import {
   routeHandler,
   routeHooks,
 } from './options.ts'
-import { callsItself } from './recursion.ts'
+import { functionBody, taking } from './print.ts'
+import { boxedName, callsItself } from './recursion.ts'
 import { BUILD_FILE, exported, importOf, passedOn, type Reexport } from './reexports.ts'
 import { CONTEXT } from './rules/context.ts'
-import { LANGUAGE } from './rules/language.ts'
 import { MODULES } from './rules/modules.ts'
 import { emitStore, preferenceName, storeOf } from './store-module.ts'
 import { checkTopLevel, isStyle } from './top-level.ts'
@@ -329,8 +330,8 @@ export function exportedEnums({ program, exports }: ModuleScan): string[] {
 
 /** Rust identifiers for declarations. */
 export const declRust = (d: Decl): string => {
-  const safe = d.name.replace(/\$/g, '_d')
-  if (d.kind === 'component') return `c_${safe}`
+  if (d.kind === 'component') return `c_${rustName(d.name, OWN.body)}`
+  const safe = rustName(d.name)
   if (d.kind === 'fn') return `f_${safe}`
   if (d.kind === 'const') return `k_${safe}`
   if (d.kind === 'rust') return d.rust as string
@@ -481,6 +482,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     source: scan.source,
     types: objectTypes(scan.program),
     uses: new Set(),
+    readStates: [],
     tsOnly: options.tsOnly,
     ...(options.bindings ? { bindings: options.bindings } : {}),
     ...(options.codecs ? { codecs: true } : {}),
@@ -500,7 +502,9 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     if (beside?.why(m, d.name))
       return d.kind === 'fn' ? stayingBinding(m, d) : { kind: 'stays', name: d.name }
     const b = bindingFor(m, d)
-    return (b.kind === 'fn' || b.kind === 'component') && boxed(m, d) ? { ...b, boxed: true } : b
+    return (b.kind === 'fn' || b.kind === 'component') && boxed(m, d)
+      ? { ...b, boxed: `super::${m.rust}::${boxedName(declRust(d))}` }
+      : b
   }
   /** What the name `imported` of `src` is here. */
   const bindImport = (src: string, imported: string, fail: (why: Refusal) => never): Binding => {
@@ -596,7 +600,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
           )
         continue
       }
-      const rustName = declRust(d)
+      const made = declRust(d)
       // `export const prerender`: read by the build (`{ entries }` runs in TypeScript there), not a value of the module.
       if (d.kind === 'const' && d.name === 'prerender' && scan.exports.get(d.name) === d.name)
         continue
@@ -659,8 +663,11 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         if (boxed(scan, d))
           out.push(
             boxedFn(
-              rustName,
-              ['r: fyrqo::Render', 'props: fyrqo::Value'],
+              made,
+              [
+                { name: 'r', type: 'fyrqo::Render' },
+                { name: 'props', type: 'fyrqo::Value' },
+              ],
               'fyrqo::Result<fyrqo::Value>',
             ),
           )
@@ -669,7 +676,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         if (scan.clientOnly && (islandSet.has(d.name) || scan.exports.get('default') === d.name)) {
           // A client-only page: the browser renders it, the server never runs its body.
           out.push(
-            `pub async fn ${rustName}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { Ok(fyrqo::Value::Undefined) }`,
+            `pub async fn ${made}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { Ok(fyrqo::Value::Undefined) }`,
           )
           continue
         }
@@ -684,20 +691,20 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
           // An island the compiler can't render on the server: the browser renders it.
           options.clientOnlyIslands?.push(`${scan.id}#${d.name}: ${e.message.split('\n')[0]}`)
           out.push(
-            `pub async fn ${rustName}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { let props = fyrqo::js::merge(vec![props, fyrqo::Value::object([("client:only", fyrqo::Value::Bool(true))])]); r.island(${rustStr(scan.id)}, ${rustStr(d.name)}, props, |_r| async { Ok(fyrqo::Value::Undefined) }, None).await }`,
+            `pub async fn ${made}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { let props = fyrqo::js::merge(vec![props, fyrqo::Value::object([("client:only", fyrqo::Value::Bool(true))])]); r.island(${rustStr(scan.id)}, ${rustStr(d.name)}, props, |_r| async { Ok(fyrqo::Value::Undefined) }, None).await }`,
           )
           continue
         }
         if (island) {
           out.push(
-            `pub async fn ${rustName}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${load}let p = r.island_props(${rustStr(scan.id)}, &props); r.island(${rustStr(scan.id)}, ${rustStr(d.name)}, props, move |r| ${rustName}__body(r, p), None).await }`,
+            `pub async fn ${made}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${load}let p = r.island_props(${rustStr(scan.id)}, &props); r.island(${rustStr(scan.id)}, ${rustStr(d.name)}, props, move |r| ${made}${OWN.body.text}(r, p), None).await }`,
           )
           out.push(
-            `async fn ${rustName}__body(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${body} }`,
+            `async fn ${made}${OWN.body.text}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${body} }`,
           )
         } else
           out.push(
-            `pub async fn ${rustName}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${load}${body} }`,
+            `pub async fn ${made}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${load}${body} }`,
           )
         continue
       }
@@ -719,11 +726,11 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       const role = hookRole(scan.options, d.name)
       if (role === 'before') {
         out.push(
-          `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::app::Before> { load()?; ${handler(ctx, fn, scope, 'before')} }`,
+          `pub async fn ${made}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::app::Before> { load()?; ${handler(ctx, fn, scope, 'before')} }`,
         )
       } else if (role === 'after') {
         out.push(
-          `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>, response: fyrqo::Response) -> fyrqo::Result<fyrqo::Response> { load()?; ${handler(ctx, fn, scope, 'after')} }`,
+          `pub async fn ${made}(ctx: std::sync::Arc<fyrqo::Ctx>, response: fyrqo::Response) -> fyrqo::Result<fyrqo::Response> { load()?; ${handler(ctx, fn, scope, 'after')} }`,
         )
       } else if (channelFn) {
         // Channel handlers: `(conn)` for join/leave, `(conn, data)` for events and calls.
@@ -733,30 +740,30 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         const cp = c ? (c.type === 'TSParameterProperty' ? c.parameter : c) : undefined
         if (cp && cp.type !== 'Identifier')
           throw new PortableError(CONTEXT.connectionName(), ctx.file, ctx.source, cp.start)
-        if (cp) inner.set(cp.name, { kind: 'conn', rust: 'conn' })
-        const binds = data ? em.bindPattern(data, 'data', inner) : ''
+        if (cp) inner.set(cp.name, { kind: 'conn', variable: 'conn' })
+        const binds = data ? taking(em.bind(data, param('data'), inner)) : ''
         out.push(
-          `pub async fn ${rustName}(conn: fyrqo::realtime::Conn, data: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { load()?; ${binds} ${fnBody(em, fn, inner)} }`,
+          `pub async fn ${made}(conn: fyrqo::realtime::Conn, data: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { load()?; ${binds} ${functionBody(bodyOf(em, fn, inner, []))} }`,
         )
       } else if (jobFn) {
         out.push(
-          `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>, payload: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { load()?; ${handler(ctx, fn, scope, 'job')} }`,
+          `pub async fn ${made}(ctx: std::sync::Arc<fyrqo::Ctx>, payload: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { load()?; ${handler(ctx, fn, scope, 'job')} }`,
         )
       } else if (routeFn) {
         out.push(
-          `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::Value> { load()?; ${handler(ctx, fn, scope, 'data')} }`,
+          `pub async fn ${made}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::Value> { load()?; ${handler(ctx, fn, scope, 'data')} }`,
         )
       } else if (endpoint) {
         out.push(
-          `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::Response> { load()?; ${handler(ctx, fn, scope, 'response')} }`,
+          `pub async fn ${made}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::Response> { load()?; ${handler(ctx, fn, scope, 'response')} }`,
         )
       } else if (hook) {
         out.push(
-          `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>, __next: fyrqo::Next) -> fyrqo::Result<fyrqo::Response> { load()?; ${handler(ctx, fn, scope, 'hook')} }`,
+          `pub async fn ${made}(ctx: std::sync::Arc<fyrqo::Ctx>, __next: fyrqo::Next) -> fyrqo::Result<fyrqo::Response> { load()?; ${handler(ctx, fn, scope, 'hook')} }`,
         )
       } else {
         const runs = given(scan.kind, exported)
-        const emit = () => plainFn(ctx, scope, fn, rustName, !!d.async, runs, boxed(scan, d))
+        const emit = () => plainFn(ctx, scope, fn, made, !!d.async, runs, boxed(scan, d))
         out.push(...(runs ? emit() : orStays(scan, d, beside, emit)))
       }
     } catch (error) {
@@ -778,8 +785,6 @@ function component(
 ): string {
   const em = new Emitter(ctx, { async: true, ret: [{ kind: 'fn' }], island, render: true })
   const inner = scope.child()
-  const binds = em.bindPattern(fn.params[0], 'props', inner, { shape, known: 'object' })
-  return fnBody(em, fn, inner, binds)
+  const takes = em.bind(fn.params[0], param('props'), inner, { shape, known: 'object' })
+  return functionBody(bodyOf(em, fn, inner, takes))
 }
-
-export { ident }

@@ -2,8 +2,8 @@ import { parseSync } from 'oxc-parser'
 import { isRustFactory } from '#config/guards'
 import { type AnyNode, asNode, asNodes, unwrapTs } from '../ast.ts'
 import { stripServerExports } from '../server-exports.ts'
+import { PortableError } from '../targets/errors.ts'
 import { rustStr } from './emit.ts'
-import { PortableError } from './errors.ts'
 import { insteadOfDriver, MODULES } from './rules/modules.ts'
 
 /** A factory path resolved by the build. The factory returns an Arc implementing the slot's trait. */

@@ -2,7 +2,7 @@
 import { parseSync } from 'oxc-parser'
 import { WORK_DIR } from '#config/defaults'
 import { asNode, walk } from '../ast.ts'
-import { position } from './errors.ts'
+import { position } from '../targets/errors.ts'
 import type { ModuleScan } from './module.ts'
 import { WRITTEN_ANY } from './rules/compiled.ts'
 

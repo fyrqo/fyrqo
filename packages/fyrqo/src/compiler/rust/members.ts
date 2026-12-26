@@ -5,10 +5,10 @@
  */
 import { unwrapTs } from '../ast.ts'
 import type { Refusal } from '../targets/rule.ts'
+import { VALUES } from '../targets/rules/values.ts'
 import type { EmitContext, Node, Scope } from './emit.ts'
 import type { ModuleKind } from './kind.ts'
 import { CONTEXT as CONTEXT_RULES } from './rules/context.ts'
-import { VALUES } from './rules/values.ts'
 
 /**
  * `true`: a plain value. `false`: optional in the type, and never there on the Rust runtime. A shape: a value with
@@ -78,6 +78,8 @@ const thrown = (what: string, ...also: string[]): Shape => ({
 })
 /** What `catch` gets, and an `<ErrorBoundary>`: `status` is that of `error(404)`. */
 export const CAUGHT = thrown('a caught error', 'status')
+/** What is known of the name that a `catch` gives it. */
+export const THROWN = { shape: CAUGHT, known: 'some' } as const
 /** What `handleError` gets, and an `<Await>`. */
 export const FAILED = thrown('an error')
 const PEER = closed('`ctx.tls.peer`', plain('subject', 'sans', 'fingerprint256', 'notAfter'))

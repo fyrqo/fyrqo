@@ -1,6 +1,9 @@
+import { PortableError } from '../targets/errors.ts'
 import { type EmitContext, Emitter, type Node, type Scope } from './emit.ts'
-import { PortableError } from './errors.ts'
+import { param } from './functions.ts'
 import { CTX_OPAQUE, shapeOfName } from './members.ts'
+import { taking } from './print.ts'
+import { answers, responseOf } from './responses.ts'
 import { MODULES } from './rules/modules.ts'
 
 /** An after hook may rename the response it receives. Keep that binding for implicit returns. */
@@ -14,10 +17,10 @@ function bindAfter(ctx: EmitContext, p: Node, inner: Scope): { given: string; bi
   for (const prop of props) {
     const key = prop.key?.name
     const local = prop.value?.type === 'Identifier' ? prop.value.name : undefined
-    if (key === 'ctx' && local) inner.set(local, { kind: 'ctx', rust: 'ctx' })
+    if (key === 'ctx' && local) inner.set(local, { kind: 'ctx', variable: 'ctx' })
     else if (key === 'response' && local) {
       given = `res_${local}`
-      inner.set(local, { kind: 'response', rust: given })
+      inner.set(local, { kind: 'response', variable: given })
       binds += `let mut ${given} = response;`
     } else throw new PortableError(MODULES.afterNames(), ctx.file, ctx.source, prop.start)
   }
@@ -41,7 +44,7 @@ export function handler(
     island: false,
   })
   const inner = scope.child()
-  inner.set('\0ctx', { kind: 'ctx', rust: 'ctx' })
+  inner.set('\0ctx', { kind: 'ctx', variable: 'ctx' })
   const p = fn.params[0] as Node | undefined
   let binds = ''
   /** In an `after` hook: the response it was given, which it returns when it returns nothing else. */
@@ -58,11 +61,11 @@ export function handler(
       for (const prop of pat.properties as Node[]) {
         const key = prop.key?.name
         const local = prop.value?.type === 'Identifier' ? prop.value.name : undefined
-        if (key === 'ctx' && local) inner.set(local, { kind: 'ctx', rust: 'ctx' })
+        if (key === 'ctx' && local) inner.set(local, { kind: 'ctx', variable: 'ctx' })
         else if (key === 'resolve' && local) inner.set(local, { kind: 'resolve' })
         else throw new PortableError(MODULES.handleNames(), ctx.file, ctx.source, prop.start)
       }
-    } else if (pat.type === 'Identifier') inner.set(pat.name, { kind: 'ctx', rust: 'ctx' })
+    } else if (pat.type === 'Identifier') inner.set(pat.name, { kind: 'ctx', variable: 'ctx' })
     else {
       // Ctx.to_value holds data fields only. Opaque capabilities must be accessed directly.
       if (
@@ -80,7 +83,9 @@ export function handler(
       )
         throw new PortableError(MODULES.contextPattern(), ctx.file, ctx.source, pat.start)
       const shape = shapeOfName('\0ctx', inner)
-      binds = em.bindPattern(pat, 'ctx.to_value()', inner, { shape, known: 'object' })
+      binds = taking(
+        em.bind(pat, { op: 'rust', code: 'ctx.to_value()' }, inner, { shape, known: 'object' }),
+      )
     }
   }
   // `route(spec, async (ctx, { params, query, body }) => …)`: the validated input (a method's `before` and a page
@@ -88,11 +93,9 @@ export function handler(
   const input = fn.params[1] as Node | undefined
   if (input && kind !== 'hook' && kind !== 'after') {
     const existing = new Set(inner.vars.keys())
-    binds += em.bindPattern(
-      input.type === 'TSParameterProperty' ? input.parameter : input,
-      kind === 'job' ? 'payload' : 'ctx.input()',
-      inner,
-    )
+    const value = kind === 'job' ? param('payload') : ({ op: 'rust', code: 'ctx.input()' } as const)
+    const pattern = input.type === 'TSParameterProperty' ? input.parameter : input
+    binds += taking(em.bind(pattern, value, inner))
     // A validated multipart input may hold files. The runtime verifies the value on file.text().
     if (kind !== 'job')
       for (const [name, binding] of inner.vars)
@@ -102,15 +105,15 @@ export function handler(
     em.keep(fn.body)
     em.waits(fn.body)
     if (kind === 'data' || kind === 'job') return `${binds} Ok(${em.expr(fn.body, inner)})`
-    const answers = em.answers(fn.body, inner)
+    const isAnswer = answers(fn.body, inner)
     if (kind === 'before')
-      return answers
-        ? `${binds} Ok(fyrqo::app::Before::Answer(${em.response(fn.body, inner)}))`
+      return isAnswer
+        ? `${binds} Ok(fyrqo::app::Before::Answer(${responseOf(em, fn.body, inner)}))`
         : `${binds} Ok(fyrqo::app::Before::Next(${em.expr(fn.body, inner)}))`
     // An `after` arrow without a block returns what its expression is only when that is an answer.
-    if (kind === 'after' && !answers)
+    if (kind === 'after' && !isAnswer)
       return `${binds} let __v = ${em.expr(fn.body, inner)}; fyrqo::answers::decision(__v).await?; Ok(${given})`
-    return `${binds} Ok(${em.response(fn.body, inner)})`
+    return `${binds} Ok(${responseOf(em, fn.body, inner)})`
   }
   const tail =
     kind === 'data' || kind === 'job'

@@ -1,0 +1,152 @@
+/**
+ * Every operator, function and method that the compiler writes in Duoryn, over the values where languages differ. Random
+ * programs hardly ever meet a half, a `-0` or a `NaN` at the place where it matters.
+ */
+import { BUILTINS } from '../../src/compiler/targets/builtins.ts'
+
+const NUMBERS = [
+  '0',
+  '-0',
+  '0.5',
+  '-0.5',
+  '0.49999999999999994',
+  '-0.49999999999999994',
+  '1',
+  '-1',
+  '1.5',
+  '-1.5',
+  '2.5',
+  '-2.5',
+  '1.005',
+  '-0.0001',
+  '0.1',
+  '0.2',
+  '1e-7',
+  '-1e-7',
+  '1.5e-300',
+  '5e-324',
+  '123456789.125',
+  '1e20',
+  '1e21',
+  '-1e21',
+  '1.7976931348623157e308',
+  '4503599627370497.5',
+  '9007199254740992',
+  'NaN',
+  'Infinity',
+  '-Infinity',
+  '3',
+  '-3',
+  '7',
+]
+const TEXTS = [
+  "''",
+  "' '",
+  "'a'",
+  "'a b'",
+  "'aa'",
+  "'a,b,,'",
+  "','",
+  "'\\u00a0é\\u2003\\n'",
+  "'\\ufeff\\u200b'",
+  "'🎉🎉'",
+  "'e\\u0301'",
+  "'\\u0085x\\u001f'",
+  "'\\u180e'",
+  "'$&'",
+  "'0'",
+  "'\"\\\\'",
+]
+
+/** What is asked of one number. */
+const OF_ONE = [
+  ...Object.keys(BUILTINS)
+    .filter((name) => /^Math\.(?!max|min|pow)/.test(name))
+    .map((name) => `${name}(x)`),
+  '-x',
+  '+x',
+  'Number(x)',
+  'x / 3',
+  'x || 9',
+  'x && 9',
+  'Math.max(x)',
+  'Number(!x)',
+  'Number(Number.isInteger(x))',
+  'Number(Boolean(x))',
+  '(x ? 1 : 2)',
+]
+/** What is asked of two numbers. */
+const OF_TWO = [
+  'x + y',
+  'x - y',
+  'x * y',
+  'x / y',
+  'Math.max(x, y)',
+  'Math.min(x, y)',
+  'Math.max(x, y, 0)',
+  'Math.min(-0, x, y)',
+  ...['===', '!==', '==', '<', '>', '<=', '>='].map((o) => `Number(x ${o} y)`),
+  '[x, y, 1].indexOf(y)',
+  'Number([x].includes(y))',
+  'Number(some(x) === y)',
+  'Number(some(x) === some(y))',
+  '[1, 2, 3, 4].slice(x, y).length',
+  '([1, 2, 3, 4][x] ?? -1)',
+  '[1, 2, 3, 4].slice(x)[0] ?? y',
+]
+const TEXT_OF_ONE = [
+  't.trim()',
+  '[...t].join("|")',
+  '[...t].length',
+  't.split("a")',
+  't.split(",").length',
+  't.replaceAll("a", "")',
+  't.replaceAll("aa", "é")',
+  't.repeat(3)',
+  'String(t)',
+  't || "none"',
+  't && "some"',
+  'Boolean(t)',
+  '!t',
+  't.toString()',
+]
+const TEXT_OF_TWO = [
+  't + u',
+  't === u',
+  't != u',
+  't.includes(u)',
+  't.startsWith(u)',
+  't.endsWith(u)',
+  '[t, u].indexOf(u)',
+  '[t].includes(u)',
+  '[t, u].join(u)',
+  't.concat(u, t)',
+  'word(t) === u',
+  'word(t) ?? u',
+  'word(t) || u',
+]
+
+const all = (list: readonly string[], of: (code: string, i: number) => string): string =>
+  list.map(of).join('\n')
+
+export const EDGES = `
+const NUMBERS = [${NUMBERS.join(', ')}]
+const TEXTS = [${TEXTS.join(', ')}]
+const some = (x: number): number | null => (x > 1000 ? null : x)
+const word = (t: string): string | undefined => (t === 'a' ? undefined : t)
+const shown = (x: number): string => \`\${x} \${1 / x}\`
+${all(OF_ONE, (code, i) => `export const one${i} = (more: number[]) => NUMBERS.concat(more).map((x) => shown(${code}))`)}
+${all(OF_TWO, (code, i) => `export const two${i} = (more: number[]) => NUMBERS.concat(more).flatMap((x) => NUMBERS.concat(more).map((y) => shown(${code})))`)}
+${all(['', '0', '1', '2', '7', '20', '100'], (n) => `export const fixed${n} = (more: number[]) => NUMBERS.concat(more).map((x) => x.toFixed(${n}))`)}
+export const told = (more: number[]) => NUMBERS.concat(more).map((x) => String(x) + x + x.toString())
+export const joined = (more: number[]) => NUMBERS.concat(more).join()
+export const missing = (more: number[]) => NUMBERS.concat(more).map((x) => some(x)).join('/')
+${all(TEXT_OF_ONE, (code, i) => `export const text${i} = (more: string[]) => TEXTS.concat(more).map((t) => ${code})`)}
+${all(TEXT_OF_TWO, (code, i) => `export const pair${i} = (more: string[]) => TEXTS.concat(more).flatMap((t) => TEXTS.concat(more).map((u) => ${code}))`)}
+`
+
+/** The names of its functions, by what they take. */
+export const EDGE_NAMES = {
+  numbers: [...EDGES.matchAll(/export const (\w+) = \(more: number/g)].map(([, name = '']) => name),
+  texts: [...EDGES.matchAll(/export const (\w+) = \(more: string/g)].map(([, name = '']) => name),
+}

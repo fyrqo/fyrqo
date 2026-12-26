@@ -53,14 +53,39 @@ export async function answer(at, given) {
 }
 `
 
+/** Names of an app that differ in letters which no Rust name has, or in what the compiler writes itself. */
+const NAMES = String.raw`
+let start = 1
+let start_init = [2].map((n) => n)
+let $s = 3
+let _ds = 4
+const $c = 'a$'
+const _dc = 'a_d'
+const c_0 = 'c0'
+const c_00 = 'c00'
+const caf\u00e9 = [1].map((n) => n)
+const cafe\u0301 = [2].map((n) => n)
+const $minus = ($n, _dn, _0dn) => [$n - _dn, _dn - _0dn, $n]
+const _dminus = ($a, _da) => { const _0 = $a; const _00 = _da; const __0 = [_0, _00].map(($a) => $a + _da); return __0 }
+`
+const NAMED = [
+  'const $d = d; const _dd = [d]; const _0dd = 1; return [$d, _dd, _0dd]',
+  'start += 1; start_init = [...start_init, start]; $s += start; _ds -= 1; return [start, start_init, $s, _ds]',
+  'return [$minus(5, 3, 1), _dminus(1, 2), $c, _dc, c_0, c_00]',
+  'return [caf\u00e9, cafe\u0301].map(($x, _dx) => [$x, _dx])',
+  "let $t = ''; let _dt = 'b'; for (const $i of [1, 2]) for (const _di of [3, 4]) { $t += $i; _dt += _di } return $t + _dt",
+  "const { a: $p = 1, b: _dp = 2 } = { b: 3 }; try { throw new Error('x') } catch ($e) { const _de = 'y'; return [$p, _dp, $e.message, _de] }",
+]
+
 const programs = new Programs(Number(flags.seed))
-const bodies = methodCalls()
+const bodies = [...methodCalls(), ...NAMED]
 for (let i = 0; i < Number(flags.programs); i++) bodies.push(programs.program())
 const given = Array.from({ length: Number(flags.values) }, () => programs.value())
 /** Only a program that awaits is `async`: a function that may wait for a thousand others takes rustc gigabytes. */
 const waits = (body: string): boolean => /\bawait\b/.test(body)
 const source = [
   AROUND,
+  NAMES,
   ...bodies.map((body, i) => `${waits(body) ? 'async ' : ''}function p${i}(d) {\n${body}\n}`),
   `async function run(at, d) {\nswitch (at) {\n${bodies.map((body, i) => `case ${i}: return ${waits(body) ? 'await ' : ''}p${i}(d)`).join('\n')}\n}\n}`,
 ].join('\n')

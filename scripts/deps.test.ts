@@ -23,6 +23,12 @@ const BUILTIN = new Set(builtinModules)
 /** Packages an app installs for a feature (RFC 0013). fyrqo's build resolves them from the app. */
 const APP_INSTALLED = new Set<string>(Object.values(FEATURE_PACKAGES).flatMap((f) => f.packages))
 
+/**
+ * The app's own packages that Fyrqo knows the types of. Only `import type` may name them: what runs is loaded from the
+ * app, and a build that needs one and finds none says so.
+ */
+const TYPES_ONLY = new Set(['typescript'])
+
 interface Manifest {
   name: string
   dependencies?: Record<string, string>
@@ -50,12 +56,17 @@ const sources = (dir: string): string[] =>
     : []
 
 /** What a file imports or re-exports statically, read by the parser (code inside template strings is not imports). */
-const staticImports = (file: string): string[] => {
+const staticImports = (file: string): { spec: string; types: boolean }[] => {
   const { module } = parseSync(file, readFileSync(file, 'utf8'))
   return [
-    ...module.staticImports.map((i) => i.moduleRequest.value),
+    ...module.staticImports.map((i) => ({
+      spec: i.moduleRequest.value,
+      types: i.entries.length > 0 && i.entries.every((e) => e.isType),
+    })),
     ...module.staticExports.flatMap((e) =>
-      e.entries.flatMap((x) => (x.moduleRequest ? [x.moduleRequest.value] : [])),
+      e.entries.flatMap((x) =>
+        x.moduleRequest ? [{ spec: x.moduleRequest.value, types: x.isType }] : [],
+      ),
     ),
   ]
 }
@@ -71,11 +82,12 @@ test('every published package declares the packages its source imports', () => {
       ...Object.keys(pkg.optionalDependencies ?? {}),
     ])
     for (const file of [...sources(join(ROOT, dir, 'src')), ...sources(join(ROOT, dir, 'bin'))]) {
-      for (const spec of staticImports(file)) {
+      for (const { spec, types } of staticImports(file)) {
         if (spec.startsWith('.') || spec.startsWith('#') || spec.startsWith('node:')) continue
         if (spec === 'bun' || spec.startsWith('bun:')) continue
         const dep = packageOf(spec)
         if (BUILTIN.has(dep) || declared.has(dep)) continue
+        if (types && TYPES_ONLY.has(dep)) continue
         if (pkg.name === 'fyrqo' && APP_INSTALLED.has(dep)) continue
         missing.push(`${pkg.name}: ${dep} (${file.slice(ROOT.length + 1)})`)
       }

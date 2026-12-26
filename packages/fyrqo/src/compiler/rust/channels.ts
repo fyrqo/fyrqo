@@ -36,7 +36,7 @@ function senderOf(em: ChannelEmitter, node: Node, scope: Scope): string | undefi
   if (b?.kind !== 'ctx') return undefined
   const name = channelName(e)
   if (name === undefined) em.fail(e, CONTEXT.channelName())
-  return `${b.rust}.channel(${rustStr(name)})?`
+  return `${b.variable}.channel(${rustStr(name)})?`
 }
 
 const event = (em: ChannelEmitter, call: Node, scope: Scope): string => {
@@ -48,7 +48,8 @@ const event = (em: ChannelEmitter, call: Node, scope: Scope): string => {
 function reason(em: ChannelEmitter, call: Node, scope: Scope): string {
   const why = call.arguments[0] ? unwrapTs(call.arguments[0]) : undefined
   const made = why?.type === 'CallExpression' ? em.errorOf(why, scope) : undefined
-  if (made === undefined || made.startsWith('fyrqo::redirect('))
+  const by = made === undefined ? undefined : scope.get(unwrapTs(why?.callee).name)
+  if (made === undefined || (by?.kind === 'builtin' && by.name === 'redirect'))
     em.fail(why ?? call, CONTEXT.closeReason())
   return `&${made}`
 }
@@ -66,7 +67,7 @@ export function channelCall(
   if (of.type === 'Identifier') {
     const b = scope.get(of.name)
     if (b?.kind !== 'conn' || method !== 'close') return undefined
-    return done(`${b.rust}.close(${reason(em, call, scope)})`)
+    return done(`${b.variable}.close(${reason(em, call, scope)})`)
   }
   const sender = senderOf(em, of, scope)
   if (sender !== undefined) {
@@ -79,7 +80,7 @@ export function channelCall(
   if (property(to) !== 'to') return undefined
   const root = unwrapTs(to.object)
   const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
-  const from = b?.kind === 'conn' ? b.rust : senderOf(em, root, scope)
+  const from = b?.kind === 'conn' ? b.variable : senderOf(em, root, scope)
   if (from === undefined) return undefined
   const at = of.arguments[0] ? em.expr(of.arguments[0], scope) : 'fyrqo::Value::Undefined'
   // `ctx.channels` may be told that a room can't be reached.

@@ -70,5 +70,5 @@ export function callsItself(
   return false
 }
 
-/** The function that boxes a call of `path`: `super::m_tree::f_tree` is `super::m_tree::boxed_f_tree`. */
-export const boxedName = (path: string): string => path.replace(/\w+$/, 'boxed_$&')
+/** The function that boxes a call of `f_tree`: `boxed_f_tree`. */
+export const boxedName = (rustName: string): string => `boxed_${rustName}`

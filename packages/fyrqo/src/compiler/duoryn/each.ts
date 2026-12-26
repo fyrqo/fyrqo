@@ -1,0 +1,166 @@
+/** The methods of a list that call a function for each item, in Duoryn. */
+
+import type { Step } from '../targets/form.ts'
+import { FLAG, listOf, maybe, missing, NUMBER, type Type } from '../targets/types.ts'
+import type { Code, Printer } from './print.ts'
+import { DUORYN } from './rules.ts'
+import { braces, nameIn, statements } from './steps.ts'
+import { iterated, type Of, there } from './values.ts'
+
+/** The type of the parameter that holds the helper `name`, as TypeScript has it. */
+function paramType(p: Printer, takes: readonly Step[], name: string): Type | undefined {
+  for (const step of takes) {
+    if (step.op === 'let' && step.value.op === 'helper' && step.value.name === name)
+      return p.around.types.at(step.at)
+  }
+  return undefined
+}
+
+/** What the callback does with one item. */
+interface Callback {
+  readonly list: Code
+  readonly of: Type
+  readonly item: string
+  /** The variable that counts the items, when something reads it. */
+  readonly index: string | undefined
+  readonly takes: readonly string[]
+  readonly gives: Code
+  /** An error in it leaves the function, which a function behind `=>` can't do. */
+  readonly leaves: boolean
+}
+
+/** `on.map((item) => …)` and the like. */
+export function each(p: Printer, value: Of<'each'>, want: Type | undefined): Code {
+  const { way, on, helpers, takes, gives, start, at } = value
+  const list = there(p, p.value(on.value))
+  p.here = at
+  const { type } = list
+  if (type.is === 'unclear') p.refuse(DUORYN.type(type.what))
+  if (type.is !== 'list') return p.refuse(DUORYN.method(way))
+  const first = start && p.value(start, paramType(p, takes, helpers.total ?? ''))
+  const total = first && {
+    name: p.fresh(nameIn(takes, helpers.total ?? '', 'total')),
+    type: paramType(p, takes, helpers.total ?? '') ?? first.type,
+  }
+  const callback = p.scoped((): Callback => {
+    const [item, index] = [
+      p.fresh(nameIn(takes, helpers.item, 'item')),
+      p.fresh(nameIn(takes, helpers.index, 'at')),
+    ]
+    p.hold(helpers.item, { code: item, type: type.of })
+    p.hold(helpers.index, { code: index, type: NUMBER })
+    if (total && helpers.total) p.hold(helpers.total, { code: total.name, type: total.type })
+    const before = p.leaves
+    const lines = statements(p, takes)
+    const wanted = way === 'map' && want?.is === 'list' ? want.of : total?.type
+    const tests = way !== 'map' && way !== 'flatMap' && way !== 'reduce'
+    const code = tests ? { code: p.test(gives), type: FLAG } : p.value(gives, wanted)
+    return {
+      list,
+      of: type.of,
+      item,
+      index: p.read.has(helpers.index) ? index : undefined,
+      takes: lines,
+      gives: code,
+      leaves: p.leaves > before,
+    }
+  })
+  p.here = at
+  if (first && total) {
+    const { name } = total
+    const starts = [`var ${name} = ${p.fit(first, total.type)}`]
+    const sets = `${name} = ${p.fit(callback.gives, total.type)}`
+    return { code: loop(p, callback, starts, [sets], name), type: total.type }
+  }
+  return short(p, way, callback) ?? long(p, way, callback)
+}
+
+const SHORT: Readonly<Record<string, string>> = { every: 'all', filter: 'filter', some: 'any' }
+
+/** With the operation of Duoryn that does the same, where there is one. */
+function short(p: Printer, way: string, callback: Callback): Code | undefined {
+  const { list, of, item, index, takes, gives, leaves } = callback
+  if (index || leaves) return undefined
+  const made = (name: string): string =>
+    `${list.code}.${name}(${item} => ${p.block(takes, gives.code)})`
+  if (way === 'map') {
+    p.typed(listOf(gives.type))
+    return { code: made('map'), type: listOf(gives.type) }
+  }
+  if (way === 'find' && !missing(of) && of.is !== 'never')
+    return { code: made('find'), type: maybe(of, 'undefined') }
+  const name = SHORT[way]
+  return name ? { code: made(name), type: way === 'filter' ? list.type : FLAG } : undefined
+}
+
+/** With a loop. */
+function long(p: Printer, way: string, callback: Callback): Code {
+  const { of, item, gives } = callback
+  const out = p.fresh('out')
+  const made = (start: string, body: string, type: Type): Code => ({
+    code: loop(p, callback, [`var ${out} = ${start}`], [body], out),
+    type,
+  })
+  /** The first item that decides. */
+  const search = (start: string, test: string, found: string, type: Type): Code =>
+    made(start, `if ${test} ${braces([`${out} = ${found}`, 'break'])}`, type)
+  switch (way) {
+    case 'map':
+      return made(p.empty(gives.type), `${out}.push(${gives.code})`, listOf(gives.type))
+    case 'filter':
+      return made(p.empty(of), `if ${gives.code} ${braces([`${out}.push(${item})`])}`, listOf(of))
+    case 'some':
+      return search('false', gives.code, 'true', FLAG)
+    case 'every':
+      return search('true', `(!${gives.code})`, 'false', FLAG)
+    case 'find': {
+      if (missing(of) === 'null') p.refuse(DUORYN.whichMissing())
+      const type = maybe(of, 'undefined')
+      if (of.is === 'never') return p.refuse(DUORYN.unfinished())
+      return search(p.none(type), gives.code, p.fit({ code: item, type: of }, type), type)
+    }
+    case 'findIndex': {
+      const index = callback.index ?? p.fresh('at')
+      const { code } = {
+        code: loop(
+          p,
+          { ...callback, index },
+          [`var ${out} = (-1.0)`],
+          [`if ${gives.code} ${braces([`${out} = ${index}`, 'break'])}`],
+          out,
+        ),
+      }
+      return { code, type: NUMBER }
+    }
+    case 'flatMap': {
+      if (gives.type.is !== 'list')
+        return made(p.empty(gives.type), `${out}.push(${gives.code})`, listOf(gives.type))
+      const inner = p.fresh('item')
+      const adds = `for ${inner} in ${iterated(p, gives).code} ${braces([`${out}.push(${inner})`])}`
+      return made(p.empty(gives.type.of), adds, gives.type)
+    }
+    default:
+      return p.refuse(DUORYN.method(way))
+  }
+}
+
+/** Runs `body` for each item after `starts`, and gives `out`. */
+function loop(
+  p: Printer,
+  { list, item, index, takes }: Callback,
+  starts: readonly string[],
+  body: readonly string[],
+  out: string,
+): string {
+  const all = p.fresh('list')
+  const counts = index ? [`${index} = (${index} + 1.0)`] : []
+  return p.block(
+    [
+      `let ${all} = ${list.code}`,
+      ...starts,
+      ...(index ? [`var ${index} = 0.0`] : []),
+      `for ${item} in ${all} ${braces([...takes, ...body, ...counts])}`,
+    ],
+    out,
+  )
+}

@@ -1,0 +1,374 @@
+/** Writes the form between TypeScript and a target (`targets/form.ts`) as Duoryn, which has a type for every value. */
+
+import type { Types } from '../targets/checker.ts'
+import type { Fn, Step, Value } from '../targets/form.ts'
+import type { Refusal } from '../targets/rule.ts'
+import {
+  join,
+  maybe,
+  missing,
+  NEVER,
+  nothing,
+  present,
+  type RecordType,
+  same,
+  type Type,
+  typeText,
+  unknownIn,
+} from '../targets/types.ts'
+import type { HelperName } from './helpers.ts'
+import { named } from './names.ts'
+import { DUORYN } from './rules.ts'
+import { ends, indent, nameIn, statements } from './steps.ts'
+import { condition, written } from './values.ts'
+
+/** An expression in Duoryn and what it always is. */
+export interface Code {
+  readonly code: string
+  readonly type: Type
+}
+
+/** A function of the module, for those that call it. */
+export interface Called {
+  readonly name: string
+  readonly params: readonly Type[]
+  readonly gives: Type
+  /** It gives a `Result`, whose error is what it throws. */
+  readonly throws: boolean
+}
+
+/** What a function has around it. */
+export interface Around {
+  readonly types: Types
+  /** Names that are taken outside of functions. */
+  readonly taken: Set<string>
+  readonly helpers: Set<HelperName>
+  readonly records: { type: RecordType; name: string }[]
+  refuse(refusal: Refusal, at: number): never
+  called(to: string, at: number): Called
+  constant(path: string, at: number): Code
+}
+
+/** A value that is always missing is no value in Duoryn: this stands in where one is needed. */
+export const NOTHING = 'true'
+
+/** A statement that runs code without its value. None for a name, a word such as `true` and an empty list. */
+export const unread = (code: string): string[] =>
+  /^(\w+|emptyList<\w+>\(\))$/.test(code) ? [] : [`let _ = ${code}`]
+
+/** The variables that the form gives another value inside of a callback. */
+function changedInside(form: unknown, inside = false, out = new Set<string>()): Set<string> {
+  if (typeof form !== 'object' || form === null) return out
+  const op: unknown = Reflect.get(form, 'op')
+  const place: unknown = op === 'set' && inside ? Reflect.get(form, 'place') : undefined
+  if (typeof place === 'object' && place !== null) out.add(String(Reflect.get(place, 'name')))
+  for (const part of Object.values(form)) changedInside(part, inside || op === 'each', out)
+  return out
+}
+
+/** Writes one function, or the value of one constant. */
+export class Printer {
+  /** The variables in scope, by their name in the form, and the helper variables. */
+  private names = new Map<string, Code>()
+  private readonly taken = new Set<string>()
+  /** The helper variables of the form that something has read. */
+  readonly read = new Set<string>()
+  /** The optional chains around what is written, each with the values that its `?.` tested. */
+  readonly chains: { label: string; found: { from: Code; name: string }[] }[] = []
+  /** The variables that a callback changes, by their name in the form. */
+  private readonly changed: ReadonlySet<string>
+  /** The same by their name in Duoryn: TypeScript goes on believing what the code tested before the callback ran. */
+  private readonly unsure = new Set<string>()
+  /** How many errors leave the function in what is written so far. */
+  leaves = 0
+  /** Where the code that is being written is, for what has no place of its own. */
+  here: number
+
+  constructor(
+    readonly around: Around,
+    /** What the function gives, or `undefined` for a constant. */
+    readonly gives: Type | undefined,
+    readonly throws: boolean,
+    at: number,
+    form: unknown,
+  ) {
+    this.here = at
+    this.changed = changedInside(form)
+  }
+
+  refuse(refusal: Refusal, at = this.here): never {
+    return this.around.refuse(refusal, at)
+  }
+
+  /** The call of a helper in Duoryn. */
+  js(name: HelperName, ...args: string[]): string {
+    this.around.helpers.add(name)
+    return `${name}(${args.join(', ')})`
+  }
+
+  /** Runs `write`, whose variables end with it. */
+  scoped<T>(write: () => T): T {
+    const before = this.names
+    this.names = new Map(before)
+    try {
+      return write()
+    } finally {
+      this.names = before
+    }
+  }
+
+  /** A name in Duoryn that nothing else in the function has. */
+  fresh(name: string): string {
+    // The names of the form begin with a mark of their own.
+    return named('_', name.replace(/^v_/, ''), this.taken)
+  }
+
+  hold(name: string, code: Code): void {
+    this.names.set(name, code)
+  }
+
+  held(name: string): Code {
+    this.read.add(name)
+    return this.names.get(name) ?? this.refuse(DUORYN.unfinished())
+  }
+
+  /** The variable `name` of the form gets one in Duoryn. */
+  declare(name: string, type: Type): string {
+    const code = this.fresh(name)
+    this.hold(name, { code, type })
+    if (this.changed.has(name)) this.unsure.add(code)
+    return code
+  }
+
+  /** The Duoryn of a type, once it is sure that there is one. */
+  typed(type: Type, at = this.here): string {
+    const what = unknownIn(type)
+    if (what) this.refuse(DUORYN.type(what), at)
+    return typeCode(this.around, type)
+  }
+
+  none(type: Type): string {
+    return `None<${this.typed(present(type))}>()`
+  }
+
+  empty(of: Type): string {
+    return `emptyList<${this.typed(of)}>()`
+  }
+
+  /** Statements and a value, where Duoryn has an expression. */
+  block(before: readonly string[], value: string): string {
+    return before.length === 0
+      ? value
+      : `(match 0 { else { ${before.map((b) => `${b}; `).join('')}${value} } })`
+  }
+
+  /** `value` after `code`, whose own value nobody takes: it may still throw. */
+  after(code: string, value: string): string {
+    return this.block(unread(code), value)
+  }
+
+  /** What `value` means. `want`: what it should be, for what does not say it itself, such as `[]`. */
+  value(value: Value, want?: Type): Code {
+    if ('at' in value) this.here = value.at
+    return written(this, value, want)
+  }
+
+  /** The value as one of the type `want`. */
+  as(value: Value, want: Type): string {
+    const code = this.value(value, want)
+    return this.fit(code, want)
+  }
+
+  /** Whether the value counts as true. */
+  test(value: Value): string {
+    return condition(this, value)
+  }
+
+  /** `from` as one of the type `to`, where Duoryn has another value for it or another name of its type. */
+  fit({ code, type }: Code, to: Type): string {
+    if (same(type, to)) return code
+    if (type.is === 'never' && to.is !== 'list') return this.after(code, this.never(to))
+    if (to.is === 'maybe') return this.fitMaybe({ code, type }, to, to.of)
+    if (missing(type)) this.refuse(DUORYN.mayBeMissing(typeText(type)))
+    if (type.is === 'list' && to.is === 'list') {
+      if (type.of.is === 'never') return this.after(code, this.empty(to.of))
+      const item = this.fresh('item')
+      return `${code}.map(${item} => ${this.fit({ code: item, type: type.of }, to.of)})`
+    }
+    if (type.is === 'record' && to.is === 'record')
+      this.refuse(
+        sameNames(type, to)
+          ? DUORYN.fieldOrder(fieldsOf(to))
+          : DUORYN.otherType(fieldsOf(type), fieldsOf(to)),
+      )
+    if (type.is === 'unclear') this.refuse(DUORYN.type(type.what))
+    return this.refuse(DUORYN.mixedValue(typeText(type), typeText(to)))
+  }
+
+  private fitMaybe({ code, type }: Code, to: Type, of: Type): string {
+    const [has, wants] = [missing(type), missing(to)]
+    if (has && has !== wants && wants !== 'either') this.refuse(DUORYN.whichMissing())
+    if (type.is === 'nothing') return this.after(code, this.none(to))
+    if (type.is !== 'maybe') return `Some(${this.fit({ code, type }, of)})`
+    if (same(type.of, of)) return code
+    return this.match({ code, type }, (value) => `Some(${this.fit(value, of)})`, this.none(to))
+  }
+
+  /** `some` of the value in a `maybe`, or `none`. */
+  match({ code, type }: Code, some: (value: Code) => string, none: string): string {
+    const name = this.fresh('some')
+    return `(match ${code} { Some(${name}) { ${some({ code: name, type: present(type) })} } None { ${none} } })`
+  }
+
+  /** The type that has both, for a value that is one or the other. */
+  both(a: Type, b: Type): Type {
+    return join(a, b) ?? this.refuse(DUORYN.mixedValue(typeText(a), typeText(b)))
+  }
+
+  never(type: Type): string {
+    this.around.helpers.add('js_never')
+    return `js_never<${this.typed(type)}>()`
+  }
+
+  /**
+   * What a name or a field holds here, as TypeScript knows what the code has tested before. `changes`: what holds it may
+   * get another value in a callback, which TypeScript does not see.
+   */
+  narrowed({ code, type }: Code, at: number, changes: boolean): Code {
+    if (changes && this.unsure.has(code)) return { code, type }
+    const here = this.around.types.at(at)
+    if (type.is !== 'maybe' || !here || /^(never|unclear)$/.test(here.is)) return { code, type }
+    const empty = missing(here)
+    if (!empty) return { code: this.js('js_sure', code), type: type.of }
+    return changes ? { code, type } : { code, type: { ...type, empty } }
+  }
+
+  /** A `return` of the function. */
+  returned(value: Value | undefined): string {
+    const gives = this.gives ?? this.refuse(DUORYN.unfinished())
+    const isNothing = gives.is === 'nothing' || gives.is === 'never'
+    const code = value ? this.value(value, gives) : { code: NOTHING, type: nothing('undefined') }
+    const given = isNothing ? this.nothing(code) : this.fit(code, gives)
+    return `return ${this.throws ? `Ok(${given})` : given}`
+  }
+
+  private nothing({ code, type }: Code): string {
+    if (type.is !== 'nothing' && type.is !== 'never')
+      this.refuse(DUORYN.mixedValue(typeText(type), 'nothing'))
+    return code
+  }
+
+  /** The error `text` leaves the function. */
+  thrown(text: string): string {
+    if (!this.throws) this.refuse(DUORYN.thrownConstant())
+    this.leaves++
+    return `return Err(${text})`
+  }
+}
+
+/** The fields of a record, for a message. */
+export const fieldsOf = (type: RecordType): string =>
+  `\`{ ${[...type.fields.keys()].join(', ')} }\``
+
+/** Whether both have the same fields, in any order. */
+export const sameNames = (a: RecordType, b: RecordType): boolean =>
+  a.fields.size === b.fields.size && [...a.fields.keys()].every((name) => b.fields.has(name))
+
+/** The Duoryn of a type that has one. */
+function typeCode(around: Around, type: Type): string {
+  switch (type.is) {
+    case 'text':
+      return 'Text'
+    case 'number':
+      return 'Float'
+    case 'list':
+      return `List<${typeCode(around, type.of)}>`
+    case 'maybe':
+      return `Option<${typeCode(around, type.of)}>`
+    case 'record': {
+      const known = around.records.find((r) => same(r.type, type))
+      if (known) return known.name
+      const name = named('R_', type.name ?? 'fields', around.taken)
+      around.records.push({ type, name })
+      return name
+    }
+    default:
+      // What is always missing has the type of `NOTHING`.
+      return 'Bool'
+  }
+}
+
+export const fieldName = (name: string): string => named('f_', name, new Set())
+
+/** The declarations of the records, each with the fields that JSON shows. */
+export function recordCode(around: Around): string[] {
+  const out: string[] = []
+  // The type of a field may be one more record.
+  for (let i = 0; i < around.records.length; i++) {
+    const record = around.records[i]
+    if (!record) continue
+    const fields = [...record.type.fields].map(
+      ([name, type]) => `${fieldName(name)}: ${typeCode(around, type)} as ${JSON.stringify(name)}`,
+    )
+    out.push(`record ${record.name} { ${fields.join(', ')} }`)
+  }
+  return out
+}
+
+/** The parameter `name` of the form when `takes` gives it a default. */
+const hasDefault = (takes: readonly Step[], name: string): boolean =>
+  takes.some(
+    (s) =>
+      s.op === 'keep' &&
+      s.value.op === 'default' &&
+      s.value.value.op === 'helper' &&
+      s.value.value.name === name,
+  )
+
+/** What a function takes when TypeScript says `params`: one with a default may be left out. */
+export const paramTypes = (fn: Fn, params: readonly Type[]): Type[] =>
+  fn.params.map((name, i) => {
+    const type = params[i] ?? NEVER
+    return hasDefault(fn.body.takes, name) ? maybe(type, 'undefined') : type
+  })
+
+/** A function of the app. */
+export function functionCode(around: Around, fn: Fn, called: Called, isPrivate: boolean): string {
+  const { gives, throws } = called
+  const p = new Printer(around, gives, throws, fn.at, fn)
+  if (missing(gives) === 'either') p.refuse(DUORYN.whichMissing())
+  const params = fn.params.map((name, i) => {
+    const type = called.params[i] ?? NEVER
+    const code = p.fresh(nameIn(fn.body.takes, name, name))
+    p.hold(name, { code, type })
+    return `${code}: ${p.typed(type)}`
+  })
+  const result = throws ? `Result<${p.typed(gives)}>` : p.typed(gives)
+  const { takes, does } = fn.body
+  const lines = statements(p, takes)
+  if ('gives' in does) lines.push(p.returned(does.gives))
+  else {
+    lines.push(...statements(p, does.steps))
+    const mayEnd = missing(gives) === 'undefined' || gives.is === 'never'
+    if (!ends(does.steps))
+      lines.push(
+        mayEnd
+          ? p.returned(undefined)
+          : `return ${throws ? `Ok(${p.never(gives)})` : p.never(gives)}`,
+      )
+  }
+  const head = `${isPrivate ? 'private ' : ''}fn ${called.name}(${params.join(', ')}) -> ${result}`
+  return `${head} {\n${lines.map((line) => `${indent(line)}\n`).join('')}}`
+}
+
+/** A constant of a module, whose value nothing can catch an error of. */
+export function constantCode(
+  around: Around,
+  name: string,
+  value: Value,
+  type: Type,
+  at: number,
+): string {
+  const p = new Printer(around, undefined, false, at, value)
+  return `private const ${name}: ${p.typed(type)} = ${p.as(value, type)}`
+}

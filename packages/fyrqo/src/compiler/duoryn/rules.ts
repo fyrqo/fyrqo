@@ -1,0 +1,240 @@
+/**
+ * What the Duoryn target can't have, besides what no portable code can (`targets/rules`). Where Duoryn would give
+ * something else than JavaScript, the function stays JavaScript: a difference that nobody hears of is worse.
+ */
+import { inModule, internal, type Refusal, type Rule, refused } from '../targets/rule.ts'
+
+const fn = (params: string, body: string) => inModule(`export function f(${params}) { ${body} }`)
+
+export const DUORYN = {
+  asyncFunction: refused(
+    'async functions',
+    inModule('export async function f(n: number) { return n }'),
+    () => 'An async function waits for something, and a function in Duoryn only calculates.',
+  ),
+  unnamed: refused(
+    'a default export without a name',
+    inModule('export default function (n: number) { return n }'),
+    () => 'Give the function a name: its types are asked for by it.',
+  ),
+  generic: refused(
+    'functions with type parameters',
+    inModule('export function f<T>(xs: T[]): number { return xs.length }'),
+    () => 'A function with type parameters has no Duoryn form yet: name the type it is used with.',
+  ),
+  manyParams: refused(
+    'functions with more than 16 parameters',
+    inModule(
+      `export const f = (${Array.from({ length: 17 }, (_, i) => `a${i}: number`).join(', ')}) => a0`,
+    ),
+    () => 'A function in Duoryn has at most 16 parameters: pass an object.',
+  ),
+  assertion: refused(
+    'assertions, `as` and `!`',
+    fn('xs: string[]', 'const first = xs[0]!; return first'),
+    (written: string) =>
+      `\`${written}\` tells TypeScript a type that it can't check, and Duoryn relies on the types: test the value instead.`,
+  ),
+  silenced: refused(
+    'comments that keep TypeScript quiet, such as `@ts-ignore`',
+    inModule('export function f(n: number) {\n  // @ts-ignore\n  return n.nope\n}'),
+    (comment: string) =>
+      `\`${comment}\` hides what TypeScript finds, and Duoryn relies on the types: solve what it hides.`,
+  ),
+  type: refused(
+    'values of a type that Duoryn does not have, such as `any`',
+    fn('n: any', 'return n > 1'),
+    (what: string) => `The type here is ${what}, which Duoryn has no type for.`,
+  ),
+  typeError: refused(
+    'code that TypeScript finds a mistake in',
+    fn('n: number', 'return n.nope'),
+    (text: string) => `TypeScript finds a mistake here, so its types say nothing: ${text}`,
+  ),
+  otherType: refused(
+    'an object where one with other fields is wanted',
+    fn('a: { x: number; y: number }', 'const b: { x: number } = a; return b.x'),
+    (has: string, wants: string) =>
+      `This is ${has}, and ${wants} is wanted: an object in Duoryn has exactly the fields of its type, in their order. Make one with these fields.`,
+  ),
+  mayBeMissing: refused(
+    'using a value that may be missing',
+    fn(
+      'n: number',
+      "const a: string | null = null; if (a) { const b: string = a; return b } return ''",
+    ),
+    (type: string) =>
+      `This may be missing (${type}): test it first, or give another value with \`??\`.`,
+  ),
+  whichMissing: refused(
+    'telling `null` from `undefined` in one value',
+    fn('a: string | null | undefined', 'return a === null'),
+    () =>
+      'This may be `null` or `undefined`, and Duoryn has one missing value for both. Ask for both with `== null`.',
+  ),
+  fieldOrder: refused(
+    'the fields of an object in another order than its type has',
+    fn('a: number', 'const p: { x: number; y: number } = { y: a, x: a }; return p'),
+    (order: string) =>
+      `An object in Duoryn has its fields in the order of its type, which JSON shows: write them as ${order}.`,
+  ),
+  spreadOver: refused(
+    'a field that may be left out, spread over another one',
+    fn('a: { x?: number }', 'const b: { x: number | undefined } = { x: 1, ...a }; return b.x'),
+    (name: string) =>
+      `Whether \`${name}\` is left out or \`undefined\` decides what this gives, and Duoryn has one missing value for both. Write the field out.`,
+  ),
+  numberField: refused(
+    'fields whose name is a number',
+    fn('n: number', "return { b: n, 1: 'a' }"),
+    (name: string) =>
+      `JavaScript puts the field \`${name}\` before all others, wherever it is written: give it a name with a letter.`,
+  ),
+  computedField: refused(
+    'computed names of fields',
+    fn("k: 'a' | 'b'", 'return [{ [k]: 1 }].length'),
+    () => 'A field of a Duoryn record has a fixed name.',
+  ),
+  textLength: refused(
+    'positions and lengths in a text',
+    fn('t: string', 'return t.length'),
+    (what: string) =>
+      `\`${what}\` counts the UTF-16 units of a text in JavaScript, and bytes in Duoryn: \`'é'\` has 1 and 2.`,
+  ),
+  letterCase: refused(
+    '`toUpperCase()` and `toLowerCase()`',
+    fn('t: string', 'return t.toUpperCase()'),
+    (name: string) => `\`.${name}()\` changes only the letters A to Z in Duoryn.`,
+  ),
+  method: refused(
+    'other methods of strings and lists',
+    fn('xs: number[]', 'return [...xs.entries()].length'),
+    (name: string) => `\`.${name}()\` has no Duoryn form yet.`,
+  ),
+  argument: refused(
+    'arguments of a method that Duoryn has no form for',
+    fn('t: string, s: string', 'return t.split(s)'),
+    (what: string) => what,
+  ),
+  builtin: refused(
+    'other functions of JavaScript, `typeof` and `void`',
+    fn('t: string', 'return parseFloat(t)'),
+    (name: string) => `\`${name}\` has no Duoryn form yet.`,
+  ),
+  operator: refused(
+    '`%` and `**`',
+    fn('n: number', 'return n % 2'),
+    (operator: string) => `Duoryn has no \`${operator}\` for numbers with decimals.`,
+  ),
+  numbersOnly: refused(
+    'arithmetic with something else than numbers',
+    fn('a: boolean', 'return +a'),
+    (type: string) => `JavaScript makes a number of this ${type}, and Duoryn does not.`,
+  ),
+  textOrder: refused(
+    '`<` and `>` between texts',
+    fn('a: string, b: string', 'return a < b'),
+    () => 'JavaScript orders texts by UTF-16 units, and Duoryn by characters.',
+  ),
+  identity: refused(
+    '`===` between objects or lists',
+    fn('a: number[], b: number[]', 'return a === b'),
+    () =>
+      'JavaScript asks whether both are the same object, and Duoryn whether they hold the same values.',
+  ),
+  otherKinds: internal(
+    'comparing values of different kinds, which TypeScript refuses first',
+    (a: string, b: string) => `Duoryn compares values of one type, and these are ${a} and ${b}.`,
+  ),
+  asText: refused(
+    'an object or a list as text',
+    fn('xs: number[]', 'return `${xs}`'),
+    (type: string) => `Duoryn has no text for ${type}: say what to write of it.`,
+  ),
+  mixedValue: refused(
+    'a value of one of two kinds',
+    fn('a: number, b: boolean', 'return [b && a].length'),
+    (a: string, b: string) => `This gives ${a} or ${b}, and a value in Duoryn has one type.`,
+  ),
+  callbackReturn: refused(
+    'a `return` of a callback in a loop, a `switch` or half of an `if`',
+    fn(
+      'xs: number[]',
+      'return xs.map((x) => { for (const y of xs) { if (y > x) return y } return x })',
+    ),
+    () => 'Let the callback end in one `if` and `else` for each value that it gives.',
+  ),
+  switchFalls: refused(
+    'a `case` that runs on into the next one, or a `break` before its end',
+    fn(
+      'n: number',
+      "let t = 'b'; switch (n) { case 1: if (t) break; t = 'a'; break; default: t = '' } return t",
+    ),
+    () => 'End each `case` that does something with one `break` or `return`.',
+  ),
+  tryCatch: refused(
+    '`try`',
+    fn('n: number', "try { if (n > 1) throw new Error('a') } catch { return 0 } return n"),
+    () => 'Duoryn has no exceptions to catch yet.',
+  ),
+  errorValue: refused(
+    'an error as a value',
+    fn('n: number', "return String(new Error('a')) + n"),
+    () => 'An error is no value in Duoryn: throw it where it is made.',
+  ),
+  thrown: refused(
+    'throwing a value that is not made there',
+    inModule(
+      'const twice = (n: number) => n * 2\nexport function f(n: number) { if (n > 1) throw twice(n); return n }',
+    ),
+    () => 'Throw `new Error(text)` or `error(status, text)` in Duoryn.',
+  ),
+  thrownConstant: refused(
+    'a constant whose value can fail',
+    inModule(
+      "const pick = (n: number) => { if (n > 1) throw new Error('a'); return n }\nconst first = pick(2)\nexport const f = () => first",
+    ),
+    () => 'A constant in Duoryn is made at its first use, where nothing could catch its error.',
+  ),
+  rest: refused(
+    '`...rest` of an object',
+    fn('a: { x: number; y: number }', 'const { x, ...rest } = a; return rest.y + x'),
+    () => 'Name the fields that you use.',
+  ),
+  imported: refused(
+    'names from another file',
+    inModule("import { rate } from './rates.ts'\nexport const f = (n: number) => n * rate"),
+    (name: string) => `\`${name}\` comes from another file, which has no Duoryn form yet.`,
+  ),
+  state: refused(
+    'a `let` of a module',
+    inModule('let hits = 0\nexport function f() { hits += 1; return hits }'),
+    () => 'A program in Duoryn has no variables outside of its functions.',
+  ),
+  staysJavaScript: refused(
+    'calling a function that stays JavaScript',
+    inModule('const half = (n: number) => n % 2\nexport const f = (n: number) => half(n) + 1'),
+    (name: string) => `\`${name}\` stays JavaScript, so what uses it does too.`,
+  ),
+  halfCharacter: refused(
+    'half an emoji in a text',
+    fn('t: string', "return t + '\\ud83c'"),
+    () => 'A text in Duoryn holds whole characters.',
+  ),
+  syntax: internal('a file that does not parse', (text: string) => text),
+  /** `about`: what no portable code can have, whose own text says what to do for Rust. */
+  portable: internal(
+    'what no portable code can have',
+    (about: string) => `Duoryn has no form for this: ${about}.`,
+  ),
+  unfinished: internal('something without a form', () => 'This has no Duoryn form yet.'),
+} as const
+
+/** What is said of a rule that every target has. A mistake is one on every target, and its text names none. */
+export const shared = ({ rule, text }: Refusal): Refusal => ({
+  rule,
+  text: rule.mistake ? text : DUORYN.portable(rule.about).text,
+})
+
+/** Every rule of the target, for the tests that go through them. */
+export const DUORYN_RULES: readonly Rule[] = Object.values(DUORYN).map(({ rule }) => rule)

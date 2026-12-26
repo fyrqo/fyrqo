@@ -1,13 +1,5 @@
-/** What the Rust build says of values: methods, dates, numbers, iteration, promises and errors. */
-import {
-  inHooks,
-  inModule,
-  internal,
-  mistake,
-  type Refusal,
-  type Rule,
-  refused,
-} from '../../targets/rule.ts'
+/** What portable code can't have of values: methods, dates, numbers, iteration, promises and errors. */
+import { inHooks, inModule, internal, mistake, type Refusal, type Rule, refused } from '../rule.ts'
 
 const DATE =
   'Date arithmetic is not portable: use `fyrqo/fmt` helpers, or compute it in a `rust:` function. `Date.now()` and `new Date(value).toISOString()` are portable, and so are pieces of that text: `.slice(0, 4)` is the year in UTC.'

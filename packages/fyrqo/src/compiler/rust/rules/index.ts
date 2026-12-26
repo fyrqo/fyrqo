@@ -1,12 +1,12 @@
 /** Every rule of the Rust target by its name: what the guide's table is made from, and what the tests go through. */
 import type { Rule, Say } from '../../targets/rule.ts'
+import { LANGUAGE, lackingRules } from '../../targets/rules/language.ts'
+import { methodRuleList, VALUES } from '../../targets/rules/values.ts'
 import { COMPILED } from './compiled.ts'
 import { COMPONENTS, CONTEXT } from './context.ts'
 import { FETCH } from './fetch.ts'
-import { LANGUAGE, lackingRules } from './language.ts'
 import { MODULES } from './modules.ts'
 import { STORES } from './stores.ts'
-import { methodRuleList, VALUES } from './values.ts'
 
 /** The rules of one area, in the order the guide has them. */
 export interface RuleArea {

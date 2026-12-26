@@ -1,6 +1,7 @@
 import { unwrapTs } from '../ast.ts'
+import { LANGUAGE } from '../targets/rules/language.ts'
 import type { Binding, Emitter, Node, Scope } from './emit.ts'
-import { LANGUAGE } from './rules/language.ts'
+import { variable } from './names.ts'
 
 /**
  * Compile a single read-modify-write. Only value operations on the current value and
@@ -30,7 +31,7 @@ export function stateTransform(
         const self = binding.kind === 'state' && binding.rust === state.rust
         const rust = self ? current : em.uid('__input')
         if (!self) inputs.push(`let ${rust} = ${em.expr(e, scope)};`)
-        inner.set(name, { kind: 'value', rust })
+        inner.set(name, { kind: 'value', at: variable(rust) })
         return true
       }
       case 'ArrayExpression':

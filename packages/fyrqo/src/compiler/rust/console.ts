@@ -4,8 +4,8 @@
  * Its code stands in the line for its value, and the build warns.
  */
 import { unwrapTs } from '../ast.ts'
+import { PortableError } from '../targets/errors.ts'
 import type { EmitContext, Node, Scope } from './emit.ts'
-import { PortableError } from './errors.ts'
 import { type Origin, onlyReads } from './reads.ts'
 
 /** What this module needs of the emitter. */

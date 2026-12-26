@@ -44,6 +44,7 @@ bun run size          # client runtime size budgets
 bun run gen           # regenerate generated files; CI runs bun run gen:check
 bun run e2e           # real-browser and adapter tests (Chrome; CHROME_PATH)
 cargo test --workspace && bun run e2e:rust   # Rust side and TS ↔ Rust parity
+bun scripts/rust-same.ts  # after a refactoring of the compiler: it still writes the same Rust, to the byte (--base <ref>)
 ```
 
 Before a push: `bun run preflight` ends with `PREFLIGHT OK`. It runs what CI's main job runs (generated files, lint,

@@ -5,13 +5,11 @@
  */
 
 import { unwrapTs } from '../ast.ts'
+import type { Known } from '../targets/form.ts'
+import { methodOf } from '../targets/methods.ts'
 import type { Node, Scope } from './emit.ts'
 import { isResponse } from './fetch.ts'
 import { knownMember } from './members.ts'
-import { type Kind, type Method, methodOf } from './methods.ts'
-
-/** A kind of value, or `some`: neither `null` nor `undefined`. */
-export type Known = Kind | 'some'
 
 const FUNCTIONS: Readonly<Record<string, Known>> = {
   Boolean: 'boolean',
@@ -29,10 +27,6 @@ const either = (a: Known | undefined, b: Known | undefined): Known | undefined =
   if (a === undefined || b === undefined) return undefined
   return a === b ? a : 'some'
 }
-
-/** Whether a value of which `known` is known has `method`. A field of an object may hide it, so that is checked. */
-export const fits = (method: Method, known: Known | undefined): boolean =>
-  known !== 'object' && method.on.some((kind) => kind === known)
 
 /** What a call gives. */
 function called(e: Node, scope: Scope): Known | undefined {
@@ -136,7 +130,7 @@ export function isPlain(node: Node, scope: Scope): boolean {
       return true
     case 'Identifier': {
       const b = scope.get(e.name)
-      return b === undefined || (b.kind === 'value' && /^\w+$/.test(b.rust))
+      return b === undefined || (b.kind === 'value' && b.at.is === 'variable')
     }
     case 'TemplateLiteral':
       return all(e.expressions)

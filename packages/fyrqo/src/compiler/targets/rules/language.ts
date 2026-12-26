@@ -1,4 +1,4 @@
-/** What the Rust build says of the language itself: statements, operators, functions, classes, globals and packages. */
+/** What portable code can't have of the language itself: statements, operators, functions, classes, globals, packages. */
 import {
   inHooks,
   inModule,
@@ -8,7 +8,7 @@ import {
   type Refusal,
   type Rule,
   refused,
-} from '../../targets/rule.ts'
+} from '../rule.ts'
 
 export const NPM =
   'Server code that runs in Rust can only use Fyrqo built-ins and `rust:` imports. Move this into a Rust crate (`#[fyrqo::export]`) and import it with `import { f } from "rust:crate"`, or set `portable: false` (TS runtime only).'

@@ -1,0 +1,500 @@
+/** Writes the form between TypeScript and a target (`targets/form.ts`) as Rust. */
+
+import type {
+  Assignment,
+  Body,
+  Call,
+  Comparison,
+  Ending,
+  Failure,
+  Field,
+  Item,
+  MathOperator,
+  On,
+  Reason,
+  RecordPart,
+  Step,
+  UnaryOperator,
+  Value,
+} from '../targets/form.ts'
+import { METHODS, type Method } from '../targets/methods.ts'
+import { EXIT } from './answers.ts'
+import { builtin } from './builtins.ts'
+import { rustMethod } from './methods.ts'
+import { isBorrowed, reading } from './names.ts'
+
+/** The marks that turn the direction of the text after them. `rustc` refuses them in a literal, as they can hide code. */
+const TURNS = /[\u202a-\u202e\u2066-\u2069]/
+
+/** A Rust string literal. */
+export function rustStr(s: string): string {
+  let out = '"'
+  for (const ch of s) {
+    const c = ch.codePointAt(0) as number
+    if (ch === '"') out += '\\"'
+    else if (ch === '\\') out += '\\\\'
+    else if (ch === '\n') out += '\\n'
+    else if (ch === '\r') out += '\\r'
+    else if (ch === '\t') out += '\\t'
+    else if (c < 0x20 || c === 0x7f || TURNS.test(ch)) out += `\\u{${c.toString(16)}}`
+    else out += ch
+  }
+  return `${out}"`
+}
+
+/** A Rust float literal for a JS number. */
+function rustNum(n: number): string {
+  if (Number.isNaN(n)) return 'f64::NAN'
+  if (n === Number.POSITIVE_INFINITY) return 'f64::INFINITY'
+  if (n === Number.NEGATIVE_INFINITY) return 'f64::NEG_INFINITY'
+  const s = String(n)
+  return /[.eE]/.test(s)
+    ? s.includes('e') && !s.includes('.')
+      ? s.replace('e', '.0e')
+      : s
+    : `${s}.0`
+}
+
+const V = 'fyrqo::Value'
+
+/** The functions of the runtime that calculate as JavaScript does. */
+const MATH: Readonly<Record<MathOperator, string>> = {
+  '+': 'add',
+  '-': 'sub',
+  '*': 'mul',
+  '/': 'div',
+  '%': 'rem',
+  '**': 'math::pow',
+}
+
+const COMPARISONS: Readonly<Record<Comparison, string>> = {
+  '===': 'fyrqo::js::strict_eq',
+  '!==': '!fyrqo::js::strict_eq',
+  '==': 'fyrqo::js::loose_eq',
+  '!=': '!fyrqo::js::loose_eq',
+  '<': 'fyrqo::js::lt',
+  '>': 'fyrqo::js::gt',
+  '<=': 'fyrqo::js::le',
+  '>=': 'fyrqo::js::ge',
+}
+
+const list = (values: readonly Value[]): string => values.map(rust).join(', ')
+
+type Of<Op extends Value['op']> = Extract<Value, { op: Op }>
+
+/** An expression that gives a `fyrqo::Value`. */
+export function rust(value: Value): string {
+  switch (value.op) {
+    case 'rust':
+      return value.code
+    case 'undefined':
+      return `${V}::Undefined`
+    case 'null':
+      return `${V}::Null`
+    case 'boolean':
+      return `${V}::Bool(${value.value})`
+    case 'number':
+      return `${V}::Number(${rustNum(value.value)})`
+    case 'text':
+      return `${V}::str(${rustStr(value.value)})`
+    case 'template':
+      return `fyrqo::js::template(&[${value.texts.map(rustStr).join(', ')}], &[${list(value.values)}])`
+    case 'math':
+      return `fyrqo::js::${MATH[value.operator]}(&${rust(value.left)}, &${rust(value.right)})`
+    case 'compare':
+      return `${V}::Bool(${COMPARISONS[value.operator]}(&${rust(value.left)}, &${rust(value.right)}))`
+    case 'unary':
+      return unary(value.operator, rust(value.value))
+    case 'logical':
+      return logical(value)
+    case 'choice':
+      return `if ${rust(value.test)}.truthy() { ${rust(value.then)} } else { ${rust(value.otherwise)} }`
+    case 'list':
+      return array(value.items)
+    case 'record':
+      return object(value.parts)
+    case 'name':
+      // What is read of a module's `let` is a copy.
+      return `${reading(value.place)}${value.place.is === 'module' ? '' : '.clone()'}`
+    case 'helper':
+      return value.last ? value.name : `${value.name}.clone()`
+    case 'position':
+      return `${V}::from(${value.name})`
+    case 'field':
+      return field(value)
+    case 'item': {
+      const { code } = receiver(value.of)
+      const key = rust(value.index)
+      return value.known ? `${code}.index(&${key})` : `${code}.read_at(&${key})?`
+    }
+    case 'chain':
+      return `'${value.label}: { ${rust(value.value)} }`
+    case 'maybe':
+      return receiver(value).code
+    case 'method':
+      return method(value)
+    case 'each':
+      return each(value)
+    case 'body':
+      return `'${value.label}: { ${block(value.steps)} #[allow(unreachable_code)] ${V}::Undefined }`
+    case 'builtin':
+      return builtin(value.name, value.args.map(rust), value.known)
+    case 'call':
+      return `${called(value)}?`
+    case 'default':
+      return `{ let v = ${rust(value.value)}; if matches!(v, ${V}::Undefined) { ${rust(value.or)} } else { v } }`
+    case 'fields':
+      return `fyrqo::js::fields_of(${rust(value.value)}, ${rustStr(value.shown)})?`
+    case 'rest':
+      return `fyrqo::js::omit(&${value.name}, &[${value.names.map(rustStr).join(', ')}])`
+    case 'items':
+      return iterable(rust(value.value))
+    case 'error':
+      return `fyrqo::answers::caught(${failure(value.error)})`
+    case 'caught':
+      return `fyrqo::answers::caught(${value.name})`
+  }
+}
+
+function unary(operator: UnaryOperator, value: string): string {
+  switch (operator) {
+    case '!':
+      return `fyrqo::js::not(&${value})`
+    case '-':
+      return `fyrqo::js::neg(&${value})`
+    case '+':
+      return `fyrqo::js::number(&${value})`
+    case 'void':
+      return `{ let _ = ${value}; ${V}::Undefined }`
+    case 'typeof':
+      return `${V}::str(${value}.type_of())`
+  }
+}
+
+function logical({ operator, left, right, name }: Of<'logical'>): string {
+  const [first, second] = [rust(left), rust(right)]
+  const test = operator === '??' ? 'is_nullish' : 'truthy'
+  const [yes, no] = operator === '||' ? [name, second] : [second, name]
+  return `{ let ${name} = ${first}; if ${name}.${test}() { ${yes} } else { ${no} } }`
+}
+
+function array(items: readonly Item[]): string {
+  if (!items.some(({ spread }) => spread))
+    return `${V}::array(vec![${list(items.map(({ value }) => value))}])`
+  const parts = items.map(({ spread, value }) =>
+    spread
+      ? `fyrqo::js::Item::Many(${iterable(rust(value))})`
+      : `fyrqo::js::Item::One(${rust(value)})`,
+  )
+  return `fyrqo::js::spread_array(vec![${parts.join(', ')}])`
+}
+
+/**
+ * What `for…of` and array spread read from a value: an array's items, or a string's code points. Never `items()`,
+ * which is empty for a string: the loop would run zero times.
+ */
+export const iterable = (value: string): string => `fyrqo::js::iterable(&${value})?`
+
+const entry = ({ name, value }: Field): string => {
+  const key =
+    typeof name === 'string' ? `${rustStr(name)}.to_string()` : `${rust(name)}.to_js_string()`
+  return `(${key}, ${rust(value)})`
+}
+
+function object(parts: readonly RecordPart[]): string {
+  const [first, ...others] = parts
+  if (!first) return `${V}::object(Vec::<(String, ${V})>::new())`
+  const groups = parts.map((part) =>
+    'spread' in part
+      ? rust(part.spread)
+      : `${V}::object(vec![${part.fields.map(entry).join(', ')}])`,
+  )
+  // `{ ...a }` is another object than `a`, and one whatever `a` is.
+  const written = others.length === 0 && 'fields' in first
+  return written ? groups.join('') : `fyrqo::js::merge(vec![${groups.join(', ')}])`
+}
+
+/** A value that a member is read from, or a method is called on. */
+interface Receiver {
+  code: string
+  /** Something else keeps the value: a variable, a constant. Another value is the reader's own. */
+  place?: boolean
+  /** `code` gives a `&Value`, not a `Value`. */
+  borrowed?: boolean
+}
+
+export const borrow = (on: Receiver): string => (on.borrowed ? on.code : `&${on.code}`)
+
+/** The Rust of `value` to read something of it, which needs no copy of what a variable or a constant holds. */
+export function receiver(value: Value): Receiver {
+  if (value.op === 'helper') return { code: value.name, place: true }
+  if (value.op === 'name') {
+    const code = reading(value.place)
+    if (isBorrowed(value.place)) return { code, place: true, borrowed: true }
+    // What a `let` holds may change while a callback runs.
+    if (!value.changes && value.place.is === 'variable') return { code, place: true }
+  }
+  if (value.op !== 'maybe') return { code: rust(value) }
+  const { name, label } = value
+  const on = receiver(value.value)
+  const code = `({ let ${name} = ${on.place ? borrow(on) : on.code}; if ${name}.is_nullish() { break '${label} ${V}::Undefined; } ${name} })`
+  return on.place ? { code, place: true, borrowed: true } : { code }
+}
+
+/** `value.name`. A value that may be missing is checked: `null` has no members, and reading one throws. */
+function field({ of, known, name }: Of<'field'>): string {
+  const on = receiver(of)
+  // `searchParams` of a URL has no equivalent as a value: it throws, where `undefined` would hide it.
+  if (name === 'searchParams') return `fyrqo::url::search_params_of(${borrow(on)})?`
+  if (!known) return `${on.code}.read(${rustStr(name)})?`
+  return name === 'length' ? `${on.code}.length()` : `${on.code}.get(${rustStr(name)})`
+}
+
+/** The value itself, once it is sure to have the method. A check borrows it. */
+function checked(code: Receiver, { sure, shown }: On, { on: kinds }: Method): Receiver {
+  if (sure) return code
+  const allowed = kinds.map((kind) => `fyrqo::js::kind::${kind.toUpperCase()}`).join(' | ')
+  return { code: `${code.code}.on(${allowed}, ${rustStr(shown)})?`, borrowed: true }
+}
+
+/** `value.method(a, b)`. JavaScript looks the method up, runs the arguments, and then calls it. */
+function method({ on, name, args, helpers }: Of<'method'>): string {
+  const entry = rustMethod(name)
+  if (!entry?.emit) throw new Error(`[fyrqo] The Rust build has no code for .${name}().`)
+  const { emit } = entry
+  const call = (value: Receiver, given: readonly string[]): string => {
+    const sure = checked(value, on, entry)
+    return emit(sure.code, given, borrow(sure))
+  }
+  const value = receiver(on.value)
+  const given = args.map(rust)
+  if (!helpers) return call(value, given)
+  const there = on.known ? '' : `${helpers.on}.there(${rustStr(on.shown)})?;`
+  const lets = helpers.args.map((n, i) => `let ${n} = ${given[i]};`).join(' ')
+  return `{ let ${helpers.on} = ${value.place ? borrow(value) : value.code}; ${there} ${lets} ${call({ ...value, code: helpers.on }, helpers.args)} }`
+}
+
+/** Array methods with callbacks become loops: no closures, `.await` works inside. */
+function each({ way, on, helpers, takes, gives, start }: Of<'each'>): string {
+  const { list: arr, out, index: i, item, total } = helpers
+  const value = receiver(on.value)
+  // Borrowed or its own, the array stays for the loop. The check borrows it, so the value is named first.
+  const named = value.place ? '' : `let ${arr} = ${value.code}; `
+  const own = checked(value.place ? value : { ...value, code: arr }, on, METHODS[way])
+  const recv = on.sure && !value.place ? named : `${named}let ${arr} = ${borrow(own)};`
+  const bind = taking(takes)
+  const body = rust(gives)
+  const loop = (inside: string): string =>
+    `for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${inside} }`
+  /** A list of what the loop adds. */
+  const collect = (inside: string): string =>
+    `{ ${recv} let mut ${out} = Vec::new(); ${loop(inside)} ${V}::array(${out}) }`
+  /** The first item that decides, or `or`. */
+  const search = (not: '' | '!', found: string, or: string): string =>
+    `'${out}: { ${recv} ${loop(`if ${not}(${body}).truthy() { break '${out} ${found}; }`)} ${or} }`
+  switch (way) {
+    case 'map':
+      return collect(`${out}.push(${body});`)
+    case 'flatMap':
+      return collect(
+        `match ${body} { ${V}::Array(a) => ${out}.extend(a.iter().cloned()), v => ${out}.push(v) }`,
+      )
+    case 'filter':
+      return collect(`if (${body}).truthy() { ${out}.push(${item}.clone()); }`)
+    case 'find':
+      return search('', `${item}.clone()`, `${V}::Undefined`)
+    case 'findIndex':
+      return search('', `${V}::from(${i})`, `${V}::Number(-1.0)`)
+    case 'some':
+      return search('', `${V}::Bool(true)`, `${V}::Bool(false)`)
+    case 'every':
+      return search('!', `${V}::Bool(false)`, `${V}::Bool(true)`)
+    case 'reduce':
+      return `{ ${recv} let mut ${total} = ${start ? rust(start) : `${V}::Undefined`}; ${loop(`${total} = ${body};`)} ${total} }`
+  }
+}
+
+/** A call of a function of the app, as the `Result` it gives: a value, or how it ended (`fyrqo::answers::Exit`). */
+export const called = ({ to, args, waits }: Call): string =>
+  `${to}(${list(args)})${waits ? '.await' : ''}`
+
+/** The text of an error, which an argument that is left out or `undefined` leaves to the default. */
+function reason({ value, sure, or }: Reason): string {
+  if (!value) return `"${or}"`
+  return sure ? `${rust(value)}.to_js_string()` : `fyrqo::js::text_or(&${rust(value)}, "${or}")`
+}
+
+const given = (value: Value | undefined): string => (value ? rust(value) : `${V}::Undefined`)
+
+/** The arguments of `redirect(location, status)`, whose status is the usual one for `undefined` as well. */
+export function redirectTo({ to, status }: Extract<Failure, { is: 'redirect' }>): string {
+  const usual = 'fyrqo::defaults::REDIRECT_STATUS as u16'
+  const code = status ? `fyrqo::js::status_or(&${rust(status)}, ${usual})` : usual
+  return `&${given(to)}.to_js_string(), ${code}`
+}
+
+/** The `fyrqo::Error` of what is thrown. */
+export function failure(error: Failure): string {
+  switch (error.is) {
+    case 'error':
+      return `fyrqo::other(${reason(error.text)})`
+    case 'answer':
+      return `fyrqo::js::error(&${given(error.status)}, ${reason(error.text)})`
+    case 'missing':
+      return `fyrqo::error(404, ${reason(error.text)})`
+    case 'redirect':
+      return `fyrqo::redirect(${redirectTo(error)})`
+    case 'value':
+      return `fyrqo::answers::thrown(&${rust(error.value)})`
+    case 'call':
+      return `fyrqo::answers::raised(${called(error.call)})`
+  }
+}
+
+/** The `Result` of a function that returns `value`. */
+function result(value: string, { from }: Ending): string {
+  if (from === 'function') return `fyrqo::answers::given(${value})`
+  return from === 'component' ? `fyrqo::answers::data_of(${value})` : `Ok(${value})`
+}
+
+/** `return value`. */
+function returned(value: string, ending: Ending): string {
+  switch (ending.from) {
+    case 'body':
+      return `break '${ending.label} ${value};`
+    case 'try':
+      return `return Ok(Some(${ending.response ? `Ok(${value})` : value}));`
+    case 'hook':
+      return `return Ok(fyrqo::app::Before::Next(${value}));`
+    default:
+      return `return ${result(value, ending)};`
+  }
+}
+
+/** `place = value`, `place += value` and the like. */
+function set({ place, operator, value }: Extract<Step, { op: 'set' }>): string {
+  const v = rust(value)
+  if (place.is === 'text') return `${place.name}.push(&${v});`
+  if (place.is === 'module')
+    return operator
+      ? `${place.name}.update(${place.start}, ${calculates(operator)}, &${v});`
+      : `${place.name}.set(${place.start}, ${v});`
+  const name = reading(place)
+  switch (operator) {
+    case undefined:
+      return `${name} = ${v};`
+    case '??':
+      return `if ${name}.is_nullish() { ${name} = ${v}; }`
+    case '||':
+      return `if !${name}.truthy() { ${name} = ${v}; }`
+    case '&&':
+      return `if ${name}.truthy() { ${name} = ${v}; }`
+    default:
+      return `${name} = ${calculates(operator)}(&${name}, &${v});`
+  }
+}
+
+function calculates(operator: Assignment): string {
+  if (operator === '??' || operator === '||' || operator === '&&')
+    throw new Error(`[fyrqo] \`${operator}=\` calculates nothing.`)
+  return `fyrqo::js::${operator === '++' ? 'increment' : MATH[operator]}`
+}
+
+/** `switch` in ECMAScript order: the tests first, then the bodies from the selected case on. */
+function select({ value, cases, helpers }: Extract<Step, { op: 'switch' }>): string {
+  const { value: d, label, from } = helpers
+  const other = cases.findIndex(({ test }) => !test)
+  const tests = cases.flatMap(({ test }, i) =>
+    test ? [`if fyrqo::js::strict_eq(&${d}, &${rust(test)}) { ${i}usize } else `] : [],
+  )
+  const bodies = cases.map(
+    ({ steps }, i) => ` if ${from} ${i === 0 ? '==' : '<='} ${i} { ${block(steps)} }`,
+  )
+  return `'${label}: { let ${d} = ${rust(value)}; let ${from}: usize = ${tests.join('')}{ ${other === -1 ? cases.length : other}usize };${bodies.join('')} }`
+}
+
+/**
+ * `try { } catch (e) { } finally { }` in ECMAScript order: the body runs in a block whose errors are caught; on an
+ * error the handler runs in its own block; then the finalizer runs with the pending completion, which applies last (a
+ * `return` in the finalizer wins).
+ */
+function attempt(of: Extract<Step, { op: 'try' }>): string {
+  const { result: t, error: err } = of.helpers
+  const ty = of.response ? 'fyrqo::Result<fyrqo::Response>' : V
+  /** A block that completes with `Ok(None)`, `Ok(Some(returned))` or `Err(exit)`: only what is thrown is caught. */
+  const completion = (steps: readonly Step[]): string =>
+    of.waits
+      ? `(async { ${block(steps)} #[allow(unreachable_code)] Ok::<Option<${ty}>, ${EXIT}>(None) }).await`
+      : `(|| -> fyrqo::Result<Option<${ty}>, ${EXIT}> { ${block(steps)} #[allow(unreachable_code)] Ok(None) })()`
+  // The handler's block may be async: it can borrow the value of the error, not the error (it is not `Sync`).
+  const handle = of.caught
+    ? `let ${t} = match ${t} { Err(${EXIT}::Thrown(${err})) => { ${taking(of.caught.takes)} ${completion(of.caught.steps)} } done => done };`
+    : ''
+  const last = of.finally ? block(of.finally) : ''
+  // A response is a `Result` already: an error it holds is caught by no `try` around.
+  const answered = of.ending.from === 'try' ? 'return Ok(Some(__v));' : 'return __v;'
+  const done = of.response ? answered : returned('__v', of.ending)
+  return `let ${t} = ${completion(of.steps)}; ${handle} ${last} match ${t} { Ok(Some(__v)) => { ${done} } Ok(None) => {} Err(${err}) => { return Err(${err}.into()); } }`
+}
+
+/** A statement. */
+function step(of: Step): string {
+  switch (of.op) {
+    case 'rust':
+      return of.code
+    case 'let':
+      return of.place.is === 'text'
+        ? `let mut ${of.place.name} = fyrqo::js::Text::new(&${rust(of.value)});`
+        : `let ${of.changes ? 'mut ' : ''}${of.place.name}: ${V} = ${rust(of.value)};`
+    case 'keep':
+      return `let ${of.name} = ${rust(of.value)};${of.value.op === 'default' ? ' ' : ''}`
+    case 'group':
+      return taking(of.steps)
+    case 'set':
+      return set(of)
+    case 'do':
+      return `let _ = ${rust(of.value)};`
+    case 'if': {
+      const otherwise = of.otherwise ? ` else { ${block(of.otherwise)} }` : ''
+      return `if ${rust(of.test)}.truthy() { ${block(of.then)} }${otherwise}`
+    }
+    case 'block':
+      return `{ ${block(of.steps)} }`
+    case 'loop': {
+      const { list: arr, item } = of.helpers
+      return `{ let ${arr} = ${iterable(rust(of.over))}; for ${item} in ${arr}.items().iter() { ${taking(of.takes)} { ${block(of.steps)} } } }`
+    }
+    case 'switch':
+      return select(of)
+    case 'leave':
+      return `break '${of.label};`
+    case 'return':
+      return returned(rust(of.value), of.ending)
+    case 'throw': {
+      // In a function of the app and in a `try`, an error is one of two ways to end.
+      const two = of.ending.from === 'function' || of.ending.from === 'try'
+      return `return Err(${failure(of.error)}${two ? '.into()' : ''});`
+    }
+    case 'try':
+      return attempt(of)
+  }
+}
+
+/** Statements that follow each other. */
+export const block = (steps: readonly Step[]): string => steps.map(step).join('\n')
+
+/** The `let`s of a pattern or of parameters. */
+export const taking = (steps: readonly Step[]): string => steps.map(step).join('')
+
+/**
+ * The body of a function, after `binds`. One that calls others first asks whether the thread has stack left:
+ * JavaScript throws a `RangeError` for a function that calls itself without an end, and Rust ends the process. The
+ * defaults of its parameters run after that, as they may call it again.
+ */
+export function functionBody({ takes, does, calls }: Body): string {
+  const code =
+    'gives' in does
+      ? result(rust(does.gives), does.ending)
+      : `${block(does.steps)}\n#[allow(unreachable_code)] Ok(${V}::Undefined)`
+  return `${calls ? 'fyrqo::stack::check()?; ' : ''}${taking(takes)} ${code}`
+}

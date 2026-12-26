@@ -1,0 +1,321 @@
+/**
+ * The form between TypeScript and a compile target (RFC 0046): what code means in JavaScript, with nothing of how a
+ * target does it. The compiler makes it in one walk over the syntax, which has settled the names, refused what the
+ * target can't have and decided what stays JavaScript. A printer for each target writes it.
+ */
+
+import type { Builtin } from './builtins.ts'
+
+/** A kind of value that has methods. */
+export type Kind = 'text' | 'list' | 'number' | 'boolean' | 'object'
+
+/** What the walk knows of a value before the code runs: its kind, or `some`: neither `null` nor `undefined`. */
+export type Known = Kind | 'some'
+
+/** What holds the value of a name of the app. */
+export type Place =
+  /** A local variable. */
+  | { is: 'variable'; name: string }
+  /** A text that a loop adds to (`growing.ts`), which a target may keep in a way that grows cheaply. */
+  | { is: 'text'; name: string }
+  /** A constant of a module, which the function `path` gives. */
+  | { is: 'constant'; path: string; kept: Kept }
+  /** A `let` of a module, which all requests share. The function `start` gives its first value. */
+  | { is: 'module'; name: string; start: string }
+
+/** `copied`: a value of the reader's own. `shared`: one for the whole app. `localized`: one for each language. */
+export type Kept = 'copied' | 'shared' | 'localized'
+
+/** The operators that give a number, or a text for `+`. */
+export const MATH_OPERATORS = ['+', '-', '*', '/', '%', '**'] as const
+export type MathOperator = (typeof MATH_OPERATORS)[number]
+
+/** The operators that give `true` or `false`. */
+export const COMPARISONS = ['===', '!==', '==', '!=', '<', '>', '<=', '>='] as const
+export type Comparison = (typeof COMPARISONS)[number]
+
+/** The operators with one side. */
+export const UNARY_OPERATORS = ['!', '-', '+', 'void', 'typeof'] as const
+export type UnaryOperator = (typeof UNARY_OPERATORS)[number]
+
+/** The methods of a list that call a function for each item. */
+export const WAYS = [
+  'every',
+  'filter',
+  'find',
+  'findIndex',
+  'flatMap',
+  'map',
+  'reduce',
+  'some',
+] as const
+export type Way = (typeof WAYS)[number]
+
+/** `operator` as one of `list`, or `undefined` when it is another one. */
+export const operatorIn = <T extends string>(
+  list: readonly T[],
+  operator: unknown,
+): T | undefined => list.find((known) => known === operator)
+
+/**
+ * An expression. Its parts run in the order they are written in here, as in JavaScript.
+ *
+ * `at`: where it is in the source, on what a target can refuse or has to ask the type of. Helper variables have their
+ * names from the walk, which gives them in its own order, so a printer never makes one up.
+ */
+export type Value =
+  | { op: 'undefined' }
+  | { op: 'null' }
+  | { op: 'boolean'; value: boolean }
+  | { op: 'number'; value: number }
+  | { op: 'text'; value: string }
+  /** `changes`: it may hold another value later, also while what reads it runs. */
+  | { op: 'name'; place: Place; changes: boolean; at: number }
+  /** A helper variable, which holds one value. `last`: nothing reads it after this. */
+  | { op: 'helper'; name: string; last: boolean }
+  /** The position of an item, which a loop counts in the helper `name`. */
+  | { op: 'position'; name: string }
+  /** A template: one text more than there are values, which stand between them. */
+  | { op: 'template'; texts: readonly string[]; values: readonly Value[] }
+  | { op: 'math'; operator: MathOperator; left: Value; right: Value; at: number }
+  | { op: 'compare'; operator: Comparison; left: Value; right: Value; at: number }
+  | { op: 'unary'; operator: UnaryOperator; value: Value; at: number }
+  /** `right` runs when `left` does not decide. `name`: a variable for `left` meanwhile. */
+  | { op: 'logical'; operator: '&&' | '||' | '??'; left: Value; right: Value; name: string }
+  | { op: 'choice'; test: Value; then: Value; otherwise: Value }
+  | { op: 'list'; items: readonly Item[]; at: number }
+  | { op: 'record'; parts: readonly RecordPart[]; at: number }
+  /** `of.name`. It throws when `of` may be missing, and is. `at`: of the name. */
+  | { op: 'field'; of: Value; known: Known | undefined; name: string; at: number }
+  /** `of[index]`. `at`: of the index. */
+  | { op: 'item'; of: Value; known: Known | undefined; index: Value; at: number }
+  /** `a?.b.c` as a whole: `undefined` as soon as a `maybe` in it with its label finds nothing. */
+  | { op: 'chain'; label: string; value: Value }
+  /** What stands before a `?.`. `name`: a variable for it. */
+  | { op: 'maybe'; value: Value; name: string; label: string }
+  /** `on.name(args)`, a method of `methods.ts` without a callback. */
+  | {
+      op: 'method'
+      on: On
+      name: string
+      args: readonly Value[]
+      /** Variables for all of them, when the arguments do something: they run before the method is called. */
+      helpers: { on: string; args: readonly string[] } | undefined
+      at: number
+    }
+  /** `on.map((item, index) => gives)` and the like. */
+  | {
+      op: 'each'
+      way: Way
+      on: On
+      helpers: EachHelpers
+      /** Gives the callback's parameters their values, from the helpers. */
+      takes: readonly Step[]
+      gives: Value
+      /** What `reduce` starts with. */
+      start: Value | undefined
+      at: number
+    }
+  /** The value of a function's body, run where it stands: each `return` in it leaves `label` with a value. */
+  | { op: 'body'; label: string; steps: readonly Step[] }
+  /** `Math.floor(x)`, `String(x)`, `Math.PI`: see `builtins.ts`. `known`: of the first argument. */
+  | {
+      op: 'builtin'
+      name: Builtin
+      args: readonly Value[]
+      known: Known | undefined
+      at: number
+    }
+  | Call
+  /** `value`, and `or` in place of `undefined`: a default in a pattern or of a parameter. */
+  | { op: 'default'; value: Value; or: Value }
+  /** `value`, to take fields of: `null` and `undefined` throw, with `shown`. */
+  | { op: 'fields'; value: Value; shown: string; at: number }
+  /** The fields of the helper `name` without those of `names`: `...rest` in a pattern. */
+  | { op: 'rest'; name: string; names: readonly string[]; at: number }
+  /** All that `value` gives when it is iterated, as a list. */
+  | { op: 'items'; value: Value; at: number }
+  /** An error as a value, made and not thrown. */
+  | { op: 'error'; error: Failure; at: number }
+  /** What a `catch` gets of the error in the helper `name`. */
+  | { op: 'caught'; name: string }
+  /** Code that has no operation here yet: the Rust of it. */
+  | { op: 'rust'; code: string }
+
+/** A call of a function of the app. An answer that it gives, such as `notFound()`, ends the caller. */
+export interface Call {
+  op: 'call'
+  to: string
+  args: readonly Value[]
+  waits: boolean
+  at: number
+}
+
+/** What a method is called on. */
+export interface On {
+  value: Value
+  known: Known | undefined
+  /** It has the method. A call on any other value throws, with `shown`: the callee as the code has it. */
+  sure: boolean
+  shown: string
+}
+
+/** The variables of a loop over a list. */
+export interface EachHelpers {
+  list: string
+  out: string
+  index: string
+  item: string
+  /** What `reduce` has so far. */
+  total: string | undefined
+}
+
+/** An item of a list. `spread`: `...value`, all that `value` gives when it is iterated. */
+export interface Item {
+  spread: boolean
+  value: Value
+}
+
+/** A field of a record. Its name is a value when it is computed. */
+export interface Field {
+  name: string | Value
+  value: Value
+}
+
+/** Fields that are written out, or `...value`, a copy of all fields of `value`. */
+export type RecordPart = { fields: readonly Field[] } | { spread: Value }
+
+/** What is thrown. */
+export type Failure =
+  /** `new Error(text)` */
+  | { is: 'error'; text: Reason }
+  /** `error(status, text)` */
+  | { is: 'answer'; status: Value | undefined; text: Reason }
+  /** `notFound(text)` */
+  | { is: 'missing'; text: Reason }
+  /** `redirect(to, status)` */
+  | { is: 'redirect'; to: Value | undefined; status: Value | undefined }
+  /** Any value. */
+  | { is: 'value'; value: Value }
+  /** What a function of the app gives, or throws itself. */
+  | { is: 'call'; call: Call }
+
+/** The text of an error. `or` stands in for one that is left out or `undefined`. `sure`: it is neither. */
+export interface Reason {
+  value: Value | undefined
+  sure: boolean
+  or: string
+}
+
+/** The operators of an assignment, without its `=`. `++` counts, also when the variable holds text. */
+export const ASSIGNMENTS = ['+', '-', '*', '/', '%', '??', '||', '&&'] as const
+export type Assignment = (typeof ASSIGNMENTS)[number] | '++'
+
+/** What a `return` leaves, and so what becomes of its value. */
+export type Ending =
+  /** The body of a callback, a `body` of a value, which has this label. */
+  | { from: 'body'; label: string }
+  /** The block of a `try`. `response`: the function around it gives a response. */
+  | { from: 'try'; response: boolean }
+  /** A function of the app: an answer that it returns, such as `notFound()`, ends its caller. */
+  | { from: 'function' }
+  /** A component, which can't return an answer. */
+  | { from: 'component' }
+  /** A `before` hook, whose value goes on to the next one. */
+  | { from: 'hook' }
+  /** Any other function that Fyrqo calls. */
+  | { from: 'handler' }
+
+/** A statement. */
+export type Step =
+  /** A new variable. */
+  | {
+      op: 'let'
+      place: Place & { is: 'variable' | 'text' }
+      changes: boolean
+      value: Value
+      at: number
+    }
+  /** A new helper variable. */
+  | { op: 'keep'; name: string; value: Value }
+  /** What one statement or pattern comes to: nothing at all for one that only the compiler needs. */
+  | { op: 'group'; steps: readonly Step[] }
+  /** Without an `operator`, `place = value`. */
+  | {
+      op: 'set'
+      place: Place
+      operator: Assignment | undefined
+      value: Value
+      at: number
+    }
+  /** An expression whose value nobody takes. */
+  | { op: 'do'; value: Value }
+  | {
+      op: 'if'
+      test: Value
+      then: readonly Step[]
+      otherwise: readonly Step[] | undefined
+    }
+  | { op: 'block'; steps: readonly Step[] }
+  /** `for (const item of over)`. `takes` gives the pattern its values, from the helper `item`. */
+  | {
+      op: 'loop'
+      over: Value
+      helpers: { list: string; item: string }
+      takes: readonly Step[]
+      steps: readonly Step[]
+      at: number
+    }
+  /** The tests run in order. From the case that fits, or the one without a test, the steps run on until a `leave`. */
+  | {
+      op: 'switch'
+      value: Value
+      cases: readonly { test: Value | undefined; steps: readonly Step[] }[]
+      helpers: { value: string; label: string; from: string }
+      at: number
+    }
+  /** Ends the `switch` with this label. */
+  | { op: 'leave'; label: string }
+  | { op: 'return'; value: Value; ending: Ending }
+  /** `ending`: of what it is thrown in, callbacks aside. */
+  | { op: 'throw'; error: Failure; ending: Ending; at: number }
+  | {
+      op: 'try'
+      steps: readonly Step[]
+      caught: { takes: readonly Step[]; steps: readonly Step[] } | undefined
+      finally: readonly Step[] | undefined
+      helpers: { result: string; error: string }
+      /** Something in it may wait. */
+      waits: boolean
+      /** What a `return` in it leaves after that. `response`: with a response. */
+      ending: Ending
+      response: boolean
+      at: number
+    }
+  /** Code that has no operation here yet: the Rust of it. */
+  | { op: 'rust'; code: string }
+
+/** The body of a function. */
+export interface Body {
+  /** Gives the parameters their values. */
+  takes: readonly Step[]
+  /** One value, or statements that may end without a `return`. */
+  does: { gives: Value; ending: Ending } | { steps: readonly Step[] }
+  /** It calls others of the app, so it may be on its way to itself. */
+  calls: boolean
+}
+
+/** A function of the app. */
+export interface Fn {
+  name: string
+  params: readonly string[]
+  body: Body
+  waits: boolean
+  at: number
+}
+
+/** Code that has no operation yet, as its Rust. */
+export const leaf = (code: string): Value => ({ op: 'rust', code })
+
+/** The value of a helper variable. */
+export const held = (name: string): Value => ({ op: 'helper', name, last: false })

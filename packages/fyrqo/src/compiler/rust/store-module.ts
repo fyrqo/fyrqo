@@ -8,10 +8,13 @@
  */
 
 import { STORE_VERSION } from '#config/defaults'
+import { PortableError } from '../targets/errors.ts'
 import type { Refusal } from '../targets/rule.ts'
 import { type EmitContext, Emitter, type Node, rustStr, type Scope, unwrapTs } from './emit.ts'
-import { PortableError } from './errors.ts'
+import { param } from './functions.ts'
 import type { Decl, ModuleScan } from './module.ts'
+import { OWN, rustName, variable } from './names.ts'
+import { taking } from './print.ts'
 import { STORES } from './rules/stores.ts'
 import type { StoreMember, StoreShape } from './store.ts'
 
@@ -67,8 +70,12 @@ export interface StoreDecl {
   version: number
   /** The first value of each signal (`signal(init)`), and each plain value of the setup, by slot. */
   slots: { local: string; init: Node | undefined; signal: boolean }[]
-  /** Computeds, getters and actions: the Rust function and the JS function it compiles. */
-  fns: { rust: string; kind: 'computed' | 'getter' | 'action'; node: Node }[]
+  /** The Rust path of its module, and the names of its `Def` and of its setup there. */
+  path: string
+  def: string
+  setup: string
+  /** Computeds, getters and actions: the Rust function's name and the JS function it compiles. */
+  fns: { name: string; kind: 'computed' | 'getter' | 'action'; node: Node }[]
   /** The setup's own names, as its functions see them. */
   locals: Map<string, StoreMember>
   /** The signals the store returns: name and slot, in order. */
@@ -77,8 +84,6 @@ export interface StoreDecl {
 
 const isFn = (n: Node): boolean =>
   n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression'
-
-const safe = (name: string): string => name.replace(/\$/g, '_d')
 
 const read = new WeakMap<Node, StoreDecl | null>()
 
@@ -105,9 +110,14 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
   const setup = setupNode ? unwrapTs(setupNode) : undefined
   if (!setup || !isFn(setup)) return fail(setupNode ?? call, STORES.setup())
   if (setup.async) fail(setup, STORES.asyncSetup())
-  const base = `super::${scan.rust}::st_${safe(d.name)}`
+  const path = `super::${scan.rust}`
+  const base = `st_${rustName(d.name, OWN.part)}`
+  const def = `ST_${rustName(d.name)}`
   const decl: StoreDecl = {
-    shape: { id: id.value, def: `super::${scan.rust}::ST_${safe(d.name)}`, members: new Map() },
+    shape: { id: id.value, def: `${path}::${def}`, members: new Map() },
+    path,
+    def,
+    setup: `${base}${OWN.part.text}setup`,
     ...options(optionsNode, call, fail),
     slots: [],
     fns: [],
@@ -116,7 +126,7 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
   }
   /** Declares `local` (a setup name, or a returned key written in place) from its initializer. */
   const declare = (local: string, init: Node, prefix: string): StoreMember => {
-    const rust = `${base}__${prefix}${safe(local)}`
+    const name = `${base}${OWN.part.text}${prefix}${rustName(local)}`
     const made = builtinCalled(scan, init, REACTIVE_SOURCES)
     if (made === 'signal') {
       decl.slots.push({ local, init: init.arguments[0], signal: true })
@@ -125,8 +135,8 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
     if (made === 'computed') {
       const fn = init.arguments[0] ? unwrapTs(init.arguments[0]) : undefined
       if (!fn || !isFn(fn) || fn.params.length > 0) return fail(init, STORES.computedForm())
-      decl.fns.push({ rust, kind: 'computed', node: fn })
-      return { kind: 'computed', fn: rust }
+      decl.fns.push({ name, kind: 'computed', node: fn })
+      return { kind: 'computed', fn: `${path}::${name}` }
     }
     if (made !== undefined) return fail(init, STORES.otherBuiltin(made))
     if (isFn(init)) return actionOf(local, init, prefix)
@@ -136,9 +146,9 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
   }
   const actionOf = (local: string, fn: Node, prefix: string): StoreMember => {
     if (fn.async || fn.generator) fail(fn, STORES.asyncAction(local))
-    const rust = `${base}__${prefix}${safe(local)}`
-    decl.fns.push({ rust, kind: 'action', node: fn })
-    return { kind: 'action', fn: rust, params: fn.params.length }
+    const name = `${base}${OWN.part.text}${prefix}${rustName(local)}`
+    decl.fns.push({ name, kind: 'action', node: fn })
+    return { kind: 'action', fn: `${path}::${name}`, params: fn.params.length }
   }
   const body = setup.body.type === 'FunctionBody' || setup.body.type === 'BlockStatement'
   const stmts: Node[] = body
@@ -173,9 +183,9 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
       const value = unwrapTs(p.value)
       let m: StoreMember
       if (p.kind === 'get') {
-        const rust = `${base}__g_${safe(key)}`
-        decl.fns.push({ rust, kind: 'getter', node: value })
-        m = { kind: 'getter', fn: rust }
+        const name = `${base}${OWN.part.text}g_${rustName(key)}`
+        decl.fns.push({ name, kind: 'getter', node: value })
+        m = { kind: 'getter', fn: `${path}::${name}` }
       } else if (value.type === 'Identifier') {
         m = decl.locals.get(value.name) ?? fail(value, STORES.setupName(value.name))
       } else m = declare(key, value, 'r_')
@@ -277,26 +287,28 @@ function bodyOf(em: Emitter, fn: Node, scope: Scope, binds: string): string {
 
 /** The Rust items of a store: its `Def`, its setup, and a function per computed, getter, value and action. */
 export function emitStore(decl: StoreDecl, ctx: EmitContext, module: Scope): string[] {
-  const own = (path: string): string => path.slice(path.lastIndexOf('::') + 2)
   const out: string[] = []
   const handoff = Array.isArray(decl.handoff)
     ? `fyrqo::store::Handoff::Fields(&[${decl.handoff.map(rustStr).join(', ')}])`
     : `fyrqo::store::Handoff::${decl.handoff}`
   const fields = decl.fields.map(([k, slot]) => `(${rustStr(k)}, ${slot}usize)`).join(', ')
-  const setup = `${decl.shape.def.replace(/::ST_([^:]+)$/, '::st_$1')}__setup`
   out.push(
-    `pub static ${own(decl.shape.def)}: fyrqo::store::Def = fyrqo::store::Def { id: ${rustStr(decl.shape.id)}, scope: fyrqo::store::Scope::${decl.scope}, handoff: ${handoff}, fields: &[${fields}], setup: ${setup}, sync: ${decl.sync}, version: ${decl.version}_f64 };`,
+    `pub static ${decl.def}: fyrqo::store::Def = fyrqo::store::Def { id: ${rustStr(decl.shape.id)}, scope: fyrqo::store::Scope::${decl.scope}, handoff: ${handoff}, fields: &[${fields}], setup: ${decl.path}::${decl.setup}, sync: ${decl.sync}, version: ${decl.version}_f64 };`,
   )
   // The values of the setup, in order: one may read those before it.
   const first = module.child()
   const em = new Emitter(ctx, { async: false, ret: [{ kind: 'fn' }], island: false })
   const lets = decl.slots.map(({ local, init, signal }, i) => {
     const code = init ? em.expr(init, first) : 'fyrqo::Value::Undefined'
-    first.set(local, { kind: signal ? 'signal' : 'value', rust: `__slot${i}` })
+    const slot = `__slot${i}`
+    first.set(
+      local,
+      signal ? { kind: 'signal', variable: slot } : { kind: 'value', at: variable(slot) },
+    )
     return `let __slot${i}: fyrqo::Value = ${code};`
   })
   out.push(
-    `pub fn ${own(setup)}() -> fyrqo::Result<fyrqo::store::Slots> { ${lets.join(' ')} Ok(fyrqo::store::Slots::new(vec![${decl.slots.map((_, i) => `__slot${i}`).join(', ')}])) }`,
+    `pub fn ${decl.setup}() -> fyrqo::Result<fyrqo::store::Slots> { ${lets.join(' ')} Ok(fyrqo::store::Slots::new(vec![${decl.slots.map((_, i) => `__slot${i}`).join(', ')}])) }`,
   )
   // Computeds, getters and actions see the store's names as its own.
   const inside = module.child()
@@ -312,10 +324,10 @@ export function emitStore(decl: StoreDecl, ctx: EmitContext, module: Scope): str
     const scope = inside.child()
     const given: Node[] = f.node.params
     const params = given.map((_, i) => `, p${i}: fyrqo::Value`).join('')
-    const binds = given.map((p, i) => fe.bindPattern(p, `p${i}`, scope)).join(' ')
+    const binds = given.map((p, i) => taking(fe.bind(p, param(`p${i}`), scope))).join(' ')
     const slots = write ? '__s: &mut fyrqo::store::Slots' : '__s: &fyrqo::store::Slots'
     out.push(
-      `pub fn ${own(f.rust)}(${slots}${params}) -> fyrqo::Result<fyrqo::Value> { ${bodyOf(fe, f.node, scope, binds)} }`,
+      `pub fn ${f.name}(${slots}${params}) -> fyrqo::Result<fyrqo::Value> { ${bodyOf(fe, f.node, scope, binds)} }`,
     )
   }
   return out

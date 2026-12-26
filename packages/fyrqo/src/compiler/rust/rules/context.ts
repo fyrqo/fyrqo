@@ -10,7 +10,7 @@ import {
   type Refusal,
   refused,
 } from '../../targets/rule.ts'
-import { NPM } from './language.ts'
+import { NPM } from '../../targets/rules/language.ts'
 
 /** What each binding kind is called in messages. */
 export const KIND_NAMES: Record<string, string> = {
