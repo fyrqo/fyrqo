@@ -3,7 +3,9 @@
  * is the only place that says it. The build, its errors, the line that names the choice and the guide's tables
  * (`scripts/gen-languages.ts`) read it, and none of them knows a language by name.
  */
-import type { LanguageBuild, LanguageUse } from './build.ts'
+
+import type { ResolvedConfig } from '../config.ts'
+import type { LanguageBuild, LanguageUse, ServerProgram } from './build.ts'
 import type { System } from './systems.ts'
 
 /** How a function of another language runs. */
@@ -91,6 +93,8 @@ export interface Language {
   lacks: (system: System | undefined, machine: System | undefined) => string | undefined
   /** Its part of a build. Loaded only there: it brings the compiler's side. */
   open: (use: LanguageUse) => Promise<LanguageBuild>
+  /** Its program for a compiled server, which calls the functions itself. Loaded only there. */
+  program?: (config: ResolvedConfig) => Promise<ServerProgram>
 }
 
 /** What a build is for. */

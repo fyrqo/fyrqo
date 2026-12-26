@@ -677,9 +677,10 @@ fn error(out: &mut Writer, e: &Error) {
         Error::Thrown { message, .. } | Error::Http { message, .. } | Error::Other(message) => message.clone(),
         e => e.to_string(),
     };
+    let failed = e.failed().map(|failed| ("failed", Value::from(failed)));
     out.0.push(how);
-    // Two texts: they cross.
-    let _ = out.whole(&Value::object([first, ("message", Value::from(message))]));
+    // Texts and whether it stopped: they cross.
+    let _ = out.whole(&Value::object([first, ("message", Value::from(message))].into_iter().chain(failed)));
 }
 
 /// The next piece of a request's body as a frame, and what is left of it.

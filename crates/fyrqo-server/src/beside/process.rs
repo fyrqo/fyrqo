@@ -1,10 +1,11 @@
 //! One process of a program beside the server: its start, up to its first word on the socket, and its end.
 
+use super::said::Said;
 use fyrqo::defaults as d;
 use std::ffi::OsString;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::{UnixListener, UnixStream};
@@ -19,14 +20,19 @@ pub(super) struct Program {
     pub runs: &'static str,
     pub command: String,
     pub args: Vec<OsString>,
+    /// What it gets besides the environment of the server.
+    pub env: Vec<(&'static str, String)>,
     /// The file of the build that it runs.
     pub file: PathBuf,
     /// How long it has to get ready.
     pub limit: Duration,
     /// Why the app needs it.
-    pub why: &'static str,
+    pub why: String,
     /// What to do when it can't be started.
     pub help: String,
+    /// Whether it answers one call after the other, and can stop in one. What it writes to standard error then belongs
+    /// to a call.
+    pub one_call: bool,
 }
 
 /// One that is ready. Dropped, it is killed.
@@ -34,6 +40,8 @@ pub(super) struct Process {
     child: Child,
     /// The way for the calls, until somebody takes it.
     pub stream: Option<UnixStream>,
+    /// What a program with one call at a time writes to standard error.
+    pub said: Option<Said>,
     /// Its standard input, which nothing is written to: it closes when this process ends, however it ends, and
     /// it then ends as well.
     input: Option<ChildStdin>,
@@ -54,13 +62,18 @@ impl Process {
         let socket = folder.0.join("beside.sock");
         let listener = UnixListener::bind(&socket).map_err(no_socket)?;
         let mut command = Command::new(&program.command);
-        command.args(&program.args).env(d::BESIDE_SOCKET_ENV, &socket);
+        command.args(&program.args).envs(program.env.iter().map(|(name, value)| (name, value)));
+        command.env(d::BESIDE_SOCKET_ENV, &socket);
         command.stdin(Stdio::piped()).kill_on_drop(true);
+        if program.one_call {
+            command.stderr(Stdio::piped());
+        }
         let (child, _starter) = spawn(command).await.map_err(|e| {
             format!("[fyrqo] {}, and `{}` can't be started: {e}. {}", program.why, program.command, program.help)
         })?;
-        let mut process = Process { child, stream: None, input: None, _starter };
+        let mut process = Process { child, stream: None, said: None, input: None, _starter };
         process.input = process.child.stdin.take();
+        process.said = process.child.stderr.take().map(Said::of);
         let ready = async {
             let (mut stream, _) = listener.accept().await?;
             // The first frame: nothing for nobody.
@@ -69,13 +82,17 @@ impl Process {
         };
         let ready = tokio::select! {
             ready = tokio::time::timeout(program.limit, ready) => ready,
-            ended = process.child.wait() => return Err(not_ready(program, &how(ended))),
+            ended = process.child.wait() => {
+                process.tell().await;
+                return Err(not_ready(program, &how(ended)));
+            }
         };
         match ready {
             Ok(Ok(stream)) => process.stream = Some(stream),
             Ok(Err(_)) => {
-                let how = process.ended(super::runner::LAST_WORDS).await;
-                return Err(not_ready(program, &how));
+                process.tell().await;
+                let ended = process.ended(super::runner::LAST_WORDS).await;
+                return Err(not_ready(program, &ended.map_or_else(|why| why, |status| status.to_string())));
             }
             Err(_) => {
                 return Err(format!(
@@ -88,15 +105,27 @@ impl Process {
         Ok(process)
     }
 
-    /// Waits for its end after the socket has closed, and kills it when that takes longer than `limit`.
-    pub async fn ended(mut self, limit: Duration) -> String {
+    /// Shows what a program that did not get ready has written.
+    async fn tell(&mut self) {
+        if let Some(said) = self.said.take() {
+            eprint!("{}", said.rest().await);
+        }
+    }
+
+    /// Waits for its end after the socket has closed, and kills it when that takes longer than `limit`: then the `Err`
+    /// says so.
+    pub async fn ended(mut self, limit: Duration) -> Result<ExitStatus, String> {
         match tokio::time::timeout(limit, self.child.wait()).await {
-            Ok(ended) => how(ended),
+            Ok(ended) => ended.map_err(|e| e.to_string()),
             Err(_) => {
-                let _ = self.child.kill().await;
-                "it closed its socket".into()
+                self.kill().await;
+                Err("it closed its socket".into())
             }
         }
+    }
+
+    pub async fn kill(&mut self) {
+        let _ = self.child.kill().await;
     }
 
     /// Lets it end by itself: its socket is closed, and now its input.
@@ -106,7 +135,7 @@ impl Process {
     }
 }
 
-fn how(ended: std::io::Result<std::process::ExitStatus>) -> String {
+fn how(ended: std::io::Result<ExitStatus>) -> String {
     ended.map_or_else(|e| e.to_string(), |status| status.to_string())
 }
 

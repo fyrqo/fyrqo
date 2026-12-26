@@ -369,6 +369,8 @@ struct Inner {
     /// The file with the JavaScript that runs beside the app (RFC 0046 §4).
     beside: Option<String>,
     beside_processes: Option<usize>,
+    /// The program with functions of another language (RFC 0046).
+    program: Option<crate::program::Program>,
     /// `onStart` / `onStop` of the plugins and `src/hooks.ts`, and their start.
     life: Arc<crate::plugin::Lifecycle>,
     life_started: starting::Starting,
@@ -419,6 +421,8 @@ pub struct AppBuilder {
     ready: Option<JobFn>,
     beside: Option<String>,
     beside_processes: Option<usize>,
+    /// The program with functions of another language (RFC 0046).
+    program: Option<crate::program::Program>,
 }
 
 /// Wraps a typed loader/action into a [`LoadFn`].
@@ -798,6 +802,11 @@ impl AppBuilder {
         self.beside_processes = Some(count);
         self
     }
+    /// Functions of another language, in a program that runs beside the server (RFC 0046, [`crate::program::call`]).
+    pub fn program(mut self, program: crate::program::Program) -> Self {
+        self.program = Some(program);
+        self
+    }
     /// A plugin (RFC 0031), after the ones added before it: its `before` runs after theirs, its `after` before.
     pub fn plugin(mut self, p: Arc<dyn crate::plugin::Plugin>) -> Self {
         self.plugins.push(p);
@@ -1101,6 +1110,7 @@ impl AppBuilder {
                 ready: self.ready,
                 beside: self.beside,
                 beside_processes: self.beside_processes,
+                program: self.program,
                 life: Arc::new(crate::plugin::Lifecycle::new(self.plugins.clone(), self.on_start, self.on_stop)),
                 plugins: self.plugins,
                 life_started: starting::Starting::default(),
@@ -1579,6 +1589,10 @@ impl App {
     /// How many processes run it, when the app says so ([`AppBuilder::beside_processes`]).
     pub fn beside_processes(&self) -> Option<usize> {
         self.inner.beside_processes
+    }
+    /// The program with functions of another language ([`AppBuilder::program`]).
+    pub fn program(&self) -> Option<&crate::program::Program> {
+        self.inner.program.as_ref()
     }
 
     /// Whether the app has a `ready` hook, which readiness checks ask.

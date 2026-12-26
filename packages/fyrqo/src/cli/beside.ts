@@ -10,6 +10,7 @@ import { BESIDE_FILE, PortableError, ROUTES, type RustApp, UNITS } from '#compil
 import { bundledFiles, fail, frameworkResolver } from './build.ts'
 import type { ResolvedConfig } from './config.ts'
 import { DuoFiles } from './duo.ts'
+import type { ServerProgram } from './languages/build.ts'
 import { isNative } from './runtimes.ts'
 import { bundleServerPackages, packageNotes } from './server-packages.ts'
 
@@ -113,13 +114,14 @@ function entryOf(config: ResolvedConfig, { units, load, sources }: Staying): str
 }
 
 /**
- * Writes `beside.js` next to the binary, or removes that of an earlier build. Returns the files that are in it, for the
- * bill of materials.
+ * Writes `beside.js` next to the binary, or removes that of an earlier build. `program`: of another language, which the
+ * server calls too. Returns the files that are in it, for the bill of materials.
  */
 export async function buildBeside(
   config: ResolvedConfig,
   staying: Staying | undefined,
   log: (message: string) => void,
+  program?: ServerProgram | undefined,
 ): Promise<string[] | undefined> {
   const serverDir = join(config.outDir, 'server')
   const out = join(serverDir, BESIDE_FILE)
@@ -143,7 +145,7 @@ export async function buildBeside(
       define: builtInEnv(false),
       plugins: [
         frameworkResolver(config.root),
-        new DuoFiles(config).plugin({ kind: 'file' }),
+        program?.plugin() ?? new DuoFiles(config).plugin({ kind: 'file' }),
         appModules(staying),
       ],
       throw: false,

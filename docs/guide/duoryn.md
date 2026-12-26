@@ -124,8 +124,8 @@ lib/prices.duo: program (linux-x64)
 lib/prices.duo: WebAssembly (Duoryn has no native form for macos-arm64)
 ```
 
-- **A program beside the server.** On Linux with an x86-64 processor, Bun, Node and Deno start one program with all your `.duo` files when the first function is called, and call it over a local socket that only the same user can open. It lies next to the server's code as `fyrqo-duoryn`, and needs nothing installed. The server starts it, watches it and ends it with itself.
-- **WebAssembly in the JavaScript that calls it** everywhere else, and always in the browser.
+- **A program beside the server.** On Linux with an x86-64 processor, Bun, Node and Deno start one program with all your `.duo` files when the first function is called, and call it over a local socket that only the same user can open. It lies next to the server's code as `fyrqo-duoryn`, and needs nothing installed. The server starts it, watches it and ends it with itself. A [Rust server](/docs/rust-backend) does the same, and calls the program itself: no Bun runs for it. It starts the first process with itself, so a program that is missing or made for another system stops the server at its start.
+- **WebAssembly in the JavaScript that calls it** everywhere else, and always in the browser. For a Rust server on such a system that is the [JavaScript beside it](/docs/rust-backend#npm-packages).
 
 The calls, the types, the results and the errors are the same in both. `fyrqo dev` and [`loadApp`](/docs/testing) use the form of the server where this machine can run it, else WebAssembly.
 
@@ -136,7 +136,7 @@ The calls, the types, the results and the errors are the same in both. `fyrqo de
 | Bun | A program beside the server, else WebAssembly |
 | Node | A program beside the server, else WebAssembly |
 | Deno | A program beside the server, else WebAssembly |
-| Rust server | WebAssembly in the JavaScript beside the server. Not for `windows-x64` and `windows-arm64`: On Windows no JavaScript runs beside a Rust server. It would take a named pipe in place of the local socket, on both sides |
+| Rust server | A program beside the server, else WebAssembly in the JavaScript beside the server. Not for `windows-x64` and `windows-arm64`: On Windows no JavaScript runs beside a Rust server. It would take a named pipe in place of the local socket, on both sides |
 | Netlify | WebAssembly |
 | AWS Lambda | WebAssembly |
 | Cloudflare | WebAssembly |
@@ -177,7 +177,7 @@ The build knows what the server's form has, and stops for a function that you im
 
 ## Calls at the same time
 
-**A program** answers one call at a time in each of its processes. There is one process at first, a further one when all are busy, and only one again after half a minute without work. `duoryn.processes` sets the most there can be in the whole server. Without it, it is the number of processors less the tenth that the server leaves free. The [workers](/docs/deployment#capacity) of the server share them, and each has at least one. Up to 1,000 calls wait for a free process, and the next one is an error.
+**A program** answers one call at a time in each of its processes. There is one process at first, a further one when all are busy, and only one again after half a minute without work. `duoryn.processes` sets the most there can be in the whole server. Without it, it is the number of processors less the tenth that the server leaves free. The [workers](/docs/deployment#capacity) of the server share them, and so do a Rust server and the JavaScript beside it. Each has at least one. Up to 1,000 calls wait for a free process, and the next one is an error.
 
 A call may take 30 seconds. After that its process ends and the call fails with an error that names the setting. `duoryn.timeLimit` changes it, in milliseconds. With `false` the server waits as long as a call takes, and a program ends one by itself after a day. A call that failed because its process ended is never made again by itself, because the function may have written something already.
 

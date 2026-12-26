@@ -11,16 +11,20 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { compileRustApp } from '#compiler/rust'
 import { awsLambdaAdapter } from '../../src/adapters/aws-lambda/index.ts'
 import { cloudflareAdapter } from '../../src/adapters/cloudflare/index.ts'
 import { nodeAdapter } from '../../src/adapters/node/index.ts'
+import { buildBeside } from '../../src/cli/beside.ts'
 import { type BuildResult, build } from '../../src/cli/build.ts'
 import { loadConfig } from '../../src/cli/config.ts'
 import { devApp } from '../../src/cli/dev.ts'
 import { usedOutputs } from '../../src/cli/duo.ts'
 import { compileDuo, duoSources } from '../../src/cli/duo-compiler.ts'
 import { duoModule, syncDuoTypes } from '../../src/cli/duo-types.ts'
+import { programOf } from '../../src/cli/languages/build.ts'
 import { thisSystem } from '../../src/cli/languages/systems.ts'
+import { checkPortable } from '../../src/cli/rust.ts'
 import { loadApp } from '../../src/cli/testing/app.ts'
 import { buildApp, buildError, island, PAGE, projects } from './fixtures/app.ts'
 
@@ -290,6 +294,68 @@ test('Node: the program is next to the output of the adapter, and can be started
   expect(statSync(join(root, 'dist/node/fyrqo-duoryn')).mode & 0o100).toBe(0o100)
   expect(modules(join(root, 'dist/node'))).toEqual([])
   expect(readFileSync(join(root, 'dist/node/index.js'), 'utf8')).toContain('./fyrqo-duoryn')
+})
+
+describe('a Rust server', () => {
+  const rust = (more = ''): string =>
+    `export default { backend: { runtime: 'rust', system: 'linux-x64'${more} }, duoryn: { compiler: ${JSON.stringify(COMPILER)}, processes: 2 } }`
+  const files = {
+    ...APP,
+    'src/routes/+page.tsx': 'export default () => <p>Shop</p>',
+    'src/lib/own.duo': PRICES,
+  }
+
+  test('calls the program itself, which has the files of its code and of the JavaScript beside it', async () => {
+    const both = `import { json } from 'fyrqo/server'
+import { total } from 'duo:lib/own'
+import { shout } from 'shout'
+export const GET = async (ctx) => shout(ctx.request, await total(3, 2))
+`
+    const config = await load(
+      createApp({
+        ...files,
+        'fyrqo.config.ts': rust(),
+        'node_modules/shout/index.js':
+          "exports.shout = async (request, n) => new Response(new URL(request.url).pathname + n + '!')",
+        'src/routes/api/both/+server.ts': both,
+      }),
+    )
+    const program = await programOf(config)
+    if (!program) throw new Error('no program')
+    const { root, srcDir } = config
+    const app = await compileRustApp({ root, srcDir, beside: true, program: program.options })
+    expect(app.called).toEqual(['duo:lib/prices'])
+    expect(app.code).toContain('processes: Some(2), shared: true, time_limit: 30000 })')
+    await buildBeside(config, app.staying, () => {}, program)
+    const dir = join(config.outDir, 'server')
+    expect(existsSync(join(dir, 'fyrqo-duoryn'))).toBe(false)
+    expect(await program.build(app.called, dir)).toEqual([
+      'lib/own.duo: program (linux-x64)',
+      'lib/prices.duo: program (linux-x64)',
+    ])
+    expect(existsSync(join(dir, 'fyrqo-duoryn'))).toBe(true)
+    expect(modules(dir)).toEqual([])
+    // Without one the program of an earlier build goes.
+    const without = await programOf(config)
+    expect(await without?.build([], dir)).toEqual([])
+    expect(existsSync(join(dir, 'fyrqo-duoryn'))).toBe(false)
+  })
+
+  test('leaves the functions to JavaScript where Duoryn has no native form', async () => {
+    const other = rust().replace('linux-x64', 'macos-arm64')
+    expect(
+      await programOf(await load(createApp({ ...files, 'fyrqo.config.ts': other }))),
+    ).toBeUndefined()
+  })
+
+  test('is what `portable` asks about on every machine', async () => {
+    const root = createApp({
+      ...files,
+      'fyrqo.config.ts': CONFIG.replace('{ ', '{ portable: true, '),
+    })
+    const config = await load(root)
+    expect(await checkPortable(config)).toBeNull()
+  })
 })
 
 describe('what a function may use', () => {

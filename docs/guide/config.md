@@ -890,13 +890,18 @@ These can't be changed, and this is why.
 | `ENV_JOBS` | `"FYRQO_JOBS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_BUN` | `"FYRQO_BUN"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `BESIDE_SOCKET_ENV` | `"FYRQO_BESIDE_SOCKET"` | Between a Rust server and the Bun it starts, which ship together. |
+| `BESIDE_SHARE_ENV` | `"FYRQO_BESIDE_SHARE"` | Between a Rust server and the Bun it starts, which ship together. |
 | `BESIDE_START_TIMEOUT` | `30000` | Ends the start of a Rust server whose JavaScript never gets ready. Loading modules takes less than a second. |
 | `BESIDE_ERROR_NAMES` | `1000` | Bounds what names made up at run time can take. The errors of an app and its packages have far fewer. |
 | `BESIDE_FRAME_BYTES` | `33554432` | Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body. |
+| `DUORYN_ERROR` | `"DuorynError"` | What code compares `e.name` with. The generated types name it too. |
 | `DUORYN_LONGEST` | `86400000` | The longest time that Duoryn itself can limit a process to. |
 | `DUORYN_START_TIMEOUT` | `10000` | A Duoryn program starts within a few milliseconds: one that takes this long never will. |
 | `DUORYN_IDLE` | `30000` | A process without work costs about 2 MB and starts again within milliseconds: neither side of it needs a choice. |
 | `DUORYN_QUEUE` | `1000` | Bounds memory only: more calls that wait mean that `duoryn.processes` is too low or the functions too slow. |
+| `DUORYN_SAID` | `65536` | Bounds memory only. What is longer is shown all the same, and the reason of a stop is a few lines. |
+| `DUORYN_MARK` | `"\u0001\n"` | Between a server and the Duoryn program it starts, which one build writes. |
+| `DUORYN_MAIN` | `"fyrqo-main"` | Names a file of the generated program. No app has a file of that name. |
 | `BESIDE_WINDOW` | `262144` | Bounds what a stream of a JavaScript route holds for a slow visitor. Four pieces of 64 KiB, so a fast one does not wait. |
 | `JOBS_LEASE_MARGIN` | `30000` | Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job. |
 | `JOBS_QUEUE_TIMEOUT` | `10000` | How long one statement of the queue may take: under the margin of a job's lease, so a claimed job starts while its lease covers its `timeout`. A driver with a limit of its own fails sooner. |

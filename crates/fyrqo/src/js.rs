@@ -20,7 +20,7 @@ mod part;
 mod text;
 pub(crate) use checked::thrown;
 pub use checked::{Fault, fields_of, kind, object};
-pub(crate) use crossing::arguments;
+pub(crate) use crossing::{arguments, assert_plain};
 pub(crate) use deep::each_leaf;
 pub use deep::{List, Object};
 pub use json::{from_json, from_json_with, json_parse, parse};

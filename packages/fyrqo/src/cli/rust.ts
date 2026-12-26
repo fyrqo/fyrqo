@@ -50,7 +50,7 @@ import { browserElements } from './element-imports.ts'
 import { type BuildEnv, publicEnv } from './env.ts'
 import { extract, localizeOptions } from './i18n/index.ts'
 import { describeImage } from './images/index.ts'
-import { chosen } from './languages/build.ts'
+import { chosen, programOf, type ServerProgram } from './languages/build.ts'
 import { foreignSystem, placeOf } from './languages/hosts.ts'
 import { rust, TRIPLES } from './languages/rust.ts'
 import { isWindows, type System, thisSystem } from './languages/systems.ts'
@@ -126,7 +126,10 @@ export function serverFeatures(server: { profile?: unknown; tls?: unknown }, cod
     ...(cpu ? ['cpu-profile'] : []),
     ...(tls ? ['tls'] : []),
     ...(calls ? ['fetch'] : []),
-    ...(code.includes(`.beside("${BESIDE_FILE}")`) ? ['beside'] : []),
+    ...(code.includes(`.beside("${BESIDE_FILE}")`) ||
+    code.includes('.program(fyrqo::program::Program {')
+      ? ['beside']
+      : []),
   ]
 }
 
@@ -310,7 +313,7 @@ export async function writeRustCrate(
   features: readonly string[] = [],
   crates: CrateInfo[] = findCrates(config.root, config.backend.crate, rustTarget(config)),
 ): Promise<string> {
-  return (await writeCrate(config, log, env, features, crates)).dir
+  return (await writeCrate(config, log, env, features, crates, await programOf(config))).dir
 }
 
 async function writeCrate(
@@ -319,6 +322,7 @@ async function writeCrate(
   env: BuildEnv,
   features: readonly string[],
   crates: CrateInfo[],
+  program?: ServerProgram | undefined,
 ): Promise<{ dir: string; app: RustApp }> {
   const bindings = cloudflareBindings(config.workDir)
   // The plugins' Rust halves; one without a half is a warning that names it (RFC 0031 §1).
@@ -330,6 +334,7 @@ async function writeCrate(
   const options: RustAppOptions = {
     beside: staysBeside(config),
     besideProcesses: config.backend.processes,
+    program: program?.options,
     endpoints: rustApiFiles(config, crates),
     validators,
     idempotencyTtl: config.idempotency?.ttl,
@@ -391,9 +396,13 @@ export async function buildRust(
         `rust: the server is for ${system} and can't be started here. Made at each request, not now: ${left.join(', ')}`,
       )
   }
-  const { dir, app } = await writeCrate(config, log, process.env, features, crates)
-  // Before cargo, which takes longer to say that something is wrong. The binary renders pages with it below.
-  const beside = await buildBeside(config, app.staying, (message) => log(`rust: ${message}`))
+  const program = await programOf(config)
+  const { dir, app } = await writeCrate(config, log, process.env, features, crates, program)
+  // Before cargo, which takes longer to say that something is wrong. The binary renders pages with them below.
+  const says = (message: string): void => log(`rust: ${message}`)
+  const beside = await buildBeside(config, app.staying, says, program)
+  for (const line of (await program?.build(app.called, join(config.outDir, 'server'))) ?? [])
+    log(line)
   const { targetDir, jobs, release, binary } = config.rust
   log(`rust: cargo build${release ? ' --release' : ''} (${jobs} jobs)`)
   await cargoBuild(config, crates, dir, { release, target: system ?? 'host' })
@@ -447,6 +456,7 @@ export async function checkPortable(
     const options: RustAppOptions = {
       beside: staysBeside(config),
       besideProcesses: config.backend.processes,
+      program: (await programOf(config))?.options,
       root: config.root,
       srcDir: config.srcDir,
       ...conventions(config),

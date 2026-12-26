@@ -17,6 +17,7 @@ import { createHandler } from '../../src/server/handler.ts'
 import { defineStore, useStore } from '../../src/store/index.ts'
 import { setStoreSync } from '../../src/store/store.ts'
 import { decodeSync, encodeSync } from '../../src/store/sync.ts'
+import { asServer } from '../store/as-server.ts'
 
 /** A database with a method of its own, counting what it ran. */
 function countingDb(): Database & { ran: string[]; ping(): string } {
@@ -177,7 +178,7 @@ test('a drivers.pubsub that is not a PubSub is refused when first used, saying w
   void handler
   const sync = defineStore('sync-refused', () => ({ n: signal(0) }), { scope: 'app', sync: true })
   try {
-    expect(() => useStore(sync)).toThrow(
+    expect(() => asServer(() => useStore(sync))).toThrow(
       'drivers.pubsub in src/hooks.ts is not a PubSub: it needs publish, subscribe',
     )
   } finally {

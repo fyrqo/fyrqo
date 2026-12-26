@@ -29,6 +29,8 @@ pub struct ServerPlatform {
     pub json_log: bool,
     /// The JavaScript that runs beside the app, when it has some.
     pub(crate) beside: Option<Arc<crate::beside::Beside>>,
+    /// The program with the app's functions of another language.
+    pub(crate) program: Option<Arc<crate::beside::Turns>>,
 }
 
 impl ServerPlatform {
@@ -50,6 +52,7 @@ impl ServerPlatform {
             outbound,
             json_log: false,
             beside: None,
+            program: None,
         }
     }
 }
@@ -103,6 +106,16 @@ impl Platform for ServerPlatform {
         match &self.beside {
             Some(beside) => beside.route(request),
             None => fyrqo::beside::no_route(),
+        }
+    }
+    fn program(
+        &self,
+        function: fyrqo::program::Function,
+        request: Vec<u8>,
+    ) -> BoxFuture<'static, fyrqo::Result<Vec<u8>>> {
+        match &self.program {
+            Some(program) => program.call(function, request),
+            None => Box::pin(async move { Err(fyrqo::program::no_program(&function)) }),
         }
     }
     fn timer(&self, ms: u64, task: BoxFuture<'static, ()>) -> Option<fyrqo::platform::Cancel> {

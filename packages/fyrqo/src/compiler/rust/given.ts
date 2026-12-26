@@ -244,6 +244,15 @@ export function rustCall(
   return `fyrqo::Value::from_serde(&${b.path}(${args.map((a) => `fyrqo::bridge::arg(&${a})?`).join(', ')}))`
 }
 
+/** A call of a function of the program beside the server: `import { total } from 'duo:lib/prices'`. */
+export const programCall = (
+  em: GivenEmitter,
+  e: Node,
+  b: Extract<Binding, { kind: 'program' }>,
+  scope: Scope,
+): string =>
+  `${em.settled(e, `fyrqo::program::call(${b.callee}, &[${em.texts(e, scope).join(', ')}])`)}?`
+
 /** A call of an endpoint of a crate with the request it answers: `item$request(ctx, id)`. */
 export function endpointCall(
   em: GivenEmitter,

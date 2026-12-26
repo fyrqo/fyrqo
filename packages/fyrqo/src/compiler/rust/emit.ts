@@ -44,7 +44,15 @@ import { readIsoDate } from './date.ts'
 import { responseMember, responseNames } from './fetch.ts'
 import { formFields, isFormType, type ObjectTypes } from './form-types.ts'
 import { formField, formGet, formRead, isForm, notAsObject } from './forms.ts'
-import { givenBuiltin, givenCall, givenStmt, givenWait, originIn, rustCall } from './given.ts'
+import {
+  givenBuiltin,
+  givenCall,
+  givenStmt,
+  givenWait,
+  originIn,
+  programCall,
+  rustCall,
+} from './given.ts'
 import { growing } from './growing.ts'
 import { pageLocale } from './i18n.ts'
 import { isFresh, isPlain, knownOf } from './known.ts'
@@ -136,6 +144,8 @@ export type Binding =
     }
   | { kind: 'builtin'; name: string }
   | { kind: 'rust'; path: string /** `#[fyrqo::export]` JSON wrapper. */; wrapper?: string }
+  /** A function of the program beside the server: the Rust that names it. */
+  | { kind: 'program'; callee: string }
   /** `app`: the context of no request that `onStart` and `onStop` get, which holds the stores. */
   | { kind: 'ctx'; variable: string; app?: boolean }
   /** A hook's name for a field of its context: `kv` of `onStart({ kv })`. */
@@ -385,7 +395,11 @@ export class Emitter {
   promised(node: Node, scope: Scope): boolean {
     return callsGiven(node).some((call: Node) => {
       const b = scope.get(unwrapTs(call.callee).name)
-      return (b?.kind === 'fn' && b.async) || (b?.kind === 'rust' && b.wrapper !== undefined)
+      return (
+        (b?.kind === 'fn' && b.async) ||
+        (b?.kind === 'rust' && b.wrapper !== undefined) ||
+        b?.kind === 'program'
+      )
     })
   }
 
@@ -801,6 +815,7 @@ export class Emitter {
       if (b?.kind === 'rust') {
         return leaf(rustCall(this, e, b, scope))
       }
+      if (b?.kind === 'program') return leaf(programCall(this, e, b, scope))
       if (b?.kind === 'builtin') return this.builtinCall(b.name, e, scope)
       if (b?.kind === 'accessor' && e.arguments.length === 0) return signalValue(b.variable, e)
       if (b?.kind === 'component') this.fail(e, COMPONENTS.call())
@@ -1149,7 +1164,8 @@ export class Emitter {
     if (given) return leaf(given)
     const callee = arg.type === 'CallExpression' ? unwrapTs(arg.callee) : undefined
     const b = callee?.type === 'Identifier' ? scope.get(callee.name) : undefined
-    if (b?.kind === 'fn' || b?.kind === 'rust') return this.call(arg, scope)
+    if (b?.kind === 'fn' || b?.kind === 'rust' || b?.kind === 'program')
+      return this.call(arg, scope)
     if (b?.kind === 'builtin' && b.name === 'sleep') return this.builtinCall('sleep', arg, scope)
     // A deferred value (or any value): wait for it.
     return leaf(`fyrqo::js::settle(${this.expr(arg, scope)}).await?`)

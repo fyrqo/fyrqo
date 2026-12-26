@@ -4,8 +4,7 @@
  */
 import { relative } from 'node:path'
 import { BESIDE_FRAME_BYTES, BESIDE_SOCKET_ENV } from '#config/defaults-beside'
-import { DUORYN_LONGEST } from '#config/defaults-duoryn'
-import { PROGRAM_MAIN, PROGRAM_MARK } from '#serve/program'
+import { DUORYN_LONGEST, DUORYN_MAIN, DUORYN_MARK } from '#config/defaults-duoryn'
 import {
   compileDuoProgram,
   type DuoConfig,
@@ -106,13 +105,13 @@ private fn answer(line: List<Text>) -> Text uses ${uses} {
 
 private fn ended(unit: Text) uses console {
     match unit {
-${loud.map((unit) => `        ${unit} { eprint(${literal(PROGRAM_MARK.trimEnd())}) }`).join('\n')}
+${loud.map((unit) => `        ${unit} { eprint(${literal(DUORYN_MARK.trimEnd())}) }`).join('\n')}
         else { }
     }
 }
 
-private fn frame(text: Text) -> Bytes {
-    return bytes(8).putNumber(0, 4, text.len).putNumber(4, 4, 1) + text.asBytes()
+private fn frame(call: Int, text: Text) -> Bytes {
+    return bytes(8).putNumber(0, 4, text.len).putNumber(4, 4, call) + text.asBytes()
 }
 
 private fn serve(id: Int) -> Result<Bool> uses ${[...new Set([...OWN, ...needs])].sort().join(', ')} {
@@ -126,6 +125,7 @@ private fn serve(id: Int) -> Result<Bool> uses ${[...new Set([...OWN, ...needs])
             read += more
         }
         let end = 8 + read.numberAt(0, 4)
+        let number = read.numberAt(4, 4)
         let call = read.slice(8, end)
         read = read.slice(end)
         // Ends a call that nobody can stop any more, because the server is gone.
@@ -134,7 +134,7 @@ private fn serve(id: Int) -> Result<Bool> uses ${[...new Set([...OWN, ...needs])
         let text = answer(line)
         timeLimit(0)
         ended(line[0])
-        sendData(id, frame(text), 3600000)?
+        sendData(id, frame(number, text), 3600000)?
     }
     return Ok(true)
 }
@@ -172,10 +172,10 @@ export function buildDuoProgram(
     config,
     name,
     (from) => ({
-      [`${PROGRAM_MAIN}.duo`]: programMain(sorted, limit),
+      [`${DUORYN_MAIN}.duo`]: programMain(sorted, limit),
       'duoryn.toml': packages(config, sorted, from),
     }),
-    `${PROGRAM_MAIN}.duo`,
+    `${DUORYN_MAIN}.duo`,
     sources,
   )
 }

@@ -1,0 +1,53 @@
+//! How many processes there are of the programs beside the server (RFC 0046).
+
+use super::{Fetch, ServeOptions, setting};
+use crate::beside::{Beside, Turns};
+use fyrqo::defaults as d;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// What runs beside the server: the JavaScript of the app, and the program with its functions of another language. Both
+/// the server and each process of the JavaScript have processes of that program, so they share its limit: where the app
+/// does not say one, the processors that the server does not leave free.
+pub(super) fn beside_of(app: &dyn Fetch, options: &ServeOptions) -> (Option<Arc<Beside>>, Option<Arc<Turns>>) {
+    let free = 1.0 - options.reserve.unwrap_or(d::SERVER_RESERVE);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::cast_sign_loss)]
+    let most = ((crate::capacity::cores() as f64 * free) as usize).max(1);
+    let processes = app.beside_processes().unwrap_or(usize::try_from(d::BACKEND_PROCESSES).unwrap_or(1)).max(1);
+    let program = app.program();
+    let pools = processes + usize::from(program.is_some());
+    let beside = app.beside().map(|file| {
+        let pause = Duration::from_millis(options.restart_delay.unwrap_or(d::WORKER_RESTART_DELAY));
+        let share = format!("{most}/{pools}");
+        Beside::new(file, setting(options, d::ENV_BUN), pause, processes, share)
+    });
+    let turns = program.map(|program| {
+        let most = program.processes.unwrap_or(most);
+        let others = if program.shared && beside.is_some() { processes } else { 0 };
+        Turns::new(program, rest(most, others))
+    });
+    (beside, turns)
+}
+
+/// What the server has of `most` processes when `others` have an equal share each: at least one, as they do.
+fn rest(most: usize, others: usize) -> usize {
+    most.saturating_sub(others * (most / (others + 1)).max(1)).max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rest;
+
+    #[test]
+    fn the_server_and_the_javascript_together_have_the_limit() {
+        for most in 1..40 {
+            for others in 0..8 {
+                let each = (most / (others + 1)).max(1);
+                let own = rest(most, others);
+                assert!(own >= 1 && own >= each.min(most));
+                // Each has one, also where the limit is lower than that.
+                assert_eq!(own + others * each, most.max(others + 1), "{most} with {others}");
+            }
+        }
+    }
+}

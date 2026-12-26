@@ -1,13 +1,22 @@
 /**
  * A program beside the server (RFC 0046), the server's side: when processes start and end, and what a call gets when its
- * process does not answer. The program is a script of this test; `e2e/duoryn-forms.test.ts` has real ones.
+ * process does not answer. The program is a script of this test; `e2e/duoryn.test.ts` has real ones.
  */
 import { afterAll, describe, expect, spyOn, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ENV_WORKERS } from '#config/defaults'
-import { DUORYN_QUEUE } from '#config/defaults-duoryn'
+import { BESIDE_SHARE_ENV } from '#config/defaults-beside'
+import { DUORYN_QUEUE, DUORYN_SAID } from '#config/defaults-duoryn'
 import { Program, type ProgramOptions } from '#serve/program'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-program-test-'))
@@ -17,41 +26,7 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-/** Each unit is a line of JavaScript that gives the bytes of the answer, from the arguments `a`. */
-const SCRIPT = `#!${process.execPath}
-import { connect } from 'node:net'
-import { writeSync } from 'node:fs'
-const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-const units = {
-  pid: () => '=' + process.pid,
-  echo: (a) => '=[' + a.join(',') + ']',
-  raw: (a) => JSON.parse(a[0]),
-  slow: (a) => (wait(Number(a[0])), '=' + process.pid),
-  forever: () => { for (;;) ; },
-  stop: () => (writeSync(2, 'app.duo:3: list index 7 outside range\\n  called from app.duo:9\\n  called from fyrqo-main.duo:4\\n'), process.exit(1)),
-  quit: () => process.exit(3),
-  warn: () => (writeSync(2, 'careful\\n'), '=null'),
-}
-let read = Buffer.alloc(0)
-const frame = (text) => {
-  const body = Buffer.from(text), head = Buffer.alloc(8)
-  head.writeUInt32LE(body.length, 0)
-  return Buffer.concat([head, body])
-}
-const socket = connect(process.env.FYRQO_BESIDE_SOCKET, () => socket.write(frame('')))
-socket.on('data', (chunk) => {
-  read = Buffer.concat([read, chunk])
-  while (read.length >= 8 && read.length >= 8 + read.readUInt32LE(0)) {
-    const end = 8 + read.readUInt32LE(0)
-    const [unit, ...args] = read.toString('utf8', 8, end).split('\\n')
-    read = read.subarray(end)
-    const text = units[unit](args)
-    if (unit === 'warn') writeSync(2, '\\u0001\\n')
-    socket.write(frame(text))
-  }
-})
-socket.on('close', () => process.exit(0))
-`
+const SCRIPT = `#!${process.execPath}\n${readFileSync(join(import.meta.dir, 'program-script.mjs'), 'utf8')}`
 const file = join(dir, 'program.mjs')
 writeFileSync(file, SCRIPT)
 chmodSync(file, 0o755)
@@ -126,6 +101,10 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
     }
     expect(await most(ENV_WORKERS, '2', 6)).toBe(3)
     expect(await most(ENV_WORKERS, '8', 6)).toBe(1)
+    // Beside a Rust server, which says how many there are and among how many it is.
+    expect(await most(BESIDE_SHARE_ENV, '6/3')).toBe(2)
+    expect(await most(BESIDE_SHARE_ENV, '6/3', 9)).toBe(3)
+    expect(await most(BESIDE_SHARE_ENV, '1/3')).toBe(1)
   })
 
   test('that stops takes only its own call with it, and the call is not made again', async () => {
@@ -216,6 +195,36 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
       await call(program, 'warn')
       await expect(call(program, 'stop')).rejects.toThrow(/^app\.duo:3/)
       expect(log.mock.calls.flat()).toEqual(['careful'])
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  test('that writes a lot shows it all, and the reason of its stop is the end of it', async () => {
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const program = start({ processes: 1 })
+      const error: unknown = await call(program, 'flood', 40_000).catch((e: unknown) => e)
+      const { message } = error instanceof Error ? error : new Error('no error')
+      expect(message).toEndWith('\napp.duo:3: list index 7 outside range\n  called from app.duo:9')
+      expect(message.length).toBeLessThanOrEqual(DUORYN_SAID)
+      const all = [...log.mock.calls.flat(), message].join('\n').split('\n')
+      expect(all.slice(0, -2)).toEqual(Array.from({ length: 40_000 }, (_, i) => `line ${i}`))
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  test('that never ends to write is stopped at its time', async () => {
+    let shown = 0
+    const log = spyOn(console, 'error').mockImplementation((text: string) => {
+      shown += text.length
+    })
+    try {
+      const program = start({ processes: 1, timeLimit: 500 })
+      await expect(call(program, 'shout')).rejects.toThrow('shout did not end within 500 ms')
+      expect(await call(program, 'echo', 1)).toEqual([1])
+      expect(shown).toBeGreaterThan(DUORYN_SAID)
     } finally {
       log.mockRestore()
     }

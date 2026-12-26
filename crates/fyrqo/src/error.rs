@@ -18,6 +18,8 @@ pub enum Error {
     /// A JavaScript error a built-in throws, by its `name` (`TypeError`, `TimeoutError`, `SyntaxError`): what `catch`
     /// sees as `e.name` and `e.message`, as on the TypeScript runtime. `cause`: the host's reason (a refused
     /// connection), logged, never shown.
+    /// The error of a Duoryn function has one when the function stopped, and none when it gave the error back
+    /// ([`Error::failed`]).
     Thrown { name: &'static str, message: String, cause: Option<String> },
 }
 
@@ -30,6 +32,16 @@ impl Error {
             Error::Http { status, .. } => Some(*status),
             Error::Response(r) => Some(r.status().as_u16()),
             Error::Timeout | Error::Other(_) | Error::Thrown { .. } => None,
+        }
+    }
+
+    /// Whether the function of a `.duo` file stopped (at a mistake in it, for example), for its `DuorynError`: `e.failed`
+    /// in TypeScript. `false` when it gave the error back, and `None` for every other error.
+    #[must_use]
+    pub fn failed(&self) -> Option<bool> {
+        match self {
+            Error::Thrown { name: crate::defaults::DUORYN_ERROR, cause, .. } => Some(cause.is_some()),
+            _ => None,
         }
     }
 

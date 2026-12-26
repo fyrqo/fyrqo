@@ -10,7 +10,8 @@ const root = join(import.meta.dir, '..')
 const out = join(root, 'crates', 'fyrqo', 'src', 'defaults.rs')
 
 function rust(name: string, value: unknown): string {
-  if (typeof value === 'string') return `pub const ${name}: &str = ${JSON.stringify(value)};`
+  if (typeof value === 'string')
+    return `pub const ${name}: &str = ${JSON.stringify(value).replace(/\\u([0-9a-f]{4})/g, '\\u{$1}')};`
   if (typeof value === 'boolean') return `pub const ${name}: bool = ${value};`
   if (typeof value === 'number')
     return Number.isInteger(value)

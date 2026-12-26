@@ -45,6 +45,8 @@ pub struct ErrorValue {
     text: Option<(&'static str, String)>,
     /// What it answers with: the status of `error()` or of the response. `None` for any other error.
     status: Option<u16>,
+    /// Whether the function of another language stopped, for its error.
+    failed: Option<bool>,
     error: Mutex<Option<Error>>,
 }
 
@@ -55,7 +57,7 @@ impl From<Error> for ErrorValue {
             Error::Thrown { name, message, .. } => Some((*name, message.clone())),
             Error::Http { .. } | Error::Timeout | Error::Other(_) => Some(("Error", error.to_string())),
         };
-        ErrorValue { text, status: error.status(), error: Mutex::new(Some(error)) }
+        ErrorValue { text, status: error.status(), failed: error.failed(), error: Mutex::new(Some(error)) }
     }
 }
 
@@ -76,18 +78,22 @@ impl ErrorValue {
         self.text.is_none()
     }
 
-    /// `e.name`, `e.message`, `e.status`.
+    /// `e.name`, `e.message`, `e.status`, `e.failed`.
     pub fn get(&self, key: &str) -> Value {
         match (key, &self.text) {
             ("name", Some((name, _))) => Value::str(*name),
             ("message", Some((_, message))) => Value::str(message.as_str()),
             ("status", _) => Value::from(self.status),
+            ("failed", _) => Value::from(self.failed),
             _ => Value::Undefined,
         }
     }
 
     /// The fields `Object.keys(e)`, `{ ...e }` and `JSON.stringify(e)` see: the status of `error()`, no message.
     pub fn own(&self) -> Value {
+        if let (Some(failed), Some((name, _))) = (self.failed, &self.text) {
+            return Value::object([("failed", Value::from(failed)), ("name", Value::str(*name))]);
+        }
         Value::object(self.status.filter(|_| self.text.is_some()).map(|status| ("status", Value::from(status))))
     }
 

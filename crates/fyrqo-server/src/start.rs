@@ -163,7 +163,7 @@ pub fn serve_options(dist: &Path) -> std::io::Result<ServeOptions> {
 }
 
 /// Runs `render` on the platform of build-time rendering: no `env` bindings, its own HTTP client for the pages' `fetch`,
-/// and the JavaScript of the app, which runs until `render` is done.
+/// and what runs beside the app, until `render` is done.
 async fn at_build<T>(
     app: &fyrqo::App,
     render: impl AsyncFnOnce(Arc<dyn Platform>) -> std::io::Result<T>,
@@ -173,14 +173,27 @@ async fn at_build<T>(
         tokio_util::task::TaskTracker::new(),
         Arc::new(crate::outbound::Client::new(None)),
     );
-    let Some(file) = app.beside() else { return render(Arc::new(platform)).await };
-    let bun = std::env::var(fyrqo::defaults::ENV_BUN).ok().filter(|bun| !bun.is_empty());
-    let pause = Duration::from_millis(fyrqo::defaults::WORKER_RESTART_DELAY);
-    // Pages are written one after the other: one does it.
-    let beside = crate::beside::Beside::new(file, bun, pause, 1);
-    beside.start().await.map_err(std::io::Error::other)?;
-    let done = render(Arc::new(ServerPlatform { beside: Some(beside.clone()), ..platform })).await;
-    beside.stop(tokio::time::Instant::now() + Duration::from_millis(fyrqo::defaults::SHUTDOWN_TIMEOUT)).await;
+    // Pages are written one after the other: one process of each does it.
+    let program = app.program().map(|program| crate::beside::Turns::new(program, 1));
+    if let Some(program) = &program {
+        program.start().await.map_err(std::io::Error::other)?;
+    }
+    let beside = app.beside().map(|file| {
+        let bun = std::env::var(fyrqo::defaults::ENV_BUN).ok().filter(|bun| !bun.is_empty());
+        let pause = Duration::from_millis(fyrqo::defaults::WORKER_RESTART_DELAY);
+        crate::beside::Beside::new(file, bun, pause, 1, "1/1".into())
+    });
+    if let Some(beside) = &beside {
+        beside.start().await.map_err(std::io::Error::other)?;
+    }
+    let done = render(Arc::new(ServerPlatform { beside: beside.clone(), program: program.clone(), ..platform })).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(fyrqo::defaults::SHUTDOWN_TIMEOUT);
+    if let Some(beside) = beside {
+        beside.stop(deadline).await;
+    }
+    if let Some(program) = program {
+        program.stop(deadline).await;
+    }
     done
 }
 

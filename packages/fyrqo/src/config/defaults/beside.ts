@@ -7,6 +7,11 @@
 export const ENV_BUN = 'FYRQO_BUN'
 /** The variable the server tells Bun its socket in. */
 export const BESIDE_SOCKET_ENV = 'FYRQO_BESIDE_SOCKET'
+/**
+ * The variable the server tells Bun in how many processes of a program with functions of another language there can be:
+ * `14/2` is 14 in the whole server, which two share equally.
+ */
+export const BESIDE_SHARE_ENV = 'FYRQO_BESIDE_SHARE'
 /** Milliseconds Bun has to load the app's JavaScript and connect. A server whose Bun takes longer does not start. */
 export const BESIDE_START_TIMEOUT = 30_000
 /** Bytes the arguments of one call take at most, and its result. */

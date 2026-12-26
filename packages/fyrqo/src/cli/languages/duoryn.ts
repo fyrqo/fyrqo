@@ -29,7 +29,7 @@ export const duoryn: Language = {
     node: PROGRAM,
     deno: PROGRAM,
     rust: {
-      forms: ['beside'],
+      forms: ['program', 'beside'],
       tried: true,
       except: { 'windows-x64': NOT_ON_WINDOWS, 'windows-arm64': NOT_ON_WINDOWS },
     },
@@ -60,4 +60,5 @@ export const duoryn: Language = {
     return `its program is not tried yet when ${machine ?? 'another system'} compiles it`
   },
   open: async (use) => (await import('../duo.ts')).openDuoryn(use),
+  program: async (config) => (await import('../duo-server-program.ts')).duorynProgram(config),
 }

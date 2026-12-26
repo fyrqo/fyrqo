@@ -77,7 +77,9 @@ const thrown = (what: string, ...also: string[]): Shape => ({
   there: true,
 })
 /** What `catch` gets, and an `<ErrorBoundary>`: `status` is that of `error(404)`. */
-export const CAUGHT = thrown('a caught error', 'status')
+const ANY = thrown('a caught error', 'status')
+/** The errors of a function in the program beside the server have `failed` too, which others leave `undefined`. */
+export const CAUGHT: Shape = { ...ANY, members: { ...ANY.members, ...plain('failed') } }
 /** What is known of the name that a `catch` gives it. */
 export const THROWN = { shape: CAUGHT, known: 'some' } as const
 /** What `handleError` gets, and an `<Await>`. */

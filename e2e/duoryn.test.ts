@@ -8,12 +8,51 @@ import { cpSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type Browser, chromium } from 'playwright-core'
+import { cargoBin } from '../packages/fyrqo/src/cli/rust.ts'
 import { linkFyrqo, projects } from '../packages/fyrqo/test/cli/fixtures/app.ts'
 import { type LocalServer, startLocal } from '../scripts/local-server.ts'
 
 const compiler = process.env.FYRQO_DUORYN
 const { create, remove } = projects()
 const work = realpathSync(mkdtempSync(join(tmpdir(), 'fyrqo-duoryn-')))
+
+/** Calls of the functions of `forms.duo`: the name, then the arguments. Not all of these fit. */
+const CALLS = [
+  "'same', { name: 'a', price: 1 }",
+  String.raw`'same', { name: '\u0000 "\\ é', price: -1, note: 'n', tags: ['x', ''], paid: { type: 'Card', number: '1', digits: [] }, more: 1 }`,
+  "'same', { name: 1 }",
+  "'same', { name: 'a', price: 1.5 }",
+  "'same', { name: 'a', price: 1, paid: 'Cash' }",
+  "'same', null",
+  "'same'",
+  "'lines', 0",
+  "'lines', 3",
+  "'lines', 5000",
+  "'tree', { name: 'a', inner: [{ name: 'b', inner: [] }, { name: 'c', inner: [{ name: 'd', inner: [] }] }] }",
+  "'sums', { b: 1, a: 0.1, '': -0 }, 3",
+  "'sums', {}, 1",
+  "'sums', { a: 1e308 }, 10",
+  "'sums', { a: 1 }, 'x'",
+  "'maybe', 1",
+  "'maybe', null",
+  "'maybe'",
+  "'maybe', 'x'",
+  "'nothing', true",
+  "'nothing', 1",
+  "'none'",
+  "'none', 1, 2",
+  "'large', 1",
+  "'text', 1",
+  "'over', 2",
+  "'shared', 1",
+  String.raw`'fails', 'a "b"\n\n'`,
+  "'fails', ''",
+  "'deep', 3",
+  "'deep', 5000000",
+  "'many', 1, 2, 'c', true, 0.5, ['a', 'b']",
+  "'many', 1, 2, 'c', true, 0.5",
+]
+const nameIn = (call: string): string => /^'(\w+)'/.exec(call)?.[1] ?? ''
 
 const FILES = {
   'package.json': '{"name":"shop","private":true,"type":"module"}',
@@ -97,18 +136,7 @@ fn deep(n: Int) -> Int { if n == 0 { return [0, 1][2] } return deep(n - 1) }
 fn many(a: Int, b: Int, c: Text, d: Bool, e: Float, f: List<Text>) -> Text { return intText(a + b) + c + (if d { "y" } else { "n" }) + floatText(e) + f.join("|") }
 `,
   'src/routes/api/forms/+server.ts': `import * as forms from 'duo:routes/api/(forms)/x y/forms'
-const CALLS: [keyof typeof forms, ...unknown[]][] = [
-  ['same', { name: 'a', price: 1 }],
-  ['same', { name: '\\u0000 "\\\\ é', price: -1, note: 'n', tags: ['x', ''], paid: { type: 'Card', number: '1', digits: [] }, more: 1 }],
-  ['same', { name: 1 }], ['same', { name: 'a', price: 1.5 }], ['same', { name: 'a', price: 1, paid: 'Cash' }], ['same', null], ['same'],
-  ['lines', 0], ['lines', 3], ['lines', 5000],
-  ['tree', { name: 'a', inner: [{ name: 'b', inner: [] }, { name: 'c', inner: [{ name: 'd', inner: [] }] }] }],
-  ['sums', { b: 1, a: 0.1, '': -0 }, 3], ['sums', {}, 1], ['sums', { a: 1e308 }, 10], ['sums', { a: 1 }, 'x'],
-  ['maybe', 1], ['maybe', null], ['maybe'], ['maybe', 'x'],
-  ['nothing', true], ['nothing', 1], ['none'], ['none', 1, 2],
-  ['large', 1], ['text', 1], ['over', 2], ['shared', 1], ['fails', 'a "b"\\n\\n'], ['fails', ''], ['deep', 3], ['deep', 5000000],
-  ['many', 1, 2, 'c', true, 0.5, ['a', 'b']], ['many', 1, 2, 'c', true, 0.5],
-]
+const CALLS: [keyof typeof forms, ...unknown[]][] = [${CALLS.map((call) => `[${call}]`).join(', ')}]
 export const GET = async () => {
   const all: unknown[] = []
   for (const [name, ...args] of CALLS) {
@@ -121,6 +149,24 @@ export const GET = async () => {
     }
   }
   return Response.json(all)
+}
+`,
+  // The same calls as code that compiles to Rust.
+  'src/routes/api/direct/+server.ts': `// @ts-nocheck: some calls have the wrong arguments.
+import { json } from 'fyrqo/server'
+import { ${[...new Set(CALLS.map(nameIn))].map((name) => `${name} as f_${name}`).join(', ')} } from 'duo:routes/api/(forms)/x y/forms'
+export const GET = async () => {
+  let all: unknown[] = []
+${CALLS.map((call) => {
+  const name = nameIn(call)
+  return `  try {
+    const value = await f_${name}(${call.slice(name.length + 2).replace(/^, /, '')})
+    all = [...all, ['${name}', value === undefined ? 'undefined' : value]]
+  } catch (e) {
+    all = [...all, ['${name}', e.name, e.message, e.failed]]
+  }`
+}).join('\n')}
+  return json(all)
 }
 `,
   'src/routes/+page.tsx': `import { Cart } from '../components/Cart.tsx'
@@ -191,6 +237,7 @@ const policy = (more: string): string =>
 export default { plugins: [securityHeaders({ preset: 'strict'${more} })] }\n`
 const node = Bun.which('node')
 const deno = Bun.which('deno')
+const cargo = Bun.which(cargoBin()) !== null
 
 let browser: Browser | undefined
 beforeAll(async () => {
@@ -240,6 +287,7 @@ test.skipIf(!compiler)(
       ['bun', 'export default {}', [process.execPath, 'index.js']],
       ['node', adapter('node'), node && [node, 'node/index.js']],
       ['deno', adapter('deno'), deno && [deno, 'run', '-A', '--unstable-net', 'deno/server.js']],
+      ['rust', "export default { backend: { runtime: 'rust' } }", cargo && ['server/app']],
     ] as const) {
       if (!command) continue
       const dist = output(`forms-${name}`, config)
@@ -250,14 +298,17 @@ test.skipIf(!compiler)(
       expect(programs.length > 0).toBe(native)
       const server = await start(name, dist, [...command])
       try {
-        const all: unknown[] = await (await fetch(`${server.origin}/api/forms`)).json()
-        answers.set(name, all)
+        // On a Rust server the first one stays JavaScript, which calls the same program.
+        for (const path of ['forms', 'direct']) {
+          const all: unknown[] = await (await fetch(`${server.origin}/api/${path}`)).json()
+          answers.set(`${name} ${path}`, all)
+        }
       } finally {
         server.proc.kill()
       }
     }
     const [first = [], ...others] = answers.values()
-    expect(first).toHaveLength(33)
+    expect(first).toHaveLength(CALLS.length)
     const text = (one: unknown): string => {
       const line = JSON.stringify(one)
       // How deep a function can call itself, and the words for it, are those of the machine it runs on.
@@ -267,7 +318,7 @@ test.skipIf(!compiler)(
     }
     for (const other of others) expect(other.map(text)).toEqual(first.map(text))
   },
-  120_000,
+  1_200_000,
 )
 
 for (const [name, more, text] of [
