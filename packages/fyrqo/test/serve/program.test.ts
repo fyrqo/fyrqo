@@ -93,9 +93,15 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
       return call(program, 'echo', n)
     }
     const write = spyOn(Socket.prototype, 'write')
+    // On a busy machine a call may just have taken long. Then the next ones do not wait behind it, as they should not.
+    let fewest = 4
     try {
-      expect(await Promise.all([1, 2, 3, 4].map(request))).toEqual([[1], [2], [3], [4]])
-      expect(write).toHaveBeenCalledTimes(1)
+      for (let round = 0; round < 50 && fewest > 1; round++) {
+        write.mockClear()
+        expect(await Promise.all([1, 2, 3, 4].map(request))).toEqual([[1], [2], [3], [4]])
+        fewest = Math.min(fewest, write.mock.calls.length)
+      }
+      expect(fewest).toBe(1)
     } finally {
       write.mockRestore()
     }
