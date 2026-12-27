@@ -323,7 +323,7 @@ metrics and profile endpoints answer at once, so an orchestrator still sees a li
 waits: the check is one comparison.
 
 A TypeScript worker finishes quick requests one after the other, so there is never a second one to hold back. To keep the
-reserve with them, it rests for a millisecond or a few after every ten or so, and what comes meanwhile waits in the queue. The
+reserve with them, it rests for some five milliseconds after every fifty or so, and what comes meanwhile waits in the queue. The
 server's own health check gets its turn then. Under full load this costs about a tenth of the requests, on Bun with thousands
 of connections up to 15%. What another program gains depends on it: measured beside Bun, one that wants a third of a
 processor finished its work a fifth to a quarter sooner, one that needs very little hardly sooner, and one that never rests

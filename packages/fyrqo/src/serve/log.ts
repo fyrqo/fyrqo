@@ -148,7 +148,7 @@ function pipeOf(fd: number): Pipe | null {
   }
 }
 
-const pipes: Partial<Record<LogStream, Pipe | null>> = {}
+const pipes: Record<LogStream, Pipe | null | undefined> = { stdout: undefined, stderr: undefined }
 
 /**
  * Writes one line to a standard stream. One that can't be written is lost and counted: nothing is thrown, and the
