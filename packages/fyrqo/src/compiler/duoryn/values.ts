@@ -35,6 +35,14 @@ import {
 import { answered, requested } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { bodyValue, nameIn, statements } from './steps.ts'
+import {
+  literalNumber,
+  wholeCompare,
+  wholeNumber,
+  wholeRest,
+  wholeSum,
+  wholeText,
+} from './whole.ts'
 
 export type Of<Op extends Value['op']> = Extract<Value, { op: Op }>
 
@@ -49,7 +57,7 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
     case 'boolean':
       return flag(String(value.value))
     case 'number':
-      return { code: number(value.value), type: NUMBER }
+      return literalNumber(value.value)
     case 'text':
       return { code: literal(p, value.value), type: TEXT }
     case 'name':
@@ -189,12 +197,12 @@ function name(p: Printer, { place, changes, at }: Of<'name'>): Code {
 /* ------------------------------------------------------------ text */
 
 /** `String(value)`. */
-export function asText(p: Printer, { code, type }: Code): string {
+export function asText(p: Printer, { code, type, whole }: Code): string {
   switch (type.is) {
     case 'text':
       return code
     case 'number':
-      return p.js('js_number', code)
+      return whole ? wholeText(whole) : p.js('js_number', code)
     case 'flag':
       return p.js('js_flag', code)
     case 'maybe':
@@ -248,6 +256,8 @@ export function math(p: Printer, operator: MathOperator, left: Code, right: Code
   if (operator === '+' && (left.type.is === 'text' || right.type.is === 'text'))
     return { code: `(${asText(p, left)} + ${asText(p, right)})`, type: TEXT }
   if (operator === '**') p.refuse(DUORYN.power())
+  const whole = operator === '%' ? wholeRest(p, left, right) : wholeSum(operator, left, right)
+  if (whole) return whole
   if (operator === '%')
     return { code: p.js('js_remainder', numeric(p, left), numeric(p, right)), type: NUMBER }
   return { code: `(${numeric(p, left)} ${operator} ${numeric(p, right)})`, type: NUMBER }
@@ -258,6 +268,8 @@ const ORDER = new Set<Comparison>(['<', '>', '<=', '>='])
 function compare(p: Printer, { operator, left, right, at }: Of<'compare'>): Code {
   const [a, b] = [p.value(left), p.value(right)]
   p.here = at
+  const whole = wholeCompare(operator, a, b)
+  if (whole) return flag(whole)
   if (ORDER.has(operator)) {
     if (a.type.is === 'text' && b.type.is === 'text') p.refuse(DUORYN.textOrder())
     return flag(`(${numeric(p, a)} ${operator} ${numeric(p, b)})`)
@@ -327,6 +339,7 @@ function unary(p: Printer, { operator, value }: Of<'unary'>): Code {
     case '!':
       return flag(`(!${p.test(value)})`)
     case '-':
+      if (value.op === 'number') return literalNumber(-value.value)
       return { code: `(-${numeric(p, p.value(value))})`, type: NUMBER }
     case '+':
       return { code: numeric(p, p.value(value)), type: NUMBER }
@@ -484,7 +497,7 @@ function record(p: Printer, { parts, at }: Of<'record'>, want: Type | undefined)
     }
     const name = p.fresh(key)
     before.push(`let ${name} = ${code.code}`)
-    fields.set(key, { ...code, code: name })
+    fields.set(key, { ...code, code: name, whole: undefined })
   }
   for (const part of parts) fieldsIn(p, part, type, { fields, loose, before, sources, put, at })
   p.here = at
@@ -582,8 +595,8 @@ function field(p: Printer, { of, name, at }: Of<'field'>): Code {
       ? { code: p.js('js_message', code), type: TEXT }
       : p.refuse(DUORYN.errorValue())
   if (type.is === 'list') {
-    if (name === 'length') return { code: `toFloat(${code}.len)`, type: NUMBER }
-    if (isIndex(name)) return at0(p, on, number(Number(name)))
+    if (name === 'length') return wholeNumber(`${code}.len`)
+    if (isIndex(name)) return at0(p, on, literalNumber(Number(name)))
   }
   if (type.is === 'text') p.refuse(DUORYN.textLength(`.${name}`))
   if (type.is === 'unclear') p.refuse(DUORYN.type(type.what))
@@ -595,13 +608,16 @@ function field(p: Printer, { of, name, at }: Of<'field'>): Code {
 }
 
 /** The item at a position of a list, or nothing. */
-function at0(p: Printer, on: Code, index: string): Code {
+function at0(p: Printer, on: Code, index: Code): Code {
   const { code, type } = on
   const of = type.is === 'list' ? type.of : NEVER
   // Two kinds of missing in one: no item there, and an item that is missing.
   if (missing(of)) p.refuse(DUORYN.whichMissing())
   p.typed(type)
-  return { code: p.js('js_at', code, index), type: maybe(of, 'undefined'), ...originOf(on) }
+  const found = index.whole
+    ? p.js('js_item', code, index.whole)
+    : p.js('js_at', code, numeric(p, index))
+  return { code: found, type: maybe(of, 'undefined'), ...originOf(on) }
 }
 
 function item(p: Printer, { of, index, at }: Of<'item'>): Code {
@@ -612,7 +628,7 @@ function item(p: Printer, { of, index, at }: Of<'item'>): Code {
   if (on.type.is === 'text') p.refuse(DUORYN.textLength('[]'))
   if (on.type.is === 'unclear') p.refuse(DUORYN.type(on.type.what))
   if (on.type.is !== 'list') p.refuse(DUORYN.computedField())
-  return at0(p, on, numeric(p, key))
+  return at0(p, on, key)
 }
 
 /** `a?.b.c`: nothing, as soon as a `?.` finds nothing. */

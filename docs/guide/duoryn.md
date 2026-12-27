@@ -234,7 +234,7 @@ A route that is passed on takes about 0.02 ms more of a processor. That is a lot
 
 Files, on a virtual machine with four processors for the server and 64 connections: a small text file 88,000 times a second (Bun alone 19,000), a stylesheet of 40 KB 81,000 times (18,000), a file of 3 MB 5,700 times (4,900).
 
-A function that calculates in a loop is slower from TypeScript than from a `.duo` file: numbers of JavaScript have decimals, and Duoryn is fast with whole ones. Counting the primes below 20,000 takes about 1.7 ms as TypeScript in Duoryn, 0.5 ms as a `.duo` function and 0.4 ms in Bun.
+JavaScript has one kind of number, and Duoryn is fast with whole ones. The compiler finds what is always a whole number: a variable that only counts (`i++`, `i -= 2`), the position in `map((item, i) => …)` and the length of a list. Counting the primes below 20,000 takes 0.65 ms as TypeScript in Duoryn, 0.5 ms as a `.duo` function and 0.46 ms in Bun, each with the request.
 
 **When something fails.** A compiled endpoint that crashes or never ends stops one process of the program, and the others go on. JavaScript that stops takes no compiled route with it. While it starts again, requests for it wait up to two seconds. A request that may have run already is not sent twice: a `POST` gets a 502 then.
 

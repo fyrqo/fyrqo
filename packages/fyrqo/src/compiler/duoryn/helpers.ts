@@ -105,6 +105,14 @@ const HELPERS = {
     return if _a < 0.0 { -_x } else { _x }
 }`,
   },
+  /** `a % b` of whole numbers. What is left of one below zero is below zero too, also when it is `-0`. */
+  js_rest: {
+    code: `private fn js_rest(_a: Int, _b: Int) -> Float {
+    if _b == 0 { return 0.0 / 0.0 }
+    let _by = if _b < 0 { -_b } else { _b }
+    return if _a < 0 { -toFloat((-_a) % _by) } else { toFloat(_a % _by) }
+}`,
+  },
   /** `Math.max` and `Math.min` tell `-0` from `0`, which Duoryn promises nothing of. */
   js_max: {
     code: `private fn js_max(_a: Float, _b: Float) -> Float { return if _a == 0.0 && _b == 0.0 { _a + _b } else { max(_a, _b) } }`,
@@ -119,6 +127,12 @@ const HELPERS = {
   js_at: {
     code: `private fn js_at<T>(_xs: List<T>, _i: Float) -> Option<T> {
     if _i >= 0.0 && _i < toFloat(_xs.len) && floor(_i) == _i { return Some(_xs[_i.toInt()]) }
+    return None
+}`,
+  },
+  js_item: {
+    code: `private fn js_item<T>(_xs: List<T>, _i: Int) -> Option<T> {
+    if _i >= 0 && _i < _xs.len { return Some(_xs[_i]) }
     return None
 }`,
   },

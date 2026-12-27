@@ -72,6 +72,30 @@ export function total(lines: Line[], coupon: string | null): number {
   )
 })
 
+test('what only counts is a whole number, and what does not is none', async () => {
+  const module = await moduleOf(`
+export const last = (xs: string[]) => { for (let i = xs.length - 1; i >= 0; i--) if (i % 2 === 1) return xs[i] ?? ''; return '' }
+export const half = (up: number) => { let n = 0; for (let i = 1; i < up; i *= 2) n += 0.5; return n }
+export const from = (up: number) => { let i = 0; while (i < up) i += up; return i }
+export const never = (xs: number[]) => { let i = -0; for (const x of xs) i += x; return i }`)
+  expect(functionIn(module, 'last')).toBe(
+    lines(
+      'fn f_last(_xs: List<Text>) -> Text {',
+      '    var _i = (_xs.len - 1)',
+      '    while (_i >= 0) {',
+      '        if (js_rest(_i, 2) == 1.0) {',
+      '            return (match js_item(_xs, _i) { Some(_some) { _some } None { "" } })',
+      '        }',
+      '        _i = (_i - 1)',
+      '    }',
+      '    return ""',
+      '}',
+    ),
+  )
+  for (const name of ['half', 'from', 'never'])
+    expect(functionIn(module, name)).not.toMatch(/toFloat|= \(?-?\d+\)?$/m)
+})
+
 test('callbacks, defaults, missing values and text', async () => {
   const module = await moduleOf(`
 export const evens = (xs: number[]) => xs.filter((x) => x > 1).map((x) => ({ x }))
@@ -91,7 +115,7 @@ export const places = (xs: string[]) => xs.map((x, i) => \`\${i}\${x}\`)`)
   )
   expect(functionIn(module, 'greet')).toContain('Some(js_trim(_some))')
   // Duoryn's `map` has no position, so this one is a loop.
-  expect(functionIn(module, 'places')).toContain('_i = (_i + 1.0)')
+  expect(functionIn(module, 'places')).toContain('_i += 1')
   expect(module.code).not.toContain('js_fixed')
 })
 
@@ -428,11 +452,11 @@ export function g(xs: { n: number }[]): string {
   expect(functionIn(module, 'g')).toBe(
     lines(
       'fn f_g(_xs: List<R_fields>) -> Text {',
-      '    var _i = 0.0',
-      '    while (_i < 9.0) {',
-      '        _i = (_i + 1.0)',
+      '    var _i = 0',
+      '    while (_i < 9) {',
+      '        _i = (_i + 1)',
       '    }',
-      String.raw`    return ("[" + _xs.sortedBy(_b => ((-_b.f_n) + 0.0)).map(_x => R_fields_2 { f_n: _x.f_n, f_i: _i }).map(_item => (match 0 { else { let _all = _item; ("{" + [("\"n\":" + js_json(_all.f_n)), ("\"i\":" + js_json(_all.f_i))].join(",") + "}") } })).join(",") + "]")`,
+      String.raw`    return ("[" + _xs.sortedBy(_b => ((-_b.f_n) + 0.0)).map(_x => R_fields_2 { f_n: _x.f_n, f_i: toFloat(_i) }).map(_item => (match 0 { else { let _all = _item; ("{" + [("\"n\":" + js_json(_all.f_n)), ("\"i\":" + js_json(_all.f_i))].join(",") + "}") } })).join(",") + "]")`,
       '}',
     ),
   )

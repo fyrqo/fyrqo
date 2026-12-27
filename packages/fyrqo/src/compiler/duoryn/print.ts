@@ -23,11 +23,14 @@ import { REQUEST } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { ends, indent, nameIn, statements } from './steps.ts'
 import { condition, written } from './values.ts'
+import { notCounting, wholeNumber } from './whole.ts'
 
 /** An expression in Duoryn and what it always is. */
 export interface Code {
   readonly code: string
   readonly type: Type
+  /** The same as an `Int`, for a number that is always whole (`whole.ts`). */
+  readonly whole?: string | undefined
   /**
    * Every object in it was made by the compiled code, and so has the fields of its type and no others, in their order.
    * One from outside may have more, which JSON would show.
@@ -145,6 +148,8 @@ export class Printer {
   private readonly changed: ReadonlySet<string>
   /** The same by their name in Duoryn: TypeScript goes on believing what the code tested before the callback ran. */
   private readonly unsure = new Set<string>()
+  /** The variables that hold more than whole numbers which count. */
+  private readonly uneven: ReadonlySet<string>
   /** How many errors in what is written so far leave it with a `return` or a `break`. */
   leaves = 0
   /** How many of its parts can throw, however they do it. */
@@ -168,6 +173,7 @@ export class Printer {
   ) {
     this.here = at
     this.changed = changedInside(form)
+    this.uneven = notCounting(form)
   }
 
   refuse(refusal: Refusal, at = this.here): never {
@@ -213,6 +219,15 @@ export class Printer {
     this.hold(name, this.variable(name, code, type))
     if (this.changed.has(name)) this.unsure.add(code)
     return code
+  }
+
+  /** The variable `name` of the form gets an `Int` in Duoryn, or `undefined` when it needs a `Float`. */
+  counter(name: string, type: Type, { whole }: Code): string | undefined {
+    if (!whole || type.is !== 'number' || this.uneven.has(name) || this.changed.has(name))
+      return undefined
+    const code = this.fresh(name)
+    this.hold(name, wholeNumber(code))
+    return `${code} = ${whole}`
   }
 
   /** What the variable `name` of the form holds, whichever of its values that is. */

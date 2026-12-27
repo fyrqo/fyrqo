@@ -6,7 +6,6 @@ import {
   join,
   missing,
   NEVER,
-  NUMBER,
   nothing,
   same,
   type Type,
@@ -28,6 +27,7 @@ import {
 } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { asText, equals, iterated, math, type Of, truth } from './values.ts'
+import { wholeNumber, wholeSum } from './whole.ts'
 
 /** One more level to the right. No text has a line break in the code. */
 export const indent = (code: string): string => code.replace(/^(?=.)/gm, '    ')
@@ -95,8 +95,8 @@ function statement(p: Printer, step: Step): string[] {
     case 'keep': {
       const value = p.value(step.value)
       const name = p.fresh('part')
-      p.hold(step.name, { ...value, code: name })
-      return [`let ${name} = ${value.code}`]
+      p.hold(step.name, value.whole ? wholeNumber(name) : { ...value, code: name })
+      return [`let ${name} = ${value.whole ?? value.code}`]
     }
     case 'group':
       return statements(p, step.steps)
@@ -151,14 +151,14 @@ function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
   const lines = p.scoped(() => {
     const type = over.type.is === 'list' ? over.type.of : NEVER
     p.hold(helpers.item, { code: item, type, ...originOf(over) })
-    if (helpers.index && index) p.hold(helpers.index, { code: index, type: NUMBER })
+    if (helpers.index && index) p.hold(helpers.index, wholeNumber(index))
     return p.within(loop, () => [...statements(p, takes), ...statements(p, step.steps)])
   })
   const counts = index !== undefined && p.read.has(helpers.index ?? '')
   // The turn is counted at its begin, as a `return` may end it anywhere.
-  const all = counts ? [`${index} = (${index} + 1.0)`, ...lines] : lines
+  const all = counts ? [`${index} += 1`, ...lines] : lines
   return [
-    ...(counts ? [`var ${index} = (-1.0)`] : []),
+    ...(counts ? [`var ${index} = (-1)`] : []),
     `for ${item} in ${over.code} ${braces(all)}`,
     ...passed(loop),
   ]
@@ -296,6 +296,8 @@ function declared(
     return []
   }
   const type = inferred(says, code.type) ? code.type : says
+  const counts = p.counter(place.name, type, code)
+  if (counts) return [`${word} ${counts}`]
   const fitted = p.fit(code, type)
   return [`${word} ${p.declare(place.name, type, code)} = ${fitted}`]
 }
@@ -304,9 +306,19 @@ function declared(
 const inferred = (says: Type, has: Type): boolean =>
   says.is === 'record' && says.name === undefined && has.is === 'record' && sameNames(says, has)
 
-function set(p: Printer, { place, operator, value, at }: Extract<Step, { op: 'set' }>): string[] {
+/** The next value of a variable that is always a whole number. */
+function counted(p: Printer, step: Extract<Step, { op: 'set' }>, held: Code): string {
+  const value = p.value(step.value)
+  const { operator } = step
+  const next = operator ? wholeSum(operator === '-' ? '-' : '+', held, value) : value
+  return next?.whole ?? p.refuse(DUORYN.unfinished(), step.at)
+}
+
+function set(p: Printer, step: Extract<Step, { op: 'set' }>): string[] {
+  const { place, operator, value, at } = step
   if (place.is === 'module' || place.is === 'constant') return p.refuse(DUORYN.state(), at)
   const held = p.held(place.name)
+  if (held.whole) return [`${held.whole} = ${counted(p, step, held)}`]
   const assign = (code: string): string => `${held.code} = ${code}`
   const given = (): string => {
     const code = p.value(value, held.type)
