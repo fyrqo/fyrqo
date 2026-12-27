@@ -4,6 +4,9 @@
  * the declaration in `./a.ts`.
  */
 
+import type { Program } from 'oxc-parser'
+import { asNode, asNodes } from '../ast.ts'
+import { nameOf } from '../routes.ts'
 import { PortableError } from '../targets/errors.ts'
 import type { Refusal } from '../targets/rule.ts'
 import type { Node } from './emit.ts'
@@ -100,3 +103,18 @@ export function importOf(
   }
   return undefined
 }
+
+/** The types a module declares or takes from another one: exporting one leaves nothing in the program. */
+export const typesOf = (program: Program): ReadonlySet<string> =>
+  new Set(
+    asNodes(program.body).flatMap((s) => {
+      const d = asNode(s.declaration) ?? s
+      if (d.type === 'TSInterfaceDeclaration' || d.type === 'TSTypeAliasDeclaration')
+        return nameOf(d.id) ?? []
+      if (s.type !== 'ImportDeclaration') return []
+      const types = asNodes(s.specifiers).filter(
+        ({ importKind }) => s.importKind === 'type' || importKind === 'type',
+      )
+      return types.flatMap(({ local }) => nameOf(local) ?? [])
+    }),
+  )
