@@ -396,7 +396,8 @@ export function createAppHandler(app: App): Handler {
 
   /** Answers with what is at `pathname`, the path of the address: a channel, a built-in page or a route. */
   function dispatch(base: HookContext, visit: Visit, pathname: string): Maybe<Response> {
-    const { request, platform } = base
+    const { request } = base
+    const platform = visit.platformOf(base)
     const { headers, loc } = visit
     // Realtime channels: after hooks (auth, `ctx.locals`), before routes.
     const channel = routes.channel(pathname, platform)

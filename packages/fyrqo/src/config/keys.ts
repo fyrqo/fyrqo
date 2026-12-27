@@ -50,7 +50,3 @@ export const RESOURCE_COPY = 'resource:'
 export const BUILD_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.build')
 /** What before-paint scripts hand to the page's runtime (`set` in `fyrqo/before-paint`, `bootValue`), on `globalThis`. */
 export const BOOT_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.boot')
-/** What says for a function of Fyrqo's that it can answer at once (`./at-once.ts`), on `globalThis`. */
-export const AT_ONCE_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.atOnce')
-/** The same for the compressor's function. */
-export const COMPRESS_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.compress')

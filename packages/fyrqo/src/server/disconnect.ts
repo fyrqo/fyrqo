@@ -1,11 +1,14 @@
+import { isLeft } from '#config/left'
+
 /**
  * A client that goes away mid-request aborts the request's signal (RFC 0031 §9), and the work made with that signal
  * rejects with the abort. That is not an error of the app's: as Node's `http`, Fastify and Hono treat it, it goes to
  * neither `handleError` nor the error log. Any other error stays the app's, the client gone or not.
  */
 
-/** Whether `error` is the abort of `request`'s signal because its client went away. */
+/** Whether `error` is the abort of `request`'s signal because its client went away, or says that nobody is there. */
 export function clientGone(error: unknown, request: Pick<Request, 'signal'>): boolean {
+  if (isLeft(error)) return true
   const signal = request.signal
   if (!signal.aborted) return false
   if (error === signal.reason) return true

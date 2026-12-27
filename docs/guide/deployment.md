@@ -501,7 +501,10 @@ together and warn. The server never puts the proxy's own address in its place. A
 come through the proxy, such as a check on the machine itself, and has the address of its connection.
 
 A visitor who resets the connection before the server looks at the request has no address any more on Bun, Node and
-Deno. Nothing of the app runs for such a request, and the access log has it with the status 499.
+Deno. Nothing of the app runs for such a request, and the access log has it with the status 499. Bun takes about as long
+for an address as for a small answer, so there the server asks for it when something needs it: a log, a proxy that you
+trust, a rate limit, an audit event, your own code, any method other than GET and HEAD, and an answer that is not ready at
+once. A GET that needs none of these runs although its visitor has left, and nobody gets the answer.
 
 ### Where it listens
 

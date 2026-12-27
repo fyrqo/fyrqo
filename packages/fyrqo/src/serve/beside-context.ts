@@ -333,11 +333,13 @@ export function contextOf(head: Head, request: Request, program: Program): Made 
     dbs: byName((name) => dbOf(program, head.dialects[name], name)),
   })
   endsWith(stores.kv, (owner) => program.ask('endSessions', owner))
+  const platform = platformOf(head, program)
   const parts = {
     request,
     url: new URL(head.url),
     path: () => head.path,
-    platform: platformOf(head, program),
+    platform,
+    shownPlatform: platform,
     locals: locals.values,
     audit(event: string, details: Record<string, unknown> = {}) {
       // It says who: `ctx.locals.user`.

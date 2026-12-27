@@ -1,4 +1,4 @@
-import { processEnv, readEnv, type TraceContext, traceFor } from '#config'
+import { processEnv, readEnv, traceFor } from '#config'
 import { answersAtOnce } from '#config/at-once'
 import {
   BODY_LIMIT,
@@ -36,8 +36,10 @@ import {
 } from '#config/defaults'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { isRequestId, methodRefusal } from '#config/http'
+import { PLAIN_KEY } from '#config/keys-server'
+import { isLeft } from '#config/left'
 import { logError } from '#config/log'
-import { type Maybe, thenOver, unlessFailed, whenHere } from '#config/maybe'
+import { type Maybe, whenHere } from '#config/maybe'
 import type { PageFile } from '#config/paths'
 import { sameSecret } from '#config/text'
 import { startTimer } from '#config/timer'
@@ -50,26 +52,21 @@ import type { Counts } from './counts.ts'
 import { assertEnv } from './env.ts'
 import { compressorOf, feature, profileOf, stageOf } from './features.ts'
 import { type Files, listed, nodeFiles } from './files.ts'
+import { notFound, spanOf, withHeaders } from './finishing.ts'
 import { Init } from './init.ts'
 import { JobMetrics } from './job-metrics.ts'
 import { redactNames, redactQuery, writeLine } from './log.ts'
 import { Metrics } from './metrics.ts'
 import { type SlowEntry, slowEntry, timingAllowed, told, withServerTiming } from './observe.ts'
 import { Exporter, nowNanos, otelPairs, resourceOf } from './otlp.ts'
+import { type HostPart, RequestPlatform } from './platform.ts'
 import { type CpuProfiler, type Memory, profileResponse } from './profile.ts'
 import { clientAddress, readForwarded, validHost } from './proxy.ts'
 import { Readiness } from './readiness.ts'
 import type { ServerLine } from './relay.ts'
 import { within } from './shutdown.ts'
 import { answerFile } from './static.ts'
-import type {
-  AppLike,
-  ExecutionContext,
-  JobsRunner,
-  LogEntry,
-  Platform,
-  ServeOptions,
-} from './types.ts'
+import type { AppLike, JobsRunner, LogEntry, Platform, ServeOptions } from './types.ts'
 import { isUpgraded, type UpgradeWebSocket } from './websocket.ts'
 import { restartDelay } from './workers.ts'
 
@@ -110,16 +107,22 @@ export interface FyrqoServer {
 
 /** What the host knows of a request's connection. */
 export interface Connection {
-  /** The client's address: the socket's peer, or what its PROXY protocol header named. */
-  remoteAddress?: string | undefined
+  /**
+   * The client's address: the socket's peer, or what its PROXY protocol header named. A host may look for it when it is
+   * read; once the answer is there, it is no longer known.
+   */
+  readonly remoteAddress?: string | undefined
   /** The client certificate of a mutual-TLS connection, verified against `server.tls.clientCa`. */
   peer?: TlsPeer | undefined
   /** The request came to the admin listener (`server.admin`): only the internal endpoints answer there. */
   admin?: boolean | undefined
   /** It is above `limits.connections`: only the internal endpoints answer, and the connection closes after it. */
   over?: boolean | undefined
-  /** The client has reset it: nobody knows its address any more, and nothing runs for it. */
-  gone?: boolean | undefined
+  /**
+   * The client has reset it: nobody knows its address any more, and nothing runs for it. A host that looks for the
+   * address when it is read says so from then on.
+   */
+  readonly gone?: boolean | undefined
   upgradeWebSocket?: UpgradeWebSocket | undefined
 }
 
@@ -266,6 +269,11 @@ export function serverWith(
     metrics && app.jobs
       ? new JobMetrics(app.jobs, (what, error) => logError(log, what, error))
       : undefined
+  /** Whether the server itself goes by the visitor's address. */
+  const proxied = trust !== false && trust !== 0
+  const wantsAddress = proxied || logs !== null || telemetry !== null
+  /** Whether an answer may get headers of the server's own, or is counted or logged. */
+  const marks = idHeader !== null || clocked || telemetry !== null
   /** `server.admin`: the internal endpoints move to the admin listener. */
   const admin = options.admin !== undefined
   const reserve = options.reserve ?? SERVER_RESERVE
@@ -384,7 +392,7 @@ export function serverWith(
   const tasks = new Set<Promise<unknown>>()
   let waiters: (() => void)[] = []
   const settle = (): void => {
-    if (inflight === 0 && tasks.size === 0) {
+    if (waiters.length > 0 && inflight === 0 && tasks.size === 0) {
       for (const w of waiters) w()
       waiters = []
     }
@@ -405,11 +413,27 @@ export function serverWith(
       })
     tasks.add(p)
   }
-  const passThroughOnException = (): void => {}
-  const ctxFor = (upgradeWebSocket?: UpgradeWebSocket): ExecutionContext =>
-    upgradeWebSocket
-      ? { upgradeWebSocket, waitUntil, passThroughOnException }
-      : { waitUntil, passThroughOnException }
+  /** How many answers said that they are not whole yet. */
+  let watched = 0
+  const { watchBody: watch } = internals
+  const watchBody: Platform['watchBody'] =
+    watch &&
+    ((body, failed) => {
+      watched++
+      watch(body, failed)
+    })
+
+  /** Fyrqo's own handler, not one that an app has put around it. */
+  const ownApp = answersAtOnce.has(app)
+  const hostPart: HostPart = {
+    env,
+    waitUntil,
+    timer,
+    host,
+    watchBody,
+    writeLine: log.writeLine,
+    jsonLog: log.jsonLog,
+  }
 
   /** What a trusted proxy says of the visitor: their address, and the one they asked for. */
   function forwarded(a: Arrival, refused: boolean): void {
@@ -439,8 +463,8 @@ export function serverWith(
   function handle(a: Arrival): Maybe<Response> {
     const { connection, path } = a
     const refusal = methodRefusal(a.request.method)
+    if (wantsAddress) void connection?.remoteAddress
     if (connection?.gone) return clientLeft()
-    const proxied = trust !== false && trust !== 0
     if (proxied) forwarded(a, refusal !== undefined)
     const request = a.seen
     if (import.meta.fyrqoHostRequestId !== false && idHeader) {
@@ -465,10 +489,23 @@ export function serverWith(
     // Past the internal endpoints, which answer at once: the reserve (RFC 0026) and `limits.requests`. A place is held
     // until the answer is there, not until the client has it: one who reads slowly keeps nobody waiting.
     if (!capacity) return run(a)
-    return whenHere(capacity.admit(request), (admitted) => {
-      if (admitted) return thenOver(() => run(a), released)
-      return request.signal.aborted ? clientLeft() : busy(retryAfter)
-    })
+    const admitted = capacity.admit(request)
+    return admitted instanceof Promise
+      ? admitted.then((runs) => admittedTo(runs, a))
+      : admittedTo(admitted, a)
+  }
+  const admittedTo = (runs: boolean, a: Arrival): Maybe<Response> => {
+    if (!runs) return a.seen.signal.aborted ? clientLeft() : busy(retryAfter)
+    let answered: Maybe<Response>
+    try {
+      answered = run(a)
+    } catch (e) {
+      released()
+      throw e
+    }
+    if (answered instanceof Promise) return answered.finally(released)
+    released()
+    return answered
   }
   const released = (): void => capacity?.release()
 
@@ -528,50 +565,44 @@ export function serverWith(
     if (body instanceof Response) return body
     const { request } = body
     const file = options.static ? answerFile(request, options.static, files, pageOf(request)) : null
-    return whenHere(file, (found) => {
-      if (found) return found
-      if (init.state === 'ready') return asked(a, body)
-      return init.ready().then((ready) =>
-        // Closed: the next connection may reach a worker whose `init` has worked.
-        ready ? asked(a, body) : withHeaders(busy(START_RETRY_AFTER), [], true),
-      )
-    })
+    if (file) return whenHere(file, (found) => found ?? started(a, body))
+    return started(a, body)
+  }
+
+  /** The app's answer, once `init` has worked. */
+  function started(a: Arrival, body: LimitedBody): Maybe<Response> {
+    if (init.state === 'ready') return asked(a, body)
+    return init.ready().then((ready) =>
+      // Closed: the next connection may reach a worker whose `init` has worked.
+      ready ? asked(a, body) : withHeaders(busy(START_RETRY_AFTER), [], true),
+    )
   }
 
   /** The app's answer. */
-  function asked(a: Arrival, { request, refused }: LimitedBody): Maybe<Response> {
-    const upgrade = a.connection?.upgradeWebSocket
-    const peer = a.connection?.peer
-    // Written out: a spread copies its fields one by one, for every request.
-    const platform: Platform = {
-      env,
-      ctx: ctxFor(upgrade),
-      waitUntil,
-      timer,
-      clientAddress: a.ip,
-      requestId: a.id,
-      trace: a.trace,
-      host,
-      observe: a.observe,
-      watchBody: internals.watchBody,
-      writeLine: log.writeLine,
-      jsonLog: log.jsonLog,
+  function asked(a: Arrival, body: LimitedBody): Maybe<Response> {
+    try {
+      // A client that has left has no address any more, which the plain one asks for at once.
+      const lazy = new RequestPlatform(hostPart, a)
+      const platform = ownApp ? lazy : lazy[PLAIN_KEY]()
+      const response = handler(body.request, platform)
+      return response instanceof Promise
+        ? response
+            .then((made) => body.refused() ?? made)
+            .catch((e) => body.refused() ?? unhandled(e))
+        : (body.refused() ?? response)
+    } catch (e) {
+      return body.refused() ?? unhandled(e)
     }
-    if (upgrade) platform.upgradeWebSocket = upgrade
-    if (peer) platform.tls = { peer }
-    const response = unlessFailed(
-      () => handler(request, platform),
-      (e) => {
-        const tooLarge = refused()
-        if (tooLarge) return tooLarge
-        logError(log, 'unhandled error', e)
-        return new Response('Internal Server Error', {
-          status: 500,
-          headers: { 'content-type': 'text/plain; charset=utf-8' },
-        })
-      },
-    )
-    return whenHere(response, (made) => refused() ?? made)
+  }
+
+  /** The answer in place of an error that the app did not catch. */
+  function unhandled(e: unknown): Response {
+    if (isLeft(e)) return clientLeft()
+    logError(log, 'unhandled error', e)
+    return new Response('Internal Server Error', {
+      status: 500,
+      headers: { 'content-type': 'text/plain; charset=utf-8' },
+    })
   }
 
   /** A request from its arrival to the answer that goes out. */
@@ -592,16 +623,18 @@ export function serverWith(
     a.timed = import.meta.fyrqoHostProfile !== false && timingAllowed(profile, request)
     if (wantsRoute || a.timed)
       a.observe = { route: wantsRoute, timing: a.timed || slow !== undefined }
-    // An upgraded WebSocket: the host binding finishes the handshake with this object.
-    return whenHere(handle(a), (answered) =>
-      isUpgraded(answered) ? answered : finished(a, answered),
-    )
+    return whenHere(handle(a), finished, a)
   }
 
   /** Counts the answer, compresses it and writes the server's own headers on it. */
-  function finished(a: Arrival, answered: Response): Maybe<Response> {
+  function finished(answered: Response, a: Arrival): Maybe<Response> {
+    // An upgraded WebSocket: the host binding finishes the handshake with this object.
+    if (isUpgraded(answered)) return answered
     const { request } = a
-    const { response: raw, route, entries } = told(answered)
+    const said = told(answered)
+    const raw = said?.response ?? answered
+    if (!marks && !compression && !draining && !a.timed && !a.connection?.over) return raw
+    const { route, entries } = said ?? { route: '', entries: '' }
     if (
       (import.meta.fyrqoHostMetrics !== false || import.meta.fyrqoHostTelemetry !== false) &&
       metrics
@@ -670,7 +703,21 @@ export function serverWith(
 
   const answer = (request: Request, connection?: Connection): Maybe<Response> => {
     inflight++
-    return thenOver(() => serve(request, connection), over)
+    const before = watched + tasks.size
+    let answered: Maybe<Response>
+    try {
+      answered = serve(request, connection)
+    } catch (e) {
+      over()
+      throw e
+    }
+    // Something of it goes on after this turn (the answer, its body, a task). It may ask for the visitor's address once
+    // the host no longer has it.
+    if (answered instanceof Promise || watched + tasks.size !== before)
+      void connection?.remoteAddress
+    if (answered instanceof Promise) return answered.finally(over)
+    over()
+    return answered
   }
   const over = (): void => {
     inflight--
@@ -733,50 +780,4 @@ export function serverWith(
     answer,
     fetch: async (request, connection) => answer(request, connection),
   }
-}
-
-/** A request's span, with the names of OpenTelemetry's HTTP conventions: `{method} {route}` when a route matched. */
-function spanOf(
-  { request, ip, startedAt }: Arrival,
-  trace: TraceContext,
-  route: string,
-  status: number,
-): Parameters<Exporter['record']>[0] {
-  const url = new URL(request.url)
-  const agent = request.headers.get('user-agent')
-  return {
-    trace,
-    name: route ? `${request.method} ${route}` : request.method,
-    start: startedAt,
-    end: nowNanos(),
-    attributes: {
-      'http.request.method': request.method,
-      ...(route ? { 'http.route': route } : {}),
-      'url.path': url.pathname,
-      'url.scheme': url.protocol.slice(0, -1),
-      'server.address': url.hostname,
-      'http.response.status_code': status,
-      ...(ip ? { 'client.address': ip } : {}),
-      ...(agent ? { 'user_agent.original': agent } : {}),
-    },
-    error: status >= 500,
-  }
-}
-
-/** Not found rather than unauthorized or forbidden: what isn't served here doesn't say it exists. */
-const notFound = (): Response => new Response('Not Found', { status: 404 })
-
-function withHeaders(response: Response, set: [string, string][], close: boolean): Response {
-  let out = response
-  const apply = (r: Response): void => {
-    for (const [k, v] of set) r.headers.set(k, v)
-    if (close) r.headers.set('connection', 'close')
-  }
-  try {
-    apply(out)
-  } catch {
-    out = new Response(response.body, response)
-    apply(out)
-  }
-  return out
 }

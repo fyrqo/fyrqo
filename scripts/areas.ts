@@ -55,6 +55,8 @@ export const AREAS = {
     raster: 'raster.ts',
     serial: 'serial.ts',
     keys: 'keys.ts',
+    'keys-server': 'keys-server.ts',
+    left: 'left.ts',
     // What the server and the jobs do once for several requests.
     'shared-run': 'shared-run.ts',
     'standard-schema': 'standard-schema.ts',

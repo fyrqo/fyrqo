@@ -26,6 +26,8 @@ export interface ContextParts {
   url: URL
   path: () => string
   platform: unknown
+  /** The same for the app: made when it reads it, and set when it sets it. */
+  shownPlatform: unknown
   locals: HookContext['locals']
   audit: HookContext['audit']
   defer: HookContext['defer']
@@ -58,7 +60,12 @@ export function requestContext(
       return of.path()
     },
     // Whatever the host passed (or nothing); its shape is the generated `Platform`.
-    platform: hostPlatform(of.platform),
+    get platform() {
+      return hostPlatform(of.shownPlatform)
+    },
+    set platform(platform) {
+      of.shownPlatform = platform
+    },
     tls: platformTls(of.platform),
     locals: of.locals,
     route: NO_ROUTE,
