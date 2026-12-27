@@ -67,25 +67,9 @@ export function handler(
       }
     } else if (pat.type === 'Identifier') inner.set(pat.name, { kind: 'ctx', variable: 'ctx' })
     else {
-      // Ctx.to_value holds data fields only. Opaque capabilities must be accessed directly.
-      if (
-        pat.type !== 'ObjectPattern' ||
-        pat.properties.some((p: Node) => {
-          const key = p.key?.name ?? p.key?.value
-          return (
-            p.computed ||
-            typeof key !== 'string' ||
-            CTX_OPAQUE.has(key) ||
-            key === 'requestId' ||
-            key === 'nonce'
-          )
-        })
-      )
+      if (pat.type !== 'ObjectPattern')
         throw new PortableError(MODULES.contextPattern(), ctx.file, ctx.source, pat.start)
-      const shape = shapeOfName('\0ctx', inner)
-      binds = taking(
-        em.bind(pat, { op: 'rust', code: 'ctx.to_value()' }, inner, { shape, known: 'object' }),
-      )
+      binds = taking(em.bindContext(pat, '\0ctx', inner, false))
     }
   }
   // `route(spec, async (ctx, { params, query, body }) => …)`: the validated input (a method's `before` and a page

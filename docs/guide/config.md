@@ -910,6 +910,8 @@ These can't be changed, and this is why.
 | `DUORYN_TAKE_BACK` | `4294967295` | Between a server and the Duoryn program it starts, which one build writes. |
 | `DUORYN_SAID` | `65536` | Bounds memory only. What is longer is shown all the same, and the reason of a stop is a few lines. |
 | `DUORYN_MARK` | `"\u0001\n"` | Between a server and the Duoryn program it starts, which one build writes. |
+| `DUORYN_FILES` | `"FYRQO_FILES"` | Between a server and the Duoryn program it starts, which one build writes. |
+| `DUORYN_FILE_TABLE` | `"files"` | Names a file in the private folder that the server and its Duoryn program share. |
 | `DUORYN_MAIN` | `"fyrqo-main"` | Names a file of the generated program. No app has a file of that name. |
 | `DUORYN_MOST_WORKERS` | `512` | More than these Duoryn does not start. |
 | `DUORYN_BODY_LIMIT` | `268435456` | More than this Duoryn does not take. `server.limits.bodyBytes` sets less. |

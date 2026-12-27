@@ -60,7 +60,7 @@ export const GET = async () => {
 `
 const ANSWER = ['1649', 'negative']
 
-/** The app with these languages. A Rust server on Windows has no JavaScript beside it for `duo:`. */
+/** The app with these languages. */
 function files(languages: readonly string[]): Record<string, string> {
   return {
     'package.json': '{"name":"shop","private":true,"type":"module"}',
@@ -216,13 +216,12 @@ const ask = async (path) => (await handler(new Request('http://x.dev' + path), {
   test.skipIf(!cargo)(
     'answer in a Rust server',
     async () => {
-      const languages = both.filter((language) => language === 'rust' || !windows)
-      const { dist, lines } = output('rust', files(languages), '', ['--runtime', 'rust'])
+      const { dist, lines } = output('rust', files(both), '', ['--runtime', 'rust'])
       const app = join(dist, 'server', windows ? 'app.exe' : 'app')
-      // Where Duoryn has a native form the server calls the program itself, and no Bun runs.
-      if (duoryn && program) expect(lines.join()).toContain(`lib/sum.duo: program (${system})`)
-      expect(existsSync(join(dist, 'server', 'beside.js'))).toBe(duoryn && !program && !windows)
-      await asked(dist, [app], languages)
+      // Both are a part of the server on every system, so no Bun runs beside it.
+      if (duoryn) expect(lines.join()).toContain('lib/sum.duo: compiled into the server')
+      expect(existsSync(join(dist, 'server', 'beside.js'))).toBe(false)
+      await asked(dist, [app], both)
     },
     2_400_000,
   )

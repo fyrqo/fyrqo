@@ -169,13 +169,13 @@ impl Crossing {
             }
         }
         let locals = ctx.locals.lock().map(|l| l.clone()).unwrap_or_default();
-        for name in told.keys().filter(|name| !locals.contains_key(*name)) {
+        for name in told.keys().filter(|name| !locals.contains_key(name)) {
             calls.push(json!(["local", name]));
         }
         for (name, value) in locals.iter() {
             let value = value.json_tree()?;
-            if told.get(name) != Some(&value) {
-                calls.push(json!(["local", name, value]));
+            if told.get(name.as_str()) != Some(&value) {
+                calls.push(json!(["local", name.as_str(), value]));
             }
         }
         Ok(calls)
@@ -251,7 +251,7 @@ fn ctx_of(v: &Json) -> Ctx {
         peer: v.get("peer").and_then(|p| serde_json::from_value(p.clone()).ok()).map(Arc::new),
     });
     let locals = ctx.locals.lock().map(|l| l.clone()).unwrap_or_default();
-    let locals = locals.iter().filter_map(|(name, value)| Some((name.clone(), value.json_tree().ok()?))).collect();
+    let locals = locals.iter().filter_map(|(name, value)| Some((name.to_string(), value.json_tree().ok()?))).collect();
     ctx.crossing = Some(Box::new(Crossing { lost: object("lost"), locals, cookies, calls: Mutex::default() }));
     ctx
 }

@@ -40,7 +40,7 @@ test('a job module becomes an async run function of the context and the payload'
     'pub async fn f_default(ctx: std::sync::Arc<fyrqo::Ctx>, payload: fyrqo::Value) -> fyrqo::Result<fyrqo::Value>',
   )
   expect(code).toContain('ctx.kv_set(&')
-  expect(code).toContain('.get("job").read("attempt")?')
+  expect(code).toContain('ctx.member("job").read("attempt")?')
 })
 
 test('ctx.jobs calls compile to the Rust context', () => {

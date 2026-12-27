@@ -187,7 +187,7 @@ function openAll(
         let file = false
         limit.begin(request, srv)
         const remoteAddress = behind
-          ? (request.headers.get(PEER_HEADER) ?? undefined)
+          ? request.headers.get(PEER_HEADER) || undefined
           : srv.requestIP(request)?.address
         if (behind) request.headers.delete(PEER_HEADER)
         try {

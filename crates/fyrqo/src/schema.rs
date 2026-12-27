@@ -382,14 +382,14 @@ pub fn form_state(raw: &Value, issues: &[Issue]) -> Value {
             sent.push(k);
             let text = |v: &Value| matches!(v, Value::String(_));
             if text(v) || matches!(v, Value::Array(items) if items.iter().all(text)) {
-                values.insert(k.clone(), v.clone());
+                values.set(k.clone(), v.clone());
             }
         }
     }
     let mut errors = Object::new();
     for i in issues {
         let Some(rest) = i.path.strip_prefix("/body/") else { continue };
-        errors.entry(field_of(rest, &sent)).or_insert_with(|| Value::str(i.message.as_str()));
+        errors.set_new(field_of(rest, &sent).into(), Value::str(i.message.as_str()));
     }
     let list = issues
         .iter()

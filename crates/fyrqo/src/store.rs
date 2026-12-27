@@ -158,7 +158,7 @@ impl Instance {
         let Some(p) = peers.as_mut() else { return };
         p.clock = p.clock.max(m.stamp.t);
         for (name, slot) in self.def.fields {
-            if let Some(v) = data.get(*name)
+            if let Some(v) = data.get(name)
                 && m.stamp.later(p.at.get(name))
             {
                 p.at.insert(*name, m.stamp.clone());
@@ -247,7 +247,7 @@ impl Instance {
         let Value::Object(data) = data else { return };
         self.changing(|slots| {
             for (name, slot) in self.def.fields {
-                if let Some(v) = data.get(*name) {
+                if let Some(v) = data.get(name) {
                     slots.set(*slot, v.clone());
                 }
             }

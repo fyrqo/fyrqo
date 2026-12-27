@@ -2,6 +2,7 @@
 import { expect, test } from 'bun:test'
 import { join, resolve } from 'node:path'
 import { duorynServer } from '../../src/compiler/duoryn/module.ts'
+import { DUORYN_RULES } from '../../src/compiler/duoryn/rules.ts'
 import { NUMBER } from '../../src/compiler/targets/types.ts'
 
 const root = resolve(import.meta.dir, '../..')
@@ -14,9 +15,11 @@ const PRIMES = {
 }
 
 /** The types of the package are not those of an app here, so what the file needs of them stands in it. */
-const TYPES = `interface Ctx { params: { id: string }; url: URL; request: Request }\n`
+const TYPES = `interface Ctx {
+  params: { id: string }; url: URL; request: Request; cookies: { get(name: string): string | undefined }
+}\n`
 
-const SERVER = "import { error, json } from 'fyrqo/server'\n"
+const SERVER = "import { error, json, redirect } from 'fyrqo/server'\n"
 
 /** Compiles these route files together, as asking for types takes most of the time. */
 const compile = (sources: readonly string[]) =>
@@ -47,7 +50,7 @@ export async function POST() { return json({ n: (await primes(9)) + 0 }) }`,
     { method: 'GET', name: 'f_GET', inputs: [] },
     { method: 'POST', name: 'f_POST', inputs: [] },
   ])
-  expect(code).toContain('fn f_GET(_ctx: Asked) -> Result<Response>')
+  expect(code).toContain('fn f_GET(_ctx: Asked) -> Result<Answer>')
   expect(code).toContain('askedParam(_ctx, "id")')
   expect(code).toContain('askedQuery("as")')
   expect(code).toContain('return Err(("\\u0001409 " + "Taken"))')
@@ -59,23 +62,64 @@ test('what has no form is said, with its place', async () => {
   const wrong = [
     'export async function GET(ctx: Ctx) { return json(await ctx.request.json()) }',
     'export const GET = () => json({ at: 1 }, { status: 204 })',
-    "export const GET = () => json({ at: 1 }, { headers: { a: 'b' } })",
-    "export const GET = () => new Response('a')",
+    "export const GET = () => json({ at: 1 }, { headers: { 'content-length': '3' } })",
+    "export const GET = () => json({ at: 1 }, { headers: { a: 'b', A: 'c' } })",
+    'export const GET = () => json({ at: 1 }, { headers: new Headers() })',
+    'export const GET = () => new Response(new Uint8Array(2))',
+    "export const GET = () => new Response('a', { status: 304 })",
+    "export const GET = () => { throw redirect('/a', 200) }",
+    "export const GET = (ctx: Ctx) => json({ at: ctx.cookies.get('a b') ?? '' })",
     "const made = () => () => error(400, 'x')\nexport const GET = made()",
     'export const GET = (ctx: Ctx) => json({ at: ctx.request.url })',
   ]
   const made = await compile(wrong)
   expect(made.endpoints).toEqual([])
-  expect(made.stays.map((e) => e.message.match(/api\/(\d)/)?.[1])).toEqual(
+  expect(made.stays.map((e) => e.message.match(/api\/(\d+)/)?.[1])).toEqual(
     wrong.map((_, i) => String(i)),
   )
 }, 30_000)
 
 test('a file with one endpoint that has no form stays JavaScript as a whole, and the others do not', async () => {
   const { endpoints, stays } = await compile([
-    "export const GET = () => json({ at: 1 })\nexport const POST = () => new Response('a')",
+    'export const GET = () => json({ at: 1 })\nexport const POST = () => new Response(new Uint8Array(2))',
     'export const GET = () => json({ at: 2 })',
   ])
   expect(endpoints.map(({ file }) => file.match(/api\/(\d)/)?.[1])).toEqual(['1'])
   expect(stays.map(({ file }) => file.match(/api\/(\d)/)?.[1])).toEqual(['0'])
+}, 30_000)
+
+test('an endpoint names headers, answers with a text, redirects and reads a cookie', async () => {
+  const { code, stays } = await compile([
+    `export const GET = (ctx: Ctx) => {
+  if (ctx.url.searchParams.get('to')) return redirect('/there')
+  const a = ctx.cookies.get('a')
+  if (!a) throw error(401, 'Who?')
+  return new Response(a, { headers: { 'Content-Type': 'text/csv', 'x-a': a } })
+}
+export const DELETE = () => new Response(null, { status: 204 })`,
+  ])
+  expect(stays).toEqual([])
+  expect(code).toContain('redirected(303, "/there")')
+  expect(code).toContain('withHeaders(textAnswer(200, ')
+  expect(code).toContain('["content-type", "x-a"]')
+  expect(code).toContain('return Ok(emptyAnswer(204))')
+  // Whoever keeps answers has to know that a cookie was in it, also of an error.
+  expect(code).toContain('var _sent = false')
+  expect(code).toContain('return Err(thrownFor(')
+}, 30_000)
+
+test('every rule about endpoints has an example, which it refuses', async () => {
+  const rules = DUORYN_RULES.filter((rule) => rule.example?.in === 'endpoint')
+  expect(rules.length).toBeGreaterThan(0)
+  const made = await duorynServer(
+    root,
+    new Map(
+      rules.map((rule, i) => [
+        join(root, `src/routes/api/${i}/+server.ts`),
+        rule.example?.code ?? '',
+      ]),
+    ),
+    [],
+  )
+  expect(made.stays.map((e) => e.rule)).toEqual(rules)
 }, 30_000)

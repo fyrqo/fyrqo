@@ -1,12 +1,13 @@
 /** The methods of a list that call a function for each item, in Duoryn. */
 
 import type { Step } from '../targets/form.ts'
-import { FLAG, listOf, maybe, missing, NUMBER, type Type } from '../targets/types.ts'
+import { FLAG, listOf, maybe, missing, type Type } from '../targets/types.ts'
 import { itemsOf, originOf } from './origin.ts'
 import type { Code, Loop, Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { braces, nameIn, passed, statements } from './steps.ts'
 import { iterated, type Of, there } from './values.ts'
+import { wholeNumber } from './whole.ts'
 
 /** The type of the parameter that holds the helper `name`, as TypeScript has it. */
 function paramType(p: Printer, takes: readonly Step[], name: string): Type | undefined {
@@ -52,7 +53,7 @@ export function each(p: Printer, value: Of<'each'>, want: Type | undefined): Cod
       p.fresh(nameIn(takes, helpers.index, 'at')),
     ]
     p.hold(helpers.item, { code: item, type: type.of, ...originOf(list) })
-    p.hold(helpers.index, { code: index, type: NUMBER })
+    p.hold(helpers.index, wholeNumber(index))
     if (total && helpers.total)
       p.hold(helpers.total, p.variable(helpers.total, total.name, total.type))
     const before = p.leaves
@@ -138,12 +139,12 @@ function long(p: Printer, way: string, callback: Callback): Code {
         code: run(
           p,
           { ...callback, index },
-          [`var ${out} = (-1.0)`],
+          [`var ${out} = (-1)`],
           [`if ${gives.code} ${braces([`${out} = ${index}`, 'break'])}`],
           out,
         ),
       }
-      return { code, type: NUMBER }
+      return wholeNumber(code)
     }
     case 'flatMap': {
       if (gives.type.is !== 'list')
@@ -166,12 +167,12 @@ function run(
   out: string,
 ): string {
   const all = p.fresh('list')
-  const counts = index ? [`${index} = (${index} + 1.0)`] : []
+  const counts = index ? [`${index} += 1`] : []
   return p.block(
     [
       `let ${all} = ${list.code}`,
       ...starts,
-      ...(index ? [`var ${index} = 0.0`] : []),
+      ...(index ? [`var ${index} = 0`] : []),
       `for ${item} in ${all} ${braces([...takes, ...body, ...counts])}`,
       ...passed(loop),
     ],

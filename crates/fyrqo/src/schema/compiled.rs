@@ -88,9 +88,9 @@ pub fn object(
         if strict {
             error(issues, &Path::Key(path, key), "Unknown property");
         } else if let Some(check) = extra {
-            out.insert(key.clone(), check(value, &Path::Key(path, key), issues, strings));
+            out.set(key.clone(), check(value, &Path::Key(path, key), issues, strings));
         } else {
-            out.insert(key.clone(), value.clone());
+            out.set(key.clone(), value.clone());
         }
     }
     Value::Object(Arc::new(out))
