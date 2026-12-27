@@ -4,6 +4,7 @@
  * are no keys to write. On the server the locale comes from the request (the render scope); in
  * the browser from a signal, so islands re-render their text when it changes.
  */
+import { LANG } from '#config/defaults'
 import { I18N_KEY, SWAP_KEY } from '#config/keys'
 import { escapeMessage } from '#config/text'
 import { currentScope, Signal } from '#core'
@@ -48,6 +49,8 @@ export interface I18nState {
   locale: string
   /** Message id → translation (`null`: the source). */
   catalog: readonly (Entry | null)[] | undefined
+  /** The id of a text of `i18n.content`, by its key. Only a server has them. */
+  find?: (key: string) => number | undefined
   /** `http:` or `https:`, for links to another locale's domain. */
   protocol: string
   /** The app's link rules (the server's options, so links don't depend on the bundle's define). */
@@ -57,6 +60,7 @@ export interface I18nState {
 /** Key of the request's `I18nState` in the render scope. */
 export { I18N_KEY }
 
+declare const __FYRQO_BROWSER__: true | undefined
 declare const __FYRQO_I18N_PATHS__: boolean
 declare const __FYRQO_I18N_PAGES__: boolean
 declare const __FYRQO_I18N__: I18nConfig | undefined
@@ -72,7 +76,7 @@ const config: I18nConfig | undefined = (() => {
 /** Every locale with its own name, in config order. */
 export const locales: readonly LocaleInfo[] = config?.locales ?? []
 const codes = locales.map((l) => l.code)
-const source = config?.source ?? ''
+const source = config?.source ?? LANG
 const links = config && { ...config, codes }
 
 const server = (): I18nState | undefined =>
@@ -84,13 +88,13 @@ const loaded = globalThis as { __fyrqo_i18n?: Record<string, Record<number, Entr
 
 let active: Signal<string> | undefined
 const current = (): Signal<string> => {
-  active ??= new Signal(
-    codes.includes(document.documentElement.lang) ? document.documentElement.lang : source,
-  )
+  const { lang } = document.documentElement
+  // Without `i18n` the document has the app's one language.
+  active ??= new Signal((config ? codes.includes(lang) : lang) ? lang : source)
   return active
 }
 
-/** The current locale: the request's on the server, a signal in the browser. */
+/** The current locale: the request's (`ctx.locale`) on the server, a signal in the browser. Without `i18n`: `app.lang`. */
 export function locale(): string {
   return server()?.locale ?? (browser ? current().value : source)
 }
@@ -116,15 +120,26 @@ export interface MessageCatalog {
   messages: Readonly<Record<string, Entry>>
 }
 
-/** Declare a literal in static data. Call `resolveMessage` while rendering or with an explicit catalog. */
+/**
+ * Declare a text for `resolveMessage`: a literal, or a value from a document that `i18n.content` names. Call
+ * `resolveMessage` while rendering or with an explicit catalog.
+ */
 export function message(text: string, context?: string): DeferredMessage {
   const source = escapeMessage(text)
   return { source, key: context ? `${context}\u0004${source}` : source }
 }
 
-/** Resolve in the current render scope, or independently against one exported catalog. */
+/**
+ * Resolve in the current request's language, or independently against one exported catalog. A text from a document
+ * (`i18n.content`) is found on the server: give an island the result as a prop.
+ */
 export function resolveMessage(value: DeferredMessage, catalog?: MessageCatalog): string {
-  if (!catalog && value.id !== undefined) return t(value.id, value.source)
+  if (!catalog) {
+    const id =
+      value.id ??
+      (typeof __FYRQO_BROWSER__ === 'undefined' ? server()?.find?.(value.key) : undefined)
+    if (id !== undefined) return t(id, value.source)
+  }
   const text =
     catalog && Object.hasOwn(catalog.messages, value.key) ? catalog.messages[value.key] : undefined
   return plain(parts(typeof text === 'string' ? text : value.source))

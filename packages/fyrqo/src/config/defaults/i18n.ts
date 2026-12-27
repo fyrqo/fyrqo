@@ -39,6 +39,8 @@ export const I18N_FUZZY_PAIRS = 16_384
 export const I18N_FUZZY_CELLS = 4_000_000
 /** Width `.po` lines are wrapped at, as gettext's own tools do. */
 export const I18N_PO_WIDTH = 79
+/** How many texts without a catalog entry a running server names: more would fill the log. */
+export const I18N_REPORTS = 50
 /** Languages written right to left, for runtimes without `Intl.Locale#getTextInfo`. */
 export const I18N_RTL = [
   'ar',

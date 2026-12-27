@@ -32,6 +32,7 @@ import {
 import {
   htmlLang,
   type I18nRuntime,
+  localeState,
   pageMark,
   preferenceAttrs,
   readPreferences,
@@ -94,6 +95,7 @@ function pageScope(
   // The request's map itself, not a copy: a request renders one page at a time (an error page only after the
   // page's render has ended), and each render starts its own state.
   const data = currentScope()?.data ?? new Map<unknown, unknown>([[URL_KEY, ctx.url]])
+  if (!data.has(I18N_KEY)) data.set(I18N_KEY, localeState(app, ctx))
   data.set(STATE_KEY, new Map())
   renderCtx.scope = { data }
   if (i18n || prefs) {
@@ -101,12 +103,6 @@ function pageScope(
     if (i18n) {
       const { o, rt } = i18n
       const locale = ctx.locale
-      data.set(I18N_KEY, {
-        locale,
-        catalog: o.catalogs[locale],
-        protocol: ctx.url.protocol,
-        links: rt.linkOptions(o),
-      })
       renderCtx.resolveCatalog = (id) => app.manifest.i18n?.[id]?.[locale]
       if (head.title !== undefined) head.title = translateHead(o, locale, head.title)
       if (head.description !== undefined)
@@ -116,7 +112,7 @@ function pageScope(
           m.content === undefined ? m : { ...m, content: translateHead(o, locale, m.content) },
         )
       extras.html = ` ${htmlLang(o, locale)}`
-      const path = rt.splitPrefix(rt.linkOptions(o) as never, ctx.url.pathname)[1]
+      const path = rt.splitPrefix(rt.linkOptions(o), ctx.url.pathname)[1]
       if (status < 400)
         extras.seo = seoTags(
           o,

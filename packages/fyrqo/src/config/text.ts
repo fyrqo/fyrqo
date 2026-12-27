@@ -29,6 +29,10 @@ const CHARS: Record<string, string> = {
 export const unescapeHtml = (html: string): string =>
   html.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => CHARS[e] ?? e)
 
+/** Whether a value of a document is language: it has a letter and is not an address. */
+export const isLanguage = (text: string): boolean =>
+  /\p{L}/u.test(text) && !/^(?:\/|(?:https?|mailto|tel|data):)/i.test(text)
+
 /** The first items of a list for a message, and how many more there are: `/a, /b and 7 more`. */
 export function firstOf(items: readonly string[], shown = 5): string {
   const more = items.length - shown

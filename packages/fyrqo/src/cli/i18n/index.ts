@@ -41,6 +41,8 @@ export interface AppMessage extends SourceMessage {
   locales?: string[]
   /** Content with an explicit page scope takes precedence over module reachability. */
   routes?: string[]
+  /** A document of `i18n.content` has it: the server finds it by its text. */
+  content?: true
 }
 
 /** What a build knows about the app's messages. */
@@ -100,6 +102,7 @@ export function localizeOptions(
       componentAttributes: attributes,
       ...(i18n.routing === 'query' ? { queryParam: i18n.queryParam } : {}),
       scripts: declared,
+      ...(i18n.content.length ? { content: true } : {}),
       ...(lang && lang !== i18n.source ? { lang } : {}),
     }
   }
@@ -298,7 +301,11 @@ export function extract(config: ResolvedConfig, i18n: ResolvedI18n, only?: Route
     for (const w of found.warnings ?? [])
       warnings.push({ reference: `${ref}:${w.line}`, text: w.text })
   }
-  for (const { file, message, routes } of contentMessages(config, i18n)) add(file, message, routes)
+  for (const { file, message, routes } of contentMessages(config, i18n)) {
+    add(file, message, routes)
+    const known = byKey.get(message.key)
+    if (known) known.content = true
+  }
   const messages = [...byKey.values()]
   const ids = new Map(messages.map((m, i) => [m.key, i]))
   return { messages, attributes, deferred, ids, warnings }
@@ -562,6 +569,12 @@ export function headIds(messages: AppMessage[]): Record<string, number> {
   return out
 }
 
+/** Texts of `i18n.content` → message id: code reads them from data, so they get no id where they are used. */
+export function contentIds(messages: AppMessage[]): Record<string, number> | undefined {
+  const ids = messages.flatMap((m, id): [string, number][] => (m.content ? [[m.key, id]] : []))
+  return ids.length ? Object.fromEntries(ids) : undefined
+}
+
 function publication(i18n: ResolvedI18n) {
   const pages = Object.entries(i18n.pages)
   return pages.length ? { pages: pages.map(([path, page]) => ({ ...page, path })) } : {}
@@ -575,6 +588,7 @@ export function appI18nOptions(
   script: string | undefined,
   unlocalized: string[] = [],
   pathTranslations?: I18nOptions['pathTranslations'],
+  texts?: Record<string, number>,
 ): I18nOptions {
   return {
     source: i18n.source,
@@ -601,6 +615,7 @@ export function appI18nOptions(
     redirectStatus: i18n.redirectStatus,
     catalogs,
     head,
+    ...(texts ? { texts } : {}),
     ...(script ? { script } : {}),
   }
 }

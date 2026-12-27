@@ -1,7 +1,8 @@
 /** A request's scope: what everything that works for it shares, and whose error it is that nobody caught there. */
-import { END_KEY, SESSION_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
+import { END_KEY, I18N_KEY, SESSION_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
 import type { App, HookContext } from './app-types.ts'
 import { waitUntil } from './cache.ts'
+import { localeState } from './i18n.ts'
 import { endRequest } from './request-end.ts'
 import { withCookie } from './responses.ts'
 import { requestScope, runInRequest } from './runtime.ts'
@@ -60,6 +61,7 @@ export async function inRequest(
 ): Promise<Response> {
   const data = new Map<unknown, unknown>()
   data.set(URL_KEY, at.ctx.url)
+  data.set(I18N_KEY, localeState(at.app, at.ctx))
   data.set(STORES_KEY, new Map())
   data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(platform, task))
   const ends = loaded ? new Set<() => void>() : undefined

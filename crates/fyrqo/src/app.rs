@@ -2693,6 +2693,7 @@ impl Inner {
             .with_props_warn(self.options.islands.as_ref().and_then(|i| i.props_warn))
             .with_image_options(self.image_options.clone())
             .with_page(page, prefs)
+            .with_lang(self.options.lang.as_deref())
             .with_stores(ctx.stores());
         let outlet = self.options.client_navigation().is_some();
         let params = cv.get("params");
@@ -2851,6 +2852,7 @@ impl Inner {
                 i18n: i18n.clone(),
                 locale: locale.to_string(),
                 protocol: ctx.url.protocol.clone(),
+                report: prerender || self.dev(),
             });
         } else {
             x.html = format!(" lang=\"{}\"", escape(self.options.lang.as_deref().unwrap_or(d::LANG)));
