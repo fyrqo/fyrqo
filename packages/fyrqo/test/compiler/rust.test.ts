@@ -754,7 +754,7 @@ export default function P(props: { n: number; g: string }) {
 test('messages need a render context: loaders use ctx.locale', () => {
   const code = emit(`export function loader(ctx) { return { lang: ctx.locale } }
 export default function P() { return <p /> }`)
-  expect(code).toContain('ctx.to_value().get("locale")')
+  expect(code).toContain('ctx.member("locale")')
   expect(() =>
     emit(`import { t } from '@fyrqo/i18n'
 export function loader() { return { x: t(1, "Hi") } }
@@ -1282,7 +1282,7 @@ test('plugin rules, plugins, onStart / onStop (RFC 0031) and ready: wired only w
   // A method with rules and no hooks is the plain handler.
   expect(app.code).not.toContain('with_hooks')
   // `ctx.tenant`: what the plugins derived, read as any ctx key.
-  expect(app.code).toContain('.get("tenant")')
+  expect(app.code).toContain('ctx.member("tenant")')
   expect(app.code).toContain(
     'b = b.on_start_ctx(fyrqo::jobs::job_fn(|c, v| async move { Ok(m_src_hooks::f_onStart(c, v).await?) }));',
   )
@@ -1369,7 +1369,6 @@ test('Rust refuses unresolved route exports instead of dropping them', () => {
 test('context capabilities cannot silently become missing data in portable code', () => {
   for (const body of [
     'const s = ctx.session',
-    'const {session} = ctx',
     'const c = ctx.kvs.cache',
     'const h = ctx.request.headers',
     'return helper(ctx)',
@@ -1378,8 +1377,9 @@ test('context capabilities cannot silently become missing data in portable code'
   ]) {
     fails(`function helper(c){return c}; export async function loader(ctx){${body}}`, /ctx|context/)
   }
-  fails("export function guard({session}) { return session.get('allowed') }", /context/)
-  expect(emit('export function loader({params}) { return params }')).toContain('ctx.to_value()')
+  expect(emit('export function loader({params}) { return params }')).toContain(
+    'ctx.member("params")',
+  )
 })
 test('portable server rendering keeps values from untrack and data props beginning with on', () => {
   const code = emit(`import { untrack } from 'fyrqo'

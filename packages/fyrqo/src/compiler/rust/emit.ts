@@ -66,6 +66,7 @@ import {
   contextMember,
   contextName,
   fieldIn,
+  isHeld,
   isPartial,
   memberName,
   refusal,
@@ -1405,11 +1406,16 @@ export class Emitter {
   }
 
   /** `const { url, requestId } = ctx`: each name is the member of the context it stands for. */
-  private bindContext(pat: Node, ctx: string, scope: Scope, mutable: boolean): Step[] {
+  bindContext(pat: Node, ctx: string, scope: Scope, mutable: boolean): Step[] {
     const taken: Node[] = pat.properties
     return taken.flatMap((prop) => {
       const key: unknown = prop.computed ? undefined : (prop.key?.name ?? prop.key?.value)
       if (typeof key !== 'string') return this.fail(prop, CONTEXT.nameMembers())
+      if (isHeld(key)) {
+        if (prop.value.type !== 'Identifier') return this.fail(prop.value, LANGUAGE.nameKey(key))
+        scope.set(prop.value.name, { kind: 'field', name: key })
+        return []
+      }
       const member = contextMember(ctx, key, prop)
       return this.bind(prop.value, this.value(member, scope), scope, {
         mutable,

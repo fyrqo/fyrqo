@@ -65,7 +65,7 @@
     "recipes": {"about":"an isolated app for optional database and identity integrations","modules":7,"files":23},
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":138},
     "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":121},
-    "ci": {"about":"the workflows, the dependency updates, the changesets and the git hooks","modules":4,"files":30},
+    "ci": {"about":"the workflows, the dependency updates, the changesets and the git hooks","modules":4,"files":31},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":13},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":6,"files":26}
   },
@@ -805,6 +805,7 @@
     ".changeset/beside-buffer.md": {"module":".changeset"},
     ".changeset/config.json": {"module":".changeset"},
     ".changeset/constant-as-json-has-it.md": {"module":".changeset"},
+    ".changeset/context-by-name-in-rust.md": {"module":".changeset"},
     ".changeset/data-keeps-a-field.md": {"module":".changeset"},
     ".changeset/deep-constant.md": {"module":".changeset"},
     ".changeset/duoryn-in-rust.md": {"module":".changeset"},

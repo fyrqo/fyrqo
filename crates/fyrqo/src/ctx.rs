@@ -669,28 +669,30 @@ impl Ctx {
     }
     /// As a JS object, for compiled TS (`{ params, url, locals, ... }`).
     pub fn to_value(&self) -> Value {
+        const OWN: [&str; 9] = ["params", "url", "path", "locals", "route", "search", "locale", "job", "tls"];
         // What the plugins derived first: a key of the context's own is never one of theirs (`derive` refuses it).
         let derived: Vec<(String, Value)> = self
             .derived
             .lock()
             .map(|d| d.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
             .unwrap_or_default();
-        Value::object(
-            derived.into_iter().chain(
-                [
-                    ("params", self.params_value()),
-                    ("url", self.url.to_value()),
-                    ("path", Value::str(self.path())),
-                    ("locals", Value::Object(Arc::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()))),
-                    ("route", self.route_value()),
-                    ("search", self.search()),
-                    ("locale", Value::str(self.locale.as_str())),
-                    ("job", self.job.as_ref().map_or(Value::Undefined, crate::jobs::JobInfo::to_value)),
-                    ("tls", self.tls_value()),
-                ]
-                .map(|(k, v)| (k.to_string(), v)),
-            ),
-        )
+        Value::object(derived.into_iter().chain(OWN.map(|name| (name.to_string(), self.member(name)))))
+    }
+
+    /// One member of [`Ctx::to_value`], for compiled TS that reads or takes it alone.
+    pub fn member(&self, name: &str) -> Value {
+        match name {
+            "params" => self.params_value(),
+            "url" => self.url.to_value(),
+            "path" => Value::str(self.path()),
+            "locals" => Value::Object(Arc::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default())),
+            "route" => self.route_value(),
+            "search" => self.search(),
+            "locale" => Value::str(self.locale.as_str()),
+            "job" => self.job.as_ref().map_or(Value::Undefined, crate::jobs::JobInfo::to_value),
+            "tls" => self.tls_value(),
+            _ => self.derived.lock().ok().and_then(|d| d.get(name).cloned()).unwrap_or_default(),
+        }
     }
 
     /// `ctx.tls.peer`: the client certificate of a mutual-TLS connection, verified against `server.tls.clientCa`.

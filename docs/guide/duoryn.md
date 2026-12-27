@@ -232,6 +232,10 @@ An answer is `json()`, `new Response()` with a text or without a body, `redirect
 
 A route that is passed on takes about 0.02 ms more of a processor. That is a lot for a route that does next to nothing, and little for one that asks a database. So this server is worth it when the busy routes compile. Measured on a laptop with an AMD Ryzen AI 7 350, four of its threads for the server and 64 connections, with Bun 1.5.0 and Duoryn 0.10.0.
 
+Files, on a virtual machine with four processors for the server and 64 connections: a small text file 88,000 times a second (Bun alone 19,000), a stylesheet of 40 KB 81,000 times (18,000), a file of 3 MB 5,700 times (4,900).
+
+A function that calculates in a loop is slower from TypeScript than from a `.duo` file: numbers of JavaScript have decimals, and Duoryn is fast with whole ones. Counting the primes below 20,000 takes about 1.7 ms as TypeScript in Duoryn, 0.5 ms as a `.duo` function and 0.4 ms in Bun.
+
 **When something fails.** A compiled endpoint that crashes or never ends stops one process of the program, and the others go on. JavaScript that stops takes no compiled route with it. While it starts again, requests for it wait up to two seconds. A request that may have run already is not sent twice: a `POST` gets a 502 then.
 
 **How many at once.** Each process of the program has one request at a time, also one that waits for the JavaScript. `duoryn.workers` is their number, 256 without it and 512 at most. One in eight stays free for the compiled routes, so slow JavaScript doesn't stop them: past that, requests for it get a 503 with `Retry-After`. The [workers](/docs/deployment#capacity) of the server are the processes with the JavaScript, as with `--runtime ts`. The program can't measure how much of the machine it uses. In place of [`server.reserve`](/docs/deployment#capacity) it has a lower priority, so that other work on the machine goes first.

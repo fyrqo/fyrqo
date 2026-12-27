@@ -83,7 +83,13 @@ const HELPERS = {
    * taken away until less than `_b` is left. No step of that rounds.
    */
   js_remainder: {
+    // First what loops count with: whole numbers above zero.
     code: `private fn js_remainder(_a: Float, _b: Float) -> Float {
+    if _a > 0.0 && _b >= 1.0 && _a <= 9007199254740991.0 && _b <= 9007199254740991.0 {
+        let _i = _a.toInt()
+        let _j = _b.toInt()
+        if toFloat(_i) == _a && toFloat(_j) == _b { return toFloat(_i % _j) }
+    }
     if _a - _a != 0.0 || _b != _b || _b == 0.0 { return 0.0 / 0.0 }
     let _y = abs(_b)
     var _x = abs(_a)
