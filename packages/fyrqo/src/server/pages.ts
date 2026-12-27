@@ -2,6 +2,7 @@
 import { LANG, RENDER_TIMEOUT } from '#config/defaults'
 import { errorJson, isBodyless } from '#config/http'
 import { I18N_KEY, PREFS_KEY, PROMISES_KEY, STATE_KEY, URL_KEY } from '#config/keys'
+import { type Maybe, whenHere } from '#config/maybe'
 import type { TrailingSlash } from '#config/paths'
 import { currentScope, isThenable, type JSX, Suspense } from '#core'
 import {
@@ -61,7 +62,7 @@ import {
   island,
   type RenderContext,
   RenderTimeoutError,
-  renderToStream,
+  renderShell,
   renderToStringAsync,
   SSRNode,
 } from './runtime.ts'
@@ -147,30 +148,30 @@ function pageScope(
  * Runs the loaders at once and waits for their data. The first that fails or answers, thrown or returned, ends the
  * wait. A loader that returns a plain value adds no promise.
  */
-async function loadAll(
-  loaders: readonly (() => unknown)[],
-  promises: PagePromises,
-): Promise<unknown[]> {
+function loadAll(loaders: readonly (() => unknown)[], promises: PagePromises): Maybe<unknown[]> {
   const running: unknown[] = []
+  let waits = false
   const data = (out: unknown): unknown => promises.hear(dataOf(out))
   try {
     for (const load of loaders) {
       const out = load()
-      running.push(isThenable(out) ? out.then(data) : data(out))
+      const later = isThenable(out)
+      waits ||= later
+      running.push(later ? out.then(data) : data(out))
     }
   } catch (e) {
     // Answered at once: nobody waits for the loaders already running, so a failure of theirs has no other handler.
     void Promise.allSettled(running)
     throw e
   }
-  return Promise.all(running)
+  return waits ? Promise.all(running) : running
 }
 
 /**
  * Runs layout loaders (and the leaf's) in parallel, then renders the document. `leafLoads`: the leaf has a loader
  * of its own (an error page's data is its props), so that `load` is timed only when a loader ran.
  */
-async function renderTree(
+function renderTree(
   pages: PageContext,
   leaf: { head?: unknown },
   layouts: LayoutModule[],
@@ -181,12 +182,13 @@ async function renderTree(
   leafLoads: boolean,
   view: (data: unknown) => unknown,
   promises: PagePromises,
-): Promise<Response> {
+): Maybe<Response> {
   const loading = () => loadAll([...layouts.map((l) => () => l.loader?.(ctx)), loadLeaf], promises)
   const loads = leafLoads || layouts.some((l) => l.loader !== undefined)
-  const results = await (loads ? timed(ctx.request, 'load', loading) : loading())
-  return timed(ctx.request, 'render', () =>
-    renderDocument(pages, leaf, layouts, ctx, headers, status, view, results, promises),
+  return whenHere(loads ? timed(ctx.request, 'load', loading) : loading(), (results) =>
+    timed(ctx.request, 'render', () =>
+      renderDocument(pages, leaf, layouts, ctx, headers, status, view, results, promises),
+    ),
   )
 }
 
@@ -195,19 +197,19 @@ function withPromises(
   pages: PageContext,
   ctx: RequestContext,
   status: number,
-  page: (promises: PagePromises) => Promise<Response>,
-): Promise<Response> {
+  page: (promises: PagePromises) => Maybe<Response>,
+): Maybe<Response> {
   const promises = new PagePromises((e) => {
     // `error(404)` or a redirect is an answer, not a failure, and nobody is left to give it to.
     if (e instanceof HttpError || e instanceof Response) return
     pages.report(e, ctx, 'stream', status, 'a promise failed that the page did not show')
   })
   currentScope()?.data.set(PROMISES_KEY, promises)
-  return promises.during(page(promises))
+  return promises.during(() => page(promises))
 }
 
 /** The document of a page whose loaders have run (`results`: the layouts' data, then the leaf's). */
-async function renderDocument(
+function renderDocument(
   pages: PageContext,
   leaf: { head?: unknown },
   layouts: LayoutModule[],
@@ -217,7 +219,7 @@ async function renderDocument(
   view: (data: unknown) => unknown,
   results: unknown[],
   promises: PagePromises,
-): Promise<Response> {
+): Maybe<Response> {
   const { app, dev, slashes, report, i18n } = pages
   const head: HeadData = {}
   for (const [i, l] of layouts.entries()) resolveHead(l, ctx, results[i], head)
@@ -272,50 +274,37 @@ async function renderDocument(
   // `css.split`: the route's own stylesheet (an error page under a route links it too).
   const own = ctx.route.id === null ? undefined : app.manifest.routeCss?.[ctx.route.id]
   // Prerendering (static files) waits for everything: the file must be complete HTML.
-  if (prerender) {
-    const body = await renderToStringAsync(render, renderCtx, timeout)
+  const path = ctx.url.pathname
+  const whole = (body: string): Response => {
     const state = renderCtx.scope ? collectState(renderCtx.scope) : null
     const { islands } = renderCtx
     return htmlResponse(
-      document(app, head, body, islands, state, extras, ctx.url.pathname, ctx.nonce, own, true),
+      document(app, head, body, islands, state, extras, path, ctx.nonce, own, prerender),
       status,
       headers,
     )
   }
-  const stream = await renderToStream(render, renderCtx, {
+  if (prerender) return renderToStringAsync(render, renderCtx, timeout).then(whole)
+  const stream = renderShell(render, renderCtx, {
     ...timeout,
     onError: (e, id) => pages.report(e, ctx, 'stream', status, `streamed region ${id} failed`),
   })
-  if (!stream.streaming) {
-    const state = renderCtx.scope ? collectState(renderCtx.scope) : null
-    return htmlResponse(
-      document(
-        app,
-        head,
-        stream.shell,
-        renderCtx.islands,
-        state,
-        extras,
-        ctx.url.pathname,
-        ctx.nonce,
-        own,
-      ),
-      status,
-      headers,
-    )
-  }
-  return streamResponse(
-    app,
-    head,
-    { ...stream, chunks: promises.streaming(stream.chunks) },
-    renderCtx,
-    status,
-    headers,
-    extras,
-    ctx.url.pathname,
-    ctx.nonce,
-    own,
-    (e) => report(e, ctx, 'stream', status, 'streaming failed'),
+  return whenHere(stream, (stream) =>
+    stream.streaming
+      ? streamResponse(
+          app,
+          head,
+          { ...stream, chunks: promises.streaming(stream.chunks) },
+          renderCtx,
+          status,
+          headers,
+          extras,
+          path,
+          ctx.nonce,
+          own,
+          (e) => report(e, ctx, 'stream', status, 'streaming failed'),
+        )
+      : whole(stream.shell),
   )
 }
 
@@ -328,14 +317,35 @@ export function renderPage(
   loading: LoadingModule | undefined,
   /** `Cache-Control` from the route's rules, else the framework's default for pages. */
   cache: string | undefined,
-): Promise<Response> {
+): Maybe<Response> {
   return withPromises(pages, ctx, 200, (promises) =>
     answerPage(pages, page, layouts, ctx, headers, loading, cache, promises),
   )
 }
 
+/** What the page's action makes of a post: the page's `form`, and its status. */
+async function runAction(
+  { csrf, trusted }: PageContext,
+  page: PageModule,
+  ctx: RequestContext,
+  headers: Headers,
+  promises: PagePromises,
+): Promise<{ form: unknown; status: number }> {
+  if (!page.action) throw refusal(headers, 405, 'Method Not Allowed', { allow: 'GET, HEAD' })
+  if (csrf && crossSite(ctx, trusted)) {
+    ctx.audit('csrf.refused', { path: ctx.url.pathname })
+    throw refusal(headers, 403, 'Cross-site form submission')
+  }
+  // An action made with `implement()` or `route()` validates the post: invalid input renders the page again,
+  // with the values and field errors as `form`, and a 400 (RFC 0019).
+  const submit = page.action['~submit']
+  const outcome = submit ? await submit(ctx) : { value: await page.action(ctx) }
+  if ('invalid' in outcome) return { form: outcome.invalid, status: 400 }
+  return { form: promises.hear(dataOf(outcome.value)), status: 200 }
+}
+
 /** Runs the page's action for a post, then renders it. */
-async function answerPage(
+function answerPage(
   pages: PageContext,
   page: PageModule,
   layouts: LayoutModule[],
@@ -344,36 +354,11 @@ async function answerPage(
   loading: LoadingModule | undefined,
   cache: string | undefined,
   promises: PagePromises,
-): Promise<Response> {
-  const { csrf, trusted } = pages
-  let form: unknown
-  let status = 200
-  const method = ctx.request.method
-  if (method !== 'GET' && method !== 'HEAD') {
-    if (!page.action) throw refusal(headers, 405, 'Method Not Allowed', { allow: 'GET, HEAD' })
-    if (csrf && crossSite(ctx, trusted)) {
-      ctx.audit('csrf.refused', { path: ctx.url.pathname })
-      throw refusal(headers, 403, 'Cross-site form submission')
-    }
-    // An action made with `implement()` or `route()` validates the post: invalid input renders the page again,
-    // with the values and field errors as `form`, and a 400 (RFC 0019).
-    const submit = page.action['~submit']
-    const outcome = submit ? await submit(ctx) : { value: await page.action(ctx) }
-    if ('invalid' in outcome) {
-      form = outcome.invalid
-      status = 400
-    } else form = promises.hear(dataOf(outcome.value))
-  }
-  const response = await renderTree(
-    pages,
-    page,
-    layouts,
-    ctx,
-    headers,
-    status,
-    () => page.loader?.(ctx),
-    page.loader !== undefined,
-    (data) => {
+): Maybe<Response> {
+  const { method } = ctx.request
+  const view =
+    (form: unknown) =>
+    (data: unknown): unknown => {
       // `search` only for pages with a schema: page islands serialize their props.
       const props = {
         params: ctx.params,
@@ -389,7 +374,7 @@ async function answerPage(
           'client:only': loading ? () => loading.default() : true,
         } as never)
       // A page that is an island is the page itself, on screen from the start: it comes to life at load.
-      const view = (): unknown => c(page.default, { ...props, 'client:load': true } as never)
+      const shown = (): unknown => c(page.default, { ...props, 'client:load': true } as never)
       // With a `+loading` page, a page that waits for data streams: layouts and the
       // loading page first, the page when its data arrives.
       return loading
@@ -399,19 +384,36 @@ async function answerPage(
               return loading.default() as JSX.Element
             },
             get children() {
-              return view as JSX.Element
+              return shown as JSX.Element
             },
           })
-        : view()
-    },
-    promises,
-  )
-  if (!response.headers.has('cache-control')) {
-    response.headers.set('cache-control', cache ?? pageCache(response))
-    // Only the framework's default: a `headers` rule in the config may replace it (`page.cache` too).
-    defaulted.set(response, new Set(['cache-control']))
-  }
-  return response
+        : shown()
+    }
+  const render = ({ form, status }: { form: unknown; status: number }): Maybe<Response> =>
+    renderTree(
+      pages,
+      page,
+      layouts,
+      ctx,
+      headers,
+      status,
+      () => page.loader?.(ctx),
+      page.loader !== undefined,
+      view(form),
+      promises,
+    )
+  const reads = method === 'GET' || method === 'HEAD'
+  const answer = reads
+    ? render({ form: undefined, status: 200 })
+    : runAction(pages, page, ctx, headers, promises).then(render)
+  return whenHere(answer, (response) => {
+    if (!response.headers.has('cache-control')) {
+      response.headers.set('cache-control', cache ?? pageCache(response))
+      // Only the framework's default: a `headers` rule in the config may replace it (`page.cache` too).
+      defaulted.set(response, new Set(['cache-control']))
+    }
+    return response
+  })
 }
 
 /** `ctx.route` for what is asked around an error page: the pattern of its folder. */

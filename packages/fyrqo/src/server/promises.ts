@@ -6,6 +6,7 @@
 import { LOADER_PROMISE_VALUES } from '#config/defaults'
 import { PROMISES_KEY } from '#config/keys'
 import { logError } from '#config/log'
+import { type Maybe, thenOver, unlessFailed } from '#config/maybe'
 import { currentScope, type Scope } from '#core'
 
 /** A class instance may do work when it is read (a database row, a response), so only plain objects are searched. */
@@ -86,15 +87,15 @@ export class PagePromises {
   }
 
   /** The page's answer. The page is complete with it, unless it streams. */
-  async during(page: Promise<Response>): Promise<Response> {
-    try {
-      return await page
-    } catch (e) {
-      this.told(e)
-      throw e
-    } finally {
+  during(page: () => Maybe<Response>): Maybe<Response> {
+    const run = (): Maybe<Response> =>
+      unlessFailed(page, (e) => {
+        this.told(e)
+        throw e
+      })
+    return thenOver(run, () => {
       if (!this.#streams) this.#end()
-    }
+    })
   }
 
   /** The page streams: it is complete at the end of `chunks`. */

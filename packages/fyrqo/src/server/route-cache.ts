@@ -291,7 +291,7 @@ export function routeCache(
         if (!copy || copy instanceof Response) return copy
         return renderPage(pages, page, route.layouts, copy, headers, route.loading, own.cache)
       },
-      alone: () =>
+      alone: async () =>
         renderPage(pages, page, route.layouts, ctx, requestHeaders, route.loading, own.cache),
     }
   }

@@ -3,6 +3,7 @@ import { parseTraceparent, processEnv, readEnv } from '#config'
 import { ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE, REQUEST_ID_HEADER } from '#config/defaults'
 import { isRequestId } from '#config/http'
 import { logError, logLine } from '#config/log'
+import type { Maybe } from '#config/maybe'
 import { deployLists, type RouteLists, routeKept, servedByAll } from '#config/paths'
 import type { AuditEvent, RequestContext } from '#router'
 import type { App, HookContext } from './app-types.ts'
@@ -41,12 +42,12 @@ export function runOnce(
   ctx: RequestContext,
   routeId: string,
   setting: import('#router').EndpointModule['idempotent'],
-  run: () => Promise<Response>,
-): Promise<Response> {
+  run: () => Maybe<Response>,
+): Maybe<Response> {
   if (!setting) return run()
   if (!retry) throw missingBuiltin('idempotency', 'idempotent')
   const visitor = sessionId(ctx) ?? clientAddress(ctx.request, ctx.platform) ?? ''
-  return retry(ctx, `${routeId}:${visitor}`, setting, run)
+  return retry(ctx, `${routeId}:${visitor}`, setting, async () => run())
 }
 
 /** The trace id the server gave the request (`server.telemetry`), if any. */

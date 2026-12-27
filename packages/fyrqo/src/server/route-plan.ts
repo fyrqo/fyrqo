@@ -282,7 +282,7 @@ function endpointAnswer(
     if (entry) return cached.serve(entry, ctx, headers.all)
     const run = (): Maybe<Response> =>
       checkedAnswer(app, route, endpoint, ctx, headers, rules.cache)
-    const answer = setting ? runOnce(retry, ctx, route.id, setting, async () => run()) : run()
+    const answer = runOnce(retry, ctx, route.id, setting, run)
     // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
     return whenHere(answer, (response) => headers.onto(response))
   }

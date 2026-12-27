@@ -2,6 +2,7 @@ import { RENDER_TIMEOUT } from '#config/defaults'
 import { etag } from '#config/download'
 import { STATE_KEY } from '#config/keys'
 import { logError } from '#config/log'
+import { type Maybe, thenOver, whenHere } from '#config/maybe'
 import { booleanText, cssProperty, escapeHtml, unescapeHtml } from '#config/text'
 /**
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
@@ -592,29 +593,15 @@ export function renderToString(fn: () => unknown, ctx: RenderContext): string {
 }
 
 /** Renders again and again until nothing is pending. */
-async function complete(
+function complete(
   ctx: RenderContext,
   r: RenderState,
   fn: () => unknown,
   deadline: number,
   at?: Position,
-): Promise<string> {
+): Maybe<string> {
   rendering++
-  try {
-    return await completeLoop(ctx, r, fn, deadline, at)
-  } finally {
-    rendering--
-  }
-}
-
-async function completeLoop(
-  ctx: RenderContext,
-  r: RenderState,
-  fn: () => unknown,
-  deadline: number,
-  at?: Position,
-): Promise<string> {
-  for (;;) {
+  const again = (): Maybe<string> => {
     const mark = r.deferred.length
     const ids = r.ids
     const { html, pending } = pass(ctx, r, fn, at)
@@ -622,12 +609,13 @@ async function completeLoop(
     // Regions found in a pass we're about to redo would be found again.
     r.deferred.length = mark
     r.ids = ids
-    await settle(pending, deadline)
+    return settle(pending, deadline).then(again)
   }
+  return thenOver(again, () => void rendering--)
 }
 
 /** Renders everything, waiting for all data: complete HTML (for prerendering and crawlers). */
-export function renderToStringAsync(
+export async function renderToStringAsync(
   fn: () => unknown,
   ctx: RenderContext,
   options: RenderOptions = {},
@@ -646,9 +634,17 @@ export async function renderToStream(
   ctx: RenderContext,
   options: RenderOptions = {},
 ): Promise<RenderStream> {
+  return renderShell(fn, ctx, options)
+}
+
+/** `renderToStream`, with the stream at once when the shell waits for nothing. */
+export function renderShell(
+  fn: () => unknown,
+  ctx: RenderContext,
+  options: RenderOptions,
+): Maybe<RenderStream> {
   const deadline = Date.now() + (options.timeout ?? RENDER_TIMEOUT)
   const r: RenderState = { stream: true, deferred: [], ids: 0, calls: new Map() }
-  const shell = await complete(ctx, r, fn, deadline)
   /** The HTML of a part, or of what an `<ErrorBoundary>` around it shows when it fails or takes too long. */
   const finished = async (part: Part): Promise<string> => {
     try {
@@ -687,7 +683,11 @@ export async function renderToStream(
         yield `<template data-fq="${done.id}">${done.html}</template><fyrqo-swap></fyrqo-swap>`
     }
   }
-  return { shell, streaming: r.deferred.length > 0, chunks: chunks() }
+  return whenHere(complete(ctx, r, fn, deadline), (shell) => ({
+    shell,
+    streaming: r.deferred.length > 0,
+    chunks: chunks(),
+  }))
 }
 
 /** Children that show nothing: an island gets them as they are, so it can ask whether it has any. */
