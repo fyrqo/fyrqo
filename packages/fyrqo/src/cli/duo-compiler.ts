@@ -148,7 +148,7 @@ function versionOf(file: string, root: string): Promise<string> {
 export function oldForServer(said: string): string | undefined {
   const version = /\d+\.\d+\.\d+/.exec(said)?.[0]
   if (!version || Bun.semver.order(version, DUORYN_SERVER_LEAST) >= 0) return undefined
-  return `[fyrqo] A server in Duoryn needs Duoryn ${DUORYN_SERVER_LEAST} or newer, and this is ${version}: in an older one each request that waits holds a process. ${HOW} or in ${ENV_DUORYN}.`
+  return `[fyrqo] A server in Duoryn needs Duoryn ${DUORYN_SERVER_LEAST} or newer, and this is ${version}: an older one can not work with texts as JavaScript does. ${HOW} or in ${ENV_DUORYN}.`
 }
 
 /** Fails when the compiler of this app is too old for a server. */

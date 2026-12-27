@@ -248,7 +248,7 @@ private fn normalized(text: Text) -> Text {
         let c = if data[at] == 37 && at + 3 <= data.len { hex(bytes(2, 48) + data.slice(at + 1, at + 3), 0) } else { -1 }
         if c < 0 { at += 1 continue }
         let plain = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95 || c == 126
-        out += text.slice(from, at) + (if plain { lossyText(bytes(1, c)) } else { text.slice(at, at + 3).upper() })
+        out += text.slice(from, at) + (if plain { lossyText(bytes(1, c)) } else { text.slice(at, at + 3).asciiUpper() })
         at += 3
         from = at
     }
@@ -724,7 +724,7 @@ fn variedOnAccept(answer: Answer) -> Answer {
         return out
     }
     let vary = latin(out.values[at])
-    let listed = vary.split(",").map(name => name.trim().lower())
+    let listed = vary.split(",").map(name => name.trim().asciiLower())
     if !listed.contains("accept") && !listed.contains("*") { out.values[at] = headerBytes(if vary == "" { "Accept" } else { vary + ", Accept" }).getOr(out.values[at]) }
     return out
 }
@@ -832,7 +832,7 @@ fn invalid(title: Text, detail: Text, issues: List<Issue>) -> Answer {
 /// Whether a page of another site can send this body without asking first.
 fn isForm(method: Text) -> Bool uses net {
     if method == "GET" || method == "HEAD" || method == "OPTIONS" { return false }
-    let kind = requestHeader("content-type").split(";")[0].trim().lower()
+    let kind = requestHeader("content-type").split(";")[0].trim().asciiLower()
     return ["", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data"].contains(kind)
 }
 

@@ -52,8 +52,8 @@ export const DUORYN_WORKERS_LARGEST = 256
 export const DUORYN_WORKERS_ENV = 'FYRQO_FRONT_WORKERS'
 /** Requests that may wait at once for the server behind one in Duoryn, each in a process beside the workers. */
 export const DUORYN_WAITING = 2048
-/** The oldest Duoryn that makes a server: in one of an older release each request that waits holds a worker. */
-export const DUORYN_SERVER_LEAST = '0.14.0'
+/** The oldest Duoryn that makes a server: older ones know neither units of UTF-16 nor the case of all letters. */
+export const DUORYN_SERVER_LEAST = '0.15.0'
 /** The most that Duoryn starts. */
 export const DUORYN_MOST_WORKERS = 512
 /** The server's program in `dist/server`. */
