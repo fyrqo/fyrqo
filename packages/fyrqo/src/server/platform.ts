@@ -5,6 +5,7 @@
 
 import { isRecord } from '#config/guards'
 import { PLAIN_KEY } from '#config/keys-server'
+import { madeOf } from '#config/made'
 import type { TlsInfo, TlsPeer } from '#router'
 
 /** A field of an object the host passed, or `undefined`. */
@@ -35,19 +36,9 @@ export function watchBody(
   failed: (error: unknown) => void,
 ): void {
   const watch = field(platform, 'watchBody')
-  if (typeof watch === 'function' && !fromJson(response) && response.body)
+  // What is all there can't break, and to ask for its `body` would make a stream of it.
+  if (typeof watch === 'function' && !madeOf(response) && response.body)
     watch(response.body, failed)
-}
-
-let jsonType: string | undefined
-
-/**
- * Whether `Response.json()` made it, on Bun: the type it writes there is one that nobody else writes that way. Such an
- * answer is whole, and asking for its `body` would make a stream of it, which goes out slower.
- */
-function fromJson(response: Response): boolean {
-  jsonType ??= Response.json(null).headers.get('content-type') ?? ''
-  return jsonType.includes(';charset=') && response.headers.get('content-type') === jsonType
 }
 
 const copies = new WeakSet<Request>()

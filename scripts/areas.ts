@@ -58,6 +58,7 @@ export const AREAS = {
     keys: 'keys.ts',
     'keys-server': 'keys-server.ts',
     left: 'left.ts',
+    made: 'made.ts',
     // What the server and the jobs do once for several requests.
     'shared-run': 'shared-run.ts',
     'standard-schema': 'standard-schema.ts',
@@ -136,7 +137,7 @@ export const AREAS = {
   serve: {
     bun: 'hosts/bun.ts',
     // What the bundle of a Bun server loads before the app.
-    'bun-text': 'hosts/bun-text.ts',
+    'bun-responses': 'hosts/bun-responses.ts',
     duoryn: 'hosts/duoryn.ts',
     'duoryn-files': 'duoryn-files.ts',
     node: 'hosts/node.ts',

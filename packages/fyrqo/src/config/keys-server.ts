@@ -11,5 +11,7 @@ export const AT_ONCE_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.atOn
 export const COMPRESS_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.compress')
 /** On an answer whose body is there as a whole: that body (`bodies` of the router's codecs). */
 export const BODY_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.body')
+/** On an answer whose body is all there: what it is made of (`./made.ts`). */
+export const MADE_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.made')
 /** On a server's own platform object: makes the plain one that an app gets as `ctx.platform`. */
 export const PLAIN_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.plain')

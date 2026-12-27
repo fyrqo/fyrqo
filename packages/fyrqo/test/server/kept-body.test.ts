@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { EndpointModule, RouteDef } from '#router'
 // As a Bun server loads it.
-import '../../src/serve/hosts/bun-text.ts'
+import '../../src/serve/hosts/bun-responses.ts'
 import { kvCache, memoryKv } from '../../src/data/index.ts'
 import { type CacheStore, memoryCache } from '../../src/server/cache.ts'
 import { createHandler } from '../../src/server/index.ts'

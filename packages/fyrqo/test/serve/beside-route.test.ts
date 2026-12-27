@@ -3,8 +3,8 @@
  * get, and what of it the program hears. `crates/fyrqo-server/tests/beside_route.rs` runs them with the server.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { noteResponses, standardText } from '#config/made'
 import type { RequestContext } from '#router'
-import { noteResponses } from '#serve/beside-response'
 import type { Handlers } from '#serve/beside-route'
 import { endSessions, error, json, notFound, redirect, revalidateTag } from '#server'
 import { tellWorkers, waitUntil } from '#server/cache'
@@ -202,10 +202,10 @@ describe('the answer', () => {
 
 test('a text has its type, and a large body its length, however the response is made', async () => {
   const { Response: before } = globalThis
-  noteResponses()
+  noteResponses(standardText)
   try {
     class Own extends Response {}
-    // In small letters where another test of this process has loaded the Bun host on Bun 1.4 (`bun-text.ts`).
+    // In small letters where another test of this process has loaded the Bun host on Bun 1.4 (`bun-responses.ts`).
     const text = ['content-type', expect.stringMatching(/^text\/plain;charset=utf-8$/i)]
     const answer = (handler: Handler) => ask(handler).answered()
     expect(await answer(() => new Own('a', { headers: { b: '1' } }))).toMatchObject({

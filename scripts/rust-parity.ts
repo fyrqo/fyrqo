@@ -54,8 +54,8 @@ if (crates.some((c) => c.exports.length > 0)) {
 // The session keys both runtimes read (`app.session` in examples/basic): a cookie one seals, the other opens.
 process.env.SESSION_SECRET ??= 'parity-session-key-0123456789abcdef'
 // Bun leaves the type of a text out of a response's headers, which the standard and the native server have.
-const { noteResponses } = await import('../packages/fyrqo/src/serve/beside-response.ts')
-noteResponses()
+const { noteResponses, standardText } = await import('../packages/fyrqo/src/config/made.ts')
+noteResponses(standardText)
 const { handler } = (await import(join(dist, 'server', 'entry.js'))) as {
   handler: (r: Request, platform?: unknown) => Promise<Response>
 }

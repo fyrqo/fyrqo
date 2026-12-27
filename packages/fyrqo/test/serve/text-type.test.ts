@@ -1,4 +1,4 @@
-/** The `Content-Type` of what an endpoint makes a `Response` of, as Bun sends it: also on Bun 1.4 (`bun-text.ts`). */
+/** The `Content-Type` of what an endpoint makes a `Response` of, as Bun sends it: also on Bun 1.4 (`bun-responses.ts`). */
 import { afterAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { endProcesses, serveProcess, until } from './processes.ts'

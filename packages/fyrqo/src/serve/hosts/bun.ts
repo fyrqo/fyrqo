@@ -1,4 +1,4 @@
-import './bun-text.ts'
+import './bun-responses.ts'
 import cluster from 'node:cluster'
 import { existsSync } from 'node:fs'
 import { ALT_SVC_MAX_AGE } from '#config/defaults'
