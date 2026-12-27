@@ -1676,40 +1676,6 @@ impl App {
         self.clone().fetch_owned(request, platform).await
     }
 
-    /// [`App::fetch`] for a host that keeps the future without the app, of a request that it has read already: with one
-    /// line for each header (`http_rules::one_line_each`).
-    // No `async fn`, which would keep the request twice: as its argument and as what it goes on with.
-    #[doc(hidden)]
-    #[allow(clippy::manual_async_fn)]
-    pub fn fetch_owned(self, mut request: Request, platform: Arc<dyn Platform>) -> impl Future<Output = Response> {
-        async move {
-            crate::platform::adopt(&platform);
-            if self.inner.begins() {
-                let begin = Box::pin(self.begin(&platform));
-                if let Some(unavailable) = crate::platform::scope(platform.clone(), begin).await {
-                    return unavailable;
-                }
-            }
-            let sent = self.inner.beside.is_some().then(crate::beside::Sent::default);
-            let request = std::mem::take(&mut request);
-            let receive = || self.inner.receive(request, platform.clone(), sent.clone());
-            let response = match crate::platform::within(&platform, receive) {
-                Err(answer) => answer,
-                Ok(received) => {
-                    let work = std::pin::pin!(self.answer(received));
-                    // Dropped with this future as well, before the work in it: a body that is dropped then was the
-                    // visitor's.
-                    let _sent = crate::beside::OnceSent(sent);
-                    crate::platform::scope(platform.clone(), work).await
-                }
-            };
-            // Whoever made the answer: Workers throw at a body with such a status, and a server would send it.
-            let bodiless = crate::response::null_body_status(response.status());
-            let scoped = |chunks| crate::platform::scope(platform, chunks);
-            response.map(|body| if bodiless { Body::Empty } else { body.through(scoped) })
-        }
-    }
-
     /// Renders a URL to complete HTML (for prerendering / SSG), with the status.
     pub async fn render_static(&self, url: &str, platform: Arc<dyn Platform>) -> (u16, Response) {
         self.render_static_with(url, &[], platform).await
@@ -1746,7 +1712,7 @@ impl App {
 impl Inner {
     /// Whether the app has something to run before its first request.
     fn begins(&self) -> bool {
-        self.life.any() || self.init.is_some()
+        (self.life.any() && !self.life_started.done()) || (self.init.is_some() && !self.started.done())
     }
 
     fn dev(&self) -> bool {
@@ -2742,9 +2708,9 @@ fn answers(route: &Route, method: &str) -> bool {
 /// The headers of a request that its answer is finished with, once the app has the request: all of them for the client
 /// router (`nav`), whose redirects ask for more, else those of CORS and, for an app with `tags`, of a copy that is still
 /// good.
-fn kept_headers(all: &HeaderMap, nav: bool, tags: bool) -> HeaderMap {
+fn kept_headers(all: &HeaderMap, nav: bool, tags: bool) -> Option<Box<HeaderMap>> {
     if nav {
-        return all.clone();
+        return Some(Box::new(all.clone()));
     }
     let mut kept = HeaderMap::new();
     for name in [Some(header::ORIGIN), tags.then_some(header::IF_NONE_MATCH)].into_iter().flatten() {
@@ -2752,7 +2718,7 @@ fn kept_headers(all: &HeaderMap, nav: bool, tags: bool) -> HeaderMap {
             kept.append(name.clone(), value.clone());
         }
     }
-    kept
+    (!kept.is_empty()).then(|| Box::new(kept))
 }
 
 /// The endpoint method that answers a request: `HEAD` is `GET`'s.

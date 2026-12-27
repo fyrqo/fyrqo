@@ -30,8 +30,8 @@ pub(super) struct Received {
 /// What the answer is finished with. The app has the context by then.
 struct Kept {
     method: Method,
-    /// The request's headers that its answer goes by.
-    headers: HeaderMap,
+    /// The request's headers that its answer goes by, if there are any.
+    headers: Option<Box<HeaderMap>>,
     /// The origin asked, for a request of the client router.
     nav_origin: Option<String>,
     /// Empty where neither the config nor a report goes by it.
@@ -65,33 +65,109 @@ impl App {
     /// The answer to a request: the app's, with what goes on every one.
     pub(super) async fn answer(&self, received: Received) -> Response {
         let inner = &self.inner;
-        let Received { mut ctx, nav_origin, slash, cron: ticks } = received;
+        let Received { ctx, nav_origin, slash, cron: ticks } = received;
         if ticks && let Some(r) = Box::pin(cron(inner.jobs.as_ref(), &ctx)).await {
             return r;
         }
-        let options = inner.options.session.as_ref().filter(|_| cfg!(feature = "sessions"));
-        let session = match (options, Arc::get_mut(&mut ctx)) {
-            (None, _) => Ok(None),
-            (Some(options), Some(ctx)) => Box::pin(inner.open_session(options, ctx)).await,
+        if let Some(options) = inner.options.session.as_ref().filter(|_| cfg!(feature = "sessions")) {
+            return Box::pin(self.answer_in_session(options, ctx, nav_origin, slash)).await;
+        }
+        let kept = inner.kept(&ctx, nav_origin);
+        let answer = match slash {
+            Some(to) => redirect(&to, 308),
+            None => inner.handle(ctx).await,
+        };
+        let visitor = Visitor { own: kept.shared.own.load(Relaxed), ..Visitor::default() };
+        inner.finished(kept, answer, &visitor)
+    }
+
+    /// The same for an app with sessions: the visitor's is read before, and written back with the answer.
+    async fn answer_in_session(
+        &self,
+        options: &crate::spec::SessionOptions,
+        mut ctx: Arc<Ctx>,
+        nav_origin: Option<String>,
+        slash: Option<String>,
+    ) -> Response {
+        let inner = &self.inner;
+        let session = match Arc::get_mut(&mut ctx) {
+            Some(ctx) => inner.open_session(options, ctx).await,
             // Nobody else has the context yet. Were it ever otherwise, a route must not take its visitor for one who
             // is not signed in.
-            (Some(_), None) => Err(Error::Other("the session can't be put on a request that is under way".into())),
+            None => Err(Error::Other("the session can't be put on a request that is under way".into())),
         };
         let kept = inner.kept(&ctx, nav_origin);
         let (session, unread) = match session {
-            Ok(session) => (session.map(|session| (session, ctx.clone())), None),
+            Ok(session) => (session, None),
             Err(e) => (None, Some(e)),
         };
         let mut answer = match (slash, unread) {
             (Some(to), _) => redirect(&to, 308),
-            (None, Some(e)) => Box::pin(inner.failed(e, &ctx)).await,
-            (None, None) => inner.handle(ctx).await,
+            (None, Some(e)) => inner.failed(e, &ctx).await,
+            (None, None) => inner.handle(ctx.clone()).await,
         };
         let mut visitor = Visitor { own: kept.shared.own.load(Relaxed), ..Visitor::default() };
-        if let Some((session, ctx)) = session {
-            (answer, visitor) = Box::pin(inner.close_session(&session, &ctx, answer, visitor)).await;
+        if let Some(session) = session {
+            (answer, visitor) = inner.close_session(&session, &ctx, answer, visitor).await;
         }
         inner.finished(kept, answer, &visitor)
+    }
+
+    /// [`App::begin`], and the request read after it.
+    async fn begin_and_receive(
+        &self,
+        request: Request,
+        platform: &Arc<dyn Platform>,
+        sent: Option<crate::beside::Sent>,
+    ) -> Result<Received, Response> {
+        if let Some(unavailable) = crate::platform::scope(platform.clone(), Box::pin(self.begin(platform))).await {
+            return Err(unavailable);
+        }
+        self.receive(request, platform, sent)
+    }
+
+    /// Reads a request on its platform.
+    fn receive(
+        &self,
+        request: Request,
+        platform: &Arc<dyn Platform>,
+        sent: Option<crate::beside::Sent>,
+    ) -> Result<Received, Response> {
+        crate::platform::within(platform, || self.inner.receive(request, platform.clone(), sent))
+    }
+
+    /// [`App::fetch`] for a host that keeps the future without the app, of a request that it has read already: with one
+    /// line for each header (`http_rules::one_line_each`).
+    // The request is read before there is a future, which would have to have room for it. It goes to the app on the way.
+    #[doc(hidden)]
+    pub fn fetch_owned(self, request: Request, platform: Arc<dyn Platform>) -> impl Future<Output = Response> {
+        crate::platform::adopt(&platform);
+        let sent = self.inner.beside.is_some().then(crate::beside::Sent::default);
+        let read = if self.inner.begins() {
+            Err(Box::new(request))
+        } else {
+            Ok(self.receive(request, &platform, sent.clone()))
+        };
+        async move {
+            let received = match read {
+                Ok(received) => received,
+                Err(request) => Box::pin(self.begin_and_receive(*request, &platform, sent.clone())).await,
+            };
+            let response = match received {
+                Err(answer) => answer,
+                Ok(received) => {
+                    let work = std::pin::pin!(self.answer(received));
+                    // Dropped with this future as well, before the work in it: a body that is dropped then was the
+                    // visitor's.
+                    let _sent = crate::beside::OnceSent(sent);
+                    crate::platform::scope(platform.clone(), work).await
+                }
+            };
+            // Whoever made the answer: Workers throw at a body with such a status, and a server would send it.
+            let bodiless = crate::response::null_body_status(response.status());
+            let scoped = |chunks| crate::platform::scope(platform, chunks);
+            response.map(|body| if bodiless { Body::Empty } else { body.through(scoped) })
+        }
     }
 
     /// Hosts that never called `start` or `init` (Workers, tests) run them with the first request, and again with the
@@ -315,13 +391,14 @@ impl Inner {
     /// What goes on an answer by the config, by its route, and by who asked.
     fn finished_by_rules(&self, kept: &Kept, answer: Response, visitor: &Visitor) -> Response {
         let Kept { method, path, .. } = kept;
-        let mut response = self.finish(method, &kept.headers, answer);
+        let none = HeaderMap::new();
+        let asked = kept.headers.as_deref().unwrap_or(&none);
+        let mut response = self.finish(method, asked, answer);
         let mut personal = visitor.personal;
         if kept.nav_origin.is_some() || visitor.other {
             let origin = kept.nav_origin.as_deref().unwrap_or_default();
             // An answer for the client router is the visitor's as well.
-            personal |=
-                crate::response::navigation_redirect(method, &kept.headers, origin, visitor.other, &mut response);
+            personal |= crate::response::navigation_redirect(method, asked, origin, visitor.other, &mut response);
         }
         // `security` and `headers` from the config; without them (an app made by hand), the default security headers.
         let defaulted = defaulted(&response);
@@ -366,7 +443,7 @@ impl Inner {
             }
         };
         let mut response = match own.cors.as_ref().and_then(crate::spec::Toggle::on) {
-            Some(c) => with_cors(&kept.headers, response, c),
+            Some(c) => with_cors(asked, response, c),
             None => response,
         };
         if let (Some(o), Some(clock)) = (&kept.observed, &kept.platform)

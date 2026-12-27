@@ -53,11 +53,12 @@ rests between them instead, for the part of the time that the measured share ask
 millisecond or two each time: with nothing to do, that runtime tidies up its memory, and the next requests pay for it. Its processes tell each other
 through the supervisor what they use, and compare the sum: one with more to do than the others may use what they leave.
 
-The Rust server rests as well while its requests are quick, all workers together: near the target it reads the CPU time of
-the process every few milliseconds, and when that is ahead of the target, nobody starts until the time has made up for
-it. Of requests that take some microseconds a limit lets in either too few or too many, and each one that waits costs a
-wake-up of another thread. Those that go on computing in a rest for more than 50 milliseconds are too long for it, and
-then the limit on those that run follows the measured share.
+The Rust server does the same with one worker at a time: near the target it reads the CPU time of the process every
+millisecond or two, and when that is ahead of the target, a worker that is about to start a request sleeps first for a
+fifth of a millisecond. The other workers go on. Of requests that take some microseconds a limit lets in either too few or
+too many, and each one that waits costs a wake-up of another thread. When the process is ahead for more than 50
+milliseconds all the same, those that run are too long for naps, and then the limit on those that run follows the measured
+share.
 
 Below the limit, nothing waits: the check is one atomic read per request. The limit applies to work the server
 starts; it can't stop another process on the machine from using the rest.

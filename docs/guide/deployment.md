@@ -330,9 +330,10 @@ thousand connections or large answers up to a sixth. What another program gains 
 processor finished its work a fifth to a quarter sooner, one that needs very little hardly sooner, and one that never rests
 not at all.
 
-A Rust server runs many requests at once, and rests in the same way: near the limit it measures every five milliseconds, and
-when it used more than its part, no request starts for about half a millisecond. Those that run go on. When they compute
-for longer than a rest can last, there is a limit on how many run at once instead, until requests are quick again.
+A Rust server runs many requests at once, and its worker threads rest one by one: near the limit it measures every
+millisecond or two, and when it used more than its part, a thread that is about to start a request sleeps for a fifth of a
+millisecond first. The other threads go on, so nobody notices. When requests compute for longer than such naps make up
+for, there is a limit on how many run at once instead, until requests are quick again.
 
 On a machine with more cores than workers the process never comes near 90%, however busy a worker is. So the server
 measures its workers too. When they answer nobody for more than a tenth of a second, because they have too much to do
