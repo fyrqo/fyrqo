@@ -1991,7 +1991,9 @@ impl Inner {
             // invalid input renders the page again, with the values and field errors as `form`, and a 400.
             form = match self.operations.get("ACTION", route) {
                 Some(op) => {
-                    let (input, issues, raw) = crate::schema::read_input_coded(&op.op, ctx, None, &op.program).await?;
+                    let mut raw = Value::Undefined;
+                    let read = crate::schema::read_input_coded(&op.op, ctx, None, &op.program, Some(&mut raw));
+                    let (input, issues) = read.await?;
                     if issues.is_empty() {
                         let _ = ctx.input.set(input);
                         settled_data(action(ctx.clone()).await?).await?

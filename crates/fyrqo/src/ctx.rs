@@ -666,7 +666,7 @@ impl Ctx {
     pub async fn form_data(&self) -> Result<Value> {
         let Some(boundary) = self.header("content-type").and_then(crate::multipart::boundary) else {
             // As the TypeScript server: a form says that it is one. `form()` above also takes one that does not.
-            return match crate::http_rules::media_type(self.header("content-type")).as_str() {
+            return match crate::http_rules::media_type(self.header("content-type")).as_ref() {
                 "application/x-www-form-urlencoded" | "multipart/form-data" => {
                     Ok(crate::js::form_value(self.form().await?))
                 }

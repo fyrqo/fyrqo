@@ -62,6 +62,9 @@ impl<'de> Visitor<'de> for Read {
 
 /// The value a JSON text stands for.
 pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
+    if let Some(value) = super::quick::read(text) {
+        return Ok(value);
+    }
     let mut json = serde_json::Deserializer::from_str(text);
     json.disable_recursion_limit();
     let value = Read.deserialize(&mut json)?;
@@ -71,6 +74,11 @@ pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
 
 /// The same for the body of a request: as deep as `serde_json` reads by itself.
 pub(crate) fn read_body(bytes: &[u8]) -> Result<Value, serde_json::Error> {
+    std::str::from_utf8(bytes).ok().and_then(super::quick::read).map_or_else(|| read_anything(bytes), Ok)
+}
+
+/// Any JSON, and why something is none.
+pub(super) fn read_anything(bytes: &[u8]) -> Result<Value, serde_json::Error> {
     let mut json = serde_json::Deserializer::from_slice(bytes);
     let value = Read.deserialize(&mut json)?;
     json.end()?;

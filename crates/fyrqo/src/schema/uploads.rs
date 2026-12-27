@@ -15,7 +15,7 @@ fn allowed(rule: &Json) -> Vec<&str> {
 fn violation(max: Option<u64>, types: &[&str], length: usize, media: &str) -> Option<String> {
     if !types.is_empty()
         && !types.contains(&media)
-        && !types.contains(&crate::http_rules::media_type(Some(media)).as_str())
+        && !types.contains(&crate::http_rules::media_type(Some(media)).as_ref())
     {
         return Some(format!("Expected file type {}", types.join(" or ")));
     }
@@ -27,15 +27,8 @@ fn violation(max: Option<u64>, types: &[&str], length: usize, media: &str) -> Op
     None
 }
 
-pub fn file(
-    value: &Value,
-    path: &Path,
-    issues: &mut Issues,
-    max: Option<u64>,
-    types: &[&str],
-    nullable: bool,
-) -> Value {
-    let error = match value {
+pub fn file(value: Value, path: &Path, issues: &mut Issues, max: Option<u64>, types: &[&str], nullable: bool) -> Value {
+    let error = match &value {
         Value::File(f) => violation(max, types, f.bytes.len(), &f.content_type),
         Value::Null if nullable => None,
         _ => Some("Expected file".to_owned()),
@@ -43,13 +36,13 @@ pub fn file(
     if let Some(message) = error {
         issues.add(path, || message)
     }
-    value.clone()
+    value
 }
 
 pub(super) fn check(schema: &Json, value: &Value, path: &Path, issues: &mut Issues) -> Option<Value> {
     let r = rules(schema)?;
     let nullable = super::types(schema).is_some_and(|types| types.iter().any(|t| t == "null"));
-    Some(file(value, path, issues, r.get("maxBytes").and_then(Json::as_u64), &allowed(r), nullable))
+    Some(file(value.clone(), path, issues, r.get("maxBytes").and_then(Json::as_u64), &allowed(r), nullable))
 }
 
 pub(super) fn typed(s: &Json, ctx: &crate::Ctx) -> bool {

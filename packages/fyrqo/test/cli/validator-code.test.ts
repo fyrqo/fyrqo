@@ -73,7 +73,7 @@ test('compiled functions match interpreter values and ordered diagnostics with d
   const rust = validatorCode({ a: { body: schema }, b: { query: schema } }, 'rust')
   expect(rust).toContain('pub(super) const RULES')
   expect(rust.match(/fn v0\(/g)).toHaveLength(1)
-  expect(rust).toMatch(/\("ids",false,None,\|x,p,e,t\|v\d+\(&h::listed\(x,t\),p,e,t\)\)/)
+  expect(rust).toMatch(/\("ids",false,None,\|x,p,e,t\|v\d+\(h::listed\(x,t\),p,e,t\)\)/)
 })
 
 test('a constant with a field `__proto__` is compared as JSON has it, compiled and interpreted', async () => {

@@ -5,17 +5,19 @@ use crate::http2::Sent;
 use crate::idle::{Open, OpenStreams};
 use crate::platform::ServerPlatform;
 use crate::server::{Conn, Server};
-use futures_util::StreamExt;
 use fyrqo::app::Direct;
 use fyrqo::defaults as d;
 use fyrqo::{Body, Response};
 use http::header;
 use http::request::Parts;
-use hyper::body::Incoming;
+use hyper::body::{Body as _, Incoming};
 use std::convert::Infallible;
+use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::sync::Semaphore;
+use tokio::time::{Instant, Sleep};
 
 /// An answer as hyper takes it.
 type Out = http::Response<Sent>;
@@ -174,22 +176,35 @@ fn broken(e: hyper::Error) -> fyrqo::body::BoxError {
 
 fn incoming_body(body: Incoming, request_timeout: Duration) -> Body {
     // Most requests have none.
-    if hyper::body::Body::is_end_stream(&body) {
+    if body.is_end_stream() {
         return Body::Empty;
     }
-    let deadline = tokio::time::Instant::now() + request_timeout;
-    let stream = http_body_util::BodyStream::new(body).filter_map(|frame| async move {
-        match frame {
-            Ok(f) => f.into_data().ok().map(Ok),
-            Err(e) => Some(Err(broken(e))),
+    Body::stream(Arriving { body, until: Instant::now() + request_timeout, timer: None })
+}
+
+/// The body of a request as it comes in, which has to be there by a time.
+struct Arriving {
+    body: Incoming,
+    until: Instant,
+    /// Only where a piece is waited for: the first ones are often there.
+    timer: Option<Pin<Box<Sleep>>>,
+}
+
+impl futures_util::Stream for Arriving {
+    type Item = Result<bytes::Bytes, fyrqo::body::BoxError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        while let Poll::Ready(frame) = Pin::new(&mut self.body).poll_frame(cx) {
+            match frame.map(|frame| frame.map(hyper::body::Frame::into_data)) {
+                Some(Ok(Ok(data))) => return Poll::Ready(Some(Ok(data))),
+                // Trailers: nobody reads them.
+                Some(Ok(Err(_))) => {}
+                Some(Err(e)) => return Poll::Ready(Some(Err(broken(e)))),
+                None => return Poll::Ready(None),
+            }
         }
-    });
-    let timed = futures_util::stream::unfold((Box::pin(stream), deadline), |(mut s, deadline)| async move {
-        match tokio::time::timeout_at(deadline, s.next()).await {
-            Ok(Some(item)) => Some((item, (s, deadline))),
-            Ok(None) => None,
-            Err(_) => Some((Err(fyrqo::body::TOO_SLOW.into()), (s, deadline))),
-        }
-    });
-    Body::stream(timed)
+        let until = self.until;
+        let timer = self.timer.get_or_insert_with(|| Box::pin(tokio::time::sleep_until(until)));
+        timer.as_mut().poll(cx).map(|()| Some(Err(fyrqo::body::TOO_SLOW.into())))
+    }
 }

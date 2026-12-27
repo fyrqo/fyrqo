@@ -419,8 +419,8 @@ impl Inner {
             let _ = ctx.codecs.set(c.clone());
         }
         let Some(op) = self.operations.get(method, route) else { return Ok(None) };
-        let read = crate::schema::read_input_coded(&op.op, ctx, self.codecs.as_deref(), &op.program);
-        let (input, issues, _) = Box::pin(read).await?;
+        let read = crate::schema::read_input_coded(&op.op, ctx, self.codecs.as_deref(), &op.program, None);
+        let (input, issues) = Box::pin(read).await?;
         if !issues.is_empty() {
             return Ok(Some(Self::with_set(crate::schema::invalid(&issues), ctx)));
         }

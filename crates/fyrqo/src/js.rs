@@ -21,6 +21,7 @@ mod module;
 mod part;
 #[cfg(any(feature = "patterns", test))]
 mod pattern;
+mod quick;
 mod text;
 pub(crate) use checked::thrown;
 pub use checked::{Fault, fields_of, kind, object};

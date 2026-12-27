@@ -3,6 +3,7 @@
 //! `scripts/http-parity.test.ts` checks the status titles of both agree.
 
 use http::{HeaderMap, HeaderName, HeaderValue, header};
+use std::borrow::Cow;
 
 /// One line for each header of a request, as JavaScript's `Headers` gives it: the values of a repeated one are joined.
 /// Browsers send several `Cookie` lines over HTTP/2 (RFC 9113 §8.2.3). Raw bytes in one are read as Latin-1, so that
@@ -100,8 +101,9 @@ pub fn is_request_id(id: &str) -> bool {
 }
 
 /// A `Content-Type` (or `Accept` range) without its parameters, lowercase: `application/json`; `""` for none.
-pub fn media_type(header: Option<&str>) -> String {
-    header.unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase()
+pub fn media_type(header: Option<&str>) -> Cow<'_, str> {
+    let named = header.unwrap_or("").split(';').next().unwrap_or("").trim();
+    if named.bytes().any(|byte| byte.is_ascii_uppercase()) { named.to_ascii_lowercase().into() } else { named.into() }
 }
 
 /// A weight as RFC 9110 §12.4.2 writes it (`0`, `0.5`, `1.000`), else `None`.
