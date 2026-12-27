@@ -46,6 +46,7 @@ const ENV = {
   scripts: 'scripts-1',
   rust: 'rustc 1',
   chrome: 'Chrome 1',
+  firefox: 'Firefox 1',
   fonts: 'fonts-1',
   wrangler: 'wrangler 4',
   deno: 'deno 2',

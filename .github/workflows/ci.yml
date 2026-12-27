@@ -279,6 +279,8 @@ jobs:
       - run: "bun run preflight --e2e --no-main --except=last-release,host:,e2e:many-visitors --allow-incomplete"
         env:
           CHROME_PATH: /usr/bin/google-chrome
+          # e2e/extension.test.ts loads the extension in both. In CI it fails without one of them.
+          FIREFOX_PATH: /usr/bin/firefox
       - *pack_passes
       - *keep_passes
 

@@ -102,6 +102,10 @@ export function environment(
     env.chrome = existsSync(chrome)
       ? `${chrome}: ${run([chrome, '--version']).out}`
       : `${chrome}: not installed`
+    const firefox = process.env.FIREFOX_PATH ?? '/usr/bin/firefox'
+    env.firefox = existsSync(firefox)
+      ? `${firefox}: ${run([firefox, '--version']).out}`
+      : `${firefox}: not installed`
     env.fonts = ['sans-serif', 'serif', 'monospace', 'system-ui']
       .map((f) => `${f}: ${run(['fc-match', '-f', '%{family[0]} %{style[0]}', f]).out || '?'}`)
       .join(', ')
