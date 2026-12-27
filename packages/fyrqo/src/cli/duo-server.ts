@@ -12,6 +12,7 @@ import {
   ENDPOINT_NEEDS,
   type Endpoint,
   FLAG,
+  lastingIn,
   listOf,
   NUMBER,
   PLAIN,
@@ -138,6 +139,9 @@ export function partsOf(pattern: string): { parts: string; names: string[] } {
   return { parts: parts.length ? `[${parts.join(', ')}]` : 'emptyList<Part>()', names }
 }
 
+/** Whether a pattern is the one address that it stands for, which no URL parser changes. */
+const isPlainPath = (pattern: string): boolean => /^(?:\/[\w~-][\w.~-]*)+$/.test(pattern)
+
 const listText = (all: readonly string[]): string =>
   all.length ? `[${all.map(text).join(', ')}]` : 'emptyList<Text>()'
 
@@ -154,13 +158,17 @@ export function queryCall(schema: Json): string {
   return `queryFields(requestQuery(), ${list}, ${rest})`
 }
 
-/** The function that checks the input of an endpoint and calls it. `schemas`: of `operations.json`. */
+/**
+ * The function that checks the input of an endpoint and calls it. `schemas`: of `operations.json`. `limit`: the
+ * milliseconds it may take, 0 for one that can't take long. A timer costs more than a short endpoint.
+ */
 function runner(
   name: string,
   { name: fn, inputs }: Endpoint,
   schemas: Json,
   roots: ReadonlyMap<string, string>,
   uses: string,
+  limit: number,
 ): string {
   const lines: string[] = []
   const of = (part: string): { schema: Json; check: string } | undefined => {
@@ -199,6 +207,7 @@ function runner(
       return `${taker}(${part}.value)`
     }),
   ]
+  if (limit > 0) lines.unshift(`timeLimit(${limit})`)
   lines.push(`return ${fn}(${given.join(', ')})`)
   return `private fn ${name}(asked: Asked, request: Request) -> Result<Answer> uses ${uses} {\n    ${lines.join('\n    ')}\n}`
 }
@@ -241,19 +250,18 @@ const helpers = (
   uses: string,
 ): string => `private const HEADERS: List<Text> = ${listText(headers)}
 
+/// The sockets of what answers behind this program.
+private const BEHIND: List<Text> uses env = socketsIn(environment("${DUORYN_BEHIND}").getOr(""), parseInt(environment("${DUORYN_BEHIND_COUNT}").getOr("1")).getOr(1))
+
 /// Lets the JavaScript answer. Some workers stay free for what this program answers itself, however slow that is.
 private fn beside(request: Request) -> Response uses ${uses} {
-    let folder = environment("${DUORYN_BEHIND}").getOr("")
     if requestHeader("upgrade").lower() == "websocket" { return refused(426, "This server passes no WebSocket on; use SSE") }
     let pool = poolState()
     if pool[1] > pool[0] - ${Math.ceil(workers / DUORYN_KEPT)} {
         responseHeader("retry-after", "1")
         return refused(503, title(503))
     }
-    let count = parseInt(environment("${DUORYN_BEHIND_COUNT}").getOr("1")).getOr(1)
-    var places = emptyList<Text>()
-    for i in 0..count { places.push(folder + "/" + intText(i)) }
-    match passed(request, places, HEADERS, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
+    match passed(request, BEHIND, HEADERS, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
         Ok(response) { return response }
         Err(reason) {
             if !hasLeft(reason) { eprint("[fyrqo] " + request.method + " " + request.path + ": no answer of ${behind.name}: " + reason) }
@@ -308,6 +316,7 @@ export function serverMain(
   const sorted = [...patterns].sort(byPrecedence)
   const matched = sorted.map(partsOf)
   const runners: string[] = []
+  const lasts = lastingIn(code)
   const cases = sorted.flatMap((pattern, i) => {
     const file = routes.find((route) => route.pattern === pattern)?.file
     const methods = endpoints
@@ -316,7 +325,9 @@ export function serverMain(
         const { method } = endpoint
         const schemas = operations[`${method} ${pattern}`]
         const name = `run_${i}_${method}`
-        runners.push(runner(name, endpoint, isRecord(schemas) ? schemas : {}, roots, uses))
+        const all = isRecord(schemas) ? schemas : {}
+        const limit = lasts(endpoint.name) || isRecord(all.body) ? timeout : 0
+        runners.push(runner(name, endpoint, all, roots, uses, limit))
         return `${text(method)}${method === 'GET' ? ', "HEAD"' : ''} { return Ok(Some(${name}(asked, request)?)) }`
       })
     return methods.length
@@ -342,6 +353,9 @@ ${[...duo.code, ...emitted, ...runners].join('\n\n')}
 private const ROUTES: List<List<Part>> = [${matched.map((p) => p.parts).join(', ')}]
 private const NAMES: List<List<Text>> = [${matched.map((p) => listText(p.names)).join(', ')}]
 private const PATTERNS: List<Text> = ${listText(sorted.map((pattern) => pattern.slice(1)))}
+/// Where the addresses without parameters lead, as \`matchPath\` says: they are looked up as they are sent.
+private const PLACES: Map<Text, Int> = placesOf(ROUTES, ${listText(sorted.filter(isPlainPath))})
+private const ALL_BEHIND: Bool uses env = environment("${DUORYN_ALL_BEHIND}").getOr("") != ""
 ${files ? `private const FILES: FileTable uses env, files = fileTable(environment("${DUORYN_FILES}").getOr(""), environment("${DUORYN_BEHIND}").getOr("") + "/${DUORYN_FILE_TABLE}")\n` : ''}
 private fn title(status: Int) -> Text { return match status { ${titles.join(' ')} else { "Error" } } }
 
@@ -360,23 +374,30 @@ ${cases.join('\n')}
 
 ${helpers(parts, uses)}
 
+/// The answer of this program to a request for one of its routes.
+private fn routed(route: Int, asked: Asked, request: Request) -> Response uses ${uses} {
+    match called(route, asked, request) {
+        Ok(one) { match one { Some(response) { return own(request, response) } None { return beside(request) } } }
+        Err(reason) { return own(request, thrown(route, reason)) }
+    }
+}
+
 fn answer(request: Request) -> Response uses ${uses} {
     if bodyTooLarge() { return failure(413, title(413), "Request body is larger than ${bodyLimit} bytes").response }
-${files ? '    match sentFile(FILES, request, requestTarget().slice(0, requestTarget().indexOf("?"))) { Some(response) { return response } None { } }\n' : ''}    let path = webPath(requestTarget().slice(0, requestTarget().indexOf("?")))
-    // Another form of an address, and a form that a page has sent, are the app's to look at.
-${paged ? '    // An endpoint runs once, so who has to answer its error is known before.\n    if requestHeader("accept").contains("text/html") { return beside(request) }\n' : ''}    if environment("${DUORYN_ALL_BEHIND}").getOr("") != "" || withoutSlash(path).isSome() || (request.body.len > 0 && isForm(request.method)) { return beside(request) }
+    let target = requestTarget()
+    let sent = target.slice(0, target.indexOf("?"))
+${files ? '    match sentFile(FILES, request, sent) { Some(response) { return response } None { } }\n' : ''}    // Another form of an address, and a form that a page has sent, are the app's to look at.
+${paged ? '    // An endpoint runs once, so who has to answer its error is known before.\n    if requestHeader("accept").contains("text/html") { return beside(request) }\n' : ''}    if ALL_BEHIND || (request.body.len > 0 && isForm(request.method)) { return beside(request) }
+    let place = PLACES.getOr(sent, -1)
+    if place >= 0 { return routed(place, Asked { path: sent, method: request.method, names: emptyList<Text>(), params: emptyList<Option<Text>>() }, request) }
+    let path = webPath(sent)
+    if withoutSlash(path).isSome() { return beside(request) }
     match matchPath(ROUTES, path) {
         Err(_reason) { return beside(request) }
         Ok(found) {
             match found {
                 None { return beside(request) }
-                Some(at) {
-                    let asked = Asked { path: path, method: request.method, names: NAMES[at.route], params: at.params }
-${timeout > 0 ? `                    timeLimit(${timeout})\n` : ''}                    match called(at.route, asked, request) {
-                        Ok(one) { match one { Some(response) { return own(request, response) } None { return beside(request) } } }
-                        Err(reason) { return own(request, thrown(at.route, reason)) }
-                    }
-                }
+                Some(at) { return routed(at.route, Asked { path: path, method: request.method, names: NAMES[at.route], params: at.params }, request) }
             }
         }
     }

@@ -372,6 +372,18 @@ fn matchPath(routes: List<List<Part>>, path: Text) -> Result<Option<Found>> {
     return Ok(None<Found>())
 }
 
+/// The routes of these addresses. One whose route has parameters is left out.
+fn placesOf(routes: List<List<Part>>, paths: List<Text>) -> Map<Text, Int> {
+    var out = emptyMap<Text, Int>()
+    for path in paths {
+        match matchPath(routes, path) {
+            Ok(found) { match found { Some(at) { if at.params.len == 0 { out[path] = at.route } } None { } } }
+            Err(_reason) { }
+        }
+    }
+    return out
+}
+
 /// The parameters as texts. A `[...path]` that found nothing is an empty one.
 private fn decoded(parts: List<Part>, params: List<Option<Text>>) -> Result<List<Option<Text>>> {
     var out = emptyList<Option<Text>>()

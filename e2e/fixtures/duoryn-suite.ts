@@ -171,7 +171,7 @@ export const POST = async ({ request }) => new Response(String((await request.ar
           c.enqueue(new TextEncoder().encode(\`part \${n++};\`))
           if (url.searchParams.has('die') && n === 2) process.exit(7)
           if (n === 4) { clearInterval(timer); c.close() }
-        }, 60)
+        }, url.searchParams.has('slow') ? 600 : 60)
       },
       cancel() { clearInterval(timer) },
     }),
@@ -806,7 +806,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
         ...files,
         'fyrqo.config.ts': configured(`import { defineConfig } from 'fyrqo/config'
 export default defineConfig({
-  server: { listen: ['unix:${path}'], static: { etag: true } },
+  server: { listen: ['unix:${path}'], static: { etag: true }, limits: { requestTimeout: 1000 } },
   headers: { '/*': { 'cache-control': 'max-age=9', 'x-shop': null } },
 })\n`),
       })
@@ -879,6 +879,8 @@ export default defineConfig({
             await get('/nothing'),
             ip,
             await Promise.all(tags.map(known)),
+            // Its first part is there in time. What follows may take longer than `requestTimeout`.
+            await get('/api/parts?slow'),
           ])
           child.kill(signal)
           await ended(child)
