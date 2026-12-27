@@ -43,6 +43,9 @@ export const CTX_OPAQUE = new Set([
 ])
 const CTX_CALLS = new Set(['audit', 'defer', 'setHeader'])
 
+/** Whether a name for this member of `ctx` can only stand for it: it is no value that a variable could hold. */
+export const isHeld = (member: string): boolean => CTX_OPAQUE.has(member) || CTX_CALLS.has(member)
+
 const plain = (...names: string[]): Members => Object.fromEntries(names.map((n) => [n, true]))
 
 /** `a`, `b` and `c`, as code. */
@@ -249,6 +252,7 @@ export function shapeOfName(name: string, scope: Scope): Shape | undefined {
   const b = scope.get(name)
   if (b?.kind === 'ctx') return CONTEXT
   if (b?.kind === 'conn') return CONNECTION
+  if (b?.kind === 'field') return shapeIn(CONTEXT, b.name)
   return b?.kind === 'value' ? b.shape : undefined
 }
 

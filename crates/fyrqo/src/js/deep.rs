@@ -2,7 +2,7 @@
 //! function that calls itself for each level would use up the stack of the thread. So past [`DEEP`] levels these keep
 //! their place in a list instead, and dropping does once the stack is short.
 
-use super::{Value, own_properties, write_json, write_json_string};
+use super::{Fields, Key, Value, own_properties, write_json, write_json_string};
 use crate::stack;
 use indexmap::IndexMap;
 use std::fmt;
@@ -166,7 +166,7 @@ fn drop_flat(mut values: Vec<Value>) {
             }
             Value::Object(fields) => {
                 if let Some(mut fields) = Arc::into_inner(fields) {
-                    values.extend(fields.drain(..).map(|(_, value)| value));
+                    values.extend(std::mem::take(&mut fields.0).into_iter().map(|(_, value)| value));
                 }
             }
             _ => {}
@@ -214,13 +214,13 @@ impl fmt::Debug for List {
 
 /// The fields of an object, in the order they were added.
 #[derive(Clone, Default)]
-pub struct Object(IndexMap<String, Value>);
+pub struct Object(Fields);
 
 impl Drop for Object {
     #[inline]
     fn drop(&mut self) {
         if in_a_loop(self.0.values()) {
-            drop_flat(std::mem::take(&mut self.0).into_values().collect());
+            drop_flat(std::mem::take(&mut self.0).into_iter().map(|(_, value)| value).collect());
         }
     }
 }
@@ -231,27 +231,33 @@ impl Object {
     }
 }
 
-impl From<IndexMap<String, Value>> for Object {
-    fn from(fields: IndexMap<String, Value>) -> Object {
+impl From<Fields> for Object {
+    fn from(fields: Fields) -> Object {
         Object(fields)
     }
 }
 
-impl FromIterator<(String, Value)> for Object {
-    fn from_iter<I: IntoIterator<Item = (String, Value)>>(fields: I) -> Object {
+impl From<IndexMap<String, Value>> for Object {
+    fn from(fields: IndexMap<String, Value>) -> Object {
+        fields.into_iter().collect()
+    }
+}
+
+impl<K: Into<Key>> FromIterator<(K, Value)> for Object {
+    fn from_iter<I: IntoIterator<Item = (K, Value)>>(fields: I) -> Object {
         Object(fields.into_iter().collect())
     }
 }
 
 impl Deref for Object {
-    type Target = IndexMap<String, Value>;
-    fn deref(&self) -> &IndexMap<String, Value> {
+    type Target = Fields;
+    fn deref(&self) -> &Fields {
         &self.0
     }
 }
 
 impl DerefMut for Object {
-    fn deref_mut(&mut self) -> &mut IndexMap<String, Value> {
+    fn deref_mut(&mut self) -> &mut Fields {
         &mut self.0
     }
 }

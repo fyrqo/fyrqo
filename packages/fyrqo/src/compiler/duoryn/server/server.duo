@@ -620,21 +620,101 @@ fn bodyJson(body: Bytes) -> Result<Json> {
     return readJson(match tryText(data) { Ok(text) { text.asBytes() } Err(_wrong) { lossyText(data).asBytes() } })
 }
 
-fn jsonAnswer(status: Int, body: Text) -> Response {
-    return Response { status: status, contentType: "application/json; charset=utf-8", body: body }
+/// The value of a cookie that the request has, as `ctx.cookies.get` reads it: the first of its name.
+fn askedCookie(name: Text) -> Option<Text> uses net {
+    for pair in requestHeaders("cookie").map(value => latin(value)).join("; ").split(";") {
+        let at = pair.indexOf("=")
+        if at == pair.len || pair.slice(0, at).trim() != name { continue }
+        var value = pair.slice(at + 1).trim()
+        if value.len > 1 && value.startsWith("\"") && value.endsWith("\"") { value = value.slice(1, value.len - 1) }
+        return Some(unescaped(value, false, true).getOr(value))
+    }
+    return None
 }
 
-private fn problem(status: Int, body: Text) -> Response {
-    return Response { status: status, contentType: "application/problem+json", body: body }
+/// What an endpoint answers, with the headers that its code names, in small letters.
+/// `sent`: it was made after the code had found a cookie of the visitor.
+record Answer { response: Response, names: List<Text>, values: List<Bytes>, sent: Bool }
+
+fn madeFor(answer: Answer, sent: Bool) -> Answer {
+    var out = answer
+    out.sent = sent
+    return out
+}
+
+/// The text of an error with the mark that it was thrown after a cookie was found.
+fn thrownFor(reason: Text, sent: Bool) -> Text { return if sent { "\u0003" + reason } else { reason } }
+
+private fn plain(response: Response) -> Answer { return Answer { response: response, names: emptyList<Text>(), values: emptyList<Bytes>(), sent: false } }
+
+/// `json(value, { status })`
+fn jsonAnswer(status: Int, body: Text) -> Answer {
+    return plain(Response { status: status, contentType: "application/json; charset=utf-8", body: body })
+}
+
+/// `new Response(text, { status })`
+fn textAnswer(status: Int, body: Text) -> Answer {
+    return plain(Response { status: status, contentType: "text/plain;charset=utf-8", body: body })
+}
+
+/// `new Response(null, { status })`
+fn emptyAnswer(status: Int) -> Answer { return plain(Response { status: status, contentType: "", body: "" }) }
+
+/// The bytes of a header's value as `Headers` takes it: without blanks and line ends around it, one byte for each
+/// character, and an error for a character that has none.
+private fn headerBytes(value: Text) -> Result<Bytes> {
+    let data = value.asBytes()
+    var from = 0
+    var to = data.len
+    while from < to && [9, 10, 13, 32].contains(data[from]) { from += 1 }
+    while to > from && [9, 10, 13, 32].contains(data[to - 1]) { to -= 1 }
+    var out = bytes(to - from)
+    var size = 0
+    while from < to {
+        var c = data[from]
+        if (c < 32 && c != 9) || c == 127 || c > 195 { return Err("\u0002A header has a character that none may have") }
+        if c > 127 {
+            c = (c - 192) * 64 + data[from + 1] - 128
+            from += 1
+        }
+        out[size] = c
+        size += 1
+        from += 1
+    }
+    return Ok(out.take(size))
+}
+
+/// `answer` with these headers. One for the type of the body replaces its own.
+fn withHeaders(answer: Answer, names: List<Text>, values: List<Text>) -> Result<Answer> {
+    var out = answer
+    for i in 0..names.len {
+        let value = headerBytes(values[i])?
+        if names[i] == "content-type" { out.response.contentType = tryText(value).getOr("application/octet-stream") } else {
+            out.names.push(names[i])
+            out.values.push(value)
+        }
+    }
+    return Ok(out)
+}
+
+/// `redirect(to, status)`
+fn redirected(status: Int, to: Text) -> Result<Answer> {
+    var place = ""
+    for c in to.asBytes() { place += if c < 128 { lossyText(bytes(1, c)) } else { "%" + "0123456789ABCDEF".slice(c / 16, c / 16 + 1) + "0123456789ABCDEF".slice(c % 16, c % 16 + 1) } }
+    return withHeaders(emptyAnswer(status), ["location"], [place])
+}
+
+private fn problem(status: Int, body: Text) -> Answer {
+    return plain(Response { status: status, contentType: "application/problem+json", body: body })
 }
 
 /// `error(status, detail)`
-fn failure(status: Int, title: Text, detail: Text) -> Response {
+fn failure(status: Int, title: Text, detail: Text) -> Answer {
     return problem(status, "{\"type\":\"about:blank\",\"title\":" + toJson(title) + ",\"status\":" + intText(status) + ",\"detail\":" + toJson(detail) + ",\"message\":" + toJson(detail) + "}")
 }
 
 /// The answer to an input that is not as its schema says.
-fn invalid(title: Text, detail: Text, issues: List<Issue>) -> Response {
+fn invalid(title: Text, detail: Text, issues: List<Issue>) -> Answer {
     let all = issues.map(i => "{\"path\":" + toJson(i.path) + ",\"message\":" + toJson(i.message) + "}").join(",")
     return problem(400, "{\"type\":\"about:blank\",\"title\":" + toJson(title) + ",\"status\":400,\"detail\":" + toJson(detail) + ",\"errors\":[" + all + "]}")
 }

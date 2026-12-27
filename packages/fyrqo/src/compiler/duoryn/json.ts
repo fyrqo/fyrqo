@@ -5,6 +5,7 @@ import { text } from './names.ts'
 import { made, originOf } from './origin.ts'
 import { type Code, fieldName, type Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
+import { wholeText } from './whole.ts'
 
 /** An object whose fields are those of its type. */
 function known(p: Printer, code: Code): RecordType {
@@ -61,7 +62,7 @@ function jsonOf(p: Printer, code: Code, around: readonly Type[]): string {
     case 'text':
       return `toJson(${code.code})`
     case 'number':
-      return p.js('js_json', code.code)
+      return code.whole ? wholeText(code.whole) : p.js('js_json', code.code)
     case 'flag':
       return p.js('js_flag', code.code)
     case 'nothing':

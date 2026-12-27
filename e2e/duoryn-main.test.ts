@@ -5,7 +5,16 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { type ChildProcess, spawn } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { createConnection } from 'node:net'
 import { getPriority, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -36,6 +45,13 @@ export default defineConfig({
 })\n`,
   // As the starters have it: the build writes the types of the routes there.
   'tsconfig.json': JSON.stringify({ ...JSON.parse(TSCONFIG), include: ['src', '.fyrqo/types'] }),
+  'public/robots.txt': 'User-agent: *\n',
+  'public/empty.css': '',
+  'public/deep/pic.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
+  'public/deep/a b.txt': 'a space',
+  'public/plain': 'no ending',
+  'public/old.html': '<h1>Old</h1>',
+  'public/large.mp4': 'z'.repeat(3_000_000),
   'src/routes/+page.tsx': 'export default () => <h1>Shop</h1>\n',
   // Compiled.
   'src/routes/api/hello/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ hello: 'world' })\n`,
@@ -49,7 +65,37 @@ export const POST = route(
   { body: s.object({ name: s.string().min(2), count: s.integer() }) },
   (_ctx, { body }) => json({ name: body.name, twice: body.count * 2 }),
 )\n`,
-  // More exact than \`[id]\`, and not compiled: it reads a header list.
+  'src/routes/api/text/+server.ts': `import { type EndpointHandler, redirect } from 'fyrqo/server'
+export const GET: EndpointHandler = ({ url }) => {
+  const to = url.searchParams.get('to')
+  if (to !== null) return redirect(to, 307)
+  if (url.searchParams.get('away') !== null) throw redirect('/é/☕?a=ü%20')
+  return new Response(\`a;b \${url.searchParams.get('q') ?? 'é'}\`, {
+    status: 202,
+    headers: { 'Content-Type': 'text/csv', 'Cache-Control': 'no-store', 'x-shop': 'mine' },
+  })
+}
+export const POST: EndpointHandler = () => new Response('plain ☕')
+export const PUT: EndpointHandler = () => new Response(null)
+export const DELETE: EndpointHandler = () => new Response(null, { status: 204, headers: { 'x-a': '' } })\n`,
+  'src/routes/api/jar/+server.ts': `${SERVER}export const GET: EndpointHandler = ({ cookies, url }) =>
+  json(
+    { a: cookies.get('a'), long: cookies.get('long-name') ?? 'none' },
+    { headers: { 'x-say': url.searchParams.get('say') ?? '', vary: 'Cookie' } },
+  )\n`,
+  'src/routes/api/jar/late/+server.ts': `import { type EndpointHandler, error, json } from 'fyrqo/server'
+export const GET: EndpointHandler = ({ cookies, url }) => {
+  const way = url.searchParams.get('way')
+  if (way === 'before') return json(1)
+  const found = ['x', 'y'].map((name) => name + (cookies.get('a') ?? '-'))
+  if (way === 'error') throw error(404, 'none')
+  if (way === 'broken') throw new Error('broken')
+  if (way === 'away') return new Response(null, { status: 302, headers: { location: '/' } })
+  if (way === 'page') return json(found, { headers: { 'cache-control': ' no-cache ' } })
+  return json(found, { headers: { 'cache-control': 'max-age=60' } })
+}
+export const POST: EndpointHandler = ({ cookies }) => json(cookies.get('a') ?? null)\n`,
+  // More exact than `[id]`, and not compiled: it reads a header list.
   'src/routes/api/users/me/+server.ts': `${SERVER}export const GET: EndpointHandler = ({ request }) =>
   json(Object.fromEntries([...request.headers].filter(([name]) => !['host', 'connection'].includes(name))))\n`,
   'src/routes/api/guarded/+server.ts': `${SERVER}export const guard = ({ request }) => request.headers.get('x-key') === 'open'
@@ -63,6 +109,16 @@ export const GET = () => json({ in: true })\n`,
 }\n`,
   'src/routes/api/large/+server.ts': `export const GET = () => new Response('a'.repeat(6_000_000))
 export const POST = async ({ request }) => new Response(String((await request.arrayBuffer()).byteLength))\n`,
+  'src/routes/api/upload/+server.ts': `${SERVER}export const POST = async ({ request }) => {
+  const form = await request.formData()
+  const files = form.getAll('files')
+  const hash = async (file) =>
+    Buffer.from(await crypto.subtle.digest('SHA-256', await file.arrayBuffer())).toString('hex')
+  return json({
+    note: form.get('note'),
+    files: await Promise.all(files.map(async (f) => [f.name, f.type, f.size, await hash(f)])),
+  })
+}\n`,
   'src/routes/api/parts/+server.ts': `export const GET = ({ url }) => {
   const { signal } = new AbortController()
   let timer
@@ -188,6 +244,9 @@ function programOf({ child }: Server): number {
   return Number(found)
 }
 
+/** The files of the app in a build. */
+const shipped = (runtime: string): string => join(work, runtime, 'client')
+
 describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () => {
   let duo: Server
   let bun: Server
@@ -203,6 +262,9 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
       })
       if (!run.success) throw new Error(`${run.stdout}${run.stderr}`)
       cpSync(join(root, 'dist'), join(work, runtime), { recursive: true })
+      // The same date in both, as it is a part of the answer.
+      for (const name of readdirSync(shipped(runtime), { recursive: true, encoding: 'utf8' }))
+        utimesSync(join(shipped(runtime), name), 1_790_000_000, 1_790_000_000.123)
       built = String(run.stdout)
     }
     ;[duo, bun] = await Promise.all([start('duoryn'), start('ts')])
@@ -216,7 +278,21 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
   })
 
   test('the build says which routes are compiled, and why the others are not', () => {
-    expect(built).toContain('Duoryn answers GET /api/hello, POST /api/order, GET /api/users/[id]')
+    const answers = /Duoryn answers (.*), and sends the files of the app/
+      .exec(built)?.[1]
+      ?.split(', ')
+    expect(answers?.sort()).toEqual([
+      'DELETE /api/text',
+      'GET /api/hello',
+      'GET /api/jar',
+      'GET /api/jar/late',
+      'GET /api/text',
+      'GET /api/users/[id]',
+      'POST /api/jar/late',
+      'POST /api/order',
+      'POST /api/text',
+      'PUT /api/text',
+    ])
     expect(built).toContain('/api/guarded: it exports `guard`')
     expect(built).toContain('/: a page')
     expect(built).toMatch(/\/api\/users\/me: line \d+: /)
@@ -285,11 +361,116 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
     ['/api/large', post('b'.repeat(3_000_000), { 'content-type': 'application/octet-stream' })],
     ['/api/parts'],
     ['/_fyrqo/health'],
+    ['/api/text'],
+    ['/api/text?q=%E2%98%95'],
+    ['/api/text', { method: 'HEAD' }],
+    ['/api/text', post('')],
+    ['/api/text', { ...post(''), method: 'PUT' }],
+    ['/api/text', { ...post(''), method: 'DELETE' }],
+    ['/api/text', { ...post(''), method: 'PATCH' }],
+    ...[
+      '/a',
+      '/%C3%A9 é"<☕>',
+      'https://other.example/?a=b',
+      '//x',
+      '',
+      '%0Aset-cookie:%20a=1',
+    ].map((to): [string] => [`/api/text?to=${to.startsWith('%0A') ? to : encodeURIComponent(to)}`]),
+    ['/api/text?away=1'],
+    ['/api/jar'],
+    ...['a=1', 'b=1'].flatMap((cookie) => [
+      ...['before', 'error', 'broken', 'away', 'page', 'own'].map((way): [string, RequestInit] => [
+        `/api/jar/late?way=${way}`,
+        { headers: { cookie } },
+      ]),
+      ['/api/jar/late', { method: 'POST', headers: { cookie } }] satisfies [string, RequestInit],
+    ]),
+    ...[
+      'a=1',
+      'b=2; a=3; a=4',
+      ' a = "5" ;long-name=x%20y%zz',
+      'a=%C3%A9; long-name=%E2%98%95',
+      '=1; a; long-name="',
+      'aa=1; a="',
+      'a==1=; long-name=',
+      'A=1',
+    ].map((cookie): [string, RequestInit] => ['/api/jar', { headers: { cookie } }]),
+    ...['é', 'a%09b', '%20a%20', 'a%0Ab', '%0Aa%0D', '%E2%98%95'].map((say): [string] => [
+      `/api/jar?say=${say}`,
+    ]),
+    ['/robots.txt'],
+    ['/robots.txt?v=1'],
+    ['/robots.txt', { method: 'HEAD' }],
+    ['/robots.txt', { method: 'POST' }],
+    ['/robots.txt/'],
+    ['//robots.txt'],
+    ['/deep/../robots.txt'],
+    ['/r%6Fbots.txt'],
+    ['/empty.css'],
+    ['/deep/pic.svg', { headers: { accept: 'text/html' } }],
+    ['/deep/a%20b.txt'],
+    ['/deep/none.svg'],
+    ['/deep'],
+    ['/plain'],
+    ['/old'],
+    ['/old.html'],
+    ['/large.mp4'],
+    ['/large.mp4', { method: 'HEAD' }],
+    ['/large.mp4', { headers: { range: 'bytes=5-9' } }],
+    ['/large.mp4', { headers: { range: 'bytes=9999999-' } }],
+    ['/robots.txt', { headers: { 'if-none-match': '*' } }],
+    ['/robots.txt', { headers: { 'if-none-match': '"other", W/"no"' } }],
+    ['/robots.txt', { headers: { 'if-modified-since': 'Fri, 01 Jan 2100 00:00:00 GMT' } }],
+    ['/robots.txt', { headers: { 'if-modified-since': 'Fri, 01 Jan 1999 00:00:00 GMT' } }],
   ]
   for (const [path, init] of cases)
     test(`${init?.method ?? 'GET'} ${path} ${JSON.stringify(init?.headers ?? {})} ${String(init?.body ?? '').slice(0, 20)}`, async () => {
       expect(await ask(duo, path, init)).toEqual(await ask(bun, path, init))
     })
+
+  test('files come from the program, also while the JavaScript is away', async () => {
+    const server = await start('duoryn')
+    const { pid } = await (await fetch(`${server.url}/api/who`)).json()
+    process.kill(pid, 'SIGSTOP')
+    try {
+      const answer = await fetch(`${server.url}/robots.txt`)
+      expect(await answer.text()).toBe('User-agent: *\n')
+      const date = answer.headers.get('last-modified') ?? ''
+      const same = await fetch(`${server.url}/robots.txt`, {
+        headers: { 'if-modified-since': date },
+      })
+      expect([same.status, await same.text(), same.headers.get('last-modified')]).toEqual([
+        304,
+        '',
+        date,
+      ])
+    } finally {
+      process.kill(pid, 'SIGCONT')
+    }
+  }, 20_000)
+
+  test('a file that changes, goes or comes while the server runs is as on Bun', async () => {
+    const seen: unknown[] = []
+    for (const [server, runtime] of [
+      [duo, 'duoryn'],
+      [bun, 'ts'],
+    ] as const) {
+      const changes = join(shipped(runtime), 'deep/pic.svg')
+      const before = readFileSync(changes)
+      const old = (await ask(server, '/deep/pic.svg')).headers
+      writeFileSync(changes, '<svg>new</svg>')
+      utimesSync(changes, 1_700_000_000, 1_700_000_000)
+      const next = await ask(server, '/deep/pic.svg')
+      expect(next.headers).not.toEqual(old)
+      rmSync(changes)
+      const gone = await ask(server, '/deep/pic.svg')
+      writeFileSync(join(shipped(runtime), 'later.txt'), 'later')
+      utimesSync(join(shipped(runtime), 'later.txt'), 1_700_000_000, 1_700_000_000)
+      seen.push([next, gone, await ask(server, '/later.txt')])
+      writeFileSync(changes, before)
+    }
+    expect(seen[0]).toEqual(seen[1])
+  })
 
   test('the JavaScript knows who asks, and nobody else can say it', async () => {
     const answer = await fetch(`${duo.url}/api/who`, {
@@ -318,6 +499,22 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
       ),
     )
     expect(all.filter((ok) => !ok)).toEqual([])
+  })
+
+  test('files of a form arrive as they were sent', async () => {
+    const bytes = new Uint8Array(1_500_000).map((_, i) => (i * 7919) >> 3)
+    const form = new FormData()
+    form.set('note', 'über ☕')
+    form.append('files', new File([bytes], 'a “photo”.bin', { type: 'image/png' }))
+    form.append('files', new File([], 'empty.txt', { type: 'text/plain' }))
+    const send = { method: 'POST', body: form }
+    const answer = await ask(duo, '/api/upload', send)
+    expect(answer.status).toBe(200)
+    expect(answer).toEqual(await ask(bun, '/api/upload', send))
+    const { note, files } = JSON.parse(answer.body)
+    expect(note).toBe('über ☕')
+    expect(files.map(([, , size]: [string, string, number]) => size)).toEqual([bytes.length, 0])
+    expect(files[0][3]).toBe(new Bun.CryptoHasher('sha256').update(bytes).digest('hex'))
   })
 
   test('a visitor who leaves ends the work beside the server too', async () => {
@@ -468,6 +665,115 @@ describe.skipIf(!runs)('a server in Duoryn with its JavaScript beside it', () =>
     expect(getPriority(program)).toBe(5)
     expect(getPriority(Number(worker))).toBe(5)
   })
+
+  test('port 0 is a free one, which the start names, also after the program stopped', async () => {
+    const child = spawn(process.execPath, [join(work, 'duoryn', 'index.js')], {
+      env: { ...process.env, PORT: '0', HOST: '127.0.0.1', FYRQO_WORKERS: '1', TMPDIR: work },
+    })
+    servers.push(child)
+    let said = ''
+    for (const from of [child.stdout, child.stderr]) from.on('data', (data) => (said += data))
+    const port = (): string | undefined => /127\.0\.0\.1:([1-9]\d*)/.exec(said)?.[1]
+    await until(() => port() !== undefined, 'the port is named')
+    const url = `http://127.0.0.1:${port()}`
+    expect(await (await fetch(`${url}/api/hello`)).json()).toEqual({ hello: 'world' })
+    process.kill(programOf({ ...duo, child }), 'SIGKILL')
+    await until(() => said.includes('the server in Duoryn stopped'), 'the stop is told')
+    const again = (): Promise<boolean> =>
+      fetch(`${url}/api/hello`).then(
+        (r) => r.ok,
+        () => false,
+      )
+    await until(again, 'it answers on the same port')
+  }, 20_000)
+
+  test('it listens on a local socket, as Bun does, and takes the place of one left behind', async () => {
+    const path = join(work, 'shop.sock')
+    const app = create({
+      ...FILES,
+      'fyrqo.config.ts': `import { defineConfig } from 'fyrqo/config'
+export default defineConfig({
+  server: { listen: ['unix:${path}'], static: { etag: true } },
+  headers: { '/*': { 'cache-control': 'max-age=9', 'x-shop': null } },
+})\n`,
+    })
+    linkFyrqo(app, { typescript: true })
+    const answers: unknown[] = []
+    for (const runtime of ['ts', 'duoryn']) {
+      const run = Bun.spawnSync([process.execPath, cli, 'build', '--runtime', runtime], {
+        cwd: app,
+      })
+      expect(run.success, String(run.stderr)).toBe(true)
+      // The second start finds the socket of one that was killed.
+      for (const signal of ['SIGKILL', 'SIGTERM'] as const) {
+        const env: Record<string, string | undefined> = {
+          ...process.env,
+          FYRQO_WORKERS: '1',
+          TMPDIR: work,
+          SEEN: join(work, 'unix.txt'),
+        }
+        // They would replace the address.
+        const { PORT: _port, HOST: _host, ...without } = env
+        const child = spawn(process.execPath, [join(app, 'dist', 'index.js')], { env: without })
+        servers.push(child)
+        let said = ''
+        for (const from of [child.stdout, child.stderr]) from.on('data', (data) => (said += data))
+        const get = async (at: string): Promise<[number, string]> => {
+          const answer = await fetch(`http://localhost${at}`, { unix: path })
+          return [answer.status, await answer.text()]
+        }
+        await until(
+          () =>
+            get('/api/hello').then(
+              ([status]) => status === 200,
+              () => false,
+            ),
+          `${runtime} answers on the socket: ${said}`,
+        )
+        const { ip } = JSON.parse((await get('/api/who'))[1])
+        // The start of a tag is the size, the rest the date of the build.
+        const file = await fetch('http://localhost/robots.txt', { unix: path })
+        const tag = file.headers.get('etag') ?? ''
+        expect(tag).toMatch(/^W\/"e-[a-z\d]{8}"$/)
+        const known = async (tags: string): Promise<number> =>
+          (
+            await fetch('http://localhost/robots.txt', {
+              unix: path,
+              headers: {
+                'if-none-match': tags,
+                'if-modified-since': 'Fri, 01 Jan 2100 00:00:00 GMT',
+              },
+            })
+          ).status
+        const tags = [tag, tag.slice(2), `"x" , ${tag}`, '*', '"x"', tag.slice(3, -1)]
+        // What a rule of the config says counts where the endpoint says nothing, and what it takes away is away.
+        const headed = async (at: string): Promise<unknown[]> => {
+          const { headers, status } = await fetch(`http://localhost${at}`, {
+            unix: path,
+            headers: { cookie: 'a=1' },
+            redirect: 'manual',
+          })
+          return [at, status, headers.get('cache-control'), headers.get('x-shop')]
+        }
+        const ways = ['before', 'error', 'away', 'page', 'own'].map(
+          (way) => `/api/jar/late?way=${way}`,
+        )
+        answers.push([
+          await Promise.all([...ways, '/api/jar', '/api/text'].map(headed)),
+          await get('/api/hello'),
+          await get('/'),
+          await get('/nothing'),
+          ip,
+          await Promise.all(tags.map(known)),
+        ])
+        child.kill(signal)
+        await ended(child)
+      }
+      // Nothing is left to connect to.
+      await expect(fetch('http://localhost/api/hello', { unix: path })).rejects.toThrow()
+    }
+    for (const answer of answers) expect(answer).toEqual(answers[0])
+  }, 60_000)
 
   test('a port that is taken stops the start, and says so', async () => {
     const port = new URL(duo.url).port

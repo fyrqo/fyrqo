@@ -205,7 +205,7 @@ export default defineConfig({
 The build says what goes where, and why:
 
 ```text
-Duoryn answers GET /api/hello, POST /api/orders
+Duoryn answers GET /api/hello, POST /api/orders, and sends the files of the app
 JavaScript answers
   /: a page
   /api/guarded: it exports `guard`
@@ -214,7 +214,11 @@ JavaScript answers
 
 Start it as every build: `bun dist/index.js`, `fyrqo start` or `fyrqo preview`. That process starts the program and the JavaScript, starts again what stops, and ends both with itself.
 
-**What the program can answer itself.** An endpoint in `+server.ts` whose code and input checks have a form in Duoryn, functions from `.duo` files included. It stays JavaScript when more belongs to the route: a page at the same address, a `guard`, `before` or `after`, a cache, a rate limit. Some things hold for every request, and then the JavaScript answers all routes: `src/hooks.ts`, `src/plugins.ts`, and options such as `i18n`, `cors` or a header rule for some paths only. The build names them, and says that `--runtime ts` is faster for such an app. In an app with pages, a request that asks for HTML goes to the JavaScript too, because an error is a page there.
+**What the program can answer itself.** An endpoint in `+server.ts` whose code and input checks have a form in Duoryn, functions from `.duo` files included. It stays JavaScript when more belongs to the route: a page at the same address, a `guard`, `before` or `after`, a cache, a rate limit. Some things hold for every request, and then the JavaScript answers all routes: `src/hooks.ts`, `src/plugins.ts`, and options such as `i18n`, `cors` or a header rule for some paths only. The build names them, and says that `--runtime ts` answers such routes faster. In an app with pages, a request that asks for HTML goes to the JavaScript too, because an error is a page there.
+
+An answer is `json()`, `new Response()` with a text or without a body, `redirect()`, or an error that is thrown. Its status, and the names of its headers, stand in the code as numbers and names: `{ status: 201, headers: { 'cache-control': 'no-store' } }`. Of the request it reads parameters, the query, single headers, the checked body, and single cookies with `cookies.get('theme')`. Setting a cookie, the session and `ctx.setHeader` stay JavaScript for now.
+
+**Files.** The program also sends the app's files itself: scripts, styles, images, and what is in `public/`. It does so in every app, whatever holds for its routes, because no code of the app runs for a file. They have the headers that the JavaScript would send, from `server.static`, `security` and `headers` in the config. Left to the JavaScript are prerendered pages, a part of a file (`Range`), addresses with an escape such as `%20`, and files that came after the start. With an option of the server that looks at every answer, such as `server.compression`, it sends them all.
 
 **How fast it is.** Requests per second of the same app with both servers, and the time that the slowest 1% took:
 
@@ -227,6 +231,10 @@ Start it as every build: `bun dist/index.js`, `fyrqo start` or `fyrqo preview`. 
 | Waits 50 ms, passed on | 1,279 (52 ms) | 1,279 (52 ms) |
 
 A route that is passed on takes about 0.02 ms more of a processor. That is a lot for a route that does next to nothing, and little for one that asks a database. So this server is worth it when the busy routes compile. Measured on a laptop with an AMD Ryzen AI 7 350, four of its threads for the server and 64 connections, with Bun 1.5.0 and Duoryn 0.10.0.
+
+Files, on a virtual machine with four processors for the server and 64 connections: a small text file 88,000 times a second (Bun alone 19,000), a stylesheet of 40 KB 81,000 times (18,000), a file of 3 MB 5,700 times (4,900).
+
+JavaScript has one kind of number, and Duoryn is fast with whole ones. The compiler finds what is always a whole number: a variable that only counts (`i++`, `i -= 2`), the position in `map((item, i) => …)` and the length of a list. Counting the primes below 20,000 takes 0.65 ms as TypeScript in Duoryn, 0.5 ms as a `.duo` function and 0.46 ms in Bun, each with the request.
 
 **When something fails.** A compiled endpoint that crashes or never ends stops one process of the program, and the others go on. JavaScript that stops takes no compiled route with it. While it starts again, requests for it wait up to two seconds. A request that may have run already is not sent twice: a `POST` gets a 502 then.
 
@@ -241,6 +249,7 @@ A route that is passed on takes about 0.02 ms more of a processor. That is a lot
 - The JavaScript gets the headers that are common and those whose names are in your code. One that is only named in data, or put together while the app runs, is missing.
 - The headers of one answer take up to 8 KB, a request body up to 256 MB.
 - A compiled endpoint past `server.limits.requestTimeout` gives a 500, not a 504.
+- A header whose value has a control character is an error, where Bun sends it as it is and the client refuses the answer.
 - Logs, metrics and traces have only the requests that the JavaScript answers.
 
 ## When it is worth it

@@ -226,7 +226,7 @@ Not compiled:
 | Other members of what an `after` hook gets |  | An `after` hook receives `{ ctx, response }`. |
 | `handle` with other parameters |  | Write `handle` as `async ({ ctx, resolve }) => …` to be portable. |
 | Other members of what `handle` gets |  | `handle` receives `{ ctx, resolve }`. |
-| The session, a store or the request taken in the parameter of a handler |  | Destructure only context data fields. Use session, stores and request directly on ctx. |
+| The parameter of a handler taken as a list |  | Name the context, `(ctx) => …`, or the members you use: `({ params, cookies }) => …`. |
 | A job's `run` that is not written in the job |  | Write `run` in `job({ run(ctx, payload) { … } })` itself to be portable. |
 | `prerender`, `revalidate` and `cache` that are not literals |  | Write `revalidate` as a literal: `60` or `{ after: 60, stale: 600, tags: ["news"], query: ["page"] }`. |
 | `rateLimit` that is not a literal |  | Write `rateLimit` as a literal: `{ limit: 5, window: 60, key: "ip" }`. |
@@ -263,7 +263,7 @@ Not compiled:
 | Other methods of a named store | `const a = await ctx.kvs.cache.list('a')` | `ctx.kvs.<name>.list()` is not part of the portable storage API. |
 | `ctx.db.transaction()` | `const a = await ctx.db.transaction(async (tx) => tx)` | `ctx.db.transaction()` runs on the TS runtime only for now: use `ctx.db.batch([{ sql, params }, …])` for atomic writes (portable), or a `rust:` function with `Database::transaction`. |
 | A stored file other than as text or JSON | `const a = await ctx.files.get('a')` | Read a file with `(await ctx.files.get(key))?.text()` or `.json()`: file bodies are text in Rust. |
-| A function of the context kept in a variable | `const { setHeader } = ctx` | Call `ctx.setHeader(…)` where you need it: portable code can't keep a function in a variable. |
+| A function of the context kept in a variable | `const set = ctx.setHeader` | Call `ctx.setHeader(…)` where you need it: portable code can't keep a function in a variable. |
 | `ctx.signal` other than for a `fetch` | `const { signal } = ctx` | `ctx.signal` is portable as the `signal` of a `fetch`: the Rust runtime ends a run that is out of time where it waits. |
 | The request in `head` |  | `head` has no `cookies` on the Rust runtime: return what it needs from the loader, and read it from `data`. |
 | A Worker's binding in `env` of a hook |  | `env.CACHE` (Workers KV) is not portable: on the Rust runtime `env` holds vars and secrets. Use the stores `onStart` and `onStop` get, or a `rust:` function. |

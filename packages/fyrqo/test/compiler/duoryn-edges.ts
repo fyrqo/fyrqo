@@ -77,6 +77,24 @@ const OF_ONE = [
   'Number(Boolean(x))',
   '(x ? 1 : 2)',
 ]
+/** What is asked of `i` and `k`, which only count, and of a list. */
+const OF_COUNTERS = [
+  ...['+ 1', '- 65536', '+ 0.5', '% k', '* k', '/ k'].map((o) => `shown(i ${o})`),
+  'shown(-i)',
+  'shown(i % -2)',
+  'shown(k % 2.5)',
+  'shown(-7 % i)',
+  'String(i) + `${k}` + JSON.stringify({ i, k })',
+  ...['===', '!==', '==', '<', '>', '<=', '>='].map((o) => `String(i ${o} k)`),
+  'String(xs[i] ?? -99)',
+  'String(xs[i + 1] ?? -99)',
+  'String(xs[xs.length - k] ?? -99)',
+  'String(i ? 1 : 2)',
+  'shown(Math.max(i, k, -0))',
+  'xs.slice(i, k).join()',
+  'xs.map((x, at) => (at % 3 === k ? x : at)).join()',
+  'String(xs.findIndex((x) => x === i) + 1)',
+]
 /** What is asked of two numbers. */
 const OF_TWO = [
   'x + y',
@@ -144,6 +162,7 @@ ${all(['', '0', '1', '2', '7', '20', '100'], (n) => `export const fixed${n} = (m
 export const told = (more: number[]) => NUMBERS.concat(more).map((x) => String(x) + x + x.toString())
 export const joined = (more: number[]) => NUMBERS.concat(more).join()
 export const missing = (more: number[]) => NUMBERS.concat(more).map((x) => some(x)).join('/')
+${all(OF_COUNTERS, (code, n) => `export const counted${n} = (more: number[]) => { const xs = NUMBERS.concat(more); let out = ''; for (let i = -3; i < 5; i++) { let k = 4; while (k > -4) { out += ${code} + ' '; k -= 1 } } return out }`)}
 ${all(TEXT_OF_ONE, (code, i) => `export const text${i} = (more: string[]) => TEXTS.concat(more).map((t) => ${code})`)}
 ${all(TEXT_OF_TWO, (code, i) => `export const pair${i} = (more: string[]) => TEXTS.concat(more).flatMap((t) => TEXTS.concat(more).map((u) => ${code}))`)}
 `

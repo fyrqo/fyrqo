@@ -1,0 +1,90 @@
+// The app's files, which this server sends itself. What there is, and with which headers, says a table that the process
+// beside it writes at the start (`serve/duoryn-files.ts`). Size and date are looked at for each request.
+use http
+use web
+
+/// What some files are sent with.
+private record Sent { kind: Text, names: List<Text>, values: List<Text>, tag: Bool, dated: Bool, ranges: Bool }
+
+record FileTable { root: Text, sets: List<Sent>, files: Map<Text, Int> }
+
+private fn nothing() -> Sent { return Sent { kind: "", names: emptyList<Text>(), values: emptyList<Text>(), tag: false, dated: false, ranges: false } }
+
+/// Reads the table: lines with headers, then the names of the files that have them, and so on.
+fn fileTable(root: Text, path: Text) -> FileTable uses files {
+    var table = FileTable { root: root, sets: emptyList<Sent>(), files: emptyMap<Text, Int>() }
+    if root == "" { return table }
+    var one = nothing()
+    var named = true
+    for line in readText(path).getOr("").split("\n") {
+        if line == "" { continue }
+        if line.startsWith("/") {
+            if !named { table.sets.push(one) named = true }
+            table.files[line] = table.sets.len - 1
+            continue
+        }
+        if named { one = nothing() named = false }
+        let at = line.indexOf(": ")
+        let value = line.slice(at + 2)
+        match line.slice(0, at) {
+            "content-type" { one.kind = value }
+            "etag" { one.tag = true }
+            "last-modified" { one.dated = true }
+            "accept-ranges" { one.ranges = true }
+            else {
+                one.names.push(line.slice(0, at))
+                one.values.push(value)
+            }
+        }
+    }
+    return table
+}
+
+private fn base36(number: Int) -> Text {
+    if number == 0 { return "0" }
+    let signs = "0123456789abcdefghijklmnopqrstuvwxyz"
+    var out = ""
+    var left = number
+    while left > 0 {
+        out = signs.slice(left % 36, left % 36 + 1) + out
+        left /= 36
+    }
+    return out
+}
+
+private fn withoutWeak(tag: Text) -> Text { return if tag.startsWith("W/") { tag.slice(2) } else { tag } }
+
+/// The answer with the file at this address, or none where the JavaScript has to look.
+fn sentFile(table: FileTable, request: Request, path: Text) -> Option<Response> uses files, net {
+    let at = table.files.getOr(path, -1)
+    if at < 0 || (request.method != "GET" && request.method != "HEAD") { return None }
+    let sent = table.sets[at]
+    let known = headerList("if-none-match")
+    // Without a tag of its own the server looks at the date alone. One that no answer had is for JavaScript to read.
+    let since = if known == "" || !sent.tag { requestHeader("if-modified-since") } else { "" }
+    if requestHeader("range") != "" || (since != "" && !sent.dated) { return None }
+    let place = table.root + path
+    let info = fileInfo(place).getOr([0, 0, 1])
+    if info[2] != 0 || info[1] < 0 { return None }
+    match fileBytes(place) {
+        Ok(data) {
+            // Another file took its place at this moment, so nobody can tell which date belongs to these bytes.
+            if data.len != info[0] || fileInfo(place).getOr([]) != info { return None }
+            let date = httpDate(info[1] / 1000)
+            if since != "" && since != date { return None }
+            for i in 0..sent.names.len { responseHeader(sent.names[i], sent.values[i]) }
+            if sent.dated { responseHeader("last-modified", date) }
+            if sent.tag {
+                let tag = "\"" + base36(info[0]) + "-" + base36(info[1]) + "\""
+                responseHeader("etag", "W/" + tag)
+                if known != "" && known.split(",").map(t => t.trim()).any(t => t == "*" || withoutWeak(t) == tag) {
+                    return Some(Response { status: 304, contentType: sent.kind, body: "" })
+                }
+            }
+            if since != "" { return Some(Response { status: 304, contentType: sent.kind, body: "" }) }
+            if sent.ranges { responseHeader("accept-ranges", "bytes") }
+            return Some(Response { status: 200, contentType: sent.kind, body: data })
+        }
+        Err(_reason) { return None }
+    }
+}

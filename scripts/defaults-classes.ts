@@ -568,6 +568,10 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Bounds memory only. What is longer is shown all the same, and the reason of a stop is a few lines.',
   ),
   DUORYN_MARK: fixed('Between a server and the Duoryn program it starts, which one build writes.'),
+  DUORYN_FILES: fixed('Between a server and the Duoryn program it starts, which one build writes.'),
+  DUORYN_FILE_TABLE: fixed(
+    'Names a file in the private folder that the server and its Duoryn program share.',
+  ),
   DUORYN_MAIN: fixed('Names a file of the generated program. No app has a file of that name.'),
   DUORYN_MOST_WORKERS: fixed('More than these Duoryn does not start.'),
   DUORYN_BODY_LIMIT: fixed(

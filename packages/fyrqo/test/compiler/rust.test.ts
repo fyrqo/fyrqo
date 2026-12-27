@@ -676,10 +676,10 @@ export default function P() { return <main><Image src={hero} alt="Hero" sizes="5
     `pub fn file_hero() -> fyrqo::Result<&'static fyrqo::Value> { Ok(FILE_hero.data(|| fyrqo::js::from_json(${JSON.stringify(JSON.stringify(image))}))) }`,
   )
   expect(code).toContain(
-    'fyrqo::image::render(&r, &fyrqo::Value::object(vec![("src".to_string(), super::m_',
+    'fyrqo::image::render(&r, &fyrqo::Value::fields(vec![(fyrqo::js::Key::fixed("src"), super::m_',
   )
   expect(code).toContain('::file_hero()?.clone())')
-  expect(code).toContain('("sizes".to_string(), fyrqo::Value::str("50vw"))')
+  expect(code).toContain('(fyrqo::js::Key::fixed("sizes"), fyrqo::Value::str("50vw"))')
   // Without the build (portability checks), an image import is `undefined`.
   expect(emit(source)).toContain(
     "pub fn file_hero() -> fyrqo::Result<&'static fyrqo::Value> { Ok(FILE_hero.data(|| fyrqo::Value::Undefined)) }",
@@ -760,7 +760,7 @@ export default function P(props: { n: number; g: string }) {
 test('messages need a render context: loaders use ctx.locale', () => {
   const code = emit(`export function loader(ctx) { return { lang: ctx.locale } }
 export default function P() { return <p /> }`)
-  expect(code).toContain('ctx.to_value().get("locale")')
+  expect(code).toContain('ctx.member("locale")')
   expect(() =>
     emit(`import { t } from '@fyrqo/i18n'
 export function loader() { return { x: t(1, "Hi") } }
@@ -1288,7 +1288,7 @@ test('plugin rules, plugins, onStart / onStop (RFC 0031) and ready: wired only w
   // A method with rules and no hooks is the plain handler.
   expect(app.code).not.toContain('with_hooks')
   // `ctx.tenant`: what the plugins derived, read as any ctx key.
-  expect(app.code).toContain('.get("tenant")')
+  expect(app.code).toContain('ctx.member("tenant")')
   expect(app.code).toContain(
     'b = b.on_start_ctx(fyrqo::jobs::job_fn(|c, v| async move { Ok(m_src_hooks::f_onStart(c, v).await?) }));',
   )
@@ -1375,7 +1375,6 @@ test('Rust refuses unresolved route exports instead of dropping them', () => {
 test('context capabilities cannot silently become missing data in portable code', () => {
   for (const body of [
     'const s = ctx.session',
-    'const {session} = ctx',
     'const c = ctx.kvs.cache',
     'const h = ctx.request.headers',
     'return helper(ctx)',
@@ -1384,8 +1383,9 @@ test('context capabilities cannot silently become missing data in portable code'
   ]) {
     fails(`function helper(c){return c}; export async function loader(ctx){${body}}`, /ctx|context/)
   }
-  fails("export function guard({session}) { return session.get('allowed') }", /context/)
-  expect(emit('export function loader({params}) { return params }')).toContain('ctx.to_value()')
+  expect(emit('export function loader({params}) { return params }')).toContain(
+    'ctx.member("params")',
+  )
 })
 test('portable server rendering keeps values from untrack and data props beginning with on', () => {
   const code = emit(`import { untrack } from 'fyrqo'
@@ -1436,7 +1436,7 @@ test('a handler that is chosen, or made of another function, is left out like an
  const soon = (fn) => later(fn, 1)
  export default function Page(p) { const go = (n) => n; return <Badge onSale={price(4)} ${attrs}/> }`)
   const plain = page('')
-  expect(plain).toMatch(/"onSale"\.to_string\(\), [\w:]*f_price\(/)
+  expect(plain).toMatch(/"onSale"\), [\w:]*f_price\(/)
   for (const handler of [
     'p.readonly ? undefined : () => go(1)',
     'p.can && (() => go(1))',
@@ -1456,7 +1456,9 @@ test('data of an on… prop reaches the component, or stops the build, when its 
  const pick = (rows, test) => rows[0]
  ${before}
  export default function Page(p) { return <Badge onSale={${value}} /> }`
-  expect(emit(page('untrack(() => p.sale)'))).toContain('("onSale".to_string(), v_p.get("sale"))')
+  expect(emit(page('untrack(() => p.sale)'))).toContain(
+    '(fyrqo::js::Key::fixed("onSale"), v_p.get("sale"))',
+  )
   const refused = (source: string): string[] => {
     const clientOnlyIslands: string[] = []
     const scan = scanModule('/app/src/routes/+page.tsx', 'src/routes/+page.tsx', source)

@@ -29,10 +29,10 @@ test('one side of `&&`, `||` and `??` runs only when the other does not decide',
 test('a record that is only another one spread is a copy of it', () => {
   const a = { fields: [{ name: 'a', value: x }] }
   expect(rust({ op: 'record', parts: [a], at: 0 })).toBe(
-    'fyrqo::Value::object(vec![("a".to_string(), x)])',
+    'fyrqo::Value::fields(vec![(fyrqo::js::Key::fixed("a"), x)])',
   )
   expect(rust({ op: 'record', parts: [{ spread: x }], at: 0 })).toBe('fyrqo::js::merge(vec![x])')
-  expect(rust({ op: 'record', parts: [], at: 0 })).toStartWith('fyrqo::Value::object(Vec::<')
+  expect(rust({ op: 'record', parts: [], at: 0 })).toStartWith('fyrqo::Value::fields(vec![')
 })
 
 test('a list with a spread takes what the value gives when it is iterated', () => {
