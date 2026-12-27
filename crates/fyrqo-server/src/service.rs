@@ -78,7 +78,7 @@ mod tests {
     async fn an_app_in_another_server_reads_every_line_of_a_header() {
         let both = |ctx: Arc<Ctx>| async move {
             let cookie = |name: &str| ctx.cookie(name).unwrap_or_default();
-            Ok(fyrqo::text(&format!("{} {} {}", cookie("a"), cookie("b"), ctx.header("x-list").unwrap_or("")), 200))
+            Ok(fyrqo::text(format!("{} {} {}", cookie("a"), cookie("b"), ctx.header("x-list").unwrap_or("")), 200))
         };
         let app = App::builder().api(Method::GET, "/a", both).build().unwrap();
         let request = http::Request::get("http://site.test/a").header("cookie", "a=1").header("cookie", "b=2");
