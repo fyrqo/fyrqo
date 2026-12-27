@@ -104,8 +104,13 @@ export interface TypedResponse<T> extends Response {
   readonly '~data'?: () => FromJson<T>
 }
 
+const JSON_ANSWER: ResponseInit = Object.freeze({
+  headers: Object.freeze({ 'content-type': 'application/json; charset=utf-8' }),
+})
+
 /** Creates a JSON `Response`; its body's type reaches the typed API client. */
-export function json<T>(data: T, init: ResponseInit = {}): TypedResponse<T> {
+export function json<T>(data: T, init?: ResponseInit): TypedResponse<T> {
+  if (!init) return buffered(JSON.stringify(data), JSON_ANSWER)
   const headers = new Headers(init.headers)
   if (!headers.has('content-type')) headers.set('content-type', 'application/json; charset=utf-8')
   // Buffered: GET endpoints get an ETag and 304s too.
@@ -183,7 +188,7 @@ export function finish(
   tag: ((body: string | Uint8Array) => string) | undefined,
 ): Response {
   const method = request.method
-  if (method !== 'GET' && method !== 'HEAD') return response
+  if (method !== 'HEAD' && (!tag || method !== 'GET')) return response
   const body = bodies.get(response)
   if (
     tag &&
@@ -279,7 +284,10 @@ export function endpointAnswer(
   operation: Operation | undefined | null,
   versionHeader: string | undefined,
 ): Response {
-  if (operation === null || (!operation && !versionHeader)) return response
+  if (operation === null) return response
+  // Nearly every operation has neither: nothing is made to find that out.
+  const { deprecation, sunset } = operation?.headers ?? {}
+  if (!versionHeader && !deprecation && !sunset) return response
   const own = lifecycleOf(operation)
   const missing = own.length > 0 ? own.filter(([k]) => !response.headers.has(k)) : own
   const out = missing.length
@@ -359,6 +367,8 @@ export function navigationRedirect(
 ): Response {
   // The answer first: on Deno nobody can read the headers of a request that has become a WebSocket.
   if (isUpgrade(response)) return response
+  // Only an answer that leads elsewhere is another one for the client router.
+  if (!session && (response.status < 300 || response.status > 399)) return response
   // The service worker of `pwa` listens for it as well, whoever asks.
   if (request.headers.get(NAV_HEADER) !== '1') return session ? tell(response) : response
   const target = response.headers.get('location')

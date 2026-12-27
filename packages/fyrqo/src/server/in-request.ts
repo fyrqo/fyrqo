@@ -13,28 +13,25 @@ import { requestScope, runInRequest } from './runtime.ts'
 import type { LoadedSession } from './session.ts'
 import type { Visit } from './visit.ts'
 
-/** A request to `app`, and the status of its answer once there is one. */
-export interface Asked {
-  app: App
-  ctx: HookContext
-  status: number
-  /** Its `handleError` is at work, or something that it has left behind. */
-  telling?: boolean
-}
-
 /**
  * The scope of a request: one instance of each store for its hooks, guards, loaders, actions, endpoints and renders, and
  * the session's part when there is one. Its map is made when something looks into it: most endpoints use no store.
  */
-class RequestScope implements Scope {
-  readonly at: Asked
+export class RequestScope implements Scope {
+  readonly app: App
+  readonly ctx: HookContext
   readonly visit: Visit
+  /** The status of its answer once there is one. */
+  status = 200
+  /** The request's `handleError` is at work, or something that it has left behind. */
+  telling = false
   /** The map, once something has looked into it. */
   used: Scope['data'] | undefined
   /** What `session`-scoped stores do before the session is written. */
-  readonly ends = new Set<() => void>()
-  constructor(at: Asked, visit: Visit) {
-    this.at = at
+  ends: Set<() => void> | undefined
+  constructor(app: App, ctx: HookContext, visit: Visit) {
+    this.app = app
+    this.ctx = ctx
     this.visit = visit
   }
 
@@ -51,21 +48,24 @@ class RequestScope implements Scope {
     const url = { protocol: request.url.slice(0, request.url.indexOf(':') + 1) }
     data.set(
       I18N_KEY,
-      localeState(this.at.app, { locale, request, platform: hostPlatform(platform), url }),
+      localeState(this.app, { locale, request, platform: hostPlatform(platform), url }),
     )
     data.set(STORES_KEY, new Map())
     data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(platform, task))
     if (loaded) {
       // The loaded session, not the session: a `session` store reads it, so that a request without one makes none.
       data.set(SESSION_KEY, loaded)
+      this.ends = new Set()
       data.set(END_KEY, this.ends)
     }
     return data
   }
 
   /** The same scope while `handleError` is at work. */
-  telling(): RequestScope {
-    const own = new RequestScope({ ...this.at, telling: true }, this.visit)
+  toTell(): RequestScope {
+    const own = new RequestScope(this.app, this.ctx, this.visit)
+    own.status = this.status
+    own.telling = true
     own.used = this.data
     return own
   }
@@ -84,18 +84,18 @@ reportsOf((request) => {
 })
 
 /** The request to `app` that the code at work belongs to: an error that reaches the server finds its own. */
-export function askedOf(app: App): Asked | undefined {
-  const at = current()?.at
+export function askedOf(app: App): Pick<RequestScope, 'ctx' | 'status'> | undefined {
+  const at = current()
   return at?.app === app ? at : undefined
 }
 
 /** Whether `handleError` is at work. An error of its own is not for it: it would have the same one again, for good. */
-export const isTelling = (): boolean => current()?.at.telling === true
+export const isTelling = (): boolean => current()?.telling === true
 
 /** Runs `handleError`: `isTelling()` in it, and in all that it starts. */
 export function telling<T>(hook: () => T): T {
   const scope = current()
-  return scope ? runInRequest(scope.telling(), hook) : hook()
+  return scope ? runInRequest(scope.toTell(), hook) : hook()
 }
 
 /**
@@ -103,31 +103,58 @@ export function telling<T>(hook: () => T): T {
  * When that fails, the answer is an error's, with none of the headers of the first: they may say that somebody signed in.
  */
 export function inRequest(
-  at: Asked,
+  app: App,
+  ctx: HookContext,
   visit: Visit,
-  answer: () => Maybe<Response>,
-  failed: (e: unknown, sent: Headers) => Maybe<Response>,
+  answer: (scope: RequestScope) => Maybe<Response>,
+  failed: Failed,
 ): Maybe<Response> {
-  const scope = new RequestScope(at, visit)
-  return whenHere(runInRequest(scope, answer), (response) => {
-    if (scope.used) endRequest(scope.used, response, visit.deferred)
-    const written = (): Maybe<Response> => withSession(scope, visit.loaded, response, failed)
-    return visit.waitFor ? Promise.allSettled(visit.waitFor).then(written) : written()
-  })
+  const scope = new RequestScope(app, ctx, visit)
+  return whenHere(runInRequest(scope, answer), ended, scope, failed)
+}
+
+/** The answer to a request of `ctx` that failed, with the headers `sent`. */
+type Failed = (visit: Visit, ctx: HookContext, e: unknown, sent: Headers) => Maybe<Response>
+
+function ended(response: Response, scope: RequestScope, failed: Failed): Maybe<Response> {
+  const { used, visit } = scope
+  if (used) endRequest(used, response, visit.deferred)
+  return visit.waitFor
+    ? afterWork(visit.waitFor, response, scope, failed)
+    : written(response, scope, failed)
+}
+const afterWork = async (
+  work: readonly Promise<unknown>[],
+  response: Response,
+  scope: RequestScope,
+  failed: Failed,
+): Promise<Response> => {
+  await Promise.allSettled(work)
+  return written(response, scope, failed)
+}
+
+function written(response: Response, scope: RequestScope, failed: Failed): Maybe<Response> {
+  const { loaded } = scope.visit
+  return loaded
+    ? whenHere(withSession(scope, loaded, response, failed), withStatus, scope)
+    : withStatus(response, scope)
+}
+const withStatus = (response: Response, scope: RequestScope): Response => {
+  scope.status = response.status
+  return response
 }
 
 /** Writes the session, if the request has one that changed: the answer with its cookie. */
 function withSession(
   scope: RequestScope,
-  loaded: LoadedSession | undefined,
+  loaded: LoadedSession,
   response: Response,
-  failed: (e: unknown, sent: Headers) => Maybe<Response>,
+  failed: Failed,
 ): Maybe<Response> {
-  if (!loaded) return response
   return unlessFailed(
     () => {
       // Before the session is written: `session`-scoped stores save into it.
-      for (const end of scope.ends) end()
+      for (const end of scope.ends ?? []) end()
       return whenHere(loaded.commit(), (cookie) =>
         cookie ? withCookie(response, cookie) : response,
       )
@@ -135,7 +162,7 @@ function withSession(
     (e) => {
       // Nobody reads that answer: what writes it can stop.
       void response.body?.cancel().catch(() => {})
-      return runInRequest(scope, () => failed(e, new Headers()))
+      return runInRequest(scope, ({ visit, ctx }) => failed(visit, ctx, e, new Headers()))
     },
   )
 }

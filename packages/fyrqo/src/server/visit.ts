@@ -7,8 +7,8 @@ import { plainPath } from '#config/address'
 import { LANG } from '#config/defaults'
 import { normalizedPath, type TrailingSlash, trailingSlash } from '#config/paths'
 import type { Jobs, JobsHost } from '#jobs'
-import type { ServerChannels } from '#realtime/senders'
 import type * as Router from '#router'
+import type { HookRequestContext } from '#router'
 import { requestLocals } from '#router'
 import { unlessError } from '#router/answers'
 import type * as Spec from '#spec'
@@ -104,7 +104,7 @@ export class Visit {
   /** The context made of this visit: what reports an error of its deferred work. */
   ctx: HookContext | undefined
   /** The context its route got: what a transport of the route reports with. */
-  routed: HookContext | undefined
+  routed: HookRequestContext | undefined
   private readonly host: VisitHost
   private address: URL | undefined
   /** What the app put in place of `ctx.url`. */
@@ -211,6 +211,3 @@ export class Visit {
     return this.host.jobs?.cron(this.request, this.platform, envReader(this.platform))
   }
 }
-
-/** The channels of a visit, by its platform. */
-export type ChannelsFor = (platform: unknown) => ServerChannels

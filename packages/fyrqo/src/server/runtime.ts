@@ -413,10 +413,10 @@ SSR_HOOKS.around = around
 
 /**
  * Runs a request's `fn` with `scope` as its scope, through every `await` where the runtime has AsyncLocalStorage;
- * elsewhere until its first `await` only.
+ * elsewhere until its first `await` only. `fn` gets the scope: it needs no function of its own for each request.
  */
-export function runInRequest<T>(scope: Scope, fn: () => T): T {
-  return requests ? requests.run(scope, fn) : runInScope(scope, fn)
+export function runInRequest<T, S extends Scope>(scope: S, fn: (scope: S) => T): T {
+  return requests ? requests.run(scope, fn, scope) : runInScope(scope, () => fn(scope))
 }
 
 /** The scope of the request the caller works for, also in a callback that comes later, where the runtime knows it. */

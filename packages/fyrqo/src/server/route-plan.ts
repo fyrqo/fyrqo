@@ -3,12 +3,12 @@
  * the route has, in their order. A request runs these and looks for no others.
  */
 import { API_SECURITY_CHECK } from '#config/defaults'
-import { firstOf, type Maybe, whenHere } from '#config/maybe'
+import { type Maybe, whenHere } from '#config/maybe'
 import type { After, EndpointModule, HookRequestContext, PageModule, RouteDef } from '#router'
 import type { ResolvedRules } from '#router/rules'
 import type * as Spec from '#spec'
 import { type Access, ask, checksOf } from './access.ts'
-import type { App, HookContext } from './app-types.ts'
+import type { HookContext } from './app-types.ts'
 import type { BuiltinCode } from './builtins.ts'
 import { type Operation, operationOf, unauthorized } from './contract.ts'
 import type { answerElsewhere } from './elsewhere.ts'
@@ -24,8 +24,8 @@ import {
   limitsOf,
   typedSearch,
 } from './route-handler.ts'
-import { bodyInput, limitBody, routeHeaderRules } from './rules.ts'
-import type { AnsweredBy, Visit } from './visit.ts'
+import { bodyInput, limitBody, type RulesOf, routeHeaderRules, targetOf } from './rules.ts'
+import type { AnsweredBy, HeadersToSet, Visit } from './visit.ts'
 import { guarded } from './visitor.ts'
 
 /** A request on its way through a route. */
@@ -40,12 +40,15 @@ export interface Pass {
   versioned: string | undefined
   /** How far it came through the route's checks: an error page shows no more than they allow. */
   access: Access | undefined
+  /** Its time was up: how far it had come by then, if it had passed every check. */
+  late?: { access: Access | undefined }
 }
 
 /** One thing between a request and its answer. What it gives is the answer: nothing after it runs. */
 type Step = (pass: Pass) => Maybe<Response | undefined>
 
 export interface Plan extends AnsweredBy {
+  route: RouteDef
   rules: ResolvedRules
   method: string
   wantsPage: boolean
@@ -68,6 +71,7 @@ export interface Plan extends AnsweredBy {
 /** What the steps use of the handler. */
 export interface PlanParts {
   pages: PageContext
+  rulesFor: RulesOf
   code: BuiltinCode
   headerRules: readonly Spec.HeaderRule[]
   elsewhere: ReturnType<typeof answerElsewhere>
@@ -80,26 +84,51 @@ export interface PlanParts {
 /** Which request a plan is for, beside its route. */
 type Asked = Pick<Plan, 'rules' | 'method' | 'wantsPage' | 'versioned'>
 
+/**
+ * The plan of a request for `route` at `path`; `versioned`: the path of the version that answers it. The route's rules
+ * (RFC 0019 §7) are the config's path rules, its layouts', its own, its method's. An endpoint `api.version` picked has
+ * its version's route, so its rules, and the config's for either path.
+ */
+export type PlanFor = (
+  route: RouteDef,
+  method: string,
+  wantsPage: boolean,
+  path: string,
+  versioned: string | undefined,
+) => Plan
+
 const isRead = (method: string): boolean => method === 'GET' || method === 'HEAD'
 
 /** The plans of an app's routes, each made for the first request that needs it. */
-export function routePlans(parts: PlanParts): (route: RouteDef, asked: Asked) => Plan {
+export function routePlans(parts: PlanParts): PlanFor {
+  const { rulesFor } = parts
+  /** Whether the config has rules by path: without them, a route has the same at each of its addresses. */
+  const byPath = (parts.pages.app.options?.rules?.length ?? 0) > 0
   const made = new Map<RouteDef, Plan[]>()
-  return (route, asked) => {
+  return (route, method, wantsPage, path, versioned) => {
     let plans = made.get(route)
     if (!plans) {
       plans = []
       made.set(route, plans)
     }
+    const rules = byPath
+      ? rulesFor(route, targetOf(route, method, wantsPage), path, versioned)
+      : undefined
+    const picked = versioned !== undefined
     for (const plan of plans)
       if (
-        plan.method === asked.method &&
-        plan.wantsPage === asked.wantsPage &&
-        plan.rules === asked.rules &&
-        plan.versioned === asked.versioned
+        plan.method === method &&
+        plan.wantsPage === wantsPage &&
+        plan.versioned === picked &&
+        (rules === undefined || plan.rules === rules)
       )
         return plan
-    const plan = planOf(parts, route, asked)
+    const plan = planOf(parts, route, {
+      rules: rules ?? rulesFor(route, targetOf(route, method, wantsPage), path, versioned),
+      method,
+      wantsPage,
+      versioned: picked,
+    })
     // A method can have any name on some hosts: these plans are not kept without end.
     if (plans.length >= MOST_PLANS) plans.shift()
     plans.push(plan)
@@ -113,12 +142,21 @@ function planOf(parts: PlanParts, route: RouteDef, asked: Asked): Plan {
   const endpoint = asked.wantsPage ? undefined : route.endpoint
   const leaf = endpoint ?? route.page
   const checks = checksOf(app, route.ruleLayouts ?? route.layouts, leaf)
+  const operation = endpoint ? operationOf(endpoint, asked.method) : null
+  const headers = routeHeaderRules(parts.headerRules, asked.rules)
+  const after = hooksOf(
+    app.hooks?.after,
+    route.ruleLayouts ?? route.layouts,
+    layoutAfter,
+    leaf?.after,
+  )
+  const { method } = asked
   return {
     ...asked,
-    headers: routeHeaderRules(parts.headerRules, asked.rules),
-    operation: endpoint ? operationOf(endpoint, asked.method) : null,
-    negotiated:
-      isRead(asked.method) && route.page !== undefined && route.endpoint?.GET !== undefined,
+    route,
+    headers,
+    operation,
+    negotiated: isRead(method) && route.page !== undefined && route.endpoint?.GET !== undefined,
     steps: [
       ...addressSteps(parts, route, asked, leaf),
       ...refusingSteps(parts, route, asked, endpoint),
@@ -127,7 +165,7 @@ function planOf(parts: PlanParts, route: RouteDef, asked: Asked): Plan {
     answer: endpoint
       ? endpointAnswer(parts, route, asked, endpoint, checks.length > 0)
       : pageAnswer(parts, route, asked, checks.length > 0),
-    after: hooksOf(app.hooks?.after, route.ruleLayouts ?? route.layouts, layoutAfter, leaf?.after),
+    after,
   }
 }
 
@@ -274,19 +312,25 @@ function endpointAnswer(
   const setting = endpoint.idempotent
   // An endpoint `api.version` picked is answered for this request alone: the cache keys on the URL.
   const caches = !versioned && rules.revalidate !== undefined
+  const once = (ctx: HookRequestContext, headers: HeadersToSet, how: typeof setting) =>
+    runOnce(retry, ctx, route.id, how, () =>
+      checkedAnswer(app, route, endpoint, ctx, headers, rules.cache),
+    )
   return ({ visit, ctx }) => {
     visit.routed = ctx
     readBodies?.(ctx)
     const { headers } = visit
     const entry = caches && cachedRoute(route, ctx, headers.all, endpoint, rules, gated)
     if (entry) return cached.serve(entry, ctx, headers.all)
-    const run = (): Maybe<Response> =>
-      checkedAnswer(app, route, endpoint, ctx, headers, rules.cache)
-    const answer = runOnce(retry, ctx, route.id, setting, run)
+    const answer = setting
+      ? once(ctx, headers, setting)
+      : checkedAnswer(app, route, endpoint, ctx, headers, rules.cache)
     // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
-    return whenHere(answer, (response) => headers.onto(response))
+    return whenHere(answer, withSet, headers)
   }
 }
+
+const withSet = (response: Response, headers: HeadersToSet): Response => headers.onto(response)
 
 /** The page. `gated`: somebody may be refused before it. */
 function pageAnswer(
@@ -308,10 +352,19 @@ function pageAnswer(
   }
 }
 
-/** Takes a request through its plan. */
-export const through = ({ steps, answer }: Plan, pass: Pass): Maybe<Response> =>
-  whenHere(
-    firstOf(steps, (step) => step(pass)),
+/** Takes a request through its plan, from the step `from` on. */
+export function through(plan: Plan, pass: Pass, from = 0): Maybe<Response> {
+  let at = from
+  for (const step of from === 0 ? plan.steps : plan.steps.slice(from)) {
+    at++
+    const early = step(pass)
     // Only where every step let it on: whatever else a step gives, the route's own answer is not for this visitor.
-    (early) => (early === undefined ? answer(pass) : early),
-  )
+    if (early instanceof Promise) return early.then(onward(plan, pass, at))
+    if (early !== undefined) return early
+  }
+  return plan.answer(pass)
+}
+const onward =
+  (plan: Plan, pass: Pass, from: number) =>
+  (early: Response | undefined): Maybe<Response> =>
+    early === undefined ? through(plan, pass, from) : early

@@ -41,10 +41,11 @@ export function ownAnswer(
   // (An endpoint of an app without codecs can hand on plain data, which has none.)
   const headers: Headers | undefined = response.headers
   if (!headers || (request.method !== 'GET' && request.method !== 'HEAD')) return response
+  // Nobody's own: that is asked first, as it is so for most, and of headers it needs one.
+  if (!fromCookie && !session?.known?.used && !known(request) && !headers.has('set-cookie'))
+    return response
   const said = headers.get('cache-control')
   if (said === null ? headers.has('location') || isUpgrade(response) : said !== CACHE_PAGE)
-    return response
-  if (!fromCookie && !session?.known?.used && !headers.has('set-cookie') && !known(request))
     return response
   const own = editHeaders(response, (h) =>
     h.set('cache-control', said === null ? 'private' : CACHE_GUARDED),

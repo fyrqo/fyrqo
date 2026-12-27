@@ -7,12 +7,7 @@ import { canonicalPath } from '#config/paths'
 import { createData, createPubSub, createQueue, deferredKv } from '#data'
 import { channelSenders } from '#realtime/senders'
 import { closeChannels } from '#realtime/server'
-import {
-  contextStores,
-  type HookRequestContext,
-  type RequestContext,
-  withPluginValues,
-} from '#router'
+import { contextStores, type RequestContext, withPluginValues } from '#router'
 import { unlessError } from '#router/answers'
 import { bindCodecs, bindErrors, bodies, buffered } from '#router/codecs'
 import { passAfter } from '#router/hooks'
@@ -34,7 +29,7 @@ import { answerElsewhere } from './elsewhere.ts'
 import { etagCode } from './etag.ts'
 import { pageFile, redirectTo, requestLocale } from './i18n.ts'
 import { idempotencyCode } from './idempotency.ts'
-import { type Asked, askedOf, inRequest } from './in-request.ts'
+import { askedOf, inRequest, type RequestScope } from './in-request.ts'
 import { appChannels, appJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
@@ -66,9 +61,9 @@ import {
   routeOfRequest,
   unrouted,
 } from './route-handler.ts'
-import { type Pass, routePlans, through } from './route-plan.ts'
+import { type Pass, type Plan, routePlans, through } from './route-plan.ts'
 import { type Found, routeFinder } from './routing.ts'
-import { routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
+import { routeHeaderRules, rulesOf, within } from './rules.ts'
 import { keepInner } from './rust-request.ts'
 import { securityCode } from './security.ts'
 import { type LoadedSession, sessionsCode } from './session.ts'
@@ -252,6 +247,7 @@ export function createAppHandler(app: App): Handler {
   /** What each route's requests pass. */
   const plans = routePlans({
     pages,
+    rulesFor,
     code,
     headerRules,
     elsewhere,
@@ -307,48 +303,59 @@ export function createAppHandler(app: App): Handler {
     const reading = sessionFor(visit)
     return reading === undefined
       ? answerVisit(visit, nonce)
-      : whenHere(reading, (loaded) => {
-          visit.loaded = loaded
-          return answerVisit(visit, nonce)
-        })
+      : whenHere(reading, withLoaded, visit, nonce)
+  }
+  const withLoaded = (
+    loaded: LoadedSession,
+    visit: Visit,
+    nonce: string | undefined,
+  ): Maybe<Response> => {
+    visit.loaded = loaded
+    return answerVisit(visit, nonce)
   }
 
   /** Runs the hooks and the route in the request's scope. */
   function answerVisit(visit: Visit, nonce: string | undefined): Maybe<Response> {
-    const { request, platform, loaded, loc } = visit
-    const base = requestContext(visit, contextStores(data), channelsFor(platform))
-    visit.ctx = base
+    const ctx = requestContext(visit, contextStores(data), channelsFor(visit.platform))
+    visit.ctx = ctx
     // Set, not spread in: no object made per request for a CSP that is off.
-    if (nonce) base.nonce = nonce
-    keepInner(base, visit)
-    const at: Asked = { app, ctx: base, status: 200 }
-    const failed = (e: unknown, sent = visit.headers.all): Promise<Response> => {
-      remember(visit)
-      return fromThrown(pages, e, unrouted(base), sent, null)
-    }
-    const answer = (): Maybe<Response> => {
-      if (loaded && 'failure' in loaded) return failed(loaded.failure)
-      if (hook) return hooked(hook, visit, base, failed)
-      const answered = dispatch(base, visit, visit.pathname)
-      return loc ? whenHere(answered, (response) => localized(response, base, loc)) : answered
-    }
-    return whenHere(inRequest(at, visit, answer, failed), (given) => {
-      const response = ownAnswer(request, given, loaded, visit.fromCookie)
-      at.status = response.status
-      // One that is whole already can't break, and a page tells of its own regions.
-      if (!bodies.has(response))
-        watchBody(platform, response, (e) => report(e, base, 'stream', at.status, BROKEN_ANSWER))
-      return response
-    })
+    if (nonce) ctx.nonce = nonce
+    keepInner(ctx, visit)
+    return whenHere(inRequest(app, ctx, visit, answerHere, failedEarly), asVisitors, visit, ctx)
   }
 
-  /** Runs `handle` of `src/hooks.ts` around the route. */
-  async function hooked(
-    run: Handle,
+  /** The answer to a request that failed outside its route's own steps. */
+  function failedEarly(
     visit: Visit,
-    base: HookContext,
-    failed: (e: unknown) => Promise<Response>,
+    ctx: HookContext,
+    e: unknown,
+    sent: Headers,
   ): Promise<Response> {
+    remember(visit)
+    return fromThrown(pages, e, unrouted(ctx), sent, null)
+  }
+
+  function answerHere({ visit, ctx }: RequestScope): Maybe<Response> {
+    const { loaded, loc } = visit
+    if (loaded && 'failure' in loaded)
+      return failedEarly(visit, ctx, loaded.failure, visit.headers.all)
+    if (hook) return hooked(hook, visit, ctx)
+    const answered = dispatch(ctx, visit, visit.pathname)
+    return loc ? whenHere(answered, localized, ctx, loc) : answered
+  }
+
+  /** `given` as the visitor's own, where it is, and watched while it goes out. */
+  function asVisitors(given: Response, visit: Visit, ctx: HookContext): Response {
+    const response = ownAnswer(visit.request, given, visit.loaded, visit.fromCookie)
+    // One that is whole already can't break, and a page tells of its own regions.
+    if (!bodies.has(response)) watchAnswer(response, visit, ctx)
+    return response
+  }
+  const watchAnswer = (response: Response, { platform }: Visit, ctx: HookContext): void =>
+    watchBody(platform, response, (e) => report(e, ctx, 'stream', response.status, BROKEN_ANSWER))
+
+  /** Runs `handle` of `src/hooks.ts` around the route. */
+  async function hooked(run: Handle, visit: Visit, base: HookContext): Promise<Response> {
     const { loc } = visit
     routes.ahead(base, loc)
     /** Where the route's answer leads: that is in the request's locale already. */
@@ -364,7 +371,7 @@ export function createAppHandler(app: App): Handler {
     try {
       own = unlessError(await run({ ctx: base, resolve }))
     } catch (e) {
-      own = await failed(e)
+      own = await failedEarly(visit, base, e, visit.headers.all)
     }
     return loc && own.headers.get('location') !== sent ? localized(own, base) : own
   }
@@ -433,7 +440,7 @@ export function createAppHandler(app: App): Handler {
     path: string,
   ): Maybe<Response> {
     const { request } = base
-    const { loc, headers } = visit
+    const { loc } = visit
     const ctx = withPluginValues(withRoute(base, params, routeInfo(route)))
     const mine = request === visit.request
     if (mine && apiOptions?.version) visit.versionedPath = versioned
@@ -449,54 +456,80 @@ export function createAppHandler(app: App): Handler {
         (method === 'POST' && !!route.page.action && !route.endpoint?.POST))
     if (wantsPage && loc?.vary) localePages?.set(request, loc)
     if (wantsPage && loc?.notFound) remember(visit)
-    // The route's rules (RFC 0019 §7): the config's path rules, its layouts', its own, its method's. An endpoint
-    // `api.version` picked has its version's route, so its rules, and the config's for either path.
-    const plan = plans(route, {
-      rules: rulesFor(route, targetOf(route, method, wantsPage), path, versioned),
-      method,
-      wantsPage,
-      versioned: versioned !== undefined,
-    })
+    const plan = plans(route, method, wantsPage, path, versioned)
     if (mine) visit.answeredBy = plan
     const pass: Pass = { visit, base, ctx, path, versioned, access: undefined }
-    const keyed = (response: Response): Response =>
-      plan.negotiated ? varyOn(response, 'Accept') : response
-    const failed = async (e: unknown, letIn: Access | undefined): Promise<Response> =>
-      keyed(await fromThrown(pages, e, ctx, headers.all, route, letIn))
-    let came = (): Access | undefined => pass.access
-    const routed = (): Maybe<Response> =>
-      unlessFailed(
-        () => whenHere(through(plan, pass), keyed),
-        (e) => failed(e, pass.access),
-      )
+    const answered = routed(plan, pass)
     const { timeout } = plan.rules
-    // `timeout`: past it, the 504 error page; the route's work goes on, its answer unused. Either is the
-    // endpoint's answer: its operation's `Deprecation`, `Sunset` and `Vary` on the version header. The time is up, so
-    // nothing more is asked for the error page: a request still at its checks was not let in.
-    const answer =
-      timeout === undefined
-        ? routed()
-        : within(routed(), timeout, () => {
-            const letIn = pass.access && admitted(pass.access) ? pass.access : undefined
-            came = () => letIn
-            return failed(error(504, 'Gateway Timeout'), letIn)
-          })
-    return whenHere(answer, (answered) => {
-      const response = endpointAnswer(answered, plan.operation, apiOptions?.version?.header)
-      if (plan.after.length === 0 && !app.plugins) return response
-      const out =
-        plan.after.length === 0
-          ? response
-          : unlessFailed(
-              () => timed(request, 'hooks', () => passAfter(plan.after, ctx, response)),
-              (e) => failed(e, came()),
-            )
-      // The plugins' `after` hooks (RFC 0031), outside the app's: those that entered, last first.
-      const { plugins } = app
-      return plugins
-        ? whenHere(out, (last) => plugins.leave(ctx, last, (e) => failed(e, came())))
-        : out
+    return whenHere(
+      timeout === undefined ? answered : inTime(answered, timeout, plan, pass),
+      leaving,
+      plan,
+      pass,
+    )
+  }
+
+  /**
+   * `timeout`: past it, the 504 error page; the route's work goes on, its answer unused. Either is the endpoint's
+   * answer: its operation's `Deprecation`, `Sunset` and `Vary` on the version header. The time is up, so nothing more is
+   * asked for the error page: a request still at its checks was not let in.
+   */
+  const inTime = (
+    answered: Maybe<Response>,
+    timeout: number,
+    plan: Plan,
+    pass: Pass,
+  ): Promise<Response> =>
+    within(answered, timeout, () => {
+      const access = pass.access && admitted(pass.access) ? pass.access : undefined
+      pass.late = { access }
+      return failedAt(plan, pass, error(504, 'Gateway Timeout'), access)
     })
+
+  /** A page and an endpoint at one URL answer by `Accept`, and caches keep both apart. */
+  const keyed = (response: Response, plan: Plan): Response =>
+    plan.negotiated ? varyOn(response, 'Accept') : response
+
+  /** What the route's steps and its page or endpoint answer, or the error page of what they threw. */
+  function routed(plan: Plan, pass: Pass): Maybe<Response> {
+    try {
+      const answered = whenHere(through(plan, pass), keyed, plan)
+      return answered instanceof Promise ? routedLater(answered, plan, pass) : answered
+    } catch (e) {
+      return failedAt(plan, pass, e, pass.access)
+    }
+  }
+  const routedLater = (answered: Promise<Response>, plan: Plan, pass: Pass): Promise<Response> =>
+    answered.catch((e) => failedAt(plan, pass, e, pass.access))
+
+  /** The error page of a route, for a request that came as far as `letIn`. */
+  const failedAt = async (
+    plan: Plan,
+    { visit, ctx }: Pass,
+    e: unknown,
+    letIn: Access | undefined,
+  ): Promise<Response> =>
+    keyed(await fromThrown(pages, e, ctx, visit.headers.all, plan.route, letIn), plan)
+
+  /** The route's answer on its way out: past the `after` hooks, and those of the plugins. */
+  function leaving(answered: Response, plan: Plan, pass: Pass): Maybe<Response> {
+    const response = endpointAnswer(answered, plan.operation, apiOptions?.version?.header)
+    return plan.after.length === 0 && !app.plugins ? response : pastHooks(response, plan, pass)
+  }
+  function pastHooks(response: Response, plan: Plan, pass: Pass): Maybe<Response> {
+    const { ctx } = pass
+    const failed = (e: unknown): Promise<Response> =>
+      failedAt(plan, pass, e, pass.late ? pass.late.access : pass.access)
+    const out =
+      plan.after.length === 0
+        ? response
+        : unlessFailed(
+            () => timed(pass.base.request, 'hooks', () => passAfter(plan.after, ctx, response)),
+            failed,
+          )
+    // The plugins' `after` hooks (RFC 0031), outside the app's: those that entered, last first.
+    const { plugins } = app
+    return plugins ? whenHere(out, (last) => plugins.leave(ctx, last, failed)) : out
   }
 
   const onInit = app.hooks?.init
@@ -542,24 +575,25 @@ export function createAppHandler(app: App): Handler {
     const corsAsked = code.cors?.isPreflight(request) ? preflightCors(request, platform) : undefined
     if (corsAsked && code.cors) return code.cors.preflight(request, corsAsked)
     const record = observe(request, platform, dev)
-    const response = answer(request, platform)
-    return record ? whenHere(response, (made) => withObserved(made, record)) : response
+    if (record) return whenHere(answer(request, platform), withObserved, record)
+    return answer(request, platform)
   }
   const answer = (request: Request, platform: unknown): Maybe<Response> => {
     let visit: Visit | undefined
-    return unlessFailed(
-      () => {
-        const nonce = nonces?.nonce()
-        const mine = new Visit(host, request, platform)
-        visit = mine
-        return whenHere(handle(mine, nonce), (response) => finished(mine, nonce, response))
-      },
-      (e) => crashed(request, platform, visit, e),
-    )
+    try {
+      const nonce = nonces?.nonce()
+      visit = new Visit(host, request, platform)
+      const answered = whenHere(handle(visit, nonce), finished, visit, nonce)
+      return answered instanceof Promise ? answeredLater(answered, visit) : answered
+    } catch (e) {
+      return crashed(request, platform, visit, e)
+    }
   }
+  const answeredLater = (answered: Promise<Response>, visit: Visit): Promise<Response> =>
+    answered.catch((e) => crashed(visit.request, visit.platform, visit, e))
 
   /** The answer as it goes out: with its tag, and the headers and CORS of its rules, which come last. */
-  function finished(visit: Visit, nonce: string | undefined, answered: Response): Response {
+  function finished(answered: Response, visit: Visit, nonce: string | undefined): Response {
     const { request, platform, answeredBy, resolved } = visit
     let response = finish(request, answered, tag)
     response = navigationRedirect(request, withAddress(response), visit.otherSession)
