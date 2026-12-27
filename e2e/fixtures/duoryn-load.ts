@@ -5,7 +5,13 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
-import { DUORYN_WAITING, DUORYN_WORKERS } from '../../packages/fyrqo/src/config/defaults/duoryn.ts'
+import { availableParallelism } from 'node:os'
+import { DUORYN_WAITING } from '../../packages/fyrqo/src/config/defaults/duoryn.ts'
+import { availableCpu } from '../../packages/fyrqo/src/serve/hosts/allowance.ts'
+import { frontWorkers } from '../../packages/fyrqo/src/serve/hosts/duoryn.ts'
+
+/** How many requests the program computes at once on this machine. */
+const WORKERS = frontWorkers(availableCpu(availableParallelism()))
 
 /** Routes for these tests. The first two are compiled. */
 export const LOAD_FILES = {
@@ -82,13 +88,13 @@ export function loadTests<S extends Started>(
       expect(text).toEndWith('late')
 
     // Each worker may let one or two more pass.
-    const more = visits(url, DUORYN_WAITING + 4 * DUORYN_WORKERS, '/api/slow?long')
+    const more = visits(url, DUORYN_WAITING + 4 * WORKERS, '/api/slow?long')
     await Bun.sleep(1500)
     expect(await small(url)).toBeLessThan(1000)
-    expect(processes(programOf(server))).toBeLessThanOrEqual(DUORYN_WAITING + 4 * DUORYN_WORKERS)
+    expect(processes(programOf(server))).toBeLessThanOrEqual(DUORYN_WAITING + 4 * WORKERS)
     const answers = await Promise.all(more.map(({ whole }) => whole))
     const refused = answers.filter(({ text }) => text.startsWith('HTTP/1.1 503'))
-    expect(refused.length).toBeGreaterThanOrEqual(2 * DUORYN_WORKERS)
+    expect(refused.length).toBeGreaterThanOrEqual(2 * WORKERS)
     for (const { text, ms } of refused) {
       expect(text.toLowerCase()).toContain('retry-after: 1')
       // The others have to wait for 4 seconds.
@@ -111,7 +117,7 @@ export function loadTests<S extends Started>(
     expect(processes(program)).toBeGreaterThan(1000)
     for (const { socket } of streams) socket.destroy()
     // It ends what it needs no more by and by.
-    for (let i = 0; processes(program) > DUORYN_WORKERS + 10; i++) {
+    for (let i = 0; processes(program) > WORKERS + 10; i++) {
       if (i > 60) throw new Error(`${processes(program)} processes are left`)
       await Bun.sleep(500)
     }

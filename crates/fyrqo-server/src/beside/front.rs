@@ -17,6 +17,12 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
 use tokio_util::task::TaskTracker;
 
+/// How many requests the program computes at once on `cores`, where the config does not say it.
+fn workers(cores: usize) -> u64 {
+    let cores = u64::try_from(cores).unwrap_or(u64::MAX);
+    cores.saturating_mul(d::DUORYN_WORKERS_EACH).clamp(d::DUORYN_WORKERS_LEAST, d::DUORYN_WORKERS_LARGEST)
+}
+
 /// The program with the public address.
 pub(crate) struct Front {
     file: PathBuf,
@@ -118,6 +124,7 @@ impl Front {
         };
         command.env(d::ENV_PORT, port.to_string()).env(d::ENV_HOST, host);
         command.env(d::DUORYN_BEHIND, &self.folder.0).env(d::DUORYN_BEHIND_COUNT, "1");
+        command.env(d::DUORYN_WORKERS_ENV, workers(crate::capacity::cores()).to_string());
         command.env(d::DUORYN_ALL_BEHIND, if self.listed { "1" } else { "" });
         command.env(d::DUORYN_FILES, &self.files);
         command.stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true);
@@ -301,6 +308,13 @@ mod tests {
         assert!(said(&[tcp("0.0.0.0"), tcp("127.0.0.1")], false, false).contains("no second address yet"));
         assert!(said(&[tcp("0.0.0.0")], true, false).contains("`server.tls`"));
         assert!(said(&[tcp("0.0.0.0")], false, true).contains("`server.proxyProtocol`"));
+    }
+
+    #[test]
+    fn the_processors_say_how_many_requests_compute_at_once() {
+        // `packages/fyrqo/test/serve/duoryn-workers.test.ts` has the same.
+        let all = [(1, 32), (2, 32), (3, 48), (4, 64), (16, 256), (128, 256), (usize::MAX, 256)];
+        assert_eq!(all.map(|(cores, _)| (cores, workers(cores))), all);
     }
 
     /// A script in place of the program: it says what it was started with.

@@ -40,10 +40,16 @@ export const DUORYN_MARK = '\u0001\n'
 export const DUORYN_MAIN = 'fyrqo-main'
 
 /**
- * `duoryn.workers`: processes of a server in Duoryn that compute at once. As many endless calculations stop the server until
- * their time is over, which is why there are far more than processors: fewer answer a little faster, and stop sooner.
+ * `duoryn.workers`: processes of a server in Duoryn that compute at once, so many for each processor of the machine that it
+ * runs on. As many endless calculations stop the server until their time is over, so there are more than processors. With
+ * each one more, the slowest answers under full load take longer, as all of them share the processors.
  */
-export const DUORYN_WORKERS = 256
+export const DUORYN_WORKERS_EACH = 16
+/** At least so many, also on a small machine, and at most so many on a large one. */
+export const DUORYN_WORKERS_LEAST = 32
+export const DUORYN_WORKERS_LARGEST = 256
+/** How the server that starts the program tells it their number, where the config has none. */
+export const DUORYN_WORKERS_ENV = 'FYRQO_FRONT_WORKERS'
 /** Requests that may wait at once for the server behind one in Duoryn, each in a process beside the workers. */
 export const DUORYN_WAITING = 2048
 /** The oldest Duoryn that makes a server: in one of an older release each request that waits holds a worker. */

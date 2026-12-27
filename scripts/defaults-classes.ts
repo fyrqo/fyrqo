@@ -613,6 +613,7 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Between the entry of a build and the program it starts, which one build writes.',
   ),
   DUORYN_BEHIND_COUNT: fixed('As `DUORYN_BEHIND`.'),
+  DUORYN_WORKERS_ENV: fixed('As `DUORYN_BEHIND`. The config has `duoryn.workers`.'),
   DUORYN_ALL_BEHIND: fixed('As `DUORYN_BEHIND`.'),
   DUORYN_SOCKET_ENV: fixed('As `DUORYN_BEHIND`, for the processes with the JavaScript.'),
   DUORYN_LISTENS: fixed('As `DUORYN_BEHIND`: the first line of the program.'),

@@ -242,7 +242,18 @@ JavaScript has one kind of number, and Duoryn is fast with whole ones. The compi
 
 **How many at once.** A request that waits, such as for the JavaScript or for the next part of a stream, holds up no other. About 2,048 of them can wait for the JavaScript at once. Past that, further ones get a 503 with `Retry-After` at once, and compiled routes are answered as before. WebSockets and event streams count too, and take at most 1,792 of these places, so that other requests find one. An open WebSocket takes about 90 to 115 KB beside what the app needs for it. Each request that waits takes about 135 KB: 1,000 open streams took 180 MB, and with 3,000 slow requests at once the program stayed below 330 MB. The memory is free again soon after they end.
 
-`duoryn.workers` is how many requests can compute at once, 256 without it and 512 at most. **As many calculations that never end stop the whole server** until their time is over: 256 of them at the same moment, or 16 when you set 16. Fewer workers answer more evenly when all processors are busy. With 4 processors and 64 connections, an endpoint with a checked body answered 90,000 requests a second with 256 workers and 104,000 with 16, and the slowest of 1,000 took 160 ms and 14 ms. With 1.2 ms of work for each answer, the slowest 1% took about 105 ms and 34 ms. So when Duoryn answers all routes and none can take long, set about four for each processor. The [workers](/docs/deployment#capacity) of the server are the processes with the JavaScript, as with `--runtime ts`. The program can't measure how much of the machine it uses. In place of [`server.reserve`](/docs/deployment#capacity) it has a lower priority, so that other work on the machine goes first.
+`duoryn.workers` is how many requests can compute at once: 16 for each processor of the machine that the server runs on, at least 32 and at most 256, or what you set, up to 512. **As many calculations that never end stop the whole server** until their time is over: 64 of them at the same moment on a machine with 4 processors. More workers bear more long calculations. Fewer answer more evenly when all processors are busy, as they share them.
+
+Requests a second for small JSON with 64 connections, on a virtual machine with 4 processors for the server. Beside it, other connections ask for a calculation of 100 ms all the time:
+
+| Workers | Nothing beside it | 16 long calculations | 32 long calculations | Slowest of 1,000, nothing beside it |
+| --- | --- | --- | --- | --- |
+| 16 | 208,000 | 2,000 | 160 | 12 ms |
+| 32 | 209,000 | 105,000 | 1,500 | 24 ms |
+| 64, the default there | 202,000 | 163,000 | 102,000 | 50 ms |
+| 256 | 184,000 | 166,000 | 160,000 | 109 ms |
+
+So when Duoryn answers all routes and none can take long, set about four for each processor. The [workers](/docs/deployment#capacity) of the server are the processes with the JavaScript, as with `--runtime ts`. The program can't measure how much of the machine it uses. In place of [`server.reserve`](/docs/deployment#capacity) it has a lower priority, so that other work on the machine goes first.
 
 **Where it runs.** On the systems with a native form in [the table above](#where-they-run), as a server or in a container. On the other systems, and on hosts such as Cloudflare, the build stops and names what works there: the TypeScript or Rust server, with your `.duo` files in the form for that place.
 

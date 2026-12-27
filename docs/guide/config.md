@@ -388,7 +388,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `rust.fyrqo` | `string` | — | Path to a local checkout of the `fyrqo` crates (instead of crates.io). Found automatically inside the Fyrqo repo. |
 | `duoryn` | `object` | — | Functions in `.duo` files, called with `import { total } from "duo:lib/prices"` (experimental). |
 | `duoryn.compiler` | `string` | — | The Duoryn compiler, its portable edition: a path from the root. Without it: `FYRQO_DUORYN`, then `duoryn` on the PATH. Fyrqo never downloads it. |
-| `duoryn.workers` | `number` | `256` | Processes of a server in Duoryn (`runtime: "duoryn"`) that compute at once, 512 at most. A request that waits, such as for the JavaScript beside it, holds none of them. |
+| `duoryn.workers` | `number` | — | Processes of a server in Duoryn (`runtime: "duoryn"`) that compute at once, 512 at most. A request that waits, such as for the JavaScript beside it, holds none of them. Default: 16 for each processor of the machine that it runs on, at least 32 and at most 256. |
 | `duoryn.processes` | `number` | — | The most processes that run the functions beside a server, where Duoryn is a program of its own. The workers of the server share them. Each has one call at a time: one starts with the first call, more when all are busy. Default: the processors, less the tenth that the server leaves free. |
 | `duoryn.timeLimit` | `number \| false` | `30000` | Milliseconds one call may take there. Then its process is ended, and the call fails. `false`: no limit but the day after which a program ends a call by itself. WebAssembly runs in the thread of its caller, where nothing can stop a call. |
 | `typescript` | `object` | — | TypeScript checks. |
@@ -935,6 +935,7 @@ These can't be changed, and this is why.
 | `DUORYN_FRONT` | `"fyrqo-front"` | Names a file of the build, which the Rust server beside it starts. |
 | `DUORYN_BEHIND` | `"FYRQO_BEHIND"` | Between the entry of a build and the program it starts, which one build writes. |
 | `DUORYN_BEHIND_COUNT` | `"FYRQO_BEHIND_COUNT"` | As `DUORYN_BEHIND`. |
+| `DUORYN_WORKERS_ENV` | `"FYRQO_FRONT_WORKERS"` | As `DUORYN_BEHIND`. The config has `duoryn.workers`. |
 | `DUORYN_ALL_BEHIND` | `"FYRQO_BEHIND_ALL"` | As `DUORYN_BEHIND`. |
 | `DUORYN_SOCKET_ENV` | `"FYRQO_BEHIND_SOCKET"` | As `DUORYN_BEHIND`, for the processes with the JavaScript. |
 | `DUORYN_LISTENS` | `"fyrqo listens on "` | As `DUORYN_BEHIND`: the first line of the program. |

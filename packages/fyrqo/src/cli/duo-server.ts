@@ -40,6 +40,8 @@ import {
   DUORYN_SERVER_SECONDS,
   DUORYN_SHORT_BODY,
   DUORYN_WAITING,
+  DUORYN_WORKERS_ENV,
+  DUORYN_WORKERS_LEAST,
 } from '#config/defaults-duoryn'
 import { SCHEMA_MAX_ISSUES } from '#config/defaults-schema'
 import { isRecord } from '#config/guards'
@@ -241,7 +243,8 @@ export interface MainParts {
   readonly bodyLimit: number
   /** Milliseconds for one answer. */
   readonly timeout: number
-  readonly workers: number
+  /** `duoryn.workers`. Without it, what starts the program knows the processors. */
+  readonly workers: number | undefined
   /** It sends the app's files itself. */
   readonly files: boolean
   /** The app has pages, so who asks for HTML gets an error as a page: from the JavaScript. */
@@ -429,8 +432,9 @@ fn main() uses ${uses} {
     let at = listenOn(host, port)?
     print("${DUORYN_LISTENS}" + intText(at))
     // Each worker may be past the look at the limit with a request that does not wait yet.
-    waitLimit(${DUORYN_WAITING + Math.ceil(DUORYN_WAITING / DUORYN_KEPT) + 2 * workers})
-    serveHttp(answer, ${workers}, ${DUORYN_SERVER_SECONDS})
+    let workers = ${workers ?? `parseInt(environment("${DUORYN_WORKERS_ENV}").getOr("${DUORYN_WORKERS_LEAST}"))?`}
+    waitLimit(${DUORYN_WAITING + Math.ceil(DUORYN_WAITING / DUORYN_KEPT)} + 2 * workers)
+    serveHttp(answer, workers, ${DUORYN_SERVER_SECONDS})
 }
 `
 }

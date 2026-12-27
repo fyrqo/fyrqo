@@ -11,7 +11,6 @@ import {
   DUORYN_MOST_WORKERS,
   DUORYN_PROGRAM,
   DUORYN_SOCKET_ENV,
-  DUORYN_WORKERS,
 } from '#config/defaults-duoryn'
 import { operationSchemas } from '#openapi'
 import { fileTable } from '#serve/duoryn-files'
@@ -76,7 +75,8 @@ export async function buildDuoryn(
   const app: BuiltRoutes = await import(`${serverEntry}?duoryn=${Date.now()}`)
   const { around, may, stays, headers, files } = duoRoutes(config, app)
   const { limits } = config.server
-  const workers = Math.min(config.duoryn?.workers ?? DUORYN_WORKERS, DUORYN_MOST_WORKERS)
+  const own = config.duoryn?.workers
+  const workers = own && Math.min(own, DUORYN_MOST_WORKERS)
   const paged = app.routes.some(({ page }) => page)
   // It loads the type checker, which no other build has.
   const { buildDuoServer } = await import('./duo-server.ts')
