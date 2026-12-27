@@ -27,7 +27,7 @@ import {
   type PageFile,
   trailingSlash,
 } from '#config/paths'
-import type { Files } from './files.ts'
+import type { Files, OpenFile } from './files.ts'
 import type { StaticOptions } from './types.ts'
 
 export { noneMatch }
@@ -144,12 +144,14 @@ export function answerFile(
   if (!options.dir) return null
   const root = normalize(options.dir)
   const { endpoints = {} } = options
+  // Who has a copy seldom gets the file: its date is enough. For all others it is opened at once.
+  const { headers } = request
+  const asksOnly =
+    request.method === 'HEAD' || headers.has('if-none-match') || headers.has('if-modified-since')
+  const look = (path: string): Maybe<Found | null> =>
+    asksOnly ? files.stat(path) : files.open(path)
   // `null` ends the search: no other name is looked for, and the app answers.
-  const send = async (
-    candidate: string,
-    path: string,
-    info: { size: number; mtimeMs: number },
-  ): Promise<Response | null> => {
+  const send = async (candidate: string, path: string, info: Found): Promise<Response | null> => {
     // A prerendered endpoint's file, whatever it is called: a route, with the headers of its answer.
     const endpoint = Object.hasOwn(endpoints, candidate) ? endpoints[candidate] : undefined
     const isPage = !endpoint && candidate.endsWith('.html')
@@ -172,12 +174,14 @@ export function answerFile(
     // app's to render.
     const { locale, vary = [], noStore }: Partial<PageFile> = (isPage && known) || {}
     const file = locale ? path.replace(/html$/, `${locale}.html`) : path
-    const found = locale ? await files.stat(file) : info
+    const found = locale ? await look(file) : info
     if (!found) return null
     // A header rule names a file as it is called, by its address, or by its page's path.
     const route = known?.path ?? name
     const names = own === name && route === name ? name : [name, own, route]
     const response = respond(request, file, found, names, options, files, { locale, endpoint })
+    close(found)
+    if (!response) return null
     for (const field of vary) response.headers.append('vary', field)
     if (noStore) response.headers.set('cache-control', 'private, no-store')
     return response
@@ -186,7 +190,9 @@ export function answerFile(
     if (!ending && files.has?.(candidate) === false) return undefined
     const path = normalize(join(root, candidate))
     if (path !== root && !path.startsWith(root.endsWith(sep) ? root : root + sep)) return null
-    return files.stat(path).then((info) => (info ? send(candidate, path, info) : undefined))
+    return whenHere(look(path), (info) =>
+      info ? send(candidate, path, info).finally(() => close(info)) : undefined,
+    )
   })
   return whenHere(found, (response) => response ?? null)
 }
@@ -204,6 +210,13 @@ function pagePath(file: string, index: string | false): string {
 /** The answers that are a file as it lies there: while one goes out, the server waits for nobody but the client. */
 export const fileAnswers = new WeakSet<Response>()
 
+/** What is known of a file: its size and date, or all of it. */
+type Found = { size: number; mtimeMs: number } | OpenFile
+
+const close = (found: Found): void => {
+  if ('close' in found) found.close()
+}
+
 const CACHE_DEFAULT: ReadonlySet<string> = new Set(['cache-control'])
 
 /** The headers a prerendered endpoint's answer had. */
@@ -212,12 +225,12 @@ type Own = Readonly<Record<string, string>>
 function respond(
   request: Request,
   path: string,
-  info: { size: number; mtimeMs: number },
+  info: Found,
   names: string | readonly string[],
   options: StaticOptions,
   files: Files,
   { locale, endpoint = {} }: { locale?: string | undefined; endpoint?: Own | undefined },
-): Response {
+): Response | null {
   const ext = extension(path)
   const prefix = options.immutablePrefix ?? ASSETS_PREFIX
   // Each validator can be turned off (`server.static.etag`, `lastModified`): then its header is not sent and its
@@ -267,8 +280,17 @@ function respond(
   const end = range ? range.end : info.size - 1
   headers.set('content-length', String(end - start + 1))
   if (range) headers.set('content-range', `bytes ${start}-${end}/${info.size}`)
-  const body = request.method === 'HEAD' ? null : files.body(path, start, end)
-  const response = new Response(body, { status: range ? 206 : 200, headers })
+  const init = { status: range ? 206 : 200, headers }
+  if (request.method === 'HEAD') return new Response(null, init)
+  const file = 'body' in info ? info : files.open(path)
+  // Another file has the name since `stat`: what this one is, its own size and date say.
+  if (!file) return null
+  if (file.size !== info.size || file.mtimeMs !== info.mtimeMs) {
+    const other = respond(request, path, file, names, options, files, { locale, endpoint })
+    file.close()
+    return other
+  }
+  const response = new Response(file.body(start, end), init)
   fileAnswers.add(response)
   return response
 }

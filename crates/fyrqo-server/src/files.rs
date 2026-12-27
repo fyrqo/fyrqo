@@ -192,37 +192,49 @@ struct Found {
     size: u64,
     /// When it was written, in milliseconds.
     mtime: u64,
+    /// The file itself, whose size and date these are: another one that takes its name later changes nothing here.
+    open: Option<std::fs::File>,
     /// All of it, when that was asked for and it is small.
     bytes: Option<Bytes>,
     /// Which one these bytes are of.
     version: Option<kept::Version>,
 }
 
-/// Files up to this size are read at once; larger ones stream.
-const SMALL: u64 = 64 * 1024;
-
-/// The file at `path`, if there is one, and with `read` its bytes. All in one go on a thread that may wait for the disk:
-/// the way there and back costs more than what is done there.
-async fn find(path: PathBuf, read: bool) -> Option<Found> {
-    let look = move || {
-        let mut meta = std::fs::metadata(&path).ok().filter(std::fs::Metadata::is_file)?;
-        let bytes = (read && (1..=SMALL).contains(&meta.len())).then(|| whole(&path)).flatten().map(|(now, bytes)| {
-            meta = now;
-            bytes
-        });
-        let version = bytes.as_ref().and_then(|_| kept::Version::of(&meta));
-        Some(Found { path, size: meta.len(), mtime: mtime(&meta), bytes, version })
-    };
-    tokio::task::spawn_blocking(look).await.ok()?
+/// What a request needs of a file.
+#[derive(Clone, Copy, PartialEq)]
+enum Want {
+    /// Its size and date.
+    Look,
+    /// A part of it.
+    Part,
+    /// All of it.
+    Whole,
 }
 
-/// A small file as it is now.
-fn whole(path: &Path) -> Option<(std::fs::Metadata, Bytes)> {
-    let mut file = std::fs::File::open(path).ok()?;
-    let meta = file.metadata().ok().filter(|meta| meta.is_file() && meta.len() <= SMALL)?;
-    let mut bytes = vec![0; usize::try_from(meta.len()).ok()?];
-    std::io::Read::read_exact(&mut file, &mut bytes).ok()?;
-    Some((meta, bytes.into()))
+/// The file at `path`, if there is one, with what is wanted of it. All in one go on a thread that may wait for the disk:
+/// the way there and back costs more than what is done there.
+async fn find(path: PathBuf, want: Want) -> Option<Found> {
+    let look = move || {
+        // First what it is: to open a pipe can wait for ever.
+        let mut meta = std::fs::metadata(&path).ok().filter(std::fs::Metadata::is_file)?;
+        let mut open = None;
+        let mut bytes = None;
+        if want != Want::Look {
+            let mut file = std::fs::File::open(&path).ok()?;
+            meta = file.metadata().ok().filter(std::fs::Metadata::is_file)?;
+            if want == Want::Whole && (1..=d::STATIC_AT_ONCE_BYTES).contains(&meta.len()) {
+                let mut all = vec![0; usize::try_from(meta.len()).ok()?];
+                bytes = std::io::Read::read_exact(&mut file, &mut all).is_ok().then(|| all.into());
+            }
+            if bytes.is_none() {
+                std::io::Seek::rewind(&mut file).ok()?;
+                open = Some(file);
+            }
+        }
+        let version = bytes.as_ref().and_then(|_| kept::Version::of(&meta));
+        Some(Found { path, size: meta.len(), mtime: mtime(&meta), open, bytes, version })
+    };
+    tokio::task::spawn_blocking(look).await.ok()?
 }
 
 /// Whether a request is for all of a file. Who has a copy, or asks for a part, seldom gets the whole.
@@ -365,7 +377,16 @@ async fn first_of(
 ) -> Option<Response> {
     let asked = address.as_deref().map(|address| page_path(address, index.as_deref()));
     let root = PathBuf::from(options.dir.as_deref().filter(|d| !d.is_empty())?);
-    let read = wants_whole(method, headers);
+    let want = if wants_whole(method, headers) {
+        Want::Whole
+    } else if method != Method::GET
+        || ["if-none-match", "if-modified-since"].iter().any(|name| headers.contains_key(*name))
+    {
+        // Who has a copy seldom gets the file: its date is enough.
+        Want::Look
+    } else {
+        Want::Part
+    };
     for (at, candidate) in candidates.into_iter().enumerate() {
         if held.is_some_and(|names| !names.has(&candidate)) {
             continue;
@@ -375,7 +396,7 @@ async fn first_of(
             return None;
         }
         // Its parts, not its text: `a/./b` is `a/b`.
-        let Some(mut file) = find(root.join(rel.components().collect::<PathBuf>()), read).await else { continue };
+        let Some(mut file) = find(root.join(rel.components().collect::<PathBuf>()), want).await else { continue };
         // A prerendered endpoint's file, whatever it is called: a route, with the headers of its answer.
         let endpoint = options.endpoints.as_ref().and_then(|all| all.get(&candidate));
         let is_page = endpoint.is_none() && candidate.ends_with(".html");
@@ -404,7 +425,7 @@ async fn first_of(
             _ => (None, &[][..], false),
         };
         if let Some(locale) = locale {
-            file = find(file.path.with_extension(format!("{locale}.html")), read).await?;
+            file = find(file.path.with_extension(format!("{locale}.html")), want).await?;
         }
         // A header rule names a file as it is called, by its address, or by its page's path.
         let mut names = vec![name.as_str()];
@@ -412,7 +433,7 @@ async fn first_of(
         names.extend(known.as_ref().map(|page| page.path.as_str()).filter(|path| *path != name));
         // A plain file, before which no other could come: the same for everybody who asks for it.
         let keep = file.version.filter(|_| at == 0 && known.is_none()).map(kept::Keep);
-        let mut response = respond(method, file, Said { locale, endpoint }, &names, headers, options).await;
+        let mut response = respond(method, file, Said { locale, endpoint }, &names, headers, options).await?;
         if let Some(keep) = keep {
             response.extensions_mut().insert(keep);
         }
@@ -446,6 +467,20 @@ struct Said<'a> {
     endpoint: Option<&'a HashMap<String, String>>,
 }
 
+/// Adds the headers that a prerendered endpoint's answer had. What is left of our own, a header rule may replace.
+fn said_headers(h: &mut HeaderMap, endpoint: Option<&HashMap<String, String>>) -> &'static [&'static str] {
+    let mut defaults = &["cache-control"][..];
+    for (name, value) in endpoint.into_iter().flatten() {
+        if let (Ok(name), Ok(value)) = (HeaderName::try_from(name), HeaderValue::from_str(value)) {
+            if name == http::header::CACHE_CONTROL {
+                defaults = &[];
+            }
+            h.insert(name, value);
+        }
+    }
+    defaults
+}
+
 async fn respond(
     method: &Method,
     file: Found,
@@ -453,8 +488,8 @@ async fn respond(
     names: &[&str],
     req: &HeaderMap,
     o: &StaticOptions,
-) -> Response {
-    let Found { path, size, mtime, bytes, .. } = file;
+) -> Option<Response> {
+    let Found { path, size, mtime, open, bytes, .. } = file;
     let ext = extension(&path.to_string_lossy());
     let prefix = o.immutable_prefix.as_deref().unwrap_or(d::ASSETS_PREFIX);
     // Each validator can be turned off (`server.static.etag`, `lastModified`): then its header is not sent and its
@@ -486,15 +521,7 @@ async fn respond(
     if dated {
         set(&mut h, "last-modified", &http_date(mtime / 1000));
     }
-    let mut defaults = &["cache-control"][..];
-    for (name, value) in endpoint.into_iter().flatten() {
-        if let (Ok(name), Ok(value)) = (HeaderName::try_from(name), HeaderValue::from_str(value)) {
-            if name == http::header::CACHE_CONTROL {
-                defaults = &[];
-            }
-            h.insert(name, value);
-        }
-    }
+    let defaults = said_headers(&mut h, endpoint);
     // `security` and `headers` from the config; the cache-control above is a default they may replace.
     if let Some(rules) = &o.headers {
         fyrqo::headers::apply_file_rules(&mut h, names, rules, defaults);
@@ -513,7 +540,7 @@ async fn respond(
         r
     };
     if unchanged {
-        return build(304, Body::Empty, h);
+        return Some(build(304, Body::Empty, h));
     }
     let ranges = o.ranges.unwrap_or(d::STATIC_RANGES);
     if ranges {
@@ -538,7 +565,7 @@ async fn respond(
     };
     let Ok(range) = range else {
         set(&mut h, "content-range", &format!("bytes */{size}"));
-        return build(416, Body::Empty, h);
+        return Some(build(416, Body::Empty, h));
     };
     let (start, end) = range.unwrap_or((0, size.saturating_sub(1)));
     let len = if size == 0 { 0 } else { end - start + 1 };
@@ -548,26 +575,42 @@ async fn respond(
     }
     let status = if range.is_some() { 206 } else { 200 };
     if method == Method::HEAD || len == 0 {
-        return build(status, Body::Empty, h);
+        return Some(build(status, Body::Empty, h));
     }
     let body = match bytes.filter(|bytes| bytes.len() as u64 == len) {
         Some(bytes) => Body::Full(bytes),
-        None => file_body(&path, start, len).await,
+        None => {
+            let now = Found { path: path.clone(), size, mtime, open, bytes: None, version: None };
+            let open = match opened(now).await? {
+                Ok(open) => open,
+                Err(other) => return Box::pin(respond(method, other, Said { locale, endpoint }, names, req, o)).await,
+            };
+            file_body(open, start, len).await
+        }
     };
     let mut r = build(status, body, h);
     if range.is_none() {
         r.extensions_mut().insert(WholeFile { path, size, mtime, hashed });
     }
-    r
+    Some(r)
+}
+
+/// The file itself, or another one that has got its name since the look: what that one is, its own size and date say.
+async fn opened(file: Found) -> Option<Result<std::fs::File, Found>> {
+    if let Some(open) = file.open {
+        return Some(Ok(open));
+    }
+    let now = find(file.path, Want::Part).await?;
+    if (now.size, now.mtime) == (file.size, file.mtime) { now.open.map(Ok) } else { Some(Err(now)) }
 }
 
 /// `len` bytes of a file from `start`.
-async fn file_body(path: &Path, start: u64, len: u64) -> Body {
-    let Ok(mut file) = tokio::fs::File::open(path).await else { return Body::Empty };
+async fn file_body(file: std::fs::File, start: u64, len: u64) -> Body {
+    let mut file = tokio::fs::File::from_std(file);
     if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
         return Body::Empty;
     }
-    if len <= SMALL {
+    if len <= d::STATIC_AT_ONCE_BYTES {
         let mut buf = vec![0; usize::try_from(len).unwrap_or(0)];
         return match file.read_exact(&mut buf).await {
             Ok(_) => Body::Full(Bytes::from(buf)),
@@ -582,6 +625,8 @@ async fn file_body(path: &Path, start: u64, len: u64) -> Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
     #[test]
     fn if_range_compares_strongly_or_by_exact_date() {
         let tag = file_etag(10, 1_700_000_000_123);
@@ -602,13 +647,84 @@ mod tests {
             std::fs::write(dir.join(name), vec![b'x'; size]).unwrap();
             dir.join(name)
         };
-        let found = async |path: PathBuf, read| find(path, read).await.map(|f| (f.size, f.bytes.map(|b| b.len())));
-        assert_eq!(found(file("small", 3), true).await, Some((3, Some(3))));
-        assert_eq!(found(file("small", 3), false).await, Some((3, None)));
-        assert_eq!(found(file("empty", 0), true).await, Some((0, None)));
-        assert_eq!(found(file("large", 70_000), true).await, Some((70_000, None)));
-        assert_eq!(found(dir.clone(), true).await, None, "a folder");
-        assert_eq!(found(dir.join("none"), true).await, None);
+        let found = async |path: PathBuf, want| find(path, want).await.map(|f| (f.size, f.bytes.map(|b| b.len())));
+        assert_eq!(found(file("small", 3), Want::Whole).await, Some((3, Some(3))));
+        assert_eq!(found(file("small", 3), Want::Part).await, Some((3, None)));
+        assert_eq!(found(file("empty", 0), Want::Whole).await, Some((0, None)));
+        assert_eq!(found(file("large", 70_000), Want::Whole).await, Some((70_000, None)));
+        assert_eq!(found(dir.clone(), Want::Whole).await, None, "a folder");
+        assert_eq!(found(dir.join("none"), Want::Whole).await, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `packages/fyrqo/test/serve/replaced-files.test.ts` has the same for the other runtimes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_file_replaced_all_the_time_comes_in_one_piece() {
+        const FIRST: u64 = 1_600_000_000;
+        // The version `v` of a file has a size, a date and a letter of its own.
+        let content = |v: u64, size: usize| vec![b'a' + (v % 26) as u8; size + (v % 100) as usize];
+        let dir = std::env::temp_dir().join(format!("fyrqo-replaced-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, size) in [("small.bin", 10), ("large.bin", 300_000)] {
+            let write = {
+                let dir = dir.clone();
+                move |v: u64| {
+                    let next = dir.join("next");
+                    std::fs::write(&next, content(v, size)).unwrap();
+                    let date = UNIX_EPOCH + std::time::Duration::from_secs(FIRST + v);
+                    std::fs::File::options().write(true).open(&next).unwrap().set_modified(date).unwrap();
+                    std::fs::rename(&next, dir.join(name)).unwrap();
+                }
+            };
+            write(0);
+            let ends = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let options = StaticOptions { dir: Some(dir.to_string_lossy().into_owned()), ..Default::default() };
+            let asks = [("", ""), ("range", "bytes=3-8"), ("if-none-match", "\"none\""), ("accept", "a")].map(
+                |(key, value)| {
+                    let (ends, options) = (Arc::clone(&ends), options.clone());
+                    let mut headers = HeaderMap::new();
+                    if !key.is_empty() {
+                        headers.insert(key, HeaderValue::from_static(value));
+                    }
+                    tokio::spawn(async move {
+                        let (mut answers, mut wrong) = (0, Vec::new());
+                        while !ends.load(std::sync::atomic::Ordering::Relaxed) {
+                            let path = format!("/{name}");
+                            let r = serve_static(&Method::GET, &path, "", &headers, &options, &|_| true).await.unwrap();
+                            let said = r.headers().clone();
+                            let of = |k: &str| said.get(k).map(|v| v.to_str().unwrap().to_string());
+                            let v = parse_http_date(&of("last-modified").unwrap()).unwrap() - FIRST;
+                            let whole = content(v, size);
+                            let wants = if r.status() == 206 { &whole[3..9] } else { &whole[..] };
+                            let (length, range) = (of("content-length"), of("content-range"));
+                            let bytes = r.into_body().bytes(None).await.unwrap();
+                            answers += 1;
+                            if bytes != wants
+                                || length != Some(wants.len().to_string())
+                                || range.is_some_and(|range| range != format!("bytes 3-8/{}", whole.len()))
+                            {
+                                wrong.push(format!("{v}: {} of {:?}", bytes.len(), bytes.first()));
+                            }
+                        }
+                        (answers, wrong)
+                    })
+                },
+            );
+            tokio::task::spawn_blocking(move || {
+                for v in 1..=1200 {
+                    write(v);
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            })
+            .await
+            .unwrap();
+            ends.store(true, std::sync::atomic::Ordering::Relaxed);
+            for ask in asks {
+                let (answers, wrong) = ask.await.unwrap();
+                assert!(answers > 100, "{name}: {answers} answers");
+                assert!(wrong.is_empty(), "{name}: {} of {answers}, such as {:?}", wrong.len(), wrong.first());
+            }
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -352,6 +352,8 @@ export const STATIC_LAST_MODIFIED = true
 export const STATIC_HTML_EXTENSION = true
 /** Answer `Range` requests with 206 (and 416 for a range past the end). */
 export const STATIC_RANGES = true
+/** A file, or a part of one, up to this size is read at once. A larger one goes out in pieces, as the visitor takes them. */
+export const STATIC_AT_ONCE_BYTES = 65_536
 /** Serve files whose path has a part starting with `.`. */
 export const STATIC_DOTFILES = false
 

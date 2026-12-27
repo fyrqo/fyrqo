@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { type Browser, chromium, type Page } from 'playwright-core'
 import { MATHML_ELEMENTS, SVG_ELEMENTS } from '../packages/fyrqo/src/compiler/html.ts'
-import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
+import { nodeFiles } from '../packages/fyrqo/src/serve/files.ts'
 import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
 import { buildApp, projects } from '../packages/fyrqo/test/cli/fixtures/app.ts'
 
@@ -140,7 +140,7 @@ beforeAll(async () => {
     port: 0,
     hostname: '127.0.0.1',
     async fetch(request) {
-      const file = await serveStatic(request, files, bunFiles)
+      const file = await serveStatic(request, files, nodeFiles)
       if (file) return file
       const response = await app.handler(request)
       if (!request.url.endsWith('?slow')) return response

@@ -10,7 +10,7 @@ import type { Browser, BrowserContext, Page } from 'playwright-core'
 import { chromium } from 'playwright-core'
 import { build } from '../packages/fyrqo/src/cli/build.ts'
 import { loadConfig, type ResolvedConfig } from '../packages/fyrqo/src/cli/config.ts'
-import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
+import { nodeFiles } from '../packages/fyrqo/src/serve/files.ts'
 import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
 
 const root = join(import.meta.dir, 'fixtures', 'offline')
@@ -49,7 +49,7 @@ async function site(name: string, offline: object = {}): Promise<Site> {
     port: 0,
     fetch: async (request) =>
       out.instead?.(new URL(request.url).pathname) ??
-      (await serveStatic(request, files, bunFiles)) ??
+      (await serveStatic(request, files, nodeFiles)) ??
       handler(request, { env }),
   })
   const out: Site = {

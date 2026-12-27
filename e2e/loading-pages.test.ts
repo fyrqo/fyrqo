@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { type Browser, chromium } from 'playwright-core'
-import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
+import { nodeFiles } from '../packages/fyrqo/src/serve/files.ts'
 import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
 import { buildApp, linkFyrqo, projects } from '../packages/fyrqo/test/cli/fixtures/app.ts'
 
@@ -55,7 +55,7 @@ msgstr "mas"
   server = Bun.serve({
     port: 0,
     fetch: async (request) =>
-      (await serveStatic(request, { dir, headers }, bunFiles)) ?? handler(request),
+      (await serveStatic(request, { dir, headers }, nodeFiles)) ?? handler(request),
   })
   browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',

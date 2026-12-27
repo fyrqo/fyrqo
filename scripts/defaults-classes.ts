@@ -142,6 +142,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   COMPRESS_CACHE_ENTRY_BYTES: option(
     '`server.compression.cacheEntries`: more copies may take more memory',
   ),
+  STATIC_AT_ONCE_BYTES: fixed(
+    'Bounds the memory one visitor takes. Up to here, to read a file at once costs less than to send it in pieces.',
+  ),
   COMPRESS_COPY_BYTES: fixed(
     'Bounds the memory one file takes. A larger one is compressed for each visitor as it is sent.',
   ),

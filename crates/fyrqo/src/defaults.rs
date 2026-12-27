@@ -600,6 +600,7 @@ pub const SRC_DIR: &str = "src";
 pub const START_PARENT_ENV: &str = "FYRQO_START_PARENT";
 pub const START_RETRY_AFTER: u64 = 5;
 pub const STARTER_API_DIR: &str = "api";
+pub const STATIC_AT_ONCE_BYTES: u64 = 65_536;
 pub const STATIC_DIR: &str = "static";
 pub const STATIC_DOTFILES: bool = false;
 pub const STATIC_ETAG: bool = false;

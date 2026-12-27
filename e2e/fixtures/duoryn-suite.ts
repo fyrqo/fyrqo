@@ -589,7 +589,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
       expect(seen[0]).toEqual(seen[1])
     })
 
-    test('a file that another replaces is never sent with the date of a later one', async () => {
+    test('a file that another replaces is never sent with the date of another one', async () => {
       const file = join(shipped('duoryn'), 'deep/a b.txt')
       const before = readFileSync(file)
       const first = 1_600_000_000
@@ -616,9 +616,8 @@ export const duorynSuite = (server: Behind, name: string): void =>
       ends = true
       await Promise.all(asks)
       writeFileSync(file, before)
-      // Where the program finds another file, it leaves the answer to the JavaScript, which may read the next one.
       expect(later.get(0)).toBeGreaterThan(200)
-      expect([...later.keys()].filter((by) => by > 25)).toEqual([])
+      expect([...later.keys()]).toEqual([0])
     }, 20_000)
 
     test('the JavaScript knows who asks, and nobody else can say it', async () => {

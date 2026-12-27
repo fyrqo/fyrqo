@@ -11,7 +11,7 @@ import type { Browser, Page } from 'playwright-core'
 import { chromium } from 'playwright-core'
 import { build } from '../packages/fyrqo/src/cli/build.ts'
 import { loadConfig } from '../packages/fyrqo/src/cli/config.ts'
-import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
+import { nodeFiles } from '../packages/fyrqo/src/serve/files.ts'
 import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
 
 const root = join(import.meta.dir, 'fixtures', 'interaction')
@@ -40,7 +40,7 @@ beforeAll(async () => {
         (await serveStatic(
           request,
           { dir: result.clientDir, headers: result.headers },
-          bunFiles,
+          nodeFiles,
         )) ?? handler(request)
       )
     },

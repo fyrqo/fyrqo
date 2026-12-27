@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:http2'
 import { request as httpsRequest } from 'node:https'
 import { tmpdir } from 'node:os'
@@ -167,6 +167,39 @@ describe('server.tls', () => {
       }
     },
   )
+
+  withOpenssl('Bun sends the right one of many large files, over each protocol', async () => {
+    // Each file is opened under a number that the next one gets as soon as it is closed.
+    const letters = [...'abcdefghijklmnopqrstuvwxyz']
+    for (const letter of letters) writeFileSync(join(dir, `${letter}.bin`), letter.repeat(200_000))
+    const running = await serveBun(echo, {
+      port: 0,
+      host: '127.0.0.1',
+      shutdown: { signals: false },
+      static: { dir },
+      tls: { cert, key, http3: true, reload: 0 },
+    })
+    try {
+      for (const protocol of ['http1.1', 'http2', 'http3'] as const) {
+        const ask = async (letter: string): Promise<boolean> => {
+          const reply = await fetch(new URL(`/${letter}.bin`, running.url), {
+            protocol,
+            tls: { rejectUnauthorized: false },
+            signal: AbortSignal.timeout(10_000),
+          })
+          const whole = reply.headers.get('content-length') === '200000'
+          return whole && (await reply.text()) === letter.repeat(200_000)
+        }
+        for (let round = 0; round < 5; round++)
+          expect([protocol, await Promise.all(letters.map(ask))]).toEqual([
+            protocol,
+            letters.map(() => true),
+          ])
+      }
+    } finally {
+      await running.stop()
+    }
+  })
 
   withOpenssl('Bun.serve: HTTPS, and the app sees https', async () => {
     const running = await serveBun(echo, {

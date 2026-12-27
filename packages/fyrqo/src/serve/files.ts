@@ -1,9 +1,18 @@
-import { createReadStream, type Dirent, readdirSync } from 'node:fs'
+import {
+  closeSync,
+  constants,
+  type Dirent,
+  fstatSync,
+  openSync,
+  read,
+  readdirSync,
+  readSync,
+} from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { Readable } from 'node:stream'
+import { STATIC_AT_ONCE_BYTES } from '#config/defaults'
 
-/** How the server reads files. Bun, Node and Deno all support `node:fs`; hosts may swap in a faster one. */
+/** How the server reads files. Bun, Node and Deno all support `node:fs`. */
 export interface Files {
   /** Whether the folder can hold a file of this name (`/about.html`). Without it, the disk is asked for each name. */
   has?(name: string): boolean
@@ -11,17 +20,145 @@ export interface Files {
   lacks?(name: string): boolean
   /** Size and modification time of a regular file, or `null`. */
   stat(path: string): Promise<{ size: number; mtimeMs: number } | null>
-  /** The file's bytes from `start` to `end` (inclusive) as a response body. */
-  body(path: string, start: number, end: number): BodyInit
+  /** Opens a regular file, or gives `null`. Another one that takes its name later changes nothing here. */
+  open(path: string): OpenFile | null
 }
 
-/**
- * The stream `Readable.toWeb` gives. Node's types name `stream/web`'s own class, which is the global
- * `ReadableStream` at run time on Node, Bun and Deno: checked here rather than cast.
- */
-export function webStream(stream: unknown): ReadableStream<Uint8Array> {
-  if (stream instanceof ReadableStream) return stream
-  throw new TypeError('Readable.toWeb did not give a web ReadableStream')
+/** A file whose size, date and bytes belong together. Whoever opened it closes it, or takes its bytes. */
+export interface OpenFile {
+  readonly size: number
+  readonly mtimeMs: number
+  /** Its bytes from `start` to `end` (inclusive) as a response body, which then closes it. */
+  body(start: number, end: number): BodyInit
+  /** Nothing after `body`. */
+  close(): void
+}
+
+/** A part of an open file, and how far it is sent. */
+export class FilePart {
+  #at: number
+  #reading = false
+  #over = false
+  #closed = false
+
+  constructor(
+    /** The name it was opened by. */
+    readonly path: string,
+    readonly fd: number,
+    readonly start: number,
+    readonly end: number,
+  ) {
+    this.#at = start
+  }
+
+  /** Whether nobody has read of it yet, or closed it. */
+  get whole(): boolean {
+    return !this.#reading && !this.#over && this.#at === this.start
+  }
+
+  /** Whoever calls this sends the bytes in another way than the stream, and then closes `fd`. */
+  take(): void {
+    this.#over = true
+    this.#closed = true
+  }
+
+  /** Not while a read is under way: another file could get the number. */
+  close(): void {
+    this.#over = true
+    if (this.#reading || this.#closed) return
+    this.#closed = true
+    closeSync(this.fd)
+  }
+
+  /** The next bytes, for a stream that asks for them one after the other. */
+  next(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> {
+    const bytes = new Uint8Array(Math.min(this.end - this.#at + 1, STATIC_AT_ONCE_BYTES))
+    this.#reading = true
+    return new Promise((resolve, reject) => {
+      read(this.fd, bytes, 0, bytes.length, this.#at, (error, count) => {
+        this.#reading = false
+        const left = this.#over
+        this.#at += count || 0
+        if (left || error || !count || this.#at > this.end) this.close()
+        if (left) return resolve()
+        if (error || !count)
+          return reject(error ?? new Error('[fyrqo] a file became shorter while it was sent'))
+        controller.enqueue(bytes.subarray(0, count))
+        if (this.#over) controller.close()
+        resolve()
+      })
+    })
+  }
+}
+
+const parts = new WeakMap<ReadableStream, FilePart>()
+/** Of streams that nobody can read any more. The part must not lead to its stream, which would then stay for ever. */
+const forgotten = new FinalizationRegistry<FilePart>((part) => part.close())
+
+/** The part of a file that `body` is the stream of, unless somebody reads it already. */
+export function partOf(body: ReadableStream | null): FilePart | undefined {
+  const part = body && !body.locked ? parts.get(body) : undefined
+  return part?.whole ? part : undefined
+}
+
+/** The bytes of a part, read as they are taken. The stream closes the file. */
+function streamOf(part: FilePart): ReadableStream<Uint8Array> {
+  const stream = new ReadableStream<Uint8Array>(
+    { pull: (controller) => part.next(controller), cancel: () => part.close() },
+    // Nothing is read before somebody asks for it.
+    { highWaterMark: 0 },
+  )
+  parts.set(stream, part)
+  forgotten.register(stream, part)
+  return stream
+}
+
+/** All of a small part at once. */
+function readNow(fd: number, start: number, length: number): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(length)
+  let at = 0
+  while (at < length) {
+    const count = readSync(fd, bytes, at, length - at, start + at)
+    if (!count) break
+    at += count
+  }
+  return bytes.subarray(0, at)
+}
+
+function openFile(path: string): OpenFile | null {
+  let open: number | undefined
+  const close = (): void => {
+    if (open !== undefined) closeSync(open)
+    open = undefined
+  }
+  try {
+    // Without `O_NONBLOCK` a pipe that nobody writes to would hold up the server. Windows has neither.
+    const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+    open = fd
+    const info = fstatSync(fd)
+    if (info.isFile())
+      return {
+        size: info.size,
+        mtimeMs: info.mtimeMs,
+        close,
+        body(start, end) {
+          const length = Math.max(end - start + 1, 0)
+          if (length > STATIC_AT_ONCE_BYTES) {
+            open = undefined
+            return streamOf(new FilePart(path, fd, start, end))
+          }
+          try {
+            return readNow(fd, start, length)
+          } finally {
+            close()
+          }
+        },
+      }
+  } catch {
+    // Not there, or not for us to read.
+  }
+  close()
+  return null
 }
 
 export const nodeFiles: Files = {
@@ -29,10 +166,7 @@ export const nodeFiles: Files = {
     const info = await stat(path).catch(() => null)
     return info?.isFile() ? { size: info.size, mtimeMs: info.mtimeMs } : null
   },
-  body(path, start, end) {
-    if (end < start) return new Uint8Array(0)
-    return webStream(Readable.toWeb(createReadStream(path, { start, end })))
-  },
+  open: openFile,
 }
 
 /**

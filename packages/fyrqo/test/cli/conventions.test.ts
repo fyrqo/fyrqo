@@ -7,7 +7,7 @@ import { prerenderPages } from '../../src/cli/prerender.ts'
 import { compileRustApp } from '../../src/compiler/rust/app.ts'
 import { ASSETS_PREFIX } from '../../src/config/defaults/assets.ts'
 import { CACHE_IMMUTABLE, CHANNEL_PREFIX } from '../../src/config/defaults.ts'
-import { bunFiles } from '../../src/serve/hosts/bun.ts'
+import { nodeFiles } from '../../src/serve/files.ts'
 import { serveStatic } from '../../src/serve/static.ts'
 import type { ClientManifest } from '../../src/server/index.ts'
 import type { StaticOptions } from '../../src/spec/types.ts'
@@ -158,7 +158,7 @@ describe('conventions are defaults: every folder Fyrqo reads or writes can be re
       serveStatic(
         new Request(`http://localhost${path}`),
         { ...serve.static, dir: result.clientDir },
-        bunFiles,
+        nodeFiles,
       )
     for (const url of [...urls, ...font])
       expect((await file(url))?.headers.get('cache-control')).toBe(CACHE_IMMUTABLE)

@@ -13,7 +13,7 @@ import { securityHeaders } from '../packages/fyrqo/src/cli/builtin-plugins.ts'
 import { loadConfig } from '../packages/fyrqo/src/cli/config.ts'
 import { resolveIcon } from '../packages/fyrqo/src/cli/icons.ts'
 import { resolvePwa } from '../packages/fyrqo/src/cli/pwa.ts'
-import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
+import { nodeFiles } from '../packages/fyrqo/src/serve/files.ts'
 import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
 
 const root = join(import.meta.dir, '..', 'examples', 'basic')
@@ -51,7 +51,7 @@ beforeAll(async () => {
     port: 0,
     async fetch(request) {
       const response =
-        (await serveStatic(request, { dir: clientDir, headers: result.headers }, bunFiles)) ??
+        (await serveStatic(request, { dir: clientDir, headers: result.headers }, nodeFiles)) ??
         (await handler(request))
       if (aboutPolicy && new URL(request.url).pathname === '/about')
         response.headers.set('cache-control', aboutPolicy)

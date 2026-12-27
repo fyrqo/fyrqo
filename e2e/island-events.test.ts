@@ -1,7 +1,7 @@
 /** Events of islands in a real browser: handlers next to a spread, and what a visitor does before the code is there. */
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { type Browser, type BrowserContextOptions, chromium, type Page } from 'playwright-core'
-import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
+import { nodeFiles } from '../packages/fyrqo/src/serve/files.ts'
 import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
 import { buildApp, projects } from '../packages/fyrqo/test/cli/fixtures/app.ts'
 
@@ -233,7 +233,7 @@ beforeAll(async () => {
     port: 0,
     hostname: '127.0.0.1',
     async fetch(request) {
-      return (await serveStatic(request, files, bunFiles)) ?? app.handler(request)
+      return (await serveStatic(request, files, nodeFiles)) ?? app.handler(request)
     },
   })
   browser = await chromium.launch({
