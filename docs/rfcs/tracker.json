@@ -110,6 +110,9 @@
     },
     "0046": {
       "adds": "One list of rules for each compile target, a check of npm packages, and JavaScript that runs beside a compiled program."
+    },
+    "0047": {
+      "adds": "Extensions for Chrome and Firefox from the pages, islands and stores of an app, with a background script and content scripts"
     }
   },
   "features": [
@@ -1469,6 +1472,24 @@
       "rfc": "0046",
       "id": "packages-compiled",
       "feature": "Compile the npm packages that pass the check",
+      "status": "todo"
+    },
+    {
+      "rfc": "0047",
+      "id": "extension-pages",
+      "feature": "Browser extension pages for Chrome and Firefox: popup, options, side panel, new tab and developer tools",
+      "status": "todo"
+    },
+    {
+      "rfc": "0047",
+      "id": "extension-scripts",
+      "feature": "Background and content scripts of an extension, with components on the pages of other sites",
+      "status": "todo"
+    },
+    {
+      "rfc": "0047",
+      "id": "extension-packages",
+      "feature": "A manifest and a store-ready zip for each browser",
       "status": "todo"
     }
   ]
