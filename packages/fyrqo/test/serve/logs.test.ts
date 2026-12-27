@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
+  readSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -291,6 +292,39 @@ setInterval(() => {}, 1000)
       expect(held).toBeGreaterThan(8 * 1024 * 1024)
       expect(held).toBeLessThan(17 * 1024 * 1024)
       expect(lost).toBeGreaterThan(40 * 1024)
+    } finally {
+      proc.kill('SIGKILL')
+      closeSync(fd)
+    }
+  },
+  20_000,
+)
+
+test.if(existsSync('/proc/self/fd'))(
+  'a log reader that stopped reading holds up no visitor of a server on Bun, and gets every line later',
+  async () => {
+    const pipe = join(work, crypto.randomUUID())
+    expect(Bun.spawnSync(['mkfifo', pipe]).exitCode).toBe(0)
+    const fd = openSync(pipe, constants.O_RDWR | constants.O_NONBLOCK)
+    const [bun = { name: 'bun', command: [] }] = HOSTS
+    const { proc, get, lost } = await start(bun, { logs: true }, { stdout: fd, stderr: 'pipe' })
+    try {
+      const long = 'x'.repeat(1000)
+      // More than the pipe holds, three times.
+      for (let i = 0; i < 200; i++) expect(await get(`/missing/${i}?${long}`)).toBe(404)
+      expect(await lost()).toBe(0)
+      let text = ''
+      const into = Buffer.alloc(64 * 1024)
+      while (!text.includes('/missing/199?'))
+        try {
+          text += into.toString('utf8', 0, readSync(fd, into))
+        } catch {
+          await Bun.sleep(5)
+        }
+      const seen = [...text.matchAll(/"path":"\/missing\/(\d+)\?x{1000}"/g)].map((m) =>
+        Number(m[1]),
+      )
+      expect(seen).toEqual(Array.from({ length: 200 }, (_, i) => i))
     } finally {
       proc.kill('SIGKILL')
       closeSync(fd)
