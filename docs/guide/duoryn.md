@@ -249,10 +249,9 @@ JavaScript has one kind of number, and Duoryn is fast with whole ones. The compi
 - It passes no WebSocket on. [Channels](/docs/realtime) go over SSE, which the client chooses by itself. Each open stream keeps one process of the program, and ends after an hour at the latest; the client connects again.
 - No TLS, HTTP/2, IPv6 or second address of its own: let a proxy in front do that.
 - What is behind it gets the headers that are common and those whose names are in your code, the one in Rust included. One that is only named in data, or put together while the app runs, is missing.
-- The headers of one answer take up to 8 KB, a request body up to 256 MB.
+- The headers of one answer take up to 8 KB, its cookies included, and a request body up to 256 MB. A compiled endpoint that sets more gives a 500, with the reason in the log.
 - `server.limits.connections` counts nothing here: `duoryn.workers` is how many requests are at work at once.
 - A compiled endpoint past `server.limits.requestTimeout` gives a 500, not a 504.
-- The headers and cookies that a compiled endpoint adds to one answer have 8 KB together. More gives a 500, with the reason in the log.
 - A header whose value has a control character is an error, where Bun sends it as it is and the client refuses the answer.
 - Logs, metrics and traces have only the requests that the JavaScript answers.
 
