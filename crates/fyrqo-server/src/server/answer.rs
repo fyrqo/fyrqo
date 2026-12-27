@@ -363,7 +363,7 @@ impl Server {
             ..self.background()
         });
         // The app reads the request in the call: a panic there is one of the app as well.
-        let answer = async { self.app.fetch(std::mem::take(request), platform).await };
+        let answer = async { self.app.fetch_read(std::mem::take(request), platform).await };
         let response = AssertUnwindSafe(answer).catch_unwind().await.unwrap_or_else(|_| {
             eprintln!("[fyrqo] the app panicked");
             fyrqo::text("Internal Server Error", 500)
