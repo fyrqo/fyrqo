@@ -371,4 +371,16 @@ describe('the system', () => {
     expect(of('fyrqo/tauri', 'rust')).toBe('tauri')
     expect(of('fyrqo/tauri', 'ts')).toBe('static')
   })
+
+  test('is asked for a host without a server: no other file of the CLI knows such an adapter by name', () => {
+    const cli = join(import.meta.dir, '../../src/cli')
+    // `one-package.ts` has the paths that old names moved to.
+    const own = ['languages/hosts.ts', 'one-package.ts']
+    const named = [...new Bun.Glob('**/*.ts').scanSync(cli)].filter(
+      (file) =>
+        !own.includes(file) &&
+        readFileSync(join(cli, file), 'utf8').includes("'fyrqo/adapters/static'"),
+    )
+    expect(named).toEqual([])
+  })
 })

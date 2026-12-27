@@ -6,7 +6,7 @@ import { type System, thisSystem } from './systems.ts'
 
 /** Those parts of a config that decide it. */
 interface Built {
-  adapter?: Adapter | undefined
+  adapter?: Pick<Adapter, 'name' | 'serverTarget' | 'system'> | undefined
   backend: { runtime: Runtime; system?: System }
 }
 
@@ -33,6 +33,9 @@ export function hostOf({ adapter, backend }: Built): Host {
   if (!adapter) return 'bun'
   return ADAPTERS.get(adapter.name) ?? (adapter.serverTarget === 'browser' ? 'edge' : 'other')
 }
+
+/** Whether what is deployed is files alone, every page of them made by the build: a static site, or an app window. */
+export const isStatic = (built: Built): boolean => hostOf(built) === 'static'
 
 /** Fails when the config names a system for a host that has its own. */
 export function checkSystem(adapter: Adapter | undefined, backend: Built['backend']): void {

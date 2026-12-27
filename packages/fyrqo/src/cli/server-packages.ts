@@ -12,6 +12,7 @@ import { bundleForHost, exactly } from '#adapters/utils/host'
 import { isRecord } from '#config/guards'
 import type { Adapter, ResolvedConfig } from './config.ts'
 import { type BuildInputs, builtInputs } from './dev-packages.ts'
+import { isStatic } from './languages/hosts.ts'
 import { isNative } from './runtimes.ts'
 import { resolvePackage } from './sbom.ts'
 
@@ -317,15 +318,9 @@ function copy(placed: Installed, into: string): Pick<ServerPackages, 'bytes' | '
   return { bytes, native }
 }
 
-/** Adapters whose output is files made here, without a server. */
-const NO_SERVER = ['fyrqo/adapters/static', 'fyrqo/tauri']
-
 /** Whether the server that the build bundles is the one that runs later. */
-export const servesBundle = ({
-  adapter,
-  backend,
-}: Pick<ResolvedConfig, 'adapter' | 'backend'>): boolean =>
-  !isNative(backend.runtime) && !NO_SERVER.includes(adapter?.name ?? '')
+export const servesBundle = (config: Pick<ResolvedConfig, 'adapter' | 'backend'>): boolean =>
+  !isNative(config.backend.runtime) && !isStatic(config)
 
 /** Bundles the server, without the packages that do not work in a bundle. */
 export async function bundleServerPackages(
@@ -356,7 +351,7 @@ export async function bundleServerPackages(
   }
   const { adapter } = config
   // It only runs here, where the packages are installed.
-  const here = options.inProcess || NO_SERVER.includes(adapter?.name ?? '')
+  const here = options.inProcess || isStatic(config)
   const node = !here && !!adapter && adapter.serverTarget !== 'bun'
   const bundled = keptWhole(inputs, node)
   const roots = [...found].filter((dir) => packageDir(dir) && !bundled.has(dir)).sort()

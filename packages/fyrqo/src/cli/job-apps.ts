@@ -10,6 +10,7 @@ import { realPath } from '#config/fs'
 import { isRecord } from '#config/guards'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { jobFiles, jobsEntry, type QueueShare } from './jobs-build.ts'
+import { isStatic } from './languages/hosts.ts'
 import type { ResolvedService } from './services.ts'
 import { type SharedSchedules, schedulesNote } from './shared-schedules.ts'
 import { local, ownDrivers } from './worker-state.ts'
@@ -56,8 +57,8 @@ function ownMode(app: ResolvedConfig, project: Project): string | undefined {
 }
 
 /** Whether something calls the schedules of an app where it is deployed. A static host runs no code. */
-const keepsTime = ({ adapter }: ResolvedConfig): boolean =>
-  adapter?.name !== 'fyrqo/adapters/static' && !(isRecord(adapter) && adapter.target === 'pages')
+const keepsTime = (app: ResolvedConfig): boolean =>
+  !isStatic(app) && !(isRecord(app.adapter) && app.adapter.target === 'pages')
 
 /** What an app's queue is known by to other apps: its database, or the queue of its own. `undefined`: only it sees it. */
 function sharedQueue({ root, app, hooksFile, rustDrivers }: ResolvedConfig): string | undefined {

@@ -1,10 +1,14 @@
-import { expect, test } from 'bun:test'
+import { afterAll, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { TAURI_ANDROID_BODY } from '#config/defaults-hosts'
 import { tauri } from '../../../src/targets/tauri/index.ts'
 import { tauriFiles } from '../../../src/targets/tauri/init.ts'
+import { projects } from '../../cli/fixtures/app.ts'
+
+const { create, remove } = projects()
+afterAll(remove)
 
 const base = {
   root: '/app',
@@ -179,3 +183,54 @@ test('the placeholder icon is a PNG of a rounded square: clear corners, an opaqu
   expect(at(0, 0)[3]).toBe(0)
   expect(at(32, 32)).toEqual([1, 2, 3, 255])
 })
+
+test('a build with the TypeScript runtime is files without a server: the report, the notes and the preview say so', async () => {
+  const target = join(import.meta.dir, '../../../src/targets/tauri/index.ts')
+  const root = create({
+    'fyrqo.config.ts': `import { tauri } from ${JSON.stringify(target)}
+export default { portable: false, services: { web: {}, desktop: { adapter: tauri({ dir: 'window' }) } } }
+`,
+    'src/routes/+page.tsx': `export const revalidate = 60
+export const loader = () => ({ made: 'by the build' })
+export default function Home({ data }: { data: { made: string } }) {
+  return <h1>{data.made}</h1>
+}
+`,
+  })
+  const cli = (...args: string[]) =>
+    Bun.spawn([process.execPath, join(import.meta.dir, '../../../bin/fyrqo.ts'), ...args], {
+      cwd: root,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+  const said = async (name: string): Promise<string> => {
+    const build = cli('build', name)
+    const [out, err] = await Promise.all([
+      new Response(build.stdout).text(),
+      new Response(build.stderr).text(),
+    ])
+    if (await build.exited) throw new Error(err)
+    return out + err
+  }
+  const desktop = await said('desktop')
+  expect(desktop).toContain('route patterns 1 · static export')
+  expect(desktop).toMatch(/^ +static .* HTML +\/$/m)
+  expect(desktop).toContain('/: `revalidate` needs a server')
+  expect(desktop).not.toContain('SSR')
+  expect(await said('web')).toContain('route patterns 1 · server')
+
+  const preview = cli('preview', 'desktop', '--port', '0')
+  try {
+    let log = ''
+    for await (const chunk of preview.stdout) {
+      log += new TextDecoder().decode(chunk)
+      if (/http:\/\/\S+/.test(log)) break
+    }
+    expect(log).toContain('(static)')
+    const page = await fetch(/http:\/\/\S+/.exec(log)?.[0] ?? '')
+    expect(await page.text()).toContain('<h1>by the build</h1>')
+  } finally {
+    preview.kill()
+    await preview.exited
+  }
+}, 30_000)

@@ -10,7 +10,7 @@ import type { AppOptions } from '#spec'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
 import { bindingsFor, requiredServerEnv } from './env.ts'
 import { runCloudflareModules } from './host-modules.ts'
-import { foreignSystem } from './languages/hosts.ts'
+import { foreignSystem, isStatic } from './languages/hosts.ts'
 import { thisSystem } from './languages/systems.ts'
 import {
   candidate,
@@ -122,7 +122,7 @@ export async function preview(
   const label = service ? `fyrqo preview ${service}` : 'fyrqo preview'
   const policy = { strict, attempts: config.portAttempts }
   const { base, files } = previewOptions(config, host)
-  if (config.adapter?.name === 'fyrqo/adapters/static') {
+  if (config.adapter && isStatic(config)) {
     const staticDir = staticFolder(config.outDir, config.adapter)
     if (!existsSync(staticDir))
       throw new Error(`No static build at ${staticDir}. Run fyrqo build first.`)

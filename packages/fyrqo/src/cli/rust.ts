@@ -51,7 +51,7 @@ import { type BuildEnv, publicEnv } from './env.ts'
 import { extract, localizeOptions } from './i18n/index.ts'
 import { describeImage } from './images/index.ts'
 import { type ChosenProgram, chosen, programOf } from './languages/build.ts'
-import { foreignSystem, placeOf } from './languages/hosts.ts'
+import { foreignSystem, isStatic, placeOf } from './languages/hosts.ts'
 import { rust, TRIPLES } from './languages/rust.ts'
 import { isWindows, type System, thisSystem } from './languages/systems.ts'
 import { rustPlugins } from './plugins.ts'
@@ -431,7 +431,7 @@ export async function buildRust(
   // The same pages as the TS build (`entries()` included), from the TS bundle's route list;
   // adapter-static renders every page itself.
   const prerendered =
-    system || config.adapter?.name === 'fyrqo/adapters/static'
+    system || isStatic(config)
       ? []
       : await prerenderPages(
           join(config.outDir, 'server', 'entry.js'),

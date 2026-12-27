@@ -21,7 +21,7 @@ import { leavesRoutes, routesElsewhere } from './css-elsewhere.ts'
 import { missingStylesNotes, pageStyleCheck } from './css-missing.ts'
 import { tauriIcons } from './icons.ts'
 import { saidSchedules } from './job-apps.ts'
-import { foreignPages } from './languages/hosts.ts'
+import { foreignPages, isStatic as isStaticHost } from './languages/hosts.ts'
 import { LoadingReport } from './loading-report.ts'
 import { generatePreviews } from './og.ts'
 import { type Output, removeSingleBuild, stageOutput } from './output.ts'
@@ -215,7 +215,7 @@ async function buildInto(
   const rust = config.backend.runtime === 'rust'
   const adapter =
     config.adapter ?? (rust ? undefined : duoryn?.duorynAdapter()) ?? (await ownAdapter(rust))
-  const isStatic = adapter.name === 'fyrqo/adapters/static'
+  const isStatic = isStaticHost({ adapter, backend: config.backend })
   const { serverEntry, clientDir } = result
   const schedules = await saidSchedules(config)
   if (schedules) log(schedulesNote(schedules))

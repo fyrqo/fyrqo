@@ -100,7 +100,7 @@ to a server of your own. Desktop and iOS have no such limit.
 
 ## With the TS runtime: static pages
 
-The app is built as static files (like the [static adapter](/docs/deployment#static)). Server routes run on a server you deploy separately; point `fetch` or the typed client at it.
+The app is built as static files (like the [static adapter](/docs/deployment#static)). A page keeps the data its loader read during the build, so load what changes in the browser. Server routes run on a server you deploy separately; point `fetch` or the typed client at it. `fyrqo preview` shows these files as the window will.
 
 ## In the browser
 
