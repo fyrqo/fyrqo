@@ -734,6 +734,7 @@ These can't be changed, and this is why.
 | `OTLP_RETRY_DELAY` | `1000` | The OTLP/HTTP specification asks for a growing pause after a failure. |
 | `OTLP_RETRY_MAX_DELAY` | `30000` | Bound that pause, so a collector that is back is found soon. |
 | `LOG_BUFFER_BYTES` | `16777216` | Bound the memory of log lines nobody reads. |
+| `LOG_FLUSH_MS` | `1000` | A reader of the log that stopped does not keep a server from its end. |
 | `LOG_ERRORS` | `10` | Bound one entry of the log when errors name each other as their cause. |
 | `CONNECTIONS_OVER` | `64` | Only for as long as a refusal takes. Fewer would cut off health checks in a flood of new connections. |
 | `CONNECTION_FIRST` | `1000` | A visitor who has just come is not sent away for the next one. Longer, and silent connections could keep the places. |

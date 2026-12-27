@@ -108,6 +108,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   OTLP_RETRY_DELAY: fixed('The OTLP/HTTP specification asks for a growing pause after a failure.'),
   OTLP_RETRY_MAX_DELAY: fixed('Bound that pause, so a collector that is back is found soon.'),
   LOG_BUFFER_BYTES: fixed('Bound the memory of log lines nobody reads.'),
+  LOG_FLUSH_MS: fixed('A reader of the log that stopped does not keep a server from its end.'),
   LOG_ERRORS: fixed('Bound one entry of the log when errors name each other as their cause.'),
   KEEP_ALIVE_TIMEOUT_LIMITED: option('server.limits.keepAliveTimeout'),
   CONNECTIONS_OVER: fixed(

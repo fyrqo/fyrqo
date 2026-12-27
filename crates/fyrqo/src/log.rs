@@ -4,10 +4,37 @@
 //! The standard `println!` and `eprintln!` panic then, which ends the request or the task that logs. The two macros
 //! below take their names in this crate, and `fyrqo-server` has the same two: every line either prints goes through
 //! here. An app's own code keeps the standard ones.
+//!
+//! On Linux a reader that is slow holds up no request ([`stream`]). Elsewhere a line waits for it.
 
 use std::borrow::Cow;
 use std::fmt::{Arguments, Write as _};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Linux on the processors whose numbers for it are known.
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64")))]
+mod stream;
+
+/// Where a reader is always waited for.
+#[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64"))))]
+#[cfg(not(target_arch = "wasm32"))]
+mod stream {
+    use std::sync::Arc;
+
+    pub(super) enum Stream {}
+
+    impl Stream {
+        pub fn of<T>(_: T, _: fn()) -> Option<Arc<Stream>> {
+            None
+        }
+        pub fn write(self: &Arc<Self>, _: Vec<u8>) {
+            match **self {}
+        }
+        pub fn flush(&self) {
+            match *self {}
+        }
+    }
+}
 
 macro_rules! println {
     ($($line:tt)*) => { $crate::log::out(format_args!($($line)*)) };
@@ -26,7 +53,7 @@ pub fn lost() -> u64 {
 /// Writes one line to standard output.
 pub fn out(line: Arguments<'_>) {
     #[cfg(not(target_arch = "wasm32"))]
-    write(line, |text| std::io::Write::write_all(&mut std::io::stdout(), text));
+    write(line, &OUT, std::io::stdout);
     #[cfg(target_arch = "wasm32")]
     wasm::write(line, false);
 }
@@ -34,7 +61,7 @@ pub fn out(line: Arguments<'_>) {
 /// Writes one line to standard error.
 pub fn err(line: Arguments<'_>) {
     #[cfg(not(target_arch = "wasm32"))]
-    write(line, |text| std::io::Write::write_all(&mut std::io::stderr(), text));
+    write(line, &ERR, std::io::stderr);
     #[cfg(target_arch = "wasm32")]
     wasm::write(line, true);
 }
@@ -60,12 +87,41 @@ pub(crate) fn one_line(text: &str) -> Cow<'_, str> {
     out.into()
 }
 
+/// Standard output and standard error, once one was written to: `None` for one that is waited for.
+#[cfg(not(target_arch = "wasm32"))]
+type Opened = std::sync::OnceLock<Option<std::sync::Arc<stream::Stream>>>;
+#[cfg(not(target_arch = "wasm32"))]
+static OUT: Opened = Opened::new();
+#[cfg(not(target_arch = "wasm32"))]
+static ERR: Opened = Opened::new();
+
+#[cfg(unix)]
+use std::os::fd::AsFd as StandardStream;
+#[cfg(windows)]
+use std::os::windows::io::AsHandle as StandardStream;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn lose() {
+    LOST.fetch_add(1, Ordering::Relaxed);
+}
+
 /// The line and its end in one write: standard output keeps nothing of it, so a line that fails leaves no rest that
 /// would be sent before the next.
 #[cfg(not(target_arch = "wasm32"))]
-fn write(line: Arguments<'_>, to: impl FnOnce(&[u8]) -> std::io::Result<()>) {
-    if to(format!("{line}\n").as_bytes()).is_err() {
-        LOST.fetch_add(1, Ordering::Relaxed);
+fn write<S: std::io::Write + StandardStream>(line: Arguments<'_>, opened: &'static Opened, to: fn() -> S) {
+    let line = format!("{line}\n").into_bytes();
+    match opened.get_or_init(|| stream::Stream::of(to(), lose)) {
+        Some(stream) => stream.write(line),
+        None if to().write_all(&line).is_err() => lose(),
+        None => {}
+    }
+}
+
+/// Waits a moment for a slow reader to take the lines that are kept for it: before the process ends.
+pub fn flush() {
+    #[cfg(not(target_arch = "wasm32"))]
+    for stream in [&OUT, &ERR].into_iter().filter_map(|opened| opened.get()?.as_ref()) {
+        stream.flush();
     }
 }
 

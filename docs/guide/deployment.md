@@ -713,6 +713,11 @@ writes it (`/blog/[slug]`), and is left out when none matched; `traceId` and `sp
 `server.telemetry` is.
 `format: 'text'` writes `GET /path 200 4.1ms` instead.
 
+A log collector that is slow, or stops reading, holds up no visitor: the server keeps up to 16 MB of lines in memory for
+it, and past that loses lines and counts them (`fyrqo_log_lines_lost_total`). That holds for a pipe, as a container has
+it, on Node, on Bun on Linux and in the Rust binary on Linux; in the Rust binary also for the journal of systemd.
+Elsewhere a line waits for its reader. A server that ends gives the reader a second for each line that is left.
+
 An unexpected error of the app is then one JSON line as well, on standard error:
 
 ```json
