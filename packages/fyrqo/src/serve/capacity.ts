@@ -149,15 +149,15 @@ export class Capacity {
   }
 
   /**
-   * Nobody starts for a moment, when requests have run for their part of a `LOOP_TURN`: as long as the time since the
-   * last rest asks for, because all who waited for its end run in a row. It begins once the loop has read what is
-   * there: with many connections that takes longer than the rest itself.
+   * Nobody starts for a moment, when requests have run for long enough: as long as the time since the last rest asks
+   * for, because all who waited for its end run in a row. It begins once the loop has read what is there: with many
+   * connections that takes longer than the rest itself. Few rests of half a `LOOP_TURN`, not many short ones: a runtime
+   * that has nothing to do for a moment tidies up its memory, and the requests after it pay for that.
    */
   #restInTime(): void {
     const ran = performance.now() - this.#rested
     const part = (1 - this.#work) / this.#work
-    // A timer's shortest time is a millisecond.
-    if (ran * part < Math.max(1, LOOP_TURN * (1 - this.#work))) return
+    if (ran * part < LOOP_TURN * Math.max(0.5, 1 - this.#work)) return
     this.#resting = true
     const over = (): void => {
       this.#resting = false
