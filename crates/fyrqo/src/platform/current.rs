@@ -183,6 +183,23 @@ impl Platform for Unvisited {
     fn beside(&self, id: &'static str, request: Vec<u8>) -> BoxFuture<'static, crate::Result<Vec<u8>>> {
         self.0.beside(id, request)
     }
+    fn beside_route(
+        &self,
+        id: &'static str,
+        request: Vec<u8>,
+    ) -> BoxFuture<'static, crate::Result<crate::beside::Line>> {
+        self.0.beside_route(id, request)
+    }
+    fn program(
+        &self,
+        function: crate::program::Function,
+        request: Vec<u8>,
+    ) -> BoxFuture<'static, crate::Result<Vec<u8>>> {
+        self.0.program(function, request)
+    }
+    fn apart(&self, most: Option<usize>, work: Box<dyn FnOnce() + Send>) -> BoxFuture<'static, Result<(), usize>> {
+        self.0.apart(most, work)
+    }
     fn bindings(&self) -> Option<&dyn Bindings> {
         self.0.bindings()
     }

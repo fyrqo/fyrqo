@@ -563,6 +563,13 @@ class Transformer {
             push(` ${name}="${escapeAttr(String(lit.value))}"`)
           continue
         }
+        // Always a text, so its name is markup, and only what it says is left for the page to write.
+        if (expr.type === 'TemplateLiteral') {
+          push(` ${name}="`)
+          value(`${this.helper('escapeHtml')}(${this.code(expr)})`)
+          push('"')
+          continue
+        }
         const own = tag.includes('-') ? ', true' : ''
         value(`${this.helper('ssrAttr')}(${jsLiteral(name)}, ${this.code(expr)}${own})`)
       }

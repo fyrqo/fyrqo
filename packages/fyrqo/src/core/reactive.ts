@@ -581,6 +581,30 @@ export function createRoot<T>(
   return runWithOwner(root, () => untrack(() => fn(() => root.dispose())))
 }
 
+/**
+ * What `make` returns for each item, each made in a root of its own: `createRoot` for a list that a server draws,
+ * without a function per item. The caller tracks nothing.
+ */
+export function rootEach<T, U>(
+  items: readonly T[],
+  make: (item: T, index: number, root: Owner) => U,
+): U[] {
+  const around = currentOwner
+  const made: U[] = []
+  try {
+    let i = 0
+    for (const item of items) {
+      const root = new Owner(null)
+      root.owner = around
+      currentOwner = root
+      made.push(make(item, i++, root))
+    }
+  } finally {
+    currentOwner = around
+  }
+  return made
+}
+
 /** Returns the active owner, for libraries that need to re-enter it later. */
 export function getOwner(): Owner | null {
   return currentOwner

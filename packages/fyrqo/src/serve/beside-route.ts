@@ -9,6 +9,7 @@
 import { BESIDE_WINDOW } from '#config/defaults-beside'
 import { URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
 import { logError } from '#config/log'
+import { madeOf } from '#config/made'
 import { dataOf, HttpError, isAnswer, unlessError, wrongStatus } from '#router/answers'
 import { answerFor, bindErrors, bodies } from '#router/codecs'
 import { tellWorkers } from '#server/cache'
@@ -28,7 +29,6 @@ import {
 } from './beside.ts'
 import { contextOf, type Program } from './beside-context.ts'
 import { type Head, readHead } from './beside-head.ts'
-import { madeOf } from './beside-response.ts'
 import { Reader, Refused, TOO_DEEP } from './beside-values.ts'
 
 /** What a frame from the program is. The numbers are those of `crates/fyrqo/src/beside/route.rs`. */

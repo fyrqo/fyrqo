@@ -23,7 +23,6 @@ import {
   settled,
   untrack,
 } from '#core'
-import { CAUGHT } from '#core/flow'
 import { type Owner, setScopeCarrier } from '#core/reactive'
 import { dataOf, isAnswer } from '#router/answers'
 import { asyncContext } from './async-context.ts'
@@ -33,6 +32,7 @@ import { isData, nothing, serializeProps, warnOfPart } from './island-props.ts'
 import { dropPlaces, fillPlaces, isAsync, keepPlace, Late, type LateValue } from './late.ts'
 import { promisesOf } from './promises.ts'
 import {
+  caught,
   type Deferred,
   type IslandStrategy,
   type Part,
@@ -101,6 +101,8 @@ export function esc(value: unknown, marks = true): string {
   // The usual case. There is nothing in a text that could need a place in the tree.
   if (typeof value === 'string') return escapeHtml(value)
   if (typeof value === 'number') return String(value)
+  // An element that is written already, a row of a list say. In an island it may be a child with marks.
+  if (value instanceof SSRNode && islandDepth === 0) return filled(value.t)
   enter()
   const outer = path
   slot = at
@@ -204,7 +206,12 @@ export function at(): number {
 
 /** `hole` for a value that was read in the place `at` took: no function is made only to be called once. */
 export function put(taken: number, value: unknown): string {
-  const html = typeof value === 'string' ? escapeHtml(value) : shown(value, true)
+  const html =
+    typeof value === 'string'
+      ? escapeHtml(value)
+      : typeof value === 'number'
+        ? String(value)
+        : shown(value, true)
   if (taken >= 0) {
     path = outers[taken] ?? ''
     slot = -1
@@ -533,19 +540,6 @@ function attempt(children: () => unknown, instead: (error: unknown) => unknown):
   }
 }
 
-/** What the nearest `<ErrorBoundary>` around a part that failed shows in its place; nothing without one. */
-function caught({ path, counter, depth, owner }: Part, error: unknown): Part | undefined {
-  for (let o = owner; o; o = o.owner) {
-    const show = o.context?.get(CAUGHT)
-    if (typeof show !== 'function') continue
-    // It is outside of its boundary: an error of its own goes on to the next one. And its place in the tree is not the
-    // part's: what that one called there is not what it calls.
-    const at = { path: `${path}!`, counter, depth, owner: o.owner }
-    return { ...at, render: () => show(error), pending: new Set() }
-  }
-  return undefined
-}
-
 /**
  * One synchronous render pass with `ctx` active; returns the HTML and what it waited for. `at`:
  * where a streamed region starts (the document itself when omitted).
@@ -690,7 +684,7 @@ export function renderShell(
   return whenHere(complete(ctx, r, fn, deadline), (shell) => ({
     shell,
     streaming: r.deferred.length > 0,
-    chunks: chunks(),
+    chunks,
   }))
 }
 

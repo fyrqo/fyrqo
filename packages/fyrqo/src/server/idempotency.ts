@@ -19,6 +19,7 @@ import type { EndpointModule, RequestContext } from '#router'
 import type { ApiOptions } from '#spec'
 import { waitUntil } from './cache.ts'
 import { cookieNamed } from './cookies.ts'
+import { typedHeaders, utf8Text } from './kept-body.ts'
 import { type HttpError, refusal, UNSAFE } from './responses.ts'
 
 type Idempotent = NonNullable<EndpointModule['idempotent']>
@@ -263,10 +264,12 @@ async function replay(
     return response
   }
   // Preserve the original body and status text. Only read a copy to populate the replay record.
-  const bytes = new Uint8Array(await response.clone().arrayBuffer())
+  const blob = await response.clone().blob()
+  const bytes = await blob.arrayBuffer()
   // A session cookie is the first caller's, never replayed.
-  const h = [...response.headers].filter(([k]) => k !== 'set-cookie')
-  await keep({ s: response.status, h, b: base64url(bytes) })
+  const all = utf8Text(bytes) === undefined ? [...response.headers] : typedHeaders(response, blob)
+  const h = all.filter(([k]) => k !== 'set-cookie')
+  await keep({ s: response.status, h, b: base64url(new Uint8Array(bytes)) })
   return response
 }
 

@@ -4,6 +4,9 @@
  * output.
  */
 
+declare const __FYRQO_BROWSER__: true | undefined
+const server = typeof __FYRQO_BROWSER__ === 'undefined'
+
 const ESC: Record<string, string> = {
   '&': '&amp;',
   '<': '&lt;',
@@ -12,9 +15,21 @@ const ESC: Record<string, string> = {
   "'": '&#39;',
 }
 
+const MARKUP = /[&<>"']/
+/** Up to this length reading the characters takes less time than starting the pattern does. */
+const SHORT = 40
+
 /** Escapes text for HTML (and XML) content and quoted attributes. */
 export function escapeHtml(s: string): string {
-  return /[&<>"']/.test(s) ? s.replace(/[&<>"']/g, (c) => ESC[c] ?? c) : s
+  // A server escapes thousands of short texts for a page; a browser build leaves that out.
+  let found = !server || s.length > SHORT ? MARKUP.test(s) : false
+  if (server && s.length <= SHORT)
+    for (let i = 0; i < s.length && !found; i++) {
+      const c = s.charCodeAt(i)
+      // `"`, `&`, `'`, `<`, `>`: letters come after all of them.
+      found = c < 63 && (c === 34 || c === 38 || c === 39 || c === 60 || c === 62)
+    }
+  return found ? s.replace(/[&<>"']/g, (c) => ESC[c] ?? c) : s
 }
 
 const CHARS: Record<string, string> = {

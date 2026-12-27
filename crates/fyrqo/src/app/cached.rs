@@ -442,7 +442,7 @@ impl Inner {
     /// visitors (not a 200, a cookie, `private` or `no-store`, a binary body).
     async fn keep(self: &Arc<Self>, c: &Arc<Cached>, id: u64, answer: Option<Response>) -> Option<CacheEntry> {
         let personal = answer.as_ref().is_none_or(|r| r.status() == StatusCode::OK);
-        let Some(r) = answer.filter(shareable) else {
+        let Some((headers, status, body)) = kept(answer).await else {
             if personal && self.renders_still(&c.key, id) {
                 #[allow(clippy::cast_precision_loss)]
                 let until = c.ctx.platform.now_ms() + (c.rule.fresh * 1000.0).min(d::CACHE_UNSHARED_TIME as f64);
@@ -454,11 +454,6 @@ impl Inner {
             return None;
         };
         locked(&self.index).uncacheable.shift_remove(&c.key);
-        // Everything but its `Cache-Control`, which each answer gets from its route.
-        let headers = r.headers().iter().filter(|(k, _)| *k != header::CACHE_CONTROL);
-        let headers = headers.map(|(k, v)| (k.to_string(), latin1(v.as_bytes()))).collect();
-        let status = r.status().as_u16();
-        let body = r.into_body().bytes(None).await.ok().map(|b| String::from_utf8_lossy(&b).into_owned())?;
         let entry = CacheEntry { body, status, headers, time: c.ctx.platform.now_ms() };
         // Invalidated while it rendered: its visitors asked before the change and get this copy, the cache does not.
         if !self.dev() && self.write(c, id, &entry).await {
@@ -472,6 +467,17 @@ impl Inner {
 /// other error may be passed on from a service that is away for a moment.
 fn gone(status: Option<u16>) -> bool {
     matches!(status, Some(404 | 410 | 300..=399))
+}
+
+/// What a copy keeps of an answer: its headers but for `Cache-Control`, which each answer gets from its route, its status
+/// and its body. `None` for one that is not shared, or whose body is no text: made one, it would come back damaged.
+async fn kept(answer: Option<Response>) -> Option<(Vec<(String, String)>, u16, String)> {
+    let r = answer.filter(shareable)?;
+    let headers = r.headers().iter().filter(|(k, _)| *k != header::CACHE_CONTROL);
+    let headers = headers.map(|(k, v)| (k.to_string(), latin1(v.as_bytes()))).collect();
+    let status = r.status().as_u16();
+    let body = String::from_utf8(r.into_body().bytes(None).await.ok()?.to_vec()).ok()?;
+    Some((headers, status, body))
 }
 
 /// Only successful, non-personal answers are shared between visitors: no cookie, and no `private` or `no-store` from

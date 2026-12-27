@@ -18,6 +18,7 @@ import {
   waitUntil,
 } from './cache.ts'
 import { cacheIo } from './cache-io.ts'
+import { typedHeaders, utf8Text } from './kept-body.ts'
 import { endRequest } from './request-end.ts'
 import { runInRequest } from './runtime.ts'
 
@@ -41,8 +42,8 @@ export interface ResponseCacheOptions {
   seed: Record<string, CacheEntry> | undefined
   /** Reports what failed behind an answer: a background render, the store. */
   report: (error: unknown, ctx: RequestContext, label: string) => void
-  /** A response the handler holds whole, so it can tag it for conditional requests. */
-  buffered: (body: string, init: ResponseInit) => Response
+  /** The answer with a copy's body, held whole, so it can be tagged for conditional requests. */
+  again: (body: string, init: { status: number; headers: Headers }) => Response
   /** `app.cdn`: `revalidateTag()` purges the CDN's copies of a tag too. */
   purge?: ((tags: readonly string[]) => Promise<void>) | undefined
   /** The `revalidate.query` lists of the app's routes. */
@@ -112,8 +113,16 @@ function bound<K, V>(map: Map<K, V>, max: number, drop?: (value: V) => void): vo
 }
 
 /** The headers of a copy: everything but its `Cache-Control`, which each answer gets from its route. */
-const copyHeaders = (headers: Headers): [string, string][] =>
-  [...headers].filter(([k]) => k !== 'cache-control')
+const copyHeaders = (headers: [string, string][]): [string, string][] =>
+  headers.filter(([k]) => k !== 'cache-control')
+
+/** What a copy keeps of an answer, or `undefined` for one that is not shared or whose body is no text. */
+async function kept(res: Response): Promise<Pick<CacheEntry, 'body' | 'headers'> | undefined> {
+  if (!shareable(res)) return undefined
+  const blob = await res.blob()
+  const body = utf8Text(await blob.arrayBuffer())
+  return body === undefined ? undefined : { body, headers: copyHeaders(typedHeaders(res, blob)) }
+}
 
 /** Only successful, non-personal answers are shared between visitors: no cookie, and no `private` or `no-store` from
  * the route or its loaders; and text, which is how a copy is kept. */
@@ -258,6 +267,7 @@ export function responseCache(o: ResponseCacheOptions): {
       if (behind && ends(found) && current(key, id)) forget(key, route, ctx)
     }
     let res: Response | undefined
+    let copy: Awaited<ReturnType<typeof kept>>
     try {
       res = await runInRequest({ data }, route.render)
     } catch (e) {
@@ -266,7 +276,8 @@ export function responseCache(o: ResponseCacheOptions): {
     } finally {
       endRequest(data, res)
     }
-    if (!res || !shareable(res)) {
+    if (res) copy = await kept(res)
+    if (!res || !copy) {
       gone(res)
       if ((!res || res.status === 200) && current(key, id)) {
         const until = Date.now() + Math.min(route.rule.fresh * 1000, CACHE_UNSHARED_TIME)
@@ -277,12 +288,7 @@ export function responseCache(o: ResponseCacheOptions): {
       return null
     }
     uncacheable.delete(key)
-    const entry: CacheEntry = {
-      body: await res.text(),
-      status: res.status,
-      headers: copyHeaders(res.headers),
-      time: Date.now(),
-    }
+    const entry: CacheEntry = { ...copy, status: res.status, time: Date.now() }
     // Invalidated while it rendered: its visitors asked before the change and get this copy, the cache
     // does not. Checked in the same step as the write, so no invalidation fits between the two.
     if (o.dev || !current(key, id)) return entry
@@ -340,7 +346,7 @@ export function responseCache(o: ResponseCacheOptions): {
           const value = requestHeaders.get(name)
           if (value !== null && !headers.has(name)) headers.set(name, value)
         }
-        return o.buffered(entry.body, { status: entry.status, headers })
+        return o.again(entry.body, { status: entry.status, headers })
       }
       /**
        * For this visitor alone. The first such answer that could be shared ends the wait for the next try, once: where

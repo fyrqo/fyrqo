@@ -1,0 +1,59 @@
+/**
+ * What a `Response` is made of, noted on it where it is made. Afterwards nobody can tell: to ask for its `body` makes a
+ * stream of a text, which then goes out several times slower, and Bun forgets that it was one.
+ */
+import { MADE_KEY } from './keys-server.ts'
+
+/** The file it is made of, or `true` for anything else that is all there: a text, bytes, a form, nothing. */
+type Made = Blob | true
+
+/** The type the standard gives a text, for a process whose answers another server sends (`noteResponses`). */
+export const standardText = (): string => 'text/plain;charset=UTF-8'
+
+interface Noted extends Pick<Response, 'headers'> {
+  [MADE_KEY]?: Made
+}
+
+/** What the body of `response` is made of, when all of it is there. A stream, and what `fetch` gave, say nothing. */
+export const madeOf = (response: Noted): Made | undefined => response[MADE_KEY]
+
+/**
+ * Notes it from now on. Called before the app's modules load, since one of their classes may extend `Response`. The
+ * instances are the host's own, as before. `typeOf`: the `Content-Type` of a text that has none, on a host that does not
+ * keep it in the headers. What it returns puts the host's own class back (a test does).
+ */
+export function noteResponses(typeOf?: (text: string) => string | undefined): () => void {
+  const Native = globalThis.Response
+  if (MADE_KEY in Native && !typeOf) return () => {}
+  const note = <R extends Noted>(response: R, body: unknown): R => {
+    if (body instanceof ReadableStream) return response
+    response[MADE_KEY] = body instanceof Blob ? body : true
+    if (typeOf && typeof body === 'string' && !response.headers.has('content-type')) {
+      const type = typeOf(body)
+      if (type) response.headers.set('content-type', type)
+    }
+    return response
+  }
+  // A function and no `Proxy`, which takes as long as the rest of a small answer.
+  function Response(body?: BodyInit | null, init?: ResponseInit): unknown {
+    if (new.target === undefined) throw new TypeError("Response is a class: call it with 'new'")
+    if (new.target === Response) return note(new Native(body, init), body)
+    const own: unknown = Reflect.construct(Native, [body, init], new.target)
+    return own instanceof Native ? note(own, body) : own
+  }
+  const json = (data: unknown, init?: ResponseInit) => note(Native.json(data, init), null)
+  Object.setPrototypeOf(Response, Native)
+  Object.defineProperties(Response, {
+    prototype: { value: Native.prototype },
+    json: { value: json, writable: true, configurable: true },
+    [MADE_KEY]: { value: true },
+  })
+  const before = Native.prototype.constructor
+  const use = (value: unknown, maker: unknown): void => {
+    const own = { writable: true, configurable: true }
+    Object.defineProperty(Native.prototype, 'constructor', { ...own, value: maker })
+    Object.defineProperty(globalThis, 'Response', { ...own, value })
+  }
+  use(Response, Response)
+  return () => use(Native, before)
+}

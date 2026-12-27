@@ -61,7 +61,8 @@ test('implicit string download headers survive ranges and empty responses', asyn
     { 'if-none-match': '"v1"' },
   ]) {
     const result = await downloads(() => new Response('text'))(headers)
-    expect(result.headers.get('content-type')).toBe('text/plain;charset=UTF-8')
+    // In small letters where a server on Bun 1.4 has run in this process before: it says the type itself.
+    expect(result.headers.get('content-type')).toMatch(/^text\/plain;charset=utf-8$/i)
     const custom = await downloads(
       () => new Response('data', { headers: { 'content-type': 'application/octet-stream' } }),
     )(headers)

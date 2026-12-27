@@ -5,6 +5,8 @@
 use futures_executor::block_on;
 use futures_util::future::{join, join_all};
 use fyrqo::app::{EndpointModule, handler_fn};
+use fyrqo::beside::Line;
+use fyrqo::program::Function;
 use fyrqo::pubsub::{self, PubSub};
 use fyrqo::realtime::{Channel, WsUpgrade};
 use fyrqo::{
@@ -72,6 +74,23 @@ impl Platform for Host {
     fn can_upgrade(&self) -> bool {
         true
     }
+    fn beside(&self, id: &'static str, _request: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<Vec<u8>>> {
+        Box::pin(async move { Err(carried(id)) })
+    }
+    fn beside_route(&self, id: &'static str, _request: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<Line>> {
+        Box::pin(async move { Err(carried(id)) })
+    }
+    fn program(&self, function: Function, _request: Vec<u8>) -> BoxFuture<'static, fyrqo::Result<Vec<u8>>> {
+        Box::pin(async move { Err(carried(function.name)) })
+    }
+    fn apart(&self, _most: Option<usize>, _work: Box<dyn FnOnce() + Send>) -> BoxFuture<'static, Result<(), usize>> {
+        Box::pin(async { Err(7) })
+    }
+}
+
+/// That the host was asked to carry a call: this one has nothing that answers it.
+fn carried(what: &str) -> fyrqo::Error {
+    fyrqo::Error::Other(format!("the host carries {what}"))
 }
 
 /// The visitor a context names: `nobody` when no field says anything.
@@ -353,6 +372,31 @@ fn a_copy_cached_for_everyone_is_rendered_for_nobody_in_particular() {
     assert_eq!(stale.headers()["x-fyrqo-cache"], "STALE");
     block_on(grace.settle());
     assert_eq!(block_on(get(&app, "/copy", &host("alan"))), "nobody nobody nobody");
+}
+
+#[test]
+fn a_copy_cached_for_everyone_reaches_all_that_the_host_runs() {
+    let answer = |ctx: Arc<Ctx>| async move {
+        let function =
+            Function { name: "slug", unit: "slug", language: "Duoryn", error: "DuorynError", takes: 0, library: None };
+        let told = [
+            fyrqo::beside::call("a.ts#slug", Vec::new()).await.err().map(|e| e.to_string()),
+            fyrqo::beside::endpoint("r.ts#GET", ctx.clone()).await.err().map(|e| e.to_string()),
+            fyrqo::program::call(function, &[]).await.err().map(|e| e.to_string()),
+            ctx.platform.apart(None, Box::new(|| ())).await.err().map(|most| most.to_string()),
+        ];
+        Ok(fyrqo::text(told.map(Option::unwrap_or_default).join(", "), 200))
+    };
+    let mut endpoint = EndpointModule {
+        revalidate: Some(Revalidate { after: Some(60.0), ..Revalidate::default() }),
+        ..Default::default()
+    };
+    endpoint.handlers.insert("GET".to_string(), handler_fn(answer));
+    let mut route = Route::new("/copy");
+    route.endpoint = Some(endpoint);
+    let app = App::builder().route(route).build().unwrap();
+    let expected = "the host carries a.ts#slug, the host carries r.ts#GET, the host carries slug, 7";
+    assert_eq!(block_on(get(&app, "/copy", &host("ada"))), expected);
 }
 
 #[test]

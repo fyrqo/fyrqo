@@ -189,12 +189,23 @@ const noForm = (request: Request): string =>
 export function bodyInput(request: Request): void {
   if (request.method === 'GET' || request.method === 'HEAD' || !Object.isExtensible(request)) return
   const { json, formData } = request
+  if (readers?.json !== json || readers.formData !== formData)
+    readers = { json, formData, own: readersOf(json, formData) }
+  Object.defineProperties(request, readers.own)
+}
+
+type Reads = Pick<Request, 'json' | 'formData'>
+
+/** Those of the last request, which has the same two as the next one: a host has its own at most. */
+let readers: (Reads & { own: PropertyDescriptorMap }) | undefined
+
+function readersOf(json: Reads['json'], formData: Reads['formData']): PropertyDescriptorMap {
   const own = (value: (this: Request) => Promise<unknown>): PropertyDescriptor => ({
     configurable: true,
     writable: true,
     value,
   })
-  Object.defineProperties(request, {
+  return {
     json: own(async function () {
       try {
         return await json.call(this)
@@ -212,5 +223,5 @@ export function bodyInput(request: Request): void {
         throw e
       }
     }),
-  })
+  }
 }

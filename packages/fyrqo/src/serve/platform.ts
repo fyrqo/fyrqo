@@ -67,16 +67,24 @@ export class RequestPlatform implements Platform {
   get watchBody(): Platform['watchBody'] {
     return this.server.watchBody
   }
-  /** The same as an object of its own fields: for an app, which may pass a copy of it on (`{ ...platform }`). */
+  /**
+   * The same as an object of its own fields: for an app, which may pass a copy of it on (`{ ...platform }`). The
+   * visitor's address is asked for when something reads it: that takes some hosts as long as a small answer.
+   */
   [PLAIN_KEY](): Platform {
-    const { ctx, clientAddress, requestId, trace, observe, tls, upgradeWebSocket } = this
+    const { ctx, requestId, trace, observe, tls, upgradeWebSocket, arrival } = this
     const { env, waitUntil, timer, host, watchBody, writeLine, jsonLog } = this.server
     return {
       env,
       ctx,
       waitUntil,
       timer,
-      clientAddress,
+      get clientAddress() {
+        return arrival.clientAddress
+      },
+      set clientAddress(value) {
+        Object.defineProperty(this, 'clientAddress', { value, writable: true })
+      },
       requestId,
       trace,
       host,

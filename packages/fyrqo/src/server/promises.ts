@@ -41,30 +41,30 @@ function promisesIn(data: object, found: (promise: Promise<unknown>) => void): v
 
 /** One page's promises, from its action and loaders to the end of its stream. */
 export class PagePromises {
-  readonly #report: (error: unknown) => void
+  private readonly report: (error: unknown) => void
   /** The errors so far, and whether each has been told: shown on the page, thrown by it, or reported. */
-  #errors: Map<unknown, boolean> | undefined
-  #complete = false
-  #streams = false
-  #then: (() => void) | undefined
+  private errors: Map<unknown, boolean> | undefined
+  private complete = false
+  private streams = false
+  private completed: (() => void) | undefined
 
   /** `report` gets each failure that the page did not show, once the page is complete. */
   constructor(report: (error: unknown) => void) {
-    this.#report = report
+    this.report = report
   }
 
   /** One of the promises failed. */
   readonly failed = (error: unknown): void => {
-    this.#errors ??= new Map()
-    if (this.#errors.get(error)) return
-    this.#errors.set(error, this.#complete)
-    if (this.#complete) this.#report(error)
+    this.errors ??= new Map()
+    if (this.errors.get(error)) return
+    this.errors.set(error, this.complete)
+    if (this.complete) this.report(error)
   }
 
   /** The page shows this error, in `<Await error>` or a boundary, or fails with it. */
   told(error: unknown): void {
-    this.#errors ??= new Map()
-    this.#errors.set(error, true)
+    this.errors ??= new Map()
+    this.errors.set(error, true)
   }
 
   /** `data`, which a loader or an action gave: the promises in it are listened to. */
@@ -74,16 +74,16 @@ export class PagePromises {
     return data
   }
 
-  #end(): void {
-    this.#complete = true
-    if (this.#errors) for (const [error, told] of this.#errors) if (!told) this.failed(error)
-    this.#then?.()
+  private end(): void {
+    this.complete = true
+    if (this.errors) for (const [error, told] of this.errors) if (!told) this.failed(error)
+    this.completed?.()
   }
 
   /** Calls `then` once the page is complete: now, or at the end of its stream. */
   whenComplete(then: () => void): void {
-    if (this.#complete) then()
-    else this.#then = then
+    if (this.complete) then()
+    else this.completed = then
   }
 
   /** The page's answer. The page is complete with it, unless it streams. */
@@ -94,14 +94,14 @@ export class PagePromises {
         throw e
       })
     return thenOver(run, () => {
-      if (!this.#streams) this.#end()
+      if (!this.streams) this.end()
     })
   }
 
   /** The page streams: it is complete at the end of `chunks`. */
   streaming(chunks: AsyncGenerator<string>): AsyncGenerator<string> {
-    this.#streams = true
-    const end = (): void => this.#end()
+    this.streams = true
+    const end = (): void => this.end()
     return (async function* () {
       try {
         yield* chunks

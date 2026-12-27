@@ -1,3 +1,4 @@
+import './bun-responses.ts'
 import cluster from 'node:cluster'
 import { existsSync } from 'node:fs'
 import { ALT_SVC_MAX_AGE } from '#config/defaults'
@@ -184,24 +185,30 @@ function openAll(
           }
     const tcp = address.kind === 'tcp'
     let listener: BunListener | undefined
-    /** What Bun gets of an answer: none for an upgrade, whose handshake it has answered. */
+    /** What Bun gets of an answer: none for an upgrade, whose handshake it has answered. `size`: of the request's body. */
     const sent = (
       response: Response,
       request: Request,
       srv: BunServer,
+      size: number,
       spared = false,
     ): Response | undefined => {
       if (isUpgraded(response)) return undefined
       if (!bodies.has(response) && isEventStream(response)) streams.add(request, srv)
       if (spared) limit.out(request, srv, fileAnswers.has(response))
-      else limit.end(request, srv, fileAnswers.has(response))
+      else limit.end(request, srv, size, fileAnswers.has(response))
       return response
     }
-    const sentLater = (answered: Promise<Response>, request: Request, srv: BunServer) =>
+    const sentLater = (
+      answered: Promise<Response>,
+      request: Request,
+      srv: BunServer,
+      size: number,
+    ) =>
       answered.then(
-        (response) => sent(response, request, srv),
+        (response) => sent(response, request, srv, size),
         (e) => {
-          limit.end(request, srv)
+          limit.end(request, srv, size)
           throw e
         },
       )
@@ -212,7 +219,7 @@ function openAll(
       maxRequestBodySize: Math.max(BUN_BODY_BYTES, (opts.limits?.bodyBytes ?? 0) + 1),
       fetch(request, srv) {
         const spared = limit.spares(request)
-        if (!spared) limit.begin(request, srv)
+        let size = spared ? 0 : limit.begin(request, srv)
         try {
           let answered: Maybe<Response>
           if (behind) answered = server.answer(request, visitorBehind(request, srv, tcp))
@@ -222,11 +229,11 @@ function openAll(
             answered = server.answer(request, connection)
             if (!(answered instanceof Promise)) connection.answered()
           }
-          if (!(answered instanceof Promise)) return sent(answered, request, srv, spared)
-          if (spared) limit.begin(request, srv)
-          return sentLater(answered, request, srv)
+          if (!(answered instanceof Promise)) return sent(answered, request, srv, size, spared)
+          if (spared) size = limit.begin(request, srv)
+          return sentLater(answered, request, srv, size)
         } catch (e) {
-          limit.end(request, srv)
+          limit.end(request, srv, size)
           throw e
         }
       },
@@ -267,11 +274,11 @@ function openAdmin(
       ...(worker ? { reusePort: true } : {}),
       idleTimeout: idle,
       fetch(request, srv) {
-        limit.begin(request, srv)
+        const size = limit.begin(request, srv)
         const connection = { remoteAddress: srv.requestIP(request)?.address, admin: true }
         return thenOver(
           () => server.answer(request, connection),
-          () => limit.end(request, srv),
+          () => limit.end(request, srv, size),
         )
       },
     })

@@ -67,6 +67,27 @@ const routes = `[
   { id: '/plans', pattern: '/plans', layouts: [], endpoint: { GET: () => {}, prerender: true, revalidate: 60 } },
 ]`
 
+test('an answer that is no text is no copy to start with', async () => {
+  const dir = mkdtempSync(join(root, 'bytes-'))
+  mkdirSync(join(dir, 'client'))
+  writeFileSync(join(dir, 'serve.json'), '{}')
+  const file = entry(dir, '[]')
+  const answers = `{ '/logo': new Uint8Array([0, 200, 255]), '/note': 'plain' }`
+  const endpoint = (id: string): string =>
+    `{ id: '${id}', pattern: '${id}', layouts: [], endpoint: { GET: () => {}, prerender: true, revalidate: 60 } }`
+  writeFileSync(
+    file,
+    `export const routes = [${endpoint('/logo')}, ${endpoint('/note')}]
+export const options = {}
+export const handler = (request) => new Response((${answers})[new URL(request.url).pathname])
+`,
+  )
+  await prerenderPages(file, join(dir, 'client'), () => {})
+  const seed = JSON.parse(readFileSync(join(dir, 'seed.json'), 'utf8'))
+  expect(Object.keys(seed)).toEqual(['GET /note'])
+  expect(seed['GET /note'].headers).toEqual([['content-type', 'text/plain;charset=utf-8']])
+})
+
 test('the Rust build prerenders the same pages, dynamic entries included', async () => {
   for (const runtime of ['ts', 'rust'] as const) {
     const dir = mkdtempSync(join(root, `${runtime}-`))

@@ -47,6 +47,12 @@ export type InferInput<S> =
 /** Where a source's JSON Schema came from; `none` when it has none (validation only). */
 export type JsonSchemaOrigin = 'fyrqo' | 'json-schema' | 'standard' | 'converter' | 'none'
 
+/** What the check of a value gives: the value as the app takes it, and what was wrong with it. */
+export interface Checked {
+  value: unknown
+  issues: Issue[]
+}
+
 /** A source, resolved once: its JSON Schema (when it has one) and how it validates. */
 export interface Resolved {
   json: JsonSchema | undefined
@@ -56,12 +62,7 @@ export interface Resolved {
    * coerced by the JSON Schema first (`"5"` to `5` where it wants a number) when there is one. `large`: there may be
    * very many values.
    */
-  check(
-    value: unknown,
-    at: string,
-    strings: boolean,
-    large?: boolean,
-  ): { value: unknown; issues: Issue[] } | Promise<{ value: unknown; issues: Issue[] }>
+  check(value: unknown, at: string, strings: boolean, large?: boolean): Checked | Promise<Checked>
   /** Whether a missing value (`undefined`) is accepted: `.optional()`, or a library schema that takes it. */
   optional(): boolean
 }
@@ -182,7 +183,7 @@ function resolveUncached(source: SchemaSource | object): Resolved {
       value: unknown,
       at: string,
       about?: ReadonlySet<string>,
-    ): Promise<{ value: unknown; issues: Issue[] }> => {
+    ): Promise<Checked> => {
       const r = await source['~standard'].validate(value)
       if (!r.issues) return { value: dataOf(r.value), issues: [] }
       const issues: Issue[] = []

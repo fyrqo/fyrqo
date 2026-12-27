@@ -58,6 +58,7 @@ export const AREAS = {
     keys: 'keys.ts',
     'keys-server': 'keys-server.ts',
     left: 'left.ts',
+    made: 'made.ts',
     // What the server and the jobs do once for several requests.
     'shared-run': 'shared-run.ts',
     'standard-schema': 'standard-schema.ts',
@@ -135,6 +136,8 @@ export const AREAS = {
   // every host (a Workers app would type-check Node's modules). `listen`: the addresses in them, for the same reason.
   serve: {
     bun: 'hosts/bun.ts',
+    // What the bundle of a Bun server loads before the app.
+    'bun-responses': 'hosts/bun-responses.ts',
     duoryn: 'hosts/duoryn.ts',
     'duoryn-files': 'duoryn-files.ts',
     node: 'hosts/node.ts',
@@ -161,6 +164,8 @@ export const AREAS = {
     // Whether browsers make pages ahead, for a server in another language.
     document: 'document.ts',
     'endpoint-answer': 'endpoint-answer.ts',
+    // Bodies that are kept, for the copies the build renders.
+    'kept-body': 'kept-body.ts',
     rules: 'rules.ts',
     session: 'session.ts',
     'session-owner': 'session-owner.ts',

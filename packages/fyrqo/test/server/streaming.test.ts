@@ -59,7 +59,7 @@ describe('renderToStream', () => {
     expect(stream.shell).toBe(
       '<h1>Shell</h1><fyrqo-suspense id="fq1"><p>Loading…</p></fyrqo-suspense>',
     )
-    expect(await collect(stream.chunks)).toEqual([
+    expect(await collect(stream.chunks())).toEqual([
       '<template data-fq="1"><p>loaded!</p></template><fyrqo-swap></fyrqo-swap>',
     ])
   })
@@ -82,7 +82,7 @@ describe('renderToStream', () => {
         ),
       rctx(),
     )
-    const chunks = await collect(stream.chunks)
+    const chunks = await collect(stream.chunks())
     expect(
       chunks.map((c) =>
         c
@@ -120,7 +120,7 @@ describe('renderToStream', () => {
       const page = () => join(region(), later('!', 1))
       const stream = await renderToStream(page, rctx())
       expect(stream.shell).toBe('<fyrqo-suspense id="fq1">please wait</fyrqo-suspense>!')
-      expect(await collect(stream.chunks)).toEqual([
+      expect(await collect(stream.chunks())).toEqual([
         '<template data-fq="1">[value]ab</template><fyrqo-swap></fyrqo-swap>',
       ])
       expect(await renderToStringAsync(page, rctx())).toBe('[value]ab!')
@@ -193,7 +193,7 @@ describe('renderToStream', () => {
         )
         gate.resolve()
         expect(stream.shell).toBe('<fyrqo-suspense id="fq1">…</fyrqo-suspense>side?')
-        expect((await collect(stream.chunks)).join('')).toContain(`>${shown}side!</template>`)
+        expect((await collect(stream.chunks())).join('')).toContain(`>${shown}side!</template>`)
       })
 
     test('a condition that another component changes', async () => {
@@ -247,7 +247,7 @@ describe('renderToStream', () => {
       '<td>out</td><fyrqo-island data-c="/_fyrqo/live.js" data-e="Live" data-p="{&quot;v&quot;:&quot;in&quot;}"><td><!--[-->in<!--]--></td><fyrqo-suspense id="fq1"><i>…</i></fyrqo-suspense></fyrqo-island>',
     )
     // A region that streams later is still inside the island.
-    expect(await collect(stream.chunks)).toEqual([
+    expect(await collect(stream.chunks())).toEqual([
       '<template data-fq="1"><td><!--[-->late<!--]--></td></template><fyrqo-swap></fyrqo-swap>',
     ])
   })
@@ -379,7 +379,7 @@ describe('renderToStream', () => {
       const onError = (e: unknown): void => void heard.push((e as Error).message)
       const stream = await renderToStream(() => join(view()), rctx(), { timeout, onError })
       expect(stream.shell).toContain('…')
-      const chunks = await collect(stream.chunks)
+      const chunks = await collect(stream.chunks())
       const html = chunks.map((c) => c.slice(c.indexOf('>') + 1, c.indexOf('</template>')))
       return [html, heard]
     }
@@ -478,7 +478,7 @@ describe('renderToStream', () => {
       rctx(),
       { timeout: 20 },
     )
-    const chunks = await collect(stream.chunks)
+    const chunks = await collect(stream.chunks())
     console.error = original
     expect(stream.shell).toContain('waiting')
     expect(chunks).toEqual([])

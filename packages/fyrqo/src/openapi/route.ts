@@ -19,13 +19,14 @@ import {
   routed,
 } from '#router'
 import { type HttpError, unlessError } from '#router/answers'
-import { answerFor, codecsOf } from '#router/codecs'
+import { answerFor, type BodyRead, codecsOf } from '#router/codecs'
 import { passAfter, passBefore } from '#router/hooks'
 import { checkQuery, fields, formField, queryValues, repeated } from './fields.ts'
 import { type FormInvalid, type FormOutcome, formState } from './form.ts'
 import { multipart } from './multipart.ts'
 import { s } from './schema.ts'
 import {
+  type Checked,
   checkedByLibrary,
   type InferInput,
   type InferSource,
@@ -282,40 +283,54 @@ interface ReadBody {
 const isLarge = (length: number | string | null): boolean =>
   !(length !== null && Number(length) <= SCHEMA_LARGE_BODY)
 
-async function readBody(ctx: RequestContext, schema: Resolved): Promise<ReadBody> {
-  const request = ctx.request
-  // The app's codecs first (`codecs` in src/hooks.ts); the built-in types as before.
-  const coded = await codecsOf(ctx)?.read(request)
-  if (coded)
-    return 'value' in coded
-      ? {
-          value: coded.value,
-          strings: false,
-          large: isLarge(request.headers.get('content-length')),
-        }
-      : 'issue' in coded
-        ? { value: undefined, strings: false, issue: coded.issue }
-        : { value: undefined, strings: false, unsupported: coded.unsupported }
-  const type = request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
-  if (type === 'multipart/form-data')
-    return { ...(await multipart(request, uploads(schema.json), schema.json)), strings: true }
-  if (type === 'application/x-www-form-urlencoded') {
-    const form = await request.formData()
-    const out: Record<string, unknown> = {}
-    const plan = fields(schema.json)
-    let error: Issue | undefined
-    for (const [k, v] of form)
-      if (typeof v === 'string' && !formField(out, plan, k, v)) error ??= repeated(k)
-    // What was read goes back into the form.
-    return { value: out, strings: true, ...(error && { error }) }
-  }
-  const text = await request.text()
+const FORM = /^(?:(multipart\/form-data)|application\/x-www-form-urlencoded)\s*(?:;|$)/i
+
+/** The app's codecs come first (`codecs` in src/hooks.ts), then the types that every app reads. */
+function readBody(ctx: RequestContext, schema: Resolved): Promise<ReadBody> {
+  const { request } = ctx
+  const codecs = codecsOf(ctx)
+  return codecs
+    ? codecs
+        .read(request)
+        .then((coded) => (coded ? codedBody(coded, request) : builtIn(request, schema)))
+    : builtIn(request, schema)
+}
+
+const codedBody = (coded: BodyRead, request: Request): ReadBody =>
+  'value' in coded
+    ? { value: coded.value, strings: false, large: isLarge(request.headers.get('content-length')) }
+    : 'issue' in coded
+      ? { value: undefined, strings: false, issue: coded.issue }
+      : { value: undefined, strings: false, unsupported: coded.unsupported }
+
+function builtIn(request: Request, schema: Resolved): Promise<ReadBody> {
+  const form = FORM.exec(request.headers.get('content-type') ?? '')
+  if (!form) return request.text().then(jsonBody)
+  return form[1]
+    ? multipart(request, uploads(schema.json), schema.json).then((read) => ({
+        ...read,
+        strings: true,
+      }))
+    : request.formData().then((fields) => formBody(fields, schema))
+}
+
+function jsonBody(text: string): ReadBody {
   if (text === '') return { value: undefined, strings: false }
   try {
     return { value: JSON.parse(text), strings: false, large: isLarge(text.length) }
   } catch {
     return { value: undefined, strings: false, issue: 'Invalid JSON' }
   }
+}
+
+function formBody(form: FormData, schema: Resolved): ReadBody {
+  const out: Record<string, unknown> = {}
+  const plan = fields(schema.json)
+  let error: Issue | undefined
+  for (const [k, v] of form)
+    if (typeof v === 'string' && !formField(out, plan, k, v)) error ??= repeated(k)
+  // What was read goes back into the form.
+  return { value: out, strings: true, ...(error && { error }) }
 }
 
 /** A route module's `search` export, resolved: any schema source (RFC 0021). */
@@ -375,44 +390,46 @@ interface Read {
  * common case, and a request with no body): a promise only for a body or an asynchronous library schema.
  */
 function readSources(ctx: RequestContext, sources: Sources): Read | Promise<Read> {
-  const issues: Issue[] = []
-  const input = { params: ctx.params as unknown, query: {} as unknown, body: undefined as unknown }
-  let raw: unknown
-  let unsupported: Response | undefined
-  const into =
-    (key: keyof Read['input']) =>
-    (r: { value: unknown; issues: Issue[] }): void => {
-      input[key] = r.value
-      for (const issue of r.issues) issues.push(issue)
-    }
-  const { params, query, body } = sources
-  const readBodyNow = (): void | Promise<void> =>
-    body &&
-    readBody(ctx, body).then((b) => {
-      raw = b.value
-      unsupported = b.unsupported
-      if (b.unsupported) return
-      if (b.error) issues.push(b.error)
-      else if (b.issue) issues.push({ path: '/body', message: b.issue })
-      else if (b.value === undefined) {
-        if (!body.optional()) issues.push({ path: '/body', message: 'Required' })
-      } else return whenHere(body.check(b.value, '/body', b.strings, b.large), into('body'))
-    })
-  return whenHere(
-    params && whenHere(params.check({ ...ctx.params }, '/params', true), into('params')),
-    () =>
-      whenHere(
-        query &&
-          whenHere(
-            query.check(queryValues(query.json, ctx.url.searchParams), '/query', true),
-            into('query'),
-          ),
-        () =>
-          whenHere(readBodyNow(), () =>
-            unsupported ? { input, issues, raw, unsupported } : { input, issues, raw },
-          ),
-      ),
-  )
+  const read: Read = { input: { params: ctx.params, query: {}, body: undefined }, issues: [] }
+  const { params } = sources
+  const checked =
+    params && whenHere(params.check({ ...ctx.params }, '/params', true), into, read, 'params')
+  return whenHere(checked, thenQuery, ctx, sources, read)
+}
+
+/** Takes what the check of one source gave. */
+function into(checked: Checked, read: Read, key: keyof Read['input']): void {
+  read.input[key] = checked.value
+  for (const issue of checked.issues) read.issues.push(issue)
+}
+
+function thenQuery(_: unknown, ctx: RequestContext, sources: Sources, read: Read): Maybe<Read> {
+  const { query } = sources
+  const checked =
+    query &&
+    whenHere(
+      query.check(queryValues(query.json, ctx.url.searchParams), '/query', true),
+      into,
+      read,
+      'query',
+    )
+  return whenHere(checked, thenBody, ctx, sources, read)
+}
+
+function thenBody(_: unknown, ctx: RequestContext, { body }: Sources, read: Read): Maybe<Read> {
+  return body ? readBody(ctx, body).then((sent) => takeBody(sent, body, read)) : read
+}
+
+function takeBody(sent: ReadBody, body: Resolved, read: Read): Maybe<Read> {
+  read.raw = sent.value
+  if (sent.unsupported) read.unsupported = sent.unsupported
+  else if (sent.error) read.issues.push(sent.error)
+  else if (sent.issue) read.issues.push({ path: '/body', message: sent.issue })
+  else if (sent.value !== undefined) {
+    const checked = body.check(sent.value, '/body', sent.strings, sent.large)
+    return whenHere(whenHere(checked, into, read, 'body'), () => read)
+  } else if (!body.optional()) read.issues.push({ path: '/body', message: 'Required' })
+  return read
 }
 
 /** Validates params, query and body against a route's JSON Schemas (also used for docs tests). */
