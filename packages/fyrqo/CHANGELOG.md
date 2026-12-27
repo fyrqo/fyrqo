@@ -1,5 +1,65 @@
 # fyrqo
 
+## 0.31.0
+
+### Minor Changes
+
+- 51734f6: A server in Duoryn answers more endpoints itself: those that name headers (`json(data, { headers: { 'cache-control': 'no-store' } })`), answer with a text or nothing (`new Response('ok')`), redirect, or read a cookie with `cookies.get('theme')`. Until now such a route stayed with the JavaScript beside it.
+  
+  What only counts in a function (`i++`, the position in a list, its length) is a whole number in Duoryn now. A loop that counts and uses `%` takes a fifth of the time, and `a % b` of other whole numbers about half.
+- 51734f6: A handler that takes what it uses from the context in its parameter is compiled to Rust: `export const GET = ({ cookies, session, request, kv }) => …`. Such a handler stayed JavaScript until now, which Bun ran beside the Rust server, and only `(ctx) => …` was compiled. Taking `params`, `url` or `locals` by name no longer makes a copy of the whole context.
+- 51734f6: A server in Duoryn sends the app's files itself: scripts, styles, images and what is in `public/`, with the same headers as before. Until now each of them went through the JavaScript beside it. A small file goes out more than four times as often as from Bun alone. It does so in every app, also in one whose routes are all answered by JavaScript. Prerendered pages and parts of a file (`Range`) stay with the JavaScript.
+- 51734f6: A Rust server keeps an object with up to 16 fields as a plain list, and the names that an app's code writes are no longer copied for each object. Reading the JSON of a request takes a quarter to a third less time (0.19 → 0.14 ms for 1,000 small records, 0.58 → 0.37 µs for an order with two items).
+  
+  Changes (Rust): `fyrqo::js::Object` holds `fyrqo::js::Fields` in place of an `IndexMap<String, Value>`. `get`, `get_mut`, `insert`, `shift_remove`, `iter`, `keys`, `values`, `retain`, `extend` and `collect` work as before; the names it gives are a `Key`, which is read as a `&str`. An object is still made from an `IndexMap`.
+  
+  **What to do:** in your own Rust code, use `key.to_string()` where a `String` was cloned from a name, `set_new` in place of `entry(…).or_insert(…)`, and `into_iter()` in place of `drain(..)`.
+- 6cad00b: `resolveMessage(message(value))` finds the texts of the documents that `i18n.content` names, in the language of the request and while prerendering. An app no longer exports its catalogs and looks the texts up by itself. `fyrqo dev` and the build name each value that has no catalog entry. The browser gets no catalog of these texts: give an island the translated text as a prop.
+
+### Patch Changes
+
+- 0bd706a: The Cloudflare adapter follows `server.static.dotfiles`, as every other server does.
+  
+  Changes (Hosts): files in `public/` whose name begins with a dot are no longer uploaded to Cloudflare. `/.well-known/` stays.
+  
+  **What to do:** set `server.static.dotfiles: true` to serve such files.
+- 0bd706a: On Deno, an answer with a control character in a header value is a 500 for its request, with a line in the log, as on Node and the Rust server. An example is `redirect()` to an address with such a character.
+  
+  Changes (Servers): on Deno an answer whose header value has a control character is a 500, and the server goes on.
+- 2207468: Works with Duoryn 0.11.1. Until now a build with `.duo` files or `--runtime duoryn` stopped there with "this code never runs", as this release refuses a line in the generated code that the older ones let pass.
+  
+  `fyrqo build --runtime duoryn` says when the installed Duoryn is older than 0.11.1. Servers made by those can keep files open when a request crashes, until they take no more clients.
+  
+  Update Duoryn to 0.11.1 and build servers in Duoryn again.
+- 6cad00b: `:lang(th, my)` works in Chrome. It knows only one language there and ignored such rules without a word. The CSS build and `fyrqo dev` write the list out as `:is(:lang(th), :lang(my))`, which is as specific.
+- 6cad00b: `locale()` of `fyrqo/i18n` is `ctx.locale` in all code of a request. It gave the source language in `head`, loaders, actions, endpoints and hooks, so a helper that uses it wrote the title of a translated page in the wrong language. The same holds for `formatLocale()`, `localesFor()`, `resolveMessage()` and `plural()` there.
+  
+  Without `i18n`, `locale()` gives the language of the app (`app.lang`, or `en`). It gave an empty text, which `Intl` refuses.
+  
+  Changes (Languages): text that code outside of components takes from `fyrqo/i18n` is in the visitor's language now, also in a loader or an endpoint.
+  
+  Changes (Pages): an app with islands loads other `client code` for it, `at most 0.1 KB more` with Brotli.
+- 0bd706a: On the Rust server, a variable at the top level of a module (`let closed = true`) keeps its value when a change of it panics. It read as `undefined` from then on, and no later change counted.
+- 0bd706a: `oxc-parser`, the one package that `fyrqo` installs, is at 0.164.0 and asked for with that exact version. An install gets the version that Fyrqo was tested with.
+- 0bd706a: Every server takes one valid `Host`.
+  
+  Changes (Servers): a request with two `Host` lines, or with a value that is no host, gets a 400 also on Deno, Node, the Rust server and versions of Bun before 1.5.
+- 6cad00b: A refactor that only renames a slot of a message keeps its translations. `{props.minutes + 0} min read` is `{0} min read`, and as `{props.minutes}` it is `{minutes} min read`: `fyrqo i18n extract` now writes the new name into each translation and leaves an approved one approved. Other words, another number of slots or another order still need a look.
+- 0bd706a: A route that stays JavaScript beside the Rust server reads the headers of a request rightly when one of them comes on several lines.
+- 0bd706a: A build for Rust says when it can't read an option of a route.
+  
+  Changes (Build): a build for Rust stops at an option of a route, a channel or `src/hooks.ts` that is not a `const`, such as `export let rateLimit`, and at `before` or `after` as a function.
+  
+  **What to do:** write `export const rateLimit = …` and `export const before = [auth]`.
+- 0bd706a: A build for Rust compares the hooks, rules and limits of every route, layout, channel and the hooks file with those that the app has when it runs, and stops where it can't read them. A quoted name, `{ 'before': [auth] }`, is read too.
+  
+  Changes (Build): a build for Rust stops when `before`, `after` or `rules` of `route()` come from a constant, a spread or a contract, when a spread or a second key after them may replace them, when other code changes a list of hooks, when a handler of a channel such as `join` is made by a call, and when `route()`, `implement()` or `background()` is a function of the app's own.
+  
+  **What to do:** write the hooks in the `route()` itself, after any spread, `route({ ...docs, before: [auth] }, …)`, and a channel's handler as a function of its file, `export function join(conn) { … }`. Give an own function another name. The build names each place.
+- 0bd706a: An import of a `.server.ts` file that has a query, `./db.server.ts?v=2`, stops the browser build, as one without a query does.
+- 6cad00b: `css.missing` sees styles that only another service loads. The build of one service was silent when a shared component had its rules only in a stylesheet of the other one. It now names the class, the stylesheet, the component, the page and the service, also without `css.split`.
+- 51734f6: `ctx.clientAddress` is `undefined`, as on Bun, when a server in Duoryn listens on a local socket. It was an empty text.
+
 ## 0.30.0
 
 ### Minor Changes
