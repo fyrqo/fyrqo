@@ -1,6 +1,13 @@
 /**
  * Browser extensions (RFC 0047): the example of `docs/guide/extension.md`, built as it is printed and used in a real
- * Chrome (the folder) and a real Firefox (the zip). Without a Firefox that can run it, the test says so; in CI it fails.
+ * Chrome (the folder) and a real Firefox (the zip), and a second one that has each kind of page the option `pages`
+ * takes. Without a Firefox that can run it, the test says so; in CI it fails.
+ *
+ * What a test cannot do as a person does: click the extension's button in the toolbar and choose its sidebar in the
+ * menu. The popup opens through `action.openPopup()`. The side panel opens in Chrome through `sidePanel.open()`, in
+ * Firefox through the code behind `sidebarAction.open()`, which itself wants a click. The developer tools open through
+ * the browser's own command. What they then show is real, and so are the clicks in it. The page in the panel of the
+ * developer tools is only read, not clicked.
  *
  *   SCREENSHOTS=/some/folder bun test ./e2e/extension.test.ts     also keeps pictures of the pages
  */
@@ -9,14 +16,8 @@ import { cpSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { linkFyrqo, projects } from '../packages/fyrqo/test/cli/fixtures/app.ts'
 import { samples } from '../packages/fyrqo/test/cli/fixtures/guide.ts'
-import {
-  type Browser,
-  chrome,
-  firefox,
-  type Tab,
-  until,
-  withoutFirefox,
-} from './fixtures/extension/browsers.ts'
+import { chrome, firefox, withoutFirefox } from './fixtures/extension/browsers.ts'
+import { type Browser, type Tab, until, type View } from './fixtures/extension/view.ts'
 
 const REPO = join(import.meta.dir, '..')
 const ID = 'price-notes@example.com'
@@ -32,6 +33,7 @@ const shop = Bun.serve({
     }),
 })
 let built = ''
+let everyPage = ''
 /** Besides the guide's: a link that an island makes, and `navigate()`. */
 const MORE = {
   'src/routes/popup/more/+page.tsx':
@@ -51,6 +53,58 @@ export function Ways() {
 `,
 }
 
+/** The pages of the second extension: the place of each in the browser, and its route. */
+const PAGES = {
+  popup: '/popup',
+  options: '/options',
+  sidePanel: '/panel',
+  newTab: '/tab',
+  devtools: '/tools',
+}
+const EVERY_ID = 'every-page@example.com'
+
+/** An extension with a page in each place. All have an island and a form that asks the options page. */
+function everyPageFiles(): Record<string, string> {
+  const files: Record<string, string> = {
+    'package.json': '{ "name": "every-page", "version": "1.0.0" }\n',
+    'fyrqo.config.ts': `import { extension } from 'fyrqo/extension'
+const gecko = { id: '${EVERY_ID}', data_collection_permissions: { required: ['none'] } }
+export default {
+  adapter: extension({
+    pages: ${JSON.stringify(PAGES)},
+    firefox: { browser_specific_settings: { gecko } },
+  }),
+}
+`,
+    'src/components/Counter.tsx': `import { signal } from 'fyrqo'
+export function Counter() {
+  const count = signal(0)
+  return <button id="count" type="button" onClick={() => { count.value++ }}>Count {count.value}</button>
+}
+`,
+  }
+  for (const route of Object.values(PAGES))
+    files[`src/routes${route}/+page.tsx`] = `import { Counter } from '../../components/Counter.tsx'
+export const head = { title: 'Page ${route}' }
+export default () => (
+  <main>
+    <Counter />
+    <form action="/options"><input name="q" value="blue lamp" /><button id="find">Find</button></form>
+  </main>
+)
+`
+  return files
+}
+
+/** Builds an app with the CLI and gives the folder with the extension. */
+function buildExtension(root: string, ...target: string[]): string {
+  const cli = join(REPO, 'packages/fyrqo/bin/fyrqo.ts')
+  const command = ['bun', cli, 'build', ...target, '--root', root]
+  const { exitCode, stdout, stderr } = Bun.spawnSync(command)
+  if (exitCode !== 0) throw new Error(`${stdout}${stderr}`)
+  return join(root, 'dist', 'extension', ...target)
+}
+
 beforeAll(() => {
   const files = samples(readFileSync(join(REPO, 'docs/guide/extension.md'), 'utf8'))
   const config = files['fyrqo.config.ts'] ?? ''
@@ -65,17 +119,8 @@ beforeAll(() => {
   )
   const reader = join(REPO, 'packages/fyrqo/test/cli/fixtures/guide-app/pages/extension')
   cpSync(reader, root, { recursive: true })
-  const cli = join(REPO, 'packages/fyrqo/bin/fyrqo.ts')
-  const { exitCode, stdout, stderr } = Bun.spawnSync([
-    'bun',
-    cli,
-    'build',
-    'extension',
-    '--root',
-    root,
-  ])
-  if (exitCode !== 0) throw new Error(`${stdout}${stderr}`)
-  built = join(root, 'dist', 'extension', 'extension')
+  built = buildExtension(root, 'extension')
+  everyPage = buildExtension(linkFyrqo(create(everyPageFiles())))
 })
 
 afterAll(async () => {
@@ -87,20 +132,39 @@ const missing = withoutFirefox()
 if (missing && process.env.CI) throw new Error(missing)
 if (missing) console.warn(`e2e/extension.test.ts: Firefox is not tested: ${missing}`)
 
-const BROWSERS: { name: string; start: () => Promise<Browser>; run: boolean }[] = [
-  { name: 'chrome', start: () => chrome(join(built, 'chrome')), run: true },
-  { name: 'firefox', start: () => firefox(join(built, 'firefox.zip'), ID), run: !missing },
+const BROWSERS: {
+  name: 'chrome' | 'firefox'
+  start: () => Promise<Browser>
+  startEvery: () => Promise<Browser>
+  /** Asks the browser for the address of the side panel. */
+  sidePanel: string
+  run: boolean
+}[] = [
+  {
+    name: 'chrome',
+    start: () => chrome(join(built, 'chrome')),
+    startEvery: () => chrome(join(everyPage, 'chrome')),
+    sidePanel: 'chrome.sidePanel.getOptions({}).then((o) => chrome.runtime.getURL(o.path))',
+    run: true,
+  },
+  {
+    name: 'firefox',
+    start: () => firefox(join(built, 'firefox.zip'), ID),
+    startEvery: () => firefox(join(everyPage, 'firefox.zip'), EVERY_ID, 'tab.html'),
+    sidePanel: 'browser.sidebarAction.getPanel({})',
+    run: !missing,
+  },
 ]
 
 /** Waits until an expression of the page has this value. */
-const shows = (tab: Tab, expression: string, value: string): Promise<true> =>
+const shows = (tab: Pick<View, 'read'>, expression: string, value: string): Promise<true> =>
   until(`${expression} to be ${value}`, async () =>
     (await tab.read(expression)) === value ? true : undefined,
   )
 
 const element = (selector: string): string => `document.querySelector(${JSON.stringify(selector)})`
 
-for (const { name, start, run } of BROWSERS)
+for (const { name, start, startEvery, sidePanel, run } of BROWSERS) {
   describe.skipIf(!run)(name, () => {
     let browser: Browser
     beforeAll(async () => {
@@ -168,3 +232,52 @@ for (const { name, start, run } of BROWSERS)
       expect(await browser.errors()).toEqual([])
     })
   })
+
+  describe.skipIf(!run)(`${name}, a page in each place`, () => {
+    let browser: Browser
+    beforeAll(async () => {
+      browser = await startEvery()
+    }, 60_000)
+    afterAll(() => browser?.close())
+    /** The page of a route is there and its island answers a click. */
+    const works = async (view: View, route: string): Promise<void> => {
+      await shows(view, 'document.title', `Page ${route}`)
+      await view.click(element('#count'))
+      await shows(view, `${element('#count')}.textContent`, 'Count 1')
+    }
+
+    test('a new tab shows the page', async () => {
+      const tab = await browser.newTab()
+      await shows(tab, 'location.pathname', '/tab.html')
+      await works(tab, PAGES.newTab)
+    }, 60_000)
+
+    test('the side panel: the browser names its file and shows it', async () => {
+      const options = await browser.open('options.html')
+      expect(await options.read(sidePanel)).toBe(
+        await options.read('new URL("/panel.html", location.href).href'),
+      )
+      await works(await browser.sidePanel('panel.html'), PAGES.sidePanel)
+    }, 60_000)
+
+    test('the popup under the button', async () => {
+      await works(await browser.popup('popup.html'), PAGES.popup)
+    }, 60_000)
+
+    test('the developer tools get a panel with the page', async () => {
+      const panel = await browser.devtools('every-page', 'tools.html')
+      await shows(panel, 'document.title', `Page ${PAGES.devtools}`)
+    }, 60_000)
+
+    test('a GET form opens the file of the page with its query', async () => {
+      const tab = await browser.open('popup.html')
+      await tab.click(element('#find'))
+      await shows(tab, 'location.pathname + location.search', '/options.html?q=blue+lamp')
+      await works(tab, PAGES.options)
+    }, 60_000)
+
+    test('the browser says nothing against the manifest, and nothing was refused or thrown', async () => {
+      expect(await browser.errors()).toEqual([])
+    })
+  })
+}
