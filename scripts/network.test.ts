@@ -76,6 +76,8 @@ const ALLOWED: Record<string, string> = {
     "the app's own `fetch`, compiled to Rust: the HTTP client, built only when the app calls `fetch`",
   'crates/fyrqo-server/src/outbound_names.rs':
     'no connection of its own: the lookup of a name for that client, checked for `fetchPublic()`',
+  'crates/fyrqo-server/src/server/straight/both_ways.rs':
+    'tests only (`cfg(test)`): asks the server that the test itself started on 127.0.0.1',
   'crates/fyrqo-worker/src/outbound.rs':
     "the app's own `fetch` on the Rust Worker, through `worker::Fetch`",
 }
