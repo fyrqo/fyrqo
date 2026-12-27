@@ -19,10 +19,12 @@ import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
 const root = join(import.meta.dir, '..', 'examples', 'basic')
 const temp = mkdtempSync(join(tmpdir(), 'fyrqo-leaks-e2e-'))
 /**
- * Navigations before the first measurement: the history fills, code compiles, caches settle. V8 still compiles code of
- * the router up to about the hundredth.
+ * Navigations before the first measurement: the history fills, code compiles, caches settle. That takes about 260:
+ * measured in blocks of 140 after the first 120, the heap grew by 923 and 957 bytes per navigation in the first block
+ * (two runs), by 274 and 212 in the second, and by 306 at most in the four after it. From 120 on, the test measured
+ * the first block, just under its limit, and failed in about one run of six with nothing left behind.
  */
-const WARM_UP = 120
+const WARM_UP = 260
 const RUNS = 140
 /**
  * The most the collected heap may grow per navigation, in bytes. A page's DOM and its island are kilobytes; a
