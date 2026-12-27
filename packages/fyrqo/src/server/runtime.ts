@@ -2,7 +2,8 @@ import { RENDER_TIMEOUT } from '#config/defaults'
 import { etag } from '#config/download'
 import { STATE_KEY } from '#config/keys'
 import { logError } from '#config/log'
-import { booleanText, cssProperty, escapeHtml, unescapeHtml } from '#config/text'
+import { type Maybe, thenOver, whenHere } from '#config/maybe'
+import { booleanText, escapeHtml } from '#config/text'
 /**
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
  * the per-render context can live in a module variable for the duration of one render call.
@@ -26,8 +27,9 @@ import { CAUGHT } from '#core/flow'
 import { type Owner, setScopeCarrier } from '#core/reactive'
 import { dataOf, isAnswer } from '#router/answers'
 import { asyncContext } from './async-context.ts'
+import { classText, NOT_ATTRIBUTE, optionText, styleText } from './attributes.ts'
 import { childrenTag } from './children-tag.ts'
-import { isData, serializeProps, warnOfPart } from './island-props.ts'
+import { isData, nothing, serializeProps, warnOfPart } from './island-props.ts'
 import { dropPlaces, fillPlaces, isAsync, keepPlace, Late, type LateValue } from './late.ts'
 import { promisesOf } from './promises.ts'
 import {
@@ -73,17 +75,15 @@ export class SSRNode {
 export { escapeHtml }
 
 function read(v: unknown): unknown {
-  while (typeof v === 'function' || isSignal(v)) {
+  while (typeof v === 'function' || (typeof v === 'object' && isSignal(v))) {
     v = typeof v === 'function' ? (v as () => unknown)() : (v as { value: unknown }).value
   }
   return v
 }
 
-/** Joins compiled template parts with already-rendered values. */
-export function ssr(strings: readonly string[], ...values: string[]): SSRNode {
-  let out = strings[0] as string
-  for (let i = 0; i < values.length; i++) out += (values[i] as string) + (strings[i + 1] as string)
-  return new SSRNode(out)
+/** An element as compiled code wrote it: its text, or (before 0.33) the parts and the rendered values between. */
+export function ssr(html: string | readonly string[], ...values: string[]): SSRNode {
+  return new SSRNode(typeof html === 'string' ? html : String.raw({ raw: html }, ...values))
 }
 
 /**
@@ -186,6 +186,34 @@ export function hole(value: unknown): string {
   return islandDepth > 0 ? `<!--[-->${html}<!--]-->` : html
 }
 
+/** What `at` left for `put`: the path around each value that is read now, and its place in that path. */
+const outers: string[] = []
+const places: number[] = []
+let open = 0
+
+/** Takes the place of a dynamic child, before the code that reads it: what that code draws belongs to this place. */
+export function at(): number {
+  // Only a pass that can come again needs to know its places.
+  if (!state) return -1
+  enter()
+  outers[open] = path
+  places[open] = slot = counter
+  counter = 0
+  return open++
+}
+
+/** `hole` for a value that was read in the place `at` took: no function is made only to be called once. */
+export function put(taken: number, value: unknown): string {
+  const html = typeof value === 'string' ? escapeHtml(value) : shown(value, true)
+  if (taken >= 0) {
+    path = outers[taken] ?? ''
+    slot = -1
+    counter = (places[taken] ?? 0) + 1
+    open = taken
+  }
+  return islandDepth > 0 ? `<!--[-->${html}<!--]-->` : html
+}
+
 /** Renders a value as raw HTML (for `innerHTML`). */
 export function raw(value: unknown): string {
   const v = read(value)
@@ -195,21 +223,11 @@ export function raw(value: unknown): string {
 /** Renders one attribute, including its leading space, or nothing. `own`: it belongs to a custom element. */
 export function ssrAttr(name: string, value: unknown, own = false): string {
   let v = read(value)
-  if (v && typeof v === 'object' && marksOf.has(v)) v = v.valueOf()
   if (name === 'className') name = 'class'
-  if (name === 'class' && v && typeof v === 'object') {
-    v = Array.isArray(v)
-      ? v.filter(Boolean).join(' ')
-      : Object.keys(v)
-          .filter((k) => (v as Record<string, unknown>)[k])
-          .join(' ')
-  } else if (name === 'style' && v && typeof v === 'object') {
-    const style = v as Record<string, unknown>
-    v = Object.keys(style)
-      .filter((k) => style[k] != null && style[k] !== false)
-      .map((k) => `${cssProperty(k)}:${style[k]}`)
-      .join(';')
-  }
+  if (typeof v === 'string') return ` ${name}="${escapeHtml(v)}"`
+  if (v && typeof v === 'object' && marksOf.has(v)) v = v.valueOf()
+  if (name === 'class' && v && typeof v === 'object') v = classText(v)
+  else if (name === 'style' && v && typeof v === 'object') v = styleText(v)
   // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off, not no toggle.
   if (typeof v === 'boolean' && booleanText(name)) v = String(v)
   if (v == null || v === false) return ''
@@ -228,13 +246,6 @@ export function ssrAttr(name: string, value: unknown, own = false): string {
   }
   return ` ${name}="${escapeHtml(String(v))}"`
 }
-
-/**
- * Keys a spread never writes as attributes: events in any case (`onClick` is a handler, and `onclick: "…"` from data
- * would be script, so it is dropped as React does), and names HTML has no attribute for (space, quotes, `<>/=`,
- * controls), which would break out of the tag.
- */
-const NOT_ATTRIBUTE = /^on.|[\s"'<>/=\p{Cc}]|^$/iu
 
 /** Renders a props object as attributes, skipping events, refs, children and names that aren't attributes. */
 export function ssrSpread(props: Record<string, unknown> | null | undefined, tag?: string): string {
@@ -256,13 +267,6 @@ export function ssrSpread(props: Record<string, unknown> | null | undefined, tag
 
 // Like islandDepth, this is scoped to one synchronous render. The callback covers nested optgroups.
 let selection: Set<string> | undefined
-
-/** What an option without a `value` stands for: its text as a browser reads it, white space collapsed. */
-const optionText = (html: string): string =>
-  unescapeHtml(html.split(/<[^>]*>/).join(''))
-    .split(/[\t\n\f\r ]+/)
-    .filter(Boolean)
-    .join(' ')
 
 /** Renders an intrinsic element with merged props or special HTML content rules. */
 export function ssrTag(
@@ -552,7 +556,8 @@ function pass(
   fn: () => unknown,
   at?: Position,
 ): { html: string; pending: Set<PromiseLike<unknown>> } {
-  const place = { path, counter, slot, islandDepth }
+  // (`open`: a value that failed did not close its place.)
+  const place = { path, counter, slot, islandDepth, open }
   const saved = { context, state, region, hooks: { ...SSR_HOOKS } }
   const own: Region = { pending: new Set() }
   context = ctx
@@ -578,7 +583,7 @@ function pass(
     return { html: dropPlaces(html), pending: own.pending }
   } finally {
     ;({ context, state, region } = saved)
-    ;({ path, counter, slot, islandDepth } = place)
+    ;({ path, counter, slot, islandDepth, open } = place)
     SSR_HOOKS.suspend = saved.hooks.suspend
     SSR_HOOKS.boundary = saved.hooks.boundary
     SSR_HOOKS.attempt = saved.hooks.attempt
@@ -592,29 +597,15 @@ export function renderToString(fn: () => unknown, ctx: RenderContext): string {
 }
 
 /** Renders again and again until nothing is pending. */
-async function complete(
+function complete(
   ctx: RenderContext,
   r: RenderState,
   fn: () => unknown,
   deadline: number,
   at?: Position,
-): Promise<string> {
+): Maybe<string> {
   rendering++
-  try {
-    return await completeLoop(ctx, r, fn, deadline, at)
-  } finally {
-    rendering--
-  }
-}
-
-async function completeLoop(
-  ctx: RenderContext,
-  r: RenderState,
-  fn: () => unknown,
-  deadline: number,
-  at?: Position,
-): Promise<string> {
-  for (;;) {
+  const again = (): Maybe<string> => {
     const mark = r.deferred.length
     const ids = r.ids
     const { html, pending } = pass(ctx, r, fn, at)
@@ -622,12 +613,13 @@ async function completeLoop(
     // Regions found in a pass we're about to redo would be found again.
     r.deferred.length = mark
     r.ids = ids
-    await settle(pending, deadline)
+    return settle(pending, deadline).then(again)
   }
+  return thenOver(again, () => void rendering--)
 }
 
 /** Renders everything, waiting for all data: complete HTML (for prerendering and crawlers). */
-export function renderToStringAsync(
+export async function renderToStringAsync(
   fn: () => unknown,
   ctx: RenderContext,
   options: RenderOptions = {},
@@ -646,9 +638,17 @@ export async function renderToStream(
   ctx: RenderContext,
   options: RenderOptions = {},
 ): Promise<RenderStream> {
+  return renderShell(fn, ctx, options)
+}
+
+/** `renderToStream`, with the stream at once when the shell waits for nothing. */
+export function renderShell(
+  fn: () => unknown,
+  ctx: RenderContext,
+  options: RenderOptions,
+): Maybe<RenderStream> {
   const deadline = Date.now() + (options.timeout ?? RENDER_TIMEOUT)
   const r: RenderState = { stream: true, deferred: [], ids: 0, calls: new Map() }
-  const shell = await complete(ctx, r, fn, deadline)
   /** The HTML of a part, or of what an `<ErrorBoundary>` around it shows when it fails or takes too long. */
   const finished = async (part: Part): Promise<string> => {
     try {
@@ -687,12 +687,12 @@ export async function renderToStream(
         yield `<template data-fq="${done.id}">${done.html}</template><fyrqo-swap></fyrqo-swap>`
     }
   }
-  return { shell, streaming: r.deferred.length > 0, chunks: chunks() }
+  return whenHere(complete(ctx, r, fn, deadline), (shell) => ({
+    shell,
+    streaming: r.deferred.length > 0,
+    chunks: chunks(),
+  }))
 }
-
-/** Children that show nothing: an island gets them as they are, so it can ask whether it has any. */
-const nothing = (v: unknown): boolean =>
-  (!v && typeof v !== 'bigint') || v === true || (Array.isArray(v) && !v.length)
 
 /** A child of an island, rendered. A string or a number becomes an object that acts like it. */
 function mark(child: unknown, first = true, last = true): object {

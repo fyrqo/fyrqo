@@ -8,9 +8,11 @@ import {
   Computation,
   createRoot,
   ERROR,
+  getOwner,
   isSignal,
-  type Owner,
+  Owner,
   onCleanup,
+  runWithOwner,
   Signal,
   untrack,
 } from './reactive.ts'
@@ -19,6 +21,23 @@ type Accessor<T> = () => T
 
 /** A rendered row: its output, how to give it a new item and position, and its disposal. */
 type Row<T, U> = [out: U, update: (item: T, index: number) => void, dispose: () => void]
+
+/**
+ * The rows of a list that has none yet. A server draws a list once, so it needs no more. Each row is a root, as
+ * `createRoot` makes one; nothing is tracked here.
+ */
+function firstRows<T, U>(
+  items: readonly T[],
+  make: (item: T, index: number) => [U, (item: T, index: number) => void],
+): Row<T, U>[] {
+  const around = getOwner()
+  return items.map((item, i) => {
+    const root = new Owner(null)
+    root.owner = around
+    const [out, update] = runWithOwner(root, () => make(item, i))
+    return [out, update, () => root.dispose()]
+  })
+}
 
 /**
  * Maps a reactive list to rows matched by `key(item)`. A row is created once per key and kept while its key
@@ -41,12 +60,16 @@ function mapRows<T, U>(
     // Untracked: the rows' own reads belong to them. Batched: a row given a new item and position updates once.
     return untrack(() =>
       batch(() => {
-        const reuse = new Map<unknown, Row<T, U>[]>()
-        for (const [i, r] of rows.entries()) {
-          const slots = reuse.get(keys[i])
-          if (slots) slots.push(r)
-          else reuse.set(keys[i], [r])
+        if (server && !rows.length) {
+          keys = next.map((item) => key(item))
+          rows = firstRows(next, make)
+          return rows.map((r) => r[0])
         }
+        const reuse = new Map<unknown, Row<T, U>[]>()
+        rows.forEach((r, i) => {
+          // (`push` answers with a number, so a key that is known is not set again.)
+          reuse.get(keys[i])?.push(r) ?? reuse.set(keys[i], [r])
+        })
         keys = next.map((item) => key(item))
         rows = next.map((item, i): Row<T, U> => {
           const kept = reuse.get(keys[i])?.shift()

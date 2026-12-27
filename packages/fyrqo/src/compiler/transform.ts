@@ -137,6 +137,15 @@ function jsLiteral(value: string | readonly string[]): string {
   )
 }
 
+/** One text of `parts`, with the code of a value between each two, as a template literal: quicker to run than a list. */
+function template(parts: readonly string[], values: readonly string[]): string {
+  const text = (part: string): string =>
+    jsLiteral(part)
+      .slice(1, -1)
+      .replace(/\\.|`|\$\{/g, (m) => (m === '\\"' ? '"' : m.startsWith('\\') ? m : `\\${m}`))
+  return `\`${parts.map((part, i) => text(part) + (i < values.length ? `\${${values[i]}}` : '')).join('')}\``
+}
+
 const propKey = (name: string): string => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : jsLiteral(name))
 
 /** Wraps an expression in an arrow function; object literals need parentheses (`() => ({ a: 1 })`). */
@@ -200,7 +209,10 @@ class Transformer {
   fragment(children: JSXChild[]): string {
     const parts = meaningfulChildren(children).map((p) => this.childValue(p))
     if (this.mode === 'ssr')
-      return `${this.helper('ssr')}(${jsLiteral(['', ...parts.map(() => '')])},${parts.map((p) => `${this.helper('esc')}(${p})`).join(',')})`
+      return `${this.helper('ssr')}(${template(
+        ['', ...parts.map(() => '')],
+        parts.map((p) => `${this.helper('esc')}(${p})`),
+      )})`
     // The code may stand behind an operator, as in `{user && <>{user.name}</>}`.
     return parts.length === 1 ? `(${parts[0]})` : `[${parts.join(', ')}]`
   }
@@ -217,6 +229,17 @@ class Transformer {
       return isDynamic(expr) && !isJsx(unwrapTs(expr)) ? thunk(code) : code
     }
     return this.code(part.node)
+  }
+
+  /** A dynamic child of an element: read in its place in the tree, which is taken first. */
+  private hole(kid: ChildPart): string {
+    const { node } = kid
+    if (node.type === 'JSXExpressionContainer') {
+      const expr = node.expression
+      if (isDynamic(expr) && !isJsx(unwrapTs(expr)))
+        return `${this.helper('put')}(${this.helper('at')}(), ${this.code(expr)})`
+    }
+    return `${this.helper('hole')}(${this.childValue(kid)})`
   }
 
   component(node: JSXElement): string {
@@ -473,7 +496,7 @@ class Transformer {
         const code = this.childValue(k)
         if (literal) return `${this.helper('raw')}(${code})`
         if (RAW_TEXT_ELEMENTS.has(tag)) return `${this.helper('esc')}(${code}, false)`
-        return `${this.helper(k.kind === 'element' ? 'esc' : 'hole')}(${code})`
+        return k.kind === 'element' ? `${this.helper('esc')}(${code})` : this.hole(k)
       })
       args.push(thunk(parts.join(' + ')))
     }
@@ -556,15 +579,14 @@ class Transformer {
             push(escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'))
           else if (kid.kind === 'element') build(kid.node as JSXElement)
           else if (plain) value(`${this.helper('esc')}(${this.childValue(kid)}, false)`)
-          else value(`${this.helper('hole')}(${this.childValue(kid)})`)
+          else value(this.hole(kid))
         }
       }
       push(`</${tag}>`)
     }
 
     build(node)
-    const args = [jsLiteral(strings), ...values]
-    return `${this.helper('ssr')}(${args.join(', ')})`
+    return `${this.helper('ssr')}(${template(strings, values)})`
   }
 }
 

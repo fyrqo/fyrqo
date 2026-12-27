@@ -101,3 +101,7 @@ export function largeProps(
   if (bytes <= limit) return undefined
   return `[fyrqo] island <${name}>: its props are ${Math.round(bytes / 1024)} KB of JSON in the HTML of every page that renders it (the warning starts at ${Math.round(limit / 1024)} KB, \`app.islands.propsWarn\`). Pass the island only what it shows, or let it fetch the rest from an endpoint.`
 }
+
+/** Children that show nothing: an island gets them as they are, so it can ask whether it has any. */
+export const nothing = (v: unknown): boolean =>
+  (!v && typeof v !== 'bigint') || v === true || (Array.isArray(v) && !v.length)
