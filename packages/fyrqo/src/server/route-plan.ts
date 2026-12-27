@@ -312,5 +312,6 @@ function pageAnswer(
 export const through = ({ steps, answer }: Plan, pass: Pass): Maybe<Response> =>
   whenHere(
     firstOf(steps, (step) => step(pass)),
-    (early) => early ?? answer(pass),
+    // Only where every step let it on: whatever else a step gives, the route's own answer is not for this visitor.
+    (early) => (early === undefined ? answer(pass) : early),
   )
