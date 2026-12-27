@@ -5,7 +5,7 @@
  */
 
 import { PRERENDER_HEADER } from '#config/defaults'
-import { I18N_REPORTS } from '#config/defaults/i18n'
+import { I18N_REPORTS } from '#config/defaults-i18n'
 import { readCookie } from '#config/http'
 import {
   canonicalPath,
