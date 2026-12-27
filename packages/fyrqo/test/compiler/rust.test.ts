@@ -935,8 +935,6 @@ test('what the Rust build cannot iterate stops the build', () => {
   fails(loader('const [a] = { a: 1 }; return a'), /An object is not iterable/)
   fails(loader('for (const x of 5) console.log(x)'), /`5` is not iterable/)
   fails(loader('return [...null]'), /`null` is not iterable/)
-  fails(loader('for (const x of new Set([1])) console.log(x)'), /`new Set\(\)` is not portable/)
-  fails(loader('for (const x of new Map()) console.log(x)'), /`new Map\(\)` is not portable/)
   fails(loader('return Array.from("ab")'), /`Array\.from\(\)` is not portable/)
   fails(loader('for await (const x of [1]) console.log(x)'), /`for await` is not portable/)
   fails(loader('for (const k in { a: 1 }) console.log(k)'), /`for … in` is not portable/)

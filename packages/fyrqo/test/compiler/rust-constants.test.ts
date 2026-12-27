@@ -247,5 +247,5 @@ test('a `.json` file is the value it holds, and its fields have names', () => {
 })
 
 test('code at the top level still has to be portable', () => {
-  expect(() => emit('export const PRICES = new Map([[1, 2]])')).toThrow(PortableError)
+  expect(() => emit('export const PRICES = new WeakMap()')).toThrow(PortableError)
 })

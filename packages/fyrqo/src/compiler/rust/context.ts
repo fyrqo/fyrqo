@@ -13,6 +13,8 @@ import { CONTEXT, notPortableBinding } from './rules/context.ts'
 
 /** What this module needs of the emitter. */
 export interface ContextEmitter {
+  /** Whether the variable `name` may get another value once the function `made` is made. */
+  changesLater(name: string, made: Node): boolean
   readonly ctx: Pick<EmitContext, 'bindings'>
   readonly fn: Pick<FnState, 'async'>
   fail(node: Node, refusal: Refusal): never
@@ -21,8 +23,6 @@ export interface ContextEmitter {
   link(obj: Node, optional: unknown, scope: Scope, at: Node): Receiver
   /** An emitter for work that runs apart from the function. */
   task(): TaskEmitter
-  /** Whether the variable `name` may get another value once the function `made` is made. */
-  changesLater(name: string, made: Node): boolean
 }
 
 interface TaskEmitter {

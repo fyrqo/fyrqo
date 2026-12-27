@@ -47,8 +47,16 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       'return json(number(n))',
     ],
     ['`.toLocaleString()`', 'return json(n.toLocaleString())', 'return json(number(n))'],
-    ['`new Map()`', 'const m = new Map(); return json(m)', "const m = {}; return json(m['a'])"],
-    ['`new Set()`', 'const s = new Set(xs); return json(s)', 'return json(xs.includes(1))'],
+    [
+      '`m` is a `Map`',
+      'const m = new Map(); return json(m)',
+      'const m = new Map(); return json([...m])',
+    ],
+    [
+      '`s` is a `Set`',
+      'const s = new Set(xs); return json(s)',
+      'const s = new Set(xs); return json([...s])',
+    ],
     ['`Object.assign()`', 'return json(Object.assign({}, o))', 'return json({ ...o, c: 3 })'],
     [
       '`Object.freeze()`',

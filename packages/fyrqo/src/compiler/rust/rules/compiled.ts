@@ -89,6 +89,10 @@ export const COMPILED = {
   ],
   values: [
     compiled(
+      '`Map` and `Set` in the function that makes them',
+      'const seen = new Set<number>(); const counts = new Map<number, number>(); for (const x of xs) { if (seen.has(x)) continue; seen.add(x); counts.set(x, (counts.get(x) ?? 0) + 1) } const all = [...counts.values()]; const n2 = [...new Set(xs)].length',
+    ),
+    compiled(
       '`map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce` and `flatMap`',
       'const a = xs.filter((x) => x > 1).map((x) => x * 2)',
     ),
