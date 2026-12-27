@@ -4,7 +4,8 @@
  */
 import { constants, fstatSync, openSync, writeSync } from 'node:fs'
 import process from 'node:process'
-import { LOG_BUFFER_BYTES, LOG_FLUSH_MS, LOG_REDACT, LOG_REDACTED } from '#config/defaults'
+import { LOG_BUFFER_BYTES, LOG_REDACT, LOG_REDACTED } from '#config/defaults'
+import { LOG_FLUSH_MS } from '#config/defaults-logs'
 import type { LogStream } from '#config/log'
 
 const DENO = 'Deno' in globalThis

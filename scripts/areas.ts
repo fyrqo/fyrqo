@@ -30,6 +30,7 @@ export const AREAS = {
     'defaults-hosts': 'defaults/hosts.ts',
     'defaults-i18n': 'defaults/i18n.ts',
     'defaults-jobs': 'defaults/jobs.ts',
+    'defaults-logs': 'defaults/logs.ts',
     'defaults-media': 'defaults/media.ts',
     'defaults-navigation': 'defaults/navigation.ts',
     'defaults-schema': 'defaults/schema.ts',
