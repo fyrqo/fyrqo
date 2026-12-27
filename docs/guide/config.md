@@ -649,6 +649,9 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `WORKER_ENTRY` | `"worker.ts"` | `cloudflare({ worker })` |
 | `CLOUDFLARE_WORKER_MAX_GZIP` | `3145728` | `cloudflare({ maxGzip })` (paid plans allow more) |
 | `CLOUDFLARE_COMPATIBILITY_DATE` | `"2026-12-01"` | `compatibility_date` in your Wrangler config (a newer date is kept) |
+| `EXTENSION_DIR` | `"extension"` | `extension({ dir })` |
+| `EXTENSION_ASSETS_PREFIX` | `"/fyrqo/"` | `assetsPrefix` in the config |
+| `EXTENSION_BROWSERS` | `["chrome","firefox"]` | `extension({ browsers })` |
 | `CLOUDFLARE_ASSETS_BINDING` | `"ASSETS"` | `assets.binding` in your Wrangler config |
 | `CLOUDFLARE_HTML_HANDLING` | `"drop-trailing-slash"` | `assets.html_handling` in your Wrangler config |
 | `CACHE_PAGE` | `"no-cache"` | `export const cache` in a page, or `headers` in the config |
@@ -727,6 +730,8 @@ These can't be changed, and this is why.
 | `VERCEL_EDGE_CONDITIONS` | `["edge-light","worker"]` | Packages name their entry for the Edge runtime with them. |
 | `VERCEL_EDGE_MODULES` | `["assert","async_hooks","buffer","events","util"]` | A fact of the runtime. |
 | `VERCEL_EDGE_BUNDLED` | `["constants","os","path","punycode","querystring","string…` | Which of its Node modules Bun has whole in JavaScript. |
+| `EXTENSION_NAME_MAX` | `75` | The browsers' limit for a manifest's `name`. The build warns. |
+| `EXTENSION_DESCRIPTION_MAX` | `132` | The browsers' limit for a `description`. The build warns. |
 | `TAURI_ANDROID_BODY` | `"Android's WebView does not pass on the body of a request…` | What an app on Android says of a request whose body the system drops. |
 | `OTLP_SEND_TIMEOUT` | `10000` | Bound the lifetime of a telemetry export when the collector stops responding. |
 | `OTLP_RETRY_STATUSES` | `[408,429,502,503,504]` | The OTLP/HTTP specification lists them. |
@@ -878,6 +883,7 @@ These can't be changed, and this is why.
 | `FAVICON_SIZES` | `[16,32,48]` | The sizes the platform asks for. |
 | `APPLE_TOUCH_ICON_SIZE` | `180` | The sizes the platform asks for. |
 | `PWA_ICON_SIZES` | `[192,512]` | The sizes the platform asks for. |
+| `EXTENSION_ICON_SIZES` | `[16,32,48,96,128]` | The sizes the platform asks for. |
 | `TAURI_ICON_SIZES` | `[32,128,256,512]` | The sizes the platform asks for. |
 | `TAURI_ICO_SIZES` | `[16,24,32,48,64,256]` | The sizes the platform asks for. |
 | `TAURI_ICNS_SIZES` | `[16,32,64,128,256,512,1024]` | The sizes the platform asks for. |

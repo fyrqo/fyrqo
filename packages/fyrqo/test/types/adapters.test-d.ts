@@ -51,6 +51,16 @@ import {
   platformContext as cloudflarePlatformContext,
 } from 'fyrqo/cloudflare'
 import { type Adapter, defineConfig } from 'fyrqo/config'
+import {
+  type ContentScript,
+  type ExtensionBrowser,
+  type ExtensionOptions,
+  type ExtensionPages,
+  extension,
+  type ManifestMembers,
+  type ManifestValue,
+} from 'fyrqo/extension'
+import { type MountOptions, mount } from 'fyrqo/extension/client'
 import { BUDGETS, measureSizes, type Size } from 'fyrqo/framework-sizes'
 import type { IpcTransport } from 'fyrqo/realtime'
 import type * as router from 'fyrqo/router'
@@ -107,6 +117,18 @@ expectTypeOf<StaticAdapterOptions>().toExtend<{
   origin?: string
   localeWorker?: boolean
 }>()
+expectTypeOf(extension()).toExtend<Adapter>()
+expectTypeOf(extension().runtimes).toEqualTypeOf<['ts']>()
+expectTypeOf<ExtensionBrowser>().toEqualTypeOf<'chrome' | 'firefox'>()
+expectTypeOf<keyof ExtensionPages>().toEqualTypeOf<
+  'popup' | 'options' | 'sidePanel' | 'newTab' | 'devtools'
+>()
+expectTypeOf<ContentScript>().toExtend<{ entry: string; matches: readonly string[] }>()
+expectTypeOf<ExtensionOptions['firefox']>().toEqualTypeOf<ManifestMembers | undefined>()
+expectTypeOf<ManifestMembers[string]>().toEqualTypeOf<ManifestValue | undefined>()
+expectTypeOf<ManifestValue>().toExtend<string | number | boolean | null | object>()
+expectTypeOf(mount).returns.toEqualTypeOf<() => void>()
+expectTypeOf<MountOptions>().toEqualTypeOf<{ parent?: Element; css?: string }>()
 expectTypeOf<TauriOptions>().toEqualTypeOf<{ dir?: string; tauriDir?: string }>()
 // @ts-expect-error the Docker port is a number
 rustAdapter({ docker: { port: '8080' } })

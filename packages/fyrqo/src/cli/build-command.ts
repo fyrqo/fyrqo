@@ -13,13 +13,14 @@ import type { RouteDef } from '#router'
 import { buildRules } from '#router/rules'
 import type { I18nOptions, RulesByPath } from '#spec'
 import { sharedInConfig } from './addresses.ts'
+import { browserFiles } from './browser-files.ts'
 import { type BuildResult, build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
 import type { Adapter, ConfigOverrides, ResolvedConfig } from './config.ts'
 import { findCrates, rustTarget } from './crates.ts'
 import { leavesRoutes, routesElsewhere } from './css-elsewhere.ts'
 import { missingStylesNotes, pageStyleCheck } from './css-missing.ts'
-import { tauriIcons } from './icons.ts'
+import { extensionIcons, type ResolvedIcon, tauriIcons } from './icons.ts'
 import { saidSchedules } from './job-apps.ts'
 import { foreignPages, isStatic as isStaticHost } from './languages/hosts.ts'
 import { LoadingReport } from './loading-report.ts'
@@ -192,6 +193,12 @@ const previewsWith =
     await generatePreviews({ root, workDir, clientDir, paths, options, log })
   }
 
+/** The icons an adapter can have drawn from `icon`. */
+const iconsFor = (icon: ResolvedIcon, root: string) => ({
+  tauri: (dir: string) => tauriIcons(icon, dir, root),
+  extension: (dir: string) => extensionIcons(icon, dir, root),
+})
+
 /** Every step of a build, with `output` as the output folder. */
 async function buildInto(
   output: Output,
@@ -215,6 +222,7 @@ async function buildInto(
   const rust = config.backend.runtime === 'rust'
   const adapter =
     config.adapter ?? (rust ? undefined : duoryn?.duorynAdapter()) ?? (await ownAdapter(rust))
+  for (const note of config.leftOut ?? []) log(note)
   const isStatic = isStaticHost({ adapter, backend: config.backend })
   const { serverEntry, clientDir } = result
   const schedules = await saidSchedules(config)
@@ -287,7 +295,8 @@ async function buildInto(
       prefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
       cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
     },
-    ...(icon ? { icons: { tauri: (dir: string) => tauriIcons(icon, dir, root) } } : {}),
+    ...(icon ? { icons: iconsFor(icon, root) } : {}),
+    browser: browserFiles(config, process.env, result.clientInputs),
     ...(previews ? { previews } : {}),
     backend: { runtime: rust ? 'rust' : 'ts' },
     images: {

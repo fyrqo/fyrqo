@@ -16,7 +16,8 @@
     "aws-lambda",
     "deno",
     "node",
-    "tauri"
+    "tauri",
+    "browser-extension"
   ],
   "homepage": "https://www.fyrqo.com",
   "bugs": "https://github.com/fyrqo/fyrqo/issues",
@@ -188,6 +189,14 @@
     "./adapters/vercel": {
       "types": "./dist/adapters/vercel/index.d.ts",
       "default": "./src/adapters/vercel/index.ts"
+    },
+    "./extension": {
+      "types": "./dist/targets/extension/index.d.ts",
+      "default": "./src/targets/extension/index.ts"
+    },
+    "./extension/client": {
+      "types": "./dist/targets/extension/client.d.ts",
+      "default": "./src/targets/extension/client.ts"
     },
     "./tauri": {
       "types": "./dist/targets/tauri/index.d.ts",
@@ -511,6 +520,14 @@
     "#store/*": {
       "types": "./dist/store/*.d.ts",
       "default": "./src/store/*.ts"
+    },
+    "#targets/extension": {
+      "types": "./dist/targets/extension/index.d.ts",
+      "default": "./src/targets/extension/index.ts"
+    },
+    "#targets/extension/*": {
+      "types": "./dist/targets/extension/*.d.ts",
+      "default": "./src/targets/extension/*.ts"
     },
     "#targets/tauri": {
       "types": "./dist/targets/tauri/index.d.ts",

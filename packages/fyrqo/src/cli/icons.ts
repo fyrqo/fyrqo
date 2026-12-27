@@ -17,6 +17,7 @@ import { dirname, extname, join, relative, resolve } from 'node:path'
 import {
   APPLE_TOUCH_ICON_SIZE,
   APPLE_TOUCH_PADDING,
+  EXTENSION_ICON_SIZES,
   FAVICON_SIZES,
   ICON_BACKGROUND,
   ICON_MIN_SOURCE,
@@ -270,6 +271,22 @@ export async function webIcons(
     },
   ])
   return { head, manifest }
+}
+
+/** A browser extension's icons in `dir`: transparent PNGs, `icon-<size>.png`. Returns the names by size. */
+export async function extensionIcons(
+  icon: ResolvedIcon,
+  dir: string,
+  root: string,
+): Promise<Record<string, string>> {
+  const draw = await source(icon, root)
+  mkdirSync(dir, { recursive: true })
+  const names: Record<string, string> = {}
+  for (const size of EXTENSION_ICON_SIZES) {
+    names[size] = `icon-${size}.png`
+    writeFileSync(join(dir, `icon-${size}.png`), await square(draw, size, 0, 'transparent'))
+  }
+  return names
 }
 
 /** The icon files `tauri.conf.json` lists (Tauri's own default set). */

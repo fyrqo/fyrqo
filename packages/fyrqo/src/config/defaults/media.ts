@@ -20,6 +20,8 @@ export const MASKABLE_PADDING = 0.1
 export const APPLE_TOUCH_PADDING = 0
 /** Smallest PNG source accepted, in pixels per side (an SVG is drawn at every size). */
 export const ICON_MIN_SOURCE = 512
+/** A browser extension's PNG icons: those Chrome and Firefox name, and the stores' one (128). */
+export const EXTENSION_ICON_SIZES = [16, 32, 48, 96, 128] as const
 /** Tauri desktop icons in `src-tauri/icons`: PNG sizes (`128x128@2x.png` is 256), and the sizes in `icon.ico` and `icon.icns`. */
 export const TAURI_ICON_SIZES = [32, 128, 256, 512] as const
 export const TAURI_ICO_SIZES = [16, 24, 32, 48, 64, 256] as const

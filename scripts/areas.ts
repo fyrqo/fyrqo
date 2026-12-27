@@ -165,6 +165,8 @@ export const AREAS = {
     // Whether browsers make pages ahead, for a server in another language.
     document: 'document.ts',
     'endpoint-answer': 'endpoint-answer.ts',
+    // Which `<script>` a browser runs.
+    inventory: 'inventory.ts',
     // Bodies that are kept, for the copies the build renders.
     'kept-body': 'kept-body.ts',
     rules: 'rules.ts',
@@ -200,6 +202,7 @@ export const AREAS = {
     rules: 'rules.ts',
   },
   'adapters/vercel': {},
+  'targets/extension': { client: 'client.ts' },
   'targets/tauri': { client: 'client.ts', init: 'init.ts' },
 } satisfies Record<string, Record<string, string>>
 

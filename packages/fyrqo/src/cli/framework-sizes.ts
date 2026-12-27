@@ -121,7 +121,9 @@ export const BUDGETS = {
   // 5.7 KB until a store in use took what the server changed when the next page came, in the fields that the visitor
   // had not changed and as `persist.source` says, and a page that is made for every visitor emptied no store (about
   // 50 B): +241 B, 5,789 → 6,030 B.
-  store: 5.89 * 1024,
+  // 5.89 KB until the shared keys had one more, for extensions. It is not in this code, but the minifier gives two of its
+  // functions each other's name: +6 B, 6,031 → 6,037 B, of the same length before compression.
+  store: 5.9 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
@@ -355,7 +357,12 @@ export async function measureSizes(): Promise<Size[]> {
       external,
       // What a production build defines in every browser module, so code for development or a server is measured as
       // shipped: dropped.
-      define: { ...builtInEnv(false), ...BROWSER_DEFINE, ...define },
+      define: {
+        ...builtInEnv(false),
+        ...BROWSER_DEFINE,
+        __FYRQO_PAGE_FILES__: 'false',
+        ...define,
+      },
       // `<Image>` is TSX: compiled as the build compiles islands.
       plugins: [
         fyrqoPlugin({ mode: 'dom', root: tmp }),

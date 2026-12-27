@@ -28,10 +28,6 @@ export const AREAS: Record<string, { about: string; paths: string[] }> = {
     about: '`bun create fyrqo` and its starter template',
     paths: ['packages/create-fyrqo/'],
   },
-  'extension target': {
-    about: 'the planned browser-extension target (type-checked, not built or tested yet)',
-    paths: ['packages/targets/extension/'],
-  },
   e2e: {
     about: 'the browser, adapter and runtime tests and their fixture apps',
     paths: ['e2e/'],
@@ -217,6 +213,10 @@ export const EXTERNAL: Record<string, { units: 'all' | 'rust' | 'e2e' | string[]
     why: 'rustc, Cargo, rustfmt and the installed targets (wasm32): the crates, the addon, the Rust builds of apps',
   },
   chrome: { units: 'e2e', why: 'the browser the e2e tests drive (CHROME_PATH) and its version' },
+  firefox: {
+    units: ['e2e:extension'],
+    why: 'the browser that loads the extension besides Chrome (FIREFOX_PATH) and its version',
+  },
   fonts: {
     units: 'e2e',
     why: 'the faces fontconfig gives the generic families: layout checks measure text',

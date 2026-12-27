@@ -50,3 +50,5 @@ export const RESOURCE_COPY = 'resource:'
 export const BUILD_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.build')
 /** What before-paint scripts hand to the page's runtime (`set` in `fyrqo/before-paint`, `bootValue`), on `globalThis`. */
 export const BOOT_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.boot')
+/** In a browser extension: the script that gives a page's address its file (`fyrqo/navigation` asks it). */
+export const PAGE_FILE_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.pageFile')

@@ -7,7 +7,7 @@
  *     still makes the back button close overlays.
  */
 import { NAV_STEP_TIMEOUT } from '#config/defaults-navigation'
-import { NAVIGATION_KEY } from '#config/keys'
+import { NAVIGATION_KEY, PAGE_FILE_KEY } from '#config/keys'
 import { dropPrefetched } from '#config/prefetched'
 import { getOwner, onCleanup, type ReadonlySignal, Signal } from '#core'
 import { leave } from './leave.ts'
@@ -49,6 +49,8 @@ export interface Entry {
 }
 
 declare const __FYRQO_BROWSER__: true | undefined
+/** Set by the build for a host that opens pages by file name (`Adapter.pageFiles`). */
+declare const __FYRQO_PAGE_FILES__: boolean | undefined
 
 interface Layer {
   onBack: () => void
@@ -144,9 +146,16 @@ export function afterNavigate(fn: (nav: Navigation) => void): () => void {
   return register(shared.after, fn)
 }
 
+/** The address of a page's file, as the first script of the page knows it. In a tab of `fyrqo dev` there is none. */
+function pageFile(href: string): string {
+  const file: unknown = Reflect.get(globalThis, PAGE_FILE_KEY)
+  return typeof file === 'function' ? String(file(href)) : href
+}
+
 /** Goes to `href`: a client navigation when the router runs, otherwise a normal page load. */
 export function navigate(href: string, options: NavigateOptions = {}): Promise<void> {
   if (shared.go) return shared.go(href, { ...options, type: 'code' })
+  if (typeof __FYRQO_PAGE_FILES__ !== 'undefined' && __FYRQO_PAGE_FILES__) href = pageFile(href)
   if (options.replace) location.replace(href)
   else location.assign(href)
   return Promise.resolve()
