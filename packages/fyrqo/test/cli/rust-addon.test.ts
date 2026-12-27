@@ -7,15 +7,23 @@ import { addonLoader } from '../../src/cli/rust-addon.ts'
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-addon-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
-/** Stands in for the addon: calls end in another order than they began, and one wake-up is for all of them. */
+/**
+ * Stands in for the addon: calls end in another order than they began, and one wake-up is for all of them. `hands` says
+ * how many calls came each time.
+ */
 const TOGETHER = `
+exports.hands = []
 exports.Calls = class {
   done = []
   wakes = 0
   constructor(wake) { this.wake = wake }
-  begin(id, name, args) {
-    this.done.unshift(...(name === 'fails' ? ['-' + id, 'no shelf 7'] : [String(id), args]))
-    if (this.done.length === 2) setTimeout(() => { this.wakes++; this.wake() }, 20).unref()
+  begin(calls) {
+    exports.hands.push(calls.length / 3)
+    for (let i = 0; i < calls.length; i += 3) {
+      const [id, name, args] = calls.slice(i, i + 3)
+      this.done.unshift(...(name === 'fails' ? ['-' + id, 'no shelf 7'] : [id, args]))
+    }
+    setTimeout(() => { this.wakes++; this.wake() }, 20).unref()
   }
   take() { return this.done.splice(0).concat() }
 }
@@ -46,6 +54,20 @@ test('each call gets its own result, and the process lives as long as one goes o
     const first = await Promise.all([told('a', [1]), told('fails', []), told('b', [{ x: 2 }])])
     console.log(JSON.stringify([...first, await told('c', [])]))`
   expect(await run('together', TOGETHER, code)).toEqual([[1], 'Error: no shelf 7', [{ x: 2 }], []])
+})
+
+test('the calls of one turn go to the addon together, also those of several requests', async () => {
+  const code = `
+    const { setTimeout: later } = await import('node:timers/promises')
+    const turn = () => new Promise((begun) => setImmediate(begun))
+    const request = async (n) => { await turn(); await call('a', [n]); return (await call('b', [n]))[0] }
+    const all = await Promise.all([1, 2, 3, 4, 5].map(request))
+    await later(1)
+    console.log(JSON.stringify([all, addon.hands]))`
+  expect(await run('turns', TOGETHER, code)).toEqual([
+    [1, 2, 3, 4, 5],
+    [5, 5],
+  ])
 })
 
 test('an addon that has only `call` is used as it is', async () => {

@@ -22,6 +22,7 @@ import { createServer, type Socket } from 'node:net'
 import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
+import { setImmediate } from 'node:timers'
 import { ENV_WORKERS, SERVER_RESERVE } from '#config/defaults'
 import {
   BESIDE_FRAME_BYTES,
@@ -395,8 +396,9 @@ export class Program {
     lane.load += job.cost
     if (lane.jobs.push(job) === 1) this.begins(lane, job)
     else this.watches()
-    // Those that are sent now go together.
-    if (lane.out.push(frame) === 1) queueMicrotask(() => flush(lane))
+    // The calls of all requests that came together go together: each write wakes the process, and costs the server more
+    // than all else about a short call.
+    if (lane.out.push(frame) === 1) setImmediate(() => flush(lane))
   }
 
   /** Looks after calls that are behind another one, while there are some. */

@@ -119,12 +119,20 @@ impl Calls {
         Self(Arc::new(Done { wake, woken: AtomicBool::new(false), all: Mutex::default() }))
     }
 
-    /// Calls the function on the addon's threads.
+    /// Calls functions on the addon's threads: the number of each call, the function and its arguments. JavaScript wakes
+    /// one thread for all of them, and that one the others.
     #[napi]
-    pub fn begin(&self, id: u32, name: String, args: String) {
-        let mut open = Open { id, out: Err(format!("\`{name}\` ended without a result")), done: self.0.clone() };
+    pub fn begin(&self, calls: Vec<String>) {
+        let done = self.0.clone();
         napi::bindgen_prelude::spawn(async move {
-            open.out = run(&name, &args).await;
+            let mut calls = calls.into_iter();
+            while let (Some(id), Some(name), Some(args)) = (calls.next(), calls.next(), calls.next()) {
+                let out = Err(format!("\`{name}\` ended without a result"));
+                let mut open = Open { id: id.parse().unwrap_or_default(), out, done: done.clone() };
+                napi::tokio::spawn(async move {
+                    open.out = run(&name, &args).await;
+                });
+            }
         });
     }
 
@@ -171,7 +179,7 @@ export const addonLoader = (
 ): string => `import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { setInterval } from 'node:timers'
+import { setImmediate, setInterval } from 'node:timers'
 import { WAIT_UNTIL_KEY } from '@fyrqo/config/keys'
 import { activeScope } from '@fyrqo/core/reactive'
 let addon
@@ -197,6 +205,13 @@ function load() {
 }
 let calls
 let last = 0
+/** The calls that go to the addon at the end of this turn, those of all requests that came together: waking a thread for each costs more than most functions do. */
+let next = []
+function begin() {
+  const all = next
+  next = []
+  calls.begin(all)
+}
 /** The calls that go on, by their number. */
 const open = new Map()
 /** Keeps the process while one does. */
@@ -220,7 +235,7 @@ function run(name, args) {
   last = (last % 0xffffffff) + 1
   return new Promise((resolve, reject) => {
     open.set(last, { resolve, reject })
-    calls.begin(last, name, args)
+    if (next.push(String(last), name, args) === 3) setImmediate(begin)
   })
 }
 export async function call(name, args) {
