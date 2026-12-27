@@ -22,6 +22,7 @@ const TYPES = `interface Cookies {
 }
 interface Ctx {
   params: { id: string }; url: URL; request: Request; cookies: Cookies
+  setHeader(name: string, value: string): void
 }\n`
 
 const SERVER = "import { error, json, redirect } from 'fyrqo/server'\n"
@@ -109,7 +110,7 @@ export const DELETE = () => new Response(null, { status: 204 })`,
   expect(code).toContain('["content-type", "x-a"]')
   expect(code).toContain('return Ok(emptyAnswer(204))')
   // Whoever keeps answers has to know that a cookie was in it, also of an error.
-  expect(code).toContain('var _sent = false')
+  expect(code).toContain('var _sent = nothingGiven()')
   expect(code).toContain('return Err(thrownFor(')
 }, 30_000)
 
@@ -128,7 +129,23 @@ test('an endpoint sets and deletes cookies', async () => {
     'setCookie("old", "", "; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/a; Secure; HttpOnly; SameSite=Lax")',
   )
   expect(code).toContain('setCookie("theme", "dark", "; Path=/; SameSite=Strict; Priority=High")')
-  expect(code).toContain('_sent = true')
+  expect(code).toContain('_sent.own = true')
+}, 30_000)
+
+test('an endpoint sets headers for any answer', async () => {
+  const { code, stays } = await compile([
+    `export const GET = (ctx: Ctx) => {
+  ctx.setHeader('X-Shop', ctx.params.id)
+  if (ctx.params.id === 'none') throw error(404, 'No shop')
+  return json(1)
+}`,
+    "export const GET = ({ setHeader }: Ctx) => { setHeader('x-a', '1'); return json(1) }",
+    "export const GET = (ctx: Ctx) => { ctx.setHeader('set-cookie', 'a=1'); return json(1) }",
+    "export const GET = (ctx: Ctx) => { ctx.setHeader('Connection', 'close'); return json(1) }",
+  ])
+  expect(stays.map(({ file }) => file.match(/api\/(\d)/)?.[1])).toEqual(['2', '3'])
+  expect(code).toContain('setHeader(_sent, "x-shop", ')
+  expect(code).toContain('return Err(thrownFor(("\\u0001404 " + "No shop"), _sent))')
 }, 30_000)
 
 test('cookies that JavaScript would refuse or give back, or that are worked out, stay there', async () => {

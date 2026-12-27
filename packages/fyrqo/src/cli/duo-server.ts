@@ -264,21 +264,21 @@ private fn beside(request: Request) -> Response uses ${uses} {
 
 /// What an endpoint threw, as an answer. The text of other errors is for the log alone.
 private fn thrown(route: Int, text: Text) -> Answer uses console, net {
-    let sent = text.startsWith("\\u0003")
-    let reason = if sent { text.slice(1) } else { text }
-${paged ? '    responseHeader("vary", "Accept")\n' : ''}    if reason.startsWith(${text(ANSWER)}) {
+    let error = thrownWith(text)
+    let reason = error.reason
+    if reason.startsWith(${text(ANSWER)}) {
         let end = reason.indexOf(" ")
         let status = parseInt(reason.slice(1, end)).getOr(500)
-        return madeFor(failure(status, title(status), reason.slice(end + 1)), sent)
+        return ${paged ? 'variedOnAccept(' : '('}madeFor(failure(status, title(status), reason.slice(end + 1)), error.given))
     }
     eprint("[fyrqo] route " + PATTERNS[route] + ": Error: " + reason.slice(1))
-    return madeFor(failure(500, title(500), "Something went wrong"), sent)
+    return ${paged ? 'variedOnAccept(' : '('}madeFor(failure(500, title(500), "Something went wrong"), error.given))
 }
 
 /// An answer of this program with its headers, and what the app's config adds to each or takes away.
 private fn own(request: Request, answer: Answer) -> Response uses net, console {
     var response = answer.response
-    let mine = answer.sent && ["GET", "HEAD"].contains(request.method)
+    let mine = answer.own && ["GET", "HEAD"].contains(request.method)
     for i in 0..answer.names.len {
         if ${listText(set.flatMap(([name, value]) => (value === null ? [name] : [])))}.contains(answer.names[i]) { continue }
         var value = answer.values[i]

@@ -2,7 +2,7 @@
  * What the Duoryn target can't have, besides what no portable code can (`targets/rules`). Where Duoryn would give
  * something else than JavaScript, the function stays JavaScript: a difference that nobody hears of is worse.
  */
-import { ANSWER_INIT, SET_COOKIE } from '../rust/request.ts'
+import { ANSWER_INIT, SET_COOKIE, SET_HEADER } from '../rust/request.ts'
 import {
   inEndpoint,
   inModule,
@@ -126,6 +126,7 @@ export const DUORYN = {
   ),
   answerInit: ANSWER_INIT,
   setCookie: SET_COOKIE,
+  setHeader: SET_HEADER,
   cookieAgain: refused(
     'reading a cookie after it was set',
     inEndpoint(

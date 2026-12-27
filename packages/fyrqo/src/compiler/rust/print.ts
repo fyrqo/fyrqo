@@ -154,6 +154,7 @@ export function rust(value: Value): string {
     case 'request':
     case 'answer':
     case 'setCookie':
+    case 'setHeader':
       throw new Error(`The walk refuses \`${value.op}\` for Rust.`)
   }
 }

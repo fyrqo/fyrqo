@@ -19,7 +19,7 @@ import {
 import type { HelperName } from './helpers.ts'
 import { named } from './names.ts'
 import { made, own } from './origin.ts'
-import { REQUEST, usesCookies } from './request.ts'
+import { changesAnswers, REQUEST } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { ends, indent, nameIn, statements } from './steps.ts'
 import { condition, written } from './values.ts'
@@ -519,8 +519,8 @@ function functionOnce(
   if (called.endpoint) params.unshift(`${REQUEST}: Asked`)
   const result = throws ? `Result<${p.typed(gives)}>` : p.typed(gives)
   const { takes, does } = fn.body
-  if (called.endpoint && usesCookies(p, fn.body)) p.sent = p.fresh('sent')
-  const lines = [...(p.sent ? [`var ${p.sent} = false`] : []), ...statements(p, takes)]
+  if (called.endpoint && changesAnswers(p, fn.body)) p.sent = p.fresh('sent')
+  const lines = [...(p.sent ? [`var ${p.sent} = nothingGiven()`] : []), ...statements(p, takes)]
   if ('gives' in does) lines.push(p.returned(does.gives))
   else {
     lines.push(...statements(p, does.steps))

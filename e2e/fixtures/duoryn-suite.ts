@@ -114,6 +114,28 @@ export const POST: EndpointHandler = ({ cookies }) => {
   cookies.set('__Host-id', 'a', { sameSite: 'strict' })
   return new Response(null, { status: 204 })
 }\n`,
+  'src/routes/api/head/+server.ts': `import { type EndpointHandler, error, json, redirect } from 'fyrqo/server'
+export const GET: EndpointHandler = (ctx) => {
+  const way = ctx.url.searchParams.get('way')
+  ctx.setHeader('X-Way', 'first')
+  ctx.setHeader('x-way', ctx.url.searchParams.get('say') ?? 'second')
+  ctx.setHeader('Vary', ctx.url.searchParams.get('vary') ?? 'Cookie')
+  for (const n of [1, 2, 3]) ctx.setHeader('x-n', String(n))
+  if (way === 'error') throw error(409, 'none')
+  if (way === 'broken') throw new Error('broken')
+  if (way === 'type') ctx.setHeader('content-type', 'text/csv')
+  ctx.setHeader('cache-control', 'max-age=60')
+  if (way === 'late') throw error(404, 'late')
+  if (way === 'away') throw redirect('/there')
+  if (way === 'empty') return new Response(null)
+  if (way === 'cookie') return json(ctx.cookies.get('a') ?? null)
+  if (way === 'own') return json(1, { headers: { 'x-way': 'mine', 'cache-control': 'no-store' } })
+  return new Response(null, { status: 200 })
+}
+export const POST: EndpointHandler = ({ setHeader }) => {
+  setHeader('x-a', 'é')
+  return json(1)
+}\n`,
   // More exact than `[id]`, and not compiled: it reads a header list.
   'src/routes/api/users/me/+server.ts': `${SERVER}export const GET: EndpointHandler = ({ request }) =>
   json(Object.fromEntries([...request.headers].filter(([name]) => !['host', 'connection'].includes(name))))\n`,
@@ -332,12 +354,14 @@ export const duorynSuite = (server: Behind, name: string): void =>
         ?.split(', ')
       expect(answers?.sort()).toEqual([
         'DELETE /api/text',
+        'GET /api/head',
         'GET /api/hello',
         'GET /api/jar',
         'GET /api/jar/late',
         'GET /api/jar/set',
         'GET /api/text',
         'GET /api/users/[id]',
+        'POST /api/head',
         'POST /api/jar/late',
         'POST /api/jar/set',
         'POST /api/order',
@@ -460,6 +484,17 @@ export const duorynSuite = (server: Behind, name: string): void =>
           [`/api/jar/set?way=${way}&out`, { headers: { cookie: 'seen=1' } }],
         ],
       ),
+      ...['error', 'broken', 'type', 'late', 'away', 'empty', 'cookie', 'own', 'other'].map(
+        (way): [string, RequestInit] => [`/api/head?way=${way}`, { headers: { cookie: 'a=1' } }],
+      ),
+      ...['é', '%E2%98%95', '%0Aa', 'a%0Ab', '', '%20'].map((say): [string] => [
+        `/api/head?say=${say}&way=late`,
+      ]),
+      ...['*', 'accept', 'a, ACCEPT ,b', '', 'Accept-Language'].map((vary): [string] => [
+        `/api/head?way=late&vary=${encodeURIComponent(vary)}`,
+      ]),
+      ['/api/head', post('')],
+      ['/api/head', { method: 'HEAD' }],
       ['/api/jar/set', { method: 'HEAD' }],
       ['/api/jar/set', post('')],
       ...['é☕ ;,%"\\\n', "aZ09-_.!~*'()", ''].map((add): [string] => [

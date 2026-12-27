@@ -70,6 +70,16 @@ export const SET_COOKIE = refused(
     "Write the name and the options where the cookie is set, as texts, `true` and `false`: `cookies.set('theme', theme, { path: '/', maxAge: 3600 })`. Only the value and `maxAge` may be worked out, and `expires` has no form here.",
 )
 
+/** Headers set on the context that a target with types has no form for. */
+export const SET_HEADER = refused(
+  '`setHeader` with a name that is worked out',
+  inEndpoint(
+    "import { json } from 'fyrqo/server'\nexport const GET = (ctx: { setHeader(name: string, value: string): void }) => {\n  const name = 'x-a'\n  ctx.setHeader(name, '1')\n  return json(1)\n}",
+  ),
+  () =>
+    "Write the name of the header where it is set: `ctx.setHeader('x-shop', name)`. Headers of the connection have no form here, and a cookie is set with `ctx.cookies.set()`.",
+)
+
 /** Whether each value may stand in the code as an option of a cookie. */
 const COOKIE_OPTIONS: Readonly<Record<string, (value: unknown) => boolean>> = {
   path: (value) => typeof value === 'string',
@@ -109,6 +119,16 @@ export function cookieCall(em: AnswerEmitter, e: Node, scope: Scope): Value | un
     rest: line.slice(written.length + 1),
     at: e.start,
   }
+}
+
+/** `ctx.setHeader('x-shop', name)` */
+export function headerCall(em: AnswerEmitter, e: Node, scope: Scope): Value | undefined {
+  if (behindContext(e.callee, scope) !== 'setHeader') return undefined
+  const [given, value, more] = e.arguments
+  const name = literalOf(given)
+  const known = typeof name === 'string' && /^[\w-]+$/.test(name) ? name.toLowerCase() : ''
+  if (!known || NOT_HERE.has(known) || !value || more) return em.fail(e, SET_HEADER())
+  return { op: 'setHeader', name: known, value: em.value(value, scope), at: e.start }
 }
 
 /** The options of a cookie as they are written, and the code of its `maxAge`. */

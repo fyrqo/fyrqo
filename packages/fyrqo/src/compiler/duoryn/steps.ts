@@ -25,7 +25,7 @@ import {
   type Tried,
   unread,
 } from './print.ts'
-import { cookieSet } from './request.ts'
+import { cookieSet, headerSet } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { asText, equals, iterated, math, type Of, truth } from './values.ts'
 import { wholeNumber, wholeSum } from './whole.ts'
@@ -108,6 +108,7 @@ function statement(p: Printer, step: Step): string[] {
       return set(p, step)
     case 'do':
       if (step.value.op === 'setCookie') return cookieSet(p, step.value)
+      if (step.value.op === 'setHeader') return headerSet(p, step.value)
       return step.value.op === 'undefined' ? [] : [`let _ = ${p.value(step.value).code}`]
     case 'if': {
       const test = p.test(step.test)

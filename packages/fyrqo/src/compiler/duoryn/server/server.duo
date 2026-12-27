@@ -663,19 +663,86 @@ fn setCookie(name: Text, value: Text, rest: Text) -> Result<Bool> uses net {
 }
 
 /// What an endpoint answers, with the headers that its code names, in small letters.
-/// `sent`: it was made after the code had found a cookie of the visitor.
-record Answer { response: Response, names: List<Text>, values: List<Bytes>, sent: Bool }
+record Answer { response: Response, names: List<Text>, values: List<Bytes>, own: Bool }
 
-fn madeFor(answer: Answer, sent: Bool) -> Answer {
+/// What the code of an endpoint has said so far of any answer: the headers of `ctx.setHeader`, and whether the answer is
+/// the visitor's own, as a cookie was read or set.
+record Given { own: Bool, names: List<Text>, values: List<Bytes> }
+
+fn nothingGiven() -> Given { return Given { own: false, names: emptyList<Text>(), values: emptyList<Bytes>() } }
+
+/// `ctx.setHeader(name, value)`: the last value of a name counts.
+fn setHeader(given: Given, name: Text, value: Text) -> Result<Given> {
+    let data = headerBytes(value)?
+    var out = given
+    let at = out.names.indexOf(name)
+    if at < out.names.len { out.values[at] = data } else {
+        out.names.push(name)
+        out.values.push(data)
+    }
+    return Ok(out)
+}
+
+/// `answer` with what was given for any. A header that the answer has itself stays.
+fn madeFor(answer: Answer, given: Given) -> Answer {
     var out = answer
-    out.sent = sent
+    out.own = given.own
+    for i in 0..given.names.len {
+        let name = given.names[i]
+        if name == "content-type" {
+            if out.response.contentType == "" { out.response.contentType = tryText(given.values[i]).getOr("application/octet-stream") }
+        } else {
+            if !answer.names.contains(name) {
+                out.names.push(name)
+                out.values.push(given.values[i])
+            }
+        }
+    }
     return out
 }
 
-/// The text of an error with the mark that it was thrown after a cookie was found.
-fn thrownFor(reason: Text, sent: Bool) -> Text { return if sent { "\u0003" + reason } else { reason } }
+/// An error of a route may be a page or JSON, as `accept` asks for it: caches have to know.
+fn variedOnAccept(answer: Answer) -> Answer {
+    var out = answer
+    let at = out.names.indexOf("vary")
+    if at == out.names.len {
+        out.names.push("vary")
+        out.values.push("Accept".asBytes())
+        return out
+    }
+    let vary = latin(out.values[at])
+    let listed = vary.split(",").map(name => name.trim().lower())
+    if !listed.contains("accept") && !listed.contains("*") { out.values[at] = headerBytes(if vary == "" { "Accept" } else { vary + ", Accept" }).getOr(out.values[at]) }
+    return out
+}
 
-private fn plain(response: Response) -> Answer { return Answer { response: response, names: emptyList<Text>(), values: emptyList<Bytes>(), sent: false } }
+/// The text of an error with what was given for any answer before it was thrown: a line for each header, and an empty one.
+fn thrownFor(reason: Text, given: Given) -> Text {
+    if !given.own && given.names.len == 0 { return reason }
+    var out = if given.own { "\u0003+" } else { "\u0003-" }
+    for i in 0..given.names.len { out += given.names[i] + ":" + latin(given.values[i]) + "\n" }
+    return out + "\n" + reason
+}
+
+record Thrown { reason: Text, given: Given }
+
+/// The error and what was given before it.
+fn thrownWith(text: Text) -> Thrown {
+    if !text.startsWith("\u0003") { return Thrown { reason: text, given: nothingGiven() } }
+    var given = nothingGiven()
+    given.own = text.slice(1, 2) == "+"
+    var rest = text.slice(2)
+    while !rest.startsWith("\n") {
+        let end = rest.indexOf("\n")
+        let colon = rest.indexOf(":")
+        given.names.push(rest.slice(0, colon))
+        given.values.push(headerBytes(rest.slice(colon + 1, end)).getOr(bytes(0)))
+        rest = rest.slice(end + 1)
+    }
+    return Thrown { reason: rest.slice(1), given: given }
+}
+
+private fn plain(response: Response) -> Answer { return Answer { response: response, names: emptyList<Text>(), values: emptyList<Bytes>(), own: false } }
 
 /// `json(value, { status })`
 fn jsonAnswer(status: Int, body: Text) -> Answer {

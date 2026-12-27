@@ -170,6 +170,8 @@ export type Value =
   /** What an endpoint answers, for a target with types. */
   | Answer
   | SetCookie
+  /** `ctx.setHeader(name, value)`, for a target with types: a name in small letters. */
+  | { op: 'setHeader'; name: string; value: Value; at: number }
   /** Code that has no operation here yet: the Rust of it. */
   | { op: 'rust'; code: string }
 

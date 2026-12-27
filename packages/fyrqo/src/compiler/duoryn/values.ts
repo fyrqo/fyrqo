@@ -130,7 +130,8 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
     case 'answer':
       return answered(p, value)
     case 'setCookie':
-      return p.refuse(DUORYN.builtin('the result of cookies.set()'))
+    case 'setHeader':
+      return p.refuse(DUORYN.builtin('the result of cookies.set() or setHeader()'))
     case 'rust':
       return p.refuse(DUORYN.unfinished())
   }
