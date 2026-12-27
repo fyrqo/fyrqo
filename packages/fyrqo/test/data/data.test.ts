@@ -2,12 +2,21 @@ import { expect, spyOn, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { memoryFiles } from '../../src/cli/testing/context.ts'
 import {
   IDEMPOTENCY_KV_PREFIX,
   IDEMPOTENCY_MAX_BYTES,
   IDEMPOTENCY_MAX_ENTRIES,
 } from '../../src/config/defaults.ts'
-import { createData, fsFiles, kvCache, memoryKv, sqlite, sqliteKv } from '../../src/data/index.ts'
+import {
+  createData,
+  fsFiles,
+  kvCache,
+  memoryKv,
+  r2,
+  sqlite,
+  sqliteKv,
+} from '../../src/data/index.ts'
 import { idempotencyCode } from '../../src/server/idempotency.ts'
 import { fakeKv, fakeR2 } from './fakes.ts'
 
@@ -236,10 +245,19 @@ for (const [name, make] of [
   })
 }
 
-test('fs files: keys stay inside the folder', async () => {
-  const files = fsFiles(mkdtempSync(join(tmpdir(), 'fyrqo-files-')))
-  for (const key of ['../x', '/etc/passwd', 'a/../b', 'a\\b', '', 'a//b', '.fyrqo-meta/x'])
-    await expect(files.put(key, 'x')).rejects.toThrow('ctx.files: invalid key')
+test('files: every driver refuses the keys that are no path inside the store', async () => {
+  const FILES = fakeR2()
+  for (const files of [
+    fsFiles(mkdtempSync(join(tmpdir(), 'fyrqo-files-'))),
+    r2(() => ({ FILES }), 'FILES'),
+    memoryFiles(),
+  ])
+    for (const key of ['../x', '/etc/passwd', 'a/../b', 'a\\b', '', 'a//b', '.fyrqo-meta/x']) {
+      const refused = 'ctx.files: invalid key'
+      await expect(files.put(key, 'x')).rejects.toThrow(refused)
+      await expect(files.get(key)).rejects.toThrow(refused)
+      await expect(files.delete(key)).rejects.toThrow(refused)
+    }
 })
 
 test('ctx.files is off unless configured; unknown drivers are refused', async () => {

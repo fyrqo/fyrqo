@@ -49,7 +49,7 @@ import { appChannels, appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
 import { fromThrown, renderPage } from './pages.ts'
-import { field, platformEnv, watchBody } from './platform.ts'
+import { field, platformEnv, prerenders, watchBody } from './platform.ts'
 import { rateLimitCode } from './rate-limit.ts'
 import {
   clientAddress,
@@ -705,7 +705,7 @@ export function createAppHandler(app: App): Handler {
           request,
           page,
           response,
-          field(platform, 'allowLocaleCookie') !== false,
+          field(platform, 'allowLocaleCookie') !== false && !prerenders({ request, platform }),
         )
       }
       if (reports && checkPage) reportChanges(app, reports, checkPage, request, response, platform)

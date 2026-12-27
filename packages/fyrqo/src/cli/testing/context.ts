@@ -1,7 +1,7 @@
 import { SQLITE_PATH } from '#config/defaults'
 import { canonicalPath } from '#config/paths'
 import type { FileStore, StoredFile } from '#data'
-import { memoryKv, sqlite } from '#data'
+import { memoryKv, safeKey, sqlite } from '#data'
 import { sendersBy } from '#realtime/senders'
 import type {
   AppDatabase,
@@ -33,7 +33,7 @@ export function memoryFiles(): FileStore {
   let version = 0
   return {
     async get(key) {
-      const f = files.get(key)
+      const f = files.get(safeKey(key))
       if (!f) return null
       const body = new Response(f.bytes).body ?? new ReadableStream()
       const stored: StoredFile = {
@@ -47,17 +47,18 @@ export function memoryFiles(): FileStore {
       return stored
     },
     async put(key, body, options = {}) {
+      const name = safeKey(key)
       const bytes = await new Response(
         body instanceof Uint8Array ? body.slice() : body,
       ).arrayBuffer()
-      files.set(key, {
+      files.set(name, {
         bytes,
         etag: `"${++version}"`,
         ...(options.type ? { type: options.type } : {}),
       })
     },
     async delete(key) {
-      files.delete(key)
+      files.delete(safeKey(key))
     },
     async list(prefix = '') {
       return [...files.keys()].filter((k) => k.startsWith(prefix)).sort()

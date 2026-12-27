@@ -16,7 +16,7 @@ fn preference(o: &I18nOptions, ctx: &Ctx, result: &Resolution) -> Option<HeaderV
         || result.matched != "country"
         || ctx.method != Method::GET
         || !ctx.platform.allow_locale_cookie()
-        || ctx.header(crate::defaults::PRERENDER_HEADER).is_some()
+        || ctx.prerenders()
         || ctx.header("sec-fetch-dest").is_some_and(|s| !s.is_empty() && s != "document")
         || negotiate(ctx.header("accept"), &["text/html", "application/json"]) != Some(0)
         || crawler_among(o.crawlers.as_deref(), ctx.header("user-agent"), Some("*"))

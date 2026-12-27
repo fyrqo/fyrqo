@@ -3,9 +3,11 @@
  * adapters ship it. Each server has a process group of its own, so a test can signal all of it, as a service manager
  * does. A test file that starts any says `afterAll(endProcesses)`.
  */
+
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { freePort } from '../../../../scripts/local-server.ts'
 
 export type Runtime = 'bun' | 'node' | 'deno'
 
@@ -25,19 +27,14 @@ const hosts = join(import.meta.dir, '..', '..', 'src', 'serve', 'hosts')
 const groups = new Set<number>()
 const folders = new Set<string>()
 
+export { freePort }
+
 /** Ends every process that a file's tests started, and removes their scripts. */
 export function endProcesses(): void {
   for (const pid of groups) killAll(pid, 'SIGKILL')
   for (const dir of folders) rmSync(dir, { recursive: true, force: true })
   groups.clear()
   folders.clear()
-}
-
-/** A port the OS gives: one picked at random can be held by an outgoing connection. */
-export function freePort(): number {
-  const probe = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
-  probe.stop(true)
-  return probe.port
 }
 
 /**

@@ -39,6 +39,21 @@ function fromJson(response: Response): boolean {
   return jsonType.includes(';charset=') && response.headers.get('content-type') === jsonType
 }
 
+const copies = new WeakSet<Request>()
+
+/** Marks a request of the server's own for a page it keeps a copy of. */
+export function forCopy(request: Request): Request {
+  copies.add(request)
+  return request
+}
+
+/**
+ * Whether the answer is to be a whole page that everybody gets: the build writes a file (it says so in the platform it
+ * passes, `prerender`), or the server a copy. Nothing in a request says it, so no visitor can.
+ */
+export const prerenders = (of: { request: Request; platform?: unknown }): boolean =>
+  field(of.platform, 'prerender') === true || copies.has(of.request)
+
 /** What a host's platform has for every request alike: `env`, `waitUntil`, Fyrqo's server's timer; Netlify's site. */
 const HOST_FIELDS = ['env', 'host', 'timer', 'waitUntil', 'account', 'deploy', 'server', 'site']
 /** The same of its execution context. A Worker's `props` and a Lambda's `identity` and `clientContext` are the caller's. */

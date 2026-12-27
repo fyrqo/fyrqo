@@ -644,9 +644,9 @@ async function i18nOnly(): Promise<void> {
     const path = `/${code}`
     const file = `${code || 'index'}.html`
     const written = normalize(readFileSync(join(dist, 'client', file), 'utf8'))
-    const res = await handler(
-      new Request(`http://localhost${path}`, { headers: { ...html, 'x-fyrqo-prerender': '1' } }),
-    )
+    const res = await handler(new Request(`http://localhost${path}`, { headers: html }), {
+      prerender: true,
+    })
     const same = written === normalize(await res.text())
     console.log(`${same ? '✓' : '✗'} prerendered ${file}`)
     if (!same) failed++
@@ -698,9 +698,7 @@ async function basicOnly(): Promise<void> {
   const file = normalize(readFileSync(join(dist, 'client', 'about.html'), 'utf8'))
   const tsAbout = normalize(
     await (
-      await handler(
-        new Request('http://localhost/about', { headers: { ...html, 'x-fyrqo-prerender': '1' } }),
-      )
+      await handler(new Request('http://localhost/about', { headers: html }), { prerender: true })
     ).text(),
   )
   console.log(`${file === tsAbout ? '✓' : '✗'} prerendered about.html`)
@@ -711,11 +709,9 @@ async function basicOnly(): Promise<void> {
     const written = existsSync(at) ? normalize(readFileSync(at, 'utf8')) : '(missing)'
     const ts = normalize(
       await (
-        await handler(
-          new Request(`http://localhost/titles/${slug}`, {
-            headers: { ...html, 'x-fyrqo-prerender': '1' },
-          }),
-        )
+        await handler(new Request(`http://localhost/titles/${slug}`, { headers: html }), {
+          prerender: true,
+        })
       ).text(),
     )
     console.log(`${written === ts ? '✓' : '✗'} prerendered titles/${slug}.html`)
