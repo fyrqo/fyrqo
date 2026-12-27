@@ -126,11 +126,10 @@ describe('what compiles', () => {
       result({
         'package.json': TS,
         'src/index.ts': "import { ok } from './b.ts'\nexport const a = (s: string) => ok(s)",
-        'src/b.ts': 'export const ok = (s: string): boolean =>\n  /a/.test(s)',
+        'src/b.ts': 'export const ok = (s: string): boolean =>\n  /a/y.test(s)',
       }),
     ).toEqual({
-      javascript:
-        'src/b.ts:2: Regular expressions are not portable: use string methods (`includes`, `startsWith`, `split`, `replaceAll`).',
+      javascript: 'src/b.ts:2: A regular expression with the flag `y` is not portable.',
     })
   })
 
