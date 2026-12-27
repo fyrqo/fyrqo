@@ -45,7 +45,7 @@ import {
   settle,
 } from './render-context.ts'
 
-export { mergeProps } from '#core'
+export { mergeProps, props } from './props.ts'
 export {
   collectState,
   type IslandStrategy,

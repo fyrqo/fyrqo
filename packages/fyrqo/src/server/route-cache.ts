@@ -1,6 +1,7 @@
 /** Shared rendering of cacheable pages and endpoints, including CDN invalidation. */
 import { readEnv } from '#config'
 import { CACHE_GUARDED, CACHE_MAX_ENTRIES, CACHE_PAGE, REVALIDATE_STALE } from '#config/defaults'
+import { readLate } from '#config/read-late'
 import {
   derivedCacheControl,
   type EndpointModule,
@@ -43,6 +44,16 @@ function storeOf(cache: AppOptions['cache'], bindings: () => Record<string, unkn
   return cacheStore(cache?.store, bindings, cache?.maxEntries ?? CACHE_MAX_ENTRIES)
 }
 
+/** What few renders read, and what is the app's or the host's own. */
+const withShared = readLate<
+  { ctx: RequestContext; id: () => string },
+  Pick<RequestContext, 'requestId' | 'jobs' | 'channels'>
+>({
+  requestId: ({ id }) => id(),
+  jobs: ({ ctx }) => ctx.jobs,
+  channels: ({ ctx }) => ctx.channels,
+})
+
 /**
  * `ctx` for a shared copy: the copy is for everyone, so nothing of the visitor who caused it gets in. The request
  * has no cookie or other header of theirs, and `locals` is empty (the hooks filled it for that visitor). What
@@ -64,7 +75,7 @@ function shared(
     return id
   }
   const locals = requestLocals()
-  const copy: RequestContext = withPluginValues({
+  const own: Omit<RequestContext, 'requestId' | 'jobs' | 'channels'> = {
     request,
     url: new URL(url),
     path: ctx.path,
@@ -74,9 +85,6 @@ function shared(
     locale: ctx.locale,
     platform: hostPlatform(sharedPlatform(ctx.platform)),
     tls: platformTls(undefined),
-    get requestId() {
-      return idOf()
-    },
     audit: (event, details = {}) => writeAudit(event, details, idOf(), null, locals, undefined),
     defer: ctx.defer,
     kv: ctx.kv,
@@ -84,17 +92,12 @@ function shared(
     files: ctx.files,
     kvs: ctx.kvs,
     dbs: ctx.dbs,
-    get jobs() {
-      return ctx.jobs
-    },
-    get channels() {
-      return ctx.channels
-    },
     locals,
     setHeader: headerSetter(headers),
     cookies: createCookies(request, headers),
     session: nobodysSession,
-  })
+  }
+  const copy: RequestContext = withPluginValues(withShared(own, { ctx, id: idOf }))
   keepInner(copy, { headers: { all: headers }, loaded: undefined })
   return copy
 }

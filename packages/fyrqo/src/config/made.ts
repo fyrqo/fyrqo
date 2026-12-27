@@ -4,8 +4,8 @@
  */
 import { MADE_KEY } from './keys-server.ts'
 
-/** The file it is made of, or `true` for anything else that is all there: a text, bytes, a form, nothing. */
-type Made = Blob | true
+/** The file or the text it is made of, or `true` for anything else that is all there: bytes, a form, nothing. */
+type Made = Blob | string | true
 
 /** The type the standard gives a text, for a process whose answers another server sends (`noteResponses`). */
 export const standardText = (): string => 'text/plain;charset=UTF-8'
@@ -27,7 +27,7 @@ export function noteResponses(typeOf?: (text: string) => string | undefined): ()
   if (MADE_KEY in Native && !typeOf) return () => {}
   const note = <R extends Noted>(response: R, body: unknown): R => {
     if (body instanceof ReadableStream) return response
-    response[MADE_KEY] = body instanceof Blob ? body : true
+    response[MADE_KEY] = body instanceof Blob || (typeof body === 'string' && body) ? body : true
     if (typeOf && typeof body === 'string' && !response.headers.has('content-type')) {
       const type = typeOf(body)
       if (type) response.headers.set('content-type', type)

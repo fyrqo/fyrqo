@@ -5,6 +5,7 @@
  */
 import process from 'node:process'
 import { hasMethods } from '#config/guards'
+import { readLate } from '#config/read-late'
 import type { Jobs } from '#jobs'
 import { NOT_SERVED, noChannels, noSender, type ServerChannels, sendersBy } from '#realtime/senders'
 import {
@@ -70,40 +71,35 @@ const kvOf = ({ ask }: Program, name?: string): object => ({
 const NO_TRANSACTION =
   'a transaction holds the connection of the program, which JavaScript beside it has not. Use `batch`, or do it in code that compiles.'
 
-const dbOf = ({ ask }: Program, dialect: unknown, name?: string): object => ({
-  query: (sql: string, params: readonly unknown[] = []) => ask('db.query', name, sql, params),
-  run: (sql: string, params: readonly unknown[] = []) => ask('db.run', name, sql, params),
-  batch: (statements: readonly unknown[]) => ask('db.batch', name, statements),
-  ...(dialect === undefined ? {} : { dialect }),
-  // Code that looks for it would do without, and lose what it is for.
-  get transaction(): never {
-    return never(`ctx.${name === undefined ? 'db' : `dbs.${name}`}.transaction`, NO_TRANSACTION)
-  },
+/** Code that looks for it would do without, and lose what it is for. */
+const withTransaction = readLate<{ db: string }, { transaction: never }>({
+  transaction: ({ db }) => never(`ctx.${db}.transaction`, NO_TRANSACTION),
 })
+const dbOf = ({ ask }: Program, dialect: unknown, name?: string): object => {
+  const own = {
+    query: (sql: string, params: readonly unknown[] = []) => ask('db.query', name, sql, params),
+    run: (sql: string, params: readonly unknown[] = []) => ask('db.run', name, sql, params),
+    batch: (statements: readonly unknown[]) => ask('db.batch', name, statements),
+    ...(dialect === undefined ? {} : { dialect }),
+  }
+  return withTransaction(own, { db: name === undefined ? 'db' : `dbs.${name}` })
+}
 
 const TEXT_ONLY = 'only its text comes from the program (`text()`, `json()`)'
 
+const onlyText = (field: string) => (): never => never(`ctx.files.get(…).${field}`, TEXT_ONLY)
+const withoutBytes = readLate<object, Record<'body' | 'size' | 'type' | 'etag', never>>({
+  body: onlyText('body'),
+  size: onlyText('size'),
+  type: onlyText('type'),
+  etag: onlyText('etag'),
+})
 const filesOf = ({ ask }: Program): object => ({
   async get(key: string) {
     const text = await ask('files.text', key)
     if (typeof text !== 'string') return null
-    const only = (field: string): never => never(`ctx.files.get(…).${field}`, TEXT_ONLY)
-    return {
-      text: async () => text,
-      json: async (): Promise<unknown> => JSON.parse(text),
-      get body() {
-        return only('body')
-      },
-      get size() {
-        return only('size')
-      },
-      get type() {
-        return only('type')
-      },
-      get etag() {
-        return only('etag')
-      },
-    }
+    const file = { text: async () => text, json: async (): Promise<unknown> => JSON.parse(text) }
+    return withoutBytes(file, file)
   },
   async put(key: string, body: unknown, options?: { type?: string }) {
     if (typeof body !== 'string')

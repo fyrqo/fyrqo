@@ -357,7 +357,7 @@ describe('ssr mode', () => {
   test('handles innerHTML, spread and self-closing elements', () => {
     const { code } = ssr('export const A = (p) => <div {...p} innerHTML={p.html} />')
     expect(code).toContain(
-      '_$ssrTag("div", _$mergeProps(p, { get innerHTML() { return p.html } }))',
+      '_$ssrTag("div", _$mergeProps(p, _$props("*innerHTML", { innerHTML: () => p.html })))',
     )
   })
 

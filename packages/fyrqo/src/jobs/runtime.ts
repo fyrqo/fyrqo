@@ -13,6 +13,7 @@ import {
 import { JOBS_LEASE_MARGIN, JOBS_NOTE_PAUSE } from '#config/defaults-jobs'
 import { duration } from '#config/duration'
 import { logLine } from '#config/log'
+import { readLate } from '#config/read-late'
 import { startTimer } from '#config/timer'
 import { type Data, type Database, deferredDb } from '#data'
 import { resolveSchema } from '#openapi'
@@ -176,6 +177,11 @@ function defaultLog(dev: boolean): (e: JobEvent, platform: unknown) => void {
 const jsonBytes = (value: unknown): number =>
   value === undefined ? 0 : new TextEncoder().encode(JSON.stringify(value)).byteLength
 
+const withChannels = readLate<
+  { o: JobsRuntimeOptions; platform: unknown },
+  Pick<JobContext, 'channels'>
+>({ channels: ({ o, platform }) => o.channels?.(platform) ?? noChannels })
+
 function runContext(
   o: JobsRuntimeOptions,
   job: JobRecord,
@@ -185,17 +191,17 @@ function runContext(
   client: JobsRuntime['client'],
 ): JobContext {
   const requestId = job.requestId ?? job.id
-  return {
-    job: jobInfo(job, spec),
-    requestId,
-    platform: hostPlatform(platform),
-    ...contextStores(o.data),
-    jobs: client(platform, requestId),
-    get channels() {
-      return o.channels?.(platform) ?? noChannels
+  return withChannels(
+    {
+      job: jobInfo(job, spec),
+      requestId,
+      platform: hostPlatform(platform),
+      ...contextStores(o.data),
+      jobs: client(platform, requestId),
+      signal,
     },
-    signal,
-  }
+    { o, platform },
+  )
 }
 
 /** The jobs runtime of an app. */
