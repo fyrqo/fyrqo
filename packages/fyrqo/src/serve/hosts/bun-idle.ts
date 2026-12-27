@@ -8,10 +8,13 @@ import type { Deployed } from '../args.ts'
 import { type BunServer, endReads, timeReads } from './bun-reads.ts'
 
 export interface IdleLimit {
-  /** A request came in: the handler may take its time, the request's body may not. */
-  begin(request: Request, srv: BunServer): void
-  /** The answer is about to go out, a `file` or another: after it, the client may not be silent for long. */
-  end(request: Request, srv: BunServer, file?: boolean): void
+  /** A request came in: the handler may take its time, the request's body may not. Gives the size of the body. */
+  begin(request: Request, srv: BunServer): number
+  /**
+   * The answer is about to go out, a `file` or another: after it, the client may not be silent for long. `size`: what
+   * `begin` gave.
+   */
+  end(request: Request, srv: BunServer, size: number, file?: boolean): void
   /**
    * Whether a request that is answered at once needs neither: nobody waits, for a body or for the app, and Bun begins
    * each request with the limit that `end` would set. `out` in place of `end` then.
@@ -92,6 +95,7 @@ export function idleLimit(limits: Deployed['limits'], idle: number, secure: bool
   /** Has the limit of an answer renewed for as long as it goes out. */
   const follow = (request: Request, srv: BunServer, file: boolean): void => {
     if (idle === 0) return
+    if (answered.length + files.length >= MANY) look(srv)
     if (file) files.push(request)
     else answered.push(request)
     if (checks) return
@@ -100,15 +104,14 @@ export function idleLimit(limits: Deployed['limits'], idle: number, secure: bool
   }
   return {
     begin(request, srv) {
-      if (answered.length + files.length > 0) look(srv)
       const size = bodySize(request)
       const small = !secure && size <= SMALL
       // On plain HTTP Bun lifts the limit itself, when it has the whole body.
       srv.timeout(request, small && size > 0 ? forBody : 0)
       if (!small) timeReads(request, srv, forBody)
+      return size
     },
-    end(request, srv, file = false) {
-      const size = bodySize(request)
+    end(request, srv, size, file = false) {
       if (secure || size > SMALL) endReads(request)
       // The client may still send a body that nobody reads: it gets the time that takes.
       const rest = Math.min(Math.ceil(size / SLOWEST), forBody || LONGEST)
@@ -116,10 +119,7 @@ export function idleLimit(limits: Deployed['limits'], idle: number, secure: bool
       follow(request, srv, file)
     },
     spares: (request) => !secure && (request.method === 'GET' || request.method === 'HEAD'),
-    out(request, srv, file) {
-      if (answered.length + files.length >= MANY) look(srv)
-      follow(request, srv, file)
-    },
+    out: follow,
   }
 }
 
