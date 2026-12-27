@@ -1,11 +1,26 @@
 /** Which functions of a module that the compiler has written can take long. */
 
 const TEXTS = /"(?:\\.|[^"\\])*"/g
-/** A loop over a list that only computes: it takes as long as reading the list did. */
-const SHORT_LOOP = /\bfor \w+ in [A-Za-z_]\w*(?:\.\w+)* \{[^(){}]*\}/g
-const REPEATS = /\b(?:for|while)\b|=>/
-/** Functions of `.duo` files, by the name of what calls them (`cli/duo-server.ts`). */
-const OF_DUO = /\bd\d+_\w+\(/
+/** What repeats something: a loop, and a function that is given away, as nobody knows how often that is called. */
+const REPEATS = /\b(?:for|while|loop)\b|=>/
+/** What is called: a name with `(` behind it, maybe with types between them, or a value that is a function. */
+const CALLS = /(?:\b([A-Za-z_]\w*)(?:<[\w<>, ]*>)?|[)\]}>])\s*\(/g
+/** Words before a `(` that call nothing. */
+const WORDS = new Set(['else', 'if', 'in', 'match', 'return'])
+/** More code than this, with what it calls counted at each call, is more than a few steps. */
+const LONGEST = 50_000
+
+/**
+ * What is over soon with any argument: a few steps, or one look at a text or list that is there already. Whatever is not
+ * here counts as long. So nothing is that searches, sorts, cuts or repeats (`.contains()`, `.repeat()`), as the time for
+ * those can be a product of two lengths.
+ */
+const SHORT = new Set(
+  `Ok Err Some None emptyList getOr toFloat toInt floor ceil abs max min floatText intText toJson join
+  js_number js_flag js_true js_sure js_never js_fixed js_round js_trunc js_sign js_rest js_max js_min js_integer js_json
+  jsonAnswer textAnswer emptyAnswer redirected failure withHeaders madeFor nothingGiven setHeader setCookie thrownFor
+  askedParam askedQuery askedHeader askedCookie wholeNumber`.split(/\s+/),
+)
 
 /** The functions and constants of `code` by their name. */
 function partsOf(code: string): Map<string, string> {
@@ -16,24 +31,31 @@ function partsOf(code: string): Map<string, string> {
 }
 
 /**
- * Tells whether a call of the function `name` of `code` can take long: it repeats something, calls itself, or calls a
- * function of a `.duo` file, also through others. One that does not is over after as many steps as it has.
+ * Tells whether a call of the function `name` of `code` can take long. It says no only for what is surely short: a
+ * function that repeats nothing, does not call itself, and calls only what is short, also through others.
  */
 export function lastingIn(code: string): (name: string) => boolean {
   const parts = partsOf(code.replace(TEXTS, '""'))
-  const known = new Map<string, boolean>()
-  const lasts = (name: string): boolean => {
+  const known = new Map<string, number>()
+  /** How much code runs at most. */
+  const size = (name: string): number => {
     const before = known.get(name)
     if (before !== undefined) return before
     // Until it is known otherwise: whoever comes here again meanwhile calls itself.
-    known.set(name, true)
-    const text = (parts.get(name) ?? '').replace(/^.*?\b(?:fn|const) \w+/, '')
-    const found =
-      REPEATS.test(text.replace(SHORT_LOOP, '')) ||
-      OF_DUO.test(text) ||
-      [...text.matchAll(/\b[A-Za-z_]\w*\b/g)].some(([word]) => parts.has(word) && lasts(word))
-    known.set(name, found)
-    return found
+    known.set(name, Number.POSITIVE_INFINITY)
+    const part = parts.get(name)
+    // Without its own name and the types, which stand before the first `{` or `=`.
+    const text = part?.slice(part.search(/[{=]/)) ?? ''
+    const strange = [...text.matchAll(CALLS)].some(
+      ([, called = '']) => !(WORDS.has(called) || SHORT.has(called) || parts.has(called)),
+    )
+    let all = part === undefined || REPEATS.test(text) || strange ? Number.POSITIVE_INFINITY : 0
+    all += text.length
+    // Also what is only named: a constant is worked out, and a function may be called later.
+    for (const [word] of text.matchAll(/\b[A-Za-z_]\w*\b/g))
+      if (parts.has(word) && !SHORT.has(word)) all += size(word)
+    known.set(name, all)
+    return all
   }
-  return lasts
+  return (name) => size(name) > LONGEST
 }

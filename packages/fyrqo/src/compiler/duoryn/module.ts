@@ -7,7 +7,7 @@
 import { relative, sep } from 'node:path'
 import { askTypes, type Types } from '../targets/checker.ts'
 import type { PortableError } from '../targets/errors.ts'
-import { NEVER } from '../targets/types.ts'
+import { NEVER, type Type } from '../targets/types.ts'
 import { mayChange } from './changes.ts'
 import { type DuoFunction, endpointsOf, type InputPart } from './endpoint.ts'
 import { type HelperName, helperCode } from './helpers.ts'
@@ -20,6 +20,7 @@ import {
   functionCode,
   type RecordName,
   recordCode,
+  typeCode,
 } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { questionsOf } from './scan.ts'
@@ -197,7 +198,17 @@ export interface Endpoint {
   readonly method: string
   /** Its function, which takes the request and then `inputs`, each made by its `taker`. */
   readonly name: string
-  readonly inputs: readonly { readonly part: InputPart; readonly taker: string }[]
+  readonly inputs: readonly EndpointInput[]
+}
+
+/** A checked input of an endpoint. */
+export interface EndpointInput {
+  readonly part: InputPart
+  /** The function that makes it of checked JSON. */
+  readonly taker: string
+  readonly type: Type
+  /** What Duoryn calls the type, and those in it: `typeCode()`. */
+  readonly named: (type: Type) => string
 }
 
 /** The endpoints of a server, and all functions, records and constants that they need. */
@@ -278,10 +289,11 @@ class ModuleText {
       if (!known || unit.stays.has(name)) continue
       whole =
         unit.attempt(name, () => {
-          const inputs = (known.inputs ?? []).map(({ part, at }, i) => ({
-            part,
-            taker: takers.taker(known.params[i] ?? NEVER, at),
-          }))
+          const inputs = (known.inputs ?? []).map(({ part, at }, i) => {
+            const type = known.params[i] ?? NEVER
+            const taker = takers.taker(type, at)
+            return { part, taker, type, named: (of: Type) => typeCode(this.around(unit), of) }
+          })
           const called = this.around(unit).called(unit.path(name), known.fn.at)
           endpoints.push({ file: unit.source.file, method, name: called.name, inputs })
           open.add(unit.path(name))

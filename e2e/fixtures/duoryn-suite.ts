@@ -21,6 +21,7 @@ import { join, resolve } from 'node:path'
 import { thisSystem } from '../../packages/fyrqo/src/cli/languages/systems.ts'
 import { linkFyrqo, projects, TSCONFIG } from '../../packages/fyrqo/test/cli/fixtures/app.ts'
 import { freePort } from '../../scripts/local-server.ts'
+import { BODY_FILES, bodyTests } from './duoryn-bodies.ts'
 import { LOAD_FILES, loadTests } from './duoryn-load.ts'
 import { RAW_FILES, rawTests } from './duoryn-raw.ts'
 import { SOCKET_CONFIG, SOCKET_FILES, socketTests } from './duoryn-sockets.ts'
@@ -49,6 +50,7 @@ export default defineConfig({
   'public/plain': 'no ending',
   'public/old.html': '<h1>Old</h1>',
   'public/large.mp4': 'z'.repeat(3_000_000),
+  ...BODY_FILES,
   ...LOAD_FILES,
   ...RAW_FILES,
   ...SOCKET_FILES,
@@ -350,6 +352,8 @@ export const duorynSuite = (server: Behind, name: string): void =>
         'GET /api/jar/set',
         'GET /api/text',
         'GET /api/users/[id]',
+        'POST /api/forever',
+        'POST /api/goods',
         'POST /api/head',
         'POST /api/jar/late',
         'POST /api/jar/set',
@@ -702,6 +706,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
 
     loadTests(() => start('duoryn'), programOf, until)
     rawTests(() => ({ duo, alone }))
+    bodyTests(() => ({ duo, alone }))
     socketTests(
       () => ({ duo, alone }),
       () => start('duoryn'),

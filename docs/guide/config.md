@@ -925,6 +925,7 @@ These can't be changed, and this is why.
 | `DUORYN_MAIN` | `"fyrqo-main"` | Names a file of the generated program. No app has a file of that name. |
 | `DUORYN_MOST_WORKERS` | `512` | More than these Duoryn does not start. |
 | `DUORYN_BODY_LIMIT` | `268435456` | More than this Duoryn does not take. `server.limits.bodyBytes` sets less. |
+| `DUORYN_SHORT_BODY` | `16384` | Decides only whether a request has a timer of its own. A body this short is read and checked in no time. |
 | `DUORYN_SERVER_SECONDS` | `86400` | More than this Duoryn does not know. An endpoint has `server.limits.requestTimeout`. |
 | `DUORYN_PATIENCE` | `5000` | Added to `server.limits.requestTimeout`, so that the JavaScript's own error comes before that of the program. |
 | `DUORYN_KEPT` | `8` | Bounds memory only, as `DUORYN_WAITING`: the places of compiled routes that wait, while the JavaScript is slow. |

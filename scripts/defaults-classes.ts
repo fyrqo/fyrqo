@@ -589,6 +589,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_BODY_LIMIT: fixed(
     'More than this Duoryn does not take. `server.limits.bodyBytes` sets less.',
   ),
+  DUORYN_SHORT_BODY: fixed(
+    'Decides only whether a request has a timer of its own. A body this short is read and checked in no time.',
+  ),
   DUORYN_SERVER_SECONDS: fixed(
     'More than this Duoryn does not know. An endpoint has `server.limits.requestTimeout`.',
   ),

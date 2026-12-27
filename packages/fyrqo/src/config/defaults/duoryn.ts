@@ -65,6 +65,8 @@ export const DUORYN_SERVER_SECONDS = 86_400
 export const DUORYN_PATIENCE = 5000
 /** The largest request body that Duoryn takes. */
 export const DUORYN_BODY_LIMIT = 256 * 1024 * 1024
+/** Bytes of a request body that is read in no time: an endpoint that only computes a little gets no timer for it. */
+export const DUORYN_SHORT_BODY = 16_384
 /** The folder with the sockets of the JavaScript beside a server in Duoryn, and how many there are. */
 export const DUORYN_BEHIND = 'FYRQO_BEHIND'
 export const DUORYN_BEHIND_COUNT = 'FYRQO_BEHIND_COUNT'
