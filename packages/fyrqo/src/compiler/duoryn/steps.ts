@@ -6,7 +6,6 @@ import {
   join,
   missing,
   NEVER,
-  NUMBER,
   nothing,
   same,
   type Type,
@@ -28,6 +27,7 @@ import {
 } from './print.ts'
 import { DUORYN } from './rules.ts'
 import { asText, equals, iterated, math, type Of, truth } from './values.ts'
+import { wholeNumber, wholeSum } from './whole.ts'
 
 /** One more level to the right. No text has a line break in the code. */
 export const indent = (code: string): string => code.replace(/^(?=.)/gm, '    ')
@@ -95,8 +95,8 @@ function statement(p: Printer, step: Step): string[] {
     case 'keep': {
       const value = p.value(step.value)
       const name = p.fresh('part')
-      p.hold(step.name, { ...value, code: name })
-      return [`let ${name} = ${value.code}`]
+      p.hold(step.name, value.whole ? wholeNumber(name) : { ...value, code: name })
+      return [`let ${name} = ${value.whole ?? value.code}`]
     }
     case 'group':
       return statements(p, step.steps)
@@ -126,8 +126,10 @@ function statement(p: Printer, step: Step): string[] {
       return p.refuse(DUORYN.switchFalls())
     case 'return':
       return returned(p, step)
-    case 'throw':
-      return p.thrown(failure(p, step.error))
+    case 'throw': {
+      const answer = p.loops.length ? undefined : redirected(p, step.error, step.at)
+      return answer ? [p.returned(answer)] : p.thrown(failure(p, step.error))
+    }
     case 'try':
       return attempt(p, step)
     case 'exit':
@@ -149,14 +151,14 @@ function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
   const lines = p.scoped(() => {
     const type = over.type.is === 'list' ? over.type.of : NEVER
     p.hold(helpers.item, { code: item, type, ...originOf(over) })
-    if (helpers.index && index) p.hold(helpers.index, { code: index, type: NUMBER })
+    if (helpers.index && index) p.hold(helpers.index, wholeNumber(index))
     return p.within(loop, () => [...statements(p, takes), ...statements(p, step.steps)])
   })
   const counts = index !== undefined && p.read.has(helpers.index ?? '')
   // The turn is counted at its begin, as a `return` may end it anywhere.
-  const all = counts ? [`${index} = (${index} + 1.0)`, ...lines] : lines
+  const all = counts ? [`${index} += 1`, ...lines] : lines
   return [
-    ...(counts ? [`var ${index} = (-1.0)`] : []),
+    ...(counts ? [`var ${index} = (-1)`] : []),
     `for ${item} in ${over.code} ${braces(all)}`,
     ...passed(loop),
   ]
@@ -199,7 +201,16 @@ function leave(p: Printer, out: Out): string[] {
   return out.op === 'stop' ? ['break'] : [...(inner.update?.() ?? []), 'continue']
 }
 
+/** `redirect(to, status)` where an endpoint returns it, or throws it and nothing catches it. */
+function redirected(p: Printer, error: Failure, at: number): Value | undefined {
+  if (error.is !== 'redirect' || p.gives?.is !== 'answer') return undefined
+  const { to: value, status } = error
+  return { op: 'answer', as: 'redirect', value, status, headers: [], at }
+}
+
 function returned(p: Printer, { value, ending }: Extract<Step, { op: 'return' }>): string[] {
+  const answer = value?.op === 'error' ? redirected(p, value.error, value.at) : undefined
+  if (answer) return [p.returned(answer)]
   // An endpoint may answer with an error that it does not throw. A `try` around it does not get that one.
   if (value?.op === 'error' && p.gives?.is === 'answer')
     return p.tries ? p.refuse(DUORYN.errorValue()) : p.thrown(failure(p, value.error))
@@ -285,6 +296,8 @@ function declared(
     return []
   }
   const type = inferred(says, code.type) ? code.type : says
+  const counts = p.counter(place.name, type, code)
+  if (counts) return [`${word} ${counts}`]
   const fitted = p.fit(code, type)
   return [`${word} ${p.declare(place.name, type, code)} = ${fitted}`]
 }
@@ -293,9 +306,19 @@ function declared(
 const inferred = (says: Type, has: Type): boolean =>
   says.is === 'record' && says.name === undefined && has.is === 'record' && sameNames(says, has)
 
-function set(p: Printer, { place, operator, value, at }: Extract<Step, { op: 'set' }>): string[] {
+/** The next value of a variable that is always a whole number. */
+function counted(p: Printer, step: Extract<Step, { op: 'set' }>, held: Code): string {
+  const value = p.value(step.value)
+  const { operator } = step
+  const next = operator ? wholeSum(operator === '-' ? '-' : '+', held, value) : value
+  return next?.whole ?? p.refuse(DUORYN.unfinished(), step.at)
+}
+
+function set(p: Printer, step: Extract<Step, { op: 'set' }>): string[] {
+  const { place, operator, value, at } = step
   if (place.is === 'module' || place.is === 'constant') return p.refuse(DUORYN.state(), at)
   const held = p.held(place.name)
+  if (held.whole) return [`${held.whole} = ${counted(p, step, held)}`]
   const assign = (code: string): string => `${held.code} = ${code}`
   const given = (): string => {
     const code = p.value(value, held.type)

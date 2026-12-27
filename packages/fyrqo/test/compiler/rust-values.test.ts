@@ -399,8 +399,34 @@ test('members taken from the context by name are the ones it has', () => {
     loader(`const ${pattern} = ctx; return ${use}`)
   expect(refused(takes('{ url }', 'url.hash'))).toMatch(/`hash` of a URL/)
   expect(refused(takes('{ route: { path } }'))).toMatch(/`path` of `ctx\.route`/)
-  expect(refused(takes('{ session }'))).toMatch(/Read `ctx\.session` directly on ctx/)
+  expect(refused(takes('{ session: { get } }'))).toMatch(/Name `session` here/)
+  expect(refused(takes('{ session }', 'session'))).toMatch(/`session` can't be/)
   expect(refused(takes('{ params, ...rest }'))).toMatch(/Name each member you take/)
+})
+
+test('a member taken in the parameter of a handler is the one of the context', () => {
+  const uses = [
+    "json(cookies.get('a') ?? null)",
+    "json(request.headers.get('a'))",
+    'json(await request.json())',
+    "json(session.get('a') ?? null)",
+    "json(await kv.get('a'))",
+    'json([url.pathname, params.id, locals.who, requestId])',
+  ]
+  const names = 'cookies, request, session, kv, url, params, locals, requestId, setHeader'
+  const endpoint = (parameter: string, does: string): string =>
+    emit(
+      `import { json } from 'fyrqo/server'\nexport const GET = async (${parameter}) => { ${does} }`,
+      'src/routes/api/a/+server.ts',
+    )
+  const lines = (code: string): string => code.replace(/\s+/g, ' ')
+  for (const use of uses) {
+    const does = `setHeader('x-a', '1'); return ${use}`
+    const inBody = endpoint('ctx', `const { ${names} } = ctx; ${does}`)
+    expect(lines(endpoint(`{ ${names} }`, does))).toBe(lines(inBody))
+  }
+  const code = endpoint('{ cookies: jar }', "return json(jar.get('a') ?? null)")
+  expect(code).toBe(endpoint('ctx', "return json(ctx.cookies.get('a') ?? null)"))
 })
 
 test('what a binding of Cloudflare gives has the members the Rust Worker fills in', () => {

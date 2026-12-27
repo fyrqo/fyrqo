@@ -91,7 +91,7 @@ export function ctxMember(em: ContextEmitter, e: Node, scope: Scope): string | u
   if (a === 'path' && path.length === 1) return `fyrqo::Value::str(${c}.path())`
   if (a === 'route' && path.length === 1) return `${c}.route_value()`
   if (a === 'route' && field === 'id') return `${c}.route_value().get("id")`
-  if (a === 'job' && field) return `${c}.to_value().get("job").read(${rustStr(field)})?`
+  if (a === 'job' && field) return `${c}.member("job").read(${rustStr(field)})?`
   if (a === 'session' && field === 'id') return `${c}.session_id()?`
   if (a === 'session' && field === 'isNew') return `${c}.session_is_new()?`
   if (a === 'request' && field === 'method') return `fyrqo::Value::str(${c}.method.as_str())`
@@ -103,7 +103,7 @@ export function ctxMember(em: ContextEmitter, e: Node, scope: Scope): string | u
     return k ? `${c}.url.get(${rustStr(k)})` : `${c}.url.to_value()`
   if (path.length === 1 && a) {
     if (CTX_OPAQUE.has(a)) em.fail(e, CONTEXT.readDirectly(a))
-    return `${c}.to_value().get(${rustStr(a)})`
+    return `${c}.member(${rustStr(a)})`
   }
   return undefined
 }

@@ -122,12 +122,12 @@ fn add_derived(ctx: &Ctx, name: &str, given: Value) -> Result<()> {
     let own = ctx.to_value();
     let mut derived = ctx.derived.lock().map_err(|_| crate::Error::Other("ctx poisoned".into()))?;
     for (k, v) in values.iter() {
-        if !matches!(own.get(k), Value::Undefined) || CTX_KEYS.contains(&k.as_str()) {
+        if !matches!(own.get(k), Value::Undefined) || CTX_KEYS.contains(&&**k) {
             return Err(crate::Error::Other(format!(
                 "plugin {name}: `derive` returned `{k}`, which `ctx` already has"
             )));
         }
-        derived.insert(k.clone(), v.clone());
+        derived.set(k.clone(), v.clone());
     }
     Ok(())
 }

@@ -170,13 +170,25 @@ export type Value =
   | { op: 'sort'; of: Value; keys: readonly SortedBy[] | undefined; at: number }
   /** What a request says, for a target with types: `ctx.params.id`, `ctx.url.searchParams.get('q')`. */
   | { op: 'request'; part: RequestPart; name: string; at: number }
-  /** `json(value, { status })`, what an endpoint answers. For a target with types. */
-  | { op: 'answer'; value: Value; status: Value | undefined; at: number }
+  /** What an endpoint answers, for a target with types. */
+  | Answer
   /** Code that has no operation here yet: the Rust of it. */
   | { op: 'rust'; code: string }
 
 /** The parts of a request. `path` and `method` have no name. */
-export type RequestPart = 'param' | 'query' | 'header' | 'path' | 'method'
+export type RequestPart = 'param' | 'query' | 'header' | 'cookie' | 'path' | 'method'
+
+/** `json(value, init)`, `new Response(text, init)` or `redirect(to, status)`. */
+export interface Answer {
+  op: 'answer'
+  /** How `value` is sent. Of a redirect it is where to, and `text` without a value is an answer without a body. */
+  as: 'json' | 'text' | 'redirect'
+  value: Value | undefined
+  status: Value | undefined
+  /** The headers that the code names, each once and in small letters. */
+  headers: readonly { readonly name: string; readonly value: Value }[]
+  at: number
+}
 
 /** A call of a function of the app. An answer that it gives, such as `notFound()`, ends the caller. */
 export interface Call {

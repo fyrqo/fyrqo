@@ -13,6 +13,7 @@ use std::sync::Arc;
 mod checked;
 mod crossing;
 mod deep;
+mod fields;
 mod items;
 mod json;
 mod module;
@@ -23,6 +24,7 @@ pub use checked::{Fault, fields_of, kind, object};
 pub(crate) use crossing::{arguments, assert_plain};
 pub(crate) use deep::each_leaf;
 pub use deep::{List, Object};
+pub use fields::{Fields, Key};
 pub use items::Items;
 pub(crate) use json::{as_it_is, write_json_string, write_number};
 pub use json::{from_json, from_json_with, json_parse, parse};
@@ -122,8 +124,13 @@ impl Value {
     pub fn array(items: Vec<Value>) -> Value {
         Value::Array(Arc::new(items.into()))
     }
-    pub fn object<I: IntoIterator<Item = (K, Value)>, K: Into<String>>(entries: I) -> Value {
-        Value::Object(Arc::new(entries.into_iter().map(|(k, v)| (k.into(), v)).collect()))
+    pub fn object<I: IntoIterator<Item = (K, Value)>, K: Into<Key>>(entries: I) -> Value {
+        Value::Object(Arc::new(entries.into_iter().collect()))
+    }
+    /// An object with these fields, as compiled code writes one.
+    #[must_use]
+    pub fn fields(fields: Vec<(Key, Value)>) -> Value {
+        Value::Object(Arc::new(Fields::from(fields).into()))
     }
     /// Converts any serializable Rust value (structs, maps, vectors...) into a JS value.
     pub fn from_serde<T: Serialize + ?Sized>(value: &T) -> Value {
@@ -291,7 +298,7 @@ impl Value {
     /// Object entries in the order JavaScript enumerates them (empty for anything else).
     pub fn entries(&self) -> Vec<(String, Value)> {
         match self {
-            Value::Object(o) => own_properties(o).map(|(k, v)| (k.clone(), v.clone())).collect(),
+            Value::Object(o) => own_properties(o).map(|(k, v)| (k.to_string(), v.clone())).collect(),
             Value::Error(e) => e.own().entries(),
             _ => Vec::new(),
         }
@@ -354,7 +361,7 @@ impl Value {
                 // At its full size from the start.
                 let mut map = serde_json::Map::with_capacity(o.len());
                 let there = own_properties(o).filter(|(_, v)| !matches!(v, Value::Undefined));
-                map.extend(there.map(|(k, v)| (k.clone(), v.tree())));
+                map.extend(there.map(|(k, v)| (k.to_string(), v.tree())));
                 serde_json::Value::Object(map)
             }
             // A File has no enumerable property of its own: `{}`, as `JSON.stringify(file)` gives.
@@ -382,7 +389,7 @@ fn array_index(key: &str) -> Option<u32> {
 /// indices first, ascending, then the other keys in the order they were added. `Object.keys`, `values` and
 /// `entries`, spread, rest and `JSON.stringify` all read an object in this order, so a table keyed by
 /// numeric ids lists them the same on both runtimes.
-pub fn own_properties(o: &Object) -> impl Iterator<Item = (&String, &Value)> {
+pub fn own_properties(o: &Object) -> impl Iterator<Item = (&Key, &Value)> {
     // Most objects have no index among their keys: nothing is allocated, and they are read as stored.
     let mut indices: Vec<(u32, usize)> =
         o.keys().enumerate().filter_map(|(at, key)| array_index(key).map(|index| (index, at))).collect();
@@ -1387,7 +1394,7 @@ impl Serialize for Value {
                 crate::stack::check().map_err(S::Error::custom)?;
                 let mut map = s.serialize_map(None)?;
                 for (k, v) in own_properties(o).filter(|(_, v)| !matches!(v, Value::Undefined)) {
-                    map.serialize_entry(k, v)?;
+                    map.serialize_entry(k.as_str(), v)?;
                 }
                 map.end()
             }
@@ -1579,7 +1586,7 @@ pub fn form_value(pairs: Vec<(String, String)>) -> Value {
 pub fn form_fields(fields: impl IntoIterator<Item = (String, Value)>) -> Value {
     let mut out = Object::new();
     for (k, v) in fields {
-        out.entry(k).or_insert(v);
+        out.set_new(k.into(), v);
     }
     Value::Object(Arc::new(out))
 }
