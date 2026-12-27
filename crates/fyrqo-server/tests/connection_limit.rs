@@ -116,6 +116,26 @@ async fn a_connection_that_has_asked_for_nothing_is_idle_also_half_way_through_i
 }
 
 #[tokio::test]
+async fn a_websocket_of_another_version_is_told_the_right_one() {
+    let server = serve("{}", "").await;
+    for version in ["", "sec-websocket-version: 7\r\n"] {
+        let mut a = Client::dial(&server).await;
+        let request = format!(
+            "GET /_fyrqo/ch/room HTTP/1.1\r\nhost: x\r\nconnection: upgrade\r\nupgrade: websocket\r\n\
+             {version}sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+        );
+        a.0.write_all(request.as_bytes()).await.unwrap();
+        let answer = a.read("\r\n\r\n").await.to_lowercase();
+        assert!(
+            answer.starts_with("http/1.1 426 ") && answer.contains("\r\nsec-websocket-version: 13\r\n"),
+            "{answer}"
+        );
+        assert!(a.closed().await);
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn a_busy_one_stays_and_a_new_one_gets_a_503_and_is_closed_a_health_check_its_answer() {
     let websocket = "GET /_fyrqo/ch/room HTTP/1.1\r\nhost: x\r\nconnection: upgrade\r\nupgrade: websocket\r\n\
                      sec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";

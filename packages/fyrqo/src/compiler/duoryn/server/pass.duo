@@ -69,7 +69,7 @@ private fn asked(request: Request) -> Bytes uses net {
     out += ("x-fyrqo-peer: " + requestAddress() + "\r\n").asBytes()
     if wantsSocket() {
         out += "upgrade: websocket\r\n".asBytes()
-        // Without it the app refuses the request, as it does without this server.
+        // Only where the visitor has it: what a request without it gets is up to the app.
         if requestHeader("connection").lower().split(",").map(part => part.trim()).contains("upgrade") { out += "connection: upgrade\r\n".asBytes() }
     }
     if request.body.len > 0 || request.method == "POST" || request.method == "PUT" || request.method == "PATCH" { out += ("content-length: " + intText(request.body.len) + "\r\n").asBytes() }

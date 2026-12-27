@@ -762,7 +762,7 @@ fn service(
         let stream = streams.open(req.version());
         // hyper puts there what a request to upgrade needs, and nothing for another.
         let on_upgrade = (!req.extensions().is_empty()).then(|| hyper::upgrade::on(&mut req));
-        let key = req.headers().get(http::header::SEC_WEBSOCKET_KEY).cloned();
+        let socket = crate::ws::Asked::of(req.headers());
         let (mut parts, body) = req.into_parts();
         if secure.is_some() && parts.uri.scheme().is_none() {
             parts.uri = https_uri(&parts);
@@ -779,7 +779,7 @@ fn service(
             if let Some(Some(alt)) = secure {
                 response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
             }
-            let response = crate::ws::finish_upgrade(response, key, on_upgrade, &srv.sockets, &mut busy);
+            let response = crate::ws::finish_upgrade(response, socket, on_upgrade, &srv.sockets, &mut busy);
             let busy = match leaving.filter(|_| version != http::Version::HTTP_2) {
                 Some(leaving) => leaving.after(busy),
                 None => busy.into(),
