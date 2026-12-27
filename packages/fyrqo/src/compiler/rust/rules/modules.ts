@@ -200,9 +200,9 @@ export const MODULES = {
     () => '`handle` receives `{ ctx, resolve }`.',
   ),
   contextPattern: refused(
-    'the session, a store or the request taken in the parameter of a handler',
-    inEndpoint("import { json } from 'fyrqo/server'\nexport const GET = ({ kv }) => json({})"),
-    () => 'Destructure only context data fields. Use session, stores and request directly on ctx.',
+    'the parameter of a handler taken as a list',
+    inEndpoint("import { json } from 'fyrqo/server'\nexport const GET = ([kv]) => json({})"),
+    () => 'Name the context, `(ctx) => …`, or the members you use: `({ params, cookies }) => …`.',
   ),
   jobRun: refused(
     "a job's `run` that is not written in the job",

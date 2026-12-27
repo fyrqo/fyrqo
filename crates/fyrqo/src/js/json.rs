@@ -99,8 +99,8 @@ fn fill(value: &mut Value, parts: &[Value]) {
             }
         }
         Value::Object(fields) => {
-            for field in Arc::get_mut(fields).into_iter().flat_map(|fields| fields.values_mut()) {
-                fill(field, parts);
+            if let Some(fields) = Arc::get_mut(fields) {
+                fields.each_value(|field| fill(field, parts));
             }
         }
         _ => {}

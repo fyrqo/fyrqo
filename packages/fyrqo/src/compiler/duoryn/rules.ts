@@ -2,6 +2,7 @@
  * What the Duoryn target can't have, besides what no portable code can (`targets/rules`). Where Duoryn would give
  * something else than JavaScript, the function stays JavaScript: a difference that nobody hears of is worse.
  */
+import { ANSWER_INIT } from '../rust/request.ts'
 import { inModule, internal, type Refusal, type Rule, refused } from '../targets/rule.ts'
 
 const fn = (params: string, body: string) => inModule(`export function f(${params}) { ${body} }`)
@@ -116,6 +117,7 @@ export const DUORYN = {
     fn('t: string, s: string', 'return t.split(s)'),
     (what: string) => what,
   ),
+  answerInit: ANSWER_INIT,
   builtin: refused(
     'other functions of JavaScript, `typeof` and `void`',
     fn('t: string', 'return parseFloat(t)'),

@@ -23,11 +23,14 @@ import { REQUEST } from './request.ts'
 import { DUORYN } from './rules.ts'
 import { ends, indent, nameIn, statements } from './steps.ts'
 import { condition, written } from './values.ts'
+import { notCounting, wholeNumber } from './whole.ts'
 
 /** An expression in Duoryn and what it always is. */
 export interface Code {
   readonly code: string
   readonly type: Type
+  /** The same as an `Int`, for a number that is always whole (`whole.ts`). */
+  readonly whole?: string | undefined
   /**
    * Every object in it was made by the compiled code, and so has the fields of its type and no others, in their order.
    * One from outside may have more, which JSON would show.
@@ -145,10 +148,14 @@ export class Printer {
   private readonly changed: ReadonlySet<string>
   /** The same by their name in Duoryn: TypeScript goes on believing what the code tested before the callback ran. */
   private readonly unsure = new Set<string>()
+  /** The variables that hold more than whole numbers which count. */
+  private readonly uneven: ReadonlySet<string>
   /** How many errors in what is written so far leave it with a `return` or a `break`. */
   leaves = 0
   /** How many of its parts can throw, however they do it. */
   risks = 0
+  /** The variable that says whether a cookie was found, in an endpoint that asks for one. */
+  sent: string | undefined
   /** The loops around what is written, innermost last. */
   readonly loops: Loop[] = []
   /** Where the code that is being written is, for what has no place of its own. */
@@ -166,6 +173,7 @@ export class Printer {
   ) {
     this.here = at
     this.changed = changedInside(form)
+    this.uneven = notCounting(form)
   }
 
   refuse(refusal: Refusal, at = this.here): never {
@@ -211,6 +219,15 @@ export class Printer {
     this.hold(name, this.variable(name, code, type))
     if (this.changed.has(name)) this.unsure.add(code)
     return code
+  }
+
+  /** The variable `name` of the form gets an `Int` in Duoryn, or `undefined` when it needs a `Float`. */
+  counter(name: string, type: Type, { whole }: Code): string | undefined {
+    if (!whole || type.is !== 'number' || this.uneven.has(name) || this.changed.has(name))
+      return undefined
+    const code = this.fresh(name)
+    this.hold(name, wholeNumber(code))
+    return `${code} = ${whole}`
   }
 
   /** What the variable `name` of the form holds, whichever of its values that is. */
@@ -350,7 +367,8 @@ export class Printer {
     const isNothing = gives.is === 'nothing' || gives.is === 'never'
     const code = value ? this.value(value, gives) : { code: NOTHING, type: nothing('undefined') }
     if (!own(code)) this.around.shares()
-    const given = isNothing ? this.nothing(code) : this.fit(code, gives)
+    const fits = isNothing ? this.nothing(code) : this.fit(code, gives)
+    const given = this.sent && gives.is === 'answer' ? `madeFor(${fits}, ${this.sent})` : fits
     return `return ${this.throws ? `Ok(${given})` : given}`
   }
 
@@ -372,7 +390,7 @@ export class Printer {
       return [`${tried.error} = Some(${text})`, 'break']
     }
     if (!this.throws) this.refuse(DUORYN.thrownConstant())
-    return [`return Err(${text})`]
+    return [`return Err(${this.sent ? `thrownFor(${text}, ${this.sent})` : text})`]
   }
 
   /** Whether an error here goes to a `catch`. */
@@ -382,7 +400,7 @@ export class Printer {
 
   /** What `code` gives, a call that may give an error in its place. */
   risky(code: string): string {
-    if (!this.tries) {
+    if (!this.tries && !this.sent) {
       if (!this.throws) this.refuse(DUORYN.thrownConstant())
       this.risks++
       return `(${code}?)`
@@ -423,7 +441,7 @@ export function typeCode(around: Around, type: Type): string {
     case 'maybe':
       return `Option<${typeCode(around, type.of)}>`
     case 'answer':
-      return 'Response'
+      return 'Answer'
     case 'record': {
       const known = around.records.find((r) => same(r.type, type))
       if (known) return known.name
@@ -471,6 +489,13 @@ export const paramTypes = (fn: Fn, params: readonly Type[]): Type[] =>
     return hasDefault(fn.body.takes, name) ? maybe(type, 'undefined') : type
   })
 
+/** Whether something in the form asks for a cookie. */
+function readsCookie(form: unknown): boolean {
+  if (typeof form !== 'object' || form === null) return false
+  if (Reflect.get(form, 'op') === 'request' && Reflect.get(form, 'part') === 'cookie') return true
+  return Object.values(form).some(readsCookie)
+}
+
 /** A function of the app. */
 export function functionCode(around: Around, fn: Fn, called: Called, isPrivate: boolean): string {
   const mixed: Mixed = { made: new Set(), own: new Set() }
@@ -501,7 +526,8 @@ function functionOnce(
   if (called.endpoint) params.unshift(`${REQUEST}: Asked`)
   const result = throws ? `Result<${p.typed(gives)}>` : p.typed(gives)
   const { takes, does } = fn.body
-  const lines = statements(p, takes)
+  if (called.endpoint && readsCookie(fn.body)) p.sent = p.fresh('sent')
+  const lines = [...(p.sent ? [`var ${p.sent} = false`] : []), ...statements(p, takes)]
   if ('gives' in does) lines.push(p.returned(does.gives))
   else {
     lines.push(...statements(p, does.steps))

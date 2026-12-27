@@ -5,7 +5,7 @@
  */
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import cluster from 'node:cluster'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -20,11 +20,14 @@ import {
   DUORYN_ALL_BEHIND,
   DUORYN_BEHIND,
   DUORYN_BEHIND_COUNT,
+  DUORYN_FILE_TABLE,
+  DUORYN_FILES,
   DUORYN_LISTENS,
   DUORYN_PRIORITY,
   DUORYN_SOCKET_ENV,
 } from '#config/defaults-duoryn'
 import { type Deployed, withDeployArgs } from '../args.ts'
+import { fileTable } from '../duoryn-files.ts'
 import { type Address, addressText } from '../listen.ts'
 import { type Running, shutdownTimeout } from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
@@ -98,6 +101,13 @@ class Program implements InFront {
     return { [DUORYN_SOCKET_ENV]: join(this.folder, String(place)) }
   }
 
+  /** Tells it which files of the app it can send. */
+  async list(): Promise<void> {
+    const { static: files } = this.opts
+    if (files?.dir && existsSync(files.dir))
+      writeFileSync(join(this.folder, DUORYN_FILE_TABLE), await fileTable(files))
+  }
+
   /** Starts it and gives its port, 0 for a socket. */
   start(): Promise<number> {
     const { address } = this
@@ -111,6 +121,7 @@ class Program implements InFront {
         [DUORYN_BEHIND]: this.folder,
         [DUORYN_BEHIND_COUNT]: String(this.count),
         [DUORYN_ALL_BEHIND]: listed(this.opts) ? '1' : '',
+        [DUORYN_FILES]: this.opts.static?.dir ?? '',
       },
       stdio: ['ignore', 'pipe', 'inherit'],
     })
@@ -195,6 +206,7 @@ export async function serveDuoryn(
   const program = new Program(file, count, address, opts)
   const { running, ready } = supervise(count, opts, program)
   try {
+    await program.list()
     await ready
     const port = await program.start()
     const url = new URL(running.url)

@@ -102,7 +102,7 @@ class Scanner implements Scan {
           : spec.type === 'ImportDefaultSpecifier'
             ? 'default'
             : nameOf(spec.imported)
-      const answer = source === 'fyrqo/server' && /^(error|notFound)$/.test(imported ?? '')
+      const answer = source === 'fyrqo/server' && /^(error|notFound|redirect)$/.test(imported ?? '')
       if (answer && local === imported) this.answers.add(local)
       else this.imports.set(local, { source, imported })
     }

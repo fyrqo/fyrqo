@@ -57,7 +57,9 @@ impl SessionStore for KvSessionStore {
         Box::pin(async move {
             Ok(match self.kv.get(&self.key(id)).await? {
                 crate::js::Value::Object(o) => Some(
-                    o.iter().map(|(k, v)| Ok((k.clone(), v.json_tree()?))).collect::<crate::Result<SessionData>>()?,
+                    o.iter()
+                        .map(|(k, v)| Ok((k.to_string(), v.json_tree()?)))
+                        .collect::<crate::Result<SessionData>>()?,
                 ),
                 _ => None,
             })

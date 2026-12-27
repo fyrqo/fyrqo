@@ -103,10 +103,10 @@ pub fn object(
         match others {
             Others::Refused => error(issues, &Path::Key(path, key), "Unknown property"),
             Others::Checked(check) => {
-                out.insert(key.clone(), check(value, &Path::Key(path, key), issues, strings));
+                out.set(key.clone(), check(value, &Path::Key(path, key), issues, strings));
             }
             Others::Kept => {
-                out.insert(key.clone(), value.clone());
+                out.set(key.clone(), value.clone());
             }
         }
     }
