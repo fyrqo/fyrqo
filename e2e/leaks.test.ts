@@ -117,4 +117,5 @@ test('navigations between a page with an island and one without leave nothing be
     await page.evaluate(() => (Reflect.get(window, 'e2eIsland') as WeakRef<Element>).deref()),
   ).toBeUndefined()
   await page.close()
-}, 180_000)
+  // 400 navigations take 160 seconds on a quiet laptop.
+}, 360_000)
