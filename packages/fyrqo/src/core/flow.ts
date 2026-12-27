@@ -2,7 +2,6 @@ declare const __FYRQO_BROWSER__: true | undefined
 // Before the imports, as in `reactive.ts`: the browser build leaves out what only a server needs.
 const server = typeof __FYRQO_BROWSER__ === 'undefined'
 
-import { isThenable as thenable } from '#config/maybe'
 import type { JSX } from './jsx.ts'
 import {
   batch,
@@ -15,9 +14,6 @@ import {
   Signal,
   untrack,
 } from './reactive.ts'
-
-/** True for promises and other thenables. */
-export const isThenable: (value: unknown) => value is PromiseLike<unknown> = thenable
 
 type Accessor<T> = () => T
 
@@ -249,6 +245,10 @@ export type Settled<T> =
   { status: 'pending' } | { status: 'fulfilled'; value: T } | { status: 'rejected'; error: unknown }
 
 const outcomes = new WeakMap<PromiseLike<unknown>, Settled<unknown>>()
+
+/** True for promises and other thenables. */
+export const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+  typeof (value as { then?: unknown } | null)?.then === 'function'
 
 /**
  * Tracks a promise's outcome so it can be read synchronously: `pending` until it settles.

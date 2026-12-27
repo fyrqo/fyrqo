@@ -39,14 +39,13 @@ export function thenOver<T>(run: () => Maybe<T>, over: () => void): Maybe<T> {
   return value
 }
 
-/** True for promises and other thenables. */
-export const isThenable = (value: unknown): value is PromiseLike<unknown> =>
-  typeof (value as { then?: unknown } | null)?.then === 'function'
-
 /** `next` with what a function of the app gave, as `await` reads it: any thenable is waited for. */
 export function given<T, R>(value: T, next: (value: Awaited<T>) => Maybe<R>): Maybe<R>
 export function given(value: unknown, next: (value: unknown) => unknown): unknown {
-  return isThenable(value) ? Promise.resolve(value).then(next) : next(value)
+  // As `isThenable` of `#core`: from there, or from here to there, a browser's bundle would grow.
+  const held = (typeof value === 'object' && value !== null) || typeof value === 'function'
+  const waits = held && 'then' in value && typeof value.then === 'function'
+  return waits ? Promise.resolve(value).then(next) : next(value)
 }
 
 /** Does `step` with each of `list` in turn, until one gives something: that. */
