@@ -482,17 +482,16 @@ export async function buildDuoServer(
   const without = unchecked(parts.operations)
   const tried = routes.filter(({ pattern }) => !without.has(pattern))
   const sources = new Map(tried.map(({ file }) => [file, readFileSync(file, 'utf8')] as const))
-  const named = new Set(
-    [...sources.values()].flatMap((code) =>
-      [...code.matchAll(/['"]duo:([^'"]+)['"]/g)].map(([, n = '']) => n),
-    ),
-  )
-  const files = await Promise.all(
-    [...named].sort().map((name) => compileDuo(config, duoFile(config, name))),
-  )
-  const { all, code } = callables(files)
+  let files: readonly DuoOutput[] = []
+  let code: readonly string[] = []
+  const called = async (names: readonly string[]): Promise<readonly DuoCallable[]> => {
+    files = await Promise.all(names.map((name) => compileDuo(config, duoFile(config, name))))
+    const made = callables(files)
+    code = made.code
+    return made.all
+  }
   const { stays, ...compiled } = tried.length
-    ? await duorynServer(root, sources, all)
+    ? await duorynServer(root, sources, called)
     : { code: '', modules: [], endpoints: [], stays: [] }
   const needs = files.flatMap((file) => file.functions.flatMap((fn) => fn.needs))
   const duo = { modules: files.length, code, needs }

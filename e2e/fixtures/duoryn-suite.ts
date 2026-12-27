@@ -139,15 +139,40 @@ export const POST: EndpointHandler = ({ setHeader }) => {
   setHeader('x-a', 'é')
   return json(1)
 }\n`,
+  // Own async functions, one of which calls Duoryn that looks at the clock.
+  'src/lib/shop.duo': `/// Cents with the tax, and whether the clock runs.
+fn taxed(cents: Int) -> Result<Int> uses clock {
+    if cents < 0 { return Err("No amount") }
+    return Ok(if unixMillis() > 0 { cents * 119 / 100 } else { 0 })
+}
+`,
+  'src/lib/bill.ts': `import { taxed } from 'duo:lib/shop'
+export const total = async (cents: number[]): Promise<number> => {
+  let sum = 0
+  for (const one of cents) sum += await taxed(one)
+  return sum
+}
+`,
+  'src/routes/api/bill/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
+import { total } from '../../../lib/bill'
+const said = async (cents: number[]): Promise<string> => \`Total \${await total(cents)}\`
+export const GET: EndpointHandler = async ({ url }) => {
+  const cents = (url.searchParams.get('cents') ?? '').split(',').map((one) => Number(one))
+  try {
+    return json({ said: await said(cents) })
+  } catch (error) {
+    return json({ error: (error as Error).message }, { status: 400 })
+  }
+}\n`,
   // It cuts through an emoji where the JavaScript has to do it.
   'src/routes/api/cut/+server.ts': `import { route, s } from 'fyrqo/openapi'
 import { type EndpointHandler, json } from 'fyrqo/server'
-const short = (name: string, size: number): string => name.slice(0, size).toUpperCase()
-export const GET: EndpointHandler = ({ url, setHeader }) => {
+const short = async (name: string, size: number): Promise<string> => name.slice(0, size).toUpperCase()
+export const GET: EndpointHandler = async ({ url, setHeader }) => {
   const name = url.searchParams.get('name') ?? ''
   setHeader('x-size', String(name.length))
   try {
-    return json({ first: name[0] ?? null, short: short(name, 3), sorted: name.split(' ').sort() })
+    return json({ first: name[0] ?? null, short: await short(name, 3), sorted: name.split(' ').sort() })
   } catch {
     return json('caught')
   }
@@ -363,6 +388,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
         ?.split(', ')
       expect(answers?.sort()).toEqual([
         'DELETE /api/text',
+        'GET /api/bill',
         'GET /api/cut',
         'GET /api/deep',
         'GET /api/endless',
@@ -473,6 +499,8 @@ export const duorynSuite = (server: Behind, name: string): void =>
           ['/api/cut', post(JSON.stringify({ name }))],
         ],
       ),
+      ['/api/bill?cents=100,250'],
+      ['/api/bill?cents=100,-1'],
       ['/api/guarded'],
       ['/api/guarded', { headers: { 'x-key': 'open' } }],
       ['/api/cookies'],

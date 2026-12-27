@@ -381,6 +381,8 @@ export class Emitter {
   readonly indexed = new Map<AnyNode, string>()
   /** The calls of async functions whose promise something waits for: see `waits`. */
   private waited = new Set<AnyNode>()
+  /** How many `try` of a target with types are around what is walked. */
+  private tries = 0
   /** The declarators whose text a loop adds to: see `growing.ts`. */
   private grows = new Set<AnyNode>()
   /** The declarators whose variables hold only numbers: see `counting.ts`. */
@@ -460,6 +462,7 @@ export class Emitter {
 
   /** The same for a `return`. A `try` around it does not wait: its `catch` never hears of what fails later. */
   private returns(node: Node | null | undefined): void {
+    if (this.tries > 0) return
     const from = [...this.fn.ret].reverse().find((r) => r.kind !== 'try' || !r.last)
     if (from?.kind === 'label') {
       if (from.shown) this.shows(node)
@@ -1288,7 +1291,7 @@ export class Emitter {
     const arg = unwrapTs(withContextFields(e.argument, scope))
     this.waits(arg)
     const given = givenWait(this, e, arg, scope)
-    if (given) return leaf(given)
+    if (given) return { op: 'rust', code: given, waits: e.start }
     const callee = arg.type === 'CallExpression' ? unwrapTs(arg.callee) : undefined
     const b = callee?.type === 'Identifier' ? scope.get(callee.name) : undefined
     if (b?.kind === 'fn' || b?.kind === 'rust' || b?.kind === 'program')
@@ -1545,13 +1548,24 @@ export class Emitter {
     return r?.kind === 'endpoint' || (r?.kind === 'try' && r.response)
   }
 
+  /** Runs `write` for what a `try` of a target with types is around. */
+  private guards<T>(write: () => T): T {
+    this.tries++
+    try {
+      return write()
+    } finally {
+      this.tries--
+    }
+  }
+
   private tryStmt(s: Node, scope: Scope): Step {
     const response = this.returnsResponse()
     const helpers = { result: this.uid('__try'), error: this.uid('__err') }
     const tried: Tried = { exit: undefined, ways: [] }
     const inside = (stmts: Node[], at: Scope, last: boolean): Step[] => {
       // Statements like any others: what leaves them leaves what is around them.
-      if (this.ctx.typed) return this.steps(stmts, at)
+      if (this.ctx.typed)
+        return last ? this.steps(stmts, at) : this.guards(() => this.steps(stmts, at))
       this.fn.ret.push({ kind: 'try', response, last })
       try {
         return this.inside(tried, () => this.steps(stmts, at))

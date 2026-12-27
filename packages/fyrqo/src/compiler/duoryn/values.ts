@@ -134,7 +134,9 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
     case 'setHeader':
       return p.refuse(DUORYN.builtin('the result of cookies.set() or setHeader()'))
     case 'rust':
-      return p.refuse(DUORYN.unfinished())
+      return value.waits === undefined
+        ? p.refuse(DUORYN.unfinished())
+        : p.refuse(DUORYN.waits(), value.waits)
   }
 }
 

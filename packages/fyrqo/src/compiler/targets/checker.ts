@@ -146,11 +146,18 @@ class Reader {
     return record
   }
 
+  /** What a promise is of. An async function gives its value to who waits for it. */
+  private async awaited(type: TsType): Promise<TsType> {
+    if (!type.isTypeReference() || (await type.getSymbol())?.name !== 'Promise') return type
+    const [of] = await this.checker.getTypeArguments(type)
+    return of ?? type
+  }
+
   async signature(of: TsSignature): Promise<Signature> {
     const params = await this.checker.getTypeOfSymbol(await of.getParameters())
     return {
       params: await Promise.all(params.map((type) => this.read(type))),
-      gives: await this.read(await of.getReturnType()),
+      gives: await this.read(await this.awaited(await of.getReturnType())),
       generic: (of.typeParameters?.length ?? 0) > 0,
     }
   }

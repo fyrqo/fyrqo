@@ -37,8 +37,18 @@ const compile = (sources: readonly string[]) =>
         TYPES + SERVER + source,
       ]),
     ),
-    [PRIMES],
+    async () => [PRIMES],
   )
+
+/** A `.duo` function that does something besides its result. */
+const SENT = {
+  name: 'sent',
+  params: [TEXT],
+  gives: TEXT,
+  effects: true,
+  from: 'duo:mail',
+  exported: 'sent',
+}
 
 test('an endpoint reads its request, calls a .duo function, throws and answers', async () => {
   const made = await compile([
@@ -170,6 +180,29 @@ test('cookies that JavaScript would refuse or give back, or that are worked out,
   expect(made.stays).toHaveLength(wrong.length)
 }, 30_000)
 
+test('a function that calls a .duo function with an effect says so, also through others', async () => {
+  const made = await duorynServer(
+    root,
+    new Map([
+      [
+        join(root, 'src/routes/api/+server.ts'),
+        `import { json } from 'fyrqo/server'
+// @ts-ignore: the build writes the types of the file
+import { sent } from 'duo:mail'
+const send = async (to: string): Promise<string> => \`\${await sent(to)}!\`
+const twice = async (to: string): Promise<string> => (await send(to)) + (await send(to))
+const plain = async (to: string): Promise<string> => to.trim()
+export const GET = async () => json((await twice('a')) + (await plain('b')))`,
+      ],
+    ]),
+    async () => [SENT],
+  )
+  expect(made.stays).toEqual([])
+  expect(made.code).toMatch(/fn f_send\(_to: Text\) -> Result<Text> uses @needs@ \{/)
+  expect(made.code).toMatch(/fn f_twice\(_to: Text\) -> Result<Text> uses @needs@ \{/)
+  expect(made.code).toMatch(/fn f_plain\(_to: Text\) -> Text \{/)
+}, 30_000)
+
 test('every rule about endpoints has an example, which it refuses', async () => {
   const rules = DUORYN_RULES.filter((rule) => rule.example?.in === 'endpoint')
   expect(rules.length).toBeGreaterThan(0)
@@ -181,16 +214,7 @@ test('every rule about endpoints has an example, which it refuses', async () => 
         rule.example?.code ?? '',
       ]),
     ),
-    [
-      {
-        name: 'sent',
-        params: [TEXT],
-        gives: TEXT,
-        effects: true,
-        from: 'duo:mail',
-        exported: 'sent',
-      },
-    ],
+    async () => [SENT],
   )
   expect(made.stays.map((e) => e.rule)).toEqual(rules)
 }, 30_000)

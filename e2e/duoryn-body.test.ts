@@ -185,7 +185,7 @@ test.skipIf(!COMPILER)(
             ] as const,
         ),
       ]),
-      [],
+      async () => [],
     )
     expect(stays).toEqual([])
     const nodes = new Map<string, CheckNode>()

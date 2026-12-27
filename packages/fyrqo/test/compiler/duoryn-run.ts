@@ -89,24 +89,28 @@ function objectsIn(value: unknown, out = new Set<unknown>()): Set<unknown> {
 }
 
 /** Whether the function gives something that it was given, or the same thing twice. */
-function givesBack(module: unknown, name: string, args: readonly unknown[]): boolean {
+async function givesBack(
+  module: unknown,
+  name: string,
+  args: readonly unknown[],
+): Promise<boolean> {
   try {
-    const known = objectsIn([args, callIn(module, name)(...args)])
-    return [...objectsIn(callIn(module, name)(...args))].some((object) => known.has(object))
+    const known = objectsIn([args, await callIn(module, name)(...args)])
+    return [...objectsIn(await callIn(module, name)(...args))].some((object) => known.has(object))
   } catch {
     return false
   }
 }
 
-/** What the TypeScript function gives. */
-export function runScript(
+/** What the TypeScript function gives, also an async one. */
+async function runScript(
   module: unknown,
   name: string,
   args: readonly unknown[],
   of: Called,
-): Outcome {
+): Promise<Outcome> {
   try {
-    return { value: json(asDuoryn(callIn(module, name)(...args), of.gives)) }
+    return { value: json(asDuoryn(await callIn(module, name)(...args), of.gives)) }
   } catch (error) {
     if (!(error instanceof Error)) return { stopped: String(error) }
     if (error instanceof TypeError || error instanceof RangeError) return { stopped: error.message }
@@ -178,13 +182,13 @@ export async function compared(
     if (!called) continue
     const call = functions(called.name)
     for (const args of calls) {
-      const here = runScript(own, name, args, called)
+      const here = await runScript(own, name, args, called)
       const there = runDuoryn(call, args.map(given))
       outcomes.push(here)
       const alike =
         'half' in there || ('stopped' in here ? 'stopped' in there : json(here) === json(there))
       if ('half' in there) halves.push({ name, args, script: here, duoryn: there })
-      const copied = forScript?.functions.has(name) && givesBack(own, name, args)
+      const copied = forScript?.functions.has(name) && (await givesBack(own, name, args))
       if (copied) differences.push({ name, args, script: here, duoryn: { stopped: 'a copy' } })
       if (!alike) differences.push({ name, args, script: here, duoryn: there })
     }

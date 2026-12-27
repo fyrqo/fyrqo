@@ -276,14 +276,14 @@ export const b = (n: number) => a(n) + 1
 export const c = (n: number) => n + 1
 export const d = (n: number) => n + LIMIT
 export const e = (n: number) => rate(n)
-export const f = async (n: number) => n`)
+export function* f(n: number) { yield n }`)
   expect([...module.functions.keys()]).toEqual(['c'])
   expect(module.code).toBe('fn f_c(_n: Float) -> Float {\n    return (_n + 1.0)\n}\n')
   expect(why(module)).toMatchObject({
     a: '5: `odd` stays JavaScript, so what uses it does too.',
     b: '6: `a` stays JavaScript, so what uses it does too.',
     d: '8: `LIMIT` stays JavaScript, so what uses it does too.',
-    f: '10: An async function waits for something, and a function in Duoryn only calculates.',
+    f: '10: A generator stops between its values, and a function in Duoryn runs to its end.',
     odd: '4: Duoryn has no `**` for numbers with decimals: write `n * n`, or `Math.sqrt(n)`.',
   })
   // Where the file is not there, TypeScript has said so already.
@@ -391,6 +391,32 @@ const REFUSED: readonly (readonly [string, string])[] = [
     `export const f = (n: number) => { try { if (n > 1) throw new Error('a') } catch (e) { return e instanceof Error ? e.name : '' } return '' }`,
     'An error is no value in Duoryn',
   ],
+  // Only a call that is waited for where it stands is a plain call.
+  ...(
+    [
+      ['const a = load(n); return await a', 'a call of an async function that nothing waits for'],
+      ['load(n); return 1', 'a call of an async function that nothing waits for'],
+      [
+        'try { return load(n) } catch { return 1 }',
+        'a call of an async function that nothing waits',
+      ],
+      ['return await load(n).then((x) => x + 1)', '`.then()`'],
+      [
+        'return (await Promise.all([load(1), load(2)]))[0]',
+        '`await` has a Duoryn form before a call',
+      ],
+      [
+        'return (await fetch("https://a.example/")).status',
+        '`await` has a Duoryn form before a call',
+      ],
+    ] as const
+  ).map(
+    ([body, about]) =>
+      [
+        `const load = async (n: number) => n + 1\nexport const f = async (n: number) => { ${body} }`,
+        about.startsWith('`await`') ? about : `Duoryn has no form for this: ${about}`,
+      ] as const,
+  ),
   // A recursion that goes too deep: its error is one that `catch` gets in JavaScript.
   [
     'const g = (n: number): number => { if (n < 0) throw new Error("a"); return n }\nexport const f = (n: number): number => { try { g(n) } catch { return 0 } return n > 9 ? 1 : f(n + 1) }',

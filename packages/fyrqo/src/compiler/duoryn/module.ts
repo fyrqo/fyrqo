@@ -71,13 +71,17 @@ class App {
       const endpoints = serving?.files.has(source) ?? false
       this.units.push(new Unit(source, types, pathOf, serving && { endpoints, duo: serving.duo }))
     }
-    for (const unit of this.units) this.fixed(unit)
-    // A function throws when it calls one that does.
+    for (const unit of this.units) {
+      this.fixed(unit)
+      this.straight(unit)
+    }
+    // A function throws when it calls one that does, as each one of a `.duo` file may.
     const all = this.units.flatMap((unit) => [...unit.known.values()])
     for (let more = true; more; ) {
       more = false
       for (const known of all) {
-        if (known.throws || ![...known.calls].some((to) => this.knownOf(to)?.throws)) continue
+        const throws = (to: string): boolean => this.duo.has(to) || !!this.knownOf(to)?.throws
+        if (known.throws || ![...known.calls].some(throws)) continue
         known.throws = true
         more = true
       }
@@ -117,12 +121,28 @@ class App {
       for (const [name, { uses }] of unit.known) if (uses.has(path)) this.cut(unit.path(name))
   }
 
-  /** Whether a function at `path`, or one that it calls, does more than give a result. */
-  private acts(path: string, seen = new Set<string>()): boolean {
-    if (seen.has(path)) return false
-    seen.add(path)
-    if (this.duo.get(path)?.effects) return true
-    return [...(this.knownOf(path)?.uses ?? [])].some((to) => this.acts(to, seen))
+  /** All that the function at `path` calls, also through others. It is among them when it calls itself. */
+  private called(path: string, all = new Set<string>()): ReadonlySet<string> {
+    for (const to of this.knownOf(path)?.uses ?? []) {
+      if (all.has(to)) continue
+      all.add(to)
+      this.called(to, all)
+    }
+    return all
+  }
+
+  /** Whether the function at `path` does something besides its result, also through others. */
+  acts(path: string): boolean {
+    return [...this.called(path)].some((to) => this.duo.get(to)?.effects)
+  }
+
+  /** Leaves out the async functions of `unit` that call themselves. */
+  private straight(unit: Unit): void {
+    for (const [name, { fn }] of unit.known) {
+      const path = unit.path(name)
+      if (fn.waits && this.called(path).has(path))
+        unit.attempt(name, () => unit.refuse(DUORYN.asyncCircle(), fn.at))
+    }
   }
 
   /** What is known of the module so far: it is written again when that grows, as it holds for all of it. */
@@ -374,7 +394,9 @@ class ModuleText {
           const { params, gives, throws } = known
           const own = !this.app.shared.has(path)
           const endpoint = known.inputs !== undefined
-          called = { name: named('f_', to.name, taken), params, gives, throws, own, endpoint }
+          const acts = endpoint || this.app.acts(path)
+          const name = named('f_', to.name, taken)
+          called = { name, params, gives, throws, own, endpoint, acts }
           functions.set(path, called)
         }
         return called
@@ -456,6 +478,8 @@ export async function duorynModules(
   return writeDuoryn(root, sources.map(withTypes), wanted, looked.map(withTypes), callers)
 }
 
+const DUO = 'duo:'
+
 /** A function of a `.duo` file that endpoints may call. */
 export interface DuoCallable extends DuoFunction {
   /** The import and the name in it: `duo:lib/primes`, `primes`. */
@@ -463,11 +487,14 @@ export interface DuoCallable extends DuoFunction {
   readonly exported: string
 }
 
-/** The endpoints of the route `files` of the app at `root`, given with their text, that have a Duoryn form. */
+/**
+ * The endpoints of the route `files` of the app at `root`, given with their text, that have a Duoryn form. `callables`:
+ * the functions of the `.duo` files with these names, which the endpoints or what they import from the app call.
+ */
 export async function duorynServer(
   root: string,
   files: ReadonlyMap<string, string>,
-  callable: readonly DuoCallable[],
+  callables: (names: readonly string[]) => Promise<readonly DuoCallable[]>,
 ): Promise<ServerText> {
   const all = new Files(root, files)
   const wanted = [...files].map(([file, text]) => all.read(file, text))
@@ -479,6 +506,11 @@ export async function duorynServer(
     ),
   )
   const pathOf = (from: string, name: string): string => `duo ${from} ${name}`
+  const named = sources.flatMap(({ scan }) => [...scan.imports.values()].map((i) => i.source))
+  const names = new Set(
+    named.flatMap((name) => (name.startsWith(DUO) ? name.slice(DUO.length) : [])),
+  )
+  const callable = names.size ? await callables([...names].sort()) : []
   const duo = new Map(callable.map((fn) => [pathOf(fn.from, fn.exported), fn] as const))
   const typed = sources.map((source): Typed => [source, types.get(source.file) ?? UNKNOWN])
   const app = new App(root, typed, [], 'duoryn', duo, {

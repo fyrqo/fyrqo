@@ -16,10 +16,26 @@ import {
 const fn = (params: string, body: string) => inModule(`export function f(${params}) { ${body} }`)
 
 export const DUORYN = {
-  asyncFunction: refused(
-    'async functions',
-    inModule('export async function f(n: number) { return n }'),
-    () => 'An async function waits for something, and a function in Duoryn only calculates.',
+  generator: refused(
+    'generator functions',
+    inModule('export function* f(n: number) { yield n }'),
+    () => 'A generator stops between its values, and a function in Duoryn runs to its end.',
+  ),
+  waits: refused(
+    '`await` of something else than a function',
+    inModule(
+      'const load = async (n: number) => n + 1\nexport const f = async () => { const [a] = await Promise.all([load(1)]); return a }',
+    ),
+    () =>
+      '`await` has a Duoryn form before a call of a function of the app, and not before `fetch()`, `Promise.all()` or what the server gives.',
+  ),
+  asyncCircle: refused(
+    'async functions that call themselves',
+    inModule(
+      'export async function f(n: number): Promise<number> { return n > 0 ? 1 + (await f(n - 1)) : 0 }',
+    ),
+    () =>
+      'Each `await` frees the stack in JavaScript, so such calls can go deeper there than in Duoryn.',
   ),
   unnamed: refused(
     'a default export without a name',

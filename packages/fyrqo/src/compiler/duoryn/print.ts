@@ -60,6 +60,8 @@ export interface Called {
   readonly own: boolean
   /** An endpoint, which has the request as its first parameter. */
   readonly endpoint?: boolean
+  /** It does more than give a result, which its first line has to say. */
+  readonly acts?: boolean
 }
 
 /** A record of the module, by the type that it stands for. */
@@ -571,7 +573,7 @@ function functionOnce(
           : `return ${throws ? `Ok(${p.never(gives)})` : p.never(gives)}`,
       )
   }
-  const uses = called.endpoint ? ` uses ${ENDPOINT_NEEDS}` : ''
+  const uses = called.acts ? ` uses ${ENDPOINT_NEEDS}` : ''
   const head = `${isPrivate ? 'private ' : ''}fn ${called.name}(${params.join(', ')}) -> ${result}${uses}`
   return `${head} {\n${lines.map((line) => `${indent(line)}\n`).join('')}}`
 }
