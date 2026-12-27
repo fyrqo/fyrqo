@@ -29,7 +29,7 @@ import { dataOf, isAnswer } from '#router/answers'
 import { asyncContext } from './async-context.ts'
 import { classText, NOT_ATTRIBUTE, optionText, styleText } from './attributes.ts'
 import { childrenTag } from './children-tag.ts'
-import { isData, serializeProps, warnOfPart } from './island-props.ts'
+import { isData, nothing, serializeProps, warnOfPart } from './island-props.ts'
 import { dropPlaces, fillPlaces, isAsync, keepPlace, Late, type LateValue } from './late.ts'
 import { promisesOf } from './promises.ts'
 import {
@@ -193,6 +193,8 @@ let open = 0
 
 /** Takes the place of a dynamic child, before the code that reads it: what that code draws belongs to this place. */
 export function at(): number {
+  // Only a pass that can come again needs to know its places.
+  if (!state) return -1
   enter()
   outers[open] = path
   places[open] = slot = counter
@@ -203,10 +205,12 @@ export function at(): number {
 /** `hole` for a value that was read in the place `at` took: no function is made only to be called once. */
 export function put(taken: number, value: unknown): string {
   const html = typeof value === 'string' ? escapeHtml(value) : shown(value, true)
-  path = outers[taken] ?? ''
-  slot = -1
-  counter = (places[taken] ?? 0) + 1
-  open = taken
+  if (taken >= 0) {
+    path = outers[taken] ?? ''
+    slot = -1
+    counter = (places[taken] ?? 0) + 1
+    open = taken
+  }
   return islandDepth > 0 ? `<!--[-->${html}<!--]-->` : html
 }
 
@@ -689,10 +693,6 @@ export function renderShell(
     chunks: chunks(),
   }))
 }
-
-/** Children that show nothing: an island gets them as they are, so it can ask whether it has any. */
-const nothing = (v: unknown): boolean =>
-  (!v && typeof v !== 'bigint') || v === true || (Array.isArray(v) && !v.length)
 
 /** A child of an island, rendered. A string or a number becomes an object that acts like it. */
 function mark(child: unknown, first = true, last = true): object {

@@ -7,7 +7,7 @@ import {
   put,
   type RenderContext,
   renderToStream,
-  renderToString,
+  renderToStringAsync,
   ssr,
 } from '#server/runtime'
 
@@ -106,7 +106,7 @@ async function draw(page: Part, child: (read: () => unknown) => string): Promise
     const chunks: string[] = []
     for await (const chunk of stream.chunks) chunks.push(chunk)
     // A copy: a part that the page did not wait for goes on, and calls others.
-    return { shell: stream.shell, chunks: chunks.sort(), calls: calls.toSorted() }
+    return { shell: stream.shell, chunks: chunks.sort(), calls: [...calls].sort() }
   } catch (e) {
     return String(e)
   }
@@ -125,16 +125,28 @@ test('a value read in its place shows what one in a function shows, and calls ea
   expect(whole).toBeGreaterThan(250)
 }, 60_000)
 
-test('a value that fails leaves nothing behind', () => {
+test('a value that fails leaves nothing behind, also after an `await`', async () => {
   const ctx = (): RenderContext => ({ resolveIsland: () => undefined, islands: [], dev: false })
   const fails = (): string => {
     throw new Error('failed')
   }
-  const first = at()
-  put(first, '')
-  for (let i = 0; i < 100; i++)
-    expect(() => renderToString(() => c(() => put(at(), put(at(), fails())), {}), ctx())).toThrow()
-  const next = at()
-  put(next, '')
-  expect(next).toBe(first)
+  const draws = (): string => put(at(), put(at(), fails()))
+  let first = -1
+  const look = (): string => {
+    first = at()
+    return put(first, '')
+  }
+  await renderToStringAsync(look, ctx())
+  const before = first
+  expect(before).toBeGreaterThanOrEqual(0)
+  for (let i = 0; i < 20; i++) {
+    await expect(renderToStringAsync(() => c(draws, {}), ctx())).rejects.toThrow('failed')
+    const late = async (): Promise<string> => {
+      await null
+      return draws()
+    }
+    await expect(renderToStringAsync(() => c(late, {}), ctx())).rejects.toThrow('failed')
+  }
+  await renderToStringAsync(look, ctx())
+  expect(first).toBe(before)
 })

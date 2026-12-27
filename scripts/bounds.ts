@@ -54,6 +54,10 @@ export const BOUNDS: Record<string, Bound> = {
     'One regex per path pattern the config and the app write (headers, rateLimit, route lists, a store’s routes); never a request’s path.',
   ),
   'core/reactive.ts:queue': emptied('The effects a batch scheduled, run and dropped when it ends.'),
+  'server/runtime.ts:outers': emptied(
+    'One for each value that is read inside another, as deep as the page.',
+  ),
+  'server/runtime.ts:places': emptied('As `outers`.'),
   'dom/morph.ts:tied': emptied('The moved elements of one morph, dropped when it ends.'),
   'adapters/cloudflare/dev.ts:running': keys(
     'One worker per app root `fyrqo dev` serves, and dropped when it stops.',
