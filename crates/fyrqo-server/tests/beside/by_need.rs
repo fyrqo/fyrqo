@@ -1,7 +1,7 @@
 //! How many processes run the JavaScript of an app that does not say it (`backend.processes`).
 
 use super::{Files, call, in_time, options, until};
-use fyrqo::App;
+use fyrqo::{App, defaults as d};
 use fyrqo_server::Running;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -91,6 +91,8 @@ fn one_visitor_and_calls_that_only_wait_need_one_process() {
         let server = Server::start("no-need", None).await;
         let by = server.visit("a.ts#work", 1, Duration::from_millis(1200)).await;
         assert_eq!((by.len(), server.processes()), (1, 1), "one visitor");
+        // It may still say that it was busy with the work before: the calls below would come at that moment.
+        tokio::time::sleep(Duration::from_millis(3 * d::BESIDE_BUSY_EVERY)).await;
         let by = server.visit("a.ts#wait", 40, Duration::from_millis(1200)).await;
         assert_eq!((by.len(), server.processes()), (1, 1), "calls that wait");
         server.running.stop().await;
