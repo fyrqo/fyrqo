@@ -330,6 +330,11 @@ thousand connections or large answers up to a sixth. What another program gains 
 processor finished its work a fifth to a quarter sooner, one that needs very little hardly sooner, and one that never rests
 not at all.
 
+A Rust server runs many requests at once, and its worker threads rest one by one: near the limit it measures every
+millisecond or two, and when it used more than its part, a thread that is about to start a request sleeps for a fifth of a
+millisecond first. The other threads go on, so nobody notices. When requests compute for longer than such naps make up
+for, there is a limit on how many run at once instead, until requests are quick again.
+
 On a machine with more cores than workers the process never comes near 90%, however busy a worker is. So the server
 measures its workers too. When they answer nobody for more than a tenth of a second, because they have too much to do
 or because other programs use the same cores, requests wait in the same queue and start one after the other (on Rust one for each worker). A health check, or an answer of the
@@ -707,6 +712,11 @@ written as `[redacted]`, in any case. `server.logs.redact` adds more names. Head
 writes it (`/blog/[slug]`), and is left out when none matched; `traceId` and `spanId` are there when
 `server.telemetry` is.
 `format: 'text'` writes `GET /path 200 4.1ms` instead.
+
+A log collector that is slow, or stops reading, holds up no visitor: the server keeps up to 16 MB of lines in memory for
+it, and past that loses lines and counts them (`fyrqo_log_lines_lost_total`). That holds for a pipe, as a container has
+it, on Node, on Bun on Linux and in the Rust binary on Linux; in the Rust binary also for the journal of systemd.
+Elsewhere a line waits for its reader. A server that ends gives the reader a second for each line that is left.
 
 An unexpected error of the app is then one JSON line as well, on standard error:
 

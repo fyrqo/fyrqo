@@ -55,9 +55,11 @@ pub(super) struct Runner {
     keeper: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
-/// The way to one process.
+/// The way to one process. Each call takes one along, so it is one handle.
 #[derive(Clone)]
-pub(super) struct Line {
+pub(super) struct Line(Arc<Way>);
+
+pub(super) struct Way {
     pub frames: mpsc::Sender<Frame>,
     pub calls: Arc<Calls>,
     /// How many calls are at work there: each has a clone of its own ([`AtWork`]).
@@ -81,14 +83,21 @@ impl Drop for AtWork {
     }
 }
 
+impl std::ops::Deref for Line {
+    type Target = Way;
+    fn deref(&self) -> &Way {
+        &self.0
+    }
+}
+
 impl Line {
     pub fn at_work(&self) -> usize {
-        self.at_work.load(Relaxed)
+        self.0.at_work.load(Relaxed)
     }
 
     pub fn takes_one(&self) -> AtWork {
-        self.at_work.fetch_add(1, Relaxed);
-        AtWork { count: self.at_work.clone() }
+        self.0.at_work.fetch_add(1, Relaxed);
+        AtWork { count: self.0.at_work.clone() }
     }
 
     /// Whether its process still takes calls.
@@ -172,7 +181,7 @@ impl Calls {
         open.number = call;
         open.waiting.insert(call, Unanswered { to: Some(to), at_work });
         drop(open);
-        Some((call, Waiting { calls: self.clone(), call, answer }))
+        Some((call, Waiting { calls: self.clone(), call, answer, over: false }))
     }
 
     fn answer(&self, call: u32, payload: Vec<u8>) {
@@ -203,17 +212,25 @@ pub(super) struct Waiting {
     calls: Arc<Calls>,
     call: u32,
     answer: oneshot::Receiver<Vec<u8>>,
+    /// Its number is free again.
+    over: bool,
 }
 
 impl Waiting {
     /// `None` when the process ended first.
     pub async fn answer(&mut self) -> Option<Vec<u8>> {
-        (&mut self.answer).await.ok()
+        let answer = (&mut self.answer).await.ok();
+        self.over = true;
+        answer
     }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
+        // Every other call wants this lock too.
+        if self.over {
+            return;
+        }
         if let Some(waiting) = self.calls.open().waiting.get_mut(&self.call) {
             waiting.to = None;
         }
@@ -274,14 +291,14 @@ impl Runner {
     /// Opens the way for calls. What they send comes out of what this returns.
     fn open(&self) -> mpsc::Receiver<Frame> {
         let (frames, sent) = mpsc::channel(QUEUE);
-        let line = Line {
+        let line = Line(Arc::new(Way {
             frames,
             calls: Arc::default(),
             at_work: Arc::default(),
             rest: CancellationToken::new(),
             kill: CancellationToken::new(),
             closed: CancellationToken::new(),
-        };
+        }));
         *self.line.write().unwrap_or_else(PoisonError::into_inner) = Some(line);
         self.peers.running.fetch_add(1, Relaxed);
         sent

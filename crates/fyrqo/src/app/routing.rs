@@ -70,7 +70,7 @@ impl Inner {
     /// The route that answers a request: the one found ahead for `handle`, else looked up. `None` for a 404.
     pub(super) fn find_route(&self, ctx: &Ctx) -> Finding {
         let ahead = ctx.ahead.lock().ok().and_then(|mut found| found.take());
-        ahead.map_or_else(|| self.look_up(ctx), |found| Ok(Some(found)))
+        ahead.map_or_else(|| self.look_up(ctx), |found| Ok(Some(*found)))
     }
 
     fn look_up(&self, ctx: &Ctx) -> Finding {
@@ -98,7 +98,7 @@ impl Inner {
             && let Ok(Some(found)) = self.look_up(ctx)
         {
             ctx.route_id = Some(Arc::from(found.route.pattern.as_str()));
-            ctx.ahead = Mutex::new(Some(found));
+            ctx.ahead = Mutex::new(Some(Box::new(found)));
         }
     }
 }
@@ -132,24 +132,21 @@ impl Ctx {
             platform: self.platform.clone(),
             body: Mutex::new(self.body.lock().ok().and_then(|mut b| b.take())),
             ahead: Mutex::default(),
-            answered_by: self.answered_by.clone(),
+            answered_as: self.answered_as.clone(),
             locals: Mutex::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()),
             derived: Mutex::new(self.derived.lock().map(|l| l.clone()).unwrap_or_default()),
             plugins_entered: Mutex::new(Vec::new()),
             access: super::Access::default(),
             extensions: Mutex::new(self.extensions.lock().map(|e| e.clone()).unwrap_or_default()),
-            out_headers: self.out_headers.clone(),
-            own: self.own.clone(),
+            shared: self.shared.clone(),
             job: self.job.clone(),
             input: self.input.clone(),
             search: self.search.clone(),
             locale: self.locale.clone(),
             resolution: self.resolution.clone(),
             session: self.session.clone(),
-            stores: self.stores.clone(),
             session_error: self.session_error.clone(),
             nonce: self.nonce.clone(),
-            request_id: self.request_id.clone(),
             observed: self.observed.clone(),
             codecs: self.codecs.clone(),
             crossing: None,

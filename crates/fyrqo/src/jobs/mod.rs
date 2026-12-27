@@ -549,7 +549,7 @@ impl Jobs {
         ctx.channels = self.stores.channels.clone();
         ctx.on_error = self.on_error.clone();
         let id = job.request_id.clone().unwrap_or_else(|| job.id.clone());
-        let _ = ctx.request_id.set(id.into_boxed_str());
+        let _ = ctx.shared.request_id.set(id.into_boxed_str());
         ctx.job = Some(JobInfo {
             id: job.id.clone(),
             name: job.name.clone(),

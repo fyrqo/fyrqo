@@ -69,10 +69,19 @@ pub(crate) fn runs() -> Arc<Semaphore> {
 impl Server {
     /// Answers one request of a connection, whose [`runs`] these are. Nothing but the app's own limits ends a request
     /// that may change something: `requestTimeout` is for receiving it, and a stop waits for it.
-    pub(crate) async fn answer(self: &Arc<Self>, request: Request, conn: Conn, runs: &Arc<Semaphore>) -> Response {
-        if only_reads(&request) {
-            return self.fetch_on(request, conn).await;
+    pub(crate) async fn answer(
+        self: &Arc<Self>,
+        request: &mut Request,
+        conn: &mut Conn,
+        runs: &Arc<Semaphore>,
+    ) -> Response {
+        if only_reads(request) {
+            return self.fetch_from(request, conn).await;
         }
+        Box::pin(self.answer_to_its_end(std::mem::take(request), std::mem::take(conn), runs)).await
+    }
+
+    async fn answer_to_its_end(self: &Arc<Self>, request: Request, conn: Conn, runs: &Arc<Semaphore>) -> Response {
         // The run keeps its place when its visitor leaves, so opening and closing streams starts no more of them.
         let place = runs.clone().acquire_owned().await;
         let server = self.clone();

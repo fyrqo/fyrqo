@@ -39,7 +39,7 @@ export const duorynSpec: Spec = {
       type: 'number',
       integer: true,
       min: 1,
-      doc: 'Processes of a server in Duoryn (`runtime: "duoryn"`), 512 at most. Each answers one request at a time, also one that waits for the JavaScript beside it.',
+      doc: 'Processes of a server in Duoryn (`runtime: "duoryn"`) that compute at once, 512 at most. A request that waits, such as for the JavaScript beside it, holds none of them.',
       default: d.DUORYN_WORKERS,
     },
     processes: {

@@ -23,13 +23,17 @@ impl Url {
     /// From a scheme, the `Host` header and the request target.
     pub fn new(scheme: &str, host: &str, target: &str) -> Url {
         // Most targets are written as `new URL()` writes them: only one with a byte it escapes is parsed in full.
-        let parsed = rewritten(target).then(|| escaped(target)).flatten();
+        let asked = asks(target);
+        let parsed = (asked & REWRITTEN != 0).then(|| escaped(target)).flatten();
         let target = parsed.as_deref().unwrap_or(target);
-        let (path, query) = match target.split_once('?') {
+        let cut = if asked == 0 { None } else { target.split_once('?') };
+        let (path, query) = match cut {
             Some((p, q)) => (p, Some(q)),
             None => (target, None),
         };
-        let path = path.split('#').next().unwrap_or("/");
+        // A path alone, as it stays: the most frequent of all.
+        let whole = asked == 0 && path.starts_with('/');
+        let path = if whole { path } else { path.split('#').next().unwrap_or("/") };
         let protocol = match scheme {
             "http" => "http:".to_string(),
             "https" => "https:".to_string(),
@@ -44,7 +48,7 @@ impl Url {
         Url {
             protocol,
             host: host.to_ascii_lowercase(),
-            pathname: normalize(path).into_owned(),
+            pathname: if whole { path.to_string() } else { normalize(path).into_owned() },
             search: query.filter(|q| !q.is_empty()).map_or_else(String::new, |q| format!("?{q}")),
             bare_query: query == Some(""),
         }
@@ -126,12 +130,24 @@ pub fn path_of(path: &str) -> Cow<'_, str> {
     }
 }
 
-/// The bytes of a path and query that the URL parser writes another way: an escape, or `\` as `/`.
-const REWRITTEN: [bool; 256] = {
-    let mut all = [true; 256];
+/// A byte of a path and query that the URL parser writes another way: an escape, or `\` as `/`.
+const REWRITTEN: u8 = 1;
+/// One that may belong to a dot segment.
+const DOTTED: u8 = 2;
+/// One that ends the path.
+const ENDED: u8 = 4;
+
+/// What each byte may ask for.
+const BYTES: [u8; 256] = {
+    let mut all = [REWRITTEN; 256];
     let mut byte = b'!';
     while byte <= b'~' {
-        all[byte as usize] = matches!(byte, b'"' | b'\'' | b'<' | b'>' | b'\\' | b'^' | b'`' | b'{' | b'}');
+        all[byte as usize] = match byte {
+            b'"' | b'\'' | b'<' | b'>' | b'\\' | b'^' | b'`' | b'{' | b'}' => REWRITTEN,
+            b'.' | b'%' => DOTTED,
+            b'?' | b'#' => ENDED,
+            _ => 0,
+        };
         byte += 1;
     }
     all
@@ -139,7 +155,12 @@ const REWRITTEN: [bool; 256] = {
 
 /// Whether the URL parser writes a byte of this path and query another way. Every request comes here.
 fn rewritten(target: &str) -> bool {
-    target.bytes().any(|byte| REWRITTEN[usize::from(byte)])
+    asks(target) & REWRITTEN != 0
+}
+
+/// What the bytes of `text` ask for, in one pass.
+fn asks(text: &str) -> u8 {
+    text.bytes().fold(0, |all, byte| all | BYTES[usize::from(byte)])
 }
 
 /// `target` with the escapes the URL parser gives it. The host has no part in them. Its dot segments are resolved
@@ -218,7 +239,7 @@ fn form_decode(s: &str) -> String {
 /// Resolves `.` and `..` segments (also percent-encoded ones), like the URL parser.
 fn normalize(path: &str) -> Cow<'_, str> {
     let path = if path.starts_with('/') { Cow::Borrowed(path) } else { Cow::Owned(format!("/{path}")) };
-    if !path.contains('.') && !path.contains("%2e") && !path.contains("%2E") {
+    if asks(&path) & DOTTED == 0 {
         return path;
     }
     let mut out: Vec<&str> = Vec::new();

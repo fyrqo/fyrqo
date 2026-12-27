@@ -49,6 +49,9 @@ pub fn set_header(res: &mut Response, name: &str, value: &str) -> Result<()> {
 /// The `status` and the `headers` of a response's `init`. What Fetch refuses is an error here too, never an answer
 /// without it.
 fn apply_init(res: &mut Response, init: &Value) -> Result<()> {
+    if matches!(init, Value::Undefined) {
+        return Ok(());
+    }
     let status = init.get("status");
     if !matches!(status, Value::Undefined) {
         *res.status_mut() = answer_status(&status)?;

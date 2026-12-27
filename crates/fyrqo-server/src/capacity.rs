@@ -3,6 +3,9 @@
 //! internal endpoints (health, readiness, metrics, profile) answer at once. A full queue answers `503` with
 //! `Retry-After`. Below the limit nothing waits: admission is one atomic read. `fyrqo/serve` does the same per worker.
 //!
+//! Before quick requests a worker naps now and then, for a fifth of a millisecond ([`pace`]). For those that compute for
+//! long there is a limit on how many run, which follows the measured share.
+//!
 //! With fewer worker threads than cores the process's share stays low however busy they are. When they are, and the
 //! server is late, nobody has an answer meanwhile, a health check neither: as long as a task can run, tokio looks at the
 //! connections after 61 of them only. Then as many requests start at once as there are workers, each after that look.
@@ -17,11 +20,14 @@ use fyrqo::Response;
 use fyrqo::defaults as d;
 use http::{HeaderValue, header};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 use tokio::sync::oneshot;
-use tokio::time::MissedTickBehavior;
+
+mod pace;
+mod watch;
+pub use watch::watch;
 
 /// `server.workers`: every core the process may use, or a count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,6 +148,11 @@ pub struct Capacity {
     queued: AtomicUsize,
     /// The workers were late: requests start slowly, until none waits.
     slow: AtomicBool,
+    /// Nanoseconds that the workers nap until the next look, so that the processors have their rest: whoever starts a
+    /// request takes a part of them.
+    naps: AtomicU64,
+    /// Requests that ended while others waited, since the last measurement.
+    ended: AtomicUsize,
     /// Requests that are starting, while `slow`; at most `workers`.
     starting: AtomicUsize,
     workers: AtomicUsize,
@@ -201,6 +212,8 @@ impl Capacity {
             left: AtomicUsize::new(0),
             queued: AtomicUsize::new(0),
             slow: AtomicBool::new(false),
+            naps: AtomicU64::new(0),
+            ended: AtomicUsize::new(0),
             starting: AtomicUsize::new(0),
             workers: AtomicUsize::new(1),
             queue,
@@ -237,13 +250,8 @@ impl Capacity {
 
     /// Lets a request in now, or once a slot is free; `None` when the queue is full (answer 503).
     pub async fn admit(self: &Arc<Self>) -> Option<Permit<'_>> {
-        if self.limit.load(Ordering::Relaxed) == usize::MAX && !self.slow.load(Ordering::Relaxed) {
-            self.running.fetch_add(1, Ordering::SeqCst);
-            return Some(Permit(self));
-        }
-        // Who comes behind others waits as they do. Without any, a free slot is taken without the lock.
-        if self.queued.load(Ordering::SeqCst) == 0 && self.start_at_once() {
-            return Some(Permit(self));
+        if let Some(permit) = self.at_once() {
+            return Some(permit);
         }
         let rx = {
             let mut q = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
@@ -256,7 +264,10 @@ impl Capacity {
                 q.retain(|tx| !tx.is_closed());
             }
             // The next one to start waits for no slot.
-            if self.closed.load(Ordering::SeqCst) || q.len() >= self.queue.max(usize::from(free)) {
+            if self.closed.load(Ordering::SeqCst) {
+                return None;
+            }
+            if q.len() >= self.queue.max(usize::from(free)) {
                 return None;
             }
             let (tx, rx) = oneshot::channel();
@@ -281,9 +292,39 @@ impl Capacity {
         Some(permit)
     }
 
+    /// Lets a request in that has nothing to wait for.
+    pub(crate) fn at_once(self: &Arc<Self>) -> Option<Permit<'_>> {
+        let naps = self.naps.load(Ordering::Relaxed);
+        if naps > 0 {
+            self.nap(naps);
+        }
+        if self.limit.load(Ordering::Relaxed) == usize::MAX && !self.slow.load(Ordering::Relaxed) {
+            self.running.fetch_add(1, Ordering::SeqCst);
+            return Some(Permit(self));
+        }
+        // Who comes behind others waits as they do. Without any, a free slot is taken without the lock.
+        (self.queued.load(Ordering::SeqCst) == 0 && self.start_at_once()).then(|| Permit(self))
+    }
+
     /// Takes a free slot, unless requests start slowly.
     fn start_at_once(&self) -> bool {
         !self.slow.load(Ordering::SeqCst) && self.take(self.limit.load(Ordering::SeqCst))
+    }
+
+    /// The workers nap for `seconds` until this is said again, and no more for what was said before.
+    fn nap_for(&self, seconds: f64) {
+        self.naps.store((seconds * 1e9) as u64, Ordering::Relaxed);
+    }
+
+    /// This worker's part of the naps that are due. It holds the thread, so that the processor is free: the others take
+    /// what waits for this one.
+    #[cold]
+    fn nap(&self, due: u64) {
+        let nap = pace::nap(due, self.workers.load(Ordering::Relaxed));
+        // Another one was quicker: it naps.
+        if self.naps.compare_exchange(due, due - nap, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            std::thread::sleep(Duration::from_nanos(nap));
+        }
     }
 
     /// Takes a slot while fewer than `limit` run. In one step, as it is taken with the lock and without.
@@ -380,6 +421,7 @@ impl Capacity {
     }
 
     fn let_in(&self, q: &mut VecDeque<oneshot::Sender<bool>>, ended: bool) {
+        self.ended.fetch_add(usize::from(ended), Ordering::Relaxed);
         let slow = self.slow.load(Ordering::SeqCst);
         let mut limit = self.limit.load(Ordering::SeqCst);
         if ended && !q.is_empty() {
@@ -412,56 +454,22 @@ pub fn busy(retry_after: u64) -> Response {
     r
 }
 
-/// The CPU time this process has used (all threads), in seconds, from `/proc/self/stat`; `None` where there is none.
+/// The CPU time this process has used (all threads), in seconds, from the system's clock for it or `/proc/self/stat`;
+/// `None` where there is neither.
 pub fn cpu_seconds() -> Option<f64> {
-    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
-    // Fields after the command name (which may hold spaces, inside parentheses): utime and stime are the 12th and
-    // 13th, in clock ticks. `USER_HZ` is 100 on every Linux architecture Rust targets.
-    let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
-    let ticks = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
-    Some(ticks as f64 / 100.0)
+    pace::exact_cpu_seconds().or_else(|| {
+        let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+        // Fields after the command name (which may hold spaces, inside parentheses): utime and stime are the 12th and
+        // 13th, in clock ticks. `USER_HZ` is 100 on every Linux architecture Rust targets.
+        let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+        let ticks = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
+        Some(ticks as f64 / 100.0)
+    })
 }
 
 /// `server.reserveInterval`: how often the CPU share is measured (at least a millisecond).
 pub fn interval(options: &ServeOptions) -> Duration {
     Duration::from_millis(options.reserve_interval.unwrap_or(d::CAPACITY_INTERVAL).max(1))
-}
-
-/// Measures the CPU share and the workers every `every` (`interval`) and feeds them to `capacity`, while it exists.
-/// With `reserve: 0` there is nothing to measure for.
-/// Where the CPU time can't be read the reserve is off, said once.
-pub fn watch(capacity: &Arc<Capacity>, every: Duration) {
-    if capacity.target >= 1.0 {
-        return;
-    }
-    let Some(first) = cpu_seconds() else {
-        eprintln!("[fyrqo] this system doesn't say how much CPU the process uses: server.reserve is off");
-        return;
-    };
-    let weak: Weak<Capacity> = Arc::downgrade(capacity);
-    let cores = cpu_allowance(cores() as f64);
-    let threads = tokio::runtime::Handle::current().metrics();
-    let workers = threads.num_workers().max(1);
-    capacity.workers.store(workers, Ordering::SeqCst);
-    let busy = move || (0..workers).map(|w| threads.worker_total_busy_duration(w)).sum::<Duration>();
-    tokio::spawn(async move {
-        let mut last = (first, busy(), Instant::now());
-        let mut tick = tokio::time::interval(every);
-        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        tick.tick().await;
-        loop {
-            tick.tick().await;
-            let Some(capacity) = weak.upgrade() else { return };
-            let (Some(cpu), work, now) = (cpu_seconds(), busy(), Instant::now()) else { continue };
-            let wall = now.duration_since(last.2);
-            let part = |used: f64, of: f64| used / (wall.as_secs_f64() * of);
-            if !wall.is_zero() {
-                let work = work.saturating_sub(last.1).as_secs_f64();
-                capacity.adjust(part(cpu - last.0, cores), part(work, workers as f64), wall.saturating_sub(every));
-            }
-            last = (cpu, work, now);
-        }
-    });
 }
 
 #[cfg(test)]

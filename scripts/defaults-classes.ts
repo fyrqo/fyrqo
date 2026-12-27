@@ -108,6 +108,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   OTLP_RETRY_DELAY: fixed('The OTLP/HTTP specification asks for a growing pause after a failure.'),
   OTLP_RETRY_MAX_DELAY: fixed('Bound that pause, so a collector that is back is found soon.'),
   LOG_BUFFER_BYTES: fixed('Bound the memory of log lines nobody reads.'),
+  LOG_FLUSH_MS: fixed('A reader of the log that stopped does not keep a server from its end.'),
   LOG_ERRORS: fixed('Bound one entry of the log when errors name each other as their cause.'),
   KEEP_ALIVE_TIMEOUT_LIMITED: option('server.limits.keepAliveTimeout'),
   CONNECTIONS_OVER: fixed(
@@ -538,7 +539,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Bounds the memory of one call between a Rust server and its JavaScript. Three times the default limit of a request body.',
   ),
   DUORYN_ERROR: fixed('What code compares `e.name` with. The generated types name it too.'),
-  DUORYN_SERVER_LEAST: fixed('A fault of the older releases of Duoryn, which no option changes.'),
+  DUORYN_SERVER_LEAST: fixed(
+    'What an older release of Duoryn can not do, which no option changes.',
+  ),
   DUORYN_LONGEST: fixed('The longest time that Duoryn itself can limit a process to.'),
   DUORYN_START_TIMEOUT: fixed(
     'A Duoryn program starts within a few milliseconds: one that takes this long never will.',
@@ -587,7 +590,10 @@ export const CLASSES: Record<string, DefaultClass> = {
     "Added to `server.limits.requestTimeout`, so that the JavaScript's own error comes before that of the program.",
   ),
   DUORYN_KEPT: fixed(
-    'A share of `duoryn.workers`, which is the choice: enough of them answer compiled routes while the JavaScript is slow.',
+    'Bounds memory only, as `DUORYN_WAITING`: the places of compiled routes that wait, while the JavaScript is slow.',
+  ),
+  DUORYN_WAITING: fixed(
+    'Bounds memory only: a request that waits takes about 135 KB, and nothing is taken before it waits.',
   ),
   DUORYN_PRIORITY: fixed(
     'What `server.reserve` is for a program that can not measure itself. Far enough from 0 that other work goes first.',

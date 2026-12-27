@@ -46,7 +46,7 @@ import {
 import { functionBody, taking } from './print.ts'
 import type { Programs } from './programs.ts'
 import { boxedName, callsItself } from './recursion.ts'
-import { BUILD_FILE, exported, importOf, passedOn, type Reexport } from './reexports.ts'
+import { BUILD_FILE, exported, importOf, passedOn, type Reexport, typesOf } from './reexports.ts'
 import { CONTEXT } from './rules/context.ts'
 import { MODULES } from './rules/modules.ts'
 import { emitStore, preferenceName, storeOf } from './store-module.ts'
@@ -297,12 +297,13 @@ export function scanModule(
     }
   }
   // Resolve aliases after the declarations. Missing hooks must never become an unguarded route.
-  const enums = enumsOf(program)
+  const [enums, types] = [enumsOf(program), typesOf(program)]
   for (const [name, at] of aliases) {
     const of = scan.exports.get(name) ?? ''
     const local = scan.locals.get(of)
     if (!local && enums.has(of)) continue
-    if (!local) {
+    if (!local && types.has(of)) scan.exports.delete(name)
+    else if (!local) {
       const from = kind === 'module' ? importOf(scan, of) : undefined
       if (!from) throw new PortableError(MODULES.exportImported(name), file, source, at.start)
       scan.exports.delete(name)

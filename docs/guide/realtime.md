@@ -202,6 +202,7 @@ What to know before you choose the numbers:
 | Host | WebSocket | SSE |
 | --- | --- | --- |
 | Rust server, Bun, Node, Deno | yes | yes |
+| [Server in Duoryn](/docs/duoryn), with Bun or the Rust server behind it | yes | yes |
 | Cloudflare Workers (TS or Rust) | yes, on Durable Objects | yes, on Durable Objects |
 | Tauri app with the Rust runtime | IPC, no network | |
 | Vercel, Netlify, AWS Lambda | no | no |

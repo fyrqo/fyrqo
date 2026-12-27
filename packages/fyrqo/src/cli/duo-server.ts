@@ -38,6 +38,7 @@ import {
   DUORYN_LISTENS,
   DUORYN_PATIENCE,
   DUORYN_SERVER_SECONDS,
+  DUORYN_WAITING,
 } from '#config/defaults-duoryn'
 import { SCHEMA_MAX_ISSUES } from '#config/defaults-schema'
 import { isRecord } from '#config/guards'
@@ -220,8 +221,6 @@ export interface MainParts {
   readonly routes: readonly ServedRoute[]
   readonly operations: Json
   readonly duo: { modules: number; code: readonly string[]; needs: readonly string[] }
-  /** The headers that a request keeps on its way to the JavaScript. */
-  readonly headers: readonly string[]
   /** Headers that all answers of this app have, or none may have (`null`). */
   readonly set: readonly (readonly [string, string | null])[]
   readonly bodyLimit: number
@@ -246,22 +245,21 @@ export interface Behind {
 
 /** How the server lets the JavaScript answer, and what it makes of an answer or an error of its own. */
 const helpers = (
-  { workers, headers, timeout, paged, ahead, set, behind }: MainParts,
+  { timeout, paged, ahead, set, behind }: MainParts,
   uses: string,
-): string => `private const HEADERS: List<Text> = ${listText(headers)}
-
-/// The sockets of what answers behind this program.
+): string => `/// The sockets of what answers behind this program.
 private const BEHIND: List<Text> uses env = socketsIn(environment("${DUORYN_BEHIND}").getOr(""), parseInt(environment("${DUORYN_BEHIND_COUNT}").getOr("1")).getOr(1))
 
-/// Lets the JavaScript answer. Some workers stay free for what this program answers itself, however slow that is.
+/// Lets the JavaScript answer. A request that waits for it holds no worker, but a place. Those that \`waitLimit\` adds stay
+/// free: past the last one no request is answered at all, one for this program neither.
 private fn beside(request: Request) -> Response uses ${uses} {
-    if requestHeader("upgrade").lower() == "websocket" { return refused(426, "This server passes no WebSocket on; use SSE") }
-    let pool = poolState()
-    if pool[1] > pool[0] - ${Math.ceil(workers / DUORYN_KEPT)} {
+    // What may stay open for hours leaves some places to the requests that end.
+    let most = if wantsSocket() || requestHeader("accept").contains("text/event-stream") { ${DUORYN_WAITING - Math.ceil(DUORYN_WAITING / DUORYN_KEPT)} } else { ${DUORYN_WAITING} }
+    if poolState()[15] >= most {
         responseHeader("retry-after", "1")
         return refused(503, title(503))
     }
-    match passed(request, BEHIND, HEADERS, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
+    match passed(request, BEHIND, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
         Ok(response) { return response }
         Err(reason) {
             if !hasLeft(reason) { eprint("[fyrqo] " + request.method + " " + request.path + ": no answer of ${behind.name}: " + reason) }
@@ -410,6 +408,8 @@ fn main() uses ${uses} {
     bodyLimit(${bodyLimit}, true)
     let at = listenOn(host, port)?
     print("${DUORYN_LISTENS}" + intText(at))
+    // Each worker may be past the look at the limit with a request that does not wait yet.
+    waitLimit(${DUORYN_WAITING + Math.ceil(DUORYN_WAITING / DUORYN_KEPT) + 2 * workers})
     serveHttp(answer, ${workers}, ${DUORYN_SERVER_SECONDS})
 }
 `

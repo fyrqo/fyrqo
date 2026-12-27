@@ -307,7 +307,11 @@ test.if(existsSync('/proc/self/fd'))(
     expect(Bun.spawnSync(['mkfifo', pipe]).exitCode).toBe(0)
     const fd = openSync(pipe, constants.O_RDWR | constants.O_NONBLOCK)
     const [bun = { name: 'bun', command: [] }] = HOSTS
-    const { proc, get, lost } = await start(bun, { logs: true }, { stdout: fd, stderr: 'pipe' })
+    const { proc, get, lost, stop } = await start(
+      bun,
+      { logs: true },
+      { stdout: fd, stderr: 'pipe' },
+    )
     try {
       const long = 'x'.repeat(1000)
       // More than the pipe holds, three times.
@@ -325,6 +329,11 @@ test.if(existsSync('/proc/self/fd'))(
         Number(m[1]),
       )
       expect(seen).toEqual(Array.from({ length: 200 }, (_, i) => i))
+      // One that never reads again does not keep the server from its end.
+      for (let i = 0; i < 200; i++) await get(`/missing/${i}?${long}`)
+      const before = performance.now()
+      expect(await stop()).toBe(0)
+      expect(performance.now() - before).toBeLessThan(5000)
     } finally {
       proc.kill('SIGKILL')
       closeSync(fd)

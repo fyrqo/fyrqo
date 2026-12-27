@@ -278,8 +278,8 @@ export interface DuorynOptions {
    */
   compiler?: string
   /**
-   * Processes of a server in Duoryn (`runtime: 'duoryn'`), 1 to 512. Each answers one request at a time, also one that
-   * waits for the JavaScript beside it. Default 256: they are small.
+   * Processes of a server in Duoryn (`runtime: 'duoryn'`) that compute at once, 1 to 512. A request that waits, such as
+   * for the JavaScript beside it, holds none of them. Default 256.
    */
   workers?: number
   /**

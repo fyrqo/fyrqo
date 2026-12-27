@@ -5,7 +5,14 @@ import { ENV_SUPERVISOR, SIGNAL_WAIT } from '#config/defaults-hosts'
 import { assertEnv } from '../env.ts'
 import type { Address } from '../listen.ts'
 import { type ServerLine, workerLine, workerRelay } from '../relay.ts'
-import { onSignals, type Running, STOP_WORKER, shutdownTimeout, stopSignals } from '../shutdown.ts'
+import {
+  CLOSE_CHANNELS,
+  onSignals,
+  type Running,
+  STOP_WORKER,
+  shutdownTimeout,
+  stopSignals,
+} from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { perProcessWarning, restartDelay, type Workers, workerCount } from '../workers.ts'
 import { availableCpu } from './allowance.ts'
@@ -185,7 +192,10 @@ export function supervise(
       }
     })
   const stop = (): Promise<void> => {
-    stopped ??= front ? front.stop().then(endWorkers).finally(front.done) : endWorkers()
+    if (stopped) return stopped
+    // It may still ask the workers while it answers what it has.
+    if (front) for (const w of up) w.send(CLOSE_CHANNELS, () => {})
+    stopped = front ? front.stop().then(endWorkers).finally(front.done) : endWorkers()
     return stopped
   }
   const shown = opts.host === '0.0.0.0' || opts.host === '::' ? 'localhost' : opts.host

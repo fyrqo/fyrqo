@@ -11,6 +11,11 @@ type ReadEnv<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
 /// Anything that answers requests: a [`fyrqo::App`], or a plain async function.
 pub trait Fetch: Send + Sync + 'static {
     fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response>;
+    /// The same for a request that the server has read: with one line for each header (`http_rules::one_line_each`).
+    #[doc(hidden)]
+    fn fetch_read(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
+        self.fetch(request, platform)
+    }
     /// Whether the app runs something before it answers requests (`init` in `src/hooks.ts`).
     fn has_init(&self) -> bool {
         false
@@ -72,9 +77,12 @@ fn env_value(env: &HashMap<String, String>) -> fyrqo::Value {
 }
 
 impl Fetch for fyrqo::App {
-    fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
-        let app = self.clone();
-        Box::pin(async move { app.fetch(request, platform).await })
+    fn fetch(&self, mut request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
+        fyrqo::http_rules::one_line_each(request.headers_mut());
+        self.fetch_read(request, platform)
+    }
+    fn fetch_read(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
+        Box::pin(self.clone().fetch_owned(request, platform))
     }
     fn has_init(&self) -> bool {
         fyrqo::App::has_init(self)

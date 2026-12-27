@@ -55,7 +55,7 @@ impl Starting {
                     Some(platform) => run.wait(&**platform, first).await,
                     None => run.work().await,
                 };
-                if this.done.load(Ordering::Acquire) {
+                if this.done() {
                     return Ok(());
                 }
                 if let Some(outcome) = outcome {
@@ -66,6 +66,11 @@ impl Starting {
         }
     }
 
+    /// Whether it has worked.
+    pub fn done(&self) -> bool {
+        self.done.load(Ordering::Acquire)
+    }
+
     /// For a request, on hosts that never start the app themselves (Workers, tests): whether it has worked, once this
     /// run has ended. A failure is logged after `label`, once for all the requests that waited.
     pub async fn before(
@@ -74,7 +79,7 @@ impl Starting {
         label: &'static str,
         start: impl Fn() -> BoxFuture<'static, Outcome>,
     ) -> bool {
-        if self.done.load(Ordering::Acquire) {
+        if self.done() {
             return true;
         }
         let logged = || -> BoxFuture<'static, Outcome> {

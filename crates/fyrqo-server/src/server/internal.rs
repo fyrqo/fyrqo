@@ -74,6 +74,14 @@ impl Server {
         }
     }
 
+    /// Whether an internal endpoint is at `path`.
+    pub(super) fn is_internal(&self, path: &str) -> bool {
+        self.health_path.as_deref() == Some(path)
+            || self.ready_path.as_deref() == Some(path)
+            || self.profile.as_ref().is_some_and(|p| path == p.path)
+            || self.metrics_path.as_ref().is_some_and(|(at, _)| path == at)
+    }
+
     /// The answer of the internal endpoint at `path` (a GET or HEAD), or `None` when it names none.
     pub(super) async fn internal(&self, parts: &http::request::Parts, path: &str) -> Option<Response> {
         if self.health_path.as_deref() == Some(path) {

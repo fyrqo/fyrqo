@@ -332,7 +332,7 @@ impl<'a> Admission<'a> {
         }
         // A body without `Content-Length` is cut at the limit when a check reads it.
         if let Some(at) = Arc::get_mut(at) {
-            at.answered_by = Arc::new(AnsweredBy { rules: rules.clone(), versioned: None }.into());
+            at.answered_as = Some(Arc::new(AnsweredBy::with(rules.clone())));
         }
         Some(rules)
     }

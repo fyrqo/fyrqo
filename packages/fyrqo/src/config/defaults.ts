@@ -265,7 +265,7 @@ export const OTEL_HEADERS_ENV = 'OTEL_EXPORTER_OTLP_HEADERS'
 export const OTEL_RESOURCE_ATTRIBUTES_ENV = 'OTEL_RESOURCE_ATTRIBUTES'
 /** Request id header, when `requestId` is enabled. */
 export const REQUEST_ID_HEADER = 'x-request-id'
-/** Bytes of log lines Node holds for a reader of its output that is slow; past this, lines are lost (and counted). */
+/** Bytes of log lines a server holds for a reader of its output that is slow; past this, lines are lost (and counted). */
 export const LOG_BUFFER_BYTES = 16 * 1024 * 1024
 /** Query parameters whose values access logs never write (any case); `logs.redact` adds to them. */
 export const LOG_REDACT = [

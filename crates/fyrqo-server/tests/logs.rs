@@ -33,6 +33,8 @@ fn main() -> ExitCode {
     {
         lost_lines_are_counted("a full disk");
         lost_lines_are_counted("a pipe whose reader ended");
+        a_reader_that_stops_holds_up_nobody("pipe");
+        a_reader_that_stops_holds_up_nobody("socket");
         a_server_opens_as_many_files_as_it_may();
         a_server_that_can_open_no_more_files_says_so();
     }
@@ -247,6 +249,47 @@ fn a_server_that_can_open_no_more_files_says_so() {
     assert_eq!(said.len(), 1, "{err}");
     assert!(said[0].contains("Too many open files") && said[0].contains("LimitNOFILE"), "{err}");
     println!("ok: a server that can open no more files says so, once");
+}
+
+/// Standard output as a container has it, a pipe, and as systemd gives it to a service, a socket.
+#[cfg(target_os = "linux")]
+fn a_reader_that_stops_holds_up_nobody(kind: &str) {
+    let ends = || -> (Box<dyn Read + Send>, Stdio) {
+        if kind == "pipe" {
+            let (reader, writer) = std::io::pipe().unwrap();
+            (Box::new(reader), writer.into())
+        } else {
+            let (reader, writer) = std::os::unix::net::UnixStream::pair().unwrap();
+            (Box::new(reader), std::os::fd::OwnedFd::from(writer).into())
+        }
+    };
+    let long = "x".repeat(4000);
+    let ask = |server: &Process| {
+        for n in 0..400 {
+            assert_eq!(server.get(&format!("/missing/{n}?{long}")).0, 404);
+        }
+    };
+    let (mut reader, writer) = ends();
+    let mut server = Process::start(&format!("slow-{kind}"), writer, Stdio::null(), None);
+    ask(&server);
+    assert!(server.get("/_fyrqo/metrics").1.contains("\nfyrqo_log_lines_lost_total 0\n"));
+    let read = std::thread::spawn(move || {
+        let mut text = String::new();
+        reader.read_to_string(&mut text).unwrap();
+        text
+    });
+    server.stop();
+    let text = read.join().unwrap();
+    let seen: Vec<&str> = text.split("\"path\":\"/missing/").skip(1).filter_map(|l| l.split('?').next()).collect();
+    assert_eq!(seen, (0..400).map(|n| n.to_string()).collect::<Vec<_>>());
+    // One that never reads again does not keep a server from its end.
+    let (_reader, writer) = ends();
+    let mut server = Process::start(&format!("stuck-{kind}"), writer, Stdio::null(), None);
+    ask(&server);
+    let start = std::time::Instant::now();
+    server.stop();
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    println!("ok: a reader of a {kind} that stops holds up no request and no end");
 }
 
 #[cfg(target_os = "linux")]

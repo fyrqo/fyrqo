@@ -167,7 +167,7 @@ async fn respond<S>(
     request: http::Request<()>,
     stream: h3::server::RequestStream<S, Bytes>,
     server: &Arc<Server>,
-    peer: Conn,
+    mut peer: Conn,
     runs: &Arc<Semaphore>,
     request_timeout: Duration,
 ) -> Result<bool, h3::error::StreamError>
@@ -186,7 +186,8 @@ where
         }
     });
     let (parts, ()) = request.into_parts();
-    let response = server.answer(http::Request::from_parts(parts, Body::stream(chunks)), peer, runs).await;
+    let mut request = http::Request::from_parts(parts, Body::stream(chunks));
+    let response = server.answer(&mut request, &mut peer, runs).await;
     let (mut parts, mut body) = response.into_parts();
     // They say something of an HTTP/1.1 connection. A client refuses an HTTP/3 answer that has one (RFC 9114, section
     // 4.2). hyper leaves them out over HTTP/2.

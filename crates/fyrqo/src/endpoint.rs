@@ -65,6 +65,8 @@ pub async fn call(name: &str, endpoint: Endpoint, ctx: &Ctx, args: &[Value]) -> 
 /// # Errors
 /// When there is no JSON for what the function left on `ctx.locals`.
 pub async fn answer(mut args: Vec<Json>, endpoint: Endpoint) -> std::result::Result<Json, String> {
+    // The TypeScript server tags what is `buffered`.
+    crate::response::mark_whole();
     let request = if args.is_empty() { Json::Null } else { args.remove(0) };
     let ctx = if request.is_null() { Ctx::detached() } else { ctx_of(&request) };
     let run = unless_panic("a Rust function", async { endpoint(&ctx, args).await });
@@ -143,7 +145,7 @@ impl Crossing {
     /// All the function did, with what the context itself holds of it.
     fn made(&self, ctx: &Ctx) -> Result<Vec<Json>> {
         let mut calls = Vec::new();
-        if ctx.own.load(Relaxed) {
+        if ctx.shared.own.load(Relaxed) {
             calls.push(json!(["cookies"]));
         }
         if let Some(session) = &ctx.session
@@ -151,7 +153,7 @@ impl Crossing {
         {
             calls.push(json!(["session"]));
         }
-        let headers = ctx.out_headers.lock().map(|h| h.clone()).unwrap_or_default();
+        let headers = ctx.shared.out_headers.lock().map(|h| h.clone()).unwrap_or_default();
         let mut before = self.cookies;
         for (name, value) in &headers {
             if name == SET_COOKIE && before > 0 {
@@ -227,7 +229,7 @@ fn ctx_of(v: &Json) -> Ctx {
     }
     ctx.nonce = text("nonce").map(Arc::from);
     let mut cookies = 0;
-    if let Ok(mut headers) = ctx.out_headers.lock() {
+    if let Ok(mut headers) = ctx.shared.out_headers.lock() {
         for line in v.get("cookies").and_then(Json::as_array).into_iter().flatten() {
             if let Some(line) = line.as_str().and_then(header_value) {
                 headers.append(SET_COOKIE, line);

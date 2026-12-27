@@ -144,16 +144,18 @@ function versionOf(file: string, root: string): Promise<string> {
   return asked
 }
 
-/** What is wrong with a server that a Duoryn of this version makes, or `undefined`. `said`: what `--version` prints. */
+/** Why a Duoryn of this version makes no server, or `undefined`. `said`: what `--version` prints. */
 export function oldForServer(said: string): string | undefined {
   const version = /\d+\.\d+\.\d+/.exec(said)?.[0]
   if (!version || Bun.semver.order(version, DUORYN_SERVER_LEAST) >= 0) return undefined
-  return `Duoryn ${version} makes servers that can keep files open when a request crashes, until they take no more clients. Update it to ${DUORYN_SERVER_LEAST} or newer, and build again`
+  return `[fyrqo] A server in Duoryn needs Duoryn ${DUORYN_SERVER_LEAST} or newer, and this is ${version}: in an older one each request that waits holds a process. ${HOW} or in ${ENV_DUORYN}.`
 }
 
-/** The same for the compiler of this app. */
-export const compilerNote = async (config: DuoConfig): Promise<string | undefined> =>
-  oldForServer(await versionOf(compilerFile(config), config.root))
+/** Fails when the compiler of this app is too old for a server. */
+export async function checkServerCompiler(config: DuoConfig): Promise<void> {
+  const old = oldForServer(await versionOf(compilerFile(config), config.root))
+  if (old) throw new Error(old)
+}
 
 /** The packages that `duoryn.toml` in `dir` names, with their places. */
 function packagesIn(dir: string): { file: string; places: Map<string, string> } | undefined {

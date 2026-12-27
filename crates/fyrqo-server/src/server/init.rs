@@ -28,6 +28,10 @@ impl Init {
         Init { state: AtomicU8::new(if needed { STARTING } else { READY }), pause: AtomicU64::new(0) }
     }
 
+    pub(super) fn is_ready(&self) -> bool {
+        self.state.load(Ordering::SeqCst) == READY
+    }
+
     /// What readiness says of it.
     pub(super) fn status(&self) -> &'static str {
         match self.state.load(Ordering::SeqCst) {

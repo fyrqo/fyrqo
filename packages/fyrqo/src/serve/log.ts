@@ -5,6 +5,7 @@
 import { constants, fstatSync, openSync, writeSync } from 'node:fs'
 import process from 'node:process'
 import { LOG_BUFFER_BYTES, LOG_REDACT, LOG_REDACTED } from '#config/defaults'
+import { LOG_FLUSH_MS } from '#config/defaults-logs'
 import type { LogStream } from '#config/log'
 
 const DENO = 'Deno' in globalThis
@@ -62,9 +63,12 @@ function put(fd: number, bytes: Uint8Array): Uint8Array | undefined {
   return undefined
 }
 
-/** `put`, waiting for a slow reader as Bun's console does. */
-function putAll(fd: number, bytes: Uint8Array): void {
-  for (let left = put(fd, bytes); left; left = put(fd, left)) Atomics.wait(pause, 0, 0, 1)
+/** `put`, waiting for a slow reader as Bun's console does: until it took everything, or until `until`. */
+function putAll(fd: number, bytes: Uint8Array, until = Number.POSITIVE_INFINITY): void {
+  for (let left = put(fd, bytes); left; left = put(fd, left)) {
+    if (performance.now() > until) return
+    Atomics.wait(pause, 0, 0, 1)
+  }
 }
 
 /** How long a full pipe is left alone, in ms: longer each time that nothing was read from it. */
@@ -100,7 +104,12 @@ class Pipe {
     this.#exits = true
     // The process ends: what is left has no later.
     process.on('exit', () => {
-      for (const line of this.#held.splice(0)) putAll(this.#fd, line)
+      for (const line of this.#held.splice(0)) {
+        const until = performance.now() + LOG_FLUSH_MS
+        putAll(this.#fd, line, until)
+        // A reader that stopped does not keep the process from its end.
+        if (performance.now() > until) return
+      }
     })
   }
 

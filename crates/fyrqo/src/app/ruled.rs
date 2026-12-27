@@ -1,6 +1,7 @@
 //! Route rules (RFC 0019 §7) on a request, like `packages/fyrqo/src/server/rules.ts`: which rules answer it, its body
 //! limit and timeout, and what they put on the answer (the route's headers, CORS, the CDN's tags).
 
+use super::way::Way;
 use super::{Inner, Route, wants_page};
 use crate::paths::RequestPath;
 use crate::spec::{
@@ -15,18 +16,32 @@ pub(crate) struct AnsweredBy {
     pub rules: Arc<RouteRules>,
     /// The path of the version that answers it (`/v2/users`), when `api.version` picked it.
     pub versioned: Option<String>,
+    /// The steps that these rules and the route have work for.
+    pub way: Way,
+}
+
+impl AnsweredBy {
+    /// By rules that no route has.
+    pub fn with(rules: Arc<RouteRules>) -> AnsweredBy {
+        AnsweredBy { rules, versioned: None, way: Way::default() }
+    }
 }
 
 impl Ctx {
+    /// What answers this request, once routed.
+    pub(super) fn answered_by(&self) -> Option<&AnsweredBy> {
+        self.answered_as.as_deref().or_else(|| self.shared.answered_by.get())
+    }
+
     /// The paths that the config's rules match this request by.
     pub(super) fn paths(&self) -> RequestPath<'_> {
-        let versioned = self.answered_by.get().and_then(|a| a.versioned.as_deref());
+        let versioned = self.answered_by().and_then(|a| a.versioned.as_deref());
         RequestPath { asked: self.path(), versioned }
     }
 
     /// `bodyLimit` of the rules that answer this request.
     pub(crate) fn body_limit(&self) -> Option<usize> {
-        self.answered_by.get().and_then(|a| a.rules.body_limit).and_then(|n| usize::try_from(n).ok())
+        self.answered_by().and_then(|a| a.rules.body_limit).and_then(|n| usize::try_from(n).ok())
     }
 }
 
@@ -34,10 +49,14 @@ impl Ctx {
 /// request. A copy of a route starts without: it can get other rules.
 #[derive(Default)]
 pub struct Ruled {
-    rules: [std::sync::OnceLock<Arc<RouteRules>>; 2 + super::ENDPOINT_METHODS.len()],
+    rules: [std::sync::OnceLock<(Arc<RouteRules>, Way)>; 2 + super::ENDPOINT_METHODS.len()],
     /// The route's name, as every request of it has it.
     id: std::sync::OnceLock<Arc<str>>,
+    operations: std::sync::OnceLock<ByMethod>,
 }
+
+/// What the build knows of a route's methods (`operations.json`).
+pub(super) type ByMethod = Arc<[(String, crate::schema::compiled::Prepared)]>;
 
 impl Clone for Ruled {
     fn clone(&self) -> Ruled {
@@ -50,7 +69,11 @@ impl Ruled {
         self.id.get_or_init(|| Arc::from(pattern)).clone()
     }
 
-    fn of(&self, page: bool, method: &str) -> Option<&std::sync::OnceLock<Arc<RouteRules>>> {
+    pub(super) fn operations(&self, find: impl FnOnce() -> Option<ByMethod>) -> &ByMethod {
+        self.operations.get_or_init(|| find().unwrap_or_else(|| Arc::new([])))
+    }
+
+    fn of(&self, page: bool, method: &str) -> Option<&std::sync::OnceLock<(Arc<RouteRules>, Way)>> {
         let place = match (page, method) {
             (true, "POST") => 0,
             (true, _) => 1,
@@ -133,6 +156,20 @@ impl Inner {
         self.rules_in(route.and_then(|r| own_rules(r, page, method)).as_ref(), path)
     }
 
+    /// The rules of an answer that no route gave: the same at every path when the config has none by path.
+    pub(super) fn rules_elsewhere(&self, path: &str) -> Arc<RouteRules> {
+        let make = || {
+            let mode = crate::paths::slash_mode(self.options.trailing_slash);
+            let canonical = crate::paths::canonical_path(path, mode);
+            Arc::new(self.rules_at(None, true, "", canonical.as_str().into()))
+        };
+        if self.options.rules.as_ref().is_none_or(Vec::is_empty) {
+            self.elsewhere.get_or_init(make).clone()
+        } else {
+            make()
+        }
+    }
+
     /// The rules at `path` of a route or a folder with these of its own.
     pub(super) fn rules_in(&self, own: Option<&RouteRules>, path: RequestPath<'_>) -> RouteRules {
         crate::rules::effective(&self.base_rules(), self.options.rules.as_deref().unwrap_or(&[]), path, own)
@@ -160,7 +197,7 @@ impl Inner {
             ctx.audit("rate.limited", Value::object([("route", Value::str(route))]));
             return Ok(Some(limited));
         }
-        if let Ok(mut h) = ctx.out_headers.lock() {
+        if let Ok(mut h) = ctx.shared.out_headers.lock() {
             crate::builtins::append(&mut h, &limited);
         }
         Ok(None)
@@ -168,21 +205,27 @@ impl Inner {
 
     /// The rules of this routed request, kept on it (its copies share them) for its body and its answer.
     pub(super) fn rules_of<'a>(&self, route: &Route, ctx: &'a Ctx) -> &'a RouteRules {
-        self.answer_by(route, ctx, None)
+        &self.answer_by(route, ctx, None).rules
     }
 
-    /// The same, for a request that `route` answers at `versioned` when `api.version` picked it.
-    pub(super) fn answer_by<'a>(&self, route: &Route, ctx: &'a Ctx, versioned: Option<String>) -> &'a RouteRules {
-        let by = ctx.answered_by.get_or_init(|| {
+    /// What answers a request that `route` answers, at `versioned` when `api.version` picked it.
+    pub(super) fn answer_by<'a>(&self, route: &Route, ctx: &'a Ctx, versioned: Option<String>) -> &'a AnsweredBy {
+        if let Some(by) = ctx.answered_by() {
+            return by;
+        }
+        ctx.shared.answered_by.get_or_init(|| {
             let page = wants_page(route, ctx) || route.endpoint.is_none();
             let method = super::asked_method(ctx);
             let path = RequestPath { asked: ctx.path(), versioned: versioned.as_deref() };
-            let make = || Arc::new(self.rules_at(Some(route), page, method, path));
+            let make = || {
+                let rules = self.rules_at(Some(route), page, method, path);
+                let way = self.way(route, page, method, &rules);
+                (Arc::new(rules), way)
+            };
             let same = route.ruled.of(page, method).filter(|_| self.options.rules.as_ref().is_none_or(Vec::is_empty));
-            let rules = same.map_or_else(make, |rules| rules.get_or_init(make).clone());
-            AnsweredBy { rules, versioned }
-        });
-        &by.rules
+            let (rules, way) = same.map_or_else(make, |known| known.get_or_init(make).clone());
+            AnsweredBy { rules, versioned, way }
+        })
     }
 
     /// The CORS a preflight gets: its path's, and the route's for the method it asks about. Under `api.version`, the
@@ -227,7 +270,7 @@ impl Inner {
         run: std::pin::Pin<&mut impl Future<Output = Result<Response>>>,
     ) -> Result<Response> {
         let Some(ms) = rules.timeout else { return run.await };
-        match super::race(run, ctx.platform.sleep(ms)).await {
+        match Box::pin(super::race(run, ctx.platform.sleep(ms))).await {
             Some(answer) => answer,
             None => {
                 ctx.access.end();

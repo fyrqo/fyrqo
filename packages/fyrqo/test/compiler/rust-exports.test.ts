@@ -113,6 +113,17 @@ test('types passed on are nothing to compile', () => {
   expect(compile({ use: use('double'), index })).toContain('super::m_src_lib_index::f_double')
 })
 
+test('a type of the file is nothing to compile, however it is exported', () => {
+  const index = `interface A { b: number }\ntype C = A\nimport type { D } from './gone'\nimport { type E } from './gone'\n${DOUBLE}\nexport { A, C as F, D, E }`
+  expect(compile({ use: use('double'), index })).toContain('super::m_src_lib_index::f_double')
+  const at = 'src/routes/api/+server.ts'
+  const scan = (source: string) => () => scanModule(`/app/${at}`, at, source)
+  const own = "import { json } from 'fyrqo/server'\nexport const GET = () => json(1)\n"
+  expect(scan(`${own}interface A { b: number }\nexport { A }`)).not.toThrow()
+  // A guard that is a value of another file is still no guard that is left out without a word.
+  expect(scan(`${own}import { guard } from './gone'\nexport { guard }`)).toThrow('guard')
+})
+
 test('a function that calls itself through an index is boxed', () => {
   const tree =
     "import { tree } from './index'\nexport const tree2 = async (n: number): Promise<number> => n > 0 ? await tree(n - 1) : 0\nexport { tree2 as tree3 }"

@@ -281,6 +281,9 @@ pub fn encode_uri_component(s: &str) -> String {
 #[derive(Debug)]
 pub struct Matcher<T> {
     routes: Vec<(Compiled, T)>,
+    /// The addresses of routes without a param in their order, each with its place in `routes`: such a request is
+    /// looked up, whatever the number of routes.
+    exact: Vec<(String, usize)>,
 }
 
 impl<T> Matcher<T> {
@@ -290,10 +293,27 @@ impl<T> Matcher<T> {
     }
 
     pub fn new(routes: impl IntoIterator<Item = (String, T)>) -> Self {
-        let mut routes: Vec<(Compiled, T)> = routes.into_iter().map(|(p, t)| (compile(&p), t)).collect();
+        let mut addresses = Vec::new();
+        let compiled = |(pattern, value): (String, T)| {
+            addresses.extend(build_path(&pattern, &Params::new()));
+            (compile(&pattern), value)
+        };
+        let mut routes: Vec<(Compiled, T)> = routes.into_iter().map(compiled).collect();
         // Stable, like Array.prototype.sort.
         routes.sort_by(|a, b| compare(&a.0.score, &b.0.score));
-        Matcher { routes }
+        let mut all = Matcher { routes, exact: Vec::new() };
+        for address in addresses {
+            // Only where a search ends at that very route, and gives nothing else.
+            if let Ok(Some((at, params))) = all.search(&address)
+                && all.routes[at].0.keys.is_empty()
+                && params.is_empty()
+            {
+                all.exact.push((address, at));
+            }
+        }
+        all.exact.sort();
+        all.exact.dedup();
+        all
     }
 
     /// Whether any selected route passes `test`, using its already compiled parameters.
@@ -304,8 +324,17 @@ impl<T> Matcher<T> {
 
     /// The best route for `pathname` and its decoded params.
     pub fn find(&self, pathname: &str) -> Result<Option<(&T, Params)>, MalformedUri> {
+        let found = match self.exact.binary_search_by(|(address, _)| address.as_str().cmp(pathname)) {
+            Ok(known) => Some((self.exact[known].1, Params::new())),
+            Err(_) => self.search(pathname)?,
+        };
+        Ok(found.map(|(at, params)| (&self.routes[at].1, params)))
+    }
+
+    /// The place of the best route in `routes`, one after the other.
+    fn search(&self, pathname: &str) -> Result<Option<(usize, Params)>, MalformedUri> {
         let filled = |m: &Spans, i: usize| m[i].is_some_and(|(from, to)| to > from);
-        for (at, (c, value)) in self.routes.iter().enumerate() {
+        for (at, (c, _)) in self.routes.iter().enumerate() {
             let Some(m) = c.spans(pathname, End::Path) else { continue };
             // An optional or rest segment that matched nothing: the route without it (`/catalog`
             // for `/catalog/[...path]`) is an exact match for this URL, and wins when it exists.
@@ -314,7 +343,7 @@ impl<T> Matcher<T> {
             if !empty.is_empty() {
                 let exact: Vec<f64> =
                     c.score.iter().enumerate().filter(|(i, _)| !empty.contains(i)).map(|(_, &s)| s).collect();
-                for (d, other) in &self.routes[at + 1..] {
+                for (other, (d, _)) in self.routes.iter().enumerate().skip(at + 1) {
                     if compare(&d.score, &exact) != Ordering::Equal {
                         continue;
                     }
@@ -323,7 +352,7 @@ impl<T> Matcher<T> {
                     }
                 }
             }
-            return Ok(Some((value, params(c, pathname, &m)?)));
+            return Ok(Some((at, params(c, pathname, &m)?)));
         }
         Ok(None)
     }

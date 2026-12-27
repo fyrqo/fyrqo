@@ -2,16 +2,30 @@
 
 use crate::{Body, Error, Response, Result};
 use http::{HeaderName, HeaderValue, StatusCode, header};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// Marks a response whose whole body the handler holds, so it can tag it with an ETag.
 #[derive(Clone, Copy, Debug)]
 pub struct Buffered;
 
+/// Whether anything in this process asks for [`Buffered`]: an app that tags its answers, or a server that a Rust endpoint
+/// answers to. An answer is marked for them alone.
+static MARKED: AtomicBool = AtomicBool::new(false);
+
+/// From now on whole answers are marked as [`Buffered`].
+pub(crate) fn mark_whole() {
+    if !MARKED.load(Relaxed) {
+        MARKED.store(true, Relaxed);
+    }
+}
+
 fn build(status: u16, content_type: &'static str, body: String) -> Response {
     let mut r = http::Response::new(Body::from(body));
     *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    r.extensions_mut().insert(Buffered);
+    if MARKED.load(Relaxed) {
+        r.extensions_mut().insert(Buffered);
+    }
     r
 }
 

@@ -6,7 +6,7 @@ use futures_util::{FutureExt, SinkExt, StreamExt};
 use fyrqo::defaults::WEBSOCKET_IDLE_TIMEOUT;
 use fyrqo::realtime::{self, WsSession, WsUpgrade};
 use fyrqo::{Body, Response};
-use http::{HeaderValue, StatusCode, header};
+use http::{HeaderMap, HeaderValue, StatusCode, header};
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
 use std::pin::pin;
@@ -20,12 +20,29 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig
 use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_util::task::TaskTracker;
 
+/// The one version of the protocol there is (RFC 6455).
+const VERSION: HeaderValue = HeaderValue::from_static("13");
+
+/// What a request that asks for a WebSocket says of it.
+pub struct Asked {
+    key: HeaderValue,
+    version: Option<HeaderValue>,
+}
+
+impl Asked {
+    /// `None` for a request without a key.
+    pub fn of(headers: &HeaderMap) -> Option<Asked> {
+        let key = headers.get(header::SEC_WEBSOCKET_KEY)?.clone();
+        Some(Asked { key, version: headers.get(header::SEC_WEBSOCKET_VERSION).cloned() })
+    }
+}
+
 /// Finishes a WebSocket upgrade the app asked for, which `sockets` then has; other responses pass through. The
 /// WebSocket takes `busy` with it: its connection is not idle before its end.
 pub fn finish_upgrade(
     mut response: Response,
-    key: Option<HeaderValue>,
-    on_upgrade: OnUpgrade,
+    asked: Option<Asked>,
+    on_upgrade: Option<OnUpgrade>,
     sockets: &TaskTracker,
     busy: &mut Option<Busy>,
 ) -> Response {
@@ -33,11 +50,18 @@ pub fn finish_upgrade(
         return response;
     }
     let Some(WsUpgrade(ws)) = response.extensions_mut().remove::<WsUpgrade>() else { return response };
-    let Some(key) = key else {
+    let Some(Asked { key, version }) = asked else {
         let mut r = Response::new(Body::from("Missing Sec-WebSocket-Key"));
         *r.status_mut() = StatusCode::BAD_REQUEST;
         return r;
     };
+    if version != Some(VERSION) {
+        let mut r = Response::new(Body::Empty);
+        *r.status_mut() = StatusCode::UPGRADE_REQUIRED;
+        r.headers_mut().insert(header::SEC_WEBSOCKET_VERSION, VERSION);
+        r.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
+        return r;
+    }
     let h = response.headers_mut();
     h.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
     h.insert(header::CONNECTION, HeaderValue::from_static("Upgrade"));
@@ -47,6 +71,7 @@ pub fn finish_upgrade(
     let busy = busy.take();
     sockets.spawn(async move {
         let _busy = busy;
+        let Some(on_upgrade) = on_upgrade else { return };
         if let Ok(upgraded) = on_upgrade.await {
             pump(TokioIo::new(upgraded), &ws, Duration::from_secs(WEBSOCKET_IDLE_TIMEOUT)).await;
         }

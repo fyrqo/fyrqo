@@ -60,7 +60,7 @@ pub fn ctx_from_json(v: &Json) -> Ctx {
         ctx.locale = locale.to_string();
     }
     if let Some(id) = v.get("requestId").and_then(Json::as_str) {
-        let _ = ctx.request_id.set(id.into());
+        let _ = ctx.shared.request_id.set(id.into());
     }
     ctx
 }
@@ -94,7 +94,7 @@ pub(crate) async fn thrown_json(e: Error) -> Result<Json, String> {
 /// What a crate's `before` hook gave, as its TS bridge reads it: `{ locals }`, `{ response }` or `{ thrown }`, with the
 /// headers it set (`ctx.set_header`).
 pub async fn before_json(out: crate::Result<Before>, ctx: &Ctx) -> Result<Json, String> {
-    let headers = header_pairs(&ctx.out_headers.lock().map(|h| h.clone()).unwrap_or_default());
+    let headers = header_pairs(&ctx.shared.out_headers.lock().map(|h| h.clone()).unwrap_or_default());
     match out {
         Err(e) => Ok(json!({ "thrown": thrown_json(e).await?, "headers": headers })),
         Ok(Before::Answer(r)) => Ok(json!({ "response": response_json(r).await?, "headers": headers })),

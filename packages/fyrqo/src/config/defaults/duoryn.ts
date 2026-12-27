@@ -39,20 +39,28 @@ export const DUORYN_MARK = '\u0001\n'
 /** The generated part of a Duoryn program, which calls the functions. */
 export const DUORYN_MAIN = 'fyrqo-main'
 
-/** `duoryn.workers`: processes of a server in Duoryn. Each answers one request at a time, so many of them may wait. */
+/**
+ * `duoryn.workers`: processes of a server in Duoryn that compute at once. As many endless calculations stop the server until
+ * their time is over, which is why there are far more than processors: fewer answer a little faster, and stop sooner.
+ */
 export const DUORYN_WORKERS = 256
-/** The oldest Duoryn whose servers close every file of a process that crashed. One of an older release runs out of them. */
-export const DUORYN_SERVER_LEAST = '0.11.1'
+/** Requests that may wait at once for the server behind one in Duoryn, each in a process beside the workers. */
+export const DUORYN_WAITING = 2048
+/** The oldest Duoryn that makes a server: in one of an older release each request that waits holds a worker. */
+export const DUORYN_SERVER_LEAST = '0.14.0'
 /** The most that Duoryn starts. */
 export const DUORYN_MOST_WORKERS = 512
 /** The server's program in `dist/server`. */
 export const DUORYN_PROGRAM = 'app'
 /** The same in front of a Rust server, which has the other name, and with this ending the table of the app's files. */
 export const DUORYN_FRONT = 'fyrqo-front'
-/** One worker in so many stays free for what the server answers itself, when the JavaScript beside it is slow. */
+/**
+ * One place for so many of `DUORYN_WAITING` comes on top, for requests that wait in an endpoint of the program. As many
+ * within it are not for WebSockets and event streams, which stay open: other requests still find a place.
+ */
 export const DUORYN_KEPT = 8
 /** Seconds a request may take at most, which is the longest that Duoryn knows: also a stream ends then. */
-export const DUORYN_SERVER_SECONDS = 3600
+export const DUORYN_SERVER_SECONDS = 86_400
 /** Milliseconds more than the JavaScript has for its answer: its own error comes first. */
 export const DUORYN_PATIENCE = 5000
 /** The largest request body that Duoryn takes. */

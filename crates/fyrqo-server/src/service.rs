@@ -65,3 +65,31 @@ where
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::FetchService;
+    use fyrqo::{App, Body, Ctx, Method};
+    use std::sync::Arc;
+    use tower_service::Service;
+
+    /// No server has read the request before: a client may send each cookie on a line of its own (RFC 9113 §8.2.3).
+    #[tokio::test]
+    async fn an_app_in_another_server_reads_every_line_of_a_header() {
+        let both = |ctx: Arc<Ctx>| async move {
+            let cookie = |name: &str| ctx.cookie(name).unwrap_or_default();
+            Ok(fyrqo::text(format!("{} {} {}", cookie("a"), cookie("b"), ctx.header("x-list").unwrap_or("")), 200))
+        };
+        let app = App::builder().api(Method::GET, "/a", both).build().unwrap();
+        let request = http::Request::get("http://site.test/a").header("cookie", "a=1").header("cookie", "b=2");
+        let request = request
+            .header("x-list", "one")
+            .header("x-list", "two")
+            .body(http_body_util::Empty::<bytes::Bytes>::new())
+            .unwrap();
+        let answer = FetchService::new(Arc::new(app)).call(request);
+        let Ok(answer) = answer.await;
+        let Body::Full(text) = answer.into_body() else { panic!("a whole answer") };
+        assert_eq!(text, "1 2 one, two");
+    }
+}

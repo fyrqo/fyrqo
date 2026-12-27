@@ -69,6 +69,14 @@ pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
     Ok(value)
 }
 
+/// The same for the body of a request: as deep as `serde_json` reads by itself.
+pub(crate) fn read_body(bytes: &[u8]) -> Result<Value, serde_json::Error> {
+    let mut json = serde_json::Deserializer::from_slice(bytes);
+    let value = Read.deserialize(&mut json)?;
+    json.end()?;
+    Ok(value)
+}
+
 /// Data that the app has written out, from the JSON the build made of it: a large table, an imported `.json` file, the
 /// `ImageSource` of an imported image.
 pub fn from_json(text: &str) -> Value {
@@ -234,6 +242,31 @@ mod tests {
         for text in ["", "{", "[1,]", "{\"a\":1,}", "1 2", "undefined", "'a'", "01", "[1}", "nul"] {
             let error = json_parse(text).unwrap_err().to_string();
             assert!(error.starts_with("SyntaxError: "), "{text}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_body_is_read_as_the_value_of_its_tree() {
+        let deep = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+        let texts = [
+            r#" {"b":[1,-2.5,true,null,"\u00e9\n"],"a":{"":{}},"b2":9007199254740993,"a":18446744073709551615} "#
+                .into(),
+            r#"{"b":1,"a":2,"b":{"c":[]},"":-0.0,"n":1e400}"#.into(),
+            r#"[-0,1e-400,-9223372036854775808,0.1,123456789012345678901234567890]"#.into(),
+            deep(127),
+            deep(128),
+            deep(1000),
+            "\"\\ud800\"".into(),
+            "{\"a\":1,}".into(),
+            "1 2".into(),
+            String::new(),
+        ];
+        let bytes = [b"\"\xff\"".to_vec(), b"{\"\xff\":1}".to_vec()];
+        for text in texts.into_iter().map(String::into_bytes).chain(bytes) {
+            let tree = serde_json::from_slice::<serde_json::Value>(&text).map(Value::from).map_err(|e| e.to_string());
+            let read = read_body(&text).map_err(|e| e.to_string());
+            let written = |v: Result<Value, String>| v.map(|v| v.to_json().unwrap());
+            assert_eq!(written(read), written(tree), "{}", String::from_utf8_lossy(&text));
         }
     }
 

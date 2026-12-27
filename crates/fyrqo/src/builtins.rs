@@ -162,19 +162,11 @@ pub(crate) fn etag_of(bytes: &[u8]) -> Option<String> {
     }
 }
 
-/// A CSP nonce for a page whose policy asks for one (`security.cspNonce`), with `security-headers`; none without it.
-pub(crate) fn nonce_for(rules: &[crate::spec::HeaderRule]) -> Option<std::sync::Arc<str>> {
-    #[cfg(feature = "security-headers")]
-    return crate::headers::wants_nonce(rules).then(|| {
-        let mut bytes = [0u8; 16];
-        crate::random::fill(&mut bytes);
-        crate::session::b64url(&bytes).into()
-    });
-    #[cfg(not(feature = "security-headers"))]
-    {
-        let _ = rules;
-        None
-    }
+/// A CSP nonce for a request (`security.cspNonce`).
+pub(crate) fn new_nonce() -> std::sync::Arc<str> {
+    let mut bytes = [0u8; 16];
+    crate::random::fill(&mut bytes);
+    crate::session::b64url(&bytes).into()
 }
 
 /// The policy headers with `nonce` in place of `security.cspNonce`'s source.

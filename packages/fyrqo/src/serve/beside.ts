@@ -96,7 +96,8 @@ export function saidOf(error: unknown): Said {
 /** One call: its frame, and what is needed to answer it. */
 interface Call {
   number: number
-  name: string
+  /** Errors name it (`nameOf`). */
+  id: string
   /** The arguments as they came, and as the function got them. `undefined` when it can't have changed them. */
   given: { bytes: Buffer; args: readonly unknown[] } | undefined
 }
@@ -115,7 +116,7 @@ export class Beside {
   call(number: number, payload: Buffer): void {
     const reader = new Reader(payload)
     const id = reader.text()
-    const call: Call = { number, name: nameOf(id), given: undefined }
+    const call: Call = { number, id, given: undefined }
     let result: unknown
     let read = false
     try {
@@ -167,7 +168,7 @@ export class Beside {
         this.#httpAnswer(THROWN, error)
         return
       }
-      logError(undefined, `${call.name} failed`, error)
+      logError(undefined, `${nameOf(call.id)} failed`, error)
       this.#error(saidOf(error))
     })
   }
@@ -197,14 +198,14 @@ export class Beside {
       if (changed > 0)
         this.#error({
           name: 'TypeError',
-          message: `${call.name} changed argument ${changed}: Rust keeps the value as it was`,
+          message: `${nameOf(call.id)} changed argument ${changed}: Rust keeps the value as it was`,
         })
       else write()
     } catch (e) {
       out.again()
       const refused = e instanceof Refused
       const why = refused
-        ? `${call.name} ${did} ${e.message}`
+        ? `${nameOf(call.id)} ${did} ${e.message}`
         : // A getter of the app, or one of its proxies.
           textOr(() => (e instanceof Error ? e.message : e), kindOf(e))
       // It names what the app made up, and has to cross whatever that is.
@@ -242,8 +243,10 @@ export class Beside {
 
 /** Cuts what the socket brings into frames, and gives `each` the call and the payload of every one. */
 export function frames(each: (call: number, payload: Buffer) => void): (chunk: Buffer) => void {
+  /** The head of a frame that comes in several pieces. */
   const head = Buffer.alloc(HEAD)
   let begun = 0
+  let call = 0
   /** A frame that comes in several pieces. */
   let payload: Buffer | undefined
   let filled = 0
@@ -257,22 +260,30 @@ export function frames(each: (call: number, payload: Buffer) => void): (chunk: B
         if (filled < payload.length) return
         const whole = payload
         payload = undefined
-        each(head.readUInt32LE(4), whole)
+        each(call, whole)
         continue
       }
-      const taken = chunk.copy(head, begun, at)
-      at += taken
-      begun += taken
-      if (begun < HEAD) return
-      begun = 0
-      const size = head.readUInt32LE(0)
+      let size: number
+      if (begun === 0 && chunk.length - at >= HEAD) {
+        size = chunk.readUInt32LE(at)
+        call = chunk.readUInt32LE(at + 4)
+        at += HEAD
+      } else {
+        const taken = chunk.copy(head, begun, at)
+        at += taken
+        begun += taken
+        if (begun < HEAD) return
+        begun = 0
+        size = head.readUInt32LE(0)
+        call = head.readUInt32LE(4)
+      }
       if (size > BESIDE_FRAME_BYTES) throw new Error(`[fyrqo] a frame of ${size} bytes`)
       if (chunk.length - at < size) {
         payload = Buffer.allocUnsafeSlow(size)
         filled = 0
         continue
       }
-      each(head.readUInt32LE(4), chunk.subarray(at, at + size))
+      each(call, chunk.subarray(at, at + size))
       at += size
     }
   }

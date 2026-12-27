@@ -42,7 +42,7 @@ An app without a `duo:` import needs no compiler, and its build is the same as b
 
 ## The compiler
 
-Get the **portable edition** from [duoryn.com/get-started](https://www.duoryn.com/get-started). It is one `.mjs` file, which Fyrqo runs with Bun. It makes all forms, on every system. The native edition for Linux makes no WebAssembly. Take 0.11.1 or newer: a [server in Duoryn](#a-server-in-duoryn) from an older one can keep files open when a request crashes, and the build says so. Fyrqo never downloads a compiler by itself. It looks in this order:
+Get the **portable edition** from [duoryn.com/get-started](https://www.duoryn.com/get-started). It is one `.mjs` file, which Fyrqo runs with Bun. It makes all forms, on every system. The native edition for Linux makes no WebAssembly. A [server in Duoryn](#a-server-in-duoryn) needs 0.14.0 or newer: with an older one the build stops. Fyrqo never downloads a compiler by itself. It looks in this order:
 
 1. `duoryn.compiler` in the config, a path from the project's folder
 2. the environment variable `FYRQO_DUORYN`
@@ -238,20 +238,20 @@ Files, on a virtual machine with four processors for the server and 64 connectio
 
 JavaScript has one kind of number, and Duoryn is fast with whole ones. The compiler finds what is always a whole number: a variable that only counts (`i++`, `i -= 2`), the position in `map((item, i) => …)` and the length of a list. Counting the primes below 20,000 takes 0.65 ms as TypeScript in Duoryn, 0.5 ms as a `.duo` function and 0.46 ms in Bun, each with the request.
 
-**When something fails.** A compiled endpoint that crashes or never ends stops one process of the program, and the others go on. JavaScript that stops takes no compiled route with it. While it starts again, requests for it wait up to two seconds. A request that may have run already is not sent twice: a `POST` gets a 502 then.
+**When something fails.** A compiled endpoint that crashes stops one process of the program, and the others go on. The visitor gets a 500. One that never ends is stopped after `server.limits.requestTimeout`, with a 504. JavaScript that stops takes no compiled route with it. While it starts again, requests for it wait up to two seconds. A request that may have run already is not sent twice: a `POST` gets a 502 then.
 
-**How many at once.** Each process of the program has one request at a time, also one that waits for the JavaScript. `duoryn.workers` is their number, 256 without it and 512 at most. One in eight stays free for the compiled routes, so slow JavaScript doesn't stop them: past that, requests for it get a 503 with `Retry-After`. With all processors busy, many processes that are ready at once wait longer for their turn: with 4 processors, 64 connections and 1.2 ms of work for each answer, the slowest 1% took 100 ms with 256 processes and 32 ms with 16. So when Duoryn answers all routes and none can take long, set about four for each processor. The [workers](/docs/deployment#capacity) of the server are the processes with the JavaScript, as with `--runtime ts`. The program can't measure how much of the machine it uses. In place of [`server.reserve`](/docs/deployment#capacity) it has a lower priority, so that other work on the machine goes first.
+**How many at once.** A request that waits, such as for the JavaScript or for the next part of a stream, holds up no other. About 2,048 of them can wait for the JavaScript at once. Past that, further ones get a 503 with `Retry-After` at once, and compiled routes are answered as before. WebSockets and event streams count too, and take at most 1,792 of these places, so that other requests find one. An open WebSocket takes about 90 to 115 KB beside what the app needs for it. Each request that waits takes about 135 KB: 1,000 open streams took 180 MB, and with 3,000 slow requests at once the program stayed below 330 MB. The memory is free again soon after they end.
+
+`duoryn.workers` is how many requests can compute at once, 256 without it and 512 at most. **As many calculations that never end stop the whole server** until their time is over: 256 of them at the same moment, or 16 when you set 16. Fewer workers answer more evenly when all processors are busy. With 4 processors and 64 connections, an endpoint with a checked body answered 90,000 requests a second with 256 workers and 104,000 with 16, and the slowest of 1,000 took 160 ms and 14 ms. With 1.2 ms of work for each answer, the slowest 1% took about 105 ms and 34 ms. So when Duoryn answers all routes and none can take long, set about four for each processor. The [workers](/docs/deployment#capacity) of the server are the processes with the JavaScript, as with `--runtime ts`. The program can't measure how much of the machine it uses. In place of [`server.reserve`](/docs/deployment#capacity) it has a lower priority, so that other work on the machine goes first.
 
 **Where it runs.** On the systems with a native form in [the table above](#where-they-run), as a server or in a container. On the other systems, and on hosts such as Cloudflare, the build stops and names what works there: the TypeScript or Rust server, with your `.duo` files in the form for that place.
 
 **What it can't do yet:**
 
-- It passes no WebSocket on. [Channels](/docs/realtime) go over SSE, which the client chooses by itself. Each open stream keeps one process of the program, and ends after an hour at the latest; the client connects again.
+- When the server stops, the visitors of [channels](/docs/realtime) often see their WebSocket end with code 1006 in place of 1001. The client connects again after both. An event stream ends after a day at the latest.
 - No TLS, HTTP/2, IPv6 or second address of its own: let a proxy in front do that.
-- What is behind it gets the headers that are common and those whose names are in your code, the one in Rust included. One that is only named in data, or put together while the app runs, is missing.
-- The headers of one answer take up to 8 KB, its cookies included, and a request body up to 256 MB. A compiled endpoint that sets more gives a 500, with the reason in the log.
-- `server.limits.connections` counts nothing here: `duoryn.workers` is how many requests are at work at once.
-- A compiled endpoint past `server.limits.requestTimeout` gives a 500, not a 504.
+- The headers of one answer take up to 8 KB, its cookies included, and a request body up to 256 MB. A compiled endpoint that sets more gives a 500, and an answer from the JavaScript with more a 502, with the reason in the log.
+- `server.limits.connections` counts nothing here.
 - A header whose value has a control character is an error, where Bun sends it as it is and the client refuses the answer.
 - Logs, metrics and traces have only the requests that the JavaScript answers.
 

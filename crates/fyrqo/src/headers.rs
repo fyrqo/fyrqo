@@ -125,31 +125,93 @@ pub fn apply_header_rules<'a>(
     defaults: &[&str],
 ) {
     let path = path.into();
-    apply(headers, resolve_where(rules, |rule| path.under(rule)), defaults);
+    Lines::of(resolve_where(rules, |rule| path.under(rule))).put(headers, defaults);
 }
 
 /// `apply_header_rules` for a file that goes by several names (as it is called, its address, its route's path).
 #[doc(hidden)]
 pub fn apply_file_rules(headers: &mut HeaderMap, names: &[&str], rules: &[HeaderRule], defaults: &[&str]) {
     let resolved = resolve_where(rules, |rule| names.iter().any(|name| RequestPath::from(*name).under(rule)));
-    apply(headers, resolved, defaults);
+    Lines::of(resolved).put(headers, defaults);
 }
 
-fn apply(headers: &mut HeaderMap, resolved: Vec<Said<'_>>, defaults: &[&str]) {
-    for (name, value) in resolved {
-        let Ok(key) = HeaderName::from_bytes(name.as_bytes()) else { continue };
-        match value {
-            None => {
-                headers.remove(&key);
+/// What some rules say, in the form that goes on an answer: a value to set, or `None` to remove the header. A name or a
+/// value that no header can have is left out.
+pub(crate) struct Lines(Vec<(HeaderName, Option<http::HeaderValue>)>);
+
+/// A copy shares nothing with its original, whose counters the requests on other processors write to.
+impl Clone for Lines {
+    fn clone(&self) -> Lines {
+        let own_name = |name: &HeaderName| HeaderName::from_bytes(name.as_str().as_bytes()).unwrap_or(name.clone());
+        let own = |value: &http::HeaderValue| {
+            http::HeaderValue::from_bytes(value.as_bytes()).unwrap_or_else(|_| value.clone())
+        };
+        Lines(self.0.iter().map(|(name, value)| (own_name(name), value.as_ref().map(own))).collect())
+    }
+}
+
+impl Lines {
+    fn of(resolved: Vec<Said<'_>>) -> Lines {
+        let line = |(name, value): Said<'_>| {
+            let name = HeaderName::from_bytes(name.as_bytes()).ok()?;
+            match value {
+                Some(value) => Some((name, Some(header_value(value)?))),
+                None => Some((name, None)),
             }
-            Some(v) => {
-                if (!headers.contains_key(&key) || defaults.contains(&key.as_str()))
-                    && let Some(v) = header_value(v)
-                {
-                    headers.insert(key, v);
+        };
+        Lines(resolved.into_iter().filter_map(line).collect())
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Puts them on an answer: one that it has already stays, unless it is one of the framework's `defaults`.
+    pub(crate) fn put(&self, headers: &mut HeaderMap, defaults: &[&str]) {
+        for (name, value) in &self.0 {
+            match value {
+                None => {
+                    headers.remove(name);
+                }
+                Some(value) => {
+                    if !headers.contains_key(name) || defaults.contains(&name.as_str()) {
+                        headers.insert(name, value.clone());
+                    }
                 }
             }
         }
+    }
+}
+
+/// What an app's header rules come to, as far as no request changes it.
+#[derive(Clone)]
+pub(crate) struct Ready {
+    /// The lines of every answer, when no rule is for some paths only.
+    pub(crate) everywhere: Option<Lines>,
+    /// A policy asks for a nonce (`security.cspNonce`).
+    nonce: bool,
+}
+
+impl Ready {
+    /// What the config of an app says; from here on its answers are marked as its config needs them.
+    pub(crate) fn of(options: &crate::options::AppOptions) -> crate::near::Near<Ready> {
+        if options.etag.unwrap_or(crate::defaults::ETAG) {
+            crate::response::mark_whole();
+        }
+        crate::near::Near::new(Ready::new(options.headers.as_deref().unwrap_or(&[])))
+    }
+
+    fn new(rules: &[HeaderRule]) -> Ready {
+        let everywhere = rules.iter().all(|r| r.path == "/*" || (r.set.is_empty() && r.remove.is_empty()));
+        Ready {
+            everywhere: everywhere.then(|| Lines::of(resolve_where(rules, |path| path == "/*"))),
+            nonce: cfg!(feature = "security-headers") && wants_nonce(rules),
+        }
+    }
+
+    /// The nonce of a request, when a policy asks for one.
+    pub(crate) fn nonce(&self) -> Option<std::sync::Arc<str>> {
+        self.nonce.then(crate::builtins::new_nonce)
     }
 }
 
@@ -157,6 +219,33 @@ fn apply(headers: &mut HeaderMap, resolved: Vec<Said<'_>>, defaults: &[&str]) {
 mod tests {
     use super::*;
     use http::HeaderValue;
+
+    #[test]
+    fn rules_for_every_path_say_the_same_made_ready_as_asked_one_by_one() {
+        let rules = [
+            rule("/*", &[("X-A", "1"), ("Cache-Control", "public"), ("X-Bad", "a\nb"), ("X-Town", "Zürich")], &[]),
+            rule("/docs", &[], &[]),
+            rule("/*", &[("x-a", "2"), ("not a name", "1")], &["Server", "X-Gone"]),
+        ];
+        let ready = Ready::new(&rules);
+        let lines = ready.everywhere.as_ref().unwrap();
+        for defaults in [vec![], vec!["cache-control"]] {
+            let mut answer = HeaderMap::new();
+            answer.insert("cache-control", HeaderValue::from_static("no-cache"));
+            answer.insert("server", HeaderValue::from_static("own"));
+            answer.append("x-gone", HeaderValue::from_static("1"));
+            answer.append("x-gone", HeaderValue::from_static("2"));
+            let (mut by_rule, mut by_copy) = (answer.clone(), answer.clone());
+            lines.put(&mut answer, &defaults);
+            lines.clone().put(&mut by_copy, &defaults);
+            apply_header_rules(&mut by_rule, "/docs/x", &rules, &defaults);
+            assert_eq!(answer, by_rule);
+            assert_eq!(by_copy, by_rule);
+            assert_eq!(answer.get("x-a").unwrap(), "2");
+        }
+        // One for some paths only: each request asks.
+        assert!(Ready::new(&[rule("/docs", &[("x-a", "1")], &[])]).everywhere.is_none());
+    }
 
     fn rule(path: &str, set: &[(&str, &str)], remove: &[&str]) -> HeaderRule {
         HeaderRule {

@@ -80,7 +80,7 @@ fn write(out: &mut Writer, id: &str, endpoint: bool, ctx: &Ctx) -> Result<(), Re
         .chain(ctx.named.dbs.iter().map(|(name, db)| (name.as_str(), Some(db))))
         .filter_map(|(name, db)| Some((name, Value::from(db?.dialect()?))));
     // `ctx.cookies` knows what a hook has set.
-    let cookies = ctx.out_headers.lock().map(|set| {
+    let cookies = ctx.shared.out_headers.lock().map(|set| {
         let lines = set.get_all(http::header::SET_COOKIE).iter();
         lines.filter_map(|line| line.to_str().ok()).map(Value::str).collect()
     });
@@ -140,6 +140,6 @@ fn crossing(out: &mut Writer, values: &Object) -> Result<(), Refused> {
 impl Ctx {
     /// The JavaScript read a cookie that the visitor sent.
     pub(super) fn read_cookies(&self) {
-        self.own.store(true, Relaxed);
+        self.shared.own.store(true, Relaxed);
     }
 }

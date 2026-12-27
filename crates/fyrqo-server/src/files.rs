@@ -9,7 +9,7 @@ use fyrqo::paths::PageFile;
 use fyrqo::{Body, Response};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -106,12 +106,19 @@ fn page_path(file: &str, index: Option<&str>) -> String {
 /// a file's: this tells so without asking the disk at each request.
 #[derive(Default)]
 pub(crate) struct Names {
-    names: HashSet<String>,
-    /// The names of its pages without their ending: `/about` for `/about.html`.
-    pages: HashSet<String>,
+    names: HashMap<String, Name>,
     /// Where a name may come later (the challenge of a certificate), and folders that this does not look into: a link,
     /// and one that cannot be read.
     open: Vec<String>,
+}
+
+/// What a name is.
+#[derive(Clone, Copy, Default)]
+struct Name {
+    /// A file's.
+    file: bool,
+    /// A page's without its ending: `/about` for `/about.html`.
+    page: bool,
 }
 
 impl Names {
@@ -142,20 +149,25 @@ impl Names {
                 self.open.push(format!("{name}/"));
             }
             if let Some(page) = name.strip_suffix(".html") {
-                self.pages.insert(page.to_string());
+                self.names.entry(page.to_string()).or_default().page = true;
             }
-            self.names.insert(name);
+            self.names.entry(name).or_default().file = true;
         }
     }
 
     /// Whether the folder can hold a file for this address: one of its name, or its page.
     fn answers(&self, address: &str) -> bool {
-        self.pages.contains(address) || self.has(address)
+        self.names.contains_key(address) || self.comes(address)
     }
 
     /// Whether the folder can hold a file of this name (`/about.html`).
     fn has(&self, name: &str) -> bool {
-        self.names.contains(name) || self.open.iter().any(|folder| name.starts_with(folder))
+        self.names.get(name).is_some_and(|known| known.file) || self.comes(name)
+    }
+
+    /// Whether a name like this may come later.
+    fn comes(&self, name: &str) -> bool {
+        self.open.iter().any(|folder| name.starts_with(folder))
     }
 }
 
@@ -165,12 +177,34 @@ struct Found {
     size: u64,
     /// When it was written, in milliseconds.
     mtime: u64,
+    /// All of it, when that was asked for and it is small.
+    bytes: Option<Bytes>,
 }
 
-/// The file at `path`, if there is one.
-async fn find(path: PathBuf) -> Option<Found> {
-    let meta = tokio::fs::metadata(&path).await.ok().filter(std::fs::Metadata::is_file)?;
-    Some(Found { path, size: meta.len(), mtime: mtime(&meta) })
+/// Files up to this size are read at once; larger ones stream.
+const SMALL: u64 = 64 * 1024;
+
+/// The file at `path`, if there is one, and with `read` its bytes. All in one go on a thread that may wait for the disk:
+/// the way there and back costs more than what is done there.
+async fn find(path: PathBuf, read: bool) -> Option<Found> {
+    let look = move || {
+        let mut meta = std::fs::metadata(&path).ok().filter(std::fs::Metadata::is_file)?;
+        let bytes = (read && (1..=SMALL).contains(&meta.len())).then(|| whole(&path)).flatten().map(|(now, bytes)| {
+            meta = now;
+            bytes
+        });
+        Some(Found { path, size: meta.len(), mtime: mtime(&meta), bytes })
+    };
+    tokio::task::spawn_blocking(look).await.ok()?
+}
+
+/// A small file as it is now.
+fn whole(path: &Path) -> Option<(std::fs::Metadata, Bytes)> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let meta = file.metadata().ok().filter(|meta| meta.is_file() && meta.len() <= SMALL)?;
+    let mut bytes = vec![0; usize::try_from(meta.len()).ok()?];
+    std::io::Read::read_exact(&mut file, &mut bytes).ok()?;
+    Some((meta, bytes.into()))
 }
 
 /// Serves a file for this request, or `None` for the app to handle. `path` is the request's, still encoded; `search`
@@ -196,16 +230,28 @@ fn index_file(options: &StaticOptions) -> Option<String> {
     }
 }
 
-/// [`serve_static`], where `page` is what the app knows of the prerendered page at an address (`Fetch::page`), with the
-/// names of the folder: without them, the disk is asked for each.
-pub(crate) async fn serve_file(
+/// The files that may answer a request.
+struct Candidates<'a> {
+    /// Their names from the folder on, the best first.
+    names: Vec<String>,
+    /// The address as the app reads it, where the request escapes some of it.
+    address: Option<String>,
+    index: Option<String>,
+    /// A page is found by its address without `.html`.
+    pretty: bool,
+    /// A page asked for here is at the address with a slash.
+    add_slash: bool,
+    /// The names the folder held, when they can tell of this request.
+    held: Option<&'a Names>,
+}
+
+/// The files that may answer `method path`; `None` for most requests, which are none of the folder's.
+fn candidates<'a>(
     method: &Method,
     path: &str,
-    search: &str,
-    headers: &HeaderMap,
-    (options, held): (&StaticOptions, Option<&Names>),
-    page: &(dyn Fn(&str) -> Option<PageFile> + Sync),
-) -> Option<Response> {
+    options: &StaticOptions,
+    held: Option<&'a Names>,
+) -> Option<Candidates<'a>> {
     if method != Method::GET && method != Method::HEAD {
         return None;
     }
@@ -242,7 +288,7 @@ pub(crate) async fn serve_file(
     }
     let index = index_file(options);
     let pretty = !ending && options.html_extension.unwrap_or(d::STATIC_HTML_EXTENSION);
-    let mut candidates: Vec<String> = match (pathname.as_ref(), pretty, slashed) {
+    let mut names: Vec<String> = match (pathname.as_ref(), pretty, slashed) {
         ("/", ..) => index.iter().map(|i| format!("/{i}")).collect(),
         (_, false, true) => Vec::new(),
         (_, false, false) => vec![pathname.to_string()],
@@ -255,13 +301,43 @@ pub(crate) async fn serve_file(
     if let Some(address) = &address {
         for ending in [(!slashed).then_some(false), pretty.then_some(true)].into_iter().flatten() {
             let built = format!("/{}", fyrqo::router::file_for(address, ending));
-            if !candidates.contains(&built) {
-                candidates.insert(0, built);
+            if !names.contains(&built) {
+                names.insert(0, built);
             }
         }
     }
+    Some(Candidates { names, address, index, pretty, add_slash, held })
+}
+
+/// [`serve_static`], where `page` is what the app knows of the prerendered page at an address (`Fetch::page`), with the
+/// names of the folder: without them, the disk is asked for each.
+pub(crate) async fn serve_file(
+    method: &Method,
+    path: &str,
+    search: &str,
+    headers: &HeaderMap,
+    (options, held): (&StaticOptions, Option<&Names>),
+    page: &(dyn Fn(&str) -> Option<PageFile> + Sync),
+) -> Option<Response> {
+    let candidates = candidates(method, path, options, held)?;
+    // In a box of its own: every request would carry the room for it.
+    Box::pin(first_of(candidates, method, (path, search), headers, options, page)).await
+}
+
+/// The answer with the first of these files that is there.
+async fn first_of(
+    Candidates { names: candidates, address, index, pretty, add_slash, held }: Candidates<'_>,
+    method: &Method,
+    (path, search): (&str, &str),
+    headers: &HeaderMap,
+    options: &StaticOptions,
+    page: &(dyn Fn(&str) -> Option<PageFile> + Sync),
+) -> Option<Response> {
     let asked = address.as_deref().map(|address| page_path(address, index.as_deref()));
     let root = PathBuf::from(options.dir.as_deref().filter(|d| !d.is_empty())?);
+    // Who has a copy, or asks for a part, seldom gets the whole file.
+    let read = method == Method::GET
+        && !["range", "if-none-match", "if-modified-since"].iter().any(|k| headers.contains_key(*k));
     for candidate in candidates {
         if held.is_some_and(|names| !names.has(&candidate)) {
             continue;
@@ -271,7 +347,7 @@ pub(crate) async fn serve_file(
             return None;
         }
         // Its parts, not its text: `a/./b` is `a/b`.
-        let Some(mut file) = find(root.join(rel.components().collect::<PathBuf>())).await else { continue };
+        let Some(mut file) = find(root.join(rel.components().collect::<PathBuf>()), read).await else { continue };
         // A prerendered endpoint's file, whatever it is called: a route, with the headers of its answer.
         let endpoint = options.endpoints.as_ref().and_then(|all| all.get(&candidate));
         let is_page = endpoint.is_none() && candidate.ends_with(".html");
@@ -300,13 +376,13 @@ pub(crate) async fn serve_file(
             _ => (None, &[][..], false),
         };
         if let Some(locale) = locale {
-            file = find(file.path.with_extension(format!("{locale}.html"))).await?;
+            file = find(file.path.with_extension(format!("{locale}.html")), read).await?;
         }
         // A header rule names a file as it is called, by its address, or by its page's path.
         let mut names = vec![name.as_str()];
         names.extend(own.as_deref().filter(|own| *own != name));
         names.extend(known.as_ref().map(|page| page.path.as_str()).filter(|path| *path != name));
-        let mut response = respond(method, &file, Said { locale, endpoint }, &names, headers, options).await;
+        let mut response = respond(method, file, Said { locale, endpoint }, &names, headers, options).await;
         for field in vary {
             response.headers_mut().append(http::header::VARY, HeaderValue::from_static(field));
         }
@@ -339,13 +415,13 @@ struct Said<'a> {
 
 async fn respond(
     method: &Method,
-    file: &Found,
+    file: Found,
     Said { locale, endpoint }: Said<'_>,
     names: &[&str],
     req: &HeaderMap,
     o: &StaticOptions,
 ) -> Response {
-    let &Found { ref path, size, mtime } = file;
+    let Found { path, size, mtime, bytes } = file;
     let ext = extension(&path.to_string_lossy());
     let prefix = o.immutable_prefix.as_deref().unwrap_or(d::ASSETS_PREFIX);
     // Each validator can be turned off (`server.static.etag`, `lastModified`): then its header is not sent and its
@@ -441,16 +517,19 @@ async fn respond(
     if method == Method::HEAD || len == 0 {
         return build(status, Body::Empty, h);
     }
-    let mut r = build(status, file_body(path, start, len).await, h);
+    let body = match bytes.filter(|bytes| bytes.len() as u64 == len) {
+        Some(bytes) => Body::Full(bytes),
+        None => file_body(&path, start, len).await,
+    };
+    let mut r = build(status, body, h);
     if range.is_none() {
-        r.extensions_mut().insert(WholeFile { path: path.to_path_buf(), size, mtime, hashed });
+        r.extensions_mut().insert(WholeFile { path, size, mtime, hashed });
     }
     r
 }
 
-/// Small files are read at once; larger ones stream.
+/// `len` bytes of a file from `start`.
 async fn file_body(path: &Path, start: u64, len: u64) -> Body {
-    const SMALL: u64 = 64 * 1024;
     let Ok(mut file) = tokio::fs::File::open(path).await else { return Body::Empty };
     if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
         return Body::Empty;
@@ -480,6 +559,24 @@ mod tests {
         assert!(if_range_holds(&lm, &tag, 1_700_000_000_123));
         assert!(!if_range_holds(&http_date(1_699_999_999), &tag, 1_700_000_000_123));
         assert!(!if_range_holds("yesterday", &tag, 1_700_000_000_123));
+    }
+
+    #[tokio::test]
+    async fn a_small_file_comes_with_its_bytes_when_they_are_asked_for() {
+        let dir = std::env::temp_dir().join(format!("fyrqo-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, size: usize| {
+            std::fs::write(dir.join(name), vec![b'x'; size]).unwrap();
+            dir.join(name)
+        };
+        let found = async |path: PathBuf, read| find(path, read).await.map(|f| (f.size, f.bytes.map(|b| b.len())));
+        assert_eq!(found(file("small", 3), true).await, Some((3, Some(3))));
+        assert_eq!(found(file("small", 3), false).await, Some((3, None)));
+        assert_eq!(found(file("empty", 0), true).await, Some((0, None)));
+        assert_eq!(found(file("large", 70_000), true).await, Some((70_000, None)));
+        assert_eq!(found(dir.clone(), true).await, None, "a folder");
+        assert_eq!(found(dir.join("none"), true).await, None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

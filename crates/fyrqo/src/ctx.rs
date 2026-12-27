@@ -34,9 +34,10 @@ pub struct Ctx {
     pub platform: Arc<dyn Platform>,
     pub(crate) body: Mutex<Option<Body>>,
     /// The route found ahead for `handle` (its `ctx.route.id`), until routing takes it.
-    pub(crate) ahead: Mutex<Option<crate::app::Found>>,
-    /// What answers this request, once routed: its rules (RFC 0019 §7). Shared by the copies made past routing.
-    pub(crate) answered_by: Arc<std::sync::OnceLock<crate::app::AnsweredBy>>,
+    pub(crate) ahead: Mutex<Option<Box<crate::app::Found>>>,
+    /// What answers this copy of the request alone, in place of what answers all of them: an error page asks for the
+    /// rules of its folder.
+    pub(crate) answered_as: Option<Arc<crate::app::AnsweredBy>>,
     /// Values hooks put here for loaders (`ctx.locals.user`).
     pub locals: Mutex<Object>,
     /// What the plugins' `derive` put on the context (`ctx.tenant`, RFC 0031): read with [`Ctx::derived`].
@@ -46,12 +47,8 @@ pub struct Ctx {
     pub(crate) access: crate::app::Access,
     /// Typed values for Rust code (`ctx.extensions.lock().insert(user)`).
     pub extensions: Mutex<http::Extensions>,
-    /// What the app sets for the answer, whatever that will be (`ctx.setHeader`, `ctx.cookies`). Shared by the copies
-    /// made past routing: when `handle` fails after `resolve`, its error page has what the route set too.
-    pub(crate) out_headers: Arc<Mutex<HeaderMap>>,
-    /// The answer is the visitor's own: the app read a cookie they sent (`ctx.cookies.get`), or a guard that may know
-    /// them decides. Shared by the copies made past routing.
-    pub(crate) own: Arc<std::sync::atomic::AtomicBool>,
+    /// What the copies made past routing have in common.
+    pub(crate) shared: Arc<Common>,
     /// `ctx.job`: in a job's run, which job and which attempt.
     pub job: Option<crate::jobs::JobInfo>,
     /// Validated `route()` input: `{ params, query, body }`.
@@ -64,15 +61,10 @@ pub struct Ctx {
     pub(crate) resolution: Option<Arc<crate::i18n::Resolution>>,
     /// `ctx.session` (`app.session`): shared by the copies made past routing, so a loader's change is kept.
     pub(crate) session: Option<Arc<Mutex<crate::session::State>>>,
-    /// The request's store instances (`useStore`, RFC 0016): shared by the copies made past routing, and by its render.
-    pub(crate) stores: Arc<crate::store::Stores>,
     /// Why `ctx.session` can't be used (no keys in production), said on use: requests that don't use it still work.
     pub(crate) session_error: Option<Arc<str>>,
     /// This request's CSP nonce (`security.cspNonce`).
     pub(crate) nonce: Option<Arc<str>>,
-    /// This request's id (`ctx.requestId`), drawn when first read: most requests are never logged or reported. Shared
-    /// by the copies made past routing, so they all read the same one.
-    pub(crate) request_id: Arc<std::sync::OnceLock<Box<str>>>,
     /// What this request tells the server in front (its route, its phases), when asked or in dev. Shared by the copies
     /// made past routing.
     pub(crate) observed: Option<Arc<crate::timing::Observed>>,
@@ -81,6 +73,23 @@ pub struct Ctx {
     pub(crate) codecs: std::sync::OnceLock<crate::codec::Codecs>,
     /// The request is the TypeScript server's, and this is what crossed of it for a Rust endpoint.
     pub(crate) crossing: Option<Box<crate::endpoint::Crossing>>,
+}
+
+/// What a request's context and the copies made of it past routing have in common.
+#[derive(Default)]
+pub(crate) struct Common {
+    /// What answers this request, once routed: its rules (RFC 0019 §7).
+    pub(crate) answered_by: std::sync::OnceLock<crate::app::AnsweredBy>,
+    /// The request's store instances (`useStore`, RFC 0016), which its render has as well: made when first asked for.
+    pub(crate) stores: std::sync::OnceLock<Arc<crate::store::Stores>>,
+    /// What the app sets for the answer, whatever that will be (`ctx.setHeader`, `ctx.cookies`): when `handle` fails
+    /// after `resolve`, its error page has what the route set too.
+    pub(crate) out_headers: Mutex<HeaderMap>,
+    /// The answer is the visitor's own: the app read a cookie they sent (`ctx.cookies.get`), or a guard that may know
+    /// them decides.
+    pub(crate) own: std::sync::atomic::AtomicBool,
+    /// This request's id (`ctx.requestId`), drawn when first read: most requests are never logged or reported.
+    pub(crate) request_id: std::sync::OnceLock<Box<str>>,
 }
 
 impl std::ops::Deref for Ctx {
@@ -133,24 +142,21 @@ impl Ctx {
             platform,
             body: Mutex::new(Some(body)),
             ahead: Mutex::default(),
-            answered_by: Arc::default(),
+            answered_as: None,
             locals: Mutex::new(Object::new()),
             derived: Mutex::new(Object::new()),
             plugins_entered: Mutex::new(Vec::new()),
             access: crate::app::Access::default(),
             extensions: Mutex::new(parts.extensions),
-            out_headers: Arc::default(),
-            own: Arc::default(),
+            shared: Arc::default(),
             job: None,
             input: std::sync::OnceLock::new(),
             search: std::sync::OnceLock::new(),
             locale,
             resolution: None,
             session: None,
-            stores: Arc::default(),
             session_error: None,
             nonce: None,
-            request_id: Arc::default(),
             observed: None,
             codecs: std::sync::OnceLock::new(),
             crossing: None,
@@ -211,12 +217,12 @@ impl Ctx {
 
     /// `useStore(def)` in a loader, an action, an endpoint or a hook: the instance its scope gives this request.
     pub fn use_store(&self, def: &'static crate::store::Def, key: &Value) -> Result<Arc<crate::store::Instance>> {
-        self.stores.use_store(def, key)
+        self.shared.stores.get_or_init(Arc::default).use_store(def, key)
     }
 
     /// The request's stores, which its render shares.
     pub fn stores(&self) -> Arc<crate::store::Stores> {
-        self.stores.clone()
+        self.shared.stores.get_or_init(Arc::default).clone()
     }
 
     /// `ctx.params` as a JS value.
@@ -251,7 +257,7 @@ impl Ctx {
     pub fn cookie(&self, name: &str) -> Option<String> {
         let value = self.sent_cookie(name);
         if value.is_some() {
-            self.own.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.shared.own.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         value
     }
@@ -259,13 +265,13 @@ impl Ctx {
     /// headers), so the cookies or the credentials a request has are enough: what they open is not for everybody.
     pub(crate) fn guarded(&self) {
         if self.headers.contains_key(http::header::COOKIE) || self.headers.contains_key(http::header::AUTHORIZATION) {
-            self.own.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.shared.own.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
     /// [`Ctx::cookie`] for the framework's own use, which makes the answer nobody's.
     pub(crate) fn sent_cookie(&self, name: &str) -> Option<String> {
         // The latest pending change shadows the request, including a deletion.
-        if let Ok(headers) = self.out_headers.lock() {
+        if let Ok(headers) = self.shared.out_headers.lock() {
             let mut pending = None;
             for line in headers.get_all(http::header::SET_COOKIE) {
                 let Ok(line) = line.to_str() else { continue };
@@ -297,7 +303,7 @@ impl Ctx {
     /// A `TypeError` for a name or a value that no header can have: a line break, or a character past U+00FF.
     pub fn try_set_header(&self, name: &str, value: &str) -> Result<()> {
         let (k, v) = crate::response::header(name, value)?;
-        if let Ok(mut h) = self.out_headers.lock() {
+        if let Ok(mut h) = self.shared.out_headers.lock() {
             if k == http::header::SET_COOKIE {
                 h.append(k, v);
             } else {
@@ -526,7 +532,7 @@ impl Ctx {
 
     /// `ctx.requestId`.
     pub fn request_id(&self) -> &str {
-        self.request_id.get_or_init(|| crate::app::request_id_of(&self.headers, &*self.platform).into())
+        self.shared.request_id.get_or_init(|| crate::app::request_id_of(&self.headers, &*self.platform).into())
     }
     /// `ctx.nonce`: this request's CSP nonce, `undefined` without `security.cspNonce`.
     pub fn nonce(&self) -> Value {
@@ -641,8 +647,18 @@ impl Ctx {
     /// The body as JSON, as a JS value (`await ctx.request.json()` in compiled TS). A parse error is a 400 in the words
     /// of the TypeScript server, which leaves out what its parser says: each JavaScript engine says it another way.
     pub async fn json_value(&self) -> Result<Value> {
-        let value: serde_json::Value = self.parsed().await?.map_err(|_| crate::error(400, "Invalid JSON"))?;
-        Ok(Value::from(value))
+        let bytes = self.bytes().await?;
+        self.read_json(crate::body::without_bom(&bytes)).map_err(|_| crate::error(400, "Invalid JSON"))
+    }
+    /// A large one takes a while, so the thread's other requests go on beside it.
+    pub(crate) fn read_json(&self, bytes: &[u8]) -> serde_json::Result<Value> {
+        static QUICK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if bytes.len() < LARGE_JSON {
+            return crate::js::read_body(bytes);
+        }
+        let mut read = Ok(Value::Undefined);
+        self.platform.block(&QUICK, &mut || read = crate::js::read_body(bytes));
+        read
     }
     /// A form body as name/value pairs: urlencoded, or the text fields of `multipart/form-data`
     /// (file parts skipped, as `route()` bodies do in TS). A broken multipart body is a 400.
@@ -723,6 +739,9 @@ impl Ctx {
         Value::object([("peer", peer)])
     }
 }
+
+/// A JSON text of this size takes about a millisecond to read.
+const LARGE_JSON: usize = 64 * 1024;
 
 /// Deferred work (`ctx.defer`) running at once, in this process.
 static DEFERRED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
