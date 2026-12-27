@@ -14,8 +14,8 @@ import { join } from 'node:path'
 import { answerOf } from './registries.ts'
 
 export const DUORYN = {
-  version: '0.13.0',
-  sha256: '09c02ae79ba5246d6b702b46e8614c0421c600d196b8a575d090ac080e3b2aa0',
+  version: '0.14.0',
+  sha256: '01fd5ee1ed3b3b9894d9a95c5d41463333770bff6bbac6758bf8a200a51c5db8',
 }
 
 const RELEASES = 'duoryn/duoryn/releases'
