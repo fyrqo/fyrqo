@@ -74,17 +74,15 @@ export class SSRNode {
 export { escapeHtml }
 
 function read(v: unknown): unknown {
-  while (typeof v === 'function' || isSignal(v)) {
+  while (typeof v === 'function' || (typeof v === 'object' && isSignal(v))) {
     v = typeof v === 'function' ? (v as () => unknown)() : (v as { value: unknown }).value
   }
   return v
 }
 
-/** Joins compiled template parts with already-rendered values. */
-export function ssr(strings: readonly string[], ...values: string[]): SSRNode {
-  let out = strings[0] as string
-  for (let i = 0; i < values.length; i++) out += (values[i] as string) + (strings[i + 1] as string)
-  return new SSRNode(out)
+/** An element as compiled code wrote it: its text, or (before 0.33) the parts and the rendered values between. */
+export function ssr(html: string | readonly string[], ...values: string[]): SSRNode {
+  return new SSRNode(typeof html === 'string' ? html : String.raw({ raw: html }, ...values))
 }
 
 /**
@@ -196,8 +194,9 @@ export function raw(value: unknown): string {
 /** Renders one attribute, including its leading space, or nothing. `own`: it belongs to a custom element. */
 export function ssrAttr(name: string, value: unknown, own = false): string {
   let v = read(value)
-  if (v && typeof v === 'object' && marksOf.has(v)) v = v.valueOf()
   if (name === 'className') name = 'class'
+  if (typeof v === 'string') return ` ${name}="${escapeHtml(v)}"`
+  if (v && typeof v === 'object' && marksOf.has(v)) v = v.valueOf()
   if (name === 'class' && v && typeof v === 'object') {
     v = Array.isArray(v)
       ? v.filter(Boolean).join(' ')

@@ -137,6 +137,15 @@ function jsLiteral(value: string | readonly string[]): string {
   )
 }
 
+/** One text of `parts`, with the code of a value between each two, as a template literal: quicker to run than a list. */
+function template(parts: readonly string[], values: readonly string[]): string {
+  const text = (part: string): string =>
+    jsLiteral(part)
+      .slice(1, -1)
+      .replace(/\\.|`|\$\{/g, (m) => (m === '\\"' ? '"' : m.startsWith('\\') ? m : `\\${m}`))
+  return `\`${parts.map((part, i) => text(part) + (i < values.length ? `\${${values[i]}}` : '')).join('')}\``
+}
+
 const propKey = (name: string): string => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : jsLiteral(name))
 
 /** Wraps an expression in an arrow function; object literals need parentheses (`() => ({ a: 1 })`). */
@@ -200,7 +209,10 @@ class Transformer {
   fragment(children: JSXChild[]): string {
     const parts = meaningfulChildren(children).map((p) => this.childValue(p))
     if (this.mode === 'ssr')
-      return `${this.helper('ssr')}(${jsLiteral(['', ...parts.map(() => '')])},${parts.map((p) => `${this.helper('esc')}(${p})`).join(',')})`
+      return `${this.helper('ssr')}(${template(
+        ['', ...parts.map(() => '')],
+        parts.map((p) => `${this.helper('esc')}(${p})`),
+      )})`
     // The code may stand behind an operator, as in `{user && <>{user.name}</>}`.
     return parts.length === 1 ? `(${parts[0]})` : `[${parts.join(', ')}]`
   }
@@ -563,8 +575,7 @@ class Transformer {
     }
 
     build(node)
-    const args = [jsLiteral(strings), ...values]
-    return `${this.helper('ssr')}(${args.join(', ')})`
+    return `${this.helper('ssr')}(${template(strings, values)})`
   }
 }
 
