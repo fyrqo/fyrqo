@@ -269,6 +269,8 @@ A Rust server is the fastest place for short calls and for calculations. With ma
 
 With many calls at the same time the program has the other processors too. Counting the primes below 20,000 in 64 calls at once took 0.14 ms for each in the program, and 0.39 ms in JavaScript, which does one after the other.
 
+WebAssembly in the browser and on Cloudflare is not faster than on Bun. In Chrome and in Cloudflare's runtime on the same machine, adding up 1,000 records took 0.12 and 0.13 ms, 20,000 records 3.1 and 2.9 ms, sorting them 6.9 and 6.7 ms, the table with 1,000 rows 0.24 and 0.25 ms, and the primes 10.6 and 10.7 ms. JavaScript was faster in each of them there too.
+
 The table was measured one call after the other, with the same functions in both languages, on Bun 1.5.0 and Duoryn 0.10.0; the 64 calls at once with Duoryn 0.9.0 and up to 14 processes. The machine is a laptop with an AMD Ryzen AI 7 350 (16 threads). Measure your own function before you move it for speed.
 
 What speaks for a Duoryn function:
