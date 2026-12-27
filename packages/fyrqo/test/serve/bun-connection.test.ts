@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { connect } from 'node:net'
 import { serveBun } from '../../src/serve/hosts/bun.ts'
 import { BunConnection, type BunListener } from '../../src/serve/hosts/bun-connection.ts'
+import { idleLimit } from '../../src/serve/hosts/bun-idle.ts'
 import type { Running } from '../../src/serve/shutdown.ts'
 import { createHandler, json } from '../../src/server/index.ts'
 
@@ -68,6 +69,28 @@ describe('the address of a visitor', () => {
     expect(asked).toEqual(['address of GET'])
     next.answered()
     expect(next.remoteAddress).toBe('10.0.0.1')
+  })
+})
+
+describe('the time limit of a connection', () => {
+  test('only what has no body, on plain HTTP, goes without a call', () => {
+    const spares = (method: string, secure: boolean) =>
+      idleLimit({}, 5, secure).spares(new Request(url, { method }))
+    expect(['GET', 'HEAD'].map((method) => spares(method, false))).toEqual([true, true])
+    expect(['POST', 'PUT', 'DELETE'].map((method) => spares(method, false))).toEqual([
+      false,
+      false,
+      false,
+    ])
+    expect(spares('GET', true)).toBe(false)
+  })
+
+  test('an answer that still goes out is followed, also after a request that was spared', () => {
+    const { srv, asked } = listener('10.0.0.1')
+    const limit = idleLimit({}, 5, false)
+    // The next look is at the 33rd.
+    for (let i = 0; i < 33; i++) limit.out(new Request(url), srv, false)
+    expect(asked).toEqual(Array.from({ length: 32 }, () => 'address of GET'))
   })
 })
 

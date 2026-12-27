@@ -185,10 +185,16 @@ function openAll(
     const tcp = address.kind === 'tcp'
     let listener: BunListener | undefined
     /** What Bun gets of an answer: none for an upgrade, whose handshake it has answered. */
-    const sent = (response: Response, request: Request, srv: BunServer): Response | undefined => {
+    const sent = (
+      response: Response,
+      request: Request,
+      srv: BunServer,
+      spared = false,
+    ): Response | undefined => {
       if (isUpgraded(response)) return undefined
       if (!bodies.has(response) && isEventStream(response)) streams.add(request, srv)
-      limit.end(request, srv, fileAnswers.has(response))
+      if (spared) limit.out(request, srv, fileAnswers.has(response))
+      else limit.end(request, srv, fileAnswers.has(response))
       return response
     }
     const sentLater = (answered: Promise<Response>, request: Request, srv: BunServer) =>
@@ -205,7 +211,8 @@ function openAll(
       // Not our own limit: Bun would answer with an empty 413 before our check, whose 413 says what the limit is.
       maxRequestBodySize: Math.max(BUN_BODY_BYTES, (opts.limits?.bodyBytes ?? 0) + 1),
       fetch(request, srv) {
-        limit.begin(request, srv)
+        const spared = limit.spares(request)
+        if (!spared) limit.begin(request, srv)
         try {
           let answered: Maybe<Response>
           if (behind) answered = server.answer(request, visitorBehind(request, srv, tcp))
@@ -215,7 +222,8 @@ function openAll(
             answered = server.answer(request, connection)
             if (!(answered instanceof Promise)) connection.answered()
           }
-          if (!(answered instanceof Promise)) return sent(answered, request, srv)
+          if (!(answered instanceof Promise)) return sent(answered, request, srv, spared)
+          if (spared) limit.begin(request, srv)
           return sentLater(answered, request, srv)
         } catch (e) {
           limit.end(request, srv)
