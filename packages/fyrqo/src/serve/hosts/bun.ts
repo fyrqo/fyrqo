@@ -369,6 +369,8 @@ export async function serveOn(app: AppLike, opts: Deployed, behind = false): Pro
   const server = serverWith(app, opts, {
     files: bunFiles,
     host: 'bun',
+    // Older ones take the first of the lines for the address. HTTP/3 comes another way.
+    oneHost: Bun.semver.satisfies(Bun.version, '>=1.5.0') && !tls?.http3,
     memory: bunMemory,
     sleep: sleepFor,
     watchBody,

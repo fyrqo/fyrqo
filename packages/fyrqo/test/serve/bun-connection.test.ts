@@ -1,5 +1,5 @@
 /** What the server asks Bun about a request, and when: its visitor's address, and the time limit of its connection. */
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { connect } from 'node:net'
 import { serveBun } from '../../src/serve/hosts/bun.ts'
 import { BunConnection, type BunListener } from '../../src/serve/hosts/bun-connection.ts'
@@ -155,5 +155,52 @@ describe('the address in an app, on Bun', () => {
     } finally {
       await running.stop()
     }
+  })
+})
+
+// Bun 1.5 refuses a second line itself, so the server does not look for one there; older ones take the first.
+describe('the `Host` of a request, on Bun', () => {
+  let running: Running
+  beforeAll(async () => {
+    running = await serveBun((request) => new Response(new URL(request.url).host), {
+      port: 0,
+      host: '127.0.0.1',
+      workers: 1,
+    })
+  })
+  afterAll(() => running.stop())
+
+  /** The status and the body of the answer to a request with these lines. */
+  const ask = (...lines: string[]): Promise<string[]> =>
+    new Promise((resolve, reject) => {
+      let got = ''
+      const socket = connect(running.port, '127.0.0.1', () =>
+        socket.write([...lines, 'Connection: close', '', ''].join('\r\n')),
+      )
+      socket.on('data', (d) => {
+        got += d
+      })
+      socket.on('error', reject)
+      socket.on('close', () =>
+        resolve([got.split(' ')[1] ?? '', got.slice(got.indexOf('\r\n\r\n') + 4)]),
+      )
+    })
+
+  test('one line is the host of the address', async () => {
+    expect(await ask('GET / HTTP/1.1', 'Host: a.test')).toEqual(['200', 'a.test'])
+  })
+
+  test.each([
+    ['two', ['GET / HTTP/1.1', 'Host: a.test', 'Host: b.test']],
+    ['two of the same', ['GET / HTTP/1.1', 'Host: a.test', 'Host: a.test']],
+    ['two apart', ['GET / HTTP/1.1', 'Host: a.test', 'X-Other: 1', 'host: b.test']],
+    ['an empty first', ['GET / HTTP/1.1', 'Host: ', 'Host: b.test']],
+    ['an empty second', ['GET / HTTP/1.1', 'Host: a.test', 'Host: ']],
+    ['two behind a whole address', ['GET http://c.test/ HTTP/1.1', 'Host: a.test', 'Host: b.test']],
+    ['two in one line', ['GET / HTTP/1.1', 'Host: a.test, b.test']],
+    ['two in one line, without a space', ['GET / HTTP/1.1', 'Host: a.test,b.test']],
+    ['two with HTTP/1.0', ['GET / HTTP/1.0', 'Host: a.test', 'Host: b.test']],
+  ])('refused: %s', async (_, lines) => {
+    expect((await ask(...lines))[0]).toBe('400')
   })
 })

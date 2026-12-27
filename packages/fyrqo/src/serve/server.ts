@@ -147,9 +147,15 @@ export interface ServerInternals {
   watchBody?: Platform['watchBody']
   /** How the host puts its thread to sleep, for the rests of the reserve. Without it they are timers. */
   sleep?: Sleep | undefined
+  /** The host answers a request with several `Host` lines itself, so a plain address has the one there is. */
+  oneHost?: boolean
   /** This server is one of several workers: its number, and its line to the others. */
   worker?: (ServerLine & { id: number }) | undefined
 }
+
+/** Two lines of `Host` (RFC 9112 §3.2) are one with a comma here. */
+const severalHosts = (request: Request): boolean =>
+  request.headers.get('host')?.includes(',') === true
 
 /** Normalizes a Fyrqo app, a WinterTC `{ fetch }` object or a plain handler into one call shape. */
 export function toHandler(app: AppLike): (request: Request, platform: Platform) => Maybe<Response> {
@@ -616,7 +622,7 @@ export function serverWith(
     }
     // Hosts build the URL from `Host`; one that is not a host leaves no URL to serve. Two lines of it (RFC 9112 §3.2)
     // are one with a comma here, and Node and older versions of Bun took the first for the URL.
-    if (!a.addressed || request.headers.get('host')?.includes(','))
+    if (!a.addressed || (!(internals.oneHost && a.plain) && severalHosts(request)))
       return new Response('Bad Request: invalid Host header', {
         status: 400,
         headers: { 'content-type': 'text/plain; charset=utf-8' },
