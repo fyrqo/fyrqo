@@ -391,6 +391,8 @@ export interface I18nOptions {
   catalogs: I18nCatalogs
   /** `head` strings (title, description, meta content) → message id. */
   head?: Record<string, number>
+  /** Texts of the documents in `i18n.content`, by message key → message id. */
+  texts?: Record<string, number>
   /** `query` and `none` routing: body of the head script of prerendered pages that opens the reader's locale's file. */
   script?: string
 }

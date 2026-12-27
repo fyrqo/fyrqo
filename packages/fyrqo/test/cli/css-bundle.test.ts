@@ -22,6 +22,25 @@ describe('bundleCss', () => {
     )
   })
 
+  test('a list of languages is written out, as Chrome knows one in `:lang()` only', () => {
+    const all = [
+      [':root:lang(th, my) p{}', ':root:is(:lang(th),:lang(my)) p{}'],
+      [
+        '.x:not(:LANG("*-Latn", /* a, b */ en-GB , \\*-Arab))::before{content:":lang(a, b)"}',
+        '.x:not(:is(:lang("*-Latn"),:lang(en-GB),:lang(\\*-Arab)))::before{content:":lang(a, b)"}',
+      ],
+      ['a:lang(th){}', 'a:lang(th){}'],
+      ['a\\:lang(a,b){}', 'a\\:lang(a,b){}'],
+      ['a:lang(th,){}', 'a:lang(th,){}'],
+    ]
+    for (const [css = '', out = ''] of all)
+      expect(bundleCss([put('lang.css', css)], true).css).toBe(out)
+    // In an imported sheet, inside a block, and from a sheet that Bun lowers.
+    put('parts/lang.css', '@media print{a:lang(th,my){color:red}}')
+    const entry = put('lang-entry.css', '@import "./parts/lang.css";')
+    expect(bundleCss([entry], true).css).toBe('@media print{a:is(:lang(th),:lang(my)){color:red}}')
+  })
+
   test('imports are inlined once, in their layer, supports and media conditions', () => {
     put('parts/base.css', '.base{color:red}')
     put('parts/wide.css', '.wide{color:blue}')

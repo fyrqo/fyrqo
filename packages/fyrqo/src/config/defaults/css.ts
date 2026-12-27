@@ -11,7 +11,7 @@ export const CSS_SHARED = 0.5
 export const CSS_LAYOUT_SHARED = 1
 /** `css.warnConflicts`: with `css.split`, warn when two files style the same selector in another order than before. */
 export const CSS_WARN_CONFLICTS = true
-/** `css.missing`: with `css.split`, say which prerendered pages use classes whose rules only other routes load. */
+/** `css.missing`: say which prerendered pages use classes whose rules only other routes load. */
 export const CSS_MISSING = 'warn'
 /**
  * `css.transpile`: CSS is served as written (Baseline Widely available browsers read it), not lowered by Bun's

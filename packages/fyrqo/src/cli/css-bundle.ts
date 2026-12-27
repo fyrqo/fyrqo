@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { importPath } from '#router/scan'
 import { closeCss, shown } from './css-check.ts'
+import { eachLang } from './css-lang.ts'
 import {
   CSS_BARE_URL,
   CSS_COMMENT,
@@ -81,7 +82,8 @@ export interface CssBundle {
 /**
  * The stylesheets `entries` name, as one: each `@import` replaced by the sheet it names (once per set of enclosing
  * conditions), in its layer, `@supports` and media conditions; each `url()` asset as a data URL; comments and spare
- * whitespace dropped when `minify`. Nothing is rewritten for older browsers: the CSS is served as written, so nesting,
+ * whitespace dropped when `minify`. Lists in `:lang()` are written out, for Chrome. Nothing is rewritten for older
+ * browsers: the CSS is served as written, so nesting,
  * `light-dark()`, `:is()` and the rest reach the browsers Fyrqo supports (Baseline Widely available) unchanged.
  * Lowering a sheet for older browsers can nearly double its size.
  */
@@ -101,7 +103,9 @@ export function bundleCss(
     headerEnd: 0,
   }
   const body = entries.map((file) => inline(resolve(file), state, [])).join('\n')
-  const css = state.headerEnd ? [...state.header.slice(0, state.headerEnd), body].join('\n') : body
+  const css = eachLang(
+    state.headerEnd ? [...state.header.slice(0, state.headerEnd), body].join('\n') : body,
+  )
   return { css: minify ? minifyCss(css) : css, inputs: [...state.inputs] }
 }
 
@@ -138,7 +142,7 @@ export async function transpileCss(
   if (!built.success) throw new Error(built.logs.map((l) => l.message).join('\n'))
   // The sheet (Bun calls it an asset, like the files it names): the only `.css` output.
   const out = built.outputs.find((o) => o.path.endsWith('.css'))
-  const css = out ? await out.text() : ''
+  const css = out ? eachLang(await out.text()) : ''
   // The caller writes the finished sheet under its own name (after `extractDataUrls`).
   if (out) rmSync(out.path)
   const inputs = Object.keys(built.metafile?.inputs ?? {})

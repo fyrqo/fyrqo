@@ -11,7 +11,9 @@ const { create, remove } = projects()
 afterAll(remove)
 
 const STATIC = JSON.stringify(join(import.meta.dir, '../../src/adapters/static/index.ts'))
+const SERVER = JSON.stringify(join(import.meta.dir, '../../src/cli/server.ts'))
 const BOX = `export function Box() { return <p class="demo-box plain">Box</p> }\n`
+const START = `import { defineService } from ${SERVER}\nexport default defineService({})\n`
 /** A component whose stylesheet only the layout of another section imports. */
 const files = (css: string, more = ''): Record<string, string> => ({
   'fyrqo.config.ts': `${more ? `import { staticAdapter } from ${STATIC}\n` : ''}export default { portable: false, css: ${css}${more} }\n`,
@@ -31,11 +33,16 @@ export default function Page() { return <div><Box /><a href="/">home</a></div> }
 })
 
 /** What a build says of `css.split`. */
-async function said(root: string): Promise<string[]> {
+async function said(root: string, service?: string): Promise<string[]> {
   const warn = spyOn(console, 'warn').mockImplementation(() => {})
   try {
-    await buildApp(await loadConfig(root, 'production'), { sbom: false, version: '1.0.0' })
-    return warn.mock.calls.map((c) => String(c[0]).trim()).filter((m) => m.includes('css.split'))
+    await buildApp(await loadConfig(root, 'production', {}, service), {
+      sbom: false,
+      version: '1.0.0',
+    })
+    return warn.mock.calls
+      .map((c) => String(c[0]).trim())
+      .filter((m) => /css\.(split|missing)/.test(m))
   } finally {
     warn.mockRestore()
   }
@@ -77,6 +84,58 @@ describe('css.missing', () => {
     const page = join(root, 'src/routes/+page.tsx')
     writeFileSync(page, `import './home.css'\n${await Bun.file(page).text()}`)
     expect(await said(root)).toEqual([])
+  })
+
+  /** The same files, served by two named apps. */
+  const apart = (css: string, more: Record<string, string> = {}): Record<string, string> => ({
+    ...files('{}'),
+    'fyrqo.config.ts': `export default { portable: false, css: ${css}, services: {
+      web: { entry: 'src/web.ts', routes: { exclude: ['/app'] } },
+      dapp: { entry: 'src/dapp.ts', routes: { include: ['/app'] } },
+    } }\n`,
+    'src/web.ts': START,
+    'src/dapp.ts': START,
+    ...more,
+  })
+  const ELSEWHERE =
+    '[fyrqo] css.missing: / uses `.demo-box` (src/components/Box.tsx) without its rules: src/components/box.css is loaded in the service dapp only. Import it in src/components/Box.tsx.'
+
+  for (const css of ["{ split: 'layout' }", '{ split: true }', '{}'])
+    test(`with ${css}: styles that only another service loads`, async () => {
+      const root = create(apart(css))
+      expect(await said(root, 'web')).toEqual([ELSEWHERE])
+      expect(await said(root, 'dapp')).toEqual([])
+      writeFileSync(join(root, 'src/components/Box.tsx'), `import './box.css'\n${BOX}`)
+      for (const name of ['web', 'dapp']) expect(await said(root, name)).toEqual([])
+    })
+
+  test('`error` stops the build of a service, and `false` says nothing', async () => {
+    await expect(said(create(apart("{ missing: 'error' }")), 'web')).rejects.toThrow(ELSEWHERE)
+    expect(await said(create(apart('{ missing: false }')), 'web')).toEqual([])
+  })
+
+  test('a class of the same name in an app that does not show the component says nothing', async () => {
+    const own = `export default function Page() { return <p class="demo-box">another</p> }\n`
+    const root = create(apart('{}', { 'src/routes/(app)/app/+page.tsx': own }))
+    expect(await said(root, 'web')).toEqual([])
+  })
+
+  test('a service that cannot be read is named, and the build goes on', async () => {
+    const broken = "throw new Error('DAPP_KEY is not set')\n"
+    const notes = await said(create(apart('{}', { 'src/dapp.ts': broken })), 'web')
+    expect(notes[0]).toContain('the styles of the service dapp are not compared.')
+    expect(notes[0]).toContain('DAPP_KEY is not set')
+    // Its routes are then some that nobody serves.
+    expect(notes[1]).toContain('box.css is loaded only on routes that this build leaves out.')
+    expect(notes).toHaveLength(2)
+  })
+
+  test('styles of routes that no build of the config serves', async () => {
+    const config =
+      "export default { portable: false, backend: { routes: { exclude: ['/app'] } } }\n"
+    expect(await said(create({ ...files('{}'), 'fyrqo.config.ts': config }))).toEqual([
+      ELSEWHERE.replace('in the service dapp only', 'only on routes that this build leaves out'),
+    ])
   })
 
   test('class names as an element has them', () => {

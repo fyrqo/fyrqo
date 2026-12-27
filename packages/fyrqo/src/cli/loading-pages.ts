@@ -13,6 +13,8 @@ export type RenderLoading = (
 interface Languages extends Pick<ResolvedI18n, 'source' | 'locales' | 'routing'> {
   /** By language: a message's id → its translation. */
   catalogs: Record<string, I18nState['catalog']>
+  /** `i18n.content`: a message's key → its id. */
+  texts?: Readonly<Record<string, number>> | undefined
   /** The pattern of every page. */
   patterns: readonly string[]
   /** By language: a page's pattern → the one with the names it has there (`i18n.translatePaths`). */
@@ -65,7 +67,12 @@ export function loadingPages(render: RenderLoading, i18n: Languages | undefined)
     html,
   }))
   for (const locale of i18n?.locales ?? []) {
-    const state: I18nState = { locale, catalog: i18n?.catalogs[locale], protocol: 'https:' }
+    const state: I18nState = {
+      locale,
+      catalog: i18n?.catalogs[locale],
+      find: (key) => i18n?.texts?.[key],
+      protocol: 'https:',
+    }
     // (`STATE_KEY` marks a render, also for a component that goes on after an `await`: its effects do not run.)
     const said = render([
       [I18N_KEY, state],

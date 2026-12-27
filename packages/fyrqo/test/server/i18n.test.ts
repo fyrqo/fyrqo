@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { compile } from '#compiler'
+import * as i18n from '#i18n'
 import * as resolve from '#i18n/resolve'
 import type { LayoutModule, PageModule, RouteDef } from '#router'
 import type { I18nLocale, I18nOptions, I18nRouting, PreferencesOptions } from '#spec'
@@ -752,4 +753,77 @@ test('localized and encoded paths share route rules, header rules and rate count
   expect(first.status).toBe(200)
   expect(first.headers.get('x-level')).toBe('common')
   expect((await h(get('/about'))).status).toBe(429)
+})
+
+describe('`locale()` is `ctx.locale`', () => {
+  const both = (ctx: { locale: string }) => [i18n.locale(), ctx.locale].join('=')
+  /** A page that says it in its head, loader and body, each after others had time to run. */
+  const said: PageModule = {
+    head: (ctx: { locale: string; data: unknown }) => ({ title: `${both(ctx)} ${ctx.data}` }),
+    loader: async (ctx) => {
+      await Bun.sleep(ctx.locale === 'es' ? 4 : 1)
+      return both(ctx)
+    },
+    default: () => new SSRNode(`<i>${i18n.locale()}</i>`) as never,
+  }
+  const seen = (rule: Partial<PageModule> = {}): RouteDef[] => [
+    {
+      id: '/',
+      pattern: '/',
+      page: { ...said, ...rule },
+      layouts: [{ head: (ctx) => ({ description: both(ctx) }), default: (p) => p.children }],
+    },
+    {
+      id: '/api/where',
+      pattern: '/api/where',
+      endpoint: { GET: (ctx) => new Response(both(ctx)) },
+      layouts: [],
+    },
+  ]
+  const hooked: string[] = []
+  const hooks: Partial<App> = {
+    hooks: {
+      handle: ({ ctx, resolve }) => {
+        hooked.push(both(ctx))
+        return resolve(ctx)
+      },
+    },
+  }
+  const shown = (html: string) => [
+    html.match(/<title>(.*?)<\/title>/)?.[1],
+    html.match(/name="description" content="(.*?)"/)?.[1],
+    html.match(/<i>(.*?)<\/i>/)?.[1],
+  ]
+  const all = (code: string) => [`${code}=${code} ${code}=${code}`, `${code}=${code}`, code]
+
+  test('in head, layouts, loaders, endpoints and hooks, however many languages are asked for at once', async () => {
+    const h = handler(options('prefix'), { routes: seen(), ...hooks })
+    const codes = Array.from({ length: 30 }, (_, i) => ['en', 'es', 'ar'][i % 3] as string)
+    const pages = await Promise.all(codes.map(async (c) => (await h(get(`/${c}`))).text()))
+    expect(pages.map(shown)).toEqual(codes.map(all))
+    expect(await (await h(get('/api/where', { 'accept-language': 'es' }))).text()).toBe('es=es')
+    expect(new Set(hooked)).toEqual(new Set(['en=en', 'es=es', 'ar=ar']))
+  })
+
+  test('in prerendered pages and in copies for everybody', async () => {
+    const h = handler(options('prefix'), { routes: seen({ revalidate: 60 }) })
+    for (const code of ['es', 'en', 'es']) {
+      expect(shown(await (await h(get(`/${code}`))).text())).toEqual(all(code))
+      const file = await h(get(`/${code}`, { 'x-fyrqo-prerender': '1' }))
+      expect(shown(await file.text())).toEqual(all(code))
+    }
+  })
+
+  test('without `i18n`: the language of the app, or the default', async () => {
+    for (const [lang, code] of [
+      [undefined, 'en'],
+      ['de', 'de'],
+    ] as const) {
+      const h = createHandler({ routes: seen(), manifest, options: lang ? { lang } : {} })
+      expect(shown(await (await h(get('/'))).text())).toEqual(all(code))
+      expect(await (await h(get('/api/where'))).text()).toBe(`${code}=${code}`)
+    }
+    // Outside of a request, where nothing tells: still a language that `Intl` takes.
+    expect(new Intl.NumberFormat(i18n.locale()).format(1.5)).toBe('1.5')
+  })
 })

@@ -217,6 +217,13 @@ class Localizer extends MessageSource {
         const d = this.leading(node.start)
         if (d.ignore) return true
         const [value, context] = args
+        // A text of a document, which the server finds by its value. One put together here is in none.
+        if (
+          this.options.content &&
+          value &&
+          !['Literal', 'TemplateLiteral', 'BinaryExpression'].includes(unwrap(value).type)
+        )
+          return true
         if (
           value?.type !== 'Literal' ||
           typeof value.value !== 'string' ||
@@ -224,7 +231,7 @@ class Localizer extends MessageSource {
           args.length > 2
         )
           throw new Error(
-            `${this.file}:${this.line(node.start)}: message() needs literal text and optional literal context.`,
+            `${this.file}:${this.line(node.start)}: message() needs literal text and optional literal context. For the texts of a JSON or Markdown file, name it in i18n.content.`,
           )
         if (typeof context?.value === 'string') d.context = context.value
         const source = escapeMessage(value.value)

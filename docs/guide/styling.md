@@ -30,7 +30,7 @@ export default defineConfig({
     split: true, // a shared stylesheet plus one per route (default false: one for the app)
     shared: 0.5, // with split: a file more than half the routes use is shared
     warnConflicts: true, // with split: warn when the cascade order changes for a page
-    missing: 'warn', // with split: a page uses a class whose rules only other routes load ('error' stops the build)
+    missing: 'warn', // a page uses a class whose rules only other routes or named apps load ('error' stops the build)
     transpile: false, // true asks Bun to target Chrome 80 and Safari 14
     minify: true, // false: keep comments and whitespace
   },
@@ -55,6 +55,12 @@ With `split`, a component that does not import its own stylesheet is styled only
 
 ```txt
 [fyrqo] css.split: / uses `.demo-box` (src/components/Box.tsx) without its rules: src/components/box.css is loaded on other routes only. Import it in src/components/Box.tsx.
+```
+
+In a project with [named apps](/docs/services), the build of one app also looks at the pages of the others, without bundling them. It names the app that loads the stylesheet, when a page of that app shows the same component. This works without `split` too:
+
+```txt
+[fyrqo] css.missing: / uses `.demo-box` (src/components/Box.tsx) without its rules: src/components/box.css is loaded in the service dapp only. Import it in src/components/Box.tsx.
 ```
 
 `css: { missing: 'error' }` stops the build, for CI, and `false` turns the check off. A class without any rules is not reported. The check reads the HTML of the build, so it does not know pages that are rendered on request, nor classes that an island adds in the browser.
