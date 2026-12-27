@@ -260,15 +260,23 @@ const NEVER = new Set([
 ])
 
 /**
- * The headers that a request keeps on its way to the JavaScript. Duoryn finds a header by its name and can't list them,
- * so these are the usual ones and all that the bundle names.
+ * The headers that a request keeps on its way to the server behind. Duoryn finds a header by its name and can't list
+ * them, so these are the usual ones and all that the code names: `bundle` in JavaScript, `crates` in Rust.
  */
-export function headerNames(bundle: string): string[] {
+export function headerNames(bundle: string, crates = ''): string[] {
   const names = new Set(USUAL)
   const read = /\.(?:get|has)\(\s*(["'`])([A-Za-z][\w-]{1,63})\1\s*\)/g
   const looks =
     /(["'`])((?:x|sec|cf|fly|fastly|true|stripe|svix|webhook|idempotency)-[\w-]{1,60}|[a-z][a-z\d-]{0,50}-(?:signature|token|id|key|timestamp|event|ip|country))\1/gi
+  // Few texts of a crate have this form, so each counts, wherever it goes from there.
+  const inRust =
+    /(?:\.(?:get|get_all|contains_key|header|remove)\(\s*|HeaderName::from_static\(\s*)(")([A-Za-z][\w-]{1,63})"|(")([A-Za-z][A-Za-z\d]*(?:-[A-Za-z\d]+)+)"/g
   for (const [, , name = ''] of [...bundle.matchAll(read), ...bundle.matchAll(looks)])
-    if (!name.includes('_')) names.add(name.toLowerCase())
-  return [...names].filter((name) => !NEVER.has(name)).sort()
+    names.add(name.toLowerCase())
+  for (const [, , read = '', , text = read] of crates.matchAll(inRust))
+    names.add(text.toLowerCase())
+  // `http::header::IF_MATCH`.
+  for (const [, name = ''] of crates.matchAll(/\bheader::([A-Z][A-Z_]+)\b/g))
+    names.add(name.toLowerCase().replaceAll('_', '-'))
+  return [...names].filter((name) => !NEVER.has(name) && !name.includes('_')).sort()
 }

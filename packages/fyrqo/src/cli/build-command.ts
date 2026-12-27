@@ -16,6 +16,7 @@ import { sharedInConfig } from './addresses.ts'
 import { type BuildResult, build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
 import type { Adapter, ConfigOverrides, ResolvedConfig } from './config.ts'
+import { findCrates, rustTarget } from './crates.ts'
 import { type MissingStyles, missingStylesNotes, pageStyleCheck } from './css-missing.ts'
 import { tauriIcons } from './icons.ts'
 import { saidSchedules } from './job-apps.ts'
@@ -163,6 +164,12 @@ async function inDuoryn(config: ResolvedConfig) {
   return build
 }
 
+/** An app with Rust of its own has a Rust server behind the one in Duoryn, and everything but that program is its build. */
+const behindDuoryn = (config: ResolvedConfig): ResolvedConfig =>
+  findCrates(config.root, config.backend.crate, rustTarget(config)).length > 0
+    ? { ...config, backend: { ...config.backend, runtime: 'rust' } }
+    : config
+
 /** The adapter of a build whose config names none. */
 const ownAdapter = async (rust: boolean): Promise<Adapter> =>
   rust
@@ -177,20 +184,21 @@ async function buildInto(
   taken: Map<string, string>,
   started: number,
 ): Promise<BuildResult> {
-  const config = { ...app, outDir: output.dir }
+  const duoryn = app.backend.runtime === 'duoryn' ? await inDuoryn(app) : undefined
+  const config = { ...(duoryn ? behindDuoryn(app) : app), outDir: output.dir }
   const { root, og } = config
   const log = (m: string): void => console.log(`  ${output.final(m)}`)
   const warn = (m: string): void => console.warn(`  ${output.final(m)}`)
   const mode = options.report ?? BUILD_REPORT
   const progress = (phase: string) =>
     log(`[${Math.round(performance.now() - started)} ms] ${phase}…`)
-  const duoryn = config.backend.runtime === 'duoryn' ? await inDuoryn(config) : undefined
   const { result, loading } = await compile(config, mode, progress, log)
   const report = buildReport(mode, log, result.routeSizes, loading)
   for (const use of result.hookIslands) log(hookNote(use))
   checkBudgets(config, result, log, mode === 'files')
   const rust = config.backend.runtime === 'rust'
-  const adapter = config.adapter ?? duoryn?.duorynAdapter() ?? (await ownAdapter(rust))
+  const adapter =
+    config.adapter ?? (rust ? undefined : duoryn?.duorynAdapter()) ?? (await ownAdapter(rust))
   const isStatic = adapter.name === 'fyrqo/adapters/static'
   const { serverEntry, clientDir } = result
   const schedules = await saidSchedules(config)
@@ -207,7 +215,9 @@ async function buildInto(
     config.css.missing && result.pageStyles && pageStyleCheck(result.pageStyles, clientDir)
   const rendering = styleCheck ? styleCheck.beside(report) : report
   // The Rust binary prerenders its own pages; adapter-static prerenders every page itself.
-  const native = rust ? await buildRust(config, log, [], rendering) : undefined
+  const native = rust
+    ? await buildRust(config, log, duoryn ? ['beside'] : [], rendering)
+    : undefined
   const prerendered = native
     ? native.prerendered
     : isStatic
@@ -284,6 +294,7 @@ async function buildInto(
     },
     log,
   })
+  if (rust && duoryn) await duoryn.writeFileTable(config.outDir)
   if (isStatic) checkPages()
   if (mode === 'files') writeReport(config, loading, log)
   if (config.sbom || options.sbom) writeSbom(config, options.version, result, native, log)

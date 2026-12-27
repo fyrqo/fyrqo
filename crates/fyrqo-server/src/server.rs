@@ -41,6 +41,8 @@ pub struct Conn {
     pub peer: Option<Arc<fyrqo::spec::TlsPeer>>,
     /// The request came to the admin listener (`server.admin`): only the internal endpoints answer there.
     pub admin: bool,
+    /// The server in Duoryn in front opened it: each request says who asks ([`d::PEER_HEADER`]).
+    pub(crate) behind: bool,
     /// It is above `limits.connections`: only the internal endpoints answer, and the connection closes after it.
     pub over: bool,
 }

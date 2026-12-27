@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 
+pub(crate) mod front;
 mod process;
 mod routes;
 mod runner;

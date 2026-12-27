@@ -2,7 +2,7 @@
 //! prerenders its static pages (`app prerender`).
 
 use crate::platform::Host;
-use crate::{ServeOptions, ServerPlatform, serve};
+use crate::{ServeOptions, ServerPlatform};
 use fyrqo::defaults::PRERENDER_ORIGIN;
 use fyrqo::{AppBuilder, AppOptions, ClientManifest, Platform};
 use std::collections::{BTreeMap, HashMap};
@@ -339,7 +339,8 @@ pub fn start(builder: AppBuilder, prerender_paths: &[&str]) -> std::io::Result<(
     #[cfg(feature = "memory-profile")]
     crate::profile::heap::start(dist.join("server").join("memory-profile.json"));
     rt.block_on(async move {
-        serve(Arc::new(app), options, args).await?.run().await;
+        let front = crate::beside::front::program(&dist);
+        crate::host::serve_behind(front, Arc::new(app), options, args).await?.run().await;
         #[cfg(feature = "memory-profile")]
         crate::profile::heap::stop();
         Ok(())

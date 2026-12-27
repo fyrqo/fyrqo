@@ -1,22 +1,28 @@
-/** `fyrqo build --runtime duoryn` (RFC 0046): the server in Duoryn, with the app's JavaScript beside it. */
-import { copyFileSync, existsSync, readFileSync, statSync } from 'node:fs'
+/** `fyrqo build --runtime duoryn` (RFC 0046): the server in Duoryn, with the app's JavaScript or its Rust server beside it. */
+import { copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { bunEntry } from '#adapters/utils/bun'
+import { builtEndpoints } from '#adapters/utils/endpoints'
 import { BODY_LIMIT, REQUEST_TIMEOUT } from '#config/defaults'
 import {
   DUORYN_BODY_LIMIT,
+  DUORYN_FILE_TABLE,
+  DUORYN_FRONT,
   DUORYN_MOST_WORKERS,
   DUORYN_PROGRAM,
   DUORYN_SOCKET_ENV,
   DUORYN_WORKERS,
 } from '#config/defaults-duoryn'
 import { operationSchemas } from '#openapi'
+import { fileTable } from '#serve/duoryn-files'
 import { pagesAhead } from '#server/document'
 import type { Adapter, ResolvedConfig } from './config.ts'
+import { crateFiles } from './crates.ts'
 import { type BuiltRoutes, duoRoutes, headerNames, type Stay } from './duo-routes.ts'
 import { duoryn } from './languages/duoryn.ts'
 import { placeOf } from './languages/hosts.ts'
 import { leads } from './languages/matrix.ts'
+import { builtOptions } from './run-build.ts'
 
 /** Fails where a server in Duoryn does not run, before anything is built. */
 export function checkDuorynServer(config: ResolvedConfig): void {
@@ -43,7 +49,27 @@ export const duorynAdapter = (): Adapter => ({
 const listed = (stays: readonly Stay[]): string[] =>
   stays.map(({ pattern, why }) => `  ${pattern}: ${why}`)
 
-/** Compiles the program of the app whose server bundle is `serverEntry`, and says what it answers. */
+/** The Rust code of the app's own crates, when a Rust server is behind the program. */
+const cratesBehind = ({ root, backend }: ResolvedConfig): string =>
+  (backend.runtime === 'rust' ? crateFiles(root, backend.crate) : [])
+    .filter((file) => file.endsWith('.rs'))
+    .map((file) => readFileSync(file, 'utf8'))
+    .join('\n')
+
+/** Writes which files of the build `outDir` the program sends, for the Rust server that starts it. */
+export async function writeFileTable(outDir: string): Promise<void> {
+  const files = builtOptions(outDir).static
+  const server = join(outDir, 'server')
+  const table = files
+    ? await fileTable({ ...files, dir: join(outDir, 'client'), endpoints: builtEndpoints(server) })
+    : ''
+  writeFileSync(join(server, `${DUORYN_FRONT}.${DUORYN_FILE_TABLE}`), table)
+}
+
+/**
+ * Compiles the program of the app whose server bundle is `serverEntry`, and says what it answers. The config's runtime is
+ * that of the server behind it.
+ */
 export async function buildDuoryn(
   config: ResolvedConfig,
   serverEntry: string,
@@ -51,6 +77,8 @@ export async function buildDuoryn(
 ): Promise<void> {
   const started = performance.now()
   const dir = dirname(serverEntry)
+  const rust = config.backend.runtime === 'rust'
+  const rest = rust ? 'The Rust server' : 'JavaScript'
   const app: BuiltRoutes = await import(`${serverEntry}?duoryn=${Date.now()}`)
   const { around, may, stays, headers, files } = duoRoutes(config, app)
   const { limits } = config.server
@@ -64,14 +92,17 @@ export async function buildDuoryn(
     operations: operationSchemas(app.routes),
     set: headers,
     files,
-    headers: headerNames(readFileSync(join(dir, 'app.js'), 'utf8')),
+    headers: headerNames(readFileSync(join(dir, 'app.js'), 'utf8'), cratesBehind(config)),
     bodyLimit: Math.min(limits?.bodyBytes ?? BODY_LIMIT, DUORYN_BODY_LIMIT),
     timeout: limits?.requestTimeout ?? REQUEST_TIMEOUT,
     paged,
     ahead: paged && pagesAhead(app.options ?? {}),
     workers,
+    behind: rust
+      ? { name: 'the Rust server', start: `server/${config.rust.binary}` }
+      : { name: "the app's JavaScript", start: 'bun index.js' },
   })
-  const to = join(dir, DUORYN_PROGRAM)
+  const to = join(dir, rust ? DUORYN_FRONT : DUORYN_PROGRAM)
   copyFileSync(server.file, to)
   const size = (statSync(to).size / 1024).toFixed(0)
   const ms = Math.round(performance.now() - started)
@@ -84,10 +115,10 @@ export async function buildDuoryn(
     )
   if (around.length)
     log(
-      `JavaScript answers all routes, as this holds for every request: ${around.join(', ')}. The server in Duoryn only passes them on, so \`--runtime ts\` answers them faster`,
+      `${rest} answers all routes, as this holds for every request: ${around.join(', ')}. The server in Duoryn only passes them on, so \`--runtime ${config.backend.runtime}\` answers them faster`,
     )
   else {
     const all = [...stays, ...server.stays]
-    if (all.length) log(['JavaScript answers', ...listed(all)].join('\n'))
+    if (all.length) log([`${rest} answers`, ...listed(all)].join('\n'))
   }
 }

@@ -919,6 +919,7 @@ These can't be changed, and this is why.
 | `DUORYN_KEPT` | `8` | A share of `duoryn.workers`, which is the choice: enough of them answer compiled routes while the JavaScript is slow. |
 | `DUORYN_PRIORITY` | `5` | What `server.reserve` is for a program that can not measure itself. Far enough from 0 that other work goes first. |
 | `DUORYN_PROGRAM` | `"app"` | Names a file of the build, which its own entry starts. |
+| `DUORYN_FRONT` | `"fyrqo-front"` | Names a file of the build, which the Rust server beside it starts. |
 | `DUORYN_BEHIND` | `"FYRQO_BEHIND"` | Between the entry of a build and the program it starts, which one build writes. |
 | `DUORYN_BEHIND_COUNT` | `"FYRQO_BEHIND_COUNT"` | As `DUORYN_BEHIND`. |
 | `DUORYN_ALL_BEHIND` | `"FYRQO_BEHIND_ALL"` | As `DUORYN_BEHIND`. |

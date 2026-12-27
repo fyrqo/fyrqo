@@ -95,6 +95,17 @@ describe('the headers that go on to the JavaScript', () => {
     expect(names).toEqual([...new Set(names)].sort())
   })
 
+  test('and all that the crates of the app name, wherever they read them', () => {
+    const names = headerNames(
+      '',
+      `let kind = said("Shop-Kind"); ctx.header("tenant"); headers.get(header::IF_UNMODIFIED_SINCE);
+       headers.get(http::header::TE); HeaderName::from_static("tier"); let no = "not a header"; ctx.header("x-fyrqo-peer")`,
+    )
+    for (const name of ['shop-kind', 'tenant', 'if-unmodified-since', 'tier'])
+      expect(names).toContain(name)
+    for (const name of ['te', 'not a header', 'x-fyrqo-peer']) expect(names).not.toContain(name)
+  })
+
   test('never what is about one connection or says who asks', () => {
     const names = headerNames(
       `h.get('x-fyrqo-peer'); h.get('Transfer-Encoding'); h.get('connection'); h.get('content-length')`,

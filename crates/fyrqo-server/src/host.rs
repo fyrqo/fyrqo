@@ -1,6 +1,7 @@
 //! The socket side: hyper (HTTP/1.1 and HTTP/2) on tokio, timeouts and graceful shutdown.
 
 use crate::args::{parse_args, with_deploy_args};
+use crate::beside::front::{Front, public_address};
 use crate::connections::{Connections, Flushed, Held, Leaving, to_close, to_cut, unless_closed};
 use crate::http2::{Sent, Streams};
 use crate::idle::OpenStreams;
@@ -141,6 +142,16 @@ fn incoming_body(body: Incoming, request_timeout: Duration) -> Body {
 
 /// Starts `app` with `options`, applying flags from `argv`.
 pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>) -> std::io::Result<Running> {
+    serve_behind(None, app, options, argv).await
+}
+
+/// [`serve`], with the program `front` at the public address: a server in Duoryn (RFC 0046).
+pub(crate) async fn serve_behind(
+    front: Option<std::path::PathBuf>,
+    app: Arc<dyn Fetch>,
+    options: ServeOptions,
+    argv: Vec<String>,
+) -> std::io::Result<Running> {
     let args = parse_args(argv).map_err(std::io::Error::other)?;
     let env_port = std::env::var(d::ENV_PORT).ok();
     let deploy_port = crate::args::deploy_port(&args, env_port.as_deref()).map_err(std::io::Error::other)?;
@@ -171,6 +182,14 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     crate::server::telemetry_of(&options).map_err(std::io::Error::other)?;
     let jobs_mode = crate::jobs::mode(&args, &options);
     let proxied = options.proxy_protocol == Some(true);
+    // It can't run jobs alone: that is this server's work.
+    let front = match front.filter(|_| jobs_mode != crate::spec::JobsMode::Only) {
+        Some(file) => {
+            let public = public_address(&list, tls.is_some(), proxied).map_err(std::io::Error::other)?;
+            Some((Front::new(file, public.clone(), &options)?, public))
+        }
+        None => None,
+    };
     let admin_address = options.admin.as_ref().map(|a| {
         let host = a.host.clone().or_else(|| options.host.clone()).unwrap_or_else(|| d::SERVER_HOST.to_string());
         crate::listen::parse_address(&if host.contains(':') {
@@ -211,6 +230,7 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     }
     // Every address opens before `init` starts, so one that can't stops the start with nothing running.
     let mut bound = Vec::new();
+    let list = front.as_ref().map_or(list, |(front, _)| vec![front.socket()]);
     let attempts = std::env::var("FYRQO_PREVIEW_PORT_ATTEMPTS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
     for address in &list {
         bound.push(crate::listeners::bind_preview(address, attempts).await?);
@@ -249,16 +269,34 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     // `onStart` (RFC 0031 §5) once every listener is open (the listen addresses, HTTP/3, the admin port): made before
     // they accept, so a request that comes meanwhile waits for this one start, and readiness says `starting`.
     let starting = server.on_start();
-    let shared = Arc::new(Shared { srv: server.clone(), limits, proxied, connections });
+    let shared = Arc::new(Shared { srv: server.clone(), limits, proxied, behind: front.is_some(), connections });
     let listeners = bound.into_iter().zip(endpoints).collect();
-    let done = beside(accept_loop(listeners, shared, signals, stop_rx, (quit_tx, quit_rx), jobs.clone(), quic));
-    let running = Running { addr, addresses, admin: admin_addr, server: server.clone(), stop: stop_tx, done };
+    let ahead = front.as_ref().map(|(front, _)| front.clone());
+    let done =
+        beside(accept_loop(listeners, shared, signals, stop_rx, (quit_tx, quit_rx), jobs.clone(), (quic, ahead)));
+    let mut running = Running { addr, addresses, admin: admin_addr, server: server.clone(), stop: stop_tx, done };
     // `init` starts now that the ports are open and `onStart` has run: readiness is 503 until it has. The jobs start
     // after it.
     if running.started(starting).await? {
         start_init(&server, jobs, jobs_mode);
+        if let Some((front, public)) = front {
+            running.started(front.start()).await?;
+            (running.addr, running.addresses) = seen(public, front.port().unwrap_or(0));
+        }
     }
     Ok(running)
+}
+
+/// What a server with a program in front says of where it listens: the program's address, with the port it has.
+fn seen(public: crate::listen::Address, port: u16) -> (SocketAddr, Vec<String>) {
+    use crate::listen::Address;
+    match public {
+        Address::Tcp { host, v6_only, .. } => {
+            let ip = host.parse().unwrap_or(std::net::IpAddr::from([127, 0, 0, 1]));
+            (SocketAddr::new(ip, port), vec![Address::Tcp { host, port, v6_only }.to_string()])
+        }
+        unix @ Address::Unix(_) => (SocketAddr::from(([0, 0, 0, 0], 0)), vec![unix.to_string()]),
+    }
 }
 
 /// Runs `init` until it works, then the jobs and schedules (as `jobs_mode` says).
@@ -290,10 +328,15 @@ pub async fn stop_work(srv: &Server, jobs: &crate::jobs::Jobs) {
     wind_down(srv, jobs, timeout, deadline).await;
 }
 
+/// What work that is open has of the `timeout` of a stop.
+fn grace(timeout: Duration) -> Duration {
+    timeout - Duration::from_millis(d::SHUTDOWN_RESERVE).min(timeout / 2)
+}
+
 /// Ends the channels, waits for in-flight requests, `waitUntil` tasks and jobs, then runs `onStop` (RFC 0031 §5). What works for too long
 /// leaves the last steps `SHUTDOWN_RESERVE` of `timeout`.
 async fn wind_down(srv: &Server, jobs: &crate::jobs::Jobs, timeout: Duration, deadline: tokio::time::Instant) {
-    let grace = timeout - Duration::from_millis(d::SHUTDOWN_RESERVE).min(timeout / 2);
+    let grace = grace(timeout);
     let jobs = jobs.stop(grace).shared();
     let _ = tokio::time::timeout(grace, async {
         tokio::join!(jobs.clone(), srv.close_channels(), srv.idle());
@@ -356,6 +399,8 @@ struct Shared {
     limits: Limits,
     /// `server.proxyProtocol`: every connection to a public address starts with a PROXY header.
     proxied: bool,
+    /// A server in Duoryn has the public address, and every connection but those of the admin listener is its.
+    behind: bool,
     /// `limits.connections`, for every listener but the admin one.
     connections: Option<Arc<Connections>>,
 }
@@ -488,7 +533,7 @@ async fn accept_loop(
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
     (quit_tx, quit_rx): (tokio::sync::watch::Sender<bool>, tokio::sync::watch::Receiver<bool>),
     jobs: Arc<crate::jobs::Jobs>,
-    mut quic: JoinSet<()>,
+    (mut quic, front): (JoinSet<()>, Option<Arc<Front>>),
 ) {
     let open = Accepted::default();
     let accepting: Vec<_> = listeners
@@ -498,16 +543,24 @@ async fn accept_loop(
         })
         .collect();
     let _interrupts = stop_or_signal(&mut stop_rx, &signals).await;
+    let deadline = tokio::time::Instant::now() + shared.limits.shutdown_timeout;
+    // It may still ask this server while it answers what it has. A stream ends with its channel, or it would wait for it.
+    if let Some(front) = front {
+        let grace = grace(shared.limits.shutdown_timeout);
+        let _ = tokio::join!(
+            front.stop(tokio::time::Instant::now() + grace),
+            tokio::time::timeout(grace, shared.srv.close_channels()),
+        );
+    }
     let _ = quit_tx.send(true);
     for task in accepting {
         let _ = task.await;
     }
     let srv = &shared.srv;
-    let limits = shared.limits;
-    let deadline = tokio::time::Instant::now() + limits.shutdown_timeout;
     srv.drain();
     // Before the connections still open (keep-alive, WebSocket, a stream) close; all within the shutdown timeout.
-    wind_down(srv, &jobs, limits.shutdown_timeout, deadline).await;
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    wind_down(srv, &jobs, left, deadline).await;
     let tcp = async {
         open.end.cancel();
         open.tasks.close();
@@ -597,7 +650,12 @@ async fn connection(
     (end, held): (CancellationToken, Option<Arc<Held>>),
 ) {
     let mut stream = crate::listeners::Taken::new(stream, shared.limits.request_timeout);
-    let mut conn = Conn { remote: peer.map(|p| p.ip().to_string()), peer: None, admin: endpoint.admin, over: false };
+    let mut conn = Conn {
+        remote: peer.map(|p| p.ip().to_string()),
+        admin: endpoint.admin,
+        behind: shared.behind && !endpoint.admin,
+        ..Conn::default()
+    };
     // The admin listener is for the cluster's own probes and scrapers, not behind the load balancer.
     if shared.proxied && !endpoint.admin {
         let header = crate::proxy_protocol::read_header(&mut stream, shared.limits.headers_timeout);
@@ -679,7 +737,7 @@ fn service(
         let own = own.clone();
         let mut busy = limit.as_ref().map(|(held, _)| held.begin());
         let leaving = limit.as_ref().map(|(_, leaving)| leaving.clone());
-        let conn = Conn { over: busy.as_ref().is_some_and(|b| b.over), ..conn.clone() };
+        let mut conn = Conn { over: busy.as_ref().is_some_and(|b| b.over), ..conn.clone() };
         let stream = streams.open(req.version());
         async move {
             let (srv, secure, runs) = &*own;
@@ -688,6 +746,11 @@ fn service(
             let (mut parts, body) = req.into_parts();
             if secure.is_some() && parts.uri.scheme().is_none() {
                 parts.uri = https_uri(&parts);
+            }
+            if conn.behind {
+                let peer = parts.headers.remove(d::PEER_HEADER);
+                conn.remote =
+                    peer.and_then(|peer| Some(peer.to_str().ok()?.to_string())).filter(|peer| !peer.is_empty());
             }
             let version = parts.version;
             let request = http::Request::from_parts(parts, incoming_body(body, request_timeout));
