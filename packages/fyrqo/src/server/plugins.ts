@@ -9,6 +9,8 @@
  * of theirs. Nothing of a plugin runs unless the app lists it, and an app without plugins runs none of this.
  */
 
+import { answersAtOnce } from '#config/at-once'
+import type { Maybe } from '#config/maybe'
 import { describeIssues, type StandardSchemaV1 } from '#config/standard-schema'
 import type {
   BeforeResult,
@@ -473,14 +475,21 @@ export function serverLifecycle(
       if (first) console.error(e instanceof Error ? e.message : e)
     },
   )
-  const wrapped: Handler = async (request, platform) => {
-    const refused = starting.done ? undefined : await starting.refusal(envOf(platform), platform)
-    if (refused) return refused
+  const now = answersAtOnce.get(respond) ?? respond
+  const started = (request: Request, platform: unknown): Maybe<Response> =>
     // A client that left while the first request waited for `onStart`: nobody reads an answer, so the app runs
     // nothing for it (a 499, as for a disconnect mid-request, and not an error of the app's).
-    if (request.signal.aborted) return goneResponse(request, app.options?.dev ?? false)
-    return respond(request, platform)
-  }
+    request.signal.aborted
+      ? goneResponse(request, app.options?.dev ?? false)
+      : now(request, platform)
+  const respondNow = (request: Request, platform: unknown): Maybe<Response> =>
+    starting.done
+      ? started(request, platform)
+      : starting
+          .refusal(envOf(platform), platform)
+          .then((refused) => refused ?? started(request, platform))
+  const wrapped: Handler = async (request, platform) => respondNow(request, platform)
+  answersAtOnce.set(wrapped, respondNow)
   // What the handler carries stays on it.
   wrapped.served = respond.served
   wrapped.page = respond.page

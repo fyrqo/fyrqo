@@ -333,21 +333,19 @@ export function contextOf(head: Head, request: Request, program: Program): Made 
     dbs: byName((name) => dbOf(program, head.dialects[name], name)),
   })
   endsWith(stores.kv, (owner) => program.ask('endSessions', owner))
-  const base = requestContext({
+  const parts = {
     request,
     url: new URL(head.url),
     path: () => head.path,
     platform: platformOf(head, program),
     locals: locals.values,
-    audit(event, details = {}) {
+    audit(event: string, details: Record<string, unknown> = {}) {
       // It says who: `ctx.locals.user`.
       locals.sync()
       program.tell('audit', event, asJson(details))
     },
-    defer: (task) => program.defer(task),
+    defer: (task: Parameters<typeof program.defer>[0]) => program.defer(task),
     headers,
-    stores,
-    channels: channelsOf(program, head.channels),
     locale: head.locale,
     cookies() {
       jar ??= createCookies(
@@ -369,7 +367,8 @@ export function contextOf(head: Head, request: Request, program: Program): Made 
     },
     requestId: () => head.requestId,
     jobs: () => jobsOf(program),
-  })
+  }
+  const base = requestContext(parts, stores, channelsOf(program, head.channels))
   if (head.nonce !== undefined) base.nonce = head.nonce
   const id = head.route.id
   const ctx = withPluginValues(

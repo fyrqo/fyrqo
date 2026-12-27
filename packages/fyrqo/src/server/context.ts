@@ -6,6 +6,7 @@ import {
   type Cookies,
   hostPlatform,
   type Locale,
+  type Params,
   type RouteInfo,
   type Session,
 } from '#router'
@@ -18,7 +19,8 @@ export const NO_ROUTE: RouteInfo = Object.freeze({ id: null })
 
 /** What a context is made of. The functions are asked when the app reads the field. */
 export interface ContextParts {
-  request: Request
+  readonly request: Request
+  /** Asked when the app reads it, and set when the app sets it. */
   url: URL
   path: () => string
   platform: unknown
@@ -27,8 +29,6 @@ export interface ContextParts {
   defer: HookContext['defer']
   /** Where `ctx.setHeader` writes. */
   headers: Pick<Headers, 'append' | 'set'>
-  stores: ContextStores
-  channels: ServerChannels
   locale: string
   cookies: () => Cookies
   session: () => Session
@@ -37,10 +37,20 @@ export interface ContextParts {
 }
 
 /** `ctx` before its route is known. */
-export function requestContext(of: ContextParts): HookContext {
+export function requestContext(
+  of: ContextParts,
+  stores: ContextStores,
+  channels: ServerChannels,
+): HookContext {
   return {
     request: of.request,
-    url: of.url,
+    // Made when used, like the parts below: routing goes by the path alone.
+    get url() {
+      return of.url
+    },
+    set url(url) {
+      of.url = url
+    },
     get path() {
       return of.path()
     },
@@ -49,15 +59,15 @@ export function requestContext(of: ContextParts): HookContext {
     tls: platformTls(of.platform),
     locals: of.locals,
     route: NO_ROUTE,
-    audit: of.audit,
-    defer: of.defer,
+    audit: (event, details) => of.audit(event, details),
+    defer: (task) => of.defer(task),
     setHeader: headerSetter(of.headers),
-    kv: of.stores.kv,
-    db: of.stores.db,
-    files: of.stores.files,
-    kvs: of.stores.kvs,
-    dbs: of.stores.dbs,
-    channels: of.channels,
+    kv: stores.kv,
+    db: stores.db,
+    files: stores.files,
+    kvs: stores.kvs,
+    dbs: stores.dbs,
+    channels,
     locale: of.locale as Locale,
     get cookies() {
       return of.cookies()
@@ -73,4 +83,21 @@ export function requestContext(of: ContextParts): HookContext {
       return of.jobs()
     },
   }
+}
+
+/** The context of a request, once its route is known: the same object, as a copy would read every getter on it. */
+export function withRoute<R extends RouteInfo>(
+  ctx: HookContext,
+  params: Params,
+  route: R,
+): Omit<HookContext, 'route'> & { params: Params; search: Record<string, unknown>; route: R }
+export function withRoute(
+  ctx: HookContext & { params?: Params; search?: Record<string, unknown> },
+  params: Params,
+  route: RouteInfo,
+): object {
+  ctx.params = params
+  ctx.search = {}
+  ctx.route = route
+  return ctx
 }

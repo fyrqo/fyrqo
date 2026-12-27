@@ -1,13 +1,17 @@
 import type { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as pause } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import {
+  brotliCompress,
   brotliCompressSync,
   constants,
   createBrotliCompress,
   createGzip,
+  gzip,
   gzipSync,
 } from 'node:zlib'
+import { compressesAtOnce } from '#config/at-once'
 import {
   BROTLI_QUALITY,
   BROTLI_QUALITY_STATIC,
@@ -18,6 +22,7 @@ import {
   COMPRESS_COPY_RUNS,
   COMPRESS_COPY_WAIT,
   COMPRESS_ENCODINGS,
+  COMPRESS_INLINE_BYTES,
   COMPRESS_MIN_BYTES,
   COMPRESSIBLE,
   GZIP_LEVEL,
@@ -25,6 +30,7 @@ import {
 } from '#config/defaults'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { varyWith } from '#config/http'
+import type { Maybe } from '#config/maybe'
 import { bodies } from '#router/codecs'
 import { Capacity } from './capacity.ts'
 import type { CompressionOptions } from './types.ts'
@@ -159,57 +165,84 @@ export function compressor(options: CompressionOptions = {}): Compressor {
   const max = options.cacheEntries ?? COMPRESS_CACHE_ENTRIES
   const copyOf = fileCopies(levels, minBytes, max)
 
-  return {
-    async compress(request, response, immutablePrefix = ASSETS_PREFIX) {
-      if (
-        response.status === 206 ||
-        response.status === 204 ||
-        response.headers.has('content-encoding') ||
-        noTransform(request.headers) ||
-        noTransform(response.headers) ||
-        !types.test(response.headers.get('content-type') ?? '')
-      )
-        return response
-      const encoding = negotiate(request.headers.get('accept-encoding') ?? '', offered)
-      if (!encoding) return withVary(response)
-      const length = response.headers.get('content-length')
-      if (length !== null && Number(length) < minBytes) return withVary(response)
-      if (response.status === 304 || request.method === 'HEAD') {
-        if (response.body) void response.body.cancel().catch(() => {})
-        return encoded(response, null, encoding)
-      }
-      if (!response.body) return response
-      const path = filePath(request.url)
-      const large = Number(length) > COMPRESS_COPY_BYTES
-      const key =
-        max > 0 && !large && path.startsWith(immutablePrefix)
-          ? cacheKey(request, response, encoding, path)
-          : null
-      // Do not wait for an unknown-length stream to end, even without a proxy buffering hint.
-      if (large || (length === null && key === null && !bodies.has(response)))
-        return encoded(
-          response,
-          streamCompress(response.body, encoding, levels.br.dynamic, levels.gzip.dynamic),
-          encoding,
-        )
-      let read: Promise<Copy> | undefined
-      const file = () => {
-        read ??= response.arrayBuffer().then((bytes) => new Uint8Array(bytes))
-        return read
-      }
-      const copy = key ? await copyOf(key, encoding, file) : undefined
-      if (copy) {
-        if (!read) await response.body.cancel().catch(() => {})
-        return encoded(response, copy, encoding)
-      }
-      const raw = await file()
-      if (raw.byteLength < minBytes) return withVary(new Response(raw, response))
-      const level = levels[encoding].dynamic
-      const out =
-        encoding === 'br' ? brotliCompressSync(raw, brotliAt(level)) : gzipSync(raw, { level })
-      return encoded(response, new Uint8Array(out), encoding)
-    },
+  /** A whole body: the copy that is kept of a file (`key`), or this answer's own. */
+  const whole = async (
+    response: Response,
+    body: ReadableStream<Uint8Array>,
+    encoding: Encoding,
+    key: string | null,
+  ): Promise<Response> => {
+    let read: Promise<Copy> | undefined
+    const file = () => {
+      read ??= response.arrayBuffer().then((bytes) => new Uint8Array(bytes))
+      return read
+    }
+    const copy = key ? await copyOf(key, encoding, file) : undefined
+    if (copy) {
+      if (!read) await body.cancel().catch(() => {})
+      return encoded(response, copy, encoding)
+    }
+    const raw = await file()
+    if (raw.byteLength < minBytes) return withVary(new Response(raw, response))
+    return encoded(response, await compressed(raw, encoding, levels[encoding].dynamic), encoding)
   }
+
+  const atOnce = (
+    request: Request,
+    response: Response,
+    immutablePrefix: string = ASSETS_PREFIX,
+  ): Maybe<Response> => {
+    if (
+      response.status === 206 ||
+      response.status === 204 ||
+      response.headers.has('content-encoding') ||
+      noTransform(request.headers) ||
+      noTransform(response.headers) ||
+      !types.test(response.headers.get('content-type') ?? '')
+    )
+      return response
+    const encoding = negotiate(request.headers.get('accept-encoding') ?? '', offered)
+    if (!encoding) return withVary(response)
+    const length = response.headers.get('content-length')
+    if (length !== null && Number(length) < minBytes) return withVary(response)
+    if (response.status === 304 || request.method === 'HEAD') {
+      if (response.body) void response.body.cancel().catch(() => {})
+      return encoded(response, null, encoding)
+    }
+    if (!response.body) return response
+    const path = filePath(request.url)
+    const large = Number(length) > COMPRESS_COPY_BYTES
+    const key =
+      max > 0 && !large && path.startsWith(immutablePrefix)
+        ? cacheKey(request, response, encoding, path)
+        : null
+    // Do not wait for an unknown-length stream to end, even without a proxy buffering hint.
+    if (large || (length === null && key === null && !bodies.has(response)))
+      return encoded(
+        response,
+        streamCompress(response.body, encoding, levels.br.dynamic, levels.gzip.dynamic),
+        encoding,
+      )
+    return whole(response, response.body, encoding, key)
+  }
+  const compress: Compressor['compress'] = async (request, response, prefix) =>
+    atOnce(request, response, prefix)
+  compressesAtOnce.set(compress, atOnce)
+  return { compress }
+}
+
+/** Off the thread that answers: past a few milliseconds of work, the other visitors would wait for it. */
+const besideBrotli = promisify(brotliCompress)
+const besideGzip = promisify(gzip)
+
+/** `raw`, compressed: here when it is small, as handing it to another thread takes longer then. */
+async function compressed(raw: Copy, encoding: Encoding, level: number): Promise<Copy> {
+  const small = raw.byteLength <= COMPRESS_INLINE_BYTES
+  if (encoding === 'br')
+    return new Uint8Array(
+      small ? brotliCompressSync(raw, brotliAt(level)) : await besideBrotli(raw, brotliAt(level)),
+    )
+  return new Uint8Array(small ? gzipSync(raw, { level }) : await besideGzip(raw, { level }))
 }
 
 /** Runs a few pieces of work at once (`COMPRESS_COPY_RUNS`): each takes a thread and some megabytes. Others wait. */

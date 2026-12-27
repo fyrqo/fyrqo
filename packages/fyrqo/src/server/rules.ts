@@ -4,6 +4,7 @@
  * merged once per route and target; the config's path rules go under them per request, as on the Rust runtime
  * (crates/fyrqo/src/rules.rs).
  */
+import type { Maybe } from '#config/maybe'
 import { pathCovers } from '#config/paths'
 import type { RouteDef } from '#router'
 import {
@@ -57,27 +58,46 @@ export function rulesOf(options: {
   const base: ResolvedRules = options.cors
     ? { off: [], from: { cors: 'backend.cors' }, cors: options.cors }
     : NO_RULES
+  /** A route's own rules by target, and under them those of the path rules that match, by which do. */
   const merged = new WeakMap<Ruled, Map<string, ResolvedRules>>()
-  const own = (route: Ruled, target: string): ResolvedRules => {
-    let byTarget = merged.get(route)
-    if (!byTarget) {
-      byTarget = new Map()
-      merged.set(route, byTarget)
-    }
-    let rules = byTarget.get(target)
+  const ofPaths = new Map<string, ResolvedRules>([['', base]])
+  const kept = <K>(
+    all: Map<K, ResolvedRules>,
+    key: K,
+    make: () => ResolvedRules,
+  ): ResolvedRules => {
+    let rules = all.get(key)
     if (!rules) {
-      rules = mergeRules(routeLevels(route, target))
-      if (rules.cors) checkCors(rules.cors)
-      byTarget.set(target, rules)
+      rules = make()
+      all.set(key, rules)
     }
     return rules
   }
+  const own = (all: Map<string, ResolvedRules>, route: Ruled, target: string): ResolvedRules =>
+    kept(all, target, () => {
+      const rules = mergeRules(routeLevels(route, target))
+      if (rules.cors) checkCors(rules.cors)
+      return rules
+    })
   return (route, target, path, versioned) => {
-    let out = base
-    for (const p of paths) if (pathCovers(p.path, path, versioned)) out = overlay(out, p.rules)
+    let matching = ''
+    for (const [i, p] of paths.entries())
+      if (pathCovers(p.path, path, versioned)) matching += `${i} `
+    const out = kept(ofPaths, matching, () =>
+      paths
+        .filter((_, i) => matching.split(' ').includes(`${i}`))
+        .reduce((rules, p) => overlay(rules, p.rules), base),
+    )
     if (!route) return out
-    const mine = own(route, target)
-    return Object.keys(mine.from).length === 0 ? out : overlay(out, mine)
+    let all = merged.get(route)
+    if (!all) {
+      all = new Map()
+      merged.set(route, all)
+    }
+    const mine = own(all, route, target)
+    if (Object.keys(mine.from).length === 0) return out
+    // The same object for all requests with the same rules: what follows from them is found out once (`route-plan.ts`).
+    return kept(all, `${target} ${matching}`, () => overlay(out, mine))
   }
 }
 
@@ -85,11 +105,19 @@ export function rulesOf(options: {
  * `bodyLimit`: the request as it may go on (`Content-Length` within the limit, or a body without one read here
  * whole, up to the limit), or `undefined` for one whose body is larger.
  */
-export async function limitBody(request: Request, limit: number): Promise<Request | undefined> {
+export function limitBody(request: Request, limit: number): Maybe<Request | undefined> {
   if (!request.body) return request
   const length = request.headers.get('content-length')
   if (length !== null) return Number(length) > limit ? undefined : request
-  const reader = request.body.getReader()
+  return readLimited(request, request.body, limit)
+}
+
+async function readLimited(
+  request: Request,
+  sent: ReadableStream<Uint8Array>,
+  limit: number,
+): Promise<Request | undefined> {
+  const reader = sent.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
   for (;;) {
@@ -118,7 +146,7 @@ export async function limitBody(request: Request, limit: number): Promise<Reques
 
 /** `answer`, or `late()` when it takes more than `ms` (`timeout`); the work goes on, its answer unused. */
 export async function within<T>(
-  answer: Promise<T>,
+  answer: Maybe<T>,
   ms: number,
   late: () => T | Promise<T>,
 ): Promise<T> {

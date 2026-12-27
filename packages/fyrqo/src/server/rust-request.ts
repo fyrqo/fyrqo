@@ -13,8 +13,11 @@ export function useInner(): void {
   kept ??= new WeakMap()
 }
 
-export function keepInner(ctx: object, headers: Headers, session?: LoadedSession): void {
-  kept?.set(ctx, { headers, session })
+export function keepInner(
+  ctx: object,
+  of: { headers: { all: Headers }; loaded: LoadedSession | undefined },
+): void {
+  kept?.set(ctx, { headers: of.headers.all, session: of.loaded })
 }
 
 export const innerOf = (ctx: object): Inner | undefined => kept?.get(ctx)

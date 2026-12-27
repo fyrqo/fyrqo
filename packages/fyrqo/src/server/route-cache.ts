@@ -95,7 +95,7 @@ function shared(
     cookies: createCookies(request, headers),
     session: nobodysSession,
   })
-  keepInner(copy, headers)
+  keepInner(copy, { headers: { all: headers }, loaded: undefined })
   return copy
 }
 

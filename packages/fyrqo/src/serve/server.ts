@@ -1,4 +1,5 @@
 import { processEnv, readEnv, type TraceContext, traceFor } from '#config'
+import { answersAtOnce } from '#config/at-once'
 import {
   BODY_LIMIT,
   CACHE_STATE_HEADER,
@@ -36,11 +37,13 @@ import {
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { isRequestId, methodRefusal } from '#config/http'
 import { logError } from '#config/log'
+import { type Maybe, thenOver, unlessFailed, whenHere } from '#config/maybe'
+import type { PageFile } from '#config/paths'
 import { sameSecret } from '#config/text'
 import { startTimer } from '#config/timer'
-import type { Observe } from '#config/timing'
 import type { TlsPeer } from '#spec'
-import { limitBody } from './body-limit.ts'
+import { Arrival } from './arrival.ts'
+import { type LimitedBody, limitBody } from './body-limit.ts'
 import { busy, Capacity, type CpuClocks, clientLeft, watchCpu } from './capacity.ts'
 import { compressor } from './compress.ts'
 import type { Counts } from './counts.ts'
@@ -58,7 +61,7 @@ import { clientAddress, readForwarded, validHost } from './proxy.ts'
 import { Readiness } from './readiness.ts'
 import type { ServerLine } from './relay.ts'
 import { within } from './shutdown.ts'
-import { serveStatic } from './static.ts'
+import { answerFile } from './static.ts'
 import type {
   AppLike,
   ExecutionContext,
@@ -74,6 +77,8 @@ import { restartDelay } from './workers.ts'
 export interface FyrqoServer {
   /** Handles one request. `remoteAddress` is the socket's peer, from the host. */
   fetch(request: Request, connection?: Connection): Promise<Response>
+  /** The same for hosts that take an answer without a promise: one that waited for nothing is here at once. */
+  answer(request: Request, connection?: Connection): Maybe<Response>
   /**
    * Stops taking new work: health turns 503 and responses ask clients to close the connection. Running jobs have
    * `grace` milliseconds to finish (default: `shutdown.timeout`), then they go back to the queue.
@@ -142,11 +147,10 @@ export interface ServerInternals {
 }
 
 /** Normalizes a Fyrqo app, a WinterTC `{ fetch }` object or a plain handler into one call shape. */
-export function toHandler(
-  app: AppLike,
-): (request: Request, platform: Platform) => Promise<Response> {
-  if (typeof app === 'function') return async (r, p) => app(r, p)
-  return async (r, p) => app.fetch(r, p.env, p.ctx)
+export function toHandler(app: AppLike): (request: Request, platform: Platform) => Maybe<Response> {
+  if (typeof app !== 'function') return async (r, p) => app.fetch(r, p.env, p.ctx)
+  // Fyrqo's own handler has its answer at once, when nothing on the way had to wait.
+  return answersAtOnce.get(app) ?? (async (r, p) => app(r, p))
 }
 
 /** The production server for `app`, with the `compression()` plugin's code (for tests and `fyrqo preview`). */
@@ -407,97 +411,84 @@ export function serverWith(
       ? { upgradeWebSocket, waitUntil, passThroughOnException }
       : { waitUntil, passThroughOnException }
 
-  async function handle(
-    request: Request,
-    url: URL,
-    connection: Connection | undefined,
-    trace: TraceContext | undefined,
-    observe: Observe | undefined,
-  ): Promise<{ response: Response; id: string | undefined; ip: string | undefined }> {
-    const upgrade = connection?.upgradeWebSocket
-    const refusal = methodRefusal(request.method)
-    let ip = connection?.remoteAddress
-    if (connection?.gone) return { response: clientLeft(), id: undefined, ip }
-    let id: string | undefined
-    if (trust !== false && trust !== 0) {
-      const family = options.forwardedHeaders ?? FORWARDED_HEADERS
-      const fwd = readForwarded(request.headers, trust, family)
-      ip = clientAddress(fwd, connection?.remoteAddress, trust)
-      if (fwd.proto === 'http' || fwd.proto === 'https') url.protocol = `${fwd.proto}:`
-      // An entry of `Forwarded` is the proxy's as a whole. `X-Forwarded-Host` passes through one that does not know it.
-      const named = fwd.host && validHost(fwd.host) ? fwd.host : undefined
-      if (named && family !== 'forwarded' && !(options.forwardedHost ?? FORWARDED_HOST)) {
-        if (!toldHost && options.forwardedHost === undefined && named !== url.host) {
-          toldHost = true
-          console.warn(
-            `[fyrqo] X-Forwarded-Host is ${named} and Host is ${url.host}: the server goes by Host, as a visitor can send the other one too. Set \`server.forwardedHost: true\` when your proxy writes it, or \`false\` to end this message.`,
-          )
-        }
-      } else if (named) {
-        url.host = named
-        // The URL host setter keeps the old port when the new host has none.
-        if (!/:\d+$/.test(named)) url.port = ''
+  /** What a trusted proxy says of the visitor: their address, and the one they asked for. */
+  function forwarded(a: Arrival, refused: boolean): void {
+    const { request, connection, url } = a
+    const family = options.forwardedHeaders ?? FORWARDED_HEADERS
+    const fwd = readForwarded(request.headers, trust, family)
+    a.ip = clientAddress(fwd, connection?.remoteAddress, trust)
+    if (fwd.proto === 'http' || fwd.proto === 'https') url.protocol = `${fwd.proto}:`
+    // An entry of `Forwarded` is the proxy's as a whole. `X-Forwarded-Host` passes through one that does not know it.
+    const named = fwd.host && validHost(fwd.host) ? fwd.host : undefined
+    if (named && family !== 'forwarded' && !(options.forwardedHost ?? FORWARDED_HOST)) {
+      if (!toldHost && options.forwardedHost === undefined && named !== url.host) {
+        toldHost = true
+        console.warn(
+          `[fyrqo] X-Forwarded-Host is ${named} and Host is ${url.host}: the server goes by Host, as a visitor can send the other one too. Set \`server.forwardedHost: true\` when your proxy writes it, or \`false\` to end this message.`,
+        )
       }
-      // One with such a method cannot be made again.
-      if (!refusal && url.href !== request.url) request = new Request(url, request)
+    } else if (named) {
+      url.host = named
+      // The URL host setter keeps the old port when the new host has none.
+      if (!/:\d+$/.test(named)) url.port = ''
     }
+    // One with such a method cannot be made again.
+    if (!refused && url.href !== request.url) a.seen = new Request(url, request)
+  }
+
+  function handle(a: Arrival): Maybe<Response> {
+    const { connection, path } = a
+    const refusal = methodRefusal(a.request.method)
+    if (connection?.gone) return clientLeft()
+    const proxied = trust !== false && trust !== 0
+    if (proxied) forwarded(a, refusal !== undefined)
+    const request = a.seen
     if (import.meta.fyrqoHostRequestId !== false && idHeader) {
-      const incoming = trust !== false && trust !== 0 ? request.headers.get(idHeader) : null
-      id = incoming && isRequestId(incoming) ? incoming : crypto.randomUUID()
+      const incoming = proxied ? request.headers.get(idHeader) : null
+      a.id = incoming && isRequestId(incoming) ? incoming : crypto.randomUUID()
     }
-    if (refusal) return { response: new Response(null, { status: refusal }), id, ip }
+    if (refusal) return new Response(null, { status: refusal })
     const read = request.method === 'GET' || request.method === 'HEAD'
     // With an admin listener, the internal endpoints answer there only, and nothing else does.
     const internal = !admin || connection?.admin === true
     if (internal) {
-      const answer = internalEndpoint(request, url, read)
-      if (answer) return { response: await answer, id, ip }
+      const answer = internalEndpoint(a, read)
+      if (answer) return answer
     }
-    if (connection?.admin) return { response: notFound(), id, ip }
-    if (connection?.over) return { response: busy(retryAfter), id, ip }
+    if (connection?.admin) return notFound()
+    if (connection?.over) return busy(retryAfter)
 
     // Its channels are closed. The client tries again, and another server answers.
-    if (draining && request.method === 'GET' && url.pathname.startsWith(CHANNEL_PREFIX))
-      return { response: busy(START_RETRY_AFTER), id, ip }
+    if (draining && request.method === 'GET' && path.startsWith(CHANNEL_PREFIX))
+      return busy(START_RETRY_AFTER)
 
     // Past the internal endpoints, which answer at once: the reserve (RFC 0026) and `limits.requests`. A place is held
     // until the answer is there, not until the client has it: one who reads slowly keeps nobody waiting.
-    const peer = connection?.peer
-    if (!capacity)
-      return { response: await run(request, id, ip, upgrade, trace, observe, peer), id, ip }
-    let admitted = capacity.admit(request)
-    if (typeof admitted !== 'boolean') admitted = await admitted
-    if (!admitted) {
-      const left = request.signal.aborted
-      return { response: left ? clientLeft() : busy(retryAfter), id, ip }
-    }
-    try {
-      return { response: await run(request, id, ip, upgrade, trace, observe, peer), id, ip }
-    } finally {
-      capacity.release()
-    }
+    if (!capacity) return run(a)
+    return whenHere(capacity.admit(request), (admitted) => {
+      if (admitted) return thenOver(() => run(a), released)
+      return request.signal.aborted ? clientLeft() : busy(retryAfter)
+    })
   }
+  const released = (): void => capacity?.release()
 
   /** Health, readiness, the profile and the metrics: `undefined` when the request is for none of them. */
-  function internalEndpoint(
-    request: Request,
-    url: URL,
-    read: boolean,
-  ): Response | Promise<Response> | undefined {
-    if (import.meta.fyrqoHostHealth !== false && healthPath && url.pathname === healthPath && read)
+  function internalEndpoint(a: Arrival, read: boolean): Maybe<Response> | undefined {
+    const { seen: request, path } = a
+    if (import.meta.fyrqoHostHealth !== false && healthPath && path === healthPath && read)
       return Response.json(
         { status: draining ? 'draining' : 'ok' },
         { status: draining ? 503 : 200, headers: { 'cache-control': 'no-store' } },
       )
-    if (import.meta.fyrqoHostHealth !== false && readyPath && url.pathname === readyPath && read)
+    if (import.meta.fyrqoHostHealth !== false && readyPath && path === readyPath && read)
       return readiness.answer()
-    if (import.meta.fyrqoHostProfile !== false && profile && url.pathname === profile.path && read)
-      return profileResponse(request, url, profile, {
+    if (import.meta.fyrqoHostProfile !== false && profile && path === profile.path && read)
+      return profileResponse(request, a.url, profile, {
         runtime: host,
         memory: internals.memory,
         cpu: internals.profiler,
       })
-    if (import.meta.fyrqoHostMetrics !== false && metrics && url.pathname === metricsPath && read) {
+    if (import.meta.fyrqoHostMetrics !== false && metrics && path === metricsPath && read) {
       const auth = request.headers.get('authorization') ?? ''
       // Not found rather than unauthorized: the endpoint does not say it is there.
       if (metricsToken && !sameSecret(auth, `Bearer ${metricsToken}`)) return notFound()
@@ -522,62 +513,168 @@ export function serverWith(
     })
   }
 
-  /** Body limits, static files, then the app. */
-  async function run(
-    request: Request,
-    id: string | undefined,
-    ip: string | undefined,
-    upgrade: UpgradeWebSocket | undefined,
-    trace: TraceContext | undefined,
-    observe: Observe | undefined,
-    peer: TlsPeer | undefined,
-  ): Promise<Response> {
-    // Declared oversize bodies are refused up front; streamed ones are counted as they are read.
-    const body = limitBody(request, limit)
-    if (body instanceof Response) return body
-    request = body.request
-
-    if (options.static) {
-      const file = await serveStatic(request, options.static, files, (path) => {
-        if (app.page) return app.page(request, path, { env })
-        return !app.served || app.served(path, { env }) ? { path } : null
-      })
-      if (file) return file
+  /** What the app knows of a file, before it is sent. */
+  const pageOf =
+    (request: Request) =>
+    (path: string): PageFile | null => {
+      if (app.page) return app.page(request, path, { env })
+      return !app.served || app.served(path, { env }) ? { path } : null
     }
-    // Closed: the next connection may reach a worker whose `init` has worked.
-    if (init.state !== 'ready' && !(await init.ready()))
-      return withHeaders(busy(START_RETRY_AFTER), [], true)
-    const ctx = ctxFor(upgrade)
+
+  /** Body limits, static files, then the app. */
+  function run(a: Arrival): Maybe<Response> {
+    // Declared oversize bodies are refused up front; streamed ones are counted as they are read.
+    const body = limitBody(a.seen, limit)
+    if (body instanceof Response) return body
+    const { request } = body
+    const file = options.static ? answerFile(request, options.static, files, pageOf(request)) : null
+    return whenHere(file, (found) => {
+      if (found) return found
+      if (init.state === 'ready') return asked(a, body)
+      return init.ready().then((ready) =>
+        // Closed: the next connection may reach a worker whose `init` has worked.
+        ready ? asked(a, body) : withHeaders(busy(START_RETRY_AFTER), [], true),
+      )
+    })
+  }
+
+  /** The app's answer. */
+  function asked(a: Arrival, { request, refused }: LimitedBody): Maybe<Response> {
+    const upgrade = a.connection?.upgradeWebSocket
+    const peer = a.connection?.peer
     // Written out: a spread copies its fields one by one, for every request.
     const platform: Platform = {
       env,
-      ctx,
+      ctx: ctxFor(upgrade),
       waitUntil,
       timer,
-      clientAddress: ip,
-      requestId: id,
-      trace,
+      clientAddress: a.ip,
+      requestId: a.id,
+      trace: a.trace,
       host,
-      observe,
+      observe: a.observe,
       watchBody: internals.watchBody,
       writeLine: log.writeLine,
       jsonLog: log.jsonLog,
     }
     if (upgrade) platform.upgradeWebSocket = upgrade
     if (peer) platform.tls = { peer }
-    let response: Response
-    try {
-      response = await handler(request, platform)
-    } catch (e) {
-      const refused = body.refused()
-      if (refused) return refused
-      logError(log, 'unhandled error', e)
-      response = new Response('Internal Server Error', {
-        status: 500,
+    const response = unlessFailed(
+      () => handler(request, platform),
+      (e) => {
+        const tooLarge = refused()
+        if (tooLarge) return tooLarge
+        logError(log, 'unhandled error', e)
+        return new Response('Internal Server Error', {
+          status: 500,
+          headers: { 'content-type': 'text/plain; charset=utf-8' },
+        })
+      },
+    )
+    return whenHere(response, (made) => refused() ?? made)
+  }
+
+  /** A request from its arrival to the answer that goes out. */
+  function serve(request: Request, connection: Connection | undefined): Maybe<Response> {
+    const a = new Arrival(request, connection, clocked ? performance.now() : 0)
+    if (import.meta.fyrqoHostTelemetry !== false && exporter) {
+      a.trace = traceFor(request.headers.get('traceparent'), sample)
+      a.startedAt = nowNanos()
+    }
+    // Hosts build the URL from `Host`; one that is not a host leaves no URL to serve. Two lines of it (RFC 9112 §3.2)
+    // are one with a comma here, and Node and older versions of Bun took the first for the URL.
+    if (!a.addressed || request.headers.get('host')?.includes(','))
+      return new Response('Bad Request: invalid Host header', {
+        status: 400,
         headers: { 'content-type': 'text/plain; charset=utf-8' },
       })
+    // `Server-Timing` for this request; the phases are measured for it, and for every request with `slow`.
+    a.timed = import.meta.fyrqoHostProfile !== false && timingAllowed(profile, request)
+    if (wantsRoute || a.timed)
+      a.observe = { route: wantsRoute, timing: a.timed || slow !== undefined }
+    // An upgraded WebSocket: the host binding finishes the handshake with this object.
+    return whenHere(handle(a), (answered) =>
+      isUpgraded(answered) ? answered : finished(a, answered),
+    )
+  }
+
+  /** Counts the answer, compresses it and writes the server's own headers on it. */
+  function finished(a: Arrival, answered: Response): Maybe<Response> {
+    const { request } = a
+    const { response: raw, route, entries } = told(answered)
+    if (
+      (import.meta.fyrqoHostMetrics !== false || import.meta.fyrqoHostTelemetry !== false) &&
+      metrics
+    ) {
+      const { path } = a
+      // The checks themselves are not traffic.
+      if (
+        path !== metricsPath &&
+        path !== healthPath &&
+        path !== readyPath &&
+        path !== profile?.path
+      )
+        metrics.observe(
+          request.method,
+          route,
+          raw.status,
+          (performance.now() - a.started) / 1000,
+          raw.headers.get(CACHE_STATE_HEADER),
+        )
     }
-    return body.refused() ?? response
+    const out = (compressed: Response): Response => {
+      let response = compressed
+      const last = draining || a.connection?.over === true
+      if (a.id || last)
+        response = withHeaders(response, a.id && idHeader ? [[idHeader, a.id]] : [], last)
+      const ms = clocked ? performance.now() - a.started : 0
+      if (import.meta.fyrqoHostProfile !== false && a.timed)
+        response = withServerTiming(response, entries, ms)
+      if (import.meta.fyrqoHostTelemetry !== false && exporter && a.trace)
+        exporter.record(spanOf(a, a.trace, route, raw.status))
+      if (
+        (import.meta.fyrqoHostProfile !== false || import.meta.fyrqoHostLogs !== false) &&
+        redacted &&
+        (logs || (slow !== undefined && ms > slow))
+      )
+        writeLog(a, redacted, { route, entries, ms, status: response.status })
+      return response
+    }
+    return compression ? whenHere(compression(request, raw, immutablePrefix), out) : out(raw)
+  }
+
+  /** The line of the access log, and that of the slow requests. */
+  function writeLog(
+    { request, id, ip, trace }: Arrival,
+    names: ReadonlySet<string>,
+    { route, entries, ms, status }: { route: string; entries: string; ms: number; status: number },
+  ): void {
+    const url = new URL(request.url)
+    const path = redactQuery(url.pathname + url.search, names)
+    if (import.meta.fyrqoHostLogs !== false && logs)
+      write({
+        time: new Date().toISOString(),
+        id,
+        method: request.method,
+        path,
+        ...(route ? { route } : {}),
+        status,
+        ms: Math.round(ms * 10) / 10,
+        ip,
+        runtime: 'js',
+        ...(trace ? { traceId: trace.traceId, spanId: trace.spanId } : {}),
+      })
+    if (import.meta.fyrqoHostProfile !== false && slow !== undefined && ms > slow)
+      writeSlow(slowEntry({ id, method: request.method, path, status }, route, entries, ms))
+  }
+
+  const answer = (request: Request, connection?: Connection): Maybe<Response> => {
+    inflight++
+    return thenOver(() => serve(request, connection), over)
+  }
+  const over = (): void => {
+    inflight--
+    settle()
   }
 
   return {
@@ -633,127 +730,36 @@ export function serverWith(
       await settled()
       unwatch?.()
     },
-    async fetch(request, connection) {
-      const started = clocked ? performance.now() : 0
-      const trace =
-        import.meta.fyrqoHostTelemetry !== false && exporter
-          ? traceFor(request.headers.get('traceparent'), sample)
-          : undefined
-      const startedAt = import.meta.fyrqoHostTelemetry !== false && trace ? nowNanos() : ''
-      inflight++
-      try {
-        // Hosts build the URL from `Host`; one that is not a host leaves no URL to serve. Two lines of it (RFC 9112 §3.2)
-        // are one with a comma here, and Node and older versions of Bun took the first for the URL.
-        const url = parsed(request.url)
-        if (!url || request.headers.get('host')?.includes(','))
-          return new Response('Bad Request: invalid Host header', {
-            status: 400,
-            headers: { 'content-type': 'text/plain; charset=utf-8' },
-          })
-        // `Server-Timing` for this request; the phases are measured for it, and for every request with `slow`.
-        const timed = import.meta.fyrqoHostProfile !== false && timingAllowed(profile, request)
-        const observe: Observe | undefined =
-          wantsRoute || timed
-            ? { route: wantsRoute, timing: timed || slow !== undefined }
-            : undefined
-        const {
-          response: answered,
-          id,
-          ip,
-        } = await handle(request, url, connection, trace, observe)
-        // An upgraded WebSocket: the host binding finishes the handshake with this object.
-        if (isUpgraded(answered)) return answered
-        const { response: raw, route, entries } = told(answered)
-        if (
-          (import.meta.fyrqoHostMetrics !== false || import.meta.fyrqoHostTelemetry !== false) &&
-          metrics
-        ) {
-          const path = new URL(request.url).pathname
-          // The checks themselves are not traffic.
-          if (
-            path !== metricsPath &&
-            path !== healthPath &&
-            path !== readyPath &&
-            path !== profile?.path
-          )
-            metrics.observe(
-              request.method,
-              route,
-              raw.status,
-              (performance.now() - started) / 1000,
-              raw.headers.get(CACHE_STATE_HEADER),
-            )
-        }
-        let response = compression ? await compression.compress(request, raw, immutablePrefix) : raw
-        const last = draining || connection?.over === true
-        if (id || last)
-          response = withHeaders(response, id && idHeader ? [[idHeader, id]] : [], last)
-        const ms = clocked ? performance.now() - started : 0
-        if (import.meta.fyrqoHostProfile !== false && timed)
-          response = withServerTiming(response, entries, ms)
-        if (import.meta.fyrqoHostTelemetry !== false && exporter && trace) {
-          const url = new URL(request.url)
-          exporter.record({
-            trace,
-            // OpenTelemetry's HTTP conventions: `{method} {route}` when a route matched.
-            name: route ? `${request.method} ${route}` : request.method,
-            start: startedAt,
-            end: nowNanos(),
-            attributes: {
-              'http.request.method': request.method,
-              ...(route ? { 'http.route': route } : {}),
-              'url.path': url.pathname,
-              'url.scheme': url.protocol.slice(0, -1),
-              'server.address': url.hostname,
-              'http.response.status_code': raw.status,
-              ...(ip ? { 'client.address': ip } : {}),
-              ...(request.headers.get('user-agent')
-                ? { 'user_agent.original': request.headers.get('user-agent') ?? '' }
-                : {}),
-            },
-            error: raw.status >= 500,
-          })
-        }
-        if (
-          (import.meta.fyrqoHostProfile !== false || import.meta.fyrqoHostLogs !== false) &&
-          redacted &&
-          (logs || (slow !== undefined && ms > slow))
-        ) {
-          const url = new URL(request.url)
-          const path = redactQuery(url.pathname + url.search, redacted)
-          if (import.meta.fyrqoHostLogs !== false && logs)
-            write({
-              time: new Date().toISOString(),
-              id,
-              method: request.method,
-              path,
-              ...(route ? { route } : {}),
-              status: response.status,
-              ms: Math.round(ms * 10) / 10,
-              ip,
-              runtime: 'js',
-              ...(trace ? { traceId: trace.traceId, spanId: trace.spanId } : {}),
-            })
-          if (import.meta.fyrqoHostProfile !== false && slow !== undefined && ms > slow) {
-            const facts = { id, method: request.method, path, status: response.status }
-            writeSlow(slowEntry(facts, route, entries, ms))
-          }
-        }
-        return response
-      } finally {
-        inflight--
-        settle()
-      }
-    },
+    answer,
+    fetch: async (request, connection) => answer(request, connection),
   }
 }
 
-/** The address of a request, unless its `Host` is none. */
-function parsed(address: string): URL | undefined {
-  try {
-    return new URL(address)
-  } catch {
-    return undefined
+/** A request's span, with the names of OpenTelemetry's HTTP conventions: `{method} {route}` when a route matched. */
+function spanOf(
+  { request, ip, startedAt }: Arrival,
+  trace: TraceContext,
+  route: string,
+  status: number,
+): Parameters<Exporter['record']>[0] {
+  const url = new URL(request.url)
+  const agent = request.headers.get('user-agent')
+  return {
+    trace,
+    name: route ? `${request.method} ${route}` : request.method,
+    start: startedAt,
+    end: nowNanos(),
+    attributes: {
+      'http.request.method': request.method,
+      ...(route ? { 'http.route': route } : {}),
+      'url.path': url.pathname,
+      'url.scheme': url.protocol.slice(0, -1),
+      'server.address': url.hostname,
+      'http.response.status_code': status,
+      ...(ip ? { 'client.address': ip } : {}),
+      ...(agent ? { 'user_agent.original': agent } : {}),
+    },
+    error: status >= 500,
   }
 }
 

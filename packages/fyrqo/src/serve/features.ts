@@ -1,5 +1,7 @@
 import { readEnv, resolveEnv, type Stage } from '#config'
+import { compressesAtOnce } from '#config/at-once'
 import { ENV_STAGE, PROFILE_CPU_MAX_SECONDS, PROFILE_PATH } from '#config/defaults'
+import type { Maybe } from '#config/maybe'
 import type { Compressor } from './compress.ts'
 import type { Profile } from './profile.ts'
 import type { CompressionOptions, ServeOptions } from './types.ts'
@@ -51,8 +53,11 @@ export function profileOf(
 export function compressorOf(
   options: ServeOptions,
   settings: CompressionOptions,
-): Pick<Compressor, 'compress'> | null {
-  if (options.compress) return options.compress(settings)
+): ((...of: Parameters<Compressor['compress']>) => Maybe<Response>) | null {
+  if (options.compress) {
+    const { compress } = options.compress(settings)
+    return compressesAtOnce.get(compress) ?? compress
+  }
   console.warn(
     "[fyrqo] server.compression is on, but the server was started without the compression() plugin's code: answers are not compressed",
   )
