@@ -341,27 +341,28 @@ describe('compiled components', () => {
   test('copies of the runtime that live updates load run a handler once', async () => {
     const dev = process.env.DEV
     process.env.DEV = 'true'
+    // A name of its own: the files share this document, and one before may have asked for a browser's own event.
     const button = document.createElement('button')
     document.body.append(button)
     let calls = 0
-    Reflect.set(button, '$$dblclick', () => calls++)
+    Reflect.set(button, '$$copied', () => calls++)
     try {
       for (const copy of ['1', '2']) {
         const runtime: { delegate: typeof delegate } = await import(
           `../../src/dom/runtime.ts?copy=${copy}`
         )
         expect(runtime.delegate).not.toBe(delegate)
-        runtime.delegate(['dblclick'])
+        runtime.delegate(['copied'])
       }
     } finally {
       if (dev === undefined) delete process.env.DEV
       else process.env.DEV = dev
     }
-    button.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    button.dispatchEvent(new Event('copied', { bubbles: true }))
     expect(calls).toBe(1)
     button.remove()
     // The other files share this document with their own copy of the runtime.
-    document.removeEventListener('dblclick', Reflect.get(document, DISPATCH_KEY))
+    document.removeEventListener('copied', Reflect.get(document, DISPATCH_KEY))
     Reflect.deleteProperty(document, DISPATCH_KEY)
   })
 

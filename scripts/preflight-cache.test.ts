@@ -13,6 +13,7 @@ import {
   outcome,
   plan,
   select,
+  unitEnv,
   unknownFlags,
   withoutGit,
 } from './preflight.ts'
@@ -369,6 +370,15 @@ test('withoutGit drops the GIT_* variables a git hook exports, and keeps the res
     PATH: '/bin',
     HOME: '/h',
   })
+})
+
+test('a unit has no way to the desktop, and one for the oldest Bun finds that one first', () => {
+  const env = { DISPLAY: ':0', WAYLAND_DISPLAY: 'w', DBUS_SESSION_BUS_ADDRESS: 'b', PATH: '/bin' }
+  const apart = { DBUS_SESSION_BUS_ADDRESS: 'disabled:', PATH: '/bin' }
+  expect(unitEnv('e2e', undefined, env)).toEqual(apart)
+  expect(unitEnv('oldest', '/old', env)).toEqual({ ...apart, PATH: '/old:/bin' })
+  // `gh` asks the desktop's keyring for its token.
+  expect(unitEnv('codeql', undefined, env)).toEqual(env)
 })
 
 describe("one CI job's units (--no-main, --only, --except)", () => {

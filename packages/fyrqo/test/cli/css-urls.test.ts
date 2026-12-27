@@ -216,7 +216,7 @@ function sheets(seed: number) {
 
 // Bun 1.4 does not say which files a sheet names, so there is nothing to compare with.
 const parser = Bun.semver.satisfies(Bun.version, '>=1.5.0')
-test.if(parser)('random sheets name the same files as for a real CSS parser', async () => {
+const compare = async (): Promise<void> => {
   const next = sheets(20261222)
   const files = Array.from({ length: 300 }, (_, i) => put(`random-${i}.css`, next()))
   const parsed = await Bun.build({ entrypoints: files, metafile: true, throw: false })
@@ -233,4 +233,6 @@ test.if(parser)('random sheets name the same files as for a real CSS parser', as
     expect(css).not.toMatch(/url\(\s*["']?\.\//i)
   }
   expect(assets).toBeGreaterThan(300)
-})
+}
+// Not a skipped test: a skipped one says that something is missing on the machine.
+if (parser) test('random sheets name the same files as for a real CSS parser', compare)

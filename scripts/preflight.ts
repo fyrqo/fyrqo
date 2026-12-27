@@ -163,6 +163,25 @@ export function behindMain(root: string): string | undefined {
   return `behind origin/main by ${n} commit${n === 1 ? '' : 's'}: CI tests the merge with main. Rebase (git rebase origin/main), run \`bun run gen\` and commit what it changes, then run this again.`
 }
 
+/**
+ * The environment of a unit, also without the desktop of whoever runs it: a headless Chrome still asks the desktop for
+ * some things over the session bus (a colour from the screen), and the desktop then waits for a person's click. The code
+ * scanning alone keeps it: `gh` has its token from there. `bin`: the folder of the `bun` it runs on.
+ */
+export function unitEnv(
+  job: Job | undefined,
+  bin?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const out = withoutGit(env)
+  if (job !== 'codeql') {
+    for (const name of ['DISPLAY', 'WAYLAND_DISPLAY']) delete out[name]
+    out.DBUS_SESSION_BUS_ADDRESS = 'disabled:'
+  }
+  if (bin) out.PATH = [bin, out.PATH].join(delimiter)
+  return out
+}
+
 /** The units of a run, in the registry's order: the main job's, and those of the jobs the flags add. */
 export function plan(reg: Registry, jobs: Set<Job>, from: string | undefined): string[] {
   return Object.entries(reg.units)
@@ -318,18 +337,16 @@ if (import.meta.main) {
   /** This run's units, for the history: how long each took and its peak memory. */
   const runs: HistoryEntry[] = []
   const where = machine()
-  /** The environment in which `bun` is the oldest one. */
-  const onOldest = (): Record<string, string> => {
-    const vars = withoutGit()
-    return { ...vars, PATH: [oldestBun(ROOT), vars.PATH].join(delimiter) }
-  }
   /** Runs one command, its output to the unit's log; its peak memory (the whole process tree) is noted. */
   const execute = (cmd: string[], log: string, id?: string): { code: number; seconds: number } => {
+    const job = id ? reg.units[id]?.job : undefined
+    // Installed the first time.
+    const bin = job === 'oldest' ? oldestBun(ROOT) : undefined
     const started = performance.now()
     // Without `GIT_*` (see `withoutGit`): the pre-push hook's `GIT_DIR` would reach every test's git commands.
     const r = Bun.spawnSync([...wrap, ...cmd], {
       cwd: ROOT,
-      env: id && reg.units[id]?.job === 'oldest' ? onOldest() : withoutGit(),
+      env: unitEnv(job, bin),
       stdout: 'pipe',
       stderr: 'pipe',
     })
