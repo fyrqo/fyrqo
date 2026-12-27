@@ -19,7 +19,7 @@ import {
 } from 'node:fs'
 import { join, relative } from 'node:path'
 import { staticAdapter } from '#adapters/static'
-import { outputFolder } from '#adapters/utils/paths'
+import { outputFolder, STATIC_OUTPUT } from '#adapters/utils/paths'
 import { TAURI_ANDROID_BODY } from '#config/defaults-hosts'
 
 export interface TauriOptions {
@@ -61,7 +61,10 @@ export function tauri(options: TauriOptions = {}): {
   runtimes: ['ts', 'rust']
   build: (ctx: Context) => Promise<void>
 } {
+  // Where `fyrqo preview` finds the pages of the TypeScript runtime.
+  const output = { [STATIC_OUTPUT]: options.dir ?? 'tauri' }
   return {
+    ...output,
     name: 'fyrqo/tauri',
     options,
     serverTarget: 'node',
@@ -75,7 +78,7 @@ export function tauri(options: TauriOptions = {}): {
       if (ctx.backend?.runtime !== 'rust') {
         await staticAdapter({ dir }).build(ctx)
         ctx.log(
-          `tauri: frontendDist ${relative(ctx.root, out)} (static; server routes need a remote API)`,
+          `tauri: frontendDist ${relative(ctx.root, out)} (static: pages keep the data this build read; server routes need a remote API)`,
         )
       } else {
         if (!ctx.rust?.appRs || !existsSync(ctx.rust.appRs))

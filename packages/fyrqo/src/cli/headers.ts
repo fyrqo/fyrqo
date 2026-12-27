@@ -16,13 +16,14 @@ import {
   pageScripts,
 } from '#server'
 import type { ResolvedConfig } from './config.ts'
+import { isStatic } from './languages/hosts.ts'
 
 /**
  * `security` and `headers` from the config as the rules every host applies: the security rule first (with the CSP
  * hashes of every inline script this build writes), then the app's rules in order, then the `headers` of `rules`.
  */
 export async function resolveHeaderRules(
-  config: Pick<ResolvedConfig, 'security' | 'headers' | 'stage' | 'adapter'> & {
+  config: Pick<ResolvedConfig, 'security' | 'headers' | 'stage' | 'adapter' | 'backend'> & {
     rules?: Record<string, BuiltinRules>
   },
   manifest: ClientManifest,
@@ -31,7 +32,7 @@ export async function resolveHeaderRules(
 ): Promise<Required<HeaderRule>[]> {
   const hashes = await Promise.all(inlineScriptBodies(manifest, options).map(scriptHash))
   // Static hosts only serve complete prerendered HTML, never a streaming shell.
-  const streaming = stage === 'dev' || config.adapter?.name !== 'fyrqo/adapters/static'
+  const streaming = stage === 'dev' || !isStatic(config)
   const styles = hashesStyles(config.security, stage)
     ? await Promise.all(inlineStyleBodies(manifest, options, streaming).map(scriptHash))
     : []
