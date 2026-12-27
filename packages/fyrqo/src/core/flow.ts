@@ -8,9 +8,11 @@ import {
   Computation,
   createRoot,
   ERROR,
+  getOwner,
   isSignal,
-  type Owner,
+  Owner,
   onCleanup,
+  runWithOwner,
   Signal,
   untrack,
 } from './reactive.ts'
@@ -20,17 +22,22 @@ type Accessor<T> = () => T
 /** A rendered row: its output, how to give it a new item and position, and its disposal. */
 type Row<T, U> = [out: U, update: (item: T, index: number) => void, dispose: () => void]
 
-/** The rows of a list that has none yet. A server draws a list once, so it needs no more. */
-const firstRows = <T, U>(
+/**
+ * The rows of a list that has none yet. A server draws a list once, so it needs no more. Each row is a root, as
+ * `createRoot` makes one; nothing is tracked here.
+ */
+function firstRows<T, U>(
   items: readonly T[],
   make: (item: T, index: number) => [U, (item: T, index: number) => void],
-): Row<T, U>[] =>
-  items.map((item, i) =>
-    createRoot((dispose) => {
-      const [out, update] = make(item, i)
-      return [out, update, dispose]
-    }),
-  )
+): Row<T, U>[] {
+  const around = getOwner()
+  return items.map((item, i) => {
+    const root = new Owner(null)
+    root.owner = around
+    const [out, update] = runWithOwner(root, () => make(item, i))
+    return [out, update, () => root.dispose()]
+  })
+}
 
 /**
  * Maps a reactive list to rows matched by `key(item)`. A row is created once per key and kept while its key
