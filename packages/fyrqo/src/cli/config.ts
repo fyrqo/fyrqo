@@ -260,7 +260,7 @@ export interface CssOptions {
   /** With `split`: warn when two files styling the same selector reach a page in another order. Default `true`. */
   warnConflicts?: boolean
   /**
-   * With `split`: a prerendered page that uses a class whose rules are bundled for other routes only. `'warn'`
+   * A prerendered page that uses a class whose rules only other routes load, with `split` or in another service. `'warn'`
    * (default) names the class, its stylesheet, the component and the page, `'error'` also stops the build.
    */
   missing?: 'warn' | 'error' | false

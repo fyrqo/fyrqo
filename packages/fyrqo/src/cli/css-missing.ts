@@ -1,12 +1,14 @@
 /**
- * `css.missing`: with `css.split`, a page that uses a class whose rules are bundled for other routes only. The page
- * builds and works, and stands there without its layout. Read from the prerendered pages: what a browser adds later
- * is not in them.
+ * `css.missing`: a page that uses a class whose rules only other routes load, with `css.split` or in another service.
+ * The page builds and works, and stands there without its layout. Read from the prerendered pages: what a browser adds
+ * later is not in them.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import type { RenderReport } from '#adapters/utils/report'
+import { realPath } from '#config/fs'
 import { bundleCss } from './css-bundle.ts'
+import type { RouteElsewhere } from './css-elsewhere.ts'
 import { type CssPlan, type ImportGraph, type RouteSources, selectors } from './css-split.ts'
 import {
   CSS_COMMENT,
@@ -17,7 +19,7 @@ import {
   unescapeCss,
 } from './css-tokens.ts'
 
-/** What a split build knows of its styles: who loads which file, and who imports it. */
+/** What a build knows of its styles: who loads which file, and who imports it. */
 export interface PageStyles {
   plan: CssPlan
   graph: ImportGraph
@@ -32,6 +34,16 @@ export interface MissingStyles {
   classes: string[]
   /** Route patterns, or the path of a page that no route has (`404.html`). */
   pages: string[]
+  /** The services whose routes load the stylesheet, when this build has none that does. Empty: no route is served. */
+  services?: string[]
+}
+
+/** The classes of a page, and those of them that nothing on it gives rules for. */
+interface Bare {
+  pattern: string | undefined
+  page: string
+  used: Set<string>
+  names: string[]
 }
 
 /** A class, and what can hold a dot that is none: comments, strings, addresses. */
@@ -117,6 +129,17 @@ export function pageStyleCheck(styles: PageStyles, clientDir: string) {
   }
 
   const found = new Map<string, MissingStyles>()
+  const bare = new Map<string, Bare>()
+  const note = (entry: MissingStyles, name: string, page: string): void => {
+    const { sheet, component: from, services } = entry
+    const key = JSON.stringify([sheet, from, services !== undefined])
+    const known = found.get(key) ?? entry
+    found.set(key, known)
+    if (!known.classes.includes(name)) known.classes.push(name)
+    if (!known.pages.includes(page)) known.pages.push(page)
+    for (const service of services ?? [])
+      if (!known.services?.includes(service)) known.services?.push(service)
+  }
   const add = (html: string, path: string, pattern: string | undefined): void => {
     const own = plan.routes.get(pattern ?? '') ?? []
     const loaded = new Set([...plan.shared, ...own])
@@ -129,16 +152,38 @@ export function pageStyleCheck(styles: PageStyles, clientDir: string) {
         if (!classes.every((name) => used.has(name))) continue
         for (const name of classes) {
           if (has(name)) continue
-          const from = component(pattern, name)
-          const key = JSON.stringify([sheet, from])
-          const entry = found.get(key) ?? { sheet, component: from, classes: [], pages: [] }
-          found.set(key, entry)
-          const page = pattern ?? path
-          if (!entry.classes.includes(name)) entry.classes.push(name)
-          if (!entry.pages.includes(page)) entry.pages.push(page)
+          const entry = { sheet, component: component(pattern, name), classes: [], pages: [] }
+          note(entry, name, pattern ?? path)
         }
       }
     }
+    const names = [...used].filter((name) => !has(name))
+    const page = pattern ?? path
+    // The pages of one route are often alike: each set of classes is looked at once.
+    if (names.length) bare.set(JSON.stringify([page, ...used]), { pattern, page, used, names })
+  }
+
+  /**
+   * The same for stylesheets that this build has not: `routes` are those it leaves out. Only for a component that they
+   * show too. A class of the same name in another app says nothing.
+   */
+  const elsewhere = (routes: readonly RouteElsewhere[]): void => {
+    const own = new Set(plan.order.map(realPath))
+    for (const { pattern, page, used, names } of bare.values())
+      for (const name of names) {
+        const from = component(pattern, name)
+        if (!from) continue
+        for (const { service, modules, sheets } of routes) {
+          if (!modules.has(realPath(from))) continue
+          const sheet = sheets.find(
+            (file) =>
+              !own.has(file) &&
+              rules(file).some((r) => r.includes(name) && r.every((other) => used.has(other))),
+          )
+          const services = service === undefined ? [] : [service]
+          if (sheet) note({ sheet, component: from, classes: [], pages: [], services }, name, page)
+        }
+      }
   }
   return {
     /** The report of a build, with this check beside it. */
@@ -150,6 +195,9 @@ export function pageStyleCheck(styles: PageStyles, clientDir: string) {
           add(typeof body === 'string' ? body : new TextDecoder().decode(body), path, pattern)
       },
     }),
+    /** Whether a page has classes without rules: only then the rest of the project matters. */
+    bare: (): boolean => bare.size > 0,
+    elsewhere,
     found: (): MissingStyles[] => [...found.values()],
   }
 }
@@ -160,10 +208,16 @@ const few = (list: string[]): string =>
 /** What the build says of them, a line each. */
 export function missingStylesNotes(missing: MissingStyles[], root: string): string[] {
   const name = (file: string): string => relative(root, file).split('\\').join('/')
-  return missing.map(({ sheet, component, classes, pages }) => {
+  return missing.map(({ sheet, component, classes, pages, services }) => {
     const names = few(classes.map((c) => `\`.${c}\``))
     const where = component ? ` (${name(component)})` : ''
     const into = component ? name(component) : 'the component that uses it'
-    return `[fyrqo] css.split: ${few(pages)} uses ${names}${where} without its rules: ${name(sheet)} is loaded on other routes only. Import it in ${into}.`
+    const by = !services
+      ? 'is loaded on other routes only'
+      : services.length
+        ? `is loaded in the ${services.length > 1 ? 'services' : 'service'} ${few(services)} only`
+        : 'is loaded only on routes that this build leaves out'
+    const option = services ? 'css.missing' : 'css.split'
+    return `[fyrqo] ${option}: ${few(pages)} uses ${names}${where} without its rules: ${name(sheet)} ${by}. Import it in ${into}.`
   })
 }
