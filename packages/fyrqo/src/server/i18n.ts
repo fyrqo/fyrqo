@@ -5,6 +5,7 @@
  */
 
 import { PRERENDER_HEADER } from '#config/defaults'
+import { I18N_REPORTS } from '#config/defaults/i18n'
 import { readCookie } from '#config/http'
 import {
   canonicalPath,
@@ -56,19 +57,19 @@ type RequestState = Omit<I18nState, 'catalog'> & { catalog: readonly unknown[] |
 
 /** Texts that were reported: each once, and no more than a reader of the log can use. */
 const reported = new Set<string>()
-const REPORTS = 50
 
 /** How `resolveMessage` finds a text of `i18n.content`. In dev and prerendering it says what stays untranslated. */
 function finder(
   app: App,
-  o: Spec.I18nOptions,
+  texts: Record<string, number>,
   request: Request,
 ): (key: string) => number | undefined {
   const report = app.options?.dev || request.headers.get(PRERENDER_HEADER) === '1'
   return (key) => {
-    const id = o.texts && Object.hasOwn(o.texts, key) ? o.texts[key] : undefined
+    const id = Object.hasOwn(texts, key) ? texts[key] : undefined
     const text = unescapeMessage(key.slice(key.indexOf('\u0004') + 1))
-    if (!report || !isLanguage(text) || reported.has(key) || reported.size >= REPORTS) return id
+    if (!report || !isLanguage(text) || reported.has(key) || reported.size >= I18N_REPORTS)
+      return id
     if (id !== undefined && !inIsland()) return id
     reported.add(key)
     console.warn(
@@ -94,7 +95,7 @@ export function localeState(
   return {
     locale,
     catalog: o.catalogs[locale],
-    find: finder(app, o, ctx.request),
+    ...(o.texts ? { find: finder(app, o.texts, ctx.request) } : {}),
     protocol: url.protocol,
     links: app.i18n.linkOptions(o),
   }

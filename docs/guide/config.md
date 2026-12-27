@@ -885,6 +885,7 @@ These can't be changed, and this is why.
 | `I18N_RETRY_MAX_MS` | `8000` | Upper bound on the exponential pause between translation provider requests. |
 | `I18N_FUZZY_PAIRS` | `16384` | Caps candidate pairs during optional fuzzy matching of changed catalog text. |
 | `I18N_FUZZY_CELLS` | `4000000` | Caps edit-distance work during optional fuzzy matching of changed catalog text. |
+| `I18N_REPORTS` | `50` | Bounds what texts without a catalog entry can write into the log of dev and prerendering, each once. |
 | `I18N_PO_WIDTH` | `79` | The width gettext's own tools wrap at, so catalogs don't change when they rewrite them. |
 | `I18N_RTL` | `["ar","arc","ckb","dv","fa","ha-Arab","he","khw","ks","pn…` | A list of facts (languages written right to left) for runtimes without `Intl.Locale#getTextInfo`. |
 | `I18N_UNLOCALIZED` | `["/_fyrqo"]` | Fyrqo's reserved protocol routes keep their URLs in every locale. The build detects endpoint folders and `i18n.unlocalized` adds application prefixes (RFC 0019). |

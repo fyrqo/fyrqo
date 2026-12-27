@@ -264,6 +264,7 @@ pub const I18N_PERSIST_COUNTRY: bool = false;
 pub const I18N_PO_WIDTH: u64 = 79;
 pub const I18N_QUERY_PARAM: &str = "lang";
 pub const I18N_REDIRECT_STATUS: u64 = 302;
+pub const I18N_REPORTS: u64 = 50;
 pub const I18N_REQUESTS_DAY: u64 = 1_000;
 pub const I18N_REQUESTS_HOUR: u64 = 300;
 pub const I18N_REQUESTS_MINUTE: u64 = 10;

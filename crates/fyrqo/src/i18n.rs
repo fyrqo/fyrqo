@@ -1130,7 +1130,7 @@ impl Page {
     /// The id of a text of `i18n.content`, by its key. Says what stays untranslated.
     #[cfg(feature = "renderer")]
     fn find(&self, key: &str, in_island: bool) -> Option<u32> {
-        let id = self.i18n.options.texts.as_ref().and_then(|t| t.get(key)).copied();
+        let id = self.i18n.options.texts.as_ref()?.get(key).copied();
         if !self.report || (id.is_some() && !in_island) {
             return id;
         }
@@ -1219,7 +1219,7 @@ fn first_report(key: &str) -> bool {
     static REPORTED: std::sync::Mutex<Option<HashSet<String>>> = std::sync::Mutex::new(None);
     let Ok(mut seen) = REPORTED.lock() else { return false };
     let seen = seen.get_or_insert_with(HashSet::new);
-    seen.len() < 50 && seen.insert(key.to_string())
+    (seen.len() as u64) < d::I18N_REPORTS && seen.insert(key.to_string())
 }
 
 /// `plural(n, forms, id, lang, slots)`: the form for `n`, with `#` replaced by it. The compiler writes the forms as
