@@ -7,6 +7,8 @@ import { Readable } from 'node:stream'
 export interface Files {
   /** Whether the folder can hold a file of this name (`/about.html`). Without it, the disk is asked for each name. */
   has?(name: string): boolean
+  /** Whether it can hold neither a file of this name nor its page (`/about` and `/about.html`). */
+  lacks?(name: string): boolean
   /** Size and modification time of a regular file, or `null`. */
   stat(path: string): Promise<{ size: number; mtimeMs: number } | null>
   /** The file's bytes from `start` to `end` (inclusive) as a response body. */
@@ -58,8 +60,16 @@ export function listed(files: Files, dir: string): Files {
     }
   }
   walk('/')
+  const pages = new Set<string>()
+  for (const name of names) if (name.endsWith('.html')) pages.add(name.slice(0, -'.html'.length))
+  const mayCome = (name: string): boolean => {
+    for (const folder of open) if (name.startsWith(folder)) return true
+    return false
+  }
   return {
     ...files,
-    has: (name) => names.has(name) || open.some((folder) => name.startsWith(folder)),
+    has: (name) => names.has(name) || mayCome(name),
+    // Every request for an answer of the app asks this.
+    lacks: (name) => !names.has(name) && !pages.has(name) && !mayCome(name),
   }
 }

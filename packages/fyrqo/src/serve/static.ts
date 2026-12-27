@@ -76,6 +76,11 @@ const extension = (path: string): string => {
 /** An address without an ending, an escape or a last slash: one name, and that with `.html`, are all it can be. */
 const UNENDING = /^(?:\/[^/.%\\]+)+$/
 
+/** Whether the names of the files say that `path` is none of them, whatever is asked for there. */
+const isNoFile = (path: string, files: Files): boolean =>
+  (files.lacks?.(path) ?? (files.has?.(path) === false && !files.has(`${path}.html`))) &&
+  UNENDING.test(path)
+
 /**
  * Serves a file from `options.dir` when one matches, or returns `null` for the app to handle.
  * `/` → `index.html`, `/about` → `about.html` (prerendered pages), hashed assets cached forever,
@@ -90,8 +95,7 @@ export function answerFile(
   if (request.method !== 'GET' && request.method !== 'HEAD') return null
   const written = pathnameOf(request.url)
   // Most addresses of an app are no file's, and the names it has say so.
-  if (UNENDING.test(written) && files.has?.(written) === false && !files.has(`${written}.html`))
-    return null
+  if (isNoFile(written, files)) return null
   let pathname = written
   if (written.includes('%'))
     try {
