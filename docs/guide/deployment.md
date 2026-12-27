@@ -330,6 +330,10 @@ thousand connections or large answers up to a sixth. What another program gains 
 processor finished its work a fifth to a quarter sooner, one that needs very little hardly sooner, and one that never rests
 not at all.
 
+A Rust server runs many requests at once, and rests in the same way: near the limit it measures every five milliseconds, and
+when it used more than its part, no request starts for about half a millisecond. Those that run go on. When they compute
+for longer than a rest can last, there is a limit on how many run at once instead, until requests are quick again.
+
 On a machine with more cores than workers the process never comes near 90%, however busy a worker is. So the server
 measures its workers too. When they answer nobody for more than a tenth of a second, because they have too much to do
 or because other programs use the same cores, requests wait in the same queue and start one after the other (on Rust one for each worker). A health check, or an answer of the
