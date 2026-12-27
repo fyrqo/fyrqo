@@ -4,6 +4,7 @@
  * are no keys to write. On the server the locale comes from the request (the render scope); in
  * the browser from a signal, so islands re-render their text when it changes.
  */
+import { LANG } from '#config/defaults'
 import { I18N_KEY, SWAP_KEY } from '#config/keys'
 import { escapeMessage } from '#config/text'
 import { currentScope, Signal } from '#core'
@@ -72,7 +73,7 @@ const config: I18nConfig | undefined = (() => {
 /** Every locale with its own name, in config order. */
 export const locales: readonly LocaleInfo[] = config?.locales ?? []
 const codes = locales.map((l) => l.code)
-const source = config?.source ?? ''
+const source = config?.source ?? LANG
 const links = config && { ...config, codes }
 
 const server = (): I18nState | undefined =>
@@ -84,13 +85,13 @@ const loaded = globalThis as { __fyrqo_i18n?: Record<string, Record<number, Entr
 
 let active: Signal<string> | undefined
 const current = (): Signal<string> => {
-  active ??= new Signal(
-    codes.includes(document.documentElement.lang) ? document.documentElement.lang : source,
-  )
+  const { lang } = document.documentElement
+  // Without `i18n` the document has the app's one language.
+  active ??= new Signal((config ? codes.includes(lang) : lang) ? lang : source)
   return active
 }
 
-/** The current locale: the request's on the server, a signal in the browser. */
+/** The current locale: the request's (`ctx.locale`) on the server, a signal in the browser. Without `i18n`: `app.lang`. */
 export function locale(): string {
   return server()?.locale ?? (browser ? current().value : source)
 }

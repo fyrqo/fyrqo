@@ -1,6 +1,6 @@
 import type { ISR_STATES } from '#config/defaults'
 import { CACHE_STATE_HEADER, CACHE_UNSHARED_TIME, SHARED_RUN_TIMEOUT } from '#config/defaults'
-import { STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
+import { I18N_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
 import { LOST, SharedRun, shared } from '#config/shared-run'
 import { isThenable } from '#core'
 import type { RequestContext, RevalidateRule } from '#router'
@@ -33,6 +33,8 @@ export interface ResponseCacheOptions {
   maxHosts: number | undefined
   /** A translated app keys each copy by its locale too. */
   translated: boolean
+  /** What `fyrqo/i18n` reads while a copy renders. */
+  localeOf: (ctx: RequestContext) => unknown
   /** How its languages spell a page's address (`i18n.translatePaths`). */
   spell?: Spell | undefined
   /** Copies the build rendered, by path (`prerender` with `revalidate`). */
@@ -249,6 +251,7 @@ export function responseCache(o: ResponseCacheOptions): {
     // Both cold fills and background refreshes get independent request stores.
     const data = new Map<unknown, unknown>()
     data.set(URL_KEY, new URL(route.url))
+    data.set(I18N_KEY, o.localeOf(ctx))
     data.set(STORES_KEY, new Map())
     data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(ctx.platform, task))
     const gone = (found: unknown): void => {

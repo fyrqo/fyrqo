@@ -1217,14 +1217,17 @@ pub fn l(page: Option<&Page>, href: &Value, target: &Value) -> Value {
 }
 
 /// `locale()`.
-pub fn locale(page: Option<&Page>) -> Value {
-    Value::str(page.map_or("", |p| p.locale.as_str()))
+#[cfg(feature = "renderer")]
+pub fn locale(r: &crate::render::Render) -> Value {
+    Value::str(r.locale())
 }
 
 /// The configured Intl locale, without altering the language of the content.
-pub fn format_locale(page: Option<&Page>, code: &Value) -> Value {
-    let code = code.as_str().unwrap_or_else(|| page.map_or("", |p| &p.locale));
-    let mapped = page.and_then(|p| p.i18n.options.locales.iter().find(|l| l.code == code)?.format_locale.as_deref());
+#[cfg(feature = "renderer")]
+pub fn format_locale(r: &crate::render::Render, code: &Value) -> Value {
+    let code = code.as_str().unwrap_or_else(|| r.locale());
+    let mapped =
+        r.i18n().and_then(|p| p.i18n.options.locales.iter().find(|l| l.code == code)?.format_locale.as_deref());
     Value::str(mapped.unwrap_or(code))
 }
 

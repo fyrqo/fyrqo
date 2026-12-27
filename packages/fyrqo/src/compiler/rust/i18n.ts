@@ -18,6 +18,12 @@ export interface LocaleEmitter {
   fnBodyValue(fn: Node, scope: Scope): Value
 }
 
+/** What renders (`r`), which knows the page's locale. */
+function renderer(em: LocaleEmitter, e: Node, name: string): string {
+  if (!em.fn.render) em.fail(e, CONTEXT.page(name))
+  return '&r'
+}
+
 /** The page's locale for `fyrqo/i18n` (`r.i18n()`): only while rendering. */
 export function pageLocale(em: LocaleEmitter, e: Node, name: string): string {
   if (!em.fn.render) em.fail(e, CONTEXT.page(name))
@@ -52,13 +58,13 @@ export function i18nCall(em: LocaleEmitter, f: string, e: Node, scope: Scope): s
     case 'l':
       return `fyrqo::i18n::l(${pageLocale(em, e, f)}, &${value(args[0])}, &${value(args[1])})`
     case 'formatLocale':
-      return `fyrqo::i18n::format_locale(${pageLocale(em, e, f)}, &${value(args[0])})`
+      return `fyrqo::i18n::format_locale(${renderer(em, e, f)}, &${value(args[0])})`
     case 'localesFor':
       return `fyrqo::i18n::locales_for(${pageLocale(em, e, f)}, &${value(args[0])})`
     case 'localeRoute':
       return `fyrqo::i18n::locale_route(${pageLocale(em, e, f)}, &${value(args[0])})`
     case 'locale':
-      return `fyrqo::i18n::locale(${pageLocale(em, e, f)})`
+      return `fyrqo::i18n::locale(${renderer(em, e, f)})`
     case 'message':
       // Compiled away where messages are extracted: em file is none of those.
       return em.fail(e, CONTEXT.messageFile())

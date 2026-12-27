@@ -6467,7 +6467,7 @@ function l(href: unknown, target?: unknown): unknown
 
 #### `locale`
 
-The current locale: the request's on the server, a signal in the browser.
+The current locale: the request's (`ctx.locale`) on the server, a signal in the browser. Without `i18n`: `app.lang`.
 
 ```ts
 function locale(): string

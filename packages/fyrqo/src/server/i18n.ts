@@ -13,16 +13,21 @@ import {
   trailingSlash,
 } from '#config/paths'
 import { escapeMessage, unescapeMessage } from '#config/text'
+import type { I18nState } from '#i18n'
 import {
   besideSource,
+  type LinkOptions,
   type LocaleResolution,
   localePage,
   type localeResponse,
+  type localizeHref,
   type pageAt,
   type resolveLocale,
   routeSpelling,
+  type splitPrefix,
 } from '#i18n/resolve'
 import type * as Spec from '#spec'
+import type { App, HookContext } from './app-types.ts'
 import { field } from './platform.ts'
 import { escapeHtml } from './runtime.ts'
 
@@ -31,14 +36,11 @@ export interface I18nRuntime {
   resolveLocale: typeof resolveLocale
   localeResponse: typeof localeResponse
   pageAt: typeof pageAt
-  linkOptions(o: Spec.I18nOptions): unknown
-  localizeHref(o: never, href: string, target: string, current: string, protocol: string): string
-  splitPrefix(o: never, path: string): [string | undefined, string]
+  linkOptions(o: Spec.I18nOptions): LinkOptions
+  localizeHref: typeof localizeHref
+  splitPrefix: typeof splitPrefix
   routeSpelling: typeof routeSpelling
 }
-
-/** Key of the request's locale state in the render scope (read by `fyrqo/i18n`). */
-/** Key of the request's preference values in the render scope (read by `preference()`). */
 
 /** The request's locale, as rendering needs it. */
 export interface RequestLocale {
@@ -46,6 +48,25 @@ export interface RequestLocale {
   /** The path without its locale prefix (what routes match). */
   path: string
   vary?: string[]
+}
+
+/** `I18nState` with the catalog as the build's options type it. */
+type RequestState = Omit<I18nState, 'catalog'> & { catalog: readonly unknown[] | undefined }
+
+/**
+ * What `fyrqo/i18n` reads for a request, under `I18N_KEY` in its scope: from the first hook on, so that `locale()` is
+ * `ctx.locale` in all code of the request. Without `i18n` it is the app's one language.
+ */
+export function localeState(app: App, ctx: Pick<HookContext, 'locale' | 'url'>): RequestState {
+  const { locale, url } = ctx
+  const o = app.options?.i18n
+  if (!o || !app.i18n) return { locale, catalog: undefined, protocol: url.protocol }
+  return {
+    locale,
+    catalog: o.catalogs[locale],
+    protocol: url.protocol,
+    links: app.i18n.linkOptions(o),
+  }
 }
 
 /**
@@ -86,7 +107,7 @@ export function redirectTo(
   ofHook: boolean,
   slashes: TrailingSlash,
 ): string {
-  const to = rt.localizeHref(rt.linkOptions(o) as never, location, locale, locale, url.protocol)
+  const to = rt.localizeHref(rt.linkOptions(o), location, locale, locale, url.protocol)
   if (!ofHook || (request.method !== 'GET' && request.method !== 'HEAD')) return to
   const path = (address: string) => readable(canonicalPath(address.split(/[?#]/)[0] ?? '', slashes))
   return path(to) === path(url.pathname) ? location : to

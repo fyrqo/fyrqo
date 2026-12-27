@@ -29,6 +29,7 @@ import { purgeOwn } from './cdn.ts'
 import { type checkCodecs, responseType } from './codecs.ts'
 import { needsCredential, operationOf } from './contract.ts'
 import { createCookies, headerSetter } from './cookies.ts'
+import { localeState } from './i18n.ts'
 import { observeAs } from './observe.ts'
 import { type PageContext, renderPage } from './pages.ts'
 import { field, platformTls, sharedPlatform } from './platform.ts'
@@ -202,6 +203,7 @@ export function routeCache(
     maxEntries: app.options?.cache?.maxEntries ?? CACHE_MAX_ENTRIES,
     maxHosts: app.options?.cache?.maxHosts,
     translated: i18n !== null,
+    localeOf: (ctx) => localeState(app, ctx),
     spell:
       i18n?.o.pathTranslations &&
       ((path, locale, back) => i18n.rt.routeSpelling(i18n.o, path, locale, back)),
