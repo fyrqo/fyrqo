@@ -54,6 +54,17 @@ describe('http rules', () => {
 })
 
 describe('text', () => {
+  test('escapeHtml finds each character wherever it stands, in short texts and in long ones', () => {
+    const written = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+    for (const [mark, as] of Object.entries(written))
+      for (const length of [0, 1, 39, 40, 41, 300])
+        for (const at of new Set([0, length >> 1, length])) {
+          const [before, after] = ['ü'.repeat(at), '=;%é?'.repeat(length).slice(0, length - at)]
+          expect(escapeHtml(before + mark + after)).toBe(before + as + after)
+          expect(escapeHtml(before + after)).toBe(before + after)
+        }
+  })
+
   test('escapeHtml escapes the five characters and leaves other text as it is', () => {
     expect(escapeHtml(`<a href="x">'&'</a>`)).toBe(
       '&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;',

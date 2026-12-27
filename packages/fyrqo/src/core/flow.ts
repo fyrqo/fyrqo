@@ -10,8 +10,9 @@ import {
   ERROR,
   getOwner,
   isSignal,
-  Owner,
+  type Owner,
   onCleanup,
+  rootEach,
   runWithOwner,
   Signal,
   untrack,
@@ -19,25 +20,8 @@ import {
 
 type Accessor<T> = () => T
 
-/** A rendered row: its output, how to give it a new item and position, and its disposal. */
-type Row<T, U> = [out: U, update: (item: T, index: number) => void, dispose: () => void]
-
-/**
- * The rows of a list that has none yet. A server draws a list once, so it needs no more. Each row is a root, as
- * `createRoot` makes one; nothing is tracked here.
- */
-function firstRows<T, U>(
-  items: readonly T[],
-  make: (item: T, index: number) => [U, (item: T, index: number) => void],
-): Row<T, U>[] {
-  const around = getOwner()
-  return items.map((item, i) => {
-    const root = new Owner(null)
-    root.owner = around
-    const [out, update] = runWithOwner(root, () => make(item, i))
-    return [out, update, () => root.dispose()]
-  })
-}
+/** A rendered row: its output, how to give it a new item and position, and what it owns. */
+type Row<T, U> = [out: U, update: (item: T, index: number) => void, root: Owner | null]
 
 /**
  * Maps a reactive list to rows matched by `key(item)`. A row is created once per key and kept while its key
@@ -47,12 +31,12 @@ function firstRows<T, U>(
 function mapRows<T, U>(
   list: Accessor<readonly T[]>,
   key: (item: T) => unknown,
-  make: (item: T, index: number) => [U, (item: T, index: number) => void],
+  make: (item: T, index: number, root: Owner | null) => Row<T, U>,
 ): Accessor<U[]> {
   let keys: unknown[] = []
   let rows: Row<T, U>[] = []
   onCleanup(() => {
-    for (const r of rows) r[2]()
+    for (const r of rows) r[2]?.dispose()
   })
   const c = new Computation<U[]>(() => {
     // Read item by item, so a list that is changed in place (`push` on a `reactive` one) makes the rows again too.
@@ -61,8 +45,8 @@ function mapRows<T, U>(
     return untrack(() =>
       batch(() => {
         if (server && !rows.length) {
-          keys = next.map((item) => key(item))
-          rows = firstRows(next, make)
+          keys = next.map(key)
+          rows = rootEach(next, make)
           return rows.map((r) => r[0])
         }
         const reuse = new Map<unknown, Row<T, U>[]>()
@@ -77,9 +61,9 @@ function mapRows<T, U>(
             kept[1](item, i)
             return kept
           }
-          return createRoot((dispose) => [...make(item, i), dispose])
+          return createRoot(() => make(item, i, getOwner()))
         })
-        for (const left of reuse.values()) for (const r of left) r[2]()
+        for (const left of reuse.values()) for (const r of left) r[2]?.dispose()
         return rows.map((r) => r[0])
       }),
     )
@@ -98,7 +82,7 @@ export function mapArray<T, U>(
   return mapRows(
     list,
     (item) => item,
-    (item, i) => [map(item, i), noop],
+    (item, i, root) => [map(item, i), noop, root],
   )
 }
 
@@ -137,7 +121,7 @@ export function For<T, U extends JSX.Element>(
   let mapped: Accessor<U[]>
   if ('key' in props) {
     const keyed = props
-    mapped = mapRows(each, keyed.key, (item, i) => {
+    mapped = mapRows(each, keyed.key, (item, i, root) => {
       const current = new Signal(item)
       const index = new Signal(i)
       return [
@@ -149,6 +133,7 @@ export function For<T, U extends JSX.Element>(
           current.value = next
           index.value = at
         },
+        root,
       ]
     })
   } else {

@@ -101,6 +101,8 @@ export function esc(value: unknown, marks = true): string {
   // The usual case. There is nothing in a text that could need a place in the tree.
   if (typeof value === 'string') return escapeHtml(value)
   if (typeof value === 'number') return String(value)
+  // An element that is written already, a row of a list say. In an island it may be a child with marks.
+  if (value instanceof SSRNode && islandDepth === 0) return filled(value.t)
   enter()
   const outer = path
   slot = at
@@ -204,7 +206,12 @@ export function at(): number {
 
 /** `hole` for a value that was read in the place `at` took: no function is made only to be called once. */
 export function put(taken: number, value: unknown): string {
-  const html = typeof value === 'string' ? escapeHtml(value) : shown(value, true)
+  const html =
+    typeof value === 'string'
+      ? escapeHtml(value)
+      : typeof value === 'number'
+        ? String(value)
+        : shown(value, true)
   if (taken >= 0) {
     path = outers[taken] ?? ''
     slot = -1

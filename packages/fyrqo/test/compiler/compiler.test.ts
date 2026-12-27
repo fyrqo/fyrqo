@@ -322,6 +322,13 @@ describe('ssr mode', () => {
     expect(code).not.toContain('onClick')
   })
 
+  test('writes an attribute that is always a text as markup', () => {
+    const { code } = ssr('export const A = (p) => <li className={`row ${p.kind}`} title={p.t} />')
+    expect(code).toContain(
+      '<li class="${_$escapeHtml(`row ${p.kind}`)}"${_$ssrAttr("title", p.t)}>',
+    )
+  })
+
   test('marks dynamic children for hydration, except in raw text elements', () => {
     const { code } = ssr(
       'export const A = (p) => <div>{p.a}<Card />{p.b}<title>{p.t}</title><textarea>{p.v}</textarea></div>',
