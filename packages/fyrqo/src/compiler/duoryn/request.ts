@@ -8,7 +8,7 @@ import { json } from './json.ts'
 import { text } from './names.ts'
 import type { Code, Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
-import type { Of } from './values.ts'
+import { numeric, type Of } from './values.ts'
 
 /** The parameter of a compiled endpoint with its request. */
 export const REQUEST = '_ctx'
@@ -39,6 +39,45 @@ function noted(p: Printer, asked: string): string {
   p.risks++
   const found = p.fresh('found')
   return `(match ${asked} { Some(${found}) { ${p.sent} = true; Some(${found}) } None { None<Text>() } })`
+}
+
+/** `ctx.cookies.set(…)` and `.delete(…)`. The header goes on whatever answer follows, also on that of an error. */
+export function cookieSet(p: Printer, cookie: Of<'setCookie'>): string[] {
+  p.here = cookie.at
+  const value = cookie.value ? textOf(p, cookie.value, 'cookies.set() of no text') : '""'
+  const age = cookie.maxAge && numeric(p, p.value(cookie.maxAge))
+  const rest = text(cookie.rest)
+  const all = age ? `"; Max-Age=" + ${p.js('js_number', `floor(${age})`)} + ${rest}` : rest
+  const set = p.risky(`setCookie(${text(cookie.name)}, ${value}, ${all})`)
+  // An answer that gives the visitor a cookie is their own.
+  return [`let _ = ${set}`, `${p.sent} = true`]
+}
+
+/**
+ * Whether the form reads or sets a cookie. One that reads a cookie after it was set would get the new value, for which
+ * the program has no place: such an endpoint has no form.
+ */
+export function usesCookies(p: Printer, form: unknown): boolean {
+  const read: { name: string; at: number; loop: boolean }[] = []
+  const set: { name: string; at: number; loop: boolean; inside: Set<number> }[] = []
+  const walk = (of: unknown, loop: boolean): void => {
+    if (typeof of !== 'object' || of === null) return
+    const [op, name, at] = [Reflect.get(of, 'op'), Reflect.get(of, 'name'), Reflect.get(of, 'at')]
+    const known = typeof name === 'string' && typeof at === 'number'
+    if (known && op === 'request' && Reflect.get(of, 'part') === 'cookie')
+      read.push({ name, at, loop })
+    const before = read.length
+    const inner = loop || op === 'loop' || op === 'while' || op === 'each'
+    for (const child of Object.values(of)) walk(child, inner)
+    if (known && op === 'setCookie')
+      set.push({ name, at, loop, inside: new Set(read.slice(before).map((r) => r.at)) })
+  }
+  walk(form, false)
+  for (const s of set)
+    for (const r of read)
+      if (r.name === s.name && ((r.loop && s.loop) || (r.at > s.at && !s.inside.has(r.at))))
+        p.refuse(DUORYN.cookieAgain(s.name), r.at)
+  return read.length + set.length > 0
 }
 
 /** Statuses whose answers have no body, which `Response` refuses in JavaScript. */

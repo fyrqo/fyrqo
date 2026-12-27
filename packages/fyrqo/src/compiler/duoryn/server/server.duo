@@ -634,6 +634,34 @@ fn askedCookie(name: Text) -> Option<Text> uses net {
     return None
 }
 
+/// The value as `encodeURIComponent` writes it.
+private fn percent(value: Text) -> Text {
+    let data = value.asBytes()
+    var out = bytes(data.len * 3)
+    var size = 0
+    for i in 0..data.len {
+        let c = data[i]
+        if (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 45 || c == 95 || c == 46 || c == 33 || c == 126 || (c >= 39 && c <= 42) {
+            out[size] = c
+            size += 1
+        } else {
+            out[size] = 37
+            out[size + 1] = "0123456789ABCDEF".asBytes()[c / 16]
+            out[size + 2] = "0123456789ABCDEF".asBytes()[c % 16]
+            size += 3
+        }
+    }
+    return lossyText(out.take(size))
+}
+
+/// `ctx.cookies.set(name, value)` with the rest of its header. It goes on whatever answer follows, also on that of an error.
+fn setCookie(name: Text, value: Text, rest: Text) -> Result<Bool> uses net {
+    match tryResponseHeader("set-cookie", name + "=" + percent(value) + rest) {
+        Ok(_done) { return Ok(true) }
+        Err(reason) { return Err("\u0002The cookie " + name + ": " + reason) }
+    }
+}
+
 /// What an endpoint answers, with the headers that its code names, in small letters.
 /// `sent`: it was made after the code had found a cookie of the visitor.
 record Answer { response: Response, names: List<Text>, values: List<Bytes>, sent: Bool }

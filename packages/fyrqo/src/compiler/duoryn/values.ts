@@ -129,6 +129,8 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
       return requested(p, value)
     case 'answer':
       return answered(p, value)
+    case 'setCookie':
+      return p.refuse(DUORYN.builtin('the result of cookies.set()'))
     case 'rust':
       return p.refuse(DUORYN.unfinished())
   }
@@ -246,7 +248,7 @@ function template(p: Printer, { texts, values }: Of<'template'>): Code {
 /* ------------------------------------------------------------ operators */
 
 /** The number that a calculation needs. */
-function numeric(p: Printer, code: Code): string {
+export function numeric(p: Printer, code: Code): string {
   there(p, code)
   return code.type.is === 'number' ? code.code : p.refuse(DUORYN.numbersOnly(typeText(code.type)))
 }

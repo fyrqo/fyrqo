@@ -2,8 +2,15 @@
  * What the Duoryn target can't have, besides what no portable code can (`targets/rules`). Where Duoryn would give
  * something else than JavaScript, the function stays JavaScript: a difference that nobody hears of is worse.
  */
-import { ANSWER_INIT } from '../rust/request.ts'
-import { inModule, internal, type Refusal, type Rule, refused } from '../targets/rule.ts'
+import { ANSWER_INIT, SET_COOKIE } from '../rust/request.ts'
+import {
+  inEndpoint,
+  inModule,
+  internal,
+  type Refusal,
+  type Rule,
+  refused,
+} from '../targets/rule.ts'
 
 const fn = (params: string, body: string) => inModule(`export function f(${params}) { ${body} }`)
 
@@ -118,6 +125,15 @@ export const DUORYN = {
     (what: string) => what,
   ),
   answerInit: ANSWER_INIT,
+  setCookie: SET_COOKIE,
+  cookieAgain: refused(
+    'reading a cookie after it was set',
+    inEndpoint(
+      "import { json } from 'fyrqo/server'\nexport const GET = (ctx: { cookies: { get(name: string): string | undefined; set(name: string, value: string): void } }) => {\n  ctx.cookies.set('a', '1')\n  return json(ctx.cookies.get('a') ?? null)\n}",
+    ),
+    (name: string) =>
+      `The cookie \`${name}\` may have been set before it is read here: read it first, or use the value that was set.`,
+  ),
   builtin: refused(
     'other functions of JavaScript, `typeof` and `void`',
     fn('t: string', 'return parseFloat(t)'),

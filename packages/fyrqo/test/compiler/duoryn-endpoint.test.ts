@@ -15,8 +15,13 @@ const PRIMES = {
 }
 
 /** The types of the package are not those of an app here, so what the file needs of them stands in it. */
-const TYPES = `interface Ctx {
-  params: { id: string }; url: URL; request: Request; cookies: { get(name: string): string | undefined }
+const TYPES = `interface Cookies {
+  get(name: string): string | undefined
+  set(name: string, value: string, options?: object): void
+  delete(name: string, options?: object): void
+}
+interface Ctx {
+  params: { id: string }; url: URL; request: Request; cookies: Cookies
 }\n`
 
 const SERVER = "import { error, json, redirect } from 'fyrqo/server'\n"
@@ -106,6 +111,46 @@ export const DELETE = () => new Response(null, { status: 204 })`,
   // Whoever keeps answers has to know that a cookie was in it, also of an error.
   expect(code).toContain('var _sent = false')
   expect(code).toContain('return Err(thrownFor(')
+}, 30_000)
+
+test('an endpoint sets and deletes cookies', async () => {
+  const { code, stays } = await compile([
+    `export const POST = ({ cookies, url }: Ctx) => {
+  cookies.set('seen', (cookies.get('seen') ?? '') + '+', { maxAge: 60 * 2, path: '/a' })
+  if (url.searchParams.has('out')) cookies.delete('old', { path: '/a' })
+  cookies.set('theme', 'dark', { httpOnly: false, sameSite: 'strict', secure: false, priority: 'high' })
+  return json(1)
+}`,
+  ])
+  expect(stays).toEqual([])
+  expect(code).toContain('"; Path=/a; Secure; HttpOnly; SameSite=Lax"')
+  expect(code).toContain(
+    'setCookie("old", "", "; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/a; Secure; HttpOnly; SameSite=Lax")',
+  )
+  expect(code).toContain('setCookie("theme", "dark", "; Path=/; SameSite=Strict; Priority=High")')
+  expect(code).toContain('_sent = true')
+}, 30_000)
+
+test('cookies that JavaScript would refuse or give back, or that are worked out, stay there', async () => {
+  const wrong = [
+    "cookies.set('a b', '1')",
+    "cookies.set(`a${url.port}`, '1')",
+    "cookies.set('a', '1', { sameSite: 'none', secure: false })",
+    "cookies.set('__Host-a', '1', { path: '/x' })",
+    "cookies.set('a', '1', { path: '/é' })",
+    "cookies.set('a', '1', { expires: new Date(0) })",
+    "cookies.set('a', '1', { path: url.pathname })",
+    "cookies.delete('a', { maxAge: 3 })",
+    "cookies.set('a', '1'); if (cookies.get('a')) return json(2)",
+    "for (const n of [1, 2]) { const a = cookies.get('a'); cookies.set('a', a ?? String(n)) }",
+  ]
+  const made = await compile(
+    wrong.map(
+      (code) => `export const POST = ({ cookies, url }: Ctx) => {\n  ${code}\n  return json(1)\n}`,
+    ),
+  )
+  expect(made.endpoints).toEqual([])
+  expect(made.stays).toHaveLength(wrong.length)
 }, 30_000)
 
 test('every rule about endpoints has an example, which it refuses', async () => {

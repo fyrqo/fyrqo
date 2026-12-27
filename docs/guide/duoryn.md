@@ -218,7 +218,7 @@ Start it as every build: `bun dist/index.js`, or `dist/server/app` with Rust in 
 
 **What the program can answer itself.** An endpoint in `+server.ts` whose code and input checks have a form in Duoryn, functions from `.duo` files included. It stays JavaScript when more belongs to the route: a page at the same address, a `guard`, `before` or `after`, a cache, a rate limit. Some things hold for every request, and then the JavaScript answers all routes: `src/hooks.ts`, `src/plugins.ts`, and options such as `i18n`, `cors` or a header rule for some paths only. The build names them, and says that `--runtime ts` answers such routes faster. In an app with pages, a request that asks for HTML goes to the JavaScript too, because an error is a page there.
 
-An answer is `json()`, `new Response()` with a text or without a body, `redirect()`, or an error that is thrown. Its status, and the names of its headers, stand in the code as numbers and names: `{ status: 201, headers: { 'cache-control': 'no-store' } }`. Of the request it reads parameters, the query, single headers, the checked body, and single cookies with `cookies.get('theme')`. Setting a cookie, the session and `ctx.setHeader` stay JavaScript for now.
+An answer is `json()`, `new Response()` with a text or without a body, `redirect()`, or an error that is thrown. Its status, and the names of its headers, stand in the code as numbers and names: `{ status: 201, headers: { 'cache-control': 'no-store' } }`. Of the request it reads parameters, the query, single headers, the checked body, and single cookies with `cookies.get('theme')`. It sets cookies with `cookies.set('theme', theme, { maxAge: 3600 })` and ends them with `cookies.delete('theme')`: the name and the options stand in the code, and the value and `maxAge` may be worked out. An endpoint that reads a cookie after it has set it, the session and `ctx.setHeader` stay JavaScript for now.
 
 **Files.** The program also sends the app's files itself: scripts, styles, images, and what is in `public/`. It does so in every app, whatever holds for its routes, because no code of the app runs for a file. They have the headers that the JavaScript would send, from `server.static`, `security` and `headers` in the config. Left to the JavaScript are prerendered pages, a part of a file (`Range`), addresses with an escape such as `%20`, and files that came after the start. With an option of the server that looks at every answer, such as `server.compression`, it sends them all.
 
@@ -252,6 +252,7 @@ JavaScript has one kind of number, and Duoryn is fast with whole ones. The compi
 - The headers of one answer take up to 8 KB, a request body up to 256 MB.
 - `server.limits.connections` counts nothing here: `duoryn.workers` is how many requests are at work at once.
 - A compiled endpoint past `server.limits.requestTimeout` gives a 500, not a 504.
+- The headers and cookies that a compiled endpoint adds to one answer have 8 KB together. More gives a 500, with the reason in the log.
 - A header whose value has a control character is an error, where Bun sends it as it is and the client refuses the answer.
 - Logs, metrics and traces have only the requests that the JavaScript answers.
 

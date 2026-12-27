@@ -96,6 +96,24 @@ export const GET: EndpointHandler = ({ cookies, url }) => {
   return json(found, { headers: { 'cache-control': 'max-age=60' } })
 }
 export const POST: EndpointHandler = ({ cookies }) => json(cookies.get('a') ?? null)\n`,
+  'src/routes/api/jar/set/+server.ts': `import { type EndpointHandler, error, json } from 'fyrqo/server'
+export const GET: EndpointHandler = ({ cookies, url }) => {
+  const way = url.searchParams.get('way')
+  if (way === 'before') return json(1)
+  cookies.set('seen', \`\${cookies.get('seen') ?? ''}\${url.searchParams.get('add') ?? '+'}\`, { maxAge: way === null ? 9.5 : -2.5 })
+  if (url.searchParams.has('out')) cookies.delete('old', { path: '/a', domain: 'shop.example' })
+  if (way === 'error') throw error(409, 'none')
+  if (way === 'broken') throw new Error('broken')
+  if (way === 'away') return new Response(null, { status: 303, headers: { location: '/' } })
+  if (way === 'page') return json(1, { headers: { 'cache-control': 'no-cache' } })
+  if (way === 'own') return json(1, { headers: { 'cache-control': 'max-age=60' } })
+  cookies.set('theme', 'dark', { httpOnly: false, sameSite: 'none', partitioned: true, priority: 'low' })
+  return json(way)
+}
+export const POST: EndpointHandler = ({ cookies }) => {
+  cookies.set('__Host-id', 'a', { sameSite: 'strict' })
+  return new Response(null, { status: 204 })
+}\n`,
   // More exact than `[id]`, and not compiled: it reads a header list.
   'src/routes/api/users/me/+server.ts': `${SERVER}export const GET: EndpointHandler = ({ request }) =>
   json(Object.fromEntries([...request.headers].filter(([name]) => !['host', 'connection'].includes(name))))\n`,
@@ -317,9 +335,11 @@ export const duorynSuite = (server: Behind, name: string): void =>
         'GET /api/hello',
         'GET /api/jar',
         'GET /api/jar/late',
+        'GET /api/jar/set',
         'GET /api/text',
         'GET /api/users/[id]',
         'POST /api/jar/late',
+        'POST /api/jar/set',
         'POST /api/order',
         'POST /api/text',
         'PUT /api/text',
@@ -433,6 +453,17 @@ export const duorynSuite = (server: Behind, name: string): void =>
       ].map((cookie): [string, RequestInit] => ['/api/jar', { headers: { cookie } }]),
       ...['é', 'a%09b', '%20a%20', 'a%0Ab', '%0Aa%0D', '%E2%98%95'].map((say): [string] => [
         `/api/jar?say=${say}`,
+      ]),
+      ...['before', 'error', 'broken', 'away', 'page', 'own', 'other'].flatMap(
+        (way): [string, RequestInit?][] => [
+          [`/api/jar/set?way=${way}`],
+          [`/api/jar/set?way=${way}&out`, { headers: { cookie: 'seen=1' } }],
+        ],
+      ),
+      ['/api/jar/set', { method: 'HEAD' }],
+      ['/api/jar/set', post('')],
+      ...['é☕ ;,%"\\\n', "aZ09-_.!~*'()", ''].map((add): [string] => [
+        `/api/jar/set?add=${encodeURIComponent(add)}`,
       ]),
       ['/robots.txt'],
       ['/robots.txt?v=1'],
