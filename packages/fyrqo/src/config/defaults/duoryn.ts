@@ -41,6 +41,8 @@ export const DUORYN_MAIN = 'fyrqo-main'
 
 /** `duoryn.workers`: processes of a server in Duoryn. Each answers one request at a time, so many of them may wait. */
 export const DUORYN_WORKERS = 256
+/** The oldest Duoryn whose servers close every file of a process that crashed. One of an older release runs out of them. */
+export const DUORYN_SERVER_LEAST = '0.11.1'
 /** The most that Duoryn starts. */
 export const DUORYN_MOST_WORKERS = 512
 /** The server's program in `dist/server`. */

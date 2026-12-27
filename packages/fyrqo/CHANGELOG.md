@@ -1,5 +1,80 @@
 # fyrqo
 
+## 0.30.0
+
+### Minor Changes
+
+- ab3e9f5: Functions of `.duo` files are compiled into a Rust server. Until now the server started a second program for them and called it over a local socket. The build writes them as Rust source and compiles it with the rest: one program, and nothing beside it. They also run where there was no way before: in a Rust Worker on Cloudflare, and in a Tauri app with its server code in Rust. The source does not depend on the system, so a Rust server on macOS, Windows or ARM has them in it too; it was tried on Linux with x86-64.
+  
+  A short call takes 0.0006 ms in place of 0.006 ms, and a long calculation is about a tenth faster. A call with many records takes longer than in the program: 0.16 ms for 1,000 in place of 0.09 ms. The [guide](https://www.fyrqo.com/docs/duoryn#when-it-is-worth-it) has the table. A function that ends with a mistake, never ends or calls itself without an end fails alone, and other requests go on. Functions that need files, a network connection or an environment variable keep the program.
+  
+  Nothing in the app has to change. The build prints `compiled into the server` for each file that is.
+- 134f0da: A server in Duoryn, experimental: `fyrqo build --runtime duoryn` compiles the endpoints it can to a Duoryn program that has the public port, and starts the app's JavaScript beside it in Bun for everything else. The build lists which routes go where, and why. It runs on Linux with an x86-64 processor. New option `duoryn.workers`. See [the guide](https://www.fyrqo.com/docs/duoryn#a-server-in-duoryn).
+  
+  A build with the Bun adapter that listens on a local socket now says so at its start, and no longer that it runs jobs alone.
+
+### Patch Changes
+
+- 4d93cc6: JavaScript beside a Rust server needs less memory for large answers. The buffer that it sends them from was made anew after each send, and kept what a busy server had already taken: with 32 requests at once for 40 KB of JSON the process had up to 289 MB. It has 56 MB now, and answers 5 to 17% more of these requests.
+- 02f160b: In a build for a JavaScript server, a `const` or `enum` value of a schema with a field `__proto__` is compared as JSON has it.
+- 02f160b: JavaScript servers keep a field named `__proto__` in the data that goes to the browser, and a param of that name (`/[__proto__]`) in `params`, as the Rust server does. Both were left out.
+  
+  Changes (Pages): an app with islands loads other `client code` for it, `at most 0.1 KB more` with Brotli.
+- 02f160b: The Rust server compares a value with a `const` or `enum` value of a schema as deep as the JavaScript server does. They differed for an empty list or object with exactly 64 levels around it.
+- 4d93cc6: Both servers spend less of the processor on each request, most of all on small ones.
+  
+  - **Rust**: what every request takes along (the app's stores, the server's settings) has a copy near each processor, so more workers get in each other's way less. A request is copied less often, headers are looked up by names that are read once, a connection keeps one timer for all its requests, and while nobody waits a request is let in without a lock.
+  - **JavaScript** (Bun, Node, Deno): a route without params is found by its address, the route lists and stores are looked at once, and an endpoint goes through fewer steps. The body of a `GET` is not asked for, and on Bun an answer of `Response.json()` stays whole instead of becoming a stream.
+  
+  The same app before and after on four processors of a server, with 64 connections (requests a second):
+  
+  | | Rust | JavaScript on Bun, four processes |
+  | --- | --- | --- |
+  | A small JSON answer | 52,200 → 80,600 | 56,300 → 74,800 |
+  | A checked `POST` | 35,000 → 59,500 | 42,000 → 51,500 |
+  | A call of a short `.duo` function | 20,400 → 25,400 | 21,500 → 25,400 |
+  
+  The slowest 1% of the small answers took 1.0 ms in place of 1.8 on Rust, and 2.5 ms in place of 3.1 on Bun.
+  
+  For Rust code of your own that builds a `ServerPlatform` by hand: what the server gives every request is in its `host` now, made with `ServerPlatform::of(host)`.
+- 02f160b: A field named `__proto__` is a field like any other in a schema, also in the OpenAPI document.
+  
+  Changes (API): an RPC contract whose message has a field `__proto__` stops with `Invalid RPC field __proto__`, because a field name of Protobuf begins with a letter. It was accepted until now, and the field was left out of the message without a word.
+- 82e51bf: A TypeScript server under full load leaves a tenth of the processors free, as `server.reserve` says. With quick requests it used all of them until now: they finish one after the other, so there was never a second one to hold back. The server now rests for a moment every few milliseconds while it is above its share. Its processes add up what they use, so one with more to do than the others may take what they leave.
+  
+  Measured with four workers on four processors: they use 90% to 91% in place of 96% to 97%. With 256 connections asking for a small JSON answer, half of the health checks are answered within 5 ms in place of 9 ms on Bun, 12 ms in place of 48 ms on Node, and 8 ms in place of 23 ms on Deno.
+  
+  Changes (Servers): a TypeScript server at its limit (`server.reserve`) answers fewer requests a second. On Bun, a small JSON answer comes 10% less often with 64 connections, 11% with 256 and 15% with 2,000, and a `POST` with a checked body 10%, 6% and 7%. On Node it is 6% to 7% with 64 connections and on Deno 8% to 10%, and with 256 connections no difference that stands out from one run to the next. Below the limit nothing changes.
+  
+  **What to do:** nothing in most apps. `server.reserve: 0` turns it off, and the server uses all of the processors again.
+- ab3e9f5: A Rust server writes the JSON of its answers in about half the time, 0.03 ms in place of 0.07 ms for 1,000 small records: texts are copied in runs and not letter by letter, and numbers without a text of their own in between. The arguments of a call to JavaScript or to a `.duo` function are no longer copied to be checked.
+- 117f572: A Rust server with JavaScript beside it shows a list or an object of a module as it is after that JavaScript changed it: `todos.push(todo)` in an endpoint that stays JavaScript, and a loader that returns `todos`. The compiled code had a list of its own, which stayed as it was at the start.
+  
+  A function that stays JavaScript and changes a list that it is given, `put(todos, todo)`, no longer ends the request with a `500` ("changed argument 1: Rust keeps the value as it was"). What calls it stays JavaScript with it, where that reads the list again. The same goes for a method of a package that has the name of one of a list, such as `cache.set(post)`.
+  
+  An island whose `computed()` reads a `let` that changes after it sees the last value with the Rust server too: `let a = 1; const twice = computed(() => a * 2); a = 2` is 4. The Rust server used the value from before the change.
+  
+  Changes (Rust): a constant of a module that JavaScript beside the server changes, or may change, stays JavaScript with the code that reads it. So does code that gives a list or an object to a package and reads it again after that. A component can't stay JavaScript: the build prints a warning where one gives a package a list or an object that it or the page reads again. The browser alone renders an island with such a `computed()`. The build lists each with its line and reason. With `backend: { javascript: 'refuse' }` nothing changes for the first two, since no JavaScript runs beside that server.
+  
+  **What to do:** nothing for the same results as with Bun. To have the code in Rust again, keep data that changes in `ctx.kv`, `ctx.db` or a store: each process has its own copy of a module's list anyway. Give a package the text that it needs, `render(post.text)`, and not the whole object, or in a component a copy, `render(structuredClone(post))`. Put a `computed()` after the last change.
+- 1a7c261: `for (let i = 0; i < n; i++)`, `while` and `do … while` compile to Rust, with `break`, `continue` and labels. A function with such a loop stayed JavaScript until now, and the Rust server called it in Bun. Numbers count as in JavaScript. Counting the prime numbers up to 20,000 with two loops takes 0.53 ms; the same written by hand in Rust takes 0.40 ms, and Bun needs 0.42 ms. Reading lists and texts is slower than in Bun: 11 ns for an item by its index and 5 ns with `for…of`, where Bun needs less than 1 ns.
+  
+  The compiler to Duoryn takes `%` too.
+  
+  Changes (Rust): a function given to `ctx.defer()` that reads a variable which changes after that stays JavaScript, and so does a `var` in a block with the name of another variable of the function. The Rust server used the value from before the change. With `backend.javascript: 'refuse'` the build stops there and says what to write.
+  
+  **What to do:** nothing in most apps. To have such code in Rust, give the function a copy, `const now = n`, and leave out the second `var`.
+- 4d93cc6: A release build of a Rust server optimizes the app and its crates as one program (`lto` and one code unit in the generated `Cargo.toml`). The program of a small app has 10.7 MB in place of 16 MB. The build takes longer: 55 s in place of 23 s on a fast laptop with six jobs, 86 s in place of 24 s on a server. `rust: { release: false }` still builds fast, for a try.
+- 7c90aed: The Rust server answers more requests under full load, and keeps a tenth of the processors free as before (`server.reserve`). It let in one quick request at a time or two, and so used 80% of four processors on average. Now it comes to the 90% that it may use. Measured on four processors with 64 and 256 connections: a `POST` with a checked body 37% and 20% more requests a second, and the slowest one in a hundred after 2.6 ms in place of 4.9 ms, and 9.7 ms in place of 19 ms. A small JSON answer has 13% and 20% more. Below that load nothing changes.
+  
+  Calls of `.duo` functions from a Rust server wait less for each other: a process gets the next call as soon as it has answered one. Calls that take 0.9 ms are 16% more a second, very short ones 8%.
+  
+  Two things stay as they are on purpose. A Rust server on four processors has three processes for these functions, so that a tenth of the machine stays free. And a process has one call at a time, so that a function that stops ends only its own call: many very short calls at once are slower than WebAssembly in Bun.
+- 1a7c261: Many short calls of `.duo` functions at the same time are up to twice as fast. While all processes of the Duoryn program are busy, a short call is sent before the ones ahead of it have their answer, so a process goes from one to the next without a wait. A server on four processors, with 64 connections and one call in each request: 176,000 requests a second in place of 84,000 on Rust, and 150,000 in place of 123,000 on Bun.
+  
+  A call that stops its process or never ends still fails alone. Those behind it have not begun by then and go to another process, so none runs twice.
+- 4d93cc6: Rust servers: a stop whose time is over (`server.shutdown.timeout`) now waits until the JavaScript process it ends is gone, instead of returning a moment before.
+
 ## 0.29.0
 
 ### Minor Changes
