@@ -1906,10 +1906,7 @@ impl App {
         headers: &[(String, String)],
         platform: Arc<dyn Platform>,
     ) -> (u16, Response) {
-        let mut req = http::Request::builder()
-            .uri(url)
-            .header("accept", "text/html")
-            .header(crate::defaults::PRERENDER_HEADER, "1");
+        let mut req = http::Request::builder().uri(url).extension(crate::ctx::Prerender).header("accept", "text/html");
         for (k, v) in headers {
             req = req.header(k.as_str(), v.as_str());
         }
@@ -2687,7 +2684,7 @@ impl Inner {
         if let Some(h) = &leaf_head {
             head.merge(h(&with_data(&cv, &leaf_data)))?;
         }
-        let prerender = ctx.header(crate::defaults::PRERENDER_HEADER) == Some("1");
+        let prerender = ctx.prerenders();
         let (extras, page, prefs) = self.page_extras(ctx, &mut head, prerender, status);
         let render = Render::new(self.manifest.clone(), self.dev(), !prerender)
             .with_props_warn(self.options.islands.as_ref().and_then(|i| i.props_warn))

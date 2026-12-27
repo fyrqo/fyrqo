@@ -337,6 +337,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   CLOUDFLARE_ROUTE_RULES_MAX: fixed("Cloudflare's own limit on route rules."),
   CLOUDFLARE_ROUTE_RULE_LENGTH: fixed("Cloudflare's own limit on the length of a route rule."),
+  HOST_DOT_FILES: fixed('The names by which hosts find their own files.'),
   CLOUDFLARE_HEADER_RULES_MAX: fixed("Cloudflare's own limit on the rules of `_headers`."),
   VERCEL_ISR_RUNTIME: option(
     '`vercelAdapter({ isr: { runtime } })` chooses the Node runtime of public prerender functions.',
@@ -366,7 +367,6 @@ export const CLASSES: Record<string, DefaultClass> = {
   PUBSUB_CHANNEL_TOPIC: fixed(PUBSUB_TOPICS),
   CHANNEL_LOCALS_HEADER: fixed(CHANNEL_PROTOCOL),
   CHANNEL_VISITOR_HEADER: fixed(CHANNEL_PROTOCOL),
-  PRERENDER_HEADER: fixed(OWN_PARTS),
   PRERENDER_ORIGIN: option('`i18n.site`, `og.site`, `staticAdapter({ origin })`'),
   CACHE_STATE_HEADER: fixed(OWN_PARTS),
   ISR_STATES: fixed(OWN_PARTS),

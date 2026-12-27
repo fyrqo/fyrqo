@@ -1,5 +1,5 @@
 /** Run page actions and layout loaders, render the document and recover through the nearest boundary. */
-import { LANG, PRERENDER_HEADER, RENDER_TIMEOUT } from '#config/defaults'
+import { LANG, RENDER_TIMEOUT } from '#config/defaults'
 import { errorJson, isBodyless } from '#config/http'
 import { I18N_KEY, PREFS_KEY, PROMISES_KEY, STATE_KEY, URL_KEY } from '#config/keys'
 import type { TrailingSlash } from '#config/paths'
@@ -42,6 +42,7 @@ import {
 import { ANY_ROUTE } from './inventory.ts'
 import { isAsync, Late } from './late.ts'
 import { timed } from './observe.ts'
+import { prerenders } from './platform.ts'
 import { PagePromises } from './promises.ts'
 import { crossSite, type requestObservers, wantsHtml } from './request-context.ts'
 import {
@@ -230,7 +231,7 @@ async function renderDocument(
     dev,
     ...(propsWarn !== undefined ? { propsWarn } : {}),
   }
-  const prerender = ctx.request.headers.get(PRERENDER_HEADER) === '1'
+  const prerender = prerenders(ctx)
   // `trailingSlash: 'ignore'`: `/about/` serves the page too, so it names `/about` as the one to index (with
   // `i18n`, its own canonical link does).
   if (

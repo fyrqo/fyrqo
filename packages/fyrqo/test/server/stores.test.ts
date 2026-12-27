@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { PRERENDER_HEADER } from '#config/defaults'
 import { deserialize } from '#config/serial'
 import { signal } from '#core'
 import type { PageModule, RouteDef } from '#router'
@@ -214,12 +213,12 @@ describe('request scope', () => {
     if (kept.page) kept.page.revalidate = 60
     const handler = app([page(def), kept])
     const start = '<script type="application/json" id="fyrqo-state"'
-    for (const [path, header, tag] of [
-      ['/page', '', `${start}>`],
-      ['/page', '1', `${start} data-everybody>`],
-      ['/kept', '', `${start} data-everybody>`],
+    for (const [path, prerender, tag] of [
+      ['/page', false, `${start}>`],
+      ['/page', true, `${start} data-everybody>`],
+      ['/kept', false, `${start} data-everybody>`],
     ] as const) {
-      const res = await get(handler, path, { headers: header ? { [PRERENDER_HEADER]: '1' } : {} })
+      const res = await handler(new Request(`http://localhost${path}`), { prerender })
       expect(await res.text()).toContain(tag)
     }
   })

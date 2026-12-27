@@ -1,6 +1,6 @@
 # Every lock file of the repository has an entry here (scripts/workflows.test.ts compares them), and so have the
 # actions the workflows use. Minor and patch versions arrive together in one pull request, a major version in one of
-# its own. A new version of a package waits a day before it is proposed, and one of an action three: a release that was
+# its own. A new version of an npm package waits a day before it is proposed, a crate or an action three: a release that was
 # tampered with is mostly found by then. Security updates do not wait. A release of Fyrqo needs the newest version of
 # what `fyrqo` installs (scripts/newest-deps.ts).
 version: 2
@@ -14,13 +14,19 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # The recipe uses SQLite, which Prisma 8 has as an early preview only.
+      - dependency-name: prisma
+        update-types: [version-update:semver-major]
+      - dependency-name: "@prisma/client"
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: daily
     cooldown:
-      default-days: 1
+      default-days: 3
     groups:
       minor-and-patch:
         update-types: [minor, patch]

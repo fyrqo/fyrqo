@@ -7,6 +7,7 @@
  */
 
 import type { DataOptions, DriverOptions } from '#spec'
+import { safeKey } from './fs-files.ts'
 import { keptInMemory } from './in-memory.ts'
 import { tooSoon } from './pace.ts'
 import { bind } from './sqlite.ts'
@@ -25,7 +26,7 @@ export {
   deferredDb,
   deferredKv,
 } from './drivers.ts'
-export { fsFiles } from './fs-files.ts'
+export { fsFiles, safeKey } from './fs-files.ts'
 export { inMemory, sqliteInMemory } from './in-memory.ts'
 export { paced, tooSoon } from './pace.ts'
 export { memoryPubSub, type PubSub } from './pubsub.ts'
@@ -150,7 +151,7 @@ export function r2(bindings: Bindings, name?: string): FileStore {
   const bucket = (): R2Binding => binding(bindings, name, 'files')
   return {
     async get(key) {
-      const o = await bucket().get(key)
+      const o = await bucket().get(safeKey(key))
       if (!o) return null
       const type = o.httpMetadata?.contentType
       return {
@@ -163,13 +164,13 @@ export function r2(bindings: Bindings, name?: string): FileStore {
     },
     async put(key, body, options) {
       await bucket().put(
-        key,
+        safeKey(key),
         await bytes(body),
         options?.type ? { httpMetadata: { contentType: options.type } } : undefined,
       )
     },
     async delete(key) {
-      await bucket().delete(key)
+      await bucket().delete(safeKey(key))
     },
     async list(prefix = '') {
       const keys: string[] = []

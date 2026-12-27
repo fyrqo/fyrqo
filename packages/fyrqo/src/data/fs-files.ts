@@ -9,8 +9,26 @@ import { enter, leave } from './turns.ts'
 import type { FileStore } from './types.ts'
 import { readers } from './values.ts'
 
-/** Where the store keeps content types (`<key>.json`) and the files that are being written (`tmp/<id>`). */
+/** Folder of `fsFiles` that keeps content types next to the files. */
 export const META = '.fyrqo-meta'
+
+/**
+ * A key of `ctx.files`, the same in every store (`safe_key` in Rust): a relative path without `..`, backslashes or NUL,
+ * outside `META`.
+ */
+export function safeKey(key: string): string {
+  const parts = key.split('/')
+  if (
+    !key ||
+    key.startsWith('/') ||
+    /[\\\0]/.test(key) ||
+    parts.some((p) => p === '' || p === '.' || p === '..' || p === META)
+  )
+    throw new Error(`ctx.files: invalid key ${JSON.stringify(key)}`)
+  return key
+}
+
+/** Where the store keeps content types (`<key>.json`) and the files that are being written (`tmp/<id>`). */
 
 /** The name of a temporary file (a UUID), and of one beside its place on another disk. */
 const TEMP = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/
@@ -26,19 +44,6 @@ interface Fs {
   mkdir(path: string, options: { recursive: boolean }): Promise<unknown>
   stat(path: string): Promise<{ size: number; mtimeMs: number; isFile(): boolean }>
   readdir(path: string, options?: { recursive: boolean }): Promise<string[]>
-}
-
-/** A key as a relative path: no `..`, no absolute paths, no backslashes or NUL. */
-function safeKey(key: string): string {
-  const parts = key.split('/')
-  if (
-    !key ||
-    key.startsWith('/') ||
-    /[\\\0]/.test(key) ||
-    parts.some((p) => p === '' || p === '.' || p === '..' || p === META)
-  )
-    throw new Error(`ctx.files: invalid key ${JSON.stringify(key)}`)
-  return key
 }
 
 const parent = (path: string): string => path.slice(0, path.lastIndexOf('/'))

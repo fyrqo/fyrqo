@@ -688,6 +688,24 @@ fn isr_caches_with_hit_and_miss() {
     assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
+/// `cache.test.ts` has the same for the TypeScript runtime.
+#[test]
+fn a_visitor_gets_the_copy_whatever_their_request_says_about_who_asks() {
+    let mut news = Route::new("/news");
+    let mut p = page(|_| "news".into());
+    p.revalidate = Some(fyrqo::Revalidate::after(60.0));
+    news.page = Some(p);
+    let a = App::builder().route(news).build().unwrap();
+    let asked = || req("GET", "/news", &[HTML, ("x-fyrqo-prerender", "1")], "");
+    let states: Vec<String> =
+        (0..2).map(|_| send(&a, asked()).1["x-fyrqo-cache"].to_str().unwrap().to_string()).collect();
+    assert_eq!(states, ["MISS", "HIT"]);
+    // The build asks with an extension, which only a host adds.
+    let mut built = asked();
+    built.extensions_mut().insert(fyrqo::ctx::Prerender);
+    assert!(send(&a, built).1.get("x-fyrqo-cache").is_none());
+}
+
 #[test]
 fn isr_revalidate_path_finds_a_page_however_its_address_is_written() {
     let written = Arc::new(std::sync::Mutex::new(""));
@@ -2375,7 +2393,9 @@ fn a_prerendered_page_with_one_address_names_it_for_its_script() {
         about.page = Some(page(|_| "about".into()));
         let missing = page(|_| "missing".into());
         let a = App::builder().route(about).not_found(missing).options(options).build().unwrap();
-        send(&a, req("GET", path, &[HTML, ("x-fyrqo-prerender", "1")], "")).2
+        let mut asked = req("GET", path, &[HTML], "");
+        asked.extensions_mut().insert(fyrqo::ctx::Prerender);
+        send(&a, asked).2
     };
     let about = html("/about?x=1", None);
     let start = "<html lang=\"en\" dir=\"ltr\" data-fyrqo-page=\"/about\" data-text-size=\"normal\">";

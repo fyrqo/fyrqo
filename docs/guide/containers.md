@@ -27,13 +27,17 @@ export default defineConfig({ plugins: [health()] })
 
 ## Dockerfiles
 
-Leave out of the image what the build makes or installs again:
+Leave out of the image what the build makes or installs again, and what is secret. `COPY . .` would put your `.env`
+files into a layer of the build stage, which stays on the machine that builds and in a build cache you share:
 
 ```text title=".dockerignore"
 node_modules
 dist
 .fyrqo
 .data
+.git
+.env*
+!.env.example
 ```
 
 ### Bun

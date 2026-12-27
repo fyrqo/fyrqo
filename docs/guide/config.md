@@ -814,6 +814,7 @@ These can't be changed, and this is why.
 | `CLOUDFLARE_NOT_FOUND_HANDLING` | `"none"` | A missing file must reach the Worker, which renders your `+404` page. |
 | `CLOUDFLARE_ROUTE_RULES_MAX` | `100` | Cloudflare's own limit on route rules. |
 | `CLOUDFLARE_ROUTE_RULE_LENGTH` | `100` | Cloudflare's own limit on the length of a route rule. |
+| `HOST_DOT_FILES` | `[".htaccess",".nojekyll",".assetsignore"]` | The names by which hosts find their own files. |
 | `CLOUDFLARE_HEADER_RULES_MAX` | `100` | Cloudflare's own limit on the rules of `_headers`. |
 | `VERCEL_STATIC_HEADERS` | `["accept-ranges","access-control-allow-origin","age","cac…` | What Vercel's CDN sends with a static file on its own. The build stops when `headers` removes one of them from a static file, since a Vercel route cannot. |
 | `CLOUDFLARE_CHANNELS_CLASS` | `"FyrqoChannels"` | Renaming a Durable Object class needs a migration, so the name is stable. |
@@ -828,7 +829,6 @@ These can't be changed, and this is why.
 | `PUBSUB_CHANNEL_TOPIC` | `"fyrqo:ch:"` | What every instance of the app subscribes to, on either runtime, so they must agree. An app that shares its broker with others namespaces the topics in its `PubSub` adapter. |
 | `CHANNEL_LOCALS_HEADER` | `"x-fyrqo-channel-locals"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
 | `CHANNEL_VISITOR_HEADER` | `"x-fyrqo-channel-visitor"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
-| `PRERENDER_HEADER` | `"x-fyrqo-prerender"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `CACHE_STATE_HEADER` | `"x-fyrqo-cache"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `ISR_STATES` | `["HIT","STALE","MISS"]` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `ROUTE_HEADER` | `"x-fyrqo-route"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |

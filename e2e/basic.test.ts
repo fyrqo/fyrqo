@@ -238,11 +238,9 @@ test('streaming: an async component shows +loading first; no-JS readers get comp
     await fetch(`${origin}/stream/async`, { headers: { accept: 'text/html' } })
   ).text()
   expect(shell).toContain('Loading the forecast…')
-  const full = await (
-    await fetch(`${origin}/stream/async`, {
-      headers: { accept: 'text/html', 'x-fyrqo-prerender': '1' },
-    })
-  ).text()
+  const { handler } = await import(join(example, 'dist', 'server', 'entry.js'))
+  const asked = new Request(`${origin}/stream/async`, { headers: { accept: 'text/html' } })
+  const full = await (await handler(asked, { prerender: true })).text()
   expect(full).toContain('<p class="forecast">Lisbon: 21°C</p>')
   expect(full).not.toContain('Loading the forecast')
 })
