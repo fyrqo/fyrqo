@@ -4,6 +4,7 @@
  */
 
 import { isRecord } from '#config/guards'
+import { PLAIN_KEY } from '#config/keys-server'
 import type { TlsInfo, TlsPeer } from '#router'
 
 /** A field of an object the host passed, or `undefined`. */
@@ -13,8 +14,18 @@ export function field(o: unknown, key: string): unknown {
 
 /** The host's `env` bindings on a platform, or `undefined` when it has none. */
 export function platformEnv(platform: unknown): Record<string, unknown> | undefined {
-  const env = field(platform, 'env')
+  // By its name, here and below: each request asks, and a look by a name that varies takes several times as long.
+  const env = isRecord(platform) ? platform.env : undefined
   return isRecord(env) ? env : undefined
+}
+
+/**
+ * What an app gets as `ctx.platform`. Fyrqo's server passes one that finds each part when it is read: the app's is an
+ * object of its own fields, which it may copy or look through.
+ */
+export function platformForApp(platform: unknown): unknown {
+  const plain: unknown = isRecord(platform) ? Reflect.get(platform, PLAIN_KEY) : undefined
+  return typeof plain === 'function' ? Reflect.apply(plain, platform, []) : platform
 }
 
 /** Calls `failed` when `response` breaks half-way, on a host that can tell: Fyrqo's server on Bun, Node and Deno. */
@@ -105,6 +116,8 @@ function isTlsPeer(v: unknown): v is TlsPeer {
 
 /** `ctx.tls`: the verified client certificate Fyrqo's server passed (mutual TLS), else none. */
 export function platformTls(platform: unknown): TlsInfo {
-  const peer = field(field(platform, 'tls'), 'peer')
+  const tls = isRecord(platform) ? platform.tls : undefined
+  if (!isRecord(tls)) return NO_PEER
+  const { peer } = tls
   return isTlsPeer(peer) ? { peer } : NO_PEER
 }

@@ -1,6 +1,7 @@
 /** A request as the server has it: what it learns of it on the way, for its answer's headers, the metrics and the logs. */
 import type { TraceContext } from '#config'
 import { plainPath } from '#config/address'
+import { clientLeftError } from '#config/left'
 import type { Observe } from '#config/timing'
 import type { Connection } from './server.ts'
 
@@ -12,7 +13,6 @@ export class Arrival {
   readonly started: number
   /** The request as the app gets it: behind a proxy, for the address its visitor asked for. */
   seen: Request
-  ip: string | undefined
   id: string | undefined
   trace: TraceContext | undefined
   /** When its span began. */
@@ -21,15 +21,31 @@ export class Arrival {
   timed = false
   observe: Observe | undefined
   private address: URL | undefined
-  private plain: string | undefined
+  /** Its path, where the address is a plain one (`#config/address`). */
+  readonly plain: string | undefined
+  /** What a trusted proxy says of the visitor, in place of the connection. */
+  private visitor: { ip: string | undefined } | undefined
 
   constructor(request: Request, connection: Connection | undefined, started: number) {
     this.request = request
     this.seen = request
     this.connection = connection
-    this.ip = connection?.remoteAddress
     this.started = started
     this.plain = plainPath(request.url)
+  }
+
+  /** The visitor's address. Not every host has it at hand, so it is asked for only when something reads it. */
+  get ip(): string | undefined {
+    return this.visitor ? this.visitor.ip : this.connection?.remoteAddress
+  }
+  set ip(ip: string | undefined) {
+    this.visitor = { ip }
+  }
+  /** `ip` for the app: nothing that asks for it goes on for a client that has left. */
+  get clientAddress(): string | undefined {
+    const { ip } = this
+    if (this.connection?.gone) throw clientLeftError()
+    return ip
   }
 
   /** Whether its address is one: hosts build it from `Host`, and one that is not a host leaves none. */

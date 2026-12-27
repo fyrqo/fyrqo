@@ -5,10 +5,11 @@
  */
 import { plainPath } from '#config/address'
 import { LANG } from '#config/defaults'
+import { isLeft } from '#config/left'
 import { normalizedPath, type TrailingSlash, trailingSlash } from '#config/paths'
 import type { Jobs, JobsHost } from '#jobs'
-import type { ServerChannels } from '#realtime/senders'
 import type * as Router from '#router'
+import type { HookRequestContext } from '#router'
 import { requestLocals } from '#router'
 import { unlessError } from '#router/answers'
 import type * as Spec from '#spec'
@@ -17,6 +18,7 @@ import { waitUntil } from './cache.ts'
 import { createCookies } from './cookies.ts'
 import type { I18nRuntime } from './i18n.ts'
 import { envReader } from './jobs.ts'
+import { platformForApp } from './platform.ts'
 import { clientAddress, requestIdOf, type requestObservers } from './request-context.ts'
 import { withHeaders } from './responses.ts'
 import type { LoadedSession } from './session.ts'
@@ -104,11 +106,13 @@ export class Visit {
   /** The context made of this visit: what reports an error of its deferred work. */
   ctx: HookContext | undefined
   /** The context its route got: what a transport of the route reports with. */
-  routed: HookContext | undefined
+  routed: HookRequestContext | undefined
   private readonly host: VisitHost
   private address: URL | undefined
   /** What the app put in place of `ctx.url`. */
   private replaced: URL | undefined
+  /** `ctx.platform`, once something has asked for it. */
+  private shown: unknown
   private jar: Router.Cookies | undefined
   private id: string | undefined
 
@@ -151,6 +155,18 @@ export class Visit {
     this.replaced = value
   }
 
+  get shownPlatform(): unknown {
+    this.shown ??= platformForApp(this.platform)
+    return this.shown
+  }
+  set shownPlatform(platform: unknown) {
+    this.shown = platform
+  }
+  /** The platform that the request goes on with: the host's, unless a hook has put another one in its place. */
+  platformOf(ctx: HookContext): unknown {
+    return ctx === this.ctx ? (this.shown ?? this.platform) : ctx.platform
+  }
+
   /** `ctx.path`: the path without its locale, of the address as it is now. */
   path(): string {
     return this.loc?.path ?? (this.replaced ?? this.address)?.pathname ?? this.pathname
@@ -181,8 +197,16 @@ export class Visit {
     return jobs && (() => jobs.client(this.platform, this.requestId()))
   }
   audit(event: string, details: Record<string, unknown> = {}): void {
-    const ip = clientAddress(this.request, this.platform) ?? null
-    this.host.writeAudit(event, details, this.requestId(), ip, this.locals, this.platform)
+    this.host.writeAudit(event, details, this.requestId(), this.ip(), this.locals, this.platform)
+  }
+  /** The visitor's address for the audit log, which misses no event because its client has left. */
+  private ip(): string | null {
+    try {
+      return clientAddress(this.request, this.platform) ?? null
+    } catch (e) {
+      if (isLeft(e)) return null
+      throw e
+    }
   }
   defer(task: PromiseLike<unknown> | (() => unknown)): void {
     const { host } = this
@@ -211,6 +235,3 @@ export class Visit {
     return this.host.jobs?.cron(this.request, this.platform, envReader(this.platform))
   }
 }
-
-/** The channels of a visit, by its platform. */
-export type ChannelsFor = (platform: unknown) => ServerChannels

@@ -7,10 +7,37 @@
 /** A value that is here, or the promise of one. */
 export type Maybe<T> = T | Promise<T>
 
-/** `next` with `value`: now when it is here. */
-export function whenHere<T, R>(value: Maybe<T>, next: (value: T) => Maybe<R>): Maybe<R> {
-  return value instanceof Promise ? value.then(next) : next(value)
+/**
+ * `next` with `value`: now when it is here. `a`, `b` and `c` go along, for a `next` that would else have to be made for
+ * each request to hold them.
+ */
+export function whenHere<T, R>(value: Maybe<T>, next: (value: T) => Maybe<R>): Maybe<R>
+export function whenHere<T, R, A>(
+  value: Maybe<T>,
+  next: (value: T, a: A) => Maybe<R>,
+  a: A,
+): Maybe<R>
+export function whenHere<T, R, A, B>(
+  value: Maybe<T>,
+  next: (value: T, a: A, b: B) => Maybe<R>,
+  a: A,
+  b: B,
+): Maybe<R>
+export function whenHere<T, R, A, B, C>(
+  value: Maybe<T>,
+  next: (value: T, a: A, b: B, c: C) => Maybe<R>,
+  a: A,
+  b: B,
+  c: C,
+): Maybe<R>
+export function whenHere(value: unknown, next: Next, a?: unknown, b?: unknown, c?: unknown) {
+  return value instanceof Promise ? later(value, next, a, b, c) : next(value, a, b, c)
 }
+type Next = (value: unknown, a: unknown, b: unknown, c: unknown) => unknown
+
+/** Apart from `whenHere`: a function that holds something else makes room for it each time it is called. */
+const later = (value: Promise<unknown>, next: Next, a: unknown, b: unknown, c: unknown) =>
+  value.then((here) => next(here, a, b, c))
 
 /** What `run` gives. When it fails, now or later, what `failed` makes of the error. */
 export function unlessFailed<T>(

@@ -58,46 +58,48 @@ export function rulesOf(options: {
   const base: ResolvedRules = options.cors
     ? { off: [], from: { cors: 'backend.cors' }, cors: options.cors }
     : NO_RULES
-  /** A route's own rules by target, and under them those of the path rules that match, by which do. */
-  const merged = new WeakMap<Ruled, Map<string, ResolvedRules>>()
+  /** The config's rules, by which of them match: `0 3 `. */
   const ofPaths = new Map<string, ResolvedRules>([['', base]])
-  const kept = <K>(
-    all: Map<K, ResolvedRules>,
-    key: K,
-    make: () => ResolvedRules,
-  ): ResolvedRules => {
-    let rules = all.get(key)
+  const rulesAt = (matching: string): ResolvedRules => {
+    let rules = ofPaths.get(matching)
     if (!rules) {
-      rules = make()
-      all.set(key, rules)
+      const which = matching.split(' ')
+      rules = paths
+        .filter((_, i) => which.includes(`${i}`))
+        .reduce((all, p) => overlay(all, p.rules), base)
+      ofPaths.set(matching, rules)
     }
     return rules
   }
-  const own = (all: Map<string, ResolvedRules>, route: Ruled, target: string): ResolvedRules =>
-    kept(all, target, () => {
-      const rules = mergeRules(routeLevels(route, target))
-      if (rules.cors) checkCors(rules.cors)
-      return rules
-    })
+  /**
+   * A route's, by target and by the path rules that match. The same object for all requests with the same rules: what
+   * follows from them is found out once (`route-plan.ts`).
+   */
+  const ofRoutes = new WeakMap<Ruled, Map<string, ResolvedRules>>()
+  const rulesFor = (route: Ruled, target: string, matching: string): ResolvedRules => {
+    const mine = mergeRules(routeLevels(route, target))
+    if (mine.cors) checkCors(mine.cors)
+    const under = rulesAt(matching)
+    return Object.keys(mine.from).length === 0 ? under : overlay(under, mine)
+  }
   return (route, target, path, versioned) => {
     let matching = ''
-    for (const [i, p] of paths.entries())
-      if (pathCovers(p.path, path, versioned)) matching += `${i} `
-    const out = kept(ofPaths, matching, () =>
-      paths
-        .filter((_, i) => matching.split(' ').includes(`${i}`))
-        .reduce((rules, p) => overlay(rules, p.rules), base),
-    )
-    if (!route) return out
-    let all = merged.get(route)
+    if (paths.length > 0)
+      for (const [i, p] of paths.entries())
+        if (pathCovers(p.path, path, versioned)) matching += `${i} `
+    if (!route) return rulesAt(matching)
+    let all = ofRoutes.get(route)
     if (!all) {
       all = new Map()
-      merged.set(route, all)
+      ofRoutes.set(route, all)
     }
-    const mine = own(all, route, target)
-    if (Object.keys(mine.from).length === 0) return out
-    // The same object for all requests with the same rules: what follows from them is found out once (`route-plan.ts`).
-    return kept(all, `${target} ${matching}`, () => overlay(out, mine))
+    const key = matching ? `${target} ${matching}` : target
+    let rules = all.get(key)
+    if (!rules) {
+      rules = rulesFor(route, target, matching)
+      all.set(key, rules)
+    }
+    return rules
   }
 }
 

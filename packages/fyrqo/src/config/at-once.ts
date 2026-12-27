@@ -3,7 +3,7 @@
  * also say at once what they have at once. That is known by the function itself and is no field of anything: an app that
  * wraps a handler and takes its fields along has its own function, which is the one to ask.
  */
-import { AT_ONCE_KEY, COMPRESS_KEY } from './keys.ts'
+import { AT_ONCE_KEY, COMPRESS_KEY } from './keys-server.ts'
 import type { Maybe } from './maybe.ts'
 
 /**

@@ -4,6 +4,7 @@
  * endpoint returns (rather than a `Response`) by `Accept`. The server binds them to each endpoint's context here, so
  * `route()` reads its body with them without depending on the server.
  */
+import { BODY_KEY } from '#config/keys-server'
 
 /**
  * A body type: `type` is its media type (`application/msgpack`), matched without parameters and case aside.
@@ -87,7 +88,20 @@ export function answerFor(response: Response, request: Request): Response | Prom
 }
 
 /** The bodies of buffered responses: what an ETag is computed over. */
-export const bodies = new WeakMap<Response, string | Uint8Array>()
+export const bodies = {
+  get: (response: Whole): Whole[typeof BODY_KEY] => response[BODY_KEY],
+  has: (response: Whole): boolean => response[BODY_KEY] !== undefined,
+  set(response: Whole, body: string | Uint8Array): void {
+    response[BODY_KEY] = body
+  },
+}
+/**
+ * On the answer itself: a map beside it would take longer than the rest of what an endpoint's answer passes here, and
+ * the garbage collector looks through all of it. A built server has this module twice, in the app and around it.
+ */
+interface Whole extends Pick<Response, 'headers'> {
+  [BODY_KEY]?: string | Uint8Array
+}
 
 /** Mark a response as buffered for conditional requests on either runtime. */
 export function buffered(body: string | Uint8Array<ArrayBuffer>, init: ResponseInit): Response {

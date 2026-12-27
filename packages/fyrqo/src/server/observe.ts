@@ -40,6 +40,9 @@ export function observeAs(request: Request, by: Request): void {
   if (record) records.set(request, record)
 }
 
+/** Whether the phases of the request are measured. */
+export const isTimed = (request: Request): boolean => records.get(request)?.timing !== undefined
+
 /** `run`, its time added to `phase` when the request is timed; with no record, `run()` alone, no clock read. */
 export function timed<T>(request: Request, phase: Phase, run: () => Maybe<T>): Maybe<T> {
   const timing = records.get(request)?.timing

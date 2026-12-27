@@ -70,3 +70,9 @@ describe('steps that wait only for what is not here', () => {
     expect(asked).toEqual(list)
   })
 })
+
+test('what goes along with a value reaches the next step, now and later', async () => {
+  const next = (value: string, a: number, b: string, c: boolean) => [value, a, b, c]
+  expect(whenHere('x', next, 1, 'b', true)).toEqual(['x', 1, 'b', true])
+  expect(await whenHere(Promise.resolve('x'), next, 1, 'b', true)).toEqual(['x', 1, 'b', true])
+})

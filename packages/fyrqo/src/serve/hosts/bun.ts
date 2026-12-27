@@ -2,14 +2,15 @@ import cluster from 'node:cluster'
 import { existsSync } from 'node:fs'
 import { ALT_SVC_MAX_AGE } from '#config/defaults'
 import { PEER_HEADER } from '#config/defaults-duoryn'
-import { thenOver, whenHere } from '#config/maybe'
+import { type Maybe, thenOver } from '#config/maybe'
+import { bodies } from '#router/codecs'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { watchBody } from '../failures.ts'
 import type { Files } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
 import type { Memory } from '../profile.ts'
-import { type FyrqoServer, serverWith } from '../server.ts'
+import { type Connection, type FyrqoServer, serverWith } from '../server.ts'
 import {
   drainAndClose,
   isEventStream,
@@ -21,8 +22,9 @@ import {
 import { fileAnswers } from '../static.ts'
 import { type TlsMaterial, tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
-import { isUpgraded, SocketShim, type UpgradeWebSocket, upgradedResponse } from '../websocket.ts'
+import { isUpgraded, type SocketShim } from '../websocket.ts'
 import { cpuClocks } from './allowance.ts'
+import { BunConnection, type BunListener, bunUpgrader } from './bun-connection.ts'
 import { idleLimit, keepAliveSeconds } from './bun-idle.ts'
 import type { BunServer } from './bun-reads.ts'
 import { loadTls } from './certs.ts'
@@ -64,20 +66,7 @@ export const bunFiles: Files = {
   },
 }
 
-/** WebSocket upgrades on Bun: the shim travels as the socket's `data`. */
-export function bunUpgrader(
-  srv: {
-    upgrade(request: Request, options: { data: unknown }): boolean
-  },
-  original?: Request,
-): UpgradeWebSocket {
-  return (request) => {
-    const socket = new SocketShim()
-    if (!srv.upgrade(original ?? request, { data: { fyrqo: socket } }))
-      throw new Error('WebSocket upgrade failed')
-    return { socket, response: upgradedResponse() }
-  }
-}
+export { bunUpgrader }
 
 type BunWs = {
   data: unknown
@@ -147,6 +136,21 @@ class EventStreams {
   }
 }
 
+/** The connection that a server of ours in front has, which says who asks. */
+function visitorBehind(
+  request: Request,
+  srv: Parameters<typeof bunUpgrader>[0],
+  tcp: boolean,
+): Connection {
+  const remoteAddress = request.headers.get(PEER_HEADER) || undefined
+  request.headers.delete(PEER_HEADER)
+  return {
+    remoteAddress,
+    gone: remoteAddress === undefined && tcp,
+    upgradeWebSocket: bunUpgrader(srv, request),
+  }
+}
+
 /** One `Bun.serve` per address, all answering with `server`; an address Bun can't open stops the start, named. */
 function openAll(
   server: FyrqoServer,
@@ -178,37 +182,53 @@ function openAll(
             // Workers share the port; Linux spreads the connections over them.
             ...(worker ? { reusePort: true } : {}),
           }
+    const tcp = address.kind === 'tcp'
+    let listener: BunListener | undefined
+    /** What Bun gets of an answer: none for an upgrade, whose handshake it has answered. */
+    const sent = (
+      response: Response,
+      request: Request,
+      srv: BunServer,
+      spared = false,
+    ): Response | undefined => {
+      if (isUpgraded(response)) return undefined
+      if (!bodies.has(response) && isEventStream(response)) streams.add(request, srv)
+      if (spared) limit.out(request, srv, fileAnswers.has(response))
+      else limit.end(request, srv, fileAnswers.has(response))
+      return response
+    }
+    const sentLater = (answered: Promise<Response>, request: Request, srv: BunServer) =>
+      answered.then(
+        (response) => sent(response, request, srv),
+        (e) => {
+          limit.end(request, srv)
+          throw e
+        },
+      )
     return Bun.serve({
       ...where,
       ...(tls ? { tls: { cert: tls.cert, key: tls.key } } : {}),
       // Not our own limit: Bun would answer with an empty 413 before our check, whose 413 says what the limit is.
       maxRequestBodySize: Math.max(BUN_BODY_BYTES, (opts.limits?.bodyBytes ?? 0) + 1),
       fetch(request, srv) {
-        let upgraded = false
-        let file = false
-        limit.begin(request, srv)
-        const remoteAddress = behind
-          ? request.headers.get(PEER_HEADER) || undefined
-          : srv.requestIP(request)?.address
-        if (behind) request.headers.delete(PEER_HEADER)
-        const answered = (response: Response): Response | undefined => {
-          upgraded = isUpgraded(response)
-          file = fileAnswers.has(response)
-          if (isEventStream(response)) streams.add(request, srv)
-          // Upgraded: Bun has answered the handshake.
-          return upgraded ? undefined : response
+        const spared = limit.spares(request)
+        if (!spared) limit.begin(request, srv)
+        try {
+          let answered: Maybe<Response>
+          if (behind) answered = server.answer(request, visitorBehind(request, srv, tcp))
+          else {
+            listener ??= { srv, tcp, eager: false }
+            const connection = new BunConnection(listener, request)
+            answered = server.answer(request, connection)
+            if (!(answered instanceof Promise)) connection.answered()
+          }
+          if (!(answered instanceof Promise)) return sent(answered, request, srv, spared)
+          if (spared) limit.begin(request, srv)
+          return sentLater(answered, request, srv)
+        } catch (e) {
+          limit.end(request, srv)
+          throw e
         }
-        const connection = {
-          remoteAddress,
-          gone: remoteAddress === undefined && address.kind === 'tcp',
-          upgradeWebSocket: bunUpgrader(srv, request),
-        }
-        return thenOver(
-          () => whenHere(server.answer(request, connection), answered),
-          () => {
-            if (!upgraded) limit.end(request, srv, file)
-          },
-        )
       },
       websocket: bunWebSocket,
     })
@@ -222,6 +242,12 @@ function openAll(
     }
   }
   return opened
+}
+
+/** Bun's own `sleepSync` takes whole milliseconds. Nothing ever wakes this cell. */
+const cell = new Int32Array(new SharedArrayBuffer(4))
+const sleepFor = (ms: number): void => {
+  Atomics.wait(cell, 0, 0, ms)
 }
 
 /** The admin listener (`server.admin`): plain HTTP, the internal endpoints only. */
@@ -351,7 +377,10 @@ export async function serveOn(app: AppLike, opts: Deployed, behind = false): Pro
   const server = serverWith(app, opts, {
     files: bunFiles,
     host: 'bun',
+    // Older ones take the first of the lines for the address. HTTP/3 comes another way.
+    oneHost: Bun.semver.satisfies(Bun.version, '>=1.5.0') && !tls?.http3,
     memory: bunMemory,
+    sleep: sleepFor,
     watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? bunProfiler : undefined,
     cpu: cpuClocks(opts, role.cores, others && { count: role.count, used: others.used }),

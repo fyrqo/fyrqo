@@ -1,6 +1,7 @@
 /** A value carried across `await` within one call: AsyncLocalStorage, where the runtime has it. */
 export interface AsyncContext<T> {
   run<R>(value: T, fn: () => R): R
+  run<R, A>(value: T, fn: (given: A) => R, given: A): R
   getStore(): T | undefined
 }
 

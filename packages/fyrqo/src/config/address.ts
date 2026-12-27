@@ -3,12 +3,15 @@
  * plain, and say their path as they are.
  */
 
-/** The origin of the last plain address, as `URL` writes it: nearly every request to a server has the same. */
+/**
+ * The origin of the last plain address, as `URL` writes it: nearly every request to a server has the same. One with a
+ * comma is none: that is how two `Host` lines may look.
+ */
 let known = ''
 
 const isOrigin = (text: string): boolean => {
   try {
-    return new URL(text).origin === text
+    return !text.includes(',') && new URL(text).origin === text
   } catch {
     return false
   }

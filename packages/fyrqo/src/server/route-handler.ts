@@ -34,7 +34,7 @@ import { waitUntil } from './cache.ts'
 import { NO_ROUTE } from './context.ts'
 import { isResponse, noResponse } from './endpoint-answer.ts'
 import { ANY_ROUTE, type ReportTarget } from './inventory.ts'
-import { timed } from './observe.ts'
+import { isTimed, timed } from './observe.ts'
 import { fromThrown, type PageContext } from './pages.ts'
 import { platformEnv } from './platform.ts'
 import { clientAddress, crossSite, sessionId } from './request-context.ts'
@@ -42,6 +42,9 @@ import { type HttpError, refusal, withHeaders } from './responses.ts'
 import type { securityCode } from './security.ts'
 
 const ENDPOINT_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
+type EndpointMethod = (typeof ENDPOINT_METHODS)[number]
+const known: ReadonlySet<string> = new Set(ENDPOINT_METHODS)
+const isEndpointMethod = (method: string): method is EndpointMethod => known.has(method)
 
 /** The context of a request no route matched (an error page for it): no params, `ctx.route.id` is `null`. */
 export const unrouted = (base: HookContext): RequestContext =>
@@ -210,22 +213,24 @@ function answerEndpoint(
 ): Maybe<Response> {
   const asked = ctx.request.method === 'HEAD' ? 'GET' : ctx.request.method
   // A host may pass any name on as the method, and the module exports more than its handlers.
-  const method = ENDPOINT_METHODS.find((m) => m === asked)
-  const fn = method && mod[method]
+  const fn = isEndpointMethod(asked) ? mod[asked] : undefined
   if (!fn) throw refusal(set, 405, 'Method Not Allowed', { allow: allowOf(mod, page) })
-  if (cache === undefined) return callEndpoint(fn, ctx)
-  return whenHere(callEndpoint(fn, ctx), (response) => {
-    if (response.headers.has('cache-control') || set.has('cache-control')) return response
-    try {
-      response.headers.set('cache-control', cache)
-      return response
-    } catch {
-      // An immutable response (a `fetch()` passed on): a copy takes the header.
-      const copy = new Response(response.body, response)
-      copy.headers.set('cache-control', cache)
-      return copy
-    }
-  })
+  const answer = callEndpoint(fn, ctx)
+  return cache === undefined ? answer : whenHere(answer, cachedAs, cache, set)
+}
+
+/** `response` with the `cache` of its rules, where nobody gave a `Cache-Control`. */
+function cachedAs(response: Response, cache: string, set: Pick<Headers, 'has'>): Response {
+  if (response.headers.has('cache-control') || set.has('cache-control')) return response
+  try {
+    response.headers.set('cache-control', cache)
+    return response
+  } catch {
+    // An immutable response (a `fetch()` passed on): a copy takes the header.
+    const copy = new Response(response.body, response)
+    copy.headers.set('cache-control', cache)
+    return copy
+  }
 }
 
 /** An endpoint's answer, checked against the schema it declares when the app checks responses (in dev, say). */
@@ -239,23 +244,35 @@ export function checkedAnswer(
 ): Maybe<Response> {
   const answer = answerEndpoint(route, mod, ctx, set, cache)
   const { method } = ctx.request
-  const check = method === 'HEAD' ? undefined : app.checkResponse
-  if (!check) return answer
-  return whenHere(answer, (response) =>
-    check(Reflect.get(mod, method), `${method} ${route.pattern}`, response),
-  )
+  const check = app.checkResponse
+  if (!check || method === 'HEAD') return answer
+  return checkedBy(check, answer, Reflect.get(mod, method), `${method} ${route.pattern}`)
 }
+const checkedBy = (
+  check: NonNullable<App['checkResponse']>,
+  answer: Maybe<Response>,
+  handler: unknown,
+  where: string,
+): Maybe<Response> => whenHere(answer, (response) => check(handler, where, response))
 
 function callEndpoint(fn: EndpointHandler, ctx: RequestContext): Maybe<Response> {
-  const call = (): Maybe<unknown> => given(fn(ctx), (out): unknown => out)
-  return whenHere(timed(ctx.request, 'handler', call), (returned) => {
-    const out: unknown = unlessError(returned)
-    if (isResponse(out)) return answerFor(out, ctx.request)
-    // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
-    const codecs = codecsOf(ctx)
-    if (codecs) return codecs.respond(out)
-    throw noResponse(ctx, out)
-  })
+  const returned: Maybe<unknown> = isTimed(ctx.request)
+    ? timedCall(fn, ctx)
+    : given(fn(ctx), asItIs)
+  return whenHere(returned, answerWith, ctx)
+}
+const timedCall = (fn: EndpointHandler, ctx: RequestContext): Maybe<unknown> =>
+  timed(ctx.request, 'handler', () => given(fn(ctx), asItIs))
+const asItIs = (out: unknown): unknown => out
+
+/** What an endpoint returned, as its answer. */
+function answerWith(returned: unknown, ctx: RequestContext): Maybe<Response> {
+  const out: unknown = unlessError(returned)
+  if (isResponse(out)) return answerFor(out, ctx.request)
+  // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
+  const codecs = codecsOf(ctx)
+  if (codecs) return codecs.respond(out)
+  throw noResponse(ctx, out)
 }
 
 /** A channel connection's `before` hooks: the answer of one that refused it, else `undefined`. */

@@ -113,7 +113,7 @@ export interface Platform {
   /** `bun`, `node`, `deno`, or `fetch` (no host: you call the server's `fetch` yourself). */
   host: string
   /** Upgrades the request to a WebSocket (Bun, Deno, Node). */
-  upgradeWebSocket?: import('./websocket.ts').UpgradeWebSocket
+  upgradeWebSocket?: import('./websocket.ts').UpgradeWebSocket | undefined
   /**
    * Between Fyrqo's own parts: what the server wants told of this request (the matched route, the phases), which a
    * Fyrqo app answers in headers the server removes. Set when the metrics, telemetry, logs or `profile` need it.

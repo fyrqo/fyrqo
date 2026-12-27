@@ -15,7 +15,7 @@ export function timingAllowed(profile: Profile | null, request: Request): boolea
   return sameSecret(request.headers.get('authorization') ?? '', `Bearer ${profile.token}`)
 }
 
-/** What the app said of a request, read off its response. */
+/** What the app said of a request, read off its response, which goes on without it. */
 export interface Told {
   response: Response
   /** The matched route's pattern; '' when none matched. */
@@ -25,10 +25,10 @@ export interface Told {
 }
 
 /** The route and phases on `response`, and the response without them: the client never sees either header. */
-export function told(response: Response): Told {
+export function told(response: Response): Told | undefined {
   const route = response.headers.get(ROUTE_HEADER)
   const entries = response.headers.get(TIMING_HEADER)
-  if (route === null && entries === null) return { response, route: '', entries: '' }
+  if (route === null && entries === null) return undefined
   let out = response
   try {
     out.headers.delete(ROUTE_HEADER)

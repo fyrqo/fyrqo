@@ -12,6 +12,13 @@ export interface IdleLimit {
   begin(request: Request, srv: BunServer): void
   /** The answer is about to go out, a `file` or another: after it, the client may not be silent for long. */
   end(request: Request, srv: BunServer, file?: boolean): void
+  /**
+   * Whether a request that is answered at once needs neither: nobody waits, for a body or for the app, and Bun begins
+   * each request with the limit that `end` would set. `out` in place of `end` then.
+   */
+  spares(request: Request): boolean
+  /** The same as `end` for a request that was spared. */
+  out(request: Request, srv: BunServer, file: boolean): void
 }
 
 /** The longest limit Bun takes, in seconds. */
@@ -29,6 +36,9 @@ const RENEWED = 12
 const SLOWEST = 16 * 1024
 /** Bytes of a body that Bun always reads at once. It takes the first MiB before the app asks for it. */
 const SMALL = 512 * 1024
+
+/** Answers to look at together: each look costs a little, and a request that is over should not be kept for long. */
+const MANY = 32
 
 /** The size of a request's body by its headers. Asking for `request.body` would make a stream. */
 function bodySize(request: Request): number {
@@ -79,6 +89,15 @@ export function idleLimit(limits: Deployed['limits'], idle: number, secure: bool
     clearInterval(checks)
     checks = undefined
   }
+  /** Has the limit of an answer renewed for as long as it goes out. */
+  const follow = (request: Request, srv: BunServer, file: boolean): void => {
+    if (idle === 0) return
+    if (file) files.push(request)
+    else answered.push(request)
+    if (checks) return
+    checks = setInterval(check, CHECK, srv)
+    checks.unref()
+  }
   return {
     begin(request, srv) {
       if (answered.length + files.length > 0) look(srv)
@@ -94,12 +113,12 @@ export function idleLimit(limits: Deployed['limits'], idle: number, secure: bool
       // The client may still send a body that nobody reads: it gets the time that takes.
       const rest = Math.min(Math.ceil(size / SLOWEST), forBody || LONGEST)
       srv.timeout(request, idle && Math.max(idle, rest))
-      if (idle === 0) return
-      if (file) files.push(request)
-      else answered.push(request)
-      if (checks) return
-      checks = setInterval(check, CHECK, srv)
-      checks.unref()
+      follow(request, srv, file)
+    },
+    spares: (request) => !secure && (request.method === 'GET' || request.method === 'HEAD'),
+    out(request, srv, file) {
+      if (answered.length + files.length >= MANY) look(srv)
+      follow(request, srv, file)
     },
   }
 }
