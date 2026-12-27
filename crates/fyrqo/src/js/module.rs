@@ -8,22 +8,22 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
 
-/// A constant of a module.
+/// A constant of a module: a value, or a `Map` or a `Set` that nothing changes.
 #[derive(Default)]
-pub struct Constant(OnceLock<Value>);
+pub struct Constant<T = Value>(OnceLock<T>);
 
 // Wasm is single-threaded.
 #[cfg(target_arch = "wasm32")]
-unsafe impl Sync for Constant {}
+unsafe impl<T> Sync for Constant<T> {}
 
-impl Constant {
-    pub const fn new() -> Constant {
+impl<T> Constant<T> {
+    pub const fn new() -> Constant<T> {
         Constant(OnceLock::new())
     }
 
     /// A constant that is written out (`['a', 'b']`): made when it is first read, which no code can tell from a start.
     #[inline]
-    pub fn data(&self, make: fn() -> Value) -> &Value {
+    pub fn data(&self, make: fn() -> T) -> &T {
         self.0.get_or_init(make)
     }
 
@@ -32,7 +32,7 @@ impl Constant {
     /// # Errors
     /// A `ReferenceError` before that, which a circle of imports can ask for.
     #[inline]
-    pub fn read(&self, name: &str) -> crate::Result<&Value> {
+    pub fn read(&self, name: &str) -> crate::Result<&T> {
         match self.0.get() {
             Some(value) => Ok(value),
             None => Err(thrown("ReferenceError", format!("Cannot access '{name}' before initialization"))),
@@ -40,7 +40,7 @@ impl Constant {
     }
 
     /// `const name = value`.
-    pub fn set(&self, value: Value) {
+    pub fn set(&self, value: T) {
         // The top level runs again after a panic: the first value stays, as it may be in use.
         let _ = self.0.set(value);
     }

@@ -39,6 +39,7 @@ import { foreign, hasInstead, LANGUAGE, lacking, lacks } from '../targets/rules/
 import { inherited, notPortableMethod, notWaitedFor, VALUES } from '../targets/rules/values.ts'
 import { ANSWERS, leavingNames, outcomes } from './answers.ts'
 import { envBinding } from './bindings.ts'
+import { collectionCall, collectionMember, collectionValue, declared } from './collections.ts'
 import { connMember } from './connections.ts'
 import { logged } from './console.ts'
 import { ctxIn, ctxMember, ctxName, givenGet } from './context.ts'
@@ -60,7 +61,7 @@ import { growing } from './growing.ts'
 import { pageLocale } from './i18n.ts'
 import { isFresh, isPlain, knownOf } from './known.ts'
 import { browserOnly, changesLater } from './later.ts'
-import { lettersIn } from './letters.ts'
+import { keeping, keptIn } from './loop-reads.ts'
 import {
   BINDING_RESULTS,
   contextMember,
@@ -77,7 +78,7 @@ import {
   unwrapChain,
   withContextFields,
 } from './members.ts'
-import { ident, isLocalized, lettersOf, variable } from './names.ts'
+import { ident, isLocalized, keptOf, variable } from './names.ts'
 import { isFn, LOOPS, literal, namesIn } from './nodes.ts'
 import { chainOf, specialIn } from './outline.ts'
 import { jsx } from './pages.ts'
@@ -94,6 +95,7 @@ import {
 } from './request.ts'
 import { answers, responseOf } from './responses.ts'
 import { BESIDE } from './rules/beside.ts'
+import { COLLECTIONS } from './rules/collections.ts'
 import { COMPONENTS, CONTEXT } from './rules/context.ts'
 import { FETCH } from './rules/fetch.ts'
 import { STORES } from './rules/stores.ts'
@@ -185,8 +187,10 @@ export type Binding =
   | { kind: 'store'; variable: string; shape: StoreShape }
   /** Inside a store's computeds, getters and actions: one of its own names, over its slots (`__s`). */
   | { kind: 'storeLocal'; member: StoreMember }
-  /** Not of the app: a variable for what a loop finds out about the text that `of` holds (`letters.ts`). */
-  | { kind: 'letters'; variable: string; of: Binding }
+  /** A `Map` or a `Set` of this function (`collections.ts`), or the one of a module with the name `shared`. */
+  | { kind: 'collection'; is: 'Map' | 'Set'; variable: string; shared?: string }
+  /** Not of the app: a variable for what a loop finds out about the value that `of` holds (`loop-reads.ts`). */
+  | { kind: 'kept'; variable: string; of: Binding }
   | { kind: 'type' }
 
 export class Scope {
@@ -346,7 +350,7 @@ export class Emitter {
   /** The calls of `error()`, `notFound()` and `redirect()` whose answer is not lost: see `keep`. */
   private kept = new Set<AnyNode>()
   /** The calls whose iterator goes no further than the loop, the spread or the pattern that reads it. */
-  private iterated = new Set<AnyNode>()
+  iterated = new Set<AnyNode>()
   /** The calls of async functions whose promise something waits for: see `waits`. */
   private waited = new Set<AnyNode>()
   /** The declarators whose text a loop adds to: see `growing.ts`. */
@@ -354,13 +358,13 @@ export class Emitter {
   /** The declarators whose variables hold only numbers: see `counting.ts`. */
   private counted: ReturnType<typeof counting> | undefined
   /** The statements of the function. */
-  private body: Node[] | undefined
+  body: Node[] | undefined
   /** The variables the function returns or throws, read at its first block. */
   private leaving: Set<unknown> | undefined
   /** The parts of chains being emitted: what is refused in one stays with the whole chain, not by itself. */
   private links = new Set<AnyNode>()
   /** The expression of a statement, whose value nobody takes. */
-  private unused: Node | undefined
+  unused: Node | undefined
   /** The function calls one of the app, or renders a component: so it may be on its way to itself. */
   calls = false
   constructor(
@@ -368,13 +372,13 @@ export class Emitter {
     readonly fn: FnState,
   ) {}
 
+  changesLater(name: string, made: Node): boolean {
+    return changesLater(name, made, this.body ?? [])
+  }
+
   /** An emitter for work that runs apart from the function, such as what `ctx.defer` takes. */
   task(): Emitter {
     return new Emitter(this.ctx, { async: true, ret: [{ kind: 'fn' }], island: false })
-  }
-
-  changesLater(name: string, made: Node): boolean {
-    return changesLater(name, made, this.body ?? [])
   }
 
   fail(node: Node, refusal: Refusal): never {
@@ -479,13 +483,14 @@ export class Emitter {
     const e = unwrapTs(node)
     const known = knownOf(e, scope)
     const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
-    return { value: b?.kind === 'value' ? this.named(e, b) : this.value(node, scope), known }
+    return { value: b?.kind === 'value' ? this.named(e, b, scope) : this.value(node, scope), known }
   }
 
   /** The value that the name `e` holds. */
-  private named(e: Node, b: Extract<Binding, { kind: 'value' }>): Value {
+  private named(e: Node, b: Extract<Binding, { kind: 'value' }>, scope: Scope): Value {
     if (isLocalized(b.at)) pageLocale(this, e, e.name)
-    return { op: 'name', place: b.at, changes: b.mutable === true, at: e.start }
+    const counted = keptOf('number', e.name, scope)
+    return { op: 'name', place: b.at, changes: b.mutable === true, counted, at: e.start }
   }
 
   /** What the code says at `node`, for the message of an error: `user.name`. */
@@ -630,6 +635,8 @@ export class Emitter {
       case 'NewExpression': {
         const error = this.failureOf(e, scope)
         if (error) return { op: 'error', error, at: e.start }
+        const all = this.ctx.typed ? undefined : collectionValue(this, e, scope)
+        if (all !== undefined) return leaf(all)
         const response = this.ctx.typed && responseValue(this, e, scope)
         if (response) return response
         if (e.callee.type === 'Identifier' && e.callee.name === 'Date') this.fail(e, VALUES.date())
@@ -681,7 +688,7 @@ export class Emitter {
     }
     switch (b.kind) {
       case 'value': {
-        const value = this.named(e, b)
+        const value = this.named(e, b, scope)
         return isPartial(b.shape) ? this.fail(e, VALUES.notCopied(name)) : value
       }
       case 'signal':
@@ -696,6 +703,8 @@ export class Emitter {
       case 'stays':
         if (b.why) throw b.why
         return this.fail(e, b.shared ?? BESIDE.constant(name))
+      case 'collection':
+        return leaf(collectionValue(this, e, scope) ?? '')
       case 'closure':
         return this.fail(e, LANGUAGE.functionName(name))
       case 'field':
@@ -766,14 +775,15 @@ export class Emitter {
     if (why !== undefined) this.fail(e, why)
   }
 
-  private letters(of: Node, scope: Scope): string | undefined {
-    return of.type === 'Identifier' ? lettersOf(of.name, scope) : undefined
+  private items(of: Node, scope: Scope): string | undefined {
+    return of.type === 'Identifier' ? keptOf('items', of.name, scope) : undefined
   }
 
   private member(e: Node, scope: Scope): Value {
     const part = this.ctx.typed && requestPart(e, scope)
     if (part) return part
-    const stored = storeMember(this, e, scope)
+    const stored =
+      storeMember(this, e, scope) ?? (this.ctx.typed ? undefined : collectionMember(this, e, scope))
     if (stored !== undefined) return leaf(stored)
     notAsObject(this, e.object, scope)
     this.checkMember(e, scope)
@@ -808,15 +818,15 @@ export class Emitter {
       const why = inherited(prop)
       if (why) this.fail(e.property, why)
       const { value, known } = this.link(obj, e.optional, scope, e)
-      const letters = prop === 'length' ? this.letters(obj, scope) : undefined
-      return { op: 'field', of: value, known, name: prop, letters, at: e.property.start }
+      const items = prop === 'length' ? this.items(obj, scope) : undefined
+      return { op: 'field', of: value, known, name: prop, items, at: e.property.start }
     }
     const why = inherited(memberName(e) ?? '')
     if (why) this.fail(e.property, why)
     const { value, known } = this.link(obj, e.optional, scope, e)
     const index = this.value(e.property, scope)
-    const letters = this.letters(obj, scope)
-    return { op: 'item', of: value, known, index, letters, at: e.property.start }
+    const items = this.items(obj, scope)
+    return { op: 'item', of: value, known, index, items, at: e.property.start }
   }
 
   private args(e: Node, scope: Scope): Value[] {
@@ -862,7 +872,8 @@ export class Emitter {
     if (e.optional === true) this.fail(e, LANGUAGE.optionalCall())
     const part = this.ctx.typed && (requestCall(e, scope) ?? cookieCall(this, e, scope))
     if (part) return part
-    const stored = storeCall(this, e, scope)
+    const stored =
+      storeCall(this, e, scope) ?? (this.ctx.typed ? undefined : collectionCall(this, e, scope))
     if (stored !== undefined) return leaf(stored)
     // Plain function calls.
     if (callee.type === 'Identifier') {
@@ -1053,8 +1064,10 @@ export class Emitter {
       // Its value is taken here, and JavaScript takes it when somebody reads it.
       for (const read of namesIn(f)) {
         const b = scope.get(read)
-        if (b?.kind === 'value' && b.mutable && changesLater(read, f, this.body ?? [], browserOnly))
-          this.fail(e, CONTEXT.deferChanges(read, true))
+        const all = b?.kind === 'collection' && !b.shared
+        if (!all && !(b?.kind === 'value' && b.mutable)) continue
+        if (changesLater(read, f, this.body ?? [], browserOnly))
+          this.fail(e, all ? COLLECTIONS.later(read) : CONTEXT.deferChanges(read, true))
       }
       return this.fnBodyValue(f, scope)
     }
@@ -1191,7 +1204,7 @@ export class Emitter {
    * Stops the build on a value the Rust build knows it cannot iterate. The types are not known here, so
    * the rest is checked when the code runs (`fyrqo::js::iterable` throws, as JavaScript does).
    */
-  private checkIterable(node: Node, scope: Scope): void {
+  checkIterable(node: Node, scope: Scope): void {
     const e = unwrapTs(node)
     // The iterator of `xs.entries()` goes no further than this, also as one side of `xs?.entries() ?? []`.
     this.iterated.add(e)
@@ -1587,7 +1600,9 @@ export class Emitter {
       return this.bind(d.id, { op: 'undefined' }, scope, { mutable: true })
     }
     const init = unwrapTs(withContextFields(d.init, scope))
-    const used = this.storeDecl(d.id, init, scope)
+    const used =
+      this.storeDecl(d.id, init, scope) ??
+      (this.ctx.typed || kind === 'var' ? undefined : declared(this, d.id, init, scope))
     if (used !== undefined) return [{ op: 'rust', code: used }]
     const name: string | undefined = d.id.type === 'Identifier' ? d.id.name : undefined
     if (name !== undefined && isFn(init)) {
@@ -1705,13 +1720,13 @@ export class Emitter {
     const loop: Breakable = { label: undefined, loop: true, name, updates }
     if (s.type === 'ForOfStatement') return this.forOf(s, loop, scope)
     if (this.ctx.typed) return this.counts(s, loop, scope)
-    const read = lettersIn(s, scope)
-    if (read.length === 0) return this.counts(s, loop, scope)
+    const kept = keptIn(s, scope)
+    if (kept.length === 0) return this.counts(s, loop, scope)
     const inner = scope.child()
-    const keeps = read.map(({ name, of }): Step => {
-      const variable = this.uid('__letters')
-      inner.set(`\0letters:${name}`, { kind: 'letters', variable, of })
-      return { op: 'keep', name: variable, value: leaf('fyrqo::js::Letters::default()') }
+    const keeps = kept.map(({ name, as, of }): Step => {
+      const variable = this.uid(`__${as}`)
+      inner.set(`\0${as}:${name}`, { kind: 'kept', variable, of })
+      return { op: 'rust', code: keeping(as, variable, of.at) }
     })
     return { op: 'block', steps: [...keeps, this.counts(s, loop, inner)] }
   }
@@ -1733,9 +1748,13 @@ export class Emitter {
   private forOf(s: Node, loop: Breakable, scope: Scope): Step {
     if (s.await) this.fail(s, LANGUAGE.forAwait())
     const inner = scope.child()
+    // Without `const` or `let` the loop leaves its last item in a variable that is there already.
+    const own = s.left.type === 'VariableDeclaration' ? s.left : undefined
+    const outer = own?.kind === 'var' && patternNames(own.declarations[0].id, [])
+    if (!own || (outer && outer.some((name) => isOuter(inner, name))))
+      this.fail(s.left, LANGUAGE.loopVariable())
     const item = this.uid('__it')
-    const decl = s.left.type === 'VariableDeclaration' ? s.left.declarations[0].id : s.left
-    const takes = this.bind(decl, held(item), inner)
+    const takes = this.bind(own.declarations[0].id, held(item), inner)
     const helpers = { list: this.uid('__arr'), item, index: undefined }
     const steps = this.inside(loop, () => this.inner(s.body, inner))
     this.checkIterable(s.right, scope)

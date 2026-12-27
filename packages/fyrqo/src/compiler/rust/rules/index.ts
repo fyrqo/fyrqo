@@ -2,6 +2,7 @@
 import type { Rule, Say } from '../../targets/rule.ts'
 import { LANGUAGE, lackingRules } from '../../targets/rules/language.ts'
 import { methodRuleList, VALUES } from '../../targets/rules/values.ts'
+import { COLLECTIONS } from './collections.ts'
 import { COMPILED } from './compiled.ts'
 import { COMPONENTS, CONTEXT } from './context.ts'
 import { FETCH } from './fetch.ts'
@@ -21,7 +22,7 @@ export const RUST_RULES: readonly RuleArea[] = [
   { title: 'Language', rules: [...COMPILED.language, ...rulesIn(LANGUAGE), ...lackingRules()] },
   {
     title: 'Values and methods',
-    rules: [...COMPILED.values, ...rulesIn(VALUES), ...methodRuleList()],
+    rules: [...COMPILED.values, ...rulesIn(COLLECTIONS), ...rulesIn(VALUES), ...methodRuleList()],
   },
   { title: 'Files, hooks and route options', rules: [...COMPILED.files, ...rulesIn(MODULES)] },
   {

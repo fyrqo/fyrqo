@@ -2,6 +2,7 @@
  * Random programs that count in loops, for the comparison of both runtimes (`rust-parity-values.ts`). The Rust build
  * keeps a variable that holds nothing but numbers in another way than one that may hold anything, so these calculate with
  * both, with numbers where the two could differ (`-0`, `NaN`, past 2^53), and leave their loops in every way there is.
+ * What they read by position is a list, a text or neither, and most of it stays the same as long as a loop runs.
  */
 import { random } from './parity-programs.ts'
 
@@ -21,6 +22,12 @@ const LITERALS = [
 ]
 /** What a program gets, which may be anything. */
 const GIVEN = ['d.n', 'd.m', 'd.i', 'd.a', 'd.s', 'd.xs.length', 'd.s.length']
+/** What `list` and `text` hold: values that a loop reads by position. */
+const HELD = {
+  list: ['d.xs', 'd.xs', "[1, -0, '3', null, 2.5]", 'd.s', 'd.a'],
+  text: ['d.s', "d.s + ',a'", '`${d.s}é,日`', "'a,b' + d.t", 'd.n'],
+} as const
+const LETTERS = ["','", "'a'", "'é'", "''", "'1'"]
 const MATH = [
   'Math.floor',
   'Math.ceil',
@@ -55,6 +62,7 @@ export class Loops {
     const kind = this.next()
     if (kind < 0.7) return `(${one()} ${this.pick(['+', '-', '*', '/', '%', '%'])} ${one()})`
     if (kind < 0.85) return `${this.pick(MATH)}(${one()})`
+    if (kind < 0.88) return `(limit ${this.pick(['-', '*', '%'])} ${one()})`
     if (kind < 0.9) return `Math.max(${one()}, ${one()})`
     return kind < 0.95 ? `(-(${one()}))` : `(${this.test(vars, depth - 1)} ? ${one()} : ${one()})`
   }
@@ -68,7 +76,19 @@ export class Loops {
     return kind < 0.3 ? this.number(vars, 1) : this.compared(vars)
   }
 
+  /** An item of what is held, at a position that is a number, whole or not. */
+  private item(vars: readonly string[]): string {
+    const at = this.chance(0.7) ? this.pick(vars) : this.number(vars, 1)
+    return `${this.pick(['list', 'text'])}[${at}]`
+  }
+
   private compared(vars: readonly string[]): string {
+    const kind = this.next()
+    if (kind < 0.12) return `${this.item(vars)} ${this.pick(['===', '!=='])} ${this.pick(LETTERS)}`
+    if (kind < 0.24) {
+      const other = this.pick(['limit', 'text.length', 'list.length'])
+      return `${this.pick(vars)} ${this.pick(ORDER)} ${other}`
+    }
     return `${this.number(vars, 1)} ${this.pick(ORDER)} ${this.number(vars, 1)}`
   }
 
@@ -80,8 +100,11 @@ export class Loops {
       return `${this.pick(['a', 'b', 'x'])} ${this.pick(['=', '+=', '-=', '*=', '/=', '%='])} ${this.number(vars)};`
     if (kind < 0.3) return `${this.pick([...vars, 'x'])}${this.pick(['++', '--'])};`
     if (kind < 0.4) return `x = ${this.pick([...GIVEN, ...vars])};`
-    if (kind < 0.45) return `x = d.s[${this.pick(vars)}] ?? d.xs[${this.pick(vars)}];`
-    if (kind < 0.46) return `x = await later(${this.pick(vars)});`
+    if (kind < 0.42) return `x = d.s[${this.pick(vars)}] ?? d.xs[${this.pick(vars)}];`
+    if (kind < 0.44) return `x = ${this.item(vars)};`
+    if (kind < 0.47) return `sum += ${this.item(vars)}${this.pick(['', ' ?? 0', ' ?? 1.5'])};`
+    if (kind < 0.475) return `${this.pick(['limit', 'text', 'list'])} = ${this.pick(GIVEN)};`
+    if (kind < 0.485) return `x = await later(${this.pick(vars)});`
     if (kind < 0.55 || depth === 0) return `s += ${this.pick([...vars, 'x'])} + ' ';`
     if (kind < 0.7) {
       const to = this.chance(0.3) ? ` ${this.pick(loops)}` : ''
@@ -95,8 +118,9 @@ export class Loops {
       return `switch (${this.number(vars)} % 3) { ${cases.join(' ')} default: ${inside()} }`
     }
     if (kind < 0.92) {
+      // Its message is the engine's own when a value is missing.
       const last = this.chance(0.4) ? ` finally { ${inside()} }` : ''
-      return `try { ${inside()} if (${this.test(vars)}) throw new Error('e'); ${inside()} } catch (e) { s += e.message; ${inside()} }${last}`
+      return `try { ${inside()} if (${this.test(vars)}) throw new Error('e'); ${inside()} } catch (e) { s += e.name; ${inside()} }${last}`
     }
     return this.loop(vars, loops, depth - 1)
   }
@@ -121,8 +145,9 @@ export class Loops {
   /** A random program: the body of a function over a value `d`, as those of `parity-programs.ts`. */
   program(): string {
     const [a, b] = [this.pick(LITERALS), this.pick(LITERALS)]
-    const start = `let left = 40; let a = ${a}; let b = ${b}; let x = ${this.pick(GIVEN)}; let s = '';`
+    const start = `let left = 40; let a = ${a}; let b = ${b}; let x = ${this.pick(GIVEN)}; let s = ''; let sum = ${this.pick(['0', "''", 'd.a'])};`
+    const held = `let limit = ${this.pick(GIVEN)}; let list = ${this.pick(HELD.list)}; let text = ${this.pick(HELD.text)};`
     const loops = [0, 1].map(() => this.loop(['a', 'b'], [], 2))
-    return `${start}\n${loops.join('\n')}\nreturn [left, a, b, x, s]`
+    return `${start}\n${held}\n${loops.join('\n')}\nreturn [left, a, b, x, s, sum]`
   }
 }

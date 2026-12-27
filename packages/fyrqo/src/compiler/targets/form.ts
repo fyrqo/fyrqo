@@ -74,8 +74,11 @@ export type Value =
   | { op: 'boolean'; value: boolean }
   | { op: 'number'; value: number }
   | { op: 'text'; value: string }
-  /** `changes`: it may hold another value later, also while what reads it runs. */
-  | { op: 'name'; place: Place; changes: boolean; at: number }
+  /**
+   * `changes`: it may hold another value later, also while what reads it runs. `counted`: a variable for the number it
+   * is, which a loop that does not change it has found out.
+   */
+  | { op: 'name'; place: Place; changes: boolean; counted?: string | undefined; at: number }
   /** A helper variable, which holds one value. `last`: nothing reads it after this. */
   | { op: 'helper'; name: string; last: boolean }
   /** The position of an item, which a loop counts in the helper `name`. */
@@ -91,24 +94,24 @@ export type Value =
   | { op: 'list'; items: readonly Item[]; at: number }
   | { op: 'record'; parts: readonly RecordPart[]; at: number }
   /**
-   * `of.name`. It throws when `of` may be missing, and is. `at`: of the name. `letters`: a variable for what a loop that
-   * reads the length again and again finds out about a text, which is the same one each time.
+   * `of.name`. It throws when `of` may be missing, and is. `at`: of the name. `items`: a variable for what a loop that
+   * reads the length again and again has found out about `of`, which stays the same.
    */
   | {
       op: 'field'
       of: Value
       known: Known | undefined
       name: string
-      letters?: string | undefined
+      items?: string | undefined
       at: number
     }
-  /** `of[index]`. `at`: of the index. `letters`: as of a field. */
+  /** `of[index]`. `at`: of the index. `items`: as of a field. */
   | {
       op: 'item'
       of: Value
       known: Known | undefined
       index: Value
-      letters?: string | undefined
+      items?: string | undefined
       at: number
     }
   /** `a?.b.c` as a whole: `undefined` as soon as a `maybe` in it with its label finds nothing. */

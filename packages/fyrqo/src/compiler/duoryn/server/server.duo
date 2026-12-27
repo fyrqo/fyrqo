@@ -505,8 +505,8 @@ fn listed(value: Json, texts: Bool) -> Json {
 
 fn issue(path: Text, message: Text) -> List<Issue> { return [Issue { path: path, message: message }] }
 
-/// The fields of a schema on an object. `check` has the check of each by its place in `fields`, and of all others behind.
-fn checkFields(value: Json, path: Text, found: Int, texts: Bool, fields: List<Field>, strict: Bool, more: Bool, check: fn(Int, Json, Text, Int, Bool) -> Checked) -> Checked {
+/// The fields of a schema on an object, and in `needs` those that only have to be there. `check` has the check of each by its place in `fields`, and of all others behind.
+fn checkFields(value: Json, path: Text, found: Int, texts: Bool, fields: List<Field>, needs: List<Text>, strict: Bool, more: Bool, check: fn(Int, Json, Text, Int, Bool) -> Checked) -> Checked {
     match value {
         Fields(names, values) {
             var outNames = emptyList<Text>()
@@ -530,6 +530,9 @@ fn checkFields(value: Json, path: Text, found: Int, texts: Bool, fields: List<Fi
                         None { if field.required { issues += issue(path + "/" + field.name, "Required") } }
                     }
                 }
+            }
+            for name in needs {
+                if found + issues.len < MOST_ISSUES && !names.contains(name) { issues += issue(path + "/" + name, "Required") }
             }
             for i in 0..names.len {
                 if found + issues.len >= MOST_ISSUES { break }

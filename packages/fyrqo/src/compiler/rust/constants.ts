@@ -8,9 +8,12 @@
 import { isNode, unwrapTs } from '../ast.ts'
 import { PortableError } from '../targets/errors.ts'
 import type { Kept } from '../targets/form.ts'
+import { madeBy, making } from './collections.ts'
 import { type Binding, type EmitContext, Emitter, type Node, rustStr, Scope } from './emit.ts'
 import { knownOf } from './known.ts'
+import type { ModuleScan } from './module.ts'
 import { OWN, rustName } from './names.ts'
+import { importOf } from './reexports.ts'
 import { MODULES } from './rules/modules.ts'
 import { dataJson } from './tables.ts'
 
@@ -79,13 +82,16 @@ function keep(init: Node | null | undefined): Keep {
   return kind === 'text' || kind === 'list' || kind === 'object' ? 'data' : 'inline'
 }
 
-/** What code reads a constant of the module `module` as. */
+/** What code reads a constant of a module as. */
 export function constantBinding(
-  module: string,
+  scan: ModuleScan,
   name: string,
   init: Node | null | undefined,
 ): Binding {
-  const path = `super::${module}::k_${rustName(name)}`
+  const path = `super::${scan.rust}::k_${rustName(name)}`
+  const own = { get: (of: string) => scan.locals.get(of) ?? importOf(scan, of) }
+  const is = init && madeBy(init, own)
+  if (is) return { kind: 'collection', is, variable: `${path}()?`, shared: name }
   const kept = keep(init)
   const known =
     init && (kept === 'inline' || kept === 'data') ? knownOf(init, new Scope()) : undefined
@@ -160,6 +166,15 @@ export class TopLevel {
   /** `const name = init`. */
   constant(name: string, init: Node | null | undefined): string[] {
     const [fn, cell] = [`k_${rustName(name)}`, `K_${rustName(name)}`]
+    const is = init && madeBy(init, this.scope)
+    if (is) {
+      const em = new Emitter(this.ctx, { async: false, ret: [{ kind: 'fn' }], island: false })
+      this.steps.push(`${cell}.set(${making(em, init, is, this.scope.child())});`)
+      return [
+        `pub static ${cell}: fyrqo::js::Constant<fyrqo::js::Keyed> = fyrqo::js::Constant::new();`,
+        `pub fn ${fn}() -> fyrqo::Result<&'static fyrqo::js::Keyed> { load()?; ${cell}.read(${rustStr(name)}) }`,
+      ]
+    }
     const kept = keep(init)
     const value = this.value(init, kept === 'localized')
     const one = `pub static ${cell}: fyrqo::js::Constant = fyrqo::js::Constant::new();`

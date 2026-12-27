@@ -47,8 +47,16 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       'return json(number(n))',
     ],
     ['`.toLocaleString()`', 'return json(n.toLocaleString())', 'return json(number(n))'],
-    ['`new Map()`', 'const m = new Map(); return json(m)', "const m = {}; return json(m['a'])"],
-    ['`new Set()`', 'const s = new Set(xs); return json(s)', 'return json(xs.includes(1))'],
+    [
+      '`m` is a `Map`',
+      'const m = new Map(); return json(m)',
+      'const m = new Map(); return json([...m])',
+    ],
+    [
+      '`s` is a `Set`',
+      'const s = new Set(xs); return json(s)',
+      'const s = new Set(xs); return json([...s])',
+    ],
     ['`Object.assign()`', 'return json(Object.assign({}, o))', 'return json({ ...o, c: 3 })'],
     [
       '`Object.freeze()`',
@@ -79,6 +87,16 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       '`for … in`',
       'for (const key in o) return json(key)',
       'for (const key of Object.keys(o)) return json(key)',
+    ],
+    [
+      'A `for…of` loop needs a variable of its own',
+      'let last = 0; for (last of xs) {} return json(last)',
+      'let last = 0; for (const x of xs) last = x; return json(last)',
+    ],
+    [
+      'A `for…of` loop needs a variable of its own',
+      'var last = 0; for (var last of xs) {} return json(last)',
+      'for (var x of xs) if (x > 1) return json(x); return json(0)',
     ],
     [
       'needs an inline arrow function: `xs.filter((x) => …)`',
