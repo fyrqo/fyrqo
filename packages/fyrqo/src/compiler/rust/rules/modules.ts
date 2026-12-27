@@ -167,6 +167,46 @@ export const MODULES = {
     (name: string) =>
       `Name each hook in \`${name}\`: \`export const ${name} = [auth, background(audit)]\`, each a function of this module.`,
   ),
+  optionConst: refused(
+    'an option of a route that is not a `const`',
+    inEndpoint(
+      "import { json } from 'fyrqo/server'\nexport let rateLimit = { limit: 5, window: 60 }\nexport const GET = () => json({})",
+    ),
+    (name: string) =>
+      `The build reads \`${name}\` where it is written: \`export const ${name} = …\`, not a \`let\` or a function.`,
+  ),
+  optionLast: refused(
+    'a spread, a computed key or the same key after an option of `route()`',
+    inEndpoint(
+      "import { json } from 'fyrqo/server'\nimport { route } from 'fyrqo/openapi'\nconst check = () => {}\nconst more = { summary: 'Prices' }\nexport const GET = route({ before: [check], ...more }, async () => json({}))",
+    ),
+    (name: string) =>
+      `This may replace \`${name}\`, which the build reads where it is written. Write \`${name}\` after it, once.`,
+  ),
+  ownFunction: refused(
+    "a function of the app with the name of one of Fyrqo's",
+    inEndpoint(
+      "import { json } from 'fyrqo/server'\nconst route = (_: unknown, handler: () => unknown) => handler\nexport const GET = route({}, () => json({}))",
+    ),
+    (name: string, from: string) =>
+      `The build reads \`${name}()\` as the one of ${from}, and this is another one. Give it another name, or import \`${name}\` from ${from}.`,
+  ),
+  hooksChanged: refused(
+    'a list of hooks that is used elsewhere in its file',
+    inEndpoint(
+      "import { json } from 'fyrqo/server'\nconst check = () => {}\nexport const before = [check]\nconst count = before.length\nexport const GET = () => json({ count })",
+    ),
+    (name: string) =>
+      `The build reads \`${name}\` where it is written, so nothing else in the file can use or change it.`,
+  ),
+  hookAssigned: refused(
+    'a hook that gets another value',
+    inEndpoint(
+      "import { json } from 'fyrqo/server'\nlet n = 0\nfunction check() { n = 1 }\nexport const before = [check]\nexport const GET = () => { check = () => {}; return json({ n }) }",
+    ),
+    (name: string) =>
+      `\`${name}\` is a hook: it can't get another value. Decide in the function itself.`,
+  ),
   actionHooks: refused(
     "a page action's own hooks",
     inComponent(

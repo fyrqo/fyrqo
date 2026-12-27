@@ -129,6 +129,8 @@ for (const [name, start] of [
         )
         for (const host of ['x/admin?', '[::1]/admin?', 'a@b'])
           expect((await get('/public', host)).status).toBe(400)
+        // RFC 9112 §3.2: one `Host` line.
+        expect((await get('/public', 'a.example\r\nHost: b.example')).status).toBe(400)
       } finally {
         await s.stop()
       }

@@ -53,6 +53,10 @@ So 0.8 lists no peers, moves the codecs and resvg out, and ports `magic-string`'
   (`oxc-parser`, its types and its native build);
 - `fyrqo` has `peerDependencies` or `optionalDependencies`, or lists a package of a feature.
 
+Each is asked for with one exact version, the one the tests ran with, so an install never gets a version that no test
+has seen. It is also the newest: Dependabot looks every day, and `scripts/newest-deps.ts` stops the next release when a
+newer version has been out for three days.
+
 `devDependencies` are not part of an app's install and are not limited, but `bun audit` runs on them in CI and OSV
 findings are fixed or recorded in `osv-scanner.toml` with a reason and an expiry.
 

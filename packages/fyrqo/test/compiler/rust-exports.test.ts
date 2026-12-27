@@ -119,3 +119,94 @@ test('a function that calls itself through an index is boxed', () => {
   const files = { index: "export { tree2 as tree } from './a'", a: tree }
   expect(compile(files, 'a')).toContain('boxed_f_tree2')
 })
+
+test('an option of a route or a channel is read from a const, and any other form stops the build', () => {
+  const at = { route: 'src/routes/api/+server.ts', channel: 'src/channels/chat.ts' }
+  const scan = (file: string, source: string) => () => scanModule(`/app/${file}`, file, source)
+  const limit = '{ limit: 1, window: 60 }'
+  for (const [file, source] of [
+    [at.route, `export let rateLimit = ${limit}`],
+    [at.route, `export var rules = { rateLimit: ${limit} }`],
+    [at.route, `let own = ${limit}\nexport { own as rateLimit }`],
+    [at.route, "export let cache = 'private, no-store'"],
+    [at.route, 'export function before() {}'],
+    [at.channel, 'export let connections = { limit: 1 }'],
+    ['src/hooks.ts', 'export const before = () => {}'],
+  ] as const)
+    expect(scan(file, source), source).toThrow(/The build reads `\w+` where it is written/)
+  // A function that a channel names so is a handler, and a module's own names are its own.
+  expect(scan(at.channel, 'export function rateLimit() {}')().locals.get('rateLimit')?.kind).toBe(
+    'fn',
+  )
+  expect(scan('src/lib/a.ts', 'export let cache = 1')().exports.has('cache')).toBe(true)
+})
+
+/** Compiles an endpoint, with `./a` beside it. */
+const endpoint = (code: string, a = ''): string => {
+  const own = scanModule('/app/src/routes/api/+server.ts', 'src/routes/api/+server.ts', code)
+  const other = scanModule('/app/src/routes/api/a.ts', 'src/routes/api/a.ts', a)
+  return emitModule(own, { resolve: (_, from) => (from === './a' ? other : undefined) })
+}
+const HEAD = `import { json, background } from 'fyrqo/server'
+import { route } from 'fyrqo/openapi'
+function log() {}
+function own() {}
+`
+const GET = 'export const GET = () => json(1)\n'
+
+test('nothing after an option of route() may replace it', () => {
+  const made = (spec: string) => () =>
+    endpoint(`${HEAD}export const GET = route(${spec}, async () => json(1))`)
+  for (const last of ['...{ before: [own] }', "['before']: [own]", 'before: [own]'])
+    expect(made(`{ before: [log], ${last} }`), last).toThrow('Write `before` after it, once.')
+  expect(made('{ rules: { cache: false }, ...{} }')).toThrow('Write `rules` after it, once.')
+  // What comes before it is replaced by it, and a key that is written out is another one.
+  expect(made("{ ...{ before: [own] }, before: [log], summary: 'x', after: [own] }")).not.toThrow()
+})
+
+test('route() and background() are the ones of Fyrqo', () => {
+  const says = (name: string) => `The build reads \`${name}()\` as the one of`
+  const mine = "import { route } from './a'\nimport { json } from 'fyrqo/server'\n"
+  const guarded = "export const GET = route('admin', () => json(1))"
+  const wraps = 'export const route = (role: string, run: () => unknown) => role'
+  expect(() => endpoint(mine + guarded, wraps)).toThrow(says('route'))
+  expect(() => endpoint(`import { json } from 'fyrqo/server'\n${wraps}\n${guarded}`)).toThrow(
+    says('route'),
+  )
+  expect(() =>
+    endpoint(`import { json } from 'fyrqo/server'
+function log() {}
+function background(f: unknown) { return f }
+export const before = [background(log)]
+${GET}`),
+  ).toThrow(says('background'))
+  // Passed on by a module of the app, it is the same function.
+  const open = 'export const GET = route({}, () => json(1))'
+  expect(() => endpoint(mine + open, "export { route } from 'fyrqo/openapi'")).not.toThrow()
+  expect(() => endpoint(`${HEAD}export const before = [background(log)]\n${GET}`)).not.toThrow()
+})
+
+test('nothing else in the file changes a list of hooks or a hook', () => {
+  const file = (more: string) => () =>
+    endpoint(`${HEAD}export const before = [log]\n${more}\n${GET}`)
+  for (const more of [
+    'const n = before.push(own)',
+    'const n = (before[0] = own)',
+    'const n = Object.assign(before, [own])',
+    'export function add() { before.push(own) }',
+  ])
+    expect(file(more), more).toThrow('nothing else in the file can use or change it')
+  expect(() =>
+    endpoint(
+      `${HEAD}const hooks = [log]\nexport { hooks as before }\nconst n = hooks.pop()\n${GET}`,
+    ),
+  ).toThrow('nothing else in the file can use or change it')
+  expect(file('const n = (log = own)')).toThrow("`log` is a hook: it can't get another value.")
+  // Another variable of that name, a key and a type are none of its uses.
+  for (const more of [
+    'export function f(before: number) { return before + 1 }',
+    'export function f() { const before = 1; return { before, log: 2 }.before }',
+    'type Hooks = typeof before',
+  ])
+    expect(file(more), more).not.toThrow()
+})

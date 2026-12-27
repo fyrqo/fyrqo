@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from 'bun:test'
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { CLOUDFLARE_COMPATIBILITY_DATE } from '#config/defaults-hosts'
 import {
   type CloudflareAdapterOptions,
@@ -267,6 +268,28 @@ test("runWorkerFirst: 'routes' leaves the files no route answers to Cloudflare, 
 test('an app config that sets what Fyrqo owns fails the build, naming the key', async () => {
   const a = app({ 'wrangler.jsonc': '{ "name": "x", "main": "src/index.ts" }' })
   await expect(run(a)).rejects.toThrow('wrangler.jsonc: "main" is written by Fyrqo')
+})
+
+test('files whose name begins with a dot are uploaded as the servers serve them', async () => {
+  for (const [target, folder] of [
+    ['workers', 'cloudflare/assets'],
+    ['pages', 'cloudflare'],
+  ] as const)
+    for (const dotfiles of [false, true]) {
+      const a = app()
+      for (const file of ['.env', '.git/config', 'docs/.draft', '.well-known/security.txt']) {
+        mkdirSync(dirname(join(a.clientDir, file)), { recursive: true })
+        writeFileSync(join(a.clientDir, file), 'text')
+      }
+      if (dotfiles)
+        appendFileSync(a.serverEntry, 'export const serveOptions = { static: { dotfiles: true } }')
+      await run(a, { target })
+      const names = tree(join(a.outDir, folder)).filter((file) =>
+        /(^|\/)\.(?!assetsignore)/.test(file),
+      )
+      const all = ['.env', '.git/config', '.well-known/security.txt', 'docs/.draft']
+      expect(names).toEqual(dotfiles ? all : ['.well-known/security.txt'])
+    }
 })
 
 test("Pages: today's single directory, plus wrangler.json (not uploaded)", async () => {

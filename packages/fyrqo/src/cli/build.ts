@@ -141,6 +141,7 @@ import {
 import { areaSpecifier } from './resolve.ts'
 import { isNative } from './runtimes.ts'
 import { rustApiFiles } from './rust-api.ts'
+import { unreadChecks } from './rust-unread.ts'
 import { loadServer } from './server-error.ts'
 import { bundleServerPackages, type ServerPackages } from './server-packages.ts'
 import { isolationMessage, serviceOwners } from './service-run.ts'
@@ -490,6 +491,7 @@ async function apiArtifacts(
   outDir: string,
   entry: string,
   compile: boolean,
+  files: ScanResult['routes'],
 ): Promise<{ builtins: Builtin[]; validators?: string }> {
   const { api } = config
   const native = isNative(config.backend.runtime)
@@ -502,8 +504,9 @@ async function apiArtifacts(
   const connects = servedChannels(config).length > 0
   if (!(api.document || api.implements || portable || contracts || secured || connects || compile))
     return { builtins: [] }
-  const { routes, channels, codecs } = (await import(entry)) as {
+  const { routes, channels, codecs, serverHooks } = (await import(entry)) as {
     routes: RouteDef[]
+    serverHooks?: object
     channels?: Record<string, ChannelModule>
     codecs?: unknown
   }
@@ -532,6 +535,15 @@ async function apiArtifacts(
   const operations = operationSchemas(routes, api.validateResponses)
   const validators = compile ? validatorCode(operations, 'js', checkedByLibrary) : ''
   if (portable) {
+    const unread = unreadChecks(
+      { routes, channels: channels ?? {}, hooks: serverHooks },
+      {
+        routes: files,
+        channels: servedChannels(config),
+        hooks: hooksModule(config.hooksFile),
+      },
+    )
+    if (unread) throw new Error(unread)
     const gaps = schemaGaps(routes)
     if (gaps.length)
       throw new Error(
@@ -1256,7 +1268,14 @@ export async function build(
   const fileHashes = dev ? undefined : integrityOf(clientDir, assetsPrefix)
   if (security.sri && fileHashes) Object.assign(manifest, fileHashes)
   // 6. OpenAPI document, API reference page, validation schemas for the Rust runtime; the jobs' options for it.
-  const api = await apiArtifacts(config, serverDir, outDir, entryModule, validators)
+  const api = await apiArtifacts(
+    config,
+    serverDir,
+    outDir,
+    entryModule,
+    validators,
+    routeScan.routes,
+  )
   if (!dev)
     await writeJobsManifest(
       serverDir,

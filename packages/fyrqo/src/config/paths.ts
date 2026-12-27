@@ -92,6 +92,10 @@ export function canonicalPath(path: string, mode: TrailingSlash): string {
   return slash && path.endsWith('/') ? slash.redirect : path
 }
 
+/** Whether a name on the way begins with a dot. `/.well-known/` is for what everybody may ask for (RFC 8615). */
+export const isHidden = (path: string): boolean =>
+  path.replace(/^\/\.well-known\//, '/').includes('/.')
+
 // What stays escaped in a file name: what Windows or a host refuses in one, `/` and `.` (another folder), and a `%`
 // that would read as an escape itself.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it looks for

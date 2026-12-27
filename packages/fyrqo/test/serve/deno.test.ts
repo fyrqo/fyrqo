@@ -4,6 +4,7 @@
  */
 import { afterAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
+import { connect } from 'node:net'
 import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 import { HEALTH_PATH } from '#config/defaults'
@@ -89,6 +90,38 @@ describe.if(RUNTIMES.includes('deno') && RUNTIMES.includes('node'))('an answer t
     expect((await server.pids(1)).size).toBe(1)
     const client = Bun.spawn(['node', '-e', NODE_CLIENT, String(server.port)], { stdout: 'pipe' })
     expect(await new Response(client.stdout).json()).toEqual(['200 slow', '200 ', '500 '])
+    server.signalAll('SIGTERM')
+    expect(await server.exited).toBe(0)
+  }, 30_000)
+})
+
+describe.if(RUNTIMES.includes('deno'))('one request', () => {
+  /** The status of the answer to a request as it is written here. */
+  const status = (port: number, head: string): Promise<string> =>
+    new Promise((resolve) => {
+      let answer = ''
+      const socket = connect(port, '127.0.0.1', () =>
+        socket.write(`${head}Connection: close\r\n\r\n`),
+      )
+      socket.on('data', (data) => (answer += data)).on('error', () => {})
+      socket.on('close', () => resolve(answer.split(' ')[1] ?? 'none'))
+    })
+
+  test('gets the status that the other servers give', async () => {
+    const app = `async (request) => {
+      const code = new URL(request.url).searchParams.get('code')
+      return new Response('ok', { headers: { 'x-text': 'a' + String.fromCharCode(Number(code ?? 98)) } })
+    }`
+    const server = await serveProcess('deno', app, { workers: 1 })
+    expect((await server.pids(1)).size).toBe(1)
+    const get = (target: string, host = 'localhost'): Promise<string> =>
+      status(server.port, `GET ${target} HTTP/1.1\r\nHost: ${host}\r\n`)
+    // As Node and Rust answer a header that HTTP can't carry.
+    for (const code of [1, 31, 127]) expect(await get(`/?code=${code}`)).toBe('500')
+    for (const code of [9, 98, 233]) expect(await get(`/?code=${code}`)).toBe('200')
+    for (const host of ['x/admin?', '[::1]/admin?', 'a@b', ''])
+      expect(await get('/public', host)).toBe('400')
+    expect(await get('/public', 'ok.test:8080')).toBe('200')
     server.signalAll('SIGTERM')
     expect(await server.exited).toBe(0)
   }, 30_000)

@@ -12,8 +12,8 @@ const MARKER = join(here, 'server-only.ts')
 const SERVER_ENTRIES = new Set([join(here, 'server.ts'), join(here, 'openapi.ts')])
 const ADAPTERS = join(here, '..', 'adapters') + sep
 
-/** `x.server.ts`, `x.server.tsx` and `x.server.duo`. */
-const SERVER_FILE = /\.server\.(?:tsx?|duo)$/
+/** `x.server.ts`, `x.server.tsx` and `x.server.duo`, also with the query that an import can have (`x.server.ts?v=2`). */
+const SERVER_FILE = /\.server\.(?:tsx?|duo)(?:[?#].*)?$/s
 /** `node:fs`, `bun:sqlite`, `bun`: what only a server runtime has. */
 const BUILT_IN = /^(?:node:|bun(?::|$))/
 

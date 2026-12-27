@@ -642,9 +642,10 @@ export function serverWith(
       const startedAt = import.meta.fyrqoHostTelemetry !== false && trace ? nowNanos() : ''
       inflight++
       try {
-        // Hosts build the URL from `Host`; one that is not a host leaves no URL to serve.
+        // Hosts build the URL from `Host`; one that is not a host leaves no URL to serve. Two lines of it (RFC 9112 §3.2)
+        // are one with a comma here, and Node and older versions of Bun took the first for the URL.
         const url = parsed(request.url)
-        if (!url)
+        if (!url || request.headers.get('host')?.includes(','))
           return new Response('Bad Request: invalid Host header', {
             status: 400,
             headers: { 'content-type': 'text/plain; charset=utf-8' },

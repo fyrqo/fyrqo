@@ -39,6 +39,23 @@ ${FIX}`,
     expect(existsSync(join(root, 'dist', 'client'))).toBe(false)
   })
 
+  test('an import with a query is the same file', async () => {
+    const root = create({
+      'src/routes/+page.tsx': PAGE,
+      'src/components/Cart.tsx': island(
+        "import { db } from '../lib/db.server.ts?v=2'",
+        'export const rows = db',
+      ),
+      'src/lib/db.server.ts': "export const db = 'postgres://secret'",
+    })
+    // Bun 1.4 finds no file with a query at all, and stops the build itself.
+    expect(await buildError(root)).toMatch(
+      /✖ src\/lib\/db\.server\.ts\?v=2 is server-only|Could not resolve: "\.\.\/lib\/db\.server\.ts\?v=2"/,
+    )
+    const client = join(root, 'dist', 'client')
+    expect(existsSync(client) ? textOf(client) : '').not.toContain('postgres://secret')
+  })
+
   test('a module in between is named in the chain', async () => {
     const root = create({
       'src/routes/+page.tsx': PAGE,

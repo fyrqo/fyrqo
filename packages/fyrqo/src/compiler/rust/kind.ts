@@ -3,6 +3,9 @@
  * of a module the scan reads by its shape: a `runtime()` pair's Rust path, a job's `run`.
  */
 
+import type { Program } from 'oxc-parser'
+import { asNode, asNodes } from '../ast.ts'
+import { nameOf } from '../routes.ts'
 import { PortableError } from '../targets/errors.ts'
 import { type Node, unwrapTs } from './emit.ts'
 import { isFnNode } from './options.ts'
@@ -110,3 +113,11 @@ export function jobRun(d: Node, file: string, source: string): Node | undefined 
   }
   return undefined
 }
+
+/** The enums a module declares: the type checker and the browser read them, and portable code can't. */
+export const enumsOf = (program: Program): ReadonlySet<string> =>
+  new Set(
+    asNodes(program.body)
+      .map((s) => asNode(s.declaration) ?? s)
+      .flatMap((d) => (d.type === 'TSEnumDeclaration' ? [nameOf(d.id) ?? ''] : [])),
+  )

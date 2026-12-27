@@ -18,6 +18,7 @@ import {
   REALTIME_MAX_MESSAGE_BYTES,
   REALTIME_TRANSPORTS,
   SRC_DIR,
+  STATIC_DOTFILES,
   WORK_DIR,
   WORKER_ENTRY,
 } from '#config/defaults'
@@ -33,7 +34,7 @@ import {
   CLOUDFLARE_RUN_WORKER_FIRST,
   CLOUDFLARE_TARGET,
 } from '#config/defaults-hosts'
-import { fileFor } from '#config/paths'
+import { fileFor, isHidden } from '#config/paths'
 import { besideSource } from '#i18n/resolve'
 import { localizedPatterns, pageAddresses } from '#i18n/static'
 import { builtJobs } from '#jobs'
@@ -182,6 +183,23 @@ interface BuiltApp {
   routes?: { pattern: string; page?: object; endpoint?: object }[]
   channels?: Record<string, unknown>
   options?: { builtins?: { path: string }[]; i18n?: I18nOptions }
+  serveOptions?: { static?: { dotfiles?: boolean } }
+}
+
+/**
+ * Copies the client files. Cloudflare serves whatever is uploaded, so names that begin with a dot stay behind, as the
+ * servers do not serve them without `server.static.dotfiles`. `.assetsignore` is for Cloudflare, which keeps it back.
+ */
+async function copyClient({ clientDir, serverEntry }: AdapterContext, to: string): Promise<void> {
+  const { serveOptions }: BuiltApp = await import(serverEntry)
+  const all = serveOptions?.static?.dotfiles ?? STATIC_DOTFILES
+  cpSync(clientDir, to, {
+    recursive: true,
+    filter: (from) => {
+      const path = `/${relative(clientDir, from).replaceAll('\\', '/')}`
+      return all || path === '/' || path === '/.assetsignore' || !isHidden(`${path}/`)
+    },
+  })
 }
 
 /**
@@ -364,7 +382,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
       const generated = join(out, 'wrangler.json')
       let merged: ReturnType<typeof mergeWranglerConfig>
       if (target === 'pages') {
-        cpSync(ctx.clientDir, out, { recursive: true })
+        await copyClient(ctx, out)
         const exclude = await pagesExclude(ctx)
         if (rust) {
           if (app)
@@ -385,7 +403,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
       } else {
         const assets = join(out, 'assets')
         const worker = join(out, 'worker')
-        cpSync(ctx.clientDir, assets, { recursive: true })
+        await copyClient(ctx, assets)
         if (rust) {
           if (app)
             writeRustBindings(workDir(ctx), app, devVarsFiles(dirname(app.file), app.env), source)
