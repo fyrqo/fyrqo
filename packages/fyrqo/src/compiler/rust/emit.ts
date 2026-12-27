@@ -1741,9 +1741,13 @@ export class Emitter {
   private forOf(s: Node, loop: Breakable, scope: Scope): Step {
     if (s.await) this.fail(s, LANGUAGE.forAwait())
     const inner = scope.child()
+    // Without `const` or `let` the loop leaves its last item in a variable that is there already.
+    const own = s.left.type === 'VariableDeclaration' ? s.left : undefined
+    const outer = own?.kind === 'var' && patternNames(own.declarations[0].id, [])
+    if (!own || (outer && outer.some((name) => isOuter(inner, name))))
+      this.fail(s.left, LANGUAGE.loopVariable())
     const item = this.uid('__it')
-    const decl = s.left.type === 'VariableDeclaration' ? s.left.declarations[0].id : s.left
-    const takes = this.bind(decl, held(item), inner)
+    const takes = this.bind(own.declarations[0].id, held(item), inner)
     const helpers = { list: this.uid('__arr'), item, index: undefined }
     const steps = this.inside(loop, () => this.inner(s.body, inner))
     this.checkIterable(s.right, scope)

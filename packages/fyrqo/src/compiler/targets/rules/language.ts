@@ -298,6 +298,12 @@ export const LANGUAGE = {
     'for await (const x of xs) {}',
     () => '`for await` is not portable.',
   ),
+  loopVariable: refused(
+    '`for…of` with a variable from outside the loop',
+    'let last = 0\nfor (last of xs) {}',
+    () =>
+      'A `for…of` loop needs a variable of its own: `for (const x of xs)`. To keep an item, assign it in the loop: `last = x`.',
+  ),
   throwValue: refused(
     'throwing something else than an error',
     'throw text',

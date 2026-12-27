@@ -89,6 +89,16 @@ const CASES: [message: string, code: string, instead: string, top?: string, topI
       'for (const key of Object.keys(o)) return json(key)',
     ],
     [
+      'A `for…of` loop needs a variable of its own',
+      'let last = 0; for (last of xs) {} return json(last)',
+      'let last = 0; for (const x of xs) last = x; return json(last)',
+    ],
+    [
+      'A `for…of` loop needs a variable of its own',
+      'var last = 0; for (var last of xs) {} return json(last)',
+      'for (var x of xs) if (x > 1) return json(x); return json(0)',
+    ],
+    [
       'needs an inline arrow function: `xs.filter((x) => …)`',
       'return json(xs.filter(isBig))',
       'return json(xs.filter((x) => isBig(x)))',

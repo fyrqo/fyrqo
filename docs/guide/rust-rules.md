@@ -84,6 +84,7 @@ Not compiled:
 | Rest parameters | `export function sum(...xs: number[]) { return xs.length }` | A rest parameter is not portable: take a list, `(xs: string[])`. |
 | `await` outside an async function | `export const page = await fetch('https://example.com')` | `await` is only portable inside async functions. What a constant of the module would wait for, load in the function that uses it. |
 | `for await` | `for await (const x of xs) {}` | `for await` is not portable. |
+| `for…of` with a variable from outside the loop |  | A `for…of` loop needs a variable of its own: `for (const x of xs)`. To keep an item, assign it in the loop: `last = x`. |
 | Throwing something else than an error | `throw text` | Throw an error in portable code: `throw new Error(message)`, or `error(status, message)`. |
 | A `var` in a block, of a name that the function has already | `var a = 1; { var a = 2 }` | This `var a` is the one above, not a new variable: leave out its `var`. |
 | A statement that does nothing | `n > 2` | Expression statements without effects are not portable. |
