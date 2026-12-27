@@ -257,7 +257,7 @@ export class Patterns {
     if (this.chance(0.12)) return this.pick(['^', '$', '\\b', '\\B'])
     if (this.chance(0.4)) return this.pick(CLASSES)
     if (this.chance(0.12)) return this.pick(whole ? POINTS : HALVES)
-    return this.letter().replace(/[$/]/g, '\\$&')
+    return this.letter().replace(/[\\$/]/g, '\\$&')
   }
 
   private choice(depth: number, whole: boolean): string {
