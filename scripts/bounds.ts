@@ -44,6 +44,9 @@ export const BOUNDS: Record<string, Bound> = {
   'crates/fyrqo/src/store.rs:WARNED': keys(
     'Development only: the `app` stores warned about once, by id (as `store/store.ts:warned`).',
   ),
+  'serve/log.ts:pipes': keys(
+    'One for standard output and one for standard error, each with `LOG_BUFFER_BYTES` of lines at most.',
+  ),
   'serve/program.ts:programs': keys(
     'One entry per program a build made: one for a server, and one per version of a `.duo` file in development.',
   ),
