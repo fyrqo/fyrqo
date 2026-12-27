@@ -159,6 +159,124 @@ const HELPERS = {
     return if _at == _xs.len { -1.0 } else { toFloat(_at) }
 }`,
   },
+  /** The end of the digits from `_at` on. */
+  js_digits: {
+    code: `private fn js_digits(_d: Bytes, _at: Int) -> Int {
+    var _i = _at
+    while _i < _d.len && _d[_i] >= 48 && _d[_i] <= 57 { _i += 1 }
+    return _i
+}`,
+  },
+  /** The end of the number that a text begins with, or 0. */
+  js_numeral: {
+    code: `private fn js_numeral(_t: Text) -> Int {
+    let _d = _t.asBytes()
+    let _start = if _d.len > 0 && (_d[0] == 43 || _d[0] == 45) { 1 } else { 0 }
+    if _t.slice(_start).startsWith("Infinity") { return _start + 8 }
+    var _end = js_digits(_d, _start)
+    var _size = _end - _start
+    if _end < _d.len && _d[_end] == 46 {
+        let _more = js_digits(_d, _end + 1)
+        _size += _more - _end - 1
+        if _size > 0 { _end = _more }
+    }
+    if _size == 0 { return 0 }
+    if _end < _d.len && (_d[_end] == 101 || _d[_end] == 69) {
+        let _from = if _end + 1 < _d.len && (_d[_end + 1] == 43 || _d[_end + 1] == 45) { _end + 2 } else { _end + 1 }
+        let _to = js_digits(_d, _from)
+        if _to > _from { _end = _to }
+    }
+    return _end
+}`,
+    needs: ['js_digits'],
+  },
+  /** The value of a numeral. Duoryn wants a digit on both sides of the point, and gives an error for what is too large. */
+  js_value: {
+    code: `private fn js_value(_t: Text) -> Float {
+    let _minus = _t.startsWith("-")
+    let _plain = if _minus || _t.startsWith("+") { _t.slice(1) } else { _t }
+    var _x = 1.0 / 0.0
+    if _plain != "Infinity" {
+        let _low = _plain.lower()
+        let _e = _low.indexOf("e")
+        let _power = if _e < _low.len { _low.slice(_e + 1) } else { "0" }
+        let _part = _low.slice(0, _e)
+        let _dot = _part.indexOf(".")
+        let _after = if _dot < _part.len { _part.slice(_dot + 1) } else { "" }
+        let _digits = "0" + _part.slice(0, _dot) + "." + _after + "0"
+        if _digits.replace("0", "") == "." { _x = 0.0 } else {
+            _x = parseFloat(_digits + "e" + _power).getOr(if _power.startsWith("-") { 0.0 } else { 1.0 / 0.0 })
+        }
+    }
+    return if _minus { -_x } else { _x }
+}`,
+  },
+  /** The digits of a base of 2, 8 or 16 from `_at` on. `_all`: whether nothing else may follow. */
+  js_based: {
+    code: `private fn js_based(_t: Text, _at: Int, _bits: Int, _all: Bool) -> Float {
+    let _d = _t.lower().asBytes()
+    let _base = if _bits == 4 { 16 } else { if _bits == 3 { 8 } else { 2 } }
+    var _i = _at
+    var _m = 0
+    var _shift = 0
+    var _rest = false
+    while _i < _d.len {
+        let _c = _d[_i]
+        let _v = if _c >= 48 && _c <= 57 { _c - 48 } else { if _c >= 97 && _c <= 102 { _c - 87 } else { 99 } }
+        if _v >= _base { break }
+        // Whatever does not fit counts for how the last bit is rounded.
+        if _m < 36028797018963968 { _m = _m * _base + _v } else {
+            _shift += _bits
+            if _v > 0 { _rest = true }
+        }
+        _i += 1
+    }
+    if _i == _at || (_all && _i < _d.len) { return 0.0 / 0.0 }
+    if _rest && _m % 2 == 0 { _m += 1 }
+    var _x = toFloat(_m)
+    while _shift > 0 && _x - _x == 0.0 {
+        _x = _x + _x
+        _shift -= 1
+    }
+    return _x
+}`,
+  },
+  /** `Number(text)` */
+  js_from: {
+    code: `private fn js_from(_t: Text) -> Float {
+    let _s = js_trim(_t)
+    if _s == "" { return 0.0 }
+    let _end = js_numeral(_s)
+    if _end == _s.len { return js_value(_s) }
+    if _s.startsWith("0x") || _s.startsWith("0X") { return js_based(_s, 2, 4, true) }
+    if _s.startsWith("0o") || _s.startsWith("0O") { return js_based(_s, 2, 3, true) }
+    if _s.startsWith("0b") || _s.startsWith("0B") { return js_based(_s, 2, 1, true) }
+    return 0.0 / 0.0
+}`,
+    needs: ['js_trim', 'js_numeral', 'js_value', 'js_based'],
+  },
+  js_parse_float: {
+    code: `private fn js_parse_float(_t: Text) -> Float {
+    let _s = js_trim(_t)
+    let _end = js_numeral(_s)
+    return if _end == 0 { 0.0 / 0.0 } else { js_value(_s.slice(0, _end)) }
+}`,
+    needs: ['js_trim', 'js_numeral', 'js_value'],
+  },
+  /** `parseInt(text)`, and with `_ten` `parseInt(text, 10)`, which knows no `0x`. */
+  js_parse_int: {
+    code: `private fn js_parse_int(_t: Text, _ten: Bool) -> Float {
+    let _s = js_trim(_t)
+    let _start = if _s.startsWith("+") || _s.startsWith("-") { 1 } else { 0 }
+    if !_ten && _s.slice(_start).lower().startsWith("0x") {
+        let _x = js_based(_s, _start + 2, 4, false)
+        return if _s.startsWith("-") { -_x } else { _x }
+    }
+    let _end = js_digits(_s.asBytes(), _start)
+    return if _end == _start { 0.0 / 0.0 } else { js_value(_s.slice(0, _end)) }
+}`,
+    needs: ['js_trim', 'js_digits', 'js_value', 'js_based'],
+  },
   /** The message of a caught error, which has a mark before it and maybe a status (`errors.ts`). */
   js_message: {
     code: `private fn js_message(_t: Text) -> Text { return _t.slice(if _t.startsWith("\\u0001") { _t.indexOf(" ") + 1 } else { 1 }, _t.len) }`,

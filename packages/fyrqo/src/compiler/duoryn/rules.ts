@@ -136,7 +136,7 @@ export const DUORYN = {
   ),
   builtin: refused(
     'other functions of JavaScript, `typeof` and `void`',
-    fn('t: string', 'return parseFloat(t)'),
+    fn('t: string', 'return parseInt(t, 36)'),
     (name: string) => `\`${name}\` has no Duoryn form yet.`,
   ),
   power: refused(
