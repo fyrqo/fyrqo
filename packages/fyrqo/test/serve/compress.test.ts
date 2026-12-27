@@ -34,6 +34,26 @@ const bytes = async (r: Response): Promise<Buffer> => Buffer.from(await r.arrayB
 const atQuality = (text: string, quality: number): Buffer =>
   brotliCompressSync(text, { params: { [constants.BROTLI_PARAM_QUALITY]: quality } })
 
+test.each(['br', 'gzip'])(
+  'others have their turns while a large answer is compressed: %s',
+  async (encoding) => {
+    const text = Array.from({ length: 200_000 }, (_, i) => `item ${(i * 7919) % 100_003}`).join()
+    let turns = 0
+    let over = false
+    const turn = (): void => {
+      turns++
+      if (!over) setImmediate(turn)
+    }
+    setImmediate(turn)
+    const answer = await compressor().compress(req(encoding), json(text))
+    over = true
+    expect(turns).toBeGreaterThan(20)
+    const packed = await bytes(answer)
+    const plain = encoding === 'br' ? brotliDecompressSync(packed) : gunzipSync(packed)
+    expect(JSON.parse(plain.toString())).toBe(text)
+  },
+)
+
 describe('negotiation', () => {
   test('prefers higher client quality, using server order for ties', () => {
     const cases: [string, 'br' | 'gzip' | null][] = [
