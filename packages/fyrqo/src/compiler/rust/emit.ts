@@ -67,6 +67,7 @@ import {
   bindFound,
   type Found,
   foundMember,
+  handedOn,
   look,
   lookInto,
   namesFound,
@@ -517,8 +518,7 @@ export class Emitter {
   /** The value that the name `e` holds. */
   private named(e: Node, b: Extract<Binding, { kind: 'value' }>, scope: Scope): Value {
     if (isLocalized(b.at)) pageLocale(this, e, e.name)
-    if (b.found && !this.looked.has(e) && !this.iterated.has(e))
-      this.fail(e, PATTERNS.found('match'))
+    if (b.found && !this.looked.has(e) && !this.iterated.has(e)) this.fail(e, handedOn(b.found))
     const counted = keptOf('number', e.name, scope)
     return { op: 'name', place: b.at, changes: b.mutable === true, counted, at: e.start }
   }

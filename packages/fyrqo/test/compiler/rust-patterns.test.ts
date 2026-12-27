@@ -32,6 +32,7 @@ describe('a pattern has the characters that JavaScript gives it', () => {
     expect(inRust(/^\d+$/)).toBe('^[0-9]+$')
     expect(inRust(/\w/)).toBe('[0-9A-Z_a-z]')
     expect(inRust(/\s/)).toContain('\\x{FEFF}')
+    expect(inRust(/\ba/)).toBe('(?-u:\\b)a')
     expect(inRust(/k/i)).toBe('[Kk]')
     expect(inRust(/k/iu)).toBe('[Kk\\x{212A}]')
     expect(inRust(/s/iu)).toBe('[Ss\\x{17F}]')
@@ -168,6 +169,9 @@ describe('where code uses an expression', () => {
       'return m?.groups?.b',
       'if (!m?.groups) return 0; const { b } = m.groups; return b',
       'return [...(m ?? [])]',
+      'const g = m?.groups; return g?.b',
+      'const g = m?.groups ?? {}; const { b } = g; return b',
+      'const g = m?.groups; if (!g) return 0; return g.b',
       'return Boolean(m)',
       'return m?.slice(1)',
     ])
@@ -191,6 +195,8 @@ describe('where code uses an expression', () => {
       ['const m = text.match(/a/); return m[k]', '`.[…]`'],
       ['const m = text.match(/a/); return m?.groups', '`.groups`'],
       ['const m = text.match(/(?<b>a)/); return `${m?.groups}`', '`.groups`'],
+      ['const g = text.match(/(?<b>a)/)?.groups; return g', '`.groups`'],
+      ['const g = text.match(/(?<b>a)/)?.groups; return { ...g }', '`.groups`'],
       ['let m = text.match(/a/); m = text.match(/b/); return m?.[0]', 'What `.match()` gives'],
       ['return [...text.matchAll(/a/g)]', 'only where something goes over it'],
       ['return [...text.matchAll(/a/g)].filter((m) => m[0])', 'only where something goes over it'],

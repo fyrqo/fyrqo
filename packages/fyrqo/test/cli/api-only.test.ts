@@ -89,3 +89,14 @@ test('a mixed build retains the Rust renderer and page boundaries', async () => 
   expect(code).toContain('page failed')
   expect(readFileSync(join(dir, 'Cargo.toml'), 'utf8')).toContain('"renderer"')
 })
+
+test('the engine for regular expressions is there for an app that has one', async () => {
+  const manifest = async (code: string): Promise<string> => {
+    const config = await loadConfig(create({ ...files, 'src/routes/api/+server.ts': code }))
+    return readFileSync(join(await writeRustCrate(config, () => {}), 'Cargo.toml'), 'utf8')
+  }
+  const answer = (value: string): string =>
+    `import { json } from 'fyrqo/server'\nexport const GET = (ctx) => json(${value})`
+  expect(await manifest(answer('/^a+$/.test(ctx.url.pathname)'))).toContain('"patterns"')
+  expect(await manifest(answer('ctx.url.pathname'))).not.toContain('"patterns"')
+})

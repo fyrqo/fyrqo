@@ -1,8 +1,8 @@
-//! Regular expressions of compiled code. The compiler has written each one out for `regex-lite` (see `patterns.ts`), so
+//! Regular expressions of compiled code. The compiler has written each one out for the crate `regex` (see `patterns.ts`), so
 //! that it takes the characters that it takes in JavaScript. Here is what the methods of a text do with it.
 
 use super::{Str, Value, to_uint32};
-use regex_lite::{Captures, Regex};
+use regex::{CaptureLocations, Regex, RegexBuilder};
 use std::sync::OnceLock;
 
 /// A regular expression where the code uses one, made when it is first asked.
@@ -52,8 +52,8 @@ impl Read {
         self.text.part(self.place(from), self.place(to))
     }
 
-    fn part_of(&self, found: &Captures<'_>, group: usize) -> Value {
-        found.get(group).map_or(Value::Undefined, |m| Value::String(self.part(m.start(), m.end())))
+    fn part_of(&self, found: &CaptureLocations, group: usize) -> Value {
+        found.get(group).map_or(Value::Undefined, |(from, to)| Value::String(self.part(from, to)))
     }
 
     /// The place after the next character, for a pattern that found nothing at `at`.
@@ -92,15 +92,17 @@ struct Count {
 impl Count {
     #[allow(clippy::cast_precision_loss)]
     fn to(&mut self, read: &Read, at: usize) -> Value {
-        let passed = &read.all()[self.at..at];
-        self.units += match &read.apart {
-            Some(_) => passed.chars().count(),
-            None => passed.chars().map(char::len_utf16).sum(),
-        };
+        // One for each character, and one more for an emoji that is one here.
+        let whole = read.apart.is_none();
+        let units = |byte: &u8| usize::from(byte & 0xC0 != 0x80) + usize::from(whole && *byte >= 0xF0);
+        self.units += read.all().as_bytes()[self.at..at].iter().map(units).sum::<usize>();
         self.at = at;
         Value::Number(self.units as f64)
     }
 }
+
+/// What the engine may use for one pattern. The compiler refuses those that would need as much as a tenth of it.
+const MOST: usize = 64 << 20;
 
 impl Pattern {
     pub const fn new(source: &'static str, names: &'static [(&'static str, usize)]) -> Pattern {
@@ -113,29 +115,32 @@ impl Pattern {
     }
 
     fn made(&self) -> &Regex {
-        self.made.get_or_init(|| match Regex::new(self.source) {
+        self.made.get_or_init(|| match RegexBuilder::new(self.source).size_limit(MOST).build() {
             Ok(made) => made,
             // The compiler lets no such pattern pass.
             Err(error) => panic!("[fyrqo] A regular expression can't be made ({error}): {}", self.source),
         })
     }
 
+    /// Finds the next one from `at` on, which then is the place to go on from.
+    fn next(&self, read: &Read, found: &mut CaptureLocations, at: &mut usize) -> Option<(usize, usize)> {
+        let all = read.all();
+        if *at > all.len() {
+            return None;
+        }
+        let whole = self.made().captures_read_at(found, all, *at)?;
+        *at = if whole.is_empty() { read.after(whole.end()) } else { whole.end() };
+        Some((whole.start(), whole.end()))
+    }
+
     /// Calls `each` with what is found, one after the other, until it gives `false`.
-    fn walk(&self, read: &Read, mut each: impl FnMut(&Captures<'_>, (usize, usize)) -> bool) {
-        let (made, all, mut at) = (self.made(), read.all(), 0);
-        while at <= all.len() {
-            let Some(found) = made.captures_at(all, at) else { return };
-            let Some(whole) = found.get(0) else { return };
-            at = if whole.is_empty() { read.after(whole.end()) } else { whole.end() };
-            if !each(&found, (whole.start(), whole.end())) {
+    fn walk(&self, read: &Read, mut each: impl FnMut(&CaptureLocations, (usize, usize)) -> bool) {
+        let (mut found, mut at) = (self.made().capture_locations(), 0);
+        while let Some(whole) = self.next(read, &mut found, &mut at) {
+            if !each(&found, whole) {
                 return;
             }
         }
-    }
-
-    /// What was found, and the groups.
-    fn parts(&self, read: &Read, found: &Captures<'_>) -> Vec<Value> {
-        (0..self.made().captures_len()).map(|group| read.part_of(found, group)).collect()
     }
 
     /// `pattern.test(text)`.
@@ -157,19 +162,21 @@ impl Pattern {
 
     /// `text.match(pattern)` without the flag `g`: a list, or `null`.
     pub fn found(&self, text: &Value) -> Value {
-        self.found_at(text, &mut Value::Undefined)
+        self.first(&Read::new(text, self.halves)).map_or(Value::Null, |(list, _)| list)
     }
 
     /// The same, with its `index` in `at`.
     pub fn found_at(&self, text: &Value, at: &mut Value) -> Value {
         let read = Read::new(text, self.halves);
-        let mut list = Value::Null;
-        self.walk(&read, |found, (start, _)| {
-            list = Value::array(self.parts(&read, found));
-            *at = Count::default().to(&read, start);
-            false
-        });
+        let Some((list, start)) = self.first(&read) else { return Value::Null };
+        *at = Count::default().to(&read, start);
         list
+    }
+
+    fn first(&self, read: &Read) -> Option<(Value, usize)> {
+        let mut found = self.made().capture_locations();
+        let (start, _) = self.next(read, &mut found, &mut 0)?;
+        Some((parts(read, &found), start))
     }
 
     /// `text.match(pattern)` with the flag `g`: all texts that were found, or `null`.
@@ -186,7 +193,7 @@ impl Pattern {
     pub fn all(&self, text: &Value) -> Value {
         let (read, mut all) = (Read::new(text, self.halves), Vec::new());
         self.walk(&read, |found, _| {
-            all.push(Value::array(self.parts(&read, found)));
+            all.push(parts(&read, found));
             true
         });
         Value::array(all)
@@ -196,7 +203,7 @@ impl Pattern {
     pub fn all_at(&self, text: &Value) -> Value {
         let (read, mut all, mut count) = (Read::new(text, self.halves), Vec::new(), Count::default());
         self.walk(&read, |found, (start, _)| {
-            all.push(Value::array(vec![Value::array(self.parts(&read, found)), count.to(&read, start)]));
+            all.push(Value::array(vec![parts(&read, found), count.to(&read, start)]));
             true
         });
         Value::array(all)
@@ -206,48 +213,55 @@ impl Pattern {
     pub fn split(&self, text: &Value, limit: &Value) -> Value {
         let limit = if matches!(limit, Value::Undefined) { usize::MAX } else { to_uint32(limit.to_number()) as usize };
         let (read, mut pieces, mut from) = (Read::new(text, self.halves), Vec::new(), 0);
-        let (made, all) = (self.made(), read.all());
-        if limit == 0 || (all.is_empty() && made.is_match(all)) {
+        let all = read.all().len();
+        if limit == 0 || (all == 0 && self.made().is_match("")) {
             return Value::array(pieces);
         }
-        let mut at = 0;
-        while at < all.len() {
-            let Some(found) = made.captures_at(all, at) else { break };
-            let Some(whole) = found.get(0).filter(|whole| whole.start() < all.len()) else { break };
-            // Nothing found right after the last piece cuts nothing off.
-            if whole.end() == from {
-                at = read.after(from);
-                continue;
+        self.walk(&read, |found, (start, end)| {
+            // Nothing found at the end or right after the last piece cuts nothing off.
+            if start < all && end > from {
+                pieces.push(Value::String(read.part(from, start)));
+                pieces.extend((1..found.len()).map(|group| read.part_of(found, group)));
+                from = end;
             }
-            pieces.push(Value::String(read.part(from, whole.start())));
-            pieces.extend((1..made.captures_len()).map(|group| read.part_of(&found, group)));
-            if pieces.len() >= limit {
-                pieces.truncate(limit);
-                return Value::array(pieces);
-            }
-            (from, at) = (whole.end(), whole.end());
-        }
-        pieces.push(Value::String(read.part(from, all.len())));
+            start < all && pieces.len() < limit
+        });
+        pieces.push(Value::String(read.part(from, all)));
+        pieces.truncate(limit);
         Value::array(pieces)
     }
 
     /// `text.replace(pattern, with)` with a text. `all`: the flag `g`.
     pub fn replace(&self, text: &Value, with: &Value, all: bool) -> Value {
-        let (read, with) = (Read::new(text, self.halves), with.to_js_string());
-        let (mut out, mut last) = (String::with_capacity(read.text.len()), 0);
+        let read = Read::new(text, self.halves);
+        let own;
+        let with: &str = match with {
+            Value::String(with) => with,
+            other => {
+                own = other.to_js_string();
+                &own
+            }
+        };
+        let (plain, mut out, mut last) = (!with.contains('$'), String::new(), None);
         self.walk(&read, |found, (start, end)| {
             let (from, to) = (read.place(start), read.place(end));
-            out.push_str(&read.text[last..from]);
-            self.fill(&mut out, &with, &read, found, (from, to));
-            last = to;
+            if last.is_none() {
+                out.reserve(read.text.len());
+            }
+            out.push_str(&read.text[last.unwrap_or(0)..from]);
+            if plain {
+                out.push_str(with);
+            } else {
+                self.fill(&mut out, with, &read, found, (from, to));
+            }
+            last = Some(to);
             all
         });
-        out.push_str(&read.text[last..]);
-        Value::str(out)
+        ended(read.text, out, last)
     }
 
     /// Adds `with`, with what stands for `$1`, `$&`, `` $` ``, `$'`, `$<name>` and `$$` in it.
-    fn fill(&self, out: &mut String, with: &str, read: &Read, found: &Captures<'_>, (from, to): (usize, usize)) {
+    fn fill(&self, out: &mut String, with: &str, read: &Read, found: &CaptureLocations, (from, to): (usize, usize)) {
         let mut rest = with;
         while let Some(at) = rest.find('$') {
             out.push_str(&rest[..at]);
@@ -295,7 +309,7 @@ impl Pattern {
         (None, 2)
     }
 
-    fn text_of(&self, read: &Read, found: &Captures<'_>, group: usize) -> Str {
+    fn text_of(&self, read: &Read, found: &CaptureLocations, group: usize) -> Str {
         match read.part_of(found, group) {
             Value::String(text) if group > 0 => text,
             _ => "".into(),
@@ -303,38 +317,73 @@ impl Pattern {
     }
 
     /// `text.replace(pattern, (found, first, at, text) => …)`. `takes`: how many parameters the function has.
-    pub fn replacing(&self, text: &Value, all: bool, takes: usize) -> Replacing {
-        let (read, mut count) = (Read::new(text, self.halves), Count::default());
-        let groups = self.made().captures_len();
-        let mut found = Vec::new();
-        self.walk(&read, |captures, (start, end)| {
-            let mut given: Vec<Value> = (0..groups.min(takes)).map(|group| read.part_of(captures, group)).collect();
-            if takes > groups {
-                given.extend([count.to(&read, start), Value::String(read.text.clone())]);
-            }
-            found.push((read.place(start), read.place(end), Value::array(given)));
-            all
-        });
-        Replacing { out: String::with_capacity(read.text.len()), text: read.text, last: 0, found: found.into_iter() }
+    pub fn replacing(&self, text: &Value, all: bool, takes: usize) -> Replacing<'_> {
+        let (read, found) = (Read::new(text, self.halves), self.made().capture_locations());
+        Replacing {
+            pattern: self,
+            read,
+            found,
+            all,
+            takes,
+            count: Count::default(),
+            index: Value::Undefined,
+            at: Some(0),
+            out: String::new(),
+            last: None,
+        }
     }
 }
 
-/// A `replace` with a function: compiled code takes a turn for each that was found, and puts its own text there.
-pub struct Replacing {
-    text: Str,
-    out: String,
-    /// The end of the last one that was found.
-    last: usize,
-    found: std::vec::IntoIter<(usize, usize, Value)>,
+/// What was found, and the groups.
+fn parts(read: &Read, found: &CaptureLocations) -> Value {
+    Value::array((0..found.len()).map(|group| read.part_of(found, group)).collect())
 }
 
-impl Replacing {
-    /// The arguments of the function for the next one.
-    pub fn turn(&mut self) -> Option<Value> {
-        let (from, to, given) = self.found.next()?;
-        self.out.push_str(&self.text[self.last..from]);
-        self.last = to;
-        Some(given)
+/// The text `out` with what comes after the `last` one that was found: the same text where nothing was.
+fn ended(text: Str, mut out: String, last: Option<usize>) -> Value {
+    let Some(last) = last else { return Value::String(text) };
+    out.push_str(&text[last..]);
+    Value::str(out)
+}
+
+/// A `replace` with a function: compiled code takes a turn for each that was found, and puts its own text there.
+pub struct Replacing<'p> {
+    pattern: &'p Pattern,
+    read: Read,
+    found: CaptureLocations,
+    all: bool,
+    takes: usize,
+    count: Count,
+    index: Value,
+    /// Where the next search starts, if there is one.
+    at: Option<usize>,
+    out: String,
+    /// The end of the last one that was found.
+    last: Option<usize>,
+}
+
+impl Replacing<'_> {
+    /// Goes on to the next one, if there is one.
+    pub fn turn(&mut self) -> bool {
+        let (read, Some(mut at)) = (&self.read, self.at) else { return false };
+        let Some((start, end)) = self.pattern.next(read, &mut self.found, &mut at) else { return false };
+        self.at = self.all.then_some(at);
+        if self.takes > self.found.len() {
+            self.index = self.count.to(read, start);
+        }
+        self.out.push_str(&read.text[self.last.unwrap_or(0)..read.place(start)]);
+        self.last = Some(read.place(end));
+        true
+    }
+
+    /// The parameter `i` of the function: what was found, the groups, where it is, the text.
+    pub fn given(&self, i: usize) -> Value {
+        match i.checked_sub(self.found.len()) {
+            None => self.read.part_of(&self.found, i),
+            Some(0) => self.index.clone(),
+            Some(1) => Value::String(self.read.text.clone()),
+            Some(_) => Value::Undefined,
+        }
     }
 
     /// Adds what the function gave.
@@ -345,9 +394,8 @@ impl Replacing {
         }
     }
 
-    pub fn done(mut self) -> Value {
-        self.out.push_str(&self.text[self.last..]);
-        Value::str(self.out)
+    pub fn done(self) -> Value {
+        ended(self.read.text, self.out, self.last)
     }
 }
 
@@ -411,8 +459,8 @@ mod tests {
     fn a_function_gets_what_it_takes() {
         let mut work = GROUPS.replacing(&Value::str("\u{1F600}a-b"), true, 5);
         let mut given = Vec::new();
-        while let Some(one) = work.turn() {
-            given.push(json(&one));
+        while work.turn() {
+            given.push(json(&Value::array((0..5).map(|i| work.given(i)).collect())));
             work.put(&Value::Number(1.0));
         }
         assert_eq!(given, [r#"["a","a",null,2,"😀a-b"]"#, r#"["b",null,"b",4,"😀a-b"]"#]);

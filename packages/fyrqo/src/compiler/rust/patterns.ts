@@ -1,7 +1,7 @@
 /**
- * Regular expressions as the ones of the Rust runtime (`regex-lite`), which finds the same in the same order and needs
- * time in proportion to the text, but names other characters by `.`, `\s` or `i`. So every class is written out here,
- * with the characters that JavaScript itself says it has.
+ * Regular expressions as the ones of the Rust runtime (the crate `regex`), which finds the same in the same order and
+ * needs time in proportion to the text, but names other characters by `.`, `\s` or `i`. So every class is written out
+ * here, with the characters that JavaScript itself says it has.
  *
  * Without the flag `u` JavaScript sees an emoji as two halves, and a Rust string can't hold half of one. Most
  * expressions can't tell: `[^,]+` takes both. For one that can (`/^.{1,20}$/` counts them), the halves are characters of
@@ -50,7 +50,7 @@ const LAST_HALF = 0xdfff
 /** The halves that begin an emoji end here, and those that end one go on to `LAST_LOW`. */
 const LAST_FIRST = HALVES + 0x3ff
 const LAST_LOW = HALVES + LAST_HALF - FIRST_HALF
-/** The runtime refuses more than 50 parts inside of each other. */
+/** How many parts may be inside of each other: far more than people write, and far fewer than the runtime refuses. */
 const DEEPEST = 40
 /** How many steps a pattern may have. Each character of a text can take so many of them. */
 const LARGEST = 5000
@@ -324,11 +324,12 @@ class Reader {
       // `\w` has two more letters then, and `\b` with it.
       if (place[0] === '\\' && this.whole && this.flags.includes('i'))
         refuse(PATTERNS.syntax(`\`${place}\` with the flags \`iu\``))
-      if (place !== '\\B' || this.whole)
-        return { ...NOTHING, rust: place, anywhere: false, size: 1 }
+      // Of ASCII letters, as JavaScript's.
+      const rust = place[0] === '\\' ? `(?-u:${place})` : place
+      if (place !== '\\B' || this.whole) return { ...NOTHING, rust, anywhere: false, size: 1 }
       // It is the only one of them that matches inside of an emoji.
       const edge = { inside: true, loose: true, cut: false }
-      return { ...NOTHING, rust: place, start: edge, end: edge, takes: true, halves: true, size: 1 }
+      return { ...NOTHING, rust, start: edge, end: edge, takes: true, halves: true, size: 1 }
     }
     return this.eat('(') ? this.inside() : this.character()
   }

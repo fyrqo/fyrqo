@@ -99,12 +99,18 @@ export function localCrates(option?: string): string | undefined {
 
 /** What the Rust translator writes for a `fetch` call (`compiler/rust/fetch.ts`): `fetch(…)`, `fetch_for(…)`. */
 const FETCH_CALL = 'fyrqo::fetch::fetch'
+/** And for a regular expression (`compiler/rust/matching.ts`). */
+const PATTERN = 'fyrqo::js::Pattern'
 
 /** The native and Worker manifests depend on the same emitted module, even when a page was filtered out. */
 function runtimeFeatures(config: ResolvedConfig, code: string): BuiltinFeatures {
-  const features = builtinFeatures(builtinUse(config))
-  if (!code.includes('fyrqo::PageModule::new(') && !code.includes('fyrqo::Render')) return features
-  return { ...features, fyrqo: [...features.fyrqo, 'renderer'] }
+  const { fyrqo, server } = builtinFeatures(builtinUse(config))
+  const draws = code.includes('fyrqo::PageModule::new(') || code.includes('fyrqo::Render')
+  const matches = code.includes(PATTERN)
+  return {
+    fyrqo: [...fyrqo, ...(draws ? ['renderer'] : []), ...(matches ? ['patterns'] : [])],
+    server,
+  }
 }
 
 /**

@@ -6,7 +6,7 @@
  */
 import { asNode, type Spanned, unwrapTs, walk } from '../ast.ts'
 import { nameOf } from '../routes.ts'
-import { held, type Known, type Step, type Value } from '../targets/form.ts'
+import { held, type Known, leaf, type Step, type Value } from '../targets/form.ts'
 import type { Method } from '../targets/methods.ts'
 import type { Emitter, Node, Scope } from './emit.ts'
 import { isPlain, knownOf } from './known.ts'
@@ -32,6 +32,8 @@ export interface Found {
   names: Translated['groups'] | undefined
   /** The variable for where it was found. */
   at?: string
+  /** It is not the list, but its `groups`. */
+  groups?: boolean
 }
 
 type Names = { get(name: string): unknown }
@@ -259,15 +261,15 @@ function replaced(
   // After the groups come the position and the text, then the named groups.
   if (params.length > count + 3 && pattern.groups.some((name) => name !== undefined))
     em.fail(params[count + 3] ?? by, PATTERNS.replacer())
-  const [work, item, inner] = [em.uid('__w'), em.uid('__m'), scope.child()]
+  const [work, inner] = [em.uid('__w'), scope.child()]
   const takes = params.flatMap((param, i) => {
     const known: Known | undefined = i === 0 ? 'text' : i === count + 1 ? 'number' : undefined
-    return em.bind(param, part(item, i, param), inner, { known })
+    return em.bind(param, leaf(`${work}.given(${i})`), inner, { known })
   })
   const gives = rust(em.fnBodyValue(by, inner))
   const start = call((on) => `let mut ${work} = __P.replacing(${on}, ${all}, ${params.length});`)
   return block(
-    `${start} while let Some(${item}) = ${work}.turn() { ${taking(takes)} ${work}.put(&${gives}); } ${work}.done()`,
+    `${start} while ${work}.turn() { ${taking(takes)} ${work}.put(&${gives}); } ${work}.done()`,
   )
 }
 
@@ -323,7 +325,7 @@ function foundIn(node: Node, scope: Scope): Found | undefined {
   const e = unwrapChain(node)
   if (e.type === 'Identifier') {
     const b = scope.get(e.name)
-    return b?.kind === 'value' ? b.found : undefined
+    return b?.kind === 'value' && !b.found?.groups ? b.found : undefined
   }
   if (e.type === 'LogicalExpression' || e.type === 'ConditionalExpression') {
     const a = foundIn(e.left ?? e.consequent, scope)
@@ -355,6 +357,22 @@ export function foundMember(em: MatchEmitter, e: Node, scope: Scope): string | u
     : `{ (${on}).there("found.index")?; ${at}.clone() }`
 }
 
+/** Whether `node` may give the `groups` of such a list: `found?.groups ?? {}`. */
+function givesGroups(node: Node, scope: Scope): boolean {
+  const e = unwrapChain(node)
+  if (e.type === 'Identifier') {
+    const b = scope.get(e.name)
+    return b?.kind === 'value' && b.found?.groups === true
+  }
+  if (e.type === 'LogicalExpression' || e.type === 'ConditionalExpression')
+    return givesGroups(e.left ?? e.consequent, scope) || givesGroups(e.right ?? e.alternate, scope)
+  return e.type === 'MemberExpression' && memberName(e) === 'groups' && !!foundIn(e.object, scope)
+}
+
+/** What is wrong with a name that holds something found, where code hands it on. */
+export const handedOn = (found: Found) =>
+  found.groups ? PATTERNS.field('groups') : PATTERNS.found('match')
+
 /** Whether code in `nodes` reads `name.index`. */
 function readsIndex(nodes: readonly Node[], name: string): boolean {
   let reads = false
@@ -378,8 +396,13 @@ export function namesFound(
   scope: Scope,
   mutable: boolean,
 ): { found: Found; before: Step[] } | undefined {
+  if (id.type !== 'Identifier') return undefined
+  if (givesGroups(init, scope)) {
+    look(em, init)
+    return { found: { names: undefined, groups: true }, before: [] }
+  }
   const found = foundIn(init, scope)
-  if (!found || id.type !== 'Identifier') return undefined
+  if (!found) return undefined
   look(em, init)
   // Another list may get this name later.
   if (mutable) return { found: { names: undefined }, before: [] }

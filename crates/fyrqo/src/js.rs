@@ -19,6 +19,7 @@ mod json;
 mod keyed;
 mod module;
 mod part;
+#[cfg(any(feature = "patterns", test))]
 mod pattern;
 mod text;
 pub(crate) use checked::thrown;
@@ -33,6 +34,7 @@ pub use json::{from_json, from_json_with, json_parse, parse};
 pub use keyed::Keyed;
 pub use module::{Constant, Localized, Module};
 pub use part::Str;
+#[cfg(any(feature = "patterns", test))]
 pub use pattern::{Pattern, Replacing, groups};
 pub use text::Text;
 

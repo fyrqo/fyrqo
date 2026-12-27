@@ -176,6 +176,7 @@ const ALL_USES = [
 const NAMED_USES = [
   'const m = d.u.match(RE); return [m?.groups?.x, m?.groups?.x === undefined]',
   'const m = d.u.match(RE); if (!m) return 0; const { x } = m.groups; return x',
+  'const g = d.u.match(RE)?.groups; return [g?.x, g === undefined]',
   "return d.u.replace(RE, '[$<x>$<y>]')",
 ]
 

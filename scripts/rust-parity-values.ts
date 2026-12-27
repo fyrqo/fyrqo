@@ -211,7 +211,7 @@ version = "0.0.0"
 edition = "2024"
 [workspace]
 [dependencies]
-fyrqo = { path = ${JSON.stringify(join(ROOT, 'crates/fyrqo'))}, default-features = false, features = ["renderer"] }
+fyrqo = { path = ${JSON.stringify(join(ROOT, 'crates/fyrqo'))}, default-features = false, features = ["renderer", "patterns"] }
 [profile.dev]
 debug = false
 `,
