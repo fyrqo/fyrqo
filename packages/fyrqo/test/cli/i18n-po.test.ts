@@ -125,6 +125,77 @@ describe('merging the code into a catalog', () => {
     expect(merged.entries[1]?.flags).toEqual(['ai', 'ai-model=x'])
   })
 
+  describe('a refactor that renames slots', () => {
+    const entry = (msgid: string, msgstr: string[], extra: object = {}) => ({
+      ...{ msgid, msgstr, references: ['src/a.tsx:1'], notes: [], comments: ['ours'], flags: [] },
+      ...extra,
+    })
+    /** The entry of the one message of the code, after the merge. */
+    const after = (old: ReturnType<typeof entry>[], msgid: string, extra: object = {}) =>
+      mergeCatalog({ header: [], entries: old }, [msg(msgid, 'src/a.tsx:9', extra)], 2).entries[0]
+
+    test('keeps the approved translation, with the new names', () => {
+      const old = entry('{0} min read', ['{0} min de lecture'])
+      const code = [msg('{minutes} min read', 'src/b.tsx:4')]
+      const [now, before] = mergeCatalog({ header: [], entries: [old] }, code, 2).entries
+      expect(now).toEqual(
+        entry('{minutes} min read', ['{minutes} min de lecture'], { references: ['src/b.tsx:4'] }),
+      )
+      expect(before).toMatchObject({ msgid: '{0} min read', obsolete: true })
+    })
+
+    test('in every place, form and tag, and in the order of the translation', () => {
+      const several = entry('<0>{0}</0> of {1}, {0}', ['{1}: {0}, <0>{0}</0> \\{0}'])
+      expect(after([several], '<0>{done}</0> of {all}, {done}')).toMatchObject({
+        msgstr: ['{all}: {done}, <0>{done}</0> \\{0}'],
+        flags: [],
+      })
+      const forms = entry('# file in {0}', ['# fichier dans {0}', '# fichiers dans {0}'], {
+        msgid_plural: '# files in {0}',
+      })
+      expect(after([forms], '# file in {dir}', { plural: '# files in {dir}' })).toMatchObject({
+        msgid_plural: '# files in {dir}',
+        msgstr: ['# fichier dans {dir}', '# fichiers dans {dir}'],
+        flags: [],
+      })
+    })
+
+    test('a draft stays a draft', () => {
+      for (const flag of ['fuzzy', 'ai'])
+        expect(after([entry('{0} left', ['{0}'], { flags: [flag] })], '{n} left')?.flags).toEqual([
+          flag,
+        ])
+    })
+
+    test('other words, another number of slots or another order need a look', () => {
+      for (const [was, is] of [
+        ['{0} min read', '{minutes} min to read'],
+        ['{0} of {1} pages', '{done} of {done} pages'],
+        ['{a} of {a} pages', '{a} of {b} pages'],
+        ['{a} of {b} pages', '{b} of {a} pages'],
+        ['{a} of {b} pages', '{b} of {c} pages'],
+        ['{0} min read', '{minutes} min read {0}'],
+        ['<0>{0}</0> min read', '<1>{n}</1> min read'],
+      ] as const) {
+        const now = after([entry(was, [was])], is)
+        // Carried over as a suggestion, or not at all.
+        expect([was, is, now?.flags]).toEqual([was, is, now?.msgstr[0] ? ['fuzzy'] : []])
+        expect(now?.msgstr[0] ?? '').toBe(now?.flags.length ? was : '')
+      }
+    })
+
+    test('of two that say the same, the one from this place', () => {
+      const two = [
+        entry('{0} open', ['{0} ouvert'], { references: ['src/b.tsx:1'] }),
+        entry('{1} open', ['{1} ouverts'], { references: ['src/a.tsx:9'] }),
+      ]
+      expect(after(two, '{n} open')).toMatchObject({ msgstr: ['{n} ouverts'], flags: [] })
+      // Nothing says which one it was.
+      const apart = two.map((e) => ({ ...e, references: [] }))
+      expect(after(apart, '{n} open')?.flags).toEqual(['fuzzy'])
+    })
+  })
+
   test('a changed source keeps its translation as fuzzy, the old entry becomes obsolete', () => {
     const file = parsePo(PO)
     const merged = mergeCatalog(file, [msg('# items', 'src/a.tsx:7', { plural: '# items!' })], 3)
