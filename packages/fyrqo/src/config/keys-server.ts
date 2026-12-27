@@ -9,5 +9,7 @@ export const LEFT_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.left')
 export const AT_ONCE_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.atOnce')
 /** The same for the compressor's function. */
 export const COMPRESS_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.compress')
+/** On an answer whose body is there as a whole: that body (`bodies` of the router's codecs). */
+export const BODY_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.body')
 /** On a server's own platform object: makes the plain one that an app gets as `ctx.platform`. */
 export const PLAIN_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.plain')
