@@ -104,20 +104,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The lowest version `engines` promises (scripts/ops-docs.test.ts compares them). Every other job has the newest.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      # A process for each area, as in the preflight: with all of them in one, the timers of Bun 1.4 can stand still
-      # after a test with fake ones.
-      - run: |
-          set -euo pipefail
-          failed=0
-          for area in packages/create-fyrqo packages/fyrqo/test/*/; do
-            bun test --pass-with-no-tests "$area" || failed=1
-          done
-          exit "$failed"
+      - *pull_passes
+      # The lowest version `engines` promises, which these units install (scripts/oldest-bun.ts). A process for each
+      # area: with all of them in one, the timers of Bun 1.4 can stand still after a test with fake ones.
+      - run: "bun run preflight --oldest --no-main --allow-incomplete"
+      - *pack_passes
+      - *keep_passes
 
   starters:
     name: Packed starters (${{ matrix.group }})
@@ -485,13 +481,13 @@ jobs:
       - *pack_passes
       - *keep_passes
 
-  # The only job that writes: the passes the six jobs above handed over go onto the branch `preflight-results`. Its
+  # The only job that writes: the passes the seven jobs above handed over go onto the branch `preflight-results`. Its
   # script is the base's, not the pull request's, and it installs nothing. A fork's passes are not kept, nor
   # Dependabot's, whose new packages nobody has looked at: main runs those units itself. A pass that is not kept only
   # runs again, so this job never fails the run.
   record:
     name: Keep the passes
-    needs: [check, e2e, visitors, last-release, rust, parity]
+    needs: [check, oldest-bun, e2e, visitors, last-release, rust, parity]
     if: >-
       !cancelled() && (contains(needs.*.result, 'success') || contains(needs.*.result, 'failure')) &&
       (github.event_name != 'pull_request' ||

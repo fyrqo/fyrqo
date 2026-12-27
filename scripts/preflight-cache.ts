@@ -22,6 +22,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { findCli, knownOnMain } from './codeql.ts'
+import { oldestVersion } from './oldest-bun.ts'
 import {
   COVERAGE,
   fileName,
@@ -46,6 +47,7 @@ export const SCRIPTS = [
   'scripts/preflight-records.ts',
   'scripts/registry.ts',
   'scripts/registry.config.ts',
+  'scripts/oldest-bun.ts',
 ]
 
 const run = (cmd: string[], env: { [key: string]: string } = {}): { ok: boolean; out: string } => {
@@ -81,6 +83,7 @@ export function environment(
   const env: Environment = {}
   env.lockfile = blobs.get('bun.lock') ?? 'none'
   env.bun = `${Bun.version} ${Bun.revision.slice(0, 12)}`
+  env.oldest = oldestVersion(ROOT)
   env.node = run(['node', '--version']).out || 'none'
   const release = existsSync('/etc/os-release')
     ? (/^PRETTY_NAME="?([^"\n]*)/m.exec(readFileSync('/etc/os-release', 'utf8'))?.[1] ?? '')
@@ -150,7 +153,7 @@ export function envKeys(reg: Registry, id: string, files: Set<string>): string[]
     const on =
       e.units === 'all' ||
       (e.units === 'rust' && usesRust(reg, files)) ||
-      (e.units === 'e2e' && unit?.job === 'e2e') ||
+      ((e.units === 'e2e' || e.units === 'oldest') && unit?.job === e.units) ||
       (Array.isArray(e.units) && e.units.includes(id))
     if (on) keys.push(key)
   }

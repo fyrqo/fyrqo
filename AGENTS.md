@@ -38,7 +38,7 @@ bun run lint          # biome check .   (bun run format to fix)
 bun run typecheck     # fyrqo sync for the examples, then tsc -p tsconfig.json --noEmit
 bun run typecheck:workers  # the runtime sources against @cloudflare/workers-types (tsconfig.workers.json)
 bun run test          # unit tests: bun test packages scripts
-bun run preflight     # what CI runs on a PR, before the push (--rust, --e2e, --codeql add those jobs);
+bun run preflight     # what CI runs on a PR, before the push (--oldest, --rust, --e2e, --codeql add those jobs);
                       # what passed is cached (--affected: what runs and why, --no-cache, --status)
 bun run size          # client runtime size budgets
 bun run gen           # regenerate generated files; CI runs bun run gen:check
@@ -48,7 +48,8 @@ bun scripts/rust-same.ts  # after a refactoring of the compiler: it still writes
 ```
 
 Before a push: `bun run preflight` ends with `PREFLIGHT OK`. It runs what CI's main job runs (generated files, lint,
-typecheck, typecheck:workers, tests with coverage, sizes); add `--rust` after a Rust change and `--e2e` after a change the browser
+typecheck, typecheck:workers, tests with coverage, sizes); add `--oldest` after a change in code an app runs (the unit
+tests on the oldest supported Bun, installed by itself), `--rust` after a Rust change and `--e2e` after a change the browser
 tests cover, and `--codeql` to run GitHub's code scanning itself (needs the CodeQL CLI, see `scripts/codeql.ts`).
 The pre-push hook runs the plain one. A unit (an area's unit tests, a script's test, a crate's fmt, clippy or tests, an
 example's parity, an e2e file) whose hash over the files it reaches in `scripts/registry.json` and the tools outside

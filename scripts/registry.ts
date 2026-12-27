@@ -70,7 +70,7 @@ export interface ModuleEntry {
 export type Inputs = 'everything' | 'biome' | 'typed' | 'scanned'
 
 /** The flag of `bun run preflight` that runs a unit: the main job runs without one. */
-export type Job = 'main' | 'rust' | 'e2e' | 'codeql'
+export type Job = 'main' | 'oldest' | 'rust' | 'e2e' | 'codeql'
 
 export interface UnitEntry {
   /** `producer`: makes what the others need, runs when one of them runs. `results`: reads other units' results. */
@@ -681,8 +681,8 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
     g.tests.push(f)
     groups.set(id, g)
   }
-  for (const [id, g] of [...groups].sort(([a], [b]) => a.localeCompare(b)))
-    out[id] = {
+  for (const [id, g] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
+    const entry: UnitEntry = {
       kind: 'test',
       job: 'main',
       cmd: ['bun', 'test', ...unit.flags, ...g.tests.map((t) => `./${t}`)],
@@ -690,6 +690,11 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
       tests: g.tests,
       ...(READS_EVERYTHING[id] ? { inputs: 'everything' } : {}),
     }
+    out[id] = entry
+    // What an app runs, on the oldest Bun too. The repository's own scripts run on the one of package.json.
+    if (!id.startsWith('test:scripts/'))
+      out[id.replace('test:', 'oldest:')] = { ...entry, job: 'oldest' }
+  }
   const stray = Object.keys(READS_EVERYTHING).filter((id) => !groups.has(id))
   if (stray.length) throw new Error(`READS_EVERYTHING names no unit test: ${stray.join(', ')}`)
   out.coverage = {

@@ -22,6 +22,7 @@ import {
   SHUTDOWN_TIMEOUT,
 } from '../packages/fyrqo/src/config/defaults.ts'
 import { FEATURE_PACKAGES, isFeature } from '../packages/fyrqo/src/config/packages.ts'
+import { oldestVersion } from './oldest-bun.ts'
 
 const ROOT = join(import.meta.dir, '..')
 const containers = readFileSync(join(ROOT, 'docs', 'guide', 'containers.md'), 'utf8')
@@ -171,7 +172,8 @@ test('the support page names the runtime versions CI tests and the crates declar
   const bun = String(at(manifest(), 'engines', 'bun')).replace(/^>=/, '')
   expect(row('Bun')).toStartWith(`| Bun | ${bun} and later`)
   // The oldest one has a job of its own, and is the one a project is told to upgrade to.
-  expect([...ci.matchAll(/bun-version: ([\d.]+)/g)].map((m) => m[1])).toEqual([bun])
+  expect(ci).toContain('bun run preflight --oldest --no-main')
+  expect(oldestVersion(ROOT)).toBe(bun)
   expect(row('Bun')).toContain(`; ${bun}: the unit tests |`)
   expect(oldBun(bun)).toBeUndefined()
   expect(oldBun(bun.replace(/\d+$/, (n) => String(Number(n) - 1)))?.message).toContain(

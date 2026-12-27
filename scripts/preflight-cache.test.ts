@@ -36,11 +36,12 @@ setDefaultTimeout(30_000)
 
 const ROOT = join(import.meta.dir, '..')
 const reg = generate()
-const units = plan(reg, new Set<Job>(['main', 'rust', 'e2e', 'codeql']), 'base')
+const units = plan(reg, new Set<Job>(['main', 'oldest', 'rust', 'e2e', 'codeql']), 'base')
 const { blobs } = treeState()
 const ENV = {
   lockfile: 'lock-1',
-  bun: '1.4.5',
+  bun: '1.5.0',
+  oldest: '1.4.5',
   node: 'v24',
   os: 'linux',
   scripts: 'scripts-1',
@@ -411,7 +412,7 @@ describe('how a CI run can end', () => {
     expect(unknownFlags(['--allow-incomplete', '--no-mian'])).toEqual(['--no-mian'])
     const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8')
     const lines = [...ci.matchAll(/run: "?bun run preflight([^"\n]*)/g)].map((m) => m[1] ?? '')
-    expect(lines.length).toBe(6)
+    expect(lines.length).toBe(7)
     for (const line of lines)
       expect(unknownFlags(line.trim().split(/\s+/).filter(Boolean)), line).toEqual([])
   })
