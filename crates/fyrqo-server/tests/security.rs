@@ -41,10 +41,13 @@ async fn text(r: Response) -> String {
 async fn host_and_forwarded_host_never_change_the_path() {
     let s = server(app(), serde_json::json!({ "trustProxy": true, "forwardedHost": true }));
     let html = ("accept", "text/html");
-    for host in ["x/admin?", "[::1]/admin?", "a@b", "x y"] {
+    for host in ["x/admin?", "[::1]/admin?", "a@b", "x y", "ok.test:65536"] {
         let r = s.fetch(request("GET", "/public", &[("host", host), html]), None).await;
         assert_eq!(r.status(), 400, "Host: {host}");
     }
+    // RFC 9112 §3.2: one `Host` line.
+    let r = s.fetch(request("GET", "/public", &[("host", "a.test"), ("host", "b.test"), html]), None).await;
+    assert_eq!(r.status(), 400);
     // A forwarded host that is not a host is ignored: the request's own Host stays.
     let r = s
         .fetch(request("GET", "/public", &[("host", "ok.test"), ("x-forwarded-host", "[::1]/admin?"), html]), None)

@@ -8,7 +8,6 @@ import { type Program, parseSync } from 'oxc-parser'
 import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import type { RevalidateOptions, Rules } from '#router'
 import type { RateLimit } from '#router/rules'
-import { asNode, asNodes } from '../ast.ts'
 import { findIslands, nameDefault } from '../islands.ts'
 import type { ReactiveLookup } from '../reactive-imports.ts'
 import { nameOf } from '../routes.ts'
@@ -30,10 +29,12 @@ import {
 import { objectTypes } from './form-types.ts'
 import { bodyOf, boxedFn, param, plainFn } from './functions.ts'
 import { handler } from './handler.ts'
-import { jobRun, type ModuleKind, moduleKind, runtimePair, rustModName } from './kind.ts'
+import { checkHooks } from './hook-sources.ts'
+import { enumsOf, jobRun, type ModuleKind, moduleKind, runtimePair, rustModName } from './kind.ts'
 import { given, propsOf, type Shape } from './members.ts'
 import { OWN, rustName } from './names.ts'
 import {
+  checkOptions,
   describesApi,
   type HookRef,
   hookRole,
@@ -309,19 +310,12 @@ export function scanModule(
     } else if (local.kind === 'const')
       readOption(scan.options, name, local.init ?? null, kind, file, source)
   }
+  checkOptions(scan, kind)
   scan.clientOnly = kind === 'page' && scan.options.ssr === false
   const found = { clientPage: scan.clientOnly, file, reactive }
   scan.islands = findIslands(program, source, found).sites.map((i) => i.name)
   return scan
 }
-
-/** The enums a module declares: the type checker and the browser read them, and portable code can't. */
-const enumsOf = (program: Program): ReadonlySet<string> =>
-  new Set(
-    asNodes(program.body)
-      .map((s) => asNode(s.declaration) ?? s)
-      .flatMap((d) => (d.type === 'TSEnumDeclaration' ? [nameOf(d.id) ?? ''] : [])),
-  )
 
 /** The enums a module exports. The module compiles with them, and an import of one doesn't. */
 export function exportedEnums({ program, exports }: ModuleScan): string[] {
@@ -585,6 +579,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
   // Top-level declarations.
   for (const name of enumsOf(scan.program)) scope.set(name, { kind: 'enum' })
   for (const d of scan.locals.values()) scope.set(d.name, bind(scan, d))
+  checkHooks(scan, scope)
   const top = new TopLevel(
     ctx,
     scope,

@@ -106,6 +106,24 @@ export function readOption(
   if (name === 'idempotent') options.idempotent = idempotentOf(init, file, source)
 }
 
+/** The exports of a route file, a channel or `src/hooks.ts` that the build reads from their literals. */
+const LISTS = ['before', 'after']
+const OPTIONS = [
+  ...LISTS,
+  ...['rules', 'rateLimit', 'connections', 'idempotent', 'cache', 'revalidate', 'prerender', 'ssr'],
+]
+
+/** Stops at an option that is not a `const`: `readOption` never sees it, and the server would go without it. */
+export function checkOptions(scan: ModuleScan, kind: ModuleKind): void {
+  if (kind === 'module' || kind === 'job') return
+  for (const name of OPTIONS) {
+    const local = scan.locals.get(scan.exports.get(name) ?? '')
+    // A channel's `rateLimit` or `connections` may also be a handler of that name.
+    if (local?.kind === 'state' || (local?.kind === 'fn' && LISTS.includes(name)))
+      throw new PortableError(MODULES.optionConst(name), scan.file, scan.source, local.node.start)
+  }
+}
+
 /** Whether `name` is a hook of the module, and which. */
 export function hookRole(
   options: {
@@ -285,7 +303,11 @@ export function routeHooks(
   const out: { before?: HookRef[]; after?: HookRef[]; rules?: Rules } = {}
   const props: Node[] = spec.properties
   for (const p of props) {
-    const key: unknown = p.type === 'Property' && !p.computed ? p.key?.name : undefined
+    const key: unknown =
+      p.type === 'Property' && !p.computed ? (p.key.name ?? p.key.value) : undefined
+    const read = Object.keys(out).find((name) => key === undefined || key === name)
+    // In JavaScript the last one counts, and what this one brings is not known here.
+    if (read) throw new PortableError(MODULES.optionLast(read), file, source, p.start)
     if ((key === 'before' || key === 'after') && pageAction)
       throw new PortableError(MODULES.actionHooks(), file, source, p.start)
     if (key === 'before' || key === 'after') out[key] = hookRefs(p.value, key, file, source)

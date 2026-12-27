@@ -1,6 +1,6 @@
 {
   "name": "fyrqo",
-  "version": "0.30.0",
+  "version": "0.31.0",
   "description": "Fyrqo: zero-JS-by-default web framework with compiled signals and lazy islands. Runs on every runtime and host.",
   "keywords": [
     "framework",
@@ -519,7 +519,7 @@
     "dist"
   ],
   "dependencies": {
-    "oxc-parser": "^0.163.0"
+    "oxc-parser": "0.164.0"
   },
   "engines": {
     "bun": ">=1.4.5"

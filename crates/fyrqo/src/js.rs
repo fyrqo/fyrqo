@@ -1855,21 +1855,22 @@ impl State {
     pub const fn new() -> State {
         State(std::sync::OnceLock::new())
     }
-    fn cell(&self, init: fn() -> Value) -> &std::sync::Mutex<Value> {
-        self.0.get_or_init(|| std::sync::Mutex::new(init()))
+    /// The value, also after a change of it has panicked: it is the one from before, as when the change throws.
+    fn lock(&self, init: fn() -> Value) -> std::sync::MutexGuard<'_, Value> {
+        let cell = self.0.get_or_init(|| std::sync::Mutex::new(init()));
+        cell.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     /// `let name = value`, when the module's top level runs ([`Module`]).
     pub fn start(&self, value: Value) {
         self.set(Value::default, value);
     }
     pub fn get(&self, init: fn() -> Value) -> Value {
-        self.cell(init).lock().map(|v| v.clone()).unwrap_or_default()
+        self.lock(init).clone()
     }
     /// The operand is computed outside the lock. Only a pure arithmetic operation runs inside it.
     pub fn update(&self, init: fn() -> Value, op: fn(&Value, &Value) -> Value, rhs: &Value) {
-        if let Ok(mut v) = self.cell(init).lock() {
-            *v = op(&v, rhs);
-        }
+        let mut v = self.lock(init);
+        *v = op(&v, rhs);
     }
     /// Generated value transforms only. The compiler snapshots all external inputs beforehand,
     /// so no user callback, await or nested state read can occur while holding the lock.
@@ -1879,14 +1880,12 @@ impl State {
         init: fn() -> Value,
         apply: impl FnOnce(&Value) -> crate::Result<Value>,
     ) -> crate::Result<()> {
-        let mut value = self.cell(init).lock().map_err(|_| crate::other("Module state unavailable"))?;
+        let mut value = self.lock(init);
         *value = apply(&value)?;
         Ok(())
     }
     pub fn set(&self, init: fn() -> Value, value: Value) {
-        if let Ok(mut v) = self.cell(init).lock() {
-            *v = value;
-        }
+        *self.lock(init) = value;
     }
 }
 
@@ -1899,6 +1898,17 @@ impl Default for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_module_variable_keeps_its_value_when_a_change_of_it_panics() {
+        static CLOSED: State = State::new();
+        let init = || Value::from(true);
+        let change = || CLOSED.transform(init, |_| panic!("a change that fails"));
+        assert!(std::panic::catch_unwind(change).is_err());
+        assert!(CLOSED.get(init).truthy());
+        CLOSED.set(init, Value::from(false));
+        assert!(!CLOSED.get(init).truthy());
+    }
 
     #[test]
     fn invalid_expansions_fail_before_allocating() {

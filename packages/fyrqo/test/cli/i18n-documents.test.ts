@@ -109,6 +109,18 @@ export const titles = () => [cards[0], cards[3]].map((c) => resolveMessage(messa
     ])
   })
 
+  test('a value with line breaks is named on one line', async () => {
+    const { said } = await built(
+      app(`${HEAD}export default function Page() {
+  return <p>{resolveMessage(message('Two\\nlines\\u001b here'.slice(0)))}</p>
+}
+`),
+    )
+    expect(said.map((s) => s.slice(0, s.indexOf('.')))).toEqual([
+      '[fyrqo] i18n: "Two\\nlines\\u001b here" has no catalog entry and stays as it is',
+    ])
+  })
+
   test('the browser gets no catalog of them, and a lookup in an island is named', async () => {
     const { page, scripts, said } = await built(
       app(

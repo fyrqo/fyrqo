@@ -186,7 +186,8 @@ beforeAll(async () => {
   await page.locator('button').click()
   await page.fill('#typed', 'still here')
   await page.evaluate(() => Reflect.set(window, '__kept', true))
-  expect(await text('button')).toContain('2')
+  // Clicks before the island's code is there count as soon as it is.
+  await until(async () => (await text('button')).includes('Clicked 2 times'))
 })
 
 afterAll(async () => {
