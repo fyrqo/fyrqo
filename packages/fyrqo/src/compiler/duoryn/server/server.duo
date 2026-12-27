@@ -153,7 +153,6 @@ private fn items(data: Bytes, from: Int, depth: Int) -> Result<Read> {
         if data[at] != 44 { return Err("no comma") }
         at += 1
     }
-    return Err("the list has no end")
 }
 
 private fn fields(data: Bytes, from: Int, depth: Int) -> Result<Read> {
@@ -179,7 +178,6 @@ private fn fields(data: Bytes, from: Int, depth: Int) -> Result<Read> {
         if data[at] != 44 { return Err("no comma") }
         at += 1
     }
-    return Err("the object has no end")
 }
 
 /// `JSON.parse`
