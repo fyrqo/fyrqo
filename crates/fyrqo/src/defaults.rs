@@ -57,6 +57,7 @@ pub const CACHE_WRITE_TIMEOUT: u64 = 10_000;
 pub const CAPACITY_INTERVAL: u64 = 1_000;
 pub const CAPACITY_LATE: u64 = 100;
 pub const CAPACITY_RETRY_AFTER: u64 = 1;
+pub const CAPACITY_SLEEP: u64 = 1;
 pub const CDN_CLOUDFLARE_TAG_HEADER: &str = "Cache-Tag";
 pub const CDN_CLOUDFLARE_TOKEN_ENV: &str = "CLOUDFLARE_API_TOKEN";
 pub const CDN_CLOUDFLARE_ZONE_ENV: &str = "CLOUDFLARE_ZONE_ID";

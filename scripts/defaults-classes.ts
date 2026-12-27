@@ -175,6 +175,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   CAPACITY_LATE: fixed(
     'A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second.',
   ),
+  CAPACITY_SLEEP: fixed(
+    'How long a server on Bun sleeps at a time to keep `server.reserve`: the measured balance of delay and throughput.',
+  ),
   LOOP_TURN: fixed(
     'How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn.',
   ),

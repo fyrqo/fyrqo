@@ -757,6 +757,7 @@ These can't be changed, and this is why.
 | `WORKER_STORE_SIZE` | `65536` | Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size. |
 | `WORKER_STORES` | `1000` | Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first. |
 | `CAPACITY_LATE` | `100` | A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second. |
+| `CAPACITY_SLEEP` | `1` | How long a server on Bun sleeps at a time to keep `server.reserve`: the measured balance of delay and throughput. |
 | `LOOP_TURN` | `10` | How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn. |
 | `READY_LOST` | `10` | So many times `server.health.timeout`: long enough for a check that is only slow, and an answer that was lost keeps no server away for good. |
 | `START_RETRY_AFTER` | `5` | Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it. |

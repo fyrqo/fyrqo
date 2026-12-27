@@ -59,15 +59,28 @@ test('the server has the answers of the app at once, and asks for no address tha
   const hello = Array(3).fill('{"hello":"world"}')
   const now = await counted(['--usage', 'full'], (origin) => texts(origin, '/now'))
   // With the request that found out whether it is up.
-  expect(now).toEqual({ answer: hello, seen: { atOnce: 4, later: 0, addresses: 0 } })
+  expect(now).toEqual({ answer: hello, seen: { atOnce: 4, later: 0, addresses: 0, sleeps: 0 } })
   // Who waits may still ask for it when the host has it no more.
   const later = await counted(['--usage', 'full'], (origin) => texts(origin, '/later'))
-  expect(later).toEqual({ answer: hello, seen: { atOnce: 1, later: 3, addresses: 3 } })
+  expect(later).toEqual({ answer: hello, seen: { atOnce: 1, later: 3, addresses: 3, sleeps: 0 } })
   const who = await counted(['--usage', 'full'], (origin) => texts(origin, '/who'))
   expect(who).toEqual({
     answer: Array(3).fill('{"ip":"127.0.0.1"}'),
-    seen: { atOnce: 4, later: 0, addresses: 3 },
+    seen: { atOnce: 4, later: 0, addresses: 3, sleeps: 0 },
   })
+}, 60_000)
+
+test('over its share it sleeps for moments, and still has every answer at once', async () => {
+  const { seen, answer } = await counted([], async (origin) => {
+    const until = performance.now() + 400
+    let wrong = 0
+    while (performance.now() < until)
+      for (const text of await texts(origin, '/now')) if (text !== '{"hello":"world"}') wrong++
+    return wrong
+  })
+  expect(answer).toBe(0)
+  expect(seen).toMatchObject({ later: 0, addresses: 0 })
+  expect(Reflect.get(Object(seen), 'sleeps')).toBeGreaterThan(3)
 }, 60_000)
 
 test('an app finds the fields of its platform on it, and in a copy', async () => {

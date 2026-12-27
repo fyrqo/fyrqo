@@ -236,6 +236,12 @@ function openAll(
   return opened
 }
 
+/** Bun's own `sleepSync` takes whole milliseconds. Nothing ever wakes this cell. */
+const cell = new Int32Array(new SharedArrayBuffer(4))
+const sleepFor = (ms: number): void => {
+  Atomics.wait(cell, 0, 0, ms)
+}
+
 /** The admin listener (`server.admin`): plain HTTP, the internal endpoints only. */
 function openAdmin(
   server: FyrqoServer,
@@ -364,6 +370,7 @@ export async function serveOn(app: AppLike, opts: Deployed, behind = false): Pro
     files: bunFiles,
     host: 'bun',
     memory: bunMemory,
+    sleep: sleepFor,
     watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? bunProfiler : undefined,
     cpu: cpuClocks(opts, role.cores, others && { count: role.count, used: others.used }),

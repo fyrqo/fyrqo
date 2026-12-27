@@ -1,6 +1,9 @@
 import { setImmediate } from 'node:timers'
-import { CAPACITY_LATE, LOOP_TURN } from '#config/defaults'
+import { CAPACITY_LATE, CAPACITY_SLEEP, LOOP_TURN } from '#config/defaults'
 import { errorJson } from '#config/http'
+
+/** Puts the thread that calls it to sleep for some milliseconds. */
+export type Sleep = (ms: number) => void
 
 /** A request in the queue. */
 interface Waiting {
@@ -48,12 +51,20 @@ export class Capacity {
   readonly queue: number
   /** `server.limits.requests`; `Infinity` without. */
   readonly most: number
+  readonly #sleep: Sleep | undefined
 
-  constructor(reserve: number, queue: number, most = Number.POSITIVE_INFINITY) {
+  /** `sleep`: how the host puts this thread to sleep, where that is better than a rest with a timer. */
+  constructor(
+    reserve: number,
+    queue: number,
+    most = Number.POSITIVE_INFINITY,
+    sleep?: Sleep | undefined,
+  ) {
     this.target = 1 - reserve
     this.queue = queue
     this.most = most
     this.#limit = most
+    this.#sleep = sleep
   }
 
   get limit(): number {
@@ -71,7 +82,10 @@ export class Capacity {
    * while the request waits gives its place in the queue to another one.
    */
   admit(request?: Pick<Request, 'signal'>): boolean | Promise<boolean> {
-    if (this.#work < 1 && !this.#resting) this.#restInTime()
+    if (this.#work < 1 && !this.#resting) {
+      if (this.#sleep) this.#sleepInTime(this.#sleep)
+      else this.#restInTime()
+    }
     const free = this.#running < this.#limit
     // A rest is over in a moment, and refuses nobody: without a place in the queue it runs now.
     if (free && !this.#slow && (!this.#resting || this.#waiting.size >= this.queue)) {
@@ -183,6 +197,23 @@ export class Capacity {
     }
     // It may have run nothing for most of that time: never longer than a turn.
     setImmediate(() => setTimeout(over, Math.min(LOOP_TURN, ran * part)))
+  }
+
+  /**
+   * The same with the whole thread asleep: its event loop has no moment without work in which the runtime would tidy up,
+   * so the rests can be short, and nobody waits in the queue for the end of one. What it owes is counted by what the
+   * system made of the last sleep.
+   */
+  #sleepInTime(sleep: Sleep): void {
+    const from = performance.now()
+    const part = (1 - this.#work) / this.#work
+    const due = (from - this.#rested) * part
+    if (due < CAPACITY_SLEEP) return
+    // It may have run nothing for most of that time.
+    const ms = Math.min(due, 2 * CAPACITY_SLEEP)
+    sleep(ms)
+    const now = performance.now()
+    this.#rested = now + Math.max(0, now - from - ms) / part
   }
 
   #wake(): void {

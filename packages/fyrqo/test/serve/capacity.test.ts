@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cgroupPaths, cpuAllowance } from '#config'
+import { CAPACITY_SLEEP } from '../../src/config/defaults.ts'
 import { parseArgs, withDeployArgs } from '../../src/serve/args.ts'
 import { Capacity, type CpuClocks, watchCpu } from '../../src/serve/capacity.ts'
 import { createServer } from '../../src/serve/server.ts'
@@ -220,6 +221,34 @@ describe('admission (RFC 0026)', () => {
     // A tenth of the time, five milliseconds each: one in 50 ms.
     expect(rests).toBeGreaterThan(0)
     expect(rests).toBeLessThanOrEqual(7)
+  })
+
+  test('where the host can sleep, the rests are short, nobody waits for their end, and the share is kept', () => {
+    const slept: number[] = []
+    // A system that wakes the thread later than it was asked to.
+    const c = new Capacity(0.2, 0, undefined, (ms) => {
+      const until = performance.now() + ms + 0.5
+      while (performance.now() < until);
+      slept.push(ms + 0.5)
+    })
+    expect(c.admit()).toBe(true)
+    c.release()
+    expect(slept).toEqual([])
+    c.adjust(1)
+    const from = performance.now()
+    while (performance.now() - from < 300) {
+      expect(c.admit()).toBe(true)
+      c.release()
+    }
+    const part = slept.reduce((all, ms) => all + ms, 0) / (performance.now() - from)
+    expect(Math.max(...slept)).toBeLessThanOrEqual(2 * CAPACITY_SLEEP + 0.5)
+    expect(part).toBeGreaterThan(0.15)
+    expect(part).toBeLessThan(0.25)
+    // Its share is small enough again.
+    c.adjust(0.5)
+    slept.length = 0
+    c.admit()
+    expect(slept).toEqual([])
   })
 
   test('requests that take turns are held back by the limit, without rests', () => {

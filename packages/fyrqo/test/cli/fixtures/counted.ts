@@ -6,8 +6,8 @@ import { AT_ONCE_KEY } from '../../../src/config/keys-server.ts'
 import type { Maybe } from '../../../src/config/maybe.ts'
 
 type Answers = (request: Request, platform: unknown) => Maybe<Response>
-/** Answers the server got at once, those it waited for and addresses it asked Bun for. */
-const seen = { atOnce: 0, later: 0, addresses: 0 }
+/** Answers the server got at once, those it waited for, addresses it asked Bun for, and times its thread slept. */
+const seen = { atOnce: 0, later: 0, addresses: 0, sleeps: 0 }
 
 class Handlers extends WeakMap<object, Answers> {
   override set(handler: object, answers: Answers): this {
@@ -41,4 +41,11 @@ Bun.serve = new Proxy(serve, {
   },
 })
 
+const { wait } = Atomics
+Atomics.wait = new Proxy(wait, {
+  apply(target, self, args) {
+    seen.sleeps++
+    return Reflect.apply(target, self, args)
+  },
+})
 process.on('exit', () => console.log(`seen ${JSON.stringify(seen)}`))
