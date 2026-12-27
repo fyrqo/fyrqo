@@ -415,6 +415,38 @@ impl Inner {
         answer
     }
 
+    /// The answer to a GET at an address without a route, whoever asks for it in whatever way: with a page for a
+    /// browser, to all others. `None` for an app where the address or the visitor changes something of it.
+    pub(super) fn nothing_here(&self, pages: bool) -> Option<http::Response<bytes::Bytes>> {
+        let Error::Http { status, message } = crate::not_found() else { return None };
+        let by_path = self.options.rules.as_ref().is_some_and(|rules| !rules.is_empty());
+        if !self.quiet || by_path || self.headers.get().everywhere.is_none() || self.rules_elsewhere("/").cors.is_some()
+        {
+            return None;
+        }
+        let mut answer = crate::schema::error_json(status, &message);
+        #[cfg(feature = "renderer")]
+        if pages {
+            answer = super::beside_page(answer);
+        }
+        let _ = pages;
+        super::access::kept_nowhere(&mut answer);
+        crate::headers::own_answer(&Method::GET, &mut answer, false);
+        let kept = Kept {
+            method: Method::GET,
+            headers: None,
+            nav_origin: None,
+            path: String::new(),
+            shared: crate::ctx::Commons::default(),
+            nonce: None,
+            observed: None,
+            platform: None,
+        };
+        let (parts, body) = self.finished_by_rules(&kept, None, answer, &Visitor::default()).into_parts();
+        let Body::Full(text) = body else { return None };
+        Some(http::Response::from_parts(parts, text))
+    }
+
     /// What goes on an answer by the config, by its route, and by who asked.
     pub(super) fn finished_by_rules(
         &self,

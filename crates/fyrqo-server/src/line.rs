@@ -4,8 +4,7 @@ use crate::connections::{AtWork, Busy, Held, Leaving};
 use crate::http2::Sent;
 use crate::idle::{Open, OpenStreams};
 use crate::platform::ServerPlatform;
-use crate::server::{Conn, Server};
-use fyrqo::app::Direct;
+use crate::server::{Conn, Server, To};
 use fyrqo::defaults as d;
 use fyrqo::{Body, Response};
 use http::header;
@@ -66,22 +65,22 @@ impl Line {
         let busy = self.limit.as_ref().map(|(held, _)| held.begin());
         let leaves = Leaves { version: request.version(), stream: self.streams.open(request.version()), busy };
         let work = match self.straight(&request, &leaves) {
-            Some(route) => {
+            Some(to) => {
                 let (mut parts, body) = request.into_parts();
                 fyrqo::http_rules::one_line_each(&mut parts.headers);
-                Ok((route, parts, incoming_body(body, self.request_timeout), leaves))
+                Ok((to, parts, incoming_body(body, self.request_timeout), leaves))
             }
             // Its future is far larger.
             None => Err(Box::pin(self.clone().with_all(request, leaves))),
         };
         async move {
             Ok(match work {
-                Ok((route, parts, body, mut leaves)) => {
+                Ok((to, parts, body, mut leaves)) => {
                     let response = if parts.method == http::Method::GET {
                         let platform = self.platform.get_or_init(|| Arc::new(self.srv.platform_of(&self.conn, None)));
-                        self.srv.straight_to(route, (parts, body), self.scheme(), platform.clone()).await
+                        self.srv.straight_to(to, (parts, body), self.scheme(), platform.clone()).await
                     } else {
-                        Box::pin(self.changing(route, parts, body)).await
+                        Box::pin(self.changing(to, parts, body)).await
                     };
                     // None of these asks for a WebSocket.
                     let sockets = &self.srv.sockets;
@@ -97,8 +96,8 @@ impl Line {
         if self.secure.is_some() { "https" } else { "http" }
     }
 
-    /// The route of a request that has nothing to it but its path: what else a server looks at is not there.
-    fn straight(&self, request: &hyper::Request<Incoming>, leaves: &Leaves) -> Option<Arc<Direct>> {
+    /// Where a request goes that has nothing to it but its path: what else a server looks at is not there.
+    fn straight(&self, request: &hyper::Request<Incoming>, leaves: &Leaves) -> Option<To> {
         let (uri, headers) = (request.uri(), request.headers());
         let conn = &self.conn;
         let own = conn.admin || conn.behind || leaves.busy.as_ref().is_some_and(|busy| busy.over);
@@ -106,22 +105,21 @@ impl Line {
         if own || uri.authority().is_some() || !request.extensions().is_empty() {
             return None;
         }
-        let route = self.srv.straight()?.find(request.method(), uri.path())?;
         let host = headers.get(header::HOST)?.to_str().ok()?;
         let plain = headers.len() == headers.keys_len()
             && conn.known.is(host)
             && !headers.contains_key(header::SEC_WEBSOCKET_KEY)
             && (request.method() != http::Method::GET || !headers.contains_key(&crate::visitor::IDEMPOTENCY_KEY));
-        plain.then(|| route.clone())
+        if plain { self.srv.straight_way(request.method(), uri.path(), headers) } else { None }
     }
 
     /// The answer to a request that may change something ([`crate::visitor::to_its_end`]).
-    async fn changing(self: &Arc<Self>, route: Arc<Direct>, parts: Parts, body: Body) -> Response {
+    async fn changing(self: &Arc<Self>, to: To, parts: Parts, body: Body) -> Response {
         let line = self.clone();
         let request = http::Request::from_parts(parts, body);
         crate::visitor::in_its_place(&self.runs, &self.srv.tasks, request, |request, gone| async move {
             let platform = Arc::new(line.srv.platform_of(&line.conn, gone));
-            line.srv.straight_to(route, request.into_parts(), line.scheme(), platform).await
+            line.srv.straight_to(to, request.into_parts(), line.scheme(), platform).await
         })
         .await
     }

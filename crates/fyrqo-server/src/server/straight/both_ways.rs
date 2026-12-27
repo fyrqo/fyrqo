@@ -30,6 +30,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("/file", ""),
     ("/data.txt", ""),
     ("/of/[name]", ""),
+    ("/of/one", ""),
+    ("/some/[id]/of/[...rest]", r#""headers":{"set":{"x-rule":"1"}}"#),
 ];
 
 /// Those that answer a GET in another way than with a text.
@@ -44,6 +46,14 @@ const ANSWERS: &[&str] = &[
     "/page",
     "/both",
     "/nothing",
+    "/nothing/at/all",
+    "/nothing.txt",
+    "/of",
+    "/of/two",
+    "/of/three.txt",
+    "/of/_~-.",
+    "/some/1/of",
+    "/some/1/of/a/b",
     "/_fyrqo/health",
     "/_fyrqo/ready",
     "/socket",
@@ -133,7 +143,8 @@ const CONFIGS: &[&str] = &[
     r#"{"etag":true}"#,
     r#"{"trailingSlash":"always"}"#,
     r#"{"trailingSlash":"ignore"}"#,
-    r#"{"rules":[{"path":"/plain","rules":{"timeout":1000,"bodyLimit":1,"cache":"no-store"}}]}"#,
+    r#"{"rules":[{"path":"/plain","rules":{"timeout":1000,"bodyLimit":1,"cache":"no-store","from":{"timeout":"c","bodyLimit":"c","cache":"c"}}}]}"#,
+    r#"{"rules":[{"path":"/of/two","rules":{"headers":{"set":{"x-rule":"1"}},"bodyLimit":1,"from":{"headers":"c","bodyLimit":"c"}}}]}"#,
     r#"{"rateLimit":{"/*":{"limit":1000000,"window":60}}}"#,
     r#"{"api":{"version":{"header":"Api-Version"}}}"#,
 ];
@@ -425,6 +436,49 @@ async fn each_route_method_and_header() {
     server.running.stop().await;
 }
 
+/// It is kept when it was asked for once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_that_was_asked_for_before() {
+    let folder = Folder::new("kept");
+    let server = Twice::serve(app("{}"), &with_folder(&folder)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    for method in METHODS {
+        for rest in RESTS {
+            server.same(&format!("{method} /other.txt HTTP/1.1\r\nhost: site.test\r\n{rest}")).await;
+        }
+    }
+    for host in HOSTS {
+        for path in PATHS.iter().map(|path| path.replace("{}", "/other.txt")) {
+            server.same(&format!("GET {path} HTTP/1.1\r\n{host}\r\n")).await;
+        }
+    }
+    let files = || server.running.server.ways.files.load(Ordering::SeqCst);
+    let before = files();
+    std::fs::write(folder.0.join("other.txt"), "changed").unwrap();
+    let answer = server.same("GET /other.txt HTTP/1.1\r\nhost: site.test\r\n\r\n").await;
+    assert!(answer.contains("\r\n\r\nchanged"), "{answer}");
+    assert_eq!(files(), before);
+    assert!(before > 20, "{before}");
+    server.running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_that_does_something_with_every_answer() {
+    let folder = Folder::new("all");
+    std::fs::write(folder.0.join("large.txt"), "from the folder ".repeat(200)).unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    for option in [r#""compression": true"#, r#""requestId": true"#, r#""trustProxy": true"#] {
+        let server = Twice::serve(app("{}"), &format!("{}, {option}", with_folder(&folder))).await;
+        for path in ["/plain", "/of/two", "/nothing", "/other.txt", "/large.txt", "/large.txt"] {
+            for rest in RESTS {
+                server.same(&format!("GET {path} HTTP/1.1\r\nhost: site.test\r\n{rest}")).await;
+            }
+        }
+        assert_eq!(server.went_straight() + server.running.server.ways.files.load(Ordering::SeqCst), 0, "{option}");
+        server.running.stop().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_spelling_of_a_path_and_each_host() {
     let folder = Folder::new("paths");
@@ -583,7 +637,7 @@ fn held(method: &str) -> String {
 /// connection which was open.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn while_the_server_stops() {
-    for method in ["GET", "POST"] {
+    for (method, path) in [("GET", "/plain"), ("POST", "/plain"), ("GET", "/nothing")] {
         let mut answers = Vec::new();
         for general in [false, true] {
             let (hold, seen) = (Arc::new(Semaphore::new(0)), Arc::<Seen>::default());
@@ -591,7 +645,7 @@ async fn while_the_server_stops() {
             server.turn(general);
             let (mut first, mut second) = (server.dial("").await, server.dial("").await);
             first.write_all(held(method).as_bytes()).await.unwrap();
-            let plain = format!("{method} /plain HTTP/1.1\r\nhost: x\r\ncontent-length: 0\r\n\r\n");
+            let plain = format!("{method} {path} HTTP/1.1\r\nhost: x\r\ncontent-length: 0\r\n\r\n");
             second.write_all(plain.as_bytes()).await.unwrap();
             let mut begun = [0; 12];
             second.read_exact(&mut begun).await.unwrap();
@@ -630,8 +684,8 @@ async fn above_a_limit() {
             first.write_all(held("GET").as_bytes()).await.unwrap();
             until(|| seen.now()[0] == 1).await;
             let mut all = Vec::new();
-            for method in ["GET", "POST", "HEAD"] {
-                let answer = server.raw(&format!("{method} /plain HTTP/1.1\r\nhost: x\r\n\r\n")).await;
+            for line in ["GET /plain", "POST /plain", "HEAD /plain", "GET /nothing"] {
+                let answer = server.raw(&format!("{line} HTTP/1.1\r\nhost: x\r\n\r\n")).await;
                 assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
                 all.push(answer);
             }

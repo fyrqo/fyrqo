@@ -101,14 +101,18 @@ impl Inner {
             ctx.access.enter();
         }
         let mut answer = self.from_thrown(e, &ctx, None).await;
-        // It may be a built file of the release that another instance runs. A cache in front of the app would keep its
-        // 404 for minutes, also once this instance has the file.
-        answer.headers_mut().insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static("no-store"));
+        kept_nowhere(&mut answer);
         if let Some(others) = &others {
             hand_back(&ctx, others);
         }
         answer
     }
+}
+
+/// An answer at an address without a route may be for a built file of the release that another instance runs. A cache in
+/// front of the app would keep its 404 for minutes, also once this instance has the file.
+pub(super) fn kept_nowhere(answer: &mut Response) {
+    answer.headers_mut().insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static("no-store"));
 }
 
 /// Whether a layout has something that is not for everybody. One without any of these is markup.

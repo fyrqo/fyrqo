@@ -17,7 +17,7 @@ const MOST: usize = 32 * 1024 * 1024;
 /// About what one takes besides its bytes.
 const BESIDE: usize = 1024;
 /// A file that has just changed may change again without another time on it: the clocks of some disks count in seconds.
-const SETTLED: Duration = Duration::from_secs(3);
+const SETTLED: Duration = if cfg!(test) { Duration::from_millis(40) } else { Duration::from_secs(3) };
 /// A disk that needs longer to tell of a file is asked from the threads that may wait.
 const SLOW: Duration = Duration::from_millis(2);
 
@@ -90,13 +90,12 @@ impl Files {
 pub(crate) struct Kept {
     near: Box<[Mutex<Files>]>,
     slow: AtomicBool,
-    settled: Duration,
 }
 
 impl Default for Kept {
     fn default() -> Kept {
         let near = (0..fyrqo::near::copies()).map(|_| Mutex::default()).collect();
-        Kept { near, slow: AtomicBool::new(false), settled: SETTLED }
+        Kept { near, slow: AtomicBool::new(false) }
     }
 }
 
@@ -136,7 +135,7 @@ impl Kept {
         let Some(Keep(version)) = answer.extensions_mut().remove::<Keep>() else { return };
         let (Some(file), Body::Full(bytes)) = (answer.extensions().get::<WholeFile>(), answer.body()) else { return };
         let (size, most) = (size_of(path, bytes), MOST / self.near.len());
-        if self.slow.load(Ordering::Relaxed) || size > most / 4 || !version.is_older_than(self.settled) {
+        if self.slow.load(Ordering::Relaxed) || size > most / 4 || !version.is_older_than(SETTLED) {
             return;
         }
         let one = One { version, headers: answer.headers().clone(), bytes: bytes.clone(), file: file.clone() };
@@ -172,8 +171,7 @@ mod tests {
             let dir = std::env::temp_dir().join(format!("fyrqo-kept-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let options = serde_json::json!({ "dir": dir });
-            let kept = Kept { settled: Duration::from_millis(40), ..Kept::default() };
-            Folder(dir, serde_json::from_value(options).unwrap(), kept)
+            Folder(dir, serde_json::from_value(options).unwrap(), Kept::default())
         }
 
         fn write(&self, name: &str, text: &str) {

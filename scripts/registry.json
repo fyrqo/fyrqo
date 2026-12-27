@@ -1060,7 +1060,7 @@
     "crates/fyrqo/src/app/ruled.rs": {"module":"crates/fyrqo/src/app"},
     "crates/fyrqo/src/app/serve.rs": {"module":"crates/fyrqo/src/app"},
     "crates/fyrqo/src/app/starting.rs": {"module":"crates/fyrqo/src/app"},
-    "crates/fyrqo/src/app/straight.rs": {"module":"crates/fyrqo/src/app"},
+    "crates/fyrqo/src/app/straight.rs": {"module":"crates/fyrqo/src/app","reads":["crates/fyrqo/"]},
     "crates/fyrqo/src/app/way.rs": {"module":"crates/fyrqo/src/app"},
     "crates/fyrqo/src/background.rs": {"module":"crates/fyrqo/src"},
     "crates/fyrqo/src/beside.rs": {"module":"crates/fyrqo/src"},

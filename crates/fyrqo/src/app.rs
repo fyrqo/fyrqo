@@ -22,7 +22,7 @@ pub(crate) use routing::Found;
 pub(crate) use ruled::AnsweredBy;
 pub use ruled::rule_set;
 #[doc(hidden)]
-pub use straight::{Direct, Straight};
+pub use straight::{Direct, Goal, Straight};
 
 use crate::Render;
 #[cfg(feature = "renderer")]
@@ -1258,6 +1258,12 @@ fn vary_on(mut r: Response, field: &str) -> Response {
     r
 }
 
+/// An error as JSON, where a browser gets a page: a cache that keeps a 404 must not give it this.
+#[cfg(feature = "renderer")]
+fn beside_page(answer: Response) -> Response {
+    vary_on(answer, "Accept")
+}
+
 /// A built-in page: the OpenAPI document, the page that shows it.
 fn builtin(b: &crate::spec::Builtin) -> Response {
     let mut r = Response::new(Body::from(b.body.clone()));
@@ -2350,9 +2356,7 @@ impl Inner {
             #[cfg(feature = "renderer")]
             if route.is_some_and(|r| r.page.is_some()) || self.pages_served(&*ctx.platform) {
                 if !wants_html(&ctx.headers) {
-                    let answer = Self::with_set(crate::schema::error_json(status, &message), ctx);
-                    // A browser gets the error page: a cache that keeps a 404 must not give it this JSON.
-                    return vary_on(answer, "Accept");
+                    return beside_page(Self::with_set(crate::schema::error_json(status, &message), ctx));
                 }
                 let mut page = if StatusCode::from_u16(status).is_ok_and(crate::response::null_body_status) {
                     Self::with_set(crate::response::empty(status), ctx)

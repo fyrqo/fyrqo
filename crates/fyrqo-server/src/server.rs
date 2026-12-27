@@ -26,6 +26,7 @@ mod internal;
 mod job_metrics;
 mod programs;
 mod straight;
+pub(crate) use straight::To;
 mod telemetry;
 pub use fetch::{Fetch, FetchFn};
 pub(crate) use job_metrics::{JobMetrics, JobsSnapshot};
@@ -141,7 +142,7 @@ pub struct Server {
     draining: AtomicBool,
     inflight: Requests,
     /// The routes whose requests go straight to them.
-    straight: std::sync::OnceLock<fyrqo::app::Straight>,
+    straight: std::sync::OnceLock<straight::Known>,
     #[cfg(test)]
     ways: straight::Ways,
     pub(crate) tasks: TaskTracker,
