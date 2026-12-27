@@ -12,9 +12,27 @@ use http::request::Parts;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+#[cfg(all(test, not(feature = "test")))]
+mod both_ways;
+
+/// For the tests that compare the two ways of a server.
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct Ways {
+    /// Every request takes the general one.
+    #[cfg_attr(feature = "test", allow(dead_code))]
+    general: std::sync::atomic::AtomicBool,
+    /// How many went straight.
+    straight: std::sync::atomic::AtomicUsize,
+}
+
 impl Server {
     /// The routes whose requests go straight to them, once the app has started.
     pub(crate) fn straight(&self) -> Option<&Straight> {
+        #[cfg(test)]
+        if self.ways.general.load(Ordering::SeqCst) {
+            return None;
+        }
         self.straight.get().or_else(|| self.find_straight())
     }
 
@@ -54,6 +72,8 @@ impl Server {
         scheme: &'static str,
         platform: Arc<ServerPlatform>,
     ) -> Response {
+        #[cfg(test)]
+        self.ways.straight.fetch_add(1, Ordering::SeqCst);
         let _inflight = self.inflight.begin();
         let _permit = match self.admitted(platform.gone.as_ref()).await {
             Ok(permit) => permit,

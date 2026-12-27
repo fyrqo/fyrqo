@@ -12,10 +12,8 @@ use crate::signals::{self, stop_or_signal};
 use futures_util::FutureExt;
 use fyrqo::BoxFuture;
 use fyrqo::defaults as d;
-
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
-
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;

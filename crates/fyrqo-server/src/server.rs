@@ -140,6 +140,8 @@ pub struct Server {
     inflight: Requests,
     /// The routes whose requests go straight to them.
     straight: std::sync::OnceLock<fyrqo::app::Straight>,
+    #[cfg(test)]
+    ways: straight::Ways,
     pub(crate) tasks: TaskTracker,
     sending: Arc<Sending>,
     /// The WebSockets, until the network has the last of each.
@@ -375,6 +377,8 @@ impl Server {
             draining: AtomicBool::new(false),
             inflight: Requests::new(sending.clone()),
             straight: std::sync::OnceLock::new(),
+            #[cfg(test)]
+            ways: straight::Ways::default(),
             tasks: TaskTracker::new(),
             sending,
             sockets: TaskTracker::new(),

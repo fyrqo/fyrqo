@@ -74,13 +74,16 @@ impl Line {
         };
         async move {
             Ok(match work {
-                Ok((route, parts, body, leaves)) => {
+                Ok((route, parts, body, mut leaves)) => {
                     let response = if parts.method == http::Method::GET {
                         let platform = self.platform.get_or_init(|| Arc::new(self.srv.platform_of(&self.conn, None)));
                         self.srv.straight_to(route, (parts, body), self.scheme(), platform.clone()).await
                     } else {
                         Box::pin(self.changing(route, parts, body)).await
                     };
+                    // None of these asks for a WebSocket.
+                    let sockets = &self.srv.sockets;
+                    let response = crate::ws::finish_upgrade(response, None, None, sockets, &mut leaves.busy);
                     self.sent(response, leaves)
                 }
                 Err(answer) => answer.await,
