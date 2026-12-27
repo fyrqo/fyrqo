@@ -30,7 +30,8 @@ export function packageReadme(readme: string): string {
 The source, the issues and the contributor's guide are at [github.com/fyrqo/fyrqo](${REPO}): read [CONTRIBUTING.md](${REPO}/blob/main/CONTRIBUTING.md) before opening a pull request.
 `
   const body = readme.slice(0, start) + contributing + readme.slice(end)
-  return `<!-- Generated from the repository's README.md by scripts/gen-readme.ts: edit that file, then \`bun run gen\`. -->\n${body
+  // The note comes last: npm and others take the start of the file for the package's summary.
+  return `${body
     .replace(
       /(!?)\[((?:[^\]\\]|\\.)*)\]\(([^)\s]+)\)/g,
       (_, bang: string, text: string, target: string) =>
@@ -39,7 +40,8 @@ The source, the issues and the contributor's guide are at [github.com/fyrqo/fyrq
     .replace(
       /\b(src|href)="([^"]+)"/g,
       (_, attr: string, target: string) => `${attr}="${absolute(target, attr === 'src')}"`,
-    )}`
+    )}
+<!-- Generated from the repository's README.md by scripts/gen-readme.ts: edit that file, then \`bun run gen\`. -->\n`
 }
 
 if (import.meta.main) {

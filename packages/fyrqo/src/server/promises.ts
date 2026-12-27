@@ -46,7 +46,7 @@ export class PagePromises {
   private errors: Map<unknown, boolean> | undefined
   private complete = false
   private streams = false
-  private then: (() => void) | undefined
+  private completed: (() => void) | undefined
 
   /** `report` gets each failure that the page did not show, once the page is complete. */
   constructor(report: (error: unknown) => void) {
@@ -77,13 +77,13 @@ export class PagePromises {
   private end(): void {
     this.complete = true
     if (this.errors) for (const [error, told] of this.errors) if (!told) this.failed(error)
-    this.then?.()
+    this.completed?.()
   }
 
   /** Calls `then` once the page is complete: now, or at the end of its stream. */
   whenComplete(then: () => void): void {
     if (this.complete) then()
-    else this.then = then
+    else this.completed = then
   }
 
   /** The page's answer. The page is complete with it, unless it streams. */

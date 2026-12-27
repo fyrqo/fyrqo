@@ -1,4 +1,3 @@
-<!-- Generated from the repository's README.md by scripts/gen-readme.ts: edit that file, then `bun run gen`. -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/fyrqo/fyrqo/main/brand/logo.svg" width="96" height="96" alt="Fyrqo logo">
 </p>
@@ -187,3 +186,5 @@ The source, the issues and the contributor's guide are at [github.com/fyrqo/fyrq
 ## License
 
 [MIT](https://github.com/fyrqo/fyrqo/blob/main/LICENSE). The Fyrqo name and logo identify the official project; see [brand/BRAND.md](https://github.com/fyrqo/fyrqo/blob/main/brand/BRAND.md).
+
+<!-- Generated from the repository's README.md by scripts/gen-readme.ts: edit that file, then `bun run gen`. -->
