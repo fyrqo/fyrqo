@@ -15,7 +15,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -24,18 +24,28 @@ const QUEUE: usize = 256;
 /// The number of a frame that takes calls back, and of the answer to that.
 #[allow(clippy::cast_possible_truncation)]
 pub(super) const TAKE_BACK: u32 = d::DUORYN_TAKE_BACK as u32;
+/// The number of a frame that says that its process computes without a pause. The first one says that it is ready.
+const BUSY: u32 = 0;
 /// Frames up to this size are written together.
 const TOGETHER: usize = 64 * 1024;
 /// How long a process whose socket is closed has to end by itself: then the log says how it ended.
 pub(super) const LAST_WORDS: Duration = Duration::from_millis(d::BESIDE_LAST_WORDS);
+
+/// What the processes of one program know of each other.
+#[derive(Default)]
+pub(super) struct Peers {
+    /// How many take calls.
+    running: AtomicUsize,
+    /// One of them computes without a pause.
+    pub busy: Notify,
+}
 
 /// One process of a program.
 pub(super) struct Runner {
     program: Arc<Program>,
     /// `server.restartDelay`: the first pause before it is started again.
     pause: Duration,
-    /// Whether there are more, which go on when this one ends.
-    others: bool,
+    peers: Arc<Peers>,
     /// Who has the calls of a program that has one at a time.
     lane: Option<Lane>,
     /// The way to the running process; `None` before it is ready, and after it ended.
@@ -211,11 +221,11 @@ impl Drop for Waiting {
 }
 
 impl Runner {
-    pub fn new(program: Arc<Program>, pause: Duration, others: bool, lane: Option<Lane>) -> Arc<Runner> {
+    pub fn new(program: Arc<Program>, pause: Duration, peers: Arc<Peers>, lane: Option<Lane>) -> Arc<Runner> {
         Arc::new(Runner {
             program,
             pause: pause.max(Duration::from_millis(1)),
-            others,
+            peers,
             lane,
             line: RwLock::new(None),
             stop: CancellationToken::new(),
@@ -273,6 +283,7 @@ impl Runner {
             closed: CancellationToken::new(),
         };
         *self.line.write().unwrap_or_else(PoisonError::into_inner) = Some(line);
+        self.peers.running.fetch_add(1, Relaxed);
         sent
     }
 
@@ -280,6 +291,7 @@ impl Runner {
     fn close(&self) {
         let line = self.line.write().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(line) = line {
+            self.peers.running.fetch_sub(1, Relaxed);
             line.calls.end();
             line.closed.cancel();
         }
@@ -300,8 +312,8 @@ impl Runner {
             if since.elapsed() >= longest {
                 pause = self.pause;
             }
-            let meanwhile =
-                if self.others { "the others take its calls" } else { "what needs it is answered with a 503" };
+            let others = self.peers.running.load(Relaxed) > 0;
+            let meanwhile = if others { "the others take its calls" } else { "what needs it is answered with a 503" };
             let mut why = format!("{name}, which runs {runs}, ended ({ended})");
             process = loop {
                 eprintln!("[fyrqo] {why}. It starts again in {} s; until then, {meanwhile}", pause.as_secs_f64());
@@ -333,7 +345,10 @@ impl Runner {
         let line = self.line()?;
         let (read, write) = process.stream.take()?.into_split();
         let idle = AtomicBool::default();
-        let answers = read_answers(read, self.program.name, &idle, |call, payload| line.calls.answer(call, payload));
+        let answers = read_answers(read, self.program.name, &idle, |call, payload| match call {
+            BUSY => self.peers.busy.notify_one(),
+            call => line.calls.answer(call, payload),
+        });
         let sending = async {
             // When it can't be written to, it has ended, and its last answers may still be there to read.
             let _keep = write_calls(write, frames).await;

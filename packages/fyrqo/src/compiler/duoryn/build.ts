@@ -2,6 +2,7 @@
 
 export { FLAG, listOf, NUMBER, TEXT, type Type } from '../targets/types.ts'
 export { ANSWER, PLAIN } from './errors.ts'
+export { lastingIn } from './lasting.ts'
 export { type DuoCallable, duorynServer, type Endpoint, type ServerText } from './module.ts'
 export { text } from './names.ts'
 export { ENDPOINT_NEEDS } from './print.ts'

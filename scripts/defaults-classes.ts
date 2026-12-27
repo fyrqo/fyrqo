@@ -599,6 +599,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   DUORYN_SOCKET_ENV: fixed('As `DUORYN_BEHIND`, for the processes with the JavaScript.'),
   DUORYN_LISTENS: fixed('As `DUORYN_BEHIND`: the first line of the program.'),
   PEER_HEADER: fixed('Between the program and the JavaScript beside it. No visitor can send it.'),
+  BESIDE_BUSY_EVERY: fixed(
+    'How fast a server gets more processes for its JavaScript; `backend.processes` says how many there are.',
+  ),
+  BESIDE_BUSY_SHARE: fixed(
+    'What busy means for `backend.processes: auto`; a number there turns it off.',
+  ),
   BESIDE_WINDOW: fixed(
     'Bounds what a stream of a JavaScript route holds for a slow visitor. Four pieces of 64 KiB, so a fast one does not wait.',
   ),

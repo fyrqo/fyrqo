@@ -16,7 +16,13 @@ const NOT_HERE: &str = "[fyrqo] Some code of this app is JavaScript, and this se
 const NOT_HERE: &str = "[fyrqo] Some code of this app is JavaScript, which runs in Bun beside the server on Linux and macOS only. Run the app there, or set `backend.runtime` to `ts`.";
 
 impl Beside {
-    pub fn new(_file: &str, _bun: Option<String>, _pause: Duration, _processes: usize, _share: String) -> Arc<Beside> {
+    pub fn new(
+        _file: &str,
+        _bun: Option<String>,
+        _pause: Duration,
+        _processes: (usize, usize),
+        _shares: [String; 2],
+    ) -> Arc<Beside> {
         Arc::new(Beside::None)
     }
     pub async fn start(self: &Arc<Self>) -> Result<(), String> {

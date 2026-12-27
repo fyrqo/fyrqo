@@ -82,7 +82,7 @@ export interface RustAppOptions {
   /** Keeps the code that Rust refuses as JavaScript, which runs beside the program. Without it, the build stops there. */
   beside?: boolean
   /** `backend.processes`: how many processes run it. */
-  besideProcesses?: number | undefined
+  besideProcesses?: number | 'auto' | undefined
   /** Functions of another language that the server calls in a program beside it. */
   program?: ProgramOptions | undefined
 }
@@ -114,9 +114,9 @@ export interface RustApp {
 /** The JavaScript beside the program, in the folder of its binary. */
 export const BESIDE_FILE = 'beside.js'
 
-/** What tells the program of its JavaScript. Without a count the server takes the default. */
-function besideCall(processes: number | undefined): string {
-  const count = processes ? `.beside_processes(${processes})` : ''
+/** What tells the program of its JavaScript. Without a count the server decides how many processes it needs. */
+function besideCall(processes: number | 'auto' | undefined): string {
+  const count = typeof processes === 'number' ? `.beside_processes(${processes})` : ''
   return `.beside(${rustStr(BESIDE_FILE)})${count}`
 }
 

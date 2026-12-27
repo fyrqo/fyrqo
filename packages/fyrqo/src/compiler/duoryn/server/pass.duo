@@ -99,6 +99,13 @@ private fn standing(name: Text) -> Result<Int> uses connect {
     }
 }
 
+/// The names of the `count` sockets in this folder.
+fn socketsIn(folder: Text, count: Int) -> List<Text> {
+    var places = emptyList<Text>()
+    for i in 0..count { places.push(folder + "/" + intText(i)) }
+    return places
+}
+
 private fn nameOf(place: Text) -> Text { return "fyrqo " + place }
 
 /// A new connection. While a process of the JavaScript starts again nobody listens there: the next one is asked, and when
