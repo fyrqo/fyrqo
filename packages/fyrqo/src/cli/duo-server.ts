@@ -225,11 +225,19 @@ export interface MainParts {
   readonly paged: boolean
   /** Browsers may have made pages of this app ahead: an answer to a change lets go of them. */
   readonly ahead: boolean
+  /** What answers the requests that the program passes on. */
+  readonly behind: Behind
+}
+
+/** The server behind the program: its name in the log, and what starts the two. */
+export interface Behind {
+  readonly name: string
+  readonly start: string
 }
 
 /** How the server lets the JavaScript answer, and what it makes of an answer or an error of its own. */
 const helpers = (
-  { workers, headers, timeout, paged, ahead, set }: MainParts,
+  { workers, headers, timeout, paged, ahead, set, behind }: MainParts,
   uses: string,
 ): string => `private const HEADERS: List<Text> = ${listText(headers)}
 
@@ -248,7 +256,7 @@ private fn beside(request: Request) -> Response uses ${uses} {
     match passed(request, places, HEADERS, ${timeout > 0 ? timeout + DUORYN_PATIENCE : DUORYN_SERVER_SECONDS * 1000}) {
         Ok(response) { return response }
         Err(reason) {
-            if !hasLeft(reason) { eprint("[fyrqo] " + request.method + " " + request.path + ": no answer of the app's JavaScript: " + reason) }
+            if !hasLeft(reason) { eprint("[fyrqo] " + request.method + " " + request.path + ": no answer of ${behind.name}: " + reason) }
             return refused(502, title(502))
         }
     }
@@ -256,21 +264,21 @@ private fn beside(request: Request) -> Response uses ${uses} {
 
 /// What an endpoint threw, as an answer. The text of other errors is for the log alone.
 private fn thrown(route: Int, text: Text) -> Answer uses console, net {
-    let sent = text.startsWith("\\u0003")
-    let reason = if sent { text.slice(1) } else { text }
-${paged ? '    responseHeader("vary", "Accept")\n' : ''}    if reason.startsWith(${text(ANSWER)}) {
+    let error = thrownWith(text)
+    let reason = error.reason
+    if reason.startsWith(${text(ANSWER)}) {
         let end = reason.indexOf(" ")
         let status = parseInt(reason.slice(1, end)).getOr(500)
-        return madeFor(failure(status, title(status), reason.slice(end + 1)), sent)
+        return ${paged ? 'variedOnAccept(' : '('}madeFor(failure(status, title(status), reason.slice(end + 1)), error.given))
     }
     eprint("[fyrqo] route " + PATTERNS[route] + ": Error: " + reason.slice(1))
-    return madeFor(failure(500, title(500), "Something went wrong"), sent)
+    return ${paged ? 'variedOnAccept(' : '('}madeFor(failure(500, title(500), "Something went wrong"), error.given))
 }
 
 /// An answer of this program with its headers, and what the app's config adds to each or takes away.
 private fn own(request: Request, answer: Answer) -> Response uses net, console {
     var response = answer.response
-    let mine = answer.sent && ["GET", "HEAD"].contains(request.method)
+    let mine = answer.own && ["GET", "HEAD"].contains(request.method)
     for i in 0..answer.names.len {
         if ${listText(set.flatMap(([name, value]) => (value === null ? [name] : [])))}.contains(answer.names[i]) { continue }
         var value = answer.values[i]
@@ -291,7 +299,8 @@ export function serverMain(
   { code, endpoints }: Pick<ServerText, 'code' | 'endpoints'>,
   parts: MainParts,
 ): string {
-  const { patterns, routes, operations, duo, bodyLimit, timeout, workers, paged, files } = parts
+  const { patterns, routes, operations, duo, bodyLimit, timeout, workers, paged, files, behind } =
+    parts
   const uses = [...new Set(['clock', 'connect', 'console', 'env', 'files', 'net', ...duo.needs])]
     .sort()
     .join(', ')
@@ -374,7 +383,7 @@ ${timeout > 0 ? `                    timeLimit(${timeout})\n` : ''}             
 }
 
 fn main() uses ${uses} {
-    assert(environment("${DUORYN_BEHIND}").getOr("") != "", "Start this server with \`bun index.js\` in the folder of the build: it starts the app's JavaScript beside it.")
+    assert(environment("${DUORYN_BEHIND}").getOr("") != "", "Start this server with \`${behind.start}\` in the folder of the build: it starts ${behind.name} beside it.")
     let port = parseInt(environment("PORT").getOr("${SERVER_PORT}"))?
     let host = environment("HOST").getOr("${SERVER_HOST}")
     bodyLimit(${bodyLimit}, true)

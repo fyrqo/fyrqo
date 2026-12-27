@@ -21,6 +21,7 @@ import { mediaExample, sample } from '../packages/fyrqo/src/api-docs/schema.ts'
 import * as defaults from '../packages/fyrqo/src/config/all-defaults.ts'
 import { record, records } from '../packages/fyrqo/src/config/guards.ts'
 import type { Difference } from './release-changes.ts'
+import { type Script, sameCode } from './same-code.ts'
 
 /** One version of an app, running. */
 export interface Version {
@@ -632,11 +633,28 @@ class Comparison {
       if (old)
         await this.read({ shown: old.shown, old: old.address, new: (now ?? old).address }, false)
     })
-    const changed = both.filter(({ old, now }) => this.text(old) !== this.text(now))
+    const same = this.sameScripts(both)
+    const changed = both.filter(
+      (pair) => !same.has(pair) && this.text(pair.old) !== this.text(pair.now),
+    )
     const code = changed.filter(({ old, now }) => /\.(?:js|css)$/.test((old ?? now)?.shown ?? ''))
     // What a browser runs or draws with is told by its size: the names in it are the bundler's.
     if (code.length) this.add('file', '', [clientCode(code)])
     for (const file of changed) if (!code.includes(file)) this.inFile(file)
+  }
+
+  /** The scripts that are the same code, also when the minifier gave its variables other letters. */
+  private sameScripts(both: Both[]): Set<Both> {
+    const script = (file?: BuiltFile): Script | undefined =>
+      file && { address: file.address, text: file.data.toString() }
+    const pairs = both
+      .filter(({ old, now }) => (old ?? now)?.shown.endsWith('.js'))
+      .map((pair) => ({ pair, old: script(pair.old), now: script(pair.now) }))
+    const same = sameCode(pairs, {
+      old: (text) => this.old.comparable(text),
+      now: (text) => this.now.comparable(text),
+    })
+    return new Set([...same].map(({ pair }) => pair))
   }
 
   private text(file: BuiltFile | undefined): string {

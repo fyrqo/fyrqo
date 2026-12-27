@@ -84,7 +84,14 @@ import { jsx } from './pages.ts'
 import { type Source, warnOfPassed } from './passed.ts'
 import { block, failure, rust, rustStr } from './print.ts'
 import { callsGiven, PROMISE_METHODS, shownIn } from './promises.ts'
-import { answerOf, requestCall, requestPart, responseValue } from './request.ts'
+import {
+  answerOf,
+  cookieCall,
+  headerCall,
+  requestCall,
+  requestPart,
+  responseValue,
+} from './request.ts'
 import { answers, responseOf } from './responses.ts'
 import { BESIDE } from './rules/beside.ts'
 import { COMPONENTS, CONTEXT } from './rules/context.ts'
@@ -853,7 +860,7 @@ export class Emitter {
     // `f?.()` asks whether `f` is a function: every one portable code can call exists, and a method of a value
     // that is not a string or an array has no Rust equivalent to look for.
     if (e.optional === true) this.fail(e, LANGUAGE.optionalCall())
-    const part = this.ctx.typed && requestCall(e, scope)
+    const part = this.ctx.typed && (requestCall(e, scope) ?? cookieCall(this, e, scope))
     if (part) return part
     const stored = storeCall(this, e, scope)
     if (stored !== undefined) return leaf(stored)
@@ -1920,6 +1927,8 @@ export class Emitter {
   }
 
   private callStmt(e: Node, scope: Scope): Step {
+    const header = this.ctx.typed && headerCall(this, e, scope)
+    if (header) return { op: 'do', value: header }
     const callee = unwrapTs(e.callee)
     const named = callee.type === 'Identifier' ? scope.get(callee.name) : undefined
     if (named?.kind === 'builtin' && IGNORED_CALLS.has(named.name))

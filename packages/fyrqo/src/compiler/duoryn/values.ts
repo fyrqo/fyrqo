@@ -129,6 +129,9 @@ export function written(p: Printer, value: Value, want: Type | undefined): Code 
       return requested(p, value)
     case 'answer':
       return answered(p, value)
+    case 'setCookie':
+    case 'setHeader':
+      return p.refuse(DUORYN.builtin('the result of cookies.set() or setHeader()'))
     case 'rust':
       return p.refuse(DUORYN.unfinished())
   }
@@ -246,7 +249,7 @@ function template(p: Printer, { texts, values }: Of<'template'>): Code {
 /* ------------------------------------------------------------ operators */
 
 /** The number that a calculation needs. */
-function numeric(p: Printer, code: Code): string {
+export function numeric(p: Printer, code: Code): string {
   there(p, code)
   return code.type.is === 'number' ? code.code : p.refuse(DUORYN.numbersOnly(typeText(code.type)))
 }
@@ -683,6 +686,27 @@ const OWN: Partial<Record<Builtin, HelperName>> = {
   'Math.trunc': 'js_trunc',
 }
 
+/** `Number(value)`: of `null` it is 0, and of `undefined` no number. */
+function numberOf(p: Printer, value: Code): Code {
+  const { code, type } = value
+  if (type.is === 'number') return value
+  if (type.is === 'flag') return { code: `(if ${code} { 1.0 } else { 0.0 })`, type: NUMBER }
+  if (type.is === 'text') return { code: p.js('js_from', code), type: NUMBER }
+  if (type.is !== 'maybe' || type.empty === 'either')
+    return p.refuse(DUORYN.numbersOnly(typeText(type)))
+  const other = type.empty === 'null' ? '0.0' : '(0.0 / 0.0)'
+  return { code: p.match(value, (there) => numberOf(p, there).code, other), type: NUMBER }
+}
+
+/** `parseInt(text)`, `parseInt(text, 10)` and `parseFloat(text)`, which make a text of whatever they get. */
+function parsed(p: Printer, name: string, value: Code, radix: Value | undefined): string {
+  const from = asText(p, value)
+  if (name.endsWith('Float')) return p.js('js_parse_float', from)
+  const ten = radix?.op === 'number' && radix.value === 10
+  if (radix && !ten) return p.refuse(DUORYN.builtin(`${name}() with a base other than 10`))
+  return p.js('js_parse_int', from, String(ten))
+}
+
 function builtin(p: Printer, { name, args, at }: Of<'builtin'>): Code {
   const constant = NUMBERS[name]
   if (constant !== undefined) return { code: number(constant), type: NUMBER }
@@ -694,14 +718,14 @@ function builtin(p: Printer, { name, args, at }: Of<'builtin'>): Code {
     return name === 'String' ? { code: asText(p, first), type: TEXT } : flag(truth(p, first))
   }
   if (!first) return p.refuse(DUORYN.builtin(`${name}()`))
-  if (name === 'Number' && first.type.is === 'flag')
-    return { code: `(if ${first.code} { 1.0 } else { 0.0 })`, type: NUMBER }
+  if (/^(Number\.)?parse(Int|Float)$/.test(name))
+    return { code: parsed(p, name, first, args[1]), type: NUMBER }
+  if (name === 'Number') return numberOf(p, first)
   if (name === 'JSON.stringify') return json(p, first)
   if (name === 'JSON.parse') p.refuse(DUORYN.type('`any`'))
   if (name === 'Object.keys') return keysOf(p, there(p, first))
   if (name === 'Object.values') return valuesOf(p, there(p, first))
   const [same, own] = [SAME[name], OWN[name]]
-  if (name === 'Number' && first.type.is === 'number') return first
   if (same) return { code: `${same}(${numeric(p, first)})`, type: NUMBER }
   if (own) return { code: p.js(own, numeric(p, first)), type: NUMBER }
   if (name === 'Number.isInteger') return flag(p.js('js_integer', numeric(p, first)))

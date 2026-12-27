@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { builtEndpoints } from '#adapters/utils/endpoints'
 import { OUT_DIR } from '#config/defaults'
+import { DUORYN_FRONT } from '#config/defaults-duoryn'
 import { SERVICE_FILE } from '#config/defaults-services'
 import { isRecord } from '#config/guards'
 import {
@@ -84,6 +85,9 @@ function builtService(dir: string, name: string): Built {
   }
 }
 
+/** Whether the build in `dir` is a server in Duoryn with the app's Rust server behind it. */
+export const hasFront = (dir: string): boolean => existsSync(join(dir, 'server', DUORYN_FRONT))
+
 /** Serves a build folder (`dist`, or a service's `dist/<name>`) on its runtime. */
 export async function startBuild(
   dir: string,
@@ -91,8 +95,9 @@ export async function startBuild(
   argv: readonly string[] = [],
   env: Record<string, string> = {},
 ): Promise<Running> {
-  if (built.runtime === 'rust') return startRust(dir, built.binary, argv, env)
-  if (built.runtime === 'duoryn') return startDuoryn(dir, argv, env)
+  // With Rust in the app, the Rust server starts the program.
+  if (built.runtime === 'duoryn' && !hasFront(dir)) return startDuoryn(dir, argv, env)
+  if (built.runtime !== 'ts') return startRust(dir, built.binary, argv, env)
   const entry = join(dir, 'server', 'entry.js')
   if (!existsSync(entry))
     throw new Error(`[fyrqo] No server build in ${dir}: run \`fyrqo build\` first.`)

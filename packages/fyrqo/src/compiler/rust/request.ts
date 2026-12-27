@@ -1,9 +1,12 @@
 /** What an endpoint reads of its request and answers, as operations of the form, for a target that has types. */
 
+import { serializeCookie } from '#config/http'
+import type { CookieOptions } from '#router'
 import { unwrapTs } from '../ast.ts'
 import type { Answer, RequestPart, Value } from '../targets/form.ts'
 import { inEndpoint, type Refusal, refused } from '../targets/rule.ts'
 import type { Node, Scope } from './emit.ts'
+import { literalOf } from './options.ts'
 import { CONTEXT } from './rules/context.ts'
 
 /** The names behind the context: `params.id` of `ctx.params.id`. `undefined` for what does not start at it. */
@@ -39,18 +42,117 @@ const NAMED: ReadonlyMap<string, RequestPart> = new Map([
   ['cookies.get', 'cookie'],
 ])
 
-/** `ctx.url.searchParams.get('q')` and `ctx.request.headers.get('accept')`. */
+/** `ctx.url.searchParams.get('q')` and `ctx.request.headers.get('accept')`, and `has` in the place of `get`. */
 export function requestCall(e: Node, scope: Scope): Value | undefined {
-  const part = NAMED.get(behindContext(e.callee, scope) ?? '')
+  const path = behindContext(e.callee, scope) ?? ''
+  const part = NAMED.get(path.replace(/\.has$/, '.get'))
   const [name, more] = e.arguments
   if (!part || more || name?.type !== 'Literal' || typeof name.value !== 'string') return undefined
-  return { op: 'request', part, name: name.value, at: e.start }
+  const value: Value = { op: 'request', part, name: name.value, at: e.start }
+  if (!path.endsWith('.has')) return value
+  if (part === 'cookie') return undefined
+  return { op: 'compare', operator: '!==', left: value, right: { op: 'null' }, at: e.start }
 }
 
 /** What `answerOf` needs of the emitter. */
 interface AnswerEmitter {
   value(node: Node, scope: Scope): Value
   fail(node: Node, refusal: Refusal): never
+}
+
+/** Cookies that a target with types has no form for. */
+export const SET_COOKIE = refused(
+  'cookies whose name or options are worked out',
+  inEndpoint(
+    "import { json } from 'fyrqo/server'\nexport const GET = (ctx: { cookies: { set(name: string, value: string): void } }) => {\n  const name = 'a'\n  ctx.cookies.set(name, '1')\n  return json(1)\n}",
+  ),
+  () =>
+    "Write the name and the options where the cookie is set, as texts, `true` and `false`: `cookies.set('theme', theme, { path: '/', maxAge: 3600 })`. Only the value and `maxAge` may be worked out, and `expires` has no form here.",
+)
+
+/** Headers set on the context that a target with types has no form for. */
+export const SET_HEADER = refused(
+  '`setHeader` with a name that is worked out',
+  inEndpoint(
+    "import { json } from 'fyrqo/server'\nexport const GET = (ctx: { setHeader(name: string, value: string): void }) => {\n  const name = 'x-a'\n  ctx.setHeader(name, '1')\n  return json(1)\n}",
+  ),
+  () =>
+    "Write the name of the header where it is set: `ctx.setHeader('x-shop', name)`. Headers of the connection have no form here, and a cookie is set with `ctx.cookies.set()`.",
+)
+
+/** Whether each value may stand in the code as an option of a cookie. */
+const COOKIE_OPTIONS: Readonly<Record<string, (value: unknown) => boolean>> = {
+  path: (value) => typeof value === 'string',
+  domain: (value) => typeof value === 'string',
+  secure: (value) => typeof value === 'boolean',
+  httpOnly: (value) => typeof value === 'boolean',
+  partitioned: (value) => typeof value === 'boolean',
+  sameSite: (value) => value === 'strict' || value === 'lax' || value === 'none',
+  priority: (value) => value === 'low' || value === 'medium' || value === 'high',
+}
+
+/** `ctx.cookies.set('theme', theme, { maxAge: 3600 })` and `ctx.cookies.delete('theme')`. */
+export function cookieCall(em: AnswerEmitter, e: Node, scope: Scope): Value | undefined {
+  const path = behindContext(e.callee, scope)
+  if (path !== 'cookies.set' && path !== 'cookies.delete') return undefined
+  const deletes = path === 'cookies.delete'
+  const [name, ...others] = e.arguments
+  const [value, options, more] = deletes ? [undefined, ...others] : others
+  if (more || (!deletes && !value)) return em.fail(e, SET_COOKIE())
+  const written = literalOf(name)
+  if (typeof written !== 'string') return em.fail(name ?? e, SET_COOKIE())
+  const given = optionsOf(em, options)
+  if (deletes && given.maxAge) return em.fail(given.maxAge, SET_COOKIE())
+  const gone = deletes ? { maxAge: 0, expires: new Date(0) } : {}
+  let line = ''
+  try {
+    line = serializeCookie(written, '', { ...given.options, ...gone })
+  } catch {
+    // The call throws in JavaScript too.
+  }
+  if (!/^[\x20-\x7e]+$/.test(line)) return em.fail(e, SET_COOKIE())
+  return {
+    op: 'setCookie',
+    name: written,
+    value: value && em.value(value, scope),
+    maxAge: given.maxAge && em.value(given.maxAge, scope),
+    rest: line.slice(written.length + 1),
+    at: e.start,
+  }
+}
+
+/** `ctx.setHeader('x-shop', name)` */
+export function headerCall(em: AnswerEmitter, e: Node, scope: Scope): Value | undefined {
+  if (behindContext(e.callee, scope) !== 'setHeader') return undefined
+  const [given, value, more] = e.arguments
+  const name = literalOf(given)
+  const known = typeof name === 'string' && /^[\w-]+$/.test(name) ? name.toLowerCase() : ''
+  if (!known || NOT_HERE.has(known) || !value || more) return em.fail(e, SET_HEADER())
+  return { op: 'setHeader', name: known, value: em.value(value, scope), at: e.start }
+}
+
+/** The options of a cookie as they are written, and the code of its `maxAge`. */
+function optionsOf(
+  em: AnswerEmitter,
+  node: Node | undefined,
+): { options: CookieOptions; maxAge: Node | undefined } {
+  const options: Record<string, unknown> = {}
+  let maxAge: Node | undefined
+  const object = node && unwrapTs(node)
+  if (object && object.type !== 'ObjectExpression') return em.fail(node, SET_COOKIE())
+  for (const p of object?.properties ?? []) {
+    const plain = p.type === 'Property' && !p.computed && !p.method && p.kind === 'init'
+    const name: unknown = plain ? (p.key.name ?? p.key.value) : undefined
+    if (typeof name !== 'string' || name in options) return em.fail(p, SET_COOKIE())
+    if (name === 'maxAge' && !maxAge) maxAge = p.value
+    else {
+      const value = literalOf(p.value)
+      const known = Object.hasOwn(COOKIE_OPTIONS, name) && COOKIE_OPTIONS[name]?.(value)
+      if (!known) return em.fail(p, SET_COOKIE())
+      options[name] = value
+    }
+  }
+  return { options, maxAge }
 }
 
 type Init = Pick<Answer, 'status' | 'headers'>

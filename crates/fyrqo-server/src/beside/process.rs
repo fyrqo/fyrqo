@@ -146,7 +146,7 @@ impl Process {
     }
 }
 
-fn how(ended: std::io::Result<ExitStatus>) -> String {
+pub(super) fn how(ended: std::io::Result<ExitStatus>) -> String {
     ended.map_or_else(|e| e.to_string(), |status| status.to_string())
 }
 
@@ -160,7 +160,7 @@ fn not_ready(program: &Program, how: &str) -> String {
 
 /// Starts a process from a thread that stays as long as the process: on Linux, a program can end with the thread
 /// that started it, and the runtime ends threads that have nothing to do.
-async fn spawn(mut command: Command) -> std::io::Result<(Child, oneshot::Sender<()>)> {
+pub(super) async fn spawn(mut command: Command) -> std::io::Result<(Child, oneshot::Sender<()>)> {
     let runtime = tokio::runtime::Handle::current();
     let (started, child) = oneshot::channel();
     let (starter, over) = oneshot::channel::<()>();
@@ -178,10 +178,10 @@ async fn spawn(mut command: Command) -> std::io::Result<(Child, oneshot::Sender<
 }
 
 /// A folder that only this user can open. Dropped, it is removed.
-struct Folder(PathBuf);
+pub(super) struct Folder(pub PathBuf);
 
 impl Folder {
-    fn new() -> std::io::Result<Folder> {
+    pub fn new() -> std::io::Result<Folder> {
         let folder = std::env::temp_dir().join(format!("fyrqo-{}", uuid::Uuid::new_v4().simple()));
         // It fails when something is there already.
         std::fs::DirBuilder::new().mode(0o700).create(&folder)?;

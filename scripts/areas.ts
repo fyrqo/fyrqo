@@ -125,6 +125,7 @@ export const AREAS = {
   serve: {
     bun: 'hosts/bun.ts',
     duoryn: 'hosts/duoryn.ts',
+    'duoryn-files': 'duoryn-files.ts',
     node: 'hosts/node.ts',
     deno: 'hosts/deno.ts',
     listen: 'listen.ts',

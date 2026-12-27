@@ -51,7 +51,8 @@ function risksOf(form: unknown, out = { throws: false, calls: new Set<string>() 
   const checked = op === 'answer' && ('as' in form ? form.as === 'redirect' : false)
   const headers =
     op === 'answer' && 'headers' in form && Array.isArray(form.headers) ? form.headers : []
-  if (op === 'throw' || checked || headers.length) out.throws = true
+  if (op === 'throw' || op === 'setCookie' || op === 'setHeader' || checked || headers.length)
+    out.throws = true
   if (op === 'call' && 'to' in form) out.calls.add(String(form.to))
   // An error in a `try` goes no further than its `catch`.
   const parts =

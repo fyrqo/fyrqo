@@ -63,6 +63,7 @@ pub mod proxy;
 pub mod proxy_protocol;
 pub mod server;
 pub mod service;
+mod signals;
 pub mod spec;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
