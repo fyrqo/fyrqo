@@ -28,6 +28,15 @@ pub fn told(response: &mut Response) -> (String, String) {
     (route, take(TIMING))
 }
 
+/// Removes them from the answer to a request of which nothing is told.
+pub fn untell(response: &mut Response) {
+    let ours = |name: &HeaderName| name == d::ROUTE_HEADER || name == d::TIMING_HEADER;
+    // An answer has few headers, so it is quicker to look at each than to look for two.
+    if response.headers().keys().any(ours) {
+        told(response);
+    }
+}
+
 /// Adds `Server-Timing`: the app's phases and the server's `total` (appended to the app's own entries).
 pub fn add_server_timing(response: &mut Response, entries: &str, total_ms: f64) {
     if let Ok(v) = HeaderValue::from_str(&fyrqo::timing::with_total(entries, total_ms)) {

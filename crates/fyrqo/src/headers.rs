@@ -162,6 +162,10 @@ impl Lines {
         Lines(resolved.into_iter().filter_map(line).collect())
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Puts them on an answer: one that it has already stays, unless it is one of the framework's `defaults`.
     pub(crate) fn put(&self, headers: &mut HeaderMap, defaults: &[&str]) {
         for (name, value) in &self.0 {

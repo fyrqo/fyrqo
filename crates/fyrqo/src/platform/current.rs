@@ -88,6 +88,13 @@ pub fn scope<W>(platform: Arc<dyn Platform>, work: W) -> Scoped<W> {
     Scoped { owner: Owner { platform: Some(platform), telling: is_telling() }, work: Some(work) }
 }
 
+/// Runs `work`, which waits for nothing, on `platform`.
+pub(crate) fn within<T>(platform: &Arc<dyn Platform>, work: impl FnOnce() -> T) -> T {
+    let mut owner = Owner { platform: Some(platform.clone()), telling: is_telling() };
+    let _turn = Turn::new(&mut owner);
+    work()
+}
+
 /// Runs `handleError` on `platform`: [`is_telling`] in it, and in what it starts.
 pub(crate) fn telling<W>(platform: Arc<dyn Platform>, work: W) -> Scoped<W> {
     Scoped { owner: Owner { platform: Some(platform), telling: true }, work: Some(work) }

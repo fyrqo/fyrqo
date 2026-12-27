@@ -61,6 +61,7 @@ pub mod platform;
 pub mod profile;
 pub mod proxy;
 pub mod proxy_protocol;
+mod rarely;
 pub mod server;
 pub mod service;
 mod signals;

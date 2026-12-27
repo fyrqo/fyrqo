@@ -715,12 +715,20 @@ async fn requests(
     let service = service(shared.srv.clone(), conn, limits.request_timeout, secure, (streams.clone(), limit));
     let builder = builder(limits);
     let mut served = std::pin::pin!(builder.serve_connection_with_upgrades(TokioIo::new(stream), service));
+    let to_end = async {
+        tokio::select! {
+            () = end.cancelled() => {}
+            () = streams.idle() => {}
+            () = to_close(held.as_ref()) => {}
+        }
+    };
+    // Every request wakes this, and what ends the connection has nothing to say to most.
+    let to_end = std::pin::pin!(to_end);
+    let mut to_end = crate::rarely::Rarely::new(to_end);
     tokio::select! {
         biased;
         _ = served.as_mut() => return,
-        () = end.cancelled() => {}
-        () = streams.idle() => {}
-        () = to_close(held.as_ref()) => {}
+        () = &mut to_end => {}
     }
     served.as_mut().graceful_shutdown();
     tokio::select! {
@@ -747,26 +755,27 @@ fn service(
     let own = Arc::new((srv, secure, crate::visitor::runs()));
     hyper::service::service_fn(move |mut req: hyper::Request<Incoming>| {
         let own = own.clone();
+        let (_, secure, _) = &*own;
         let mut busy = limit.as_ref().map(|(held, _)| held.begin());
         let leaving = limit.as_ref().map(|(_, leaving)| leaving.clone());
         let mut conn = Conn { over: busy.as_ref().is_some_and(|b| b.over), ..conn.clone() };
         let stream = streams.open(req.version());
+        // hyper puts there what a request to upgrade needs, and nothing for another.
+        let on_upgrade = (!req.extensions().is_empty()).then(|| hyper::upgrade::on(&mut req));
+        let key = req.headers().get(http::header::SEC_WEBSOCKET_KEY).cloned();
+        let (mut parts, body) = req.into_parts();
+        if secure.is_some() && parts.uri.scheme().is_none() {
+            parts.uri = https_uri(&parts);
+        }
+        if conn.behind {
+            let peer = parts.headers.remove(d::PEER_HEADER);
+            conn.remote = peer.and_then(|peer| Some(peer.to_str().ok()?.to_string())).filter(|peer| !peer.is_empty());
+        }
+        let version = parts.version;
+        let mut request = http::Request::from_parts(parts, incoming_body(body, request_timeout));
         async move {
             let (srv, secure, runs) = &*own;
-            let on_upgrade = hyper::upgrade::on(&mut req);
-            let key = req.headers().get("sec-websocket-key").cloned();
-            let (mut parts, body) = req.into_parts();
-            if secure.is_some() && parts.uri.scheme().is_none() {
-                parts.uri = https_uri(&parts);
-            }
-            if conn.behind {
-                let peer = parts.headers.remove(d::PEER_HEADER);
-                conn.remote =
-                    peer.and_then(|peer| Some(peer.to_str().ok()?.to_string())).filter(|peer| !peer.is_empty());
-            }
-            let version = parts.version;
-            let request = http::Request::from_parts(parts, incoming_body(body, request_timeout));
-            let mut response = srv.answer(request, conn, runs).await;
+            let mut response = srv.answer(&mut request, &mut conn, runs).await;
             if let Some(Some(alt)) = secure {
                 response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
             }

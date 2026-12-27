@@ -73,8 +73,7 @@ fn env_value(env: &HashMap<String, String>) -> fyrqo::Value {
 
 impl Fetch for fyrqo::App {
     fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
-        let app = self.clone();
-        Box::pin(async move { app.fetch(request, platform).await })
+        Box::pin(self.clone().fetch_owned(request, platform))
     }
     fn has_init(&self) -> bool {
         fyrqo::App::has_init(self)

@@ -1,7 +1,7 @@
 //! Route rules (RFC 0019 §7) on a request, like `packages/fyrqo/src/server/rules.ts`: which rules answer it, its body
 //! limit and timeout, and what they put on the answer (the route's headers, CORS, the CDN's tags).
 
-use super::serve::Way;
+use super::way::Way;
 use super::{Inner, Route, wants_page};
 use crate::paths::RequestPath;
 use crate::spec::{

@@ -2,6 +2,7 @@
 //! with the answer. Most routes ask for little of it, and [`Way`] says for each what: the rest is passed by.
 
 use super::routing::{self, Found};
+use super::way::Way;
 use super::{
     AfterFn, Check, CtxCredentials, ENDPOINT_METHODS, Inner, Leaf, LoadFn, Route, answers, asked_method, before_result,
     checks_of, hand_back, is_form, refused_post, set_header, vary_on, wants_page,
@@ -11,27 +12,11 @@ use crate::defaults as d;
 use crate::error::unless_panic;
 use crate::js::Value;
 use crate::router::Params;
-use crate::spec::RouteRules;
 use crate::timing::Phase;
 use crate::{Body, Ctx, Error, Response, Result};
 use futures_util::TryStreamExt;
 use http::{HeaderMap, HeaderValue, Method, header};
 use std::sync::Arc;
-
-/// Which steps have work for a route's page or method. What the build and the config know of it decides, so it is found
-/// once: a request goes past the others without a look.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Way {
-    /// Its query has a schema.
-    search: bool,
-    /// Something may refuse the request before the handler: a rate limit, a credential to show, a size, a plugin, a
-    /// guard, a `before` hook.
-    asks: bool,
-    /// The handler's input or answer is looked at: a schema, codecs, `cache`.
-    checks: bool,
-    /// Something is done with the answer: an `after` hook, a plugin, a header that says what it depends on.
-    ends: bool,
-}
 
 /// What a route's checks said.
 enum Asked {
@@ -42,39 +27,6 @@ enum Asked {
 }
 
 impl Inner {
-    /// The [`Way`] of a route's page (`page`), or of one of its methods, with these rules.
-    pub(super) fn way(&self, route: &Route, page: bool, method: &str, rules: &RouteRules) -> Way {
-        let op = self.operations.get(method, route).filter(|_| answers(route, method));
-        let limits = rules.rate_limit.is_some() || self.options.rate_limit.as_ref().is_some_and(|all| !all.is_empty());
-        let asked = |page: bool| {
-            let Leaf { guard, before, .. } = Leaf::of(route, page);
-            !checks_of(&self.before, &route.layouts, guard, before).is_empty()
-        };
-        let after = |page: bool| !Leaf::of(route, page).after.is_empty();
-        let both = |has: &dyn Fn(bool) -> bool| has(true) || has(false);
-        #[cfg(feature = "security-headers")]
-        let watched = self.monitor.is_some();
-        #[cfg(not(feature = "security-headers"))]
-        let watched = false;
-        Way {
-            search: self.operations.get("SEARCH", route).is_some(),
-            asks: limits
-                || rules.body_limit.is_some()
-                || !self.plugins.is_empty()
-                || (!page && self.credentials_of(route, method).is_some())
-                || both(&asked),
-            checks: op.is_some() || self.codecs.is_some() || rules.cache.is_some(),
-            ends: !self.after.is_empty()
-                || route.layouts.iter().any(|l| !l.after.is_empty())
-                || both(&after)
-                || !self.plugins.is_empty()
-                || op.is_some_and(|op| op.op.deprecation.is_some() || op.op.sunset.is_some())
-                || self.options.api.as_ref().is_some_and(|api| api.version.is_some())
-                || (route.page.is_some() && (self.i18n.is_some() || answers(route, "GET")))
-                || watched,
-        }
-    }
-
     pub(super) async fn dispatch(self: &Arc<Self>, base: Arc<Ctx>) -> Response {
         if let Some((name, channel)) = self.channel_at(&base.url.pathname, &*base.platform) {
             let ctx = base.routed(Params::new(), Some(routing::channel_id(&name)));
@@ -196,7 +148,7 @@ impl Inner {
 
     /// The credentials an endpoint's method names, whoever checks them (`security`, else `api.defaultSecurity`); `None`
     /// when it names none.
-    fn credentials_of<'a>(&'a self, route: &'a Route, method: &str) -> Option<&'a [String]> {
+    pub(super) fn credentials_of<'a>(&'a self, route: &'a Route, method: &str) -> Option<&'a [String]> {
         if !answers(route, method) {
             return None;
         }
@@ -234,6 +186,30 @@ impl Inner {
     }
 
     async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, way: Way) -> Result<Response> {
+        // A form posted to an endpoint is asked where it comes from.
+        let form = is_form(&ctx.method, &ctx.headers);
+        if way.alone && !form {
+            ctx.access.enter();
+            return self.call_with_headers(route, ctx, way).await;
+        }
+        Box::pin(self.serve_asked(route, ctx, way, form)).await
+    }
+
+    /// The answer of an endpoint's handler, with what the app set for it.
+    async fn call_with_headers(self: &Arc<Self>, route: &Route, ctx: &Arc<Ctx>, way: Way) -> Result<Response> {
+        let r = self.call_endpoint(route, ctx, asked_method(ctx), way).await?;
+        // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
+        Ok(Self::with_set(self.watched(r, ctx), ctx))
+    }
+
+    /// A route with more to it than its handler.
+    async fn serve_asked(
+        self: &Arc<Self>,
+        route: &Arc<Route>,
+        ctx: &Arc<Ctx>,
+        way: Way,
+        form: bool,
+    ) -> Result<Response> {
         if way.search
             && let Some(r) = self.parse_search(route, ctx)
         {
@@ -253,8 +229,7 @@ impl Inner {
                 return Err(ctx.refusal(405, "Method Not Allowed", &[("allow", allow)]));
             }
         }
-        // A form posted to an endpoint is asked where it comes from.
-        let form = !wants_page && route.endpoint.is_some() && is_form(&ctx.method, &ctx.headers);
+        let form = form && !wants_page && route.endpoint.is_some();
         let gated = if way.asks || form {
             match Box::pin(self.asked(route, ctx, wants_page, form)).await? {
                 Asked::Answer(r) => return Ok(r),
@@ -279,14 +254,11 @@ impl Inner {
                 if by_url && let Some(cached) = self.cached_route(route, ctx, rules, true, gated) {
                     return Box::pin(self.from_cache(cached)).await;
                 }
-                // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
-                let r = match (idempotent, &ctx.kv) {
-                    (Some(ttl), Some(kv)) => {
-                        let run = || self.call_endpoint(route, ctx, method, way);
-                        Box::pin(self.replay.once(ctx, kv.as_ref(), &scope(), ttl, run)).await?
-                    }
-                    _ => self.call_endpoint(route, ctx, method, way).await?,
+                let (Some(ttl), Some(kv)) = (idempotent, &ctx.kv) else {
+                    return self.call_with_headers(route, ctx, way).await;
                 };
+                let run = || self.call_endpoint(route, ctx, method, way);
+                let r = Box::pin(self.replay.once(ctx, kv.as_ref(), &scope(), ttl, run)).await?;
                 return Ok(Self::with_set(self.watched(r, ctx), ctx));
             }
             return Err(no_method(route, ctx));

@@ -25,7 +25,7 @@ use tokio_util::task::TaskTracker;
 pub fn finish_upgrade(
     mut response: Response,
     key: Option<HeaderValue>,
-    on_upgrade: OnUpgrade,
+    on_upgrade: Option<OnUpgrade>,
     sockets: &TaskTracker,
     busy: &mut Option<Busy>,
 ) -> Response {
@@ -47,6 +47,7 @@ pub fn finish_upgrade(
     let busy = busy.take();
     sockets.spawn(async move {
         let _busy = busy;
+        let Some(on_upgrade) = on_upgrade else { return };
         if let Ok(upgraded) = on_upgrade.await {
             pump(TokioIo::new(upgraded), &ws, Duration::from_secs(WEBSOCKET_IDLE_TIMEOUT)).await;
         }

@@ -16,6 +16,17 @@ use http::{HeaderMap, Method, StatusCode, header};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
+/// A request, read.
+pub(super) struct Received {
+    ctx: Arc<Ctx>,
+    /// The origin asked, for a request of the client router.
+    nav_origin: Option<String>,
+    /// Where `app.trailingSlash` leads it.
+    slash: Option<String>,
+    /// It may be an outside scheduler's tick.
+    cron: bool,
+}
+
 /// What the answer is finished with. The app has the context by then.
 struct Kept {
     method: Method,
@@ -23,6 +34,7 @@ struct Kept {
     headers: HeaderMap,
     /// The origin asked, for a request of the client router.
     nav_origin: Option<String>,
+    /// Empty where neither the config nor a report goes by it.
     path: String,
     shared: Arc<crate::ctx::Common>,
     nonce: Option<Arc<str>>,
@@ -50,39 +62,20 @@ struct Visitor {
 }
 
 impl App {
-    pub(super) async fn answer(
-        &self,
-        request: Request,
-        platform: Arc<dyn Platform>,
-        sent: Option<crate::beside::Sent>,
-    ) -> Response {
-        if (self.inner.life.any() || self.inner.init.is_some())
-            && let Some(unavailable) = Box::pin(self.begin(&platform)).await
-        {
-            return unavailable;
-        }
+    /// The answer to a request: the app's, with what goes on every one.
+    pub(super) async fn answer(&self, received: Received) -> Response {
         let inner = &self.inner;
-        let (mut parts, body) = request.into_parts();
-        crate::http_rules::one_line_each(&mut parts.headers);
-        if let Some(answer) = inner.preflight(&parts, &*platform) {
-            return answer;
-        }
-        let mut url = address(&parts);
-        if inner.jobs.is_some()
-            && url.pathname == d::JOBS_CRON_PATH
-            && let Some(r) = Box::pin(cron(inner.jobs.as_ref(), &url, &parts.headers, &platform)).await
-        {
+        let Received { mut ctx, nav_origin, slash, cron: ticks } = received;
+        if ticks && let Some(r) = Box::pin(cron(inner.jobs.as_ref(), &ctx)).await {
             return r;
         }
-        // `app.trailingSlash`: the 308 is answered where the page would be (header rules and the session's cookie
-        // apply), and routes see the path without its slash.
-        let nav_origin = parts.headers.contains_key(&NAV).then(|| url.origin());
-        let slash = slash_redirect(&mut url, crate::paths::slash_mode(inner.options.trailing_slash));
-        let mut ctx = inner.context(parts, url, body, platform, sent);
         let options = inner.options.session.as_ref().filter(|_| cfg!(feature = "sessions"));
         let session = match (options, Arc::get_mut(&mut ctx)) {
+            (None, _) => Ok(None),
             (Some(options), Some(ctx)) => Box::pin(inner.open_session(options, ctx)).await,
-            _ => Ok(None),
+            // Nobody else has the context yet. Were it ever otherwise, a route must not take its visitor for one who
+            // is not signed in.
+            (Some(_), None) => Err(Error::Other("the session can't be put on a request that is under way".into())),
         };
         let kept = inner.kept(&ctx, nav_origin);
         let (session, unread) = match session {
@@ -103,7 +96,7 @@ impl App {
 
     /// Hosts that never called `start` or `init` (Workers, tests) run them with the first request, and again with the
     /// next one after a failure: `Some` is the answer to a request that found them failing.
-    async fn begin(&self, platform: &Arc<dyn Platform>) -> Option<Response> {
+    pub(super) async fn begin(&self, platform: &Arc<dyn Platform>) -> Option<Response> {
         let (life, init) = (&self.inner.life_started, &self.inner.started);
         let on_start = || self.run_start(platform.env_value());
         let on_init = || self.run_init(platform.env_value());
@@ -134,6 +127,26 @@ fn target(parts: &Parts) -> &str {
 }
 
 impl Inner {
+    /// Reads a request. `Err` is the answer to one that asks nothing of the app.
+    pub(super) fn receive(
+        &self,
+        request: Request,
+        platform: Arc<dyn Platform>,
+        sent: Option<crate::beside::Sent>,
+    ) -> Result<Received, Response> {
+        let (parts, body) = request.into_parts();
+        if let Some(answer) = self.preflight(&parts, &*platform) {
+            return Err(answer);
+        }
+        let mut url = address(&parts);
+        let cron = self.jobs.is_some() && url.pathname == d::JOBS_CRON_PATH;
+        // `app.trailingSlash`: the 308 is answered where the page would be (header rules and the session's cookie
+        // apply), and routes see the path without its slash.
+        let nav_origin = parts.headers.contains_key(&NAV).then(|| url.origin());
+        let slash = slash_redirect(&mut url, crate::paths::slash_mode(self.options.trailing_slash));
+        Ok(Received { ctx: self.context(parts, url, body, platform, sent), nav_origin, slash, cron })
+    }
+
     /// The answer to a preflight: it gets its path's CORS, and the route's for the method it asks about.
     fn preflight(&self, parts: &Parts, platform: &dyn Platform) -> Option<Response> {
         if !is_preflight(&parts.method, &parts.headers) {
@@ -144,7 +157,7 @@ impl Inner {
         self.preflight_cors(&path, &parts.headers, platform).map(|c| preflight(&parts.headers, &c))
     }
 
-    /// The context of a request, before its session is known. It is made where it stays: nothing moves it after.
+    /// The context of a request, before its session is known.
     fn context(
         &self,
         parts: Parts,
@@ -158,8 +171,7 @@ impl Inner {
             .then(|| Arc::from(Url::new(&url.protocol, &url.host, target).href()));
         let lang = || self.options.lang.clone().unwrap_or_else(|| d::LANG.to_string());
         let locale = if self.i18n.is_some() { String::new() } else { lang() };
-        let mut made = Arc::new(Ctx::in_locale(parts, url, body, platform, locale));
-        let Some(ctx) = Arc::get_mut(&mut made) else { return made };
+        let mut ctx = Ctx::in_locale(parts, url, body, platform, locale);
         ctx.asked = asked;
         ctx.sent = sent;
         // What the server in front asked to be told, or in dev `Server-Timing`: nothing made otherwise.
@@ -184,9 +196,9 @@ impl Inner {
         // `security.cspNonce`: a nonce per request, in the policy and on Fyrqo's scripts.
         ctx.nonce = self.headers.get().nonce();
         if self.hooks.is_some() {
-            self.look_ahead(ctx);
+            self.look_ahead(&mut ctx);
         }
-        made
+        Arc::new(ctx)
     }
 
     /// `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
@@ -230,11 +242,13 @@ impl Inner {
         #[cfg(not(feature = "security-headers"))]
         let watched = false;
         let tags = self.options.etag.unwrap_or(d::ETAG);
+        let ruled = self.options.rules.as_ref().is_some_and(|rules| !rules.is_empty());
+        let by_path = watched || ruled || self.headers.get().everywhere.is_none();
         Kept {
             method: ctx.method.clone(),
             headers: kept_headers(&ctx.headers, nav_origin.is_some(), tags),
             nav_origin,
-            path: ctx.path().to_owned(),
+            path: if by_path { ctx.path().to_owned() } else { String::new() },
             shared: ctx.shared.clone(),
             nonce: ctx.nonce.clone(),
             observed: ctx.observed.clone(),
@@ -280,8 +294,27 @@ impl Inner {
 
     /// What goes on every answer, whoever gave it.
     fn finished(&self, kept: Kept, mut answer: Response, visitor: &Visitor) -> Response {
-        let Kept { method, path, .. } = &kept;
+        let method = &kept.method;
         crate::headers::own_answer(method, &mut answer, visitor.own);
+        // Most answers get the lines that all of them get, and nothing else.
+        let silent = kept.shared.answered_by.get().is_some_and(|by| by.way.silent);
+        let same = !(visitor.personal || visitor.other) && kept.nav_origin.is_none() && kept.observed.is_none();
+        let plain = matches!(*method, Method::GET) || !(self.pages_ahead || matches!(*method, Method::HEAD));
+        match &self.headers.get().everywhere {
+            Some(ready) if self.quiet && silent && same && plain => {
+                if !ready.is_empty() {
+                    let defaulted = defaulted(&answer);
+                    ready.put(answer.headers_mut(), &defaulted);
+                }
+                answer
+            }
+            _ => self.finished_by_rules(&kept, answer, visitor),
+        }
+    }
+
+    /// What goes on an answer by the config, by its route, and by who asked.
+    fn finished_by_rules(&self, kept: &Kept, answer: Response, visitor: &Visitor) -> Response {
+        let Kept { method, path, .. } = kept;
         let mut response = self.finish(method, &kept.headers, answer);
         let mut personal = visitor.personal;
         if kept.nav_origin.is_some() || visitor.other {
@@ -291,8 +324,7 @@ impl Inner {
                 crate::response::navigation_redirect(method, &kept.headers, origin, visitor.other, &mut response);
         }
         // `security` and `headers` from the config; without them (an app made by hand), the default security headers.
-        let defaulted =
-            response.extensions().get::<crate::headers::Defaulted>().map(|d| d.0.clone()).unwrap_or_default();
+        let defaulted = defaulted(&response);
         // The route's rules: its headers after the config's, its CDN tags, its CORS (else the path's).
         let answered = kept.shared.answered_by.get();
         let own = answered.map(|a| &*a.rules);
@@ -346,8 +378,52 @@ impl Inner {
     }
 }
 
+/// The headers of an answer that are the framework's defaults, which a rule may replace.
+fn defaulted(answer: &Response) -> Vec<&'static str> {
+    answer.extensions().get::<crate::headers::Defaulted>().map(|d| d.0.clone()).unwrap_or_default()
+}
+
+/// [`Inner::quiet`] for these options.
+pub(super) fn is_quiet(options: &crate::options::AppOptions) -> bool {
+    let tags = options.etag.unwrap_or(d::ETAG);
+    let policy = crate::headers::wants_nonce(options.headers.as_deref().unwrap_or(&[]));
+    !(tags || policy || options.security_report.is_some() || options.i18n.is_some() || options.cdn.is_some())
+}
+
 /// The whole seconds of a time in milliseconds.
 #[allow(clippy::cast_possible_truncation)]
 fn seconds(ms: f64) -> i64 {
     (ms / 1000.0).floor() as i64
+}
+
+#[cfg(all(test, feature = "sessions"))]
+mod tests {
+    use super::Received;
+    use crate::app::App;
+    use crate::{Body, Ctx, Platform, TestPlatform};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Nothing shares a context this early. A change that does must not have a route answer without the session.
+    #[test]
+    fn a_context_that_its_session_cannot_be_put_on_is_answered_with_an_error() {
+        let ran = Arc::new(AtomicBool::new(false));
+        let seen = ran.clone();
+        let handler = move |_: Arc<Ctx>| {
+            seen.store(true, Ordering::SeqCst);
+            async { Ok(crate::text("for everybody", 200)) }
+        };
+        let options = serde_json::from_str(r#"{"session":{}}"#).expect("options");
+        let app = App::builder().api(http::Method::GET, "/a", handler).options(options).build().expect("an app");
+        let answer = |shared: bool| {
+            let request = http::Request::get("http://site.test/a").body(Body::Empty).expect("a request");
+            let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
+            let Ok(received) = app.inner.receive(request, platform, None) else { panic!("no preflight") };
+            let Received { ctx, .. } = &received;
+            let _other = shared.then(|| ctx.clone());
+            futures_executor::block_on(app.answer(received)).status()
+        };
+        assert_eq!((answer(true).as_u16(), ran.load(Ordering::SeqCst)), (500, false));
+        assert_eq!((answer(false).as_u16(), ran.load(Ordering::SeqCst)), (200, true));
+    }
 }

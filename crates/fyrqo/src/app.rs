@@ -9,6 +9,7 @@ mod routing;
 mod ruled;
 mod serve;
 mod starting;
+mod way;
 pub(crate) use access::Access;
 #[cfg(feature = "renderer")]
 use access::{Admission, Folder, at_home, drawn_with, pages_of, root_of};
@@ -297,6 +298,8 @@ struct Inner {
     services: std::sync::OnceLock<crate::near::Near<crate::ctx::Services>>,
     /// The config's header rules, ready to be put on an answer.
     headers: crate::near::Near<crate::headers::Ready>,
+    /// Nothing but the header rules changes an answer of this app, whatever it is: no tags, languages, CDN or reports.
+    quiet: bool,
     /// The rules of an answer that no route gave, when the config has none by path.
     elsewhere: std::sync::OnceLock<Arc<crate::spec::RouteRules>>,
     /// Whether browsers make pages of this app ahead: the answer to a change lets those go.
@@ -1063,6 +1066,7 @@ impl AppBuilder {
         Ok(App {
             inner: Arc::new(Inner {
                 headers: crate::headers::Ready::of(&self.options),
+                quiet: answer::is_quiet(&self.options),
                 elsewhere: std::sync::OnceLock::new(),
                 pages_ahead: self.options.pages_ahead() && self.routes.iter().any(|r| r.page.is_some()),
                 replay: crate::idempotency::Replay::new(self.options.api.as_ref()),
@@ -1509,16 +1513,8 @@ fn document_start(
 
 /// `GET /_fyrqo/jobs/cron` with `Authorization: Bearer $CRON_SECRET`: an outside scheduler's tick of the schedules.
 /// `None` for any other request, and when no secret is set (the path is then not there).
-async fn cron(
-    jobs: Option<&Arc<crate::jobs::Jobs>>,
-    url: &Url,
-    headers: &http::HeaderMap,
-    platform: &Arc<dyn Platform>,
-) -> Option<Response> {
-    let jobs = jobs?;
-    if url.pathname != d::JOBS_CRON_PATH {
-        return None;
-    }
+async fn cron(jobs: Option<&Arc<crate::jobs::Jobs>>, ctx: &Ctx) -> Option<Response> {
+    let (jobs, headers, platform) = (jobs?, &ctx.headers, &ctx.platform);
     let secret = platform.env(d::JOBS_CRON_SECRET_ENV).filter(|s| !s.is_empty())?;
     let given = header_str(headers, "authorization").unwrap_or("");
     if !crate::random::same_secret(given, &format!("Bearer {secret}")) {
@@ -1675,16 +1671,43 @@ impl App {
     /// Handles one request (the WinterTC `fetch`). All of its code runs on `platform`: `platform::current()` is this
     /// one in its handlers, in the work it leaves behind and in the body it streams.
     pub async fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> Response {
-        crate::platform::adopt(&platform);
-        let sent = self.inner.beside.is_some().then(crate::beside::Sent::default);
-        let work = std::pin::pin!(self.answer(request, platform.clone(), sent.clone()));
-        // Dropped with this future as well, before the work in it: a body that is dropped then was the visitor's.
-        let _sent = crate::beside::OnceSent(sent);
-        let response = crate::platform::scope(platform.clone(), work).await;
-        // Whoever made the answer: Workers throw at a body with such a status, and a server would send it.
-        let bodiless = crate::response::null_body_status(response.status());
-        let scoped = |chunks| crate::platform::scope(platform, chunks);
-        response.map(|body| if bodiless { Body::Empty } else { body.through(scoped) })
+        let mut request = request;
+        crate::http_rules::one_line_each(request.headers_mut());
+        self.clone().fetch_owned(request, platform).await
+    }
+
+    /// [`App::fetch`] for a host that keeps the future without the app, of a request that it has read already: with one
+    /// line for each header (`http_rules::one_line_each`).
+    // No `async fn`, which would keep the request twice: as its argument and as what it goes on with.
+    #[doc(hidden)]
+    #[allow(clippy::manual_async_fn)]
+    pub fn fetch_owned(self, mut request: Request, platform: Arc<dyn Platform>) -> impl Future<Output = Response> {
+        async move {
+            crate::platform::adopt(&platform);
+            if self.inner.begins() {
+                let begin = Box::pin(self.begin(&platform));
+                if let Some(unavailable) = crate::platform::scope(platform.clone(), begin).await {
+                    return unavailable;
+                }
+            }
+            let sent = self.inner.beside.is_some().then(crate::beside::Sent::default);
+            let request = std::mem::take(&mut request);
+            let receive = || self.inner.receive(request, platform.clone(), sent.clone());
+            let response = match crate::platform::within(&platform, receive) {
+                Err(answer) => answer,
+                Ok(received) => {
+                    let work = std::pin::pin!(self.answer(received));
+                    // Dropped with this future as well, before the work in it: a body that is dropped then was the
+                    // visitor's.
+                    let _sent = crate::beside::OnceSent(sent);
+                    crate::platform::scope(platform.clone(), work).await
+                }
+            };
+            // Whoever made the answer: Workers throw at a body with such a status, and a server would send it.
+            let bodiless = crate::response::null_body_status(response.status());
+            let scoped = |chunks| crate::platform::scope(platform, chunks);
+            response.map(|body| if bodiless { Body::Empty } else { body.through(scoped) })
+        }
     }
 
     /// Renders a URL to complete HTML (for prerendering / SSG), with the status.
@@ -1721,6 +1744,11 @@ impl App {
 }
 
 impl Inner {
+    /// Whether the app has something to run before its first request.
+    fn begins(&self) -> bool {
+        self.life.any() || self.init.is_some()
+    }
+
     fn dev(&self) -> bool {
         self.options.dev
     }
@@ -1807,7 +1835,14 @@ impl Inner {
     }
 
     async fn handle(self: &Arc<Self>, ctx: Arc<Ctx>) -> Response {
-        let Some(hook) = self.hooks.clone() else { return self.run(ctx).await };
+        match &self.hooks {
+            Some(hook) => Box::pin(self.hooked(hook.clone(), ctx)).await,
+            None => self.run(ctx).await,
+        }
+    }
+
+    /// The answer of the app's `handle`, which may route the request.
+    async fn hooked(self: &Arc<Self>, hook: HookFn, ctx: Arc<Ctx>) -> Response {
         let sent = Arc::default();
         let (given, next) = (ctx.clone(), Next { app: self.clone(), sent: Arc::clone(&sent) });
         let mut own = match unless_panic("the `handle` hook", async move { hook(given, next).await }).await {
@@ -1845,6 +1880,10 @@ impl Inner {
         if ctx.resolution.is_none() {
             return self.dispatch(ctx).await;
         }
+        Box::pin(self.run_localized(ctx)).await
+    }
+
+    async fn run_localized(self: &Arc<Self>, ctx: Arc<Ctx>) -> Response {
         let mut r = self.dispatch(ctx.clone()).await;
         let Some(loc) = &ctx.resolution else { return r };
         self.redirect_in_locale(&ctx, &mut r, false);

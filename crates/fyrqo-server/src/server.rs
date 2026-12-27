@@ -4,23 +4,20 @@
 
 #[cfg(feature = "compression")]
 use crate::compress::Compressor;
-use crate::files::{Names, serve_file};
+use crate::files::Names;
 use crate::options::{ServeOptions, feature};
 pub use crate::platform::ServerPlatform;
-use crate::proxy::{Trust, client_address, trusted_forwarded, valid_host};
-use crate::visitor::{Gone, while_here};
-use bytes::Bytes;
-use futures_util::{FutureExt, StreamExt};
+use crate::proxy::Trust;
+use futures_util::StreamExt;
 use fyrqo::defaults as d;
-use fyrqo::{Body, Platform, Request, Response};
+use fyrqo::{Body, Response};
 use http::{HeaderValue, header};
-use std::borrow::Cow;
 use std::collections::HashMap;
-use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio_util::task::TaskTracker;
 
+mod answer;
 mod check;
 mod fetch;
 mod init;
@@ -43,6 +40,8 @@ pub struct Conn {
     pub admin: bool,
     /// The server in Duoryn in front opened it: each request says who asks ([`d::PEER_HEADER`]).
     pub(crate) behind: bool,
+    /// The host its requests name.
+    pub(crate) known: answer::Known,
     /// It is above `limits.connections`: only the internal endpoints answer, and the connection closes after it.
     pub over: bool,
 }
@@ -377,6 +376,11 @@ impl Server {
         }
     }
 
+    /// Whether `onStart` and `init` are done, so that a request waits for neither.
+    fn has_started(&self) -> bool {
+        !self.life_starting.load(Ordering::SeqCst) && self.init.is_ready()
+    }
+
     /// Waits while `onStart` runs.
     async fn started(&self) {
         loop {
@@ -462,128 +466,6 @@ impl Server {
         self.app.close_channels().await;
     }
 
-    /// Handles one request. `remote`: the socket peer address.
-    pub async fn fetch(&self, request: Request, remote: Option<String>) -> Response {
-        self.fetch_on(request, Conn { remote, ..Conn::default() }).await
-    }
-
-    /// Handles one request that came on `conn`.
-    pub async fn fetch_on(&self, request: Request, conn: Conn) -> Response {
-        let over = conn.over;
-        self.inflight.fetch_add(1, Ordering::SeqCst);
-        let _inflight = Inflight(self);
-        let method = request.method().clone();
-        #[cfg(feature = "compression")]
-        let req_headers = self.compressor.as_ref().map(|_| request.headers().clone());
-        let trace = self.telemetry.as_ref().map(|t| {
-            let header = request.headers().get("traceparent").and_then(|v| v.to_str().ok());
-            Arc::new(crate::trace::trace_for(header, t.sample))
-        });
-        let span_start = trace.as_ref().map(|_| crate::otlp::now_nanos());
-        let span_facts = trace.as_ref().map(|_| {
-            let h = request.headers();
-            let text = |k: http::HeaderName| h.get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
-            (
-                request.uri().scheme_str().unwrap_or("http").to_string(),
-                text(header::HOST).unwrap_or_default(),
-                text(header::USER_AGENT),
-            )
-        });
-        // `Server-Timing` for this request; the phases are measured for it, and for every request with `slow`.
-        let timed = crate::observe::timing_allowed(self.profile.as_ref(), request.headers());
-        let slow = self.profile.as_ref().and_then(|p| p.slow);
-        // The route is asked for only where it is used: nothing extra on a response nobody counts or logs.
-        let route_used = self.metrics.is_some() || self.telemetry.is_some() || self.logs.is_some() || slow.is_some();
-        let observe = fyrqo::timing::Observe { route: route_used, timing: timed || slow.is_some() };
-        // Without anybody to tell, no clock is read.
-        let started = (route_used || timed).then(std::time::Instant::now);
-        let took = || started.map_or(0.0, |started| started.elapsed().as_secs_f64());
-        let (mut response, id, ip, path) = self.handle(request, conn, trace.clone(), observe).await;
-        let (route, entries) = crate::observe::told(&mut response);
-        if let (Some(t), Some(tr), Some((scheme, host, agent))) = (&self.telemetry, &trace, span_facts)
-            && response.status() != http::StatusCode::SWITCHING_PROTOCOLS
-        {
-            let status = response.status().as_u16();
-            let mut attributes = vec![("http.request.method", serde_json::json!(method.as_str()))];
-            if !route.is_empty() {
-                attributes.push(("http.route", serde_json::json!(route)));
-            }
-            attributes.extend([
-                ("url.path", serde_json::json!(path.split('?').next().unwrap_or(&path))),
-                ("url.scheme", serde_json::json!(scheme)),
-                ("server.address", serde_json::json!(host.rsplit_once(':').map_or(host.as_str(), |(h, _)| h))),
-                ("http.response.status_code", serde_json::json!(status)),
-            ]);
-            if let Some(ip) = &ip {
-                attributes.push(("client.address", serde_json::json!(ip)));
-            }
-            if let Some(a) = agent {
-                attributes.push(("user_agent.original", serde_json::json!(a)));
-            }
-            t.exporter.record(crate::otlp::ServerSpan {
-                trace: fyrqo::trace::TraceContext::clone(tr),
-                // OpenTelemetry's HTTP conventions: `{method} {route}` when a route matched.
-                name: if route.is_empty() { method.to_string() } else { format!("{method} {route}") },
-                start: span_start.unwrap_or_default(),
-                end: crate::otlp::now_nanos(),
-                attributes,
-                error: status >= 500,
-            });
-        }
-        #[cfg(feature = "compression")]
-        if let (Some(c), Some(req_headers)) = (&self.compressor, &req_headers) {
-            response = c.compress(&method, req_headers, response).await;
-        }
-        if let (Some(id), Some(h)) = (&id, &self.id_header)
-            && let (Ok(k), Ok(v)) = (http::HeaderName::try_from(h.as_str()), HeaderValue::from_str(id))
-        {
-            response.headers_mut().insert(k, v);
-        }
-        if self.draining() || over {
-            response.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
-        }
-        if let Some(m) = &self.metrics {
-            let bare = path.split('?').next().unwrap_or(&path);
-            // The checks themselves are not traffic, and an upgraded WebSocket is not a response.
-            let check = self.metrics_path.as_ref().is_some_and(|(mp, _)| bare == mp)
-                || self.profile.as_ref().is_some_and(|p| bare == p.path)
-                || Some(bare) == self.health_path.as_deref()
-                || Some(bare) == self.ready_path.as_deref();
-            if !check && response.status() != http::StatusCode::SWITCHING_PROTOCOLS {
-                let cache = response.headers().get(fyrqo::defaults::CACHE_STATE_HEADER).and_then(|v| v.to_str().ok());
-                m.observe(method.as_str(), &route, response.status().as_u16(), took(), cache);
-            }
-        }
-        let ms = took() * 1000.0;
-        if timed {
-            crate::observe::add_server_timing(&mut response, &entries, ms);
-        }
-        let status = response.status().as_u16();
-        if let Some(limit) = slow
-            && ms > limit
-        {
-            let path = self.log_path(&path);
-            let e = crate::observe::SlowEntry::new(now_iso(), id.clone(), method.as_str(), path, &route, status);
-            (self.slow_log)(&e.with_times(&entries, ms));
-        }
-        if let Some(log) = &self.logs {
-            log(&LogEntry {
-                time: now_iso(),
-                id,
-                method: method.to_string(),
-                path: self.log_path(&path),
-                route: (!route.is_empty()).then_some(route),
-                status,
-                ms: (ms * 10.0).round() / 10.0,
-                ip,
-                runtime: "rust",
-                trace_id: trace.as_ref().map(|t| t.trace_id.clone()),
-                span_id: trace.as_ref().map(|t| t.span_id.clone()),
-            });
-        }
-        self.until_sent(response)
-    }
-
     /// Counts an answer in pieces until the last one is out: a stop waits for it. An event stream may have no end.
     fn until_sent(&self, response: Response) -> Response {
         if !matches!(response.body(), Body::Stream(_)) || is_event_stream(&response) {
@@ -607,188 +489,6 @@ impl Server {
     /// A request's path and query as the logs write it: the query's secrets redacted.
     fn log_path(&self, path: &str) -> String {
         redact_query(path, &self.redact)
-    }
-
-    async fn handle(
-        &self,
-        request: Request,
-        conn: Conn,
-        trace: Option<Arc<fyrqo::trace::TraceContext>>,
-        observe: fyrqo::timing::Observe,
-    ) -> (Response, Option<String>, Option<String>, String) {
-        let (mut parts, body) = request.into_parts();
-        fyrqo::http_rules::one_line_each(&mut parts.headers);
-        let mut ip = conn.remote;
-        let mut scheme = Cow::Borrowed(if parts.uri.scheme_str() == Some("https") { "https" } else { "http" });
-        let mut host = parts
-            .uri
-            .authority()
-            .map(|a| Cow::Owned(a.to_string()))
-            .or_else(|| parts.headers.get(header::HOST).map(|h| Cow::Borrowed(h.to_str().unwrap_or_default())))
-            .unwrap_or(Cow::Borrowed("localhost"));
-        if self.trust != Trust::None {
-            let standard = self.options.forwarded_headers.as_ref().is_some_and(|mode| mode.as_str() == "forwarded");
-            let fwd = trusted_forwarded(&parts.headers, self.trust, standard);
-            ip = client_address(&fwd, ip.as_deref(), self.trust);
-            if let Some(p) = fwd.proto.filter(|p| p == "http" || p == "https") {
-                scheme = Cow::Owned(p);
-            }
-            // An entry of `Forwarded` is the proxy's as a whole. `X-Forwarded-Host` passes through one that does not
-            // know it.
-            let asked = self.options.forwarded_host;
-            if let Some(h) = fwd.host.filter(|h| valid_host(h)) {
-                if standard || asked.unwrap_or(fyrqo::defaults::FORWARDED_HOST) {
-                    host = Cow::Owned(h);
-                } else if asked.is_none() && host != h {
-                    self.told_host.call_once(|| {
-                        eprintln!("[fyrqo] X-Forwarded-Host is {h} and Host is {host}: the server goes by Host, as a visitor can send the other one too. Set `server.forwardedHost: true` when your proxy writes it, or `false` to end this message.");
-                    });
-                }
-            }
-        }
-        // Built part by part, never parsed from a string: the path always comes from the request
-        // line, whatever `Host` or a forwarded host holds.
-        let mut uri = std::mem::take(&mut parts.uri).into_parts();
-        let target = uri.path_and_query.get_or_insert_with(|| http::uri::PathAndQuery::from_static("/"));
-        // For the logs and the metrics.
-        let log_path = if observe.route { target.as_str().to_string() } else { String::new() };
-        uri.scheme = http::uri::Scheme::try_from(scheme.as_ref()).ok();
-        uri.authority = http::uri::Authority::try_from(host.as_ref()).ok().filter(|_| valid_host(&host));
-        let built = uri.authority.is_some().then(|| http::Uri::from_parts(uri).ok()).flatten();
-        // RFC 9112 §3.2: a request with two `Host` lines names none.
-        let bad_host = built.is_none() || parts.headers.get_all(header::HOST).iter().nth(1).is_some();
-        parts.uri = built.unwrap_or_default();
-        let path = fyrqo::url::path_of(parts.uri.path());
-        let id = self.id_header.as_ref().map(|h| {
-            let incoming = if self.trust == Trust::None {
-                None
-            } else {
-                parts.headers.get(h.as_str()).and_then(|v| v.to_str().ok())
-            };
-            match incoming.filter(|v| fyrqo::http_rules::is_request_id(v)) {
-                Some(v) => v.to_string(),
-                None => uuid::Uuid::new_v4().to_string(),
-            }
-        });
-        if bad_host {
-            return (fyrqo::text("Bad Request: invalid Host header", 400), id, ip, log_path);
-        }
-        if let Some(status) = fyrqo::http_rules::method_refusal(parts.method.as_str()) {
-            return (fyrqo::response::empty(status), id, ip, log_path);
-        }
-        #[cfg(feature = "test")]
-        if crate::test_hooks::claims(self, &path, &parts.headers) {
-            return (crate::test_hooks::answer(self, &parts.method, &path, body).await, id, ip, log_path);
-        }
-        let read = parts.method == http::Method::GET || parts.method == http::Method::HEAD;
-        // With an admin listener (`server.admin`), the internal endpoints answer there only, and nothing else does.
-        if read
-            && (!self.admin || conn.admin)
-            && let Some(r) = self.internal(&parts, &path).await
-        {
-            return (r, id, ip, log_path);
-        }
-        if conn.admin {
-            return (fyrqo::text("Not Found", 404), id, ip, log_path);
-        }
-        if conn.over {
-            return (crate::capacity::busy(self.retry_after()), id, ip, log_path);
-        }
-        // Its channels are closed. The client tries again, and another server answers.
-        if self.draining() && parts.method == http::Method::GET && path.starts_with(d::CHANNEL_PREFIX) {
-            return (crate::capacity::busy(d::START_RETRY_AFTER), id, ip, log_path);
-        }
-        let gone = parts.extensions.remove::<Gone>().map(|visitor| visitor.0);
-        // Past the internal endpoints, which answer at once: the reserve (RFC 0026) and `limits.requests`. The permit is
-        // held until the answer is there, not until the client has it: one who reads slowly keeps nobody waiting.
-        let _permit = match &self.capacity {
-            Some(c) => match while_here(gone.as_ref(), c.admit()).await {
-                Some(Some(p)) => Some(p),
-                Some(None) => {
-                    return (crate::capacity::busy(self.retry_after()), id, ip, log_path);
-                }
-                None => return (fyrqo::response::empty(499), id, ip, log_path),
-            },
-            None => None,
-        };
-        // Body size: refuse declared oversize bodies up front; count streamed ones as they come.
-        let declared =
-            parts.headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
-        if declared.is_some_and(|n| n > self.limit) {
-            return (too_large(self.limit), id, ip, log_path);
-        }
-        let mut exceeded = None;
-        let body = match body {
-            Body::Stream(s) => {
-                let limit = self.limit;
-                let flag = exceeded.insert(Arc::new(AtomicBool::new(false))).clone();
-                let mut seen = 0u64;
-                Body::stream(s.map(move |chunk| {
-                    let chunk = chunk?;
-                    seen += chunk.len() as u64;
-                    if seen > limit {
-                        flag.store(true, Ordering::SeqCst);
-                        return Err::<Bytes, fyrqo::body::BoxError>(format!("Request body over {limit} bytes").into());
-                    }
-                    Ok(chunk)
-                }))
-            }
-            other => other,
-        };
-        if let Some(s) = &self.options.r#static
-            && s.dir.as_deref().is_some_and(|d| !d.is_empty())
-            && let Some(file) = serve_file(
-                &parts.method,
-                &path,
-                &search_of(&parts.uri),
-                &parts.headers,
-                (s, Some(&self.names)),
-                &|address| {
-                    let env = |name: &str| self.env.get(name).cloned().or_else(|| std::env::var(name).ok());
-                    self.app.page(&parts, address, &env)
-                },
-            )
-            .await
-        {
-            return (file, id, ip, log_path);
-        }
-        // `onStart` (RFC 0031 §5) and `init`: a request that comes in while they run waits. An `init` that failed keeps
-        // the instance out of rotation until a later try works.
-        let ready = async {
-            self.started().await;
-            self.ready().await
-        };
-        match while_here(gone.as_ref(), ready).await {
-            Some(true) => {}
-            Some(false) => {
-                let mut r = fyrqo::schema::error_json(503, "Service Unavailable");
-                r.headers_mut().insert(header::RETRY_AFTER, d::START_RETRY_AFTER.into());
-                return (r, id, ip, log_path);
-            }
-            None => return (fyrqo::response::empty(499), id, ip, log_path),
-        }
-        let platform: Arc<dyn Platform> = Arc::new(ServerPlatform {
-            // For the logs and the spans as well.
-            client: if observe.route { ip.clone() } else { ip.take() },
-            request_id: id.clone(),
-            trace,
-            observe,
-            peer: conn.peer,
-            gone,
-            ..self.background()
-        });
-        let request = http::Request::from_parts(parts, body);
-        let response = match AssertUnwindSafe(self.app.fetch(request, platform)).catch_unwind().await {
-            Ok(r) => r,
-            Err(_) => {
-                eprintln!("[fyrqo] the app panicked");
-                fyrqo::text("Internal Server Error", 500)
-            }
-        };
-        if exceeded.is_some_and(|e| e.load(Ordering::SeqCst)) {
-            return (too_large(self.limit), id, ip, log_path);
-        }
-        (response, id, ip, log_path)
     }
 }
 

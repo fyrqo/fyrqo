@@ -249,14 +249,8 @@ impl Capacity {
 
     /// Lets a request in now, or once a slot is free; `None` when the queue is full (answer 503).
     pub async fn admit(self: &Arc<Self>) -> Option<Permit<'_>> {
-        let free = self.limit.load(Ordering::Relaxed) == usize::MAX;
-        if free && !self.slow.load(Ordering::Relaxed) && !self.resting.load(Ordering::Relaxed) {
-            self.running.fetch_add(1, Ordering::SeqCst);
-            return Some(Permit(self));
-        }
-        // Who comes behind others waits as they do. Without any, a free slot is taken without the lock.
-        if self.queued.load(Ordering::SeqCst) == 0 && self.start_at_once() {
-            return Some(Permit(self));
+        if let Some(permit) = self.at_once() {
+            return Some(permit);
         }
         let rx = {
             let mut q = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
@@ -297,6 +291,17 @@ impl Capacity {
             tokio::spawn(async move { drop(start) });
         }
         Some(permit)
+    }
+
+    /// Lets a request in that has nothing to wait for.
+    pub(crate) fn at_once(self: &Arc<Self>) -> Option<Permit<'_>> {
+        let free = self.limit.load(Ordering::Relaxed) == usize::MAX;
+        if free && !self.slow.load(Ordering::Relaxed) && !self.resting.load(Ordering::Relaxed) {
+            self.running.fetch_add(1, Ordering::SeqCst);
+            return Some(Permit(self));
+        }
+        // Who comes behind others waits as they do. Without any, a free slot is taken without the lock.
+        (self.queued.load(Ordering::SeqCst) == 0 && self.start_at_once()).then(|| Permit(self))
     }
 
     /// Takes a free slot, unless nobody starts now.
