@@ -192,14 +192,15 @@ export function socketTests<S extends Server>(
     const codes = await Promise.all(
       [duo, alone].map(({ url }) => {
         const socket = new WebSocket(`${url.replace('http', 'ws')}${CHAT}`)
-        let last = ''
+        // (The status, and not its digits: the id of a connection may have those too.)
+        let told = false
         socket.onmessage = (event) => {
-          last = String(event.data)
-          if (last.includes('"status":413')) socket.close(4000)
+          told = String(event.data).includes('"status":413')
+          if (told) socket.close(4000)
         }
         socket.onopen = () => socket.send('y'.repeat(2 * LARGE))
         return new Promise((done) => {
-          socket.onclose = ({ code }) => done([code, last.includes('413')])
+          socket.onclose = ({ code }) => done([code, told])
         })
       }),
     )
