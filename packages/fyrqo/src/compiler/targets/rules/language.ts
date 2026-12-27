@@ -180,12 +180,6 @@ export const LANGUAGE = {
     () =>
       '`import.meta` is not portable, except `import.meta.env.DEV` and the public variables (`import.meta.env.<prefix>NAME`), which the build inlines.',
   ),
-  regex: refused(
-    'regular expressions',
-    'const ok = /a/.test(text)',
-    () =>
-      'Regular expressions are not portable: use string methods (`includes`, `startsWith`, `split`, `replaceAll`).',
-  ),
   bigint: refused('BigInt', 'const big = 1n', () => 'BigInt is not portable.'),
   literal: internal('a literal of another kind', () => 'This literal is not portable.'),
   browserGlobal: mistake(

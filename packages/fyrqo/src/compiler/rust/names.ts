@@ -84,6 +84,7 @@ export function captures(nodes: (Node | null | undefined)[], scope: Scope): stri
     // Module constants and image imports are calls, not locals: nothing to capture.
     const local = b?.kind === 'value' ? localOf(b.at) : undefined
     if (local !== undefined) taken.push(local)
+    if (b?.kind === 'value' && b.found?.at) taken.push(b.found.at)
     if (b?.kind === 'signal' || b?.kind === 'accessor' || b?.kind === 'store')
       taken.push(b.variable)
     if (b?.kind === 'collection' && !b.shared) taken.push(b.variable)

@@ -11,6 +11,7 @@ import type { Kept } from '../targets/form.ts'
 import { madeBy, making } from './collections.ts'
 import { type Binding, type EmitContext, Emitter, type Node, rustStr, Scope } from './emit.ts'
 import { knownOf } from './known.ts'
+import { isMoved, writtenPattern } from './matching.ts'
 import type { ModuleScan } from './module.ts'
 import { OWN, rustName } from './names.ts'
 import { importOf } from './reexports.ts'
@@ -92,6 +93,13 @@ export function constantBinding(
   const own = { get: (of: string) => scan.locals.get(of) ?? importOf(scan, of) }
   const is = init && madeBy(init, own)
   if (is) return { kind: 'collection', is, variable: `${path}()?`, shared: name }
+  const written = init && writtenPattern(init, own)
+  if (written) {
+    // What another file does with it is not known here.
+    const used = [...scan.exports.values()].includes(name) || isMoved(scan.program, name)
+    const moves = used && written.flags.includes('g')
+    return { kind: 'pattern', written: { ...written, name, moves } }
+  }
   const kept = keep(init)
   const known =
     init && (kept === 'inline' || kept === 'data') ? knownOf(init, new Scope()) : undefined
@@ -175,6 +183,8 @@ export class TopLevel {
         `pub fn ${fn}() -> fyrqo::Result<&'static fyrqo::js::Keyed> { load()?; ${cell}.read(${rustStr(name)}) }`,
       ]
     }
+    // Each use of a regular expression has its own.
+    if (init && writtenPattern(init, this.scope)) return []
     const kept = keep(init)
     const value = this.value(init, kept === 'localized')
     const one = `pub static ${cell}: fyrqo::js::Constant = fyrqo::js::Constant::new();`

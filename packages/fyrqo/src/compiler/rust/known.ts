@@ -9,6 +9,7 @@ import type { Known } from '../targets/form.ts'
 import { methodOf } from '../targets/methods.ts'
 import type { Node, Scope } from './emit.ts'
 import { isResponse } from './fetch.ts'
+import { knownMatch } from './matching.ts'
 import { knownMember } from './members.ts'
 
 const FUNCTIONS: Readonly<Record<string, Known>> = {
@@ -45,6 +46,8 @@ function called(e: Node, scope: Scope): Known | undefined {
     if (of.name === 'Math' || of.name === 'Date') return 'number'
     return undefined
   }
+  const match = knownMatch(e, scope)
+  if (match) return match
   const method = methodOf(name)
   if (method?.gives !== 'same') return method?.gives
   // `slice` and `concat` give what they are called on, a string or an array: there in any case.

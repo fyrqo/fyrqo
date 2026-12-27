@@ -1,8 +1,12 @@
 /**
  * Regular expressions as the ones of the Rust runtime (`regex-lite`), which finds the same in the same order and needs
  * time in proportion to the text, but names other characters by `.`, `\s` or `i`. So every class is written out here,
- * with the characters that JavaScript itself says it has. Without the flag `u` JavaScript sees an emoji as two halves:
- * those are characters of a private plane here, and the runtime writes a text that way when it holds one.
+ * with the characters that JavaScript itself says it has.
+ *
+ * Without the flag `u` JavaScript sees an emoji as two halves, and a Rust string can't hold half of one. Most
+ * expressions can't tell: `[^,]+` takes both. For one that can (`/^.{1,20}$/` counts them), the halves are characters of
+ * a private plane here, and the runtime writes a text that way when it has such characters (`fyrqo::js::Pattern`).
+ * Where the start or the end of something that is found could be between two halves, the expression is refused.
  */
 import type { Refusal } from '../targets/rule.ts'
 import { PATTERNS } from './rules/patterns.ts'
@@ -10,16 +14,20 @@ import { PATTERNS } from './rules/patterns.ts'
 /** What a use of the pattern looks at, beside where it was found. */
 export interface Looks {
   /** Its groups. */
-  readonly groups: boolean
-  /** The text that was found, or what is between. */
-  readonly pieces: boolean
+  readonly groups?: boolean
+  /** The text that was found. */
+  readonly pieces?: boolean
+  /** The text between what was found. */
+  readonly between?: boolean
+  /** It looks for all that there are. */
+  readonly all?: boolean
 }
 
 export interface Translated {
   readonly rust: string
   /** The names of its groups by their number, from 1. */
   readonly groups: readonly (string | undefined)[]
-  /** Whether it sees an emoji as two halves. */
+  /** Whether it can tell an emoji from its two halves. */
   readonly halves: boolean
 }
 
@@ -36,27 +44,109 @@ const refuse = (why: Refusal): never => {
 }
 
 /** Where the Rust runtime puts half a character: `0xD800` is here. */
-export const HALVES = 0x100000
+const HALVES = 0x100000
 const FIRST_HALF = 0xd800
 const LAST_HALF = 0xdfff
-/** The runtime refuses more groups in groups than 50, and a pattern of more than 10 MB. */
+/** The halves that begin an emoji end here, and those that end one go on to `LAST_LOW`. */
+const LAST_FIRST = HALVES + 0x3ff
+const LAST_LOW = HALVES + LAST_HALF - FIRST_HALF
+/** The runtime refuses more than 50 parts inside of each other. */
 const DEEPEST = 40
-const LARGEST = 20_000
+/** How many steps a pattern may have. Each character of a text can take so many of them. */
+const LARGEST = 5000
 
 const isHalf = (code: number): boolean => code >= FIRST_HALF && code <= LAST_HALF
 
-/** One piece of a pattern, with what decides whether both sides agree on what repeats it. */
+/** The halves of emojis at one end of a piece: what it can begin with, or end with. */
+interface Edge {
+  /** The second half at its start, the first half at its end: the place outside is inside of an emoji. */
+  readonly inside: boolean
+  /** Nothing makes it take the other half too, as `.+` does, which takes all that there is. */
+  readonly loose: boolean
+  /** A group begins or ends there. */
+  readonly cut: boolean
+}
+
+const WHOLE: Edge = { inside: false, loose: false, cut: false }
+const eitherEdge = (a: Edge, b: Edge): Edge => ({
+  inside: a.inside || b.inside,
+  loose: a.loose || b.loose,
+  cut: a.cut || b.cut,
+})
+
+/** One piece of a pattern, with what decides whether both sides find the same. */
 interface Piece {
   readonly rust: string
   /** It can match without taking a character. */
   readonly empty: boolean
+  /** The same inside of an emoji. `^`, `$` and `\b` never match there. */
+  readonly anywhere: boolean
   /** It has a group that a match may leave out. */
   readonly unsure: boolean
   readonly group: boolean
-  /** It takes one half of an emoji. */
-  readonly half: boolean
+  readonly start: Edge
+  readonly end: Edge
+  /** A group begins or ends between the halves of an emoji. */
+  readonly torn: boolean
+  /** It takes halves. */
+  readonly takes: boolean
+  /** It finds something else where an emoji is one character. */
+  readonly halves: boolean
+  /** It takes one character. `all`: any half is one that it takes. */
+  readonly one?: { readonly all: boolean }
+  /** How many parts are inside of each other. */
+  readonly depth: number
   readonly size: number
 }
+
+const NOTHING: Piece = {
+  rust: '',
+  empty: true,
+  anywhere: true,
+  unsure: false,
+  group: false,
+  start: WHOLE,
+  end: WHOLE,
+  torn: false,
+  takes: false,
+  halves: false,
+  depth: 0,
+  size: 0,
+}
+
+/** What two pieces have, whichever of them matches. */
+const joined = (a: Piece, b: Piece): Piece => ({
+  rust: `${a.rust}${b.rust}`,
+  empty: a.empty || b.empty,
+  anywhere: a.anywhere || b.anywhere,
+  unsure: a.unsure || b.unsure,
+  group: a.group || b.group,
+  start: eitherEdge(a.start, b.start),
+  end: eitherEdge(a.end, b.end),
+  torn: a.torn || b.torn,
+  takes: a.takes || b.takes,
+  halves: a.halves || b.halves,
+  depth: Math.max(a.depth, b.depth),
+  size: a.size + b.size,
+})
+
+/** What `b` right after `a` does to an emoji that lies on both. */
+function between(a: Piece, b: Piece): Pick<Piece, 'torn' | 'halves'> {
+  const meet = a.end.inside && b.start.inside
+  return {
+    torn: a.torn || b.torn || (meet && (a.end.cut || b.start.cut)),
+    halves: a.halves || b.halves || meet,
+  }
+}
+
+const followed = (a: Piece, b: Piece): Piece => ({
+  ...joined(a, b),
+  ...between(a, b),
+  empty: a.empty && b.empty,
+  anywhere: a.anywhere && b.anywhere,
+  start: a.anywhere ? eitherEdge(a.start, b.start) : a.start,
+  end: b.anywhere ? eitherEdge(a.end, b.end) : b.end,
+})
 
 type Range = readonly [from: number, to: number]
 
@@ -71,8 +161,12 @@ function everything(whole: boolean): string {
       if (!(skips && isHalf(code))) parts.push(String.fromCodePoint(code))
     return parts.join('')
   }
-  if (whole) return (points ??= all(0x10ffff, true))
-  return (units ??= all(0xffff, false))
+  if (whole) {
+    points ??= all(0x10ffff, true)
+    return points
+  }
+  units ??= all(0xffff, false)
+  return units
 }
 
 const classes = new Map<string, readonly Range[]>()
@@ -122,23 +216,28 @@ function classOf(ranges: readonly Range[]): string {
   return `[${ranges.map(([a, b]) => (a === b ? shown(a) : `${shown(a)}-${shown(b)}`)).join('')}]`
 }
 
-const isHalfRange = ([from, to]: Range): boolean => to >= HALVES && from <= HALVES + 0x7ff
+/** The ranges for texts whose emojis stay whole. Only what takes all halves or none is written that way. */
+const unbroken = (ranges: readonly Range[]): Range[] =>
+  ranges.map((range) => (range[0] >= HALVES ? [0x10000, 0x10ffff] : range))
 
 /** Reads a pattern from its start to its end. JavaScript has read it before, so it has no mistakes. */
 class Reader {
   private readonly source: string
   private readonly flags: string
+  /** The flag `u`: JavaScript sees whole characters too. */
   private readonly whole: boolean
-  private readonly looks: Looks
+  private readonly groups: boolean
+  /** The text it reads has the halves of an emoji as characters. */
+  private readonly apart: boolean
   private at = 0
-  private depth = 0
   readonly names: (string | undefined)[] = []
 
-  constructor(source: string, flags: string, looks: Looks) {
+  constructor(source: string, flags: string, groups: boolean, apart: boolean) {
     this.source = source
     this.whole = flags.includes('u')
-    this.flags = flags.replace(/[^isu]/g, '')
-    this.looks = looks
+    this.flags = flags
+    this.groups = groups
+    this.apart = apart
   }
 
   private eat(text: string): boolean {
@@ -158,46 +257,32 @@ class Reader {
 
   all(): Piece {
     const piece = this.choice()
-    if (piece.size > LARGEST) refuse(PATTERNS.large())
+    if (piece.size > LARGEST || piece.depth > DEEPEST) refuse(PATTERNS.large())
     return piece
   }
 
   private choice(): Piece {
-    if (++this.depth > DEEPEST) refuse(PATTERNS.large())
-    const ways = [this.row()]
-    while (this.eat('|')) ways.push(this.row())
-    this.depth--
-    const [only] = ways
-    if (only && ways.length === 1) return only
-    const group = ways.some((w) => w.group)
-    return {
-      rust: ways.map((w) => w.rust).join('|'),
-      empty: ways.some((w) => w.empty),
-      unsure: group,
-      group,
-      half: ways.some((w) => w.half),
-      size: ways.reduce((sum, w) => sum + w.size + 1, 0),
+    let all = this.row()
+    if (this.source[this.at] === '|') all = { ...all, depth: all.depth + 1, size: all.size + 1 }
+    while (this.eat('|')) {
+      const way = this.row()
+      const sum = joined(all, { ...way, depth: way.depth + 1, size: way.size + 1 })
+      all = { ...sum, rust: `${all.rust}|${way.rust}`, unsure: sum.group }
     }
+    return all
   }
 
   private row(): Piece {
-    const parts: Piece[] = []
+    let all = NOTHING
     while (this.at < this.source.length && !/[|)]/.test(this.source[this.at] ?? ''))
-      parts.push(this.repeated(this.term()))
-    return {
-      rust: parts.map((p) => p.rust).join(''),
-      empty: parts.every((p) => p.empty),
-      unsure: parts.some((p) => p.unsure),
-      group: parts.some((p) => p.group),
-      half: parts.some((p) => p.half),
-      size: parts.reduce((sum, p) => sum + p.size, 0),
-    }
+      all = followed(all, this.repeated(this.term()))
+    return { ...all, depth: all.depth + 1 }
   }
 
   private repeated(piece: Piece): Piece {
-    const m = this.next(/([*+?]|\{(\d+)(?:(,)(\d*))?\})\??/)
+    const m = this.next(/([*+?]|\{(\d+)(?:(,)(\d*))?\})(\??)/)
     if (!m) return piece
-    const [written, sign, low, comma, high] = m
+    const [written, sign, low, comma, high, lazy] = m
     const least = low === undefined ? (sign === '+' ? 1 : 0) : Number(low)
     const open = sign === '*' || sign === '+' || (comma !== undefined && !high)
     const most = open ? Number.POSITIVE_INFINITY : sign === '?' ? 1 : high ? Number(high) : least
@@ -206,75 +291,89 @@ class Reader {
       refuse(PATTERNS.syntax('a part that repeats and may be empty'))
     if (piece.unsure && most > 1)
       refuse(PATTERNS.syntax('a group that repeats and that not every round has'))
-    const times = Math.max(least, Number.isFinite(most) ? most : least + 1)
-    if (times > LARGEST) refuse(PATTERNS.large())
+    if (most === 0) refuse(PATTERNS.syntax('a part that is there zero times'))
+    const times = Math.max(least, open ? least + 1 : most)
+    /** `.+`: it takes the second half of an emoji as well as the first. */
+    const both = open && piece.one?.all === true
+    const edges = both
+      ? {
+          start: { ...piece.start, loose: false },
+          end: { ...piece.end, loose: lazy !== '' },
+          halves: least > 1,
+        }
+      : most > 1 && !piece.one
+        ? between(piece, piece)
+        : {}
+    const { one: _, ...rest } = piece
     return {
+      ...rest,
+      ...edges,
       rust: `${piece.rust}${written}`,
-      empty: least === 0,
+      empty: least === 0 || piece.empty,
+      anywhere: least === 0 || piece.anywhere,
       unsure: piece.unsure || (piece.group && least === 0),
-      group: piece.group,
-      // As many as there are take both halves.
-      half: piece.half && !(open && least < 2),
+      depth: piece.depth + 1,
       size: piece.size * times + 1,
     }
   }
 
-  private readonly place = (rust: string): Piece => ({
-    rust,
-    empty: true,
-    unsure: false,
-    group: false,
-    half: false,
-    size: 1,
-  })
-
   private term(): Piece {
-    if (this.eat('^')) return this.place('^')
-    if (this.eat('$')) return this.place('$')
-    const border = this.next(/\\[bB]/)
-    if (border) {
+    const place = this.next(/\^|\$|\\[bB]/)?.[0]
+    if (place) {
+      if (/[\^$]/.test(place) && this.flags.includes('m')) refuse(PATTERNS.flag('m'))
       // `\w` has two more letters then, and `\b` with it.
-      if (/iu|ui/.test(this.flags)) refuse(PATTERNS.syntax(`\`${border[0]}\` with the flags \`iu\``))
-      return this.place(border[0])
+      if (place[0] === '\\' && this.whole && this.flags.includes('i'))
+        refuse(PATTERNS.syntax(`\`${place}\` with the flags \`iu\``))
+      if (place !== '\\B' || this.whole)
+        return { ...NOTHING, rust: place, anywhere: false, size: 1 }
+      // It is the only one of them that matches inside of an emoji.
+      const edge = { inside: true, loose: true, cut: false }
+      return { ...NOTHING, rust: place, start: edge, end: edge, takes: true, halves: true, size: 1 }
     }
-    if (this.eat('(')) return this.inside()
-    return this.character()
+    return this.eat('(') ? this.inside() : this.character()
   }
 
   private inside(): Piece {
     if (this.next(/\?<?[=!]/))
-      return refuse(PATTERNS.syntax('a look ahead or behind (`(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)`)'))
+      return refuse(
+        PATTERNS.syntax('a look ahead or behind (`(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)`)'),
+      )
     if (this.next(/\?[ims-]+:/)) return refuse(PATTERNS.syntax('flags for a part of it'))
-    let named: string | undefined
-    const group = !this.eat('?:')
-    if (group) {
-      named = this.next(/\?<([^>]+)>/)?.[1]
-      this.names.push(named)
-    }
-    const kept = group && this.looks.groups
-    const piece = this.choice()
+    const own = !this.eat('?:')
+    if (own) this.names.push(this.next(/\?<([^>]+)>/)?.[1])
+    const group = own && this.groups
+    const { one: _, ...piece } = this.choice()
     this.eat(')')
-    return {
-      ...piece,
-      rust: `${kept ? '(' : '(?:'}${piece.rust})`,
-      group: kept || piece.group,
-      size: piece.size + (kept ? 2 : 0),
-    }
+    const inner = { ...piece, depth: piece.depth + 1, size: piece.size + (group ? 2 : 0) }
+    if (!group) return { ...inner, rust: `(?:${piece.rust})` }
+    const cut = (edge: Edge): Edge => ({ ...edge, cut: edge.inside })
+    const [start, end] = [cut(piece.start), cut(piece.end)]
+    return { ...inner, rust: `(${piece.rust})`, group: true, start, end }
   }
 
   private character(): Piece {
     const atom = this.atom()
     const code = atom.codePointAt(0) ?? 0
-    const plain = atom.length === 1 && !isHalf(code) && atom !== '.' && !this.flags.includes('i')
-    const ranges: readonly Range[] = plain ? [[code, code]] : rangesOf(atom, this.flags)
+    const plain = atom.length === 1 && atom !== '.' && !isHalf(code) && !this.flags.includes('i')
+    const ranges: readonly Range[] = plain
+      ? [[code, code]]
+      : rangesOf(atom, this.flags.replace(/[^isu]/g, ''))
+    const size = 1 + Math.ceil(ranges.length / 16)
+    const halves = this.whole ? [] : ranges.filter(([from]) => from >= HALVES)
+    const [from = 0, to = 0] = [halves[0]?.[0], halves.at(-1)?.[1]]
+    if (halves.length === 0)
+      return { ...NOTHING, rust: classOf(ranges), empty: false, anywhere: false, size }
     return {
-      rust: classOf(ranges),
+      ...NOTHING,
+      rust: classOf(this.apart ? ranges : unbroken(ranges)),
       empty: false,
-      unsure: false,
-      group: false,
-      // One half of an emoji written out is followed by the other.
-      half: !this.whole && atom.length > 1 | Number(atom === '.') && ranges.some(isHalfRange),
-      size: 1 + Math.ceil(ranges.length / 4),
+      anywhere: false,
+      start: { inside: to > LAST_FIRST, loose: to > LAST_FIRST, cut: false },
+      end: { inside: from <= LAST_FIRST, loose: from <= LAST_FIRST, cut: false },
+      takes: true,
+      halves: true,
+      one: { all: halves.length === 1 && from === HALVES && to === LAST_LOW },
+      size,
     }
   }
 
@@ -286,15 +385,15 @@ class Reader {
         return refuse(PATTERNS.syntax('a reference to one of its groups (`\\1`)'))
       const known = this.next(
         whole
-          ? /[pP]\{[^}]*\}|u\{[^}]*\}|uD[89AB][0-9A-F]{2}\\uD[C-F][0-9A-F]{2}|u[\dA-Fa-f]{4}|x[\dA-Fa-f]{2}|c[A-Za-z]|[^]/
-          : /u[\dA-Fa-f]{4}|x[\dA-Fa-f]{2}|c[A-Za-z]|0[0-7]*|[^]/,
+          ? /[pP]\{[^}]*\}|u\{[^}]*\}|u[dD][89abAB][\dA-Fa-f]{2}\\u[dD][c-fC-F][\dA-Fa-f]{2}|u[\dA-Fa-f]{4}|x[\dA-Fa-f]{2}|c[A-Za-z]|[\s\S]/
+          : /u[\dA-Fa-f]{4}|x[\dA-Fa-f]{2}|c[A-Za-z]|0[0-7]*|[\s\S]/,
       )
       const name = known?.[0] ?? ''
       if (name === 'c' || /^0./.test(name)) refuse(PATTERNS.syntax(`\`\\${name}\``))
       return `\\${name}`
     }
     if (source[this.at] === '[')
-      return this.next(/\[(?:\\[^]|[^\]\\])*\]/)?.[0] ?? refuse(PATTERNS.syntax('an open class'))
+      return this.next(/\[(?:\\[\s\S]|[^\]\\])*\]/)?.[0] ?? refuse(PATTERNS.syntax('an open class'))
     const point = String.fromCodePoint(source.codePointAt(this.at) ?? 0)
     const one = whole ? point : (source[this.at] ?? '')
     this.at += one.length
@@ -302,13 +401,34 @@ class Reader {
   }
 }
 
+/** Whether JavaScript itself can read it. */
+function isValid(source: string, flags: string): boolean {
+  try {
+    return new RegExp(source, flags).source !== ''
+  } catch {
+    return false
+  }
+}
+
 /** The pattern `source` with `flags` in the syntax of the Rust runtime. Throws an `Unmatched` for one that has none. */
 export function translate(source: string, flags: string, looks: Looks): Translated {
   const flag = /[vyd]/.exec(flags)?.[0]
   if (flag) refuse(PATTERNS.flag(flag))
-  const reader = new Reader(source, flags, looks)
-  const piece = reader.all()
-  if (flags.includes('m') && reader.lines) refuse(PATTERNS.flag('m'))
-  if (piece.half && looks.pieces) refuse(PATTERNS.half())
-  return { rust: piece.rust, groups: reader.names, halves: !flags.includes('u') }
+  if (!isValid(source, flags)) refuse(PATTERNS.syntax('a mistake'))
+  const read = (apart: boolean) => {
+    const reader = new Reader(source, flags, looks.groups === true, apart)
+    return { ...reader.all(), names: reader.names }
+  }
+  const piece = read(true)
+  const { names } = piece
+  const named = names.filter((name) => name !== undefined)
+  if (new Set(named).size < named.length || named.some((name) => name.includes('\\')))
+    refuse(PATTERNS.syntax('a name that two groups have, or one with a `\\`'))
+  if (flags.includes('u')) return { rust: piece.rust, groups: names, halves: false }
+  /** After it has found nothing at a place, the search goes on inside of an emoji. */
+  const enters = looks.all === true && piece.empty && (piece.anywhere || piece.takes)
+  const loose = piece.torn || piece.start.loose || piece.end.loose || (enters && piece.takes)
+  if ((looks.pieces && loose) || (looks.between && enters)) refuse(PATTERNS.half())
+  const halves = piece.halves || enters
+  return { rust: halves ? piece.rust : read(false).rust, groups: names, halves }
 }
