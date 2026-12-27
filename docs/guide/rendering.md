@@ -114,7 +114,7 @@ export default defineConfig({
 })
 ```
 
-**`GET` endpoints** take the same `revalidate`: the answer is kept (text and JSON; a binary body is not stored) and served as a page's would be, apart from a page at the same URL. Only `GET` and `HEAD` requests are answered from the cache.
+**`GET` endpoints** take the same `revalidate`: the answer is kept (text and JSON in UTF-8; any other body, with or without a type, is made anew for each request) and served as a page's would be, apart from a page at the same URL. Only `GET` and `HEAD` requests are answered from the cache.
 
 **With `prerender`.** `prerender` and `revalidate` together: the build renders the copy (once per `entries` item) and the server's cache starts with it, then refreshes it on its schedule. The copy is not a static file, so hosts never serve it past its schedule. A copy older than `after` + `stale` when the server starts is rendered anew on its first request.
 

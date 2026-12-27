@@ -13,7 +13,6 @@ import {
   routed,
   withPluginValues,
 } from '#router'
-import { buffered } from '#router/codecs'
 import { queryLists } from '#router/rules'
 import type * as Spec from '#spec'
 import type { AppOptions } from './app-types.ts'
@@ -24,6 +23,7 @@ import { type checkCodecs, responseType } from './codecs.ts'
 import { needsCredential, operationOf } from './contract.ts'
 import { createCookies, headerSetter } from './cookies.ts'
 import { localeState } from './i18n.ts'
+import { again } from './kept-body.ts'
 import { observeAs } from './observe.ts'
 import { type PageContext, renderPage } from './pages.ts'
 import { field, forCopy, platformTls, prerenders, sharedPlatform } from './platform.ts'
@@ -212,7 +212,7 @@ export function routeCache(
     seed: app.seed,
     queries: () => queryLists(app.routes, app.options?.rules),
     report: (e, ctx, label) => report(e, ctx, 'regenerate', 200, label),
-    buffered,
+    again,
     ...(ownCdn
       ? { purge: (tags: readonly string[]) => purgeOwn(ownCdn, tags) }
       : cdn && cdnPurge

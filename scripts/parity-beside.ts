@@ -21,6 +21,9 @@ interface Answer {
 /** Bun's server writes the type of a text its own way. */
 const typed = (value: string): string => value.toLowerCase()
 
+/** What Bun's server says of bytes without a type. The Rust server says nothing of them. */
+const UNTYPED = 'application/octet-stream'
+
 /** Headers of the server itself, and those that no two answers have the same. */
 const OWN = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding', 'x-request-id'])
 
@@ -47,7 +50,7 @@ async function ask(origin: string, c: Case): Promise<Answer> {
 /** The headers without what differs by nature. */
 const compared = (answer: Answer): string[] =>
   answer.headers
-    .filter(([name]) => !OWN.has(name))
+    .filter(([name, value]) => !OWN.has(name) && !(name === 'content-type' && value === UNTYPED))
     .map(([name, value]) => {
       if (name === 'set-cookie') return `${name}: ${masked(value)}`
       return `${name}: ${name === 'content-type' ? typed(value) : value}`

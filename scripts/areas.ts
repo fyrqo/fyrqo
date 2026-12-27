@@ -163,6 +163,8 @@ export const AREAS = {
     // Whether browsers make pages ahead, for a server in another language.
     document: 'document.ts',
     'endpoint-answer': 'endpoint-answer.ts',
+    // Bodies that are kept, for the copies the build renders.
+    'kept-body': 'kept-body.ts',
     rules: 'rules.ts',
     session: 'session.ts',
     'session-owner': 'session-owner.ts',

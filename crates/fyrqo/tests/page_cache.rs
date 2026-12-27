@@ -415,6 +415,52 @@ fn its_own_cache_says_otherwise_and_a_route_nobody_is_refused_at_stays_public() 
     assert_eq!(ask(&adds, &host, GUEST).cache, PUBLIC);
 }
 
+/// An endpoint that answers with these bytes, and with their type when they have one.
+fn bytes(body: &'static [u8], kind: Option<&'static str>) -> Route {
+    let mut route = endpoint(says(""));
+    let get = handler_fn(move |_| async move {
+        let mut res = Response::new(Body::from(body.to_vec()));
+        if let Some(kind) = kind {
+            res.headers_mut().insert("content-type", kind.parse().unwrap());
+        }
+        Ok(res)
+    });
+    route.endpoint.as_mut().unwrap().handlers.insert("GET".to_string(), get);
+    route
+}
+
+#[test]
+fn a_copy_is_kept_of_a_text_alone_and_has_the_type_of_the_answer() {
+    let latin = Some("text/plain; charset=iso-8859-1");
+    let table: &[u8] = b"\xef\xbb\xbfa,b";
+    let kinds: [(&'static [u8], Option<&'static str>, bool); 5] = [
+        (&[0, 200, 255, 254, 65], None, false),
+        (b"Gr\xfc\xdfe", latin, false),
+        ("Grüße".as_bytes(), None, true),
+        (b"", None, true),
+        (table, Some("text/csv"), true),
+    ];
+    for (body, kind, kept) in kinds {
+        let host = Host::new();
+        let remote = Remote::new(&host);
+        let apps = [built(bytes(body, kind), |b| b), built(bytes(body, kind), |b| b.cache(remote.clone()))];
+        for app in apps {
+            let states = if kept { ["MISS", "HIT", "HIT"] } else { [""; 3] };
+            for state in states {
+                let request = fyrqo::http::Request::builder().uri("http://site.test/x").body(Body::Empty).unwrap();
+                let res = futures_executor::block_on(app.fetch(request, host.clone()));
+                let header = |name: &str| res.headers().get(name).map(|v| v.to_str().unwrap().to_string());
+                assert_eq!(
+                    (header("content-type").as_deref(), header("x-fyrqo-cache")),
+                    (kind, (!state.is_empty()).then(|| state.to_string()))
+                );
+                assert_eq!(futures_executor::block_on(res.into_body().bytes(None)).unwrap().to_vec(), body);
+            }
+        }
+        assert_eq!(remote.keys().len(), usize::from(kept));
+    }
+}
+
 /// An endpoint that sets a header through `ctx`, then answers how often it ran.
 fn setting(name: &'static str, value: &'static str) -> Route {
     let runs = AtomicU32::new(0);

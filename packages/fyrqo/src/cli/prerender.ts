@@ -13,6 +13,7 @@ import { buildPath, fileFor, prerenderEntries, type RouteDef } from '#router'
 import { buildRules } from '#router/rules'
 import type { CacheEntry } from '#server'
 import { textual } from '#server/cache'
+import { utf8Text } from '#server/kept-body'
 import type { I18nOptions, RulesByPath } from '#spec'
 import { freshModule } from './fresh.ts'
 
@@ -216,8 +217,14 @@ export async function prerenderPages(
   const seed: Record<string, CacheEntry> = {}
   const endpoints: EndpointHeaders = {}
   /** The cache keeps text: a binary answer is rendered when it is asked for. */
-  const keep = (job: Job, path: string, headers: Record<string, string>, body: string): void => {
-    if (!textual(headers['content-type'] ?? null)) return
+  const keep = (
+    job: Job,
+    path: string,
+    headers: Record<string, string>,
+    bytes: ArrayBuffer,
+  ): void => {
+    const body = textual(headers['content-type'] ?? null) ? utf8Text(bytes) : undefined
+    if (body === undefined) return
     seed[seedKey(job) ?? ''] = seedEntry(headers, body)
     report?.rendered(path, job.page, body, true, job.pattern)
   }
@@ -240,7 +247,12 @@ export async function prerenderPages(
           const headers = job.page
             ? { 'content-type': 'text/html; charset=utf-8' }
             : said[`/${job.file}`]
-          keep(job, job.url, headers ?? {}, readFileSync(join(dir, job.file), 'utf8'))
+          keep(
+            job,
+            job.url,
+            headers ?? {},
+            new Uint8Array(readFileSync(join(dir, job.file))).buffer,
+          )
         }
       } finally {
         rmSync(dir, { recursive: true, force: true })
@@ -261,7 +273,7 @@ export async function prerenderPages(
       if (res.status !== 200) throw new Error(`Prerendering ${job.url} returned ${res.status}`)
       const { blob, headers } = await fileAnswer(res, job.page, job.url, options?.headers)
       if (job.seed) {
-        keep(job, path, headers, await blob.text())
+        keep(job, path, headers, await blob.arrayBuffer())
         continue
       }
       if (!job.page) endpoints[`/${job.file}`] = headers

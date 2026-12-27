@@ -34,6 +34,10 @@ export const besideCases: Case[] = [
     { path: `/api/desk-files${search}`, status: 200 },
     { path: `/api/desk-files${search}`, status: 200, method: 'HEAD' },
   ]),
+  // A copy is kept of a text alone: other bytes come as they are, each time.
+  ...['text', 'text', 'bytes', 'bytes'].map(
+    (kind): Case => ({ path: `/api/desk-kept?kind=${kind}`, status: 200 }),
+  ),
   { path: '/api/desk/text', method: 'OPTIONS' },
   { path: '/api/desk/text', status: 405, method: 'DELETE' },
   { path: '/api/desk/text', status: 201, method: 'POST', body: 'Grüße, ünï' },
