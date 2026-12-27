@@ -682,13 +682,15 @@ impl Ctx {
     /// As a JS object, for compiled TS (`{ params, url, locals, ... }`).
     pub fn to_value(&self) -> Value {
         const OWN: [&str; 9] = ["params", "url", "path", "locals", "route", "search", "locale", "job", "tls"];
+        let mut all = crate::js::Fields::with_capacity(OWN.len());
         // What the plugins derived first: a key of the context's own is never one of theirs (`derive` refuses it).
-        let derived: Vec<(String, Value)> = self
-            .derived
-            .lock()
-            .map(|d| d.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
-            .unwrap_or_default();
-        Value::object(derived.into_iter().chain(OWN.map(|name| (name.to_string(), self.member(name)))))
+        if let Ok(derived) = self.derived.lock() {
+            all.extend(derived.iter().map(|(name, value)| (name.to_string(), value.clone())));
+        }
+        for name in OWN {
+            all.set(crate::js::Key::fixed(name), self.member(name));
+        }
+        Value::Object(Arc::new(all.into()))
     }
 
     /// One member of [`Ctx::to_value`], for compiled TS that reads or takes it alone.

@@ -1,25 +1,38 @@
 //! HTML output, byte-identical to the TypeScript server runtime (`@fyrqo/server/runtime`).
 
 use crate::js::Value;
-use std::fmt::Write as _;
+
+/// How a byte is written in HTML content and double-quoted attributes, where that is another way.
+fn escaped(byte: u8) -> Option<&'static str> {
+    Some(match byte {
+        b'&' => "&amp;",
+        b'<' => "&lt;",
+        b'>' => "&gt;",
+        b'"' => "&quot;",
+        b'\'' => "&#39;",
+        _ => return None,
+    })
+}
 
 /// Escapes text for HTML content and double-quoted attributes (`& < > " '`).
 pub fn escape(s: &str) -> std::borrow::Cow<'_, str> {
-    if !s.bytes().any(|b| matches!(b, b'&' | b'<' | b'>' | b'"' | b'\'')) {
+    if !s.bytes().any(|b| escaped(b).is_some()) {
         return std::borrow::Cow::Borrowed(s);
     }
     let mut out = String::with_capacity(s.len() + 16);
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            c => out.push(c),
-        }
-    }
+    escape_into(&mut out, s);
     std::borrow::Cow::Owned(out)
+}
+
+/// The same, at the end of `out`.
+pub(crate) fn escape_into(out: &mut String, mut s: &str) {
+    // Each of them has one byte, so all cuts are between two characters.
+    while let Some((at, text)) = s.bytes().enumerate().find_map(|(at, byte)| Some((at, escaped(byte)?))) {
+        out.push_str(&s[..at]);
+        out.push_str(text);
+        s = &s[at + 1..];
+    }
+    out.push_str(s);
 }
 
 /// The text behind what [`escape`] wrote.
@@ -36,6 +49,12 @@ pub fn esc(v: &Value) -> String {
     let mut out = String::new();
     esc_into(&mut out, v);
     out
+}
+
+/// The same without a copy, for markup alone.
+#[cfg(feature = "renderer")]
+pub(crate) fn markup(v: &Value) -> std::borrow::Cow<'_, str> {
+    if let Value::Html(html) = v { std::borrow::Cow::Borrowed(html) } else { esc(v).into() }
 }
 
 pub fn esc_into(out: &mut String, v: &Value) {
@@ -68,7 +87,8 @@ fn write(out: &mut String, v: &Value, marks: bool) {
                 out.push_str("<!--}-->");
             }
         }
-        other => out.push_str(&escape(&other.to_js_string())),
+        Value::String(text) => escape_into(out, text),
+        other => escape_into(out, &other.to_js_string()),
     }
 }
 
@@ -104,6 +124,10 @@ pub(crate) fn attribute(name: &str, value: &Value, data: bool) -> String {
         return attribute(name, &c.value, data);
     }
     let name = if name == "className" { "class" } else { name };
+    // Nearly all are a text.
+    if let Value::String(text) = value {
+        return quoted(name, text);
+    }
     let v = match (name, value) {
         ("class", Value::Array(items)) => {
             Value::str(items.iter().filter(|v| v.truthy()).map(Value::to_js_string).collect::<Vec<_>>().join(" "))
@@ -134,9 +158,7 @@ pub(crate) fn attribute(name: &str, value: &Value, data: bool) -> String {
     match v {
         Value::Undefined | Value::Null | Value::Bool(false) => String::new(),
         Value::Bool(true) => format!(" {name}"),
-        Value::Object(_) | Value::Array(_) if data => {
-            format!(" {name}=\"{}\"", escape(&v.to_json().unwrap_or_default()))
-        }
+        Value::Object(_) | Value::Array(_) if data => quoted(name, &v.to_json().unwrap_or_default()),
         // An object for any other attribute is a custom element's property, set in the browser.
         Value::Object(_)
         | Value::Array(_)
@@ -146,8 +168,19 @@ pub(crate) fn attribute(name: &str, value: &Value, data: bool) -> String {
         | Value::Response(_)
         | Value::Error(_)
         | Value::Url(_) => String::new(),
-        v => format!(" {name}=\"{}\"", escape(&v.to_js_string())),
+        v => quoted(name, &v.to_js_string()),
     }
+}
+
+/// ` name="text"`, in one piece of memory where nothing in it is escaped.
+fn quoted(name: &str, text: &str) -> String {
+    let mut out = String::with_capacity(name.len() + text.len() + 4);
+    out.push(' ');
+    out.push_str(name);
+    out.push_str("=\"");
+    escape_into(&mut out, text);
+    out.push('"');
+    out
 }
 
 /// A props object as attributes, skipping events, refs, children and `client:*` (`ssrSpread`).
@@ -182,12 +215,18 @@ fn not_attribute(key: &str) -> bool {
 
 /// `<name a="b">` with escaped attribute values.
 pub fn tag(name: &str, attrs: &[(&str, &str)]) -> String {
-    let mut out = format!("<{name}");
-    for (k, v) in attrs {
-        let _ = write!(out, " {k}=\"{}\"", escape(v));
+    let mut out = String::new();
+    tag_into(&mut out, name, attrs.iter().copied());
+    out
+}
+
+pub(crate) fn tag_into<'a>(out: &mut String, name: &str, attrs: impl IntoIterator<Item = (&'a str, &'a str)>) {
+    out.push('<');
+    out.push_str(name);
+    for (name, value) in attrs {
+        out.push_str(&quoted(name, value));
     }
     out.push('>');
-    out
 }
 
 /// `html` (markup Fyrqo wrote, never the page's own) with `nonce` on each script.

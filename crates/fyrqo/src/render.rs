@@ -75,27 +75,56 @@ impl Default for State {
     }
 }
 
+/// What the pages of an app have in common.
+#[derive(Clone)]
+pub(crate) struct Look {
+    manifest: Arc<ClientManifest>,
+    dev: bool,
+    /// Bytes of an island's props past which `dev` warns (`app.islands.propsWarn`). `0`: never.
+    props_warn: usize,
+    /// `images` from the app options (`fyrqo/image`).
+    image_options: Arc<Value>,
+    /// `app.lang`: the locale of an app that is not translated.
+    lang: Arc<str>,
+}
+
+impl Look {
+    fn new(manifest: Arc<ClientManifest>, dev: bool) -> Look {
+        Look {
+            manifest,
+            dev,
+            props_warn: crate::defaults::ISLAND_PROPS_WARN_BYTES as usize,
+            image_options: Arc::new(crate::image::default_options()),
+            lang: crate::defaults::LANG.into(),
+        }
+    }
+
+    pub(crate) fn of(manifest: Arc<ClientManifest>, options: &crate::options::AppOptions) -> Look {
+        let mut render = Render::new(manifest, options.dev, false)
+            .with_props_warn(options.islands.as_ref().and_then(|i| i.props_warn))
+            .with_lang(options.lang.as_deref());
+        if let Some(images) = &options.images {
+            render = render.with_image_options(Arc::new(Value::from_serde(images)));
+        }
+        Arc::unwrap_or_clone(render.look)
+    }
+}
+
 /// The render context of one page: cheap to clone, shared by everything rendered for it.
 #[derive(Clone)]
 pub struct Render {
     pub(crate) state: Arc<Mutex<State>>,
-    manifest: Arc<ClientManifest>,
+    look: Arc<Look>,
     /// Inside an island: nested islands render as plain HTML.
     island_depth: usize,
     selection: Option<Arc<std::collections::HashSet<String>>>,
     pub dev: bool,
-    /// Bytes of an island's props past which `dev` warns (`app.islands.propsWarn`). `0`: never.
-    props_warn: usize,
     /// Stream Suspense regions (true) or wait for everything (prerendering, ISR).
     pub stream: bool,
-    /// `images` from the app options (`fyrqo/image`).
-    image_options: Arc<Value>,
     /// Outside islands and Suspense regions: images take part in the automatic priority.
     image_scope: bool,
     /// The page's locale (`fyrqo/i18n`), when the app is translated.
     i18n: Option<Arc<crate::i18n::Page>>,
-    /// `app.lang`: the locale of an app that is not translated.
-    lang: Arc<str>,
     /// The reader's preferences (`preference()` from `fyrqo/store`), by name.
     prefs: Arc<Vec<(String, String)>>,
     /// The request's store instances (`useStore`), shared with its loaders and hooks.
@@ -106,18 +135,19 @@ pub struct Render {
 
 impl Render {
     pub fn new(manifest: Arc<ClientManifest>, dev: bool, stream: bool) -> Render {
+        Render::of(Arc::new(Look::new(manifest, dev)), stream)
+    }
+
+    pub(crate) fn of(look: Arc<Look>, stream: bool) -> Render {
         Render {
             state: Arc::default(),
-            manifest,
             island_depth: 0,
             selection: None,
-            dev,
-            props_warn: crate::defaults::ISLAND_PROPS_WARN_BYTES as usize,
+            dev: look.dev,
+            look,
             stream,
-            image_options: Arc::new(crate::image::default_options()),
             image_scope: true,
             i18n: None,
-            lang: crate::defaults::LANG.into(),
             prefs: Arc::default(),
             stores: Arc::default(),
             boundary: None,
@@ -190,7 +220,7 @@ impl Render {
     /// Sets `app.lang`.
     pub fn with_lang(mut self, lang: Option<&str>) -> Render {
         if let Some(lang) = lang {
-            self.lang = lang.into();
+            Arc::make_mut(&mut self.look).lang = lang.into();
         }
         self
     }
@@ -202,7 +232,7 @@ impl Render {
 
     /// `locale()`: the page's, which is `ctx.locale`.
     pub fn locale(&self) -> &str {
-        self.i18n.as_deref().map_or(&*self.lang, |p| p.locale.as_str())
+        self.i18n.as_deref().map_or(&*self.look.lang, |p| p.locale.as_str())
     }
 
     /// A preference's value for this reader (`textSize.value`).
@@ -213,20 +243,20 @@ impl Render {
     /// Sets the size of island props that gets a warning in dev (`app.islands.propsWarn`; `0`: never).
     pub fn with_props_warn(mut self, bytes: Option<u64>) -> Render {
         if let Some(bytes) = bytes {
-            self.props_warn = usize::try_from(bytes).unwrap_or(usize::MAX);
+            Arc::make_mut(&mut self.look).props_warn = usize::try_from(bytes).unwrap_or(usize::MAX);
         }
         self
     }
 
     /// Sets the `images` options `<Image>` renders with.
     pub fn with_image_options(mut self, options: Arc<Value>) -> Render {
-        self.image_options = options;
+        Arc::make_mut(&mut self.look).image_options = options;
         self
     }
 
     /// The `images` options.
     pub fn image_options(&self) -> Arc<Value> {
-        self.image_options.clone()
+        self.look.image_options.clone()
     }
 
     /// Whether an image rendered here may take the document's automatic priority.
@@ -377,7 +407,7 @@ impl Render {
     /// it has any.
     pub fn island_props(&self, id: &str, props: &Value) -> Value {
         let children = props.get("children");
-        if self.island_depth > 0 || !self.manifest.islands.contains_key(id) || shows_nothing(&children) {
+        if self.island_depth > 0 || !self.look.manifest.islands.contains_key(id) || shows_nothing(&children) {
             return props.clone();
         }
         let mark = |value, first, last| Value::Children(Arc::new(Children { value, first, last }));
@@ -405,7 +435,7 @@ impl Render {
         R: FnOnce(Render) -> RF,
         RF: Future<Output = Result<Value>>,
     {
-        let url = self.manifest.islands.get(id).cloned();
+        let url = self.look.manifest.islands.get(id).cloned();
         let Some(url) = url.filter(|_| self.island_depth == 0) else {
             if self.island_depth == 0 && self.dev {
                 eprintln!("[fyrqo] no client chunk for island {id}#{name}");
@@ -434,7 +464,7 @@ impl Render {
         } else {
             esc(&render(inner).await?)
         };
-        let catalog = self.i18n.as_ref().and_then(|p| self.manifest.i18n.get(id)?.get(&p.locale).cloned());
+        let catalog = self.i18n.as_ref().and_then(|p| self.look.manifest.i18n.get(id)?.get(&p.locale).cloned());
         if let Ok(mut s) = self.state.lock() {
             s.islands.push(IslandUse {
                 id: id.to_string(),
@@ -451,8 +481,8 @@ impl Render {
             (None, true) => Value::array(vec![Value::from(crate::download::etag(&html))]),
             (None, false) => Value::Undefined,
         };
-        let data =
-            escape(&serialize_props(&props, children, only, name, self.dev.then_some(self.props_warn))?).into_owned();
+        let data = escape(&serialize_props(&props, children, only, name, self.dev.then_some(self.look.props_warn))?)
+            .into_owned();
         let l = catalog.map(|c| format!(" data-l=\"{}\"", escape(&c))).unwrap_or_default();
         let s = format!(
             "{l}{}{}{}",

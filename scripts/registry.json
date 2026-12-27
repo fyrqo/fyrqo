@@ -1053,6 +1053,7 @@
     "crates/fyrqo/src/app/answer.rs": {"module":"crates/fyrqo/src/app"},
     "crates/fyrqo/src/app/cache_io.rs": {"module":"crates/fyrqo/src/app"},
     "crates/fyrqo/src/app/cached.rs": {"module":"crates/fyrqo/src/app"},
+    "crates/fyrqo/src/app/document.rs": {"module":"crates/fyrqo/src/app"},
     "crates/fyrqo/src/app/routing.rs": {"module":"crates/fyrqo/src/app"},
     "crates/fyrqo/src/app/ruled.rs": {"module":"crates/fyrqo/src/app"},
     "crates/fyrqo/src/app/serve.rs": {"module":"crates/fyrqo/src/app"},
