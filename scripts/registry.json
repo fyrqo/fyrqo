@@ -808,6 +808,7 @@
   },
   "files": {
     ".cargo/config.toml": {"module":".cargo"},
+    ".changeset/calls-together.md": {"module":".changeset"},
     ".changeset/config.json": {"module":".changeset"},
     ".changeset/quick-javascript-requests.md": {"module":".changeset"},
     ".changeset/quick-pages.md": {"module":".changeset"},
