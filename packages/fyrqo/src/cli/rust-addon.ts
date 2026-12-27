@@ -18,7 +18,9 @@ use fyrqo::{BoxFuture, Platform, serde_json};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::tokio::{task::{JoinHandle, block_in_place}, time::sleep};
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, AtomicU32, Ordering}};
+use std::task::Poll;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The server's process: its environment and its clock, and the addon's threads for timers and for work after the
@@ -72,7 +74,7 @@ struct Done {
     all: Mutex<Vec<(u32, Result<String, String>)>>,
 }
 
-/// One call. Its result goes to JavaScript when it ends, also when the function panics.
+/// One call. Its result goes to JavaScript when it ends, however it does.
 struct Open {
     id: u32,
     out: Result<String, String>,
@@ -88,6 +90,20 @@ impl Drop for Open {
             self.done.wake.call((), ThreadsafeFunctionCallMode::NonBlocking);
         }
     }
+}
+
+/// Runs a function. When it panics it fails with the text of the panic, for its own caller alone.
+async fn run(name: &str, args: &str) -> Result<String, String> {
+    let args = serde_json::from_str(args).map_err(|e| e.to_string())?;
+    let mut function = std::pin::pin!(async { dispatch::dispatch(name, args).await.map(|out| out.to_string()) });
+    std::future::poll_fn(|cx| {
+        catch_unwind(AssertUnwindSafe(|| function.as_mut().poll(cx))).unwrap_or_else(|panic| {
+            let text = panic.downcast_ref::<String>().map(String::as_str);
+            let why = text.or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("no message");
+            Poll::Ready(Err(format!("{name} panicked: {why}")))
+        })
+    })
+    .await
 }
 
 /// The calls of one JavaScript thread. What ended since it was last there goes back together: under load, waking it for
@@ -108,10 +124,7 @@ impl Calls {
     pub fn begin(&self, id: u32, name: String, args: String) {
         let mut open = Open { id, out: Err(format!("\`{name}\` ended without a result")), done: self.0.clone() };
         napi::bindgen_prelude::spawn(async move {
-            open.out = match serde_json::from_str(&args) {
-                Ok(args) => dispatch::dispatch(&name, args).await.map(|out| out.to_string()),
-                Err(e) => Err(e.to_string()),
-            };
+            open.out = run(&name, &args).await;
         });
     }
 
