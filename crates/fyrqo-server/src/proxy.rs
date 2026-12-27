@@ -129,7 +129,9 @@ pub fn valid_host(h: &str) -> bool {
         }
     };
     let port_ok = rest.is_empty()
-        || rest.strip_prefix(':').is_some_and(|p| (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()));
+        || rest.strip_prefix(':').is_some_and(|p| {
+            (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok()
+        });
     name_ok && port_ok
 }
 
@@ -189,7 +191,7 @@ mod tests {
         assert_eq!(client_address(&f, Some("127.0.0.1"), Trust::Hops(2)).as_deref(), Some("203.0.113.1"));
         assert_eq!(client_address(&f, Some("127.0.0.1"), Trust::Hops(99)).as_deref(), Some("6.6.6.6"));
         assert!(valid_host("app.example:8080") && valid_host("[::1]:80") && !valid_host("a b/c") && !valid_host("x:"));
-        for bad in ["[::1]/admin?", "x/admin?", "a@b", "[::1]x", "[]", "x:123456", "x:1:2", "", "[::1]:"] {
+        for bad in ["[::1]/admin?", "x/admin?", "a@b", "[::1]x", "[]", "x:123456", "x:65536", "x:1:2", "", "[::1]:"] {
             assert!(!valid_host(bad), "{bad}");
         }
         assert!(valid_host("[2001:db8::1]") && valid_host("10.0.0.1:443") && valid_host("my_host.local"));

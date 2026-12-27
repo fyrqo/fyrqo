@@ -88,7 +88,7 @@ run them one at a time.
   does the same for files over 800 lines, functions over 120 and duplicated blocks), named exports (defaults only
   for route modules and config files),
   ESM only, tree-shakeable. Server code stays web-standard (no Node or Bun APIs), and makes no random values, timers or `fetch` while its modules load or the handler is made (Workers forbid them in the global scope; `packages/fyrqo/test/server/global-scope.test.ts`). No new runtime
-  dependencies in `core`, `dom` or `server`. Comments explain why; public functions get a one-line JSDoc.
+  dependencies in `core`, `dom` or `server`; what `fyrqo` installs has an exact version, the newest (`scripts/newest-deps.ts`). Comments explain why; public functions get a one-line JSDoc.
 - **Size is a feature**: client code changes report `bun run size` before/after.
 - **Public API changes** need an accepted RFC (`docs/rfcs`).
 - **Starters**: change `packages/create-fyrqo`, then `bun scripts/export-templates.ts ../templates`

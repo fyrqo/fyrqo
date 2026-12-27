@@ -7,6 +7,7 @@
 import { PRERENDER_HEADER } from '#config/defaults'
 import { I18N_REPORTS } from '#config/defaults-i18n'
 import { readCookie } from '#config/http'
+import { oneLine } from '#config/log'
 import {
   canonicalPath,
   type PageFile,
@@ -72,10 +73,11 @@ function finder(
       return id
     if (id !== undefined && !inIsland()) return id
     reported.add(key)
+    const said = oneLine(text)
     console.warn(
       id === undefined
-        ? `[fyrqo] i18n: "${text}" has no catalog entry and stays as it is. resolveMessage(message(value)) finds the texts of the documents that i18n.content names, with the context they have there.`
-        : `[fyrqo] i18n: "${text}" is looked up in an island. The browser has no catalog of i18n.content: give the island the translated text as a prop.`,
+        ? `[fyrqo] i18n: "${said}" has no catalog entry and stays as it is. resolveMessage(message(value)) finds the texts of the documents that i18n.content names, with the context they have there.`
+        : `[fyrqo] i18n: "${said}" is looked up in an island. The browser has no catalog of i18n.content: give the island the translated text as a prop.`,
     )
     return id
   }

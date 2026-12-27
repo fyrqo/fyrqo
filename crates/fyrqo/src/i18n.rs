@@ -1138,6 +1138,7 @@ impl Page {
         if !is_language(&text) || !first_report(key) {
             return id;
         }
+        let text = crate::log::one_line(&text);
         if id.is_some() {
             eprintln!(
                 "[fyrqo] i18n: \"{text}\" is looked up in an island. The browser has no catalog of i18n.content: give the island the translated text as a prop."
