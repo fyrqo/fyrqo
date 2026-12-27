@@ -7,6 +7,7 @@ use crate::http2::{Sent, Streams};
 use crate::idle::OpenStreams;
 use crate::options::ServeOptions;
 use crate::server::{Conn, Fetch, Server};
+use crate::signals::{self, stop_or_signal};
 use futures_util::{FutureExt, StreamExt};
 use fyrqo::defaults as d;
 use fyrqo::{Body, BoxFuture};
@@ -173,11 +174,7 @@ pub(crate) async fn serve_behind(
     let tls = crate::options::tls_settings(&options).map_err(std::io::Error::other)?;
     let tls_note = crate::options::tls_ignored(&options);
     let limits = Limits::of(&options);
-    let signals = match &options.shutdown.signals {
-        Some(fyrqo::spec::Toggle::Off) => Vec::new(),
-        Some(fyrqo::spec::Toggle::On(list)) => list.clone(),
-        None => d::SHUTDOWN_SIGNALS.iter().map(|s| (*s).to_string()).collect(),
-    };
+    let signals = signals::named(&options);
     // A collector the server can't send to stops the start, like a missing variable.
     crate::server::telemetry_of(&options).map_err(std::io::Error::other)?;
     let jobs_mode = crate::jobs::mode(&args, &options);
@@ -190,28 +187,9 @@ pub(crate) async fn serve_behind(
         }
         None => None,
     };
-    let admin_address = options.admin.as_ref().map(|a| {
-        let host = a.host.clone().or_else(|| options.host.clone()).unwrap_or_else(|| d::SERVER_HOST.to_string());
-        crate::listen::parse_address(&if host.contains(':') {
-            format!("[{host}]:{}", a.port)
-        } else {
-            format!("{host}:{}", a.port)
-        })
-    });
+    let admin_address = admin_address(&options);
     let server = Arc::new(Server::new(app, options));
-    if let Some(every) = server.telemetry_interval() {
-        let srv = Arc::downgrade(&server);
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(every.max(Duration::from_millis(1)));
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            tick.tick().await;
-            loop {
-                tick.tick().await;
-                let Some(server) = srv.upgrade() else { break };
-                server.flush_telemetry().await;
-            }
-        });
-    }
+    send_telemetry(&server);
     if let Some(c) = server.capacity() {
         crate::capacity::watch(c, crate::capacity::interval(&server.options));
     }
@@ -285,6 +263,34 @@ pub(crate) async fn serve_behind(
         }
     }
     Ok(running)
+}
+
+/// Where the admin port listens, when there is one.
+fn admin_address(options: &ServeOptions) -> Option<Result<crate::listen::Address, String>> {
+    options.admin.as_ref().map(|a| {
+        let host = a.host.clone().or_else(|| options.host.clone()).unwrap_or_else(|| d::SERVER_HOST.to_string());
+        crate::listen::parse_address(&if host.contains(':') {
+            format!("[{host}]:{}", a.port)
+        } else {
+            format!("{host}:{}", a.port)
+        })
+    })
+}
+
+/// Sends what `server.telemetry` collects, from time to time, for as long as the server lives.
+fn send_telemetry(server: &Arc<Server>) {
+    let Some(every) = server.telemetry_interval() else { return };
+    let srv = Arc::downgrade(server);
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(every.max(Duration::from_millis(1)));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            let Some(server) = srv.upgrade() else { break };
+            server.flush_telemetry().await;
+        }
+    });
 }
 
 /// What a server with a program in front says of where it listens: the program's address, with the port it has.
@@ -780,68 +786,4 @@ fn https_uri(parts: &http::request::Parts) -> http::Uri {
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     host.and_then(|h| http::Uri::builder().scheme("https").authority(h).path_and_query(path).build().ok())
         .unwrap_or_else(|| parts.uri.clone())
-}
-
-/// Waits for a stop or one of `signals`. A signal that comes again changes nothing: a service manager sends it to every
-/// process of a group, and tokio's handlers stay. Only a second Ctrl+C at a terminal ends the process at once, for as
-/// long as the caller keeps what this returns.
-async fn stop_or_signal(stop: &mut tokio::sync::watch::Receiver<bool>, signals: &[String]) -> JoinSet<()> {
-    let pressed = tokio::select! {
-        _ = stop.changed() => None,
-        pressed = wait_signal(signals) => pressed,
-    };
-    let mut interrupts = JoinSet::new();
-    if signals.iter().any(|s| s == "SIGINT") {
-        interrupts.spawn(end_on_interrupt(pressed));
-    }
-    interrupts
-}
-
-/// Ends the process on a Ctrl+C that comes after the first one, `pressed`. Sooner than `SHUTDOWN_AGAIN` it is the same
-/// key press: a process gets it from the terminal and from the command that started it.
-async fn end_on_interrupt(mut pressed: Option<std::time::Instant>) {
-    use std::io::IsTerminal;
-    while tokio::signal::ctrl_c().await.is_ok() {
-        let again = pressed.get_or_insert_with(std::time::Instant::now).elapsed();
-        let at_terminal = std::io::stdin().is_terminal() || std::io::stdout().is_terminal();
-        if again > Duration::from_millis(d::SHUTDOWN_AGAIN) && (at_terminal || std::io::stderr().is_terminal()) {
-            std::process::exit(130);
-        }
-    }
-}
-
-/// Waits for one of `signals`. When it was Ctrl+C: since when.
-async fn wait_signal(signals: &[String]) -> Option<std::time::Instant> {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut streams = Vec::new();
-        for s in signals {
-            let kind = match s.as_str() {
-                "SIGTERM" => SignalKind::terminate(),
-                "SIGINT" => SignalKind::interrupt(),
-                "SIGHUP" => SignalKind::hangup(),
-                "SIGQUIT" => SignalKind::quit(),
-                _ => continue,
-            };
-            if let Ok(st) = signal(kind) {
-                streams.push((st, kind == SignalKind::interrupt()));
-            }
-        }
-        if !streams.is_empty() {
-            let waits = streams.iter_mut().map(|(st, interrupt)| {
-                Box::pin(async move {
-                    st.recv().await;
-                    *interrupt
-                })
-            });
-            let (interrupt, ..) = futures_util::future::select_all(waits).await;
-            return interrupt.then(std::time::Instant::now);
-        }
-    }
-    #[cfg(not(unix))]
-    if !signals.is_empty() && tokio::signal::ctrl_c().await.is_ok() {
-        return Some(std::time::Instant::now());
-    }
-    futures_util::future::pending().await
 }
