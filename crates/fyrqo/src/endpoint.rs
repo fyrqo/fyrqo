@@ -65,6 +65,8 @@ pub async fn call(name: &str, endpoint: Endpoint, ctx: &Ctx, args: &[Value]) -> 
 /// # Errors
 /// When there is no JSON for what the function left on `ctx.locals`.
 pub async fn answer(mut args: Vec<Json>, endpoint: Endpoint) -> std::result::Result<Json, String> {
+    // The TypeScript server tags what is `buffered`.
+    crate::response::mark_whole();
     let request = if args.is_empty() { Json::Null } else { args.remove(0) };
     let ctx = if request.is_null() { Ctx::detached() } else { ctx_of(&request) };
     let run = unless_panic("a Rust function", async { endpoint(&ctx, args).await });

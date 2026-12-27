@@ -34,9 +34,10 @@ pub struct Ctx {
     pub platform: Arc<dyn Platform>,
     pub(crate) body: Mutex<Option<Body>>,
     /// The route found ahead for `handle` (its `ctx.route.id`), until routing takes it.
-    pub(crate) ahead: Mutex<Option<crate::app::Found>>,
-    /// What answers this request, once routed: its rules (RFC 0019 §7). Shared by the copies made past routing.
-    pub(crate) answered_by: Arc<std::sync::OnceLock<crate::app::AnsweredBy>>,
+    pub(crate) ahead: Mutex<Option<Box<crate::app::Found>>>,
+    /// What answers this copy of the request alone, in place of what answers all of them: an error page asks for the
+    /// rules of its folder.
+    pub(crate) answered_as: Option<Arc<crate::app::AnsweredBy>>,
     /// Values hooks put here for loaders (`ctx.locals.user`).
     pub locals: Mutex<Object>,
     /// What the plugins' `derive` put on the context (`ctx.tenant`, RFC 0031): read with [`Ctx::derived`].
@@ -60,8 +61,6 @@ pub struct Ctx {
     pub(crate) resolution: Option<Arc<crate::i18n::Resolution>>,
     /// `ctx.session` (`app.session`): shared by the copies made past routing, so a loader's change is kept.
     pub(crate) session: Option<Arc<Mutex<crate::session::State>>>,
-    /// The request's store instances (`useStore`, RFC 0016): shared by the copies made past routing, and by its render.
-    pub(crate) stores: Arc<crate::store::Stores>,
     /// Why `ctx.session` can't be used (no keys in production), said on use: requests that don't use it still work.
     pub(crate) session_error: Option<Arc<str>>,
     /// This request's CSP nonce (`security.cspNonce`).
@@ -79,6 +78,10 @@ pub struct Ctx {
 /// What a request's context and the copies made of it past routing have in common.
 #[derive(Default)]
 pub(crate) struct Common {
+    /// What answers this request, once routed: its rules (RFC 0019 §7).
+    pub(crate) answered_by: std::sync::OnceLock<crate::app::AnsweredBy>,
+    /// The request's store instances (`useStore`, RFC 0016), which its render has as well: made when first asked for.
+    pub(crate) stores: std::sync::OnceLock<Arc<crate::store::Stores>>,
     /// What the app sets for the answer, whatever that will be (`ctx.setHeader`, `ctx.cookies`): when `handle` fails
     /// after `resolve`, its error page has what the route set too.
     pub(crate) out_headers: Mutex<HeaderMap>,
@@ -139,7 +142,7 @@ impl Ctx {
             platform,
             body: Mutex::new(Some(body)),
             ahead: Mutex::default(),
-            answered_by: Arc::default(),
+            answered_as: None,
             locals: Mutex::new(Object::new()),
             derived: Mutex::new(Object::new()),
             plugins_entered: Mutex::new(Vec::new()),
@@ -152,7 +155,6 @@ impl Ctx {
             locale,
             resolution: None,
             session: None,
-            stores: Arc::default(),
             session_error: None,
             nonce: None,
             observed: None,
@@ -215,12 +217,12 @@ impl Ctx {
 
     /// `useStore(def)` in a loader, an action, an endpoint or a hook: the instance its scope gives this request.
     pub fn use_store(&self, def: &'static crate::store::Def, key: &Value) -> Result<Arc<crate::store::Instance>> {
-        self.stores.use_store(def, key)
+        self.shared.stores.get_or_init(Arc::default).use_store(def, key)
     }
 
     /// The request's stores, which its render shares.
     pub fn stores(&self) -> Arc<crate::store::Stores> {
-        self.stores.clone()
+        self.shared.stores.get_or_init(Arc::default).clone()
     }
 
     /// `ctx.params` as a JS value.

@@ -242,7 +242,7 @@ impl Inner {
     /// With what an endpoint's handler set through `ctx`: a cookie or `private` there makes it personal too.
     async fn rendered(self: &Arc<Self>, c: &Cached, ctx: &Arc<Ctx>) -> Result<Response> {
         if c.endpoint {
-            let r = self.call_endpoint(&c.route, ctx, "GET").await?;
+            let r = self.call_endpoint(&c.route, ctx, "GET", self.answer_by(&c.route, ctx, None).way).await?;
             return Ok(super::with_headers(r, &Self::out_headers(ctx)));
         }
         self.render_page(&c.route, ctx, HeaderMap::new()).await

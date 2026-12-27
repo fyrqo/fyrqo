@@ -212,8 +212,8 @@ pub fn trailing_slash(path: &str, mode: &str) -> Option<Slash> {
     if path.ends_with('/') {
         return Some(if mode == "never" { Slash::Redirect(bare()) } else { Slash::Path(bare()) });
     }
-    let file = path.rsplit('/').next().is_some_and(|last| last.contains('.'));
-    (mode == "always" && !file && !path.starts_with(crate::defaults::CHANNEL_PREFIX))
+    let file = || path.rsplit('/').next().is_some_and(|last| last.contains('.'));
+    (mode == "always" && !file() && !path.starts_with(crate::defaults::CHANNEL_PREFIX))
         .then(|| Slash::Redirect(format!("{}/", bare())))
 }
 

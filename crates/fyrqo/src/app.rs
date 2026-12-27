@@ -7,6 +7,7 @@ mod cache_io;
 mod cached;
 mod routing;
 mod ruled;
+mod serve;
 mod starting;
 pub(crate) use access::Access;
 #[cfg(feature = "renderer")]
@@ -44,7 +45,6 @@ use crate::timing::Phase;
 use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
 #[cfg(feature = "renderer")]
 use bytes::Bytes;
-use futures_util::TryStreamExt;
 #[cfg(feature = "renderer")]
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
@@ -295,6 +295,10 @@ impl HeadData {
 struct Inner {
     /// What each request has of the app, made with the first one.
     services: std::sync::OnceLock<crate::near::Near<crate::ctx::Services>>,
+    /// The config's header rules, ready to be put on an answer.
+    headers: crate::near::Near<crate::headers::Ready>,
+    /// The rules of an answer that no route gave, when the config has none by path.
+    elsewhere: std::sync::OnceLock<Arc<crate::spec::RouteRules>>,
     /// Whether browsers make pages of this app ahead: the answer to a change lets those go.
     pages_ahead: bool,
     replay: crate::idempotency::Replay,
@@ -1058,6 +1062,8 @@ impl AppBuilder {
         let index = crate::cache::Indexes { seed: self.seed, max, i18n: i18n.clone(), queries, ..Default::default() };
         Ok(App {
             inner: Arc::new(Inner {
+                headers: crate::headers::Ready::of(&self.options),
+                elsewhere: std::sync::OnceLock::new(),
                 pages_ahead: self.options.pages_ahead() && self.routes.iter().any(|r| r.page.is_some()),
                 replay: crate::idempotency::Replay::new(self.options.api.as_ref()),
                 counts: Default::default(),
@@ -1165,7 +1171,7 @@ fn channel_rules(trusted: &[String]) -> crate::spec::RouteRules {
 const ENDPOINT_METHODS: [&str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
 /// The client router's requests have it.
-const NAV: HeaderName = HeaderName::from_static(d::NAV_HEADER);
+static NAV: HeaderName = HeaderName::from_static(d::NAV_HEADER);
 
 fn header_str(h: &HeaderMap, name: impl http::header::AsHeaderName) -> Option<&str> {
     h.get(name).and_then(|v| v.to_str().ok())
@@ -1234,6 +1240,14 @@ fn cross_site(ctx: &Ctx, trusted: &[String]) -> bool {
 /// Adds `field` to the response's `Vary` unless it's there (or `*`).
 fn vary_on(mut r: Response, field: &str) -> Response {
     crate::http_rules::add_vary(r.headers_mut(), field);
+    r
+}
+
+/// A built-in page: the OpenAPI document, the page that shows it.
+fn builtin(b: &crate::spec::Builtin) -> Response {
+    let mut r = Response::new(Body::from(b.body.clone()));
+    set_header(r.headers_mut(), "content-type", &b.r#type);
+    set_header(r.headers_mut(), "cache-control", crate::defaults::CACHE_BUILTIN);
     r
 }
 
@@ -1842,92 +1856,6 @@ impl Inner {
         r
     }
 
-    async fn dispatch(self: &Arc<Self>, base: Arc<Ctx>) -> Response {
-        if let Some((name, channel)) = self.channel_at(&base.url.pathname, &*base.platform) {
-            let ctx = base.routed(Params::new(), Some(routing::channel_id(&name)));
-            let answer = Box::pin(self.open_channel(&ctx, &name, &channel)).await;
-            hand_back(&ctx, &base);
-            return answer;
-        }
-        if let Some(b) = self.builtin_at(&base.method, &base.url.pathname) {
-            let mut r = Response::new(Body::from(b.body.clone()));
-            set_header(r.headers_mut(), "content-type", &b.r#type);
-            set_header(r.headers_mut(), "cache-control", crate::defaults::CACHE_BUILTIN);
-            return with_headers(r, &Self::out_headers(&base));
-        }
-        let Found { route, params, versioned } = match self.find_route(&base) {
-            Ok(Some(found)) => found,
-            Ok(None) => return self.answer_elsewhere(crate::not_found(), &base).await,
-            Err(_) => return self.answer_elsewhere(crate::error(400, "Malformed URL"), &base).await,
-        };
-        if let Some(o) = &base.observed {
-            let _ = o.route.set(route.pattern.clone());
-        }
-        // `handle` goes on with its own. Without one nothing else has the request, and no copy is made of it.
-        let before = self.hooks.is_some().then(|| base.clone());
-        let ctx = base.into_routed(params, Some(route.ruled.id(&route.pattern)));
-        // `timeout`: past it, the 504 error page; the route's work is dropped, and only a render for the cache goes on.
-        // An endpoint picked by its version header has the rules of that version's route, and its 504 still gets the
-        // operation's headers below.
-        let rules = self.answer_by(&route, &ctx, versioned);
-        // A page and an endpoint at one URL: `Accept` picks the answer, an error too, so caches must key on it.
-        let read = matches!(ctx.method, Method::GET | Method::HEAD);
-        let negotiated = read && route.page.is_some() && answers(&route, "GET");
-        let keyed = |r: Response| if negotiated { vary_on(r, "Accept") } else { r };
-        let failed = async |e: Error| keyed(self.from_thrown(e, &ctx, Some(&route)).await);
-        // A panic of the app's code gets the error page, and `handleError` hears of it, as of what TypeScript throws.
-        let served = {
-            let serving = std::pin::pin!(unless_panic("the route", self.serve_route(&route, &ctx)));
-            self.within_timeout(rules, &ctx, serving).await
-        };
-        let response = match served {
-            Ok(r) => keyed(r),
-            Err(e) => failed(e).await,
-        };
-        let response = self.endpoint_answer(&route, &ctx, response);
-        // `after` hooks, on any answer (error pages too): the route's, the layouts' innermost first, the global ones.
-        let own = Leaf::of(&route, wants_page(&route, &ctx)).after;
-        let after: Vec<&AfterFn> =
-            self.after.iter().chain(route.layouts.iter().flat_map(|l| l.after.iter())).chain(own).collect();
-        let mut response = if after.is_empty() {
-            response
-        } else {
-            let run = async {
-                let mut r = response;
-                for hook in after.into_iter().rev() {
-                    r = hook(ctx.clone(), r).await?;
-                }
-                Ok(r)
-            };
-            match ctx.timed(Phase::Hooks, unless_panic("an `after` hook", run)).await {
-                Ok(r) => r,
-                Err(e) => failed(e).await,
-            }
-        };
-        // The plugins' `after` hooks (RFC 0031), outside the app's: those that entered, last first.
-        if !self.plugins.is_empty() {
-            let leaving = self.leave_plugins(&route, &ctx, response);
-            response = match unless_panic("a plugin's `after` hook", leaving).await {
-                Ok(r) => r,
-                Err(e) => failed(e).await,
-            };
-        }
-        if let Some(i) = &self.i18n
-            && wants_page(&route, &ctx)
-        {
-            crate::i18n::mark_page(&i.options, &ctx, &mut response);
-        }
-        // `security.report`: which route's inventory the page is compared with, on whatever response the hooks gave.
-        #[cfg(feature = "security-headers")]
-        if self.monitor.is_some() {
-            response.extensions_mut().insert(crate::inventory::Routed(Arc::from(route.pattern.as_str())));
-        }
-        if let Some(before) = &before {
-            hand_back(&ctx, before);
-        }
-        response
-    }
-
     /// Opens a connection to a realtime channel, after the origin check and the hooks.
     async fn open_channel(
         self: &Arc<Self>,
@@ -1936,7 +1864,7 @@ impl Inner {
         channel: &Arc<crate::realtime::Channel>,
     ) -> Response {
         // The pages of the origins it trusts read its answers, whatever its path's CORS says.
-        let _ = ctx.answered_by.set(ruled::AnsweredBy { rules: self.channel_rules.clone(), versioned: None });
+        let _ = ctx.shared.answered_by.set(ruled::AnsweredBy::with(self.channel_rules.clone()));
         // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
         if cross_site(ctx, &self.trusted) {
             return text("Cross-site channel connection", 403);
@@ -1949,7 +1877,7 @@ impl Inner {
                 let run = unless_panic("a `before` hook", run_befores(&hooks, ctx));
                 match ctx.timed(Phase::Hooks, run).await {
                     Ok(None) => {}
-                    Ok(Some(r)) => return with_headers(r, &Self::out_headers(ctx)),
+                    Ok(Some(r)) => return Self::with_set(r, ctx),
                     Err(e) => return self.from_thrown(e, ctx, None).await,
                 }
             }
@@ -1979,7 +1907,7 @@ impl Inner {
         }
         let values = crate::plugin::rule_values(&self.plugins, rules);
         let mut entered = crate::plugin::enter(&self.plugins, &values, ctx).await?;
-        entered.answer = entered.answer.map(|r| with_headers(r, &Self::out_headers(ctx)));
+        entered.answer = entered.answer.map(|r| Self::with_set(r, ctx));
         Ok(entered)
     }
 
@@ -1991,79 +1919,6 @@ impl Inner {
         }
         let values = crate::plugin::rule_values(&self.plugins, self.rules_of(route, ctx));
         crate::plugin::leave(&self.plugins, &values, ctx, &entered, response).await
-    }
-
-    /// An endpoint's answer, whatever gave it (the handler, a hook, a guard, an error): its operation's
-    /// `Deprecation` and `Sunset` where it set none, and `Vary` on the version header when `api.version` picks
-    /// endpoints by it. A page's answer gets neither.
-    fn endpoint_answer(&self, route: &Route, ctx: &Ctx, mut r: Response) -> Response {
-        if route.endpoint.is_none() || wants_page(route, ctx) {
-            return r;
-        }
-        if let Some(op) = self.operation(route, ctx).and_then(|(_, op)| op) {
-            for (name, value) in [
-                (header::HeaderName::from_static("deprecation"), &op.deprecation),
-                (header::HeaderName::from_static("sunset"), &op.sunset),
-            ] {
-                if let Some(v) = value
-                    && !r.headers().contains_key(&name)
-                    && let Ok(v) = HeaderValue::from_str(v)
-                {
-                    r.headers_mut().insert(name, v);
-                }
-            }
-        }
-        match self.options.api.as_ref().and_then(|a| a.version.as_ref()) {
-            Some(rule) => vary_on(r, &rule.header),
-            None => r,
-        }
-    }
-
-    /// The endpoint's method for this request (`HEAD` is `GET`'s), and its `operations.json` entry; `None` when the
-    /// endpoint has no handler for it.
-    fn operation<'a>(&self, route: &'a Route, ctx: &'a Ctx) -> Option<(&'a str, Option<&'a crate::schema::Operation>)> {
-        let method = asked_method(ctx);
-        if !route.endpoint.as_ref()?.handlers.contains_key(method) {
-            return None;
-        }
-        let op = self.operations.get(method, route);
-        Some((method, op.map(|v| &v.op)))
-    }
-
-    /// The credentials an endpoint's method names, whoever checks them (`security`, else `api.defaultSecurity`); `None`
-    /// when it names none.
-    fn credentials<'a>(&'a self, route: &'a Route, ctx: &'a Ctx) -> Option<&'a [String]> {
-        let (_, op) = self.operation(route, ctx)?;
-        let by_app = || self.options.api.as_ref().and_then(|a| a.default_security.as_ref());
-        op.and_then(|o| o.security.as_ref()).or_else(by_app).map(Vec::as_slice).filter(|names| !names.is_empty())
-    }
-
-    /// The 401 of an endpoint method when the request has none of the credentials it `names`: an RFC 9457 problem with
-    /// the `WWW-Authenticate` challenges of their schemes.
-    fn unauthorized(&self, names: &[String], route: &Route, ctx: &Ctx) -> Option<Response> {
-        let api = self.options.api.as_ref();
-        // `api.securityCheck: 'document'`: the schemes are the document's and the client's, and the app checks alone.
-        let document = match api.and_then(|a| a.security_check) {
-            Some(check) => check == crate::spec::ApiOptionsSecurityCheck::Document,
-            None => d::API_SECURITY_CHECK == "document",
-        };
-        if document {
-            return None;
-        }
-        let challenge =
-            crate::api_rules::missing_credential(names, api.and_then(|a| a.security.as_ref()), &CtxCredentials(ctx))?;
-        ctx.audit("security.missing", Value::object([("route", Value::str(route.id.as_str()))]));
-        let mut r = crate::schema::typed_problem(
-            crate::api_rules::MISSING_CREDENTIAL_TYPE,
-            401,
-            crate::http_rules::status_title(401),
-            Some(crate::api_rules::MISSING_CREDENTIAL),
-            None,
-        );
-        if !challenge.is_empty() {
-            set_header(r.headers_mut(), "www-authenticate", &challenge);
-        }
-        Some(r)
     }
 
     /// The answer for a page that is at another URL in the request's locale (a redirect), or that the locale does not
@@ -2088,213 +1943,12 @@ impl Inner {
         })
     }
 
-    async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>) -> Result<Response> {
-        if let Some(r) = self.parse_search(route, ctx) {
-            return Ok(r);
+    /// `response` with what the app set for the answer (`ctx.setHeader`, `ctx.cookies`).
+    fn with_set(response: Response, ctx: &Ctx) -> Response {
+        match ctx.shared.out_headers.lock() {
+            Ok(set) if !set.is_empty() => with_headers(response, &set),
+            _ => response,
         }
-        let wants_page = wants_page(route, ctx);
-        if wants_page && let Some(response) = self.locale_response(ctx).await {
-            return Ok(response);
-        }
-        if route.endpoint.is_none() && ctx.method != Method::GET && ctx.method != Method::HEAD {
-            let action = route.page.as_ref().is_some_and(|p| p.action.is_some());
-            if !action || ctx.method != Method::POST {
-                let allow = if action { "GET, HEAD, POST" } else { "GET, HEAD" };
-                return Err(ctx.refusal(405, "Method Not Allowed", &[("allow", allow)]));
-            }
-        }
-        let Leaf { guard, idempotent, before, .. } = Leaf::of(route, wants_page);
-        let rules = self.rules_of(route, ctx);
-        // `export const idempotent`: a repeated `Idempotency-Key` gets the first answer.
-        let scope = || {
-            let who = ctx.known_session_id().or_else(|| ctx.platform.client_address()).unwrap_or_default();
-            format!("{}:{who}", route.id)
-        };
-        // Rate limits first: a refused request runs nothing of the app.
-        if let Some(limited) = self.rate_limited(&self.limits_of(ctx, rules), &route.id, ctx).await? {
-            if let Ok(mut h) = ctx.shared.out_headers.lock() {
-                crate::builtins::append(&mut h, &limited);
-            }
-            let wait = limited.retry_after.unwrap_or(1).to_string();
-            return Err(ctx.refusal(429, "Too Many Requests", &[("retry-after", &wait)]));
-        }
-        // A missing credential is a 401 before the guards and hooks that would verify it, and before `bodyLimit`:
-        // both read headers only, and a client that may not call the operation learns nothing of its limits (as
-        // Fastify, whose auth runs in `onRequest`, before the body is parsed and its limit checked).
-        let credentials = if wants_page { None } else { self.credentials(route, ctx) };
-        if let Some(r) = credentials.and_then(|names| self.unauthorized(names, route, ctx)) {
-            return Ok(with_headers(r, &Self::out_headers(ctx)));
-        }
-        // A form posted to an endpoint from another site (CSRF; JSON can't be sent cross-site without CORS) next: it
-        // carries the visitor's cookies, so it passes the 401 when the scheme is a cookie. Like the 401 it reads
-        // headers only, so it is refused before its body is read and before any guard or hook of the app runs.
-        if !wants_page
-            && route.endpoint.is_some()
-            && is_form(&ctx.method, &ctx.headers)
-            && refused_post(&self.options, ctx, &self.trusted)
-        {
-            ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
-            return Err(ctx.refusal(403, "Cross-site form submission", &[]));
-        }
-        if Self::over_body_limit(rules, ctx) {
-            return Err(ctx.too_large());
-        }
-        let entered = self.enter_plugins(rules, ctx).await?;
-        if let Some(r) = entered.answer {
-            return Ok(r);
-        }
-        let checks = checks_of(&self.before, &route.layouts, guard, before);
-        if checks.iter().any(|check| matches!(check, Check::Guard(_))) {
-            ctx.guarded();
-        }
-        ctx.access.enter();
-        if let Some(r) = self.ask(route, &checks, ctx).await? {
-            return Ok(with_headers(r, &Self::out_headers(ctx)));
-        }
-        // What may refuse a request comes before the cache, and a cache in front of the app asks none of it.
-        let gated = entered.asked || credentials.is_some() || !checks.is_empty();
-        if let Some(endpoint) = route.endpoint.as_ref().filter(|_| !wants_page) {
-            let method = asked_method(ctx);
-            if endpoint.handlers.contains_key(method) {
-                // An endpoint `api.version` picked is answered for this request alone: the cache keys on the URL.
-                let by_url = ctx.paths().versioned.is_none();
-                if by_url && let Some(cached) = self.cached_route(route, ctx, rules, true, gated) {
-                    return Box::pin(self.from_cache(cached)).await;
-                }
-                // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
-                let r = match (idempotent, &ctx.kv) {
-                    (Some(ttl), Some(kv)) => {
-                        let run = || self.call_endpoint(route, ctx, method);
-                        Box::pin(self.replay.once(ctx, kv.as_ref(), &scope(), ttl, run)).await?
-                    }
-                    _ => self.call_endpoint(route, ctx, method).await?,
-                };
-                return Ok(with_headers(self.watched(r, ctx), &Self::out_headers(ctx)));
-            }
-            // A page beside it answers what the endpoint does not.
-            let by_page =
-                |m: &str| route.page.as_ref().is_some_and(|p| m == "GET" || (m == "POST" && p.action.is_some()));
-            let answered = |m: &&str| endpoint.handlers.contains_key(*m) || by_page(m);
-            let allow: Vec<&str> = ENDPOINT_METHODS.iter().copied().filter(answered).collect();
-            return Err(ctx.refusal(405, "Method Not Allowed", &[("allow", &allow.join(", "))]));
-        }
-        if route.page.is_some() {
-            if let Some(cached) = self.cached_route(route, ctx, rules, false, gated) {
-                return Box::pin(self.from_cache(cached)).await;
-            }
-            if let (Some(ttl), Some(kv)) = (idempotent, &ctx.kv) {
-                let run = || self.render_page(route, ctx, HeaderMap::new());
-                return Box::pin(self.replay.once(ctx, kv.as_ref(), &scope(), ttl, run)).await;
-            }
-            // Its future is far larger than an endpoint's (`answer.rs`).
-            return Box::pin(self.render_page(route, ctx, HeaderMap::new())).await;
-        }
-        Err(ctx.refusal(405, "Method Not Allowed", &[]))
-    }
-
-    /// The route's `search` schema (the page's, else the endpoint's), from operations.json: sets `ctx.search`, or
-    /// the 400 of a search that does not match it.
-    fn parse_search(&self, route: &Route, ctx: &Arc<Ctx>) -> Option<Response> {
-        let op = self.operations.get("SEARCH", route)?;
-        let strict = matches!(self.options.invalid_search, Some(crate::spec::AppOptionsInvalidSearch::Status400));
-        match crate::schema::search_with(&op.op, ctx, strict, op.program.query) {
-            Ok(v) => {
-                let _ = ctx.search.set(v);
-                None
-            }
-            Err(issues) => Some(with_headers(crate::schema::invalid(&issues), &Self::out_headers(ctx))),
-        }
-    }
-
-    /// What the route asks, in order: the first check that refuses, or answers itself, ends it.
-    async fn ask(&self, route: &Route, checks: &[Check], ctx: &Arc<Ctx>) -> Result<Option<Response>> {
-        for check in checks {
-            ctx.access.ask();
-            let answer = match check {
-                Check::Guard(guard) => ctx.timed(Phase::Guard, Self::ask_guard(guard, route, ctx)).await?,
-                Check::Before(hook) => {
-                    let asking = async { before_result(hook(ctx.clone()).await?, ctx).await };
-                    ctx.timed(Phase::Hooks, asking).await?
-                }
-            };
-            if answer.is_some() {
-                return Ok(answer);
-            }
-            ctx.access.pass();
-        }
-        Ok(None)
-    }
-
-    /// `false` is a 403. An answer counts the same returned or thrown: an error renders the error page.
-    async fn ask_guard(guard: &LoadFn, route: &Route, ctx: &Arc<Ctx>) -> Result<Option<Response>> {
-        let refusal = match async { decision(guard(ctx.clone()).await?).await }.await {
-            Ok(Value::Bool(false)) => crate::error(403, "Forbidden"),
-            Ok(_) => return Ok(None),
-            Err(e) => e,
-        };
-        if let Some(status) = refusal.status() {
-            ctx.audit(
-                "guard.denied",
-                Value::object([("route", Value::str(route.id.as_str())), ("status", Value::from(status))]),
-            );
-        }
-        match refusal {
-            Error::Response(r) => Ok(Some(r)),
-            e => Err(e),
-        }
-    }
-
-    /// `response`, whose stream tells `handleError` when it breaks half-way: its status has gone out by then, and the
-    /// server closes the connection without a word to the app.
-    fn watched(self: &Arc<Self>, response: Response, ctx: &Arc<Ctx>) -> Response {
-        if !matches!(response.body(), Body::Stream(_)) {
-            return response;
-        }
-        let (app, ctx, status) = (self.clone(), ctx.clone(), response.status().as_u16());
-        let told = move |e: &crate::body::BoxError| {
-            app.report(&e.to_string(), &ctx, "stream", status, "an answer broke off half-way");
-        };
-        response.map(|body| body.through(|chunks| chunks.inspect_err(told)))
-    }
-
-    /// An endpoint's handler for `method`, after its `route()` input is validated; with its `cache` when the
-    /// handler set no `Cache-Control`.
-    async fn call_endpoint(self: &Arc<Self>, route: &Route, ctx: &Arc<Ctx>, method: &str) -> Result<Response> {
-        let endpoint = route.endpoint.as_ref().ok_or_else(crate::not_found)?;
-        let f = endpoint.handlers.get(method).ok_or_else(crate::not_found)?;
-        let op = self.operations.get(method, route);
-        let codecs = self.codecs.as_deref();
-        if let Some(c) = &self.codecs {
-            let _ = ctx.codecs.set(c.clone());
-        }
-        if let Some(op) = op {
-            let (input, issues, _) =
-                Box::pin(crate::schema::read_input_coded(&op.op, ctx, codecs, &op.program)).await?;
-            if !issues.is_empty() {
-                return Ok(with_headers(crate::schema::invalid(&issues), &Self::out_headers(ctx)));
-            }
-            let _ = ctx.input.set(input);
-        }
-        let mut r = ctx.timed(Phase::Handler, f(ctx.clone())).await?;
-        // Data rather than a `Response` (`codecs`): written by `Accept`.
-        if let Some(codecs) = codecs {
-            r = crate::codec::answer(codecs, ctx.header("accept"), r)?;
-        }
-        // One the handler or a hook set through `ctx` counts as well.
-        if let Some(cache) = &self.rules_of(route, ctx).cache
-            && !r.headers().contains_key(header::CACHE_CONTROL)
-            && !ctx.shared.out_headers.lock().is_ok_and(|h| h.contains_key(header::CACHE_CONTROL))
-        {
-            set_header(r.headers_mut(), "cache-control", cache);
-        }
-        // Response validation: `operations.json` has response schemas only when the build checks responses.
-        if let Some(op) = op.filter(|o| o.op.responses.is_some())
-            && ctx.method != Method::HEAD
-        {
-            let operation = format!("{method} {}", route.pattern);
-            r = Box::pin(crate::schema::response_with(&op.op, &operation, r, &op.program)).await;
-        }
-        Ok(r)
     }
 
     fn out_headers(ctx: &Ctx) -> HeaderMap {
@@ -2887,7 +2541,7 @@ impl Inner {
             let e = e.answerable();
             self.report_thrown(&e, ctx, route);
             let (status, message) = match e {
-                Error::Response(r) => return with_headers(r, &Self::out_headers(ctx)),
+                Error::Response(r) => return Self::with_set(r, ctx),
                 Error::Timeout => (504, "The page took too long to load".to_string()),
                 Error::Http { status, message } => (status, message),
                 Error::Other(message) | Error::Thrown { message, .. } => {
@@ -2897,12 +2551,12 @@ impl Inner {
             #[cfg(feature = "renderer")]
             if route.is_some_and(|r| r.page.is_some()) || self.pages_served(&*ctx.platform) {
                 if !wants_html(&ctx.headers) {
-                    let answer = with_headers(crate::schema::error_json(status, &message), &Self::out_headers(ctx));
+                    let answer = Self::with_set(crate::schema::error_json(status, &message), ctx);
                     // A browser gets the error page: a cache that keeps a 404 must not give it this JSON.
                     return vary_on(answer, "Accept");
                 }
                 let mut page = if StatusCode::from_u16(status).is_ok_and(crate::response::null_body_status) {
-                    with_headers(crate::response::empty(status), &Self::out_headers(ctx))
+                    Self::with_set(crate::response::empty(status), ctx)
                 } else {
                     self.render_error(status, &message, ctx, route, None).await
                 };
@@ -2910,7 +2564,7 @@ impl Inner {
                 page.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
                 return page;
             }
-            with_headers(crate::schema::error_json(status, &message), &Self::out_headers(ctx))
+            Self::with_set(crate::schema::error_json(status, &message), ctx)
         })
     }
 }
@@ -3047,13 +2701,14 @@ fn answers(route: &Route, method: &str) -> bool {
 /// Whether a request gets the route's page rather than its endpoint: a GET or HEAD that asks for HTML. Beside an
 /// endpoint that answers no GET, the page is the one answer there is, whatever `Accept` says.
 /// The headers of a request that its answer is finished with, once the app has the request: all of them for the client
-/// router, whose redirects ask for more, else those of a copy that is still good and of CORS.
-fn kept_headers(all: &HeaderMap) -> HeaderMap {
-    if all.contains_key(NAV) {
+/// router (`nav`), whose redirects ask for more, else those of CORS and, for an app with `tags`, of a copy that is still
+/// good.
+fn kept_headers(all: &HeaderMap, nav: bool, tags: bool) -> HeaderMap {
+    if nav {
         return all.clone();
     }
     let mut kept = HeaderMap::new();
-    for name in [header::IF_NONE_MATCH, header::ORIGIN] {
+    for name in [Some(header::ORIGIN), tags.then_some(header::IF_NONE_MATCH)].into_iter().flatten() {
         for value in all.get_all(&name) {
             kept.append(name.clone(), value.clone());
         }
