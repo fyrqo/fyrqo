@@ -61,7 +61,8 @@ fn write(out: &mut Writer, id: &str, endpoint: bool, ctx: &Ctx) -> Result<(), Re
     ] {
         out.text(text)?;
     }
-    out.length(ctx.headers.len());
+    // `len` counts the lines, of which one name may have several.
+    out.length(ctx.headers.keys_len());
     for name in ctx.headers.keys() {
         out.text(name.as_str())?;
         match ctx.header_value(name.as_str()) {

@@ -6,6 +6,7 @@ import { hearFailures } from '../failures.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
 import { keepLogging } from '../log.ts'
+import { validHost } from '../proxy.ts'
 import { workerLine, workerRelay } from '../relay.ts'
 import { type Connection, serverWith } from '../server.ts'
 import {
@@ -226,6 +227,26 @@ function forDeno(request: Request, response: Response): Response {
   return new Response(null, response)
 }
 
+const plainText = (text: string, status: number): Response =>
+  new Response(text, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } })
+
+/** A character that `Headers` takes and HTTP does not: a control character other than the tab. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: they are what it looks for
+const UNSENDABLE = /[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/
+
+/**
+ * `response`, or a 500 for one with a header value that no HTTP message can hold, as on Node and the Rust server.
+ */
+function sendable(response: Response, log: (error: unknown, what: string) => void): Response {
+  for (const [name, value] of response.headers) {
+    if (!UNSENDABLE.test(value)) continue
+    log(new TypeError(`Invalid character in header content ["${name}"]`), 'a request failed')
+    void response.body?.cancel().catch(() => {})
+    return plainText('Internal Server Error', 500)
+  }
+  return response
+}
+
 /**
  * The addresses of `list` that a thread opens itself. Deno has no sockets for IPv6 alone: its `[::]` takes IPv4 too, and
  * so the place of `0.0.0.0` on the same port. A Unix socket's path has one listener, in the main thread.
@@ -278,11 +299,15 @@ function denoHandler(
       request: Request,
       info: { remoteAddr: { hostname?: string }; completed?: Promise<void> },
     ): Promise<Response> => {
+      // Deno joins `Host` and the target to one address, whatever `Host` holds. HTTP/2 has none.
+      const host = request.headers.get('host')
+      if (host !== null && !validHost(host))
+        return forDeno(request, plainText('Bad Request: invalid Host header', 400))
       const sent = answers.begin()
       // What Deno says of a client that has reset its connection.
       const gone = info.remoteAddr.hostname === '0.0.0.0'
       try {
-        const response = await server.fetch(request, {
+        const answer = await server.fetch(request, {
           remoteAddress: gone ? undefined : visitor(info.remoteAddr.hostname, socket),
           gone,
           ...extra,
@@ -303,6 +328,7 @@ function denoHandler(
             return { socket: shim, response }
           },
         })
+        const response = sendable(answer, server.log)
         const events = isEventStream(response)
         // An older Deno does not say when an answer is out.
         if (info.completed && !events) void info.completed.then(sent, sent)

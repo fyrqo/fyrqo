@@ -221,6 +221,11 @@ Not compiled:
 | A hook that is imported |  | `price` in `before` must be a function declared in this module, or a `#[fyrqo::before]` function of a crate, to be portable. |
 | A method's hook that is imported |  | `price` in `GET`'s hooks must be a function declared in this module to be portable. |
 | Hooks that are not a list of names |  | Name each hook in `before`: `export const before = [auth, background(audit)]`, each a function of this module. |
+| An option of a route that is not a `const` |  | The build reads `rateLimit` where it is written: `export const rateLimit = …`, not a `let` or a function. |
+| A spread, a computed key or the same key after an option of `route()` |  | This may replace `before`, which the build reads where it is written. Write `before` after it, once. |
+| A function of the app with the name of one of Fyrqo's |  | The build reads `route()` as the one of `fyrqo/openapi`, and this is another one. Give it another name, or import `route` from `fyrqo/openapi`. |
+| A list of hooks that is used elsewhere in its file |  | The build reads `before` where it is written, so nothing else in the file can use or change it. |
+| A hook that gets another value |  | `check` is a hook: it can't get another value. Decide in the function itself. |
 | A page action's own hooks |  | A page action's own `before` and `after` are not portable: export them from the page instead. |
 | An `after` hook with other parameters |  | Write an `after` hook as `({ ctx, response }) => …` to be portable. |
 | Other members of what an `after` hook gets |  | An `after` hook receives `{ ctx, response }`. |

@@ -653,7 +653,8 @@ impl Server {
         uri.scheme = http::uri::Scheme::try_from(scheme.as_ref()).ok();
         uri.authority = http::uri::Authority::try_from(host.as_ref()).ok().filter(|_| valid_host(&host));
         let built = uri.authority.is_some().then(|| http::Uri::from_parts(uri).ok()).flatten();
-        let bad_host = built.is_none();
+        // RFC 9112 §3.2: a request with two `Host` lines names none.
+        let bad_host = built.is_none() || parts.headers.get_all(header::HOST).iter().nth(1).is_some();
         parts.uri = built.unwrap_or_default();
         let path = fyrqo::url::path_of(parts.uri.path());
         let id = self.id_header.as_ref().map(|h| {

@@ -23,6 +23,8 @@ struct Host {
     sent: Arc<Sent>,
     feed: Mutex<Option<Feed>>,
     first: Vec<Vec<u8>>,
+    /// The first frame of the program.
+    head: Mutex<Vec<u8>>,
     tasks: Mutex<Vec<BoxFuture<'static, ()>>>,
 }
 
@@ -49,7 +51,8 @@ impl Platform for Host {
     fn sleep(&self, _ms: u64) -> BoxFuture<'static, ()> {
         Box::pin(std::future::pending())
     }
-    fn beside_route(&self, _id: &'static str, _request: Vec<u8>) -> BoxFuture<'static, Result<Line>> {
+    fn beside_route(&self, _id: &'static str, request: Vec<u8>) -> BoxFuture<'static, Result<Line>> {
+        *self.head.lock().unwrap() = request;
         let (feed, frames) = Feed::new();
         for frame in &self.first {
             feed.frame(frame.clone());
@@ -93,6 +96,38 @@ fn app_with(after: impl Fn(Response) -> Response + Send + Sync + 'static) -> App
 
 fn request() -> fyrqo::Request {
     fyrqo::http::Request::get("http://site.test/r").body(Body::Empty).unwrap()
+}
+
+/// The text at the start of `left`, which goes on behind it.
+fn text(left: &mut &[u8]) -> String {
+    let (length, rest) = left.split_at(4);
+    let (text, rest) = rest.split_at(u32::from_le_bytes(length.try_into().unwrap()) as usize);
+    *left = rest;
+    String::from_utf8(text.to_vec()).unwrap()
+}
+
+/// As `Headers` has it, and as many as the frame says.
+#[test]
+fn a_header_on_several_lines_is_told_once() {
+    let host = Host::that_sends(&[&[OVER]]);
+    let mut asked = request();
+    for (name, value) in [("x-tag", "one"), ("x-other", "1"), ("x-tag", "two")] {
+        asked.headers_mut().append(name, value.parse().unwrap());
+    }
+    block_on(app().fetch(asked, host.clone()));
+    let head = host.head.lock().unwrap().clone();
+    // After the kind of the frame: the handler, a byte, the method, two addresses, the path, the locale and the id.
+    let mut left = &head[1..];
+    text(&mut left);
+    left = &left[1..];
+    for _ in 0..6 {
+        text(&mut left);
+    }
+    let count = u32::from_le_bytes(left[..4].try_into().unwrap());
+    left = &left[4..];
+    let mut told: Vec<_> = (0..count).map(|_| (text(&mut left), text(&mut left))).collect();
+    told.sort();
+    assert_eq!(told, [("x-other".into(), "1".into()), ("x-tag".into(), "one, two".into())]);
 }
 
 #[test]
