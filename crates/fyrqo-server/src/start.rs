@@ -182,7 +182,7 @@ async fn at_build<T>(
     let beside = app.beside().map(|file| {
         let bun = std::env::var(fyrqo::defaults::ENV_BUN).ok().filter(|bun| !bun.is_empty());
         let pause = Duration::from_millis(fyrqo::defaults::WORKER_RESTART_DELAY);
-        crate::beside::Beside::new(file, bun, pause, 1, "1/1".into())
+        crate::beside::Beside::new(file, bun, pause, (1, 1), "1/1".into())
     });
     if let Some(beside) = &beside {
         beside.start().await.map_err(std::io::Error::other)?;

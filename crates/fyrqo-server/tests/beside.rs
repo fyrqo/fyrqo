@@ -2,6 +2,8 @@
 //! side ends. `packages/fyrqo/test/serve/beside.test.ts` has what the JavaScript side does by itself.
 #![cfg(all(unix, feature = "beside"))]
 
+#[path = "beside/by_need.rs"]
+mod by_need;
 #[path = "beside/load.rs"]
 mod load;
 #[path = "beside/routes.rs"]

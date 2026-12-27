@@ -244,7 +244,8 @@ impl Turns {
         let processes = processes.max(1);
         Arc::new_cyclic(|turns| {
             // Nobody starts one again but a call, so there is no pause.
-            let runner = |at| Runner::new(of.clone(), Duration::ZERO, false, Some(Lane { turns: turns.clone(), at }));
+            let runner =
+                |at| Runner::new(of.clone(), Duration::ZERO, Arc::default(), Some(Lane { turns: turns.clone(), at }));
             Turns {
                 program: *program,
                 runners: (0..processes).map(runner).collect(),

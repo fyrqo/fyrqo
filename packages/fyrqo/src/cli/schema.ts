@@ -184,11 +184,12 @@ export const configSpec: Spec = {
           doc: "Rust runtime: what happens to code that can't be compiled, such as a call of an npm package. `beside`: it stays JavaScript, which Bun runs beside the server, and the build lists it. `refuse`: the build stops there.",
           default: d.BACKEND_JAVASCRIPT,
         },
-        processes: whole(
-          'Rust runtime: how many processes of a program beside the server run: Bun, with the code that stays JavaScript. A call goes to the one with the fewest at work. Each has the modules of the app, and what they keep, for itself, and takes memory of its own.',
-          d.BACKEND_PROCESSES,
-          1,
-        ),
+        processes: {
+          type: 'union',
+          of: [{ type: 'enum', values: ['auto'] }, whole('', undefined, 1)],
+          doc: "Rust runtime: how many processes of Bun beside the server run the code that stays JavaScript. `'auto'`: one, and one more each time that those that run are busy with computing, up to the processors the server uses (one alone when that code also calls functions in another language). A call goes to the one with the fewest at work. Each has the modules of the app, and what they keep, for itself: set `1` when a module keeps something that all visitors share.",
+          default: d.BACKEND_PROCESSES,
+        },
         cors: {
           type: 'union',
           of: [cors, { type: 'enum', values: [false] }],

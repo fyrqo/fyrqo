@@ -28,7 +28,14 @@ export const BESIDE_WINDOW = 256 * 1024
 
 /** What a Rust build does with code it can't compile: `beside` keeps it JavaScript, `refuse` stops the build. */
 export const BACKEND_JAVASCRIPT = 'beside' as const
-/** How many processes of a program beside the Rust server run, such as Bun with that JavaScript. */
-export const BACKEND_PROCESSES = 1
+/**
+ * How many processes of Bun run that JavaScript beside the Rust server: `auto` is one, and more while these are busy, up
+ * to the processors that the server uses.
+ */
+export const BACKEND_PROCESSES = 'auto' as const
+/** Milliseconds between two looks at how much of its time the JavaScript beside a Rust server has computed. */
+export const BESIDE_BUSY_EVERY = 250
+/** The part of that time from which it is busy, so that one more process is of use. */
+export const BESIDE_BUSY_SHARE = 0.7
 /** Where the Dockerfile of `rustAdapter()` takes Bun from, for an app with code that stays JavaScript beside its Rust server. */
 export const BUN_DOCKER_IMAGE = 'oven/bun:1'

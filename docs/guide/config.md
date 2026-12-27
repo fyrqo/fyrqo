@@ -62,7 +62,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `backend.routes.exclude` | `string \| object[]` | — | The routes under these paths are left out, after `include`. |
 | `backend.crate` | `string` | `"server"` | Rust runtime: the app's server crate directory. |
 | `backend.javascript` | `"beside" \| "refuse"` | `"beside"` | Rust runtime: what happens to code that can't be compiled, such as a call of an npm package. `beside`: it stays JavaScript, which Bun runs beside the server, and the build lists it. `refuse`: the build stops there. |
-| `backend.processes` | `number` | `1` | Rust runtime: how many processes of a program beside the server run: Bun, with the code that stays JavaScript. A call goes to the one with the fewest at work. Each has the modules of the app, and what they keep, for itself, and takes memory of its own. |
+| `backend.processes` | `"auto" \| number` | `"auto"` | Rust runtime: how many processes of Bun beside the server run the code that stays JavaScript. `'auto'`: one, and one more each time that those that run are busy with computing, up to the processors the server uses (one alone when that code also calls functions in another language). A call goes to the one with the fewest at work. Each has the modules of the app, and what they keep, for itself: set `1` when a module keeps something that all visitors share. |
 | `backend.cors` | `object \| false` | — | Cross-origin access for browsers on other origins. Off unless set. Now the `cors()` plugin (`fyrqo/plugins`); works until 1.0. |
 | `backend.cors.origins` | `string[]` | — | Allowed origins, e.g. `["https://app.example.com"]`, or `["*"]` for any (never with credentials). |
 | `backend.cors.credentials` | `boolean` | `false` | Allow cookies and auth headers. |
@@ -928,6 +928,8 @@ These can't be changed, and this is why.
 | `DUORYN_SOCKET_ENV` | `"FYRQO_BEHIND_SOCKET"` | As `DUORYN_BEHIND`, for the processes with the JavaScript. |
 | `DUORYN_LISTENS` | `"fyrqo listens on "` | As `DUORYN_BEHIND`: the first line of the program. |
 | `PEER_HEADER` | `"x-fyrqo-peer"` | Between the program and the JavaScript beside it. No visitor can send it. |
+| `BESIDE_BUSY_EVERY` | `250` | How fast a server gets more processes for its JavaScript; `backend.processes` says how many there are. |
+| `BESIDE_BUSY_SHARE` | `0.7` | What busy means for `backend.processes: auto`; a number there turns it off. |
 | `BESIDE_WINDOW` | `262144` | Bounds what a stream of a JavaScript route holds for a slow visitor. Four pieces of 64 KiB, so a fast one does not wait. |
 | `JOBS_LEASE_MARGIN` | `30000` | Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job. |
 | `JOBS_QUEUE_TIMEOUT` | `10000` | How long one statement of the queue may take: under the margin of a job's lease, so a claimed job starts while its lease covers its `timeout`. A driver with a limit of its own fails sooner. |

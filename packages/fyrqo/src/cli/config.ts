@@ -336,11 +336,11 @@ export interface BackendOptions {
    */
   javascript?: 'beside' | 'refuse'
   /**
-   * Rust runtime: how many processes of a program beside the server run: Bun, with the code that stays JavaScript.
-   * Default 1. A call goes to the one with the fewest at work. Each has the modules of the app, and what they keep,
-   * for itself.
+   * Rust runtime: how many processes of Bun beside the server run the code that stays JavaScript. `'auto'` (default):
+   * one, and one more each time that those that run are busy with computing, up to the processors the server uses. Each
+   * has the modules of the app, and what they keep, for itself: `1` when a module keeps something all visitors share.
    */
-  processes?: number
+  processes?: number | 'auto'
   /** Cross-origin access for browsers on other origins. Off unless set. */
   cors?: CorsOptions | false
 }
@@ -968,7 +968,7 @@ export interface ResolvedConfig {
     routes: SpecRouteLists | undefined
     crate: string
     javascript: 'beside' | 'refuse'
-    processes: number
+    processes: number | 'auto'
     cors: CorsOptions | false
   }
   server: ServerOptions

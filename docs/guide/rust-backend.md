@@ -615,8 +615,16 @@ Bun has to be on the machine that runs the server: `bun` on the `PATH`, or `FYRQ
 as before. `backend: { javascript: 'refuse' }` stops the build instead of keeping JavaScript. That is always so for
 desktop and mobile apps, Cloudflare Workers and Windows, where no Bun can run beside the program.
 
-One Bun process runs all of it. When that one is busy the whole time, `backend: { processes: 2 }` in `fyrqo.config.ts`
-starts a second.
+One Bun process runs all of it at first. When it computes the whole time while calls wait for each other, the server
+starts another, and so on, up to the processors that it uses itself. A call goes to the process with the fewest at work.
+Calls that only wait, for a database or another server, need no second one. With 4 processors, an endpoint that makes
+41 KB of JSON in JavaScript answered 5,100 requests a second with one process, 9,100 with two and 10,800 with four. Each
+further one took 13 to 17 MB of memory.
+
+Each process loads the app's modules for itself. If a module that stays JavaScript keeps something that all visitors
+share, set `backend: { processes: 1 }` in `fyrqo.config.ts`. Any other number starts that many at once. When that
+JavaScript also calls functions in another language in a program beside the server, there is one process unless you set
+a number, because they share the processors.
 
 One is the default: a server with little to do gains nothing from a second, and each takes memory of its own. This is
 `examples/rust-app` on a machine with 12 cores, which it shared with the clients that asked, 64 at once:

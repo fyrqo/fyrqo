@@ -7,6 +7,7 @@ import process from 'node:process'
 import { BESIDE_FRAME_BYTES, BESIDE_SOCKET_ENV } from '#config/defaults-beside'
 import { logError } from '#config/log'
 import { HttpError, isAnswer } from '#router/answers'
+import { busyWatch } from './beside-busy.ts'
 import {
   HALF,
   HEAD,
@@ -331,9 +332,18 @@ export async function serveBeside(units: Units, routes?: RouteCalls): Promise<vo
   }
   const beside = new Beside(units, send)
   const route = routes?.({ out: beside.out, send })
-  const receive = frames((number, payload) =>
-    route && number >= ROUTE ? route(number, payload) : beside.call(number, payload),
-  )
+  // A frame with nothing in it, of no call: the first one says that this is ready, and the others that it is busy.
+  const said = (): void => {
+    beside.out.begin(0)
+    beside.out.end()
+    send()
+  }
+  const working = busyWatch(said)
+  const receive = frames((number, payload) => {
+    working()
+    if (route && number >= ROUTE) route(number, payload)
+    else beside.call(number, payload)
+  })
   const socket = await Bun.connect({
     unix,
     socket: {
@@ -342,8 +352,5 @@ export async function serveBeside(units: Units, routes?: RouteCalls): Promise<vo
       close: () => process.exit(0),
     },
   })
-  // Ready: a frame of its own, with nothing in it.
-  beside.out.begin(0)
-  beside.out.end()
-  flush()
+  said()
 }
