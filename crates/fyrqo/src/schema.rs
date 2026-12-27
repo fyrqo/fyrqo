@@ -417,24 +417,30 @@ pub fn problem(status: u16, title: &str, detail: Option<&str>, errors: Option<&[
 /// An error as a server writes it for a request that does not take HTML: an RFC 9457 problem. `message` repeats
 /// `detail`, where clients of earlier versions read it.
 pub fn error_json(status: u16, detail: &str) -> crate::Response {
-    problem_answer(
-        status,
-        vec![
-            ("type", Value::str("about:blank")),
-            ("title", Value::str(crate::http_rules::status_title(status))),
-            ("status", Value::from(status)),
-            ("detail", Value::str(detail)),
-            ("message", Value::str(detail)),
-        ],
-    )
+    let title = crate::http_rules::status_title(status);
+    let mut json = String::with_capacity(2 * detail.len() + title.len() + 96);
+    json.push_str(r#"{"type":"about:blank","title":"#);
+    crate::js::write_json_string(&mut json, title);
+    json.push_str(r#","status":"#);
+    crate::js::write_number(&mut json, f64::from(status));
+    for name in [r#","detail":"#, r#","message":"#] {
+        json.push_str(name);
+        crate::js::write_json_string(&mut json, detail);
+    }
+    json.push('}');
+    problem_with(status, json)
 }
 
 fn problem_answer(status: u16, fields: Vec<(&str, Value)>) -> crate::Response {
+    problem_with(status, Value::object(fields).to_json().unwrap_or_default())
+}
+
+fn problem_with(status: u16, json: String) -> crate::Response {
     let status = http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::BAD_REQUEST);
     if crate::response::null_body_status(status) {
         return crate::response::empty(status.as_u16());
     }
-    let mut r = http::Response::new(crate::Body::from(Value::object(fields).to_json().unwrap_or_default()));
+    let mut r = http::Response::new(crate::Body::from(json));
     *r.status_mut() = status;
     r.headers_mut().insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/problem+json"));
     r
@@ -604,6 +610,25 @@ mod tests {
             false,
         );
         assert_eq!(v.to_json().unwrap(), r#"{"r":["user"],"x":1}"#);
+    }
+
+    #[test]
+    fn an_error_is_written_as_the_problem_of_its_fields() {
+        for status in [400, 404, 418, 500, 599] {
+            for detail in ["", "Not Found", "a \"b\" \\ \n \u{1} \u{2028} é"] {
+                let title = crate::http_rules::status_title(status);
+                let (kind, detail_value) = (Value::str("about:blank"), || Value::str(detail));
+                let of = [("type", kind), ("title", Value::str(title)), ("status", Value::from(status))];
+                let fields = of.into_iter().chain([("detail", detail_value()), ("message", detail_value())]);
+                let (own, other) = (error_json(status, detail), problem_answer(status, fields.collect()));
+                assert_eq!((own.status(), own.headers()), (other.status(), other.headers()));
+                let (crate::Body::Full(own), crate::Body::Full(other)) = (own.into_body(), other.into_body()) else {
+                    panic!("two texts");
+                };
+                assert_eq!(own, other);
+            }
+        }
+        assert!(error_json(204, "x").body().is_empty());
     }
 
     #[test]

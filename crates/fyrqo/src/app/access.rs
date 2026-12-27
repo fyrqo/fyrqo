@@ -93,8 +93,10 @@ impl Access {
 impl Inner {
     /// The answer at an address without a route, where nothing was asked yet: `e` says why there is none. With plugins
     /// the request was not let in either: they run for routes only, and any of them may refuse a request.
-    pub(super) async fn answer_elsewhere(self: &Arc<Self>, e: Error, base: &Arc<Ctx>) -> Response {
-        let ctx = base.routed(Params::new(), None);
+    pub(super) async fn answer_elsewhere(self: &Arc<Self>, e: Error, base: Arc<Ctx>) -> Response {
+        // Who else has the request goes on with what is left on it.
+        let others = (Arc::strong_count(&base) > 1).then(|| base.clone());
+        let ctx = base.into_routed(Params::new(), None);
         if self.plugins.is_empty() {
             ctx.access.enter();
         }
@@ -102,7 +104,9 @@ impl Inner {
         // It may be a built file of the release that another instance runs. A cache in front of the app would keep its
         // 404 for minutes, also once this instance has the file.
         answer.headers_mut().insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static("no-store"));
-        hand_back(&ctx, base);
+        if let Some(others) = &others {
+            hand_back(&ctx, others);
+        }
         answer
     }
 }

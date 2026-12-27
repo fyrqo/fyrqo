@@ -39,8 +39,8 @@ impl Inner {
         }
         let Found { route, params, versioned } = match self.find_route(&base) {
             Ok(Some(found)) => found,
-            Ok(None) => return self.answer_elsewhere(crate::not_found(), &base).await,
-            Err(_) => return self.answer_elsewhere(crate::error(400, "Malformed URL"), &base).await,
+            Ok(None) => return self.answer_elsewhere(crate::not_found(), base).await,
+            Err(_) => return self.answer_elsewhere(crate::error(400, "Malformed URL"), base).await,
         };
         if let Some(o) = &base.observed {
             let _ = o.route.set(route.pattern.clone());

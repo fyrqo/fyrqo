@@ -3,7 +3,7 @@
 
 use super::{Conn, LogEntry, Server, now_iso, search_of, too_large};
 use crate::capacity::Permit;
-use crate::files::serve_file;
+use crate::files::{serve_file, wants_whole};
 use crate::platform::ServerPlatform;
 use crate::proxy::{Trust, client_address, trusted_forwarded, valid_host};
 use crate::visitor::while_here;
@@ -434,6 +434,10 @@ impl Server {
 
     /// The file a request asks for, when there is one.
     async fn file(&self, s: &crate::options::StaticOptions, request: &mut Request) -> Option<Response> {
+        let whole = wants_whole(request.method(), request.headers());
+        if whole && let Some(answer) = self.files.get(&fyrqo::url::path_of(request.uri().path())) {
+            return Some(answer);
+        }
         let (parts, body) = std::mem::take(request).into_parts();
         let page = |address: &str| {
             let env = |name: &str| self.env.get(name).cloned().or_else(|| std::env::var(name).ok());
@@ -441,7 +445,10 @@ impl Server {
         };
         let path = fyrqo::url::path_of(parts.uri.path());
         let search = search_of(&parts.uri);
-        let file = serve_file(&parts.method, &path, &search, &parts.headers, (s, Some(&self.names)), &page).await;
+        let mut file = serve_file(&parts.method, &path, &search, &parts.headers, (s, Some(&self.names)), &page).await;
+        if let Some(answer) = file.as_mut().filter(|_| whole) {
+            self.files.keep(&path, answer);
+        }
         drop(path);
         *request = Request::from_parts(parts, body);
         file

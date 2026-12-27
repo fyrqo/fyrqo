@@ -1730,7 +1730,7 @@ impl Inner {
                     && (loc.path != ctx.url.pathname || !i.options.routing.as_str().starts_with("prefix"))
             })
         {
-            return Some(self.answer_elsewhere(crate::not_found(), ctx).await);
+            return Some(self.answer_elsewhere(crate::not_found(), ctx.clone()).await);
         }
         loc.redirect.as_ref().map(|to| {
             let mut response = crate::response::redirect(to, loc.status.unwrap_or(302));

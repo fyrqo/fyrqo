@@ -89,6 +89,8 @@ pub struct Server {
     pub(crate) env: Arc<HashMap<String, String>>,
     /// What the `static` folder held at the start.
     names: Names,
+    /// Small files of it that were asked for.
+    files: crate::files::Kept,
     limit: u64,
     trust: Trust,
     /// A forwarded host that is not used is told once.
@@ -339,12 +341,8 @@ impl Server {
             test_key: crate::test_hooks::start(&options, &app),
             app,
             env: Arc::new(options.env.clone()),
-            names: options
-                .r#static
-                .as_ref()
-                .and_then(|s| s.dir.as_ref())
-                .map(|dir| Names::read(dir.as_ref()))
-                .unwrap_or_default(),
+            names: Names::of(options.r#static.as_ref()),
+            files: crate::files::Kept::default(),
             limit: options.limits.body_bytes.unwrap_or(d::BODY_LIMIT),
             trust: Trust::from_option(options.trust_proxy.as_ref()),
             told_host: std::sync::Once::new(),
