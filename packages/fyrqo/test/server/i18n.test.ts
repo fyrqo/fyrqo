@@ -443,7 +443,7 @@ describe('a request that sends something', () => {
 describe('prerendering', () => {
   test('a static locale script for query routing, and root-relative alternates without site', async () => {
     const h = handler(options('query', { site: undefined, script: 'OPEN_LOCALE()' }))
-    const html = await (await h(get('/', { 'x-fyrqo-prerender': '1' }))).text()
+    const html = await (await h(get('/'), { prerender: true })).text()
     expect(html).toContain('initial-scale=1"><script>OPEN_LOCALE()</script><title>Home</title>')
     expect(html).toContain('<link rel="alternate" hreflang="es" href="/?lang=es">')
   })
@@ -455,7 +455,7 @@ describe('prerendering', () => {
     const html = async (path: string, more: AppOptions = {}): Promise<string> => {
       const i18n = options('none', { script: 'OPEN_LOCALE()' })
       const h = handler(i18n, { notFound: missing, options: { i18n, preferences, ...more } })
-      return (await h(get(path, { 'x-fyrqo-prerender': '1' }))).text()
+      return (await h(get(path), { prerender: true })).text()
     }
     const about = await html('/about?x=1')
     expect(about).toContain('<html lang="en" dir="ltr" data-fyrqo-page="/about" data-text-size="')
@@ -511,7 +511,7 @@ describe('preferences', () => {
   })
 
   test('defaults without the cookie; prerendered pages set them before paint', async () => {
-    const html = await (await h(get('/about', { 'x-fyrqo-prerender': '1' }))).text()
+    const html = await (await h(get('/about'), { prerender: true })).text()
     expect(html).toContain('<html lang="en" data-text-size="normal" data-density="comfy">')
     expect(html).toContain('initial-scale=1"><script>SET_PREFS()</script><title>')
   })
@@ -809,7 +809,7 @@ describe('`locale()` is `ctx.locale`', () => {
     const h = handler(options('prefix'), { routes: seen({ revalidate: 60 }) })
     for (const code of ['es', 'en', 'es']) {
       expect(shown(await (await h(get(`/${code}`))).text())).toEqual(all(code))
-      const file = await h(get(`/${code}`, { 'x-fyrqo-prerender': '1' }))
+      const file = await h(get(`/${code}`), { prerender: true })
       expect(shown(await file.text())).toEqual(all(code))
     }
   })

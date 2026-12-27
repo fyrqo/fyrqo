@@ -617,7 +617,7 @@ describe('streaming responses', () => {
   })
 
   test('prerender requests get complete HTML, no streaming', async () => {
-    const text = await (await handler(get('/report', { 'x-fyrqo-prerender': '1' }))).text()
+    const text = await (await handler(get('/report'), { prerender: true })).text()
     expect(text).toContain('<main><h1>Report</h1><ul><li>a</li><li>b</li></ul></main>')
     expect(text).not.toContain('fyrqo-suspense')
     expect(text).not.toContain('fyrqo-swap')

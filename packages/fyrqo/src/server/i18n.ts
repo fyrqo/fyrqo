@@ -4,7 +4,6 @@
  * `i18n` bundle none of it, and their pages are byte for byte what they were.
  */
 
-import { PRERENDER_HEADER } from '#config/defaults'
 import { I18N_REPORTS } from '#config/defaults-i18n'
 import { readCookie } from '#config/http'
 import { oneLine } from '#config/log'
@@ -31,7 +30,7 @@ import {
 } from '#i18n/resolve'
 import type * as Spec from '#spec'
 import type { App, HookContext } from './app-types.ts'
-import { field } from './platform.ts'
+import { field, prerenders } from './platform.ts'
 import { escapeHtml, inIsland } from './runtime.ts'
 
 /** What `@fyrqo/i18n/resolve` gives the handler (passed in by the generated server entry). */
@@ -63,9 +62,9 @@ const reported = new Set<string>()
 function finder(
   app: App,
   texts: Record<string, number>,
-  request: Request,
+  ctx: Pick<HookContext, 'request' | 'platform'>,
 ): (key: string) => number | undefined {
-  const report = app.options?.dev || request.headers.get(PRERENDER_HEADER) === '1'
+  const report = app.options?.dev || prerenders(ctx)
   return (key) => {
     const id = Object.hasOwn(texts, key) ? texts[key] : undefined
     const text = unescapeMessage(key.slice(key.indexOf('\u0004') + 1))
@@ -89,7 +88,7 @@ function finder(
  */
 export function localeState(
   app: App,
-  ctx: Pick<HookContext, 'locale' | 'url' | 'request'>,
+  ctx: Pick<HookContext, 'locale' | 'url' | 'request' | 'platform'>,
 ): RequestState {
   const { locale, url } = ctx
   const o = app.options?.i18n
@@ -97,7 +96,7 @@ export function localeState(
   return {
     locale,
     catalog: o.catalogs[locale],
-    ...(o.texts ? { find: finder(app, o.texts, ctx.request) } : {}),
+    ...(o.texts ? { find: finder(app, o.texts, ctx) } : {}),
     protocol: url.protocol,
     links: app.i18n.linkOptions(o),
   }

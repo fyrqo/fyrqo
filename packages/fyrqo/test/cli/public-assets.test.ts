@@ -7,6 +7,7 @@ import { configView } from '../../src/cli/config-view.ts'
 import { LoadingReport } from '../../src/cli/loading-report.ts'
 import {
   copyPublic,
+  type PublicAssetEntry,
   type PublicAssetsConfig,
   publicAssets,
   publicFiles,
@@ -109,6 +110,33 @@ test('omitted and empty public lists differ, exclusions win, invalid patterns fa
   for (const path of ['../other', '/', './', '.', 'a/./b', '!private', 'a\\b'])
     expect(() => publicAssets({ exclude: [path] })).toThrow(/publicAssets/)
   expect(new LoadingReport(false).publicAssets).toBeUndefined()
+})
+
+test('names that begin with a dot are copied with server.static.dotfiles only, and the build says so', () => {
+  const hosts = ['.htaccess', '.nojekyll', 'docs/.htaccess', '.well-known/security.txt']
+  const others = ['.env', '.git/config', 'docs/.draft', '.well-known/.old']
+  const root = create(
+    Object.fromEntries([...hosts, ...others].map((file) => [`public/${file}`, ''])),
+  )
+  const dir = join(root, 'public')
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    for (const dotfiles of [undefined, false, true]) {
+      const target = join(root, `out-${dotfiles}`)
+      const report: PublicAssetEntry[] = []
+      copyPublic(dir, target, undefined, report, dotfiles)
+      const all = dotfiles ? [...hosts, ...others] : hosts
+      expect([...new Bun.Glob('**/*').scanSync({ cwd: target, dot: true })].sort()).toEqual(
+        [...all].sort(),
+      )
+      expect(report.filter((entry) => entry.included).length).toBe(all.length)
+    }
+    expect(warn.mock.calls.flat().join('\n')).toContain(
+      'public/: .env, .git/config, .well-known/.old, docs/.draft left out',
+    )
+  } finally {
+    warn.mockRestore()
+  }
 })
 
 test('a pattern that ends in a name means the whole folder, and one that selects nothing is told', () => {

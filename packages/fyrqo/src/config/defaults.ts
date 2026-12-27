@@ -692,8 +692,6 @@ export const SERVER_ONLY_DIR = 'server'
 export const ISLAND_PROPS_WARN_BYTES = 16 * 1024
 
 // Headers between Fyrqo's own parts. Not options: both ends ship together.
-/** On a request the build (or the response cache) renders a page with: the page renders as it would be served, uncached. */
-export const PRERENDER_HEADER = 'x-fyrqo-prerender'
 /** On a cached route's response: `HIT`, `STALE` or `MISS`, which the metrics count. */
 export const CACHE_STATE_HEADER = 'x-fyrqo-cache'
 /** What `CACHE_STATE_HEADER` says: served from the cache, served stale while refreshed behind, or rendered now. */

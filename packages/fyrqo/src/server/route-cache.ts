@@ -1,12 +1,6 @@
 /** Shared rendering of cacheable pages and endpoints, including CDN invalidation. */
 import { readEnv } from '#config'
-import {
-  CACHE_GUARDED,
-  CACHE_MAX_ENTRIES,
-  CACHE_PAGE,
-  PRERENDER_HEADER,
-  REVALIDATE_STALE,
-} from '#config/defaults'
+import { CACHE_GUARDED, CACHE_MAX_ENTRIES, CACHE_PAGE, REVALIDATE_STALE } from '#config/defaults'
 import {
   derivedCacheControl,
   type EndpointModule,
@@ -32,7 +26,7 @@ import { createCookies, headerSetter } from './cookies.ts'
 import { localeState } from './i18n.ts'
 import { observeAs } from './observe.ts'
 import { type PageContext, renderPage } from './pages.ts'
-import { field, platformTls, sharedPlatform } from './platform.ts'
+import { field, forCopy, platformTls, prerenders, sharedPlatform } from './platform.ts'
 import { requestIdOf, requestObservers } from './request-context.ts'
 import { type CachedRoute, responseCache } from './response-cache.ts'
 import { withHeaders } from './responses.ts'
@@ -247,7 +241,7 @@ export function routeCache(
       !rule ||
       !leaf ||
       (method !== 'GET' && method !== 'HEAD') ||
-      ctx.request.headers.get(PRERENDER_HEADER) === '1' ||
+      prerenders(ctx) ||
       notShared(own.cache) ||
       requestHeaders.has('set-cookie') ||
       notShared(requestHeaders.get('cache-control'))
@@ -292,9 +286,7 @@ export function routeCache(
       render: async () => {
         const headers = new Headers()
         // Complete HTML (no streaming): it's stored and replayed.
-        const request = new Request(named.url, {
-          headers: { accept: 'text/html', [PRERENDER_HEADER]: '1' },
-        })
+        const request = forCopy(new Request(named.url, { headers: { accept: 'text/html' } }))
         const copy = await everybody(ctx, named, request, headers)
         if (!copy || copy instanceof Response) return copy
         return renderPage(pages, page, route.layouts, copy, headers, route.loading, own.cache)

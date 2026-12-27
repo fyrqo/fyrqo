@@ -113,7 +113,7 @@ impl Inner {
     ) -> Option<Cached> {
         let revalidate = rules.revalidate.as_ref()?;
         if !matches!(ctx.method, Method::GET | Method::HEAD)
-            || ctx.header(d::PRERENDER_HEADER) == Some("1")
+            || ctx.prerenders()
             || not_shared(rules.cache.as_deref())
             || Self::personal(&Self::out_headers(ctx))
         {
@@ -519,7 +519,7 @@ fn shared_ctx(c: &Cached, dev: bool) -> Arc<Ctx> {
     if !c.endpoint {
         // Complete HTML (no streaming): it's stored and replayed.
         parts.headers.insert(header::ACCEPT, HeaderValue::from_static("text/html"));
-        parts.headers.insert(d::PRERENDER_HEADER, HeaderValue::from_static("1"));
+        parts.extensions.insert(crate::ctx::Prerender);
     }
     let mut fresh = Ctx::new(parts, c.url().clone(), Body::Empty, crate::platform::unvisited(&ctx.platform));
     fresh.params.clone_from(&ctx.params);
