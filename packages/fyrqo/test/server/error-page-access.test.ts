@@ -3,7 +3,6 @@
  * for a request that this layout let through. The Rust runtime's are in `crates/fyrqo/tests/error_pages.rs`.
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { PRERENDER_HEADER } from '#config/defaults'
 import { NAV_HEADER } from '#config/defaults-navigation'
 import { deserialize } from '#config/serial'
 import { signal } from '#core'
@@ -165,12 +164,13 @@ async function ask(
   path: string,
   headers: Record<string, string> = {},
   method = 'GET',
+  platform?: unknown,
 ): Promise<Seen> {
   const request = new Request(`http://localhost${path}`, {
     method,
     headers: { accept: 'text/html', ...headers },
   })
-  const response = await site(parts)(request)
+  const response = await site(parts)(request, platform)
   return {
     status: response.status,
     location: response.headers.get('location'),
@@ -650,12 +650,12 @@ describe('the answer', () => {
   })
 
   test('is the same for a client navigation and for a prerendered page', async () => {
-    for (const header of [NAV_HEADER, PRERENDER_HEADER])
+    for (const [headers, platform] of [[{ [NAV_HEADER]: '1' }], [{}, { prerender: true }]] as const)
       for (const [path, page] of [
         ['/admin/users', 'root > root-error 403'],
         ['/admin/xyz', 'root > root-notFound 404'],
       ] as const) {
-        const seen = await ask(parts, path, { [header]: '1' })
+        const seen = await ask(parts, path, headers, 'GET', platform)
         expect(shown(seen)).toBe(page)
         expectNothingOf(seen)
       }

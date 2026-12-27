@@ -260,12 +260,16 @@ impl Seen {
 }
 
 fn ask_on(platform: Arc<dyn Platform>, parts: Parts, path: &str, headers: &[(&str, &str)]) -> Seen {
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let app = site(parts, &calls);
     let mut request = fyrqo::http::Request::builder().uri(format!("http://site.test{path}"));
     for (name, value) in [("accept", "text/html")].iter().chain(headers) {
         request = request.header(*name, *value);
     }
+    ask_with(request, platform, parts)
+}
+
+fn ask_with(request: fyrqo::http::request::Builder, platform: Arc<dyn Platform>, parts: Parts) -> Seen {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let app = site(parts, &calls);
     block_on(async {
         let r = app.fetch(request.body(Body::Empty).unwrap(), platform).await;
         let header = |name: &str| r.headers().get(name).map(|v| v.to_str().unwrap().to_string());
@@ -493,10 +497,12 @@ fn a_timeout_that_ends_a_check_asks_nothing_more() {
 #[test]
 fn a_client_navigation_and_a_prerendered_page_get_the_same() {
     let parts = Parts { admin: guarded(ADMINS), ..Parts::default() };
-    for header in [fyrqo::defaults::NAV_HEADER, fyrqo::defaults::PRERENDER_HEADER] {
-        for (path, page) in [("/admin/users", "root > root-error 403"), ("/admin/xyz", "root > root-404 404")] {
-            let seen = ask_on(Arc::new(TestPlatform::default()), parts, path, &[(header, "1")]);
-            assert_eq!(seen.nothing_of_them().shown(), page, "{header}");
+    for (path, page) in [("/admin/users", "root > root-error 403"), ("/admin/xyz", "root > root-404 404")] {
+        let asked =
+            || fyrqo::http::Request::builder().uri(format!("http://site.test{path}")).header("accept", "text/html");
+        for request in [asked().header(fyrqo::defaults::NAV_HEADER, "1"), asked().extension(fyrqo::ctx::Prerender)] {
+            let seen = ask_with(request, Arc::new(TestPlatform::default()), parts);
+            assert_eq!(seen.nothing_of_them().shown(), page);
         }
     }
 }

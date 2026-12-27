@@ -6,7 +6,6 @@ import { type EndpointHeaders, fileAnswer, noteEndpoints } from '#adapters/utils
 import { buildAddress, holdsLocalhost, sayLocalhost, siteOrigin } from '#adapters/utils/origin'
 import { renderPath } from '#adapters/utils/paths'
 import { indexingReport, type RenderReport, renderNativeFiles } from '#adapters/utils/report'
-import { PRERENDER_HEADER } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
 import type { TrailingSlash } from '#config/paths'
 import { type PrefixRoot, prefixRoot, type StaticPage, sitemap, staticPages } from '#i18n/static'
@@ -18,7 +17,7 @@ import type { I18nOptions, RulesByPath } from '#spec'
 import { freshModule } from './fresh.ts'
 
 interface ServerEntry {
-  handler: (request: Request) => Promise<Response>
+  handler: (request: Request, platform: { prerender: true }) => Promise<Response>
   routes: RouteDef[]
   options?: {
     trailingSlash?: TrailingSlash
@@ -254,10 +253,10 @@ export async function prerenderPages(
         new Request(buildAddress(path, site), {
           headers: {
             accept: job.page ? 'text/html' : '*/*',
-            [PRERENDER_HEADER]: '1',
             ...job.headers,
           },
         }),
+        { prerender: true },
       )
       if (res.status !== 200) throw new Error(`Prerendering ${job.url} returned ${res.status}`)
       const { blob, headers } = await fileAnswer(res, job.page, job.url, options?.headers)

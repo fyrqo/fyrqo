@@ -278,8 +278,8 @@ async fn render_answers_on(
             if job.path.starts_with("http") { job.path.clone() } else { format!("{PRERENDER_ORIGIN}{}", job.path) };
         let mut req = http::Request::builder()
             .uri(url)
-            .header("accept", if job.page { "text/html" } else { "*/*" })
-            .header(fyrqo::defaults::PRERENDER_HEADER, "1");
+            .extension(fyrqo::ctx::Prerender)
+            .header("accept", if job.page { "text/html" } else { "*/*" });
         for (k, v) in &job.headers {
             req = req.header(k.as_str(), v.as_str());
         }

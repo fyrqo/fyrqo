@@ -66,6 +66,8 @@ export default defineConfig({
 })
 ```
 
+**Files with a dot.** A name in `public/` that begins with a dot (`.env`, `.git/`) is not copied to the output, so no host serves it, and the build names what it left out. `/.well-known/` is copied, and so are the files a host reads itself (`.htaccess`, `.nojekyll`, `.assetsignore`). `server.static.dotfiles: true` copies all of them.
+
 `routesDir`, `channelsDir` and `hooksFile` are places inside `srcDir`. The guide keeps the default names.
 
 ## Where the build files are served

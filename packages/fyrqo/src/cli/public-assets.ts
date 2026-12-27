@@ -1,6 +1,9 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
+import { STATIC_DOTFILES } from '#config/defaults'
+import { HOST_DOT_FILES } from '#config/defaults-hosts'
 import { realPath, within } from '#config/fs'
+import { isHidden } from '#config/paths'
 import type { Files } from '#serve/types'
 import { warnOnce } from './warn-once.ts'
 
@@ -17,6 +20,9 @@ export interface PublicAssets extends PublicAssetsConfig {
   unused(paths: readonly string[]): { include: string[]; exclude: string[] }
 }
 export type PublicAssetEntry = { path: string; bytes: number; included: boolean }
+
+/** How many of the files left out a build names. */
+const HELD_SHOWN = 5
 
 /** One pattern. If it ends in a name, it means that file, or everything in the folder of that name. */
 function glob(pattern: string) {
@@ -77,17 +83,26 @@ export function publicFiles(
   }
 }
 
-/** Copy selected files without creating excluded trees, optionally recording the selection. */
+/** Whether a file is only copied with `server.static.dotfiles`: hosts serve whatever is in the folder. */
+const heldBack = (path: string): boolean =>
+  isHidden(`/${path}`) && !HOST_DOT_FILES.some((name) => path === name || path.endsWith(`/${name}`))
+
+/**
+ * Copy selected files without creating excluded trees, optionally recording the selection. Names that begin with a dot
+ * stay behind unless `dotfiles` is true, so no host serves what Fyrqo's own servers do not.
+ */
 export function copyPublic(
   dir: string,
   clientDir: string,
   allowed?: PublicAssets,
   report?: PublicAssetEntry[],
+  dotfiles = STATIC_DOTFILES,
 ): void {
   if (!existsSync(dir)) return
   if (within(realPath(dir), realPath(clientDir)))
     throw new Error('publicDir cannot contain the build output')
   const paths: string[] = []
+  const held: string[] = []
   function visit(root: string) {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
       const file = join(root, entry.name)
@@ -97,7 +112,9 @@ export function copyPublic(
       }
       const path = relative(dir, file).split(sep).join('/')
       paths.push(path)
-      const included = !allowed || allowed.matches(path)
+      const chosen = !allowed || allowed.matches(path)
+      const included = chosen && (dotfiles || !heldBack(path))
+      if (chosen && !included) held.push(path)
       report?.push({ path: `/${path}`, bytes: lstatSync(file).size, included })
       if (!included) continue
       // A link can bypass an exclusion or point outside the deployed tree.
@@ -113,6 +130,11 @@ export function copyPublic(
   const says = (list: string, pattern: string, text: string): void =>
     warnOnce(dir, `publicAssets.${list}: ${JSON.stringify(pattern)} ${text}`)
   const folder = `${basename(dir)}/`
+  if (held.length > 0)
+    warnOnce(
+      dir,
+      `${folder}: ${held.sort().slice(0, HELD_SHOWN).join(', ')}${held.length > HELD_SHOWN ? ` and ${held.length - HELD_SHOWN} more` : ''} left out, as the name begins with a dot. server.static.dotfiles: true copies such files.`,
+    )
   for (const pattern of unused?.include ?? [])
     says('include', pattern, `matches no file in ${folder}.`)
   for (const pattern of unused?.exclude ?? [])

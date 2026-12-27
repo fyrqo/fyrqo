@@ -16,7 +16,6 @@ import { buildAddress, holdsLocalhost, sayLocalhost, siteOrigin } from '#adapter
 import { renderPath, STATIC_OUTPUT, staticFolder } from '#adapters/utils/paths'
 import { indexingReport, type RenderReport, renderNativeFiles } from '#adapters/utils/report'
 import { sayHeaderLimit } from '#adapters/utils/rules'
-import { PRERENDER_HEADER } from '#config/defaults'
 import type { FileRule, HeaderRule } from '#config/headers'
 import type { TrailingSlash } from '#config/paths'
 import { localizedRules, prefixRoot, sitemap, staticPages } from '#i18n/static'
@@ -61,7 +60,7 @@ interface Job extends NativeRenderJob {
 }
 
 interface ServerEntry {
-  handler: (request: Request) => Promise<Response>
+  handler: (request: Request, platform: { prerender: true }) => Promise<Response>
   routes: RouteDef[]
   options?: {
     i18n?: Parameters<typeof sitemap>[0]
@@ -193,10 +192,10 @@ async function renderFiles(
         // Files must be complete: wait for streamed (Suspense) content too.
         headers: {
           accept: job.page ? 'text/html' : '*/*',
-          [PRERENDER_HEADER]: '1',
           ...job.headers,
         },
       }),
+      { prerender: true },
     )
     if (res.status !== 200 && !job.anyStatus)
       throw new Error(`Prerender ${job.path} returned ${res.status}`)

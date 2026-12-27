@@ -5,7 +5,6 @@
  * A URL that names a locale always wins. Detection applies only to neutral URLs.
  * Crawlers (a known bot, or no `Accept-Language`) are never redirected by header.
  */
-import { PRERENDER_HEADER } from '#config/defaults'
 import { I18N_CRAWLERS, I18N_NEUTRAL_PATHS, I18N_REDIRECT_STATUS } from '#config/defaults-i18n'
 import { isCookieName, mediaType, negotiate, readCookie, varyWith } from '#config/http'
 import {
@@ -494,7 +493,6 @@ function visit(request: Request, o: ResolveOptions): boolean {
     request.method === 'GET' &&
     (!dest || dest === 'document') &&
     acceptsPage(request) &&
-    !h.has(PRERENDER_HEADER) &&
     !isCrawler(h.get('user-agent'), '*', o.crawlers) &&
     !['purpose', 'sec-purpose', 'x-moz'].some((k) => /prefetch|prerender/i.test(h.get(k) ?? ''))
   )

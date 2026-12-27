@@ -1421,7 +1421,13 @@ export async function build(
   // 9. Public files, then the plugins' own (their build steps).
   // The dev server already serves public/ directly. Avoid cloning its contents on every save.
   if (!dev)
-    copyPublic(config.publicDir, clientDir, config.publicAssets, options.loading?.publicAssets)
+    copyPublic(
+      config.publicDir,
+      clientDir,
+      config.publicAssets,
+      options.loading?.publicAssets,
+      config.server.static?.dotfiles,
+    )
   const { runtime } = config.backend
   await writePluginFiles(config.plugins, clientDir, {
     root: config.root,

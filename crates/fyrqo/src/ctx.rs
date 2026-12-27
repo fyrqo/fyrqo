@@ -96,6 +96,12 @@ impl std::ops::DerefMut for Ctx {
     }
 }
 
+/// A request extension of the build, which writes the answer to a file, and of the server where it keeps a copy: the
+/// page is whole and for everybody. No header says it, so no visitor can.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct Prerender;
+
 impl Ctx {
     /// `ctx.path`: the path that routes and their rules are chosen by, the same for each address of a page. It has the
     /// source language's names, no language prefix and no slash at the end (`/pricing` for `/es/precios`).
@@ -224,6 +230,10 @@ impl Ctx {
     /// A request header.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name).and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
+    }
+    /// Whether the answer is to be a whole page that everybody gets ([`Prerender`]).
+    pub(crate) fn prerenders(&self) -> bool {
+        self.extensions.lock().is_ok_and(|all| all.get::<Prerender>().is_some())
     }
     /// A Fetch header, including opaque field bytes supplied by an HTTP/1 client.
     pub fn header_value(&self, name: &str) -> Option<Value> {

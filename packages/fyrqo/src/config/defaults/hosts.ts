@@ -70,6 +70,8 @@ export const CLOUDFLARE_RUN_WORKER_FIRST = false
 export const CLOUDFLARE_HTML_HANDLING = 'drop-trailing-slash'
 /** A missing file reaches the Worker, which renders `+404`. */
 export const CLOUDFLARE_NOT_FOUND_HANDLING = 'none'
+/** Files in `public/` that a host reads itself and does not serve: Apache, GitHub Pages, Cloudflare. */
+export const HOST_DOT_FILES: readonly string[] = ['.htaccess', '.nojekyll', '.assetsignore']
 /** Cloudflare's limit on `run_worker_first` patterns and `_routes.json` rules. */
 export const CLOUDFLARE_ROUTE_RULES_MAX = 100
 /** Cloudflare's limit on the characters of one such rule. */

@@ -255,7 +255,9 @@ impl Replay {
             return Err(crate::Error::Other("idempotency() requires the idempotency Cargo feature".into()));
         }
         let changes = crate::response::changes(&ctx.method);
-        let Some(header) = ctx.header("idempotency-key").map(str::to_string).filter(|_| changes) else {
+        // As the TypeScript server reads it: a key that is no UTF-8 is a malformed one, not none.
+        let header = ctx.header_value("idempotency-key").map(|key| key.to_js_string());
+        let Some(header) = header.filter(|_| changes) else {
             return run().await;
         };
         let Some(key) = key_of(&header) else { return Err(ctx.refusal(400, "Malformed Idempotency-Key", &[])) };
@@ -457,6 +459,18 @@ mod replay_tests {
             assert_eq!(again.status(), 205);
             assert!(again.body().is_empty());
         });
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_read_is_a_malformed_one() {
+        let (mut parts, ()) = http::Request::builder().uri("/save").method("POST").body(()).unwrap().into_parts();
+        parts.headers.insert("idempotency-key", http::HeaderValue::from_bytes(b"k\xe9").unwrap());
+        let url = Url::new("https", "a.test", "/save");
+        let ctx = Arc::new(Ctx::new(parts, url, Body::Empty, Arc::new(TestPlatform::default())));
+        let kv = MemoryKv::new();
+        let once = Replay::new(None);
+        let answer = block_on(once.once(&ctx, &kv, "s", 60, || async { Ok(crate::response::text("ran", 200)) }));
+        assert_eq!(answer.err().and_then(|e| e.status()), Some(400));
     }
 
     #[test]

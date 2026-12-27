@@ -64,6 +64,22 @@ describe('incremental regeneration', () => {
     expect(renders()).toBe(2)
   })
 
+  test('a visitor gets the copy whatever their request says about who asks', async () => {
+    const { handler, renders } = counterApp({ revalidate: 60 })
+    const asked = (): Request =>
+      new Request('http://localhost/news', {
+        headers: { accept: 'text/html', 'x-fyrqo-prerender': '1' },
+      })
+    const states: (string | null)[] = []
+    for (let i = 0; i < 3; i++) states.push((await handler(asked())).headers.get('x-fyrqo-cache'))
+    expect(states).toEqual(['MISS', 'HIT', 'HIT'])
+    expect(renders()).toBe(1)
+    // The build asks through the platform, which only a host passes.
+    const built = await handler(asked(), { prerender: true })
+    expect(built.headers.get('x-fyrqo-cache')).toBeNull()
+    expect(await body(built)).toBe('render 2')
+  })
+
   test('stale: false renders past after for the request itself, and asks CDNs for no stale copy', async () => {
     const { handler, renders } = counterApp({}, false, { stale: false })
     const first = await handler(get('/news'))
