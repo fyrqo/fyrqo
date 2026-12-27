@@ -1,0 +1,388 @@
+//! A server in Duoryn in front of this one (RFC 0046). The program has the public address and answers the routes that
+//! are compiled into it; it hands all other requests to this server, on a socket in a folder that only this user can
+//! open. This server starts it, starts it again when it ends, and ends it before itself.
+//! `packages/fyrqo/src/serve/hosts/duoryn.ts` is the same for an app whose other routes run in Bun.
+
+use super::process::{Folder, spawn};
+use crate::listen::Address;
+use crate::options::ServeOptions;
+use fyrqo::defaults as d;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{Child, ChildStdout, Command};
+use tokio::sync::{oneshot, watch};
+use tokio::time::Instant;
+use tokio_util::task::TaskTracker;
+
+/// The program with the public address.
+pub(crate) struct Front {
+    file: PathBuf,
+    folder: Folder,
+    address: Address,
+    /// The app's files, which the program sends itself.
+    files: String,
+    /// This start has a list of the routes to serve. The program has all of the build, so it leaves the choice to us.
+    listed: bool,
+    /// Whether the program gives way to what else the machine has to do (`server.reserve`).
+    gives_way: bool,
+    pause: Duration,
+    port: OnceLock<u16>,
+    /// Set for its end: until then it may finish what it has.
+    end: watch::Sender<Option<Instant>>,
+    keeper: TaskTracker,
+}
+
+/// One process of it that listens. Dropped, it is killed.
+struct Listening {
+    child: Child,
+    port: u16,
+    /// Ends the thread that started it.
+    _starter: oneshot::Sender<()>,
+}
+
+impl Front {
+    /// `file`: the program. `address`: where visitors come. The names of the app's files are in a table that the build
+    /// wrote next to the program.
+    ///
+    /// # Errors
+    /// The folder of the socket can't be made.
+    pub fn new(file: PathBuf, address: Address, options: &ServeOptions) -> std::io::Result<Arc<Front>> {
+        let folder = Folder::new()?;
+        let files = options.r#static.as_ref().and_then(|files| files.dir.as_ref());
+        let files = files.and_then(|dir| std::fs::canonicalize(dir).ok());
+        let table = file.with_extension(d::DUORYN_FILE_TABLE);
+        if files.is_some() && table.exists() {
+            std::fs::copy(table, folder.0.join(d::DUORYN_FILE_TABLE))?;
+        }
+        let set = |name: &str| {
+            options.env.get(name).is_some_and(|list| !list.is_empty())
+                || std::env::var(name).is_ok_and(|list| !list.is_empty())
+        };
+        Ok(Arc::new(Front {
+            file,
+            folder,
+            address,
+            files: files.map(|dir| dir.to_string_lossy().into_owned()).unwrap_or_default(),
+            listed: set(d::ENV_ROUTES_INCLUDE) || set(d::ENV_ROUTES_EXCLUDE),
+            gives_way: options.reserve.unwrap_or(d::SERVER_RESERVE) > 0.0,
+            pause: Duration::from_millis(options.restart_delay.unwrap_or(d::WORKER_RESTART_DELAY)),
+            port: OnceLock::new(),
+            end: watch::channel(None).0,
+            keeper: TaskTracker::new(),
+        }))
+    }
+
+    /// Where this server listens for it. The program counts the sockets from 0.
+    pub fn socket(&self) -> Address {
+        Address::Unix(self.folder.0.join("0").to_string_lossy().into_owned())
+    }
+
+    /// The port it has, once it runs: 0 for a Unix socket.
+    pub fn port(&self) -> Option<u16> {
+        self.port.get().copied()
+    }
+
+    /// Starts it and waits until it listens. From then on it is started again when it ends.
+    ///
+    /// # Errors
+    /// Why it does not listen.
+    pub async fn start(self: &Arc<Self>) -> Result<(), String> {
+        if self.listed {
+            eprintln!(
+                "[fyrqo] The Rust server answers all routes, as this start has a list of those to serve: with `backend.routes` in the config the build leaves the others out, and Duoryn answers its own."
+            );
+        }
+        let first = self.begin().await?;
+        let _ = self.port.set(first.port);
+        // A task that is on its way when the stop begins sees `end`, which the stop sets first.
+        self.keeper.spawn(self.clone().keep(first));
+        Ok(())
+    }
+
+    /// Lets it finish what it has, until `deadline`.
+    pub async fn stop(&self, deadline: Instant) {
+        self.end.send_replace(Some(deadline));
+        self.keeper.close();
+        self.keeper.wait().await;
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.file);
+        let (host, port) = match &self.address {
+            // One that starts again has the port of the one before.
+            Address::Tcp { host, port, .. } => (host.clone(), self.port().unwrap_or(*port)),
+            unix @ Address::Unix(_) => (unix.to_string(), 0),
+        };
+        command.env(d::ENV_PORT, port.to_string()).env(d::ENV_HOST, host);
+        command.env(d::DUORYN_BEHIND, &self.folder.0).env(d::DUORYN_BEHIND_COUNT, "1");
+        command.env(d::DUORYN_ALL_BEHIND, if self.listed { "1" } else { "" });
+        command.env(d::DUORYN_FILES, &self.files);
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true);
+        system::set(&mut command, self.gives_way);
+        command
+    }
+
+    /// Starts one process and waits until it listens.
+    async fn begin(&self) -> Result<Listening, String> {
+        let never = |how: &str| format!("[fyrqo] The server in Duoryn stopped ({how}) before it listened");
+        let (mut child, _starter) = spawn(self.command()).await.map_err(|e| never(&e.to_string()))?;
+        let Some(out) = child.stdout.take() else { return Err(never("it has no output")) };
+        let mut lines = BufReader::new(out);
+        let port = async {
+            loop {
+                let line = next_line(&mut lines).await?;
+                if let Some(port) = line.strip_prefix(d::DUORYN_LISTENS).and_then(|port| port.parse().ok()) {
+                    break Some(port);
+                }
+                println!("{line}");
+            }
+        };
+        let limit = Duration::from_millis(d::DUORYN_START_TIMEOUT);
+        match tokio::time::timeout(limit, port).await {
+            Ok(Some(port)) => {
+                // What it says later goes where ours goes.
+                tokio::spawn(async move {
+                    while let Some(line) = next_line(&mut lines).await {
+                        println!("{line}");
+                    }
+                });
+                Ok(Listening { child, port, _starter })
+            }
+            Ok(None) => Err(never(&super::process::how(child.wait().await))),
+            Err(_) => Err(never(&format!("it took more than {} s", limit.as_secs()))),
+        }
+    }
+
+    /// Starts another when it ends, until the stop.
+    async fn keep(self: Arc<Self>, mut running: Listening) {
+        let mut end = self.end.subscribe();
+        loop {
+            let mut why = tokio::select! {
+                ended = running.child.wait() => super::process::how(ended),
+                deadline = stopped(&mut end) => return finish(running, deadline).await,
+            };
+            eprintln!("[fyrqo] the server in Duoryn stopped ({why}): starting another");
+            running = loop {
+                let another = async {
+                    tokio::time::sleep(self.pause).await;
+                    self.begin().await
+                };
+                let another = tokio::select! {
+                    another = another => another,
+                    _ = stopped(&mut end) => return,
+                };
+                match another {
+                    Ok(another) => break another,
+                    Err(e) => why = e,
+                }
+                eprintln!("{why}: starting another");
+            };
+        }
+    }
+}
+
+/// The next line of what it writes.
+async fn next_line(from: &mut BufReader<ChildStdout>) -> Option<String> {
+    let mut line = Vec::new();
+    let read = from.read_until(b'\n', &mut line).await.ok()?;
+    (read > 0).then(|| String::from_utf8_lossy(&line).trim_end().to_string())
+}
+
+/// Waits for the stop: when its time is over.
+async fn stopped(end: &mut watch::Receiver<Option<Instant>>) -> Instant {
+    match end.wait_for(Option::is_some).await {
+        Ok(deadline) => deadline.unwrap_or_else(Instant::now),
+        // The sender lives as long as the one that asks.
+        Err(_) => Instant::now(),
+    }
+}
+
+/// Asks it to end. It closes its port, and answers what it has.
+async fn finish(mut running: Listening, deadline: Instant) {
+    system::ask_to_end(&running.child);
+    if tokio::time::timeout_at(deadline, running.child.wait()).await.is_err() {
+        let _ = running.child.kill().await;
+    }
+}
+
+/// The address for the program.
+///
+/// # Errors
+/// What a server in Duoryn can't do yet.
+pub(crate) fn public_address(list: &[Address], tls: bool, proxied: bool) -> Result<Address, String> {
+    let not = |what: &str, instead: &str| Err(format!("[fyrqo] A server in Duoryn has no {what} yet: {instead}."));
+    let proxy = "let a proxy in front do it, or build with `--runtime rust`";
+    if tls {
+        return not("`server.tls`", proxy);
+    }
+    if proxied {
+        return not("`server.proxyProtocol`", proxy);
+    }
+    match list {
+        [unix @ Address::Unix(_)] => Ok(unix.clone()),
+        [Address::Tcp { host, .. }] if host.contains(':') => {
+            not("IPv6 address", &format!("use `0.0.0.0` or an IPv4 address for {host}"))
+        }
+        [Address::Tcp { host, port, v6_only }] => {
+            let host = if host == "localhost" { "127.0.0.1" } else { host };
+            Ok(Address::Tcp { host: host.into(), port: *port, v6_only: *v6_only })
+        }
+        _ => not("second address", "give it one in `server.listen`"),
+    }
+}
+
+/// The program of a build, when it has one.
+pub(crate) fn program(dist: &Path) -> Option<PathBuf> {
+    Some(dist.join("server").join(d::DUORYN_FRONT)).filter(|file| file.exists())
+}
+
+/// What the standard library has no function for.
+mod system {
+    use tokio::process::{Child, Command};
+
+    const SIGTERM: i32 = 15;
+
+    unsafe extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+
+    pub fn ask_to_end(child: &Child) {
+        // `None` once its end is known: the number may be another process's by then.
+        if let Some(pid) = child.id().and_then(|pid| i32::try_from(pid).ok()) {
+            // SAFETY: a call with two numbers, for a process of ours that nobody has waited for yet.
+            unsafe { kill(pid, SIGTERM) };
+        }
+    }
+
+    /// The program ends when this server is killed: nobody would start it again or stop it, and it would keep the port.
+    /// And all its processes give way to the others of the machine when `lower` says so.
+    #[cfg(target_os = "linux")]
+    pub fn set(command: &mut Command, lower: bool) {
+        const PR_SET_PDEATHSIG: i32 = 1;
+        unsafe extern "C" {
+            fn prctl(option: i32, ...) -> i32;
+            fn nice(more: i32) -> i32;
+        }
+        let more = if lower { i32::try_from(fyrqo::defaults::DUORYN_PRIORITY).unwrap_or(0) } else { 0 };
+        // SAFETY: between `fork` and `exec` it makes two system calls and takes no memory. Neither can harm the start:
+        // a system that refuses them runs the program as it is.
+        unsafe {
+            command.pre_exec(move || {
+                prctl(PR_SET_PDEATHSIG, SIGTERM as std::ffi::c_ulong);
+                nice(more);
+                Ok(())
+            });
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn set(_command: &mut Command, _lower: bool) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tcp(host: &str) -> Address {
+        Address::Tcp { host: host.into(), port: 3000, v6_only: false }
+    }
+
+    #[test]
+    fn the_address_is_one_that_the_program_can_have() {
+        assert_eq!(public_address(&[tcp("localhost")], false, false), Ok(tcp("127.0.0.1")));
+        assert_eq!(public_address(&[tcp("0.0.0.0")], false, false), Ok(tcp("0.0.0.0")));
+        let unix = Address::Unix("/run/app.sock".into());
+        assert_eq!(public_address(std::slice::from_ref(&unix), false, false), Ok(unix));
+        let said = |list: &[Address], tls, proxied| public_address(list, tls, proxied).unwrap_err();
+        assert!(said(&[tcp("::1")], false, false).contains("no IPv6 address yet"));
+        assert!(said(&[tcp("0.0.0.0"), tcp("127.0.0.1")], false, false).contains("no second address yet"));
+        assert!(said(&[tcp("0.0.0.0")], true, false).contains("`server.tls`"));
+        assert!(said(&[tcp("0.0.0.0")], false, true).contains("`server.proxyProtocol`"));
+    }
+
+    /// A script in place of the program: it says what it was started with.
+    fn front(script: &str) -> (Arc<Front>, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("fyrqo-front-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("front");
+        std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let options = ServeOptions { restart_delay: Some(1), ..Default::default() };
+        (Front::new(file, Address::Tcp { host: "127.0.0.1".into(), port: 0, v6_only: false }, &options).unwrap(), dir)
+    }
+
+    #[tokio::test]
+    async fn one_that_ends_starts_again_on_the_same_port() {
+        let (front, dir) = front(
+            "echo \"$PORT\" >> \"$(dirname \"$0\")/ports\"; echo 'fyrqo listens on 4321'; [ \"$PORT\" = 0 ] && exit 3; exec sleep 60",
+        );
+        front.start().await.unwrap();
+        assert_eq!(front.port(), Some(4321));
+        let ports = async {
+            loop {
+                let ports = std::fs::read_to_string(dir.join("ports")).unwrap_or_default();
+                if ports.lines().count() > 1 {
+                    break ports;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        assert_eq!(tokio::time::timeout(Duration::from_secs(10), ports).await.unwrap(), "0\n4321\n");
+        let begun = Instant::now();
+        front.stop(begun + Duration::from_secs(30)).await;
+        assert!(begun.elapsed() < Duration::from_secs(10), "it ends when it is asked to");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_program_keeps_its_connection_and_says_who_asks() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (started, dir) =
+            front("echo \"$FYRQO_BEHIND\" > \"$(dirname \"$0\")/at\"; echo 'fyrqo listens on 4321'; exec sleep 60");
+        let app = crate::FetchFn(|request: fyrqo::Request, platform: Arc<dyn fyrqo::Platform>| async move {
+            let sent = request.headers().contains_key(d::PEER_HEADER);
+            fyrqo::text(format!("{:?} {sent}!", platform.client_address()), 200)
+        });
+        let limits = crate::spec::LimitOptions { keep_alive_timeout: Some(1), ..Default::default() };
+        let options = ServeOptions { port: Some(0), host: Some("127.0.0.1".into()), limits, ..ServeOptions::default() };
+        let file = Some(started.file.clone());
+        let running = crate::host::serve_behind(file, Arc::new(app), options, Vec::new()).await.unwrap();
+        assert_eq!((running.addr.port(), running.addresses.len()), (4321, 1));
+
+        let folder = std::fs::read_to_string(dir.join("at")).unwrap();
+        let mut connection = tokio::net::UnixStream::connect(Path::new(folder.trim()).join("0")).await.unwrap();
+        for (peer, seen) in [("x-fyrqo-peer: 192.0.2.7\r\n", "Some(\"192.0.2.7\") false!"), ("", "None false!")] {
+            connection.write_all(format!("GET / HTTP/1.1\r\nhost: a\r\n{peer}\r\n").as_bytes()).await.unwrap();
+            let mut answer = Vec::new();
+            while !answer.ends_with(b"!") {
+                assert_ne!(connection.read_buf(&mut answer).await.unwrap(), 0, "the connection has ended");
+            }
+            assert!(String::from_utf8_lossy(&answer).ends_with(seen), "{}", String::from_utf8_lossy(&answer));
+            // Longer than a visitor may be silent.
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        }
+        drop(connection);
+        running.stop().await;
+        assert!(!Path::new(folder.trim()).exists(), "the folder of the socket goes with it");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn one_that_does_not_listen_says_why_and_one_that_does_not_end_is_killed() {
+        let (broken, dir) = front("exit 7");
+        assert!(broken.start().await.unwrap_err().contains("exit status: 7"));
+        broken.stop(Instant::now()).await;
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let (deaf, dir) = front("trap '' TERM; echo 'fyrqo listens on 1'; while :; do sleep 1; done");
+        deaf.start().await.unwrap();
+        let begun = Instant::now();
+        deaf.stop(begun + Duration::from_millis(100)).await;
+        assert!(begun.elapsed() < Duration::from_secs(10));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

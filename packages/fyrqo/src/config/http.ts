@@ -4,10 +4,37 @@
  * `scripts/http-parity.test.ts` checks the two agree.
  */
 
+import type { CookieOptions } from '#router'
+
 const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
 /** Whether `name` can be a cookie's name (an RFC 9110 token). */
 export const isCookieName = (name: string): boolean => COOKIE_NAME.test(name)
+
+/** A `Set-Cookie` header value. */
+export function serializeCookie(name: string, value: string, options: CookieOptions = {}): string {
+  if (!isCookieName(name)) throw new Error(`[fyrqo] invalid cookie name: ${JSON.stringify(name)}`)
+  const sameSite = options.sameSite ?? 'lax'
+  const secure = options.secure ?? true
+  if (sameSite === 'none' && !secure)
+    throw new Error(`[fyrqo] cookie ${name}: SameSite=None needs Secure`)
+  if (name.startsWith('__Host-') && (!secure || options.domain || (options.path ?? '/') !== '/'))
+    throw new Error(`[fyrqo] cookie ${name}: a __Host- cookie needs Secure, Path=/ and no Domain`)
+  if (name.startsWith('__Secure-') && !secure)
+    throw new Error(`[fyrqo] cookie ${name}: a __Secure- cookie needs Secure`)
+  let out = `${name}=${encodeURIComponent(value)}`
+  if (options.maxAge !== undefined) out += `; Max-Age=${Math.floor(options.maxAge)}`
+  if (options.expires) out += `; Expires=${options.expires.toUTCString()}`
+  if (options.domain) out += `; Domain=${options.domain}`
+  out += `; Path=${options.path ?? '/'}`
+  if (secure) out += '; Secure'
+  if (options.httpOnly ?? true) out += '; HttpOnly'
+  out += `; SameSite=${sameSite[0]?.toUpperCase()}${sameSite.slice(1)}`
+  if (options.partitioned) out += '; Partitioned'
+  if (options.priority)
+    out += `; Priority=${options.priority[0]?.toUpperCase()}${options.priority.slice(1)}`
+  return out
+}
 
 /**
  * The cookies of a `Cookie` header, decoded. The first of two with one name wins (browsers send the most specific

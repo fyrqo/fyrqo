@@ -170,6 +170,7 @@ pub const DUORYN_BODY_LIMIT: u64 = 268_435_456;
 pub const DUORYN_ERROR: &str = "DuorynError";
 pub const DUORYN_FILE_TABLE: &str = "files";
 pub const DUORYN_FILES: &str = "FYRQO_FILES";
+pub const DUORYN_FRONT: &str = "fyrqo-front";
 pub const DUORYN_IDLE: u64 = 30_000;
 pub const DUORYN_KEPT: u64 = 8;
 pub const DUORYN_LISTENS: &str = "fyrqo listens on ";

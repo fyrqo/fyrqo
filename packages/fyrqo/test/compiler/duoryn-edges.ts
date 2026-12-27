@@ -59,6 +59,62 @@ const TEXTS = [
   "'0'",
   "'\"\\\\'",
 ]
+/** Texts that are numbers, or nearly. */
+const NUMERALS = [
+  ...['', '-', '+', '--', ' ', '\\n\\ufeff'].flatMap((before) =>
+    ['7', '007', '1.', '.5', '.', '1.5e3', '1e', '1E+2', '1e-2x', 'Infinity', 'infinity', 'e5'].map(
+      (text) => `'${before}${text}'`,
+    ),
+  ),
+  ...[
+    '0x1F',
+    '0X1f',
+    '0x',
+    '0xg',
+    '0x1g',
+    '0b101',
+    '0B12',
+    '0o17',
+    '0o8',
+    '-0x10',
+    '1_000',
+    '1,5',
+    '12px',
+  ],
+  ...[
+    '1e400',
+    '-1e400',
+    '1e-400',
+    '0e99999999999999999999',
+    '1e-99999999999999999999',
+    '9'.repeat(400),
+  ],
+  ...[
+    '0x20000000000001',
+    '0x20000000000003',
+    '0x200000000000011',
+    `0x1${'0'.repeat(300)}`,
+    '4.9e-324',
+    '2.4e-324',
+  ],
+  ...[
+    `0x8000000000000${'4'.repeat(8)}`,
+    `0x8000000000000${'40'}`,
+    `0x80000000000004${'0'.repeat(9)}1`,
+    `0b1${'0'.repeat(52)}11`,
+  ],
+  ...[
+    '9007199254740993',
+    '1.7976931348623159e308',
+    '0.1e1 ',
+    '\\u00a05\\u2003',
+    '-0',
+    '-0.0',
+    '0 1',
+    'NaN',
+    'null',
+  ],
+].map((text) => (text.startsWith("'") ? text : `'${text}'`))
 
 /** What is asked of one number. */
 const OF_ONE = [
@@ -147,12 +203,23 @@ const TEXT_OF_TWO = [
   'word(t) || u',
 ]
 
+const OF_NUMERAL = [
+  'Number(t)',
+  'parseFloat(t)',
+  'parseInt(t)',
+  'parseInt(t, 10)',
+  'Number.parseInt(t, 10)',
+  'Number(word(t))',
+  "Number(t === '7' ? null : t)",
+]
+
 const all = (list: readonly string[], of: (code: string, i: number) => string): string =>
   list.map(of).join('\n')
 
 export const EDGES = `
 const NUMBERS = [${NUMBERS.join(', ')}]
 const TEXTS = [${TEXTS.join(', ')}]
+const NUMERALS = [${NUMERALS.join(', ')}]
 const some = (x: number): number | null => (x > 1000 ? null : x)
 const word = (t: string): string | undefined => (t === 'a' ? undefined : t)
 const shown = (x: number): string => \`\${x} \${1 / x}\`
@@ -165,6 +232,7 @@ export const missing = (more: number[]) => NUMBERS.concat(more).map((x) => some(
 ${all(OF_COUNTERS, (code, n) => `export const counted${n} = (more: number[]) => { const xs = NUMBERS.concat(more); let out = ''; for (let i = -3; i < 5; i++) { let k = 4; while (k > -4) { out += ${code} + ' '; k -= 1 } } return out }`)}
 ${all(TEXT_OF_ONE, (code, i) => `export const text${i} = (more: string[]) => TEXTS.concat(more).map((t) => ${code})`)}
 ${all(TEXT_OF_TWO, (code, i) => `export const pair${i} = (more: string[]) => TEXTS.concat(more).flatMap((t) => TEXTS.concat(more).map((u) => ${code}))`)}
+${all(OF_NUMERAL, (code, i) => `export const numeral${i} = (more: string[]) => NUMERALS.concat(more).map((t) => shown(${code}))`)}
 `
 
 /** The names of its functions, by what they take. */

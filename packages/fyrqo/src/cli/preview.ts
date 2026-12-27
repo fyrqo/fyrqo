@@ -20,6 +20,7 @@ import {
   movedNote,
   portAttempts,
 } from './listen.ts'
+import { hasFront } from './run-build.ts'
 import { runApps } from './services.ts'
 import { onEachSignal } from './signals.ts'
 
@@ -206,7 +207,7 @@ function previewRust(config: ResolvedConfig, wanted: number, attempts: number, h
   })
 }
 
-/** The entry of the build starts the program, on the first port that is free. */
+/** The entry of the build, or its Rust server, starts the program, on the first port that is free. */
 async function previewDuoryn(
   config: ResolvedConfig,
   wanted: number,
@@ -214,7 +215,8 @@ async function previewDuoryn(
   host: string,
 ): Promise<void> {
   const entry = join(config.outDir, 'index.js')
-  if (!existsSync(entry))
+  const front = hasFront(config.outDir)
+  if (!front && !existsSync(entry))
     throw new Error('No server in Duoryn found. Run `fyrqo build --runtime duoryn` first.')
   const free = listen(
     (port) => Bun.listen({ port, hostname: host, socket: { data() {} } }),
@@ -223,7 +225,8 @@ async function previewDuoryn(
   )
   free.server.stop(true)
   if (free.moved) console.log(movedNote(wanted, free.port))
-  previewProgram([process.execPath, entry], config, free.port, host, {})
+  if (front) previewRust(config, free.port, 1, host)
+  else previewProgram([process.execPath, entry], config, free.port, host, {})
 }
 
 /** Runs a server that is a program of its own until this process ends. */

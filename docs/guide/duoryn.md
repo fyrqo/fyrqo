@@ -202,6 +202,8 @@ export default defineConfig({
 
 `fyrqo build --runtime duoryn`, or `runtime: 'duoryn'` for one of your [services](/docs/services), makes a server that is a Duoryn program. It has the public port. The build compiles your endpoints to Duoryn where it can, and those are answered by the program alone. Everything else, such as pages, stays JavaScript in Bun beside it, and the program passes these requests on over a local socket. You write no Duoryn for it and set nothing: the same app builds for each runtime.
 
+**With Rust in the app**, a [Rust server](/docs/rust-backend) is behind the program in place of Bun. It has your endpoints in Rust and everything of your TypeScript that Duoryn has no form for and Rust has. Bun is there only when code is left that [stays JavaScript](/docs/rust-backend#npm-packages). `dist/server/app` starts all of them, and needs no Bun when there is none of that code. What this page says of the JavaScript beside the program holds for the Rust server.
+
 The build says what goes where, and why:
 
 ```text
@@ -212,11 +214,11 @@ JavaScript answers
   /api/report: line 5: Duoryn has no form for this: `Object.fromEntries`.
 ```
 
-Start it as every build: `bun dist/index.js`, `fyrqo start` or `fyrqo preview`. That process starts the program and the JavaScript, starts again what stops, and ends both with itself.
+Start it as every build: `bun dist/index.js`, or `dist/server/app` with Rust in the app, `fyrqo start` or `fyrqo preview`. That process starts the program and the JavaScript, starts again what stops, and ends both with itself.
 
 **What the program can answer itself.** An endpoint in `+server.ts` whose code and input checks have a form in Duoryn, functions from `.duo` files included. It stays JavaScript when more belongs to the route: a page at the same address, a `guard`, `before` or `after`, a cache, a rate limit. Some things hold for every request, and then the JavaScript answers all routes: `src/hooks.ts`, `src/plugins.ts`, and options such as `i18n`, `cors` or a header rule for some paths only. The build names them, and says that `--runtime ts` answers such routes faster. In an app with pages, a request that asks for HTML goes to the JavaScript too, because an error is a page there.
 
-An answer is `json()`, `new Response()` with a text or without a body, `redirect()`, or an error that is thrown. Its status, and the names of its headers, stand in the code as numbers and names: `{ status: 201, headers: { 'cache-control': 'no-store' } }`. Of the request it reads parameters, the query, single headers, the checked body, and single cookies with `cookies.get('theme')`. Setting a cookie, the session and `ctx.setHeader` stay JavaScript for now.
+An answer is `json()`, `new Response()` with a text or without a body, `redirect()`, or an error that is thrown. Its status, and the names of its headers, stand in the code as numbers and names: `{ status: 201, headers: { 'cache-control': 'no-store' } }`. Of the request it reads parameters, the query, single headers, the checked body, and single cookies with `cookies.get('theme')`. It sets cookies with `cookies.set('theme', theme, { maxAge: 3600 })` and ends them with `cookies.delete('theme')`: the name and the options stand in the code, and the value and `maxAge` may be worked out. `ctx.setHeader('x-shop', name)` sets a header of whatever answer follows, also of an error. An endpoint that reads a cookie after it has set it, and one that uses the session, stay JavaScript for now.
 
 **Files.** The program also sends the app's files itself: scripts, styles, images, and what is in `public/`. It does so in every app, whatever holds for its routes, because no code of the app runs for a file. They have the headers that the JavaScript would send, from `server.static`, `security` and `headers` in the config. Left to the JavaScript are prerendered pages, a part of a file (`Range`), addresses with an escape such as `%20`, and files that came after the start. With an option of the server that looks at every answer, such as `server.compression`, it sends them all.
 
@@ -246,8 +248,9 @@ JavaScript has one kind of number, and Duoryn is fast with whole ones. The compi
 
 - It passes no WebSocket on. [Channels](/docs/realtime) go over SSE, which the client chooses by itself. Each open stream keeps one process of the program, and ends after an hour at the latest; the client connects again.
 - No TLS, HTTP/2, IPv6 or second address of its own: let a proxy in front do that.
-- The JavaScript gets the headers that are common and those whose names are in your code. One that is only named in data, or put together while the app runs, is missing.
-- The headers of one answer take up to 8 KB, a request body up to 256 MB.
+- What is behind it gets the headers that are common and those whose names are in your code, the one in Rust included. One that is only named in data, or put together while the app runs, is missing.
+- The headers of one answer take up to 8 KB, its cookies included, and a request body up to 256 MB. A compiled endpoint that sets more gives a 500, with the reason in the log.
+- `server.limits.connections` counts nothing here: `duoryn.workers` is how many requests are at work at once.
 - A compiled endpoint past `server.limits.requestTimeout` gives a 500, not a 504.
 - A header whose value has a control character is an error, where Bun sends it as it is and the client refuses the answer.
 - Logs, metrics and traces have only the requests that the JavaScript answers.
@@ -268,6 +271,8 @@ Not for speed alone. The arguments and the result cross as JSON, and one call af
 A Rust server is the fastest place for short calls and for calculations. With many records in one call it spends more time than the others on turning them into JSON and back.
 
 With many calls at the same time the program has the other processors too. Counting the primes below 20,000 in 64 calls at once took 0.14 ms for each in the program, and 0.39 ms in JavaScript, which does one after the other.
+
+WebAssembly in the browser and on Cloudflare is not faster than on Bun. In Chrome and in Cloudflare's runtime on the same machine, adding up 1,000 records took 0.12 and 0.13 ms, 20,000 records 3.1 and 2.9 ms, sorting them 6.9 and 6.7 ms, the table with 1,000 rows 0.24 and 0.25 ms, and the primes 10.6 and 10.7 ms. JavaScript was faster in each of them there too.
 
 The table was measured one call after the other, with the same functions in both languages, on Bun 1.5.0 and Duoryn 0.10.0; the 64 calls at once with Duoryn 0.9.0 and up to 14 processes. The machine is a laptop with an AMD Ryzen AI 7 350 (16 threads). Measure your own function before you move it for speed.
 

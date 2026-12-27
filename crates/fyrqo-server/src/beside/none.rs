@@ -60,3 +60,42 @@ impl Turns {
     }
     pub async fn stop(&self, _deadline: Instant) {}
 }
+
+/// A server in Duoryn in front of this one.
+pub(crate) mod front {
+    use crate::listen::Address;
+    use crate::options::ServeOptions;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use tokio::time::Instant;
+
+    pub(crate) enum Front {}
+
+    impl Front {
+        pub fn new(_file: PathBuf, _address: Address, _options: &ServeOptions) -> std::io::Result<Arc<Front>> {
+            Err(std::io::Error::other(
+                "[fyrqo] This build has a server in Duoryn in front, and this one was built without the feature `beside`. `fyrqo build` turns it on.",
+            ))
+        }
+        pub fn socket(&self) -> Address {
+            match *self {}
+        }
+        pub fn port(&self) -> Option<u16> {
+            match *self {}
+        }
+        pub async fn start(self: &Arc<Self>) -> Result<(), String> {
+            match **self {}
+        }
+        pub async fn stop(&self, _deadline: Instant) {
+            match *self {}
+        }
+    }
+
+    pub(crate) fn public_address(list: &[Address], _tls: bool, _proxied: bool) -> Result<Address, String> {
+        list.first().cloned().ok_or_else(String::new)
+    }
+
+    pub(crate) fn program(dist: &Path) -> Option<PathBuf> {
+        Some(dist.join("server").join(fyrqo::defaults::DUORYN_FRONT)).filter(|file| file.exists())
+    }
+}

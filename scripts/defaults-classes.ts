@@ -590,6 +590,7 @@ export const CLASSES: Record<string, DefaultClass> = {
     'What `server.reserve` is for a program that can not measure itself. Far enough from 0 that other work goes first.',
   ),
   DUORYN_PROGRAM: fixed('Names a file of the build, which its own entry starts.'),
+  DUORYN_FRONT: fixed('Names a file of the build, which the Rust server beside it starts.'),
   DUORYN_BEHIND: fixed(
     'Between the entry of a build and the program it starts, which one build writes.',
   ),

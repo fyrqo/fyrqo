@@ -172,6 +172,9 @@ export type Value =
   | { op: 'request'; part: RequestPart; name: string; at: number }
   /** What an endpoint answers, for a target with types. */
   | Answer
+  | SetCookie
+  /** `ctx.setHeader(name, value)`, for a target with types: a name in small letters. */
+  | { op: 'setHeader'; name: string; value: Value; at: number }
   /** Code that has no operation here yet: the Rust of it. */
   | { op: 'rust'; code: string }
 
@@ -187,6 +190,19 @@ export interface Answer {
   status: Value | undefined
   /** The headers that the code names, each once and in small letters. */
   headers: readonly { readonly name: string; readonly value: Value }[]
+  at: number
+}
+
+/** `ctx.cookies.set(name, value, options)` and `ctx.cookies.delete(name, options)`, for a target with types. */
+export interface SetCookie {
+  op: 'setCookie'
+  name: string
+  /** The value, of which a cookie that is deleted has none. */
+  value: Value | undefined
+  /** Its `maxAge`, where the code works it out. */
+  maxAge: Value | undefined
+  /** The rest of the header, from its first `;` on. */
+  rest: string
   at: number
 }
 
