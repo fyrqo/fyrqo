@@ -53,7 +53,7 @@ impl Server {
         {
             return Some(To::File(Box::new(file)));
         }
-        all.app.search(method, path, headers, |path| self.may_answer(path)).map(To::App)
+        all.app.search(method, path, |path| self.may_answer(path)).map(To::App)
     }
 
     /// Whether the server itself may have an answer at `path`.
@@ -121,18 +121,20 @@ impl Server {
         if self.is_too_large(&parts.headers) {
             return self.closing(too_large(self.limit), false);
         }
-        let (route, params) = match to {
-            To::App(Goal::Route(route, params)) => (route, params),
-            // Nobody reads the body of the others.
+        let to = match to {
+            // Nobody reads its body.
             To::File(answer) => return self.closing(*answer, false),
-            To::App(Goal::Nothing) => {
-                let nothing = self.straight.get().and_then(|all| all.app.nothing());
-                return self.closing(nothing.unwrap_or_else(|| fyrqo::text("Not Goal", 404)), false);
-            }
+            To::App(goal) => goal,
         };
         let exceeded = self.counted(&mut body);
         // The app reads the request in the call: a panic there is one of the app as well.
-        let mut response = unless_panic(async { route.answer(parts, body, scheme, platform, params).await }).await;
+        let answer = async {
+            match to {
+                Goal::Route(route, params) => route.answer(parts, body, scheme, platform, params).await,
+                Goal::Nothing(nothing) => nothing.answer(parts, body, scheme, platform).await,
+            }
+        };
+        let mut response = unless_panic(answer).await;
         if exceeded.is_some_and(|e| e.load(Ordering::SeqCst)) {
             response = too_large(self.limit);
         }
@@ -185,53 +187,33 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Which of these find nothing without a closer look: `accept` is what the visitor takes.
-    fn nothing(app: fyrqo::app::AppBuilder, options: &str, accept: &str) -> String {
+    /// Which of these find nothing without a closer look.
+    fn nothing(app: fyrqo::app::AppBuilder, options: &str) -> String {
         let server = Server::new(Arc::new(app.build().unwrap()), ServeOptions::from_json(options).unwrap());
-        let mut headers = http::HeaderMap::new();
-        headers.insert("accept", accept.parse().unwrap());
+        let headers = http::HeaderMap::new();
         let odd = ["/n%61", "/n/", "/n//a", "/n/../a", "/.n", "/n;a", "/_fyrqo/ch/a", "/_fyrqo/jobs/cron"];
         let paths = ["/a", "/of/x", "/file.txt", "/_fyrqo/health", "/n", "/n/a", "/n.txt"].into_iter().chain(odd);
         let to = |path: &&str| server.straight_way(&Method::GET, path, &headers);
         paths
-            .filter(|path| matches!(to(path), Some(super::To::App(super::Goal::Nothing))))
+            .filter(|path| matches!(to(path), Some(super::To::App(super::Goal::Nothing(_)))))
             .collect::<Vec<_>>()
             .join(" ")
     }
 
     #[test]
-    fn an_address_without_anything_gets_the_ready_answer() {
-        assert_eq!(nothing(app(), r#"{"health":true}"#, "*/*"), "/n /n/a /n.txt");
-        // A browser gets the error page.
-        assert_eq!(nothing(app(), "{}", "text/html,*/*"), "");
+    fn an_address_without_anything_goes_straight_to_its_404() {
+        assert_eq!(nothing(app(), r#"{"health":true}"#), "/n /n/a /n.txt");
+        let slash = app().options(serde_json::from_str(r#"{"trailingSlash":"always"}"#).unwrap());
+        // A name with an ending never gets a slash.
+        assert_eq!(nothing(slash, "{}"), "/n.txt");
         let dir = std::env::temp_dir().join(format!("fyrqo-nothing-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("n")).unwrap();
         let options = format!(r#"{{"static":{{"dir":{:?}}}}}"#, dir.display().to_string());
         // The disk says whether there is a file of this name by now.
-        assert_eq!(nothing(app(), &options, "*/*"), "/n /n/a");
+        assert_eq!(nothing(app(), &options), "/n /n/a");
         std::fs::write(dir.join("n/a.html"), "a page").unwrap();
-        assert_eq!(nothing(app(), &options, "*/*"), "/n");
+        assert_eq!(nothing(app(), &options), "/n");
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// A new reason belongs here and in `Inner::nothing_here`.
-    #[test]
-    fn the_ready_answer_is_for_apps_where_it_is_the_same_everywhere() {
-        for options in [
-            r#"{"dev":true}"#,
-            r#"{"etag":true}"#,
-            r#"{"cors":{"origins":["https://other.test"]}}"#,
-            r#"{"headers":[{"path":"/n","set":{"x-rule":"1"}}]}"#,
-            r#"{"headers":[{"path":"/*","set":{"content-security-policy":"script-src 'nonce-{fyrqo}'"}}]}"#,
-            r#"{"rules":[{"path":"/n","rules":{"timeout":1000}}]}"#,
-            r#"{"trailingSlash":"always"}"#,
-        ] {
-            let left = nothing(app().options(serde_json::from_str(options).unwrap()), "{}", "*/*");
-            // A name with an ending never gets a slash.
-            assert_eq!(left, if options.contains("always") { "/n.txt" } else { "" }, "{options}");
-        }
-        let everywhere = r#"{"headers":[{"path":"/*","set":{"x-rule":"1"}}]}"#;
-        assert_eq!(nothing(app().options(serde_json::from_str(everywhere).unwrap()), "{}", "*/*"), "/n /n/a /n.txt");
     }
 
     /// A server that does something with each request or answer. A new reason belongs here and in

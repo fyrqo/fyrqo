@@ -22,7 +22,7 @@ pub(crate) use routing::Found;
 pub(crate) use ruled::AnsweredBy;
 pub use ruled::rule_set;
 #[doc(hidden)]
-pub use straight::{Direct, Goal, Straight};
+pub use straight::{Direct, Goal, Nothing, Straight};
 
 use crate::Render;
 #[cfg(feature = "renderer")]

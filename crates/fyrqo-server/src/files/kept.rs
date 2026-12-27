@@ -8,7 +8,7 @@ use http::HeaderMap;
 use std::collections::HashMap;
 use std::fs::Metadata;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -18,8 +18,14 @@ const MOST: usize = 32 * 1024 * 1024;
 const BESIDE: usize = 1024;
 /// A file that has just changed may change again without another time on it: the clocks of some disks count in seconds.
 const SETTLED: Duration = if cfg!(test) { Duration::from_millis(40) } else { Duration::from_secs(3) };
-/// A disk that needs longer to tell of a file is asked from the threads that may wait.
-const SLOW: Duration = Duration::from_millis(2);
+/// A look at the disk that takes longer held a thread that others wait for.
+const LATE: Duration = Duration::from_millis(2);
+/// How much one such look counts, where each other one takes 1 off, and how much is too much. A busy machine may stop a
+/// thread in the middle of any look; only a slow disk makes several of a hundred late.
+const LATE_COUNTS: u32 = 100;
+const TOO_LATE: u32 = 3 * LATE_COUNTS;
+/// For so long a slow disk is then asked from the threads that may wait.
+const REST: Duration = Duration::from_secs(60);
 
 /// Which version of which file: any change to it changes this, also one that keeps its size and its date.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,14 +95,21 @@ impl Files {
 /// Each thread has its own (`fyrqo::near`), so none waits for another.
 pub(crate) struct Kept {
     near: Box<[Mutex<Files>]>,
-    slow: AtomicBool,
+    late: AtomicU32,
+    /// Until when nothing is taken from here, in milliseconds after `began`.
+    rests: AtomicU64,
+    began: Instant,
 }
 
 impl Default for Kept {
     fn default() -> Kept {
         let near = (0..fyrqo::near::copies()).map(|_| Mutex::default()).collect();
-        Kept { near, slow: AtomicBool::new(false) }
+        Kept { near, late: AtomicU32::new(0), rests: AtomicU64::new(0), began: Instant::now() }
     }
+}
+
+fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 
 impl Kept {
@@ -106,7 +119,7 @@ impl Kept {
 
     /// The answer to a GET for all of the file at `path`, when it was kept and the disk has no other one by now.
     pub fn get(&self, path: &str) -> Option<Response> {
-        if self.slow.load(Ordering::Relaxed) {
+        if self.is_resting() {
             return None;
         }
         let mut files = self.here();
@@ -124,10 +137,30 @@ impl Kept {
     fn version_of(&self, file: &Path) -> Option<Version> {
         let asked = Instant::now();
         let version = std::fs::metadata(file).ok().and_then(|meta| Version::of(&meta));
-        if asked.elapsed() > SLOW {
-            self.slow.store(true, Ordering::Relaxed);
-        }
+        self.took(asked.elapsed());
         version
+    }
+
+    fn took(&self, time: Duration) {
+        let late = self.late.load(Ordering::Relaxed);
+        if time > LATE {
+            self.late.store(late + LATE_COUNTS, Ordering::Relaxed);
+            if late + LATE_COUNTS >= TOO_LATE {
+                self.late.store(0, Ordering::Relaxed);
+                self.rests.store(self.now() + millis(REST), Ordering::Relaxed);
+            }
+        } else if late > 0 {
+            self.late.store(late - 1, Ordering::Relaxed);
+        }
+    }
+
+    fn is_resting(&self) -> bool {
+        let until = self.rests.load(Ordering::Relaxed);
+        until > 0 && self.now() < until
+    }
+
+    fn now(&self) -> u64 {
+        millis(self.began.elapsed())
     }
 
     /// Keeps an answer that says it may be.
@@ -135,7 +168,7 @@ impl Kept {
         let Some(Keep(version)) = answer.extensions_mut().remove::<Keep>() else { return };
         let (Some(file), Body::Full(bytes)) = (answer.extensions().get::<WholeFile>(), answer.body()) else { return };
         let (size, most) = (size_of(path, bytes), MOST / self.near.len());
-        if self.slow.load(Ordering::Relaxed) || size > most / 4 || !version.is_older_than(SETTLED) {
+        if self.is_resting() || size > most / 4 || !version.is_older_than(SETTLED) {
             return;
         }
         let one = One { version, headers: answer.headers().clone(), bytes: bytes.clone(), file: file.clone() };
@@ -256,12 +289,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_disk_that_was_slow_is_not_asked_here_again() {
+    async fn only_a_disk_that_is_slow_again_and_again_is_left_alone_for_a_while() {
         let folder = Folder::new("slow");
         folder.write("a.txt", "one");
         settle().await;
         assert_eq!((folder.ask("/a.txt").await.1, folder.ask("/a.txt").await.1), (false, true));
-        folder.2.slow.store(true, Ordering::Relaxed);
+        let kept = &folder.2;
+        // A machine that stops a thread now and then.
+        for _ in 0..20 {
+            kept.took(LATE * 2);
+            (0..100).for_each(|_| kept.took(LATE / 2));
+        }
+        assert!(folder.ask("/a.txt").await.1);
+        (0..3).for_each(|_| kept.took(LATE * 2));
         assert_eq!((folder.ask("/a.txt").await.1, folder.ask("/a.txt").await.1), (false, false));
+        // The time is over.
+        kept.rests.store(1, Ordering::Relaxed);
+        assert!(folder.ask("/a.txt").await.1);
     }
 }

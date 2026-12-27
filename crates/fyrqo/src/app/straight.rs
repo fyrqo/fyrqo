@@ -35,7 +35,8 @@ pub struct Straight {
     places: HashMap<Box<str>, Places, crate::near::Quick>,
     /// Those that a path is matched with, by the address of their `Arc`. `None` when none goes straight.
     searched: Option<(Arc<Inner>, HashMap<usize, Places>)>,
-    nothing: Option<Nothing>,
+    nothing: Box<[OnceLock<Arc<Nothing>>]>,
+    pages: bool,
 }
 
 /// What a request finds.
@@ -43,16 +44,18 @@ pub struct Straight {
 pub enum Goal {
     /// The route, and its parameters if it has any.
     Route(Arc<Direct>, Option<Box<Params>>),
-    /// No route: [`Straight::nothing`] is the answer.
-    Nothing,
+    /// No route.
+    Nothing(Arc<Nothing>),
 }
 
-/// The answer where no route is.
-struct Nothing {
-    /// A browser gets a page.
+/// The answer where no route is. Each thread has its own, as in [`Known`].
+#[doc(hidden)]
+pub struct Nothing {
+    app: Arc<Inner>,
+    services: Arc<crate::ctx::Services>,
+    /// For everybody but a browser, which gets a page where the app has some: only where it is the same at each address.
+    ready: Option<http::Response<bytes::Bytes>>,
     pages: bool,
-    /// As in [`Known`].
-    copies: Box<[OnceLock<Option<http::Response<bytes::Bytes>>>]>,
 }
 
 /// One route and method, and what its requests take along. Each thread that answers one makes its own copy
@@ -74,14 +77,8 @@ impl Straight {
     }
 
     /// What `path` leads to where [`Straight::at`] knows nothing, with one search. `None` for a request that needs a
-    /// closer look. `own`: whether the server may answer there itself. `headers` has one line for each.
-    pub fn search(
-        &self,
-        method: &Method,
-        path: &str,
-        headers: &http::HeaderMap,
-        own: impl FnOnce(&str) -> bool,
-    ) -> Option<Goal> {
+    /// closer look. `own`: whether the server may answer there itself.
+    pub fn search(&self, method: &Method, path: &str, own: impl FnOnce(&str) -> bool) -> Option<Goal> {
         let (app, places) = self.searched.as_ref()?;
         if !app.is_plain(path) || own(path) {
             return None;
@@ -90,8 +87,10 @@ impl Straight {
             let route = self.of(places.get(&Arc::as_ptr(route).addr())?, method)?;
             return Some(Goal::Route(route, Some(Box::new(params))));
         }
-        let page = self.nothing.as_ref()?.pages && super::wants_html(headers);
-        (method == Method::GET && !page).then_some(Goal::Nothing)
+        (method == Method::GET).then(|| {
+            let make = || Arc::new(Nothing::new(app, self.pages));
+            Goal::Nothing(self.nothing[crate::near::place() % self.nothing.len()].get_or_init(make).clone())
+        })
     }
 
     fn of(&self, places: &Places, method: &Method) -> Option<Arc<Direct>> {
@@ -111,17 +110,6 @@ impl Straight {
                 self.routes.len() - 1
             })
         })
-    }
-
-    /// The answer where no route is.
-    pub fn nothing(&self) -> Option<Response> {
-        let ((app, _), Nothing { pages, copies }) = (self.searched.as_ref()?, self.nothing.as_ref()?);
-        let copy = &copies[crate::near::place() % copies.len()];
-        let ready = copy.get_or_init(|| app.nothing_here(*pages)).as_ref()?;
-        let mut answer = Response::new(Body::Full(ready.body().clone()));
-        *answer.status_mut() = ready.status();
-        *answer.headers_mut() = ready.headers().clone();
-        Some(answer)
     }
 
     /// Without the paths that the server may answer itself.
@@ -190,7 +178,7 @@ impl App {
         let pages = app.pages_served(platform);
         #[cfg(not(feature = "renderer"))]
         let pages = false;
-        all.nothing = app.nothing_here(pages).map(|_| Nothing { pages, copies: copies() });
+        (all.nothing, all.pages) = (copies(), pages);
         Some(all)
     }
 }
@@ -241,7 +229,9 @@ impl Direct {
         platform: Arc<dyn Platform>,
         params: Option<Box<Params>>,
     ) -> impl Future<Output = Response> + use<> {
-        let mut ctx = self.context(parts, body, scheme, platform.clone());
+        let mut ctx = self.app.straight_context(parts, body, scheme, platform.clone(), &self.services);
+        ctx.route_id = Some(self.id.clone());
+        ctx.answered_as = Some(self.by.clone());
         if let Some(params) = params {
             ctx.params = *params;
         }
@@ -256,22 +246,55 @@ impl Direct {
             super::answer::on(platform, app.finished_straight(&ctx, by, answer))
         }
     }
+}
 
-    fn context(&self, parts: Parts, body: Body, scheme: &str, platform: Arc<dyn Platform>) -> Ctx {
+impl Nothing {
+    fn new(app: &Arc<Inner>, pages: bool) -> Nothing {
+        Nothing { app: app.clone(), services: app.services_here().clone(), ready: app.nothing_here(pages), pages }
+    }
+
+    /// As [`Direct::answer`].
+    pub async fn answer(&self, parts: Parts, body: Body, scheme: &str, platform: Arc<dyn Platform>) -> Response {
+        if let Some(ready) = self.ready.as_ref().filter(|_| !(self.pages && super::wants_html(&parts.headers))) {
+            let mut answer = Response::new(Body::Full(ready.body().clone()));
+            *answer.status_mut() = ready.status();
+            *answer.headers_mut() = ready.headers().clone();
+            return answer;
+        }
+        Box::pin(self.made(parts, body, scheme, platform)).await
+    }
+
+    async fn made(&self, parts: Parts, body: Body, scheme: &str, platform: Arc<dyn Platform>) -> Response {
         let app = &self.app;
-        crate::platform::adopt(&platform);
-        let host = header_str(&parts.headers, header::HOST).unwrap_or("localhost");
-        let url = Url::new(scheme, host, super::answer::target(&parts));
-        let mut ctx = app.context_in(parts, url, body, platform, self.services.clone());
-        ctx.nonce = app.headers.get().nonce();
-        ctx.route_id = Some(self.id.clone());
-        ctx.answered_as = Some(self.by.clone());
-        ctx.sent = app.beside.is_some().then(crate::beside::Sent::default);
-        ctx
+        let ctx = Arc::new(app.straight_context(parts, body, scheme, platform.clone(), &self.services));
+        let kept = app.kept(&ctx, ctx.headers.contains_key(&super::NAV).then(|| ctx.url.origin()));
+        let answer = {
+            let _sent = crate::beside::OnceSent(ctx.sent.clone());
+            let work = std::pin::pin!(app.answer_elsewhere(crate::not_found(), ctx));
+            crate::platform::scope(platform.clone(), work).await
+        };
+        super::answer::on(platform, app.finished_by_visitor(kept, answer))
     }
 }
 
 impl Inner {
+    fn straight_context(
+        &self,
+        parts: Parts,
+        body: Body,
+        scheme: &str,
+        platform: Arc<dyn Platform>,
+        services: &Arc<crate::ctx::Services>,
+    ) -> Ctx {
+        crate::platform::adopt(&platform);
+        let host = header_str(&parts.headers, header::HOST).unwrap_or("localhost");
+        let url = Url::new(scheme, host, super::answer::target(&parts));
+        let mut ctx = self.context_in(parts, url, body, platform, services.clone());
+        ctx.nonce = self.headers.get().nonce();
+        ctx.sent = self.beside.is_some().then(crate::beside::Sent::default);
+        ctx
+    }
+
     /// What goes on the answer of a route that was known before.
     fn finished_straight(&self, ctx: &Ctx, by: &AnsweredBy, mut answer: Response) -> Response {
         let own = ctx.shared.made().is_some_and(|shared| shared.own.load(Relaxed));
@@ -309,10 +332,10 @@ mod tests {
 
     fn straight(app: AppBuilder, platform: &dyn crate::Platform) -> String {
         let all = app.build().unwrap().straight(platform).expect("an app that has started");
-        let (mut found, none) = (Vec::new(), http::HeaderMap::new());
+        let mut found = Vec::new();
         for path in ["/a", "/b", "/b/", "/of/[name]", "/of/x", "/%61", "/page", "/both"] {
             for method in [Method::GET, Method::HEAD, Method::POST, Method::PUT, Method::OPTIONS] {
-                let goal = all.at(&method, path).unwrap_or_else(|| all.search(&method, path, &none, |_| false));
+                let goal = all.at(&method, path).unwrap_or_else(|| all.search(&method, path, |_| false));
                 if matches!(goal, Some(Goal::Route(..))) {
                     found.push(format!("{method} {path}"));
                 }
@@ -354,6 +377,25 @@ mod tests {
             ),
         ] {
             assert_eq!(straight(app, &none), "", "{reason}");
+        }
+    }
+
+    /// A new reason belongs here and in `Inner::nothing_here`.
+    #[test]
+    fn an_answer_is_ready_where_it_is_the_same_at_every_address() {
+        let ready = |json: &str| {
+            let app = app().options(serde_json::from_str(json).unwrap()).build().unwrap();
+            app.inner.nothing_here(true).is_some()
+        };
+        assert!(ready("{}") && ready(r#"{"headers":[{"path":"/*","set":{"x-rule":"1"}}]}"#));
+        for options in [
+            r#"{"etag":true}"#,
+            r#"{"cors":{"origins":["https://other.test"]}}"#,
+            r#"{"headers":[{"path":"/n","set":{"x-rule":"1"}}]}"#,
+            r#"{"headers":[{"path":"/*","set":{"content-security-policy":"script-src 'nonce-{fyrqo}'"}}]}"#,
+            r#"{"rules":[{"path":"/n","rules":{"timeout":1000,"from":{"timeout":"c"}}}]}"#,
+        ] {
+            assert!(!ready(options), "{options}");
         }
     }
 }

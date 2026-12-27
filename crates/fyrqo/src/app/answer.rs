@@ -77,8 +77,7 @@ impl App {
             Some(to) => redirect(&to, 308),
             None => inner.handle(ctx).await,
         };
-        let visitor = Visitor { own: kept.shared.own.load(Relaxed), ..Visitor::default() };
-        inner.finished(kept, answer, &visitor)
+        inner.finished_by_visitor(kept, answer)
     }
 
     /// The same for an app with sessions: the visitor's is read before, and written back with the answer.
@@ -382,6 +381,12 @@ impl Inner {
             }
         }
         (answer, visitor)
+    }
+
+    /// [`Inner::finished`] without a session.
+    pub(super) fn finished_by_visitor(&self, kept: Kept, answer: Response) -> Response {
+        let visitor = Visitor { own: kept.shared.own.load(Relaxed), ..Visitor::default() };
+        self.finished(kept, answer, &visitor)
     }
 
     /// What goes on every answer, whoever gave it.
