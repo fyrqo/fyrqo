@@ -191,7 +191,7 @@ const over = (res: NodeResponse): boolean => (res.stream ?? res).destroyed
 
 /**
  * Waits until the client has taken what was written. One that takes nothing for `limit` milliseconds (0: no limit)
- * loses its connection, over HTTP/2 the stream. Node counts from the last byte that went out, also within one piece.
+ * loses its connection, over HTTP/2 the stream.
  */
 function taken(res: NodeResponse, limit: number): Promise<void> {
   return new Promise((resolve) => {
@@ -215,9 +215,12 @@ function taken(res: NodeResponse, limit: number): Promise<void> {
   })
 }
 
-/** Writes a part of a body, and waits until the client has taken it. */
+/**
+ * Writes a part of a body, and waits until the client has taken it. In pieces on Bun too: its `node:http` counts the
+ * time limit from the last write, where Node counts from the last byte, so one large write would end a slow download.
+ */
 async function writePiece(res: NodeResponse, value: Uint8Array, limit: number): Promise<void> {
-  const piece = res.stream ? PIECE : value.length
+  const piece = res.stream || 'Bun' in globalThis ? PIECE : value.length
   for (let at = 0; at < value.length && !over(res); at += piece)
     if (!res.write(value.subarray(at, at + piece))) await taken(res, limit)
 }
