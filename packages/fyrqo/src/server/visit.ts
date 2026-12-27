@@ -16,10 +16,10 @@ import type { HookContext } from './app-types.ts'
 import { waitUntil } from './cache.ts'
 import { createCookies } from './cookies.ts'
 import type { I18nRuntime } from './i18n.ts'
-import { envReader, noJobs } from './jobs.ts'
+import { envReader } from './jobs.ts'
 import { clientAddress, requestIdOf, type requestObservers } from './request-context.ts'
 import { withHeaders } from './responses.ts'
-import { type LoadedSession, noSession } from './session.ts'
+import type { LoadedSession } from './session.ts'
 
 export type Resolution = ReturnType<I18nRuntime['resolveLocale']>
 
@@ -65,6 +65,15 @@ export interface AnsweredBy {
   headers: readonly Spec.HeaderRule[]
 }
 
+/** Tells `handleError` and the log what a transport (an event stream, an RPC) of the route could not do. */
+export const transportFailed = (
+  report: VisitHost['report'],
+  ctx: HookContext,
+  error: unknown,
+  where: 'request' | 'stream',
+): void =>
+  report(error, ctx, where, 500, where === 'stream' ? 'Event stream failed' : 'RPC handler failed')
+
 export class Visit {
   readonly request: Request
   readonly platform: unknown
@@ -94,6 +103,8 @@ export class Visit {
   waitFor: Promise<unknown>[] | undefined
   /** The context made of this visit: what reports an error of its deferred work. */
   ctx: HookContext | undefined
+  /** The context its route got: what a transport of the route reports with. */
+  routed: HookContext | undefined
   private readonly host: VisitHost
   private address: URL | undefined
   /** What the app put in place of `ctx.url`. */
@@ -159,11 +170,15 @@ export class Visit {
     })
     return this.jar
   }
-  session(): Router.Session {
-    return this.loaded ? this.loaded.session : noSession
+  /** `ctx.session`; `undefined` in an app without sessions. */
+  get session(): (() => Router.Session) | undefined {
+    const { loaded } = this
+    return loaded && (() => loaded.session)
   }
-  jobs(): Jobs {
-    return this.host.jobs ? this.host.jobs.client(this.platform, this.requestId()) : noJobs
+  /** `ctx.jobs`; `undefined` in an app without jobs, whose requests all have the same. */
+  get jobs(): (() => Jobs) | undefined {
+    const { jobs } = this.host
+    return jobs && (() => jobs.client(this.platform, this.requestId()))
   }
   audit(event: string, details: Record<string, unknown> = {}): void {
     const ip = clientAddress(this.request, this.platform) ?? null
@@ -186,6 +201,10 @@ export class Visit {
       this.waitFor.push(run)
     }
     waitUntil(this.platform, run)
+  }
+  /** What a transport of the route could not do. */
+  transportFailed(error: unknown, where: 'request' | 'stream'): void {
+    if (this.routed) transportFailed(this.host.report, this.routed, error, where)
   }
   /** The answer to a host's (or an outside scheduler's) cron tick, when the app has jobs and the secret is set. */
   cron(): Response | Promise<Response> | undefined {

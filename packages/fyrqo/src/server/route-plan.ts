@@ -72,7 +72,8 @@ export interface PlanParts {
   headerRules: readonly Spec.HeaderRule[]
   elsewhere: ReturnType<typeof answerElsewhere>
   cache: Pick<ReturnType<typeof routeCache>, 'cached' | 'cachedRoute'>
-  withCodecs: (ctx: HookRequestContext) => HookRequestContext
+  /** Gives a context the app's codecs, when it has some. */
+  readBodies: ((ctx: HookRequestContext) => void) | undefined
   retry: ReturnType<NonNullable<BuiltinCode['idempotency']>['replays']> | undefined
 }
 
@@ -264,7 +265,7 @@ function appSteps(
 
 /** The endpoint's answer. `gated`: somebody may be refused before it. */
 function endpointAnswer(
-  { pages: { app }, cache: { cached, cachedRoute }, withCodecs, retry }: PlanParts,
+  { pages: { app }, cache: { cached, cachedRoute }, readBodies, retry }: PlanParts,
   route: RouteDef,
   { rules, versioned }: Asked,
   endpoint: EndpointModule,
@@ -274,7 +275,8 @@ function endpointAnswer(
   // An endpoint `api.version` picked is answered for this request alone: the cache keys on the URL.
   const caches = !versioned && rules.revalidate !== undefined
   return ({ visit, ctx }) => {
-    withCodecs(ctx)
+    visit.routed = ctx
+    readBodies?.(ctx)
     const { headers } = visit
     const entry = caches && cachedRoute(route, ctx, headers.all, endpoint, rules, gated)
     if (entry) return cached.serve(entry, ctx, headers.all)

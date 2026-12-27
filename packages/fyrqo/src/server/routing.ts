@@ -41,7 +41,7 @@ export function routeFinder(app: App, isServed: (path: string, platform: unknown
   }
   /** The built-in page a GET at `path` gets. */
   const builtin = (request: Request, path: string) => {
-    const page = builtins.get(path)
+    const page = builtins.size > 0 ? builtins.get(path) : undefined
     return page && (request.method === 'GET' || request.method === 'HEAD') ? page : undefined
   }
   const versionOf = (request: Request, path: string, platform: unknown): Found | null => {

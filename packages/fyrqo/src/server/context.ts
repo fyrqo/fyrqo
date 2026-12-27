@@ -12,7 +12,9 @@ import {
 } from '#router'
 import type { HookContext } from './app-types.ts'
 import { headerSetter } from './cookies.ts'
+import { noJobs } from './jobs.ts'
 import { platformTls } from './platform.ts'
+import { noSession } from './session.ts'
 
 /** `ctx.route` where no route matched. */
 export const NO_ROUTE: RouteInfo = Object.freeze({ id: null })
@@ -31,9 +33,10 @@ export interface ContextParts {
   headers: Pick<Headers, 'append' | 'set'>
   locale: string
   cookies: () => Cookies
-  session: () => Session
+  /** None in an app without sessions, and without jobs: its contexts all have the same. */
+  session?: (() => Session) | undefined
   requestId: () => string
-  jobs: () => Jobs
+  jobs?: (() => Jobs) | undefined
 }
 
 /** `ctx` before its route is known. */
@@ -42,7 +45,7 @@ export function requestContext(
   stores: ContextStores,
   channels: ServerChannels,
 ): HookContext {
-  return {
+  const ctx: HookContext = {
     request: of.request,
     // Made when used, like the parts below: routing goes by the path alone.
     get url() {
@@ -72,17 +75,18 @@ export function requestContext(
     get cookies() {
       return of.cookies()
     },
-    // Read when used: a request that never touches its session makes none.
-    get session() {
-      return of.session()
-    },
+    session: noSession,
     get requestId() {
       return of.requestId()
     },
-    get jobs() {
-      return of.jobs()
-    },
+    jobs: noJobs,
   }
+  // Read when used: a request that never touches its session makes none.
+  const { session, jobs } = of
+  if (session)
+    Object.defineProperty(ctx, 'session', { configurable: true, enumerable: true, get: session })
+  if (jobs) Object.defineProperty(ctx, 'jobs', { configurable: true, enumerable: true, get: jobs })
+  return ctx
 }
 
 /** The context of a request, once its route is known: the same object, as a copy would read every getter on it. */

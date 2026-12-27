@@ -74,7 +74,13 @@ import { securityCode } from './security.ts'
 import { type LoadedSession, sessionsCode } from './session.ts'
 import { Starting } from './starting.ts'
 import { isUpgrade } from './upgrade.ts'
-import { type AnsweredBy, type Resolution, Visit, type VisitHost } from './visit.ts'
+import {
+  type AnsweredBy,
+  type Resolution,
+  transportFailed,
+  Visit,
+  type VisitHost,
+} from './visit.ts'
 import { ownAnswer } from './visitor.ts'
 import { joinWorkers } from './workers.ts'
 
@@ -154,17 +160,14 @@ export function createAppHandler(app: App): Handler {
   const channelsFor = appChannels(app, pubsub)
   // `codecs` in src/hooks.ts: checked now, bound to each endpoint's context (`route()` reads bodies with them).
   const codecs = app.hooks?.codecs === undefined ? undefined : checkCodecs(app.hooks.codecs)
+  const readBodies =
+    codecs &&
+    ((ctx: RequestContext): void =>
+      bindCodecs(ctx, requestCodecs(codecs, ctx.request, { json, buffered })))
+  /** For the render of a copy that everybody gets, which is no request at work. */
   const withCodecs = <C extends RequestContext>(ctx: C): C => {
-    bindErrors(ctx.request, (error, where) =>
-      report(
-        error,
-        ctx,
-        where,
-        500,
-        where === 'stream' ? 'Event stream failed' : 'RPC handler failed',
-      ),
-    )
-    if (codecs) bindCodecs(ctx, requestCodecs(codecs, ctx.request, { json, buffered }))
+    bindErrors(ctx.request, (error, where) => transportFailed(report, ctx, error, where))
+    readBodies?.(ctx)
     return ctx
   }
   const jobs = appJobs({
@@ -253,7 +256,7 @@ export function createAppHandler(app: App): Handler {
     headerRules,
     elsewhere,
     cache: { cached, cachedRoute },
-    withCodecs,
+    readBodies,
     retry: code.idempotency?.replays(apiOptions, code.idempotencyTtl),
   })
   const hook = app.hooks?.handle

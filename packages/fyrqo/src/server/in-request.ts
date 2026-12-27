@@ -3,6 +3,7 @@ import { END_KEY, I18N_KEY, SESSION_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } f
 import { type Maybe, unlessFailed, whenHere } from '#config/maybe'
 import type { Scope } from '#core'
 import { hostPlatform } from '#router'
+import { reportsOf } from '#router/codecs'
 import type { App, HookContext } from './app-types.ts'
 import { waitUntil } from './cache.ts'
 import { localeState } from './i18n.ts'
@@ -27,7 +28,7 @@ export interface Asked {
  */
 class RequestScope implements Scope {
   readonly at: Asked
-  private readonly visit: Visit
+  readonly visit: Visit
   /** The map, once something has looked into it. */
   used: Scope['data'] | undefined
   /** What `session`-scoped stores do before the session is written. */
@@ -75,6 +76,12 @@ const current = (): RequestScope | undefined => {
   const scope = requestScope()
   return scope instanceof RequestScope ? scope : undefined
 }
+
+reportsOf((request) => {
+  const visit = current()?.visit
+  if (visit?.routed?.request !== request) return undefined
+  return (error, where) => visit.transportFailed(error, where)
+})
 
 /** The request to `app` that the code at work belongs to: an error that reaches the server finds its own. */
 export function askedOf(app: App): Asked | undefined {

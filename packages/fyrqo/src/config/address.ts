@@ -17,8 +17,20 @@ const isOrigin = (text: string): boolean => {
 /** What `URL` leaves as it is: no escape, no empty segment, and none that begins with a dot. */
 const PLAIN = /^\/(?:[\w~-][\w.~-]*\/)*(?:[\w~-][\w.~-]*)?$/
 
+/** The last address and its path: a server, its files and its app ask for the same one in a row. */
+let last = ''
+let lastPath: string | undefined
+
 /** The path of `href` where `URL` would say the same; `undefined`: ask `URL`, which also says when it is no address. */
 export function plainPath(href: string): string | undefined {
+  if (href !== last) {
+    lastPath = read(href)
+    last = href
+  }
+  return lastPath
+}
+
+function read(href: string): string | undefined {
   const at = href.indexOf('/', 8)
   if (at < 0) return undefined
   if (at !== known.length || !href.startsWith(known)) {
