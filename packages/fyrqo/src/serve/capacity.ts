@@ -2,8 +2,14 @@ import { setImmediate } from 'node:timers'
 import { CAPACITY_LATE, LOOP_TURN } from '#config/defaults'
 import { errorJson } from '#config/http'
 
-/** A request in the queue: hears whether it runs. */
-type Waiting = (runs: boolean) => void
+/** A request in the queue. */
+interface Waiting {
+  request: Pick<Request, 'signal'> | undefined
+  /** Hears whether it runs. */
+  answer: (runs: boolean) => void
+  /** Hears no more of its visitor, once somebody listens for one who leaves. */
+  unwatch?: () => void
+}
 
 /**
  * Admission (RFC 0026): while the server's CPU share is above `1 - reserve`, a new request waits in a bounded
@@ -75,22 +81,33 @@ export class Capacity {
     // The next one to start waits for no slot.
     const next = this.#slow && free ? 1 : 0
     if (this.#closed || this.#waiting.size >= Math.max(this.queue, next)) return false
-    // Not before: on some hosts asking for the signal makes it.
-    const left = request?.signal
-    if (left?.aborted) return false
-    return new Promise<boolean>((resolve) => {
-      const waiting: Waiting = (runs) => {
-        left?.removeEventListener('abort', leave)
-        resolve(runs)
-      }
-      const leave = (): void => {
-        this.#waiting.delete(waiting)
-        resolve(false)
-      }
+    return new Promise<boolean>((answer) => {
+      const waiting: Waiting = { request, answer }
       this.#waiting.add(waiting)
-      left?.addEventListener('abort', leave, { once: true })
+      // On some hosts asking for the signal makes it, for more than the rest of the queue costs: not for a rest, which
+      // is over in a moment.
+      if (!this.#resting) this.#watch(waiting)
       if (next) this.#wake()
     })
+  }
+
+  /** Gives the place of a visitor who leaves to another one. */
+  #watch(waiting: Waiting): void {
+    const left = waiting.request?.signal
+    if (!left || waiting.unwatch) return
+    const leave = (): void => this.#tell(waiting, false)
+    if (left.aborted) leave()
+    else {
+      left.addEventListener('abort', leave, { once: true })
+      waiting.unwatch = () => left.removeEventListener('abort', leave)
+    }
+  }
+
+  /** Takes a request out of the queue. */
+  #tell(waiting: Waiting, runs: boolean): void {
+    this.#waiting.delete(waiting)
+    waiting.unwatch?.()
+    waiting.answer(runs)
   }
 
   /** A request that `admit` let in has finished. */
@@ -102,8 +119,7 @@ export class Capacity {
   /** The server has done what it could before its stop: who still waits is not let in any more. */
   close(): void {
     this.#closed = true
-    for (const refused of this.#waiting) refused(false)
-    this.#waiting.clear()
+    for (const refused of this.#waiting) this.#tell(refused, false)
   }
 
   /** Sets the limit by hand (tests, or a host that measures elsewhere). */
@@ -163,6 +179,7 @@ export class Capacity {
       this.#resting = false
       this.#rested = performance.now()
       this.#wake()
+      for (const waiting of this.#waiting) this.#watch(waiting)
     }
     // It may have run nothing for most of that time: never longer than a turn.
     setImmediate(() => setTimeout(over, Math.min(LOOP_TURN, ran * part)))
@@ -178,9 +195,8 @@ export class Capacity {
     if (this.#resting || this.#running >= this.#limit) return false
     const [next] = this.#waiting
     if (!next) return false
-    this.#waiting.delete(next)
     this.#running++
-    next(true)
+    this.#tell(next, true)
     return true
   }
 

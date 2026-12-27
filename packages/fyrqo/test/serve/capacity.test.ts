@@ -188,6 +188,40 @@ describe('admission (RFC 0026)', () => {
     expect(c.admit()).toBe(false)
   })
 
+  test('who leaves in a rest and has no turn at its end gives the place to another one', async () => {
+    const c = new Capacity(0.1, 2)
+    c.setLimit(1)
+    c.adjust(1)
+    const leaving = new AbortController()
+    const first = c.admit()
+    const second = c.admit({ signal: leaving.signal })
+    // It rests: both wait, and the queue is full.
+    expect([c.running, c.waiting]).toEqual([0, 2])
+    leaving.abort()
+    expect(await first).toBe(true)
+    expect(await second).toBe(false)
+    expect([c.running, c.waiting]).toEqual([1, 0])
+  })
+
+  test('few rests of some milliseconds, not many short ones', async () => {
+    const c = new Capacity(0.1, 1000)
+    c.adjust(1)
+    await c.admit()
+    c.release()
+    let rests = 0
+    const from = performance.now()
+    while (performance.now() - from < 300) {
+      const turn = c.admit()
+      if (turn !== true) rests++
+      await turn
+      c.release()
+      await Bun.sleep(0)
+    }
+    // A tenth of the time, five milliseconds each: one in 50 ms.
+    expect(rests).toBeGreaterThan(0)
+    expect(rests).toBeLessThanOrEqual(7)
+  })
+
   test('requests that take turns are held back by the limit, without rests', () => {
     const c = new Capacity(0.1, 100)
     for (let i = 0; i < 10; i++) c.admit()
