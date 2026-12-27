@@ -100,6 +100,7 @@ export function esc(value: unknown, marks = true): string {
   const at = counter++
   // The usual case. There is nothing in a text that could need a place in the tree.
   if (typeof value === 'string') return escapeHtml(value)
+  if (typeof value === 'number') return String(value)
   enter()
   const outer = path
   slot = at
@@ -119,6 +120,7 @@ function shown(value: unknown, marks: boolean): string {
     const mark = marksOf.get(v)
     if (mark) return mark[0] + esc(v, false) + mark[1]
   }
+  if (v instanceof SSRNode) return filled(v.t)
   const waits = isThenable(v)
   if (waits || v instanceof Late) {
     const after = late()
@@ -134,7 +136,6 @@ function shown(value: unknown, marks: boolean): string {
     if (s.status === 'rejected') throw s.error
     return ''
   }
-  if (v instanceof SSRNode) return filled(v.t)
   if (Array.isArray(v)) {
     let out = ''
     for (const item of v) out += esc(item, marks)
