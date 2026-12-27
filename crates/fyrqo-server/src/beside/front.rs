@@ -339,6 +339,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_program_keeps_its_connection_and_says_who_asks() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (started, dir) =
+            front("echo \"$FYRQO_BEHIND\" > \"$(dirname \"$0\")/at\"; echo 'fyrqo listens on 4321'; exec sleep 60");
+        let app = crate::FetchFn(|request: fyrqo::Request, platform: Arc<dyn fyrqo::Platform>| async move {
+            let sent = request.headers().contains_key(d::PEER_HEADER);
+            fyrqo::text(format!("{:?} {sent}!", platform.client_address()), 200)
+        });
+        let limits = crate::spec::LimitOptions { keep_alive_timeout: Some(1), ..Default::default() };
+        let options = ServeOptions { port: Some(0), host: Some("127.0.0.1".into()), limits, ..ServeOptions::default() };
+        let file = Some(started.file.clone());
+        let running = crate::host::serve_behind(file, Arc::new(app), options, Vec::new()).await.unwrap();
+        assert_eq!((running.addr.port(), running.addresses.len()), (4321, 1));
+
+        let folder = std::fs::read_to_string(dir.join("at")).unwrap();
+        let mut connection = tokio::net::UnixStream::connect(Path::new(folder.trim()).join("0")).await.unwrap();
+        for (peer, seen) in [("x-fyrqo-peer: 192.0.2.7\r\n", "Some(\"192.0.2.7\") false!"), ("", "None false!")] {
+            connection.write_all(format!("GET / HTTP/1.1\r\nhost: a\r\n{peer}\r\n").as_bytes()).await.unwrap();
+            let mut answer = Vec::new();
+            while !answer.ends_with(b"!") {
+                assert_ne!(connection.read_buf(&mut answer).await.unwrap(), 0, "the connection has ended");
+            }
+            assert!(String::from_utf8_lossy(&answer).ends_with(seen), "{}", String::from_utf8_lossy(&answer));
+            // Longer than a visitor may be silent.
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        }
+        drop(connection);
+        running.stop().await;
+        assert!(!Path::new(folder.trim()).exists(), "the folder of the socket goes with it");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn one_that_does_not_listen_says_why_and_one_that_does_not_end_is_killed() {
         let (broken, dir) = front("exit 7");
         assert!(broken.start().await.unwrap_err().contains("exit status: 7"));

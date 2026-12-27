@@ -631,7 +631,9 @@ async fn accept_on(
                 };
                 // A token of its own: asking a shared one takes a lock that all connections share.
                 let end = open.end.child_token();
-                let held = shared.connections.as_ref().filter(|_| !endpoint.admin).map(Connections::open);
+                // `limits.connections` counts those of visitors.
+                let visitor = !endpoint.admin && !shared.behind;
+                let held = shared.connections.as_ref().filter(|_| visitor).map(Connections::open);
                 open.tasks.spawn(connection(stream, peer, endpoint.clone(), shared.clone(), (end, held)));
             }
             _ = quit.changed() => break,
@@ -695,7 +697,11 @@ async fn requests(
     h2: bool,
     (end, held): (CancellationToken, Option<Arc<Held>>),
 ) {
-    let limits = shared.limits;
+    let mut limits = shared.limits;
+    if conn.behind {
+        // The program in front keeps its connections. One that ends as a request comes would lose the request.
+        limits.keep_alive = Duration::from_secs(1 << 32);
+    }
     let streams = OpenStreams::new(h2, limits.headers_timeout, limits.keep_alive);
     let leaving = held.as_ref().map(|_| Leaving::default());
     let stream = Flushed { stream, leaving: leaving.clone() };
