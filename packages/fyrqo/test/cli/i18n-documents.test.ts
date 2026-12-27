@@ -84,7 +84,7 @@ export const titles = () => [cards[0], cards[3]].map((c) => resolveMessage(messa
       ),
     )
     const shown = (html: string) =>
-      html.match(/<title>.*?<\/title>|<(h1|b|i)>.*?<\/\1>/g)?.map((s) => s.replace(/<[^>]*>/g, ''))
+      [...html.matchAll(/<(title|h1|b|i)>(.*?)<\/\1>/g)].map(([, , text]) => text)
     expect(shown(page('en.html'))).toEqual(['First steps', 'Go {far}', 'Open', 'First steps,2026'])
     expect(shown(page('fr.html'))).toEqual([
       'Premiers pas',
