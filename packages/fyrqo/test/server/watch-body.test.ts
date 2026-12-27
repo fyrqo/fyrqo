@@ -4,10 +4,11 @@ import { madeOf, noteResponses } from '#config/made'
 import { watchBody } from '../../src/server/platform.ts'
 
 const before = globalThis.Response
-beforeAll(() => noteResponses())
-afterAll(() => {
-  globalThis.Response = before
+let undo = (): void => {}
+beforeAll(() => {
+  undo = noteResponses()
 })
+afterAll(() => undo())
 
 const watched = (response: Response): boolean => {
   let asked = false

@@ -85,6 +85,9 @@ export type { Builtin, ClientManifest, ClientNavigation } from '#spec'
 
 export { etag } from './etag.ts'
 
+/** Why there is no answer at an address without a route. No app sees it, so one serves all: an error is slow to make. */
+const NO_SUCH_ROUTE = notFound()
+
 /**
  * Creates the request handler for an app: a plain `(Request) => Response`, runnable anywhere. Every built-in
  * plugin's code is there, used as the options ask (`cors`, `rateLimit`, `cdn`, `etag`, `security`).
@@ -430,7 +433,7 @@ export function createAppHandler(app: App): Handler {
     }
     if (found) return answerRoute(found, base, visit, routePath)
     remember(visit)
-    return elsewhere(notFound(), base, headers.all, routePath, !hook)
+    return elsewhere(NO_SUCH_ROUTE, base, headers.all, routePath, !hook)
   }
 
   /** Answers with the route that was found: its checks, limits and hooks, and its page or endpoint. */

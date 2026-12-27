@@ -201,8 +201,7 @@ describe('the answer', () => {
 })
 
 test('a text has its type, and a large body its length, however the response is made', async () => {
-  const { Response: before } = globalThis
-  noteResponses(standardText)
+  const undo = noteResponses(standardText)
   try {
     class Own extends Response {}
     // In small letters where another test of this process has loaded the Bun host on Bun 1.4 (`bun-responses.ts`).
@@ -220,7 +219,7 @@ test('a text has its type, and a large body its length, however the response is 
     // 40: its length goes with the body, and is no header that another body could get.
     expect(file).toMatchObject({ bits: 40, length: 2 ** 21, headers: [] })
   } finally {
-    globalThis.Response = before
+    undo()
   }
 })
 

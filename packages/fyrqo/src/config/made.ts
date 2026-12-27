@@ -20,11 +20,11 @@ export const madeOf = (response: Noted): Made | undefined => response[MADE_KEY]
 /**
  * Notes it from now on. Called before the app's modules load, since one of their classes may extend `Response`. The
  * instances are the host's own, as before. `typeOf`: the `Content-Type` of a text that has none, on a host that does not
- * keep it in the headers.
+ * keep it in the headers. What it returns puts the host's own class back (a test does).
  */
-export function noteResponses(typeOf?: (text: string) => string | undefined): void {
+export function noteResponses(typeOf?: (text: string) => string | undefined): () => void {
   const Native = globalThis.Response
-  if (MADE_KEY in Native && !typeOf) return
+  if (MADE_KEY in Native && !typeOf) return () => {}
   const note = <R extends Noted>(response: R, body: unknown): R => {
     if (body instanceof ReadableStream) return response
     response[MADE_KEY] = body instanceof Blob ? body : true
@@ -48,14 +48,12 @@ export function noteResponses(typeOf?: (text: string) => string | undefined): vo
     json: { value: json, writable: true, configurable: true },
     [MADE_KEY]: { value: true },
   })
-  Object.defineProperty(Native.prototype, 'constructor', {
-    value: Response,
-    writable: true,
-    configurable: true,
-  })
-  Object.defineProperty(globalThis, 'Response', {
-    value: Response,
-    writable: true,
-    configurable: true,
-  })
+  const before = Native.prototype.constructor
+  const use = (value: unknown, constructor: unknown): void => {
+    const own = { writable: true, configurable: true }
+    Object.defineProperty(Native.prototype, 'constructor', { ...own, value: constructor })
+    Object.defineProperty(globalThis, 'Response', { ...own, value })
+  }
+  use(Response, Response)
+  return () => use(Native, before)
 }

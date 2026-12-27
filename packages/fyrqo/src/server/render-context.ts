@@ -1,5 +1,6 @@
 import { STATE_KEY } from '#config/keys'
 import type { Scope } from '#core'
+import { CAUGHT } from '#core/flow'
 import type { Owner } from '#core/reactive'
 import type { LateValues } from './late.ts'
 
@@ -104,4 +105,17 @@ export interface Position {
   depth: number
   /** Contexts and `<ErrorBoundary>`s. */
   owner: Owner | null
+}
+
+/** What the nearest `<ErrorBoundary>` around a part that failed shows in its place; nothing without one. */
+export function caught({ path, counter, depth, owner }: Part, error: unknown): Part | undefined {
+  for (let o = owner; o; o = o.owner) {
+    const show = o.context?.get(CAUGHT)
+    if (typeof show !== 'function') continue
+    // It is outside of its boundary: an error of its own goes on to the next one. And its place in the tree is not the
+    // part's: what that one called there is not what it calls.
+    const at = { path: `${path}!`, counter, depth, owner: o.owner }
+    return { ...at, render: () => show(error), pending: new Set() }
+  }
+  return undefined
 }

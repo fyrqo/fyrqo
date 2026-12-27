@@ -23,7 +23,6 @@ import {
   settled,
   untrack,
 } from '#core'
-import { CAUGHT } from '#core/flow'
 import { type Owner, setScopeCarrier } from '#core/reactive'
 import { dataOf, isAnswer } from '#router/answers'
 import { asyncContext } from './async-context.ts'
@@ -33,6 +32,7 @@ import { isData, nothing, serializeProps, warnOfPart } from './island-props.ts'
 import { dropPlaces, fillPlaces, isAsync, keepPlace, Late, type LateValue } from './late.ts'
 import { promisesOf } from './promises.ts'
 import {
+  caught,
   type Deferred,
   type IslandStrategy,
   type Part,
@@ -538,19 +538,6 @@ function attempt(children: () => unknown, instead: (error: unknown) => unknown):
     counter = start.counter + 1
     return new SSRNode(html)
   }
-}
-
-/** What the nearest `<ErrorBoundary>` around a part that failed shows in its place; nothing without one. */
-function caught({ path, counter, depth, owner }: Part, error: unknown): Part | undefined {
-  for (let o = owner; o; o = o.owner) {
-    const show = o.context?.get(CAUGHT)
-    if (typeof show !== 'function') continue
-    // It is outside of its boundary: an error of its own goes on to the next one. And its place in the tree is not the
-    // part's: what that one called there is not what it calls.
-    const at = { path: `${path}!`, counter, depth, owner: o.owner }
-    return { ...at, render: () => show(error), pending: new Set() }
-  }
-  return undefined
 }
 
 /**
