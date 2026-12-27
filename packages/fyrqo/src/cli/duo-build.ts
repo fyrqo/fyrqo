@@ -1,5 +1,5 @@
 /** `fyrqo build --runtime duoryn` (RFC 0046): the server in Duoryn, with the app's JavaScript or its Rust server beside it. */
-import { copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { bunEntry } from '#adapters/utils/bun'
 import { builtEndpoints } from '#adapters/utils/endpoints'
@@ -17,21 +17,21 @@ import { operationSchemas } from '#openapi'
 import { fileTable } from '#serve/duoryn-files'
 import { pagesAhead } from '#server/document'
 import type { Adapter, ResolvedConfig } from './config.ts'
-import { crateFiles } from './crates.ts'
-import { compilerNote } from './duo-compiler.ts'
-import { type BuiltRoutes, duoRoutes, headerNames, type Stay } from './duo-routes.ts'
+import { checkServerCompiler } from './duo-compiler.ts'
+import { type BuiltRoutes, duoRoutes, type Stay } from './duo-routes.ts'
 import { duoryn } from './languages/duoryn.ts'
 import { placeOf } from './languages/hosts.ts'
 import { leads } from './languages/matrix.ts'
 import { builtOptions } from './run-build.ts'
 
-/** Fails where a server in Duoryn does not run, before anything is built. */
-export function checkDuorynServer(config: ResolvedConfig): void {
+/** Fails where a server in Duoryn does not run, or its compiler makes none, before anything is built. */
+export async function checkDuorynServer(config: ResolvedConfig): Promise<void> {
   const why = leads(duoryn, placeOf(config))
   if (why)
     throw new Error(
       `[fyrqo] No server in Duoryn: ${why}. With \`--runtime ts\` or \`--runtime rust\` the app runs there, and its \`.duo\` files in the form that is there for them.`,
     )
+  await checkServerCompiler(config)
 }
 
 /** Packages the build: `index.js` starts the program and answers what it leaves to JavaScript. */
@@ -49,13 +49,6 @@ export const duorynAdapter = (): Adapter => ({
 
 const listed = (stays: readonly Stay[]): string[] =>
   stays.map(({ pattern, why }) => `  ${pattern}: ${why}`)
-
-/** The Rust code of the app's own crates, when a Rust server is behind the program. */
-const cratesBehind = ({ root, backend }: ResolvedConfig): string =>
-  (backend.runtime === 'rust' ? crateFiles(root, backend.crate) : [])
-    .filter((file) => file.endsWith('.rs'))
-    .map((file) => readFileSync(file, 'utf8'))
-    .join('\n')
 
 /** Writes which files of the build `outDir` the program sends, for the Rust server that starts it. */
 export async function writeFileTable(outDir: string): Promise<void> {
@@ -93,7 +86,6 @@ export async function buildDuoryn(
     operations: operationSchemas(app.routes),
     set: headers,
     files,
-    headers: headerNames(readFileSync(join(dir, 'app.js'), 'utf8'), cratesBehind(config)),
     bodyLimit: Math.min(limits?.bodyBytes ?? BODY_LIMIT, DUORYN_BODY_LIMIT),
     timeout: limits?.requestTimeout ?? REQUEST_TIMEOUT,
     paged,
@@ -108,14 +100,10 @@ export async function buildDuoryn(
   const size = (statSync(to).size / 1024).toFixed(0)
   const ms = Math.round(performance.now() - started)
   log(`server in Duoryn → ${relative(config.root, to)} (${size} KB, ${ms} ms)`)
-  const old = await compilerNote(config)
-  if (old) console.warn(`  ${old}`)
   const itself = files ? ', and sends the files of the app' : ''
   log(`Duoryn answers ${server.answers.join(', ') || 'no route itself'}${itself}`)
   if (existsSync(config.channelsDir))
-    log(
-      `The program passes no WebSocket on, so channels go over SSE. Each open stream keeps one of its ${workers} processes busy (\`duoryn.workers\`)`,
-    )
+    log('The program passes no WebSocket on, so channels go over SSE')
   if (around.length)
     log(
       `${rest} answers all routes, as this holds for every request: ${around.join(', ')}. The server in Duoryn only passes them on, so \`--runtime ${config.backend.runtime}\` answers them faster`,

@@ -9,9 +9,9 @@ private const PIECE = 65536
 /// Bytes read at once until the length of the answer is known.
 private const HEAD = 4096
 /// A stream may be silent for as long as a handler may run at all.
-private const LONGEST = 3600000
-/// More connections than workers can hold.
-private const MOST = 1024
+private const LONGEST = 86400000
+/// More connections than requests can hold.
+private const MOST = 4096
 /// How often it tries to connect, and the pause between: two seconds in all.
 private const TRIES = 40
 private const PAUSE = 50
@@ -22,11 +22,11 @@ private fn headEnd(data: Bytes) -> Int {
     return if at < data.len { at + 4 } else { 0 }
 }
 
-private record Head { status: Int, kind: Text, length: Int, chunked: Bool, keep: Bool, names: List<Text>, values: List<Bytes> }
+private record Head { status: Int, kind: Text, length: Int, chunked: Bool, keep: Bool, lines: List<Bytes> }
 
 /// What stands in a head. The answer's length is -1 where it does not say one.
 private fn headOf(data: Bytes) -> Result<Head> {
-    var head = Head { status: 0, kind: "", length: -1, chunked: false, keep: true, names: emptyList<Text>(), values: emptyList<Bytes>() }
+    var head = Head { status: 0, kind: "", length: -1, chunked: false, keep: true, lines: emptyList<Bytes>() }
     var at = data.indexOf("\r\n", 0)
     head.status = parseInt(lossyText(data.slice(9, 12)))?
     at += 2
@@ -44,25 +44,24 @@ private fn headOf(data: Bytes) -> Result<Head> {
             "connection" { if lossyText(value).lower() == "close" { head.keep = false } }
             "content-type" { head.kind = lossyText(value) }
             "keep-alive", "date" { }
-            else {
-                head.names.push(name)
-                head.values.push(value)
-            }
+            else { head.lines.push(data.slice(at, end)) }
         }
         at = end + 2
     }
     return Ok(head)
 }
 
-/// The request as it goes on. `known`: the names of headers that this server asks for, as it can't list all of them.
-private fn asked(request: Request, known: List<Text>) -> Bytes uses net {
+/// Headers that stay here: they are about the visitor's connection, or say what only this server may say.
+private const OURS: List<Text> = ["connection", "content-length", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "x-fyrqo-peer"]
+
+/// The request as it goes on, with all other headers as they came. The two servers are one to a visitor, so also a header
+/// that `connection` names goes on: the app sees what it would see without this server.
+private fn asked(request: Request) -> Bytes uses net {
     var out = (request.method + " " + requestTarget() + " HTTP/1.1\r\n").asBytes()
-    for name in known {
-        for value in requestHeaders(name) {
-            out += (name + ": ").asBytes()
-            out += value
-            out += "\r\n".asBytes()
-        }
+    for line in requestHeaderLines() {
+        if OURS.contains(lossyText(line.take(line.indexOf(58, 0)))) { continue }
+        out += line
+        out += "\r\n".asBytes()
     }
     out += ("x-fyrqo-peer: " + requestAddress() + "\r\n").asBytes()
     if request.body.len > 0 || request.method == "POST" || request.method == "PUT" || request.method == "PATCH" { out += ("content-length: " + intText(request.body.len) + "\r\n").asBytes() }
@@ -235,7 +234,8 @@ private fn passedOn(request: Request, one: Begun, millis: Int) -> Result<Respons
         head = headOf(data.slice(0, end))?
     }
     if !head.chunked && head.length < 0 && head.status != 204 && head.status != 304 && request.method != "HEAD" { return Err("an answer without a length") }
-    for i in 0..head.names.len { let _ = tryResponseHeader(head.names[i], head.values[i])? }
+    // All or none: an error in place of this answer has nothing of it.
+    responseHeaderLines(head.lines)?
     let first = data.slice(end)
     if head.status == 204 || head.status == 304 {
         returned(one.id, head.keep)
@@ -266,10 +266,10 @@ private fn passedOn(request: Request, one: Begun, millis: Int) -> Result<Respons
 }
 
 /// Lets the app's JavaScript answer, which listens on the sockets `places`.
-fn passed(request: Request, places: List<Text>, known: List<Text>, millis: Int) -> Result<Response> uses net, connect, clock {
+fn passed(request: Request, places: List<Text>, millis: Int) -> Result<Response> uses net, connect, clock {
     let again = ["GET", "HEAD", "OPTIONS", "PUT", "DELETE"].contains(request.method)
     let from = if places.len > 1 { monotonicNanos() / 1000 % places.len } else { 0 }
-    let one = begun(places, from, asked(request, known), again, millis)?
+    let one = begun(places, from, asked(request), again, millis)?
     match passedOn(request, one, millis) {
         Ok(response) { return Ok(response) }
         Err(reason) {

@@ -1,0 +1,132 @@
+/**
+ * Many visitors at once at a server in Duoryn (`duoryn-suite.ts`): requests that wait, streams that stay open, and
+ * endpoints that never end or crash. What the program answers itself goes on beside all of them, and there is a limit.
+ */
+import { expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { createConnection, type Socket } from 'node:net'
+import { DUORYN_WAITING, DUORYN_WORKERS } from '../../packages/fyrqo/src/config/defaults/duoryn.ts'
+
+/** Routes for these tests. The first two are compiled. */
+export const LOAD_FILES = {
+  'src/routes/api/endless/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
+export const GET: EndpointHandler = () => {
+  let n = 0
+  while (n >= 0) n = (n + 1) % 1000
+  return json(n)
+}\n`,
+  'src/routes/api/deep/+server.ts': `import { type EndpointHandler, json } from 'fyrqo/server'
+const deeper = (n: number): number => (n < 0 ? 0 : deeper(n + 1) + 1)
+export const GET: EndpointHandler = () => json(deeper(1))\n`,
+  'src/routes/api/open/+server.ts': `export const GET = () => new Response(
+  new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('data: open\\n\\n')) }),
+  { headers: { 'content-type': 'text/event-stream' } },
+)\n`,
+}
+
+interface Visit {
+  socket: Socket
+  got: () => string
+  /** All of the answer, once the connection has ended, and after how many milliseconds. */
+  whole: Promise<{ text: string; ms: number }>
+}
+
+/** Asks for `path` over `count` connections of their own. */
+function visits(url: string, count: number, path: string): Visit[] {
+  const port = Number(new URL(url).port)
+  const from = performance.now()
+  return Array.from({ length: count }, () => {
+    const socket = createConnection(port, '127.0.0.1')
+    socket.write(`GET ${path} HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n`)
+    let text = ''
+    socket.on('data', (data) => (text += data))
+    const whole = new Promise<{ text: string; ms: number }>((done, failed) => {
+      socket.on('close', () => done({ text, ms: performance.now() - from }))
+      socket.on('error', failed)
+    })
+    return { socket, got: () => text, whole }
+  })
+}
+
+/** 50 small answers of the program, one after the other, on new connections: the milliseconds of all together. */
+async function small(url: string): Promise<number> {
+  const from = performance.now()
+  for (let i = 0; i < 50; i++)
+    expect((await fetch(`${url}/api/hello`, { keepalive: false })).status).toBe(200)
+  return performance.now() - from
+}
+
+/** How many processes the program has now. */
+const processes = (program: number): number =>
+  readFileSync(`/proc/${program}/task/${program}/children`, 'utf8').trim().split(' ').length
+
+interface Started {
+  url: string
+  said: () => string
+}
+
+/** `start`: a server of its own. `programOf`: the process of its program. */
+export function loadTests<S extends Started>(
+  start: () => Promise<S>,
+  programOf: (server: S) => number,
+  until: (is: () => boolean, what: string) => Promise<void>,
+): void {
+  test('slow JavaScript holds up no compiled route, and what is too much is refused at once', async () => {
+    const server = await start()
+    const { url } = server
+    const some = visits(url, 400, '/api/slow')
+    await Bun.sleep(300)
+    // Long before the slow ones have their answer, which takes 900 ms.
+    expect(await small(url)).toBeLessThan(500)
+    for (const { text } of await Promise.all(some.map(({ whole }) => whole)))
+      expect(text).toEndWith('late')
+
+    // Each worker may let one or two more pass.
+    const more = visits(url, DUORYN_WAITING + 4 * DUORYN_WORKERS, '/api/slow?long')
+    await Bun.sleep(1500)
+    expect(await small(url)).toBeLessThan(1000)
+    expect(processes(programOf(server))).toBeLessThanOrEqual(DUORYN_WAITING + 4 * DUORYN_WORKERS)
+    const answers = await Promise.all(more.map(({ whole }) => whole))
+    const refused = answers.filter(({ text }) => text.startsWith('HTTP/1.1 503'))
+    expect(refused.length).toBeGreaterThanOrEqual(2 * DUORYN_WORKERS)
+    for (const { text, ms } of refused) {
+      expect(text.toLowerCase()).toContain('retry-after: 1')
+      // The others have to wait for 4 seconds.
+      expect(ms).toBeLessThan(3500)
+    }
+    expect(answers.filter(({ text }) => text.endsWith('late')).length).toBe(
+      answers.length - refused.length,
+    )
+    // And then it goes on as before.
+    expect((await fetch(`${url}/api/who`)).status).toBe(200)
+  }, 60_000)
+
+  test('a thousand open streams leave the program free, and their end gives the memory back', async () => {
+    const server = await start()
+    const program = programOf(server)
+    const streams = visits(server.url, 1000, '/api/open')
+    await until(() => streams.every(({ got }) => got().includes('data: open')), 'all are open')
+    expect(await small(server.url)).toBeLessThan(500)
+    expect((await fetch(`${server.url}/api/who`)).status).toBe(200)
+    expect(processes(program)).toBeGreaterThan(1000)
+    for (const { socket } of streams) socket.destroy()
+    // It ends what it needs no more by and by.
+    for (let i = 0; processes(program) > DUORYN_WORKERS + 10; i++) {
+      if (i > 60) throw new Error(`${processes(program)} processes are left`)
+      await Bun.sleep(500)
+    }
+  }, 60_000)
+
+  test('endpoints that never end or crash stop no other request', async () => {
+    const server = await start()
+    const endless = visits(server.url, 8, '/api/endless')
+    await Bun.sleep(200)
+    expect(await small(server.url)).toBeLessThan(1000)
+    expect((await fetch(`${server.url}/api/deep`)).status).toBe(500)
+    expect((await fetch(`${server.url}/api/who`)).status).toBe(200)
+    for (const { text } of await Promise.all(endless.map(({ whole }) => whole)))
+      expect(text).toStartWith('HTTP/1.1 504')
+    expect(server.said()).toContain('time limit over')
+    expect(await small(server.url)).toBeLessThan(500)
+  }, 60_000)
+}

@@ -16,7 +16,6 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { createConnection } from 'node:net'
 import { getPriority, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { thisSystem } from '../../packages/fyrqo/src/cli/languages/systems.ts'
@@ -24,6 +23,8 @@ import { s } from '../../packages/fyrqo/src/openapi/index.ts'
 import { channel, connect } from '../../packages/fyrqo/src/realtime/index.ts'
 import { linkFyrqo, projects, TSCONFIG } from '../../packages/fyrqo/test/cli/fixtures/app.ts'
 import { freePort } from '../../scripts/local-server.ts'
+import { LOAD_FILES, loadTests } from './duoryn-load.ts'
+import { RAW_FILES, rawTests } from './duoryn-raw.ts'
 
 const runs = Boolean(process.env.FYRQO_DUORYN) && thisSystem()?.startsWith('linux-x64') === true
 const cli = resolve(import.meta.dir, '../../packages/fyrqo/bin/fyrqo.ts')
@@ -42,6 +43,7 @@ const FILES = {
   'fyrqo.config.ts': `import { defineConfig } from 'fyrqo/config'
 export default defineConfig({
   headers: { '/*': { 'x-shop': 'one, two' } },
+  server: { limits: { requestTimeout: 5000 } },
   security: { contentTypeOptions: 'nosniff', frameOptions: true },
 })\n`,
   // As the starters have it: the build writes the types of the routes there.
@@ -53,6 +55,8 @@ export default defineConfig({
   'public/plain': 'no ending',
   'public/old.html': '<h1>Old</h1>',
   'public/large.mp4': 'z'.repeat(3_000_000),
+  ...LOAD_FILES,
+  ...RAW_FILES,
   'src/routes/+page.tsx': 'export default () => <h1>Shop</h1>\n',
   // Compiled.
   'src/routes/api/hello/+server.ts': `${SERVER}export const GET: EndpointHandler = () => json({ hello: 'world' })\n`,
@@ -354,6 +358,8 @@ export const duorynSuite = (server: Behind, name: string): void =>
         ?.split(', ')
       expect(answers?.sort()).toEqual([
         'DELETE /api/text',
+        'GET /api/deep',
+        'GET /api/endless',
         'GET /api/head',
         'GET /api/hello',
         'GET /api/jar',
@@ -415,6 +421,23 @@ export const duorynSuite = (server: Behind, name: string): void =>
       ['/api/users/none', { method: 'HEAD' }],
       ['/api/users/%C3%A9'],
       ['/api/users/me', { headers: { cookie: 'a=1', 'accept-language': 'de', 'user-agent': 'x' } }],
+      [
+        '/api/users/me',
+        {
+          headers: {
+            // No code of the app names the first ones, and the last one names one of them.
+            'made-up': 'a, "b"  c',
+            'x-latin': 'caf\u00e9',
+            'x-empty': '',
+            'proxy-authorization': 'Basic eA==',
+            'x-forwarded-for': '8.8.8.8, 9.9.9.9',
+            'x-forwarded-proto': 'https',
+            'x-real-ip': '8.8.8.8',
+            forwarded: 'for=8.8.8.8',
+            connection: 'made-up, x-forwarded-for',
+          },
+        },
+      ],
       ['/api/order', post(order)],
       ['/api/order', post('{"name":"x","count":1.5}')],
       ['/api/order', post('{')],
@@ -719,34 +742,8 @@ export const duorynSuite = (server: Behind, name: string): void =>
       }
     }, 30_000)
 
-    test('slow JavaScript holds up no compiled route, and what is too much is refused', async () => {
-      const server = await start('duoryn')
-      // More than the 256 processes of the program, over connections of their own.
-      const port = Number(new URL(server.url).port)
-      const all = Array.from({ length: 400 }, () => {
-        const socket = createConnection(port, '127.0.0.1')
-        socket.write('GET /api/slow HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n')
-        return new Promise<string>((done, failed) => {
-          let got = ''
-          socket.on('data', (data) => (got += data))
-          socket.on('close', () => done(got))
-          socket.on('error', failed)
-        })
-      })
-      await Bun.sleep(300)
-      const from = performance.now()
-      for (let i = 0; i < 50; i++)
-        expect((await fetch(`${server.url}/api/hello`, { keepalive: false })).status).toBe(200)
-      // Long before the slow ones have their answer, which takes 900 ms.
-      expect(performance.now() - from).toBeLessThan(500)
-      const answers = await Promise.all(all)
-      const refused = answers.filter((text) => text.startsWith('HTTP/1.1 503'))
-      expect(refused.length).toBeGreaterThan(100)
-      for (const text of refused) expect(text.toLowerCase()).toContain('retry-after: 1')
-      expect(answers.filter((text) => text.endsWith('late')).length).toBe(400 - refused.length)
-      // And then it goes on as before.
-      expect((await fetch(`${server.url}/api/who`)).status).toBe(200)
-    }, 20_000)
+    loadTests(() => start('duoryn'), programOf, until)
+    rawTests(() => ({ duo, alone }))
 
     test('a server that is killed keeps no port', async () => {
       const server = await start('duoryn')
@@ -806,7 +803,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
         ...files,
         'fyrqo.config.ts': configured(`import { defineConfig } from 'fyrqo/config'
 export default defineConfig({
-  server: { listen: ['unix:${path}'], static: { etag: true }, limits: { requestTimeout: 1000 } },
+  server: { trustProxy: true, listen: ['unix:${path}'], static: { etag: true }, limits: { requestTimeout: 1000 } },
   headers: { '/*': { 'cache-control': 'max-age=9', 'x-shop': null } },
 })\n`),
       })
@@ -844,7 +841,14 @@ export default defineConfig({
               ),
             `${runtime} answers on the socket: ${said}`,
           )
-          const { ip } = JSON.parse((await get('/api/who'))[1])
+          const who = async (headers: Record<string, string> = {}): Promise<unknown> =>
+            (await (await fetch('http://localhost/api/who', { unix: path, headers })).json()).ip
+          // The last address is the one that the proxy itself has seen.
+          const ip = [
+            await who(),
+            await who({ 'x-forwarded-for': '192.0.2.1, 192.0.2.2' }),
+            await who({ 'x-forwarded-for': '192.0.2.2', 'x-fyrqo-peer': '192.0.2.9' }),
+          ]
           // The start of a tag is the size, the rest the date of the build.
           const file = await fetch('http://localhost/robots.txt', { unix: path })
           const tag = file.headers.get('etag') ?? ''
@@ -900,16 +904,4 @@ export default defineConfig({
       expect(run.exitCode).toBe(1)
       expect(String(run.stderr)).toContain('before it listened')
     }, 20_000)
-
-    test('a request that nobody can read right is refused', async () => {
-      const socket = createConnection(Number(new URL(duo.url).port), '127.0.0.1')
-      socket.write(
-        'GET /api/users/me HTTP/1.1\r\nhost: a\r\ncontent-length: 4\r\ntransfer-encoding: chunked\r\n\r\n0\r\n\r\n',
-      )
-      const said = await new Promise<string>((done) =>
-        socket.once('data', (data) => done(String(data))),
-      )
-      socket.destroy()
-      expect(said).toStartWith('HTTP/1.1 400')
-    })
   })

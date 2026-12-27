@@ -163,7 +163,7 @@ async function sayMissing(
 /** What builds a server in Duoryn. It fails where none runs, before anything is built. */
 async function inDuoryn(config: ResolvedConfig) {
   const build = await import('./duo-build.ts')
-  build.checkDuorynServer(config)
+  await build.checkDuorynServer(config)
   return build
 }
 

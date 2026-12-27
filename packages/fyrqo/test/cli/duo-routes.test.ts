@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import type { RouteDef } from '#router'
 import { checkAdapter, loadConfig } from '../../src/cli/config.ts'
 import { checkDuorynServer } from '../../src/cli/duo-build.ts'
-import { type BuiltRoutes, duoRoutes, headerNames } from '../../src/cli/duo-routes.ts'
+import { type BuiltRoutes, duoRoutes } from '../../src/cli/duo-routes.ts'
 import { duoryn } from '../../src/cli/languages/duoryn.ts'
 import { leads } from '../../src/cli/languages/matrix.ts'
 import { projects } from './fixtures/app.ts'
@@ -85,36 +85,6 @@ describe('the routes that a server in Duoryn may answer', () => {
   })
 })
 
-describe('the headers that go on to the JavaScript', () => {
-  test('the usual ones and those the bundle names, in lower case', () => {
-    const names = headerNames(
-      `request.headers.get("Api-Key"); h.has('x-tenant'); const n = "Stripe-Signature"`,
-    )
-    for (const name of ['cookie', 'accept', 'api-key', 'x-tenant', 'stripe-signature'])
-      expect(names).toContain(name)
-    expect(names).toEqual([...new Set(names)].sort())
-  })
-
-  test('and all that the crates of the app name, wherever they read them', () => {
-    const names = headerNames(
-      '',
-      `let kind = said("Shop-Kind"); ctx.header("tenant"); headers.get(header::IF_UNMODIFIED_SINCE);
-       headers.get(http::header::TE); HeaderName::from_static("tier"); let no = "not a header"; ctx.header("x-fyrqo-peer")`,
-    )
-    for (const name of ['shop-kind', 'tenant', 'if-unmodified-since', 'tier'])
-      expect(names).toContain(name)
-    for (const name of ['te', 'not a header', 'x-fyrqo-peer']) expect(names).not.toContain(name)
-  })
-
-  test('never what is about one connection or says who asks', () => {
-    const names = headerNames(
-      `h.get('x-fyrqo-peer'); h.get('Transfer-Encoding'); h.get('connection'); h.get('content-length')`,
-    )
-    for (const name of ['x-fyrqo-peer', 'transfer-encoding', 'connection', 'content-length'])
-      expect(names).not.toContain(name)
-  })
-})
-
 describe('where a server in Duoryn runs', () => {
   test('on the systems of the matrix with a native form', () => {
     const on = (system: 'linux-x64' | 'linux-x64-musl' | 'linux-arm64' | 'windows-x64') =>
@@ -131,7 +101,19 @@ describe('where a server in Duoryn runs', () => {
       runtime: 'duoryn',
       system: 'linux-arm64',
     })
-    expect(() => checkDuorynServer(config)).toThrow('--runtime ts')
+    await expect(checkDuorynServer(config)).rejects.toThrow('--runtime ts')
+  })
+
+  test('a compiler that is too old stops the build, and the error says what to get', async () => {
+    const root = create({
+      'fyrqo.config.ts': "export default { duoryn: { compiler: 'old.mjs' } }",
+      'old.mjs': "console.log('duoryn 0.13.0 (portable, WebAssembly)')",
+    })
+    const config = await loadConfig(root, 'production', {
+      runtime: 'duoryn',
+      system: 'linux-x64',
+    })
+    await expect(checkDuorynServer(config)).rejects.toThrow('needs Duoryn 0.14.0 or newer')
   })
 
   test('not with an adapter, and the error says what to do', () => {
