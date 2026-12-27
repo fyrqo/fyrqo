@@ -180,6 +180,30 @@ function jobsOf(pages: readonly PrerenderPage[], i18n: I18nOptions | undefined):
 const seedKey = (job: Job): string | undefined =>
   !job.url.startsWith('/') || job.headers ? undefined : job.page ? job.url : `GET ${job.url}`
 
+/** Puts a rendered answer among the copies the server's cache starts with. */
+type Keep = (job: Job, path: string, headers: Record<string, string>, bytes: ArrayBuffer) => void
+
+/** Hands `keep` what the Rust server's binary `render`s of `seeds` into a folder of their own. */
+async function nativeSeeds(
+  seeds: Job[],
+  render: (dir: string) => Promise<EndpointHeaders>,
+  keep: Keep,
+): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-seed-'))
+  try {
+    const said = await render(dir)
+    for (const job of seeds) {
+      const headers = job.page
+        ? { 'content-type': 'text/html; charset=utf-8' }
+        : said[`/${job.file}`]
+      const bytes = new Uint8Array(readFileSync(join(dir, job.file)))
+      keep(job, job.url, headers ?? {}, bytes.buffer)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 /**
  * Renders pages and GET endpoints that `export const prerender` to files in `clientDir`, next to the other static
  * files: `/about` → `about.html`. Hosts serve them without running the server; the server still renders them if a
@@ -217,12 +241,7 @@ export async function prerenderPages(
   const seed: Record<string, CacheEntry> = {}
   const endpoints: EndpointHeaders = {}
   /** The cache keeps text: a binary answer is rendered when it is asked for. */
-  const keep = (
-    job: Job,
-    path: string,
-    headers: Record<string, string>,
-    bytes: ArrayBuffer,
-  ): void => {
+  const keep: Keep = (job, path, headers, bytes) => {
     const body = textual(headers['content-type'] ?? null) ? utf8Text(bytes) : undefined
     if (body === undefined) return
     seed[seedKey(job) ?? ''] = seedEntry(headers, body)
@@ -239,25 +258,9 @@ export async function prerenderPages(
       }))
     const how = { ...native, site, rules: options?.headers, report }
     Object.assign(endpoints, await renderNativeFiles(how, clientDir, jobs(files)))
-    if (seeds.length > 0) {
-      const dir = mkdtempSync(join(tmpdir(), 'fyrqo-seed-'))
-      try {
-        const said = await renderNativeFiles({ ...how, report: undefined }, dir, jobs(seeds))
-        for (const job of seeds) {
-          const headers = job.page
-            ? { 'content-type': 'text/html; charset=utf-8' }
-            : said[`/${job.file}`]
-          keep(
-            job,
-            job.url,
-            headers ?? {},
-            new Uint8Array(readFileSync(join(dir, job.file))).buffer,
-          )
-        }
-      } finally {
-        rmSync(dir, { recursive: true, force: true })
-      }
-    }
+    const render = (dir: string) =>
+      renderNativeFiles({ ...how, report: undefined }, dir, jobs(seeds))
+    if (seeds.length > 0) await nativeSeeds(seeds, render, keep)
   } else
     for (const job of [...files, ...seeds]) {
       const path = renderPath(job.url, slashes)
