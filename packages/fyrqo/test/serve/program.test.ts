@@ -12,6 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ENV_WORKERS } from '#config/defaults'
@@ -80,6 +81,24 @@ describe.skipIf(process.platform === 'win32')('a program', () => {
       'echo: the call takes 34000007 bytes as JSON, and one call can have 33554432',
     )
     expect(await call(program, 'echo', 1)).toEqual([1])
+  })
+
+  test('gets the calls of one turn in one write, also those of several requests', async () => {
+    const program = start({ processes: 1 })
+    // What a call takes is known after a few.
+    for (let i = 0; i < 40; i++) await call(program, 'echo', i)
+    // As requests come: each in a callback of its own, before the turn ends.
+    const request = async (n: number): Promise<unknown> => {
+      await new Promise((begun) => setImmediate(begun))
+      return call(program, 'echo', n)
+    }
+    const write = spyOn(Socket.prototype, 'write')
+    try {
+      expect(await Promise.all([1, 2, 3, 4].map(request))).toEqual([[1], [2], [3], [4]])
+      expect(write).toHaveBeenCalledTimes(1)
+    } finally {
+      write.mockRestore()
+    }
   })
 
   test('has more processes while all are busy, up to the limit, and one after a while', async () => {
