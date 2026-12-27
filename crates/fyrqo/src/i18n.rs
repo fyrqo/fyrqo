@@ -10,7 +10,7 @@ use crate::paths::PageFile;
 use crate::spec::{I18nLocaleDir, I18nOptions, I18nOptionsDetectItem, I18nPage, I18nRouting, PreferencesOptions};
 use crate::url::{Url, query_pairs};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 mod visit;
 pub(crate) use visit::{finish_page, mark_page};
@@ -1128,6 +1128,7 @@ pub struct Page {
 
 impl Page {
     /// The id of a text of `i18n.content`, by its key. Says what stays untranslated.
+    #[cfg(feature = "renderer")]
     fn find(&self, key: &str, in_island: bool) -> Option<u32> {
         let id = self.i18n.options.texts.as_ref().and_then(|t| t.get(key)).copied();
         if !self.report || (id.is_some() && !in_island) {
@@ -1174,6 +1175,7 @@ pub fn t(page: Option<&Page>, id: u32, src: &str, slots: &Value) -> Value {
 }
 
 /// A static message descriptor. Resolve against one explicit catalog or the current render.
+#[cfg(feature = "renderer")]
 pub fn resolve_message(render: Option<&crate::render::Render>, value: &Value, catalog: &Value) -> Value {
     let source = value.get("source").to_js_string();
     if !catalog.is_nullish() {
@@ -1203,6 +1205,7 @@ pub fn deferred(text: &Value, context: &Value) -> Value {
 }
 
 /// Whether a value of a document is language: it has a letter and is not an address.
+#[cfg(feature = "renderer")]
 fn is_language(text: &str) -> bool {
     let start = text.split(':').next().unwrap_or("").to_ascii_lowercase();
     let address = text.starts_with('/')
@@ -1211,8 +1214,9 @@ fn is_language(text: &str) -> bool {
 }
 
 /// Whether `key` was not reported yet: each once, and no more than a reader of the log can use.
+#[cfg(feature = "renderer")]
 fn first_report(key: &str) -> bool {
-    static REPORTED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    static REPORTED: std::sync::Mutex<Option<HashSet<String>>> = std::sync::Mutex::new(None);
     let Ok(mut seen) = REPORTED.lock() else { return false };
     let seen = seen.get_or_insert_with(HashSet::new);
     seen.len() < 50 && seen.insert(key.to_string())
