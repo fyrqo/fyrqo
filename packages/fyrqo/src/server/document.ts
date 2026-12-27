@@ -378,7 +378,7 @@ export function streamResponse(
         `${documentStart(app, head, ctx.islands, true, extras, path, nonce, own)}${stream.shell}${newState(true)}${wake()}`,
       )
       try {
-        for await (const chunk of stream.chunks) {
+        for await (const chunk of stream.chunks()) {
           if (!open) break
           write(chunk + newState(false) + wake())
         }

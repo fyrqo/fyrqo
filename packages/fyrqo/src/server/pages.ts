@@ -294,7 +294,7 @@ function renderDocument(
       ? streamResponse(
           app,
           head,
-          { ...stream, chunks: promises.streaming(stream.chunks) },
+          { ...stream, chunks: () => promises.streaming(stream.chunks()) },
           renderCtx,
           status,
           headers,

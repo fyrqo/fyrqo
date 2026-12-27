@@ -45,7 +45,7 @@ export interface RenderStream {
   /** True if regions follow in `chunks`. */
   streaming: boolean
   /** Each finished region as HTML that replaces its fallback, in the order they finish. */
-  chunks: AsyncGenerator<string>
+  chunks: () => AsyncGenerator<string>
 }
 
 /** Collects `{ storeId: snapshot }` for stores used during a render. */

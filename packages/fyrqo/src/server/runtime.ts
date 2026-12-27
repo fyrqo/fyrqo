@@ -684,7 +684,7 @@ export function renderShell(
   return whenHere(complete(ctx, r, fn, deadline), (shell) => ({
     shell,
     streaming: r.deferred.length > 0,
-    chunks: chunks(),
+    chunks,
   }))
 }
 

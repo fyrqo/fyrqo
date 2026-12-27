@@ -49,9 +49,9 @@ export function noteResponses(typeOf?: (text: string) => string | undefined): ()
     [MADE_KEY]: { value: true },
   })
   const before = Native.prototype.constructor
-  const use = (value: unknown, constructor: unknown): void => {
+  const use = (value: unknown, maker: unknown): void => {
     const own = { writable: true, configurable: true }
-    Object.defineProperty(Native.prototype, 'constructor', { ...own, value: constructor })
+    Object.defineProperty(Native.prototype, 'constructor', { ...own, value: maker })
     Object.defineProperty(globalThis, 'Response', { ...own, value })
   }
   use(Response, Response)

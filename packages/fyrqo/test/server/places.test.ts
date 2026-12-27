@@ -104,7 +104,7 @@ async function draw(page: Part, child: (read: () => unknown) => string): Promise
   try {
     const stream = await renderToStream(() => element('body', [page]), ctx, { onError: () => {} })
     const chunks: string[] = []
-    for await (const chunk of stream.chunks) chunks.push(chunk)
+    for await (const chunk of stream.chunks()) chunks.push(chunk)
     // A copy: a part that the page did not wait for goes on, and calls others.
     return { shell: stream.shell, chunks: chunks.sort(), calls: [...calls].sort() }
   } catch (e) {

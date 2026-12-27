@@ -100,7 +100,7 @@ test('a `<Suspense>` in it streams, and an `<ErrorBoundary>` in it catches what 
   const stream = await renderToStream(() => c(Page, {}), rctx())
   expect(stream.shell).toContain('<b>gone</b>')
   let all = stream.shell
-  for await (const chunk of stream.chunks) all += chunk
+  for await (const chunk of stream.chunks()) all += chunk
   expect(all).toContain('<li>1</li>')
   expect(all).not.toContain('fyrqo-late')
 })
