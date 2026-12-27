@@ -317,7 +317,7 @@ describe('ssr mode', () => {
       'export const A = (p) => <p class="x" title={p.t} onClick={p.go}>Hi {p.name}<br /></p>',
     )
     expect(code).toContain(
-      '_$ssr(`<p class="x"${_$ssrAttr("title", p.t)}>Hi ${_$hole(() => p.name)}<br></p>`)',
+      '_$ssr(`<p class="x"${_$ssrAttr("title", p.t)}>Hi ${_$put(_$at(), p.name)}<br></p>`)',
     )
     expect(code).not.toContain('onClick')
   })
@@ -326,7 +326,7 @@ describe('ssr mode', () => {
     const { code } = ssr(
       'export const A = (p) => <div>{p.a}<Card />{p.b}<title>{p.t}</title><textarea>{p.v}</textarea></div>',
     )
-    expect(code).toContain('${_$hole(() => p.a)}${_$hole(_$c(Card, {}))}${_$hole(() => p.b)}')
+    expect(code).toContain('${_$put(_$at(), p.a)}${_$hole(_$c(Card, {}))}${_$put(_$at(), p.b)}')
     // `false`: without the marks around the children of an island either.
     expect(code).toContain('_$esc(() => p.t, false)')
     expect(code).toContain('_$esc(() => p.v, false)')
@@ -337,9 +337,11 @@ describe('ssr mode', () => {
       'export const A = (p) => <p title="`${1}`">{"`"}` ${"$"}{p.price} $&#123;no&#125; \\\\n \\` &lt;/script&gt; {p.name}$</p>',
     )
     const made = code.slice(code.indexOf('_$ssr('))
-    const text: unknown = new Function('_$ssr', '_$hole', 'p', `return ${made}`)(
+    const text: unknown = new Function('_$ssr', '_$put', '_$at', '_$hole', 'p', `return ${made}`)(
       (html: string) => html,
-      (value: unknown) => (typeof value === 'function' ? value() : value),
+      (_place: number, value: unknown) => value,
+      () => 0,
+      (value: unknown) => value,
       { price: 5, name: 'tea' },
     )
     expect(text).toBe('<p title="`${1}`">`` $$5 $&#123;no&#125; \\\\n \\` &lt;/script&gt; tea$</p>')

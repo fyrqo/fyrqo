@@ -3,7 +3,7 @@ import { etag } from '#config/download'
 import { STATE_KEY } from '#config/keys'
 import { logError } from '#config/log'
 import { type Maybe, thenOver, whenHere } from '#config/maybe'
-import { booleanText, cssProperty, escapeHtml, unescapeHtml } from '#config/text'
+import { booleanText, escapeHtml } from '#config/text'
 /**
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
  * the per-render context can live in a module variable for the duration of one render call.
@@ -27,6 +27,7 @@ import { CAUGHT } from '#core/flow'
 import { type Owner, setScopeCarrier } from '#core/reactive'
 import { dataOf, isAnswer } from '#router/answers'
 import { asyncContext } from './async-context.ts'
+import { classText, NOT_ATTRIBUTE, optionText, styleText } from './attributes.ts'
 import { childrenTag } from './children-tag.ts'
 import { isData, serializeProps, warnOfPart } from './island-props.ts'
 import { dropPlaces, fillPlaces, isAsync, keepPlace, Late, type LateValue } from './late.ts'
@@ -185,6 +186,30 @@ export function hole(value: unknown): string {
   return islandDepth > 0 ? `<!--[-->${html}<!--]-->` : html
 }
 
+/** What `at` left for `put`: the path around each value that is read now, and its place in that path. */
+const outers: string[] = []
+const places: number[] = []
+let open = 0
+
+/** Takes the place of a dynamic child, before the code that reads it: what that code draws belongs to this place. */
+export function at(): number {
+  enter()
+  outers[open] = path
+  places[open] = slot = counter
+  counter = 0
+  return open++
+}
+
+/** `hole` for a value that was read in the place `at` took: no function is made only to be called once. */
+export function put(taken: number, value: unknown): string {
+  const html = typeof value === 'string' ? escapeHtml(value) : shown(value, true)
+  path = outers[taken] ?? ''
+  slot = -1
+  counter = (places[taken] ?? 0) + 1
+  open = taken
+  return islandDepth > 0 ? `<!--[-->${html}<!--]-->` : html
+}
+
 /** Renders a value as raw HTML (for `innerHTML`). */
 export function raw(value: unknown): string {
   const v = read(value)
@@ -197,19 +222,8 @@ export function ssrAttr(name: string, value: unknown, own = false): string {
   if (name === 'className') name = 'class'
   if (typeof v === 'string') return ` ${name}="${escapeHtml(v)}"`
   if (v && typeof v === 'object' && marksOf.has(v)) v = v.valueOf()
-  if (name === 'class' && v && typeof v === 'object') {
-    v = Array.isArray(v)
-      ? v.filter(Boolean).join(' ')
-      : Object.keys(v)
-          .filter((k) => (v as Record<string, unknown>)[k])
-          .join(' ')
-  } else if (name === 'style' && v && typeof v === 'object') {
-    const style = v as Record<string, unknown>
-    v = Object.keys(style)
-      .filter((k) => style[k] != null && style[k] !== false)
-      .map((k) => `${cssProperty(k)}:${style[k]}`)
-      .join(';')
-  }
+  if (name === 'class' && v && typeof v === 'object') v = classText(v)
+  else if (name === 'style' && v && typeof v === 'object') v = styleText(v)
   // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off, not no toggle.
   if (typeof v === 'boolean' && booleanText(name)) v = String(v)
   if (v == null || v === false) return ''
@@ -228,13 +242,6 @@ export function ssrAttr(name: string, value: unknown, own = false): string {
   }
   return ` ${name}="${escapeHtml(String(v))}"`
 }
-
-/**
- * Keys a spread never writes as attributes: events in any case (`onClick` is a handler, and `onclick: "…"` from data
- * would be script, so it is dropped as React does), and names HTML has no attribute for (space, quotes, `<>/=`,
- * controls), which would break out of the tag.
- */
-const NOT_ATTRIBUTE = /^on.|[\s"'<>/=\p{Cc}]|^$/iu
 
 /** Renders a props object as attributes, skipping events, refs, children and names that aren't attributes. */
 export function ssrSpread(props: Record<string, unknown> | null | undefined, tag?: string): string {
@@ -256,13 +263,6 @@ export function ssrSpread(props: Record<string, unknown> | null | undefined, tag
 
 // Like islandDepth, this is scoped to one synchronous render. The callback covers nested optgroups.
 let selection: Set<string> | undefined
-
-/** What an option without a `value` stands for: its text as a browser reads it, white space collapsed. */
-const optionText = (html: string): string =>
-  unescapeHtml(html.split(/<[^>]*>/).join(''))
-    .split(/[\t\n\f\r ]+/)
-    .filter(Boolean)
-    .join(' ')
 
 /** Renders an intrinsic element with merged props or special HTML content rules. */
 export function ssrTag(
@@ -552,7 +552,8 @@ function pass(
   fn: () => unknown,
   at?: Position,
 ): { html: string; pending: Set<PromiseLike<unknown>> } {
-  const place = { path, counter, slot, islandDepth }
+  // (`open`: a value that failed did not close its place.)
+  const place = { path, counter, slot, islandDepth, open }
   const saved = { context, state, region, hooks: { ...SSR_HOOKS } }
   const own: Region = { pending: new Set() }
   context = ctx
@@ -578,7 +579,7 @@ function pass(
     return { html: dropPlaces(html), pending: own.pending }
   } finally {
     ;({ context, state, region } = saved)
-    ;({ path, counter, slot, islandDepth } = place)
+    ;({ path, counter, slot, islandDepth, open } = place)
     SSR_HOOKS.suspend = saved.hooks.suspend
     SSR_HOOKS.boundary = saved.hooks.boundary
     SSR_HOOKS.attempt = saved.hooks.attempt

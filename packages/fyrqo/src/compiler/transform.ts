@@ -231,6 +231,17 @@ class Transformer {
     return this.code(part.node)
   }
 
+  /** A dynamic child of an element: read in its place in the tree, which is taken first. */
+  private hole(kid: ChildPart): string {
+    const { node } = kid
+    if (node.type === 'JSXExpressionContainer') {
+      const expr = node.expression
+      if (isDynamic(expr) && !isJsx(unwrapTs(expr)))
+        return `${this.helper('put')}(${this.helper('at')}(), ${this.code(expr)})`
+    }
+    return `${this.helper('hole')}(${this.childValue(kid)})`
+  }
+
   component(node: JSXElement): string {
     const name = jsxName(node.openingElement.name)
     const props = this.componentProps(node.openingElement.attributes, node.children)
@@ -485,7 +496,7 @@ class Transformer {
         const code = this.childValue(k)
         if (literal) return `${this.helper('raw')}(${code})`
         if (RAW_TEXT_ELEMENTS.has(tag)) return `${this.helper('esc')}(${code}, false)`
-        return `${this.helper(k.kind === 'element' ? 'esc' : 'hole')}(${code})`
+        return k.kind === 'element' ? `${this.helper('esc')}(${code})` : this.hole(k)
       })
       args.push(thunk(parts.join(' + ')))
     }
@@ -568,7 +579,7 @@ class Transformer {
             push(escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'))
           else if (kid.kind === 'element') build(kid.node as JSXElement)
           else if (plain) value(`${this.helper('esc')}(${this.childValue(kid)}, false)`)
-          else value(`${this.helper('hole')}(${this.childValue(kid)})`)
+          else value(this.hole(kid))
         }
       }
       push(`</${tag}>`)
