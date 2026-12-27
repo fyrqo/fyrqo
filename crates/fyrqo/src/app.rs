@@ -2,6 +2,7 @@
 //! `@fyrqo/server` `createHandler`, answering the same requests with the same responses.
 
 mod access;
+mod answer;
 mod cache_io;
 mod cached;
 mod routing;
@@ -20,7 +21,6 @@ use crate::Render;
 #[cfg(feature = "renderer")]
 use crate::answers::data_of;
 use crate::answers::{caught, decision, unless_error};
-use crate::builtins::{is_preflight, preflight, with_cors};
 use crate::cache::{CacheEntry, CacheStore, MemoryCache, Revalidate};
 use crate::defaults as d;
 use crate::error::unless_panic;
@@ -34,12 +34,11 @@ use crate::js::Value;
 use crate::options::{AppOptions, ClientManifest};
 #[cfg(feature = "renderer")]
 use crate::options::{Css, RouteCss};
-use crate::paths::RequestPath;
 #[cfg(feature = "renderer")]
 use crate::render::{IslandUse, Region};
 #[cfg(feature = "renderer")]
 use crate::response::html;
-use crate::response::{Buffered, redirect, text};
+use crate::response::{Buffered, text};
 use crate::router::{Matcher, Params};
 use crate::timing::Phase;
 use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
@@ -1674,226 +1673,6 @@ impl App {
         response.map(|body| if bodiless { Body::Empty } else { body.through(scoped) })
     }
 
-    async fn answer(
-        &self,
-        request: Request,
-        platform: Arc<dyn Platform>,
-        sent: Option<crate::beside::Sent>,
-    ) -> Response {
-        // Hosts that never called `start` or `init` (Workers, tests) run them with the first request, and again with
-        // the next one after a failure.
-        let (life, init) = (&self.inner.life_started, &self.inner.started);
-        let on_start = || self.run_start(platform.env_value());
-        let on_init = || self.run_init(platform.env_value());
-        if (self.inner.life.any() && !life.before(&platform, "", on_start).await)
-            || (self.inner.init.is_some() && !init.before(&platform, "[fyrqo] init failed: ", on_init).await)
-        {
-            let mut r = crate::schema::error_json(503, "Service Unavailable");
-            r.headers_mut().insert(http::header::RETRY_AFTER, d::START_RETRY_AFTER.into());
-            return r;
-        }
-        let inner = &self.inner;
-        let (mut parts, body) = request.into_parts();
-        crate::http_rules::one_line_each(&mut parts.headers);
-        // A preflight gets its path's CORS, and the route's for the method it asks about.
-        if is_preflight(&parts.method, &parts.headers)
-            && let Some(c) = inner.preflight_cors(
-                &crate::paths::canonical_path(parts.uri.path(), crate::paths::slash_mode(inner.options.trailing_slash)),
-                &parts.headers,
-                &*platform,
-            )
-        {
-            return preflight(&parts.headers, &c);
-        }
-        let target = parts.uri.path_and_query().map_or("/", |p| p.as_str());
-        let authority = parts.uri.authority().map(http::uri::Authority::as_str);
-        let host = authority.or_else(|| header_str(&parts.headers, header::HOST)).unwrap_or("localhost");
-        let mut url = Url::new(parts.uri.scheme_str().unwrap_or("http"), host, target);
-        if url.pathname.contains('%') {
-            url.pathname = crate::paths::normalized_path(&url.pathname);
-        }
-        if let Some(r) = cron(inner.jobs.as_ref(), &url, &parts.headers, &platform).await {
-            return r;
-        }
-        // `app.trailingSlash`: the 308 is answered where the page would be (header rules and the session's cookie
-        // apply), and routes see the path without its slash.
-        let nav_origin = parts.headers.contains_key(NAV).then(|| url.origin());
-        let slash = slash_redirect(&mut url, crate::paths::slash_mode(inner.options.trailing_slash));
-        let asked = (target.split('?').next() != Some(url.pathname.as_str()))
-            .then(|| Arc::from(Url::new(&url.protocol, &url.host, target).href()));
-        let method = parts.method.clone();
-        let req_headers = kept_headers(&parts.headers);
-        #[cfg(feature = "security-headers")]
-        let host = platform.clone();
-        let lang = || inner.options.lang.clone().unwrap_or_else(|| d::LANG.to_string());
-        let locale = if inner.i18n.is_some() { String::new() } else { lang() };
-        let mut ctx = Ctx::in_locale(parts, url, body, platform, locale);
-        ctx.asked = asked;
-        ctx.sent = sent;
-        // What the server in front asked to be told, or in dev `Server-Timing`: nothing made otherwise.
-        let observed =
-            crate::timing::Observed::new(ctx.platform.observe(), inner.dev(), || ctx.platform.now_ms()).map(Arc::new);
-        let clock = observed.as_ref().map(|_| ctx.platform.clone());
-        ctx.observed = observed.clone();
-        // The locale, before hooks (they see `ctx.locale`); routes match the path without its prefix.
-        if let Some(i18n) = &inner.i18n {
-            let country = i18n.options.countries.as_ref().and_then(|_| ctx.platform.country());
-            let mut loc = crate::i18n::resolve_with_country(
-                &i18n.options,
-                &ctx.url,
-                crate::i18n::LocaleRequest::of(&ctx.headers),
-                country.as_deref(),
-            );
-            if !matches!(method, Method::GET | Method::HEAD) {
-                loc = loc.answered_here(&i18n.options);
-            }
-            ctx.locale.clone_from(&loc.locale);
-            ctx.resolution = Some(Arc::new(loc));
-        }
-        ctx.services = inner.services.get_or_init(|| crate::near::Near::new(inner.services())).get().clone();
-        let answered_by = ctx.answered_by.clone();
-        let own = ctx.own.clone();
-        // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
-        // A store that fails fails the request: `Err`, answered with an error in place of the route.
-        let store = inner.session_store.as_deref();
-        let session = match inner.options.session.as_ref().filter(|_| cfg!(feature = "sessions")) {
-            Some(o) => match crate::session::config(o, inner.dev(), &*ctx.platform) {
-                Ok(mut cfg) => {
-                    cfg.stored = store.is_some();
-                    let now = (ctx.platform.now_ms() / 1000.0).floor() as i64;
-                    let raw = ctx.sent_cookie(&cfg.cookie);
-                    crate::session::load_owned(raw.as_deref(), &cfg, store, now, ctx.owners()).await.map(|state| {
-                        let state = Arc::new(std::sync::Mutex::new(state));
-                        ctx.session = Some(state.clone());
-                        Some((cfg, state))
-                    })
-                }
-                Err(message) => {
-                    ctx.session_error = Some(message.into());
-                    Ok(None)
-                }
-            },
-            None => Ok(None),
-        };
-        let (session, unread) = match session {
-            Ok(session) => (session, None),
-            Err(e) => {
-                ctx.session_error = Some(crate::session::UNREAD.into());
-                (None, Some(e))
-            }
-        };
-        // `session` stores read and save themselves in the session loaded above.
-        if ctx.session.is_some() {
-            ctx.stores = Arc::new(crate::store::Stores::with_session(ctx.session.clone()));
-        }
-        let stores = ctx.stores.clone();
-        let now_ms = ctx.platform.now_ms();
-        // Without rules from the build (an app made by hand), no headers: security headers are sent only when asked for.
-        let rules = inner.options.headers.as_deref().unwrap_or(&[]);
-        // `security.cspNonce`: a nonce per request, in the policy and on Fyrqo's scripts.
-        let nonce = crate::builtins::nonce_for(rules);
-        ctx.nonce = nonce.clone();
-        if inner.hooks.is_some() {
-            inner.look_ahead(&mut ctx);
-        }
-        let ctx = Arc::new(ctx);
-        let path = ctx.path().to_owned();
-        let session = session.map(|(cfg, state)| (cfg, state, ctx.clone()));
-        let mut answer = match (slash, unread) {
-            (Some(to), _) => redirect(&to, 308),
-            (None, Some(e)) => inner.failed(e, &ctx).await,
-            (None, None) => inner.handle(ctx).await,
-        };
-        let mut other_session = false;
-        // An answer with the session's cookie, or for the client router, is this visitor's alone: no rule lets a cache
-        // keep it.
-        let mut personal = false;
-        let mut own = own.load(std::sync::atomic::Ordering::Relaxed);
-        if let Some((cfg, state, ctx)) = session {
-            {
-                let state = crate::cache::locked(&state);
-                other_session = state.other;
-                own |= state.used && !state.is_new;
-            }
-            // Before the session is written: `session` stores that changed save into it.
-            stores.save_sessions();
-            let now = (now_ms / 1000.0).floor() as i64;
-            match crate::session::save_owned(&state, &cfg, store, now, ctx.owners()).await {
-                Ok(Some(line)) => {
-                    if let Ok(v) = http::HeaderValue::from_str(&line) {
-                        personal = true;
-                        crate::headers::kept_by_nobody(answer.headers_mut());
-                        answer.headers_mut().append(header::SET_COOKIE, v);
-                    }
-                }
-                Ok(None) => {}
-                // Not the answer the route gave: it may say "signed out" of a session the store still holds.
-                Err(e) => {
-                    if let Ok(mut headers) = ctx.out_headers.lock() {
-                        headers.clear();
-                    }
-                    answer = inner.failed(e, &ctx).await;
-                }
-            }
-        }
-        crate::headers::own_answer(&method, &mut answer, own);
-        let mut response = inner.finish(&method, &req_headers, answer);
-        if nav_origin.is_some() || other_session {
-            let origin = nav_origin.unwrap_or_default();
-            personal |=
-                crate::response::navigation_redirect(&method, &req_headers, &origin, other_session, &mut response);
-        }
-        // `security` and `headers` from the config; without them (an app made by hand), the default security headers.
-        let defaulted =
-            response.extensions().get::<crate::headers::Defaulted>().map(|d| d.0.clone()).unwrap_or_default();
-        // The route's rules: its headers after the config's, its CDN tags, its CORS (else the path's).
-        let answered = answered_by.get();
-        let own = answered.map(|a| &*a.rules);
-        if let Some(cdn) = inner.cdn.as_deref().filter(|_| method == Method::GET || method == Method::HEAD) {
-            response = ruled::with_cdn_tags(response, cdn, own);
-        }
-        let rules = ruled::route_header_rules(rules, own);
-        let paths = RequestPath { asked: &path, versioned: answered.and_then(|a| a.versioned.as_deref()) };
-        crate::headers::apply_header_rules(response.headers_mut(), paths, &rules, &defaulted);
-        if personal {
-            crate::headers::kept_by_nobody(response.headers_mut());
-        }
-        if inner.pages_ahead {
-            crate::response::clear_pages_ahead(&method, &mut response);
-        }
-        if let Some(i) = &inner.i18n {
-            crate::i18n::finish_page(&i.options, &mut response);
-        }
-        if let Some(n) = &nonce {
-            crate::builtins::apply_nonce(response.headers_mut(), n);
-        }
-        // `security.report`: the page compared with the inventory, after this answer.
-        #[cfg(feature = "security-headers")]
-        if let Some(m) = &inner.monitor {
-            response = crate::inventory::watch(m, &path, response, host);
-        }
-        let made;
-        let own = match own {
-            Some(own) => own,
-            None => {
-                let mode = crate::paths::slash_mode(inner.options.trailing_slash);
-                let canonical = crate::paths::canonical_path(&path, mode);
-                made = inner.rules_at(None, true, "", canonical.as_str().into());
-                &made
-            }
-        };
-        let mut response = match own.cors.as_ref().and_then(crate::spec::Toggle::on) {
-            Some(c) => with_cors(&req_headers, response, c),
-            None => response,
-        };
-        if let (Some(o), Some(clock)) = (&observed, &clock)
-            && response.status() != StatusCode::SWITCHING_PROTOCOLS
-        {
-            o.write(response.headers_mut(), || clock.now_ms());
-        }
-        response
-    }
-
     /// Renders a URL to complete HTML (for prerendering / SSG), with the status.
     pub async fn render_static(&self, url: &str, platform: Arc<dyn Platform>) -> (u16, Response) {
         self.render_static_with(url, &[], platform).await
@@ -2407,7 +2186,8 @@ impl Inner {
                 let run = || self.render_page(route, ctx, HeaderMap::new());
                 return Box::pin(self.replay.once(ctx, kv.as_ref(), &scope(), ttl, run)).await;
             }
-            return self.render_page(route, ctx, HeaderMap::new()).await;
+            // Its future is far larger than an endpoint's (`answer.rs`).
+            return Box::pin(self.render_page(route, ctx, HeaderMap::new())).await;
         }
         Err(ctx.refusal(405, "Method Not Allowed", &[]))
     }
@@ -2485,7 +2265,8 @@ impl Inner {
             let _ = ctx.codecs.set(c.clone());
         }
         if let Some(op) = op {
-            let (input, issues, _) = crate::schema::read_input_coded(&op.op, ctx, codecs, &op.program).await?;
+            let (input, issues, _) =
+                Box::pin(crate::schema::read_input_coded(&op.op, ctx, codecs, &op.program)).await?;
             if !issues.is_empty() {
                 return Ok(with_headers(crate::schema::invalid(&issues), &Self::out_headers(ctx)));
             }
@@ -2508,7 +2289,7 @@ impl Inner {
             && ctx.method != Method::HEAD
         {
             let operation = format!("{method} {}", route.pattern);
-            r = crate::schema::response_with(&op.op, &operation, r, &op.program).await;
+            r = Box::pin(crate::schema::response_with(&op.op, &operation, r, &op.program)).await;
         }
         Ok(r)
     }

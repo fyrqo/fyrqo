@@ -20,7 +20,7 @@ const BUDGETS: Record<
   ts: { files: 5, functions: 21, duplicates: 0 },
   scripts: { files: 1, functions: 2, duplicates: 0 },
   create: { files: 0, functions: 0, duplicates: 0 },
-  rust: { files: 4, functions: 6, duplicates: 0 },
+  rust: { files: 4, functions: 5, duplicates: 0 },
 }
 
 describe('maintainability ratchet', () => {
