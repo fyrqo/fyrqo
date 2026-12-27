@@ -3,8 +3,8 @@
 //! internal endpoints (health, readiness, metrics, profile) answer at once. A full queue answers `503` with
 //! `Retry-After`. Below the limit nothing waits: admission is one atomic read. `fyrqo/serve` does the same per worker.
 //!
-//! Quick requests wait for a rest of the whole server, about half a millisecond in five ([`pace`]). Those that compute for
-//! longer than that go on in it, so for them there is a limit on those that run, which follows the measured share.
+//! Before quick requests a worker naps now and then, for a fifth of a millisecond ([`pace`]). For those that compute for
+//! long there is a limit on how many run, which follows the measured share.
 //!
 //! With fewer worker threads than cores the process's share stays low however busy they are. When they are, and the
 //! server is late, nobody has an answer meanwhile, a health check neither: as long as a task can run, tokio looks at the
@@ -20,7 +20,7 @@ use fyrqo::Response;
 use fyrqo::defaults as d;
 use http::{HeaderValue, header};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -148,8 +148,9 @@ pub struct Capacity {
     queued: AtomicUsize,
     /// The workers were late: requests start slowly, until none waits.
     slow: AtomicBool,
-    /// Nobody starts for a moment, so that the processors have their rest.
-    resting: AtomicBool,
+    /// Nanoseconds that the workers nap until the next look, so that the processors have their rest: whoever starts a
+    /// request takes a part of them.
+    naps: AtomicU64,
     /// Requests that ended while others waited, since the last measurement.
     ended: AtomicUsize,
     /// Requests that are starting, while `slow`; at most `workers`.
@@ -211,7 +212,7 @@ impl Capacity {
             left: AtomicUsize::new(0),
             queued: AtomicUsize::new(0),
             slow: AtomicBool::new(false),
-            resting: AtomicBool::new(false),
+            naps: AtomicU64::new(0),
             ended: AtomicUsize::new(0),
             starting: AtomicUsize::new(0),
             workers: AtomicUsize::new(1),
@@ -267,9 +268,7 @@ impl Capacity {
                 return None;
             }
             if q.len() >= self.queue.max(usize::from(free)) {
-                // A rest is over in a moment, and refuses nobody.
-                let runs = self.resting.load(Ordering::SeqCst) && self.may_start();
-                return runs.then(|| Permit(self));
+                return None;
             }
             let (tx, rx) = oneshot::channel();
             q.push_back(tx);
@@ -295,8 +294,11 @@ impl Capacity {
 
     /// Lets a request in that has nothing to wait for.
     pub(crate) fn at_once(self: &Arc<Self>) -> Option<Permit<'_>> {
-        let free = self.limit.load(Ordering::Relaxed) == usize::MAX;
-        if free && !self.slow.load(Ordering::Relaxed) && !self.resting.load(Ordering::Relaxed) {
+        let naps = self.naps.load(Ordering::Relaxed);
+        if naps > 0 {
+            self.nap(naps);
+        }
+        if self.limit.load(Ordering::Relaxed) == usize::MAX && !self.slow.load(Ordering::Relaxed) {
             self.running.fetch_add(1, Ordering::SeqCst);
             return Some(Permit(self));
         }
@@ -304,25 +306,25 @@ impl Capacity {
         (self.queued.load(Ordering::SeqCst) == 0 && self.start_at_once()).then(|| Permit(self))
     }
 
-    /// Takes a free slot, unless nobody starts now.
-    fn start_at_once(&self) -> bool {
-        !self.resting.load(Ordering::SeqCst) && self.may_start()
-    }
-
     /// Takes a free slot, unless requests start slowly.
-    fn may_start(&self) -> bool {
+    fn start_at_once(&self) -> bool {
         !self.slow.load(Ordering::SeqCst) && self.take(self.limit.load(Ordering::SeqCst))
     }
 
-    /// Nobody starts from here on, or again all who waited: how many of them.
-    fn rest(&self, rests: bool) -> usize {
-        self.resting.store(rests, Ordering::SeqCst);
-        if rests {
-            return 0;
+    /// The workers nap for `seconds` until this is said again, and no more for what was said before.
+    fn nap_for(&self, seconds: f64) {
+        self.naps.store((seconds * 1e9) as u64, Ordering::Relaxed);
+    }
+
+    /// This worker's part of the naps that are due. It holds the thread, so that the processor is free: the others take
+    /// what waits for this one.
+    #[cold]
+    fn nap(&self, due: u64) {
+        let nap = pace::nap(due, self.workers.load(Ordering::Relaxed));
+        // Another one was quicker: it naps.
+        if self.naps.compare_exchange(due, due - nap, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            std::thread::sleep(Duration::from_nanos(nap));
         }
-        let waited = self.waiting();
-        self.wake();
-        waited.saturating_sub(self.waiting())
     }
 
     /// Takes a slot while fewer than `limit` run. In one step, as it is taken with the lock and without.
@@ -420,9 +422,6 @@ impl Capacity {
 
     fn let_in(&self, q: &mut VecDeque<oneshot::Sender<bool>>, ended: bool) {
         self.ended.fetch_add(usize::from(ended), Ordering::Relaxed);
-        if self.resting.load(Ordering::SeqCst) {
-            return;
-        }
         let slow = self.slow.load(Ordering::SeqCst);
         let mut limit = self.limit.load(Ordering::SeqCst);
         if ended && !q.is_empty() {
