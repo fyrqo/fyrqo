@@ -554,7 +554,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `css.split` | `false \| true \| "layout"` | `false` | `false` links one app stylesheet. `true` shares common styles and adds a sheet per route. `'layout'` also reuses ordered layout styles across pages with different CSS. The client router loads new sheets before swapping. |
 | `css.shared` | `number` | `0.5` | Files used by more than this fraction of routes become shared. App, root layout, boundary and loading styles always stay shared. Layout mode defaults to 1, which shares only those. Set 0 to share every file. |
 | `css.warnConflicts` | `boolean` | `true` | With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them. |
-| `css.missing` | `"warn" \| "error" \| false` | `"warn"` | With `split`: a prerendered page uses a class whose rules are bundled for other routes only. `'warn'` names the class, its stylesheet, the component and the page, `'error'` also stops the build. |
+| `css.missing` | `"warn" \| "error" \| false` | `"warn"` | A prerendered page uses a class whose rules only other routes load, with `split` or in another service. `'warn'` names the class, its stylesheet, the component and the page, `'error'` also stops the build. |
 | `css.transpile` | `boolean` | `false` | `false` keeps modern CSS syntax. `true` asks Bun to target Chrome 80 and Safari 14. Available transforms depend on the Bun version. See the styling guide for fallbacks. |
 | `css.minify` | `boolean` | `true` | Drop comments and spare whitespace from production stylesheets. |
 | `budgets` | `object` | — | Size budgets enforced by `fyrqo build`. |
@@ -885,6 +885,7 @@ These can't be changed, and this is why.
 | `I18N_RETRY_MAX_MS` | `8000` | Upper bound on the exponential pause between translation provider requests. |
 | `I18N_FUZZY_PAIRS` | `16384` | Caps candidate pairs during optional fuzzy matching of changed catalog text. |
 | `I18N_FUZZY_CELLS` | `4000000` | Caps edit-distance work during optional fuzzy matching of changed catalog text. |
+| `I18N_REPORTS` | `50` | Bounds what texts without a catalog entry can write into the log of dev and prerendering, each once. |
 | `I18N_PO_WIDTH` | `79` | The width gettext's own tools wrap at, so catalogs don't change when they rewrite them. |
 | `I18N_RTL` | `["ar","arc","ckb","dv","fa","ha-Arab","he","khw","ks","pn…` | A list of facts (languages written right to left) for runtimes without `Intl.Locale#getTextInfo`. |
 | `I18N_UNLOCALIZED` | `["/_fyrqo"]` | Fyrqo's reserved protocol routes keep their URLs in every locale. The build detects endpoint folders and `i18n.unlocalized` adds application prefixes (RFC 0019). |

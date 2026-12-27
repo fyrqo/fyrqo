@@ -94,6 +94,8 @@ pub struct Render {
     image_scope: bool,
     /// The page's locale (`fyrqo/i18n`), when the app is translated.
     i18n: Option<Arc<crate::i18n::Page>>,
+    /// `app.lang`: the locale of an app that is not translated.
+    lang: Arc<str>,
     /// The reader's preferences (`preference()` from `fyrqo/store`), by name.
     prefs: Arc<Vec<(String, String)>>,
     /// The request's store instances (`useStore`), shared with its loaders and hooks.
@@ -115,6 +117,7 @@ impl Render {
             image_options: Arc::new(crate::image::default_options()),
             image_scope: true,
             i18n: None,
+            lang: crate::defaults::LANG.into(),
             prefs: Arc::default(),
             stores: Arc::default(),
             boundary: None,
@@ -182,6 +185,24 @@ impl Render {
     /// The page's locale, for compiled `fyrqo/i18n` calls.
     pub fn i18n(&self) -> Option<&crate::i18n::Page> {
         self.i18n.as_deref()
+    }
+
+    /// Sets `app.lang`.
+    pub fn with_lang(mut self, lang: Option<&str>) -> Render {
+        if let Some(lang) = lang {
+            self.lang = lang.into();
+        }
+        self
+    }
+
+    /// Whether this renders an island.
+    pub(crate) fn in_island(&self) -> bool {
+        self.island_depth > 0
+    }
+
+    /// `locale()`: the page's, which is `ctx.locale`.
+    pub fn locale(&self) -> &str {
+        self.i18n.as_deref().map_or(&*self.lang, |p| p.locale.as_str())
     }
 
     /// A preference's value for this reader (`textSize.value`).

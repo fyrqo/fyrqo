@@ -364,6 +364,9 @@ export function c<P>(component: (props: P) => unknown, props: P): unknown {
 let context: RenderContext | null = null
 let islandDepth = 0
 
+/** Whether what runs now is rendered for an island. */
+export const inIsland = (): boolean => islandDepth > 0
+
 /** Runs `fn` as if at island depth `depth`, where `image` hands out the automatic image priority. */
 function within<T>(depth: number, image: typeof SSR_HOOKS.image, fn: () => T): T {
   const saved = [islandDepth, SSR_HOOKS.image] as const

@@ -738,6 +738,10 @@ const I18nOptions = s
       .record(u32())
       .default({})
       .describe('`head` strings (title, description, meta content) → message id.'),
+    texts: s
+      .record(u32())
+      .optional()
+      .describe('Texts of the documents in `i18n.content`, by message key → message id.'),
     script: s
       .string()
       .optional()

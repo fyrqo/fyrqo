@@ -5,6 +5,7 @@
  * keeps its old translation as `fuzzy`, and removed text becomes obsolete until `prune`.
  * `format: 'json'` stores the same fields as JSON.
  */
+
 import {
   I18N_FUZZY_CELLS,
   I18N_FUZZY_MATCH,
@@ -12,6 +13,7 @@ import {
   I18N_PO_WIDTH,
 } from '#config/defaults-i18n'
 import { isRecord } from '#config/guards'
+import { renames } from './slot-names.ts'
 
 export interface PoEntry {
   msgctxt?: string
@@ -457,7 +459,7 @@ const splitRef = (r: string): [string, number] => {
 
 /**
  * Merges the code's messages into a catalog. Entries for current messages keep their translation
- * and flags (references and notes follow the code); a new message whose text is close to a vanished
+ * and flags (references and notes follow the code), also where only the names of its slots changed; a new message whose text is close to a vanished
  * one's takes its translation as `fuzzy` (that old entry becomes obsolete); vanished messages become
  * obsolete. A human translation (no `ai`, no `fuzzy`) is never changed.
  */
@@ -474,6 +476,7 @@ export function mergeCatalog(
   // Partial extraction cannot infer that any unselected message was removed or renamed.
   const gone = partial ? [] : file.entries.filter((e) => !wanted.has(entryKey(e)) && translated(e))
   const suggest = suggestions(gone, fuzzyMatch)
+  const renamed = renames(gone)
   const entries: PoEntry[] = []
   for (const m of messages) {
     const shape = (strs: string[]): string[] =>
@@ -497,6 +500,20 @@ export function mergeCatalog(
             : existing.flags,
       })
       if (m.plural === undefined) delete entries[entries.length - 1]?.msgid_plural
+      continue
+    }
+    const { obsolete: _was, ...same } = renamed(m) ?? {}
+    if ('msgstr' in same) {
+      const { msgid, plural: msgid_plural, references, notes } = m
+      const msgstr = shape(same.msgstr)
+      entries.push({
+        ...same,
+        msgid,
+        ...(msgid_plural === undefined ? {} : { msgid_plural }),
+        msgstr,
+        references,
+        notes,
+      })
       continue
     }
     const best = suggest(m)
