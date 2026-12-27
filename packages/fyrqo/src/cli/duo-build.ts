@@ -18,6 +18,7 @@ import { fileTable } from '#serve/duoryn-files'
 import { pagesAhead } from '#server/document'
 import type { Adapter, ResolvedConfig } from './config.ts'
 import { crateFiles } from './crates.ts'
+import { compilerNote } from './duo-compiler.ts'
 import { type BuiltRoutes, duoRoutes, headerNames, type Stay } from './duo-routes.ts'
 import { duoryn } from './languages/duoryn.ts'
 import { placeOf } from './languages/hosts.ts'
@@ -107,6 +108,8 @@ export async function buildDuoryn(
   const size = (statSync(to).size / 1024).toFixed(0)
   const ms = Math.round(performance.now() - started)
   log(`server in Duoryn → ${relative(config.root, to)} (${size} KB, ${ms} ms)`)
+  const old = await compilerNote(config)
+  if (old) console.warn(`  ${old}`)
   const itself = files ? ', and sends the files of the app' : ''
   log(`Duoryn answers ${server.answers.join(', ') || 'no route itself'}${itself}`)
   if (existsSync(config.channelsDir))
