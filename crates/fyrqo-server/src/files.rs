@@ -309,6 +309,12 @@ fn candidates<'a>(
     Some(Candidates { names, address, index, pretty, add_slash, held })
 }
 
+/// Whether a file may be the answer at `path`.
+pub(crate) fn may_answer(path: &str, options: &StaticOptions, names: &Names) -> bool {
+    let found = candidates(&Method::GET, path, options, Some(names));
+    found.is_some_and(|found| found.held.is_none() || found.names.iter().any(|name| names.has(name)))
+}
+
 /// [`serve_static`], where `page` is what the app knows of the prerendered page at an address (`Fetch::page`), with the
 /// names of the folder: without them, the disk is asked for each.
 pub(crate) async fn serve_file(

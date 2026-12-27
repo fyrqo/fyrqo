@@ -1,11 +1,12 @@
 //! One request, from its connection to its answer. What only some servers do with a request (a record of it, a file, a
 //! proxy's word) has a function of its own, which the others do not enter.
 
-use super::{Conn, Inflight, LogEntry, Server, now_iso, search_of, too_large};
+use super::{Conn, LogEntry, Server, now_iso, search_of, too_large};
+use crate::capacity::Permit;
 use crate::files::serve_file;
 use crate::platform::ServerPlatform;
 use crate::proxy::{Trust, client_address, trusted_forwarded, valid_host};
-use crate::visitor::{Gone, while_here};
+use crate::visitor::while_here;
 use bytes::Bytes;
 use futures_util::{FutureExt, StreamExt};
 use fyrqo::defaults as d;
@@ -15,12 +16,19 @@ use http::{HeaderValue, header};
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use tokio_util::sync::CancellationToken;
 
 /// The host that the last request of a connection named: the next one names it as well, and it is read once.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Known(Arc<Mutex<Option<Authority>>>);
 
 impl Known {
+    /// Whether `host` is a host.
+    pub(crate) fn is(&self, host: &str) -> bool {
+        let same = |known: &Option<Authority>| known.as_ref().is_some_and(|known| known.as_str() == host);
+        self.0.lock().is_ok_and(|known| same(&known)) || self.read(host).is_some()
+    }
+
     /// `host` as an address has it; `None` when it is none.
     fn read(&self, host: &str) -> Option<Authority> {
         let mut known = self.0.lock().ok()?;
@@ -59,8 +67,7 @@ impl Server {
     /// The same, of a request that its caller keeps until the app takes it: each future that had it as its own would be
     /// as much larger.
     pub(crate) async fn fetch_from(&self, request: &mut Request, conn: &mut Conn) -> Response {
-        self.inflight.fetch_add(1, Ordering::SeqCst);
-        let _inflight = Inflight(self);
+        let _inflight = self.inflight.begin();
         // `Server-Timing` for this request; the phases are measured for it, and for every request with `slow`.
         let timed = crate::observe::timing_allowed(self.profile.as_ref(), request.headers());
         // The route is asked for only where it is used: nothing extra on a response nobody counts or logs.
@@ -197,6 +204,11 @@ impl Server {
         {
             response.headers_mut().insert(k, v);
         }
+        self.closing(response, over)
+    }
+
+    /// An answer that ends its connection, when that has to end.
+    pub(super) fn closing(&self, mut response: Response, over: bool) -> Response {
         if self.draining() || over {
             response.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
         }
@@ -309,23 +321,14 @@ impl Server {
         if closed {
             return crate::capacity::busy(d::START_RETRY_AFTER);
         }
-        let gone = request.extensions_mut().remove::<Gone>().map(|visitor| visitor.0);
         // Past the internal endpoints, which answer at once: the reserve (RFC 0026) and `limits.requests`. The permit is
         // held until the answer is there, not until the client has it: one who reads slowly keeps nobody waiting.
-        let _permit = match &self.capacity {
-            Some(c) => match c.at_once() {
-                Some(permit) => Some(permit),
-                None => match Box::pin(while_here(gone.as_ref(), c.admit())).await {
-                    Some(Some(permit)) => Some(permit),
-                    Some(None) => return crate::capacity::busy(self.retry_after()),
-                    None => return fyrqo::response::empty(499),
-                },
-            },
-            None => None,
+        let _permit = match self.admitted(conn.gone.as_ref()).await {
+            Ok(permit) => permit,
+            Err(refused) => return refused,
         };
         // Body size: refuse declared oversize bodies up front; count streamed ones as they come.
-        let declared = request.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok());
-        if declared.and_then(|v| v.parse::<u64>().ok()).is_some_and(|n| n > self.limit) {
+        if self.is_too_large(request.headers()) {
             return too_large(self.limit);
         }
         let exceeded = self.counted(request.body_mut());
@@ -342,7 +345,7 @@ impl Server {
                 self.started().await;
                 self.ready().await
             };
-            match Box::pin(while_here(gone.as_ref(), ready)).await {
+            match Box::pin(while_here(conn.gone.as_ref(), ready)).await {
                 Some(true) => {}
                 Some(false) => {
                     let mut r = fyrqo::schema::error_json(503, "Service Unavailable");
@@ -353,25 +356,44 @@ impl Server {
             }
         }
         let (trace, observe) = told.unwrap_or_default();
+        let gone = conn.gone.take();
         let platform: Arc<dyn Platform> = Arc::new(ServerPlatform {
-            client: conn.remote.take(),
             request_id: received.id.clone(),
             trace,
             observe,
-            peer: conn.peer.take(),
-            gone,
-            ..self.background()
+            ..self.platform_of(conn, gone)
         });
         // The app reads the request in the call: a panic there is one of the app as well.
         let answer = async { self.app.fetch_read(std::mem::take(request), platform).await };
-        let response = AssertUnwindSafe(answer).catch_unwind().await.unwrap_or_else(|_| {
-            eprintln!("[fyrqo] the app panicked");
-            fyrqo::text("Internal Server Error", 500)
-        });
+        let response = unless_panic(answer).await;
         if exceeded.is_some_and(|e| e.load(Ordering::SeqCst)) {
             return too_large(self.limit);
         }
         response
+    }
+
+    /// What the app gets of the server and of who sent a request on `conn`.
+    pub(crate) fn platform_of(&self, conn: &Conn, gone: Option<CancellationToken>) -> ServerPlatform {
+        ServerPlatform { client: conn.remote.clone(), peer: conn.peer.clone(), gone, ..self.background() }
+    }
+
+    /// Waits until a request may start. `Err` is the answer to one that may not.
+    pub(super) async fn admitted(&self, gone: Option<&CancellationToken>) -> Result<Option<Permit<'_>>, Response> {
+        let Some(capacity) = &self.capacity else { return Ok(None) };
+        if let Some(permit) = capacity.at_once() {
+            return Ok(Some(permit));
+        }
+        match Box::pin(while_here(gone, capacity.admit())).await {
+            Some(Some(permit)) => Ok(Some(permit)),
+            Some(None) => Err(crate::capacity::busy(self.retry_after())),
+            None => Err(fyrqo::response::empty(499)),
+        }
+    }
+
+    /// Whether a request says that its body is larger than one may be.
+    pub(super) fn is_too_large(&self, headers: &http::HeaderMap) -> bool {
+        let declared = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok());
+        declared.and_then(|v| v.parse::<u64>().ok()).is_some_and(|n| n > self.limit)
     }
 
     /// The answer of an internal endpoint (`own`: they answer here), or of the test kit's.
@@ -389,7 +411,7 @@ impl Server {
     }
 
     /// Counts a body as it comes, which breaks off past the limit: whether it did.
-    fn counted(&self, body: &mut Body) -> Option<Arc<AtomicBool>> {
+    pub(super) fn counted(&self, body: &mut Body) -> Option<Arc<AtomicBool>> {
         if !matches!(body, Body::Stream(_)) {
             return None;
         }
@@ -424,6 +446,14 @@ impl Server {
         *request = Request::from_parts(parts, body);
         file
     }
+}
+
+/// The app's answer, or a 500 when it panics.
+pub(super) async fn unless_panic(answer: impl Future<Output = Response>) -> Response {
+    AssertUnwindSafe(answer).catch_unwind().await.unwrap_or_else(|_| {
+        eprintln!("[fyrqo] the app panicked");
+        fyrqo::text("Internal Server Error", 500)
+    })
 }
 
 /// What compression goes by, once the request is gone: made only for a server that compresses.

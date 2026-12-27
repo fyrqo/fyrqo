@@ -1,0 +1,259 @@
+//! A request whose route is known by its method and its path alone. What does not change from one to the next (the
+//! route, its rules, what they put on an answer) is found when the server starts. Such a request pays for its context
+//! and its handler, and for nothing that its app does not use.
+
+use super::ruled::AnsweredBy;
+use super::{Inner, Route, answers, header_str};
+use crate::defaults as d;
+use crate::paths::RequestPath;
+use crate::{App, Body, Ctx, Platform, Response, Url};
+use http::request::Parts;
+use http::{Method, header};
+use std::collections::HashMap;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, OnceLock};
+
+/// The methods of [`Straight`]: `HEAD` and `OPTIONS` have more to them.
+const METHODS: [(Method, &str); 5] = [
+    (Method::GET, "GET"),
+    (Method::POST, "POST"),
+    (Method::PUT, "PUT"),
+    (Method::PATCH, "PATCH"),
+    (Method::DELETE, "DELETE"),
+];
+
+/// The routes of an app without a parameter, by path and method.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct Straight {
+    places: HashMap<Box<str>, [Option<usize>; METHODS.len()], crate::near::Quick>,
+    routes: Vec<Known>,
+}
+
+/// One route and method, and what its requests take along. Each thread that answers one makes its own copy
+/// (`crate::near`), with the first request there.
+struct Known {
+    app: Arc<Inner>,
+    route: Arc<Route>,
+    page: bool,
+    method: &'static str,
+    path: Box<str>,
+    copies: Box<[OnceLock<Arc<Direct>>]>,
+}
+
+impl Straight {
+    /// The route that answers `method path`.
+    pub fn find(&self, method: &Method, path: &str) -> Option<&Arc<Direct>> {
+        let known = &self.routes[self.places.get(path)?[METHODS.iter().position(|(name, _)| name == method)?]?];
+        let copy = &known.copies[crate::near::place() % known.copies.len()];
+        Some(copy.get_or_init(|| Arc::new(known.direct())))
+    }
+
+    /// Without the paths that the server may answer itself.
+    #[must_use]
+    pub fn without(mut self, own: impl Fn(&str) -> bool) -> Straight {
+        self.places.retain(|path, _| !own(path));
+        self
+    }
+}
+
+/// A route, as all requests to it with one method find it.
+#[doc(hidden)]
+pub struct Direct {
+    app: Arc<Inner>,
+    services: Arc<crate::ctx::Services>,
+    route: Arc<Route>,
+    id: Arc<str>,
+    by: Arc<AnsweredBy>,
+}
+
+impl Known {
+    fn direct(&self) -> Direct {
+        let Known { app, route, page, method, path, .. } = self;
+        let rules = app.rules_at(Some(route), *page, method, RequestPath::from(&**path));
+        let way = app.way(route, *page, method, &rules);
+        Direct {
+            app: app.clone(),
+            services: app.services_here().clone(),
+            route: route.clone(),
+            id: Arc::from(route.pattern.as_str()),
+            by: Arc::new(AnsweredBy { rules: Arc::new(rules), versioned: None, way }),
+        }
+    }
+}
+
+impl App {
+    /// The routes whose requests need no look at anything but their path, for a server on `platform`. `None` until the
+    /// app has started. Empty for one where a request may have another answer than its route's: with a `handle` hook,
+    /// sessions, languages or versions.
+    #[doc(hidden)]
+    pub fn straight(&self, platform: &dyn Platform) -> Option<Straight> {
+        let app = &self.inner;
+        if app.begins() {
+            return None;
+        }
+        let options = &app.options;
+        let versioned = options.api.as_ref().is_some_and(|api| api.version.is_some());
+        let mut all = Straight::default();
+        if app.dev() || versioned || app.hooks.is_some() || options.session.is_some() || app.i18n.is_some() {
+            return Some(all);
+        }
+        for (path, route) in app.matcher.addresses().filter(|(path, _)| app.is_straight(path, platform)) {
+            let places = METHODS.map(|(_, method)| {
+                let page = route.page.is_some();
+                // A page beside an endpoint: `Accept` picks one of them. What answers no such method says so.
+                let known = if page { route.endpoint.is_none() && method == "GET" } else { answers(route, method) };
+                known.then(|| {
+                    all.routes.push(Known {
+                        app: app.clone(),
+                        route: route.clone(),
+                        page,
+                        method,
+                        path: path.into(),
+                        copies: std::iter::repeat_with(OnceLock::new).take(crate::near::copies()).collect(),
+                    });
+                    all.routes.len() - 1
+                })
+            });
+            all.places.insert(path.into(), places);
+        }
+        Some(all)
+    }
+}
+
+impl Inner {
+    /// Whether every request for `path` is its route's, written as it is: no other form of the address, no built-in
+    /// page, no part of the app that this deployment leaves out.
+    fn is_straight(&self, path: &str, platform: &dyn Platform) -> bool {
+        let mode = crate::paths::slash_mode(self.options.trailing_slash);
+        let mut url = Url::new("http", "h", path);
+        !path.contains('%')
+            && !path.starts_with(d::CHANNEL_PREFIX)
+            && path != d::JOBS_CRON_PATH
+            && self.builtin_at(&Method::GET, path).is_none()
+            && super::slash_redirect(&mut url, mode).is_none()
+            && url.pathname == path
+            && self.served(path, platform)
+    }
+}
+
+impl Direct {
+    /// The answer to a request over `scheme`, read already: with one line for each header (`http_rules::one_line_each`).
+    /// The platform asks to be told nothing of it ([`Platform::observe`]).
+    pub fn answer(
+        self: &Arc<Self>,
+        parts: Parts,
+        body: Body,
+        scheme: &str,
+        platform: Arc<dyn Platform>,
+    ) -> impl Future<Output = Response> + use<> {
+        let (direct, ctx) = (self.clone(), self.context(parts, body, scheme, platform.clone()));
+        async move {
+            let Direct { app, route, by, .. } = &*direct;
+            let answer = {
+                let work = std::pin::pin!(app.answer_of(route, &ctx, by));
+                let _sent = crate::beside::OnceSent(ctx.sent.clone());
+                crate::platform::scope(platform.clone(), work).await
+            };
+            super::answer::on(platform, app.finished_straight(&ctx, by, answer))
+        }
+    }
+
+    fn context(&self, parts: Parts, body: Body, scheme: &str, platform: Arc<dyn Platform>) -> Arc<Ctx> {
+        let app = &self.app;
+        crate::platform::adopt(&platform);
+        let host = header_str(&parts.headers, header::HOST).unwrap_or("localhost");
+        let url = Url::new(scheme, host, super::answer::target(&parts));
+        let mut ctx = app.context_in(parts, url, body, platform, self.services.clone());
+        ctx.nonce = app.headers.get().nonce();
+        ctx.route_id = Some(self.id.clone());
+        ctx.answered_as = Some(self.by.clone());
+        ctx.sent = app.beside.is_some().then(crate::beside::Sent::default);
+        Arc::new(ctx)
+    }
+}
+
+impl Inner {
+    /// What goes on the answer of a route that was known before.
+    fn finished_straight(&self, ctx: &Ctx, by: &AnsweredBy, mut answer: Response) -> Response {
+        let own = ctx.shared.made().is_some_and(|shared| shared.own.load(Relaxed));
+        crate::headers::own_answer(&ctx.method, &mut answer, own);
+        // The client router is told of a redirect, and of nothing else that an app like this one does.
+        if !answer.status().is_redirection()
+            && let Some(ready) = self.ready_for(&ctx.method, by.way.silent)
+        {
+            return self.with_ready(ready, &ctx.method, answer);
+        }
+        let nav_origin = ctx.headers.contains_key(&super::NAV).then(|| ctx.url.origin());
+        self.finished_by_rules(&self.kept(ctx, nav_origin), Some(by), answer, &super::answer::Visitor::default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::{AppBuilder, PageModule, Route};
+    use crate::platform::TestPlatform;
+    use crate::{App, Ctx, Method};
+    use std::sync::Arc;
+
+    fn app() -> AppBuilder {
+        let ok = |_: Arc<Ctx>| async { Ok(crate::text("ok", 200)) };
+        let page = || Some(PageModule::new(Arc::new(|_, _| Box::pin(async { Ok(crate::Value::Null) }))));
+        let mut alone = Route::new("/page");
+        alone.page = page();
+        let mut both = Route::new("/both");
+        both.page = page();
+        both.endpoint = Some(super::super::EndpointModule::default());
+        let app = App::builder().api(Method::GET, "/a", ok).api(Method::POST, "/a", ok).api(Method::GET, "/b/", ok);
+        app.api(Method::GET, "/of/[name]", ok).api(Method::GET, "/%61", ok).route(alone).route(both)
+    }
+
+    fn straight(app: AppBuilder, platform: &dyn crate::Platform) -> String {
+        let all = app.build().unwrap().straight(platform).expect("an app that has started");
+        let mut found = Vec::new();
+        for path in ["/a", "/b", "/b/", "/of/[name]", "/of/x", "/%61", "/page", "/both"] {
+            for method in [Method::GET, Method::HEAD, Method::POST, Method::PUT, Method::OPTIONS] {
+                if all.find(&method, path).is_some() {
+                    found.push(format!("{method} {path}"));
+                }
+            }
+        }
+        found.join(", ")
+    }
+
+    #[test]
+    fn a_route_goes_straight_where_its_path_and_method_say_all() {
+        let none = TestPlatform::default();
+        assert_eq!(straight(app(), &none), "GET /a, POST /a, GET /b, GET /page");
+        // A deployment that leaves routes out.
+        let mut some = TestPlatform::default();
+        some.env.insert(crate::defaults::ENV_ROUTES_EXCLUDE.into(), "/a".into());
+        assert_eq!(straight(app(), &some), "GET /b, GET /page");
+    }
+
+    /// A new reason belongs here and in [`App::straight`].
+    #[test]
+    fn with_something_that_asks_every_request_none_does() {
+        let none = TestPlatform::default();
+        let options = |json: &str| app().options(serde_json::from_str(json).unwrap());
+        for (reason, app) in [
+            (
+                "a `handle` hook",
+                app().hooks(Arc::new(|ctx, next| Box::pin(async move { Ok(next.resolve(ctx).await) }))),
+            ),
+            ("dev", options(r#"{"dev":true}"#)),
+            ("sessions", options(r#"{"session":{}}"#)),
+            ("api.version", options(r#"{"api":{"version":{"header":"Api-Version"}}}"#)),
+            (
+                "languages",
+                options(
+                    r#"{"i18n":{"source":"en","routing":"query","queryParam":"lang","cookie":false,"detect":["url"],
+                    "catalogs":{"en":[]},"locales":[{"code":"en","name":"English","dir":"ltr",
+                    "plural":{"categories":["other"],"expr":"0"}}]}}"#,
+                ),
+            ),
+        ] {
+            assert_eq!(straight(app, &none), "", "{reason}");
+        }
+    }
+}

@@ -17,6 +17,11 @@ pub trait Fetch: Send + Sync + 'static {
         self.fetch(request, platform)
     }
     /// Whether the app runs something before it answers requests (`init` in `src/hooks.ts`).
+    /// The routes whose requests go straight to them, for a server on `platform`; `None` while the app has none to tell.
+    #[doc(hidden)]
+    fn straight(&self, _platform: &dyn Platform) -> Option<fyrqo::app::Straight> {
+        None
+    }
     fn has_init(&self) -> bool {
         false
     }
@@ -83,6 +88,9 @@ impl Fetch for fyrqo::App {
     }
     fn fetch_read(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
         Box::pin(self.clone().fetch_owned(request, platform))
+    }
+    fn straight(&self, platform: &dyn Platform) -> Option<fyrqo::app::Straight> {
+        fyrqo::App::straight(self, platform)
     }
     fn has_init(&self) -> bool {
         fyrqo::App::has_init(self)

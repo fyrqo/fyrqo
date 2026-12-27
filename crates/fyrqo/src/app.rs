@@ -9,6 +9,7 @@ mod routing;
 mod ruled;
 mod serve;
 mod starting;
+mod straight;
 mod way;
 pub(crate) use access::Access;
 #[cfg(feature = "renderer")]
@@ -18,6 +19,8 @@ pub(crate) use cached::Regenerating;
 pub(crate) use routing::Found;
 pub(crate) use ruled::AnsweredBy;
 pub use ruled::rule_set;
+#[doc(hidden)]
+pub use straight::{Direct, Straight};
 
 use crate::Render;
 #[cfg(feature = "renderer")]
@@ -1719,7 +1722,11 @@ impl Inner {
         self.options.dev
     }
 
-    /// What each request has of the app.
+    /// What each request has of the app, near the thread that asks.
+    fn services_here(&self) -> &Arc<crate::ctx::Services> {
+        self.services.get_or_init(|| crate::near::Near::new(self.services())).get()
+    }
+
     fn services(&self) -> crate::ctx::Services {
         let none = crate::ctx::Services::default();
         crate::ctx::Services {
@@ -1950,7 +1957,8 @@ impl Inner {
 
     /// `response` with what the app set for the answer (`ctx.setHeader`, `ctx.cookies`).
     fn with_set(response: Response, ctx: &Ctx) -> Response {
-        match ctx.shared.out_headers.lock() {
+        let Some(shared) = ctx.shared.made() else { return response };
+        match shared.out_headers.lock() {
             Ok(set) if !set.is_empty() => with_headers(response, &set),
             _ => response,
         }

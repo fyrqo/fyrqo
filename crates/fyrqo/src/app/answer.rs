@@ -28,7 +28,7 @@ pub(super) struct Received {
 }
 
 /// What the answer is finished with. The app has the context by then.
-struct Kept {
+pub(super) struct Kept {
     method: Method,
     /// The request's headers that its answer goes by, if there are any.
     headers: Option<Box<HeaderMap>>,
@@ -36,7 +36,7 @@ struct Kept {
     nav_origin: Option<String>,
     /// Empty where neither the config nor a report goes by it.
     path: String,
-    shared: Arc<crate::ctx::Common>,
+    shared: crate::ctx::Commons,
     nonce: Option<Arc<str>>,
     observed: Option<Arc<crate::timing::Observed>>,
     /// For what is measured, and for what goes on after the answer.
@@ -53,7 +53,7 @@ struct Session {
 
 /// What the session says of an answer.
 #[derive(Default)]
-struct Visitor {
+pub(super) struct Visitor {
     /// The answer has the session's cookie: it is this visitor's alone, and no rule lets a cache keep it.
     personal: bool,
     /// The visitor has another session than before.
@@ -163,10 +163,7 @@ impl App {
                     crate::platform::scope(platform.clone(), work).await
                 }
             };
-            // Whoever made the answer: Workers throw at a body with such a status, and a server would send it.
-            let bodiless = crate::response::null_body_status(response.status());
-            let scoped = |chunks| crate::platform::scope(platform, chunks);
-            response.map(|body| if bodiless { Body::Empty } else { body.through(scoped) })
+            on(platform, response)
         }
     }
 
@@ -187,6 +184,14 @@ impl App {
     }
 }
 
+/// An answer whose body streams on the platform of its request.
+// Whoever made it: Workers throw at a body with a status that has none, and a server would send it.
+pub(super) fn on(platform: Arc<dyn Platform>, response: Response) -> Response {
+    let bodiless = crate::response::null_body_status(response.status());
+    let scoped = |chunks| crate::platform::scope(platform, chunks);
+    response.map(|body| if bodiless { Body::Empty } else { body.through(scoped) })
+}
+
 /// The address a request asks for.
 fn address(parts: &Parts) -> Url {
     let authority = parts.uri.authority().map(http::uri::Authority::as_str);
@@ -198,7 +203,7 @@ fn address(parts: &Parts) -> Url {
     url
 }
 
-fn target(parts: &Parts) -> &str {
+pub(super) fn target(parts: &Parts) -> &str {
     parts.uri.path_and_query().map_or("/", |p| p.as_str())
 }
 
@@ -233,6 +238,20 @@ impl Inner {
         self.preflight_cors(&path, &parts.headers, platform).map(|c| preflight(&parts.headers, &c))
     }
 
+    /// The context of a request whose locale is the app's one language, or not known yet.
+    pub(super) fn context_in(
+        &self,
+        parts: Parts,
+        url: Url,
+        body: Body,
+        platform: Arc<dyn Platform>,
+        services: Arc<crate::ctx::Services>,
+    ) -> Ctx {
+        let lang = || self.options.lang.clone().unwrap_or_else(|| d::LANG.to_string());
+        let locale = if self.i18n.is_some() { String::new() } else { lang() };
+        Ctx::in_locale(parts, url, body, platform, locale, services)
+    }
+
     /// The context of a request, before its session is known.
     fn context(
         &self,
@@ -245,9 +264,7 @@ impl Inner {
         let target = target(&parts);
         let asked = (target.split('?').next() != Some(url.pathname.as_str()))
             .then(|| Arc::from(Url::new(&url.protocol, &url.host, target).href()));
-        let lang = || self.options.lang.clone().unwrap_or_else(|| d::LANG.to_string());
-        let locale = if self.i18n.is_some() { String::new() } else { lang() };
-        let mut ctx = Ctx::in_locale(parts, url, body, platform, locale);
+        let mut ctx = self.context_in(parts, url, body, platform, self.services_here().clone());
         ctx.asked = asked;
         ctx.sent = sent;
         // What the server in front asked to be told, or in dev `Server-Timing`: nothing made otherwise.
@@ -268,7 +285,6 @@ impl Inner {
             ctx.locale.clone_from(&loc.locale);
             ctx.resolution = Some(Arc::new(loc));
         }
-        ctx.services = self.services.get_or_init(|| crate::near::Near::new(self.services())).get().clone();
         // `security.cspNonce`: a nonce per request, in the policy and on Fyrqo's scripts.
         ctx.nonce = self.headers.get().nonce();
         if self.hooks.is_some() {
@@ -312,7 +328,7 @@ impl Inner {
     }
 
     /// What the answer to `ctx` is finished with.
-    fn kept(&self, ctx: &Ctx, nav_origin: Option<String>) -> Kept {
+    pub(super) fn kept(&self, ctx: &Ctx, nav_origin: Option<String>) -> Kept {
         #[cfg(feature = "security-headers")]
         let watched = self.monitor.is_some();
         #[cfg(not(feature = "security-headers"))]
@@ -373,23 +389,40 @@ impl Inner {
         let method = &kept.method;
         crate::headers::own_answer(method, &mut answer, visitor.own);
         // Most answers get the lines that all of them get, and nothing else.
-        let silent = kept.shared.answered_by.get().is_some_and(|by| by.way.silent);
+        let answered = kept.shared.answered_by.get();
         let same = !(visitor.personal || visitor.other) && kept.nav_origin.is_none() && kept.observed.is_none();
-        let plain = matches!(*method, Method::GET) || !(self.pages_ahead || matches!(*method, Method::HEAD));
-        match &self.headers.get().everywhere {
-            Some(ready) if self.quiet && silent && same && plain => {
-                if !ready.is_empty() {
-                    let defaulted = defaulted(&answer);
-                    ready.put(answer.headers_mut(), &defaulted);
-                }
-                answer
-            }
-            _ => self.finished_by_rules(&kept, answer, visitor),
+        match self.ready_for(method, answered.is_some_and(|by| by.way.silent)) {
+            Some(ready) if same => self.with_ready(ready, method, answer),
+            _ => self.finished_by_rules(&kept, answered, answer, visitor),
         }
     }
 
+    /// The lines that go on an answer when nothing else does: one of a route whose rules are `silent`, in an app whose
+    /// config says the same of every answer.
+    pub(super) fn ready_for(&self, method: &Method, silent: bool) -> Option<&crate::headers::Lines> {
+        let ready = &self.headers.get().everywhere;
+        ready.as_ref().filter(|_| self.quiet && silent && !matches!(*method, Method::HEAD))
+    }
+
+    pub(super) fn with_ready(&self, ready: &crate::headers::Lines, method: &Method, mut answer: Response) -> Response {
+        if !ready.is_empty() {
+            let defaulted = defaulted(&answer);
+            ready.put(answer.headers_mut(), &defaulted);
+        }
+        if self.pages_ahead {
+            crate::response::clear_pages_ahead(method, &mut answer);
+        }
+        answer
+    }
+
     /// What goes on an answer by the config, by its route, and by who asked.
-    fn finished_by_rules(&self, kept: &Kept, answer: Response, visitor: &Visitor) -> Response {
+    pub(super) fn finished_by_rules(
+        &self,
+        kept: &Kept,
+        answered: Option<&super::AnsweredBy>,
+        answer: Response,
+        visitor: &Visitor,
+    ) -> Response {
         let Kept { method, path, .. } = kept;
         let none = HeaderMap::new();
         let asked = kept.headers.as_deref().unwrap_or(&none);
@@ -403,7 +436,6 @@ impl Inner {
         // `security` and `headers` from the config; without them (an app made by hand), the default security headers.
         let defaulted = defaulted(&response);
         // The route's rules: its headers after the config's, its CDN tags, its CORS (else the path's).
-        let answered = kept.shared.answered_by.get();
         let own = answered.map(|a| &*a.rules);
         if let Some(cdn) = self.cdn.as_deref().filter(|_| method == Method::GET || method == Method::HEAD) {
             response = ruled::with_cdn_tags(response, cdn, own);

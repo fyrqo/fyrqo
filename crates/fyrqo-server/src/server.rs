@@ -15,6 +15,7 @@ use http::{HeaderValue, header};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 mod answer;
@@ -24,6 +25,7 @@ mod init;
 mod internal;
 mod job_metrics;
 mod programs;
+mod straight;
 mod telemetry;
 pub use fetch::{Fetch, FetchFn};
 pub(crate) use job_metrics::{JobMetrics, JobsSnapshot};
@@ -44,6 +46,8 @@ pub struct Conn {
     pub(crate) known: answer::Known,
     /// It is above `limits.connections`: only the internal endpoints answer, and the connection closes after it.
     pub over: bool,
+    /// Of one request that goes on without its visitor: cancelled when they have left.
+    pub(crate) gone: Option<CancellationToken>,
 }
 
 /// One access log line.
@@ -133,7 +137,9 @@ pub struct Server {
     /// Query parameters whose values the access log never writes, lowercased.
     redact: Vec<String>,
     draining: AtomicBool,
-    inflight: AtomicUsize,
+    inflight: Requests,
+    /// The routes whose requests go straight to them.
+    straight: std::sync::OnceLock<fyrqo::app::Straight>,
     pub(crate) tasks: TaskTracker,
     sending: Arc<Sending>,
     /// The WebSockets, until the network has the last of each.
@@ -148,13 +154,47 @@ fn is_event_stream(response: &Response) -> bool {
     response.headers().get(header::CONTENT_TYPE).is_some_and(|t| t.as_bytes().starts_with(b"text/event-stream"))
 }
 
-/// Cancelling a request must make the same progress toward shutdown as answering it.
-struct Inflight<'a>(&'a Server);
+/// The requests in flight. Each thread counts those it begins: with one number for all, two that begin at once would
+/// wait for each other.
+struct Requests {
+    counts: Box<[Alone]>,
+    sending: Arc<Sending>,
+}
+
+/// A count in memory of its own: processors hand it on in pieces of this size.
+#[derive(Default)]
+#[repr(align(128))]
+struct Alone(AtomicUsize);
+
+/// A request in flight. Cancelling it must make the same progress toward shutdown as answering it.
+struct Inflight<'a> {
+    count: &'a AtomicUsize,
+    sending: &'a Sending,
+}
+
+impl Requests {
+    fn new(sending: Arc<Sending>) -> Requests {
+        let counts = std::iter::repeat_with(Alone::default).take(fyrqo::near::copies()).collect();
+        Requests { counts, sending }
+    }
+
+    fn begin(&self) -> Inflight<'_> {
+        let count = &self.counts[fyrqo::near::place() % self.counts.len()].0;
+        count.fetch_add(1, Ordering::SeqCst);
+        Inflight { count, sending: &self.sending }
+    }
+
+    /// Each ends in the count that it began in: 0 of all is 0 of each.
+    fn now(&self) -> usize {
+        self.counts.iter().map(|count| count.0.load(Ordering::SeqCst)).sum()
+    }
+}
 
 impl Drop for Inflight<'_> {
     fn drop(&mut self) {
-        if self.0.inflight.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.0.sending.less.notify_waiters();
+        // Who waits says so before it counts.
+        if self.count.fetch_sub(1, Ordering::SeqCst) == 1 && self.sending.awaited.load(Ordering::SeqCst) {
+            self.sending.less.notify_waiters();
         }
     }
 }
@@ -163,7 +203,9 @@ impl Drop for Inflight<'_> {
 #[derive(Default)]
 struct Sending {
     count: AtomicUsize,
-    /// This count or the one of the requests in flight has reached 0.
+    /// The server has begun to wait until nothing is left.
+    awaited: AtomicBool,
+    /// This count or one of the requests in flight has reached 0.
     less: tokio::sync::Notify,
 }
 
@@ -282,6 +324,7 @@ impl Server {
             .map(|jobs| JobMetrics::new(jobs, move |what, why| crate::observe::log_failure(json_log, what, why)));
         let ready_check = health.filter(|_| app.has_ready()).map(|o| internal::ready_check(&o, json_log));
         let redact = redacted(&options);
+        let sending: Arc<Sending> = Arc::default();
         let logs = as_text.map(log_writer);
         #[cfg(not(feature = "compression"))]
         if options.compression().is_some() {
@@ -330,9 +373,10 @@ impl Server {
             redact,
             options,
             draining: AtomicBool::new(false),
-            inflight: AtomicUsize::new(0),
+            inflight: Requests::new(sending.clone()),
+            straight: std::sync::OnceLock::new(),
             tasks: TaskTracker::new(),
-            sending: Arc::default(),
+            sending,
             sockets: TaskTracker::new(),
         }
     }
@@ -441,7 +485,7 @@ impl Server {
         }
     }
     pub fn inflight(&self) -> usize {
-        self.inflight.load(Ordering::SeqCst)
+        self.inflight.now()
     }
     /// The admission state (`reserve`, `queue`): `serve` measures the CPU into it; tests set its limit.
     pub fn capacity(&self) -> Option<&Arc<crate::capacity::Capacity>> {
@@ -450,6 +494,7 @@ impl Server {
     /// Resolves when no request is in flight, no answer but an event stream is still made, and background tasks have
     /// finished.
     pub async fn idle(&self) {
+        self.sending.awaited.store(true, Ordering::SeqCst);
         loop {
             let notified = self.sending.less.notified();
             if self.inflight() == 0 && self.sending.count.load(Ordering::SeqCst) == 0 {

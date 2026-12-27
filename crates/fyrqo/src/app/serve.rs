@@ -4,8 +4,8 @@
 use super::routing::{self, Found};
 use super::way::Way;
 use super::{
-    AfterFn, Check, CtxCredentials, ENDPOINT_METHODS, Inner, Leaf, LoadFn, Route, answers, asked_method, before_result,
-    checks_of, hand_back, is_form, refused_post, set_header, vary_on, wants_page,
+    AfterFn, AnsweredBy, Check, CtxCredentials, ENDPOINT_METHODS, Inner, Leaf, LoadFn, Route, answers, asked_method,
+    before_result, checks_of, hand_back, is_form, refused_post, set_header, vary_on, wants_page,
 };
 use crate::answers::decision;
 use crate::defaults as d;
@@ -52,19 +52,24 @@ impl Inner {
         // An endpoint picked by its version header has the rules of that version's route, and its 504 still gets the
         // operation's headers below.
         let by = self.answer_by(&route, &ctx, versioned);
-        // A panic of the app's code gets the error page, and `handleError` hears of it, as of what TypeScript throws.
-        let served = {
-            let serving = std::pin::pin!(unless_panic("the route", self.serve_route(&route, &ctx, by.way)));
-            self.within_timeout(&by.rules, &ctx, serving).await
-        };
-        let response = match served {
-            Ok(response) if !by.way.ends => response,
-            served => Box::pin(self.ended(&route, &ctx, served)).await,
-        };
+        let response = self.answer_of(&route, &ctx, by).await;
         if let Some(before) = &before {
             hand_back(&ctx, before);
         }
         response
+    }
+
+    /// The answer of the route that a request has found.
+    pub(super) async fn answer_of(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, by: &AnsweredBy) -> Response {
+        // A panic of the app's code gets the error page, and `handleError` hears of it, as of what TypeScript throws.
+        let served = {
+            let serving = std::pin::pin!(unless_panic("the route", self.serve_route(route, ctx, by.way)));
+            self.within_timeout(&by.rules, ctx, serving).await
+        };
+        match served {
+            Ok(response) if !by.way.ends => response,
+            served => Box::pin(self.ended(route, ctx, served)).await,
+        }
     }
 
     /// A route's answer, or the error page in its place, past everything that is done with it.
