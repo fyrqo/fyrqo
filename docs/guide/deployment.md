@@ -30,6 +30,7 @@ export default defineConfig({ adapter: cloudflareAdapter() })
 | AWS Lambda | `fyrqo/adapters/aws-lambda` | `dist/lambda/` | the function behind a Function URL, API Gateway or a load balancer, and its files on S3 ([AWS Lambda](#aws-lambda)) |
 | Rust *(Rust runtime)* | `fyrqo/adapters/rust` | `dist/server/app` + `Dockerfile` | `./dist/server/app --port 8080` |
 | Tauri | `fyrqo/tauri` | `dist/tauri/` | `bunx @tauri-apps/cli build` ([Apps](/docs/apps)) |
+| Browser extension | `fyrqo/extension` | `dist/extension/` | the zip of each browser, to its store ([Browser extensions](/docs/extension)) |
 
 With `backend: { runtime: 'rust' }` the same app is compiled to native Rust: see [Runtimes](/docs/runtimes).
 
