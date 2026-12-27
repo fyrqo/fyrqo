@@ -87,7 +87,7 @@ test.each([
     'code that stays JavaScript for another reason than a package',
     'rust-backend',
     'await marked.parse(post.excerpt) }',
-    "post.excerpt.replace(/a/, 'b') }",
+    "post.excerpt.replace(/a(?=b)/, 'b') }",
     /stays JavaScript: .*replace/,
   ],
   [

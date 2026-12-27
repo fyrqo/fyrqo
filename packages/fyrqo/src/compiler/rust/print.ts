@@ -282,11 +282,21 @@ function checked(code: Receiver, { sure, shown }: On, { on: kinds }: Method): Re
   return { code: `${code.code}.on(${allowed}, ${rustStr(shown)})?`, borrowed: true }
 }
 
-/** `value.method(a, b)`. JavaScript looks the method up, runs the arguments, and then calls it. */
-function method({ on, name, args, helpers }: Of<'method'>): string {
-  const entry = rustMethod(name)
-  if (!entry?.emit) throw new Error(`[fyrqo] The Rust build has no code for .${name}().`)
-  const { emit } = entry
+function method(of: Of<'method'>): string {
+  const entry = rustMethod(of.name)
+  if (!entry?.emit) throw new Error(`[fyrqo] The Rust build has no code for .${of.name}().`)
+  return applied(of, entry, entry.emit)
+}
+
+/**
+ * `value.method(a, b)`. JavaScript looks the method up, runs the arguments, and then calls it. `emit` writes the call on
+ * the value, or with a reference to it.
+ */
+export function applied(
+  { on, args, helpers }: Pick<Of<'method'>, 'on' | 'args' | 'helpers'>,
+  entry: Method,
+  emit: (value: string, args: readonly string[], ref: string) => string,
+): string {
   const call = (value: Receiver, given: readonly string[]): string => {
     const sure = checked(value, on, entry)
     return emit(sure.code, given, borrow(sure))

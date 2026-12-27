@@ -101,8 +101,8 @@ test('npm packages on the server are not portable, with a code frame', () => {
 
 test('other unsupported code fails clearly', () => {
   fails(
-    'export function loader() { return { r: /a/.test("a") } }\nexport default function P() { return <p /> }',
-    /Regular expressions/,
+    'export function loader() { return { r: /(?=a)/.test("a") } }\nexport default function P() { return <p /> }',
+    /regular expression has a look ahead/,
   )
   fails(
     'export function loader() { return { t: new Date().getTime() + 1 } }\nexport default function P() { return <p /> }',

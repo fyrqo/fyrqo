@@ -82,7 +82,7 @@ describe('an expression stays by itself', () => {
       'const word = 1; return json(marked((x) => ({ x, word })))',
       '($0) => (marked((x) => ({ x, word: $0 })))',
     ],
-    ['return json(/a+/.test(ctx.params.a))', '($0) => (/a+/.test($0))'],
+    ['return json(/a+(?=b)/.test(ctx.params.a))', '($0) => (/a+(?=b)/.test($0))'],
     ["const t = 'a'; return json(t.normalize())", '($0) => ($0.normalize())'],
   ])('%s', async (body, code) => {
     const [only, ...more] = await handler(body, MARKED)
@@ -194,7 +194,7 @@ test('a constant stays with the code that uses it', async () => {
 })
 
 test.each([
-  ['ctx.params.a.replace(/a/g, "b")', '($0) => ($0.replace(/a/g, "b"))'],
+  ['ctx.params.a.replace(/a(?=b)/g, "b")', '($0) => ($0.replace(/a(?=b)/g, "b"))'],
   ['ctx.request.headers.get("a")?.match(/a/)', '($0) => ($0?.match(/a/))'],
   ['marked(ctx.url.searchParams.get("q"))', '($0) => (marked($0))'],
 ])('a part of a value of Fyrqo is passed on: %s', async (body, code) => {

@@ -65,6 +65,10 @@ export const COMPILED = {
       'destructuring and spread',
       'const { a, ...rest } = o; const [first, ...others] = xs; const b = { ...rest, a }',
     ),
+    compiled(
+      'regular expressions: `test`, `match`, `matchAll`, `replace`, `replaceAll`, `search`, `split`',
+      "const a = text.replace(/\\s+/g, '-'); const year = text.match(/^(\\d{4})-/)?.[1]",
+    ),
     compiled('arithmetic and comparison', 'const a = (n + 1) * 2 % 5 > n ** 2'),
     compiled(
       'type annotations, `as`, `satisfies` and generics',

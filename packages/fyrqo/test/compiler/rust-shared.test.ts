@@ -109,7 +109,7 @@ export const POST = async () => json(POSTS)`
   const lists = [FULL, 'const POSTS: Post[] = []']
 
   test.each([
-    "return json(post.body.replace(/a/, 'b'))",
+    "return json(post.body.replace(/a(?=b)/, 'b'))",
     'return json(pay(post.body))',
     'const { body } = post; return json(pay(body))',
     'return json(POSTS.map(({ body }) => pay(body)))',
@@ -193,7 +193,7 @@ describe('what code gives to JavaScript beside the program', () => {
   })
 
   test('what can change nothing stays alone, also when the value is read again', async () => {
-    const use = "post.text.replace(/a/, 'b')"
+    const use = "post.text.replace(/a(?=b)/, 'b')"
     expect(
       await stays(`const post = await ctx.kv.get('a'); return json({ post, t: ${use} })`),
     ).toEqual([use])

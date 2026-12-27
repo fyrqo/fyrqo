@@ -37,6 +37,7 @@ Compiled:
 | Template literals | `` const a = `${text}: ${n}` `` |
 | `??`, `\|\|`, `&&`, `?.` and `a ? b : c` | `const a = o.b?.c ?? (n > 2 ? 'many' : 'few')` |
 | Destructuring and spread |  |
+| Regular expressions: `test`, `match`, `matchAll`, `replace`, `replaceAll`, `search`, `split` |  |
 | Arithmetic and comparison | `const a = (n + 1) * 2 % 5 > n ** 2` |
 | Type annotations, `as`, `satisfies` and generics |  |
 | Constants and `let`s of a file |  |
@@ -63,7 +64,6 @@ Not compiled:
 | An assignment used as a value | `let a = 0; const b = [(a = 1)]` | Assignments are only portable as statements (`x = y;`, `x++;`). |
 | The comma operator | `const a = (n, 2)` | Comma expressions are not portable. |
 | `import.meta` | `const here = [import.meta]` | `import.meta` is not portable, except `import.meta.env.DEV` and the public variables (`import.meta.env.<prefix>NAME`), which the build inlines. |
-| Regular expressions | `const ok = /a/.test(text)` | Regular expressions are not portable: use string methods (`includes`, `startsWith`, `split`, `replaceAll`). |
 | BigInt | `const big = 1n` | BigInt is not portable. |
 | `process` | `const p = [process]` | `process` is not portable: the Rust runtime has no Node globals. Read a server variable as `ctx.platform.env.NAME`. |
 | `process.env` | `const key = process.env.KEY` | `process.env.KEY` is not portable: read a server variable as `ctx.platform.env.KEY`, which is the host's environment on the TS runtime too. |
@@ -138,6 +138,19 @@ Not compiled:
 
 | What | Example | What the build says |
 | --- | --- | --- |
+| A look ahead or behind, `\1`, and other parts of a regular expression that need more than one look at the text | `const a = text.match(/(?<=a)b/g)` | This regular expression has a look ahead or behind (`(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)`), which the Rust build can't match as JavaScript does: it reads a text once, so that none takes long. |
+| Regular expressions with the flags `v`, `y` and `d`, and `^` or `$` with the flag `m` | `const a = /a/y.test(text)` | A regular expression with the flag `y` is not portable. |
+| A regular expression that may cut an emoji in two | `const a = text.match(/^./g)` | What this regular expression finds may begin or end in the middle of an emoji, which is two characters without the flag `u`, and a Rust string can't hold half of one. Add the flag: `/^./u`. |
+| A regular expression with very large counts | `const a = /(?:a{1,1000}){1,1000}/.test(text)` | This regular expression is too large for the Rust build. Its counts multiply: ask for the `length` of the text instead. |
+| A regular expression as a value | `const list = [/a/, /b/]` | A regular expression can be used only where it stands, or by the name of a `const`, in `.test()`, `.exec()`, `.match()`, `.matchAll()`, `.replace()`, `.replaceAll()`, `.search()` and `.split()`. |
+| Other methods and fields of a regular expression | `const a = /a/.source` | `.source` of a regular expression is not portable. Use `.test()`, `.exec()`, `.match()`, `.matchAll()`, `.replace()`, `.replaceAll()`, `.search()` and `.split()`. |
+| `new RegExp()` of a text that is known only when the code runs | `const a = new RegExp(text).test(text)` | `new RegExp()` is portable only with texts that are written there. `includes`, `split` and `replaceAll` look for any text. |
+| A regular expression with a name and the flag `g`, where `.test()` or `.exec()` uses it or another file can |  | `WORD` has the flag `g`, so JavaScript keeps in it where the last `.test()` or `.exec()` stopped, also for the next request. Leave out the `g`, or write the expression where it is used. |
+| What `.match()` or `.exec()` gives without the flag `g`, as a value | `const found = text.match(/a(b)/); return json({ found })` | What `.match()` gives here is a list with fields of its own, which can't be handed on. Take what you need of it: `found?.[1]`, `const [, first] = found ?? []`, `found !== null`. |
+| Other fields of what `.match()` gives | `const a = text.match(/a/)?.input` | `.input` of what a regular expression found is not portable. Read `found[0]`, a group by its number or as `found.groups?.name`, or `found.index`. |
+| What `.matchAll()` gives as a value | `const all = [...text.matchAll(/a/g)]` | What `.matchAll()` gives is portable only where something goes over it at once: `for (const found of text.matchAll(…))`, `[...text.matchAll(…)].map((found) => …)`. |
+| `.replaceAll()` and `.matchAll()` without the flag `g` | `const a = text.replaceAll(/a/, 'b')` | `.replaceAll()` throws for a regular expression without the flag `g`: add it. |
+| A function given to `.replace()` by its name, and one that takes the named groups as an object | `const a = text.replace(/a/g, String)` | Write the function where it is used, with a parameter for each group: `text.replace(/(\w)-(\w)/g, (all, first, second) => second + first)`. |
 | A `Map` or a `Set` that leaves the function it is made in | `const seen = new Set(xs); return json({ seen })` | `seen` is a `Set`, which only the function that makes it can use: it can't be passed on, returned or kept elsewhere. Give a copy of what is in it: `[...seen]`. |
 | Other methods of a `Map` or a `Set` | `const seen = new Set(xs); seen.forEach((x) => load(x))` | `.forEach` of a `Set` is not portable. Use `for (const … of …)`. |
 | A `Map` or a `Set` as the result of `set()` or `add()` | `const seen = new Set(xs); const same = seen.add(1)` | `.add()` gives the `Set` itself, which can't be used here. Call it as a statement of its own. |

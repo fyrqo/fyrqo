@@ -63,6 +63,19 @@ import { isFresh, isPlain, knownOf } from './known.ts'
 import { browserOnly, changesLater } from './later.ts'
 import { keeping, keptIn } from './loop-reads.ts'
 import {
+  asValue,
+  bindFound,
+  type Found,
+  foundMember,
+  handedOn,
+  look,
+  lookInto,
+  namesFound,
+  patternCall,
+  patternConst,
+  type Written,
+} from './matching.ts'
+import {
   BINDING_RESULTS,
   contextMember,
   contextName,
@@ -98,6 +111,7 @@ import { BESIDE } from './rules/beside.ts'
 import { COLLECTIONS } from './rules/collections.ts'
 import { COMPONENTS, CONTEXT } from './rules/context.ts'
 import { FETCH } from './rules/fetch.ts'
+import { NO_PATTERNS, PATTERNS } from './rules/patterns.ts'
 import { STORES } from './rules/stores.ts'
 import { sortKeys } from './sorting.ts'
 import { stateTransform } from './state.ts'
@@ -141,6 +155,8 @@ export type Binding =
       shape?: Shape
       /** What it always is, for a name that never gets another value. */
       known?: Known
+      /** Holds what `.match()` gave, which code may look at and not hand on. */
+      found?: Found
     }
   /** `variable`, here and below: the Rust variable that holds it. */
   | { kind: 'signal'; variable: string }
@@ -189,6 +205,8 @@ export type Binding =
   | { kind: 'storeLocal'; member: StoreMember }
   /** A `Map` or a `Set` of this function (`collections.ts`), or the one of a module with the name `shared`. */
   | { kind: 'collection'; is: 'Map' | 'Set'; variable: string; shared?: string }
+  /** A `const` with a regular expression (`matching.ts`), which is written out where it is used. */
+  | { kind: 'pattern'; written: Written }
   /** Not of the app: a variable for what a loop finds out about the value that `of` holds (`loop-reads.ts`). */
   | { kind: 'kept'; variable: string; of: Binding }
   | { kind: 'type' }
@@ -260,6 +278,12 @@ const moduleLet = ({ rust, init }: Extract<Binding, { kind: 'state' }>): Place =
   name: rust,
   start: init,
 })
+
+/** `null` or `undefined`, as the code has it. */
+const isMissing = (node: Node): boolean => {
+  const e = unwrapTs(node)
+  return literal(e)?.value === null || (e.type === 'Identifier' && e.name === 'undefined')
+}
 
 /** A statement that only the compiler needs. */
 const NOTHING: Step = { op: 'group', steps: [] }
@@ -351,6 +375,10 @@ export class Emitter {
   private kept = new Set<AnyNode>()
   /** The calls whose iterator goes no further than the loop, the spread or the pattern that reads it. */
   iterated = new Set<AnyNode>()
+  /** What code only looks at, a member of it or whether it is there: see `look`. */
+  readonly looked = new Set<AnyNode>()
+  /** The calls that note where they found something, with the variable for it. */
+  readonly indexed = new Map<AnyNode, string>()
   /** The calls of async functions whose promise something waits for: see `waits`. */
   private waited = new Set<AnyNode>()
   /** The declarators whose text a loop adds to: see `growing.ts`. */
@@ -467,6 +495,7 @@ export class Emitter {
 
   /** The value of `obj` in `obj.x`, `obj[x]` or `obj.m()`: checked first when the link is `?.`. */
   link(obj: Node, optional: unknown, scope: Scope, at: Node): Receiver {
+    look(this, obj)
     const on = this.holder(obj, scope)
     if (optional !== true) return on
     const chain = this.chains[this.chains.length - 1]
@@ -489,6 +518,7 @@ export class Emitter {
   /** The value that the name `e` holds. */
   private named(e: Node, b: Extract<Binding, { kind: 'value' }>, scope: Scope): Value {
     if (isLocalized(b.at)) pageLocale(this, e, e.name)
+    if (b.found && !this.looked.has(e) && !this.iterated.has(e)) this.fail(e, handedOn(b.found))
     const counted = keptOf('number', e.name, scope)
     return { op: 'name', place: b.at, changes: b.mutable === true, counted, at: e.start }
   }
@@ -530,7 +560,7 @@ export class Emitter {
   }
 
   /** What `method` is called on. */
-  private methodOn({ value, known }: Receiver, method: Method, callee: Node): On {
+  methodOn({ value, known }: Receiver, method: Method, callee: Node): On {
     return { value, known, sure: fits(method, known), shown: this.calleeOf(callee) }
   }
 
@@ -545,6 +575,12 @@ export class Emitter {
   value(node: Node, scope: Scope): Value {
     const e = unwrapTs(withContextFields(node, scope))
     return this.ctx.beside ? this.orBeside(e, scope) : this.portable(e, scope)
+  }
+
+  /** The value of a test, which only asks whether something is there. */
+  private tested(node: Node, scope: Scope): Value {
+    look(this, node)
+    return this.value(node, scope)
   }
 
   /** The value of `node`, and whether it reads the `let` that `state` is. */
@@ -603,13 +639,15 @@ export class Emitter {
       case 'BinaryExpression':
         return this.binary(e, scope)
       case 'LogicalExpression': {
+        // `a && b` is `a` only where that is missing.
+        if (e.operator === '&&') look(this, e.left)
         const left = this.value(e.left, scope)
         const right = this.value(e.right, scope)
         const operator = operatorIn(['&&', '||', '??'], e.operator) ?? '??'
         return { op: 'logical', operator, left, right, name: this.uid('__l') }
       }
       case 'ConditionalExpression': {
-        const test = this.value(e.test, scope)
+        const test = this.tested(e.test, scope)
         const then = this.value(e.consequent, scope)
         return { op: 'choice', test, then, otherwise: this.value(e.alternate, scope) }
       }
@@ -640,6 +678,8 @@ export class Emitter {
         const response = this.ctx.typed && responseValue(this, e, scope)
         if (response) return response
         if (e.callee.type === 'Identifier' && e.callee.name === 'Date') this.fail(e, VALUES.date())
+        if (!this.ctx.typed && e.callee.name === 'RegExp' && !scope.get('RegExp'))
+          this.fail(e, asValue(e, scope))
         const made = `\`new ${this.sourceOf(e.callee, '…')}()\` is not portable`
         const of = e.callee.name ?? unwrapTs(e.callee).object?.name
         return this.fail(e, lacking(of, made, LANGUAGE.newObject))
@@ -662,7 +702,7 @@ export class Emitter {
   }
 
   private literalExpr(e: Node): Value {
-    if (e.regex) this.fail(e, LANGUAGE.regex())
+    if (e.regex) this.fail(e, this.ctx.typed ? NO_PATTERNS() : PATTERNS.leaves())
     if (e.value === null) return { op: 'null' }
     if (typeof e.value === 'string') return { op: 'text', value: e.value }
     if (typeof e.value === 'number') return { op: 'number', value: e.value }
@@ -705,6 +745,8 @@ export class Emitter {
         return this.fail(e, b.shared ?? BESIDE.constant(name))
       case 'collection':
         return leaf(collectionValue(this, e, scope) ?? '')
+      case 'pattern':
+        return this.fail(e, this.ctx.typed ? NO_PATTERNS() : PATTERNS.leaves())
       case 'closure':
         return this.fail(e, LANGUAGE.functionName(name))
       case 'field':
@@ -783,7 +825,10 @@ export class Emitter {
     const part = this.ctx.typed && requestPart(e, scope)
     if (part) return part
     const stored =
-      storeMember(this, e, scope) ?? (this.ctx.typed ? undefined : collectionMember(this, e, scope))
+      storeMember(this, e, scope) ??
+      (this.ctx.typed
+        ? undefined
+        : (collectionMember(this, e, scope) ?? foundMember(this, e, scope)))
     if (stored !== undefined) return leaf(stored)
     notAsObject(this, e.object, scope)
     this.checkMember(e, scope)
@@ -873,7 +918,8 @@ export class Emitter {
     const part = this.ctx.typed && (requestCall(e, scope) ?? cookieCall(this, e, scope))
     if (part) return part
     const stored =
-      storeCall(this, e, scope) ?? (this.ctx.typed ? undefined : collectionCall(this, e, scope))
+      storeCall(this, e, scope) ??
+      (this.ctx.typed ? undefined : (collectionCall(this, e, scope) ?? patternCall(this, e, scope)))
     if (stored !== undefined) return leaf(stored)
     // Plain function calls.
     if (callee.type === 'Identifier') {
@@ -989,6 +1035,7 @@ export class Emitter {
   }
 
   private globalCall(name: string, e: Node, scope: Scope): Value {
+    if (name === 'Boolean' && e.arguments[0]) look(this, e.arguments[0])
     // Before their arguments: a function is one of them, and the hint for that would not help.
     if (name === 'setTimeout' || name === 'setInterval') this.fail(e, LANGUAGE.timers(name))
     if (isBuiltin(name)) this.arity(e, BUILTINS[name], `${name}()`)
@@ -1110,6 +1157,9 @@ export class Emitter {
         e,
         lacking(e.operator, `The \`${e.operator}\` operator is not portable`, LANGUAGE.global),
       )
+    // `found === null` asks whether it is there.
+    if (isMissing(e.left) || isMissing(e.right))
+      for (const side of [e.left, e.right]) look(this, side)
     const left = this.value(e.left, scope)
     const right = this.value(e.right, scope)
     const math = operatorIn(MATH_OPERATORS, e.operator)
@@ -1128,6 +1178,7 @@ export class Emitter {
       if (notOnServers(of.name)) return { op: 'text', value: 'undefined' }
       if (of.name !== 'undefined') this.fail(of, LANGUAGE.typeOf(of.name))
     }
+    if (e.operator === '!') look(this, of)
     const value = this.value(of, scope)
     const operator = operatorIn(UNARY_OPERATORS, e.operator)
     return operator
@@ -1281,7 +1332,8 @@ export class Emitter {
     const inner = scope.child()
     const takes = [
       ...(total ? this.bind(params[0], held(total), inner) : []),
-      ...this.bind(ofItem, held(item), inner),
+      ...(bindFound(this, ofItem, callee.object, item, inner, cb, way) ??
+        this.bind(ofItem, held(item), inner)),
       ...this.bind(ofIndex, { op: 'position', name: index }, inner, { known: 'number' }),
     ]
     const gives = this.fnBodyValue(cb, inner)
@@ -1534,6 +1586,8 @@ export class Emitter {
     const ctx = id.type === 'ObjectPattern' ? contextName(init, scope) : undefined
     if (ctx !== undefined) return this.bindContext(id, ctx, scope, mutable)
     if (id.type === 'ObjectPattern') notAsObject(this, init, scope)
+    const found = this.ctx.typed ? undefined : namesFound(this, id, init, scope, mutable)
+    if (id.type === 'ObjectPattern') lookInto(this, init, scope)
     const value =
       id.type === 'ObjectPattern' ? this.holder(init, scope).value : this.value(init, scope)
     const bound = this.bind(id, value, scope, {
@@ -1543,7 +1597,10 @@ export class Emitter {
       source: this.sourceOf(init, 'object'),
     })
     this.markHeld(id, init, scope)
-    return bound
+    const b = found && scope.get(id.name)
+    if (!found || b?.kind !== 'value') return bound
+    scope.set(id.name, { ...b, found: found.found })
+    return [...found.before, ...bound]
   }
 
   /** Declares a text that a loop adds to: see `growing.ts`. */
@@ -1605,6 +1662,7 @@ export class Emitter {
       (this.ctx.typed || kind === 'var' ? undefined : declared(this, d.id, init, scope))
     if (used !== undefined) return [{ op: 'rust', code: used }]
     const name: string | undefined = d.id.type === 'Identifier' ? d.id.name : undefined
+    if (kind === 'const' && !this.ctx.typed && patternConst(d.id, init, scope)) return []
     if (name !== undefined && isFn(init)) {
       // A local function: fine as long as only dropped positions (event handlers) use it.
       scope.set(name, { kind: 'closure', node: init })
@@ -1649,7 +1707,7 @@ export class Emitter {
       case 'ExpressionStatement':
         return this.exprStmt(s.expression, scope)
       case 'IfStatement': {
-        const test = this.value(s.test, scope)
+        const test = this.tested(s.test, scope)
         const then = this.inner(s.consequent, scope)
         const otherwise = s.alternate ? this.inner(s.alternate, scope) : undefined
         return { op: 'if', test, then, otherwise }
@@ -1754,7 +1812,8 @@ export class Emitter {
     if (!own || (outer && outer.some((name) => isOuter(inner, name))))
       this.fail(s.left, LANGUAGE.loopVariable())
     const item = this.uid('__it')
-    const takes = this.bind(own.declarations[0].id, held(item), inner)
+    const { id } = own.declarations[0]
+    const takes = bindFound(this, id, s.right, item, inner, s) ?? this.bind(id, held(item), inner)
     const helpers = { list: this.uid('__arr'), item, index: undefined }
     const steps = this.inside(loop, () => this.inner(s.body, inner))
     this.checkIterable(s.right, scope)

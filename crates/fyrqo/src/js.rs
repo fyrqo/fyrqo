@@ -19,6 +19,8 @@ mod json;
 mod keyed;
 mod module;
 mod part;
+#[cfg(any(feature = "patterns", test))]
+mod pattern;
 mod text;
 pub(crate) use checked::thrown;
 pub use checked::{Fault, fields_of, kind, object};
@@ -32,6 +34,8 @@ pub use json::{from_json, from_json_with, json_parse, parse};
 pub use keyed::Keyed;
 pub use module::{Constant, Localized, Module};
 pub use part::Str;
+#[cfg(any(feature = "patterns", test))]
+pub use pattern::{Pattern, Replacing, groups};
 pub use text::Text;
 
 /// How deep the lists and objects may be nested in what the runtime keeps as a tree of serde_json, which goes through

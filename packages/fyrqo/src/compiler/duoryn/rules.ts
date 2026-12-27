@@ -3,6 +3,7 @@
  * something else than JavaScript, the function stays JavaScript: a difference that nobody hears of is worse.
  */
 import { ANSWER_INIT, SET_COOKIE, SET_HEADER } from '../rust/request.ts'
+import { NO_PATTERNS } from '../rust/rules/patterns.ts'
 import {
   inEndpoint,
   inModule,
@@ -124,6 +125,7 @@ export const DUORYN = {
     fn('t: string, s: string', 'return t.split(s)'),
     (what: string) => what,
   ),
+  regex: NO_PATTERNS,
   answerInit: ANSWER_INIT,
   setCookie: SET_COOKIE,
   setHeader: SET_HEADER,

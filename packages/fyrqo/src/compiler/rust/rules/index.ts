@@ -7,6 +7,7 @@ import { COMPILED } from './compiled.ts'
 import { COMPONENTS, CONTEXT } from './context.ts'
 import { FETCH } from './fetch.ts'
 import { MODULES } from './modules.ts'
+import { PATTERNS } from './patterns.ts'
 import { STORES } from './stores.ts'
 
 /** The rules of one area, in the order the guide has them. */
@@ -22,7 +23,13 @@ export const RUST_RULES: readonly RuleArea[] = [
   { title: 'Language', rules: [...COMPILED.language, ...rulesIn(LANGUAGE), ...lackingRules()] },
   {
     title: 'Values and methods',
-    rules: [...COMPILED.values, ...rulesIn(COLLECTIONS), ...rulesIn(VALUES), ...methodRuleList()],
+    rules: [
+      ...COMPILED.values,
+      ...rulesIn(PATTERNS),
+      ...rulesIn(COLLECTIONS),
+      ...rulesIn(VALUES),
+      ...methodRuleList(),
+    ],
   },
   { title: 'Files, hooks and route options', rules: [...COMPILED.files, ...rulesIn(MODULES)] },
   {
