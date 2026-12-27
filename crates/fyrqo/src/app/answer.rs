@@ -13,7 +13,7 @@ use crate::session::{SessionConfig, State};
 use crate::{Body, Ctx, Error, Platform, Request, Response, Url};
 use http::request::Parts;
 use http::{HeaderMap, Method, StatusCode, header};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// What the answer is finished with. The app has the context by then.
@@ -25,7 +25,7 @@ struct Kept {
     nav_origin: Option<String>,
     path: String,
     answered_by: Arc<OnceLock<ruled::AnsweredBy>>,
-    own: Arc<AtomicBool>,
+    shared: Arc<crate::ctx::Common>,
     nonce: Option<Arc<str>>,
     observed: Option<Arc<crate::timing::Observed>>,
     /// For what is measured, and for what goes on after the answer.
@@ -101,7 +101,7 @@ impl App {
             (None, Some(e)) => Box::pin(inner.failed(e, &ctx)).await,
             (None, None) => inner.handle(ctx).await,
         };
-        let mut visitor = Visitor { own: kept.own.load(Relaxed), ..Visitor::default() };
+        let mut visitor = Visitor { own: kept.shared.own.load(Relaxed), ..Visitor::default() };
         if let Some((session, ctx)) = session {
             (answer, visitor) = Box::pin(inner.close_session(&session, &ctx, answer, visitor)).await;
         }
@@ -225,7 +225,7 @@ impl Inner {
             nav_origin,
             path: ctx.path().to_owned(),
             answered_by: ctx.answered_by.clone(),
-            own: ctx.own.clone(),
+            shared: ctx.shared.clone(),
             nonce: ctx.nonce.clone(),
             observed: ctx.observed.clone(),
             platform: (watched || ctx.observed.is_some()).then(|| ctx.platform.clone()),
@@ -260,7 +260,7 @@ impl Inner {
             Ok(None) => {}
             // Not the answer the route gave: it may say "signed out" of a session the store still holds.
             Err(e) => {
-                if let Ok(mut headers) = ctx.out_headers.lock() {
+                if let Ok(mut headers) = ctx.shared.out_headers.lock() {
                     headers.clear();
                 }
                 answer = self.failed(e, ctx).await;

@@ -1767,7 +1767,7 @@ impl Inner {
 
     /// ETag + 304 for buffered GET/HEAD responses, and no body for HEAD.
     fn finish(&self, method: &Method, req: &HeaderMap, mut r: Response) -> Response {
-        if *method != Method::GET && *method != Method::HEAD {
+        if !matches!(*method, Method::GET | Method::HEAD) {
             return r;
         }
         let tagged = self.options.etag.unwrap_or(d::ETAG)
@@ -1871,7 +1871,7 @@ impl Inner {
         // operation's headers below.
         let rules = self.answer_by(&route, &ctx, versioned);
         // A page and an endpoint at one URL: `Accept` picks the answer, an error too, so caches must key on it.
-        let read = ctx.method == Method::GET || ctx.method == Method::HEAD;
+        let read = matches!(ctx.method, Method::GET | Method::HEAD);
         let negotiated = read && route.page.is_some() && answers(&route, "GET");
         let keyed = |r: Response| if negotiated { vary_on(r, "Accept") } else { r };
         let failed = async |e: Error| keyed(self.from_thrown(e, &ctx, Some(&route)).await);
@@ -2021,7 +2021,7 @@ impl Inner {
 
     /// The endpoint's method for this request (`HEAD` is `GET`'s), and its `operations.json` entry; `None` when the
     /// endpoint has no handler for it.
-    fn operation<'a>(&'a self, route: &Route, ctx: &'a Ctx) -> Option<(&'a str, Option<&'a crate::schema::Operation>)> {
+    fn operation<'a>(&self, route: &'a Route, ctx: &'a Ctx) -> Option<(&'a str, Option<&'a crate::schema::Operation>)> {
         let method = asked_method(ctx);
         if !route.endpoint.as_ref()?.handlers.contains_key(method) {
             return None;
@@ -2032,7 +2032,7 @@ impl Inner {
 
     /// The credentials an endpoint's method names, whoever checks them (`security`, else `api.defaultSecurity`); `None`
     /// when it names none.
-    fn credentials<'a>(&'a self, route: &Route, ctx: &'a Ctx) -> Option<&'a [String]> {
+    fn credentials<'a>(&'a self, route: &'a Route, ctx: &'a Ctx) -> Option<&'a [String]> {
         let (_, op) = self.operation(route, ctx)?;
         let by_app = || self.options.api.as_ref().and_then(|a| a.default_security.as_ref());
         op.and_then(|o| o.security.as_ref()).or_else(by_app).map(Vec::as_slice).filter(|names| !names.is_empty())
@@ -2112,7 +2112,7 @@ impl Inner {
         };
         // Rate limits first: a refused request runs nothing of the app.
         if let Some(limited) = self.rate_limited(&self.limits_of(ctx, rules), &route.id, ctx).await? {
-            if let Ok(mut h) = ctx.out_headers.lock() {
+            if let Ok(mut h) = ctx.shared.out_headers.lock() {
                 crate::builtins::append(&mut h, &limited);
             }
             let wait = limited.retry_after.unwrap_or(1).to_string();
@@ -2247,6 +2247,9 @@ impl Inner {
     /// `response`, whose stream tells `handleError` when it breaks half-way: its status has gone out by then, and the
     /// server closes the connection without a word to the app.
     fn watched(self: &Arc<Self>, response: Response, ctx: &Arc<Ctx>) -> Response {
+        if !matches!(response.body(), Body::Stream(_)) {
+            return response;
+        }
         let (app, ctx, status) = (self.clone(), ctx.clone(), response.status().as_u16());
         let told = move |e: &crate::body::BoxError| {
             app.report(&e.to_string(), &ctx, "stream", status, "an answer broke off half-way");
@@ -2280,7 +2283,7 @@ impl Inner {
         // One the handler or a hook set through `ctx` counts as well.
         if let Some(cache) = &self.rules_of(route, ctx).cache
             && !r.headers().contains_key(header::CACHE_CONTROL)
-            && !ctx.out_headers.lock().is_ok_and(|h| h.contains_key(header::CACHE_CONTROL))
+            && !ctx.shared.out_headers.lock().is_ok_and(|h| h.contains_key(header::CACHE_CONTROL))
         {
             set_header(r.headers_mut(), "cache-control", cache);
         }
@@ -2295,7 +2298,7 @@ impl Inner {
     }
 
     fn out_headers(ctx: &Ctx) -> HeaderMap {
-        ctx.out_headers.lock().map(|h| h.clone()).unwrap_or_default()
+        ctx.shared.out_headers.lock().map(|h| h.clone()).unwrap_or_default()
     }
 
     /// Whether response headers say the answer is one visitor's: it sets a cookie, or is `private` or `no-store`.
@@ -3060,30 +3063,32 @@ fn kept_headers(all: &HeaderMap) -> HeaderMap {
 
 /// The endpoint method that answers a request: `HEAD` is `GET`'s.
 fn asked_method(ctx: &Ctx) -> &str {
-    if ctx.method == Method::HEAD { "GET" } else { ctx.method.as_str() }
+    if matches!(ctx.method, Method::HEAD) { "GET" } else { ctx.method.as_str() }
 }
 
-/// `operations.json` by route, then by method (`SEARCH` and `ACTION` among them): every request asks a few times.
-struct Operations(HashMap<String, HashMap<String, crate::schema::compiled::Prepared>>);
+/// `operations.json` by route, then by method (`SEARCH` and `ACTION` among them).
+struct Operations(HashMap<String, ruled::ByMethod>);
 
 impl Operations {
     fn of(all: HashMap<String, crate::schema::compiled::Prepared>) -> Operations {
-        let mut by_route: HashMap<String, HashMap<String, _>> = HashMap::new();
+        let mut by_route: HashMap<String, Vec<_>> = HashMap::new();
         for (name, operation) in all {
             if let Some((method, pattern)) = name.split_once(' ') {
-                by_route.entry(pattern.to_string()).or_default().insert(method.to_string(), operation);
+                by_route.entry(pattern.to_string()).or_default().push((method.to_string(), operation));
             }
         }
-        Operations(by_route)
+        Operations(by_route.into_iter().map(|(pattern, all)| (pattern, all.into())).collect())
     }
 
-    fn get(&self, method: &str, route: &Route) -> Option<&crate::schema::compiled::Prepared> {
-        self.0.get(&route.pattern)?.get(method)
+    /// Every request asks a few times, so a route keeps its own.
+    fn get<'a>(&self, method: &str, route: &'a Route) -> Option<&'a crate::schema::compiled::Prepared> {
+        let own = route.ruled.operations(|| self.0.get(&route.pattern).cloned());
+        own.iter().find(|(name, _)| name == method).map(|(_, operation)| operation)
     }
 }
 
 fn wants_page(route: &Route, ctx: &Ctx) -> bool {
-    let get = ctx.method == Method::GET || ctx.method == Method::HEAD;
+    let get = matches!(ctx.method, Method::GET | Method::HEAD);
     route.page.as_ref().is_some_and(|page| {
         (get && (wants_html(&ctx.headers) || (route.endpoint.is_some() && !answers(route, "GET"))))
             || (ctx.method == Method::POST && page.action.is_some() && !answers(route, "POST"))

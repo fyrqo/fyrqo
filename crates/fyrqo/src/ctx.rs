@@ -46,12 +46,8 @@ pub struct Ctx {
     pub(crate) access: crate::app::Access,
     /// Typed values for Rust code (`ctx.extensions.lock().insert(user)`).
     pub extensions: Mutex<http::Extensions>,
-    /// What the app sets for the answer, whatever that will be (`ctx.setHeader`, `ctx.cookies`). Shared by the copies
-    /// made past routing: when `handle` fails after `resolve`, its error page has what the route set too.
-    pub(crate) out_headers: Arc<Mutex<HeaderMap>>,
-    /// The answer is the visitor's own: the app read a cookie they sent (`ctx.cookies.get`), or a guard that may know
-    /// them decides. Shared by the copies made past routing.
-    pub(crate) own: Arc<std::sync::atomic::AtomicBool>,
+    /// What the copies made past routing have in common.
+    pub(crate) shared: Arc<Common>,
     /// `ctx.job`: in a job's run, which job and which attempt.
     pub job: Option<crate::jobs::JobInfo>,
     /// Validated `route()` input: `{ params, query, body }`.
@@ -70,9 +66,6 @@ pub struct Ctx {
     pub(crate) session_error: Option<Arc<str>>,
     /// This request's CSP nonce (`security.cspNonce`).
     pub(crate) nonce: Option<Arc<str>>,
-    /// This request's id (`ctx.requestId`), drawn when first read: most requests are never logged or reported. Shared
-    /// by the copies made past routing, so they all read the same one.
-    pub(crate) request_id: Arc<std::sync::OnceLock<Box<str>>>,
     /// What this request tells the server in front (its route, its phases), when asked or in dev. Shared by the copies
     /// made past routing.
     pub(crate) observed: Option<Arc<crate::timing::Observed>>,
@@ -81,6 +74,19 @@ pub struct Ctx {
     pub(crate) codecs: std::sync::OnceLock<crate::codec::Codecs>,
     /// The request is the TypeScript server's, and this is what crossed of it for a Rust endpoint.
     pub(crate) crossing: Option<Box<crate::endpoint::Crossing>>,
+}
+
+/// What a request's context and the copies made of it past routing have in common.
+#[derive(Default)]
+pub(crate) struct Common {
+    /// What the app sets for the answer, whatever that will be (`ctx.setHeader`, `ctx.cookies`): when `handle` fails
+    /// after `resolve`, its error page has what the route set too.
+    pub(crate) out_headers: Mutex<HeaderMap>,
+    /// The answer is the visitor's own: the app read a cookie they sent (`ctx.cookies.get`), or a guard that may know
+    /// them decides.
+    pub(crate) own: std::sync::atomic::AtomicBool,
+    /// This request's id (`ctx.requestId`), drawn when first read: most requests are never logged or reported.
+    pub(crate) request_id: std::sync::OnceLock<Box<str>>,
 }
 
 impl std::ops::Deref for Ctx {
@@ -139,8 +145,7 @@ impl Ctx {
             plugins_entered: Mutex::new(Vec::new()),
             access: crate::app::Access::default(),
             extensions: Mutex::new(parts.extensions),
-            out_headers: Arc::default(),
-            own: Arc::default(),
+            shared: Arc::default(),
             job: None,
             input: std::sync::OnceLock::new(),
             search: std::sync::OnceLock::new(),
@@ -150,7 +155,6 @@ impl Ctx {
             stores: Arc::default(),
             session_error: None,
             nonce: None,
-            request_id: Arc::default(),
             observed: None,
             codecs: std::sync::OnceLock::new(),
             crossing: None,
@@ -251,7 +255,7 @@ impl Ctx {
     pub fn cookie(&self, name: &str) -> Option<String> {
         let value = self.sent_cookie(name);
         if value.is_some() {
-            self.own.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.shared.own.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         value
     }
@@ -259,13 +263,13 @@ impl Ctx {
     /// headers), so the cookies or the credentials a request has are enough: what they open is not for everybody.
     pub(crate) fn guarded(&self) {
         if self.headers.contains_key(http::header::COOKIE) || self.headers.contains_key(http::header::AUTHORIZATION) {
-            self.own.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.shared.own.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
     /// [`Ctx::cookie`] for the framework's own use, which makes the answer nobody's.
     pub(crate) fn sent_cookie(&self, name: &str) -> Option<String> {
         // The latest pending change shadows the request, including a deletion.
-        if let Ok(headers) = self.out_headers.lock() {
+        if let Ok(headers) = self.shared.out_headers.lock() {
             let mut pending = None;
             for line in headers.get_all(http::header::SET_COOKIE) {
                 let Ok(line) = line.to_str() else { continue };
@@ -297,7 +301,7 @@ impl Ctx {
     /// A `TypeError` for a name or a value that no header can have: a line break, or a character past U+00FF.
     pub fn try_set_header(&self, name: &str, value: &str) -> Result<()> {
         let (k, v) = crate::response::header(name, value)?;
-        if let Ok(mut h) = self.out_headers.lock() {
+        if let Ok(mut h) = self.shared.out_headers.lock() {
             if k == http::header::SET_COOKIE {
                 h.append(k, v);
             } else {
@@ -526,7 +530,7 @@ impl Ctx {
 
     /// `ctx.requestId`.
     pub fn request_id(&self) -> &str {
-        self.request_id.get_or_init(|| crate::app::request_id_of(&self.headers, &*self.platform).into())
+        self.shared.request_id.get_or_init(|| crate::app::request_id_of(&self.headers, &*self.platform).into())
     }
     /// `ctx.nonce`: this request's CSP nonce, `undefined` without `security.cspNonce`.
     pub fn nonce(&self) -> Value {
@@ -644,6 +648,7 @@ impl Ctx {
         let value: serde_json::Value = self.parsed().await?.map_err(|_| crate::error(400, "Invalid JSON"))?;
         Ok(Value::from(value))
     }
+}
     /// A form body as name/value pairs: urlencoded, or the text fields of `multipart/form-data`
     /// (file parts skipped, as `route()` bodies do in TS). A broken multipart body is a 400.
     pub async fn form(&self) -> Result<Vec<(String, String)>> {

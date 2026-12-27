@@ -143,7 +143,7 @@ impl Crossing {
     /// All the function did, with what the context itself holds of it.
     fn made(&self, ctx: &Ctx) -> Result<Vec<Json>> {
         let mut calls = Vec::new();
-        if ctx.own.load(Relaxed) {
+        if ctx.shared.own.load(Relaxed) {
             calls.push(json!(["cookies"]));
         }
         if let Some(session) = &ctx.session
@@ -151,7 +151,7 @@ impl Crossing {
         {
             calls.push(json!(["session"]));
         }
-        let headers = ctx.out_headers.lock().map(|h| h.clone()).unwrap_or_default();
+        let headers = ctx.shared.out_headers.lock().map(|h| h.clone()).unwrap_or_default();
         let mut before = self.cookies;
         for (name, value) in &headers {
             if name == SET_COOKIE && before > 0 {
@@ -227,7 +227,7 @@ fn ctx_of(v: &Json) -> Ctx {
     }
     ctx.nonce = text("nonce").map(Arc::from);
     let mut cookies = 0;
-    if let Ok(mut headers) = ctx.out_headers.lock() {
+    if let Ok(mut headers) = ctx.shared.out_headers.lock() {
         for line in v.get("cookies").and_then(Json::as_array).into_iter().flatten() {
             if let Some(line) = line.as_str().and_then(header_value) {
                 headers.append(SET_COOKIE, line);

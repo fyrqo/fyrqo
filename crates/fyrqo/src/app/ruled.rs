@@ -37,7 +37,11 @@ pub struct Ruled {
     rules: [std::sync::OnceLock<Arc<RouteRules>>; 2 + super::ENDPOINT_METHODS.len()],
     /// The route's name, as every request of it has it.
     id: std::sync::OnceLock<Arc<str>>,
+    operations: std::sync::OnceLock<ByMethod>,
 }
+
+/// What the build knows of a route's methods (`operations.json`).
+pub(super) type ByMethod = Arc<[(String, crate::schema::compiled::Prepared)]>;
 
 impl Clone for Ruled {
     fn clone(&self) -> Ruled {
@@ -48,6 +52,10 @@ impl Clone for Ruled {
 impl Ruled {
     pub(super) fn id(&self, pattern: &str) -> Arc<str> {
         self.id.get_or_init(|| Arc::from(pattern)).clone()
+    }
+
+    pub(super) fn operations(&self, find: impl FnOnce() -> Option<ByMethod>) -> &ByMethod {
+        self.operations.get_or_init(|| find().unwrap_or_else(|| Arc::new([])))
     }
 
     fn of(&self, page: bool, method: &str) -> Option<&std::sync::OnceLock<Arc<RouteRules>>> {
@@ -160,7 +168,7 @@ impl Inner {
             ctx.audit("rate.limited", Value::object([("route", Value::str(route))]));
             return Ok(Some(limited));
         }
-        if let Ok(mut h) = ctx.out_headers.lock() {
+        if let Ok(mut h) = ctx.shared.out_headers.lock() {
             crate::builtins::append(&mut h, &limited);
         }
         Ok(None)

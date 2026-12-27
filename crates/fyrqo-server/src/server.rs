@@ -469,7 +469,6 @@ impl Server {
 
     /// Handles one request that came on `conn`.
     pub async fn fetch_on(&self, request: Request, conn: Conn) -> Response {
-        let started = std::time::Instant::now();
         let over = conn.over;
         self.inflight.fetch_add(1, Ordering::SeqCst);
         let _inflight = Inflight(self);
@@ -480,7 +479,7 @@ impl Server {
             let header = request.headers().get("traceparent").and_then(|v| v.to_str().ok());
             Arc::new(crate::trace::trace_for(header, t.sample))
         });
-        let span_start = crate::otlp::now_nanos();
+        let span_start = trace.as_ref().map(|_| crate::otlp::now_nanos());
         let span_facts = trace.as_ref().map(|_| {
             let h = request.headers();
             let text = |k: http::HeaderName| h.get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
@@ -496,6 +495,9 @@ impl Server {
         // The route is asked for only where it is used: nothing extra on a response nobody counts or logs.
         let route_used = self.metrics.is_some() || self.telemetry.is_some() || self.logs.is_some() || slow.is_some();
         let observe = fyrqo::timing::Observe { route: route_used, timing: timed || slow.is_some() };
+        // Without anybody to tell, no clock is read.
+        let started = (route_used || timed).then(std::time::Instant::now);
+        let took = || started.map_or(0.0, |started| started.elapsed().as_secs_f64());
         let (mut response, id, ip, path) = self.handle(request, conn, trace.clone(), observe).await;
         let (route, entries) = crate::observe::told(&mut response);
         if let (Some(t), Some(tr), Some((scheme, host, agent))) = (&self.telemetry, &trace, span_facts)
@@ -522,7 +524,7 @@ impl Server {
                 trace: fyrqo::trace::TraceContext::clone(tr),
                 // OpenTelemetry's HTTP conventions: `{method} {route}` when a route matched.
                 name: if route.is_empty() { method.to_string() } else { format!("{method} {route}") },
-                start: span_start,
+                start: span_start.unwrap_or_default(),
                 end: crate::otlp::now_nanos(),
                 attributes,
                 error: status >= 500,
@@ -549,10 +551,10 @@ impl Server {
                 || Some(bare) == self.ready_path.as_deref();
             if !check && response.status() != http::StatusCode::SWITCHING_PROTOCOLS {
                 let cache = response.headers().get(fyrqo::defaults::CACHE_STATE_HEADER).and_then(|v| v.to_str().ok());
-                m.observe(method.as_str(), &route, response.status().as_u16(), started.elapsed().as_secs_f64(), cache);
+                m.observe(method.as_str(), &route, response.status().as_u16(), took(), cache);
             }
         }
-        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        let ms = took() * 1000.0;
         if timed {
             crate::observe::add_server_timing(&mut response, &entries, ms);
         }
@@ -766,7 +768,8 @@ impl Server {
             None => return (fyrqo::response::empty(499), id, ip, log_path),
         }
         let platform: Arc<dyn Platform> = Arc::new(ServerPlatform {
-            client: ip.clone(),
+            // For the logs and the spans as well.
+            client: if observe.route { ip.clone() } else { ip.take() },
             request_id: id.clone(),
             trace,
             observe,

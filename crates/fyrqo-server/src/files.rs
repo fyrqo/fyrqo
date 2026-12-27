@@ -9,7 +9,7 @@ use fyrqo::paths::PageFile;
 use fyrqo::{Body, Response};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -106,12 +106,19 @@ fn page_path(file: &str, index: Option<&str>) -> String {
 /// a file's: this tells so without asking the disk at each request.
 #[derive(Default)]
 pub(crate) struct Names {
-    names: HashSet<String>,
-    /// The names of its pages without their ending: `/about` for `/about.html`.
-    pages: HashSet<String>,
+    names: HashMap<String, Name>,
     /// Where a name may come later (the challenge of a certificate), and folders that this does not look into: a link,
     /// and one that cannot be read.
     open: Vec<String>,
+}
+
+/// What a name is.
+#[derive(Clone, Copy, Default)]
+struct Name {
+    /// A file's.
+    file: bool,
+    /// A page's without its ending: `/about` for `/about.html`.
+    page: bool,
 }
 
 impl Names {
@@ -142,20 +149,25 @@ impl Names {
                 self.open.push(format!("{name}/"));
             }
             if let Some(page) = name.strip_suffix(".html") {
-                self.pages.insert(page.to_string());
+                self.names.entry(page.to_string()).or_default().page = true;
             }
-            self.names.insert(name);
+            self.names.entry(name).or_default().file = true;
         }
     }
 
     /// Whether the folder can hold a file for this address: one of its name, or its page.
     fn answers(&self, address: &str) -> bool {
-        self.pages.contains(address) || self.has(address)
+        self.names.contains_key(address) || self.comes(address)
     }
 
     /// Whether the folder can hold a file of this name (`/about.html`).
     fn has(&self, name: &str) -> bool {
-        self.names.contains(name) || self.open.iter().any(|folder| name.starts_with(folder))
+        self.names.get(name).is_some_and(|known| known.file) || self.comes(name)
+    }
+
+    /// Whether a name like this may come later.
+    fn comes(&self, name: &str) -> bool {
+        self.open.iter().any(|folder| name.starts_with(folder))
     }
 }
 
