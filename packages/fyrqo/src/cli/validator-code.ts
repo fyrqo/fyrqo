@@ -3,6 +3,7 @@
  */
 import { rustStr } from '#compiler/rust'
 import { isRecord, record } from '#config/guards'
+import { scriptJson } from '#config/text'
 import { holdsList } from '#openapi/portable'
 
 type Json = Record<string, unknown>
@@ -90,19 +91,19 @@ function node(name: string, s: Json, visit: (s: Json) => string): CheckNode {
 
 /** JSON as an expression. In a literal `__proto__` would name the prototype; in JSON it is a field. */
 const literal = (json: string): string =>
-  json.includes('__proto__') ? `JSON.parse(${quote(json)})` : json
+  json.includes('__proto__') ? `JSON.parse(${scriptJson(json)})` : json
 
 function js(n: CheckNode): string {
   if (n.file)
-    return `function ${n.name}(x,p,e){return h.checkFile(${quote(n.file)},x,p,e,${n.types.includes('null')})}`
+    return `function ${n.name}(x,p,e){return h.checkFile(${scriptJson(n.file)},x,p,e,${n.types.includes('null')})}`
   const out = [
-    `function ${n.name}(x,p,e,t){const v=${n.types.length ? `t?h.coerce(${quote(n.types)},x):x` : 'x'};`,
+    `function ${n.name}(x,p,e,t){const v=${n.types.length ? `t?h.coerce(${scriptJson(n.types)},x):x` : 'x'};`,
   ]
   const fail = (test: string, message: string) =>
-    out.push(`if(${test}){e.push({path:p,message:${quote(message)}});return v}`)
+    out.push(`if(${test}){e.push({path:p,message:${scriptJson(message)}});return v}`)
   if (n.types.length)
     fail(
-      n.types.map((k) => `!h.matches(${quote(k)},v)`).join('&&'),
+      n.types.map((k) => `!h.matches(${scriptJson(k)},v)`).join('&&'),
       `Expected ${n.types.join(' or ')}`,
     )
   for (const c of n.choices)
@@ -114,7 +115,7 @@ function js(n: CheckNode): string {
     return out.join('')
   }
   const test = (expr: string, message: string) =>
-    out.push(`if(${expr})e.push({path:p,message:${quote(message)}});`)
+    out.push(`if(${expr})e.push({path:p,message:${scriptJson(message)}});`)
   const bounds = (limits: Limit[], expr: string) => {
     for (const l of limits) test(`${expr}${l.op}${l.value}`, l.message)
   }
@@ -123,10 +124,10 @@ function js(n: CheckNode): string {
     if (n.lengths.length) out.push('const len=[...v].length;')
     bounds(n.lengths, 'len')
     if (n.pattern !== undefined)
-      test(`!h.patternOf(${quote(n.pattern)}).test(v)`, `Does not match ${n.pattern}`)
+      test(`!h.patternOf(${scriptJson(n.pattern)}).test(v)`, `Does not match ${n.pattern}`)
     if (n.format)
       test(
-        `Object.hasOwn(h.formats,${quote(n.format)})&&!h.formats[${quote(n.format)}].test(v)`,
+        `Object.hasOwn(h.formats,${scriptJson(n.format)})&&!h.formats[${scriptJson(n.format)}].test(v)`,
         `Invalid ${n.format}`,
       )
     out.push('}')
@@ -149,16 +150,17 @@ function js(n: CheckNode): string {
   if (!n.types.length || n.types.includes('object')) {
     out.push('if(v&&typeof v==="object"&&!Array.isArray(v)){const o={};')
     for (const f of n.fields) {
-      const k = quote(f.name),
-        at = `p+${quote(`/${f.name}`)}`,
+      const k = scriptJson(f.name),
+        at = `p+${scriptJson(`/${f.name}`)}`,
         x = f.list ? `t&&typeof v[${k}]==="string"?[v[${k}]]:v[${k}]` : `v[${k}]`
       out.push(
         `if(e.length>=h.limit)return o;if(Object.hasOwn(v,${k})&&v[${k}]!==undefined)h.put(o,${k},${f.check}(${x},${at},e,t));`,
       )
-      if (f.fallback !== undefined) out.push(`else h.put(o,${k},JSON.parse(${quote(f.fallback)}));`)
+      if (f.fallback !== undefined)
+        out.push(`else h.put(o,${k},JSON.parse(${scriptJson(f.fallback)}));`)
       else if (f.required) out.push(`else e.push({path:${at},message:"Required"});`)
     }
-    const skip = n.fields.map((f) => `k===${quote(f.name)}`).join('||')
+    const skip = n.fields.map((f) => `k===${scriptJson(f.name)}`).join('||')
     out.push(
       `for(const k of Object.keys(v)){if(e.length>=h.limit)break;if(${skip ? `${skip}||` : ''}v[k]===undefined)continue;`,
     )
@@ -301,7 +303,7 @@ export function validatorCode(
   if (!roots.size) return ''
   const code = emitted.join('\n')
   if (target === 'js')
-    return `app.bindValidators(h=>{${code}\nreturn new Map([${[...roots].map(([key, id]) => `[${quote(key)},${id}]`).join(',')}])})\n`
+    return `app.bindValidators(h=>{${code}\nreturn new Map([${[...roots].map(([key, id]) => `[${scriptJson(key)},${id}]`).join(',')}])})\n`
   return `#[allow(unused_variables, clippy::all)]\nmod validators {
 use fyrqo::{js::Value,schema::compiled as h};
 ${code}

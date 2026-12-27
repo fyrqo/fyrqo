@@ -7,3 +7,5 @@
 Without `i18n`, `locale()` gives the language of the app (`app.lang`, or `en`). It gave an empty text, which `Intl` refuses.
 
 Changes (Languages): text that code outside of components takes from `fyrqo/i18n` is in the visitor's language now, also in a loader or an endpoint.
+
+Changes (Pages): an app with islands loads other `client code` for it, `at most 0.1 KB more` with Brotli.
