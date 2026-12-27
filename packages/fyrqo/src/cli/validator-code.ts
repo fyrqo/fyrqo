@@ -4,100 +4,50 @@
 import { rustStr } from '#compiler/rust'
 import { isRecord, record } from '#config/guards'
 import { scriptJson } from '#config/text'
-import { holdsList } from '#openapi/portable'
-
-type Json = Record<string, unknown>
-export type Field = {
-  name: string
-  required: boolean
-  fallback?: string | undefined
-  /** Whether the field holds a list: one text from a URL or a form is a list of one. */
-  list: boolean
-  check: string
-}
-export type Limit = { op: string; value: number; message: string }
-export interface CheckNode {
-  name: string
-  types: string[]
-  file: Json | undefined
-  choices: { values: string[]; message: string }[]
-  union: string[] | undefined
-  lengths: Limit[]
-  numbers: Limit[]
-  sizes: Limit[]
-  pattern: string | undefined
-  format: string | undefined
-  item: string | undefined
-  fields: Field[]
-  extra: string | false | undefined
-}
-
-const quote = (value: unknown) => JSON.stringify(value)
-const list = (v: unknown): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
-function limits(s: Json, unit: string, keys: string[]): Limit[] {
-  return keys.flatMap((key, i) => {
-    const value = s[key]
-    if (typeof value !== 'number' || !Number.isFinite(value)) return []
-    const op = ['<', '>', '<=', '>='][i] ?? '<'
-    const label = ['At least', 'At most', 'Greater than', 'Less than'][i]
-    const suffix = unit ? ` ${unit}${value === 1 ? '' : 's'}` : ''
-    return [{ op, value, message: `${label} ${value}${suffix}` }]
-  })
-}
-
-/** Each distinct subtree has one body, including named schemas used by multiple routes. */
-function node(name: string, s: Json, visit: (s: Json) => string): CheckNode {
-  const choices: CheckNode['choices'] = []
-  if (Object.hasOwn(s, 'const'))
-    choices.push({ values: [quote(s.const)], message: `Expected ${quote(s.const)}` })
-  if (Array.isArray(s.enum)) {
-    const values = s.enum.map(quote)
-    choices.push({ values, message: `Expected one of: ${values.join(', ')}` })
-  }
-  const required = new Set(list(s.required))
-  const fields = Object.entries(record(s.properties) ?? {}).map(([name, raw]) => {
-    const prop = record(raw) ?? {}
-    return {
-      name,
-      required: required.has(name),
-      fallback: Object.hasOwn(prop, 'default') ? quote(prop.default) : undefined,
-      list: holdsList(prop, prop),
-      check: visit(prop),
-    }
-  })
-  return {
-    name,
-    types: typeof s.type === 'string' ? [s.type] : list(s.type),
-    file: record(s['x-fyrqo-file']),
-    choices,
-    union: Array.isArray(s.anyOf)
-      ? s.anyOf.map((branch) => visit(record(branch) ?? {}))
-      : undefined,
-    lengths: limits(s, 'character', ['minLength', 'maxLength']),
-    sizes: limits(s, 'item', ['minItems', 'maxItems']),
-    numbers: limits(s, '', ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum']),
-    pattern: typeof s.pattern === 'string' ? s.pattern : undefined,
-    format: typeof s.format === 'string' ? s.format : undefined,
-    item: isRecord(s.items) ? visit(s.items) : undefined,
-    fields,
-    extra: isRecord(s.additionalProperties)
-      ? visit(s.additionalProperties)
-      : s.additionalProperties === false
-        ? false
-        : undefined,
-  }
-}
+import {
+  type CheckNode,
+  CheckNodes,
+  isPrinted,
+  type Json,
+  type Limit,
+  list,
+  NONE,
+  NOT_ONE,
+  NOTHING,
+  quote,
+} from './validator-nodes.ts'
 
 /** JSON as an expression. In a literal `__proto__` would name the prototype; in JSON it is a field. */
 const literal = (json: string): string =>
   json.includes('__proto__') ? `JSON.parse(${scriptJson(json)})` : json
 
-function js(n: CheckNode): string {
+/** The schemas for the same value: each gets what the one before it made of it. */
+function jsOthers(n: CheckNode): string[] {
+  const wrong = (message: string): string =>
+    `e.push({path:p,message:${scriptJson(message)}});return v`
+  const out = n.all.map((sub, i) => `${i ? 'if(e.length<h.limit)' : ''}v=${sub}(v,p,e,t);`)
+  if (n.all.length) out.push('if(e.length>=h.limit)return v;')
+  const tries = (sub: string, then: string): string =>
+    `{const err=h.probe(),a=${sub}(v,p,err,t);if(err.length<h.limit){${then}}}`
+  if (n.any) out.push(`a:{${n.any.map((sub) => tries(sub, 'v=a;break a')).join('')}${wrong(NONE)}}`)
+  if (n.one) {
+    out.push('{let n=0,b;')
+    for (const sub of n.one) out.push(tries(sub, `if(n++){${wrong(NOT_ONE)}}b=a`))
+    out.push(`if(!n){${wrong(NOT_ONE)}}v=b}`)
+  }
+  if (n.not) out.push(tries(n.not, wrong(NOTHING)))
+  return out
+}
+
+function js(name: string, n: CheckNode): string {
   if (n.file)
-    return `function ${n.name}(x,p,e){return h.checkFile(${scriptJson(n.file)},x,p,e,${n.types.includes('null')})}`
+    return `function ${name}(x,p,e){return h.checkFile(${scriptJson(n.file)},x,p,e,${n.types.includes('null')})}`
+  if (n.nothing)
+    return `function ${name}(x,p,e){e.push({path:p,message:${scriptJson(NOTHING)}});return x}`
+  const others = jsOthers(n)
   const out = [
-    `function ${n.name}(x,p,e,t){const v=${n.types.length ? `t?h.coerce(${scriptJson(n.types)},x):x` : 'x'};`,
+    `function ${name}(x,p,e,t){${n.all.length || n.any || n.one ? 'let' : 'const'} v=${n.types.length ? `t?h.coerce(${scriptJson(n.types)},x):x` : 'x'};`,
+    ...others,
   ]
   const fail = (test: string, message: string) =>
     out.push(`if(${test}){e.push({path:p,message:${scriptJson(message)}});return v}`)
@@ -108,12 +58,6 @@ function js(n: CheckNode): string {
     )
   for (const c of n.choices)
     fail(`!${literal(`[${c.values.join(',')}]`)}.some(x=>h.same(x,v))`, c.message)
-  if (n.union) {
-    for (const sub of n.union)
-      out.push(`{const err=h.probe(),a=${sub}(x,p,err,t);if(err.length<h.limit)return a}`)
-    out.push('e.push({path:p,message:"Does not match any allowed schema"});return v}')
-    return out.join('')
-  }
   const test = (expr: string, message: string) =>
     out.push(`if(${expr})e.push({path:p,message:${scriptJson(message)}});`)
   const bounds = (limits: Limit[], expr: string) => {
@@ -147,7 +91,7 @@ function js(n: CheckNode): string {
       )
     out.push('}')
   }
-  if (!n.types.length || n.types.includes('object')) {
+  if (n.object && (!n.types.length || n.types.includes('object'))) {
     out.push('if(v&&typeof v==="object"&&!Array.isArray(v)){const o={};')
     for (const f of n.fields) {
       const k = scriptJson(f.name),
@@ -160,6 +104,10 @@ function js(n: CheckNode): string {
         out.push(`else h.put(o,${k},JSON.parse(${scriptJson(f.fallback)}));`)
       else if (f.required) out.push(`else e.push({path:${at},message:"Required"});`)
     }
+    for (const name of n.needs)
+      out.push(
+        `if(e.length<h.limit&&!Object.hasOwn(v,${scriptJson(name)}))e.push({path:p+${scriptJson(`/${name}`)},message:"Required"});`,
+      )
     const skip = n.fields.map((f) => `k===${scriptJson(f.name)}`).join('||')
     out.push(
       `for(const k of Object.keys(v)){if(e.length>=h.limit)break;if(${skip ? `${skip}||` : ''}v[k]===undefined)continue;`,
@@ -174,8 +122,27 @@ function js(n: CheckNode): string {
   return `${out.join('')}return v}`
 }
 
-function rust(n: CheckNode): string {
-  const out = [`fn ${n.name}(x:&Value,p:&h::Path,e:&mut h::Issues,t:bool)->Value{`]
+/** The same as `jsOthers`. */
+function rustOthers(n: CheckNode): string[] {
+  const wrong = (message: string): string => `h::error(e,p,${rustStr(message)});return v;`
+  const out = n.all.map((sub, i) => `${i ? 'if !e.full()' : ''}{v=${sub}(&v,p,e,t);}`)
+  if (n.all.length) out.push('if e.full(){return v;}')
+  const tries = (sub: string, then: string): string =>
+    `{let mut err=h::Issues::probe();let a=${sub}(&v,p,&mut err,t);if err.is_empty(){${then}}}`
+  if (n.any)
+    out.push(`v='a:{${n.any.map((sub) => tries(sub, "break 'a a;")).join('')}${wrong(NONE)}};`)
+  if (n.one) {
+    out.push('{let mut b=None;')
+    for (const sub of n.one) out.push(tries(sub, `if b.is_some(){${wrong(NOT_ONE)}}b=Some(a);`))
+    out.push(`let Some(b)=b else{${wrong(NOT_ONE)}};v=b;}`)
+  }
+  if (n.not) out.push(tries(n.not, wrong(NOTHING)))
+  return out
+}
+
+function rust(name: string, n: CheckNode): string {
+  const out = [`fn ${name}(x:&Value,p:&h::Path,e:&mut h::Issues,t:bool)->Value{`]
+  if (n.nothing) return `${out[0]}h::error(e,p,${rustStr(NOTHING)});x.clone()}`
   if (n.file) {
     const max = n.file.maxBytes
     const types = list(n.file.types).map(rustStr)
@@ -184,18 +151,24 @@ function rust(n: CheckNode): string {
   const types = `&[${n.types.map(rustStr).join(',')}]`
   const fail = (test: string, message: string) =>
     out.push(`if ${test}{h::error(e,p,${rustStr(message)});return v;}`)
-  if (n.types.length) {
-    out.push(`let v=if t{h::coerce(${types},x)}else{x.clone()};`)
-    fail(`!h::accepts(${types},&v)`, `Expected ${n.types.join(' or ')}`)
-  } else out.push('let v=x.clone();')
-  for (const c of n.choices) fail(`!h::choice(&[${c.values.map(rustStr).join(',')}],&v)`, c.message)
-  if (n.union) {
-    for (const sub of n.union)
-      out.push(
-        `{let mut err=h::Issues::probe();let a=${sub}(x,p,&mut err,t);if err.is_empty(){return a;}}`,
-      )
-    out.push('h::error(e,p,"Does not match any allowed schema");v}')
-    return out.join('')
+  const variable = n.all.length || n.any || n.one ? 'mut v' : 'v'
+  out.push(
+    n.types.length
+      ? `let ${variable}=if t{h::coerce(${types},x)}else{x.clone()};`
+      : `let ${variable}=x.clone();`,
+    ...rustOthers(n),
+  )
+  if (n.types.length) fail(`!h::accepts(${types},&v)`, `Expected ${n.types.join(' or ')}`)
+  for (const c of n.choices) {
+    // Half an emoji is no text in Rust.
+    const words = c.values
+      .map((json): unknown => JSON.parse(json))
+      .filter((x): x is string => typeof x === 'string' && !/\p{Surrogate}/u.test(x))
+    const values =
+      words.length === c.values.length
+        ? `!h::word(&[${words.map((x) => rustStr(x)).join(',')}],&v)`
+        : `!h::choice(&[${c.values.map((x) => rustStr(x)).join(',')}],&v)`
+    fail(values, c.message)
   }
   const test = (expr: string, message: string) =>
     out.push(`if ${expr}{h::error(e,p,${rustStr(message)});}`)
@@ -227,57 +200,37 @@ function rust(n: CheckNode): string {
       )
     out.push('}')
   }
-  if (!n.types.length || n.types.includes('object')) {
+  if (n.object && (!n.types.length || n.types.includes('object'))) {
+    const others =
+      n.extra === undefined
+        ? 'h::Others::Kept'
+        : n.extra
+          ? `h::Others::Checked(${n.extra})`
+          : 'h::Others::Refused'
     const fields = n.fields.map(
       (f) =>
         `(${rustStr(f.name)},${f.required},${f.fallback === undefined ? 'None' : `Some(${rustStr(f.fallback)})`},${f.list ? `|x,p,e,t|${f.check}(&h::listed(x,t),p,e,t)` : f.check})`,
     )
     out.push(
-      `if let Value::Object(obj)=&v{return h::object(obj,p,e,t,&[${fields.join(',')}],${n.extra === false},${n.extra ? `Some(${n.extra})` : 'None'});}`,
+      `if let Value::Object(obj)=&v{return h::object(obj,p,e,t,&[${fields.join(',')}],&[${n.needs.map(rustStr).join(',')}],${others});}`,
     )
   }
   return `${out.join('')}v}`
 }
 
-// Complex branches and local references use the same checked interpreter in both runtimes.
-function compiled(s: unknown): boolean {
-  if (!isRecord(s)) return false
-  if (s.$ref || s.oneOf || s.allOf || s.not !== undefined || s.$defs || s.definitions) return false
-  if (
-    Array.isArray(s.anyOf) &&
-    (Object.keys(s).some(
-      (k) => !['anyOf', 'title', 'description', 'examples', 'default', 'deprecated'].includes(k),
-    ) ||
-      !s.anyOf.every(compiled))
-  )
-    return false
-  const props = record(s.properties) ?? {}
-  if (list(s.required).some((k) => !Object.hasOwn(props, k))) return false
-  return (
-    Object.values(props).every(compiled) &&
-    (s.items === undefined || compiled(s.items)) &&
-    (!isRecord(s.additionalProperties) || compiled(s.additionalProperties))
-  )
-}
-
 /** Writes a check for each of the distinct schemas in `operations`, but those to `skip`. `roots`: the name by schema. */
 export function checksOf(
   operations: Json,
-  write: (node: CheckNode) => string,
+  write: (name: string, node: CheckNode) => string,
   skip: (schema: Json) => boolean = () => false,
 ): { emitted: string[]; roots: Map<string, string> } {
-  const nodes = new Map<string, string>()
   const roots = new Map<string, string>()
   const emitted: string[] = []
-  function visit(schema: Json): string {
-    const key = quote(schema)
-    const known = nodes.get(key)
-    if (known) return known
-    const name = `v${nodes.size}`
-    nodes.set(key, name)
-    emitted.push(write(node(name, schema, visit)))
+  const nodes = new CheckNodes((node) => {
+    const name = `v${emitted.length}`
+    emitted.push(write(name, node))
     return name
-  }
+  })
   for (const op of Object.values(operations)) {
     if (!isRecord(op)) continue
     for (const raw of [
@@ -286,8 +239,8 @@ export function checksOf(
       op.body,
       ...Object.values(record(op.responses) ?? {}),
     ]) {
-      if (!isRecord(raw) || !Object.keys(raw).length || skip(raw) || !compiled(raw)) continue
-      roots.set(quote(raw), visit(raw))
+      if (!isRecord(raw) || !Object.keys(raw).length || skip(raw) || !isPrinted(raw)) continue
+      roots.set(quote(raw), nodes.of(raw))
     }
   }
   return { emitted, roots }
