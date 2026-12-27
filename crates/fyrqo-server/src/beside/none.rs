@@ -21,7 +21,7 @@ impl Beside {
         _bun: Option<String>,
         _pause: Duration,
         _processes: (usize, usize),
-        _share: String,
+        _shares: [String; 2],
     ) -> Arc<Beside> {
         Arc::new(Beside::None)
     }

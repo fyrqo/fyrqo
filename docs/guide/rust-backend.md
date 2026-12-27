@@ -622,9 +622,9 @@ Calls that only wait, for a database or another server, need no second one. With
 further one took 13 to 17 MB of memory.
 
 Each process loads the app's modules for itself. If a module that stays JavaScript keeps something that all visitors
-share, set `backend: { processes: 1 }` in `fyrqo.config.ts`. Any other number starts that many at once. When that
-JavaScript also calls functions in another language in a program beside the server, there is one process unless you set
-a number, because they share the processors.
+share, set `backend: { processes: 1 }` in `fyrqo.config.ts`. Any other number starts that many at once. With a
+limit for a program that both the server and this JavaScript call (`duoryn.processes`), there is one unless you set a
+number.
 
 One is the default: a server with little to do gains nothing from a second, and each takes memory of its own. This is
 `examples/rust-app` on a machine with 12 cores, which it shared with the clients that asked, 64 at once:

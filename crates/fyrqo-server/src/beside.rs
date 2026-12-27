@@ -45,48 +45,43 @@ fn away() -> Error {
 }
 
 impl Beside {
-    /// `file`: as the app names it, next to its program. `share`: what this JavaScript may start of a program that the
-    /// server calls too ([`d::BESIDE_SHARE_ENV`]). `first` processes run from the start, and more when these are busy, up
-    /// to `most`.
+    /// `file`: as the app names it, next to its program. `first` processes run from the start, and more when these are busy,
+    /// up to `most`. `shares`: what each of the first ones, and of the later ones, may start of a program that the server
+    /// calls too ([`d::BESIDE_SHARE_ENV`]).
     pub fn new(
         file: &str,
         bun: Option<String>,
         pause: Duration,
         (first, most): (usize, usize),
-        share: String,
+        shares: [String; 2],
     ) -> Arc<Beside> {
         let file = crate::start::dist_dir().join("server").join(file);
-        Beside::of(
-            Program {
+        let command = bun.unwrap_or_else(|| "bun".into());
+        let programs = shares.map(|share| {
+            Arc::new(Program {
                 name: "Bun",
                 runs: "the JavaScript of this app",
-                command: bun.unwrap_or_else(|| "bun".into()),
+                command: command.clone(),
                 // Bun sees that its input closes only between two turns of its loop. With this flag the system ends it
                 // also while it computes.
                 args: vec!["--no-orphans".into(), file.clone().into()],
                 env: vec![(d::BESIDE_SHARE_ENV, share)],
-                file,
+                file: file.clone(),
                 limit: Duration::from_millis(d::BESIDE_START_TIMEOUT),
                 why: "Some code of this app is JavaScript, which runs in Bun beside the server".into(),
                 help: format!("Install Bun where the server runs (https://bun.sh), or set {} to its path.", d::ENV_BUN),
                 one_call: false,
-            },
-            pause,
-            (first, most),
-        )
-    }
-
-    fn of(program: Program, pause: Duration, (first, most): (usize, usize)) -> Arc<Beside> {
-        let (program, peers) = (Arc::new(program), Arc::<Peers>::default());
-        let first = first.max(1);
-        let runner = |_| Runner::new(program.clone(), pause, peers.clone(), None);
+            })
+        });
+        let (first, peers) = (first.max(1), Arc::<Peers>::default());
+        let runner = |at| Runner::new(programs[usize::from(at >= first)].clone(), pause, peers.clone(), None);
         Arc::new(Beside {
             runners: (0..most.max(first)).map(runner).collect(),
             first,
             peers,
             grower: Mutex::default(),
             stop: CancellationToken::new(),
-            name: program.name,
+            name: programs[0].name,
         })
     }
 

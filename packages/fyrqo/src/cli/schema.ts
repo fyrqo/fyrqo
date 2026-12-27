@@ -187,7 +187,7 @@ export const configSpec: Spec = {
         processes: {
           type: 'union',
           of: [{ type: 'enum', values: ['auto'] }, whole('', undefined, 1)],
-          doc: "Rust runtime: how many processes of Bun beside the server run the code that stays JavaScript. `'auto'`: one, and one more each time that those that run are busy with computing, up to the processors the server uses (one alone when that code also calls functions in another language). A call goes to the one with the fewest at work. Each has the modules of the app, and what they keep, for itself: set `1` when a module keeps something that all visitors share.",
+          doc: "Rust runtime: how many processes of Bun beside the server run the code that stays JavaScript. `'auto'`: one, and one more each time that those that run are busy with computing, up to the processors the server uses (one alone when `duoryn.processes` limits a program that both call). A call goes to the one with the fewest at work. Each has the modules of the app, and what they keep, for itself: set `1` when a module keeps something that all visitors share.",
           default: d.BACKEND_PROCESSES,
         },
         cors: {
