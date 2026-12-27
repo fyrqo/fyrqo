@@ -80,9 +80,22 @@ function appendShared(
   }
 }
 
+/** What `inside` made of a text of the build: every page has the same ones, and they can be long. */
+const made = new WeakMap<object, { text: string; safe: string }>()
+
+/** `text`, which `of` holds, as it can stand inside a `<style>` or `<script>`: nothing in it ends the element. */
+function inside(name: 'style' | 'script', of: object, text: string): string {
+  const known = made.get(of)
+  // In dev the same object can get another text.
+  if (known?.text === text) return known.safe
+  const safe = text.replace(name === 'style' ? /<\/style/gi : /<\/script/gi, `<\\/${name}`)
+  made.set(of, { text, safe })
+  return safe
+}
+
 function sheetLink(sheet: RouteCss['css'], sri: ClientManifest['integrity']): string {
   return 'inline' in sheet
-    ? `<style>${sheet.inline.replace(/<\/style/gi, '<\\/style')}</style>`
+    ? `<style>${inside('style', sheet, sheet.inline)}</style>`
     : resourceLink('stylesheet', sheet.href, sri)
 }
 
@@ -96,8 +109,7 @@ function fontLinks(fonts: readonly string[]): string {
 const stateScript = (state: Record<string, unknown>, first: boolean, everybody = false): string =>
   `<script type="application/json" ${first ? 'id="fyrqo-state"' : 'data-fyrqo-state'}${everybody ? ' data-everybody' : ''}>${scriptJson(serialize(state))}</script>`
 
-const loaderBody = (manifest: ClientManifest): string =>
-  manifest.loader.replace(/<\/script/gi, '<\\/script')
+const loaderBody = (manifest: ClientManifest): string => inside('script', manifest, manifest.loader)
 
 function loaderScript(app: App, streaming: boolean): string {
   // The state and island HTML are already parsed. An earlier router module can still be downloading.
@@ -111,19 +123,15 @@ export function pagesAhead(o: AppOptions): boolean {
   return o.prerender !== false && !o.dev && !clientNavigation(o)
 }
 
+const PAGES_AHEAD = JSON.stringify({
+  and: [{ href_matches: '/*' }, { not: { selector_matches: '[data-no-prerender]' } }],
+})
+
 /** The Speculation Rules of every page, or `undefined` when there are none. */
 function speculationRules(o: AppOptions): string | undefined {
   if (!pagesAhead(o)) return undefined
-  return JSON.stringify({
-    prerender: [
-      {
-        where: {
-          and: [{ href_matches: '/*' }, { not: { selector_matches: '[data-no-prerender]' } }],
-        },
-        eagerness: o.prerender ?? SPECULATION_EAGERNESS,
-      },
-    ],
-  })
+  const eagerness = JSON.stringify(o.prerender ?? SPECULATION_EAGERNESS)
+  return `{"prerender":[{"where":${PAGES_AHEAD},"eagerness":${eagerness}}]}`
 }
 
 /** An inline script Fyrqo writes, and why (`security/scripts.json`). */
@@ -223,7 +231,7 @@ function documentStart(
   const nav = clientNavigation(o)
   const viewport = o.viewport ?? VIEWPORT
   let h = '<meta charset="utf-8">'
-  if (viewport !== false) h += tag('meta', { name: 'viewport', content: viewport })
+  if (viewport !== false) h += `<meta name="viewport" content="${escapeHtml(viewport)}">`
   // `security.sri`: the import map goes before any module loads, so `import()` of an island is checked too.
   const sri = app.manifest.integrity
   const modules = islands.length > 0 || (nav !== null && app.manifest.router !== undefined)
@@ -300,8 +308,7 @@ function layoutStyle(
   if (islands || nav || streaming) style += 'fyrqo-island{display:contents}'
   if (nav) style += 'fyrqo-outlet{display:contents}'
   if (streaming) style += 'fyrqo-suspense{display:contents}'
-  if (css && 'inline' in css) style += css.inline
-  return style.replace(/<\/style/gi, '<\\/style')
+  return css && 'inline' in css ? style + inside('style', css, css.inline) : style
 }
 
 /** All possible layout sheets for this build, independent of route count and request data. */
