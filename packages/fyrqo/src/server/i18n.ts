@@ -4,6 +4,7 @@
  * `i18n` bundle none of it, and their pages are byte for byte what they were.
  */
 
+import { PRERENDER_HEADER } from '#config/defaults'
 import { readCookie } from '#config/http'
 import {
   canonicalPath,
@@ -12,7 +13,7 @@ import {
   type TrailingSlash,
   trailingSlash,
 } from '#config/paths'
-import { escapeMessage, unescapeMessage } from '#config/text'
+import { escapeMessage, isLanguage, unescapeMessage } from '#config/text'
 import type { I18nState } from '#i18n'
 import {
   besideSource,
@@ -29,7 +30,7 @@ import {
 import type * as Spec from '#spec'
 import type { App, HookContext } from './app-types.ts'
 import { field } from './platform.ts'
-import { escapeHtml } from './runtime.ts'
+import { escapeHtml, inIsland } from './runtime.ts'
 
 /** What `@fyrqo/i18n/resolve` gives the handler (passed in by the generated server entry). */
 export interface I18nRuntime {
@@ -53,17 +54,47 @@ export interface RequestLocale {
 /** `I18nState` with the catalog as the build's options type it. */
 type RequestState = Omit<I18nState, 'catalog'> & { catalog: readonly unknown[] | undefined }
 
+/** Texts that were reported: each once, and no more than a reader of the log can use. */
+const reported = new Set<string>()
+const REPORTS = 50
+
+/** How `resolveMessage` finds a text of `i18n.content`. In dev and prerendering it says what stays untranslated. */
+function finder(
+  app: App,
+  o: Spec.I18nOptions,
+  request: Request,
+): (key: string) => number | undefined {
+  const report = app.options?.dev || request.headers.get(PRERENDER_HEADER) === '1'
+  return (key) => {
+    const id = o.texts && Object.hasOwn(o.texts, key) ? o.texts[key] : undefined
+    const text = unescapeMessage(key.slice(key.indexOf('\u0004') + 1))
+    if (!report || !isLanguage(text) || reported.has(key) || reported.size >= REPORTS) return id
+    if (id !== undefined && !inIsland()) return id
+    reported.add(key)
+    console.warn(
+      id === undefined
+        ? `[fyrqo] i18n: "${text}" has no catalog entry and stays as it is. resolveMessage(message(value)) finds the texts of the documents that i18n.content names, with the context they have there.`
+        : `[fyrqo] i18n: "${text}" is looked up in an island. The browser has no catalog of i18n.content: give the island the translated text as a prop.`,
+    )
+    return id
+  }
+}
+
 /**
  * What `fyrqo/i18n` reads for a request, under `I18N_KEY` in its scope: from the first hook on, so that `locale()` is
  * `ctx.locale` in all code of the request. Without `i18n` it is the app's one language.
  */
-export function localeState(app: App, ctx: Pick<HookContext, 'locale' | 'url'>): RequestState {
+export function localeState(
+  app: App,
+  ctx: Pick<HookContext, 'locale' | 'url' | 'request'>,
+): RequestState {
   const { locale, url } = ctx
   const o = app.options?.i18n
   if (!o || !app.i18n) return { locale, catalog: undefined, protocol: url.protocol }
   return {
     locale,
     catalog: o.catalogs[locale],
+    find: finder(app, o, ctx.request),
     protocol: url.protocol,
     links: app.i18n.linkOptions(o),
   }

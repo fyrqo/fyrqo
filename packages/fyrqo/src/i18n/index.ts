@@ -49,6 +49,8 @@ export interface I18nState {
   locale: string
   /** Message id → translation (`null`: the source). */
   catalog: readonly (Entry | null)[] | undefined
+  /** The id of a text of `i18n.content`, by its key. Only a server has them. */
+  find?: (key: string) => number | undefined
   /** `http:` or `https:`, for links to another locale's domain. */
   protocol: string
   /** The app's link rules (the server's options, so links don't depend on the bundle's define). */
@@ -58,6 +60,7 @@ export interface I18nState {
 /** Key of the request's `I18nState` in the render scope. */
 export { I18N_KEY }
 
+declare const __FYRQO_BROWSER__: true | undefined
 declare const __FYRQO_I18N_PATHS__: boolean
 declare const __FYRQO_I18N_PAGES__: boolean
 declare const __FYRQO_I18N__: I18nConfig | undefined
@@ -117,15 +120,26 @@ export interface MessageCatalog {
   messages: Readonly<Record<string, Entry>>
 }
 
-/** Declare a literal in static data. Call `resolveMessage` while rendering or with an explicit catalog. */
+/**
+ * Declare a text for `resolveMessage`: a literal, or a value from a document that `i18n.content` names. Call
+ * `resolveMessage` while rendering or with an explicit catalog.
+ */
 export function message(text: string, context?: string): DeferredMessage {
   const source = escapeMessage(text)
   return { source, key: context ? `${context}\u0004${source}` : source }
 }
 
-/** Resolve in the current render scope, or independently against one exported catalog. */
+/**
+ * Resolve in the current request's language, or independently against one exported catalog. A text from a document
+ * (`i18n.content`) is found on the server: give an island the result as a prop.
+ */
 export function resolveMessage(value: DeferredMessage, catalog?: MessageCatalog): string {
-  if (!catalog && value.id !== undefined) return t(value.id, value.source)
+  if (!catalog) {
+    const id =
+      value.id ??
+      (typeof __FYRQO_BROWSER__ === 'undefined' ? server()?.find?.(value.key) : undefined)
+    if (id !== undefined) return t(id, value.source)
+  }
   const text =
     catalog && Object.hasOwn(catalog.messages, value.key) ? catalog.messages[value.key] : undefined
   return plain(parts(typeof text === 'string' ? text : value.source))

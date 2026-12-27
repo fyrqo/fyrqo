@@ -9,7 +9,7 @@ import {
   messageKey,
 } from '#compiler'
 import { isRecord } from '#config/guards'
-import { escapeMessage } from '#config/text'
+import { escapeMessage, isLanguage } from '#config/text'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import { child, children, isNode, type Node } from '../config-ast.ts'
 import { within } from '../services.ts'
@@ -198,8 +198,7 @@ export function* contentMessages(
           if (typeof f.text !== 'string' || !Number.isSafeInteger(f.line) || f.line < 1)
             throw new Error(`invalid text or line in ${f.field}`)
           seen = true
-          if (!/\p{L}/u.test(f.text) || /^(?:\/|(?:https?|mailto|tel|data):)/i.test(f.text))
-            continue
+          if (!isLanguage(f.text)) continue
           const msgid = escapeMessage(f.text)
           const routes = f.routes ?? rule.routes
           if (routes && (!routes.length || routes.some((r) => !r.startsWith('/'))))

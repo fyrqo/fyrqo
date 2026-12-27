@@ -6430,11 +6430,11 @@ Translation and localized routes. See [Internationalization](/docs/i18n).
 | `locales` | Every locale with its own name, in config order. |
 | `localesFor` | Languages published for this path, in configuration order. |
 | `m` | A message as children, in the current locale (compiled; not written by hand). |
-| `message` | Declare a literal in static data. |
+| `message` | Declare a text for `resolveMessage`. |
 | `navigateLocale` | Navigate without persisting a choice. |
 | `plural` | The form for `n`, with `#` replaced by it. |
 | `rememberLocale` | Remember an explicit choice, including the current locale, without navigating. |
-| `resolveMessage` | Resolve in the current render scope, or independently against one exported catalog. |
+| `resolveMessage` | Resolve in the current request's language, or independently against one exported catalog. |
 | `select` | A choice by value (`select(gender, { female. |
 | `setLocale` | Switches to `code` without a reload. |
 | `t` | A message as a string (attributes, string literals), in the current locale (compiled). |
@@ -6510,7 +6510,8 @@ function m(id: number, src: string, slots?: Record<string, unknown>, tags?: Tag[
 
 #### `message`
 
-Declare a literal in static data. Call `resolveMessage` while rendering or with an explicit catalog.
+Declare a text for `resolveMessage`: a literal, or a value from a document that `i18n.content` names. Call
+`resolveMessage` while rendering or with an explicit catalog.
 
 ```ts
 function message(text: string, context?: string): DeferredMessage
@@ -6547,7 +6548,8 @@ function rememberLocale(code: string): void
 
 #### `resolveMessage`
 
-Resolve in the current render scope, or independently against one exported catalog.
+Resolve in the current request's language, or independently against one exported catalog. A text from a document
+(`i18n.content`) is found on the server: give an island the result as a prop.
 
 ```ts
 function resolveMessage(value: DeferredMessage, catalog?: MessageCatalog): string
@@ -6675,6 +6677,7 @@ The request's locale, in the render scope (set by the server for each request).
 | --- | --- | --- |
 | `locale` | `string` |  |
 | `catalog` | `readonly (Entry \| null)[] \| undefined` | Message id → translation (`null`: the source). |
+| `find?` | `(key: string) => number \| undefined` | The id of a text of `i18n.content`, by its key. Only a server has them. |
 | `protocol` | `string` | `http:` or `https:`, for links to another locale's domain. |
 | `links?` | `LinkOptions` | The app's link rules (the server's options, so links don't depend on the bundle's define). |
 

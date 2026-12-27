@@ -727,6 +727,12 @@ export default function P() { return <h1>{title().key}</h1> }`
   )
 })
 
+test('a `message()` of a value is looked up among the texts of `i18n.content`', () => {
+  const code = emit(`import { message, resolveMessage } from 'fyrqo/i18n'
+export default function P(props: { title: string }) { return <h1>{resolveMessage(message(props.title, 'menu'))}</h1> }`)
+  expect(code).toMatch(/resolve_message\(Some\(&r\), &fyrqo::i18n::deferred\(&.*title.*"menu"/)
+})
+
 test('compiled messages become fyrqo::i18n lookups, tags render inline', () => {
   const code = emit(`import { l, m, plural, select, t, locale, locales } from '@fyrqo/i18n'
 import { For } from 'fyrqo'

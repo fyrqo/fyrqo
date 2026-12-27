@@ -82,6 +82,7 @@ import { serverHost } from './host-modules.ts'
 import {
   appI18nOptions,
   compileCatalogs,
+  contentIds,
   type Entry,
   type Extraction,
   extractProject,
@@ -698,6 +699,7 @@ export async function build(
     mkdirSync(join(config.workDir, 'types'), { recursive: true })
     writeIfChanged(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(i18n))
   }
+  const texts = extraction && contentIds(extraction.messages)
   const i18nDefine = {
     __FYRQO_I18N_ON__: String(!!i18n),
     __FYRQO_I18N_PATHS__: String(!!pathTranslations),
@@ -1219,7 +1221,10 @@ export async function build(
     // `+loading` pages, prerendered: the router shows them while the next page loads.
     const { renderLoading }: { renderLoading?: RenderLoading } = await import(entryModule)
     const pages = renderLoading
-      ? loadingPages(renderLoading, i18n && { ...i18n, catalogs, patterns, pathTranslations })
+      ? loadingPages(
+          renderLoading,
+          i18n && { ...i18n, catalogs, texts, patterns, pathTranslations },
+        )
       : []
     if (pages.length > 0) {
       const json = JSON.stringify(pages)
@@ -1302,6 +1307,7 @@ export async function build(
               : undefined,
             unlocalized,
             pathTranslations,
+            texts,
           ),
         }
       : {}),

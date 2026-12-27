@@ -195,6 +195,11 @@ impl Render {
         self
     }
 
+    /// Whether this renders an island.
+    pub(crate) fn in_island(&self) -> bool {
+        self.island_depth > 0
+    }
+
     /// `locale()`: the page's, which is `ctx.locale`.
     pub fn locale(&self) -> &str {
         self.i18n.as_deref().map_or(&*self.lang, |p| p.locale.as_str())

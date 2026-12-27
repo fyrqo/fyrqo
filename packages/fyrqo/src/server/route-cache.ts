@@ -182,6 +182,14 @@ function namedBy(
   }
 }
 
+/** A key of the app's CDN: a binding of the host, or the environment. */
+const secretOf =
+  (bindings: () => Record<string, unknown> | undefined) =>
+  (name: string): string | undefined => {
+    const v = bindings()?.[name] ?? readEnv(name)
+    return typeof v === 'string' ? v : undefined
+  }
+
 /** Resolve cache policy once for this app and build per-request entries only when eligible. */
 export function routeCache(
   pages: PageContext,
@@ -214,13 +222,7 @@ export function routeCache(
     ...(ownCdn
       ? { purge: (tags: readonly string[]) => purgeOwn(ownCdn, tags) }
       : cdn && cdnPurge
-        ? {
-            purge: (tags: readonly string[]) =>
-              cdnPurge(cdn, tags, (name) => {
-                const v = bindings()?.[name] ?? readEnv(name)
-                return typeof v === 'string' ? v : undefined
-              }),
-          }
+        ? { purge: (tags: readonly string[]) => cdnPurge(cdn, tags, secretOf(bindings)) }
         : {}),
   })
   const defaultStale = app.options?.revalidate?.stale ?? REVALIDATE_STALE

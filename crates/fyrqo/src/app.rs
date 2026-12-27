@@ -2852,6 +2852,7 @@ impl Inner {
                 i18n: i18n.clone(),
                 locale: locale.to_string(),
                 protocol: ctx.url.protocol.clone(),
+                report: prerender || self.dev(),
             });
         } else {
             x.html = format!(" lang=\"{}\"", escape(self.options.lang.as_deref().unwrap_or(d::LANG)));

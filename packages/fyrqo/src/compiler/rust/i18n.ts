@@ -47,7 +47,7 @@ export function i18nCall(em: LocaleEmitter, f: string, e: Node, scope: Scope): s
     case 't':
       return `fyrqo::i18n::t(${pageLocale(em, e, f)}, ${lit(args[0], 'number')}, ${lit(args[1], 'string')}, &${value(args[2])})`
     case 'resolveMessage':
-      return `fyrqo::i18n::resolve_message(${args[1] ? 'None' : pageLocale(em, e, f)}, &${value(args[0])}, &${value(args[1])})`
+      return `fyrqo::i18n::resolve_message(${args[1] ? 'None' : `Some(${renderer(em, e, f)})`}, &${value(args[0])}, &${value(args[1])})`
     case 'plural': {
       const id = lit(args[2], 'number')
       const lang = lit(args[3], 'string')
@@ -66,8 +66,9 @@ export function i18nCall(em: LocaleEmitter, f: string, e: Node, scope: Scope): s
     case 'locale':
       return `fyrqo::i18n::locale(${renderer(em, e, f)})`
     case 'message':
-      // Compiled away where messages are extracted: em file is none of those.
-      return em.fail(e, CONTEXT.messageFile())
+      // A literal is compiled away where messages are extracted: this file is none of those.
+      if (!args[0] || unwrapTs(args[0]).type === 'Literal') return em.fail(e, CONTEXT.messageFile())
+      return `fyrqo::i18n::deferred(&${value(args[0])}, &${value(args[1])})`
     default:
       return em.fail(e, CONTEXT.browserOnly(f))
   }
