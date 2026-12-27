@@ -10,8 +10,17 @@ import { LOOPS } from './nodes.ts'
 const holds = (outer: AnyNode, inner: AnyNode): boolean =>
   outer.start <= inner.start && inner.end <= outer.end
 
-/** The names that `node` itself gives another value. */
+/** The methods that change a `Map` or a `Set` itself. No other value of portable code has one. */
+export const CHANGING: ReadonlySet<string> = new Set(['set', 'add', 'delete', 'clear'])
+
+/** The names that `node` itself gives another value, or whose `Map` or `Set` it changes. */
 function changedBy(node: AnyNode): string[] {
+  if (node.type === 'CallExpression') {
+    const callee = asNode(node.callee)
+    const method = callee && unwrapTs(callee)
+    const of = asNode(method?.object)
+    return of && CHANGING.has(nameOf(method?.property) ?? '') ? [nameOf(unwrapTs(of)) ?? ''] : []
+  }
   if (node.type === 'UpdateExpression') return [nameOf(node.argument) ?? '']
   const target = asNode(node.left)
   return target && /^(AssignmentExpression|For(Of|In)Statement)$/.test(node.type)

@@ -254,6 +254,23 @@ const SCHEMAS: Record<string, unknown>[] = [
     properties: { a: { type: 'integer' } },
     additionalProperties: { type: 'string' },
   },
+  // Several schemas for one value, and named ones.
+  {
+    type: 'object',
+    properties: { a: { $ref: '#/$defs/short' }, b: { $ref: '#/$defs/short' }, x: false, c: true },
+    $defs: { short: { type: 'string', maxLength: 2 } },
+  },
+  { allOf: [{ properties: { a: { default: 'ab' } } }, { properties: { a: { minLength: 2 } } }] },
+  { allOf: [{ type: 'array', items: { type: 'integer' } }, { maxItems: 2 }, { minItems: 5 }] },
+  { oneOf: [{ type: 'number' }, { type: 'integer', minimum: 2 }, { type: 'null' }] },
+  {
+    oneOf: [
+      { type: 'object', required: ['a', 'x'] },
+      { type: 'object', required: ['b'] },
+    ],
+  },
+  { type: ['integer', 'null'], anyOf: [{ minimum: 2 }, { type: 'null' }], not: { const: 100 } },
+  { not: { type: ['object', 'array'] }, minLength: 1 },
 ]
 
 test.skipIf(!COMPILER)('a check finds the same issues, and gives the same value', () => {

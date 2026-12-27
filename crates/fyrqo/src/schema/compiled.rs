@@ -11,6 +11,12 @@ use std::sync::Arc;
 
 pub type Check = fn(&Value, &Path, &mut Issues, bool) -> Value;
 pub type Rules = &'static [(&'static str, Check)];
+/// What becomes of the fields that a schema does not name.
+pub enum Others {
+    Kept,
+    Refused,
+    Checked(Check),
+}
 type Field = (&'static str, bool, Option<&'static str>, Check);
 
 pub fn error(issues: &mut Issues, path: &Path, message: &str) {
@@ -24,6 +30,10 @@ pub fn pattern(p: &str, text: &str) -> bool {
 }
 pub fn format(name: &str, text: &str) -> bool {
     format_re(name).is_none_or(|f| f.is_match(text))
+}
+/// Whether the value is one of these texts.
+pub fn word(values: &[&str], v: &Value) -> bool {
+    matches!(v, Value::String(s) if values.contains(&&**s))
 }
 pub fn choice(values: &[&str], v: &Value) -> bool {
     if matches!(v, Value::Object(_) | Value::Array(_)) {
@@ -60,8 +70,8 @@ pub fn object(
     issues: &mut Issues,
     strings: bool,
     fields: &[Field],
-    strict: bool,
-    extra: Option<Check>,
+    needs: &[&str],
+    others: Others,
 ) -> Value {
     let mut out = Object::new();
     for &(key, required, default, check) in fields {
@@ -78,6 +88,11 @@ pub fn object(
             error(issues, &Path::Key(path, key), "Required");
         }
     }
+    for &key in needs {
+        if !issues.full() && !obj.contains_key(key) {
+            error(issues, &Path::Key(path, key), "Required");
+        }
+    }
     for (key, value) in crate::js::own_properties(obj) {
         if issues.full() {
             break;
@@ -85,12 +100,14 @@ pub fn object(
         if out.contains_key(key) || matches!(value, Value::Undefined) {
             continue;
         }
-        if strict {
-            error(issues, &Path::Key(path, key), "Unknown property");
-        } else if let Some(check) = extra {
-            out.set(key.clone(), check(value, &Path::Key(path, key), issues, strings));
-        } else {
-            out.set(key.clone(), value.clone());
+        match others {
+            Others::Refused => error(issues, &Path::Key(path, key), "Unknown property"),
+            Others::Checked(check) => {
+                out.set(key.clone(), check(value, &Path::Key(path, key), issues, strings));
+            }
+            Others::Kept => {
+                out.set(key.clone(), value.clone());
+            }
         }
     }
     Value::Object(Arc::new(out))

@@ -178,7 +178,7 @@ const DEEP: fc.Arbitrary<{ schema: Schema; value: string }> = fc
     return { schema: forms[form] ?? inside, value }
   })
 
-/** One without `$ref`, `allOf`, `oneOf` and `not`, for which a build prints a check. */
+/** One that does not contain itself, for which a build prints a check. */
 const isPrinted = (schema: Schema): boolean => validatorCode({ one: { body: schema } }, 'js') !== ''
 
 /* ------------------------------------------------------------ route tables */

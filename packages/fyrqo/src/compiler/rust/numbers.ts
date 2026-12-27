@@ -1,7 +1,7 @@
 /** Writes what is calculated with variables that hold nothing but numbers (`counting.ts`) as numbers of Rust. */
 
 import type { Assignment, Comparison, MathOperator, Place, Value } from '../targets/form.ts'
-import { borrow, COMPARISONS, receiver, rust, rustNum } from './print.ts'
+import { COMPARISONS, lent, receiver, refer, rust, rustNum, rustStr } from './print.ts'
 
 export const V = 'fyrqo::Value'
 
@@ -34,7 +34,7 @@ export function hasCounter(value: Value): boolean {
       // A `+` with a side that may be text joins texts.
       return value.operator === '+'
         ? isNumber(value.left) && isNumber(value.right) && eitherHas(value)
-        : eitherHas(value)
+        : eitherHas(value) || [value.left, value.right].some(isCounted)
     case 'compare':
       return eitherHas(value)
     case 'unary':
@@ -52,6 +52,9 @@ export function hasCounter(value: Value): boolean {
       return false
   }
 }
+
+/** Whether a loop has found out which number `value` is taken for. */
+const isCounted = (value: Value): boolean => value.op === 'name' && value.counted !== undefined
 
 const eitherHas = ({ left, right }: { left: Value; right: Value }): boolean =>
   hasCounter(left) || hasCounter(right)
@@ -92,13 +95,17 @@ export function counted(value: Value): string {
       return `(if ${truth(value.test)} { ${counted(value.then)} } else { ${counted(value.otherwise)} })`
     case 'name':
       if (value.place.is === 'number') return value.place.name
+      if (value.counted) return value.counted
+      break
+    case 'field':
+      if (value.items && value.name === 'length') return `${value.items}.count()?`
       break
     case 'builtin': {
       const [of] = value.args
       if (of && hasCounter(value)) return `f64::${mathOf(value)}(${counted(of)})`
     }
   }
-  return `${receiver(value).code}.to_number()`
+  return `${lent(value) ?? receiver(value).code}.to_number()`
 }
 
 function calculated(operator: MathOperator, left: Value, right: Value): string {
@@ -126,14 +133,27 @@ const ORDER: Readonly<Record<Comparison, string>> = {
   '>=': '>=',
 }
 
+/** The `bool` that a comparison gives. */
+export function compared({ operator, left, right }: Extract<Value, { op: 'compare' }>): string {
+  const numbers = [left, right].filter(isNumber).length
+  // `<` takes both sides for numbers as soon as one is none that it could compare as text.
+  const counts = numbers === 2 || (numbers === 1 && /^[<>]/.test(operator))
+  if (counts && [left, right].some((side) => hasCounter(side) || isCounted(side)))
+    return `(${counted(left)} ${ORDER[operator]} ${counted(right)})`
+  const text = right.op === 'text' ? right.value : undefined
+  if (text !== undefined && /^[!=]==$/.test(operator)) {
+    const not = operator === '!==' ? '!' : ''
+    if (left.op === 'item' && left.items && hasCounter(left.index))
+      return `${not}${left.items}.is(${counted(left.index)}, ${rustStr(text)})?`
+    const held = lent(left)
+    if (held) return `${not}${held.replace(/^&/, '')}.is_text(${rustStr(text)})`
+  }
+  return `${COMPARISONS[operator]}(${refer(left)}, ${refer(right)})`
+}
+
 /** The `bool` that JavaScript takes `value` for in a test. */
 export function truth(value: Value): string {
-  if (value.op === 'compare' && hasCounter(value)) {
-    const { operator, left, right } = value
-    return isNumber(left) && isNumber(right)
-      ? `(${counted(left)} ${ORDER[operator]} ${counted(right)})`
-      : `${COMPARISONS[operator]}(${borrow(receiver(left))}, ${borrow(receiver(right))})`
-  }
+  if (value.op === 'compare') return compared(value)
   if (hasCounter(value)) return `fyrqo::js::is_true(${counted(value)})`
   if (value.op === 'logical' && value.operator !== '??' && testsCounter(value))
     return `(${truth(value.left)} ${value.operator} ${truth(value.right)})`

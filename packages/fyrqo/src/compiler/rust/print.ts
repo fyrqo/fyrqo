@@ -22,7 +22,7 @@ import { EXIT } from './answers.ts'
 import { builtin } from './builtins.ts'
 import { rustMethod } from './methods.ts'
 import { isBorrowed, reading } from './names.ts'
-import { counted, hasCounter, MATH, setNumber, truth, V } from './numbers.ts'
+import { compared, counted, hasCounter, MATH, setNumber, truth, V } from './numbers.ts'
 
 /** The marks that turn the direction of the text after them. `rustc` refuses them in a literal, as they can hide code. */
 const TURNS = /[\u202a-\u202e\u2066-\u2069]/
@@ -95,8 +95,7 @@ export function rust(value: Value): string {
       if (hasCounter(value)) return `${V}::Number(${counted(value)})`
       return `fyrqo::js::${MATH[value.operator]}(&${rust(value.left)}, &${rust(value.right)})`
     case 'compare':
-      if (hasCounter(value)) return `${V}::Bool(${truth(value)})`
-      return `${V}::Bool(${COMPARISONS[value.operator]}(&${rust(value.left)}, &${rust(value.right)}))`
+      return `${V}::Bool(${compared(value)})`
     case 'unary':
       if (value.operator === '-' && hasCounter(value)) return `${V}::Number(${counted(value)})`
       return unary(value.operator, rust(value.value))
@@ -118,9 +117,11 @@ export function rust(value: Value): string {
     case 'field':
       return field(value)
     case 'item': {
+      const there = lent(value)
+      if (there) return `${there}.clone()`
       const { code } = receiver(value.of)
       const key = rust(value.index)
-      if (value.letters) return `${code}.read_letter(&${value.letters}, &${key})?`
+      if (value.items) return `${value.items}.any(&${key})?`
       return value.known ? `${code}.index(&${key})` : `${code}.read_at(&${key})?`
     }
     case 'chain':
@@ -246,10 +247,28 @@ export function receiver(value: Value): Receiver {
   return on.place ? { code, place: true, borrowed: true } : { code }
 }
 
+/**
+ * A `&Value` of what `value` gives, without a copy, where something holds it already. It is there as long as the
+ * statement it is in: an item that a loop reads, `item ?? 0`, a variable that keeps its value.
+ */
+export function lent(value: Value): string | undefined {
+  if (value.op === 'item' && value.items && hasCounter(value.index))
+    return `${value.items}.at(${counted(value.index)}, &mut ${V}::Undefined)?`
+  if (value.op === 'logical' && value.operator === '??' && value.right.op === 'number') {
+    const first = lent(value.left)
+    return first && `${first}.or(&${rust(value.right)})`
+  }
+  const on = value.op === 'name' ? receiver(value) : undefined
+  return on?.place ? borrow(on) : undefined
+}
+
+/** A `&Value` of `value`, which is copied or made for it if nothing holds it. */
+export const refer = (value: Value): string => lent(value) ?? `&${rust(value)}`
+
 /** `value.name`. A value that may be missing is checked: `null` has no members, and reading one throws. */
-function field({ of, known, name, letters }: Of<'field'>): string {
+function field({ of, known, name, items }: Of<'field'>): string {
+  if (items) return `${items}.length()?`
   const on = receiver(of)
-  if (letters) return `${on.code}.read_length(&${letters})?`
   // `searchParams` of a URL has no equivalent as a value: it throws, where `undefined` would hide it.
   if (name === 'searchParams') return `fyrqo::url::search_params_of(${borrow(on)})?`
   if (!known) return `${on.code}.read(${rustStr(name)})?`
@@ -377,9 +396,15 @@ function returned(value: string, ending: Ending): string {
   }
 }
 
+const isAt = (value: Value, { name }: Place & { is: 'variable' }): boolean =>
+  value.op === 'name' && value.place.is === 'variable' && value.place.name === name
+
 /** `place = value`, `place += value` and the like. */
 function set({ place, operator, value }: Extract<Step, { op: 'set' }>): string {
   if (place.is === 'number') return setNumber(place, operator, value)
+  // The place is borrowed to add to it: its own value is read before.
+  if (operator === '+' && place.is === 'variable')
+    return `${place.name} += ${isAt(value, place) ? `&${rust(value)}` : refer(value)};`
   const v = rust(value)
   if (place.is === 'text') return `${place.name}.push(&${v});`
   if (place.is === 'module')

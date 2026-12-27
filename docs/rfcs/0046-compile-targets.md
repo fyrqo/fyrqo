@@ -198,6 +198,13 @@ The check reads packages and runs none of their code.
 The compiler reads the syntax tree and writes Rust in one step. Before a second language it is split: from TypeScript to
 one description with types, and from there to each language. The Rust that comes out must stay the same to the byte.
 
+The check of a JSON Schema has such a form too. The build makes a node of each part of a schema, with its types, limits,
+fields and defaults and with every message finished, and each target prints functions from the nodes. A `$ref` is the node
+it leads to, and `allOf`, `anyOf`, `oneOf` and `not` name the nodes that look at the same value. Two kinds of schemas are
+not printed and stay with the interpreter, which remembers what it has checked: those that contain themselves, and those
+whose branches lead to the same `$ref` on one level after another, where a printed check would do the same work again and
+again. A value gets no more printed checks than its schema has parts.
+
 ### 7. Duoryn
 
 It comes in three steps, each usable alone: functions in the app's own `.duo` files, called as `rust:` functions are;

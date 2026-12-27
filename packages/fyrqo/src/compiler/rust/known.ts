@@ -38,6 +38,8 @@ function called(e: Node, scope: Scope): Known | undefined {
   if (callee.type !== 'MemberExpression' || callee.computed) return undefined
   const name: string = callee.property.name
   const of = unwrapTs(callee.object)
+  if (of.type === 'Identifier' && scope.get(of.name)?.kind === 'collection')
+    return name === 'has' || name === 'delete' ? 'boolean' : undefined
   if (of.type === 'Identifier' && !scope.get(of.name)) {
     if (of.name === 'Object') return /^(keys|values|entries)$/.test(name) ? 'list' : undefined
     if (of.name === 'Math' || of.name === 'Date') return 'number'
@@ -100,6 +102,7 @@ export function knownOf(node: Node, scope: Scope): Known | undefined {
       if (e.computed) return undefined
       const of = unwrapTs(e.object)
       const b = of.type === 'Identifier' ? scope.get(of.name) : undefined
+      if (b?.kind === 'collection') return e.property.name === 'size' ? 'number' : undefined
       if (b?.kind === 'ctx' && CONTEXT.has(e.property.name)) return 'object'
       const kind = e.property.name === 'length' ? knownOf(of, scope) : undefined
       return kind === 'text' || kind === 'list' ? 'number' : knownMember(e, scope)

@@ -32,7 +32,7 @@ const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Objec
         '`number()` and `date()` of `fyrqo/fmt` give the same text on both runtimes',
         "const f = new Intl.NumberFormat('en')",
       ],
-      ['Map', 'use an object, `o[key]`', 'const m = new Map()'],
+      ['Map', 'use an object, `o[key]`', 'const m = [new Map()]'],
       ['Object.assign', 'write `{ ...a, ...b }`', 'const a = Object.assign({}, o)'],
       [
         'Object.freeze',
@@ -45,7 +45,7 @@ const LACKING: Readonly<Record<string, { instead: string; rule: Rule }>> = Objec
         'const a = Object.fromEntries(pairs)',
       ],
       ['Object.hasOwn', HAS_KEY, "const a = Object.hasOwn(o, 'a')"],
-      ['Set', 'use a list, `xs.includes(x)`', 'const s = new Set(xs)'],
+      ['Set', 'use a list, `xs.includes(x)`', 'const s = [new Set(xs)]'],
       [
         'URL',
         'read `ctx.url`, or pass the address on as text',
@@ -297,6 +297,12 @@ export const LANGUAGE = {
     '`for await`',
     'for await (const x of xs) {}',
     () => '`for await` is not portable.',
+  ),
+  loopVariable: refused(
+    '`for…of` with a variable from outside the loop',
+    'let last = 0\nfor (last of xs) {}',
+    () =>
+      'A `for…of` loop needs a variable of its own: `for (const x of xs)`. To keep an item, assign it in the loop: `last = x`.',
   ),
   throwValue: refused(
     'throwing something else than an error',
