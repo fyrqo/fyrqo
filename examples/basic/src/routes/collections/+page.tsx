@@ -1,4 +1,6 @@
-import type { PageProps } from 'fyrqo'
+import type { HeadData, PageProps } from 'fyrqo'
+
+export const head: HeadData = { title: 'Collections' }
 
 const LABELS = new Map([['a', 'First']])
 
