@@ -1,7 +1,7 @@
 //! What the functions of a library ask their system for, and how a call of one runs. The operations have the numbers of
 //! Linux: that is what the compiler of the language writes for. `portable/host.ts` of Duoryn does the same in JavaScript.
 
-use super::machine::{Answer, CEILING, Clock, Machine, Plain, Stop, Terms, failed};
+use super::machine::{Answer, CEILING, Clock, HEAP, Machine, Plain, Stop, Terms, failed};
 use super::{Code, Library};
 use crate::program::{Function, why};
 use crate::{Error, Platform, Result, defaults as d};
@@ -21,6 +21,8 @@ const STACK: u64 = 3 * 1024 * 1024;
 const NAP: Duration = Duration::from_millis(50);
 /// The most random bytes at once.
 const RANDOM: i64 = 65_536;
+/// Where a program has its own cells. They are the start of the memory, which every machine has.
+const CELLS: i64 = 0x1000_0000;
 /// From this number on operations are those of ciphers and digests.
 const CIPHERS: i64 = 0x1_0000;
 
@@ -59,6 +61,8 @@ pub fn sys(m: &mut Machine, op: i64, a: i64, b: i64, c: i64, e: i64, _: i64, _: 
             m.store::<i16>(place(a), 6, 1)?;
             1
         }
+        // Since Duoryn 0.12 a program asks for the place of its cells when it starts.
+        9 if a == CELLS && size(b).is_some_and(|size| size <= HEAP) => CELLS,
         // Private memory.
         9 if a == 0 && c == 3 && e & 0x7fff == 34 => given(m.map(b)),
         11 => m.unmap(a, b).map_or(-1, |()| 0),
@@ -370,5 +374,23 @@ impl Code {
             all.push(name);
         }
         self.any_slow.store(!all.is_empty(), Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static NOTHING: Code = Code::new(&[(1024, b"data")], |_, _| Ok(()));
+
+    #[test]
+    fn a_program_gets_the_place_of_its_cells_with_what_is_there() {
+        let clock = Clock::new(0.0);
+        let mut m = Machine::new(&NOTHING, Terms { clock, limit: Duration::from_secs(1), alone: None });
+        let mut ask = |size: i64| sys(&mut m, 9, CELLS, size, 3, 0x10_0022, -1, 0).ok();
+        assert_eq!(ask(1024 * 1024), Some(CELLS));
+        // More than there is before the memory that it can ask for.
+        assert_eq!(ask(1024 * 1024 * 1024), None);
+        assert_eq!(m.part(place(CELLS + 1024), 0, 4).ok(), Some(&b"data"[..]));
     }
 }

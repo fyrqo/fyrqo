@@ -17,7 +17,8 @@ pub(super) fn beside_of(app: &dyn Fetch, options: &ServeOptions) -> (Option<Arc<
     // Further ones would go past a limit that the app sets for the program which both call.
     let limited = program.as_ref().is_some_and(|program| program.shared && program.processes.is_some());
     let grows = app.beside_processes().is_none() && !limited;
-    let threads = tokio::runtime::Handle::current().metrics().num_workers();
+    // An app may make its server before the runtime that it runs on.
+    let threads = tokio::runtime::Handle::try_current().map_or(most, |runtime| runtime.metrics().num_workers());
     let up_to = if grows { most.min(threads).max(1) } else { processes };
     let pools = processes + usize::from(program.is_some());
     let beside = app.beside().map(|file| {
