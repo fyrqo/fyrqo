@@ -176,6 +176,19 @@ const ownAdapter = async (rust: boolean): Promise<Adapter> =>
     ? (await import('#adapters/rust')).rustAdapter()
     : (await import('#adapters/bun')).bunAdapter()
 
+/** Makes the link previews of the pages in a folder. */
+const previewsWith =
+  (
+    { root, workDir }: ResolvedConfig,
+    options: NonNullable<ResolvedConfig['og']>,
+    progress: (phase: string) => void,
+    log: (m: string) => void,
+  ) =>
+  async (clientDir: string, paths: string[]): Promise<void> => {
+    progress('generating link previews')
+    await generatePreviews({ root, workDir, clientDir, paths, options, log })
+  }
+
 /** Every step of a build, with `output` as the output folder. */
 async function buildInto(
   output: Output,
@@ -225,19 +238,7 @@ async function buildInto(
       : await prerenderPages(serverEntry, clientDir, log, undefined, rendering, og?.site).catch(
           foreignPages(config),
         )
-  const previews = og
-    ? async (dir: string, paths: string[]) => {
-        progress('generating link previews')
-        await generatePreviews({
-          root,
-          workDir: config.workDir,
-          clientDir: dir,
-          paths,
-          options: og,
-          log,
-        })
-      }
-    : undefined
+  const previews = og && previewsWith(config, og, progress, log)
   if (previews && prerendered.length > 0) await previews(clientDir, prerendered)
   const checkPages = (): void => {
     report.finish()
