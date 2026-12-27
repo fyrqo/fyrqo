@@ -27,7 +27,7 @@ pub(crate) use deep::each_leaf;
 pub use deep::{List, Object};
 pub use fields::{Fields, Key};
 pub use items::Items;
-pub(crate) use json::{as_it_is, write_json_string, write_number};
+pub(crate) use json::{as_it_is, read_body, write_json_string, write_number};
 pub use json::{from_json, from_json_with, json_parse, parse};
 pub use keyed::Keyed;
 pub use module::{Constant, Localized, Module};

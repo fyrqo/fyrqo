@@ -193,3 +193,30 @@ async fn a_body_that_is_none_is_a_400_and_no_visitor_who_left() {
         assert!(answer.starts_with(&format!("HTTP/1.1 {status} ")), "{body:?}: {answer}");
     }
 }
+
+/// With one thread only: what was ready before the body is read runs meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_large_json_body_holds_up_nobody_while_it_is_read() {
+    let app = App::builder()
+        .api(Method::POST, "/list", |ctx| async move {
+            let other = tokio::spawn(async {});
+            let list = ctx.json_value().await?;
+            Ok(fyrqo::text(format!("{} {}", list.get("length").to_js_string(), other.is_finished()), 200))
+        })
+        .build()
+        .unwrap();
+    let server = Arc::new(fyrqo_server::Server::new(Arc::new(app), ServeOptions::default()));
+    let ask = async |body: String| {
+        let request = http::Request::post("/list").header("host", "a").body(Body::from(body)).unwrap();
+        // As a connection's task: the thread is a worker's.
+        let server = server.clone();
+        let answer = tokio::spawn(async move { server.fetch(request, None).await }).await.unwrap();
+        let status = answer.status().as_u16();
+        let text = answer.into_body().bytes(None).await.unwrap();
+        (status, String::from_utf8_lossy(&text).into_owned())
+    };
+    let items = |n: usize| (0..n).map(|i| format!(r#"{{"id":{i},"name":"item {i}"}}"#)).collect::<Vec<_>>().join(",");
+    assert_eq!(ask(format!("[{}]", items(100_000))).await, (200, "100000 true".into()));
+    assert_eq!(ask(format!("[{}", items(100_000))).await.0, 400);
+    assert_eq!(ask(format!("[{}]", items(3))).await, (200, "3 false".into()));
+}

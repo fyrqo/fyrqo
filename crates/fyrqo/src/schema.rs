@@ -347,8 +347,8 @@ async fn built_in_body(
     }
     Ok(match ctx.text().await {
         Ok(t) if t.is_empty() => (Value::Undefined, false, None),
-        Ok(t) => match serde_json::from_str::<Json>(&t) {
-            Ok(j) => (Value::from(j), false, None),
+        Ok(t) => match ctx.read_json(t.as_bytes()) {
+            Ok(value) => (value, false, None),
             Err(_) => (Value::Undefined, false, Some("Invalid JSON".to_string())),
         },
         Err(e) => return Err(unread(e)),

@@ -308,12 +308,42 @@ impl Answers {
     }
 }
 
-/// KV in memory, per process.
+/// In how many parts [`MemoryKv`] keeps its values: whoever sweeps one, or makes it larger, holds up few others.
+const PARTS: usize = 64;
+
+/// One part of the values, each with the time when it expires.
 #[derive(Default)]
+struct Part {
+    map: HashMap<String, (String, Option<f64>)>,
+    /// With so many the next one takes out those that have expired.
+    sweep_at: usize,
+}
+
+impl Part {
+    fn keep(&mut self, key: &str, text: String, ttl: Option<f64>) {
+        // Amortize the sweep across insertions without a timer or an unbounded expiry queue.
+        if self.map.len() >= self.sweep_at {
+            let now = now_ms();
+            self.map.retain(|_, (_, expiry)| expiry.is_none_or(|t| t > now));
+            self.sweep_at = self.map.len().saturating_mul(2).max(1);
+        }
+        self.map.insert(key.to_string(), (text, expires_at(ttl)));
+    }
+}
+
+/// KV in memory, per process.
 pub struct MemoryKv {
-    map: Mutex<HashMap<String, (String, Option<f64>)>>,
-    sweep_at: std::sync::atomic::AtomicUsize,
+    parts: [Mutex<Part>; PARTS],
+    /// Which part a key is in.
+    hasher: std::hash::RandomState,
     answers: Mutex<Answers>,
+}
+
+impl Default for MemoryKv {
+    fn default() -> MemoryKv {
+        let parts = std::array::from_fn(|_| Mutex::default());
+        MemoryKv { parts, hasher: std::hash::RandomState::new(), answers: Mutex::default() }
+    }
 }
 
 impl MemoryKv {
@@ -329,22 +359,18 @@ impl MemoryKv {
     /// Counts one more under `key` in one step: after `found` when others counted further.
     #[allow(clippy::cast_precision_loss)]
     pub(crate) fn count(&self, key: &str, found: u64, ttl: u64) -> u64 {
-        let mut map = self.map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let own = map.get(key).filter(|(_, expiry)| !expired(*expiry)).and_then(|(text, _)| decode(text).ok());
+        let mut part = self.part(key);
+        let own = part.map.get(key).filter(|(_, expiry)| !expired(*expiry)).and_then(|(text, _)| decode(text).ok());
         let count = own.map_or(0, |own| counted(&own)).max(found).saturating_add(1);
-        self.keep(&mut map, key, count.to_string(), Some(ttl as f64));
+        part.keep(key, count.to_string(), Some(ttl as f64));
         count
     }
 
-    fn keep(&self, map: &mut HashMap<String, (String, Option<f64>)>, key: &str, text: String, ttl: Option<f64>) {
-        // Amortize the sweep across insertions without a timer or an unbounded expiry queue.
-        use std::sync::atomic::Ordering;
-        if map.len() >= self.sweep_at.load(Ordering::Relaxed) {
-            let now = now_ms();
-            map.retain(|_, (_, expiry)| expiry.is_none_or(|t| t > now));
-            self.sweep_at.store(map.len().saturating_mul(2).max(1), Ordering::Relaxed);
-        }
-        map.insert(key.to_string(), (text, expires_at(ttl)));
+    fn part(&self, key: &str) -> std::sync::MutexGuard<'_, Part> {
+        use std::hash::BuildHasher;
+        #[allow(clippy::cast_possible_truncation)]
+        let at = self.hasher.hash_one(key) as usize % PARTS;
+        locked(&self.parts[at])
     }
 }
 
@@ -355,14 +381,17 @@ impl KvStore for MemoryKv {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Value>> {
         let found = match self.answers(key) {
             Some(mut answers) => answers.get(key),
-            None => self.map.lock().ok().and_then(|mut m| match m.get(key) {
-                Some((_, e)) if expired(*e) => {
-                    m.remove(key);
-                    None
+            None => {
+                let mut part = self.part(key);
+                match part.map.get(key) {
+                    Some((_, e)) if expired(*e) => {
+                        part.map.remove(key);
+                        None
+                    }
+                    Some((v, _)) => Some(v.clone()),
+                    None => None,
                 }
-                Some((v, _)) => Some(v.clone()),
-                None => None,
-            }),
+            }
         };
         Box::pin(async move { found.map_or(Ok(Value::Null), |t| decode(&t)) })
     }
@@ -370,8 +399,8 @@ impl KvStore for MemoryKv {
         let r = encode(key, value).map(|text| {
             if let Some(mut answers) = self.answers(key) {
                 answers.set(key, text, ttl);
-            } else if let Ok(mut m) = self.map.lock() {
-                self.keep(&mut m, key, text, ttl);
+            } else {
+                self.part(key).keep(key, text, ttl);
             }
         });
         Box::pin(async move { r })
@@ -383,8 +412,8 @@ impl KvStore for MemoryKv {
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>> {
         if let Some(mut answers) = self.answers(key) {
             answers.delete(key);
-        } else if let Ok(mut m) = self.map.lock() {
-            m.remove(key);
+        } else {
+            self.part(key).map.remove(key);
         }
         Box::pin(async { Ok(()) })
     }
@@ -468,6 +497,21 @@ impl DbCalls<'_> {
 mod tests {
     use super::*;
     use futures_executor::block_on;
+
+    #[test]
+    fn memory_drops_what_has_expired_as_more_comes() {
+        let kv = MemoryKv::new();
+        let set = |key: String, ttl: f64| block_on(kv.set(&key, &Value::str("x"), Some(ttl))).unwrap();
+        (0..10_000).for_each(|n| set(format!("over:{n}"), -1.0));
+        set("stays".into(), 60.0);
+        (0..10_000).for_each(|n| set(format!("later:{n}"), -1.0));
+        let kept: usize = kv.parts.iter().map(|part| locked(part).map.len()).sum();
+        assert!(kept < 1000, "{kept}");
+        assert_eq!(block_on(kv.get("stays")).unwrap().to_js_string(), "x");
+        assert_eq!((kv.count("n", 0, 60), kv.count("n", 5, 60), kv.count("n", 0, 60)), (1, 6, 7));
+        block_on(kv.delete("stays")).unwrap();
+        assert!(block_on(kv.get("stays")).unwrap().is_nullish());
+    }
 
     #[test]
     fn memory_keeps_the_newest_answers_to_idempotency_keys_and_all_that_is_not_one() {

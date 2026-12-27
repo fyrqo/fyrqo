@@ -645,10 +645,19 @@ impl Ctx {
     /// The body as JSON, as a JS value (`await ctx.request.json()` in compiled TS). A parse error is a 400 in the words
     /// of the TypeScript server, which leaves out what its parser says: each JavaScript engine says it another way.
     pub async fn json_value(&self) -> Result<Value> {
-        let value: serde_json::Value = self.parsed().await?.map_err(|_| crate::error(400, "Invalid JSON"))?;
-        Ok(Value::from(value))
+        let bytes = self.bytes().await?;
+        self.read_json(crate::body::without_bom(&bytes)).map_err(|_| crate::error(400, "Invalid JSON"))
     }
-}
+    /// A large one takes a while, so the thread's other requests go on beside it.
+    pub(crate) fn read_json(&self, bytes: &[u8]) -> serde_json::Result<Value> {
+        static QUICK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if bytes.len() < LARGE_JSON {
+            return crate::js::read_body(bytes);
+        }
+        let mut read = Ok(Value::Undefined);
+        self.platform.block(&QUICK, &mut || read = crate::js::read_body(bytes));
+        read
+    }
     /// A form body as name/value pairs: urlencoded, or the text fields of `multipart/form-data`
     /// (file parts skipped, as `route()` bodies do in TS). A broken multipart body is a 400.
     pub async fn form(&self) -> Result<Vec<(String, String)>> {
@@ -728,6 +737,9 @@ impl Ctx {
         Value::object([("peer", peer)])
     }
 }
+
+/// A JSON text of this size takes about a millisecond to read.
+const LARGE_JSON: usize = 64 * 1024;
 
 /// Deferred work (`ctx.defer`) running at once, in this process.
 static DEFERRED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
