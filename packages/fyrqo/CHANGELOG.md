@@ -1,5 +1,46 @@
 # fyrqo
 
+## 0.32.0
+
+### Minor Changes
+
+- c584b29: A server in Duoryn answers endpoints that set cookies and headers by itself. `cookies.set('theme', theme, { maxAge: 3600 })`, `cookies.delete('theme')`, `ctx.setHeader('x-shop', name)` and `url.searchParams.has('q')` compile, with the same headers as on every other server. Until now such an endpoint stayed JavaScript, and its requests were passed on.
+- c584b29: Endpoints that read a number compile to Duoryn: `Number(text)`, `parseInt(text)`, `parseInt(text, 10)` and `parseFloat(text)`, with JavaScript's results for blanks, `0x1f`, `1e400` and texts that are no numbers. `Number(url.searchParams.get('page') ?? 1)` kept an endpoint in JavaScript until now.
+- a2f91d3: The code that stays JavaScript beside a Rust server, or behind a server in Duoryn, gets more processes when it needs them. `backend.processes` is `'auto'` now: one process of Bun runs, and another starts each time that those that run are busy with computing while more calls wait, up to the processors the server uses. An endpoint that makes 41 KB of JSON in JavaScript answers twice as many requests a second with 4 processors. Calls that only wait for a database or another server need no further process, and neither does an app that few people use.
+  
+  Changes (Servers): with the Rust runtime, `backend.processes` is `'auto'` and no longer `1`, so busy JavaScript can run in several processes. Each has the app's modules, and what they keep, for itself, as with several `server.workers` on Bun.
+  
+  **What to do:** set `backend.processes: 1` when a module of yours that stays JavaScript keeps something that all visitors share, such as a counter or a list in a variable. `ctx.kv`, sessions and rate limits need nothing: the Rust server has them.
+- c584b29: An app with Rust of its own has its Rust server behind a server in Duoryn. `fyrqo build --runtime duoryn` compiles the endpoints it can to Duoryn, and the Rust server has the rest: your endpoints in Rust, and TypeScript that compiles to Rust. Bun runs beside it only for code that stays JavaScript. Until now Bun had all of that and called your Rust functions one by one. An endpoint that calls a Rust function answers twice as many requests a second.
+  
+  Changes (Servers): a build with `--runtime duoryn` of an app that has a crate starts with `dist/server/app` and has no `dist/index.js`.
+  
+  **What to do:** start such a build with `dist/server/app`, `fyrqo start` or the `Dockerfile` that the build writes.
+
+### Patch Changes
+
+- 4c26d02: A production build also prints the check of a schema with `$ref`, `oneOf`, `allOf`, `not` or a boolean schema, for JavaScript, for Rust and for a server in Duoryn. Until now such a schema was read again for each request, or its endpoint stayed JavaScript beside a server in Duoryn. The answers stay the same, also the text and the order of what is wrong. A schema that contains itself is checked as before.
+  
+  Measured with whole servers on four processors and 64 connections: a `POST` with a list of 20 objects, each one of three kinds (`oneOf`), has 61% more requests a second in Bun and 37% more in Rust. One with `allOf` and `not` has 16% more in Bun. The checks of three such schemas add 9 KB to the server's code in JavaScript and 21 KB in Rust, and a JavaScript build of the measured app takes 0.43 s in place of 0.38 s.
+- a2f91d3: Functions of `.duo` files that are compiled into a Rust server work with Duoryn 0.12 and 0.13. Each call of one stopped with "it needs something that only a program of its own has". With an older Fyrqo, build such a server with Duoryn 0.11.1.
+- c2affbc: Changes (Data): `ctx.files` on R2 refuses the keys that every other store refuses (`..`, an absolute path, an empty part, a backslash), as the Rust Worker does. So does `memoryFiles()` of `fyrqo/test`.
+- 4c26d02: Loops over lists and texts are faster in a Rust build. A loop that reads a list by its index (`xs[i]`) needs a third of the time, 3.8 ns an item in place of 11.5 ns. `for…of` with a sum needs half, 2.7 ns in place of 5.5 ns. Counting the commas of a text with 20,000 letters takes 0.11 ms in place of 0.79 ms. An item is read where it is and not copied, a letter is compared without making texts, and a limit that the loop does not change is found out once.
+  
+  In Bun such loops are still faster: a list needs less than 1 ns an item there.
+- 4c26d02: A `for…of` loop that fills a variable from outside the loop (`let last = 0; for (last of xs) {}`) no longer compiles to Rust with a wrong result: after the loop the variable still had its old value. The build now stops there or leaves the code to JavaScript, as with other code that has no form in Rust. Write `for (const x of xs) last = x`.
+- 4c26d02: `Map` and `Set` compile to Rust in the function that makes them, with `size`, `get`, `has`, `set`, `add`, `delete`, `clear`, `for…of`, `[...seen]`, `keys()`, `values()` and `entries()`: `const seen = new Set(ids)`. Keys keep their order and count as in JavaScript. One at the top of a module, `const LABELS = new Map([['de', 'Preis']])`, compiles as long as nothing changes it. Such code stayed JavaScript until now, and the Rust server called it in Bun. An island with one in its HTML is rendered on the Rust server too.
+  
+  Counting 2,000 words takes 0.4 ms with a `Map`, and 8.6 ms with an object that is copied for each word (`{ ...counts, [word]: n }`), which was the way to write it for Rust. Adding a number to a `Set` or asking for one takes about 45 ns. Bun is faster at both: 0.08 ms for the words, about 16 ns for a number.
+- c2affbc: Changes (Servers): a page with `revalidate` is answered from its stored copy whatever headers a request has. Only the build can ask for a page as it is written to a file.
+- c2affbc: Files in `public/` whose name begins with a dot are treated alike on every host.
+  
+  Changes (Hosts): the build no longer copies names in `public/` that begin with a dot (`.env`, `.git/`) to the output, so Vercel, Netlify, static hosts and a bucket don't get them either. `/.well-known/`, `.htaccess`, `.nojekyll` and `.assetsignore` are still copied. The build names what it left out.
+  
+  **What to do:** set `server.static.dotfiles: true` to copy all of them.
+- c584b29: Rust functions called from a TypeScript server give their results back together: one wake-up of JavaScript serves all that ended since the last. A route that calls a short Rust function answers about an eighth more requests.
+- a2f91d3: On a server in Duoryn, `server.limits.requestTimeout` counts only for the endpoints that Duoryn answers. It also ended answers of your JavaScript that took longer as a whole, such as a stream of events or a large download from a route. Short endpoints are faster: an address without parameters is found at once, and an endpoint that repeats nothing needs no timer.
+- c2affbc: Changes (Rust): an `Idempotency-Key` that is not plain text gets a 400, as on the TypeScript servers. The request ran without a key until now.
+
 ## 0.31.0
 
 ### Minor Changes
