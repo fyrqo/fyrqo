@@ -97,7 +97,6 @@ private fn standing(name: Text) -> Result<Int> uses connect {
         if id == 0 || waitConnections([id], emptyList<Int>(), 0).len == 0 { return Ok(id) }
         let _ = closeConnection(id)
     }
-    return Ok(0)
 }
 
 private fn nameOf(place: Text) -> Text { return "fyrqo " + place }
@@ -115,7 +114,6 @@ private fn opened(places: List<Text>, from: Int) -> Result<Int> uses connect, cl
         tries += 1
         sleepMillis(PAUSE)
     }
-    return Ok(0)
 }
 
 /// Sends the request and waits for the head of its answer.
@@ -149,7 +147,6 @@ private fn begun(places: List<Text>, from: Int, message: Bytes, again: Bool, mil
         if fresh || !again || data.len > 0 { return Err(reason) }
         fresh = true
     }
-    return Err("no answer")
 }
 
 /// The next bytes of the answer, or an error where the connection ends in it.
@@ -202,7 +199,6 @@ private fn parts(id: Int, first: Bytes, length: Int, chunked: Bool, millis: Int)
         data = data.slice(2)
         if size == 0 { return Ok(true) }
     }
-    return Ok(true)
 }
 
 /// The rest of an answer with this length, or the error that ended it.

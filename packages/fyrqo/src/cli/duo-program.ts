@@ -155,7 +155,6 @@ private fn serve(answers: Int, id: Int) -> Result<Bool> uses ${[...new Set([...O
         ended(line[0])
         sendData(answers, frame(number, text), 3600000)?
     }
-    return Ok(true)
 }
 
 fn main() uses ${[...new Set([...OWN, ...needs])].sort().join(', ')} {

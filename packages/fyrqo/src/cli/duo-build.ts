@@ -13,6 +13,7 @@ import {
 import { operationSchemas } from '#openapi'
 import { pagesAhead } from '#server/document'
 import type { Adapter, ResolvedConfig } from './config.ts'
+import { compilerNote } from './duo-compiler.ts'
 import { type BuiltRoutes, duoRoutes, headerNames, type Stay } from './duo-routes.ts'
 import { duoryn } from './languages/duoryn.ts'
 import { placeOf } from './languages/hosts.ts'
@@ -75,6 +76,8 @@ export async function buildDuoryn(
   const size = (statSync(to).size / 1024).toFixed(0)
   const ms = Math.round(performance.now() - started)
   log(`server in Duoryn → ${relative(config.root, to)} (${size} KB, ${ms} ms)`)
+  const old = await compilerNote(config)
+  if (old) console.warn(`  ${old}`)
   log(`Duoryn answers ${server.answers.join(', ') || 'no route itself'}`)
   if (existsSync(config.channelsDir))
     log(
