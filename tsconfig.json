@@ -141,6 +141,7 @@
       "#router/*": ["./packages/fyrqo/src/router/*.ts"],
       "#serve": ["./packages/fyrqo/src/serve/index.ts"],
       "#serve/bun": ["./packages/fyrqo/src/serve/hosts/bun.ts"],
+      "#serve/bun-text": ["./packages/fyrqo/src/serve/hosts/bun-text.ts"],
       "#serve/deno": ["./packages/fyrqo/src/serve/hosts/deno.ts"],
       "#serve/duoryn": ["./packages/fyrqo/src/serve/hosts/duoryn.ts"],
       "#serve/node": ["./packages/fyrqo/src/serve/hosts/node.ts"],

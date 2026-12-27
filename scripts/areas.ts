@@ -135,6 +135,8 @@ export const AREAS = {
   // every host (a Workers app would type-check Node's modules). `listen`: the addresses in them, for the same reason.
   serve: {
     bun: 'hosts/bun.ts',
+    // What the bundle of a Bun server loads before the app.
+    'bun-text': 'hosts/bun-text.ts',
     duoryn: 'hosts/duoryn.ts',
     'duoryn-files': 'duoryn-files.ts',
     node: 'hosts/node.ts',

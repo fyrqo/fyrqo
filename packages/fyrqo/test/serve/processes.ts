@@ -97,6 +97,8 @@ export interface CommandOptions {
   run?: string[]
   env?: Record<string, string>
   cwd?: string
+  /** More options of a server, as code. */
+  code?: string
 }
 
 /** Runs a command as the leader of a process group of its own. */
@@ -165,7 +167,7 @@ const me = process.pid + ${runtime === 'deno' ? "'-' + crypto.randomUUID()" : "'
 const app = ${app}
 const served = (request, platform) =>
   request.url.endsWith('/pid') ? new Response(me) : app(request, platform)
-globalThis.running = await ${start}(Object.assign(served, app), ${JSON.stringify({ port, host: '127.0.0.1', ...options })})
+globalThis.running = await ${start}(Object.assign(served, app), { ...${JSON.stringify({ port, host: '127.0.0.1', ...options })}, ${command.code ?? ''} })
 `,
   )
   // Node and Deno run it bundled, as their adapters ship it.

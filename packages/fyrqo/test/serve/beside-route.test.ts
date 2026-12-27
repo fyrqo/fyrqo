@@ -205,7 +205,8 @@ test('a text has its type, and a large body its length, however the response is 
   noteResponses()
   try {
     class Own extends Response {}
-    const text = ['content-type', 'text/plain;charset=UTF-8']
+    // In small letters where another test of this process has loaded the Bun host on Bun 1.4 (`bun-text.ts`).
+    const text = ['content-type', expect.stringMatching(/^text\/plain;charset=utf-8$/i)]
     const answer = (handler: Handler) => ask(handler).answered()
     expect(await answer(() => new Own('a', { headers: { b: '1' } }))).toMatchObject({
       ...{ bits: 4, body: 'a', headers: [['b', '1'], text] },

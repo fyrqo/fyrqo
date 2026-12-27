@@ -20,7 +20,8 @@ export async function bunEntry(
 ): Promise<void> {
   await bundleServer(
     ctx,
-    `import { handler, serveOptions } from __SERVER_ENTRY__
+    `import ${JSON.stringify(Bun.resolveSync('#serve/bun-text', import.meta.dir))}
+import { handler, serveOptions } from __SERVER_ENTRY__
 import { ${serve} } from ${JSON.stringify(from)}
 const server = await ${serve}(
   handler,

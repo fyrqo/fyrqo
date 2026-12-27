@@ -27,7 +27,8 @@
     "./src/cli/**",
     "./src/dom/loader.ts",
     "./src/dom/loader-router.ts",
-    "./src/serve/beside-first.ts"
+    "./src/serve/beside-first.ts",
+    "./src/serve/hosts/bun-text.ts"
   ],
   "repository": {
     "type": "git",
@@ -466,6 +467,10 @@
     "#serve/bun": {
       "types": "./dist/serve/hosts/bun.d.ts",
       "default": "./src/serve/hosts/bun.ts"
+    },
+    "#serve/bun-text": {
+      "types": "./dist/serve/hosts/bun-text.d.ts",
+      "default": "./src/serve/hosts/bun-text.ts"
     },
     "#serve/deno": {
       "types": "./dist/serve/hosts/deno.d.ts",
