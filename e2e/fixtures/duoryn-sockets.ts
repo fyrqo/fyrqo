@@ -183,7 +183,7 @@ export function socketTests<S extends Server>(
     for (const [name, [path, headers]] of Object.entries(refused)) {
       const [got, want] = await both(path, headers)
       expect([name, got]).toEqual([name, want])
-      expect(got?.[0]).toMatch(/^HTTP\/1\.1 4/)
+      expect([name, got?.[0]]).toEqual([name, expect.stringMatching(/^HTTP\/1\.1 4/)])
     }
   }, 20_000)
 

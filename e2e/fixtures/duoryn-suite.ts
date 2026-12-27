@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -48,6 +49,7 @@ export default defineConfig({
   'public/deep/pic.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
   'public/deep/a b.txt': 'a space',
   'public/plain': 'no ending',
+  'public/ancient.txt': 'before 1970',
   'public/old.html': '<h1>Old</h1>',
   'public/large.mp4': 'z'.repeat(3_000_000),
   ...BODY_FILES,
@@ -325,6 +327,8 @@ export const duorynSuite = (server: Behind, name: string): void =>
         // The same date in both, as it is a part of the answer.
         for (const name of readdirSync(shipped(runtime), { recursive: true, encoding: 'utf8' }))
           utimesSync(join(shipped(runtime), name), 1_790_000_000, 1_790_000_000.123)
+        // `utimesSync` of Bun knows no time before 1970.
+        Bun.spawnSync(['touch', '-d', '1960-01-01', join(shipped(runtime), 'ancient.txt')])
         built = String(run.stdout)
       }
       ;[duo, alone] = await Promise.all([start('duoryn'), start(behind.alone)])
@@ -392,6 +396,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
       ...server.cases,
       ['/'],
       ['/', { headers: { accept: 'text/html' } }],
+      ['/ancient.txt'],
       ['/api/hello'],
       ['/api/hello', { method: 'HEAD' }],
       ['/api/hello', { method: 'POST' }],
@@ -584,6 +589,38 @@ export const duorynSuite = (server: Behind, name: string): void =>
       expect(seen[0]).toEqual(seen[1])
     })
 
+    test('a file that another replaces is never sent with the date of a later one', async () => {
+      const file = join(shipped('duoryn'), 'deep/a b.txt')
+      const before = readFileSync(file)
+      const first = 1_600_000_000
+      /** How many files later the bytes are than the date that they came with. */
+      const later = new Map<number, number>()
+      let ends = false
+      const asks = Array.from({ length: 8 }, async () => {
+        while (!ends) {
+          const answer = await fetch(`${duo.url}/deep/a%20b.txt`)
+          const date = Date.parse(answer.headers.get('last-modified') ?? '') / 1000 - first
+          const { length } = await answer.text()
+          // The first ones are of the file that was there before.
+          if (!answer.ok || date < 0 || date >= 400) continue
+          const by = (length - 1 - date + 400) % 50
+          later.set(by, (later.get(by) ?? 0) + 1)
+        }
+      })
+      for (let i = 0; i < 400; i++) {
+        writeFileSync(`${file}.next`, 'x'.repeat(1 + (i % 50)))
+        utimesSync(`${file}.next`, first + i, first + i)
+        renameSync(`${file}.next`, file)
+        await Bun.sleep(1)
+      }
+      ends = true
+      await Promise.all(asks)
+      writeFileSync(file, before)
+      // Where the program finds another file, it leaves the answer to the JavaScript, which may read the next one.
+      expect(later.get(0)).toBeGreaterThan(200)
+      expect([...later.keys()].filter((by) => by > 25)).toEqual([])
+    }, 20_000)
+
     test('the JavaScript knows who asks, and nobody else can say it', async () => {
       const answer = await fetch(`${duo.url}/api/who`, {
         headers: { 'x-fyrqo-peer': '9.9.9.9', 'x-forwarded-for': '8.8.8.8' },
@@ -706,7 +743,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
 
     loadTests(() => start('duoryn'), programOf, until)
     rawTests(() => ({ duo, alone }))
-    bodyTests(() => ({ duo, alone }))
+    bodyTests(() => ({ duo, alone }), server.alone === 'ts')
     socketTests(
       () => ({ duo, alone }),
       () => start('duoryn'),

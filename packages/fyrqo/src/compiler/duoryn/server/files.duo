@@ -6,13 +6,21 @@ use web
 /// What some files are sent with.
 private record Sent { kind: Text, names: List<Text>, values: List<Text>, tag: Bool, dated: Bool, ranges: Bool }
 
-record FileTable { root: Text, sets: List<Sent>, files: Map<Text, Int> }
+/// A file as it was at the start: what `fileInfo` said, and what follows from that.
+private record Seen { set: Int, place: Text, info: List<Int>, date: Text, tag: Text }
+
+record FileTable { sets: List<Sent>, files: Map<Text, Seen> }
 
 private fn nothing() -> Sent { return Sent { kind: "", names: emptyList<Text>(), values: emptyList<Text>(), tag: false, dated: false, ranges: false } }
 
+/// A date before 1970 has no form here, and such a file is never sent (`sentFile`).
+private fn seen(set: Int, place: Text, info: List<Int>) -> Seen {
+    return Seen { set: set, place: place, info: info, date: httpDate(max(info[1], 0) / 1000), tag: "\"" + base36(info[0]) + "-" + base36(info[1]) + "\"" }
+}
+
 /// Reads the table: lines with headers, then the names of the files that have them, and so on.
 fn fileTable(root: Text, path: Text) -> FileTable uses files {
-    var table = FileTable { root: root, sets: emptyList<Sent>(), files: emptyMap<Text, Int>() }
+    var table = FileTable { sets: emptyList<Sent>(), files: emptyMap<Text, Seen>() }
     if root == "" { return table }
     var one = nothing()
     var named = true
@@ -20,7 +28,7 @@ fn fileTable(root: Text, path: Text) -> FileTable uses files {
         if line == "" { continue }
         if line.startsWith("/") {
             if !named { table.sets.push(one) named = true }
-            table.files[line] = table.sets.len - 1
+            table.files[line] = seen(table.sets.len - 1, root + line, fileInfo(root + line).getOr([0, 0, 1]))
             continue
         }
         if named { one = nothing() named = false }
@@ -56,28 +64,31 @@ private fn withoutWeak(tag: Text) -> Text { return if tag.startsWith("W/") { tag
 
 /// The answer with the file at this address, or none where the JavaScript has to look.
 fn sentFile(table: FileTable, request: Request, path: Text) -> Option<Response> uses files, net {
-    let at = table.files.getOr(path, -1)
-    if at < 0 || (request.method != "GET" && request.method != "HEAD") { return None }
-    let sent = table.sets[at]
+    if request.method != "GET" && request.method != "HEAD" { return None }
+    let before = match table.files.get(path) { Some(file) { file } None { return None } }
+    let sent = table.sets[before.set]
     let known = headerList("if-none-match")
     // Without a tag of its own the server looks at the date alone. One that no answer had is for JavaScript to read.
     let since = if known == "" || !sent.tag { requestHeader("if-modified-since") } else { "" }
     if requestHeader("range") != "" || (since != "" && !sent.dated) { return None }
-    let place = table.root + path
-    let info = fileInfo(place).getOr([0, 0, 1])
-    if info[2] != 0 || info[1] < 0 { return None }
-    match fileBytes(place) {
-        Ok(data) {
-            // Another file took its place at this moment, so nobody can tell which date belongs to these bytes.
-            if data.len != info[0] || fileInfo(place).getOr([]) != info { return None }
-            let date = httpDate(info[1] / 1000)
-            if since != "" && since != date { return None }
+    match fileBytes(before.place) {
+        Ok(first) {
+            var data = first
+            var file = before
+            // The date and the tag are of these bytes only when the file is the same before and after it is opened.
+            let info = fileInfo(file.place).getOr([0, 0, 1])
+            if info != file.info {
+                data = fileBytes(file.place).getOr(bytes(0))
+                if fileInfo(file.place).getOr([]) != info { return None }
+                file = seen(file.set, file.place, info)
+            }
+            if info[2] != 0 || info[1] < 0 || data.len != info[0] { return None }
+            if since != "" && since != file.date { return None }
             for i in 0..sent.names.len { responseHeader(sent.names[i], sent.values[i]) }
-            if sent.dated { responseHeader("last-modified", date) }
+            if sent.dated { responseHeader("last-modified", file.date) }
             if sent.tag {
-                let tag = "\"" + base36(info[0]) + "-" + base36(info[1]) + "\""
-                responseHeader("etag", "W/" + tag)
-                if known != "" && known.split(",").map(t => t.trim()).any(t => t == "*" || withoutWeak(t) == tag) {
+                responseHeader("etag", "W/" + file.tag)
+                if known != "" && known.split(",").map(t => t.trim()).any(t => t == "*" || withoutWeak(t) == file.tag) {
                     return Some(Response { status: 304, contentType: sent.kind, body: "" })
                 }
             }
