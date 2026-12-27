@@ -10,9 +10,10 @@ import type { PortableError } from '../targets/errors.ts'
 import { NEVER, type Type } from '../targets/types.ts'
 import { mayChange } from './changes.ts'
 import { type DuoFunction, endpointsOf, type InputPart } from './endpoint.ts'
-import { type HelperName, helperCode } from './helpers.ts'
+import { type HelperName, helperCode, modulesOf } from './helpers.ts'
 import { Files, type Found, isFound, linkOf, type Source } from './links.ts'
 import { named } from './names.ts'
+import { isPlain } from './positions.ts'
 import {
   type Around,
   type Called,
@@ -50,6 +51,8 @@ class App {
   private readonly recursive = new Map<string, boolean>()
   /** The functions that may give what is not theirs alone, with the place where they do. */
   readonly shared = new Map<string, number>()
+  /** The functions that may cut through a character, also in one that they call (`HALF`). */
+  readonly cuts = new Set<string>()
 
   constructor(
     private readonly root: string,
@@ -104,6 +107,36 @@ class App {
     }
   }
 
+  /** Notes that the function at `path` may cut through a character. Those that call it then throw as well. */
+  cut(path: string): void {
+    if (this.cuts.has(path)) return
+    this.cuts.add(path)
+    const known = this.knownOf(path)
+    if (known) known.throws = true
+    for (const unit of this.units)
+      for (const [name, { uses }] of unit.known) if (uses.has(path)) this.cut(unit.path(name))
+  }
+
+  /** Whether a function at `path`, or one that it calls, does more than give a result. */
+  private acts(path: string, seen = new Set<string>()): boolean {
+    if (seen.has(path)) return false
+    seen.add(path)
+    if (this.duo.get(path)?.effects) return true
+    return [...(this.knownOf(path)?.uses ?? [])].some((to) => this.acts(to, seen))
+  }
+
+  /** What is known of the module so far: it is written again when that grows, as it holds for all of it. */
+  get learned(): number {
+    return this.shared.size + this.cuts.size
+  }
+
+  /** Refuses an endpoint that JavaScript may have to run once more, after it did something. */
+  once({ unit, name }: Wanted): void {
+    const path = unit.path(name)
+    if (!this.cuts.has(path) || !this.acts(path)) return
+    unit.attempt(name, () => unit.refuse(DUORYN.cutAgain(), unit.known.get(name)?.fn.at ?? 0))
+  }
+
   private placed({ file }: Source, line: number | undefined): string {
     return `${relative(this.root, file).split(sep).join('/')}${line ? `, line ${line}` : ''}`
   }
@@ -154,9 +187,10 @@ class App {
     for (let known = -1; ; ) {
       const [first] = wanted
       const text = first && new ModuleText(this, first.unit).server(wanted)
+      for (const one of wanted) this.once(one)
       const errors = errorsOf(wanted)
       if (!errors.length && (text || !first))
-        return { ...(text ?? { code: '', endpoints: [] }), stays: errorsOf(all) }
+        return { ...(text ?? { code: '', modules: [], endpoints: [] }), stays: errorsOf(all) }
       if (errors.length && errors.length === known) {
         // A file goes as a whole: its endpoints may share what it holds.
         const files = new Set(errors.map(({ file }) => file))
@@ -214,6 +248,8 @@ export interface EndpointInput {
 /** The endpoints of a server, and all functions, records and constants that they need. */
 export interface ServerText {
   readonly code: string
+  /** The standard modules that it uses. */
+  readonly modules: readonly string[]
   readonly endpoints: readonly Endpoint[]
   /** Why the endpoints of the other files have no form. */
   readonly stays: readonly PortableError[]
@@ -246,11 +282,12 @@ class ModuleText {
     )
     const own = this.around(this.unit)
     for (const path of paths.values()) own.called(path, 0)
-    const { size } = this.app.shared
+    const { learned } = this.app
     const whole = this.bodies(new Set(paths.values()))
     // What a function gives counts for those that call it, which may stand before it.
-    if (!whole || this.app.shared.size > size) return undefined
-    const parts = [...recordCode(own), ...helperCode(this.helpers), ...this.code]
+    if (!whole || this.app.learned > learned) return undefined
+    const uses = modulesOf(this.helpers).map((name) => `use ${name}`)
+    const parts = [...uses, ...recordCode(own), ...helperCode(this.helpers), ...this.code]
     return {
       code: this.functions.size === 0 ? undefined : `${parts.join('\n\n')}\n`,
       functions: new Map(
@@ -299,12 +336,13 @@ class ModuleText {
           open.add(unit.path(name))
         }) && whole
     }
-    const { size } = this.app.shared
+    const { learned } = this.app
     whole = this.bodies(open) && whole
-    if (!whole || this.app.shared.size > size) return undefined
+    if (!whole || this.app.learned > learned) return undefined
     const own = this.around(this.unit)
+    const modules = modulesOf(this.helpers)
     const parts = [...recordCode(own), ...helperCode(this.helpers), ...takers.code, ...this.code]
-    return { code: `${parts.join('\n\n')}\n`, endpoints }
+    return { code: `${parts.join('\n\n')}\n`, modules, endpoints }
   }
 
   /** What a function or a constant of `unit` has around it in this module. `self`: the path of the function. */
@@ -318,6 +356,10 @@ class ModuleText {
       refuse: (refusal, at) => unit.refuse(refusal, at),
       recurses: (path) =>
         this.app.recurses(path) || (self !== undefined && this.app.recurses(self)),
+      cuts: () => {
+        if (self !== undefined) this.app.cut(self)
+      },
+      halves: self !== undefined && this.app.cuts.has(self),
       shares: () => {
         const at = self === undefined ? undefined : this.app.knownOf(self)?.fn.at
         if (self !== undefined && at !== undefined) this.app.shared.set(self, at)
@@ -344,7 +386,9 @@ class ModuleText {
           return unit.refuse(this.app.stays(unit, path), at)
         const name = held.get(path) ?? named('c_', to.name, taken)
         held.set(path, name)
-        return { code: name, type: known.type, made: true }
+        const { value } = known
+        const plain = value.op === 'text' && isPlain(value.value)
+        return { code: name, type: known.type, made: true, plain }
       },
     }
   }

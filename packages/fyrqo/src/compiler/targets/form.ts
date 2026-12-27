@@ -166,8 +166,11 @@ export type Value =
   | { op: 'caught'; name: string }
   /** `value instanceof Error` */
   | { op: 'isError'; value: Value; at: number }
-  /** A list in the order of its `keys`, the first of them first. Without any, its comparison is no order of numbers. */
-  | { op: 'sort'; of: Value; keys: readonly SortedBy[] | undefined; at: number }
+  /**
+   * A list in the order of its `keys`, the first of them first. `text`: it has no comparison, so the texts of the items
+   * decide. `undefined`: its comparison is no order of numbers.
+   */
+  | { op: 'sort'; of: Value; keys: readonly SortedBy[] | 'text' | undefined; at: number }
   /** What a request says, for a target with types: `ctx.params.id`, `ctx.url.searchParams.get('q')`. */
   | { op: 'request'; part: RequestPart; name: string; at: number }
   /** What an endpoint answers, for a target with types. */

@@ -1,12 +1,17 @@
 /** Functions in Duoryn that do what JavaScript does where Duoryn's own operations do something else. */
 
+import { TEXT_HELPERS } from './text-helpers.ts'
+
 interface Helper {
   readonly code: string
   /** The others that it calls. */
   readonly needs?: readonly string[]
+  /** The standard module that it calls. */
+  readonly uses?: string
 }
 
 const HELPERS = {
+  ...TEXT_HELPERS,
   /** `String(x)` of a number: `1e+21`, `-0` as `0`, and no exponent below 1e21. */
   js_number: {
     code: `private fn js_number(_x: Float) -> Text {
@@ -77,33 +82,6 @@ const HELPERS = {
   },
   js_sign: {
     code: `private fn js_sign(_x: Float) -> Float { return if _x > 0.0 { 1.0 } else { if _x < 0.0 { -1.0 } else { _x } } }`,
-  },
-  /**
-   * `a % b`, which Duoryn has for whole numbers alone. Those are nearly all; of the others the largest `_b * 2 ** n` is
-   * taken away until less than `_b` is left. No step of that rounds.
-   */
-  js_remainder: {
-    // First what loops count with: whole numbers above zero.
-    code: `private fn js_remainder(_a: Float, _b: Float) -> Float {
-    if _a > 0.0 && _b >= 1.0 && _a <= 9007199254740991.0 && _b <= 9007199254740991.0 {
-        let _i = _a.toInt()
-        let _j = _b.toInt()
-        if toFloat(_i) == _a && toFloat(_j) == _b { return toFloat(_i % _j) }
-    }
-    if _a - _a != 0.0 || _b != _b || _b == 0.0 { return 0.0 / 0.0 }
-    let _y = abs(_b)
-    var _x = abs(_a)
-    if _x < _y { return _a }
-    if _x <= 9007199254740991.0 && floor(_x) == _x && floor(_y) == _y {
-        _x = toFloat(_x.toInt() % _y.toInt())
-    }
-    while _x >= _y {
-        var _part = _y
-        while _part + _part <= _x { _part = _part + _part }
-        _x = _x - _part
-    }
-    return if _a < 0.0 { -_x } else { _x }
-}`,
   },
   /** `a % b` of whole numbers. What is left of one below zero is below zero too, also when it is `-0`. */
   js_rest: {
@@ -197,7 +175,7 @@ const HELPERS = {
     let _plain = if _minus || _t.startsWith("+") { _t.slice(1) } else { _t }
     var _x = 1.0 / 0.0
     if _plain != "Infinity" {
-        let _low = _plain.lower()
+        let _low = _plain.asciiLower()
         let _e = _low.indexOf("e")
         let _power = if _e < _low.len { _low.slice(_e + 1) } else { "0" }
         let _part = _low.slice(0, _e)
@@ -214,7 +192,7 @@ const HELPERS = {
   /** The digits of a base of 2, 8 or 16 from `_at` on. `_all`: whether nothing else may follow. */
   js_based: {
     code: `private fn js_based(_t: Text, _at: Int, _bits: Int, _all: Bool) -> Float {
-    let _d = _t.lower().asBytes()
+    let _d = _t.asciiLower().asBytes()
     let _base = if _bits == 4 { 16 } else { if _bits == 3 { 8 } else { 2 } }
     var _i = _at
     var _m = 0
@@ -268,7 +246,7 @@ const HELPERS = {
     code: `private fn js_parse_int(_t: Text, _ten: Bool) -> Float {
     let _s = js_trim(_t)
     let _start = if _s.startsWith("+") || _s.startsWith("-") { 1 } else { 0 }
-    if !_ten && _s.slice(_start).lower().startsWith("0x") {
+    if !_ten && _s.slice(_start).asciiLower().startsWith("0x") {
         let _x = js_based(_s, _start + 2, 4, false)
         return if _s.startsWith("-") { -_x } else { _x }
     }
@@ -296,15 +274,25 @@ export type HelperName = keyof typeof HELPERS
 
 const isHelper = (name: string): name is HelperName => Object.hasOwn(HELPERS, name)
 
-/** The code of the helpers in `used` and of those that they need. */
-export function helperCode(used: ReadonlySet<HelperName>): string[] {
-  const all = new Set<string>()
+/** The helpers in `used` and those that they need. */
+function allOf(used: ReadonlySet<HelperName>): Helper[] {
+  const all = new Set<HelperName>()
   const add = (name: string): void => {
-    if (all.has(name) || !isHelper(name)) return
+    if (!isHelper(name) || all.has(name)) return
     all.add(name)
-    const helper: Helper = HELPERS[name]
-    for (const other of helper.needs ?? []) add(other)
+    for (const other of helperOf(name).needs ?? []) add(other)
   }
   for (const name of used) add(name)
-  return [...all].sort().flatMap((name) => (isHelper(name) ? [HELPERS[name].code] : []))
+  return [...all].sort().map(helperOf)
 }
+
+const helperOf = (name: HelperName): Helper => HELPERS[name]
+
+/** The code of the helpers in `used` and of those that they need. */
+export const helperCode = (used: ReadonlySet<HelperName>): string[] =>
+  allOf(used).map(({ code }) => code)
+
+/** The standard modules that they use. */
+export const modulesOf = (used: ReadonlySet<HelperName>): string[] => [
+  ...new Set(allOf(used).flatMap(({ uses }) => uses ?? [])),
+]

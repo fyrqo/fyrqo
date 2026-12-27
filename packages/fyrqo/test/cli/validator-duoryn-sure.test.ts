@@ -17,7 +17,11 @@ function main(body: Record<string, unknown>, type: Type, does = 'return Ok(empty
   const input: EndpointInput = { part: 'body', taker: 'take_0', type, named }
   const code = `fn f_POST(_ctx: Asked, _body: record) -> Result<Answer> uses @needs@ { ${does} }`
   return serverMain(
-    { code, endpoints: [{ file: 'a.ts', method: 'POST', name: 'f_POST', inputs: [input] }] },
+    {
+      code,
+      modules: [],
+      endpoints: [{ file: 'a.ts', method: 'POST', name: 'f_POST', inputs: [input] }],
+    },
     {
       patterns: ['/a'],
       routes: [{ pattern: '/a', file: 'a.ts' }],

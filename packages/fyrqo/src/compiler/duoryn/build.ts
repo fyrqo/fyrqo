@@ -1,7 +1,7 @@
 /** Duoryn for the parts of the build: a server of compiled endpoints. */
 
 export { FLAG, listOf, NUMBER, TEXT, type Type } from '../targets/types.ts'
-export { ANSWER, PLAIN } from './errors.ts'
+export { ANSWER, HALF, PLAIN } from './errors.ts'
 export { lastingIn } from './lasting.ts'
 export {
   type DuoCallable,

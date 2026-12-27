@@ -1956,11 +1956,12 @@ export class Emitter {
   /** `[...list].sort((a, b) => a.price - b.price)`. */
   private sort(e: Node, callee: Node, scope: Scope): Value {
     if (!isFresh(callee.object, scope)) this.fail(callee.property, VALUES.changesArray('sort'))
-    const keys = e.arguments.length === 0 ? undefined : sortKeys(this.inPlace(e, 'sort'))
+    const of = this.value(callee.object, scope)
+    if (e.arguments.length === 0) return { op: 'sort', of, keys: 'text', at: e.start }
     return {
       op: 'sort',
-      of: this.value(callee.object, scope),
-      keys: keys?.map(({ param, of, descending }) => {
+      of,
+      keys: sortKeys(this.inPlace(e, 'sort'))?.map(({ param, of, descending }) => {
         const [item, inner] = [this.uid('__item'), scope.child()]
         const takes = this.bind(param, held(item), inner)
         return { item, takes, value: this.value(of, inner), descending }

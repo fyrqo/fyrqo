@@ -12,6 +12,7 @@ import {
   ENDPOINT_NEEDS,
   type Endpoint,
   FLAG,
+  HALF,
   lastingIn,
   listOf,
   NUMBER,
@@ -109,7 +110,8 @@ function callables(files: readonly DuoOutput[]): { all: DuoCallable[]; code: str
           ? `match ${call} { Ok(value) { return Ok(${out('value', result)}) } Err(reason) { return Err(${text(PLAIN)} + reason) } }`
           : `return Ok(${out(call, result)})`
       code.push(`private fn ${name}(${types}) -> Result<${jsType(gives)}>${uses} { ${body} }`)
-      all.push({ name, params: known, gives, from: `duo:${file.name}`, exported: fn.name })
+      const effects = fn.needs.length > 0
+      all.push({ name, params: known, gives, effects, from: `duo:${file.name}`, exported: fn.name })
     }
   return { all, code }
 }
@@ -320,7 +322,7 @@ ${set.some(([name]) => name === 'cache-control') ? '' : '    if mine && !answer.
 
 /** The generated main of the server. */
 export function serverMain(
-  { code, endpoints }: Pick<ServerText, 'code' | 'endpoints'>,
+  { code, modules, endpoints }: Pick<ServerText, 'code' | 'modules' | 'endpoints'>,
   parts: MainParts,
 ): string {
   const { patterns, routes, operations, duo, bodyLimit, timeout, workers, paged, files, behind } =
@@ -366,7 +368,7 @@ use web
 use server
 use pass
 use files
-${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
+${modules.map((name) => `use ${name}\n`).join('')}${Array.from({ length: duo.modules }, (_, i) => `use m${i}`).join('\n')}
 
 ${code.replaceAll(ENDPOINT_NEEDS, uses)}
 ${[...duo.code, ...emitted, ...sure.code, ...runners].join('\n\n')}
@@ -399,7 +401,8 @@ ${helpers(parts, uses)}
 private fn routed(route: Int, asked: Asked, request: Request) -> Response uses ${uses} {
     match called(route, asked, request) {
         Ok(one) { match one { Some(response) { return own(request, response) } None { return beside(request) } } }
-        Err(reason) { return own(request, thrown(route, reason)) }
+        // A cut may go through a character, and only the JavaScript has halves of one.
+        Err(reason) { return if thrownWith(reason).reason == ${text(HALF)} { beside(request) } else { own(request, thrown(route, reason)) } }
     }
 }
 
@@ -490,7 +493,7 @@ export async function buildDuoServer(
   const { all, code } = callables(files)
   const { stays, ...compiled } = tried.length
     ? await duorynServer(root, sources, all)
-    : { code: '', endpoints: [], stays: [] }
+    : { code: '', modules: [], endpoints: [], stays: [] }
   const needs = files.flatMap((file) => file.functions.flatMap((fn) => fn.needs))
   const duo = { modules: files.length, code, needs }
   const main = serverMain(compiled, { ...parts, routes: tried, duo })

@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { join, resolve } from 'node:path'
 import { duorynServer } from '../../src/compiler/duoryn/module.ts'
 import { DUORYN_RULES } from '../../src/compiler/duoryn/rules.ts'
-import { NUMBER } from '../../src/compiler/targets/types.ts'
+import { NUMBER, TEXT } from '../../src/compiler/targets/types.ts'
 
 const root = resolve(import.meta.dir, '../..')
 const PRIMES = {
@@ -181,7 +181,16 @@ test('every rule about endpoints has an example, which it refuses', async () => 
         rule.example?.code ?? '',
       ]),
     ),
-    [],
+    [
+      {
+        name: 'sent',
+        params: [TEXT],
+        gives: TEXT,
+        effects: true,
+        from: 'duo:mail',
+        exported: 'sent',
+      },
+    ],
   )
   expect(made.stays.map((e) => e.rule)).toEqual(rules)
 }, 30_000)

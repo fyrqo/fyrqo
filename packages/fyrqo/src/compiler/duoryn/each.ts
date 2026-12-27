@@ -5,7 +5,7 @@ import { FLAG, listOf, maybe, missing, type Type } from '../targets/types.ts'
 import { itemsOf, originOf } from './origin.ts'
 import type { Code, Loop, Printer } from './print.ts'
 import { DUORYN } from './rules.ts'
-import { braces, nameIn, passed, statements } from './steps.ts'
+import { braces, nameIn, over, passed, statements } from './steps.ts'
 import { iterated, type Of, there } from './values.ts'
 import { wholeNumber } from './whole.ts'
 
@@ -150,7 +150,8 @@ function long(p: Printer, way: string, callback: Callback): Code {
       if (gives.type.is !== 'list')
         return made(p.empty(gives.type), `${out}.push(${gives.code})`, listOf(gives.type))
       const inner = p.fresh('item')
-      const adds = `for ${inner} in ${iterated(p, gives).code} ${braces([`${out}.push(${inner})`])}`
+      const push = braces([`${out}.push(${inner})`])
+      const adds = over(p, inner, iterated(p, gives).code, callback.leaves, push)
       return made(p.empty(gives.type.of), adds, gives.type)
     }
     default:

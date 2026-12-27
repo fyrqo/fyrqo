@@ -139,6 +139,22 @@ export const POST: EndpointHandler = ({ setHeader }) => {
   setHeader('x-a', 'é')
   return json(1)
 }\n`,
+  // It cuts through an emoji where the JavaScript has to do it.
+  'src/routes/api/cut/+server.ts': `import { route, s } from 'fyrqo/openapi'
+import { type EndpointHandler, json } from 'fyrqo/server'
+const short = (name: string, size: number): string => name.slice(0, size).toUpperCase()
+export const GET: EndpointHandler = ({ url, setHeader }) => {
+  const name = url.searchParams.get('name') ?? ''
+  setHeader('x-size', String(name.length))
+  try {
+    return json({ first: name[0] ?? null, short: short(name, 3), sorted: name.split(' ').sort() })
+  } catch {
+    return json('caught')
+  }
+}
+export const POST = route({ body: s.object({ name: s.string() }) }, (_ctx, { body }) =>
+  json(body.name.padEnd(4, '\u{1f389}')),
+)\n`,
   // More exact than `[id]`, and not compiled: it reads a header list.
   'src/routes/api/users/me/+server.ts': `${SERVER}export const GET: EndpointHandler = ({ request }) =>
   json(Object.fromEntries([...request.headers].filter(([name]) => !['host', 'connection'].includes(name))))\n`,
@@ -347,6 +363,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
         ?.split(', ')
       expect(answers?.sort()).toEqual([
         'DELETE /api/text',
+        'GET /api/cut',
         'GET /api/deep',
         'GET /api/endless',
         'GET /api/head',
@@ -356,6 +373,7 @@ export const duorynSuite = (server: Behind, name: string): void =>
         'GET /api/jar/set',
         'GET /api/text',
         'GET /api/users/[id]',
+        'POST /api/cut',
         'POST /api/forever',
         'POST /api/goods',
         'POST /api/head',
@@ -449,6 +467,12 @@ export const duorynSuite = (server: Behind, name: string): void =>
       ],
       ['/api/order'],
       ['/api/order', post('a'.repeat(10 * 1024 * 1024 + 1))],
+      ...['tea time', 'Stra\u00dfe', '\u{1f389}a', 'ab\u{1f389}', 'abc\u{1f389}', ''].flatMap(
+        (name): [string, RequestInit?][] => [
+          [`/api/cut?name=${encodeURIComponent(name)}`],
+          ['/api/cut', post(JSON.stringify({ name }))],
+        ],
+      ),
       ['/api/guarded'],
       ['/api/guarded', { headers: { 'x-key': 'open' } }],
       ['/api/cookies'],

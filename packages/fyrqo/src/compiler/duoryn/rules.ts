@@ -104,16 +104,13 @@ export const DUORYN = {
     fn("k: 'a' | 'b'", 'return [{ [k]: 1 }].length'),
     () => 'A field of a Duoryn record has a fixed name.',
   ),
-  textLength: refused(
-    'positions and lengths in a text',
-    fn('t: string', 'return t.length'),
-    (what: string) =>
-      `\`${what}\` counts the UTF-16 units of a text in JavaScript, and bytes in Duoryn: \`'é'\` has 1 and 2.`,
-  ),
-  letterCase: refused(
-    '`toUpperCase()` and `toLowerCase()`',
-    fn('t: string', 'return t.toUpperCase()'),
-    (name: string) => `\`.${name}()\` changes only the letters A to Z in Duoryn.`,
+  cutAgain: refused(
+    'cutting a text in an endpoint that calls a `.duo` function which does something',
+    inEndpoint(
+      "import { json } from 'fyrqo/server'\nimport { sent } from 'duo:mail'\nexport const GET = async (ctx: { params: { id: string } }) => json(await sent(ctx.params.id.slice(0, 3)))",
+    ),
+    () =>
+      'A cut through an emoji is for JavaScript, which then runs the endpoint once more, and the `.duo` function would do its work twice.',
   ),
   method: refused(
     'other methods of strings and lists',
@@ -151,11 +148,6 @@ export const DUORYN = {
     'arithmetic with something else than numbers',
     fn('a: boolean', 'return +a'),
     (type: string) => `JavaScript makes a number of this ${type}, and Duoryn does not.`,
-  ),
-  textOrder: refused(
-    '`<` and `>` between texts',
-    fn('a: string, b: string', 'return a < b'),
-    () => 'JavaScript orders texts by UTF-16 units, and Duoryn by characters.',
   ),
   identity: refused(
     '`===` between objects or lists',
@@ -215,10 +207,10 @@ export const DUORYN = {
       'JavaScript gives `catch` an error when a recursion goes too deep, and Duoryn ends the whole call: call it outside of `try`.',
   ),
   sortOrder: refused(
-    'a `sort` without a comparison of numbers',
+    'a `sort` by something else than numbers or texts',
     fn('xs: number[]', 'return [...xs].sort((a, b) => (a > b ? 1 : -1))'),
     () =>
-      'Sort by numbers of the items, `(a, b) => a.price - b.price || b.id - a.id`. Without a comparison JavaScript orders by the UTF-16 units of texts, and what it makes of one that is no order depends on the engine. So does the place of an item whose number is `NaN`, which Duoryn may put elsewhere.',
+      'Sort by numbers of the items, `(a, b) => a.price - b.price || b.id - a.id`. Without a comparison JavaScript orders by the texts of the items, which works here for a list of texts. What it makes of a comparison that is no order depends on the engine. So does the place of an item whose number is `NaN`, which Duoryn may put elsewhere.',
   ),
   outsideFields: refused(
     'the fields of an object from outside, as JSON or as a list',

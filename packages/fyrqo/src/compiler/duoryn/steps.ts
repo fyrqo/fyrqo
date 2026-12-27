@@ -12,7 +12,7 @@ import {
   typeText,
   unclear,
 } from '../targets/types.ts'
-import { ANSWER, PLAIN } from './errors.ts'
+import { ANSWER, HALF, PLAIN } from './errors.ts'
 import { text } from './names.ts'
 import { originOf } from './origin.ts'
 import {
@@ -143,17 +143,32 @@ function statement(p: Printer, step: Step): string[] {
 
 /* ------------------------------------------------------------ loops */
 
+/** A loop over what `code` gives. What leaves a loop may not stand in the first line of another one. */
+export function over(
+  p: Printer,
+  item: string,
+  code: string,
+  leaves: boolean,
+  body: string,
+): string {
+  if (!leaves) return `for ${item} in ${code} ${body}`
+  const all = p.fresh('list')
+  return `let ${all} = ${code}\nfor ${item} in ${all} ${body}`
+}
+
 /** `for (const item of list)`, and `list.forEach((item, index) => …)`. */
 function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
   const { takes, helpers } = step
-  const over = iterated(p, p.value(step.over))
+  const before = p.leaves
+  const list = iterated(p, p.value(step.over))
+  const leaves = p.leaves > before
   const item = p.fresh(nameIn(takes, helpers.item, 'item'))
   const index =
     helpers.index === undefined ? undefined : p.fresh(nameIn(takes, helpers.index, 'at'))
   const loop: Loop = { label: step.label, callback: helpers.index !== undefined }
   const lines = p.scoped(() => {
-    const type = over.type.is === 'list' ? over.type.of : NEVER
-    p.hold(helpers.item, { code: item, type, ...originOf(over) })
+    const type = list.type.is === 'list' ? list.type.of : NEVER
+    p.hold(helpers.item, { code: item, type, ...originOf(list) })
     if (helpers.index && index) p.hold(helpers.index, wholeNumber(index))
     return p.within(loop, () => [...statements(p, takes), ...statements(p, step.steps)])
   })
@@ -162,7 +177,7 @@ function loopOver(p: Printer, step: Extract<Step, { op: 'loop' }>): string[] {
   const all = counts ? [`${index} += 1`, ...lines] : lines
   return [
     ...(counts ? [`var ${index} = (-1)`] : []),
-    `for ${item} in ${over.code} ${braces(all)}`,
+    over(p, item, list.code, leaves, braces(all)),
     ...passed(loop),
   ]
 }
@@ -239,7 +254,9 @@ function attempt(p: Printer, step: Extract<Step, { op: 'try' }>): string[] {
   const handled = p.scoped(() => {
     const code = p.js('js_sure', tried.error)
     p.hold(step.helpers.error, { code, type: unclear('an error'), error: true })
-    return [...statements(p, caught.takes), ...statements(p, caught.steps)]
+    // That is no error of the app: it leaves this `catch` and all others.
+    const half = p.around.halves ? [`if ${code} == ${text(HALF)} ${braces(p.thrown(code))}`] : []
+    return [...half, ...statements(p, caught.takes), ...statements(p, caught.steps)]
   })
   const after = !tried.thrown
     ? []
@@ -296,13 +313,14 @@ function declared(
   const held = value.op === 'helper' || value.op === 'position'
   if (held && !changes && same(code.type, says)) {
     p.hold(place.name, code)
-    return []
+    return p.units(place.name)
   }
   const type = inferred(says, code.type) ? code.type : says
   const counts = p.counter(place.name, type, code)
   if (counts) return [`${word} ${counts}`]
   const fitted = p.fit(code, type)
-  return [`${word} ${p.declare(place.name, type, code)} = ${fitted}`]
+  const line = `${word} ${p.declare(place.name, type, code)} = ${fitted}`
+  return [line, ...p.units(place.name)]
 }
 
 /** Whether nobody wrote the type `says`, whose fields TypeScript then has in an order of its own. */

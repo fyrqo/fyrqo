@@ -7,18 +7,26 @@
 export const ANSWER = '\u0001'
 /** Before the text of `new Error(text)`. */
 export const PLAIN = '\u0002'
+/**
+ * All of the text when a cut went through the middle of a character, such as an emoji. JavaScript has halves of one and
+ * Duoryn does not, so what called the function has to call the JavaScript in its place. No `catch` of the app gets it.
+ */
+export const HALF = '\u0004'
 
 export type Thrown =
   /** `new Error(message)` */
   | { readonly is: 'error'; readonly message: string }
   /** `error(status, message)`. The status is any number, as in JavaScript. */
   | { readonly is: 'answer'; readonly status: number; readonly message: string }
+  /** The JavaScript has to do it (`HALF`). */
+  | { readonly is: 'half' }
   /** A mistake that ended the function, such as a recursion without an end. */
   | { readonly is: 'stopped'; readonly message: string }
 
 /** What the text of an error means. `failed`: Duoryn itself ended the function, which no code of the app wrote. */
 export function readError(text: string, failed: boolean): Thrown {
   if (failed) return { is: 'stopped', message: text }
+  if (text === HALF) return { is: 'half' }
   // Only the first character counts. A text without a mark is none that the compiler wrote.
   if (text.startsWith(PLAIN)) return { is: 'error', message: text.slice(PLAIN.length) }
   const end = text.indexOf(' ')
